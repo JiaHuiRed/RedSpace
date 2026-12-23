@@ -84,44 +84,6 @@
   border-radius: var(--v2-radius-card);
 }
 
-.composer-files-preview {
-  max-width: min(840px, calc(100vw - 32px));
-  max-height: calc(100dvh - 32px);
-  padding: 12px;
-  border: 1px solid var(--v2-border-border-base);
-  border-radius: var(--v2-radius-panel);
-  background: var(--v2-surface-panel);
-  color: var(--v2-text-text-base);
-  box-shadow: var(--v2-elevation-overlay);
-}
-
-/* Electron hit-tests the native title bar before the modal receives a mouse event. */
-[data-component="gui-v2"]:has(.composer-files-preview:modal) .gui-v2-header,
-[data-component="gui-v2"]:has(.composer-files-preview:modal) .gui-v2-header * {
-  -webkit-app-region: no-drag;
-}
-
-.composer-files-preview::backdrop {
-  background: rgb(0 0 0 / 55%);
-}
-
-.composer-files-preview-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-bottom: 8px;
-  overflow-wrap: anywhere;
-}
-
-.composer-files-preview > img {
-  display: block;
-  max-width: 100%;
-  max-height: calc(100dvh - 100px);
-  margin-inline: auto;
-  object-fit: contain;
-}
-
 .composer-files-remove {
   display: inline-flex;
   flex: none;

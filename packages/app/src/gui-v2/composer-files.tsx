@@ -18,6 +18,7 @@ import { pathKey } from "@/utils/path-key"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { For, Show, createSignal, getOwner, onCleanup, onMount } from "solid-js"
 import { guiV2Locale } from "./strings"
+import { ImageDialog } from "./image-dialog"
 import { createV2Tooltip } from "./v2-tooltip"
 import { attachShortcut, matchesWorkspaceShortcut, shortcutAria, workspaceBinding } from "./workspace-shortcuts"
 import "./composer-files.css"
@@ -129,7 +130,6 @@ const text = {
     referenceBadge: "Reference",
     remove: "Remove",
     preview: "Preview",
-    close: "Close preview",
     list: "Attachments",
     busy: "Adding attachments…",
     tooLarge: `Each attachment must be ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB or smaller.`,
@@ -148,7 +148,6 @@ const text = {
     referenceBadge: "引用",
     remove: "移除",
     preview: "预览",
-    close: "关闭预览",
     list: "附件",
     busy: "正在添加附件…",
     tooLarge: `单个附件不能超过 ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB。`,
@@ -541,27 +540,11 @@ function ComposerImage(props: { file: ComposerFile; read: ReturnType<typeof crea
             <img src={src} alt="" />
           </button>
           <Show when={open()}>
-            <ComposerImageDialog src={src} filename={props.file.filename} onClose={() => setOpen(false)} />
+            <ImageDialog src={src} filename={props.file.filename} onClose={() => setOpen(false)} />
           </Show>
         </>
       )}
     </Show>
-  )
-}
-
-export function ComposerImageDialog(props: { src: string; filename: string; onClose: () => void }) {
-  let dialog!: HTMLDialogElement
-  onMount(() => dialog.showModal())
-  return (
-    <dialog class="composer-files-preview" ref={dialog} aria-label={props.filename} onClose={props.onClose}>
-      <div class="composer-files-preview-header">
-        <span>{props.filename}</span>
-        <button type="button" class="gui-v2-button" autofocus onClick={() => dialog.close()}>
-          {text.close}
-        </button>
-      </div>
-      <img alt={props.filename} src={props.src} />
-    </dialog>
   )
 }
 

@@ -1,0 +1,159 @@
+.gui-v2-image-dialog {
+  width: calc(100vw - 24px);
+  height: calc(100dvh - 24px);
+  max-width: 100vw;
+  max-height: 100dvh;
+  padding: 0;
+  margin: auto;
+  overflow: hidden;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-panel);
+  background: var(--v2-surface-panel);
+  color: var(--v2-text-text-base);
+  box-shadow: var(--v2-elevation-overlay);
+  font-size: var(--v2-type-ui);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.gui-v2-image-dialog[open] {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+}
+
+/* Electron hit-tests the native title bar before the modal receives a mouse event. */
+[data-component="gui-v2"]:has(.gui-v2-image-dialog:modal) .gui-v2-header,
+[data-component="gui-v2"]:has(.gui-v2-image-dialog:modal) .gui-v2-header * {
+  -webkit-app-region: no-drag;
+}
+
+.gui-v2-image-dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+.image-dialog-header,
+.image-dialog-footer,
+.image-dialog-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.image-dialog-header {
+  padding: 6px 8px 6px 16px;
+}
+
+.image-dialog-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.image-dialog-size,
+.image-dialog-hint,
+.image-dialog-footer [role="status"] {
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-secondary);
+}
+
+.image-dialog-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: clip;
+  background: var(--v2-surface-inset);
+  border-block: 1px solid var(--v2-border-border-muted);
+  touch-action: none;
+}
+
+.image-dialog-plane {
+  position: relative;
+  flex: none;
+  cursor: zoom-in;
+}
+
+.image-dialog-plane[data-zoomed] {
+  cursor: grab;
+}
+
+.image-dialog-plane[data-zoomed]:active {
+  cursor: grabbing;
+}
+
+.image-dialog-plane img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+}
+
+.image-dialog-footer {
+  flex-wrap: wrap;
+  padding: 7px 16px;
+}
+
+.image-dialog-tools {
+  margin-inline-end: auto;
+  gap: 2px;
+}
+
+.image-dialog-tools [data-slot="image-scale"] {
+  min-width: 5ch;
+  text-align: center;
+}
+
+.image-dialog-tools [data-action^="zoom-"] {
+  font-size: calc(var(--v2-type-ui) * 1.35);
+  line-height: 1;
+}
+
+.image-dialog-tools [data-current] {
+  background: var(--v2-overlay-simple-overlay-pressed);
+}
+
+.gui-v2-image-dialog button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--v2-radius-control);
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.gui-v2-image-dialog button:hover:not(:disabled) {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.gui-v2-image-dialog button:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+}
+
+.gui-v2-image-dialog button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+@media (max-width: 660px), (pointer: coarse) {
+  .image-dialog-hint {
+    display: none;
+  }
+  .image-dialog-footer {
+    justify-content: center;
+    padding-inline: 4px;
+  }
+  .image-dialog-tools {
+    flex-wrap: wrap;
+    justify-content: center;
+    margin-inline: auto;
+  }
+}

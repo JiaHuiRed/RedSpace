@@ -234,7 +234,7 @@ test("a tall composer image can be closed over the desktop title bar", async ({ 
   const thumbnail = page.locator('[data-action="preview-attachment"]')
   await thumbnail.click()
   const dialog = page.getByRole("dialog", { name: "portrait.png" })
-  const close = dialog.getByRole("button")
+  const close = dialog.locator('[data-action="close-image"]')
   const header = page.locator(".gui-v2-header")
   await expect(dialog.locator("img")).toHaveJSProperty("naturalHeight", 1600)
   const buttonBox = (await close.boundingBox())!

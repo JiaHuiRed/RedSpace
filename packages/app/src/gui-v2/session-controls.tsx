@@ -13,7 +13,7 @@ import { createStore, reconcile } from "solid-js/store"
 import { Portal } from "solid-js/web"
 import { readOnConnect } from "./session-error"
 import type { SessionFeed } from "./session-feed"
-import { WorkspacePetContext } from "./workspace-pet"
+import { ReaderActivityContext } from "./workspace-pet"
 import type { SessionControlsKey } from "./session-controls.strings"
 import { sessionControlsT } from "./session-controls.strings"
 import type { QuestionDraftScope } from "./session-question-draft"
@@ -71,10 +71,10 @@ export function SessionControls(props: SessionControlsProps) {
     questions: QuestionRequest[]
   }>({ permissions: [], questions: [] })
   const [status, setStatus] = createSignal<SessionStatus | undefined>()
-  const pet = useContext(WorkspacePetContext)
-  if (pet) {
+  const activity = useContext(ReaderActivityContext)
+  if (activity) {
     onCleanup(
-      pet.bind(() => ({
+      activity.bind(() => ({
         directory: props.directory,
         sessionID: props.sessionID,
         status: status(),

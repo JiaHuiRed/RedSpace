@@ -48,7 +48,12 @@ type IslandProps = {
 
 export function WorkbenchSessionIsland(
   props: Partial<SessionScope> &
-    IslandProps & { music?: MusicPlayer; clipboard?: IslandClipboard; approvals?: readonly IslandApproval[] },
+    IslandProps & {
+      music?: MusicPlayer
+      clipboard?: IslandClipboard
+      approvals?: readonly IslandApproval[]
+      reply?: Pick<Session, "title">
+    },
 ) {
   const [sessions, setSessions] = createSignal<IslandSessions>()
   const scope = createMemo(() => {
@@ -80,6 +85,7 @@ export function WorkbenchSessionIsland(
         clipboard={props.clipboard}
         sessions={sessions()}
         approvals={props.approvals}
+        reply={props.reply}
         currentSessionID={props.currentSessionID}
       />
     </>

@@ -4,7 +4,7 @@ import { Icon } from "@redcode-ai/ui/icon"
 import { dataUrlFromMediaValue } from "@redcode-ai/ui/pierre/media"
 import { createEffect, createSignal, createUniqueId, For, on, onCleanup, Show } from "solid-js"
 import { pathKey } from "@/utils/path-key"
-import { ComposerImageDialog } from "./composer-files"
+import { ImageDialog } from "./image-dialog"
 import { collectTurnDeliverables } from "./turn-deliverables"
 import { loadHomeSessions } from "./workbench-home-data"
 import { responseStatus } from "./session-error"
@@ -266,7 +266,7 @@ function ImageTile(props: { client: OpencodeClient; image: RecentImage }) {
         <span class="workbench-home-image-name">{label()}</span>
       </button>
       <Show when={preview() && source()}>
-        {(src) => <ComposerImageDialog src={src()} filename={label()} onClose={() => setPreview(false)} />}
+        {(src) => <ImageDialog src={src()} filename={label()} onClose={() => setPreview(false)} />}
       </Show>
     </>
   )

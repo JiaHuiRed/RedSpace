@@ -1,8 +1,8 @@
-import { createSignal, For, onCleanup, onMount, Show, useContext } from "solid-js"
-import { beanImage, DuoSprite } from "@/pet/baby-sprite"
+import { createSignal, For, onCleanup, onMount, Show } from "solid-js"
+import { DuoSprite } from "@/pet/baby-sprite"
 import { episodes } from "@/pet/duo"
 import { t } from "./strings"
-import { WorkspacePetContext } from "./workspace-pet"
+import { useCompanionGuests } from "./workspace-pet"
 
 // Window positions are offsets in the two 2172 × 724 cottage illustrations.
 const windows = [0, 368]
@@ -42,14 +42,7 @@ function CoffeeScene() {
 }
 
 function Visitors(props: { night: boolean }) {
-  const baby = useContext(WorkspacePetContext)?.baby
-  // Both guests can appear in the illustration without creating an adoption.
-  // Wait for the desktop record before showing a hatchling or a paused pet.
-  const solo = () => baby && (!baby.view.ready || baby.view.error || baby.view.record?.paused)
-  const egg = () => {
-    const record = baby?.view.record
-    if (!solo() && record && !record.born) return beanImage(record.warmth, 0)
-  }
+  const { solo, egg } = useCompanionGuests()
   return (
     <Show
       when={!solo() && !egg()}

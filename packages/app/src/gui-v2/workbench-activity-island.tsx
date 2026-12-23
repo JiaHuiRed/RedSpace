@@ -1,7 +1,7 @@
 import type { Session } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { SealIcon } from "@redcode-ai/ui/seal-icon"
-import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, useContext } from "solid-js"
 import { guiV2Locale, t } from "./strings"
 import { sessionStamp, workbenchLabels, type Collection, type CollectionPhase } from "./workbench-home-data"
 import { sessionDisplayTitle, workspaceHref } from "./workspace-sessions"
@@ -9,11 +9,14 @@ import { MusicCaption, MusicIcon, MusicPanel, musicLabels } from "./music-panel"
 import type { MusicPlayer } from "./music-player"
 import type { IslandClipboard } from "./island-clipboard"
 import { ClipboardIcon, IslandClipboardPanel, clipboardLabels } from "./island-clipboard-panel"
+import { IslandCompanions, IslandPortrait, type IslandActivity } from "./island-companions"
+import { ReaderActivityContext, useCompanionGuests } from "./workspace-pet"
 import { createV2Tooltip } from "./v2-tooltip"
 import { isTypingKey, matchesWorkspaceShortcut, searchShortcut, shortcutAria, shortcutLabel, workspaceBinding } from "./workspace-shortcuts"
 import "./workbench-activity-island.css"
 
 const collections = ["working", "idle", "archived"] as const
+const compactIcons = { working: "status", idle: "speech-bubble", archived: "archive" } as const
 const pagingCopy = {
   zh: { more: "查看更多", searching: "当前只搜索已加载的会话。" },
   en: { more: "Show more", searching: "Searching loaded sessions only." },
@@ -42,7 +45,20 @@ export type IslandSessions = {
 
 export type IslandApproval = { id: string; href: string; sessionID: string; title: string; historical?: boolean }
 type Tab = Collection | "music" | "approvals" | "clipboard"
-export function ActivityIsland(props: { sessions?: IslandSessions; music?: MusicPlayer; clipboard?: IslandClipboard; mode?: "code" | "chat"; approvals?: readonly IslandApproval[]; currentSessionID?: string }) {
+type Notice = { kind: "complete" | "approval"; title: string }
+const noticeDuration = 2800
+
+export function ActivityIsland(props: {
+  sessions?: IslandSessions
+  music?: MusicPlayer
+  clipboard?: IslandClipboard
+  mode?: "code" | "chat"
+  approvals?: readonly IslandApproval[]
+  currentSessionID?: string
+  reply?: Pick<Session, "title">
+}) {
+  const guests = useCompanionGuests()
+  const reader = useContext(ReaderActivityContext)
   const sessions = () => props.sessions!
   const musicMode = () =>
     !!props.music && (props.music.state.view ?? (props.mode === "chat" ? "music" : "sessions")) === "music"
@@ -52,12 +68,15 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
   const approvalLabel = { zh: "待授权", en: "Awaiting approval" }[guiV2Locale]
   const pendingLabel = { zh: "状态同步中", en: "Syncing status" }[guiV2Locale]
   const [open, setOpen] = createSignal<Tab>()
+  const [notice, setNotice] = createSignal<Notice>()
   const [query, setQuery] = createSignal("")
   const needle = createMemo(() => query().trim().toLowerCase())
   const triggers = new Map<Tab, HTMLButtonElement>()
   const binding = () => workspaceBinding(searchShortcut)
   const shortcut = () => shortcutLabel(binding())
   let root!: HTMLDivElement
+  let fold!: HTMLDivElement
+  let folding: Animation | undefined
   let panel: HTMLElement | undefined
   let search: HTMLInputElement | undefined
   let pinned: Tab | undefined
@@ -82,6 +101,16 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
     })
   })
   const needsInput = createMemo(() => props.sessions?.rowsFor("working").some((row) => sessions().waitingLabel(row.id)))
+  const activity = createMemo<IslandActivity>(() => {
+    if (open() === "approvals" || notice()?.kind === "approval") return "approval"
+    if (notice()) return "complete"
+    if (open() === "clipboard") return "clipboard"
+    if (open() === "music" || musicMode()) return "music"
+    const current = reader?.current()
+    if (approvals().length || needsInput() || current?.permissions?.length || current?.questions?.length) return "approval"
+    if (props.sessions?.rowsFor("working").length || (current?.status && current.status.type !== "idle")) return "working"
+    return props.music?.state.playing ? "music" : "resting"
+  })
   const groups = createMemo<readonly Collection[]>(() => {
     const group = open()
     return !group || group === "music" || group === "approvals" || group === "clipboard" || !props.sessions ? [] : needle() ? collections : [group]
@@ -122,9 +151,36 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
 
   function cancelClose() {
     clearTimeout(closeTimer)
+    closeTimer = undefined
   }
+
+  function scheduleClose(delay: number) {
+    cancelClose()
+    closeTimer = setTimeout(() => close(), delay)
+  }
+
+  // Only the empty glass shell folds back. Removing the controls immediately
+  // keeps a closing list out of hit testing and keyboard navigation.
+  function foldPanel() {
+    if (!panel?.isConnected || !fold.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
+    const { offsetWidth: width, offsetHeight: height } = panel
+    if (!width || !height) return
+    const scale = `scale(${root.offsetWidth / width}, ${root.offsetHeight / height})`
+    folding = fold.animate(
+      [
+        { width: width + "px", height: height + "px", visibility: "visible", transform: "scale(1)", opacity: 1 },
+        { width: width + "px", height: height + "px", visibility: "visible", transform: scale, opacity: 0 },
+      ],
+      { duration: 175, easing: "cubic-bezier(.3,0,.22,1)" },
+    )
+    // Reopening mid-fold cancels the animation and rejects its finished promise.
+    void folding.finished.catch(() => {})
+  }
+
   function show(group: Tab) {
     cancelClose()
+    folding?.cancel()
+    setNotice(undefined)
     if (open() !== group) {
       setQuery("")
       const list = panel?.querySelector(".workbench-island-list")
@@ -139,6 +195,8 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
     returnTo = undefined
     cancelClose()
     pinned = undefined
+    if (group) foldPanel()
+    setNotice(undefined)
     setOpen(undefined)
     setQuery("")
     if (!group || !restoreFocus) return
@@ -153,16 +211,37 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
   }
   createEffect(on(() => approvals().length, (count) => {
     if (!count && open() === "approvals") close(root?.contains(document.activeElement))
+    if (!count && notice()?.kind === "approval") setNotice(undefined)
   }))
+  createEffect(on(notice, (value) => {
+    if (!value) return
+    const timer = setTimeout(() => setNotice(undefined), noticeDuration)
+    onCleanup(() => clearTimeout(timer))
+  }))
+  createEffect(on(() => props.reply, (reply) => {
+    if (!reply || open() === "approvals" || notice()?.kind === "approval") return
+    setNotice({ kind: "complete", title: sessionDisplayTitle(reply.title) })
+  }, { defer: true }))
   createEffect(on(
     () => props.approvals,
     (rows, previous) => {
       const latest = rows?.[0]
       if (!latest || latest.historical || latest.sessionID === props.currentSessionID) return
       if (!document.hasFocus() || previous?.some((row) => row.id === latest.id)) return
-      if ((open() === "music" || open() === "clipboard") && panel?.contains(document.activeElement)) return
+      // Give a second request a full reading interval without folding a list
+      // that the user has already taken over with the pointer or keyboard.
+      if (open() === "approvals") {
+        if (closeTimer !== undefined) scheduleClose(noticeDuration)
+        return
+      }
+      // Keep an open editor, search or player in place. The badge is independent
+      // of the short notice and stays until the request is resolved.
+      if (open() || musicMode() || root.contains(document.activeElement)) {
+        setNotice({ kind: "approval", title: sessionDisplayTitle(latest.title) })
+        return
+      }
       show("approvals")
-      pinned = "approvals"
+      scheduleClose(noticeDuration)
     },
   ))
   const firstResult = () => panel?.querySelector<HTMLAnchorElement>(".workbench-island-row a")
@@ -303,13 +382,18 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
       { defer: true },
     ),
   )
-  onCleanup(cancelClose)
+  onCleanup(() => {
+    cancelClose()
+    folding?.cancel()
+  })
 
   return (
     <div
       class="workbench-island"
       ref={root}
       data-open={open()}
+      data-activity={activity()}
+      data-notice={notice()?.kind}
       data-island-view={musicMode() ? "music" : "sessions"}
       data-clipboard-drag={props.clipboard?.state.dragging || undefined}
       onDragOver={(event) => {
@@ -326,9 +410,12 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
         const source = text && text === c.state.selection?.text ? c.state.selection.source : undefined
         void c.drop(event.dataTransfer, source)
       }}
-      onPointerEnter={cancelClose}
+      onPointerEnter={() => {
+        cancelClose()
+        setNotice(undefined)
+      }}
       onPointerLeave={(event) => {
-        if (event.pointerType !== "touch" && !pinned) closeTimer = setTimeout(() => close(), 150)
+        if (event.pointerType !== "touch" && open() && !pinned) scheduleClose(320)
       }}
       onFocusOut={(event) => {
         if (event.relatedTarget instanceof Node && !root.contains(event.relatedTarget)) close()
@@ -348,12 +435,16 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
             pinned = first
           }}
         >
-          <SealIcon aria-hidden="true" />
+          <Show when={!open() && !guests.solo()} fallback={<SealIcon aria-hidden="true" />}>
+            <IslandPortrait activity={activity()} egg={guests.egg()} />
+          </Show>
         </button>
         <Show when={approvals().length}>
           <button
             type="button"
             data-island-tab="approvals"
+            aria-label={approvalLabel + " " + approvals().length}
+            data-v2-tooltip={approvalLabel}
             data-pending=""
             ref={(node) => triggers.set("approvals", node)}
             aria-expanded={open() === "approvals"}
@@ -371,88 +462,104 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
               firstResult()?.focus()
             }}
           >
-            <span>{approvalLabel}</span>
+            <Icon name="shield" size="small" />
+            <span class="island-tab-label">{approvalLabel}</span>
             <b>{approvals().length}</b>
           </button>
         </Show>
-        <Show when={musicMode() && props.music}>
-          {(player) => (
-            <button
-              type="button"
-              class="music-caption-button"
-              data-action="music-caption"
-              ref={(node) => {
-                triggers.set("music", node)
-              }}
-              aria-controls={open() === "music" ? panelID : undefined}
-              aria-expanded={open() === "music"}
-              onPointerEnter={(event) => {
-                if (event.pointerType !== "touch") show("music")
-              }}
-              onFocus={() => {
-                if (!returningFocus) show("music")
-              }}
-              onClick={() => {
-                if (pinned === "music") return close()
-                show("music")
-                pinned = "music"
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "ArrowDown") {
-                  event.preventDefault()
+        <div class="island-center">
+          <Show when={musicMode() && props.music}>
+            {(player) => (
+              <button
+                type="button"
+                class="music-caption-button"
+                data-action="music-caption"
+                ref={(node) => {
+                  triggers.set("music", node)
+                }}
+                aria-controls={open() === "music" ? panelID : undefined}
+                aria-expanded={open() === "music"}
+                onPointerEnter={(event) => {
+                  if (event.pointerType !== "touch") show("music")
+                }}
+                onFocus={() => {
+                  if (!returningFocus) show("music")
+                }}
+                onClick={() => {
+                  if (pinned === "music") return close()
                   show("music")
-                  panel?.querySelector<HTMLElement>(".music-panel button:not(:disabled)")?.focus()
-                }
-              }}
-            >
-              <MusicCaption player={player()} />
-            </button>
-          )}
-        </Show>
-        <For each={musicMode() ? [] : collections}>
-          {(group, index) => (
-            <button
-              type="button"
-              ref={(node) => {
-                triggers.set(group, node)
-              }}
-              data-island-tab={group}
-              data-pending={group === "working" && needsInput() ? "" : undefined}
-              aria-expanded={open() === group}
-              aria-controls={open() === group ? panelID : undefined}
-              onPointerEnter={(event) => {
-                if (event.pointerType !== "touch" && !(needle() && search === document.activeElement)) show(group)
-              }}
-              onFocus={() => {
-                if (!returningFocus) show(group)
-              }}
-              onClick={() => {
-                if (pinned === group && !query()) return close()
-                show(group)
-                setQuery("")
-                pinned = group
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "ArrowDown") {
-                  event.preventDefault()
+                  pinned = "music"
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowDown") {
+                    event.preventDefault()
+                    show("music")
+                    panel?.querySelector<HTMLElement>(".music-panel button:not(:disabled)")?.focus()
+                  }
+                }}
+              >
+                <MusicCaption player={player()} />
+              </button>
+            )}
+          </Show>
+          <For each={musicMode() ? [] : collections}>
+            {(group, index) => (
+              <button
+                type="button"
+                ref={(node) => {
+                  triggers.set(group, node)
+                }}
+                data-island-tab={group}
+                aria-label={[label(group), countFor(group)].filter(Boolean).join(" ")}
+                data-v2-tooltip={label(group)}
+                data-pending={group === "working" && needsInput() ? "" : undefined}
+                aria-expanded={open() === group}
+                aria-controls={open() === group ? panelID : undefined}
+                onPointerEnter={(event) => {
+                  if (event.pointerType !== "touch" && !(needle() && search === document.activeElement)) show(group)
+                }}
+                onFocus={() => {
+                  if (!returningFocus) show(group)
+                }}
+                onClick={() => {
+                  if (pinned === group && !query()) return close()
                   show(group)
-                  const first = firstResult() ?? firstPageAction() ?? search
-                  first?.focus()
-                  return
-                }
-                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
-                event.preventDefault()
-                const next = (index() + (event.key === "ArrowLeft" ? -1 : 1) + collections.length) % collections.length
-                triggers.get(collections[next])?.focus()
-              }}
-            >
-              <span>{label(group)}</span>
-              <b>
-                {countFor(group)}
-              </b>
-            </button>
-          )}
-        </For>
+                  setQuery("")
+                  pinned = group
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowDown") {
+                    event.preventDefault()
+                    show(group)
+                    const first = firstResult() ?? firstPageAction() ?? search
+                    first?.focus()
+                    return
+                  }
+                  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
+                  event.preventDefault()
+                  const next = (index() + (event.key === "ArrowLeft" ? -1 : 1) + collections.length) % collections.length
+                  triggers.get(collections[next])?.focus()
+                }}
+              >
+                <Icon name={compactIcons[group]} size="small" />
+                <span class="island-tab-label">{label(group)}</span>
+                <b>
+                  {countFor(group)}
+                </b>
+              </button>
+            )}
+          </For>
+          <span class="island-notice" role="status" aria-atomic="true">
+            <Show when={notice()}>
+              {(message) => (
+                <>
+                  <Show when={message().kind === "complete"}><b>{t("desktop.notify.complete")}</b></Show>
+                  <span>{message().title}</span>
+                </>
+              )}
+            </Show>
+          </span>
+        </div>
         <Show when={props.music}>
           {(p) => (
             <>
@@ -495,6 +602,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
           </button>
         )}</Show>
       </div>
+      <div class="workbench-island-fold" ref={fold} aria-hidden="true" />
       <Show when={props.clipboard?.state.dragging}><div class="island-clipboard-drop">{clipboardLabels.drop}</div></Show>
       <Show when={open()}>
         {(selected) => (
@@ -502,218 +610,224 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
             id={panelID}
             ref={panel}
             class="workbench-island-popover"
+            data-guests={!guests.solo() || undefined}
             data-pane={selected() === "music" ? "music" : "sessions"}
             aria-label={needle() ? labels.search : label(selected())}
             onFocusIn={() => {
-              if (selected() !== "music") return
+              if (selected() !== "music" && selected() !== "approvals") return
               cancelClose()
-              pinned = "music"
+              pinned = selected()
             }}
           >
-            <Show when={selected() === "clipboard" && props.clipboard}>{(clipboard) => <IslandClipboardPanel clipboard={clipboard()} />}</Show>
-            <Show when={selected() === "approvals"}>
-              <div class="workbench-island-results">
-                <div class="workbench-island-list" data-collection="working">
-                  <For each={approvalSessions()}>
-                    {(approval) => (
-                      <div class="workbench-island-row" data-session-id={approval.sessionID}>
-                        <a href={approval.href} data-waiting="" onClick={() => close()}>
-                          <i aria-hidden="true" />
-                          <span class="workbench-island-entry">
-                            <strong>{sessionDisplayTitle(approval.title)}</strong>
-                            <small>
-                              <span data-slot="island-row-status">{t("desktop.notify.approval")}</span>
-                            </small>
-                          </span>
-                        </a>
-                      </div>
-                    )}
-                  </For>
-                </div>
-              </div>
+            <Show when={!guests.solo()}>
+              <IslandCompanions activity={activity()} egg={guests.egg()} />
             </Show>
-            <Show
-              when={selected() !== "music" && selected() !== "approvals" && selected() !== "clipboard" && props.sessions}
-              fallback={
-                <Show when={selected() !== "approvals" && selected() !== "clipboard"}>
-                  <Show
-                    when={selected() === "music" && props.music}
-                    fallback={
-                      <p class="workbench-island-message" role="status">
-                        {t(props.mode === "chat" ? "empty.chat" : "empty.code")}
-                      </p>
-                    }
-                  >
-                    {(p) => <MusicPanel player={p()} />}
-                  </Show>
-                </Show>
-              }
-            >
-              <label class="workbench-island-search">
-                <Icon name="magnifying-glass" size="small" />
-                <input
-                  type="search"
-                  ref={search}
-                  data-slot="island-search"
-                  autocomplete="off"
-                  aria-label={labels.search}
-                  placeholder={labels.search}
-                  aria-keyshortcuts={shortcutAria(binding())}
-                  value={query()}
-                  onFocus={() => {
-                    cancelClose()
-                    pinned = selected()
-                  }}
-                  onInput={(event) => setQuery(event.currentTarget.value)}
-                  onKeyDown={(event) => {
-                    if (isTypingKey(event)) return
-                    if (event.key === "ArrowDown" || (event.key === "Enter" && needle())) {
-                      event.preventDefault()
-                      const first = firstResult()
-                      if (event.key === "Enter") first?.click()
-                      else (first ?? firstPageAction())?.focus()
-                    }
-                  }}
-                />
-                <Show when={shortcut()}>{(keys) => <kbd aria-hidden="true">{keys()}</kbd>}</Show>
-              </label>
-              <div class="workbench-island-results">
-                <div class="workbench-island-list">
-                  <Show when={pendingRows().length}>
-                    <div data-collection="pending">
-                      <p class="workbench-island-group">{props.sessions?.pendingError?.() ? labels.listError : pendingLabel}</p>
-                      <For each={pendingRows()}>{(session) => (
-                        <div class="workbench-island-row" data-session-id={session.id}>
-                          <a href={workspaceHref(props.mode ?? "code", sessions().projectID, session.id)} onClick={() => close()}>
-                            <span class="workbench-island-entry"><strong>{sessionDisplayTitle(session.title)}</strong>
-                              <small data-slot="island-row-status">{props.sessions?.pendingError?.() ? labels.listError : pendingLabel}</small>
+            <div class="island-pane">
+              <Show when={selected() === "clipboard" && props.clipboard}>{(clipboard) => <IslandClipboardPanel clipboard={clipboard()} />}</Show>
+              <Show when={selected() === "approvals"}>
+                <div class="workbench-island-results">
+                  <div class="workbench-island-list" data-collection="working">
+                    <For each={approvalSessions()}>
+                      {(approval) => (
+                        <div class="workbench-island-row" data-session-id={approval.sessionID}>
+                          <a href={approval.href} data-waiting="" onClick={() => close()}>
+                            <i aria-hidden="true" />
+                            <span class="workbench-island-entry">
+                              <strong>{sessionDisplayTitle(approval.title)}</strong>
+                              <small>
+                                <span data-slot="island-row-status">{t("desktop.notify.approval")}</span>
+                              </small>
                             </span>
                           </a>
                         </div>
-                      )}</For>
-                      <Show when={props.sessions?.pendingError?.()}><button type="button" data-action="island-retry-pending" onClick={() => sessions().retryLive()}>{labels.retry}</button></Show>
+                      )}
+                    </For>
+                  </div>
+                </div>
+              </Show>
+              <Show
+                when={selected() !== "music" && selected() !== "approvals" && selected() !== "clipboard" && props.sessions}
+                fallback={
+                  <Show when={selected() !== "approvals" && selected() !== "clipboard"}>
+                    <Show
+                      when={selected() === "music" && props.music}
+                      fallback={
+                        <p class="workbench-island-message" role="status">
+                          {t(props.mode === "chat" ? "empty.chat" : "empty.code")}
+                        </p>
+                      }
+                    >
+                      {(p) => <MusicPanel player={p()} />}
+                    </Show>
+                  </Show>
+                }
+              >
+                <label class="workbench-island-search">
+                  <Icon name="magnifying-glass" size="small" />
+                  <input
+                    type="search"
+                    ref={search}
+                    data-slot="island-search"
+                    autocomplete="off"
+                    aria-label={labels.search}
+                    placeholder={labels.search}
+                    aria-keyshortcuts={shortcutAria(binding())}
+                    value={query()}
+                    onFocus={() => {
+                      cancelClose()
+                      pinned = selected()
+                    }}
+                    onInput={(event) => setQuery(event.currentTarget.value)}
+                    onKeyDown={(event) => {
+                      if (isTypingKey(event)) return
+                      if (event.key === "ArrowDown" || (event.key === "Enter" && needle())) {
+                        event.preventDefault()
+                        const first = firstResult()
+                        if (event.key === "Enter") first?.click()
+                        else (first ?? firstPageAction())?.focus()
+                      }
+                    }}
+                  />
+                  <Show when={shortcut()}>{(keys) => <kbd aria-hidden="true">{keys()}</kbd>}</Show>
+                </label>
+                <div class="workbench-island-results">
+                  <div class="workbench-island-list">
+                    <Show when={pendingRows().length}>
+                      <div data-collection="pending">
+                        <p class="workbench-island-group">{props.sessions?.pendingError?.() ? labels.listError : pendingLabel}</p>
+                        <For each={pendingRows()}>{(session) => (
+                          <div class="workbench-island-row" data-session-id={session.id}>
+                            <a href={workspaceHref(props.mode ?? "code", sessions().projectID, session.id)} onClick={() => close()}>
+                              <span class="workbench-island-entry"><strong>{sessionDisplayTitle(session.title)}</strong>
+                                <small data-slot="island-row-status">{props.sessions?.pendingError?.() ? labels.listError : pendingLabel}</small>
+                              </span>
+                            </a>
+                          </div>
+                        )}</For>
+                        <Show when={props.sessions?.pendingError?.()}><button type="button" data-action="island-retry-pending" onClick={() => sessions().retryLive()}>{labels.retry}</button></Show>
+                      </div>
+                    </Show>
+                    <Show when={needle() && pageGroups().length}>
+                      <p class="workbench-island-group">{pagingCopy.searching}</p>
+                    </Show>
+                    <For each={visibleGroups()}>
+                      {(group) => (
+                        <div data-collection={group}>
+                          <Show when={needle()}>
+                            <p class="workbench-island-group">{label(group)}</p>
+                          </Show>
+                          <For each={matches()[group]}>
+                            {(session) => {
+                              const reason = () => group === "working" && sessions().waitingLabel(session.id)
+                              const archived = group === "archived"
+                              const action = archived ? labels.restoreAction : labels.archiveAction
+                              const rowTip = createV2Tooltip({ label: () => sessionDisplayTitle(session.title) })
+                              return (
+                                <div class="workbench-island-row" data-session-id={session.id}>
+                                  <a
+                                    href={workspaceHref(props.mode ?? "code", sessions().projectID, session.id)}
+                                    aria-current={sessions().currentSessionID === session.id ? "page" : undefined}
+                                    data-waiting={reason() ? "" : undefined}
+                                    {...rowTip.trigger}
+                                    onClick={(event) => {
+                                      if (!event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) close()
+                                    }}
+                                  >
+                                    <i aria-hidden="true" />
+                                    <span class="workbench-island-entry">
+                                      <strong>{sessionDisplayTitle(session.title)}</strong>
+                                      <small>
+                                        <span data-slot="island-row-status">
+                                          {reason() ||
+                                            (group === "working"
+                                              ? sessions().runningLabel(session.id)
+                                              : sessionStamp(session))}
+                                        </span>
+                                        <Show when={session.time?.compacting}>
+                                          <span>{labels.compacting}</span>
+                                        </Show>
+                                        <Show
+                                          when={
+                                            session.summary && (session.summary.additions || session.summary.deletions)
+                                              ? session.summary
+                                              : undefined
+                                          }
+                                        >
+                                          {(diff) => (
+                                            <span
+                                              class="workbench-island-diff"
+                                              aria-label={labels.changedLines(diff().additions, diff().deletions)}
+                                            >
+                                              <span>+{diff().additions}</span>
+                                              <span>−{diff().deletions}</span>
+                                            </span>
+                                          )}
+                                        </Show>
+                                      </small>
+                                    </span>
+                                  </a>
+                                  <button
+                                    type="button"
+                                    class="workbench-island-action"
+                                    data-action={archived ? "island-restore" : "island-archive"}
+                                    aria-label={action + " · " + sessionDisplayTitle(session.title)}
+                                    disabled={sessions().busy(session.id)}
+                                    onClick={async (event) => {
+                                      const button = event.currentTarget
+                                      const from = selected()
+                                      await sessions().onToggle(session, archived)
+                                      if (
+                                        !button.isConnected &&
+                                        document.activeElement === document.body &&
+                                        open() === from
+                                      ) {
+                                        const next = firstResult() ?? search
+                                        next?.focus({ preventScroll: true })
+                                      }
+                                    }}
+                                  >
+                                    {action}
+                                  </button>
+                                  {rowTip.tooltip()}
+                                </div>
+                              )
+                            }}
+                          </For>
+                        </div>
+                      )}
+                    </For>
+                    <Show when={loading()}>
+                      <p class="workbench-island-message" role="status">
+                        {t("loading")}
+                      </p>
+                    </Show>
+                    <Show when={failed().length}>
+                      <p class="workbench-island-message" role="alert">
+                        {labels.listError}
+                        <button type="button" onClick={retry}>
+                          {labels.retry}
+                        </button>
+                      </p>
+                    </Show>
+                    <Show when={!loading() && !failed().length && !visibleGroups().length && !pendingRows().length}>
+                      <p class="workbench-island-message" role="status">
+                        {needle() ? labels.noMatches : selected() === "archived" ? labels.archivedEmpty : labels.emptyList}
+                      </p>
+                    </Show>
+                    <Show when={sessions().actionError}>
+                      <p class="workbench-island-message" role="alert">
+                        {labels.actionError}
+                      </p>
+                    </Show>
+                  </div>
+                  <Show when={pageGroups().length}>
+                    <div class="workbench-island-pages">
+                      <For each={pageGroups()}>{(group) => <PageAction group={group} />}</For>
                     </div>
                   </Show>
-                  <Show when={needle() && pageGroups().length}>
-                    <p class="workbench-island-group">{pagingCopy.searching}</p>
-                  </Show>
-                  <For each={visibleGroups()}>
-                    {(group) => (
-                      <div data-collection={group}>
-                        <Show when={needle()}>
-                          <p class="workbench-island-group">{label(group)}</p>
-                        </Show>
-                        <For each={matches()[group]}>
-                          {(session) => {
-                            const reason = () => group === "working" && sessions().waitingLabel(session.id)
-                            const archived = group === "archived"
-                            const action = archived ? labels.restoreAction : labels.archiveAction
-                            const rowTip = createV2Tooltip({ label: () => sessionDisplayTitle(session.title) })
-                            return (
-                              <div class="workbench-island-row" data-session-id={session.id}>
-                                <a
-                                  href={workspaceHref(props.mode ?? "code", sessions().projectID, session.id)}
-                                  aria-current={sessions().currentSessionID === session.id ? "page" : undefined}
-                                  data-waiting={reason() ? "" : undefined}
-                                  {...rowTip.trigger}
-                                  onClick={(event) => {
-                                    if (!event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) close()
-                                  }}
-                                >
-                                  <i aria-hidden="true" />
-                                  <span class="workbench-island-entry">
-                                    <strong>{sessionDisplayTitle(session.title)}</strong>
-                                    <small>
-                                      <span data-slot="island-row-status">
-                                        {reason() ||
-                                          (group === "working"
-                                            ? sessions().runningLabel(session.id)
-                                            : sessionStamp(session))}
-                                      </span>
-                                      <Show when={session.time?.compacting}>
-                                        <span>{labels.compacting}</span>
-                                      </Show>
-                                      <Show
-                                        when={
-                                          session.summary && (session.summary.additions || session.summary.deletions)
-                                            ? session.summary
-                                            : undefined
-                                        }
-                                      >
-                                        {(diff) => (
-                                          <span
-                                            class="workbench-island-diff"
-                                            aria-label={labels.changedLines(diff().additions, diff().deletions)}
-                                          >
-                                            <span>+{diff().additions}</span>
-                                            <span>−{diff().deletions}</span>
-                                          </span>
-                                        )}
-                                      </Show>
-                                    </small>
-                                  </span>
-                                </a>
-                                <button
-                                  type="button"
-                                  class="workbench-island-action"
-                                  data-action={archived ? "island-restore" : "island-archive"}
-                                  aria-label={action + " · " + sessionDisplayTitle(session.title)}
-                                  disabled={sessions().busy(session.id)}
-                                  onClick={async (event) => {
-                                    const button = event.currentTarget
-                                    const from = selected()
-                                    await sessions().onToggle(session, archived)
-                                    if (
-                                      !button.isConnected &&
-                                      document.activeElement === document.body &&
-                                      open() === from
-                                    ) {
-                                      const next = firstResult() ?? search
-                                      next?.focus({ preventScroll: true })
-                                    }
-                                  }}
-                                >
-                                  {action}
-                                </button>
-                                {rowTip.tooltip()}
-                              </div>
-                            )
-                          }}
-                        </For>
-                      </div>
-                    )}
-                  </For>
-                  <Show when={loading()}>
-                    <p class="workbench-island-message" role="status">
-                      {t("loading")}
-                    </p>
-                  </Show>
-                  <Show when={failed().length}>
-                    <p class="workbench-island-message" role="alert">
-                      {labels.listError}
-                      <button type="button" onClick={retry}>
-                        {labels.retry}
-                      </button>
-                    </p>
-                  </Show>
-                  <Show when={!loading() && !failed().length && !visibleGroups().length && !pendingRows().length}>
-                    <p class="workbench-island-message" role="status">
-                      {needle() ? labels.noMatches : selected() === "archived" ? labels.archivedEmpty : labels.emptyList}
-                    </p>
-                  </Show>
-                  <Show when={sessions().actionError}>
-                    <p class="workbench-island-message" role="alert">
-                      {labels.actionError}
-                    </p>
-                  </Show>
                 </div>
-                <Show when={pageGroups().length}>
-                  <div class="workbench-island-pages">
-                    <For each={pageGroups()}>{(group) => <PageAction group={group} />}</For>
-                  </div>
-                </Show>
-              </div>
-            </Show>
+              </Show>
+            </div>
           </section>
         )}
       </Show>

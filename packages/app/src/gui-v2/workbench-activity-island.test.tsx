@@ -4,6 +4,7 @@ import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import { ActivityIsland, type IslandSessions } from "./workbench-activity-island"
 import type { Collection } from "./workbench-home-data"
+import { createReaderActivity, ReaderActivityContext } from "./workspace-pet"
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -21,6 +22,38 @@ function session(index: number): Session {
     time: { created: 1, updated: 2 },
   } as Session
 }
+
+test("the portrait follows the current reader before opening the project list and clears stale poses", () => {
+  const [id, setID] = createSignal("a")
+  const [busy, setBusy] = createSignal(false)
+  const [reply, announce] = createSignal<Pick<Session, "title">>()
+  const reader = createReaderActivity(id)
+  const retire = reader.bind(() => ({ sessionID: "a", directory: "/proj", status: { type: busy() ? "busy" : "idle" } }))
+  dispose = render(() => (
+    <ReaderActivityContext.Provider value={reader}>
+      <ActivityIsland reply={reply()} />
+    </ReaderActivityContext.Provider>
+  ), document.body)
+  const pose = () => document.querySelector<HTMLElement>(".workbench-island .bean-duo")?.dataset.pose
+  expect(pose()).toBe("sleep")
+  setBusy(true)
+  expect(pose()).toBe("keys")
+  setID("b")
+  expect(pose()).toBe("sleep")
+  const disconnect = reader.bind(() => ({ sessionID: "b", directory: "/proj", permissions: [{ id: "p", permission: "edit" }] }))
+  retire()
+  expect(pose()).toBe("book")
+  disconnect()
+  announce({ title: "Finished task" })
+  expect(pose()).toBe("star")
+  expect(document.querySelector(".island-notice")?.textContent).toContain("Finished task")
+  document.querySelector<HTMLButtonElement>('[data-action="island-toggle"]')!.click()
+  expect(document.querySelector(".island-notice")?.textContent).toBe("")
+  document.querySelector<HTMLButtonElement>('[data-action="island-pat"]')!.click()
+  expect(pose()).toBe("hug")
+  document.querySelector<HTMLButtonElement>('[data-action="island-toggle"]')!.click()
+  expect(pose()).toBe("sleep")
+})
 
 test("local search shows explicit pagination, keeps focus through loading and retry, then returns to search", async () => {
   const [count, setCount] = createSignal(20)

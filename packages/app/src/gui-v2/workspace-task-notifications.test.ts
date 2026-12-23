@@ -72,6 +72,56 @@ test("desktop notices use the scoped session and ignore an approval answered whi
 const rootSession = { id: "ses_root" } as Session
 const childSession = { id: "ses_child", parentID: "ses_root" } as Session
 
+test("island completions respect settings and ignore child, failed, replayed and superseded turns", async () => {
+  const { source, emit } = soundSource()
+  const delayed = Promise.withResolvers<{ data: Session }>()
+  const reads: string[] = []
+  const replies: string[] = []
+  const client = {
+    session: {
+      get: async ({ sessionID }: { sessionID: string }) => {
+        reads.push(sessionID)
+        if (sessionID === "slow") return delayed.promise
+        if (sessionID === "archived") return { data: { id: sessionID, time: { archived: 1 } } }
+        return { data: sessionID === childSession.id ? childSession : rootSession }
+      },
+    },
+  } as unknown as OpencodeClient
+  const enabled = workspaceSettingsActions.notificationEnabled
+  const idle = (id: string, sessionID = rootSession.id) =>
+    emit({ type: "session.idle", id, properties: { sessionID } } as Event)
+  const busy = (sessionID: string) =>
+    emit({ type: "session.status", id: "status", properties: { sessionID, status: { type: "busy" } } } as Event)
+  const off = subscribeTaskNotifications(client, source, () => false, () => {}, {
+    asked() {}, replied() {}, reset() {}, sounds: () => false,
+    completed: (session) => replies.push(session.id),
+  })
+  try {
+    workspaceSettingsActions.notificationEnabled = () => false
+    idle("disabled")
+    expect(reads).toEqual([])
+    workspaceSettingsActions.notificationEnabled = (kind) => kind === "agent"
+    idle("child", childSession.id)
+    idle("archived", "archived")
+    emit({ type: "session.error", id: "error", properties: { sessionID: rootSession.id } } as Event)
+    idle("after-error")
+    expect(reads).not.toContain(rootSession.id)
+    idle("late", "slow")
+    busy("slow")
+    delayed.resolve({ data: { id: "slow" } as Session })
+    await Bun.sleep(0)
+    expect(replies).toEqual([])
+    busy(rootSession.id)
+    idle("finished")
+    idle("finished")
+    await Bun.sleep(0)
+    expect(replies).toEqual([rootSession.id])
+  } finally {
+    off()
+    workspaceSettingsActions.notificationEnabled = enabled
+  }
+})
+
 function soundClient() {
   return {
     session: {

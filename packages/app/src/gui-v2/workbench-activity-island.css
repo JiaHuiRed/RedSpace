@@ -3,13 +3,14 @@
   position: relative;
   isolation: isolate;
   z-index: 3;
+  min-width: 0;
   max-width: 100%;
   color: var(--v2-text-text-base);
 }
 .workbench-island-bar {
   position: relative;
   z-index: 1;
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 2px;
   padding: 4px 6px;
@@ -24,7 +25,7 @@
    Keep the themed surface underneath and avoid blur or animated paint. */
 @media (prefers-reduced-transparency: no-preference) {
   .workbench-island:not([data-open]) .workbench-island-bar,
-  .workbench-island .workbench-island-popover {
+  .workbench-island :is(.workbench-island-popover, .workbench-island-fold) {
     background-image:
       radial-gradient(48% 140% at 0% 0%, light-dark(#a8c4ff65, #a8c4ff24), transparent 95%),
       radial-gradient(47% 145% at 48% 110%, light-dark(#d6b0ff52, #d6b0ff21), transparent 95%),
@@ -57,8 +58,56 @@
   cursor: pointer;
 }
 .workbench-island-bar .island-seal {
+  flex: none;
+  width: 33px;
+  height: 29px;
   padding: 0;
   border-radius: 50%;
+}
+.island-seal :is(.bean-duo, .island-egg) {
+  width: 33px;
+  height: 33px;
+}
+/* 192px per pose covers the expanded 96px figure on a 2× display. */
+.workbench-island .bean-duo {
+  background-image: url("/pet/bean-duo-island.webp");
+}
+.island-egg {
+  object-fit: contain;
+}
+.island-center {
+  position: relative;
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+}
+.island-notice {
+  position: absolute;
+  inset: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: var(--v2-type-secondary);
+  white-space: nowrap;
+  pointer-events: none;
+  overflow: hidden;
+  display: none;
+}
+/* Keep timed lyrics and the session buttons mounted. Hover and keyboard focus
+   always reveal the real controls, even if a notice arrives under the cursor. */
+.workbench-island[data-notice]:not([data-open], :hover, :has(.island-center :focus-visible)) .island-notice {
+  display: flex;
+}
+.workbench-island[data-notice]:not([data-open], :hover, :has(.island-center :focus-visible)) .island-center > button {
+  opacity: 0;
+}
+.island-notice b {
+  color: var(--v2-state-fg-success);
+}
+.island-notice span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .workbench-island-bar .island-seal[aria-expanded="true"] {
   background: transparent;
@@ -73,6 +122,16 @@
 .workbench-island-bar button[data-pending] b {
   color: var(--v2-state-fg-warning);
 }
+.workbench-island-bar [data-island-tab] > [data-component="icon"] {
+  display: none;
+}
+.island-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.island-center button {
+  min-width: 0;
+}
 .workbench-island-bar button[aria-expanded="true"] {
   background: var(--v2-overlay-simple-overlay-pressed);
   color: var(--v2-text-text-base);
@@ -86,7 +145,8 @@
   background: transparent;
   box-shadow: none;
 }
-.workbench-island-popover {
+.workbench-island-popover,
+.workbench-island-fold {
   position: absolute;
   inset: 0 auto auto 0;
   width: max(100%, min(400px, calc(100vw - 20px)));
@@ -97,7 +157,69 @@
   background: var(--v2-surface-panel);
   color: var(--v2-text-text-base);
   box-shadow: var(--v2-elevation-floating);
-  transform-origin: 20px 16px;
+  transform-origin: center top;
+}
+.workbench-island-fold {
+  visibility: hidden;
+  pointer-events: none;
+}
+.workbench-island-popover {
+  max-height: calc(100dvh - 88px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.workbench-island-popover[data-guests] {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 8px;
+  width: max(100%, min(502px, calc(100vw - 20px)));
+}
+.island-pane {
+  min-width: 0;
+}
+.workbench-island[data-open="approvals"] .island-pane {
+  align-self: center;
+}
+.island-companions {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-self: center;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  border: 0;
+  background: none;
+  padding: 4px;
+  border-radius: var(--v2-radius-card);
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.island-portrait {
+  display: block;
+  width: 96px;
+  height: 96px;
+}
+.island-portrait .island-egg {
+  width: 100%;
+  height: 100%;
+}
+.island-companion-caption {
+  display: grid;
+  align-content: center;
+  min-height: 2.8em;
+  font-size: var(--v2-type-secondary);
+  line-height: 1.4;
+}
+.island-companion-caption b {
+  font-weight: 600;
+  color: var(--v2-text-text-base);
+}
+.island-companions[data-speaker] {
+  color: var(--v2-text-text-base);
 }
 .workbench-island-popover[data-pane="sessions"] {
   padding-top: 39px;
@@ -286,16 +408,37 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .workbench-island-popover {
-    animation: workbench-island-open 170ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    animation: workbench-island-open 325ms cubic-bezier(.21,.9,.27,1.11);
+  }
+  .workbench-island-popover > * {
+    animation: island-reveal 155ms 105ms ease-out backwards;
+  }
+  .island-notice {
+    animation: island-reveal 170ms ease-out;
+  }
+  .island-portrait, .island-seal .bean-duo {
+    transition: transform 220ms cubic-bezier(.2,.8,.25,1.35);
+    transform-origin: center bottom;
+  }
+  .island-companions:hover .island-portrait, .island-seal:hover .bean-duo {
+    transform: scale(1.06) rotate(-3deg);
+  }
+  .island-companions:active .island-portrait, .island-seal:active .bean-duo {
+    transform: scale(1.04,.89);
+  }
+  .island-companions[data-speaker="bean"] .island-portrait {
+    transform: rotate(4deg);
   }
   @keyframes workbench-island-open {
     from {
-      opacity: 0;
-      transform: scale(0.94, 0.87);
+      transform: scale(.7,.18);
+      border-radius: 34px;
     }
-    to {
-      opacity: 1;
-      transform: none;
+  }
+  @keyframes island-reveal {
+    from {
+      opacity: 0;
+      translate: 0 -5px;
     }
   }
 }
@@ -309,16 +452,18 @@
 .gui-v2-header:has(.workbench-island) .gui-v2-header-end {
   justify-self: end;
 }
-.gui-v2-header .workbench-island-popover {
+.gui-v2-header :is(.workbench-island-popover, .workbench-island-fold) {
   inset-inline-start: 50%;
   translate: -50% 0;
-  transform-origin: center 16px;
+}
+.gui-v2-header:has(.workbench-island[data-open]) {
+  z-index: 9;
 }
 .workbench-island-row a[aria-current="page"] strong {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-@media (max-width: 590px) {
+@media (max-width: 820px) {
   .gui-v2-header:has(.workbench-island) {
     grid-template-columns: 1fr auto;
     gap: 4px;
@@ -330,5 +475,52 @@
   .workbench-island {
     justify-self: center;
     grid-column: 1 / -1;
+  }
+}
+@media (max-width: 490px) {
+  .workbench-island-popover[data-guests] {
+    display: block;
+  }
+  .island-companions {
+    position: static;
+    width: 100%;
+    flex-direction: row;
+    gap: 12px;
+  }
+  .island-portrait {
+    width: 48px;
+    height: 48px;
+  }
+  .workbench-island-bar button {
+    padding-inline: 5px;
+    gap: 3px;
+  }
+}
+/* Keep independent hit targets when a long approval label joins the strip. */
+@media (max-width: 590px) {
+  .workbench-island-bar [data-island-tab="approvals"] > [data-component="icon"] {
+    display: flex;
+    color: var(--v2-state-fg-warning);
+  }
+  .workbench-island-bar [data-island-tab="approvals"] .island-tab-label {
+    display: none;
+  }
+}
+@media (max-width: 440px) {
+  .workbench-island-bar .island-center [data-island-tab] > [data-component="icon"] {
+    display: flex;
+  }
+  .island-center .island-tab-label {
+    display: none;
+  }
+  .workbench-island-bar [data-island-tab] {
+    min-width: 30px;
+    padding-inline: 4px;
+  }
+  .workbench-island-bar button b:empty {
+    display: none;
+  }
+  .workbench-island-bar button b {
+    font-size: 12px;
   }
 }

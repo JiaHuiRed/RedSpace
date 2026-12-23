@@ -172,7 +172,7 @@ test.describe("smoke: session timeline", () => {
     await expect(row.locator('[data-action="version-prev"]')).toBeEnabled()
   })
 
-  test("requests visible tool thumbnails and opens originals on click", async ({ page }) => {
+  test("a read thumbnail opens a zoomable original without moving the transcript", async ({ page }, info) => {
     const source = fixture.messages[fixture.sourceID].at(-1)!
     const partID = "prt_smoke_image_attachment"
     const filename = "Captured screenshot"
@@ -209,12 +209,28 @@ test.describe("smoke: session timeline", () => {
       },
     })
     const requests: (string | null)[] = []
-    const png = Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=",
-      "base64",
-    )
+    // A contact sheet like the multi-frame captures inspected by the read tool.
+    const [thumbnailPNG, originalPNG] = await page.evaluate(() => [0.25, 1].map((scale) => {
+      const canvas = document.createElement("canvas")
+      canvas.width = 1920 * scale
+      canvas.height = 2160 * scale
+      const context = canvas.getContext("2d")!
+      context.scale(scale, scale)
+      context.font = "64px monospace"
+      for (let n = 0; n < 8; n++) {
+        const x = 960 * (n % 2)
+        const y = 540 * Math.floor(n / 2)
+        context.fillStyle = n % 3 ? "#195954" : "#204357"
+        context.fillRect(x, y, 960, 540)
+        context.fillStyle = "#fff"
+        context.fillText("Frame " + (n + 1), x + 40, y + 96)
+      }
+      return canvas.toDataURL().split(",")[1]!
+    }))
     await page.route(new RegExp(`/part/${partID}/attachment/0(?:\\?|$)`), async (route) => {
-      requests.push(new URL(route.request().url()).searchParams.get("variant"))
+      const variant = new URL(route.request().url()).searchParams.get("variant")
+      requests.push(variant)
+      const png = Buffer.from(variant ? thumbnailPNG! : originalPNG!, "base64")
       await route.fulfill({ body: png, contentType: "image/png", headers: { "access-control-allow-origin": "*" } })
     })
     await openSource(page)
@@ -224,15 +240,58 @@ test.describe("smoke: session timeline", () => {
     await expect(file).toBeVisible()
     expect(requests).toEqual([])
     await file.locator('[data-action="preview-attachment"]').click()
-    const image = file.getByRole("img", { name: filename })
+    const image = file.locator('[data-slot="attachment-preview"]')
     await expect(image).toHaveAttribute("src", /^blob:/)
-    await expect(image).toHaveJSProperty("naturalWidth", 1)
+    await expect(image).toHaveJSProperty("naturalWidth", 480)
     const thumbnail = await image.getAttribute("src")
     expect(requests).toEqual(["thumbnail"])
-    await file.locator('[data-action="original-attachment"]').click()
-    await expect(image).not.toHaveAttribute("src", thumbnail!)
-    await expect(image).toHaveAttribute("src", /^blob:/)
-    await expect(image).toHaveJSProperty("naturalWidth", 1)
+    await image.scrollIntoViewIfNeeded()
+    const scroll = () => tool.evaluate((el) => [
+      el.closest('[data-slot="viewport"]')!.scrollTop,
+      el.querySelector(".session-reader-fold-body")!.scrollTop,
+    ])
+    const before = await scroll()
+    await image.click()
+    const dialog = page.getByRole("dialog", { name: filename })
+    const original = dialog.locator("img")
+    await expect(original).toHaveJSProperty("naturalWidth", 1920)
+    expect(requests).toEqual(["thumbnail", null])
+    const box = async () => (await original.boundingBox())!
+    await expect.poll(async () => (await box()).height).toBeGreaterThan(320)
+    const fitted = await box()
+    expect(fitted.height).toBeLessThan(page.viewportSize()!.height)
+    if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("image-fit.png") })
+
+    await dialog.locator('[data-action="image-actual"]').click()
+    expect((await box()).width).toBeCloseTo(1920, 1)
+    const center = await dialog.locator(".image-dialog-stage").boundingBox()
+    const x = center!.x + center!.width * 0.6
+    const y = center!.y + center!.height * 0.4
+    const actual = await box()
+    await page.mouse.move(x, y)
+    await page.mouse.wheel(0, -100)
+    await expect.poll(async () => (await box()).width).toBeGreaterThan(actual.width)
+    const zoomed = await box()
+    expect((x - zoomed.x) / zoomed.width).toBeCloseTo((x - actual.x) / actual.width, 3)
+    expect((y - zoomed.y) / zoomed.height).toBeCloseTo((y - actual.y) / actual.height, 3)
+    await page.mouse.down()
+    await page.mouse.move(x - 80, y + 100, { steps: 4 })
+    await page.mouse.up()
+    expect((await box()).x).toBeCloseTo(zoomed.x - 80, 0)
+    expect((await box()).y).toBeCloseTo(zoomed.y + 100, 0)
+    await dialog.locator('[data-action="image-fit"]').click()
+    expect((await box()).height).toBeCloseTo(fitted.height, 0)
+    await original.dblclick()
+    expect((await box()).width).toBeCloseTo(1920, 1)
+    await dialog.locator('[data-action="zoom-in"]').click()
+    await expect(dialog.locator('[data-slot="image-scale"]')).toHaveText("125%")
+    await dialog.locator('[data-action="zoom-out"]').click()
+    await expect(dialog.locator('[data-slot="image-scale"]')).toHaveText("100%")
+    await page.keyboard.press("Escape")
+    await expect(dialog).toHaveCount(0)
+    await expect(file.locator('[data-action="enlarge-attachment"]')).toBeFocused()
+    await expect(image).toHaveAttribute("src", thumbnail!)
+    expect(await scroll()).toEqual(before)
     expect(requests).toEqual(["thumbnail", null])
   })
 

@@ -1,4 +1,5 @@
 import { SessionConfirm } from "./session-confirm"
+import { ImageDialog } from "./image-dialog"
 import { errorDetail } from "./session-error"
 import { DOCUMENT_REFERENCE_MIME, documentReferenceKind } from "@redcode-ai/core/util/document-reference"
 import { readCommentPart } from "@/utils/comment-note"
@@ -41,7 +42,7 @@ const local = {
     preview: "Preview",
     previewLoading: "Loading preview…",
     original: "View original",
-    originalFailed: "Could not load the original image.",
+    enlarge: "Enlarge image",
     previewFailed: "Preview unavailable.",
     run: (name: string) => `Run “${name}”?`,
     trust: "Only run software you trust.",
@@ -65,7 +66,7 @@ const local = {
     preview: "预览",
     previewLoading: "正在加载预览…",
     original: "查看原图",
-    originalFailed: "原图加载失败。",
+    enlarge: "放大图片",
     previewFailed: "无法加载预览。",
     run: (name: string) => `要运行“${name}”吗？`,
     trust: "请只运行你信任的程序。",
@@ -362,54 +363,30 @@ function AttachmentReference(props: {
   const available = () => (props.tool ? source() === "tool" : source() === "data")
   const [state, setState] = createSignal<"idle" | "loading" | "ready" | "failed">("idle")
   const [src, setSrc] = createSignal<string>()
-  const [original, setOriginal] = createSignal<"idle" | "loading" | "ready" | "failed">("idle")
+  const [enlarged, setEnlarged] = createSignal(false)
   let objectUrl: string | undefined
-  // 一次只认领一个在途请求：关闭/卸载即作废，迟到的响应不得再建 Blob URL 或改状态。
   let controller: AbortController | undefined
-  let generation = 0
-  let disposed = false
 
   function close() {
-    generation++
+    setEnlarged(false)
     controller?.abort()
     controller = undefined
     if (objectUrl !== undefined && typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(objectUrl)
     objectUrl = undefined
     setSrc(undefined)
     setState("idle")
-    setOriginal("idle")
   }
 
-  onCleanup(() => {
-    disposed = true
-    close()
-  })
+  onCleanup(close)
 
   // A pair is mounted only once the user explicitly opens the screenshots.
   onMount(() => {
-    if (props.screen && available()) void load(false)
+    if (props.screen && available()) void toggle()
   })
 
-  async function toggle() {
-    if (!available()) return
-    if (state() === "loading") return close()
-    if (state() === "ready") return close()
-    if (!props.tool) {
-      setSrc(props.file.url)
-      setState("ready")
-      return
-    }
-    await load(false)
-  }
-
-  async function load(full: boolean) {
+  async function readImage(signal: AbortSignal, variant?: "thumbnail") {
     const tool = props.tool
-    if (!tool || controller) return
-    const current = ++generation
-    const pending = new AbortController()
-    controller = pending
-    if (full) setOriginal("loading")
-    else setState("loading")
+    if (!tool || !available()) return
     const result = await props.client.session
       .toolAttachment(
         {
@@ -418,26 +395,35 @@ function AttachmentReference(props: {
           partID: tool.partID,
           index: String(tool.index),
           directory: props.directory,
-          ...(full ? {} : { variant: "thumbnail" as const }),
+          ...(variant ? { variant } : {}),
         },
-        { throwOnError: false, signal: pending.signal },
+        { throwOnError: false, signal },
       )
       // 网络拒绝与“没有可用数据”同路：落到 failed，可一步重试。
       .catch(() => undefined)
-    // 关闭、卸载或已被下一次点击接管：丢弃这次响应，不做任何副作用。
-    if (disposed || current !== generation) return
-    controller = undefined
     const data = result?.data
-    const url =
-      data instanceof Blob && data.type.startsWith("image/") && typeof URL.createObjectURL === "function"
-        ? URL.createObjectURL(data)
-        : undefined
-    if (!url) return full ? setOriginal("failed") : setState("failed")
-    if (objectUrl) URL.revokeObjectURL(objectUrl)
-    objectUrl = url
-    setSrc(url)
-    if (full) setOriginal("ready")
-    else setState("ready")
+    return data instanceof Blob && data.type.startsWith("image/") ? data : undefined
+  }
+
+  // 这里只持有缩略图。大图随对话框释放，避免撑开工具记录或改变阅读位置。
+  async function toggle() {
+    if (!available()) return
+    if (state() === "loading" || state() === "ready") return close()
+    if (!props.tool) {
+      setSrc(props.file.url)
+      setState("ready")
+      return
+    }
+    const pending = new AbortController()
+    controller = pending
+    setState("loading")
+    const data = await readImage(pending.signal, "thumbnail")
+    if (pending.signal.aborted) return
+    controller = undefined
+    if (!data || typeof URL.createObjectURL !== "function") return setState("failed")
+    objectUrl = URL.createObjectURL(data)
+    setSrc(objectUrl)
+    setState("ready")
   }
 
   return (
@@ -461,15 +447,15 @@ function AttachmentReference(props: {
             {state() === "loading" ? text("previewLoading") : text("preview")}
           </button>
         </Show>
-        <Show when={props.tool && state() === "ready" && original() !== "ready"}>
+        <Show when={props.tool && state() === "ready"}>
           <button
             type="button"
             class="session-content-attachment-toggle"
             data-action="original-attachment"
-            disabled={original() === "loading"}
-            onClick={() => void load(true)}
+            aria-haspopup="dialog"
+            onClick={() => setEnlarged(true)}
           >
-            {original() === "loading" ? text("previewLoading") : text("original")}
+            {text("original")}
           </button>
         </Show>
       </span>
@@ -478,14 +464,16 @@ function AttachmentReference(props: {
           {text("previewFailed")}
         </span>
       </Show>
-      <Show when={original() === "failed"}>
-        <span class="session-content-attachment-error" role="status">
-          {text("originalFailed")}
-        </span>
-      </Show>
       <Show when={src()}>
         {(url) => (
-          <span class="session-content-image-frame">
+          <button
+            type="button"
+            class="session-content-image-frame"
+            data-action="enlarge-attachment"
+            aria-haspopup="dialog"
+            aria-label={text("enlarge") + " · " + label()}
+            onClick={() => setEnlarged(true)}
+          >
             <img
               class="session-content-attachment-image"
               data-slot="attachment-preview"
@@ -508,7 +496,18 @@ function AttachmentReference(props: {
                 />
               )}
             </Show>
-          </span>
+          </button>
+        )}
+      </Show>
+      <Show when={enlarged() && src()}>
+        {(url) => (
+          <ImageDialog
+            src={url()}
+            filename={label()}
+            original={props.tool ? readImage : undefined}
+            target={props.screen?.target}
+            onClose={() => setEnlarged(false)}
+          />
         )}
       </Show>
     </span>
