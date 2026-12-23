@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">
+  <defs>
+    <linearGradient id="limestone" x2=".35" y2="1">
+      <stop stop-color="#ffe5b6"/><stop offset=".45" stop-color="#fff5da"/><stop offset="1" stop-color="#edbd8b"/>
+    </linearGradient>
+    <linearGradient id="side" x2=".8" y2=".15">
+      <stop stop-color="#d9aa73"/><stop offset=".55" stop-color="#a27052"/><stop offset="1" stop-color="#775046"/>
+    </linearGradient>
+    <linearGradient id="pad" x2="0" y2="1">
+      <stop stop-color="#a94b25"/><stop offset="1" stop-color="#ec852d"/>
+    </linearGradient>
+    <g id="paw" fill="url(#pad)" stroke="#9e4524" stroke-width="1.4">
+      <path d="M-12 9C-14 5-8 3-6 0Q0-7 6 0C9 4 14 5 12 9C10 14 4 10 0 11C-4 10-10 14-12 9Z"/>
+      <ellipse cx="-14" cy="-3" rx="3.8" ry="5" transform="rotate(-38 -14 -3)"/>
+      <ellipse cx="-5" cy="-10" rx="4" ry="5.3" transform="rotate(-14 -5 -10)"/>
+      <ellipse cx="5" cy="-10" rx="4" ry="5.3" transform="rotate(14 5 -10)"/>
+      <ellipse cx="14" cy="-3" rx="3.8" ry="5" transform="rotate(38 14 -3)"/>
+    </g>
+    <path id="near" d="M3 77 14 65Q21 60 46 59L72 63 86 73Q90 80 76 84L54 89 40 87 32 90 11 86Z"/>
+    <path id="mid" d="M64 46Q66 39 86 34L105 32 127 36 136 43 133 49 115 56 88 58 69 54Z"/>
+    <path id="far" d="M130 16 143 6 165 2 186 5 197 12 195 19 179 23 160 22 148 25 133 22Z"/>
+  </defs>
+  <g stroke-linejoin="round">
+    <g fill="url(#side)" stroke="#7e543a" stroke-width="2.5">
+      <use href="#far" y="5"/><use href="#mid" y="6"/><use href="#near" y="7"/>
+    </g>
+    <path fill="#d8a478" d="M3 77 7 85 3 84ZM12 83 15 94 29 96 34 88ZM41 85 46 95 53 96 58 86ZM69 48 73 60 83 62 81 54ZM131 16 135 27 147 29 150 21Z"/>
+    <g fill="url(#limestone)" stroke="#a77449" stroke-width="2">
+      <use href="#far"/><use href="#mid"/><use href="#near"/>
+    </g>
+    <path fill="#dcab78" opacity=".55" d="M14 78 26 80 25 84 17 82ZM55 64 68 65 74 70 65 69ZM73 46 84 39 85 43ZM112 53 120 48 129 48 124 51ZM136 16 147 13 145 18ZM181 10 189 11 193 16Z"/>
+    <path fill="none" stroke="#fffbe1" stroke-width="3" stroke-linecap="round" d="M9 76 18 67 32 64M15 84 31 87 38 85M71 44 84 38 98 36M143 10 161 5M165 20 178 21"/>
+    <use href="#paw" transform="translate(163 14) scale(.78 .6) rotate(19)"/>
+    <use href="#paw" transform="translate(100 46) scale(.94 .75) rotate(41)"/>
+    <use href="#paw" transform="translate(45 75) scale(1.14 .94) rotate(23)"/>
+  </g>
+</svg>

@@ -1855,7 +1855,7 @@ export const layer = Layer.effect(
                 text: OutputLoss.notice(),
               })
             }
-            if (
+            const delivered =
               lastAssistant.parentID === lastUser.id &&
               lastAssistant.finish === "stop" &&
               lastAssistant.time.completed &&
@@ -1863,13 +1863,12 @@ export const layer = Layer.effect(
               !lastAssistant.summary &&
               hasVisibleText &&
               !outputLoss
-            ) {
-              if (ownership.commitment?.userID === lastUser.id) yield* settleCommitment(ownership, Date.now())
-              baby?.finish()
-            }
+            if (delivered && ownership.commitment?.userID === lastUser.id) yield* settleCommitment(ownership, Date.now())
+            const freshSession = yield* sessions.get(sessionID).pipe(Effect.orDie)
+            if (delivered) baby?.finish(lastAssistant, freshSession.tokens)
             const lastUserMsg = msgs.findLast((msg) => msg.info.id === lastUser.id)
             yield* extractCommitments({
-              session: yield* sessions.get(sessionID).pipe(Effect.orDie),
+              session: freshSession,
               user: lastUser,
               userText: (lastUserMsg?.parts ?? [])
                 .flatMap((part) => (part.type === "text" && !part.synthetic ? [part.text] : []))

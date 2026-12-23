@@ -2652,17 +2652,32 @@ it.instance("Token Baby settles reported output only once in the parent session"
     yield* llm.text("Ready.", { usage: { input: 50000, output: 725 } })
     yield* send(chat.id)
     expect(store.read()?.warmth).toBe(725)
+    expect(store.read()?.last).toMatchObject({
+      output: 725,
+      tools: 0,
+      context: 50000,
+      limit: 100000,
+      total: 50725,
+    })
     const child = yield* (yield* Session.Service).create({ parentID: chat.id, title: "A child" })
     yield* llm.text("Child done.", { usage: { input: 1, output: 900 } })
     yield* send(child.id)
     expect(store.read()?.warmth).toBe(725)
+    yield* llm.push(
+      reply().tool("read", { filePath: path.join(dir, "redcode.json") }).usage({ input: 80, output: 4200 }),
+    )
     yield* llm.text("A longer reply.", { usage: { input: 12, output: 5400 } })
     yield* send(chat.id)
     expect(store.read()?.warmth).toBe(4725)
+    const latest = store.read()
+    expect(latest?.last).toMatchObject({
+      activity: "searching", output: 9600, tools: 1, context: 12, limit: 100000, total: 60417,
+    })
     yield* llm.text("Unmarked automatic input.", { usage: { input: 20, output: 1200 } })
     yield* send(chat.id, false)
     expect(store.read()?.warmth).toBe(4725)
-    expect((yield* llm.hits).length).toBe(4)
+    expect(store.read()).toEqual(latest)
+    expect((yield* llm.hits).length).toBe(5)
     expect(JSON.stringify(yield* llm.inputs)).not.toContain("赤豆")
   }),
 )

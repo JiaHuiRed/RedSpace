@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 130 200">
+  <defs>
+    <linearGradient id="plank" x2=".18" y2="1">
+      <stop stop-color="#ffbd76"/><stop offset=".58" stop-color="#fc7150"/><stop offset="1" stop-color="#da3b2b"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#db4931"/><stop offset="1" stop-color="#8d2423"/>
+    </linearGradient>
+    <pattern id="twine" width="8" height="10" patternUnits="userSpaceOnUse">
+      <rect width="8" height="10" fill="#edb764"/>
+      <path d="M0 5 8 0V4L0 9Z" fill="#ffeda0"/>
+      <path d="M0 9 8 4" stroke="#a5642c" stroke-width="2"/>
+    </pattern>
+    <g id="rope" stroke="#713c22" stroke-width="2">
+      <rect x="-4" y="-3" width="8" height="174" rx="3" fill="url(#twine)"/>
+      <path fill="none" stroke="#fff7cf" opacity=".62" d="M-2 0V166"/>
+      <path fill="#df8b39" d="M-6 157Q-9 150-2 149Q8 146 6 153Q10 155 6 159Q8 166-1 166Q-10 166-6 157Z"/>
+      <path fill="none" stroke="#88401a" d="M-6 157Q-1 153 6 153M-6 162Q-1 159 6 159"/>
+      <path stroke="#ffe399" d="M-4 153 1 151M-4 158 2 156"/>
+    </g>
+    <g id="sprig" stroke-linejoin="round">
+      <path d="M2 26C-17 10 15 7 0-14" fill="none" stroke="#526323" stroke-width="2.5"/>
+      <path d="M4-4Q-1-17 15-20Q17-7 4-4ZM-2 13Q-15 11-15-2Q-2-3-2 13ZM-4 19Q2 7 15 12Q10 24-4 19Z" fill="#8baa32" stroke="#48581d" stroke-width="1.6"/>
+      <path d="M4-4 13-18Q3-15 4-4M-2 13-13 0Q-4 1-2 13M-4 19 13 13Q2 9-4 19" fill="#daed64"/>
+      <path d="M0-6C-7-13-12-3-7 0C-15 6-5 11-2 7C1 15 9 10 6 5C15 5 13-5 7-4C10-11 1-12 0-6Z" fill="#ffdbca" stroke="#a95338" stroke-width="1.6"/>
+      <circle r="4" fill="#ffbb1f" stroke="#d77721"/>
+      <circle cx="-1" cy="-1" r="1.6" fill="#fffbc0"/>
+    </g>
+  </defs>
+  <g stroke="#682e21" stroke-linejoin="round" stroke-width="2.6">
+    <path fill="url(#edge)" d="M3 176H127V189Q127 195 120 195Q63 199 9 195Q3 195 3 190Z"/>
+    <path fill="url(#plank)" d="M3 176 10 160Q11 157 16 157H114Q119 157 120 160L127 176Q128 180 122 180Q64 183 8 180Q2 180 3 176Z"/>
+  </g>
+  <g fill="none" stroke-linecap="round">
+    <path d="M6 176 13 161H109M10 178Q61 181 115 178" stroke="#ffd28b" stroke-width="2.5"/>
+    <path d="M32 167Q52 165 66 168T98 167M38 174Q54 171 75 174M13 187Q35 186 49 189T82 188M89 187H118" stroke="#a33026" stroke-width="1.6" opacity=".68"/>
+    <path d="M14 184 42 185M56 192Q74 192 84 190M92 184 118 183" stroke="#f5794e" stroke-width="1.5"/>
+  </g>
+  <g fill="#762b20">
+    <ellipse cx="18" cy="170" rx="8" ry="4"/><ellipse cx="112" cy="170" rx="8" ry="4"/>
+  </g>
+  <use href="#rope" x="18"/><use href="#rope" x="112"/>
+  <use href="#sprig" x="18" y="57"/>
+  <use href="#sprig" transform="translate(112 101) scale(-1 1)"/>
+</svg>

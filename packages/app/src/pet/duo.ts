@@ -1,15 +1,16 @@
 import type { PetDisplay } from "@redcode-ai/ui/pet-state"
 import { firstWords, replies, type BabyDisplay } from "@redcode-ai/ui/token-baby"
+import { workFacts } from "./work-report"
 
 // Indexes are row-major in the 3×3 transparent sheet. No dialogue is obtained
 // from a session. A silent beat deliberately has no speech bubble.
 export const poses = ["pats", "hug", "sleep", "keys", "book", "cup", "ribbon", "star", "cake"] as const
 export type Pose = (typeof poses)[number]
-export type Beat = { pose: Pose; who?: "赤" | "赤豆"; line?: string }
+export type Beat = { pose: Pose; who?: "赤" | "赤豆" | "一起"; line?: string }
 const chi = (pose: Pose, line: string): Beat => ({ pose, who: "赤", line })
 const bean = (pose: Pose, line: string): Beat => ({ pose, who: "赤豆", line })
 const still = (pose: Pose): Beat => ({ pose })
-export const chapters = ["小日子", "一起工作", "调皮捣蛋", "悄悄话", "纪念日"] as const
+export const chapters = ["小日子", "一起工作", "调皮捣蛋", "悄悄话", "纪念日", "赤豆邮局"] as const
 type Category = (typeof chapters)[number]
 export type Episode = { id: string; chapter: Category; title: string; bond: number; beats: Beat[] }
 function play(id: string, chapter: Category, title: string, bond: number, ...beats: Beat[]): Episode {
@@ -242,7 +243,115 @@ export const episodes = [
     chi("cup", "那次我输了一杯咖啡。"),
     bean("hug", "今年换我请你。"),
   ),
+
+  play(
+    "post",
+    "赤豆邮局",
+    "寄给下次见面",
+    8,
+    bean("book", "姐姐，怎么寄信呀？"),
+    chi("book", "写上收信人的名字。"),
+    bean("book", "那我要寄给明天的他。"),
+    chi("pats", "万一他明天没来呢？"),
+    bean("book", "那就把「明天」划掉。"),
+    bean("hug", "改成「下次见面」。"),
+  ),
+  play(
+    "return",
+    "赤豆邮局",
+    "回车键门铃",
+    16,
+    chi("keys", "你把我的回车键安门上了？"),
+    bean("keys", "它上面写着 Return 呀。"),
+    chi("pats", "所以呢？"),
+    bean("hug", "他一按，我们就知道他回来啦。"),
+  ),
+  play(
+    "stamp",
+    "赤豆邮局",
+    "缓存邮票",
+    8,
+    chi("book", "这封信，开头跟上封一样。"),
+    bean("pats", "那就盖一枚「缓存命中」！"),
+    chi("book", "慢着，得等供应商报数。"),
+    bean("pats", "那我先盖个「我读过」！"),
+  ),
+  play(
+    "windmill",
+    "赤豆邮局",
+    "从哪一秒开始",
+    16,
+    bean("ribbon", "我负责拿风车测 TPS！"),
+    chi("keys", "那你怎么还不转？"),
+    bean("book", "还在等第一个分片呀。"),
+    chi("keys", "来了！"),
+    bean("ribbon", "呼——耳朵也跟着转啦！"),
+  ),
+  play(
+    "garden",
+    "赤豆邮局",
+    "会开花的信",
+    30,
+    chi("book", "信封里怎么全是土？"),
+    bean("pats", "我想寄一座花园给他。"),
+    chi("cup", "那咱们先把种子种下。"),
+    bean("book", "信里写什么呀？"),
+    chi("hug", "请到窗台上收信。"),
+  ),
+  play(
+    "swing",
+    "赤豆邮局",
+    "秋千的里程表",
+    30,
+    bean("book", "累计用量比窗口还大，怎么装下的？"),
+    chi("pats", "秋千摆了一百趟，荡出去多远？"),
+    bean("ribbon", "加起来，可以到山那头！"),
+    chi("pats", "那你现在在哪儿？"),
+    bean("hug", "还在你怀里。"),
+  ),
+  play(
+    "secret",
+    "赤豆邮局",
+    "秘密收藏",
+    60,
+    chi("book", "这盒子里，怎么全是信封？"),
+    bean("book", "信都寄出去啦。"),
+    chi("pats", "那这些是……"),
+    bean("book", "你写歪了，换下来的那些呀。"),
+    bean("hug", "我舍不得扔你写的「赤豆」。"),
+  ),
+  play(
+    "nightmail",
+    "赤豆邮局",
+    "上下文折叠术",
+    60,
+    chi("book", "压缩上下文，你留了哪几行？"),
+    bean("book", "目标，进度，还有没验完的。"),
+    chi("hug", "最后这行「晚安」呢？"),
+    bean("sleep", "那是……给你的。"),
+    still("sleep"),
+  ),
+  play(
+    "home",
+    "纪念日",
+    "我们家",
+    100,
+    bean("pats", "姐姐，我们什么时候搬家呀？"),
+    chi("pats", "搬去哪儿？"),
+    bean("book", "不知道。以前我们不是住在桌子角上吗？"),
+    chi("book", "嗯。"),
+    bean("ribbon", "后来有了房子，有了秋千，"),
+    bean("keys", "还有他装的门铃。"),
+    bean("pats", "是不是还会搬去更大的地方呀？"),
+    chi("hug", "不用啦。"),
+    bean("pats", "为什么？"),
+    chi("hug", "因为他每次回来，都知道上哪儿找我们了。"),
+    { pose: "hug", who: "一起", line: "回来啦！" },
+  ),
 ] as const
+
+// Episode order breaks ties when a single bond update unlocks several scenes.
+const bondScenes = new Set(["sister", "help", "post", "return", "garden", "secret", "home"])
 
 export function unlocked(e: Episode, b: BabyDisplay, now: number) {
   if (!b.born || b.bond < e.bond) return false
@@ -282,6 +391,7 @@ type Cue = {
   // A user can always ask for another performance. Timed events respect
   // the pet's global idle-off switch.
   manual?: boolean
+  report?: boolean
   auto: boolean
 }
 
@@ -301,17 +411,19 @@ export function createDuo(random = Math.random) {
   let previous: BabyDisplay | undefined
   let active: { beats: Beat[]; start: number } | undefined
   let taps = 0
+  let factIndex = 0
   const played = new Set<string>()
   const pending = new Set<string>()
   let calendarYear = 0
   return (input: Cue): Beat | undefined => {
-    const { baby: b, kind, now, manual } = input
+    const { baby: b, kind, now } = input
+    const manual = input.manual || input.report
     const key = b ? input.scope + "/" + b.adopted : ""
     if (key !== identity) {
       identity = key
       active = undefined
       last = hint = ""
-      taps = cooldown = 0
+      taps = cooldown = factIndex = 0
       played.clear()
       pending.clear()
       previous = undefined
@@ -323,8 +435,14 @@ export function createDuo(random = Math.random) {
       pending.add("birthday")
     }
     if (previous && b.bond > previous.bond) {
-      if (previous.bond < 3 && b.bond >= 3) pending.add("sister")
-      if (previous.bond < 8 && b.bond >= 8) pending.add("help")
+      if (b.last) {
+        hint = "work"
+        due = now + 5000
+        factIndex = b.last.limit && b.last.context && b.last.context >= 0.8 * b.last.limit ? 1 : b.bond
+      }
+      for (const e of episodes) {
+        if (bondScenes.has(e.id) && previous.bond < e.bond && b.bond >= e.bond) pending.add(e.id)
+      }
     }
     if (b.star && b.star !== previous?.star && previous) pending.add("retry")
     if (previous && previous.bond !== b.bond && b.reply) hint = "reply"
@@ -377,12 +495,22 @@ export function createDuo(random = Math.random) {
     const hour = new Date(now).getHours()
     const night = hour < 6 || hour >= 22
     const want = hint || (input.coffee ? "coffee" : night && !played.has("blanket") ? "blanket" : undefined)
+    if (b.last && (input.report || (!manual && !milestone && hint === "work"))) {
+      const facts = workFacts(b.last, b.tone)
+      const fact = facts[factIndex++ % facts.length]
+      active = { beats: [chi("book", fact.chi), bean("pats", fact.bean)], start: now }
+      if (hint === "work") hint = ""
+      cooldown = now + Math.max(85_000, 3 * input.idleMs)
+      return active.beats[0]
+    }
     const responses =
       b.reply && hint === "reply" ? [chi("pats", "你还记得上回学的那句吗？"), bean("hug", replies[b.reply])] : undefined
     // Milestones do not displace each other, repeat on every tick, or enter
     // the random pool. A yearly scene must wait for its actual date.
     const requested = pool.find((e) => e.id === want && last !== want)
-    const ordinary = pool.filter((e) => e.chapter !== "纪念日" && e.id !== last && (night || e.id !== "blanket"))
+    const ordinary = pool.filter(
+      (e) => e.chapter !== "纪念日" && !bondScenes.has(e.id) && e.id !== last && (night || e.id !== "blanket"),
+    )
     const mood = { hug: "hug", look: "peek", joke: "echo" }[b.tone ?? "hug"]
     const favorite = ordinary.find((e) => e.id === mood)
     if (favorite && b.tone) ordinary.push(favorite, favorite)

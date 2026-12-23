@@ -1,0 +1,181 @@
+.cottage-scene[data-post] {
+  width: 100%;
+  margin: 0;
+}
+
+.cottage-postbox {
+  position: absolute;
+  left: 6.7%;
+  top: 70%;
+  width: max(36px, 6%);
+  height: max(40px, 28%);
+  transform: translate(-50%, -50%);
+  border: none;
+  border-radius: 16px;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  z-index: 3;
+}
+.cottage-postbox svg {
+  position: absolute;
+  left: 50%;
+  bottom: 95%;
+  width: clamp(18px, 3cqi, 32px);
+  height: auto;
+  transform: translateX(-50%) rotate(-8deg);
+  filter: drop-shadow(0 2px 3px #49222170);
+}
+.cottage-postbox[data-unread="true"]::after {
+  position: absolute;
+  content: "";
+  left: 70%;
+  bottom: 68%;
+  height: 47%;
+  width: 35%;
+  background: linear-gradient(#ef3d36 0 44%, transparent 44%);
+  border-left: 2px solid #7e3221;
+  filter: drop-shadow(0 0 2px #ffe7a9);
+  clip-path: polygon(0 0,100% 0,75% 22%,100% 44%,30% 44%,30% 100%,0 100%);
+}
+.cottage-postbox:hover svg { scale: 1.15; }
+.cottage-postbox:focus-visible { outline: 2px solid white; box-shadow: 0 0 0 4px #a53a2d; }
+@media (prefers-reduced-motion: no-preference) {
+  .cottage-postbox[data-unread="true"] svg { animation: post-flag 2.5s infinite ease-in-out; }
+  @keyframes post-flag { 50% { translate: 0 -5px; } }
+}
+
+.bean-post, .bean-receipt, .bean-book .bean-post-entry {
+  --post-line: var(--v2-border-border-muted, #e5d6c9);
+  --post-muted: var(--v2-text-text-muted, #785b60);
+  --post-wash: var(--v2-surface-inset, #9c543510);
+  --post-red: light-dark(#a43242, #ffafa4);
+  color: var(--v2-text-text-base, #49212a);
+  font: inherit;
+  font-size: var(--v2-type-secondary, 13px);
+  line-height: 1.5;
+}
+.bean-post {
+  background: var(--v2-background-bg-base, #fffbf5);
+  padding: 0;
+  margin: auto;
+  border-radius: 22px;
+  border: 1px solid var(--post-line);
+  box-shadow: 0 20px 90px #24182340;
+  width: min(540px, 94vw);
+  max-height: 90dvh;
+  overscroll-behavior: contain;
+  text-align: start;
+  user-select: text;
+}
+.bean-post::backdrop { background: #130e217a; }
+.post-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: clamp(14px, 4vw, 24px);
+  gap: 12px;
+}
+.post-head, .bean-book .bean-post-entry, .bean-receipt header,
+.bean-post .post-place, .post-waiting, .bean-post .post-unseal {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.post-head strong { font: bold 21px/1.4 "Songti SC", serif; }
+.bean-book .bean-post-entry { padding: 10px 12px; border: 1px solid var(--post-line); }
+.bean-post-entry span, .post-place b, .post-unseal b, .post-head button, .post-waiting span { margin-inline-start: auto; }
+.bean-post-entry[data-unread="true"] span, .post-place b { color: var(--post-red); }
+.bean-post nav, .post-album { display: flex; gap: 4px; flex-wrap: wrap; }
+.bean-post button, .bean-receipt button {
+  background: transparent;
+  border: 1px solid transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.45;
+  padding: 6px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.bean-post .post-head button { font: 24px/1 sans-serif; padding: 5px 8px; }
+.bean-post button:disabled { opacity: .55; cursor: default; }
+:is(.bean-post, .bean-receipt) button:not(:disabled):hover { background-color: var(--post-wash); }
+:is(.bean-post, .bean-receipt) button:focus-visible { outline: 2px solid var(--post-red); }
+.bean-post nav button[aria-pressed="true"], .post-album button[aria-pressed="true"],
+.bean-receipt .bean-facts button[aria-pressed="true"] {
+  color: var(--post-red);
+  background: color-mix(in srgb, var(--post-red) 9%, transparent);
+  border-color: color-mix(in srgb, var(--post-red) 24%, transparent);
+}
+.bean-post .post-place, .post-waiting { border: 1px solid var(--post-line); padding: 8px 12px; border-radius: 12px; }
+.post-waiting, .bean-post small, .bean-post p, .bean-receipt small { color: var(--post-muted); }
+.bean-post p { margin: 0; font-size: inherit; }
+.post-place img { width: 45px; height: 38px; object-fit: contain; }
+.bean-post .post-unseal, .bean-book .bean-post .post-unseal {
+  background: #a53243;
+  color: #fff8e7;
+  padding: 14px;
+  text-align: left;
+}
+.bean-post .post-unseal:not(:disabled):hover, .bean-book .bean-post .post-unseal:not(:disabled):hover { background: #902333; }
+.post-unseal b, .post-place b { flex-shrink: 0; }
+.post-paper {
+  position: relative;
+  border-radius: 6px;
+  padding: 18px 22px;
+  background: radial-gradient(circle at 95% 90%, #ffe3b2, transparent 55%), #fff5df;
+  border: 1px solid #dfbb89;
+  box-shadow: 0 2px 3px #4a1f1820;
+  color: #522b23;
+  font-family: "Kaiti SC", KaiTi, STKaiti, "Songti SC", serif;
+}
+.post-paper h3 { margin: 2px 50px 16px 0; font-size: 1.45em; font-weight: bold; }
+.bean-post .post-paper p {
+  font: inherit;
+  font-size: max(16px, 1.18em);
+  line-height: 1.9;
+  color: inherit;
+  background: repeating-linear-gradient(transparent 0 calc(1.9em - 1px), #b683512d calc(1.9em - 1px) 1.9em);
+}
+.post-paper footer { text-align: right; margin-top: 12px; font-size: 1.14em; color: #9c342e; }
+.post-seal {
+  position: absolute;
+  right: 15px;
+  top: 8px;
+  min-width: 46px;
+  padding: 5px;
+  text-align: center;
+  transform: rotate(12deg);
+  font: bold 12px/1.28 sans-serif;
+  color: #ac4331;
+  border: 3px double currentColor;
+  border-radius: 50%;
+}
+.bean-receipt {
+  min-width: 0;
+  border-block: 1px dashed var(--post-line);
+  padding: 12px 0;
+  container-type: inline-size;
+}
+.bean-receipt header { justify-content: space-between; margin-bottom: 8px; }
+.bean-receipt header span { color: var(--post-muted); }
+.bean-receipt small { display: block; font-size: .9em; margin-top: 8px; }
+.bean-facts { display: grid; grid-template-columns: repeat(auto-fit,minmax(100px,1fr)); gap: 5px; }
+.bean-receipt .bean-facts button {
+  padding: 6px 8px;
+  font-size: .92em;
+  background: var(--post-wash);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.bean-facts strong { display: block; font-size: 1.08em; font-variant-numeric: tabular-nums; }
+.bean-review { display: grid; gap: 3px; margin-top: 10px; }
+.bean-review div { display: flex; gap: 6px; }
+.bean-review b { min-width: 2.2em; color: var(--post-red); }
+@container (max-width: 540px) {
+  .bean-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .bean-facts button:nth-child(2) { grid-column: span 2; }
+}
+@container (max-width: 330px) {
+  .bean-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bean-facts button:nth-child(2) { grid-column: auto; }
+}

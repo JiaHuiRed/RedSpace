@@ -15,6 +15,7 @@ import {
 import { beanImage, DuoSprite } from "./baby-sprite"
 import { beatMs, chapters, episodes, episodeTitle, lines, unlocked, type Episode } from "./duo"
 import type { BabyController } from "./baby-controller"
+import { PostOffice, WorkReceipt } from "./post-office"
 import "./baby-book.css"
 
 export function DuoTheater(props: { baby: BabyDisplay; preview?: boolean }) {
@@ -23,6 +24,7 @@ export function DuoTheater(props: { baby: BabyDisplay; preview?: boolean }) {
   const current = createMemo(() => episodes[state.index])
   const beats = createMemo(() => lines(current(), props.baby))
   const frame = () => beats()[state.frame]!
+  const homecoming = () => current().id === "home" && state.frame === beats().length - 1
   function play(e: Episode) {
     if (!open(e)) return
     set({ index: episodes.indexOf(e), frame: 0, playing: true, chapter: e.chapter })
@@ -55,8 +57,15 @@ export function DuoTheater(props: { baby: BabyDisplay; preview?: boolean }) {
   }
   return (
     <section class="bean-theater" aria-label="双人小剧场">
-      <div class="bean-screen" data-night={current().id === "blanket" || frame().pose === "sleep"}>
-        <div class="bean-cast">
+      <div class="bean-screen" data-night={homecoming() || current().id === "blanket" || frame().pose === "sleep"}>
+        <div class="bean-cast" classList={{ "bean-homecoming": homecoming() }}>
+          <Show when={homecoming()}>
+            <img
+              class="bean-doorbell"
+              src="/companion/bell.svg"
+              alt="夜色里，小屋的门铃亮了，赤和赤豆一起转过身来"
+            />
+          </Show>
           <DuoSprite pose={frame().pose} />
         </div>
         <div class="bean-script">
@@ -206,7 +215,7 @@ export function BabyBook(props: { controller: BabyController; petEnabled: boolea
         }}
       >
         <span>
-          赤豆的小本子 <small>Token Baby v0.2</small>
+          赤豆的小本子 <small>Token Baby v0.3</small>
         </span>
         <span>
           {b() ? (b()!.paused ? "已暂停" : babyStage(b()!)) : "领养赤豆"}　{panel.open ? "⌃" : "⌄"}
@@ -231,8 +240,9 @@ export function BabyBook(props: { controller: BabyController; petEnabled: boolea
                   <div>
                     <strong>赤在键盘旁捡到了一颗蛋。</strong>
                     <p>
-                      领养后，本机主会话每轮最多计入 4,000 个实报输出 Token，12,000
-                      破壳。记录只留在本机，不保存对话，不额外调用模型。关掉桌宠只会隐藏她，想停记可以在这里暂停养成。
+                      领养后，主会话每轮最多计入 4,000 个实报输出 Token，攒够 12,000 就破壳。
+                      养成记录、任务数值报告和信件只留在本机，不保存对话，不额外调用模型。
+                      关掉桌宠只会隐藏她，想停记可以在这里暂停养成。
                     </p>
                     <button type="button" class="bean-primary" disabled={c().view.busy} onClick={() => act("adopt")}>
                       一起养吧
@@ -260,14 +270,20 @@ export function BabyBook(props: { controller: BabyController; petEnabled: boolea
                         </>
                       }
                     >
-                      <p>破壳后每次完成有效回合，羁绊加一。空闲时按 B 或点赤豆，看她和赤一起玩。</p>
+                      <p>
+                        每完成一个有效回合，羁绊加一。桌宠空闲时，点赤或按 R 看最近收工，按 B 或点赤豆看小剧场。
+                      </p>
                     </Show>
                   </div>
                 </div>
+                <Show when={record().last}>
+                  {(stamp) => <WorkReceipt stamp={stamp()} tone={favorite(record())} />}
+                </Show>
                 <Show when={!props.petEnabled}>
                   <p>开启上方的赤桌宠后，就能在桌面看见她们。</p>
                 </Show>
                 <Show when={record().born}>
+                  <PostOffice controller={props.controller} />
                   <Memories b={record()} controller={c()} />
                   <DuoTheater baby={babyDisplay({ ...record(), paused: false })!} />
                 </Show>
@@ -276,7 +292,7 @@ export function BabyBook(props: { controller: BabyController; petEnabled: boolea
                     when={!panel.confirm}
                     fallback={
                       <>
-                        <span>永久清空羁绊和纪念？</span>
+                        <span>永久清空养成记录、羁绊、收工报告、信件和纪念品？</span>
                         <button type="button" onClick={() => set("confirm", false)}>
                           取消
                         </button>

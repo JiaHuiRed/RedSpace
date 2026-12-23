@@ -168,6 +168,42 @@
   top: 22%;
   font-size: 14px;
 }
+.bean-homecoming {
+  aspect-ratio: 1;
+  border-radius: 12px;
+  background: url("/companion/cottage-night.webp") center / cover;
+  overflow: hidden;
+}
+.bean-homecoming .bean-duo {
+  position: absolute;
+  width: 64%;
+  bottom: 0;
+  left: 4%;
+  transform-origin: 50% 90%;
+}
+.bean-doorbell {
+  position: absolute;
+  width: 22%;
+  top: 44%;
+  left: 60%;
+  filter: drop-shadow(0 0 4px #fffdd1) drop-shadow(0 0 9px #ffb52a);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bean-homecoming .bean-duo {
+    animation: bean-turn-home 650ms ease-out;
+  }
+}
+@keyframes bean-turn-home {
+  from {
+    transform: rotateY(180deg);
+  }
+  65% {
+    transform: translateY(-5%) rotateY(-12deg);
+  }
+  to {
+    transform: none;
+  }
+}
 .bean-number {
   font-size: 11px;
   font-weight: 600;

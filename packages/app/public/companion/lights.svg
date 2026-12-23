@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 100">
+  <defs>
+    <radialGradient id="halo">
+      <stop stop-color="#fffac4"/><stop offset=".45" stop-color="#ffd84a" stop-opacity=".75"/><stop offset="1" stop-color="#ffad20" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glass" x2=".25" y2="1">
+      <stop stop-color="#fffeb1"/><stop offset=".56" stop-color="#ffce20"/><stop offset="1" stop-color="#f4810c"/>
+    </linearGradient>
+    <g id="lamp">
+      <circle r="26" fill="url(#halo)"/>
+      <rect x="-4" y="-22" width="8" height="11" rx="3" fill="#de8833" stroke="#783c20" stroke-width="2"/>
+      <path d="M-3-19H2" stroke="#ffe985" stroke-width="2"/>
+      <path d="M0-16 5-5 17-4 8 4 10 16 0 10-10 16-8 4-17-4-5-5Z" fill="url(#glass)" stroke="#974514" stroke-width="2.5" stroke-linejoin="round"/>
+      <path d="M0 0V-14L-5-5-15-3ZM0 0 15-3 8 4ZM0 0-9 14 0 9Z" fill="#fff995"/>
+      <path d="M0-9 3-3 10-2 5 2 6 9 0 5-6 9-5 2-10-2-3-3Z" fill="#fffde2"/>
+    </g>
+    <g id="bead">
+      <circle r="12" fill="url(#halo)"/>
+      <circle r="4.5" fill="#fff698" stroke="#b05b19" stroke-width="1.7"/>
+      <circle r="2.6" fill="#fff"/>
+    </g>
+  </defs>
+  <g fill="none" stroke-linecap="round">
+    <path d="M2 4Q150 109 298 4" stroke="#643427" stroke-width="4"/>
+    <path d="M2 3Q150 108 298 3" stroke="#f6bb55" stroke-width="1.5"/>
+    <path d="M34 24V32M90 47V51M150 56V63M210 47V51M266 24V32" stroke="#713920" stroke-width="3"/>
+  </g>
+  <use href="#lamp" transform="translate(31 48) rotate(8)"/>
+  <use href="#bead" x="61" y="38"/>
+  <use href="#lamp" transform="translate(92 66) rotate(-8) scale(.82)"/>
+  <use href="#bead" x="120" y="54"/>
+  <use href="#lamp" transform="translate(150 76) scale(1.1)"/>
+  <use href="#bead" x="180" y="54"/>
+  <use href="#lamp" transform="translate(208 66) rotate(8) scale(.82)"/>
+  <use href="#bead" x="239" y="38"/>
+  <use href="#lamp" transform="translate(269 48) rotate(-8)"/>
+</svg>

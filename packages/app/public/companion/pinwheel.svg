@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-60 -60 120 120">
+  <defs>
+    <linearGradient id="paper" x2=".55" y2="1">
+      <stop stop-color="#fff7bd" stop-opacity=".75"/><stop offset=".43" stop-color="#fff7bd" stop-opacity="0"/>
+      <stop offset="1" stop-color="#853044" stop-opacity=".48"/>
+    </linearGradient>
+    <radialGradient id="brass" cx=".32" cy=".24" r=".76">
+      <stop stop-color="#fffddd"/><stop offset=".4" stop-color="#ffdf45"/><stop offset=".82" stop-color="#f89b12"/><stop offset="1" stop-color="#bb5622"/>
+    </radialGradient>
+    <path id="sail" d="M0 0C-22-8-30-34-10-46Q4-55 47-58Q30-28 0 0Z"/>
+    <g id="blade">
+      <use href="#sail" fill="currentColor" stroke="#793e32" stroke-width="2.6"/>
+      <use href="#sail" fill="url(#paper)"/>
+      <path d="M-12-42Q2-52 42-56L7-47Z" fill="#fff8c2" opacity=".82"/>
+      <path d="M0 0Q19-20 35-45L7-26Z" fill="#833331" opacity=".26"/>
+      <path d="M-13-44C-3-50 13-36 0 0Q-21-7-22-27Q-22-38-13-44Z" fill="currentColor" stroke="#804033" stroke-width="2"/>
+      <path d="M-13-44C-3-50 13-36 0 0Q-21-7-22-27Q-22-38-13-44Z" fill="url(#paper)"/>
+      <path d="M-20-27Q-19-43-8-44Q-16-41-20-27" fill="#fffed6"/>
+    </g>
+  </defs>
+  <g stroke-linejoin="round">
+    <use href="#blade" color="#ff5141"/>
+    <use href="#blade" color="#ffc120" transform="rotate(90)"/>
+    <use href="#blade" color="#3dc4c7" transform="rotate(180)"/>
+    <use href="#blade" color="#fb7390" transform="rotate(270)"/>
+  </g>
+  <ellipse cy="3" rx="13" ry="12" fill="#732732" opacity=".48"/>
+  <circle r="11" fill="url(#brass)" stroke="#8b4021" stroke-width="2.5"/>
+  <ellipse cx="-3.8" cy="-4.5" rx="3.2" ry="2.4" fill="#fff"/>
+</svg>

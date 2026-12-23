@@ -1,8 +1,10 @@
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js"
+import { createSignal, For, onCleanup, onMount, Show, useContext } from "solid-js"
 import { DuoSprite } from "@/pet/baby-sprite"
 import { episodes } from "@/pet/duo"
+import { PostOffice } from "@/pet/post-office"
+import { CottageYard } from "./cottage-yard"
 import { t } from "./strings"
-import { useCompanionGuests } from "./workspace-pet"
+import { useCompanionGuests, WorkspacePetContext } from "./workspace-pet"
 
 // Window positions are offsets in the two 2172 × 724 cottage illustrations.
 const windows = [0, 368]
@@ -67,6 +69,11 @@ function Visitors(props: { night: boolean }) {
 
 export function CompanionCottage(props: { residents: number }) {
   const [night, setNight] = createSignal(nightAtHome())
+  const controller = useContext(WorkspacePetContext)?.baby
+  const guest = () => {
+    const record = controller?.view.record
+    return record?.born && !record.paused && controller?.view.ready ? record : undefined
+  }
   // Only wake at dawn/dusk. A manual preview lasts until then or until leaving home.
   onMount(() => {
     let timer: ReturnType<typeof setTimeout>
@@ -125,7 +132,7 @@ export function CompanionCottage(props: { residents: number }) {
         </div>
       </header>
       <div class="gui-v2-companion-house" data-night={night()}>
-        <div class="cottage-scene">
+        <div class="cottage-scene" data-post={guest() ? "" : undefined}>
           <img class="cottage-landscape" alt="" src="/companion/cottage-day.webp" />
           <img class="cottage-landscape" alt="" src="/companion/cottage-night.webp" />
           <svg class="cottage-windows" viewBox="0 0 2172 724" aria-hidden="true">
@@ -148,7 +155,14 @@ export function CompanionCottage(props: { residents: number }) {
             <i />
             <i />
           </div>
-          <Visitors night={night()} />
+          <Show when={guest()} fallback={<Visitors night={night()} />}>{(baby) => (
+            <>
+              <CottageYard baby={baby()} night={night()}>
+                <Visitors night={night()} />
+              </CottageYard>
+              <PostOffice controller={controller!} cottage />
+            </>
+          )}</Show>
         </div>
       </div>
     </>

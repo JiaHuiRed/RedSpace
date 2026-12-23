@@ -106,7 +106,8 @@ export function PetView(props: PetViewProps) {
   const lineText = () => (duet() ? duet()?.line : presentation.line?.text)
   let babyPressed = false
 
-  function advanceDuo(manual = false) {
+  const canReview = () => !!baby()?.born && !!baby()?.last && props.display.kind === "idle"
+  function advanceDuo(manual = false, report = false) {
     const beat = nextDuo({
       baby: baby(),
       kind: props.display.kind,
@@ -117,6 +118,7 @@ export function PetView(props: PetViewProps) {
       auto: props.behavior.idleActionChance > 0,
       busy: view.dragging || (!manual && !!view.touch),
       manual,
+      report,
     })
     setDuet(beat)
   }
@@ -316,7 +318,8 @@ export function PetView(props: PetViewProps) {
       if (props.display.kind === "idle") advanceDuo(true)
       return
     }
-    respondToTouch("head")
+    if (canReview()) advanceDuo(true, true)
+    else respondToTouch("head")
   }
 
   const handlePointerLeave = () => {
@@ -327,6 +330,11 @@ export function PetView(props: PetViewProps) {
   }
 
   const handleKeyDown = (event: KeyboardEvent) => {
+    if (event.key.toLowerCase() === "r" && canReview() && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      event.preventDefault()
+      advanceDuo(true, true)
+      return
+    }
     if (event.key.toLowerCase() === "b" && baby() && props.display.kind === "idle") {
       event.preventDefault()
       advanceDuo(true)
@@ -335,7 +343,8 @@ export function PetView(props: PetViewProps) {
     const step = event.shiftKey ? 40 : 16
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault()
-      respondToTouch("head")
+      if (canReview()) advanceDuo(true, true)
+      else respondToTouch("head")
       return
     }
     // 261118 Red 原生窗的窗口位置归主进程，键盘移动/归位只在浏览器内联层生效。
@@ -525,9 +534,9 @@ export function PetView(props: PetViewProps) {
             ref={body}
             type="button"
             class="pet-layer-body"
-            aria-label={baby() ? "和赤互动，按 B 和赤豆玩" : "和赤互动"}
-            title={props.native ? "移动抚摸；拖动移动" : undefined}
-            data-v2-tooltip={props.native ? undefined : "移动抚摸；拖动移动；方向键移动，Home 归位"}
+            aria-label={canReview() ? "和赤互动，按 R 回顾最近收工，按 B 和赤豆玩" : baby() ? "和赤互动，按 B 和赤豆玩" : "和赤互动"}
+            title={props.native ? (canReview() ? "点赤或按 R 回顾最近收工；按 B 看小剧场" : "移动抚摸；拖动移动") : undefined}
+            data-v2-tooltip={props.native ? undefined : canReview() ? "点赤或按 R 回顾最近收工；按 B 看小剧场" : "移动抚摸；拖动移动；方向键移动，Home 归位"}
             onClick={handleClick}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}

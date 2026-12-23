@@ -1247,7 +1247,8 @@ export const layer = Layer.effect(
               // 未声明币种的模型若产生了费用，记账侧按 USD 入桶（warn 见上方）。
               ...(usage.currency ? { currency: usage.currency } : {}),
             })
-            if (!estimated && !ctx.assistantMessage.summary) input.baby?.output(usage.tokens.output, value.requestID)
+            if (!estimated && !ctx.assistantMessage.summary)
+              input.baby?.step(usage.tokens, ctx.model.limit.context, value.requestID)
             yield* session.updateMessage(ctx.assistantMessage)
             if (ctx.snapshot) {
               const patch = stepSnapshot.patch
