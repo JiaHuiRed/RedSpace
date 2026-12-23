@@ -714,6 +714,22 @@ describe("session.request-evidence", () => {
     })
     expect(Object.keys(hit?.fields ?? {})).toHaveLength(9)
 
+    const chatWrite = await consume({
+      inputTokens: { total: 2609, noCache: 2609, cacheRead: 0, cacheWrite: undefined },
+      outputTokens: { total: 10, text: 10, reasoning: 0 },
+      raw: {
+        prompt_tokens: 2609,
+        completion_tokens: 10,
+        prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 2560 },
+      },
+    })
+    expect(chatWrite?.fields).toMatchObject({
+      prompt_tokens: 2609,
+      completion_tokens: 10,
+      "prompt_tokens_details.cached_tokens": 0,
+      "prompt_tokens_details.cache_write_tokens": 2560,
+    })
+
     // 261012 Red 现场形态：提供商真的报了 0（converter 的 `?? 0` 之后与 miss 同形）。
     const zero = await consume({
       inputTokens: { total: 282_000, noCache: 282_000, cacheRead: 0, cacheWrite: undefined },

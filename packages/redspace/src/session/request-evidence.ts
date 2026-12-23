@@ -256,6 +256,7 @@ const PROVIDER_USAGE_FIELDS = [
   "input_tokens_details.cached_tokens",
   "input_tokens_details.cache_write_tokens",
   "prompt_tokens_details.cached_tokens",
+  "prompt_tokens_details.cache_write_tokens",
   "prompt_cache_hit_tokens",
   "prompt_cache_miss_tokens",
   "cache_read_input_tokens",
@@ -621,10 +622,14 @@ function providerFields(raw: unknown) {
 function usageDerivation(fields: Readonly<Record<string, number>>) {
   const input = fields["input_tokens"]
   const cached = fields[CACHED_TOKENS_FIELD]
+  const written = fields["input_tokens_details.cache_write_tokens"]
   const instructionInput = fields[INSTRUCTION_INPUT_FIELD]
   const instructionCached = fields[INSTRUCTION_CACHED_FIELD]
   const instructionWrite = fields[INSTRUCTION_WRITE_FIELD]
-  const uncached = input !== undefined && cached !== undefined && cached <= input ? input - cached : undefined
+  const uncached =
+    input !== undefined && cached !== undefined && cached + (written ?? 0) <= input
+      ? input - cached - (written ?? 0)
+      : undefined
   const comparable =
     input !== undefined &&
     cached !== undefined &&

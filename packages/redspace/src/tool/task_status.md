@@ -13,7 +13,7 @@ Returns compact, parseable output:
 
 - `task_id`
 - `state` (`running`, `completed`, `error`, or `cancelled`)
-- `<task_result>...</task_result>` or `<task_error>...</task_error>` containing final output, error summary, or current progress text
+- `<task_result>...</task_result>` or `<task_error>...</task_error>` containing final output, error summary, or current progress text. When a task is cancelled, the output contains any findings the subagent had already reported, marked as incomplete and unverified.
 
 When a running task has sat in the same busy/retry state past `experimental.childStall.warnMs` (default 6 minutes), the output appends a warning with the duration. The warning never aborts anything: long tool calls or extended reasoning can also trigger it. Treat it as a signal to consider `cancel: true` when the child looks stuck (for example a provider quota or rate limit loop).
 

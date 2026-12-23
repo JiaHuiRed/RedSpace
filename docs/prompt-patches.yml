@@ -136,6 +136,18 @@ patches:
       261205 编辑器按实际工具表选择，保留最小完整方案、运行中本地 UI 修复和遗漏步骤补齐。
       通用授权、批次验证、证据恢复归 default.md，删除重复交付顺序。
 
+  - id: kimi-execution
+    file: packages/redspace/src/session/prompt/kimi.md
+    anchor: '# Communication'
+    intent: Kimi 路由保持完整独立提示词，对齐 RedCode 当前任务/工具/交付契约与官方 Kimi 通信、风险动作、验证风格
+    review_after: 2027-03-01
+    status: >-
+      261223 重写 kimi.md（2852→4038 字节，约 +300 token）：补充 Communication 段（短段落、反引号/代码块、
+      不写未做/不变与套话、直接陈述事实与不确定性）、风险动作确认、最新交付核验与收尾清点临时文件。
+      保留原 Kimi execution focus（共享契约查调用方、重复模式查兄弟、代码智能工具、任务跟踪、假设被证据推翻先改方案）。
+      Kimi 路由仍返回独立完整提示词（未改为 default.md + Delta）；新会话首个 system 段即变化，无额外注入上限。
+      已核对装配与字节；真实 kimi-k3.2-flash 任务效果待实测。
+
   - id: deepseek-reasoning-scope
     file: packages/redspace/src/session/prompt/deepseek.md
     anchor: 'Keep exposed reasoning compact'

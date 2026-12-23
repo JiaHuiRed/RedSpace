@@ -82,6 +82,35 @@ export function createChildResultPacket(input: {
   }
 }
 
+export const PARTIAL_HANDOFF_NOTICE =
+  "Partial findings from the cancelled subagent (work is incomplete; treat these claims as unverified):"
+
+type HandoffMessage = {
+  readonly info: { readonly role: string }
+  readonly parts: ReadonlyArray<{ readonly type: string; readonly text?: string }>
+}
+
+// 261223 Red 子代理被取消/放弃时把最后一段已有结论交回父级或 task_status；
+// 只取已完成落库的 assistant 文本，工具调用不重放，半截结论标明未验证。
+export function partialSubagentFindings(messages: readonly HandoffMessage[]): string | undefined {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]
+    if (message?.info.role !== "assistant") continue
+    for (let partIndex = message.parts.length - 1; partIndex >= 0; partIndex--) {
+      const part = message.parts[partIndex]
+      if (part?.type !== "text") continue
+      const text = part.text?.trim()
+      if (text) return text
+    }
+  }
+  return undefined
+}
+
+export function cancelledSubagentSummary(messages: readonly HandoffMessage[], fallback: string): string {
+  const findings = partialSubagentFindings(messages)
+  return findings === undefined ? fallback : `${PARTIAL_HANDOFF_NOTICE}\n\n${findings}`
+}
+
 export const MAX_MAIN_PROJECTION_BYTES = 32 * 1024
 
 // The end of a child report often contains the actual verification verdict.

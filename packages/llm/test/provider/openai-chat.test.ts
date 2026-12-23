@@ -310,6 +310,26 @@ describe("OpenAI Chat route", () => {
     }),
   )
 
+  it.effect("accounts for prompt cache writes in chat usage", () =>
+    Effect.gen(function* () {
+      const body = sseEvents(
+        deltaChunk({ role: "assistant", content: "ok" }),
+        deltaChunk({}, "stop"),
+        usageChunk({
+          prompt_tokens: 2609,
+          completion_tokens: 7,
+          total_tokens: 2616,
+          prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 2560 },
+        }),
+      )
+      const response = yield* LLMClient.generate(request).pipe(Effect.provide(fixedResponse(body)))
+      expect(response.usage?.inputTokens).toBe(2609)
+      expect(response.usage?.nonCachedInputTokens).toBe(49)
+      expect(response.usage?.cacheReadInputTokens).toBe(0)
+      expect(response.usage?.cacheWriteInputTokens).toBe(2560)
+    }),
+  )
+
   it.effect("parses OpenAI-compatible reasoning content deltas", () =>
     Effect.gen(function* () {
       const body = sseEvents(

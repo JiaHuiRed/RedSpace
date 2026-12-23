@@ -226,6 +226,108 @@ describe("tool.task_status", () => {
     }),
   )
 
+  it.instance("returns partial findings when the background job was cancelled", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const test = yield* TestInstance
+      const chat = yield* sessions.create({})
+
+      const message = yield* sessions.updateMessage({
+        id: MessageID.ascending(),
+        role: "assistant",
+        sessionID: chat.id,
+        time: { created: Date.now() },
+        parentID: MessageID.ascending(),
+        modelID: ModelID.make("test"),
+        providerID: ProviderID.make("test"),
+        mode: "build",
+        agent: "explore",
+        path: { cwd: test.directory, root: test.directory },
+        cost: 0,
+        tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+      })
+      yield* sessions.updatePart({
+        id: PartID.ascending(),
+        sessionID: chat.id,
+        messageID: message.id,
+        type: "text",
+        text: "Partial finding: cache write lands in prompt_tokens_details.",
+      })
+
+      yield* BackgroundStore.write(store, test.directory, [
+        { id: chat.id, type: "task", status: "cancelled", started_at: 1, completed_at: 2 },
+      ])
+
+      const def = yield* (yield* TaskStatusTool).init()
+      const result = yield* def.execute(
+        { task_id: chat.id },
+        {
+          sessionID: chat.id,
+          messageID: MessageID.ascending(),
+          agent: "build",
+          abort: new AbortController().signal,
+          messages: [],
+          metadata: () => Effect.void,
+          ask: () => Effect.void,
+        },
+      )
+
+      expect(result.output).toContain("state: cancelled")
+      expect(result.output).toContain("Partial findings from the cancelled subagent")
+      expect(result.output).toContain("cache write lands in prompt_tokens_details")
+    }),
+  )
+
+  it.instance("returns partial findings from an idle child session without a background job", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const test = yield* TestInstance
+      const chat = yield* sessions.create({})
+      const message = yield* sessions.updateMessage({
+        id: MessageID.ascending(),
+        role: "assistant",
+        sessionID: chat.id,
+        time: { created: Date.now() },
+        parentID: MessageID.ascending(),
+        modelID: ModelID.make("test"),
+        providerID: ProviderID.make("test"),
+        mode: "build",
+        agent: "explore",
+        path: { cwd: test.directory, root: test.directory },
+        cost: 0,
+        tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+        finish: "tool-calls",
+      })
+      yield* sessions.updatePart({
+        id: PartID.ascending(),
+        sessionID: chat.id,
+        messageID: message.id,
+        type: "text",
+        text: "Partial finding from a foreground explore child.",
+      })
+
+      const result = yield* (yield* TaskStatusTool).init().pipe(
+        Effect.flatMap((def) =>
+          def.execute(
+            { task_id: chat.id },
+            {
+              sessionID: chat.id,
+              messageID: MessageID.ascending(),
+              agent: "build",
+              abort: new AbortController().signal,
+              messages: [],
+              metadata: () => Effect.void,
+              ask: () => Effect.void,
+            },
+          ),
+        ),
+      )
+      expect(result.output).toContain("state: cancelled")
+      expect(result.output).toContain("Partial findings from the cancelled subagent")
+      expect(result.output).toContain("Partial finding from a foreground explore child.")
+    }),
+  )
+
   it.instance("wait=true times out while the background job is running", () =>
     Effect.gen(function* () {
       const jobs = yield* BackgroundJob.Service

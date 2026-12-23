@@ -163,7 +163,9 @@ function reportedUsage(fields: ProviderUsageObservation["fields"], anthropic: bo
     ? read
     : (tokenCount(fields["input_tokens_details.cached_tokens"] ?? fields["prompt_tokens_details.cached_tokens"]) ??
       (validBreakdown ? hit : undefined))
-  const cacheWrite = split ? write : tokenCount(fields["input_tokens_details.cache_write_tokens"])
+  const cacheWrite = split
+    ? write
+    : tokenCount(fields["input_tokens_details.cache_write_tokens"] ?? fields["prompt_tokens_details.cache_write_tokens"])
   const output = tokenCount(fields["output_tokens"] ?? fields["completion_tokens"])
   const uncached = cacheMiss(input, cacheRead) ?? (cacheRead === undefined && validBreakdown ? miss : undefined)
   return {

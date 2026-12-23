@@ -391,6 +391,25 @@ test("uses same-attempt raw provider usage and keeps missing distinct from zero"
   done()
   expect(row(openaiChat.requestID)?.data).toMatchObject({ input: 100, output: 10, cacheRead: 80, cacheMiss: 20 })
 
+  const chatWrite = observe(observer, chatBody("chat cache write"))
+  observer.providerUsage?.({
+    requestID: chatWrite.requestID,
+    cachedTokens: "reported-zero",
+    fields: {
+      prompt_tokens: 2609,
+      completion_tokens: 10,
+      "prompt_tokens_details.cached_tokens": 0,
+      "prompt_tokens_details.cache_write_tokens": 2560,
+    },
+  })
+  done()
+  expect(row(chatWrite.requestID)?.data).toMatchObject({
+    input: 2609,
+    output: 10,
+    cacheRead: 0,
+    cacheWrite: 2560,
+  })
+
   const anthropic = observe(observer, chatBody("anthropic"))
   observer.providerUsage?.({
     requestID: anthropic.requestID,

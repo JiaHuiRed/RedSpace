@@ -824,6 +824,67 @@ describe("tool.task", () => {
     }),
   )
 
+  explore.instance("foreground cancel persists partial subagent findings", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const storage = yield* Storage.Service
+      const { chat, assistant } = yield* seed()
+      const def = yield* (yield* TaskTool).init()
+      const started = defer<SessionID>()
+      const promptOps: TaskPromptOps = {
+        ...stubOps(),
+        prompt: (input) =>
+          Effect.gen(function* () {
+            const message = yield* sessions.updateMessage({
+              id: MessageID.ascending(),
+              role: "assistant",
+              parentID: input.messageID ?? MessageID.ascending(),
+              sessionID: input.sessionID,
+              mode: "build",
+              agent: input.agent ?? "explore",
+              cost: 0,
+              path: { cwd: "/tmp", root: "/tmp" },
+              tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
+              modelID: ref.modelID,
+              providerID: ref.providerID,
+              time: { created: Date.now() },
+            })
+            yield* sessions.updatePart({
+              id: PartID.ascending(),
+              sessionID: input.sessionID,
+              messageID: message.id,
+              type: "text",
+              text: "Foreground partial finding before cancellation.",
+            })
+            started.resolve(input.sessionID)
+            return yield* Effect.never
+          }),
+        loop: () => Effect.never,
+      }
+      const fiber = yield* def
+        .execute(
+          { description: "explore cancel", prompt: "look into usage", subagent_type: "explore" },
+          {
+            sessionID: chat.id,
+            messageID: assistant.id,
+            agent: "build",
+            abort: new AbortController().signal,
+            extra: { promptOps },
+            messages: [],
+            metadata: () => Effect.void,
+            ask: () => Effect.void,
+          },
+        )
+        .pipe(Effect.forkChild)
+      const childID = yield* Effect.promise(() => started.promise)
+      yield* Fiber.interrupt(fiber)
+      const record = yield* storage.read<ChildTaskRecord>(["task-runtime", String(childID)])
+      expect(record.result?.status).toBe("cancelled")
+      expect(record.result?.summary).toContain("Partial findings from the cancelled subagent")
+      expect(record.result?.summary).toContain("Foreground partial finding before cancellation.")
+    }),
+  )
+
   it.instance("execute rejects unavailable tasks, different workers and changed permissions", () =>
     Effect.gen(function* () {
       const sessions = yield* Session.Service
@@ -1387,6 +1448,76 @@ describe("tool.task", () => {
       const waited = yield* jobs.wait({ id: result.metadata.sessionId, timeout: 1_000 })
       expect(waited.timedOut).toBe(false)
       expect(waited.info?.status).toBe("completed")
+    }),
+  )
+
+  background.instance("background cancel hands back partial subagent findings", () =>
+    Effect.gen(function* () {
+      const jobs = yield* BackgroundJob.Service
+      const canceller = yield* BackgroundCancel.Service
+      const sessions = yield* Session.Service
+      const { chat, assistant } = yield* seed()
+      const def = yield* (yield* TaskTool).init()
+      const started = defer<void>()
+      const promptOps: TaskPromptOps = {
+        ...stubOps(),
+        prompt: (input) =>
+          Effect.gen(function* () {
+            const message = yield* sessions.updateMessage({
+              id: MessageID.ascending(),
+              role: "assistant",
+              parentID: input.messageID ?? MessageID.ascending(),
+              sessionID: input.sessionID,
+              mode: "build",
+              agent: input.agent ?? "explore",
+              cost: 0,
+              path: { cwd: "/tmp", root: "/tmp" },
+              tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
+              modelID: ref.modelID,
+              providerID: ref.providerID,
+              time: { created: Date.now() },
+            })
+            yield* sessions.updatePart({
+              id: PartID.ascending(),
+              sessionID: input.sessionID,
+              messageID: message.id,
+              type: "text",
+              text: "Partial finding: cache write lands in prompt_tokens_details.",
+            })
+            started.resolve()
+            return yield* Effect.never
+          }),
+        loop: () => Effect.never,
+      }
+      const context = {
+        sessionID: chat.id,
+        messageID: assistant.id,
+        agent: "build",
+        abort: new AbortController().signal,
+        extra: { promptOps },
+        messages: [],
+        metadata: () => Effect.void,
+        ask: () => Effect.void,
+      }
+      const result = yield* def.execute(
+        { description: "explore cancel", prompt: "look into usage", subagent_type: "explore", background: true },
+        context,
+      )
+      yield* Effect.promise(() => started.promise)
+      yield* canceller.cancelTree(result.metadata.sessionId)
+      const waited = yield* jobs.wait({ id: result.metadata.sessionId, timeout: 1_000 })
+      expect(waited.info?.status).toBe("cancelled")
+      const record = yield* (yield* Storage.Service).read<ChildTaskRecord>([
+        "task-runtime",
+        String(result.metadata.sessionId),
+      ])
+      expect(record.result?.status).toBe("cancelled")
+      expect(record.result?.summary).toContain("Partial findings from the cancelled subagent")
+      expect(record.result?.summary).toContain("cache write lands in prompt_tokens_details")
+      const status = yield* (yield* TaskStatusTool).init()
+      const inspected = yield* status.execute({ task_id: result.metadata.sessionId, wait: false }, context)
+      expect(inspected.output).toContain("state: cancelled")
+      expect(inspected.output).toContain("cache write lands in prompt_tokens_details")
     }),
   )
 

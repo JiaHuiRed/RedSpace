@@ -103,13 +103,28 @@ function usage(value: unknown) {
   // Only use it as lowest-priority fallback if it's reasonable (≤ inputTokens for one request).
   const maxCacheRead = item.inputTokens ?? Infinity
   const safeDeepSeekCacheRead = deepSeekCacheRead && deepSeekCacheRead <= maxCacheRead ? deepSeekCacheRead : undefined
+  // 261223 Red: @ai-sdk/openai-compatible 不映射 prompt_tokens_details.cache_write_tokens
+  // （只读 cached_tokens）。Moonshot/Kimi Chat Completions 把缓存写单独报在这里；缺了它，
+  // 缓存写会落进普通输入，session.getUsage 按 input 计价还把它算成 miss。按同口径从 raw 兜底。
+  const rawPromptDetails = item.raw?.prompt_tokens_details
+  const rawCacheWrite =
+    rawPromptDetails && typeof rawPromptDetails === "object"
+      ? (rawPromptDetails as { cache_write_tokens?: unknown }).cache_write_tokens
+      : undefined
+  const safeRawCacheWrite =
+    typeof rawCacheWrite === "number" &&
+    Number.isSafeInteger(rawCacheWrite) &&
+    rawCacheWrite >= 0 &&
+    rawCacheWrite <= maxCacheRead
+      ? rawCacheWrite
+      : undefined
   const entries = Object.entries({
     inputTokens: item.inputTokens,
     outputTokens: item.outputTokens,
     totalTokens: item.totalTokens,
     reasoningTokens: item.outputTokenDetails?.reasoningTokens ?? item.reasoningTokens,
     cacheReadInputTokens: item.inputTokenDetails?.cacheReadTokens ?? item.cachedInputTokens ?? safeDeepSeekCacheRead,
-    cacheWriteInputTokens: item.inputTokenDetails?.cacheWriteTokens,
+    cacheWriteInputTokens: item.inputTokenDetails?.cacheWriteTokens ?? safeRawCacheWrite,
   }).filter((entry) => entry[1] !== undefined)
   return entries.length === 0 ? undefined : Object.fromEntries(entries)
 }

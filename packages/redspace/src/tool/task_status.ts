@@ -13,6 +13,7 @@ import { PositiveInt } from "@redcode-ai/core/schema"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Clock, Effect, Exit, Option, Schema } from "effect"
 import { isSteeringMessageValid, steerTask } from "./task"
+import { cancelledSubagentSummary, partialSubagentFindings } from "./task-runtime"
 
 const DEFAULT_TIMEOUT = 60_000
 const POLL_MS = 300
@@ -99,10 +100,15 @@ export const TaskStatusTool = Tool.define(
     // 261104 Red 落盘快照不含 output（子代理全文可达数 MB），重启恢复的 completed 任务
     // 本身没有输出文本。结果仍在子会话里，按最新 assistant 消息补回来，避免返回空文本。
     const jobText = Effect.fn("TaskStatusTool.jobText")(function* (taskID: SessionID, job: BackgroundJob.Info) {
+      if (job.status === "cancelled") {
+        const messages = yield* sessions
+          .messages({ sessionID: taskID })
+          .pipe(Effect.catch(() => Effect.succeed([] as MessageV2.WithParts[])))
+        return cancelledSubagentSummary(messages, "Task was cancelled.")
+      }
       if (job.output) return job.output
       if (job.error) return job.error
       if (job.status === "running") return "Task is still running."
-      if (job.status === "cancelled") return "Task was cancelled."
       if (job.status !== "completed") return ""
       const latest = yield* sessions
         .findMessage(taskID, (item) => item.info.role === "assistant")
@@ -145,8 +151,12 @@ export const TaskStatusTool = Tool.define(
       if (Option.isSome(latestAssistant)) {
         const latest = inspectMessage(latestAssistant.value)
         if (!latest) return { state: "error", text: "Task is not running in this process." }
-        if (latest.state === "running")
+        if (latest.state === "running") {
+          const messages = yield* sessions.messages({ sessionID: taskID }).pipe(Effect.orDie)
+          if (partialSubagentFindings(messages))
+            return { state: "cancelled", text: cancelledSubagentSummary(messages, "Task was cancelled.") }
           return { state: "error", text: "Task is not running in this process and has no final output." }
+        }
         return latest
       }
       return { state: "error", text: "Task is not running in this process and has not produced output." }

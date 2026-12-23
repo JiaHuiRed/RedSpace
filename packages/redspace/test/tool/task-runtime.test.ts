@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import {
   boundedTaskText,
+  cancelledSubagentSummary,
   compileExploreTaskPacket,
   createChildResultPacket,
   decodeTaskPacket,
   MAX_MAIN_PROJECTION_BYTES,
+  PARTIAL_HANDOFF_NOTICE,
+  partialSubagentFindings,
   ResultPacketSchema,
 } from "../../src/tool/task-runtime"
 import { Schema } from "effect"
@@ -101,4 +104,31 @@ test("only quick investigations shorten the first handoff, retaining the source 
   for (const goal of ["REVIEW quick fix", "FIND very thorough", "DESIGN"]) {
     expect(boundedTaskText(text, "ses_child", goal)).toBe(text)
   }
+})
+
+describe("cancelled subagent handoff", () => {
+  const message = (role: string, parts: ReadonlyArray<{ type: string; text?: string }>) => ({
+    info: { role },
+    parts,
+  })
+
+  test("keeps the latest non-empty assistant text and ignores user or empty parts", () => {
+    const messages = [
+      message("assistant", [{ type: "text", text: "earlier note" }]),
+      message("user", [{ type: "text", text: "user demand" }]),
+      message("assistant", [{ type: "tool-call" }, { type: "text", text: "  " }]),
+      message("assistant", [{ type: "text", text: "  latest partial finding  " }]),
+    ]
+    expect(partialSubagentFindings(messages)).toBe("latest partial finding")
+    expect(cancelledSubagentSummary(messages, "fallback")).toBe(
+      `${PARTIAL_HANDOFF_NOTICE}\n\nlatest partial finding`,
+    )
+  })
+
+  test("falls back when no assistant text was produced", () => {
+    expect(partialSubagentFindings([message("assistant", [{ type: "tool-call" }])])).toBeUndefined()
+    expect(cancelledSubagentSummary([], "Explore child was cancelled before producing a final result.")).toBe(
+      "Explore child was cancelled before producing a final result.",
+    )
+  })
 })

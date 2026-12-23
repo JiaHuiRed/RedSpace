@@ -727,6 +727,28 @@ describe("OpenAI Responses route", () => {
     }),
   )
 
+  it.effect("splits input cache writes out of non-cached input", () =>
+    Effect.gen(function* () {
+      const body = sseEvents({
+        type: "response.completed",
+        response: {
+          id: "resp_write",
+          usage: {
+            input_tokens: 100,
+            output_tokens: 5,
+            total_tokens: 105,
+            input_tokens_details: { cached_tokens: 40, cache_write_tokens: 50 },
+          },
+        },
+      })
+      const response = yield* LLMClient.generate(request).pipe(Effect.provide(fixedResponse(body)))
+      expect(response.usage?.inputTokens).toBe(100)
+      expect(response.usage?.nonCachedInputTokens).toBe(10)
+      expect(response.usage?.cacheReadInputTokens).toBe(40)
+      expect(response.usage?.cacheWriteInputTokens).toBe(50)
+    }),
+  )
+
   it.effect("parses reasoning summary stream fixtures", () =>
     Effect.gen(function* () {
       const body = sseEvents(

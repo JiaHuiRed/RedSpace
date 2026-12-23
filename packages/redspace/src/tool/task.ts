@@ -28,6 +28,7 @@ import { and, eq, sql } from "drizzle-orm"
 import { profileCapabilitySet } from "./capability"
 import {
   boundedTaskText,
+  cancelledSubagentSummary,
   compileExploreTaskPacket,
   createChildResultPacket,
   createChildTaskRecord,
@@ -821,6 +822,27 @@ export const TaskTool = Tool.define(
         output: string
         worktree?: { directory: string; branch?: string }
       }
+      const cancelledSummary = Effect.fn("TaskTool.cancelledSummary")(function* () {
+        const messages = yield* sessions
+          .messages({ sessionID: nextSession.id })
+          .pipe(Effect.catch(() => Effect.succeed([] as MessageV2.WithParts[])))
+        return boundedTaskText(
+          cancelledSubagentSummary(messages, "Explore child was cancelled before producing a final result."),
+          nextSession.id,
+          explorePacket?.goal,
+        )
+      })
+      const persistCancelled = () =>
+        Effect.uninterruptible(
+          Effect.gen(function* () {
+            const summary = yield* cancelledSummary()
+            yield* persistResult({
+              status: "cancelled",
+              summary,
+              termination: "cancelled",
+            }).pipe(Effect.catch(() => Effect.void))
+          }),
+        )
       const runTracked = (run: Effect.Effect<TrackedRun, unknown>) =>
         run.pipe(
           Effect.tap(({ result }) =>
@@ -1100,13 +1122,11 @@ export const TaskTool = Tool.define(
           metadata,
           run: backgroundRun.pipe(
             Effect.tap((text) => deliverResult("completed", text)),
+            // External Fiber.interrupt (job cancel) is not caught by catchCause; finalizers still run.
+            Effect.onInterrupt(() => persistCancelled()),
             Effect.catchCause((cause) =>
               (Cause.hasInterruptsOnly(cause)
-                ? persistResult({
-                    status: "cancelled",
-                    summary: "Explore child was cancelled before producing a final result.",
-                    termination: "cancelled",
-                  }).pipe(Effect.catch(() => Effect.void))
+                ? persistCancelled()
                 : persistResult({
                     status: "failed",
                     summary: errorText(Cause.squash(cause)),
@@ -1175,11 +1195,7 @@ export const TaskTool = Tool.define(
           Effect.gen(function* () {
             if (Exit.hasInterrupts(exit)) {
               yield* cancel
-              yield* persistResult({
-                status: "cancelled",
-                summary: "Explore child was cancelled before producing a final result.",
-                termination: "cancelled",
-              }).pipe(Effect.catch(() => Effect.void))
+              yield* persistCancelled()
             }
           }).pipe(
             Effect.ensuring(

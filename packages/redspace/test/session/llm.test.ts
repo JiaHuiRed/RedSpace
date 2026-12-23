@@ -838,6 +838,56 @@ describe("session.llm.ai-sdk adapter", () => {
     ])
     expect(stepFinishUsage(zeroMiss).cacheWriteInputTokens).toBeUndefined()
   })
+
+  test("reads Moonshot chat cache writes from raw usage when the adapter omits them", async () => {
+    const events = await adapt([
+      deepSeekFinishStep({
+        inputTokens: 2609,
+        outputTokens: 20,
+        totalTokens: 2629,
+        inputTokenDetails: { noCacheTokens: 2609, cacheReadTokens: 0, cacheWriteTokens: undefined },
+        outputTokenDetails: { textTokens: 20, reasoningTokens: undefined },
+        raw: {
+          prompt_tokens: 2609,
+          completion_tokens: 20,
+          total_tokens: 2629,
+          prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 2560 },
+        },
+      }),
+    ])
+    expect(stepFinishUsage(events).cacheWriteInputTokens).toBe(2560)
+
+    const stepFinish = events[0]
+    if (stepFinish?.type !== "step-finish") throw new Error("expected step-finish")
+    const result = SessionNs.getUsage({
+      model: {
+        id: "kimi-k3.2-flash",
+        providerID: "opencode-go",
+        name: "Kimi K3.2 Flash",
+        limit: { context: 256_000, output: 32_000 },
+        cost: { input: 3, output: 15, cache: { read: 0.3, write: 9 } },
+        capabilities: {},
+        api: { npm: "@ai-sdk/openai-compatible" },
+        options: {},
+      } as never,
+      usage: stepFinish.usage!,
+      metadata: stepFinish.providerMetadata,
+    })
+    expect(result.tokens.input).toBe(49)
+    expect(result.tokens.cache).toEqual({ read: 0, write: 2560, miss: 49 })
+
+    const oversized = await adapt([
+      deepSeekFinishStep({
+        inputTokens: 100,
+        outputTokens: 0,
+        totalTokens: 100,
+        inputTokenDetails: { noCacheTokens: 100, cacheReadTokens: 0, cacheWriteTokens: undefined },
+        outputTokenDetails: { textTokens: 0, reasoningTokens: undefined },
+        raw: { prompt_tokens: 100, prompt_tokens_details: { cache_write_tokens: 200 } },
+      }),
+    ])
+    expect(stepFinishUsage(oversized).cacheWriteInputTokens).toBeUndefined()
+  })
 })
 
 type Capture = {
