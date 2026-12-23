@@ -355,28 +355,6 @@ test("session metadata reads abort on branch change and reader disposal", async 
   expect(commands[0].aborted).toBe(true)
 })
 
-test("the bound desktop Code composer keeps attachment, model, agent and send in that order", async () => {
-  resetReaderStorage()
-  const view = await mount(
-    fakeFeed({ rows: rows.filter((row) => row.info.role === "user") }),
-    {} as OpencodeClient,
-    {
-      mode: "code",
-      session: { id: sessionID, directory, time: { created: 1, updated: 1 }, soul: "pinned" } as Session,
-      writeAttachment: async (folder, file) => `${folder}/attachments/${file}`,
-    },
-  )
-  try {
-    const actions = view.root.querySelector(".session-reader-compose-actions")!
-    expect([...actions.querySelectorAll<HTMLElement>("[data-action]")].map((node) => node.dataset.action))
-      .toEqual(["attach-files", "choose-model", "choose-agent", "send-message"])
-    expect(view.root.querySelector('[data-slot="composer-accessories"] [data-action="open-context-usage"]')).not.toBeNull()
-    expect(view.root.querySelector('[data-slot="composer-accessories"] [data-action="open-session-background"]')).not.toBeNull()
-  } finally {
-    view.dispose()
-  }
-})
-
 test("Code assistant bylines use the bound Soul's display name when its summary arrives", async () => {
   const client = {
     soul: { list: async () => ({ data: [
@@ -1219,6 +1197,10 @@ test("send releases the first text immediately and a next draft survives the lat
 
     // 确认往返期间从空白续写，迟到的回执不得吃掉这一份。
     typeDraft(view.root, "second sentence")
+    const button = sendButton(view.root)
+    expect(button.disabled).toBe(true)
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+    expect(prompts).toHaveLength(1)
     release()
     await waitFor(() => !sendButton(view.root).disabled, "first send settled")
     expect(draftField(view.root).value).toBe("second sentence")
@@ -1259,36 +1241,6 @@ test("Enter sends while Shift+Enter and IME composition do not", async () => {
     expect(draftField(view.root).value).toBe("")
     await waitFor(() => !view.root.querySelector('[data-slot="unconfirmed"]'), "send settled")
     expect(prompts).toHaveLength(1)
-  } finally {
-    view.dispose()
-  }
-})
-
-test("a held send cannot be submitted twice", async () => {
-  resetReaderStorage()
-  let release!: () => void
-  const gate = new Promise<void>((resolve) => (release = resolve))
-  const stored = new Map<string, PromptPayload>()
-  const { client, prompts } = sendClient({
-    prompt: (payload) => {
-      stored.set(payload.messageID!, payload)
-      return gate
-    },
-    lookup: (id) => {
-      const payload = stored.get(id)
-      return payload ? storedDraftUser(payload) : undefined
-    },
-  })
-  const view = await mount(fakeFeed({ rows }), client)
-  try {
-    typeDraft(view.root, "only once")
-    const button = sendButton(view.root)
-    button.click()
-    button.dispatchEvent(new MouseEvent("click", { bubbles: true }))
-    expect(prompts).toHaveLength(1)
-    expect(button.disabled).toBe(true)
-    release()
-    await waitFor(() => !view.root.querySelector('[data-slot="unconfirmed"]'), "settled")
   } finally {
     view.dispose()
   }

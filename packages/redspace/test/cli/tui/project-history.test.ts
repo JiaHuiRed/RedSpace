@@ -51,6 +51,9 @@ describe("project history", () => {
       const list = await readProjectHistory()
       expect(list).toHaveLength(1)
       expect(list[0]!.sessionID).toBe("ses_new")
+
+      await recordProjectVisit({ directory })
+      expect((await readProjectHistory())[0]?.sessionID).toBe("ses_new")
     }))
 
   test("drops invalid entries and unknown fields at the file boundary", () =>
@@ -113,15 +116,17 @@ describe("project history", () => {
       expect((await readProjectHistorySnapshot()).ignored).toHaveLength(1)
     }))
 
-  test("recording a forgotten workspace brings it back", () =>
+  test("recording a forgotten workspace brings it back without its old session", () =>
     withState(async () => {
       const directory = path.join(Global.Path.state, "returning")
-      await recordProjectVisit({ directory })
+      await recordProjectVisit({ directory, sessionID: "ses_gone" })
       await forgetProjectVisit(directory)
       expect((await readProjectHistorySnapshot()).ignored).toHaveLength(1)
 
       await recordProjectVisit({ directory })
-      expect((await readProjectHistory()).map((item) => item.directory)).toEqual([directory])
-      expect((await readProjectHistorySnapshot()).ignored).toEqual([])
+      const snapshot = await readProjectHistorySnapshot()
+      expect(snapshot.visits.map((item) => item.directory)).toEqual([directory])
+      expect(snapshot.visits[0]?.sessionID).toBeUndefined()
+      expect(snapshot.ignored).toEqual([])
     }))
 })
