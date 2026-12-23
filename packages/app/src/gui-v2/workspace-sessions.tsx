@@ -107,6 +107,7 @@ export function WorkspaceSessions(props: {
   writeAttachment?: AttachmentWriter
   onUnauthorized: () => void
   onSessionMissing?: (sessionID: string) => void
+  tabAction?: JSX.Element
   tabRename?: { ownerID: string; id: string; title: string }
   onSessionOpened?: (session: Session, title: string) => void
   // 已有会话的标题投影；左栏复用同一个 SSE 结果，不另开第二条流。
@@ -125,6 +126,7 @@ export function WorkspaceSessions(props: {
   const [query, setQuery] = createSignal("")
   // 后台生成的标题按 id 投影到当前 h1；不写回 session row，避免 keyed 视图重挂。
   const [titles, setTitles] = createSignal<Record<string, string>>({})
+  let titleRow: HTMLDivElement | undefined
   let filterInput: HTMLInputElement | undefined
   // 从会话返回列表时保留筛选词；有筛选词才把焦点交还搜索框，不抢无筛选时的焦点。
   let leftList = false
@@ -405,7 +407,7 @@ export function WorkspaceSessions(props: {
             <a href={workspaceHref(props.mode, props.owner.id)}>{props.owner.title}</a>
           </Show>
         </nav>
-        <div class="gui-v2-title-row">
+        <div class="gui-v2-title-row" ref={titleRow}>
           <h1 class="gui-v2-title">
             {titleValue() ||
               (draftMode() ? t("sessions.new") : props.sessionID ? t("sessions.session") : t("sessions.recent"))}
@@ -425,6 +427,7 @@ export function WorkspaceSessions(props: {
                     location.hash = workspaceHref(props.mode, props.owner.id)
                   }}
                 />
+                {props.tabAction}
                 {/* 微信接力与梦境日记只属于 Chat 伙伴会话；其余判断在组件内。 */}
                 <Show when={props.mode === "chat" && row.companionID}>
                   <ChatCompanionTools
@@ -649,6 +652,7 @@ export function WorkspaceSessions(props: {
                 eventSource={props.eventSource}
                 sessionID={row.id}
                 session={row}
+                titleRow={titleRow}
                 onUnauthorized={props.onUnauthorized}
                 onOpenSession={(session) => {
                   // 分叉已由服务端建好；这里只换路由，逐页会话列表下次进入时再重读。

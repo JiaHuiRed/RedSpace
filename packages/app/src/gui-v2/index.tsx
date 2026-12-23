@@ -534,7 +534,15 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   }
   const mode = () => route().mode
   const showSessionTabs = () => mode() === "code" && (tabs().length > 1 || (tabs().length > 0 && !currentTab()))
-  const sessionTabDock = () => <SessionTabs tabs={tabs()} active={currentTab()} onClose={closeTab} onRename={renameTab} />
+  const singleTab = () => {
+    const tab = tabs().length === 1 ? tabs()[0] : undefined
+    return tab && sessionTabKey(tab.ownerID, tab.sessionID) === currentTab() ? tab : undefined
+  }
+  const sessionTabDock = () => (
+    <Show when={showSessionTabs()}>
+      <SessionTabs tabs={tabs()} active={currentTab()} onClose={closeTab} onRename={renameTab} />
+    </Show>
+  )
   const [places, setPlace] = createStore({ code: "#code", chat: "#chat" })
   if (entry.explicit) setPlace(initial.mode, location.hash)
   const [resume, setResume] = createSignal<StoredPlace | undefined>(
@@ -1547,6 +1555,21 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                           onUnauthorized={() => setList({ status: "unauthorized" })}
                           onSessionMissing={forgetSession}
                           onSessionOpened={readerMode === "code" ? (row, title) => rememberTab(readerOwner(), row, title) : undefined}
+                          tabAction={
+                            <Show when={singleTab()} keyed>
+                              {(tab) => (
+                                <button
+                                  type="button"
+                                  class="gui-v2-session-tab-close"
+                                  data-action="close-session-tab"
+                                  aria-label={`${t("sessionTabs.close")}: ${tab.workspace} · ${tab.title}`}
+                                  onClick={() => closeTab(tab)}
+                                >
+                                  <Icon name="close-small" size="small" />
+                                </button>
+                              )}
+                            </Show>
+                          }
                           tabRename={readerMode === "code" ? tabRename() : undefined}
                           onSessionTitle={(id, title) => setRetitled({ id, title })}
                           registerHandoff={registerHandoff}

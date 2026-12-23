@@ -1,3 +1,4 @@
+import { Portal } from "solid-js/web"
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import { computerDetail } from "./computer-record"
 import { constructionLabel } from "./construction-site"
@@ -59,8 +60,7 @@ const quotaResetFormat = new Intl.DateTimeFormat(guiV2Locale, {
  * 这两个组件只消费 reader 已经拿到的窗口与 SDK，不读 V1 全局 store，也不另开 SSE。
  *
  * - ReaderContextUsage：挂在输入框外左侧的用量环。
- * - ReaderCapsules：会话胶囊。挂在 [data-component="session-reader"] 的
- *   `.session-reader-stage` 内；宽窗贴窗角，空间不足时收进阅读区。
+ * - ReaderCapsules：面板挂在 .session-reader-stage，收起时入口移至会话标题行。
  *   feed 可选，仅用于复用现有事件流更新计划/额度；rows 缺省时直接读 feed.rows。
  */
 
@@ -86,6 +86,7 @@ export type ReaderContextUsageProps = {
 }
 
 export type ReaderCapsulesProps = {
+  titleRow?: HTMLElement
   sideChatOpen?: boolean
   client: OpencodeClient
   directory: string
@@ -894,7 +895,8 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   let entryButton: HTMLButtonElement | undefined
   function collapse() {
     setOpen(false)
-    entryButton?.focus({ preventScroll: true })
+    // The title portal mounts after Solid updates the panel.
+    queueMicrotask(() => entryButton?.focus({ preventScroll: true }))
   }
   let disposed = false
   let childrenLoading = false
@@ -1499,7 +1501,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
     )
   }
 
-  return (
+  const surface = (
     <aside
       data-component="reader-capsules"
       data-open={open() ? "true" : "false"}
@@ -1521,7 +1523,10 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
         aria-expanded={open()}
         aria-label={readerText("capsules.open")}
         {...entryTip.trigger}
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          setOpen(true)
+          queueMicrotask(() => root?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true }))
+        }}
       >
         <span class="reader-capsules-entry-icon" aria-hidden="true">
           <Icon name="layout-right" size="small" />
@@ -1581,6 +1586,15 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
         </section>
       </Show>
     </aside>
+  )
+  return (
+    <Show when={!open() && props.titleRow} keyed fallback={surface}>
+      {(row) => (
+        <Portal mount={row} ref={(slot) => { slot.className = "reader-capsules-slot" }}>
+          {surface}
+        </Portal>
+      )}
+    </Show>
   )
 }
 

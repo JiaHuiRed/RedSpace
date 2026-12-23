@@ -340,6 +340,7 @@
   cursor: pointer;
 }
 
+.gui-v2-title-row .gui-v2-session-tab-close:focus-visible,
 .gui-v2-session-tabs :is(a, button):focus-visible,
 .gui-v2-session-tab-context :is(button, input):focus-visible {
   outline: 2px solid var(--v2-border-border-focus);

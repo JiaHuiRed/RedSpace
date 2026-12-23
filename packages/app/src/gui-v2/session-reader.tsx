@@ -130,6 +130,7 @@ export type SessionReaderProps = {
   session?: Session
   companionName?: string
   homeContext?: () => JSX.Element
+  titleRow?: HTMLElement
   serverKey: string
   mode?: "code" | "chat"
   writeAttachment?: WriteAttachment
@@ -2766,6 +2767,7 @@ export function SessionReader(props: SessionReaderProps) {
         </Show>
         <Show when={props.mode === "code" && props.session && liveSessionID && !archived()}>
           <ReaderCapsules
+            titleRow={props.titleRow}
             sideChatOpen={sideChat()?.visible()}
             client={props.client}
             directory={props.directory}

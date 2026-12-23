@@ -397,6 +397,25 @@
   width: auto;
 }
 
+.reader-capsules-slot {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.reader-capsules-slot > [data-component="reader-capsules"] {
+  margin: 0;
+  max-height: none;
+}
+
+@container gui-v2-split (width < 560px) {
+  .reader-capsules-slot .reader-capsules-entry {
+    padding: 4px;
+  }
+  .reader-capsules-slot .reader-capsules-entry > :not(.reader-capsules-entry-icon) {
+    display: none;
+  }
+}
+
 .reader-capsules-entry {
   display: none;
   align-items: center;
@@ -1136,7 +1155,7 @@ details[data-component="reader-turn-stats"][open] > summary::after {
 
 /* 1320px 居中正文，两侧各留 324px 胶囊及 12px 窗边。 */
 @container gui-v2-split (min-width: 1992px) {
-  .gui-v2-split:not([data-pane]) [data-component="reader-capsules"] {
+  .gui-v2-split:not([data-pane]) .session-reader-stage > [data-component="reader-capsules"] {
     position: fixed;
     inset-block-start: 56px;
     inset-inline-end: 12px;
@@ -1145,14 +1164,14 @@ details[data-component="reader-turn-stats"][open] > summary::after {
 }
 
 /* 空间不足时仍贴阅读区右上，不让胶囊把正文挤成一条窄缝。 */
-.gui-v2-split[data-pane] [data-component="reader-capsules"] {
+.gui-v2-split[data-pane] .session-reader-stage > [data-component="reader-capsules"] {
   position: absolute;
   inset-block-start: 0;
   inset-inline-end: 0;
 }
 
 @container gui-v2-split (width < 1200px) {
-  [data-component="reader-capsules"] {
+  .session-reader-stage > [data-component="reader-capsules"] {
     position: absolute;
     inset-block-start: 0;
     inset-inline-end: 0;

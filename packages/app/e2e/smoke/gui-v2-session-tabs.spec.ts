@@ -12,6 +12,53 @@ const to = (row: typeof a) => `#code/${row.projectID}/${row.id}`
 const api = (path: string) => (url: URL) =>
   url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") && url.pathname === path
 
+test("one active tab keeps its actions in the heading and gives the transcript the whole stage", async ({ page }) => {
+  await page.setViewportSize({ width: 760, height: 660 })
+  const long = { ...a, title: a.title.repeat(8) }
+  await mockRedCodeServer(page, { ...fixture, project: redspace, sessions: [long, c], pageMessages })
+  const title = page.locator(".gui-v2-title-row")
+  const close = title.locator('[data-action="close-session-tab"]')
+  const entry = title.locator('[data-action="open-capsules"]')
+  const stage = page.locator(".session-reader-stage")
+  const draft = page.locator('main textarea[data-slot="draft"]')
+  const checkHeading = async () => {
+    await expect(close).toBeInViewport({ ratio: 1 })
+    await expect(entry).toBeInViewport({ ratio: 1 })
+    await expect(stage.locator(".gui-v2-session-tabs")).toHaveCount(0)
+    await expect.poll(async () => {
+      const button = await entry.boundingBox()
+      const messages = await stage.locator(".session-reader-viewport").boundingBox()
+      return !!button && !!messages && button.y + button.height <= messages.y
+    }).toBe(true)
+  }
+  await page.goto(`/v2.html${to(long)}`)
+  await checkHeading()
+  await draft.fill("Keep this draft")
+  await entry.press("Enter")
+  const selected = stage.locator('[data-action="capsule-tab"][aria-selected="true"]')
+  await expect(selected).toBeFocused()
+  await selected.press("Escape")
+  await expect(entry).toBeFocused()
+  for (const width of [340, 2100, 1440]) {
+    await page.setViewportSize({ width, height: 800 })
+    await checkHeading()
+  }
+  await entry.click()
+  await page.locator('[data-action="rail-flight"]').click()
+  await checkHeading()
+  await expect(draft).toHaveValue("Keep this draft")
+  await page.locator('[data-action="close-side-pane"]').click()
+  await page.evaluate((hash) => { location.hash = hash }, to(c))
+  await expect(stage.locator("[data-fan-tab]")).toHaveAttribute("data-fan-tab", c.id)
+  await expect(close).toHaveCount(0)
+  await stage.locator(".gui-v2-session-fan-close").click()
+  await expect(title.locator("h1")).toHaveText(long.title)
+  await checkHeading()
+  await expect(draft).toHaveValue("Keep this draft")
+  await close.click()
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe(`#code/${redspace.id}`)
+})
+
 test("the session capsule switches across workspaces, keeps drafts, and fits narrow windows", async ({ page }, info) => {
   await page.setViewportSize({ width: 1920, height: 1080 })
   await mockRedCodeServer(page, { ...fixture, project: redspace, sessions: [a, b, c], pageMessages })
