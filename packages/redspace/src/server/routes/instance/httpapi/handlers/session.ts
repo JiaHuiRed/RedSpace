@@ -21,6 +21,7 @@ import { Goal } from "@/session/goal"
 import { thumbnail } from "@/image/thumbnail"
 import { MessageV2 } from "@/session/message-v2"
 import { SessionPrompt } from "@/session/prompt"
+import { noteBabyInput } from "@/session/token-baby"
 import { SessionRevert } from "@/session/revert"
 import { SessionBranch } from "@/session/branch"
 import { SessionRunState } from "@/session/run-state"
@@ -712,11 +713,24 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       })
     })
 
+    // This marker only identifies a locally submitted prompt. Output counts and
+    // tool results always come from the live processor, never from the client.
+    function noteLocalInput(request: HttpServerRequest.HttpServerRequest, sessionID: SessionID, payload: typeof PromptPayload.Type) {
+      const source = request.headers["x-redspace-input"]
+      if (payload.noReply || !payload.messageID) return
+      if (
+        (source === "desktop" && process.versions.electron && process.env.REDCODE_CLIENT === "desktop") ||
+        (source === "tui" && process.env.REDCODE_PROCESS_ROLE === "worker")
+      ) noteBabyInput(sessionID, payload.messageID)
+    }
+
     const promptAsync = Effect.fn("SessionHttpApi.promptAsync")(function* (ctx: {
       params: { sessionID: SessionID }
       payload: typeof PromptPayload.Type
+      request: HttpServerRequest.HttpServerRequest
     }) {
       yield* requireSession(ctx.params.sessionID)
+      noteLocalInput(ctx.request, ctx.params.sessionID, ctx.payload)
       yield* promptSvc.prompt({ ...ctx.payload, sessionID: ctx.params.sessionID }).pipe(
         Effect.catchCause((cause) =>
           Effect.gen(function* () {
@@ -740,8 +754,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const interruptPrompt = Effect.fn("SessionHttpApi.interruptPrompt")(function* (ctx: {
       params: { sessionID: SessionID }
       payload: typeof PromptPayload.Type
+      request: HttpServerRequest.HttpServerRequest
     }) {
       yield* requireSession(ctx.params.sessionID)
+      noteLocalInput(ctx.request, ctx.params.sessionID, ctx.payload)
       yield* promptSvc.interruptPrompt({ ...ctx.payload, sessionID: ctx.params.sessionID }).pipe(
         Effect.catchCause((cause) =>
           Effect.gen(function* () {

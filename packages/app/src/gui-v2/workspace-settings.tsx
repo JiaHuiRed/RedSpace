@@ -5,6 +5,7 @@ import { Icon } from "@redcode-ai/ui/icon"
 import { ThemeProvider, useTheme } from "@redcode-ai/ui/theme/context"
 import { useLanguage } from "@/context/language"
 import { SettingsProvider, useSettings } from "@/context/settings"
+import { BabyBook } from "@/pet/baby-book"
 import { PetLayer } from "@/pet/pet-layer"
 import { claimChatAvatar, resolveSoulAvatar } from "@/utils/soul-avatar"
 import { playSoundById, SOUND_OPTIONS } from "@/utils/sound"
@@ -31,7 +32,7 @@ import { SettingsFiles } from "./workspace-settings-files"
 import { setWorkspaceKeybinds, workspaceShortcuts } from "./workspace-shortcuts"
 import { findSettings, type SettingSearchEntry } from "./workspace-settings-search"
 import { WorkspaceThemeGallery } from "./workspace-theme-gallery"
-import { SettingsButton, SettingsGroup, SettingsPanel, SettingsRow } from "./workspace-settings-ui"
+import { SettingsButton, SettingsGroup, SettingsPanel, SettingsRow, SettingsSwitch } from "./workspace-settings-ui"
 import { createReleaseHighlights, ReleaseHighlightsDialog } from "./release-highlights"
 import { SettingsServers, type SettingsServersProps } from "./workspace-settings-servers"
 import type { MobileGatewayBridge } from "@/context/platform"
@@ -173,6 +174,7 @@ export function WorkspaceSettings(
           {pet && (
             <PetLayer
               bridge={pet.bridge}
+              baby={pet.baby?.display()}
               events={pet.events()}
               sessionID={pet.sessionID()}
               directory={props.directory}
@@ -441,7 +443,7 @@ function SettingsDialog(
     }
     row("general", language.t("settings.general.row.displayName.title"), "昵称 名字 name nickname")
     row("general", language.t("settings.general.row.avatar.title"), "头像 avatar")
-    if (pet) row("general", language.t("settings.general.row.petEnabled.title"), "赤 桌宠 desktop pet")
+    if (pet) row("general", language.t("settings.general.row.petEnabled.title"), "赤 赤豆 桌宠 desktop pet token baby")
     row("general", language.t("settings.general.row.releaseNotes.title"), "新功能 发行说明 release notes")
     if (props.client) row("general", settingsCodeT("composer.title"), "输入提示 下一步 Tab 独立模型 suggestion")
     if (props.checkDesktopUpdate) {
@@ -830,27 +832,24 @@ function GeneralSection(props: { desktop: boolean; client?: OpencodeClient; dire
       <Show when={props.desktop}>
         <SettingsGroup>
           <SettingsRow label={t("desktop.notify.general")}>
-            <input
-              type="checkbox"
-              aria-label={t("desktop.notify.general")}
+            <SettingsSwitch
+              label={t("desktop.notify.general")}
               checked={notifications.agent()}
-              onChange={(e) => notifications.setAgent(e.currentTarget.checked)}
+              onChange={(checked) => notifications.setAgent(checked)}
             />
           </SettingsRow>
           <SettingsRow label={t("desktop.notify.approval")}>
-            <input
-              type="checkbox"
-              aria-label={t("desktop.notify.approval")}
+            <SettingsSwitch
+              label={t("desktop.notify.approval")}
               checked={notifications.permissions()}
-              onChange={(e) => notifications.setPermissions(e.currentTarget.checked)}
+              onChange={(checked) => notifications.setPermissions(checked)}
             />
           </SettingsRow>
           <SettingsRow label={t("desktop.notify.error")}>
-            <input
-              type="checkbox"
-              aria-label={t("desktop.notify.error")}
+            <SettingsSwitch
+              label={t("desktop.notify.error")}
               checked={notifications.errors()}
-              onChange={(e) => notifications.setErrors(e.currentTarget.checked)}
+              onChange={(checked) => notifications.setErrors(checked)}
             />
           </SettingsRow>
         </SettingsGroup>
@@ -861,22 +860,23 @@ function GeneralSection(props: { desktop: boolean; client?: OpencodeClient; dire
             label={language.t("settings.general.row.petEnabled.title")}
             hint={language.t("settings.general.row.petEnabled.description")}
           >
-            <input
-              type="checkbox"
-              data-action="settings-desktop-pet"
-              aria-label={language.t("settings.general.row.petEnabled.title")}
+            <SettingsSwitch
+              action="settings-desktop-pet"
+              label={language.t("settings.general.row.petEnabled.title")}
               checked={settings.general.petEnabled()}
-              onChange={(e) => settings.general.setPetEnabled(e.currentTarget.checked)}
+              onChange={(checked) => settings.general.setPetEnabled(checked)}
             />
           </SettingsRow>
+          <Show when={pet?.baby}>{(baby) => (
+            <BabyBook controller={baby()} petEnabled={settings.general.petEnabled()} />
+          )}</Show>
         </Show>
         <SettingsRow label={language.t("settings.general.row.releaseNotes.title")} hint={language.t("settings.general.row.releaseNotes.description")}>
-          <input
-            type="checkbox"
-            data-action="settings-release-notes"
-            aria-label={language.t("settings.general.row.releaseNotes.title")}
+          <SettingsSwitch
+            action="settings-release-notes"
+            label={language.t("settings.general.row.releaseNotes.title")}
             checked={settings.general.releaseNotes()}
-            onChange={(event) => settings.general.setReleaseNotes(event.currentTarget.checked)}
+            onChange={(checked) => settings.general.setReleaseNotes(checked)}
           />
         </SettingsRow>
         <Show when={props.client} keyed>
@@ -926,6 +926,8 @@ function AppearanceSection() {
               max="60"
               step="2"
               value={workspaceAppearance().wallpaperDim}
+              aria-valuetext={`${workspaceAppearance().wallpaperDim}%`}
+              style={{ "--dim-progress": `${(workspaceAppearance().wallpaperDim / 60) * 100}%` }}
               onInput={(event) => workspaceSettingsActions.setWallpaperDim(Number(event.currentTarget.value))}
             />
             <output>{workspaceAppearance().wallpaperDim}%</output>

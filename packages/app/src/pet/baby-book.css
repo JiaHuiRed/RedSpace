@@ -1,0 +1,277 @@
+.bean-book,
+.bean-theater {
+  --bean-ink: var(--v2-text-text-base, #41252e);
+  --bean-muted: var(--v2-text-text-muted, #785b60);
+  --bean-line: var(--v2-border-border-muted, #e7d6cf);
+  --bean-hover: var(--v2-overlay-simple-overlay-hover, #bd594515);
+  min-width: 0;
+  font: inherit;
+  font-size: var(--v2-type-secondary, 13px);
+  color: var(--bean-ink);
+  container-type: inline-size;
+}
+.bean-book {
+  border-top: 1px solid var(--bean-line);
+}
+:is(.bean-book, .bean-theater) button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  background: transparent;
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 1px solid var(--bean-line);
+  border-radius: var(--v2-radius-control, 9px);
+  line-height: 1.5;
+}
+:is(.bean-book, .bean-theater) button:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus, #be4356);
+  outline-offset: 1px;
+}
+:is(.bean-book, .bean-theater) button:disabled {
+  opacity: 0.56;
+  cursor: default;
+}
+:is(.bean-book, .bean-theater) button:not(:disabled):hover {
+  background: var(--bean-hover);
+}
+.bean-entry,
+.bean-buttons,
+.bean-adopt,
+.bean-profile,
+.bean-controls,
+.bean-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bean-buttons,
+.bean-pills {
+  flex-wrap: wrap;
+}
+.bean-book .bean-entry {
+  width: 100%;
+  border: none;
+  padding: 13px 16px;
+  justify-content: space-between;
+  text-align: start;
+  font-size: var(--v2-type-body, 14px);
+}
+.bean-entry small,
+.bean-entry span + span,
+.bean-book p,
+.bean-memories small,
+.bean-theater small {
+  font-size: var(--v2-type-secondary, 12px);
+  color: var(--bean-muted);
+}
+.bean-book p {
+  line-height: 1.7;
+  margin: 4px 0 8px;
+}
+.bean-inner {
+  display: grid;
+  gap: 14px;
+  padding: 0 16px 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.bean-adopt,
+.bean-profile {
+  gap: 16px;
+  background: linear-gradient(110deg, #d68c631c, #d6595d0a);
+  padding: 14px;
+  border-radius: 14px;
+}
+.bean-adopt img,
+.bean-profile img {
+  width: 64px;
+  height: 72px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.bean-profile progress {
+  display: block;
+  width: min(100%, 240px);
+  height: 10px;
+  accent-color: #b94051;
+  margin-top: 5px;
+}
+.bean-book button.bean-primary,
+.bean-theater button[data-play] {
+  background: #ac3447;
+  color: #fff9ee;
+  border-color: transparent;
+  padding-inline: 16px;
+  font-weight: 600;
+}
+.bean-book button.bean-primary:hover,
+.bean-theater button[data-play]:hover {
+  background: #92253c;
+}
+.bean-memories {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.5fr;
+  gap: 7px;
+}
+.bean-memories > div {
+  background: var(--bean-hover);
+  border-radius: 10px;
+  padding: 10px;
+  display: grid;
+  align-content: start;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.bean-memories small {
+  margin-bottom: 4px;
+}
+.bean-memories button {
+  padding: 0;
+  border: none;
+  text-align: left;
+  min-height: 20px;
+}
+.bean-screen {
+  display: grid;
+  grid-template-columns: 42% minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+  border-radius: 16px;
+  color: #572b34;
+  background: radial-gradient(circle at 12% 10%, #fff9d5 0, transparent 40%), linear-gradient(120deg, #fac8a6, #fff1df);
+  padding: 16px 18px;
+  overflow: hidden;
+}
+.bean-screen[data-night="true"] {
+  background: radial-gradient(ellipse at 23% 92%, #845873, transparent 80%), #312d4a;
+  color: #fff5e0;
+}
+.bean-cast {
+  position: relative;
+  width: 100%;
+  max-width: 238px;
+  margin: auto;
+}
+.bean-cast::after,
+.bean-cast::before {
+  content: "✦";
+  position: absolute;
+  top: 6%;
+  right: 3%;
+  color: #fffbda;
+  font-size: 22px;
+  text-shadow: 0 1px 5px #af6a5340;
+}
+.bean-cast::after {
+  right: auto;
+  left: 2%;
+  top: 22%;
+  font-size: 14px;
+}
+.bean-number {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  opacity: 0.79;
+}
+.bean-script strong {
+  display: block;
+  font:
+    700 20px/1.35 "Songti SC",
+    "Noto Serif CJK SC",
+    serif;
+  margin: 6px 0;
+}
+.bean-lines {
+  font-size: 14px;
+  line-height: 1.55;
+  min-height: 3.7em;
+  overflow-wrap: anywhere;
+}
+.bean-lines b {
+  margin-inline-end: 8px;
+}
+.bean-silent {
+  opacity: 0.76;
+}
+.bean-controls {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  gap: 6px;
+  font-size: 12px;
+}
+.bean-controls button:not([data-play]) {
+  font: 600 19px/1 sans-serif;
+  border-color: currentColor;
+  min-width: 30px;
+  padding: 4px;
+}
+.bean-theater .bean-controls button:not([data-play]):hover {
+  background: #ffffff42;
+}
+.bean-pills {
+  margin: 12px 0 8px;
+  gap: 4px;
+}
+.bean-pills button {
+  padding: 4px 9px;
+  border-color: transparent;
+}
+.bean-pills button[aria-pressed="true"],
+.bean-playlist button[aria-pressed="true"] {
+  background: var(--bean-hover);
+  border-color: var(--bean-line);
+  font-weight: 600;
+}
+.bean-playlist {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.bean-playlist button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  text-align: left;
+}
+.bean-playlist small {
+  flex-shrink: 0;
+  font-size: 11px;
+}
+@container (max-width:420px) {
+  .bean-screen {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    text-align: center;
+  }
+  .bean-cast {
+    max-width: 130px;
+  }
+  .bean-controls {
+    justify-content: center;
+  }
+  .bean-playlist {
+    grid-template-columns: 1fr;
+  }
+  .bean-memories {
+    grid-template-columns: 1fr 1fr;
+  }
+  .bean-memories > div:last-child {
+    grid-column: 1/-1;
+  }
+  .bean-adopt,
+  .bean-profile {
+    gap: 8px;
+    align-items: start;
+    padding: 10px;
+  }
+  .bean-adopt img,
+  .bean-profile img {
+    width: 42px;
+    height: 48px;
+  }
+  .bean-entry small {
+    display: none;
+  }
+}

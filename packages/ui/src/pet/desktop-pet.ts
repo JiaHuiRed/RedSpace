@@ -1,3 +1,4 @@
+import type { BabyBridge } from "./token-baby"
 import type { PetBehavior } from "./pet-lines"
 import type { PetDisplay } from "./pet-state"
 
@@ -21,6 +22,8 @@ export type DesktopPetLayout = {
 }
 
 export type DesktopPetBridge = {
+  /** Only the local desktop workbench owns adoption and teaching. */
+  baby?: BabyBridge
   /** 推送快照并请求原生窗显隐；false = 原生窗不可用，GUI 保留内联桌宠。 */
   update(snapshot: DesktopPetSnapshot | null): Promise<boolean>
   /** 261119 Red 显式激活接管宿主显示（窗口焦点/当前会话变化）。关闭 latch 由 update=false/true 收敛。 */

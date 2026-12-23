@@ -9,6 +9,8 @@ import { BrowserWindow, Notification, app, dialog, ipcMain as electronIpcMain, s
 import type { IpcMainEvent, IpcMainInvokeEvent } from "electron"
 import type { DesktopMenuAction } from "@redcode-ai/app/desktop-menu"
 import type { WeixinChatBridge, WeixinChatTarget } from "@redcode-ai/app/weixin-chat"
+import { isBabyAction } from "@redcode-ai/ui/token-baby"
+import type { babyStore } from "@redcode-ai/ui/token-baby-store"
 import type { DesktopPetSnapshot } from "@redcode-ai/ui/desktop-pet"
 
 import type {
@@ -91,6 +93,7 @@ type Deps = {
   delegateMobileGatewayApproval: (id: string, session: string) => boolean
   stopMobileGatewayApproval: () => void
   petHost: PetHostClient
+  baby?: ReturnType<typeof babyStore>
 }
 
 function assertTrustedIpcSender(event: Pick<IpcMainEvent | IpcMainInvokeEvent, "senderFrame">) {
@@ -137,6 +140,12 @@ export function registerIpcHandlers(deps: Deps) {
     const source = BrowserWindow.fromWebContents(event.sender)
     return !!source && getMainWindows().includes(source) && localComputerPage(event.senderFrame.url)
   }
+  ipcMain.handle("desktop-pet:baby", (event, action?: unknown) => {
+    if (!isLocalWorkbench(event) || !deps.baby) throw new Error("仅支持本机桌面工作区")
+    if (action === undefined) return deps.baby.read()
+    if (!isBabyAction(action)) throw new Error("未知的赤豆操作")
+    return deps.baby.change(action)
+  })
   const isWorkbench = (event: IpcMainEvent | IpcMainInvokeEvent) => computerSupported && isLocalWorkbench(event)
   ipcMain.handle("get-runtime-snapshot", (event, mode: unknown) =>
     sampleForWorkbench(

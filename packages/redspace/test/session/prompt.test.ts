@@ -1,3 +1,6 @@
+import { Global } from "@redcode-ai/core/global"
+import { noteBabyInput } from "@/session/token-baby"
+import { babyStore } from "@redcode-ai/ui/token-baby-store"
 import { bindAccess } from "@/computer-use/tools"
 import { DOCUMENT_REFERENCE_MIME } from "@redcode-ai/core/util/document-reference"
 import { NodeFileSystem } from "@effect/platform-node"
@@ -2629,6 +2632,38 @@ it.instance("an absent explore role cannot be used for an image even when task i
     expect(toolDescription(body, "task")).toBeDefined()
     expect(body.messages[0].content).toContain("ask for a description")
     expect(body.messages[0].content).not.toContain("multimodal subagent")
+  }),
+)
+
+it.instance("Token Baby settles reported output only once in the parent session", () =>
+  Effect.gen(function* () {
+    const { llm, dir } = yield* useServerConfig(providerCfg)
+    const { prompt, chat } = yield* boot()
+    const old = Global.Path.state
+    Global.Path.state = path.join(dir, "profile")
+    yield* Effect.addFinalizer(() => Effect.sync(() => { Global.Path.state = old }))
+    const store = babyStore(Global.Path.state)
+    store.change({ command: "adopt", revision: 0 }, Date.now() - 100)
+    const send = (id: SessionID, local = true) => {
+      const messageID = MessageID.ascending()
+      if (local) noteBabyInput(id, messageID)
+      return prompt.prompt({ sessionID: id, messageID, model: ref, parts: [{ type: "text", text: "Give a short answer." }] })
+    }
+    yield* llm.text("Ready.", { usage: { input: 50000, output: 725 } })
+    yield* send(chat.id)
+    expect(store.read()?.warmth).toBe(725)
+    const child = yield* (yield* Session.Service).create({ parentID: chat.id, title: "A child" })
+    yield* llm.text("Child done.", { usage: { input: 1, output: 900 } })
+    yield* send(child.id)
+    expect(store.read()?.warmth).toBe(725)
+    yield* llm.text("A longer reply.", { usage: { input: 12, output: 5400 } })
+    yield* send(chat.id)
+    expect(store.read()?.warmth).toBe(4725)
+    yield* llm.text("Unmarked automatic input.", { usage: { input: 20, output: 1200 } })
+    yield* send(chat.id, false)
+    expect(store.read()?.warmth).toBe(4725)
+    expect((yield* llm.hits).length).toBe(4)
+    expect(JSON.stringify(yield* llm.inputs)).not.toContain("赤豆")
   }),
 )
 

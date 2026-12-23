@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, on, onCleanup, untrack } from "solid-js"
+import { Show, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import { Portal } from "solid-js/web"
 import { DEFAULT_OUTFIT, type PetDisplay } from "@redcode-ai/ui/pet-state"
@@ -19,6 +19,9 @@ import {
   type PetTouch,
 } from "@redcode-ai/ui/pet-lines"
 import type { DesktopPetLayout } from "@redcode-ai/ui/desktop-pet"
+import type { BabyDisplay } from "@redcode-ai/ui/token-baby"
+import { createDuo, type Beat } from "./duo"
+import { beanImage, DuoSprite } from "./baby-sprite"
 import "./pet-layer.css"
 
 export type { DesktopPetBridge, DesktopPetLayout, DesktopPetSnapshot } from "@redcode-ai/ui/desktop-pet"
@@ -56,9 +59,10 @@ const COFFEE_IMAGE = "/pet/02-idle-coffee.png"
 const PLACEHOLDER = "/hamster.png"
 
 // 261118 Red 原生窗命中面：主进程按这两个目标决定 setIgnoreMouseEvents。
-const NATIVE_INTERACTIVE = ".pet-layer-hotspot,.pet-layer-close"
+const NATIVE_INTERACTIVE = ".pet-layer-hotspot,.pet-layer-close,.pet-layer-bean"
 
 export type PetViewProps = {
+  baby?: BabyDisplay
   enabled?: boolean
   display: PetDisplay
   outfit: string
@@ -94,6 +98,28 @@ export function PetView(props: PetViewProps) {
     bubbleSize: { width: 0, height: 0 },
   })
   const [presentation, setPresentation] = createStore(createPetPresentation())
+  const [duet, setDuet] = createSignal<Beat>()
+  const nextDuo = createDuo()
+  const baby = () => (enabled() ? props.baby : undefined)
+  const companionVisible = () => baby() && !["permission", "waiting", "error", "unknown"].includes(props.display.kind)
+  const playing = () => props.display.kind === "idle" && !!baby()?.born && duet()
+  const lineText = () => (duet() ? duet()?.line : presentation.line?.text)
+  let babyPressed = false
+
+  function advanceDuo(manual = false) {
+    const beat = nextDuo({
+      baby: baby(),
+      kind: props.display.kind,
+      scope: props.scope ?? "",
+      now: Date.now(),
+      idleMs: props.behavior.idleIntervalMs,
+      coffee: presentation.action === "coffee",
+      auto: props.behavior.idleActionChance > 0,
+      busy: view.dragging || (!manual && !!view.touch),
+      manual,
+    })
+    setDuet(beat)
+  }
   let root: HTMLDivElement | undefined
   let bubble: HTMLDivElement | undefined
   let body: HTMLButtonElement | undefined
@@ -181,6 +207,7 @@ export function PetView(props: PetViewProps) {
 
   const respondToTouch = (kind: PetTouch) => {
     const now = Date.now()
+    if (duet() && props.display.kind === "idle") return
     const response = petTouchResponse(props.display.kind, lastTouchAt, now, props.behavior, kind)
     setView("touch", kind)
     setView("touchUntil", now + props.behavior.touchResponseMs)
@@ -220,6 +247,7 @@ export function PetView(props: PetViewProps) {
     setView("touchUntil", undefined)
     root?.style.removeProperty("--pet-stroke")
     if (!event.isPrimary || event.button !== 0 || (event.target as Element).closest(".pet-layer-close")) return
+    babyPressed = !!(event.target as Element).closest(".pet-layer-bean")
     const rect = root!.getBoundingClientRect()
     drag = {
       id: event.pointerId,
@@ -260,6 +288,7 @@ export function PetView(props: PetViewProps) {
       root?.style.setProperty("--pet-stroke", String(petStroke(dx, view.rootSize.width)))
       return
     }
+    if ((event.target as Element).closest(".pet-layer-bean")) return
     const moved = !lastPointer || lastPointer.x !== event.clientX || lastPointer.y !== event.clientY
     const dx = lastPointer ? event.clientX - lastPointer.x : 0
     lastPointer = { x: event.clientX, y: event.clientY }
@@ -282,6 +311,11 @@ export function PetView(props: PetViewProps) {
       suppressClickTarget = undefined
       if (event.detail !== 0) return
     }
+    if ((babyPressed && event.detail !== 0) || (event.target as Element).closest(".pet-layer-bean") || playing()) {
+      babyPressed = false
+      if (props.display.kind === "idle") advanceDuo(true)
+      return
+    }
     respondToTouch("head")
   }
 
@@ -293,6 +327,11 @@ export function PetView(props: PetViewProps) {
   }
 
   const handleKeyDown = (event: KeyboardEvent) => {
+    if (event.key.toLowerCase() === "b" && baby() && props.display.kind === "idle") {
+      event.preventDefault()
+      advanceDuo(true)
+      return
+    }
     const step = event.shiftKey ? 40 : 16
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault()
@@ -359,7 +398,7 @@ export function PetView(props: PetViewProps) {
   })
 
   createEffect(() => {
-    const line = presentation.line || petDetail(props.display)
+    const line = lineText() || petDetail(props.display)
     if (!bubble || !geometryObserver) return
     if (line) geometryObserver.observe(bubble)
     else geometryObserver.unobserve(bubble)
@@ -416,6 +455,13 @@ export function PetView(props: PetViewProps) {
       ),
   ))
 
+  // One existing clock drives both actors. A work transition cancels the
+  // current beat synchronously, before it can mask a mandatory message.
+  createEffect(on(
+    () => [view.now, baby(), props.display.kind, props.scope, view.dragging, view.touch] as const,
+    () => untrack(() => advanceDuo()),
+  ))
+
   // 261118 Red 原生窗穿透开关：Electron 透传的鼠标事件只到 DOM，主进程看不到像素，
   // 所以由渲染层按命中面（hotspot/close）回报；按住期间保持可交互，避免拖动中途丢事件。
   createEffect(() => {
@@ -453,6 +499,7 @@ export function PetView(props: PetViewProps) {
           class="pet-layer"
           ref={setRootRef}
           data-kind={props.display.kind}
+          data-duet={duet()?.who}
           data-action={presentation.action}
           data-touch={view.touch}
           data-dragging={view.dragging ? "true" : "false"}
@@ -466,11 +513,11 @@ export function PetView(props: PetViewProps) {
               : undefined}
           onPointerLeave={handlePointerLeave}
         >
-          <Show when={presentation.line || petDetail(props.display)}>
+          <Show when={lineText() || petDetail(props.display)}>
               <div ref={setBubbleRef} class="pet-layer-bubble" role="status" aria-live="polite"
                 style={{ left: `${bubbleLeft()}px`, right: "auto" }}>
-                <span class="pet-layer-bubble-label">赤</span>
-                <span class="pet-layer-bubble-text">{presentation.line?.text}{presentation.line && petDetail(props.display) ? " · " : ""}{petDetail(props.display)}</span>
+                <span class="pet-layer-bubble-label">{duet()?.who ?? "赤"}</span>
+                <span class="pet-layer-bubble-text">{lineText()}{lineText() && petDetail(props.display) ? " · " : ""}{petDetail(props.display)}</span>
               </div>
           </Show>
           <span class="pet-layer-status" role="status" aria-live="polite">{petStatus(props.display.kind)}</span>
@@ -478,7 +525,7 @@ export function PetView(props: PetViewProps) {
             ref={body}
             type="button"
             class="pet-layer-body"
-            aria-label="和赤互动"
+            aria-label={baby() ? "和赤互动，按 B 和赤豆玩" : "和赤互动"}
             title={props.native ? "移动抚摸；拖动移动" : undefined}
             data-v2-tooltip={props.native ? undefined : "移动抚摸；拖动移动；方向键移动，Home 归位"}
             onClick={handleClick}
@@ -489,9 +536,9 @@ export function PetView(props: PetViewProps) {
             onLostPointerCapture={() => finishDrag(true)}
             onKeyDown={handleKeyDown}
           >
-            {/* 261114 Red 唯一命中面（见 pet-layer.css）：透明空白穿透底层控件，事件仍冒泡回按钮 */}
+            {/* 赤的轮廓和赤豆共用按钮的拖动与点击逻辑，透明空白穿透底层控件。 */}
             <span class="pet-layer-hotspot" aria-hidden="true" />
-            <span class="pet-layer-figure">
+            <span class="pet-layer-figure" data-duo={!!playing()}>
               <img
                 class="pet-layer-sprite"
                 src={presentation.action === "coffee" ? COFFEE_IMAGE : sprite()}
@@ -506,6 +553,12 @@ export function PetView(props: PetViewProps) {
                 }}
               />
             </span>
+            <Show when={playing()}>{(beat) => <DuoSprite pose={beat().pose} />}</Show>
+            <Show when={companionVisible() && !playing() && baby()}>{(b) => (
+              <span class="pet-layer-bean" data-egg={!b().born} title={b().born ? "和赤豆玩 · B" : "轻敲蛋壳 · B"}>
+                <img src={beanImage(b().warmth, b().born)} alt="" draggable={false} />
+              </span>
+            )}</Show>
             <svg class="pet-layer-affection" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z" />
             </svg>

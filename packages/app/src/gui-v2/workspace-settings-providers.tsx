@@ -5,7 +5,7 @@ import { batch, createEffect, createMemo, createSignal, For, lazy, on, onCleanup
 import { createStore, produce } from "solid-js/store"
 import { headerRow, modelRow, validateCustomProvider, type FormState } from "@/components/dialog-custom-provider-form"
 import { useLanguage } from "@/context/language"
-import { SettingsPanel } from "./workspace-settings-ui"
+import { SettingsPanel, SettingsSwitch } from "./workspace-settings-ui"
 import { createModelPreferences } from "./workspace-settings-models"
 import {
   buildProviderSave,
@@ -704,12 +704,11 @@ export function ModelsSection(props: { client?: OpencodeClient }) {
                         {(model) => (
                           <label class="gui-v2-settings-check">
                             <span>{model.name || model.id}</span>
-                            <input
-                              type="checkbox"
+                            <SettingsSwitch
                               checked={preferences.visibility(group.id, model.id) !== "hide"}
                               disabled={!preferences.ready()}
-                              onChange={(event) => {
-                                preferences.setVisibility(group.id, model.id, event.currentTarget.checked)
+                              onChange={(checked) => {
+                                preferences.setVisibility(group.id, model.id, checked)
                                 window.dispatchEvent(new Event("gui-v2:catalog-changed"))
                               }}
                             />

@@ -57,6 +57,7 @@ import { SessionSummary } from "./summary"
 import { SessionVerification } from "./verification"
 import { NamedError } from "@redcode-ai/core/util/error"
 import { SessionProcessor } from "./processor"
+import { beginBabyTurn, type BabyObserver } from "./token-baby"
 import * as PrefixShape from "./prefix-shape"
 import { Tool } from "@/tool/tool"
 import { Permission } from "@/permission"
@@ -1611,6 +1612,8 @@ export const layer = Layer.effect(
       let step = recovery?.step ?? 0
       // 260801 Red Goal token 记账：runLoop 全程累计，收尾写回 goal.tokens_used
       let usageTokens = recovery?.tokens ?? 0
+      let baby: BabyObserver
+      const resumedUser = recovery?.user_id
       // 260710 Red 跨 step 文本重复检测（loop recovery）
       const loopTracker = new LoopRecoveryTracker()
       let loopRecoveryPrompt: string | undefined
@@ -1651,6 +1654,7 @@ export const layer = Layer.effect(
       }
       const resetQueuedTurn = (messageID: MessageID) => {
         ownQueuedTurn(messageID)
+        baby = undefined
         step = 0
         loopTracker.reset()
         loopRecoveryPrompt = undefined
@@ -1852,7 +1856,6 @@ export const layer = Layer.effect(
               })
             }
             if (
-              ownership.commitment?.userID === lastUser.id &&
               lastAssistant.parentID === lastUser.id &&
               lastAssistant.finish === "stop" &&
               lastAssistant.time.completed &&
@@ -1860,8 +1863,10 @@ export const layer = Layer.effect(
               !lastAssistant.summary &&
               hasVisibleText &&
               !outputLoss
-            )
-              yield* settleCommitment(ownership, Date.now())
+            ) {
+              if (ownership.commitment?.userID === lastUser.id) yield* settleCommitment(ownership, Date.now())
+              baby?.finish()
+            }
             const lastUserMsg = msgs.findLast((msg) => msg.info.id === lastUser.id)
             yield* extractCommitments({
               session: yield* sessions.get(sessionID).pipe(Effect.orDie),
@@ -1913,6 +1918,17 @@ export const layer = Layer.effect(
           throw yield* agentNotFound({ sessionID, name: lastUser.agent })
         }
         const sessionInfo = yield* sessions.get(sessionID).pipe(Effect.orDie)
+        if (
+          step === 1 &&
+          !sessionInfo.parentID &&
+          !agentInfo.hidden &&
+          agentInfo.mode !== "subagent" &&
+          lastUser.id !== resumedUser
+        ) {
+          const parts = msgs.findLast((msg) => msg.info.id === lastUser.id)?.parts
+          if (isUserTurn(lastUser, parts) && parts?.some((p) => p.type === "file" || (p.type === "text" && !p.synthetic)))
+            baby = beginBabyTurn(sessionID, lastUser.id, lastUser.time.created)
+        }
         ownership.recovery = Recovery.start(sessionInfo, lastUser.id, ownership.recovery)
         // 261108 Red 审计 RC-NEW-01：tools 开关只在本次用户轮生效，不落库。每步现算，
         // 下一轮没有开关就回到继承规则；enabled=true 不会提升任何继承的 deny/ask。
@@ -2125,6 +2141,7 @@ export const layer = Layer.effect(
         const handle = yield* processor
           .create({
             assistantMessage: msg,
+            baby,
             batch,
             sessionID,
             model: stepSettings.model,

@@ -3,25 +3,18 @@
  * 只用 V2 token 和 gui-v2- 前缀的类名，不改现有旧 CSS。
  */
 .gui-v2-skill-deck {
-  position: relative;
   display: inline-flex;
-}
-
-.gui-v2-skill-deck-trigger {
-  min-height: 30px;
-  padding: 3px 10px;
-  border-radius: var(--v2-radius-pill);
 }
 
 .gui-v2-skill-deck-panel {
   position: absolute;
   z-index: 30;
   bottom: calc(100% + 8px);
-  left: 0;
+  inset-inline-start: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: min(360px, calc(100vw - 32px));
+  width: min(360px, 100%);
   max-height: min(55vh, 420px);
   padding: 12px;
   border: 1px solid var(--v2-border-border-base);

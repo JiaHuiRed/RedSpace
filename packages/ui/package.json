@@ -11,6 +11,8 @@
     "./desktop-pet": "./src/pet/desktop-pet.ts",
     "./pet-state": "./src/pet/pet-state.ts",
     "./pet-lines": "./src/pet/pet-lines.ts",
+    "./token-baby": "./src/pet/token-baby.ts",
+    "./token-baby-store": "./src/pet/token-baby-store.ts",
     "./pet-store": "./src/pet/pet-store.ts",
     "./pet-host": "./src/pet/pet-host-protocol.ts",
     "./pet-host-client": "./src/pet/pet-host-client.ts",

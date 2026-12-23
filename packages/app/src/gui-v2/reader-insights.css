@@ -125,8 +125,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
   width: 36px;
-  height: 35px;
+  height: 36px;
   padding: 0;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-card);
@@ -162,11 +163,15 @@
   inset-inline: 0 auto;
   width: min(304px, 100%);
 }
-[data-outer-dock] .session-reader-accessories :is([data-component="reader-context"], .session-reader-background) {
-  position: relative;
+/* Popovers open above the whole dock. Context usage also positions itself in the free gutter. */
+[data-outer-dock] .session-reader-accessories :is(.reader-context-popover, .gui-v2-skill-deck-panel) {
+  max-height: min(430px, max(140px, 100dvh - 300px));
 }
 [data-outer-dock] .session-reader-accessories .reader-context-popover {
   width: 304px;
+}
+[data-outer-dock] .session-reader-accessories .gui-v2-skill-deck-panel {
+  width: min(360px, calc(100vw - 32px));
 }
 
 .session-reader-accessories .reader-context-trigger:hover,
@@ -397,6 +402,25 @@
   width: auto;
 }
 
+.reader-capsules-slot {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.reader-capsules-slot > [data-component="reader-capsules"] {
+  margin: 0;
+  max-height: none;
+}
+
+@container gui-v2-split (width < 560px) {
+  .reader-capsules-slot .reader-capsules-entry {
+    padding: 4px;
+  }
+  .reader-capsules-slot .reader-capsules-entry > :not(.reader-capsules-entry-icon) {
+    display: none;
+  }
+}
+
 .reader-capsules-entry {
   display: none;
   align-items: center;
@@ -505,8 +529,13 @@
 }
 
 .reader-capsules-tabs button[aria-selected="true"] {
-  background: color-mix(in srgb, var(--v2-theme-accent) 5%, white);
-  box-shadow: 0 1px 3px color-mix(in srgb, currentColor 24%, transparent);
+  background: light-dark(
+    color-mix(in srgb, var(--v2-theme-accent) 5%, white),
+    color-mix(in srgb, var(--v2-theme-accent) 32%, var(--v2-surface-inset))
+  );
+  box-shadow:
+    inset 0 0 0 1px light-dark(transparent, color-mix(in srgb, currentColor 26%, transparent)),
+    0 1px 3px light-dark(color-mix(in srgb, currentColor 24%, transparent), var(--v2-alpha-dark-30));
   font-weight: 700;
 }
 
@@ -1136,7 +1165,7 @@ details[data-component="reader-turn-stats"][open] > summary::after {
 
 /* 1320px 居中正文，两侧各留 324px 胶囊及 12px 窗边。 */
 @container gui-v2-split (min-width: 1992px) {
-  .gui-v2-split:not([data-pane]) [data-component="reader-capsules"] {
+  .gui-v2-split:not([data-pane]) .session-reader-stage > [data-component="reader-capsules"] {
     position: fixed;
     inset-block-start: 56px;
     inset-inline-end: 12px;
@@ -1145,14 +1174,14 @@ details[data-component="reader-turn-stats"][open] > summary::after {
 }
 
 /* 空间不足时仍贴阅读区右上，不让胶囊把正文挤成一条窄缝。 */
-.gui-v2-split[data-pane] [data-component="reader-capsules"] {
+.gui-v2-split[data-pane] .session-reader-stage > [data-component="reader-capsules"] {
   position: absolute;
   inset-block-start: 0;
   inset-inline-end: 0;
 }
 
 @container gui-v2-split (width < 1200px) {
-  [data-component="reader-capsules"] {
+  .session-reader-stage > [data-component="reader-capsules"] {
     position: absolute;
     inset-block-start: 0;
     inset-inline-end: 0;

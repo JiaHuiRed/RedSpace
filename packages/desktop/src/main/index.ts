@@ -55,6 +55,7 @@ import { readWindowsTree } from "./windows-runtime"
 import { beginStaleSidecarSweep, cleanupSidecar, type Tree } from "./sidecar-registry"
 import {
   createMainWindow,
+  enableBabyBridge,
   getMainWindows,
   iconPath,
   registerRendererProtocol,
@@ -76,7 +77,8 @@ import {
 import { createWeixinChat } from "./weixin-chat"
 import { createWeixinSession } from "./weixin-session"
 import { createPetHostClient, type PetHostClient } from "@redcode-ai/ui/pet-host-client"
-import { PET_HOST_INSTALL_FILE, petHostSpawnCommand, writePetStateJson } from "@redcode-ai/ui/pet-host-files"
+import { babyStore } from "@redcode-ai/ui/token-baby-store"
+import { PET_HOST_INSTALL_FILE, petHostSpawnCommand, petStateDir, writePetStateJson } from "@redcode-ai/ui/pet-host-files"
 import { isPetHostArgv, runPetHost } from "./pet-host"
 import { PET_HOST_PROTOCOL } from "@redcode-ai/ui/pet-host"
 import { Cause, Deferred, Effect, Fiber } from "effect"
@@ -749,7 +751,21 @@ const main = Effect.gen(function* () {
   // 260909 Red 错误通道放宽到 Error：启动失败时 serverReady 要能 fail（渲染层拿到拒绝而非干等）。
   const serverReady = Deferred.makeUnsafe<void, Error>()
 
+  const baby = registerDesktop && !onboardingTestRoot ? babyStore(petStateDir()) : undefined
+  if (baby) {
+    enableBabyBridge()
+    const warn = () => logger.warn("could not watch local pet profile")
+    try {
+      const off = baby.watch(() => {
+        for (const window of getMainWindows()) window.webContents.send("desktop-pet:baby-changed")
+      }, warn)
+      app.once("will-quit", off)
+    } catch {
+      warn()
+    }
+  }
   registerIpcHandlers({
+    baby,
     killSidecar: () => killSidecar(),
     restartSidecar: () => supervisor.retry(),
     // 261205 Red GUI V2 审计 F13：renderer 晚挂载/刷新时先读一次 supervisor 当前状态，

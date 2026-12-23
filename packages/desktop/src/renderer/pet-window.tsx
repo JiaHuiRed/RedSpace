@@ -22,6 +22,7 @@ function DesktopPet() {
         <PetView
           display={{ kind: current().snapshot.kind, tool: "" }}
           outfit={current().snapshot.outfit}
+          baby={current().baby}
           behavior={current().snapshot.behavior}
           onClose={api.close}
           native={{

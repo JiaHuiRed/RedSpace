@@ -46,11 +46,17 @@ body {
 
 .gui-v2-session-fan-bar,
 .reader-capsules-bar {
-  color: color-mix(in srgb, var(--v2-theme-accent) 30%, black);
+  color: light-dark(color-mix(in srgb, var(--v2-theme-accent) 30%, black), var(--v2-text-text-base));
   background: linear-gradient(
     145deg,
-    color-mix(in srgb, var(--v2-theme-accent) 16%, white),
-    color-mix(in srgb, var(--v2-theme-accent) 34%, white)
+    light-dark(
+      color-mix(in srgb, var(--v2-theme-accent) 16%, white),
+      color-mix(in srgb, var(--v2-theme-accent) 13%, var(--v2-surface-panel))
+    ),
+    light-dark(
+      color-mix(in srgb, var(--v2-theme-accent) 34%, white),
+      color-mix(in srgb, var(--v2-theme-accent) 23%, var(--v2-surface-panel))
+    )
   );
   box-shadow: var(--v2-elevation-raised);
 }
@@ -487,7 +493,7 @@ body {
 }
 
 .gui-v2-main[data-reader] .gui-v2-title {
-  flex: none;
+  flex: 0 1 auto;
   font-size: calc(clamp(19px, 2vw, 24px) * var(--gui-v2-font-scale, 1));
   overflow: hidden;
   white-space: nowrap;
