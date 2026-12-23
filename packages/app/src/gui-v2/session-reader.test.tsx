@@ -2951,7 +2951,7 @@ test("an undiscarded late first send still records its prepared session and unlo
   }
 })
 
-test("a late session.get retry cannot overwrite a newer first send's prepared Soul", async () => {
+async function startPreparedSessionRetries() {
   resetDraftBucket()
   const bucket = draftBucket()
   writeDraftSession(bucket, {
@@ -2962,19 +2962,17 @@ test("a late session.get retry cannot overwrite a newer first send's prepared So
     soul: "soul_pre",
   })
   const gets: Array<(session: Session | undefined) => void> = []
-  const stored = new Map<string, PromptPayload>()
   const draft = makeDraftClient({
     get: () => new Promise<Session | undefined>((resolve) => gets.push(resolve)),
-    prompt: (payload) => {
-      stored.set(payload.messageID!, payload)
-    },
-    lookup: () => undefined,
   })
   const first = await mountDraft(draft.client)
-  typeDraft(first.root, "retry A")
-  sendButton(first.root).click()
-  await waitFor(() => draft.gets.length === 1, "A get started")
-  first.dispose()
+  try {
+    typeDraft(first.root, "retry A")
+    sendButton(first.root).click()
+    await waitFor(() => draft.gets.length === 1, "A get started")
+  } finally {
+    first.dispose()
+  }
 
   const second = await mountDraft(draft.client)
   try {
@@ -2985,66 +2983,45 @@ test("a late session.get retry cannot overwrite a newer first send's prepared So
     typeDraft(second.root, "retry B")
     sendButton(second.root).click()
     await waitFor(() => draft.gets.length === 2, "B get started")
-    gets[1]!(makeDraftSession("ses_pre", { soul: "soul_b" }))
+    return { bucket, draft, resolveA: gets[0]!, resolveB: gets[1]!, dispose: second.dispose }
+  } catch (error) {
+    second.dispose()
+    throw error
+  }
+}
+
+test("a late session.get retry cannot overwrite a newer first send's prepared Soul", async () => {
+  const { bucket, draft, resolveA, resolveB, dispose } = await startPreparedSessionRetries()
+  try {
+    resolveB(makeDraftSession("ses_pre", { soul: "soul_b" }))
     await waitFor(() => draft.prompts.length === 1, "B prompted")
     expect(localStorage.getItem(`${bucket}:soul`)).toBe("soul_b")
 
-    gets[0]!(makeDraftSession("ses_pre", { soul: "soul_a" }))
+    resolveA(makeDraftSession("ses_pre", { soul: "soul_a" }))
     await sleep(80)
     expect(localStorage.getItem(`${bucket}:soul`)).toBe("soul_b")
     expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).id).toBe("ses_pre")
     expect(draft.prompts).toHaveLength(1)
     expect(draft.prompts[0]!.sessionID).toBe("ses_pre")
   } finally {
-    second.dispose()
+    dispose()
   }
 })
 
 test("a late 404 for a prepared session cannot clear a newer first send's prepared session", async () => {
-  resetDraftBucket()
-  const bucket = draftBucket()
-  writeDraftSession(bucket, {
-    id: "ses_pre",
-    directory: draftDirectory,
-    projectID: draftOwner,
-    mode: "code",
-    soul: "soul_pre",
-  })
-  const gets: Array<(session: Session | undefined) => void> = []
-  const stored = new Map<string, PromptPayload>()
-  const draft = makeDraftClient({
-    get: () => new Promise<Session | undefined>((resolve) => gets.push(resolve)),
-    prompt: (payload) => {
-      stored.set(payload.messageID!, payload)
-    },
-    lookup: () => undefined,
-  })
-  const first = await mountDraft(draft.client)
-  typeDraft(first.root, "retry A")
-  sendButton(first.root).click()
-  await waitFor(() => draft.gets.length === 1, "A get started")
-  first.dispose()
-
-  const second = await mountDraft(draft.client)
+  const { bucket, draft, resolveA, resolveB, dispose } = await startPreparedSessionRetries()
   try {
-    await waitFor(() => !!second.root.querySelector('[data-slot="unconfirmed"]'), "A pending after remount")
-    ;(second.root.querySelector('[data-action="discard-send"]') as HTMLButtonElement).click()
-    await waitFor(() => localStorage.getItem(newDraftAttemptKey(bucket)) === null, "A discarded")
-
-    typeDraft(second.root, "retry B")
-    sendButton(second.root).click()
-    await waitFor(() => draft.gets.length === 2, "B get started")
-    gets[1]!(undefined)
+    resolveB(undefined)
     await waitFor(() => draft.prompts.length === 1, "B created instead of reusing the missing session")
     expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).id).toBe("ses_draft_1")
 
-    gets[0]!(undefined)
+    resolveA(undefined)
     await sleep(80)
     expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).id).toBe("ses_draft_1")
     expect(draft.creates).toHaveLength(1)
     expect(draft.prompts).toHaveLength(1)
   } finally {
-    second.dispose()
+    dispose()
   }
 })
 

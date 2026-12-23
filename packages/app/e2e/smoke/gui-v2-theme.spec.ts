@@ -116,7 +116,7 @@ test("session cards follow the composer across themes while reasoning follows th
   await checkCards()
 })
 
-test("general and appearance share settings rows while preserving name and appearance controls", async ({ page }, info) => {
+test("general and appearance preserve the name, keyboard controls and narrow layout", async ({ page }, info) => {
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
   await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
   await mockRedCodeServer(page, { ...fixture, pageMessages })
@@ -125,11 +125,8 @@ test("general and appearance share settings rows while preserving name and appea
   const modal = page.locator(".gui-v2-settings")
   const general = modal.locator('[data-slot="settings-general"]')
   const appearance = modal.locator('[data-slot="settings-appearance"]')
-  const rows = '[data-component="settings-row"]'
-  // 必需控件仍挂在共享 settings-row 上；不把通用设置的行数锁死在当前新增项上。
-  await expect(general.locator(`${rows}:has(input[type="text"])`)).toHaveCount(1)
-  await expect(general.locator(`${rows}:has(input[type="file"])`)).toHaveCount(1)
-  await expect(general.locator(`${rows}:has([data-action="settings-release-notes"])`)).toHaveCount(1)
+  const displayName = general.getByRole("textbox", { name: "显示名称" })
+  await expect(general.locator('input[type="file"][accept*="image/"]')).toBeAttached()
   const releaseNotes = general.locator('[data-action="settings-release-notes"]')
   await expect(releaseNotes).toHaveRole("switch")
   const initial = await releaseNotes.isChecked()
@@ -137,14 +134,11 @@ test("general and appearance share settings rows while preserving name and appea
   await expect(releaseNotes).toBeChecked({ checked: !initial })
   await releaseNotes.press("Space")
   await expect(releaseNotes).toBeChecked({ checked: initial })
-  await general.getByRole("textbox").fill("横竖都清楚")
+  await displayName.fill("横竖都清楚")
   if (process.env.REDCODE_E2E_CAPTURE_SETTINGS === "1") {
     await modal.screenshot({ path: info.outputPath("RedSpace-settings-dark.png"), animations: "disabled" })
   }
   await modal.locator('[data-section="appearance"]').click()
-  const fonts = appearance.locator(".gui-v2-settings-group").filter({ hasText: "字体与字号" })
-  await expect(fonts.locator(rows)).toHaveCount(4)
-  await expect(appearance.locator(rows)).toHaveCount(8)
   await expect(appearance.locator('[data-action="settings-font-size"]')).toBeVisible()
   await expect(appearance.locator('[data-theme-choice="oc-2"]')).toBeVisible()
   const dim = appearance.getByRole("slider")
@@ -156,7 +150,7 @@ test("general and appearance share settings rows while preserving name and appea
   await light.click()
   await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "light")
   await modal.locator('[data-section="general"]').click()
-  await expect(general.getByRole("textbox")).toHaveValue("横竖都清楚")
+  await expect(displayName).toHaveValue("横竖都清楚")
   await page.setViewportSize({ width: 390, height: 740 })
   expect(await general.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
 })

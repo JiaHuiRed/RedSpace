@@ -3,8 +3,8 @@ import { NodeFileSystem, NodePath } from "@effect/platform-node"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Effect, FileSystem, Layer } from "effect"
 import { Truncate } from "@/tool/truncate"
+import type { Agent } from "@/agent/agent"
 import { ImageTokens } from "@/session/image-tokens"
-import { Config } from "@/config/config"
 import { Identifier } from "../../src/id/id"
 import { Process } from "@/util/process"
 import fs from "node:fs/promises"
@@ -15,19 +15,17 @@ import { writeFileStringScoped } from "../lib/filesystem"
 import { TestConfig } from "../fixture/config"
 import { Token } from "@/util/token"
 
-const FIXTURES_DIR = path.join(import.meta.dir, "fixtures")
 const ROOT = path.resolve(import.meta.dir, "..", "..")
 
-const it = testEffect(Layer.mergeAll(Truncate.defaultLayer, NodeFileSystem.layer, AppFileSystem.defaultLayer))
+const services = Layer.mergeAll(Truncate.defaultLayer, NodeFileSystem.layer, AppFileSystem.defaultLayer)
+const it = testEffect(services)
 
-const configuredLayer = (cfg: Config.Info) =>
-  Layer.mergeAll(
-    Truncate.defaultLayer,
-    NodeFileSystem.layer,
-    AppFileSystem.defaultLayer,
-    TestConfig.layer({ get: () => Effect.succeed(cfg) }),
-  )
-const configuredIt = (cfg: Config.Info) => testEffect(configuredLayer(cfg))
+const taskAgent = (action: "allow" | "deny"): Agent.Info => ({
+  name: "test",
+  mode: "primary",
+  options: {},
+  permission: [{ permission: "task", pattern: "*", action }],
+})
 
 describe("Truncate", () => {
   it.live("logs fitting savings without exposing audit metadata or raw content", () =>
@@ -93,230 +91,79 @@ describe("Truncate", () => {
   )
 
   describe("output", () => {
-    it.live("truncates large json file by bytes", () =>
-      Effect.gen(function* () {
-        const svc = yield* Truncate.Service
-        const fsys = yield* AppFileSystem.Service
-        const content = yield* fsys.readFileString(path.join(FIXTURES_DIR, "models-api.json"))
-        const result = yield* svc.output(content)
+    const rows = Array.from({ length: 100 }, (_, i) => `line${i}`)
+    const lines = rows.join("\n")
+    const preview = (content: string) => content.split("\n").filter((line) => /^line\d+$/.test(line))
 
-        expect(result.truncated).toBe(true)
-        expect(result.content).toContain("truncated...")
-        if (result.truncated) expect(result.outputPath).toBeDefined()
-      }),
-    )
-
-    it.live("returns content unchanged when under limits", () =>
+    it.live("returns short content unchanged without a file", () =>
       Effect.gen(function* () {
         const svc = yield* Truncate.Service
         const content = "line1\nline2\nline3"
+        expect(yield* svc.output(content)).toStrictEqual({ content, truncated: false })
+      }),
+    )
+
+    it.live("truncates a single line by UTF-8 bytes, not character count", () =>
+      Effect.gen(function* () {
+        const svc = yield* Truncate.Service
+        const content = "赤".repeat(Math.floor(Truncate.MAX_BYTES / 3) + 1)
         const result = yield* svc.output(content)
-
-        expect(result.truncated).toBe(false)
-        expect(result.content).toBe(content)
-      }),
-    )
-
-    it.live("truncates by line count", () =>
-      Effect.gen(function* () {
-        const svc = yield* Truncate.Service
-        const lines = Array.from({ length: 100 }, (_, i) => `line${i}`).join("\n")
-        const result = yield* svc.output(lines, { maxLines: 10 })
-
-        expect(result.truncated).toBe(true)
-        expect(result.content).toContain("...90 lines truncated...")
-      }),
-    )
-
-    it.live("truncates by byte count", () =>
-      Effect.gen(function* () {
-        const svc = yield* Truncate.Service
-        const content = "a".repeat(1000)
-        const result = yield* svc.output(content, { maxBytes: 100 })
-
-        expect(result.truncated).toBe(true)
-        expect(result.content).toContain("truncated...")
-      }),
-    )
-
-    it.live("keeps head and tail by default (both, 4:1 split)", () =>
-      Effect.gen(function* () {
-        const svc = yield* Truncate.Service
-        const lines = Array.from({ length: 100 }, (_, i) => `line${i}`).join("\n")
-        const result = yield* svc.output(lines, { maxLines: 10 })
-
-        expect(result.truncated).toBe(true)
-        // head 80% = 8 行保留
-        expect(result.content).toContain("line0")
-        expect(result.content).toContain("line7")
-        // tail 20% = 2 行保留
-        expect(result.content).toContain("line98")
-        expect(result.content).toContain("line99")
-        // 中间省略
-        expect(result.content).toContain("truncated...")
-        expect(result.content).not.toContain("line50")
-        // 顺序：head 在前、tail 在后
-        expect(result.content.indexOf("line0")).toBeLessThan(result.content.indexOf("line98"))
-      }),
-    )
-
-    it.live("truncates from head when direction is head", () =>
-      Effect.gen(function* () {
-        const svc = yield* Truncate.Service
-        const lines = Array.from({ length: 10 }, (_, i) => `line${i}`).join("\n")
-        const result = yield* svc.output(lines, { maxLines: 3, direction: "head" })
-
-        expect(result.truncated).toBe(true)
-        expect(result.content).toContain("line0")
-        expect(result.content).toContain("line1")
-        expect(result.content).toContain("line2")
-        expect(result.content).not.toContain("line9")
-      }),
-    )
-
-    it.live("truncates from tail when direction is tail", () =>
-      Effect.gen(function* () {
-        const svc = yield* Truncate.Service
-        const lines = Array.from({ length: 10 }, (_, i) => `line${i}`).join("\n")
-        const result = yield* svc.output(lines, { maxLines: 3, direction: "tail" })
-
-        expect(result.truncated).toBe(true)
-        expect(result.content).toContain("line7")
-        expect(result.content).toContain("line8")
-        expect(result.content).toContain("line9")
-        expect(result.content).not.toContain("line0")
-      }),
-    )
-
-    test("uses default MAX_LINES and MAX_BYTES", () => {
-      expect(Truncate.MAX_LINES).toBe(2000)
-      expect(Truncate.MAX_BYTES).toBe(50 * 1024)
-    })
-
-    it.live("limits() falls back to MAX_LINES/MAX_BYTES when Config is not provided", () =>
-      Effect.gen(function* () {
-        const svc = yield* Truncate.Service
-        const resolved = yield* svc.limits()
-        expect(resolved.maxLines).toBe(Truncate.MAX_LINES)
-        expect(resolved.maxBytes).toBe(Truncate.MAX_BYTES)
-      }),
-    )
-
-    describe("with tool_output config", () => {
-      const limitsIt = configuredIt({ tool_output: { max_lines: 123, max_bytes: 456 } })
-      limitsIt.live("limits() reflects config overrides", () =>
-        Effect.gen(function* () {
-          const resolved = yield* (yield* Truncate.Service).limits()
-          expect(resolved.maxLines).toBe(123)
-          expect(resolved.maxBytes).toBe(456)
-        }),
-      )
-
-      // Huge byte budget isolates line truncation. 100 lines against max_lines: 10
-      // proves the configured line limit is what `output()` enforces.
-      const lineIt = configuredIt({ tool_output: { max_lines: 10, max_bytes: 1024 * 1024 } })
-      lineIt.live("output() truncates to configured max_lines", () =>
-        Effect.gen(function* () {
-          const content = Array.from({ length: 100 }, (_, i) => `line${i}`).join("\n")
-          const result = yield* (yield* Truncate.Service).output(content)
-          expect(result.truncated).toBe(true)
-          expect(result.content).toContain("...90 lines truncated...")
-        }),
-      )
-
-      // Huge line budget isolates byte truncation.
-      const byteIt = configuredIt({ tool_output: { max_lines: 1_000_000, max_bytes: 100 } })
-      byteIt.live("output() truncates to configured max_bytes", () =>
-        Effect.gen(function* () {
-          const content = "a".repeat(1000)
-          const result = yield* (yield* Truncate.Service).output(content)
-          expect(result.truncated).toBe(true)
-          expect(result.content).toContain("bytes truncated...")
-        }),
-      )
-
-      const overrideIt = configuredIt({ tool_output: { max_lines: 10, max_bytes: 100 } })
-      overrideIt.live("per-call options still override config", () =>
-        Effect.gen(function* () {
-          const content = Array.from({ length: 50 }, (_, i) => `line${i}`).join("\n")
-          const result = yield* (yield* Truncate.Service).output(content, {
-            maxLines: 1000,
-            maxBytes: 1024 * 1024,
-          })
-          expect(result.truncated).toBe(false)
-        }),
-      )
-    })
-
-    it.live("large single-line file truncates with byte message", () =>
-      Effect.gen(function* () {
-        const svc = yield* Truncate.Service
-        const fsys = yield* AppFileSystem.Service
-        const content = yield* fsys.readFileString(path.join(FIXTURES_DIR, "models-api.json"))
-        const result = yield* svc.output(content)
-
-        expect(result.truncated).toBe(true)
+        if (!result.truncated) throw new Error("expected byte truncation")
         expect(result.content).toContain("bytes truncated...")
-        expect(Buffer.byteLength(content, "utf-8")).toBeGreaterThan(Truncate.MAX_BYTES)
+        expect(yield* (yield* AppFileSystem.Service).readFileString(result.outputPath)).toBe(content)
       }),
     )
 
-    it.live("writes full output to file when truncated", () =>
+    it.live("splits the line preview 4:1 and saves the complete output", () =>
       Effect.gen(function* () {
         const svc = yield* Truncate.Service
-        const lines = Array.from({ length: 100 }, (_, i) => `line${i}`).join("\n")
         const result = yield* svc.output(lines, { maxLines: 10 })
-
-        expect(result.truncated).toBe(true)
-        expect(result.content).toContain("The tool call succeeded but the output was truncated")
-        expect(result.content).toContain("Grep")
-        if (!result.truncated) throw new Error("expected truncated")
-        expect(result.outputPath).toBeDefined()
-        expect(result.outputPath).toContain("tool_")
-
-        const fsys = yield* AppFileSystem.Service
-        const written = yield* fsys.readFileString(result.outputPath!)
-        expect(written).toBe(lines)
+        if (!result.truncated) throw new Error("expected line truncation")
+        expect(preview(result.content)).toEqual([...rows.slice(0, 8), ...rows.slice(-2)])
+        expect(result.content).toContain("...90 lines truncated...")
+        expect(result.content).toContain(result.outputPath)
+        expect(yield* (yield* AppFileSystem.Service).readFileString(result.outputPath)).toBe(lines)
       }),
     )
 
-    it.live("suggests Task tool when agent has task permission", () =>
+    for (const direction of ["head", "tail"] as const) {
+      it.live(`keeps only the requested ${direction}`, () =>
+        Effect.gen(function* () {
+          const result = yield* (yield* Truncate.Service).output(lines, { maxLines: 3, direction })
+          expect(preview(result.content)).toEqual(direction === "head" ? rows.slice(0, 3) : rows.slice(-3))
+        }),
+      )
+    }
+
+    it.live("limits() defaults to 2000 lines and 50 KiB without Config", () =>
+      Effect.gen(function* () {
+        expect(yield* (yield* Truncate.Service).limits()).toEqual({ maxLines: 2000, maxBytes: 50 * 1024 })
+      }),
+    )
+
+    const config = TestConfig.layer({ get: () => Effect.succeed({ tool_output: { max_lines: 10, max_bytes: 1024 } }) })
+    const configured = testEffect(Layer.merge(services, config))
+    configured.live("enforces each tool_output limit unless overridden per call", () =>
       Effect.gen(function* () {
         const svc = yield* Truncate.Service
-        const lines = Array.from({ length: 100 }, (_, i) => `line${i}`).join("\n")
-        const agent = { permission: [{ permission: "task", pattern: "*", action: "allow" as const }] }
-        const result = yield* svc.output(lines, { maxLines: 10 }, agent as any)
-
-        expect(result.truncated).toBe(true)
-        expect(result.content).toContain("Grep")
-        expect(result.content).toContain("Task tool")
+        const longLine = "a".repeat(1025)
+        expect(yield* svc.limits()).toEqual({ maxLines: 10, maxBytes: 1024 })
+        expect((yield* svc.output(lines)).content).toContain("...90 lines truncated...")
+        expect((yield* svc.output(longLine)).content).toContain("bytes truncated...")
+        expect((yield* svc.output(lines, { maxLines: 100 })).truncated).toBe(false)
+        expect((yield* svc.output(longLine, { maxBytes: 1025 })).truncated).toBe(false)
       }),
     )
 
-    it.live("omits Task tool hint when agent lacks task permission", () =>
-      Effect.gen(function* () {
-        const svc = yield* Truncate.Service
-        const lines = Array.from({ length: 100 }, (_, i) => `line${i}`).join("\n")
-        const agent = { permission: [{ permission: "task", pattern: "*", action: "deny" as const }] }
-        const result = yield* svc.output(lines, { maxLines: 10 }, agent as any)
-
-        expect(result.truncated).toBe(true)
-        expect(result.content).toContain("Grep")
-        expect(result.content).not.toContain("Task tool")
-      }),
-    )
-
-    it.live("does not write file when not truncated", () =>
-      Effect.gen(function* () {
-        const svc = yield* Truncate.Service
-        const content = "short content"
-        const result = yield* svc.output(content)
-
-        expect(result.truncated).toBe(false)
-        if (result.truncated) throw new Error("expected not truncated")
-        expect("outputPath" in result).toBe(false)
-      }),
-    )
+    for (const action of ["allow", "deny"] as const) {
+      it.live(`tailors the recovery hint to task permission: ${action}`, () =>
+        Effect.gen(function* () {
+          const result = yield* (yield* Truncate.Service).output(lines, { maxLines: 10 }, taskAgent(action))
+          expect(result.content).toContain("Grep")
+          expect(result.content.includes("Task tool")).toBe(action === "allow")
+        }),
+      )
+    }
 
     test("loads truncate effect in a fresh process", async () => {
       const out = await Process.run([process.execPath, "run", path.join(ROOT, "src", "tool", "truncate.ts")], {
@@ -505,11 +352,10 @@ describe("Truncate", () => {
     it.live("keeps the knob alongside Task delegation when the agent may delegate", () =>
       Effect.gen(function* () {
         const svc = yield* Truncate.Service
-        const agent = { permission: [{ permission: "task", pattern: "*", action: "allow" as const }] }
         const result = yield* svc.result(
           { output: "x".repeat(80_000) },
           { model: { providerID: "deepseek" }, tool: "read" },
-          agent as any,
+          taskAgent("allow"),
         )
 
         expect(result.metadata.truncated).toBe(true)

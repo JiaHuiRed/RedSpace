@@ -1,12 +1,11 @@
 import { describe, expect, test } from "bun:test"
-import { isOverflow, level, RATIOS, usable } from "../../src/session/overflow"
+import { isOverflow, level, usable } from "../../src/session/overflow"
 import { maxOutputTokens, OUTPUT_TOKEN_CAP, OUTPUT_TOKEN_MAX } from "../../src/provider/transform"
 import type { Config } from "../../src/config/config"
 import type { Provider } from "../../src/provider/provider"
 
 const cfg = {} as Config.Info
 
-// 只需要 limit 与 api.id —— usable()/maxOutputTokens 用到的就这些
 const model = (context: number, output: number, input?: number) =>
   ({
     id: "test-model",
@@ -14,65 +13,52 @@ const model = (context: number, output: number, input?: number) =>
     limit: { context, output, ...(input ? { input } : {}) },
   }) as unknown as Provider.Model
 
-const tokens = (total: number) =>
-  ({ input: total, output: 0, reasoning: 0, cache: { read: 0, write: 0 }, total }) as any
+const tokens = (total: number) => ({ input: total, output: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 }, total })
 
-describe("overflow.level 分级", () => {
-  const m = model(200_000, 16_000)
-  const limit = usable({ cfg, model: m })
-
-  test("usable 是正数，测试前提成立", () => {
-    expect(limit).toBeGreaterThan(0)
+describe("overflow.isOverflow 触发边界", () => {
+  test("无 total 时，cache.read 让用量从 67,999 达到 68,000", () => {
+    const m = model(100_000, 32_000)
+    const usage = (read: number) => ({ input: 60_000, output: 7_999, reasoning: 0, cache: { read, write: 0, miss: 0 } })
+    expect(isOverflow({ cfg, model: m, tokens: usage(0) })).toBe(false)
+    expect(isOverflow({ cfg, model: m, tokens: usage(1) })).toBe(true)
   })
 
-  test("低用量为 ok", () => {
-    expect(level({ cfg, tokens: tokens(Math.floor(limit * 0.1)), model: m })).toBe("ok")
-  })
-
-  test("刚好越过 soft 线为 soft", () => {
-    expect(level({ cfg, tokens: tokens(Math.ceil(limit * RATIOS.soft)), model: m })).toBe("soft")
-  })
-
-  test("soft 线之下仍是 ok（边界不早触发）", () => {
-    expect(level({ cfg, tokens: tokens(Math.floor(limit * RATIOS.soft) - 1), model: m })).toBe("ok")
-  })
-
-  test("越过 prune 线为 prune", () => {
-    expect(level({ cfg, tokens: tokens(Math.ceil(limit * RATIOS.prune)), model: m })).toBe("prune")
-  })
-
-  test("到达 usable 为 compact，且与 isOverflow 完全等价", () => {
-    const t = tokens(limit)
-    expect(level({ cfg, tokens: t, model: m })).toBe("compact")
-    expect(isOverflow({ cfg, tokens: t, model: m })).toBe(true)
-  })
-
-  test("compact 档之外 isOverflow 均为 false —— 分级没有改变原有触发时机", () => {
-    for (const ratio of [0.1, RATIOS.soft, RATIOS.prune, 0.99]) {
-      const t = tokens(Math.floor(limit * ratio))
-      const lv = level({ cfg, tokens: t, model: m })
-      expect(isOverflow({ cfg, tokens: t, model: m })).toBe(lv === "compact")
-    }
-  })
-
-  test("档位单调递增，不会跳档或回退", () => {
-    const order = { ok: 0, soft: 1, prune: 2, compact: 3 }
-    let prev = -1
-    for (let r = 0; r <= 1.05; r += 0.05) {
-      const lv = level({ cfg, tokens: tokens(Math.floor(limit * r)), model: m })
-      expect(order[lv]).toBeGreaterThanOrEqual(prev)
-      prev = order[lv]
-    }
-  })
+  for (const [m, limit] of [
+    [model(200_000, 10_000, 120_000), 110_000],
+    [model(400_000, 128_000, 272_000), 252_000],
+    [model(200_000, 32_000, 200_000), 180_000],
+  ] as const) {
+    test(`limit.input=${m.limit.input}、output=${m.limit.output} 时在 ${limit} 触发`, () => {
+      expect(isOverflow({ cfg, model: m, tokens: tokens(limit - 1) })).toBe(false)
+      expect(isOverflow({ cfg, model: m, tokens: tokens(limit) })).toBe(true)
+    })
+  }
 })
 
-describe("overflow.level 关闭自动压缩时", () => {
+describe("overflow.level 分级", () => {
+  const m = model(116_000, 16_000)
+
+  test("扣除输出预留后，在 60%、80%、100% 依次提示、裁剪和压缩", () => {
+    for (const [count, expected] of [
+      [0, "ok"],
+      [59_999, "ok"],
+      [60_000, "soft"],
+      [79_999, "soft"],
+      [80_000, "prune"],
+      [99_999, "prune"],
+      [100_000, "compact"],
+      [120_000, "compact"],
+    ] as const) {
+      const input = { cfg, model: m, tokens: tokens(count) }
+      expect(level(input), `${count} tokens`).toBe(expected)
+      expect(isOverflow(input), `${count} tokens`).toBe(expected === "compact")
+    }
+  })
+
   test("auto:false 一律 ok，不做任何提示或裁剪", () => {
-    const m = model(200_000, 16_000)
     const off = { compaction: { auto: false } } as Config.Info
-    const limit = usable({ cfg, model: m })
-    for (const ratio of [RATIOS.soft, RATIOS.prune, 1.2]) {
-      expect(level({ cfg: off, tokens: tokens(Math.floor(limit * ratio)), model: m })).toBe("ok")
+    for (const count of [60_000, 80_000, 120_000]) {
+      expect(level({ cfg: off, tokens: tokens(count), model: m })).toBe("ok")
     }
   })
 })
@@ -92,7 +78,7 @@ describe("overflow.level 退化情形", () => {
 // 260824 cc 输出预算改为按目录推导后的回归。数字取自实际模型目录，不是构造的。
 describe("maxOutputTokens 按目录推导", () => {
   test("有 limit.input 时不夹 fraction —— step-3.7-flash 256K/256K 拿满 CAP", () => {
-    // usable() 走 limit.input - reserved(恒 20000)，输出预算不吃上下文，故不夹
+    // usable() 从 limit.input 中最多预留 20,000，不按上下文比例限制输出。
     expect(maxOutputTokens(model(256_000, 256_000, 256_000))).toBe(OUTPUT_TOKEN_CAP)
   })
 

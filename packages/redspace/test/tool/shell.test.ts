@@ -187,10 +187,15 @@ const mustTruncate = (result: {
   metadata: { truncated?: boolean; exit?: number | null } & Record<string, unknown>
   output: string
 }) => {
-  if (result.metadata.truncated) return
-  throw new Error(
-    [`shell: ${process.env.SHELL || ""}`, `exit: ${String(result.metadata.exit)}`, "output:", result.output].join("\n"),
-  )
+  if (!result.metadata.truncated)
+    throw new Error(
+      [`shell: ${process.env.SHELL || ""}`, `exit: ${String(result.metadata.exit)}`, "output:", result.output].join("\n"),
+    )
+  const file = result.metadata.outputPath
+  if (typeof file !== "string" || !file) throw new Error("missing shell output file")
+  expect(result.output).toContain("...output truncated...")
+  expect(result.output).toContain(`Full output saved to: ${file}`)
+  return file
 }
 
 describe("tool.shell", () => {
@@ -1542,7 +1547,7 @@ describe("tool.shell abort", () => {
 })
 
 describe("tool.shell truncation", () => {
-  it.live("bounds progress and preserves the exact large output across chunks", () =>
+  it.live("truncates a long line by bytes, bounds progress and preserves every chunk", () =>
     runIn(
       projectRoot,
       Effect.gen(function* () {
@@ -1559,13 +1564,12 @@ describe("tool.shell truncation", () => {
               }),
           },
         )
-        mustTruncate(result)
+        const file = mustTruncate(result)
+        expect(result.output.match(/a+$/)?.[0]).toHaveLength(Truncate.MAX_BYTES)
         expect(previews.length).toBeGreaterThan(0)
         expect(previews.every((p) => Buffer.byteLength(p) <= 8192)).toBe(true)
         expect(Buffer.byteLength(result.metadata.output)).toBeLessThanOrEqual(8192)
-        const file = result.metadata.outputPath
-        if (!file) throw new Error("missing shell output file")
-        const text = yield* Effect.promise(() => fs.readFile(file, "utf8"))
+        const text = yield* (yield* AppFileSystem.Service).readFileString(file)
         expect(text === "a".repeat(bytes)).toBe(true)
       }),
     ),
@@ -1580,34 +1584,11 @@ describe("tool.shell truncation", () => {
           command: fill("lines", lineCount),
           description: "Generate lines exceeding limit",
         })
-        mustTruncate(result)
-        expect(result.output).toMatch(/\.\.\.output truncated\.\.\./)
-        expect(result.output).toMatch(/Full output saved to:\s+\S+/)
-
-        const filepath = (result.metadata as { outputPath?: string }).outputPath
-        expect(filepath).toBeTruthy()
-
-        const saved = yield* (yield* AppFileSystem.Service).readFileString(filepath!)
+        const saved = yield* (yield* AppFileSystem.Service).readFileString(mustTruncate(result))
         const lines = saved.trim().split(/\r?\n/)
         expect(lines.length).toBe(lineCount)
         expect(lines[0]).toBe("1")
         expect(lines[lineCount - 1]).toBe(String(lineCount))
-      }),
-    ),
-  )
-
-  it.live("truncates output exceeding byte limit", () =>
-    runIn(
-      projectRoot,
-      Effect.gen(function* () {
-        const byteCount = Truncate.MAX_BYTES + 10000
-        const result = yield* run({
-          command: fill("bytes", byteCount),
-          description: "Generate bytes exceeding limit",
-        })
-        mustTruncate(result)
-        expect(result.output).toMatch(/\.\.\.output truncated\.\.\./)
-        expect(result.output).toMatch(/Full output saved to:\s+\S+/)
       }),
     ),
   )
