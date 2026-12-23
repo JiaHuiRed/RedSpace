@@ -8,8 +8,8 @@
   display: inline-grid;
   flex: none;
   box-sizing: border-box;
-  width: 65px;
-  height: 65px;
+  width: 36px;
+  height: 36px;
   overflow: hidden;
   padding: 0;
   border: 1px solid var(--v2-border-border-muted);
@@ -19,6 +19,10 @@
   font-size: var(--v2-type-meta);
   font-weight: 600;
   line-height: 1;
+}
+.gui-v2-byline-avatar:has(> [data-has-image]) {
+  width: 65px;
+  height: 65px;
 }
 button.gui-v2-byline-avatar {
   cursor: pointer;

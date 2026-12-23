@@ -98,7 +98,6 @@ test("assistant executable links require confirmation of the actual workspace pa
   expect(messageFileTarget(directory, "a.cmd")?.kind).toBe("file")
   const host: NonNullable<typeof WorkspaceInspector.defaultValue> = { html() {}, child() {} }
   const view = mount(row(base("exe", "assistant"), [textPart("exe", "exe-link", "[打开新版 RedVideo.exe](dist/RedVideo.exe)")]), emptyClient(), host)
-  const confirm = window.confirm
   const opened: string[] = []
   const path = "D:\\gui-v2-content-test\\dist\\RedVideo.exe"
   try {
@@ -106,20 +105,30 @@ test("assistant executable links require confirmation of the actual workspace pa
     const link = view.root.querySelector("a")!
     const click = () => link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
     host.openPath = async (value) => { opened.push(value) }
-    window.confirm = () => false
+    const dialog = () => view.root.querySelector<HTMLDialogElement>('dialog[role="alertdialog"]')
+    const confirm = () => dialog()!.querySelector<HTMLButtonElement>('[data-action="confirm-run-file"]')!.click()
     expect(click()).toBe(false)
+    expect(dialog()?.querySelector("h2")?.textContent).toContain("RedVideo.exe")
+    expect(dialog()?.querySelector("bdi")?.textContent).toBe(path)
     expect(opened).toEqual([])
-    window.confirm = (message) => !!message?.endsWith(path)
+    dialog()!.querySelector<HTMLButtonElement>('[data-action="cancel-run-file"]')!.click()
+    expect(dialog()).toBeNull()
     click()
+    dialog()!.dispatchEvent(new Event("cancel", { cancelable: true }))
+    expect(dialog()).toBeNull()
+    expect(opened).toEqual([])
+    click()
+    confirm()
+    expect(dialog()).toBeNull()
     expect(opened).toEqual([path])
     host.openPath = async () => { throw new Error("missing") }
     click()
+    confirm()
     await waitFor(() => !!view.root.querySelector('[role="alert"]')?.textContent?.includes(path), "launch failure")
     delete host.openPath
     click()
     expect(view.root.querySelector('[role="alert"]')?.textContent).toContain(path)
   } finally {
-    window.confirm = confirm
     view.dispose()
   }
 })

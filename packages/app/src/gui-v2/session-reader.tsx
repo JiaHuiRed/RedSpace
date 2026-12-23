@@ -2519,6 +2519,8 @@ export function SessionReader(props: SessionReaderProps) {
   // The workspace keys the reader by session. Revoke the side stream on archive,
   // but never recreate it for main-stream tokens, title updates or model changes.
   const sideMode = props.mode ?? (props.session?.mode === "chat" ? "chat" : "code")
+  const showSkills = () => props.mode === "code" && !props.homeContext
+  const showSessionTools = () => !!props.session && !!liveSessionID
   const sideEligible = createMemo(() => !!props.session && !props.session.parentID && !archived())
   const sideChat = createMemo(() => {
     if (!liveSessionID || !sideEligible()) return
@@ -2830,45 +2832,47 @@ export function SessionReader(props: SessionReaderProps) {
       </Show>
       <div class="session-reader-compose-shell">
         <div class="session-reader-compose-tools" data-slot="session-delivery">
-          <Show when={!archived() && props.session && liveSessionID}>
+          <Show when={!archived() && (showSkills() || showSessionTools())}>
             <aside class="session-reader-accessories" data-slot="composer-accessories">
-              <ReaderContextUsage
-                client={props.client}
-                directory={props.directory}
-                sessionID={liveSessionID!}
-                session={latestSession()}
-                feed={feed}
-                busy={running()}
-              />
-              <Show when={sideChat()} keyed>
-                {(store) => (
-                  <SideChatEntry
-                    store={store}
-                    selection={(selection) => viewport && sideChatSelection(viewport, feedParts(), selection)}
-                  />
-                )}
+              <Show when={showSkills()}>
+                <SkillDeck
+                  commands={skillCommands()}
+                  loaded={loadedSkills()}
+                  canInsert={canInsertSkill()}
+                  onInsert={insertSkill}
+                />
               </Show>
-              <Show when={props.mode === "code"}>
-                <Show when={!props.session?.parentID}>
-                  <ComputerAccessory sessionID={liveSessionID!} agent={agent()} originalAgent={props.agent} />
-                </Show>
-                <SessionBackground
+              <Show when={showSessionTools()}>
+                <ReaderContextUsage
                   client={props.client}
                   directory={props.directory}
                   sessionID={liveSessionID!}
+                  session={latestSession()}
+                  feed={feed}
                   busy={running()}
-                  source={feed.source}
                 />
+                <Show when={sideChat()} keyed>
+                  {(store) => (
+                    <SideChatEntry
+                      store={store}
+                      selection={(selection) => viewport && sideChatSelection(viewport, feedParts(), selection)}
+                    />
+                  )}
+                </Show>
+                <Show when={props.mode === "code"}>
+                  <Show when={!props.session?.parentID}>
+                    <ComputerAccessory sessionID={liveSessionID!} agent={agent()} originalAgent={props.agent} />
+                  </Show>
+                  <SessionBackground
+                    client={props.client}
+                    directory={props.directory}
+                    sessionID={liveSessionID!}
+                    busy={running()}
+                    source={feed.source}
+                  />
+                </Show>
               </Show>
             </aside>
-          </Show>
-          <Show when={!archived() && props.mode === "code" && !props.homeContext}>
-            <SkillDeck
-              commands={skillCommands()}
-              loaded={loadedSkills()}
-              canInsert={canInsertSkill()}
-              onInsert={insertSkill}
-            />
           </Show>
           <Show when={!archived() && liveSessionID && (running() || interrupting())}>
             <button

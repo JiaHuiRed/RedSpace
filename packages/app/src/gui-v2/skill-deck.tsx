@@ -1,3 +1,4 @@
+import { Icon } from "@redcode-ai/ui/icon"
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -201,7 +202,8 @@ export function SkillDeck(props: {
     <div class="gui-v2-skill-deck" ref={root}>
       <button
         type="button"
-        class="gui-v2-button gui-v2-skill-deck-trigger"
+        class="reader-accessory-button"
+        aria-label={skillDeckT("title")}
         ref={trigger}
         data-action="prompt-skills"
         aria-expanded={panel.open}
@@ -209,7 +211,7 @@ export function SkillDeck(props: {
         {...triggerTip.trigger}
         onClick={toggle}
       >
-        {skillDeckT("title")}
+        <Icon name="bullet-list" size="small" />
       </button>
       {triggerTip.tooltip()}
       <Show when={panel.open}>

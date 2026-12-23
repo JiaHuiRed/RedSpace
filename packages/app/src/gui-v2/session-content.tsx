@@ -1,3 +1,4 @@
+import { SessionConfirm } from "./session-confirm"
 import { errorDetail } from "./session-error"
 import { DOCUMENT_REFERENCE_MIME, documentReferenceKind } from "@redcode-ai/core/util/document-reference"
 import { readCommentPart } from "@/utils/comment-note"
@@ -42,7 +43,9 @@ const local = {
     original: "View original",
     originalFailed: "Could not load the original image.",
     previewFailed: "Preview unavailable.",
-    run: "Run this local application? Only run software you trust.",
+    run: (name: string) => `Run “${name}”?`,
+    trust: "Only run software you trust.",
+    confirmRun: "Run",
     failed: "Could not open this link:",
     desktop: "Local desktop connection required:",
     previewClose: "Close preview",
@@ -64,7 +67,9 @@ const local = {
     original: "查看原图",
     originalFailed: "原图加载失败。",
     previewFailed: "无法加载预览。",
-    run: "要运行这个本地应用吗？请只运行你信任的程序。",
+    run: (name: string) => `要运行“${name}”吗？`,
+    trust: "请只运行你信任的程序。",
+    confirmRun: "确认运行",
     failed: "无法打开链接：",
     desktop: "请在桌面端连接本机后打开：",
     previewClose: "关闭预览",
@@ -79,7 +84,7 @@ const local = {
     edits: (n: number) => `改动 ${n} 次`,
     failures: (n: number) => `${n} 个失败`,
   },
-} satisfies Record<GuiV2Locale, Record<string, string | ((count: number) => string)>>
+} satisfies Record<GuiV2Locale, Record<string, string | ((count: number) => string) | ((name: string) => string)>>
 
 type LocalStrings = (typeof local)["en"]
 type LocalTextKey = { [K in keyof LocalStrings]: LocalStrings[K] extends string ? K : never }[keyof LocalStrings]
@@ -150,7 +155,12 @@ function messageHeading(anchor: Element, href: string) {
 
 function MarkdownText(props: { text: string; cacheKey: string; streaming: boolean; partID?: string; directory?: string }) {
   const inspector = useContext(WorkspaceInspector)
-  const [preview, setPreview] = createStore<{ image?: { href: string; alt: string }; unavailable?: string; launchError?: string }>({})
+  const [preview, setPreview] = createStore<{
+    image?: { href: string; alt: string }
+    unavailable?: string
+    launchError?: string
+    run?: { path: string; launch: () => Promise<void> }
+  }>({})
   let request = 0
   // deferMedia keeps image references inert until a click.
   const previewable = async (event: MouseEvent) => {
@@ -178,13 +188,18 @@ function MarkdownText(props: { text: string; cacheKey: string; streaming: boolea
       const path = deliverableAbsolutePath(directory, file.path)
       const open = file.kind === "reveal" ? inspector?.revealPath : inspector?.openPath
       if (!open) return setPreview("launchError", `${text("desktop")} ${path}`)
-      if (file.kind === "run" && !window.confirm(`${text("run")}\n\n${path}`)) return
-      try {
-        await open(path)
-      } catch {
-        if (id === request) setPreview("launchError", `${text("failed")} ${path}`)
+      const launch = async () => {
+        try {
+          await open(path)
+        } catch {
+          if (id === request) setPreview("launchError", `${text("failed")} ${path}`)
+        }
       }
-      return
+      if (file.kind === "run") {
+        setPreview("run", { path, launch })
+        return
+      }
+      return launch()
     }
     const local = anchor.dataset.localImage
     if (local) {
@@ -216,6 +231,23 @@ function MarkdownText(props: { text: string; cacheKey: string; streaming: boolea
       onClick={previewable}
     >
       <Markdown text={props.text} cacheKey={props.cacheKey} streaming={props.streaming} />
+      <Show when={preview.run} keyed>
+        {(file) => (
+          <SessionConfirm
+            action="run-file"
+            title={local[guiV2Locale].run(file.path.split("\\").at(-1)!)}
+            confirm={text("confirmRun")}
+            onCancel={() => setPreview("run", undefined)}
+            onConfirm={() => {
+              setPreview("run", undefined)
+              void file.launch()
+            }}
+          >
+            {text("trust")}
+            <bdi dir="ltr" class="session-reader-confirm-path">{file.path}</bdi>
+          </SessionConfirm>
+        )}
+      </Show>
       <Show when={preview.launchError}>{(error) => <p role="alert">{error()}</p>}</Show>
       <Show when={preview.unavailable}>
         {(path) => <p role="alert">{text("previewFailed")} <code>{path()}</code></p>}

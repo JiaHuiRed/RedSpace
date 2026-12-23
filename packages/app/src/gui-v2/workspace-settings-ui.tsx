@@ -68,6 +68,26 @@ export function SettingsRow(props: {
   )
 }
 
+export function SettingsSwitch(props: {
+  label?: string
+  action?: string
+  checked: boolean
+  disabled?: boolean
+  onChange: (checked: boolean) => void
+}) {
+  return (
+    <input
+      type="checkbox"
+      role="switch"
+      data-action={props.action}
+      aria-label={props.label}
+      checked={props.checked}
+      disabled={props.disabled}
+      onChange={(event) => props.onChange(event.currentTarget.checked)}
+    />
+  )
+}
+
 export function SettingsSelect(props: {
   label?: string
   value: string

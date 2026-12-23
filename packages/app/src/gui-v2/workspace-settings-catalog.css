@@ -73,42 +73,6 @@
 .gui-v2-settings-check:hover {
   background: var(--v2-surface-inset);
 }
-.gui-v2-settings .gui-v2-settings-check input[type="checkbox"] {
-  appearance: none;
-  display: inline-grid;
-  align-items: center;
-  width: 32px;
-  height: 18px;
-  padding: 2px;
-  background: var(--v2-background-bg-base);
-  border: 1px solid var(--v2-border-border-strong);
-  border-radius: var(--v2-radius-card);
-}
-.gui-v2-settings-check input::after {
-  content: "";
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--v2-text-text-muted);
-}
-.gui-v2-settings .gui-v2-settings-check input:checked {
-  background: var(--v2-workbench-brand);
-  border-color: var(--v2-workbench-brand);
-}
-.gui-v2-settings-check input:checked::after {
-  justify-self: end;
-  background: var(--v2-background-bg-base);
-}
-@media (forced-colors: active) {
-  .gui-v2-settings .gui-v2-settings-check input[type="checkbox"] {
-    appearance: auto;
-    width: 18px;
-  }
-  .gui-v2-settings-check input::after {
-    content: none;
-  }
-}
-
 .gui-v2-settings [data-component="settings-reminders"] {
   display: grid;
   min-width: 0;

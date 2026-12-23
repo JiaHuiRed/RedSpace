@@ -125,8 +125,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
   width: 36px;
-  height: 35px;
+  height: 36px;
   padding: 0;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-card);
@@ -162,11 +163,15 @@
   inset-inline: 0 auto;
   width: min(304px, 100%);
 }
-[data-outer-dock] .session-reader-accessories :is([data-component="reader-context"], .session-reader-background) {
-  position: relative;
+/* Popovers open above the whole dock. Context usage also positions itself in the free gutter. */
+[data-outer-dock] .session-reader-accessories :is(.reader-context-popover, .gui-v2-skill-deck-panel) {
+  max-height: min(430px, max(140px, 100dvh - 300px));
 }
 [data-outer-dock] .session-reader-accessories .reader-context-popover {
   width: 304px;
+}
+[data-outer-dock] .session-reader-accessories .gui-v2-skill-deck-panel {
+  width: min(360px, calc(100vw - 32px));
 }
 
 .session-reader-accessories .reader-context-trigger:hover,

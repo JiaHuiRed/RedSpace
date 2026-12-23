@@ -34,9 +34,14 @@ test("the live composer has independent accessories and opens tasks in place", a
   const main = page.locator("main")
   const editor = main.locator('textarea[data-slot="draft"]').first()
   await editor.fill("主会话草稿留在原位。")
+  const avatar = main.locator('[data-action="edit-user-profile"]').first()
+  await expect(avatar).toHaveCSS("width", "36px")
+  await expect(avatar).toHaveCSS("height", "36px")
   const original = await editor.elementHandle()
   const actions = main.locator(".session-reader-compose-actions")
   const dock = main.locator('[data-slot="composer-accessories"]')
+  const skills = dock.locator('[data-action="prompt-skills"]')
+  const sideChat = dock.locator('[data-action="side-chat"]')
   const contextRing = dock.locator('[data-action="open-context-usage"]')
   const background = dock.locator('[data-action="open-session-background"]')
   const controls = actions.locator('[data-action="choose-model"], [data-action="choose-agent"], [data-action="send-message"]')
@@ -63,9 +68,13 @@ test("the live composer has independent accessories and opens tasks in place", a
       return Math.max(Math.abs(editor.left - transcript.left), Math.abs(editor.right - transcript.right))
     })).toBeLessThan(1)
     const position = (await composer.boundingBox())!
-    for (const button of [contextRing, background]) {
+    const axis = width >= 1280 ? "x" : "y"
+    const start = (await contextRing.boundingBox())![axis]
+    for (const button of [skills, contextRing, sideChat, background]) {
       await expect(button).toBeInViewport()
       const box = (await button.boundingBox())!
+      expect([box.width, box.height]).toEqual([36, 36])
+      expect(box[axis]).toBeCloseTo(start, 0)
       if (width >= 1280) {
         expect(box.x + box.width).toBeLessThanOrEqual(position.x)
       } else {
@@ -76,6 +85,13 @@ test("the live composer has independent accessories and opens tasks in place", a
     expect(Math.max(...positions.map((p) => p!.y)) - Math.min(...positions.map((p) => p!.y))).toBeLessThan(5)
     expect(Math.max(...positions.map((p) => p!.x + p!.width))).toBeLessThanOrEqual(width)
   }
+  await skills.click()
+  await expect(main.locator('[data-action="prompt-skills-search"]')).toBeFocused()
+  const deck = (await main.locator(".gui-v2-skill-deck-panel").boundingBox())!
+  expect(deck.x).toBeGreaterThanOrEqual(0)
+  expect(deck.x + deck.width).toBeLessThanOrEqual(340)
+  await page.keyboard.press("Escape")
+  await expect(skills).toBeFocused()
   await contextRing.click()
   await expect(main.locator(".reader-context-popover[role=dialog]")).toBeVisible()
   const usage = (await main.locator(".reader-context-popover[role=dialog]").boundingBox())!

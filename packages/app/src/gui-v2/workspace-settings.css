@@ -269,19 +269,8 @@
   font-size: var(--v2-type-meta);
 }
 .gui-v2-settings-range {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.gui-v2-settings-range input {
-  flex: 1;
-  accent-color: var(--v2-background-bg-accent);
-}
-.gui-v2-settings-range output {
-  min-width: 34px;
-  text-align: end;
-  font-size: var(--v2-type-meta);
-  color: var(--v2-text-text-muted);
+  width: min(258px, 100%);
+  min-width: 0;
 }
 /* Manual font entry: the family name input takes the row, the "default" button
    resets the stored value to the "" sentinel the settings store treats as system. */
@@ -653,6 +642,7 @@
   --effort-slider-v2-thumb-size: 22px;
 }
 
+.gui-v2-settings-range,
 .gui-v2-tool-limit-track {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -660,6 +650,7 @@
   gap: 12px;
 }
 
+.gui-v2-settings-range output,
 .gui-v2-tool-limit output {
   min-width: 4ch;
   text-align: end;
@@ -1347,84 +1338,83 @@
   color: var(--v2-text-text-base);
 }
 
-/* checkbox：方框 + accent 底色 + 白色对勾，和 V2 按钮共用同一套圆角。 */
-.gui-v2-settings input[type="checkbox"] {
+/* 即时生效的偏好共用开关。多选框保留原生语义。 */
+.gui-v2-settings input[role="switch"] {
   appearance: none;
-  -webkit-appearance: none;
-  display: inline-block;
-  width: 16px;
-  height: 16px;
   flex: none;
+  display: inline-grid;
+  align-items: center;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
   margin: 0;
   border: 1px solid var(--v2-border-border-strong);
-  border-radius: var(--v2-radius-badge);
-  background-color: var(--v2-surface-panel);
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: 12px 12px;
+  border-radius: var(--v2-radius-pill);
+  background: var(--v2-surface-inset);
+  box-shadow: var(--v2-elevation-switch-off);
   cursor: pointer;
-  vertical-align: middle;
 }
-.gui-v2-settings input[type="checkbox"]:checked,
-.gui-v2-settings input[type="checkbox"]:indeterminate {
-  border-color: var(--v2-background-bg-accent);
-  background-color: var(--v2-background-bg-accent);
+.gui-v2-settings input[role="switch"]::after {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--v2-text-text-muted);
 }
-.gui-v2-settings input[type="checkbox"]:checked {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 5.5-6' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+.gui-v2-settings input[role="switch"]:checked {
+  background: var(--v2-theme-accent);
+  border-color: transparent;
+  box-shadow: var(--v2-elevation-switch-on);
 }
-.gui-v2-settings input[type="checkbox"]:indeterminate {
-  background-image: linear-gradient(var(--v2-text-text-contrast), var(--v2-text-text-contrast));
-  background-size: 8px 2px;
-  background-position: center;
-  background-repeat: no-repeat;
+.gui-v2-settings input[role="switch"]:checked::after {
+  justify-self: end;
+  background: white;
 }
-.gui-v2-settings input[type="checkbox"]:disabled {
+.gui-v2-settings input[role="switch"]:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
-/* range：细轨 + 圆形 accent thumb；轨道用 20% 边框色，明暗主题都可见。 */
-.gui-v2-settings input[type="range"] {
+/* 连续调节保留原生 input 的实时预览，轨道和读数与档位滑杆对齐。 */
+.gui-v2-settings-range input {
   appearance: none;
-  -webkit-appearance: none;
+  width: 100%;
+  min-width: 0;
   height: 18px;
   margin: 0;
-  background: transparent;
+  border-radius: var(--v2-radius-pill);
+  background: linear-gradient(to right, var(--v2-theme-accent) var(--dim-progress), var(--v2-surface-inset) 0);
+  box-shadow: var(--v2-elevation-switch-off);
   cursor: pointer;
 }
-.gui-v2-settings input[type="range"]::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: var(--v2-radius-pill);
-  background: var(--v2-border-border-strong);
-}
-.gui-v2-settings input[type="range"]::-webkit-slider-thumb {
+.gui-v2-settings-range input::-webkit-slider-thumb {
   appearance: none;
-  -webkit-appearance: none;
-  width: 14px;
-  height: 14px;
-  margin-top: -5px;
-  border: 2px solid var(--v2-surface-panel);
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
-  corner-shape: round;
-  background: var(--v2-background-bg-accent);
-  box-shadow: 0 0 0 1px var(--v2-background-bg-accent);
+  border: 1px solid var(--v2-alpha-dark-12);
+  background: var(--v2-grey-100);
+  box-shadow: var(--v2-elevation-elements);
 }
-.gui-v2-settings input[type="range"]::-moz-range-track {
-  height: 4px;
-  border-radius: var(--v2-radius-pill);
-  background: var(--v2-border-border-strong);
-}
-.gui-v2-settings input[type="range"]::-moz-range-thumb {
-  width: 10px;
-  height: 10px;
-  border: 2px solid var(--v2-surface-panel);
+.gui-v2-settings-range input::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
-  background: var(--v2-background-bg-accent);
+  border: 1px solid var(--v2-alpha-dark-12);
+  background: var(--v2-grey-100);
+  box-shadow: var(--v2-elevation-elements);
 }
-.gui-v2-settings input[type="range"]:disabled {
-  opacity: 0.5;
-  cursor: default;
+@media (forced-colors: active) {
+  .gui-v2-settings input[role="switch"],
+  .gui-v2-settings-range input {
+    appearance: auto;
+  }
+  .gui-v2-settings-range input::-webkit-slider-thumb {
+    appearance: auto;
+  }
+  .gui-v2-settings input[role="switch"]::after {
+    content: none;
+  }
 }
 
 /* search：去掉 Chromium 的搜索装饰和蓝色系统取消按钮，换成同色小叉。 */
