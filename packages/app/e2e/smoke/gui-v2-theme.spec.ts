@@ -90,7 +90,9 @@ test("session cards follow the composer across themes while reasoning follows th
   await expect(left).toBeVisible()
   if (!(await right.isVisible())) await page.locator('[data-action="open-capsules"]').click()
   await expect(right).toHaveCSS("background-image", /linear-gradient/)
-  const yuqi = await right.evaluate((el) => getComputedStyle(el).backgroundImage)
+  const selected = right.locator('[role="tab"][aria-selected="true"]')
+  const lightBar = await right.evaluate((el) => getComputedStyle(el).backgroundImage)
+  const lightTab = await selected.evaluate((el) => getComputedStyle(el).backgroundColor)
   await checkCards()
   if (process.env.REDCODE_E2E_CAPTURE_FAN === "1") {
     await page.locator(".gui-v2-session-tabs-panel").screenshot({ path: info.outputPath("yuqi-cards.png") })
@@ -98,7 +100,10 @@ test("session cards follow the composer across themes while reasoning follows th
   await followsSurface(reasoning, "--v2-surface-panel")
   await page.emulateMedia({ colorScheme: "dark" })
   await expect(html).toHaveAttribute("data-color-scheme", "dark")
-  await expect(right).toHaveCSS("background-image", yuqi)
+  await expect(right).toHaveCSS("background-image", /linear-gradient/)
+  await expect(right).not.toHaveCSS("background-image", lightBar)
+  await expect(selected).not.toHaveCSS("background-color", lightTab)
+  const darkBar = await right.evaluate((el) => getComputedStyle(el).backgroundImage)
   await checkCards()
   await followsSurface(reasoning)
 
@@ -107,7 +112,7 @@ test("session cards follow the composer across themes while reasoning follows th
   await settings.locator('[data-theme-choice="eye-green"]').click()
   await page.keyboard.press("Escape")
   await expect(html).toHaveAttribute("data-theme", "eye-green")
-  await expect(right).not.toHaveCSS("background-image", yuqi)
+  await expect(right).not.toHaveCSS("background-image", darkBar)
   await checkCards()
 })
 

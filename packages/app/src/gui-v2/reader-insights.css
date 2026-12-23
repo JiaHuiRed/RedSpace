@@ -524,8 +524,13 @@
 }
 
 .reader-capsules-tabs button[aria-selected="true"] {
-  background: color-mix(in srgb, var(--v2-theme-accent) 5%, white);
-  box-shadow: 0 1px 3px color-mix(in srgb, currentColor 24%, transparent);
+  background: light-dark(
+    color-mix(in srgb, var(--v2-theme-accent) 5%, white),
+    color-mix(in srgb, var(--v2-theme-accent) 32%, var(--v2-surface-inset))
+  );
+  box-shadow:
+    inset 0 0 0 1px light-dark(transparent, color-mix(in srgb, currentColor 26%, transparent)),
+    0 1px 3px light-dark(color-mix(in srgb, currentColor 24%, transparent), var(--v2-alpha-dark-30));
   font-weight: 700;
 }
 

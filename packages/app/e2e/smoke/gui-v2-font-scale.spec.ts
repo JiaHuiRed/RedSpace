@@ -52,3 +52,24 @@ test("the appearance font size rescales the V2 shell and survives a reload", asy
   await expect.poll(scale).toBe("1")
   await expect.poll(fontSize).toBeCloseTo(base, 0)
 })
+
+test("background tasks use scaled UI and secondary text sizes", async ({ page }) => {
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route((url) => url.pathname === "/pty", (route) => route.fulfill({ json: [] }))
+  await page.route((url) => url.pathname === "/background", (route) => route.fulfill({ json: [
+    { id: "job_scale", type: "task", title: "Check layout", status: "error", error: "Example", startedAt: 1, completedAt: 2 },
+  ] }))
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  await expect(page.locator("main h1")).toHaveText(fixture.expected.sourceTitle)
+  await page.locator('[data-action="rail-background"]').click()
+  const pane = page.locator(".global-background")
+  await expect(pane.locator(".global-background-row")).toContainText("Check layout")
+  for (const scale of [1, 1.25]) {
+    await page.evaluate((value) => document.documentElement.style.setProperty("--gui-v2-font-scale", String(value)), scale)
+    await expect(pane.locator("select")).toHaveCSS("font-size", `${13 * scale}px`)
+    await expect(pane.locator(".global-background-head strong")).toHaveCSS("font-size", `${13 * scale}px`)
+    for (const part of ["source", "kind", "status", "note"]) {
+      await expect(pane.locator(`.global-background-${part}`)).toHaveCSS("font-size", `${12 * scale}px`)
+    }
+  }
+})
