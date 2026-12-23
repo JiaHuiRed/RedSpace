@@ -1,3 +1,4 @@
+import { isImeKey } from "@redcode-ai/ui/hooks"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import {
@@ -90,7 +91,7 @@ export function SideChatPanel(props: PanelProps) {
       data-slot="side-chat"
       aria-label={t("title")}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return
+        if (event.key !== "Escape" || isImeKey(event) || event.defaultPrevented) return
         event.preventDefault()
         event.stopPropagation()
         if (deleting()) setDeleting(undefined)
@@ -319,7 +320,6 @@ function Conversation(props: ConversationProps) {
   let log!: HTMLDivElement
   let input!: HTMLTextAreaElement
   let following = true
-  let composing = false
   const [state, set] = createStore<{
     selection?: { element: HTMLElement; text: string }
     receipt?: { turn: SideTurn; ok: boolean }
@@ -487,10 +487,8 @@ function Conversation(props: ConversationProps) {
           maxlength={SIDE_TEXT_LIMIT}
           value={thread.draft}
           onInput={(event) => store.draft(event.currentTarget.value)}
-          onCompositionStart={() => (composing = true)}
-          onCompositionEnd={() => (composing = false)}
           onKeyDown={(event) => {
-            if (composing || !matchesSendShortcut(event)) return
+            if (!matchesSendShortcut(event)) return
             event.preventDefault()
             event.stopPropagation()
             send()

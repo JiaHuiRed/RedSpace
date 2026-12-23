@@ -1,4 +1,4 @@
-import { type FilteredListProps, useFilteredList } from "@redcode-ai/ui/hooks"
+import { type FilteredListProps, isImeKey, useFilteredList } from "@redcode-ai/ui/hooks"
 import { createEffect, createMemo, createSignal, For, type JSX, on, type Accessor, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { makeEventListener } from "@solid-primitives/event-listener"
@@ -228,7 +228,7 @@ export function List<T>(props: ListProps<T> & { ref?: (ref: ListRef) => void }) 
 
   const handleKey = (e: KeyboardEvent) => {
     setStore("mouseActive", false)
-    if (e.key === "Escape") return
+    if (e.key === "Escape" || isImeKey(e)) return
 
     const all = flat()
     const selected = all.find((x) => props.key(x) === active())
@@ -237,7 +237,7 @@ export function List<T>(props: ListProps<T> & { ref?: (ref: ListRef) => void }) 
 
     if (e.defaultPrevented) return
 
-    if (e.key === "Enter" && !e.isComposing) {
+    if (e.key === "Enter") {
       e.preventDefault()
       if (selected) handleSelect(selected, index)
     } else if (props.search) {

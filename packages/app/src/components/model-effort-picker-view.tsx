@@ -1,3 +1,4 @@
+import { isImeKey } from "@redcode-ai/ui/hooks"
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, type JSX } from "solid-js"
 import { Icon } from "@redcode-ai/ui/icon"
 import { Tag } from "@redcode-ai/ui/tag"
@@ -299,7 +300,7 @@ export function ModelEffortPickerView(props: ModelEffortPickerViewProps) {
         onMouseEnter={enter}
         onMouseLeave={leave}
         onKeyDown={(event) => {
-          if (event.key === "Escape" && (flyout() || panelProviders())) {
+          if (event.key === "Escape" && !isImeKey(event) && (flyout() || panelProviders())) {
             event.preventDefault()
             event.stopPropagation()
             setFlyout(false)
@@ -358,7 +359,7 @@ export function ModelEffortPickerView(props: ModelEffortPickerViewProps) {
                       if (modelListRef) modelListRef.scrollTop = 0
                     }}
                     onKeyDown={(event) => {
-                      if (event.isComposing) return
+                      if (isImeKey(event)) return
                       const first = browseModels()[0]
                       if (event.key === "Escape" && query()) setQuery("")
                       else if (event.key === "Enter" && first) selectModel(first)

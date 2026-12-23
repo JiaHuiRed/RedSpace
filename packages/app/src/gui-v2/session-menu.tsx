@@ -1,3 +1,4 @@
+import { imeComposing, isImeKey } from "@redcode-ai/ui/hooks"
 // 会话级动作：重命名、分享、删除。全部以服务端返回为准，失败留在菜单里说明。
 import { createSignal, onCleanup, Show } from "solid-js"
 import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
@@ -33,6 +34,7 @@ export function SessionMenu(props: {
 
   async function rename(event: Event) {
     event.preventDefault()
+    if (imeComposing(event.currentTarget)) return
     const title = draft().trim()
     if (!title || busy()) return
     setBusy("rename")
@@ -176,7 +178,7 @@ export function SessionMenu(props: {
                 value={draft()}
                 onInput={(event) => setDraft(event.currentTarget.value)}
                 onKeyDown={(event) => {
-                  if (event.key === "Escape") {
+                  if (event.key === "Escape" && !isImeKey(event)) {
                     event.preventDefault()
                     setRenaming(false)
                   }

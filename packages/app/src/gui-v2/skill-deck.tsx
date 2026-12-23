@@ -1,3 +1,4 @@
+import { isImeKey } from "@redcode-ai/ui/hooks"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
@@ -131,7 +132,7 @@ export function SkillDeck(props: {
       if (!root.contains(event.target)) setPanel("open", false)
     }
     const key = (event: KeyboardEvent) => {
-      if (!panel.open || event.key !== "Escape" || event.defaultPrevented) return
+      if (!panel.open || event.key !== "Escape" || event.defaultPrevented || isImeKey(event)) return
       const restore = root?.contains(document.activeElement)
       setPanel("open", false)
       if (restore) {

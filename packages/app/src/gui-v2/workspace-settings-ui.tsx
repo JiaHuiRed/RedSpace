@@ -1,3 +1,4 @@
+import { isImeKey } from "@redcode-ai/ui/hooks"
 // 设置页共用的排版原语：分组、行、控件。只负责视觉与最小无障碍，不懂业务。
 import { createEffect, For, on, Show, type JSX } from "solid-js"
 
@@ -112,7 +113,7 @@ export function SettingsInput(props: {
       disabled={props.disabled}
       onInput={(event) => props.onInput(event.currentTarget.value)}
       onKeyDown={(event) => {
-        if (event.key === "Enter") {
+        if (event.key === "Enter" && !isImeKey(event)) {
           event.preventDefault()
           props.onCommit?.()
         }

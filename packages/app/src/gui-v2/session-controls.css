@@ -74,7 +74,20 @@
   overflow-wrap: anywhere;
 }
 
+.session-controls-source {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--v2-text-text-base);
+  font-size: var(--v2-type-meta);
+  line-height: 1.5;
+}
+
 .session-controls-badge {
+  flex: none;
   padding: 1px 7px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-pill);

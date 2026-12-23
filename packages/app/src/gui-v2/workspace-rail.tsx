@@ -1,3 +1,4 @@
+import { isImeKey } from "@redcode-ai/ui/hooks"
 import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { createContext, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
@@ -238,7 +239,7 @@ function RailBody(props: RailProps) {
   createEffect(() => {
     if (!props.expanded) return
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
+      if (event.key !== "Escape" || event.defaultPrevented || isImeKey(event)) return
       close()
     }
     const leave = (event: FocusEvent) => {

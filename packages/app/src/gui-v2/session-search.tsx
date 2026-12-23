@@ -1,3 +1,4 @@
+import { imeComposing, isImeKey } from "@redcode-ai/ui/hooks"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { For, Show, createEffect, createSignal, createUniqueId, on, onCleanup } from "solid-js"
 import type { SearchState, SessionSearchHit } from "@/pages/session/search-scope"
@@ -332,7 +333,7 @@ export function SessionSearch(props: SessionSearchProps) {
   }
 
   function onKeyDown(event: KeyboardEvent) {
-    if (event.key !== "Escape" || event.isComposing) return
+    if (event.key !== "Escape" || isImeKey(event)) return
     if (collapsible() && open()) {
       event.preventDefault()
       toggle()
@@ -373,7 +374,7 @@ export function SessionSearch(props: SessionSearchProps) {
             data-slot="session-search-form"
             onSubmit={(event) => {
               event.preventDefault()
-              void runSearch()
+              if (!imeComposing(event.currentTarget)) void runSearch()
             }}
           >
             <input

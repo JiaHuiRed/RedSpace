@@ -1,4 +1,4 @@
-import { useFilteredList } from "@redcode-ai/ui/hooks"
+import { isImeKey, useFilteredList } from "@redcode-ai/ui/hooks"
 import { getDirectory, getFilename } from "@redcode-ai/core/util/path"
 import { createSignal, For, onMount, Show, splitProps, type JSX } from "solid-js"
 import { Button } from "./button"
@@ -326,7 +326,7 @@ export const LineCommentEditor = (props: LineCommentEditorProps) => {
           on:select={() => syncMention()}
           on:keydown={(e) => {
             const event = e as KeyboardEvent
-            if (event.isComposing || event.keyCode === 229) return
+            if (isImeKey(event)) return
             event.stopPropagation()
             if (open()) {
               if (e.key === "Escape") {

@@ -1157,3 +1157,76 @@ test("pending-answer drafts stay bounded and evict the oldest entries", async ()
     clearQuestionDrafts()
   }
 })
+
+test("identical child tasks stay distinguishable across reconnects and one approval settles only its own ID", async () => {
+  const feed = createFeed()
+  const a = "ses_shared_1234567A"
+  const b = "ses_shared_1234567B"
+  const child = (id: string) => ({
+    id, parentID: sessionID, directory: "D:\\work\\map-fix", title: "检查地图 (@explore subagent)", agent: "explore",
+  }) as Session
+  const { client, calls, state } = createClient({
+    permissions: [permission("per_a", a), permission("per_b", b)],
+    questions: [question("q_b", b)],
+    sessions: { [a]: child(a), [b]: child(b) },
+  })
+  const view = mountSwitchable(client, feed.feed)
+  const source = (id: string) =>
+    card(view.root, id === "q_b" ? "question" : "permission", id)?.querySelector('[data-slot="subagent"] bdi')?.textContent
+  try {
+    await waitFor(() => !!source("per_a") && !!source("per_b") && !!source("q_b"), "child labels")
+    expect(source("per_a")).toBe("检查地图 · @explore · map-fix · #1234567A")
+    expect(source("per_b")).toBe("检查地图 · @explore · map-fix · #1234567B")
+    expect(source("q_b")).toBe(source("per_b"))
+    const item = card(view.root, "permission", "per_a")!
+    expect(item.querySelector('[data-slot="patterns"] code')?.textContent).toBe("src/per_a.ts")
+    expect(item.querySelector('[data-slot="always-patterns"] code')?.textContent).toBe("**/*.ts")
+    click(actionIn(item, "permission-once"))
+    await waitFor(() => !card(view.root, "permission", "per_a"), "only A resolved")
+    expect(calls.permissionReply).toEqual([{ requestID: "per_a", directory, reply: "once" }])
+
+    // 重连返回的旧快照仍含 A，随后又到达 A 的旧回执。
+    feed.connect()
+    await waitFor(() => calls.permissionList.length === 2 && calls.questionList.length === 2, "reconnect")
+    feed.push(repliedEvent("per_a", a))
+    await tick(30)
+    expect(card(view.root, "permission", "per_a")).toBeNull()
+    expect(source("per_b")).toContain("#1234567B")
+    expect(source("q_b")).toBe(source("per_b"))
+    expect(calls.sessionGet.toSorted()).toEqual([a, b])
+
+    state.permissions = [permission("per_next", "ses_next")]
+    state.questions = []
+    view.switchTo("ses_next")
+    await waitFor(() => !!card(view.root, "permission", "per_next"), "new root")
+    expect(view.root.querySelector('[data-slot="subagent"]')).toBeNull()
+    expect(calls.permissionReply).toHaveLength(1)
+  } finally {
+    view.dispose()
+  }
+})
+
+test("only the verified leaf supplies the badge, including when its metadata is missing", async () => {
+  const feed = createFeed()
+  const { client } = createClient({
+    sessions: {
+      ses_mid: { id: "ses_mid", parentID: sessionID, title: "ancestor" } as Session,
+      ses_leaf: { id: "ses_leaf", parentID: "ses_mid", title: "leaf", agent: "execute" } as Session,
+      ses_blank: { id: "ses_blank", parentID: sessionID } as Session,
+      ses_mismatch: { id: "ses_wrong", parentID: sessionID, title: "foreign" } as Session,
+    },
+    permissions: [permission("per_mismatch", "ses_mismatch"), permission("per_blank", "ses_blank")],
+  })
+  const view = mount(client, feed.feed)
+  try {
+    await waitFor(() => !!card(view.root, "permission", "per_blank"), "missing metadata")
+    feed.push(askedEvent(permission("per_leaf", "ses_leaf")))
+    await waitFor(() => !!card(view.root, "permission", "per_leaf"), "deep ask")
+    expect(card(view.root, "permission", "per_blank")?.querySelector("bdi")?.textContent).toBe("#blank")
+    expect(card(view.root, "permission", "per_leaf")?.querySelector("bdi")?.textContent).toBe("leaf · @execute · #leaf")
+    expect(card(view.root, "permission", "per_mismatch")).toBeNull()
+    expect(view.root.textContent).not.toContain("ancestor")
+  } finally {
+    view.dispose()
+  }
+})

@@ -80,6 +80,14 @@ test("renaming sends the new title and reports it to the host", async () => {
     view.root.querySelector<HTMLButtonElement>('[data-action="session-rename"]')!.click()
     await waitFor(() => !!view.root.querySelector('[data-slot="session-rename-input"]'), "rename form")
     const input = view.root.querySelector<HTMLInputElement>('[data-slot="session-rename-input"]')!
+    input.value = "xuan"
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+    input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+    expect(input.isConnected).toBe(true)
+    input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
+    expect(calls).toHaveLength(0)
+    input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }))
     input.value = "  New title  "
     input.dispatchEvent(new Event("input", { bubbles: true }))
     view.root.querySelector<HTMLButtonElement>('[data-action="session-rename-save"]')!.click()

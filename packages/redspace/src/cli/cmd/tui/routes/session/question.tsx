@@ -12,7 +12,7 @@ import { SplitBorder } from "../../component/border"
 import { useTuiConfig } from "../../context/tui-config"
 import { OPENCODE_BASE_MODE, useBindings } from "../../keymap"
 
-export function QuestionPrompt(props: { request: QuestionRequest }) {
+export function QuestionPrompt(props: { request: QuestionRequest; source?: string }) {
   const sdk = useSDK()
   // 260904 cc 同 permission.tsx：回复失败不能静默。见那边 send() 的完整因由。
   const toast = useToast()
@@ -311,6 +311,9 @@ export function QuestionPrompt(props: { request: QuestionRequest }) {
       customBorderChars={SplitBorder.customBorderChars}
     >
       <box gap={1} paddingLeft={1} paddingRight={3} paddingTop={1} paddingBottom={1}>
+        <Show when={props.source}>
+          <text fg={theme.textMuted}>Subagent · {props.source}</text>
+        </Show>
         <Show when={!single()}>
           <box flexDirection="row" gap={1} paddingLeft={1}>
             <For each={questions()}>

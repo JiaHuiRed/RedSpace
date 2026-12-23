@@ -1,3 +1,4 @@
+import { imeComposing, isImeKey } from "@redcode-ai/ui/hooks"
 // Chat 侧的伙伴动作：新建伙伴、改名字、备注与引导状态。人设正文由伙伴档案里的 Soul 文件承载。
 import { createEffect, createResource, createSignal, createUniqueId, onCleanup, Show } from "solid-js"
 import type { CompanionInfo, OpencodeClient } from "@redcode-ai/sdk/v2/client"
@@ -160,7 +161,7 @@ export function CompanionMenu(props: {
       if (event.target instanceof Node && !root.contains(event.target)) setOpen(false)
     }
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing) return
+      if (event.key !== "Escape" || isImeKey(event)) return
       event.preventDefault()
       setOpen(false)
       trigger.focus({ preventScroll: true })
@@ -217,6 +218,7 @@ export function CompanionMenu(props: {
 
   async function rename(event: Event) {
     event.preventDefault()
+    if (imeComposing(event.currentTarget)) return
     const name = draft().trim()
     const userName = userDraft().trim()
     if ((!name && !userName) || busy()) return

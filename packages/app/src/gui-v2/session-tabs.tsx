@@ -1,3 +1,4 @@
+import { imeComposing, isImeKey } from "@redcode-ai/ui/hooks"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { checksum } from "@redcode-ai/core/util/encode"
 import { Icon } from "@redcode-ai/ui/icon"
@@ -152,6 +153,7 @@ export function SessionTabs(props: {
 
   async function saveRename(event: SubmitEvent) {
     event.preventDefault()
+    if (imeComposing(event.currentTarget)) return
     const target = context()
     const title = draft().trim()
     if (!target || !title || busy()) return
@@ -384,7 +386,7 @@ export function SessionTabs(props: {
             role={editing() ? "group" : "menu"}
             aria-label={t("session.rename")}
             onKeyDown={(event) => {
-              if (event.key !== "Escape") return
+              if (event.key !== "Escape" || isImeKey(event)) return
               event.preventDefault()
               event.stopPropagation()
               closeContext(true)

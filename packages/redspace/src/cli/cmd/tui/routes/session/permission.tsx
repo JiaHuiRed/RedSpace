@@ -104,7 +104,7 @@ function TextBody(props: { title: string; description?: string; icon?: string })
   )
 }
 
-export function PermissionPrompt(props: { request: PermissionRequest }) {
+export function PermissionPrompt(props: { request: PermissionRequest; source?: string }) {
   const sdk = useSDK()
   const project = useProject()
   const sync = useSync()
@@ -176,7 +176,7 @@ export function PermissionPrompt(props: { request: PermissionRequest }) {
     <Switch>
       <Match when={store.stage === "always"}>
         <Prompt
-          title="Always allow"
+          title={props.source ? "Always allow · Subagent · " + props.source : "Always allow"}
           body={
             <Switch>
               <Match when={props.request.always.length === 1 && props.request.always[0] === "*"}>
@@ -214,6 +214,7 @@ export function PermissionPrompt(props: { request: PermissionRequest }) {
       </Match>
       <Match when={store.stage === "reject"}>
         <RejectPrompt
+          source={props.source}
           onConfirm={(message) => {
             send({
               reply: "reject",
@@ -427,6 +428,9 @@ export function PermissionPrompt(props: { request: PermissionRequest }) {
                 <text fg={theme.warning}>{"△"}</text>
                 <text fg={theme.text}>Permission required</text>
               </box>
+              <Show when={props.source}>
+                <text fg={theme.textMuted}>Subagent · {props.source}</text>
+              </Show>
               <box flexDirection="row" gap={1} paddingLeft={2} flexShrink={0}>
                 <text fg={theme.textMuted} flexShrink={0}>
                   {current.icon}
@@ -479,7 +483,7 @@ export function PermissionPrompt(props: { request: PermissionRequest }) {
   )
 }
 
-function RejectPrompt(props: { onConfirm: (message: string) => void; onCancel: () => void }) {
+function RejectPrompt(props: { source?: string; onConfirm: (message: string) => void; onCancel: () => void }) {
   let input: TextareaRenderable
   const { theme } = useTheme()
   const tuiConfig = useTuiConfig()
@@ -521,6 +525,9 @@ function RejectPrompt(props: { onConfirm: (message: string) => void; onCancel: (
           <text fg={theme.error}>{"△"}</text>
           <text fg={theme.text}>Reject permission</text>
         </box>
+        <Show when={props.source}>
+          <text fg={theme.textMuted}>Subagent · {props.source}</text>
+        </Show>
         <box paddingLeft={1}>
           <text fg={theme.textMuted}>Tell RedCode what to do differently</text>
         </box>

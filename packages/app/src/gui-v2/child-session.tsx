@@ -364,7 +364,6 @@ function VerifiedChildSession(props: VerifiedChildSessionProps) {
   let latestGeneration = 0
   let viewport: HTMLDivElement | undefined
   let textarea: HTMLTextAreaElement | undefined
-  let composing = false
 
   function saveDraft() {
     if (typeof localStorage === "undefined") return
@@ -873,13 +872,11 @@ function VerifiedChildSession(props: VerifiedChildSessionProps) {
             saveDraft()
           }}
           onKeyDown={(event) => {
-            if (composing || !matchesSendShortcut(event)) return
+            if (!matchesSendShortcut(event)) return
             if (!canSend()) return
             event.preventDefault()
             void send()
           }}
-          onCompositionStart={() => (composing = true)}
-          onCompositionEnd={() => (composing = false)}
         />
         <div class="child-session-actions">
           <span class="child-session-count" data-state={tooLong() ? "error" : undefined}>

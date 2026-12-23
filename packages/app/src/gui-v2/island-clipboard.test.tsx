@@ -262,3 +262,29 @@ test("selection capture is explicit and its document listeners detach when the c
   expect(first.state.selection).toBeUndefined()
   expect(second.state.items).toHaveLength(0)
 })
+
+test("IME candidate Enter never stores a partial note and the next real Enter stores it once", async () => {
+  const { value: c } = clipboard()
+  await c.load()
+  cleanups.push(render(() => <IslandClipboardPanel clipboard={c} />, document.body))
+  const field = document.querySelector<HTMLTextAreaElement>(".island-clipboard-paste")!
+  const enter = (code = 13, isComposing = false) => {
+    const key = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+    Object.defineProperties(key, { keyCode: { value: code }, isComposing: { value: isComposing } })
+    return field.dispatchEvent(key)
+  }
+
+  field.value = "xuan"
+  expect(enter(13, true)).toBe(true)
+  field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+  expect(enter()).toBe(true)
+  field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }))
+  expect(enter(229)).toBe(true)
+  expect(field.value).toBe("xuan")
+  expect(c.state.items).toHaveLength(0)
+
+  field.value = "选"
+  expect(enter()).toBe(false)
+  await waitFor(() => field.value === "")
+  expect(c.state.items.map((item) => item.text)).toEqual(["选"])
+})

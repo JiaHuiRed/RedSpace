@@ -1,3 +1,4 @@
+import { isImeKey } from "./ime"
 import fuzzysort from "fuzzysort"
 import { entries, flatMap, groupBy, map, pipe } from "remeda"
 import { createEffect, createMemo, createResource, on } from "solid-js"
@@ -88,7 +89,8 @@ export function useFilteredList<T>(props: FilteredListProps<T>) {
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Enter" && !event.isComposing) {
+    if (isImeKey(event)) return
+    if (event.key === "Enter") {
       event.preventDefault()
       // 260901 cc 新查询在途时 flat() 读的是 grouped.latest —— 上一次查询的结果。
       //   这个 stale-while-revalidate 是有意的（否则每敲一个字列表就塌成空白），但

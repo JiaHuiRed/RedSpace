@@ -662,3 +662,35 @@ test("the capsules turns tab mounts search only with a locate handler and keeps 
     plain.dispose()
   }
 })
+
+test("Escape cancels IME candidates without folding search and focus loss resets an unfinished composition", async () => {
+  calls.length = 0
+  const view = mount(() => (
+    <SessionSearch client={client()} directory={directory} sessionID={sessionID} onLocate={async () => true} collapsible />
+  ))
+  try {
+    for (const reset of ["focusout", "blur"]) {
+      toggle(view.root)
+      await flush()
+      const field = type(view.root, "xuan")
+      const escape = (code = 27) => {
+        const key = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+        Object.defineProperty(key, "keyCode", { value: code })
+        field.dispatchEvent(key)
+      }
+      escape(229)
+      expect(collapsed(view.root)).toBe("false")
+      field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+      escape()
+      submit(view.root)
+      expect(calls).toHaveLength(0)
+      expect(collapsed(view.root)).toBe("false")
+      if (reset === "blur") window.dispatchEvent(new Event("blur"))
+      else field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }))
+      escape()
+      expect(collapsed(view.root)).toBe("true")
+    }
+  } finally {
+    view.dispose()
+  }
+})

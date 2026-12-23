@@ -1,9 +1,11 @@
+import { subagentLabel } from "@redcode-ai/core/util/subagent-label"
 import type {
   Event,
   OpencodeClient,
   PermissionRequest,
   QuestionAnswer,
   QuestionRequest,
+  Session,
   SessionStatus,
 } from "@redcode-ai/sdk/v2/client"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from "solid-js"
@@ -51,6 +53,7 @@ export type SessionControlsProps = {
 }
 
 type Identity = { client: OpencodeClient; serverKey: string; directory: string; sessionID: string }
+type Ownership = { label: string } | false
 type RequestKind = "permission" | "question"
 type PermissionReply = "once" | "always" | "reject"
 
@@ -95,8 +98,8 @@ export function SessionControls(props: SessionControlsProps) {
   const settled = new Set<string>()
   // 正在做归属核验的 requestID：核验期间收到 replied 也要能阻止后续入列。
   const accepting = new Set<string>()
-  const ownership = new Map<string, boolean>()
-  const ownershipJobs = new Map<string, Promise<boolean | undefined>>()
+  const ownership = new Map<string, Ownership>()
+  const ownershipJobs = new Map<string, Promise<Ownership | undefined>>()
   let ownershipAbort = new AbortController()
   let refreshQueued: "manual" | "connected" | undefined
   let listController: AbortController | undefined
@@ -228,8 +231,9 @@ export function SessionControls(props: SessionControlsProps) {
 
   // 明确不是直系（false）可缓存；网络/404 等无法证明（undefined）不缓存。
   // 单个陌生请求的核验失败只跳过它自己，不能中断同批已确认请求的列表提交。
-  async function verifyOwnership(target: string, identity: Identity): Promise<boolean | undefined> {
+  async function verifyOwnership(target: string, identity: Identity): Promise<Ownership | undefined> {
     const signal = ownershipAbort.signal
+    let source: Session | undefined
     let id = target
     const seen = new Set<string>()
     for (let depth = 0; depth < MAX_OWNER_DEPTH; depth++) {
@@ -240,9 +244,11 @@ export function SessionControls(props: SessionControlsProps) {
           { directory: identity.directory, sessionID: id },
           { signal, throwOnError: true },
         )
-        if (!current(identity)) return false
-        const parentID = result.data?.parentID
-        if (parentID === identity.sessionID) return true
+        if (!current(identity) || signal.aborted || result.data?.id !== id) return undefined
+        // 沿 parentID 核验整条链，展示信息只取发起请求的叶会话。
+        source ??= result.data
+        const parentID = result.data.parentID
+        if (parentID === identity.sessionID) return { label: subagentLabel(source, identity.directory) }
         if (!parentID) return false
         id = parentID
       } catch {
@@ -256,19 +262,24 @@ export function SessionControls(props: SessionControlsProps) {
   async function ownedBySession(target: string, identity: Identity): Promise<boolean> {
     if (target === identity.sessionID) return true
     const cached = ownership.get(target)
-    if (cached !== undefined) return cached
+    if (cached !== undefined) return !!cached
     const running = ownershipJobs.get(target)
-    if (running) return (await running) === true
+    if (running) return !!(await running)
 
     const job = verifyOwnership(target, identity)
     ownershipJobs.set(target, job)
     try {
       const owned = await job
       if (owned !== undefined && current(identity)) ownership.set(target, owned)
-      return owned === true
+      return !!owned
     } finally {
       if (ownershipJobs.get(target) === job) ownershipJobs.delete(target)
     }
+  }
+
+  function requestSource(target: string) {
+    const verified = ownership.get(target)
+    return target !== props.sessionID && verified ? verified.label : undefined
   }
 
   function acceptAsked(
@@ -655,7 +666,7 @@ export function SessionControls(props: SessionControlsProps) {
           {(request) => (
             <PermissionCard
               request={request}
-              subagent={request.sessionID !== props.sessionID}
+              subagent={requestSource(request.sessionID)}
               busy={isResponding(request.id)}
               error={requestError(request.id)}
               onDecide={(reply) => decidePermission(request, reply)}
@@ -667,7 +678,7 @@ export function SessionControls(props: SessionControlsProps) {
             <QuestionCard
               request={request}
               draftScope={questionDraftFor(request.sessionID, request.id)}
-              subagent={request.sessionID !== props.sessionID}
+              subagent={requestSource(request.sessionID)}
               busy={isResponding(request.id)}
               error={requestError(request.id)}
               onReply={(answers) => replyQuestion(request, answers)}
@@ -680,9 +691,22 @@ export function SessionControls(props: SessionControlsProps) {
   )
 }
 
+function SubagentBadge(props: { label?: string }) {
+  return (
+    <Show when={props.label}>
+      {(label) => (
+        <span class="session-controls-source" data-slot="subagent">
+          <span class="session-controls-badge">{sessionControlsT("subagent")}</span>
+          <bdi>{label()}</bdi>
+        </span>
+      )}
+    </Show>
+  )
+}
+
 function PermissionCard(props: {
   request: PermissionRequest
-  subagent: boolean
+  subagent?: string
   busy: boolean
   error: string | undefined
   onDecide: (reply: PermissionReply) => void
@@ -692,11 +716,7 @@ function PermissionCard(props: {
       <header class="session-controls-head">
         <h3 class="session-controls-title">{sessionControlsT("permission.title")}</h3>
         <code class="session-controls-name">{props.request.permission}</code>
-        <Show when={props.subagent}>
-          <span class="session-controls-badge" data-slot="subagent">
-            {sessionControlsT("subagent")}
-          </span>
-        </Show>
+        <SubagentBadge label={props.subagent} />
       </header>
       <Show when={props.request.patterns.length > 0}>
         <div class="session-controls-patterns" data-slot="patterns">
@@ -812,7 +832,7 @@ type QuestionUi = { tab: number; answers: string[][]; custom: string[]; skipped:
 function QuestionCard(props: {
   request: QuestionRequest
   draftScope: QuestionDraftScope
-  subagent: boolean
+  subagent?: string
   busy: boolean
   error: string | undefined
   onReply: (answers: QuestionAnswer[]) => void
@@ -941,11 +961,7 @@ function QuestionCard(props: {
     <article class="session-controls-card" data-slot="question" data-request-id={props.request.id}>
       <header class="session-controls-head">
         <h3 class="session-controls-title">{sessionControlsT("question.title")}</h3>
-        <Show when={props.subagent}>
-          <span class="session-controls-badge" data-slot="subagent">
-            {sessionControlsT("subagent")}
-          </span>
-        </Show>
+        <SubagentBadge label={props.subagent} />
         <Show when={questions().length > 1}>
           <span class="session-controls-progress">
             {sessionControlsT("question.progress", { current: ui.tab + 1, total: questions().length })}

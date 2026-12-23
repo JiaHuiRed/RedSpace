@@ -22,6 +22,7 @@ export async function mountBackgroundDialog(
     text: color,
     textMuted: color,
     primary: color,
+    secondary: color,
     accent: color,
     error: color,
     warning: color,

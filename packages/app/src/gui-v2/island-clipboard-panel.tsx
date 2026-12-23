@@ -1,3 +1,4 @@
+import { isImeKey } from "@redcode-ai/ui/hooks"
 import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
 import { guiV2Locale } from "./strings"
@@ -163,7 +164,7 @@ export function IslandClipboardPanel(props: { clipboard: IslandClipboard }) {
           void c.add({ files, text: files.length ? undefined : text })
         }}
         onKeyDown={async (event) => {
-          if (event.key !== "Enter" || event.shiftKey || event.isComposing) return
+          if (event.key !== "Enter" || event.shiftKey || isImeKey(event)) return
           const value = event.currentTarget.value.trim()
           if (!value) return
           event.preventDefault()

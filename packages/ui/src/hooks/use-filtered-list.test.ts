@@ -69,6 +69,8 @@ describe("useFilteredList 的 Enter 闸门", () => {
 
     await settle()
     expect(api.loading()).toBe(false)
+    api.onKeyDown(Object.assign(enterEvent(), { keyCode: 229 }))
+    expect(picked).toEqual([])
     api.onKeyDown(enterEvent())
     expect(picked).toEqual(["alpha"])
 

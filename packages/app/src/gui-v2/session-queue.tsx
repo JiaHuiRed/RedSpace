@@ -1,3 +1,4 @@
+import { isImeKey } from "@redcode-ai/ui/hooks"
 import { readCommentPart } from "@/utils/comment-note"
 import type { FilePart, Message, OpencodeClient, TextPart } from "@redcode-ai/sdk/v2/client"
 import { createEffect, createMemo, For, onCleanup, Show } from "solid-js"
@@ -253,7 +254,7 @@ function QueueItem(props: {
             // 队列编辑不触发工作区快捷键；Escape 放弃修改，Ctrl/Cmd+Enter 保存。
             event.stopPropagation()
             // 组词中的按键只属于输入法：Enter 确认候选词，Escape 取消候选。
-            if (locked() || event.isComposing || event.keyCode === 229) return
+            if (locked() || isImeKey(event)) return
             if (event.key === "Escape") {
               event.preventDefault()
               props.onCancelEdit()

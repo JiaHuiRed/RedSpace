@@ -1,3 +1,4 @@
+import { isImeKey } from "@redcode-ai/ui/hooks"
 import { formatKeybind, matchKeybind, parseKeybind, type Keybind } from "@/context/command"
 import type { useSettings } from "@/context/settings"
 import { createSignal } from "solid-js"
@@ -79,7 +80,7 @@ export function workspaceSendBinding() {
 }
 
 export function isTypingKey(event: KeyboardEvent) {
-  return event.isComposing || event.keyCode === 229 || event.getModifierState("AltGraph")
+  return isImeKey(event) || event.getModifierState("AltGraph")
 }
 
 function canDispatch(event: KeyboardEvent) {

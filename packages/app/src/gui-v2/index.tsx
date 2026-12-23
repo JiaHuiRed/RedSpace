@@ -1,3 +1,4 @@
+import { isImeKey } from "@redcode-ai/ui/hooks"
 import { responseStatus } from "./session-error"
 import type { CompanionInfo, OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { pollReminderNotifications } from "@/pages/layout/reminder-notifications"
@@ -98,7 +99,7 @@ function HomeSessionDock(props: { children: JSX.Element }) {
       class="gui-v2-home-session-dock"
       data-expanded={open() || undefined}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented || !open() || !trigger?.offsetWidth) return
+        if (event.key !== "Escape" || event.defaultPrevented || isImeKey(event) || !open() || !trigger?.offsetWidth) return
         event.preventDefault()
         event.stopPropagation()
         setOpen(false)
@@ -261,7 +262,7 @@ function WorkspaceDirectory(props: {
             value={query()}
             onInput={(event) => setQuery(event.currentTarget.value)}
             onKeyDown={(event) => {
-              if (event.isComposing || event.keyCode === 229) return
+              if (isImeKey(event)) return
               if (event.key === "Escape") {
                 event.preventDefault()
                 setQuery("")

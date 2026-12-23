@@ -1931,19 +1931,23 @@ test("cache detail uses this step's read, miss and write counts; absent usage is
   })
   const unknown = row("msg_missing_usage", "assistant", "no metrics")
   Object.assign(unknown.info, { modelID: "m", providerID: "p", tokens: { input: 0, cache: { read: 0, write: 0 } } })
+  const legacy = row("msg_legacy", "assistant", "no cache read reported")
   const missed = row("msg_cold", "assistant", "cold")
-  Object.assign(missed.info, {
-    modelID: "m",
-    providerID: "p",
-    tokens: { input: 150, cache: { read: 0, miss: 150, write: 0 } },
-  })
-  const view = await mount(fakeFeed({ rows: [recorded, unknown, missed] }))
+  for (const entry of [legacy, missed]) {
+    Object.assign(entry.info, {
+      modelID: "m",
+      providerID: "p",
+      tokens: { input: 150, cache: { read: 0, miss: 150, write: 0, covered: entry === missed ? 150 : undefined } },
+    })
+  }
+  const view = await mount(fakeFeed({ rows: [recorded, unknown, legacy, missed] }))
   try {
-    const [first, second, third] = view.root.querySelectorAll('[data-slot="turn-usage"]')
+    const [first, second, third, fourth] = view.root.querySelectorAll('[data-slot="turn-usage"]')
     expect(first?.textContent).toContain("72.73%")
     expect(first?.textContent).toContain("high")
     expect(second?.textContent).not.toContain("0%")
-    expect(third?.textContent).toContain("0%")
+    expect(third?.textContent).toContain("missing or incomplete")
+    expect(fourth?.textContent).toContain("0%")
   } finally {
     view.dispose()
   }
@@ -3315,8 +3319,13 @@ test("editing saves through the server and the preview follows the part event", 
     queueEditor(view.root)!.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, isComposing: true }),
     )
+    const editor = queueEditor(view.root)!
+    editor.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+    editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }))
+    editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+    editor.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }))
     expect(calls.edit).toHaveLength(1)
-    expect(queueEditor(view.root)).not.toBeNull()
+    expect(queueEditor(view.root)).toBe(editor)
     queueEditor(view.root)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }))
     await waitFor(() => calls.edit.length === 2, "keyboard save")
     expect(calls.edit[1]).toMatchObject({ text: "via keyboard" })

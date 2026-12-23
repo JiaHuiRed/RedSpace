@@ -3131,6 +3131,52 @@ it.instance("delivers a queued message retained behind a completed compaction bo
 )
 
 // 261010 Red native 投影会隐藏失败摘要；失败守卫必须在投影前读取，跨新 user 仍有效。
+it.instance("consecutive truncated and empty native summaries keep history and retire both failed markers", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      compaction: { native: { enabled: true, trigger_tokens: 400_000, target_tokens: 1_000 } },
+    }))
+    const { prompt, sessions, chat } = yield* boot({ title: "Consecutive unusable summaries" })
+    const history = yield* seed(chat.id, { finish: "stop" })
+    yield* sessions.updatePart({
+      id: PartID.ascending(), sessionID: chat.id, messageID: history.assistant.id,
+      type: "text", text: "SOURCE_BEFORE_FAILED_WINDOWS " + "evidence ".repeat(600),
+    })
+    yield* user(chat.id, "Keep this correction after both failures")
+    const truncated = raw({
+      chunks: [
+        { choices: [{ index: 0, delta: { role: "assistant", content: "UNCOMMITTED_PARTIAL" } }] },
+        { choices: [{ index: 0, delta: {}, finish_reason: "length" }] },
+      ],
+    })
+    for (const attempt of [truncated, reply().text("").stop()]) {
+      yield* llm.push(attempt)
+      yield* prompt.summarize({ sessionID: chat.id, model: ref, auto: false })
+      expect(ContextCompaction.list(chat.id)).toHaveLength(0)
+      const messages = yield* sessions.messages({ sessionID: chat.id })
+      expect(MessageV2.latest(messages).tasks).toEqual([])
+      expect(messages.some((m) => m.info.id === history.assistant.id)).toBe(true)
+    }
+    const failures = (yield* sessions.messages({ sessionID: chat.id })).filter(
+      (m) => m.info.role === "assistant" && m.info.summary && m.info.error,
+    )
+    expect(failures).toHaveLength(2)
+    expect(yield* llm.calls).toBe(2)
+    for (const text of ["continue after failures", "continue the next step"]) {
+      yield* llm.text("Done", { usage: { input: 2000, output: 5 } })
+      yield* prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+      const wire = JSON.stringify((yield* llm.inputs).at(-1)!.messages)
+      expect(wire).toContain("SOURCE_BEFORE_FAILED_WINDOWS")
+      expect(wire).toContain("Keep this correction after both failures")
+      expect(wire).toContain(text)
+      expect(wire).not.toContain("UNCOMMITTED_PARTIAL")
+      expect(wire).not.toContain("Summarize the supplied")
+    }
+    expect(yield* llm.calls).toBe(4)
+  }),
+)
+
 it.instance("does not retry failed native compaction on each new user message", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig((url) => ({

@@ -566,7 +566,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
                   }}
                   onInput={(event) => setQuery(event.currentTarget.value)}
                   onKeyDown={(event) => {
-                    if (event.isComposing || event.keyCode === 229) return
+                    if (isTypingKey(event)) return
                     if (event.key === "ArrowDown" || (event.key === "Enter" && needle())) {
                       event.preventDefault()
                       const first = firstResult()

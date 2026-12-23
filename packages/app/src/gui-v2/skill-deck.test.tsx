@@ -98,7 +98,11 @@ test("Escape restores the skill trigger only when focus was inside the panel", a
     open(root)
     const search = root.querySelector<HTMLInputElement>('[data-action="prompt-skills-search"]')!
     await waitFor(() => document.activeElement === search, "search focus")
+    search.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+    search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+    expect(trigger.getAttribute("aria-expanded")).toBe("true")
     if (leave) outside.focus()
+    else search.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }))
     document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
     expect(trigger.getAttribute("aria-expanded")).toBe("false")
     expect(document.activeElement === (leave ? outside : trigger)).toBe(true)

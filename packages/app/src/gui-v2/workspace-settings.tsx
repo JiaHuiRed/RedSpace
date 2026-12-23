@@ -1,3 +1,4 @@
+import { isImeKey } from "@redcode-ai/ui/hooks"
 import type { DesktopLifecycle, DesktopUpdate } from "./desktop-lifecycle"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
@@ -532,7 +533,7 @@ function SettingsDialog(
             value={query()}
             onInput={(event) => setQuery(event.currentTarget.value)}
             onKeyDown={(event) => {
-              if (event.isComposing || !searching()) return
+              if (isImeKey(event) || !searching()) return
               if (event.key === "Escape") {
                 event.preventDefault()
                 setQuery("")

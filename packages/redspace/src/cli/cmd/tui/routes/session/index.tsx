@@ -1,3 +1,4 @@
+import { subagentLabel } from "@redcode-ai/core/util/subagent-label"
 import { isUserTurn } from "@redcode-ai/core/util/message-turn"
 import { filetype } from "@tui/util/filetype"
 import {
@@ -267,6 +268,10 @@ export function Session() {
     if (session()?.parentID) return []
     return children().flatMap((x) => sync.data.question[x.id] ?? [])
   })
+  function requestSource(id: string) {
+    const child = children().find((item) => item.id === id && item.parentID === route.sessionID)
+    return child ? subagentLabel(child, session()?.directory) : undefined
+  }
   // 260808 Red: visible 只判断"是不是子代理会话"，不再把权限/提问算进来。
   // 原来算进来的后果：弹窗一出现 visible 变 false，外层 <Show when={visible()}> 把整个
   // <Prompt> 卸载，编辑器缓冲区随组件销毁——正在打的字直接没了，处理完权限还得重打。
@@ -1908,11 +1913,11 @@ export function Session() {
                 {/* 261109 Karina UX-02：输入框上方的实时工作状态台（根/子会话都可见） */}
                 <SessionActivityHud sessionID={route.sessionID} />
                 <CompactingIndicator sessionID={route.sessionID} />
-                <Show when={permissions().length > 0}>
-                  <PermissionPrompt request={permissions()[0]} />
+                <Show when={permissions()[0]} keyed>
+                  {(request) => <PermissionPrompt request={request} source={requestSource(request.sessionID)} />}
                 </Show>
-                <Show when={permissions().length === 0 && questions().length > 0}>
-                  <QuestionPrompt request={questions()[0]} />
+                <Show when={permissions().length === 0 && questions()[0]} keyed>
+                  {(request) => <QuestionPrompt request={request} source={requestSource(request.sessionID)} />}
                 </Show>
                 <Show when={session()?.parentID}>
                   <SubagentFooter />

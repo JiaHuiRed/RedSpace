@@ -1,3 +1,4 @@
+import { isImeKey } from "@redcode-ai/ui/hooks"
 import type { OpencodeClient, ProviderQuota } from "@redcode-ai/sdk/v2/client"
 import { Capsule } from "@redcode-ai/ui/capsule"
 import { Icon } from "@redcode-ai/ui/icon"
@@ -69,7 +70,7 @@ function pickerLayer(load?: () => void) {
       if (details.open) load?.()
     },
     onKeyDown(event: KeyboardEvent) {
-      if (!details.open || event.key !== "Escape") return
+      if (!details.open || event.key !== "Escape" || isImeKey(event)) return
       event.preventDefault()
       event.stopPropagation()
       close(true)

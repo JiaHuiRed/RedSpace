@@ -1,3 +1,4 @@
+import { isImeKey } from "@redcode-ai/ui/hooks"
 import { computerDetail } from "./computer-record"
 import { constructionLabel } from "./construction-site"
 import type {
@@ -209,7 +210,7 @@ function dialogDismiss(getRoot: () => HTMLElement | undefined, close: () => void
       if (event.target instanceof Node && !root.contains(event.target)) close()
     }
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close()
+      if (event.key === "Escape" && !isImeKey(event)) close()
     }
     document.addEventListener("pointerdown", pointer)
     document.addEventListener("keydown", key)
@@ -1506,7 +1507,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
       aria-label={readerText("capsules.label")}
       ref={root}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !open()) return
+        if (event.key !== "Escape" || event.defaultPrevented || isImeKey(event) || !open()) return
         event.preventDefault()
         event.stopPropagation()
         collapse()

@@ -7,6 +7,7 @@ import { SessionTabDock } from "./session-tab-dock"
 import { ComputerAccessory, ComputerContext } from "./computer-use"
 import { LocalDocumentReferenceContext } from "./desktop-bridge"
 import type { Command, MessageVersionGroup, OpencodeClient, Part, Provider, Session, TextPart } from "@redcode-ai/sdk/v2/client"
+import { imeComposing } from "@redcode-ai/ui/hooks"
 import { MarkedProvider } from "@redcode-ai/ui/context/marked"
 import {
   createEffect,
@@ -664,7 +665,6 @@ export function SessionReader(props: SessionReaderProps) {
   )
   let draftElement: HTMLTextAreaElement | undefined
   let inFlight = false
-  let composing = false
   let draftVersion = 0
   // Soul 选择是本地同步写入；发送瞬间仍会冻结当次快照，已有 prepared 会话则只读展示服务端事实。
   const hasPayload = () => hasText() || attachments.files().length > 0 || hasNotes()
@@ -2238,7 +2238,7 @@ export function SessionReader(props: SessionReaderProps) {
             if (disposed || !props.draft || bucket !== targetBucket || !draftElement) return "not-mounted"
             if (
               inFlight ||
-              composing ||
+              imeComposing(draftElement) ||
               draftElement.value ||
               draft ||
               attachments.files().length ||
@@ -2505,7 +2505,7 @@ export function SessionReader(props: SessionReaderProps) {
   const starterReady = () =>
     !props.homeContext && !hasText() && !unconfirmed() && !sending() && !attachments.busy() && !attachments.files().length && !hasNotes()
   function pickStarter(text: string) {
-    if (!draftElement || !starterReady() || draftElement.value.trim() || composing) return
+    if (!draftElement || !starterReady() || draftElement.value.trim() || imeComposing(draftElement)) return
     draftElement.value = text
     draftVersion++
     setHasText(true)
@@ -2534,7 +2534,7 @@ export function SessionReader(props: SessionReaderProps) {
       context: () => sideChatContext(viewport, feedParts()),
     }))
   })
-  const canQuote = () => clipboardAvailable() && !unconfirmed() && !inFlight && !composing
+  const canQuote = () => clipboardAvailable() && !unconfirmed() && !inFlight && !imeComposing(draftElement)
   function quoteToDraft(text: string) {
     if (!text.trim() || !draftElement || !canQuote() || !sideChat()?.visible()) return false
     const next = appendSideChatQuote(draftElement.value, text)
@@ -3007,12 +3007,11 @@ export function SessionReader(props: SessionReaderProps) {
             }}
             onClick={() => refreshCompletion()}
             onKeyUp={(event) => {
-              if (isTypingKey(event) || composing) return
+              if (isTypingKey(event)) return
               if (event.key.startsWith("Arrow") || event.key === "Home" || event.key === "End") refreshCompletion()
             }}
             onKeyDown={(event) => {
-              // IME 组词中的 Enter 只确认候选词；Safari 在 compositionend 后还可能报 keyCode 229。
-              if (isTypingKey(event) || composing) return
+              if (isTypingKey(event)) return
               if (completionKey(event)) return
               if (event.key === "Escape" && suggestions.text()) {
                 event.preventDefault()
@@ -3024,8 +3023,7 @@ export function SessionReader(props: SessionReaderProps) {
               event.preventDefault()
               void send()
             }}
-            onCompositionStart={() => { composing = true; suggestions.dismiss() }}
-            onCompositionEnd={() => (composing = false)}
+            onCompositionStart={() => suggestions.dismiss()}
           />
           <Show when={suggestions.text()}>
             {(value) => (

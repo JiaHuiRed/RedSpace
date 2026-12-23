@@ -1,3 +1,4 @@
+import { isImeKey } from "@redcode-ai/ui/hooks"
 import type { Event as WorkspaceEvent, FileNode, OpencodeClient, VcsFileDiff, VcsInfo } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { pathKey } from "@/utils/path-key"
@@ -767,7 +768,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
   })
 
   function onEscape(event: KeyboardEvent) {
-    if (props.embedded || event.key !== "Escape" || event.isComposing || event.keyCode === 229 || !state.open) return
+    if (props.embedded || event.key !== "Escape" || isImeKey(event) || !state.open) return
     event.preventDefault()
     event.stopPropagation()
     closePanel(true)
