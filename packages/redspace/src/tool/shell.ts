@@ -1,8 +1,7 @@
 import { profileDirectory } from "@redcode-ai/core/profile"
 import { Effect, Fiber, Stream } from "effect"
 import os from "os"
-import { mkdirSync, mkdtempSync, openSync, closeSync, renameSync, writeFileSync } from "node:fs"
-import { spawn as nodeSpawn } from "node:child_process"
+import { mkdirSync, mkdtempSync } from "node:fs"
 import * as Tool from "./tool"
 import path from "path"
 import * as Log from "@redcode-ai/core/util/log"
@@ -18,6 +17,8 @@ import { fileURLToPath } from "url"
 import { Config } from "@/config/config"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Shell } from "@/shell/shell"
+import { ShellJobs } from "@/shell/jobs"
+import { launch } from "./shell/launch"
 import { ShellID } from "./shell/id"
 import { ShellOutput } from "./shell/output"
 import { ShellPoll } from "./shell/poll"
@@ -212,6 +213,7 @@ type ShellMetadata = {
   output: string
   exit: number | null
   backgroundExit?: string
+  backgroundJob?: { dir: string; pid: number; keep_alive_on_exit: boolean }
   shell: string
   description: string
   truncated: boolean
@@ -549,12 +551,6 @@ function backgroundArgv(shell: string, command: string) {
   return { file: shell, args: ["-c", command] }
 }
 
-function backgroundStatus(code: number | null, signal: NodeJS.Signals | null) {
-  if (signal) return `signal ${signal}`
-  if (code !== null) return `exit ${code}`
-  return "exit unknown"
-}
-
 const parser = lazy(async () => {
   const { Parser } = await import("web-tree-sitter")
   const { default: treeWasm } = await import("web-tree-sitter/tree-sitter.wasm" as string, {
@@ -846,6 +842,8 @@ export const ShellTool = Tool.define(
           cwd: string
           env: NodeJS.ProcessEnv
           description: string
+          sessionID: string
+          keep: boolean
           trackExit: Tool.Context["trackBackgroundShell"]
         }) =>
           Effect.gen(function* () {
@@ -853,85 +851,25 @@ export const ShellTool = Tool.define(
             const logPath = path.join(jobDir, ShellPoll.LOG)
             const statusPath = path.join(jobDir, ShellPoll.STATUS)
             const argv = backgroundArgv(input.shell, input.command)
-            const exited = Promise.withResolvers<Tool.BackgroundShellExit>()
-            // 261126 Red Windows 后台作业必须与宿主控制台断链：直接 spawn 会继承宿主
-            // console，shell 的孙进程写 CONOUT$ 会刷进 TUI；Bun 下 detached 又会连
-            // stdout/stderr fd 一起丢掉（实测日志 0 字节）。Windows 改走 CreateProcessW +
-            // CREATE_NO_WINDOW（见 ./shell/background），Unix 保持原 detached spawn。
-            // 决策记录：docs/notes/implemented/bug-fix/2026-11-26-windows-background-console.md
-            const pid = yield* Effect.gen(function* () {
-              // 261126 Red CreateProcessW 走 bun:ffi，只有 Bun（TUI/CLI）能加载；GUI sidecar
-              //   是 Node bundle，必须退回下面的 detached spawn，否则 dlopen 不可用。
-              if (process.platform === "win32" && typeof Bun !== "undefined") {
-                const background = yield* Effect.promise(() => import("./shell/background"))
-                return yield* Effect.promise(() =>
-                  background
-                    .spawnWindowsBackground({
-                      file: argv.file,
-                      args: argv.args,
-                      cwd: input.cwd,
-                      env: input.env,
-                      logPath,
-                      statusPath,
-                      onExit: exited.resolve,
-                      onError: (error) => log.warn("background.status.failed", { error }),
-                    })
-                    .catch((error) => {
-                      throw new Error(
-                        `Failed to start background command with ${input.shell}: ${error instanceof Error ? error.message : String(error)}`,
-                      )
-                    }),
-                )
-              }
-              const child = yield* Effect.sync(() => {
-                // 261124 Red Git Bash on Windows drops output when it inherits an O_APPEND handle.
-                const fd = openSync(logPath, "w")
-                try {
-                  const handle = nodeSpawn(argv.file, argv.args, {
-                    cwd: input.cwd,
-                    env: input.env,
-                    stdio: ["ignore", fd, fd],
-                    // 261124 Red Unix 需要 detached 脱离父进程组，否则父进程退出时会被一起带走。
-                    detached: true,
-                  })
-                  // spawn 失败是异步 error 事件；先挂监听，否则未捕获异常会掀翻宿主。
-                  handle.on("error", (error) => {
-                    log.warn("background.spawn.failed", { error })
-                    exited.resolve(null)
-                  })
-                  // 261124 Red Publish the terminal result atomically; host exit leaves it unknown.
-                  handle.once("exit", (code, signal) => {
-                    exited.resolve(signal ?? code)
-                    const partial = `${statusPath}.tmp`
-                    try {
-                      writeFileSync(partial, `${backgroundStatus(code, signal)}\n`)
-                      renameSync(partial, statusPath)
-                    } catch (error) {
-                      log.warn("background.status.failed", { error })
-                    }
-                  })
-                  return handle
-                } catch (error) {
-                  throw new Error(
-                    `Failed to start background command with ${input.shell}: ${error instanceof Error ? error.message : String(error)}`,
-                  )
-                } finally {
-                  // 子进程已复制句柄；同步抛错时也必须关掉，否则日志 fd 泄漏。
-                  closeSync(fd)
-                }
-              })
-              // spawn 失败时 pid 为 undefined（Node 与 Bun 一致）；此时不能报 Started。
-              if (child.pid === undefined)
-                throw new Error(`Failed to start background command with ${input.shell}`)
-              child.unref()
-              return child.pid
-            })
-            input.trackExit?.(exited.promise)
+            const { pid, exited } = yield* Effect.promise(() =>
+              ShellJobs.start(
+                {
+                  directory: instanceCtx.directory,
+                  sessionID: input.sessionID,
+                  dir: jobDir,
+                  keep: input.keep,
+                  description: input.description,
+                },
+                (managed) => launch({ ...argv, cwd: input.cwd, env: input.env, logPath, statusPath, managed }),
+              ),
+            )
+            input.trackExit?.(exited)
             const result: ShellResult = {
               title: input.description,
               metadata: {
                 output: `Started in background (pid=${pid}). Log: ${logPath}`,
                 exit: null,
+                backgroundJob: { dir: jobDir, pid, keep_alive_on_exit: input.keep },
                 shell: Shell.name(input.shell),
                 description: input.description,
                 truncated: false,
@@ -942,6 +880,8 @@ export const ShellTool = Tool.define(
                 `job dir: ${jobDir}`,
                 `log: ${logPath}`,
                 `status: ${statusPath}`,
+                `keep_alive_on_exit: ${input.keep}`,
+                `Use ${ShellJobs.LIST} to list jobs. To stop this job, use ${ShellJobs.STOP} with the same workdir below.`,
                 "",
                 `Missing ${ShellPoll.STATUS} means no exit was recorded, not success.`,
                 "Poll with these exact Shell tool arguments (built-in reader, no restart):",
@@ -981,6 +921,11 @@ export const ShellTool = Tool.define(
                 throw new Error(`Invalid timeout value: ${params.timeout}. Timeout must be a positive number.`)
               }
               const timeout = Math.min(params.timeout ?? defaultTimeout, maxTimeout)
+              const management = params.command === ShellJobs.LIST || params.command === ShellJobs.STOP
+              if ((management || params.command === ShellPoll.COMMAND) && params.background)
+                throw new Error("Job management commands cannot run in the background.")
+              if (params.keep_alive_on_exit !== undefined && !params.background)
+                throw new Error("keep_alive_on_exit requires background: true.")
               const ps = Shell.ps(resolved)
               yield* Effect.scoped(
                 Effect.gen(function* () {
@@ -998,11 +943,33 @@ export const ShellTool = Tool.define(
                     if (!containsPath(directory, instanceCtx)) scan.dirs.add(directory)
                   }
                   if (!containsPath(cwd, instanceCtx)) scan.dirs.add(cwd)
+                  if (params.command === ShellJobs.STOP) {
+                    scan.destructive = true
+                    scan.patterns = new Set([ShellJobs.STOP + " " + path.basename(cwd)])
+                  }
                   yield* ask(ctx, scan)
                 }),
               )
 
-              // Resolve the built-in reader only after the normal tool and workdir permission checks.
+              // Built-ins must pass the usual tool and directory checks. Never forward them to a shell.
+              if (management) {
+                const owner = { sessionID: ctx.sessionID, directory: instanceCtx.directory }
+                const output =
+                  params.command === ShellJobs.LIST
+                    ? ShellJobs.list(owner)
+                    : yield* Effect.promise(() => ShellJobs.stop(owner, cwd))
+                return {
+                  title: params.description,
+                  output,
+                  metadata: {
+                    output,
+                    exit: 0,
+                    shell: Shell.name(resolved),
+                    description: params.description,
+                    truncated: false,
+                  },
+                } satisfies ShellResult
+              }
               if (params.command === ShellPoll.COMMAND) {
                 const result = yield* ShellPoll.read(tmpDir, cwd, ctx.sessionID, limits)
                 return {
@@ -1021,6 +988,8 @@ export const ShellTool = Tool.define(
                 return yield* runBackground({
                   shell: resolved,
                   selector: params.shell,
+                  sessionID: ctx.sessionID,
+                  keep: params.keep_alive_on_exit ?? true,
                   trackExit: ctx.trackBackgroundShell,
                   command: params.command,
                   cwd,

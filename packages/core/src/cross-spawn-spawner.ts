@@ -24,6 +24,7 @@ import {
 import * as NodeChildProcess from "node:child_process"
 import { PassThrough } from "node:stream"
 import launch from "cross-spawn"
+import { WindowsShell } from "./windows-shell"
 
 const toError = (err: unknown): Error => (err instanceof globalThis.Error ? err : new globalThis.Error(String(err)))
 
@@ -385,10 +386,35 @@ export const make = Effect.gen(function* () {
           const extra = fds(command.options)
           const dir = yield* cwd(command.options)
 
+          // The shell lives in options.shell, not command.command. Share the same
+          // bounded stop across explicit kill, fiber interruption and scope release.
+          const shell = WindowsShell.identify(command.options.shell)
+          const variables = env(command.options)
+          let stopping: { until: number; pending: Promise<void> } | undefined
+          const stopShell = (proc: NodeChildProcess.ChildProcess, signal: ExitSignal) =>
+            Effect.suspend(() => {
+              const alive = () => proc.exitCode === null && proc.signalCode === null
+              const active = (stopping ??= {
+                until: performance.now() + 5000,
+                pending: WindowsShell.stop(proc.pid!, shell, alive),
+              })
+              const remaining = active.until - performance.now()
+              const expired = () => Effect.fail(toPlatformError("kill", new Error("Shell exit not confirmed"), command))
+              if (remaining <= 0) return expired()
+              return Effect.tryPromise({
+                try: () => active.pending,
+                catch: (error) => toPlatformError("kill", toError(error), command),
+              }).pipe(
+                Effect.andThen(() => (alive() ? killOne(command, proc, "SIGKILL") : Effect.void)),
+                Effect.andThen(Deferred.await(signal)),
+                Effect.timeoutOrElse({ duration: remaining, orElse: expired }),
+                Effect.asVoid,
+              )
+            })
           const [proc, signal] = yield* Effect.acquireRelease(
             spawn(command, {
               cwd: dir,
-              env: env(command.options),
+              env: shell ? WindowsShell.environment(shell, variables) : variables,
               stdio: stdios(sin, sout, serr, extra),
               detached: command.options.detached ?? process.platform !== "win32",
               shell: command.options.shell,
@@ -396,6 +422,10 @@ export const make = Effect.gen(function* () {
             }),
             Effect.fnUntraced(function* ([proc, signal]) {
               const done = yield* Deferred.isDone(signal)
+              if (shell) {
+                if (done && !stopping && (yield* Deferred.await(signal))[0] === 0) return
+                return yield* Effect.ignore(stopShell(proc, signal))
+              }
               const kill = timeout(proc, command, command.options)
               if (done) {
                 const [code] = yield* Deferred.await(signal)
@@ -418,6 +448,16 @@ export const make = Effect.gen(function* () {
             }),
           )
 
+          if (shell) {
+            const release = WindowsShell.protect(
+              proc.pid!,
+              shell,
+              () => proc.exitCode === null && proc.signalCode === null,
+            )
+            proc.once("exit", release)
+            proc.once("close", release)
+            if (yield* Deferred.isDone(signal)) release()
+          }
           const fd = yield* setupFds(command, proc, extra)
           const out = setupOutput(command, proc, sout, serr)
           let ref = true
@@ -441,6 +481,7 @@ export const make = Effect.gen(function* () {
               )
             }),
             kill: (opts?: ChildProcess.KillOptions) => {
+              if (shell) return stopShell(proc, signal)
               const sig = opts?.killSignal ?? "SIGTERM"
               const send = (s: NodeJS.Signals) =>
                 Effect.catch(killGroup(command, proc, s), () => killOne(command, proc, s))

@@ -33,7 +33,11 @@ export function parameterSchema(description: string) {
     }),
     background: Schema.optional(Schema.Boolean).annotate({
       description:
-        "Start the command detached in the background and return immediately with its pid and log path; timeout does not apply. Use for long builds/tests, then poll the log path with a follow-up command instead of starting the same command again.",
+        "Run detached without timeout. Poll with the returned arguments. Use redspace-jobs to list active jobs or redspace-stop with the job directory as workdir to stop one.",
+    }),
+    keep_alive_on_exit: Schema.optional(Schema.Boolean).annotate({
+      description:
+        "Background only. Defaults to true. Set false to stop on session archive/deletion, workspace disposal or host exit.",
     }),
     description: Schema.String.annotate({ description }),
   })

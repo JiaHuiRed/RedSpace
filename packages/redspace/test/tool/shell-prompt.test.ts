@@ -23,7 +23,7 @@ describe("shell prompt contracts", () => {
       expect(rendered.description).not.toContain("Only commit, amend, push")
       expect(Buffer.byteLength(rendered.description)).toBeLessThanOrEqual(4096)
       const schema = ToolJsonSchema.fromSchema(rendered.parameters)
-      for (const parameter of ["command", "timeout", "workdir", "description"])
+      for (const parameter of ["command", "timeout", "workdir", "description", "background", "keep_alive_on_exit"])
         expect(schema.properties).toHaveProperty(parameter)
     })
   }

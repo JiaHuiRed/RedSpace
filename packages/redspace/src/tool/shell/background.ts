@@ -8,9 +8,13 @@ import { windowsCommand } from "../../util/windows-command"
 // CREATE_NO_WINDOW 给目标一个独立的隐藏控制台，stdout/stderr 仍继承本作业的 log fd。
 // 实测 CREATE_NO_WINDOW 子进程有控制台（CONOUT$ 可打开）但不连宿主 PTY；stdout/stderr
 // 与退出码都正常。std handles 与 env block 的传法沿用 windows-job-runner（已生产
-// 验证），但这里刻意不建 Job Object，宿主退出后作业必须继续存活。
+// 验证）。默认不入 Job，保留宿主退出后继续运行的行为。只有显式托管才绑定独立 Job。
 // 决策记录：docs/notes/implemented/bug-fix/2026-11-26-windows-background-console.md
 const CREATE_NO_WINDOW = 0x08000000
+const CREATE_SUSPENDED = 4
+const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+const JobObjectExtendedLimitInformation = 9
+const JobObjectBasicAccountingInformation = 1
 const EXTENDED_STARTUPINFO_PRESENT = 0x00080000
 const CREATE_UNICODE_ENVIRONMENT = 0x400
 const STARTF_USESTDHANDLES = 0x100
@@ -28,6 +32,7 @@ type Options = {
   env: NodeJS.ProcessEnv
   logPath: string
   statusPath: string
+  managed?: boolean
   onExit?: (code: number | null) => void
   onError: (error: unknown) => void
 }
@@ -53,6 +58,12 @@ async function native() {
   //   sidecar 启动即死。动态 import + build-node 的 external 保证只在 Bun 运行时求值。
   const { dlopen, ptr } = await import("bun:ffi")
   const kernel32 = dlopen("kernel32.dll", {
+    CreateJobObjectW: { args: ["ptr", "ptr"], returns: "ptr" },
+    SetInformationJobObject: { args: ["ptr", "i32", "ptr", "u32"], returns: "i32" },
+    QueryInformationJobObject: { args: ["ptr", "i32", "ptr", "u32", "ptr"], returns: "i32" },
+    AssignProcessToJobObject: { args: ["ptr", "ptr"], returns: "i32" },
+    ResumeThread: { args: ["ptr"], returns: "u32" },
+    TerminateProcess: { args: ["ptr", "u32"], returns: "i32" },
     CreateProcessW: { args: ["ptr", "ptr", "ptr", "ptr", "i32", "u32", "ptr", "ptr", "ptr", "ptr"], returns: "i32" },
     DeleteProcThreadAttributeList: { args: ["ptr"], returns: "void" },
     GetExitCodeProcess: { args: ["ptr", "ptr"], returns: "i32" },
@@ -70,6 +81,7 @@ async function native() {
     uv_get_osfhandle: { args: ["i32"], returns: "ptr" },
   })
   return {
+    jobs: kernel32.symbols,
     createProcessW: kernel32.symbols.CreateProcessW,
     deleteProcThreadAttributeList: kernel32.symbols.DeleteProcThreadAttributeList,
     getExitCodeProcess: kernel32.symbols.GetExitCodeProcess,
@@ -89,6 +101,43 @@ type API = Awaited<ReturnType<typeof native>>
 type Handle = NonNullable<ReturnType<API["uvGetOsfhandle"]>>
 let bindings: Promise<API> | undefined
 
+// As in windows-job-runner, bind before the first instruction can fork.
+// The handle is private to the host. Closing it ends the entire job even if
+// the original interpreter has already returned and its PID has been reused.
+function managedTree(api: API) {
+  const handle = api.jobs.CreateJobObjectW(null, null)
+  if (!handle) throw new Error(`CreateJobObjectW failed (${api.getLastError()})`)
+  const limits = Buffer.alloc(144)
+  limits.writeUInt32LE(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, 16)
+  if (!api.jobs.SetInformationJobObject(handle, JobObjectExtendedLimitInformation, limits, limits.length)) {
+    const error = api.getLastError()
+    api.closeHandle(handle)
+    throw new Error(`SetInformationJobObject failed (${error})`)
+  }
+  let closed = false
+  return {
+    attach(target: Handle, thread: Handle) {
+      if (!api.jobs.AssignProcessToJobObject(handle, target))
+        throw new Error(`AssignProcessToJobObject failed (${api.getLastError()})`)
+      if (api.jobs.ResumeThread(thread) === 0xffffffff) throw new Error(`ResumeThread failed (${api.getLastError()})`)
+    },
+    alive() {
+      if (closed) return false
+      const info = Buffer.alloc(48)
+      // A failed query is not evidence that the job is empty.
+      return (
+        !api.jobs.QueryInformationJobObject(handle, JobObjectBasicAccountingInformation, info, info.length, null) ||
+        info.readUInt32LE(40) !== 0
+      )
+    },
+    close() {
+      if (closed) return
+      closed = true
+      api.closeHandle(handle)
+    },
+  }
+}
+
 export async function spawnWindowsBackground(options: Options) {
   const api = await (bindings ??= native())
   const env = Object.fromEntries(
@@ -101,6 +150,7 @@ export async function spawnWindowsBackground(options: Options) {
   const output = openSync(options.logPath, "w")
   let input: number | undefined
   let processHandle: Handle | undefined
+  let tree: ReturnType<typeof managedTree> | undefined
   try {
     input = openSync(os.devNull, "r")
     const carriers = [input, output, output].map((fd) => api.uvGetOsfhandle(fd))
@@ -151,13 +201,14 @@ export async function spawnWindowsBackground(options: Options) {
       handles.forEach((handle, index) => startup.writeBigUInt64LE(BigInt(handle), 80 + index * 8))
       startup.writeBigUInt64LE(BigInt(api.ptr(attribute)), 104)
       const information = Buffer.alloc(24)
+      if (options.managed) tree = managedTree(api)
       const created = api.createProcessW(
         wide(invocation.executable),
         wide(invocation.commandLine),
         null,
         null,
         1,
-        CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+        CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | (tree ? CREATE_SUSPENDED : 0),
         environment(options.env),
         wide(options.cwd),
         startup,
@@ -167,14 +218,20 @@ export async function spawnWindowsBackground(options: Options) {
       const target = Number(information.readBigUInt64LE(0)) as unknown as Handle
       processHandle = target
       const pid = information.readUInt32LE(16)
-      api.closeHandle(Number(information.readBigUInt64LE(8)) as unknown as Handle)
+      const thread = Number(information.readBigUInt64LE(8)) as unknown as Handle
+      try {
+        tree?.attach(target, thread)
+      } finally {
+        api.closeHandle(thread)
+      }
       const code = Buffer.alloc(4)
       // 工具调用必须立即返回；退出由已 unref 的轮询收口。宿主先退出时进程句柄随进程
-      // 释放，作业本身（未入 Job）继续跑，status 缺失即「未记录」。
+      // 释放，默认作业继续跑，显式托管的作业随 Job 关闭，status 缺失即「未记录」。
       const timer = setInterval(() => {
         const waited = api.waitForSingleObject(target, 0)
         if (waited === WAIT_TIMEOUT) return
         clearInterval(timer)
+        processHandle = undefined
         if (waited !== WAIT_OBJECT_0) {
           options.onExit?.(null)
           options.onError(new Error(`WaitForSingleObject failed (${api.getLastError()})`))
@@ -200,13 +257,22 @@ export async function spawnWindowsBackground(options: Options) {
         }
       }, 200)
       timer.unref()
-      return pid
+      return {
+        pid,
+        tree,
+        alive: () => processHandle !== undefined && api.waitForSingleObject(target, 0) === WAIT_TIMEOUT,
+      }
     } finally {
       for (const handle of handles) api.setHandleInformation(handle, HANDLE_FLAG_INHERIT, 0)
       if (initialized) api.deleteProcThreadAttributeList(attribute)
     }
   } catch (error) {
-    if (processHandle !== undefined) api.closeHandle(processHandle)
+    if (processHandle !== undefined) {
+      // Assignment can fail before the suspended process belongs to the job.
+      if (tree) api.jobs.TerminateProcess(processHandle, 1)
+      api.closeHandle(processHandle)
+    }
+    tree?.close()
     throw error
   } finally {
     if (input !== undefined) closeSync(input)

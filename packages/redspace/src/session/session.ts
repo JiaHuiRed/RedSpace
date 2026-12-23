@@ -3,6 +3,7 @@ import { Slug } from "@redcode-ai/core/util/slug"
 import { serviceUse } from "@/effect/service-use"
 import path from "path"
 import { BackgroundJob } from "@/background/job"
+import { ShellJobs } from "@/shell/jobs"
 import { BusEvent } from "@/bus/bus-event"
 import { Bus } from "@/bus"
 import { Decimal } from "decimal.js"
@@ -831,6 +832,7 @@ export const layer: Layer.Layer<
         )
 
         if (hasInstance) yield* cancelBackgroundJobs(background, sessionID)
+        yield* Effect.promise(() => ShellJobs.endSession(sessionID))
         const kids = yield* children(sessionID)
         for (const child of kids) {
           yield* remove(child.id)
@@ -1261,6 +1263,7 @@ export const layer: Layer.Layer<
       time?: number | null
     }) {
       yield* patch(input.sessionID, { time: { archived: input.time } })
+      if (input.time != null) yield* Effect.promise(() => ShellJobs.endSession(input.sessionID))
     })
 
     // 260824 cc time.compacting 的**生产者**。此前全仓只有搬运（序列化 :147、投影、JSON 迁移）

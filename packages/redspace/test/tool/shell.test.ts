@@ -8,8 +8,10 @@ import fs from "fs/promises"
 import { Config } from "@/config/config"
 import { Shell } from "../../src/shell/shell"
 import { ShellTool } from "../../src/tool/shell"
+import { ShellJobs } from "@/shell/jobs"
+import { Session } from "@/session/session"
 import { Filesystem } from "@/util/filesystem"
-import { provideInstance, tmpdirScoped } from "../fixture/fixture"
+import { TestInstance, provideInstance, tmpdirScoped } from "../fixture/fixture"
 import { Permission } from "../../src/permission"
 import { Agent } from "../../src/agent/agent"
 import { Truncate } from "@/tool/truncate"
@@ -1740,6 +1742,154 @@ const waitStatus = (file: string) =>
     `background terminal status never appeared at ${file}`,
     "15 seconds",
   )
+
+const jobTests = testEffect(Layer.mergeAll(shellLayer, Session.defaultLayer))
+
+describe("shell job ownership", () => {
+  const start = Effect.fn("test.startShellJob")(function* (sessionID: SessionID, keep?: boolean) {
+    const dir = (yield* TestInstance).directory
+    const owner = { directory: dir, sessionID }
+    const result = yield* run(
+      {
+        description: "Start a background test shell",
+        command: "echo job-ready; sleep 25",
+        background: true,
+        shell: "bash",
+        keep_alive_on_exit: keep,
+      },
+      { ...ctx, sessionID },
+    )
+    const job = backgroundFields(result.output)
+    yield* Effect.addFinalizer(() =>
+      Effect.tryPromise(async () => ShellJobs.stop(owner, job.jobDir)).pipe(Effect.ignore),
+    )
+    expect(result.metadata.backgroundJob).toMatchObject({ dir: job.jobDir, keep_alive_on_exit: keep ?? true })
+    yield* pollWithTimeout(
+      Effect.promise(async () => (await fs.readFile(job.log, "utf8")).includes("job-ready") || undefined),
+      "background shell did not start",
+      "10 seconds",
+    )
+    return { ...job, owner }
+  })
+
+  jobTests.instance("only the owning session can stop a live job, through destructive permission", () =>
+    Effect.gen(function* () {
+      const job = yield* start(ctx.sessionID)
+      const other = { ...ctx, sessionID: SessionID.make("ses_other") }
+      const list = { command: "redspace-jobs", description: "List jobs in this session" }
+      const stop = { command: "redspace-stop", description: "Stop the test shell", workdir: job.jobDir }
+      const name = path.basename(job.jobDir)
+      expect((yield* run(list)).output).toContain(name)
+      expect((yield* run(list, other)).output).not.toContain(name)
+      expect((yield* fail(stop, other)).message).toContain("No active job")
+      expect((yield* fail({ ...stop, workdir: job.owner.directory })).message).toContain("No active job")
+      expect((yield* fail({ ...stop, background: true })).message).toContain("cannot run in the background")
+      expect((yield* fail({ ...list, keep_alive_on_exit: false })).message).toContain("requires background")
+      const blocked = yield* fail(stop, { ...ctx, ask: () => Effect.die(new Error("denied stop")) })
+      expect(blocked.message).toContain("denied stop")
+      expect((yield* run(list)).output).toContain(name)
+      const asked: string[] = []
+      const result = yield* run(stop, {
+        ...ctx,
+        ask: (request) =>
+          Effect.sync(() => {
+            asked.push(request.permission)
+          }),
+      })
+      expect(asked).toContain("destructive")
+      expect(result.output).toContain("Shell exit observed")
+      expect((yield* run(list)).output).not.toContain(name)
+      expect((yield* fail(stop)).message).toContain("No active job")
+      const polled = yield* run({ ...stop, command: job.command })
+      expect(polled.output).toContain("job-ready")
+      expect(polled.output).not.toContain("not recorded")
+    }),
+  )
+
+  jobTests.instance("archive and deletion stop opted-in jobs only, preserving the default and other sessions", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const a = yield* sessions.create({})
+      const b = yield* sessions.create({})
+      const kept = yield* start(a.id)
+      const archived = yield* start(a.id, false)
+      const deleted = yield* start(b.id, false)
+      yield* sessions.setArchived({ sessionID: a.id, time: null })
+      expect(ShellJobs.list(archived.owner)).toContain(path.basename(archived.jobDir))
+      yield* sessions.setArchived({ sessionID: a.id, time: Date.now() })
+      expect(yield* waitStatus(archived.status)).not.toBe("exit 0")
+      expect(ShellJobs.list(deleted.owner)).toContain(path.basename(deleted.jobDir))
+      yield* sessions.remove(b.id)
+      expect(yield* waitStatus(deleted.status)).not.toBe("exit 0")
+      yield* sessions.remove(a.id)
+      expect(ShellJobs.list(kept.owner)).toContain(path.basename(kept.jobDir))
+      yield* Effect.promise(() => ShellJobs.stop(kept.owner, kept.jobDir))
+    }),
+  )
+
+  if (process.platform === "win32" && bash) {
+    for (const reason of ["abort", "timeout"]) {
+      jobTests.instance(`Git Bash ${reason} stops nested scripts before the next command and preserves a sibling`, () =>
+        Effect.gen(function* () {
+          const sibling = yield* start(ctx.sessionID)
+          const controller = new AbortController()
+          const result = yield* run(
+            {
+              shell: "bash",
+              command: [
+                "bash -c 'sleep 20 & kid=$!",
+                "echo ready-$$-$(cat /proc/$$/winpid)-$kid-$(cat /proc/$kid/winpid)-end",
+                "wait $kid",
+                "echo child-late > child.txt' | cat",
+                "echo late > late.txt",
+              ].join("; "),
+              timeout: reason === "timeout" ? 3000 : 10000,
+              description: "Cancel a nested Git Bash pipeline",
+            },
+            {
+              ...ctx,
+              abort: controller.signal,
+              metadata: (input) =>
+                Effect.sync(() => {
+                  if (reason === "abort" && /ready-(?:\d+-){4}end/.test(String(input.metadata?.output)))
+                    controller.abort()
+                }),
+            },
+          )
+          const ids = result.output.match(/ready-(\d+)-(\d+)-(\d+)-(\d+)-end/)
+          expect(ids).not.toBeNull()
+          const [, parent, parentWin, child, childWin] = ids!
+          expect(result.output).toContain(reason === "abort" ? "interrupted" : "exceeding timeout")
+          for (const pid of [Number(parentWin), Number(childWin)]) {
+            expect(pid).toBeGreaterThan(1)
+            yield* pollWithTimeout(
+              Effect.sync(() => {
+                try {
+                  process.kill(pid, 0)
+                } catch (error) {
+                  if ((error as NodeJS.ErrnoException).code === "ESRCH") return true
+                  throw error
+                }
+              }),
+              "Git Bash process still alive: " + pid,
+            )
+          }
+          const probe = yield* run({
+            shell: "bash",
+            command: `for p in ${parent} ${child}; do if [[ -e /proc/$p/winpid ]]; then echo "survivor-$p"; fi; done`,
+            description: "Check the former MSYS process IDs",
+          })
+          expect(probe.metadata.exit).toBe(0)
+          expect(probe.output).not.toContain("survivor-")
+          const files = yield* Effect.promise(() => fs.readdir(sibling.owner.directory))
+          expect(files).not.toContain("late.txt")
+          expect(files).not.toContain("child.txt")
+          expect(ShellJobs.list(sibling.owner)).toContain(path.basename(sibling.jobDir))
+        }),
+      )
+    }
+  }
+})
 
 describe("tool.shell background", () => {
   it.live("bounds repeated background polls and notices appends, truncation and replacement", () =>

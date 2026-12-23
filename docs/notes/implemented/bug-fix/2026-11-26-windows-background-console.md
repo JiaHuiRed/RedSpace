@@ -22,4 +22,8 @@ Windows 的 `background: true` 在创建 shell 时使用 `CREATE_NO_WINDOW`，�
 
 - **只用 `windowsHide` 或过滤 `ERROR:`**：前者不能阻止已关联控制台的程序直接写屏，后者既管不到这个输出设备，还会吞掉真正的错误。
 - **直接改为 `detached: true`**：同一台机器的 Bun 1.3.14 对照中，终端不再出现标记，但两条标准流都丢了，日志为 0 字节。
-- **复用 MCP 的 Windows Job Object**：它要求宿主退出时回收整棵进程树；后台命令恰恰要允许继续执行，不该共用这个生命周期。
+- **默认保留后台作业**　独立的长构建或渲染可以在宿主退出后继续。MCP 的 Job Object 随宿主结束，因此默认启动路径继续独立于 MCP。
+
+## 2026-12-23　按次托管
+
+[后台作业管理](../../../plans/2026-12-23-windows-git-bash-process-tree.md)增加了 `keep_alive_on_exit: false`。仅显式托管的 Windows Bun 作业加入独立的 Job Object。两种模式共用隐藏控制台和句柄白名单。Node 桌面后端沿用 detached 启动，在根进程仍受跟踪时执行清理。

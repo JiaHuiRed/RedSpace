@@ -12,6 +12,8 @@
 
 ### [Unreleased]
 
+- **Windows Git Bash**　取消或超时后按本次命令的标记从上到下停止进程，减少遗留子进程和继续执行下一条指令的情况。已产生的输出仍可查看。
+- **后台作业**　Shell 工具新增 `redspace-jobs` 和 `redspace-stop`，可在当前会话列出和停止作业。长构建和渲染默认继续运行。临时服务可用 [`keep_alive_on_exit: false`](docs/plans/2026-12-23-windows-git-bash-process-tree.md) 随会话归档、删除、项目实例释放或宿主退出而停止。
 - **缓存写记账**　Chat Completions 与 Responses 的 `cache_write_tokens` 单独计入缓存写，不再并进普通输入或缓存未命中；Moonshot/Kimi 等把缓存写只放在原始 usage 里的供应商也能按缓存写价计费。请求取证与飞行记录保留该字段，缺失时仍不补零。
 - **子代理取消交接**　后台或 Explore 子任务被取消时，任务记录与 `task_status` 交回子代理最后一段已有结论，并标明不完整、未验证；后台任务被外部中断也会落盘。没有 assistant 文本时才回退固定取消说明。
 - **Kimi 提示词**　重写 Kimi 独立提示词，补齐当前交付核验、风险动作与通信规则（短段落、代码反引号、不写未做与免责套话），保留共享契约查调用方、重复模式查兄弟与任务跟踪等执行重点。
