@@ -425,49 +425,44 @@ function Trend(props: {
         <span>{t("flightRecorder.global.trend.requests")}</span>
         <span class="inline-block h-1.5 w-6 rounded-full" style={{ "background-color": "var(--syntax-success)" }} />
       </div>
-      <Show
-        when={props.daily.length > 0}
-        fallback={<div class="text-11-regular text-text-weaker">{t("flightRecorder.global.trend.none")}</div>}
-      >
-        <For each={props.daily}>
-          {(day) => (
-            <div class="grid grid-cols-[64px_minmax(0,1fr)_minmax(0,1fr)] items-center gap-2 text-11-regular">
-              <span class="text-text-weaker tabular-nums">{day.day}</span>
-              <span class="flex items-center gap-1">
-                <span class="block h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-weak" aria-hidden="true">
-                  <span
-                    class="block h-full"
-                    style={{
-                      width: `${(day.steps.samples / max()) * 100}%`,
-                      "background-color": "var(--syntax-info)",
-                    }}
-                  />
-                </span>
-                <span class="w-12 shrink-0 text-right text-text-weak tabular-nums">
-                  {format.number(day.steps.samples)}
-                </span>
+      <For each={props.daily}>
+        {(day) => (
+          <div class="grid grid-cols-[64px_minmax(0,1fr)_minmax(0,1fr)] items-center gap-2 text-11-regular">
+            <span class="text-text-weaker tabular-nums">{day.day}</span>
+            <span class="flex items-center gap-1">
+              <span class="block h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-weak" aria-hidden="true">
+                <span
+                  class="block h-full"
+                  style={{
+                    width: `${(day.steps.samples / max()) * 100}%`,
+                    "background-color": "var(--syntax-info)",
+                  }}
+                />
               </span>
-              <span class="flex items-center gap-1">
-                <span class="block h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-weak" aria-hidden="true">
-                  <span
-                    class="block h-full"
-                    style={{
-                      width: `${(day.requests.samples / max()) * 100}%`,
-                      "background-color": "var(--syntax-success)",
-                    }}
-                  />
-                </span>
-                <span class="w-12 shrink-0 text-right text-text-weak tabular-nums">
-                  {format.number(day.requests.samples)}
-                </span>
-                <span class="w-16 shrink-0 text-right text-text-weaker tabular-nums">
-                  {t("flightRecorder.global.trend.failed", { count: day.requests.outcomes.failed.toString() })}
-                </span>
+              <span class="w-12 shrink-0 text-right text-text-weak tabular-nums">
+                {format.number(day.steps.samples)}
               </span>
-            </div>
-          )}
-        </For>
-      </Show>
+            </span>
+            <span class="flex items-center gap-1">
+              <span class="block h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-weak" aria-hidden="true">
+                <span
+                  class="block h-full"
+                  style={{
+                    width: `${(day.requests.samples / max()) * 100}%`,
+                    "background-color": "var(--syntax-success)",
+                  }}
+                />
+              </span>
+              <span class="w-12 shrink-0 text-right text-text-weak tabular-nums">
+                {format.number(day.requests.samples)}
+              </span>
+              <span class="w-16 shrink-0 text-right text-text-weaker tabular-nums">
+                {t("flightRecorder.global.trend.failed", { count: day.requests.outcomes.failed.toString() })}
+              </span>
+            </span>
+          </div>
+        )}
+      </For>
     </div>
   )
 }
@@ -1116,6 +1111,16 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
     return label && count ? `${label} · ${count}` : label
   }
   const summary = () => state.summary.data
+  const sections = createMemo(() => {
+    const data = summary()
+    return {
+      trend: !!data?.daily.length,
+      mcp: !!(data?.mcp?.servers.length || data?.mcp?.calls),
+      models: !!data?.models.length,
+      workspaces: !!data?.workspaces.length,
+    }
+  })
+  const emptyStats = () => !!summary() && !Object.values(sections()).some(Boolean)
 
   return (
     <div ref={(element) => (root = element)} data-testid="flight-recorder-global-panel" class="recorder-panel flex flex-col gap-3">
@@ -1403,17 +1408,20 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
                   t={t}
                 />
               </div>
-              <div class="flex flex-col gap-1 rounded-md border border-border-base px-3 py-2">
-                <SectionTitle testid="flight-recorder-global-trend-title">{t("flightRecorder.global.trend.title")}</SectionTitle>
-                <Trend daily={data().daily} format={format()} t={t} />
-              </div>
-
-              <div class="flex flex-col gap-1 rounded-md border border-border-base px-3 py-2">
-                <SectionTitle testid="flight-recorder-global-mcp-title">{t("flightRecorder.global.mcp.title")}</SectionTitle>
-                <Show
-                  when={(data().mcp?.servers.length ?? 0) > 0}
-                  fallback={<div class="text-11-regular text-text-weaker">{t("flightRecorder.global.mcp.none")}</div>}
-                >
+              <Show when={emptyStats()}>
+                <div role="status" data-testid="flight-recorder-global-sections-empty" class="text-11-regular text-text-weaker">
+                  {t("flightRecorder.global.sections.empty")}
+                </div>
+              </Show>
+              <Show when={sections().trend}>
+                <div class="flex flex-col gap-1 rounded-md border border-border-base px-3 py-2">
+                  <SectionTitle testid="flight-recorder-global-trend-title">{t("flightRecorder.global.trend.title")}</SectionTitle>
+                  <Trend daily={data().daily} format={format()} t={t} />
+                </div>
+              </Show>
+              <Show when={sections().mcp}>
+                <div class="flex flex-col gap-1 rounded-md border border-border-base px-3 py-2">
+                  <SectionTitle testid="flight-recorder-global-mcp-title">{t("flightRecorder.global.mcp.title")}</SectionTitle>
                   <div class="text-11-regular text-text-weaker" data-testid="flight-recorder-global-mcp-total">
                     {t("flightRecorder.global.mcp.total", { count: format().number(data().mcp?.calls ?? 0) })}
                   </div>
@@ -1428,15 +1436,11 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
                       </div>
                     )}
                   </For>
-                </Show>
-              </div>
-
-              <div class="flex flex-col gap-1 rounded-md border border-border-base px-3 py-2">
-                <SectionTitle testid="flight-recorder-global-models-title">{t("flightRecorder.global.groups.models")}</SectionTitle>
-                <Show
-                  when={data().models.length > 0}
-                  fallback={<div class="text-11-regular text-text-weaker">{t("flightRecorder.global.groups.none")}</div>}
-                >
+                </div>
+              </Show>
+              <Show when={sections().models}>
+                <div class="flex flex-col gap-1 rounded-md border border-border-base px-3 py-2">
+                  <SectionTitle testid="flight-recorder-global-models-title">{t("flightRecorder.global.groups.models")}</SectionTitle>
                   <Show when={props.inspectorLabels}>
                     <GroupColumns label={t("flightRecorder.global.filter.model")} t={t} />
                   </Show>
@@ -1452,15 +1456,11 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
                       />
                     )}
                   </For>
-                </Show>
-              </div>
-
-              <div class="flex flex-col gap-1 rounded-md border border-border-base px-3 py-2">
-                <SectionTitle testid="flight-recorder-global-workspaces-title">{t("flightRecorder.global.groups.workspaces")}</SectionTitle>
-                <Show
-                  when={data().workspaces.length > 0}
-                  fallback={<div class="text-11-regular text-text-weaker">{t("flightRecorder.global.groups.none")}</div>}
-                >
+                </div>
+              </Show>
+              <Show when={sections().workspaces}>
+                <div class="flex flex-col gap-1 rounded-md border border-border-base px-3 py-2">
+                  <SectionTitle testid="flight-recorder-global-workspaces-title">{t("flightRecorder.global.groups.workspaces")}</SectionTitle>
                   <Show when={props.inspectorLabels}>
                     <GroupColumns label={t("flightRecorder.global.filter.workspace")} t={t} />
                   </Show>
@@ -1480,8 +1480,8 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
                       />
                     )}
                   </For>
-                </Show>
-              </div>
+                </div>
+              </Show>
 
               <Show when={props.inspectorLabels && (data().truncated || data().next)}>
                 <div class="recorder-window-notice">{t("flightRecorder.global.window.truncated")}</div>
@@ -1629,7 +1629,8 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
             !state.rows.loading &&
             state.rows.loaded &&
             !state.rows.error &&
-            state.rows.items.length === 0
+            state.rows.items.length === 0 &&
+            (!emptyStats() || !!state.rows.next)
           }
         >
           <div data-testid="flight-recorder-global-rows-empty" class="text-11-regular text-text-weaker">

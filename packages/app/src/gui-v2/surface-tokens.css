@@ -1,6 +1,8 @@
 /* Solid surfaces must cover whatever scrolls beneath them. Nested cards and
    rows can share a translucent fill without changing their solid defaults. */
 :root {
+  --v2-user-bubble: light-dark(#e4f2ff, #243750);
+  --v2-user-bubble-border: light-dark(#bfdcf2, #3b5572);
   --v2-surface-panel: var(--v2-background-bg-layer-01);
   --v2-surface-inset: var(--v2-background-bg-layer-02);
   --v2-surface-popover: var(--v2-background-bg-layer-02);

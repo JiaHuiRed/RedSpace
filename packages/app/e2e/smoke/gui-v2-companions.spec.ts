@@ -244,7 +244,7 @@ test("the cottage lights occupied rooms and uses V2 card tooltips", async ({ pag
     localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
     const base = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 800"><defs><linearGradient id="a" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#22223d"/><stop offset="1" stop-color="#52586f"/></linearGradient></defs><path d="M0 0h1280v800H0z" fill="url(#a)"/><circle cx="1055" cy="220" r="120" fill="#d0b8a1" opacity=".62"/><path d="M0 647q198-91 401-18t393 5q287-140 486-19v185H0z" fill="#233243"/><path d="M0 704q272-63 455 1t395-15q245-45 430 24v86H0z" fill="#283b48"/></svg>'
     localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({
-      homeBackground: "data:image/svg+xml," + encodeURIComponent(base),
+      chatBackground: "data:image/svg+xml," + encodeURIComponent(base),
     }))
   })
   const residents = [
@@ -259,7 +259,18 @@ test("the cottage lights occupied rooms and uses V2 card tooltips", async ({ pag
   const house = page.getByRole("region", { name: "伙伴小屋" })
   const card = house.locator('[data-entry-id="comp_a"] > a')
   const other = house.locator('[data-entry-id="comp_b"] > a')
+  await expect(page.locator("main[data-wallpaper] h1")).toHaveText("伙伴小屋")
   await expect(house.locator(".gui-v2-house-window[data-lit]")).toHaveCount(2)
+  await house.getByRole("button", { name: "白天" }).click()
+  const guests = house.getByRole("button", { name: /赤和赤豆/ })
+  await guests.press("Enter")
+  await expect(house.getByRole("status")).toContainText("小孩子不许喝咖啡")
+  await house.getByRole("button", { name: "夜晚" }).click()
+  await expect(house.locator('[data-pose="sleep"]')).toBeVisible()
+  await expect(house.getByRole("status")).toHaveCount(0)
+  await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "dark")
+  await house.getByRole("button", { name: "白天" }).click()
+  await expect(house.locator('[data-pose="cup"]')).toBeVisible()
   await expect(house.locator('[data-action="companion-create"]')).toHaveCount(0)
   for (const [link, name] of [[card, "秋秋"], [other, "大肥鱼"]] as const) {
     expect(await link.getAttribute("title")).toBeNull()
@@ -282,4 +293,10 @@ test("the cottage lights occupied rooms and uses V2 card tooltips", async ({ pag
   expect(await house.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
   await card.click()
   await expect(page).toHaveURL(/#chat\/comp_a$/)
+  count = 0
+  await page.goto("/v2.html#chat")
+  await page.reload()
+  await expect(house.locator(".gui-v2-house-window")).toHaveCount(2)
+  await expect(house.locator(".gui-v2-house-window[data-lit]")).toHaveCount(0)
+  await expect(house.locator('[data-action="companion-create"]')).toBeVisible()
 })

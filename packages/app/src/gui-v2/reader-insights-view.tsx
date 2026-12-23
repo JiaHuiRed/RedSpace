@@ -1307,6 +1307,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
       />
       <ContextComposition client={props.client} directory={props.directory} sessionID={props.sessionID} rows={rows()} />
       <InsightRow
+        primary
         label={readerText("usage.cumulative")}
         value={formatTokens(cumulative().tokens.total, true)}
         empty={cumulative().tokens.total === undefined}

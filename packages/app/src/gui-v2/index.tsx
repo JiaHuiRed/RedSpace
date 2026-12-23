@@ -1418,7 +1418,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                 keyed
                 fallback={
                   <>
-                    <Show when={!codeHome() || !loaded()}>
+                    <Show when={!loaded() || (!codeHome() && mode() !== "chat")}>
                       <div class="gui-v2-home-head">
                         <div class="gui-v2-heading">
                           <h1 class="gui-v2-title" data-slot="mode-title">

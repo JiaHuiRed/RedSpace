@@ -92,9 +92,25 @@ test("the context capsule copies the exact session ID and loads the actual conte
   ])
   const headers = contextPane.locator(":scope > details > summary, :scope > .reader-insight-row")
   await expect(headers).toHaveCount(7)
-  const fills = await headers.evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).backgroundColor))
-  expect(new Set(fills).size).toBe(1)
-  expect(fills[0]).not.toBe("rgba(0, 0, 0, 0)")
+  await page.mouse.move(0, 0)
+  const styles = await headers.evaluateAll((nodes) => nodes.map((node) => {
+    const css = getComputedStyle(node)
+    return [css.backgroundColor, css.borderWidth, css.cursor === "pointer", node.tagName === "SUMMARY"]
+  }))
+  for (const [fill, width, clickable, expandable] of styles) {
+    expect(fill).toBe("rgba(0, 0, 0, 0)")
+    expect(width).toBe("0px")
+    expect(clickable).toBe(expandable)
+  }
+  await expect(sessionSummary).toHaveCSS("outline-style", "solid")
+  const total = contextPane.locator('[data-slot="cumulative-total"]')
+  const right = () => total.evaluate((node) => node.getBoundingClientRect().right)
+  const before = await right()
+  await sessionSummary.press("Enter")
+  expect(await right()).toBeCloseTo(before, 1)
+  await sessionSummary.press("Enter")
+  await sessionSummary.hover()
+  await expect(sessionSummary).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
   const timestamps = fixture.sessions.find(({ id }) => id === fixture.sourceID)!.time
   await expect(sessionInfo.locator('[data-slot="context-session-created"] time')).toHaveAttribute("datetime", new Date(timestamps.created).toISOString())
   const latest = fixture.messages[fixture.sourceID]!.at(-1)!.info.time as { completed: number }
