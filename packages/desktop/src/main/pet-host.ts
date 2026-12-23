@@ -2,12 +2,15 @@ import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { app, ipcMain } from "electron"
+import { babyDisplay } from "@redcode-ai/ui/token-baby"
+import { babyStore } from "@redcode-ai/ui/token-baby-store"
 import { PET_HOST_PROTOCOL, validatePetHostFile, validatePetInstallFile } from "@redcode-ai/ui/pet-host"
 import { desktopAppId, SETTINGS_STORE } from "./constants"
 import { initLogging, write as writeLog } from "./logging"
 import {
   PET_HOST_FILE,
   PET_HOST_INSTALL_FILE,
+  petStateDir,
   readPetStateJson,
   removePetStateJson,
   writePetStateJson,
@@ -72,9 +75,10 @@ export async function runPetHost(): Promise<void> {
   app.on("window-all-closed", () => {})
 
   let displayClosed = false
+  let companion: ReturnType<typeof babyDisplay>
   function applyDisplay() {
     if (displayClosed) return
-    void updatePetSnapshot(registry.active()?.snapshot ?? null)
+    void updatePetSnapshot(registry.active()?.snapshot ?? null, companion)
   }
 
   let idleTimer: NodeJS.Timeout | undefined
@@ -101,6 +105,26 @@ export async function runPetHost(): Promise<void> {
       syncIdleExit()
     },
   })
+  // Pair the active source with the local companion. A profile change must
+  // neither activate a source nor reopen a window manually closed by its owner.
+  const store = babyStore(petStateDir())
+  const warn = () => logger.log("could not read local pet profile")
+  const refresh = () => {
+    try {
+      companion = babyDisplay(store.read())
+    } catch {
+      companion = undefined
+      warn()
+    }
+    applyDisplay()
+  }
+  try {
+    const off = store.watch(refresh, warn)
+    app.once("will-quit", off)
+  } catch {
+    warn()
+  }
+  refresh()
   const token = randomUUID().replaceAll("-", "")
   const server = await createPetHostServer({ token, registry })
 

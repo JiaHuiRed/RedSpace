@@ -1527,7 +1527,7 @@ export function Prompt(props: PromptProps) {
         variant: submission.payload.variant,
         parts: submission.payload.promptParts,
         delivery,
-      })
+      }, sdk.url === "http://redcode.internal" ? { headers: { "x-redspace-input": "tui" } } : undefined)
       if (result.error) {
         toast.error(result.error)
         return false

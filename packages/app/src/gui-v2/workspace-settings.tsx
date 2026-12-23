@@ -5,6 +5,7 @@ import { Icon } from "@redcode-ai/ui/icon"
 import { ThemeProvider, useTheme } from "@redcode-ai/ui/theme/context"
 import { useLanguage } from "@/context/language"
 import { SettingsProvider, useSettings } from "@/context/settings"
+import { BabyBook } from "@/pet/baby-book"
 import { PetLayer } from "@/pet/pet-layer"
 import { claimChatAvatar, resolveSoulAvatar } from "@/utils/soul-avatar"
 import { playSoundById, SOUND_OPTIONS } from "@/utils/sound"
@@ -173,6 +174,7 @@ export function WorkspaceSettings(
           {pet && (
             <PetLayer
               bridge={pet.bridge}
+              baby={pet.baby?.display()}
               events={pet.events()}
               sessionID={pet.sessionID()}
               directory={props.directory}
@@ -441,7 +443,7 @@ function SettingsDialog(
     }
     row("general", language.t("settings.general.row.displayName.title"), "昵称 名字 name nickname")
     row("general", language.t("settings.general.row.avatar.title"), "头像 avatar")
-    if (pet) row("general", language.t("settings.general.row.petEnabled.title"), "赤 桌宠 desktop pet")
+    if (pet) row("general", language.t("settings.general.row.petEnabled.title"), "赤 赤豆 桌宠 desktop pet token baby")
     row("general", language.t("settings.general.row.releaseNotes.title"), "新功能 发行说明 release notes")
     if (props.client) row("general", settingsCodeT("composer.title"), "输入提示 下一步 Tab 独立模型 suggestion")
     if (props.checkDesktopUpdate) {
@@ -865,6 +867,9 @@ function GeneralSection(props: { desktop: boolean; client?: OpencodeClient; dire
               onChange={(checked) => settings.general.setPetEnabled(checked)}
             />
           </SettingsRow>
+          <Show when={pet?.baby}>{(baby) => (
+            <BabyBook controller={baby()} petEnabled={settings.general.petEnabled()} />
+          )}</Show>
         </Show>
         <SettingsRow label={language.t("settings.general.row.releaseNotes.title")} hint={language.t("settings.general.row.releaseNotes.description")}>
           <SettingsSwitch

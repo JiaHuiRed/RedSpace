@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test"
 import { createOpencodeClient } from "@redcode-ai/sdk/v2/client"
 import type { DesktopPetBridge, DesktopPetSnapshot } from "@redcode-ai/ui/desktop-pet"
+import { teachBaby, type Baby } from "@redcode-ai/ui/token-baby"
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import { removePersisted } from "@/utils/persist"
@@ -557,6 +558,56 @@ test("desktop pet publishes before connecting, then follows the reader on the sh
   cleanups.pop()!()
   expect(pet.closed.size).toBe(0)
   expect(pet.latest()).toBeNull()
+})
+
+test("Token Baby opens in General and only the local submission carries an input marker", async () => {
+  const pet = desktopPet()
+  let record: Baby | null = null
+  const watchers = new Set<() => void>()
+  pet.bridge.baby = {
+    read: async () => record,
+    change: async (action) => record = teachBaby(record, action, Date.now()),
+    onChange: (fn) => {
+      watchers.add(fn)
+      return () => watchers.delete(fn)
+    },
+  }
+  const submissions: (string | null)[] = []
+  const client = clientFor((url, request) => {
+    if (url.pathname === "/global/event") return openStream(url)
+    if (url.pathname === "/project") return Response.json([project])
+    if (url.pathname === "/session") return Response.json(sessions)
+    if (url.pathname === "/session/ses_alpha") return Response.json(sessions[0])
+    if (url.pathname === "/session/ses_alpha/prompt_async") {
+      submissions.push(request.headers.get("x-redspace-input"))
+      return new Response(null, { status: 204 })
+    }
+    return emptyFallback(url)
+  })
+  for (const key of ["desktop:local", "remote:test"]) {
+    resetHash("#code/proj_nav/ses_alpha")
+    cleanups.push(render(() => <GuiV2Shell desktopPet={pet.bridge} connect={async () => client} serverKey={key} />, document.body))
+    const editor = () => document.querySelector<HTMLTextAreaElement>('textarea[data-slot="draft"]')
+    await waitFor(() => !!editor() && pet.latest()?.kind === "idle")
+    const count = submissions.length
+    editor()!.value = "A normal local draft"
+    editor()!.dispatchEvent(new Event("input", { bubbles: true }))
+    document.querySelector<HTMLButtonElement>('[data-action="send-message"]')!.click()
+    await waitFor(() => submissions.length > count)
+    if (key === "desktop:local") {
+      window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: { section: "general" } }))
+      const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)?.click()
+      await waitFor(() => !!document.querySelector(".bean-entry"))
+      click(".bean-entry")
+      await waitFor(() => !!document.querySelector(".bean-primary"))
+      click(".bean-primary")
+      await waitFor(() => !!document.querySelector(".bean-profile progress"))
+      expect(await pet.bridge.baby.read()).toMatchObject({ warmth: 0, bond: 0 })
+    }
+    cleanups.pop()!()
+    expect(watchers.size).toBe(0)
+  }
+  expect(submissions).toEqual(["desktop", null])
 })
 
 test("the saved desktop pet opt-out suppresses startup until re-enabled in General", async () => {

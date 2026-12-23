@@ -1,3 +1,4 @@
+import type { BabyObserver } from "./token-baby"
 import { cacheBuckets } from "@redcode-ai/core/util/cache-rate"
 import { Image } from "@/image/image"
 import { Cause, Deferred, Effect, Exit, Layer, Context, Scope, Schema } from "effect"
@@ -106,6 +107,7 @@ export interface Handle {
 }
 
 type Input = {
+  baby?: BabyObserver
   batch?: ToolBatch
   assistantMessage: MessageV2.Assistant
   sessionID: SessionID
@@ -508,6 +510,7 @@ export const layer = Layer.effect(
             attachments: output.attachments,
           },
         })
+        input.baby?.tool(match.part.tool, "completed", match.part.state.time.start)
         // 261128 Red 先提交启动记录再领取退出结果：即使进程先退出，也不会被迟到的启动行盖掉。
         const exited = shellExits.get(toolCallID)
         if (exited) {
@@ -570,7 +573,9 @@ export const layer = Layer.effect(
             time: { start: match.part.state.time.start, end: Date.now() },
           },
         })
-        if (error instanceof Permission.RejectedError || error instanceof Question.RejectedError) {
+        const rejected = error instanceof Permission.RejectedError || error instanceof Question.RejectedError
+        input.baby?.tool(match.part.tool, rejected || blocked ? "rejected" : "error", match.part.state.time.start)
+        if (rejected) {
           ctx.blocked = ctx.shouldBreak
         }
         yield* settleToolCall(toolCallID)
@@ -1242,6 +1247,7 @@ export const layer = Layer.effect(
               // 未声明币种的模型若产生了费用，记账侧按 USD 入桶（warn 见上方）。
               ...(usage.currency ? { currency: usage.currency } : {}),
             })
+            if (!estimated && !ctx.assistantMessage.summary) input.baby?.output(usage.tokens.output, value.requestID)
             yield* session.updateMessage(ctx.assistantMessage)
             if (ctx.snapshot) {
               const patch = stepSnapshot.patch

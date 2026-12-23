@@ -84,6 +84,15 @@ const api: ElectronAPI = {
   } : undefined,
   appVersion: process.env.npm_package_version ?? "unknown",
   desktopPet: {
+    baby: local && process.argv.includes("--redspace-token-baby") ? {
+      read: () => ipcRenderer.invoke("desktop-pet:baby"),
+      change: (action) => ipcRenderer.invoke("desktop-pet:baby", action),
+      onChange: (refresh) => {
+        const handler = () => refresh()
+        ipcRenderer.on("desktop-pet:baby-changed", handler)
+        return () => ipcRenderer.removeListener("desktop-pet:baby-changed", handler)
+      },
+    } : undefined,
     update: (snapshot) => ipcRenderer.invoke("desktop-pet:update", snapshot),
     activate: () => ipcRenderer.send("desktop-pet:activate"),
     onClosed: (listener) => {

@@ -1,0 +1,72 @@
+.bean-duo {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  background: url("/pet/bean-duo.png") no-repeat;
+  background-size: 300% 300%;
+  pointer-events: none;
+  filter: drop-shadow(0 4px 5px rgb(62 9 26 / 12%));
+}
+.pet-layer-body .bean-duo {
+  position: absolute;
+  inset: 5%;
+  width: 90%;
+}
+.pet-layer-body .pet-layer-figure[data-duo="true"] {
+  visibility: hidden;
+}
+.pet-layer-bean {
+  position: absolute;
+  bottom: 4%;
+  right: 0;
+  width: 30%;
+  aspect-ratio: 1;
+  pointer-events: none;
+  user-select: none;
+}
+.pet-layer-bean img {
+  block-size: 100%;
+  inline-size: 100%;
+  object-fit: contain;
+  filter: drop-shadow(1px 3px 3px rgb(62 9 26 / 16%));
+}
+.pet-layer[data-kind="idle"] .pet-layer-bean {
+  border-radius: 50%;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.pet-layer[data-duet] .pet-layer-bubble-label {
+  display: block;
+  font-size: 13px;
+  line-height: 1.25;
+  margin: 0 0 5px;
+  font-weight: 650;
+  color: #a05056;
+}
+.pet-layer[data-duet="赤豆"] .pet-layer-bubble {
+  background: #fff6de;
+}
+.pet-layer[data-duet] .pet-layer-bubble-text {
+  font-size: 17px;
+  line-height: 1.35;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pet-layer-bean[data-egg="true"] {
+    animation: bean-knock 9s ease-in-out infinite;
+    transform-origin: 50% 100%;
+  }
+}
+@keyframes bean-knock {
+  0%,
+  86%,
+  100% {
+    transform: rotate(0);
+  }
+  89%,
+  96% {
+    transform: rotate(-5deg);
+  }
+  93% {
+    transform: rotate(4deg);
+  }
+}

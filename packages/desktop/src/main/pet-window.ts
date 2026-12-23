@@ -16,6 +16,7 @@ export const POSITION_KEY = "desktopPetPosition"
 const preload = join(dirname(fileURLToPath(import.meta.url)), "../preload/pet.js")
 let pet: BrowserWindow | undefined
 let snapshot: DesktopPetSnapshot | undefined
+let baby: PetScene["baby"]
 let geometry: ReturnType<typeof petGeometry>
 let loading: Promise<boolean> | undefined
 let resolveReady: ((ready: boolean) => void) | undefined
@@ -29,7 +30,7 @@ export function isPetRenderer(sender: WebContents) {
 
 function publish() {
   if (!pet || !ready || !snapshot) return
-  const scene: PetScene = { snapshot, layout: geometry.layout }
+  const scene: PetScene = { snapshot, baby, layout: geometry.layout }
   pet.webContents.send("desktop-pet:scene", scene)
 }
 
@@ -40,13 +41,14 @@ function reposition() {
   publish()
 }
 
-export function updatePetSnapshot(next: DesktopPetSnapshot | null): Promise<boolean> | boolean {
+export function updatePetSnapshot(next: DesktopPetSnapshot | null, companion?: PetScene["baby"]): Promise<boolean> | boolean {
   if (process.platform !== "win32") return false
   if (!next) {
     pet?.destroy()
     return true
   }
   snapshot = next
+  baby = companion
   if (pet) {
     publish()
     return ready || loading || false

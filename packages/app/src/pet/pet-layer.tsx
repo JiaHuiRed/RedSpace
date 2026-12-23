@@ -1,5 +1,6 @@
 import { Show, createEffect, createMemo, on, onCleanup } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
+import type { BabyDisplay } from "@redcode-ai/ui/token-baby"
 import { useSettings } from "@/context/settings"
 import type { WorkspaceEventSource } from "@/gui-v2/session-event-source"
 import { pathKey } from "@/utils/path-key"
@@ -18,6 +19,7 @@ export type { DesktopPetBridge, DesktopPetLayout, DesktopPetSnapshot } from "@re
 export { PetView } from "./pet-view"
 
 export function PetLayer(props: {
+  baby?: BabyDisplay
   bridge: DesktopPetBridge
   events?: WorkspaceEventSource
   sessionID?: string
@@ -115,6 +117,7 @@ export function PetLayer(props: {
     <Show when={enabled() && view.inline}>
       <PetView
         display={display()}
+        baby={props.baby}
         outfit={outfit()}
         behavior={settings.general.petBehavior()}
         scope={scope()}

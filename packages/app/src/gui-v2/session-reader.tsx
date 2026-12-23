@@ -37,6 +37,7 @@ import { VisualDeliveries, visualDeliveries } from "./visual-deliveries"
 import { VISUAL_PROTOTYPE_REQUEST } from "./webqa-annotation"
 import { previewTargetFromLink } from "./deliverable-preview-target"
 import { WorkspaceInspector } from "./workspace-split"
+import { WorkspacePetContext } from "./workspace-pet"
 import { createSoulAssistant } from "./session-soul-assistant"
 import { workspaceLastSoul, workspaceSettingsActions } from "./workspace-settings-state"
 import type { DesktopLifecycle } from "./desktop-lifecycle"
@@ -355,6 +356,14 @@ export function SessionReader(props: SessionReaderProps) {
   const reflow = useContext(ReaderReflow)
   const sessionTabDock = useContext(SessionTabDock)
   const inspector = useContext(WorkspaceInspector)
+  const localPet = useContext(WorkspacePetContext)?.baby
+  const submitOptions = (signal: AbortSignal) => ({
+    signal,
+    throwOnError: true as const,
+    ...(localPet && ["desktop:local", "sidecar"].includes(props.serverKey)
+      ? { headers: { "x-redspace-input": "desktop" } }
+      : {}),
+  })
   const fileReview = useContext(WorkspaceFileReview)
   const islandClipboard = useIslandClipboard()
   const [reviewFocus, setReviewFocus] = createSignal<ReviewAnchor>()
@@ -1761,7 +1770,7 @@ export function SessionReader(props: SessionReaderProps) {
               parts: sendParts(input.attempt, input.directory),
               ...input.selection,
             },
-            { signal, throwOnError: true },
+            submitOptions(signal),
           )
           postAccepted = true
         },
@@ -1809,7 +1818,7 @@ export function SessionReader(props: SessionReaderProps) {
             parts: sendParts(input.attempt, input.directory),
             ...input.selection,
           }
-          const options = { throwOnError: true, signal } as const
+          const options = submitOptions(signal)
           // The backend owns cancel → new prompt as one operation. Never race two HTTP calls.
           if (input.interrupt) await input.client.session.interruptPrompt(payload, options)
           else await input.client.session.promptAsync(payload, options)

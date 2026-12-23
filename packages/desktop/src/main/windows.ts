@@ -42,6 +42,11 @@ let relaunchHandler = () => {
 const titlebarThemes = new WeakMap<BrowserWindow, Partial<TitlebarTheme>>()
 const pinchZoomEnabled = new WeakMap<BrowserWindow, boolean>()
 const mainWindows = new WeakSet<BrowserWindow>()
+let babyAvailable = false
+
+export function enableBabyBridge() {
+  babyAvailable = true
+}
 const titlebarHeight = 40
 const maxZoomLevel = 10
 const minZoomLevel = 0.2
@@ -163,6 +168,7 @@ export function createMainWindow() {
       sandbox: true,
       additionalArguments: [
         ...(computerSupported ? ["--redspace-computer-use"] : []),
+        ...(babyAvailable ? ["--redspace-token-baby"] : []),
         ...windowLocaleArgs((name, key) => getStore(name).get(key)),
       ],
       // 260920 Red 窗口被完全遮挡时 Chromium 会把页面判成 hidden：停 rAF、把定时器压到 1Hz。
