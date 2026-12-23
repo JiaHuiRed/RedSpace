@@ -472,16 +472,66 @@ test("tool attachments load a bounded thumbnail through the session API only on 
     view.root.querySelector<HTMLButtonElement>('[data-action="original-attachment"]')!.click()
     await waitFor(() => urls.created.length === 2, "original loaded")
     expect(calls[1]?.params).not.toHaveProperty("variant")
-    expect(urls.revoked).toEqual([urls.created[0]])
-    expect(view.root.querySelector('[data-slot="attachment-preview"]')?.getAttribute("src")).toBe(urls.created[1])
+    expect(view.root.querySelector("dialog[open] img")?.getAttribute("src")).toBe(urls.created[1])
+    expect(image.getAttribute("src")).toBe(urls.created[0])
+    expect(urls.revoked).toHaveLength(0)
+    view.root.querySelector<HTMLDialogElement>("dialog")!.close()
+    await waitFor(() => !view.root.querySelector("dialog"), "original closed")
+    expect(urls.revoked).toEqual([urls.created[1]])
 
     button.click()
     await waitFor(() => !view.root.querySelector('[data-slot="attachment-preview"]'), "preview closed")
-    expect(urls.revoked).toEqual(urls.created)
+    expect(urls.revoked).toEqual([urls.created[1], urls.created[0]])
   } finally {
     view.dispose()
     urls.restore()
   }
+})
+
+test("clicking a tool image keeps its thumbnail on failure and aborts a pending retry on close", async () => {
+  const urls = stubObjectUrls()
+  const data = new Blob(["image"], { type: "image/png" })
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const signals: AbortSignal[] = []
+  const client = {
+    session: {
+      toolAttachment: async (params: { variant?: string }, options: { signal: AbortSignal }) => {
+        if (params.variant === "thumbnail") return { data }
+        signals.push(options.signal)
+        if (signals.length === 1) return { data: new Blob(["unexpected"], { type: "text/plain" }) }
+        if (signals.length === 2) await gate
+        return { data }
+      },
+    },
+  } as unknown as OpencodeClient
+  const view = mount(row(base("msg_zoom", "assistant"), [imageTool("msg_zoom", "prt_zoom")]), client)
+  try {
+    expandTool(view.root)
+    view.root.querySelector<HTMLButtonElement>('[data-action="preview-attachment"]')!.click()
+    const thumbnail = () => view.root.querySelector<HTMLImageElement>('[data-slot="attachment-preview"]')!
+    await waitFor(() => !!thumbnail(), "thumbnail")
+    thumbnail().click()
+    const retry = () => view.root.querySelector<HTMLButtonElement>('[data-action="retry-original"]')
+    await waitFor(() => !!retry(), "retry available")
+    expect(view.root.querySelector("dialog img")?.getAttribute("src")).toBe(urls.created[0])
+    retry()!.click()
+    expect(signals).toHaveLength(2)
+    view.root.querySelector<HTMLButtonElement>('[data-action="close-image"]')!.click()
+    await waitFor(() => signals[1]!.aborted, "abort on close")
+    thumbnail().click()
+    await waitFor(() => urls.created.length === 2, "reopened original")
+    release()
+    await Bun.sleep(10)
+    expect(urls.created).toHaveLength(2)
+    expect(view.root.querySelector("dialog img")?.getAttribute("src")).toBe(urls.created[1])
+    expect(thumbnail().getAttribute("src")).toBe(urls.created[0])
+  } finally {
+    release()
+    view.dispose()
+    urls.restore()
+  }
+  expect(urls.revoked.toSorted()).toEqual(urls.created)
 })
 
 test("closing an in-flight preview aborts the request without creating a blob url", async () => {
@@ -636,6 +686,8 @@ test("an inline data image attachment previews only after a click", async () => 
     expect(view.root.querySelector('[data-slot="attachment-preview"]')?.getAttribute("src")).toBe(
       "data:image/png;base64,AAAA",
     )
+    view.root.querySelector<HTMLButtonElement>('[data-action="enlarge-attachment"]')!.click()
+    expect(view.root.querySelector("dialog[open] img")?.getAttribute("src")).toBe("data:image/png;base64,AAAA")
   } finally {
     view.dispose()
   }

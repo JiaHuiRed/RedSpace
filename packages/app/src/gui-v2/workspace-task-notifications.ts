@@ -55,6 +55,7 @@ export function subscribeTaskNotifications(
   inApp?: {
     asked: (key: string, session: Session, historical?: boolean) => void
     replied: (key: string) => void
+    completed?: (session: Session) => void
     reset: () => void
     sounds: () => boolean
   },
@@ -63,6 +64,9 @@ export function subscribeTaskNotifications(
   const seen = new Set<string>()
   const pending = new Map<string, { owner: string; request: AbortController }>()
   const shown = new Map<string, string>()
+  // The server also emits idle after a failed or cancelled turn. A null entry
+  // suppresses that ending. A new turn invalidates any unfinished title lookup.
+  const endings = new Map<string, string | null>()
   const keyOf = (directory: string, id: string) => pathKey(directory) + "\n" + id
   let sync: { controller: AbortController; touched: Set<string>; deleted: Set<string> } | undefined
 
@@ -83,6 +87,7 @@ export function subscribeTaskNotifications(
     sync = undefined
     for (const { request } of pending.values()) request.abort()
     pending.clear()
+    endings.clear()
     // Keep the last known badges until a successful snapshot proves a request is gone.
   }
 
@@ -139,8 +144,17 @@ export function subscribeTaskNotifications(
   const release = source.listenGlobal(
     (event, directory) => {
       if (!directory || directory === "global" || lifetime.signal.aborted) return
+      if (event.type === "session.status") {
+        if (event.properties.status.type !== "idle") endings.delete(keyOf(directory, event.properties.sessionID))
+        return
+      }
+      if (event.type === "session.error" && event.properties.sessionID && inApp?.completed) {
+        if (endings.size >= 128) endings.delete(endings.keys().next().value!)
+        endings.set(keyOf(directory, event.properties.sessionID), null)
+      }
       if (event.type === "session.deleted") {
         const owner = keyOf(directory, event.properties.sessionID)
+        endings.delete(owner)
         sync?.deleted.add(owner)
         for (const [key, job] of pending) if (job.owner === owner) remove(key)
         for (const [key, value] of shown) if (value === owner) remove(key)
@@ -160,21 +174,24 @@ export function subscribeTaskNotifications(
       const kind = notificationKind(event)
       const channel = !inApp || inApp.sounds() ? soundKind(event) : undefined
       if (!kind && !channel) return
-      // Desktop sound, OS notifications and the in-app approval are independent.
+      // A foreground island shares the existing, scoped root-session lookup.
       const notify = !!kind && enabled(kind)
       const sound = !!channel && !!workspaceSettingsActions.soundFor(channel)
       const inAppApproval = event.type === "permission.asked" ? inApp : undefined
-      if (!notify && !sound && !inAppApproval) return
       const properties = event.properties
       if (!properties || typeof properties !== "object" || !("sessionID" in properties)) return
       const sessionID = properties.sessionID
       if (typeof sessionID !== "string" || !sessionID) return
+      const owner = keyOf(directory, sessionID)
+      const announce = kind === "complete" && inApp?.completed &&
+        endings.get(owner) !== null && workspaceSettingsActions.notificationEnabled("agent")
+      if (!notify && !sound && !inAppApproval && !announce) return
       const question = event.type === "permission.asked" || event.type === "question.asked"
       const key = keyOf(directory, question ? event.properties.id : event.id)
       if (seen.has(key) || pending.has(key) || shown.has(key)) return
       remember(key)
       if (inAppApproval) sync?.touched.add(key)
-      const owner = keyOf(directory, sessionID)
+      if (announce) endings.set(owner, key)
       const request = new AbortController()
       if (question) pending.set(key, { owner, request })
       const signal = AbortSignal.any([lifetime.signal, request.signal, AbortSignal.timeout(5000)])
@@ -192,6 +209,8 @@ export function subscribeTaskNotifications(
           if (data.id !== sessionID || (data.directory && pathKey(data.directory) !== pathKey(directory))) return
           if (data.parentID && !question) return
           playChannel(channel)
+          if (announce && endings.get(owner) === key && data.time?.archived == null &&
+            workspaceSettingsActions.notificationEnabled("agent")) inApp?.completed?.(data)
           if (inAppApproval && data.directory && data.time?.archived == null) {
             shown.set(key, owner)
             inAppApproval.asked(key, data)
@@ -202,6 +221,7 @@ export function subscribeTaskNotifications(
         .catch(() => undefined)
         .finally(() => {
           if (pending.get(key)?.request === request) pending.delete(key)
+          if (announce && endings.get(owner) === key) endings.delete(owner)
         })
     },
     (connection) => void restore(connection),

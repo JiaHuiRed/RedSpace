@@ -33,7 +33,7 @@ import {
   type JSX,
 } from "solid-js"
 import { createEventSource } from "./session-event-source"
-import { createWorkspacePet, WorkspacePetContext } from "./workspace-pet"
+import { createReaderActivity, createWorkspacePet, ReaderActivityContext, WorkspacePetContext } from "./workspace-pet"
 import { createStore } from "solid-js/store"
 import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
@@ -939,11 +939,14 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     const sdk = client()
     if (sdk) return createEventSource(sdk, () => props.networkGeneration)
   })
-  const pet = props.desktopPet && createWorkspacePet(props.desktopPet, eventSource, () => {
+  const currentReader = () => {
     const id = route().sessionID
     return isNewSessionRoute(id) ? undefined : id
-  })
+  }
+  const pet = props.desktopPet && createWorkspacePet(props.desktopPet, eventSource, currentReader)
+  const readerActivity = pet ?? createReaderActivity(currentReader)
   const [islandApprovals, setIslandApprovals] = createSignal<IslandApproval[]>([])
+  const [islandReply, setIslandReply] = createSignal<Pick<Session, "title">>()
   createEffect(
     on([client, eventSource], ([sdk, source]) => {
       if (!sdk || !source) return
@@ -976,7 +979,13 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
               ])
             },
             replied: (id) => setIslandApprovals((rows) => rows.filter((row) => row.id !== id)),
-            reset: () => setIslandApprovals([]),
+            completed: (session) => {
+              if (document.hasFocus()) setIslandReply({ title: session.title })
+            },
+            reset: () => {
+              setIslandApprovals([])
+              setIslandReply(undefined)
+            },
             sounds: () => !!props.notifyTask,
           },
         ),
@@ -1190,6 +1199,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
 
   return (
     <WorkspacePetContext.Provider value={pet}>
+    <ReaderActivityContext.Provider value={readerActivity}>
     <IslandClipboardContext.Provider value={clipboard()}>
     <ReaderReflow.Provider
       value={(hold) => {
@@ -1231,6 +1241,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           </div>
           <Show when={clipboard()} keyed>{(value) => <WorkbenchSessionIsland
             approvals={islandApprovals()}
+            reply={islandReply()}
             {...islandScope()}
             eventSource={eventSource()}
             mode={mode()}
@@ -1611,6 +1622,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       </div>
     </ReaderReflow.Provider>
     </IslandClipboardContext.Provider>
+    </ReaderActivityContext.Provider>
     </WorkspacePetContext.Provider>
   )
 }

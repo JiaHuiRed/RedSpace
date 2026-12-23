@@ -332,9 +332,9 @@ test("the button opens the picker and chips are removable", async () => {
   await waitFor(() => !!thumbnail())
   expect(thumbnail()!.querySelector("img")!.getAttribute("src")).toStartWith("blob:")
   thumbnail()!.click()
-  await waitFor(() => !!document.querySelector("dialog.composer-files-preview[open]"))
-  document.querySelector<HTMLButtonElement>(".composer-files-preview-header button")!.click()
-  await waitFor(() => !document.querySelector("dialog.composer-files-preview"))
+  await waitFor(() => !!document.querySelector("dialog.gui-v2-image-dialog[open]"))
+  document.querySelector<HTMLButtonElement>('[data-action="close-image"]')!.click()
+  await waitFor(() => !document.querySelector("dialog.gui-v2-image-dialog"))
 
   document.querySelector<HTMLButtonElement>('[data-action="remove-attachment"]')!.click()
   await waitFor(() => store.files().length === 0)

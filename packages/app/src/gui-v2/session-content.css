@@ -143,6 +143,7 @@ button.gui-v2-byline-avatar {
 }
 
 .session-content-preview-close:focus-visible,
+.session-content-image-frame:focus-visible,
 .session-content-attachment-toggle:focus-visible {
   outline: 2px solid var(--v2-border-border-focus);
   outline-offset: 1px;
@@ -204,6 +205,11 @@ button.gui-v2-byline-avatar {
   position: relative;
   display: block;
   max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--v2-radius-control);
+  background: none;
+  cursor: zoom-in;
 }
 
 .computer-history {
