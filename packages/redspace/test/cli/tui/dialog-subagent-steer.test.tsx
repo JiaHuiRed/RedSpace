@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { TextareaRenderable } from "@opentui/core"
-import { expect, test } from "bun:test"
+import { setImmediate as nextTurn } from "node:timers/promises"
+import { expect, jest, test } from "bun:test"
 import { DialogSubagentSteer } from "../../../src/cli/cmd/tui/component/dialog-subagent-steer"
 import { clearSteerDraft, getSteerDraft, saveSteerText } from "../../../src/cli/cmd/tui/component/subagent-steer"
 import { mountBackgroundDialog } from "../../fixture/background-dialog"
@@ -121,8 +122,14 @@ test("leaving while a receipt is pending cannot start polling after the dialog c
     modal.app.mockInput.pressEscape()
     expect(await modal.paint()).toContain("返回后台成功")
     saveSteerText(sessionID, "a newer unsent draft")
-    resolve({ data: { messageID: "late-receipt", state: "queued" } })
-    await Bun.sleep(1200)
+    jest.useFakeTimers()
+    try {
+      resolve({ data: { messageID: "late-receipt", state: "queued" } })
+      await nextTurn()
+      jest.advanceTimersByTime(1_200)
+    } finally {
+      jest.useRealTimers()
+    }
     expect(reads).toBe(0)
     expect(getSteerDraft(sessionID).text).toBe("a newer unsent draft")
     expect(await modal.paint()).toContain("返回后台成功")

@@ -100,15 +100,14 @@ const alphaProviderConfig = {
   },
 }
 
-it.instance("provider loaded from env variable", () =>
+it.instance("environment providers keep the source and loader headers when selected by ID", () =>
   Effect.gen(function* () {
     yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
-    const providers = yield* list
-    expect(providers[ProviderID.anthropic]).toBeDefined()
-    // Provider should retain its connection source even if custom loaders
-    // merge additional options.
-    expect(providers[ProviderID.anthropic].source).toBe("env")
-    expect(providers[ProviderID.anthropic].options.headers["anthropic-beta"]).toBeDefined()
+    const provider = yield* Provider.use.getProvider(ProviderID.anthropic)
+    expect(provider?.id).toBe(ProviderID.anthropic)
+    expect(provider?.source).toBe("env")
+    expect(provider?.options.headers["anthropic-beta"]).toBeDefined()
+    expect(yield* Provider.use.getProvider(ProviderID.make("nonexistent"))).toBeUndefined()
   }),
 )
 
@@ -173,7 +172,6 @@ it.instance(
   Effect.gen(function* () {
     yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
     const providers = yield* list
-    expect(providers[ProviderID.anthropic]).toBeDefined()
     expect(providers[ProviderID.anthropic].models["my-alias"]).toBeDefined()
     expect(providers[ProviderID.anthropic].models["my-alias"].name).toBe("My Custom Alias")
   }),
@@ -279,7 +277,6 @@ it.instance(
   Effect.gen(function* () {
     yield* setProcessEnv("ANTHROPIC_API_KEY", "env-api-key")
     const providers = yield* list
-    expect(providers[ProviderID.anthropic]).toBeDefined()
     // Config options should be merged
     expect(providers[ProviderID.anthropic].options.timeout).toBe(60000)
     expect(providers[ProviderID.anthropic].options.chunkTimeout).toBe(15000)
@@ -292,28 +289,11 @@ it.instance("getModel returns model for valid provider/model", () =>
     yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
     const provider = yield* Provider.Service
     const model = yield* provider.getModel(ProviderID.anthropic, ModelID.make("claude-sonnet-4-20250514"))
-    expect(model).toBeDefined()
     expect(String(model.providerID)).toBe("anthropic")
     expect(String(model.id)).toBe("claude-sonnet-4-20250514")
+    expect(yield* provider.getModel(model.providerID, model.id)).toEqual(model)
     const language = yield* provider.getLanguage(model)
     expect(language).toBeDefined()
-  }),
-)
-
-it.instance("getModel throws ModelNotFoundError for invalid model", () =>
-  Effect.gen(function* () {
-    yield* set("ANTHROPIC_API_KEY", "test-api-key")
-    const exit = yield* Provider.use.getModel(ProviderID.anthropic, ModelID.make("nonexistent-model")).pipe(Effect.exit)
-    expect(exit._tag).toBe("Failure")
-  }),
-)
-
-it.instance("getModel throws ModelNotFoundError for invalid provider", () =>
-  Effect.gen(function* () {
-    const exit = yield* Provider.use
-      .getModel(ProviderID.make("nonexistent-provider"), ModelID.make("some-model"))
-      .pipe(Effect.exit)
-    expect(exit._tag).toBe("Failure")
   }),
 )
 
@@ -426,20 +406,14 @@ it.instance(
   { config: { provider: { anthropic: { options: { apiKey: "test-api-key" }, whitelist: ["nonexistent-model"] } } } },
 )
 
-it.instance("closest finds model by partial match", () =>
+it.instance("closest matches partial names in query order and tolerates missing providers", () =>
   Effect.gen(function* () {
     yield* set("ANTHROPIC_API_KEY", "test-api-key")
-    const result = yield* Provider.use.closest(ProviderID.anthropic, ["sonnet-4"])
-    expect(result).toBeDefined()
-    expect(String(result?.providerID)).toBe("anthropic")
-    expect(String(result?.modelID)).toContain("sonnet-4")
-  }),
-)
-
-it.instance("closest returns undefined for nonexistent provider", () =>
-  Effect.gen(function* () {
-    const result = yield* Provider.use.closest(ProviderID.make("nonexistent"), ["model"])
-    expect(result).toBeUndefined()
+    const result = yield* Provider.use.closest(ProviderID.anthropic, ["nonexistent", "sonnet-4", "haiku"])
+    expect(result?.providerID).toBe(ProviderID.anthropic)
+    expect(result?.modelID).toContain("sonnet-4")
+    expect(yield* Provider.use.closest(ProviderID.anthropic, ["nonexistent-xyz-model"])).toBeUndefined()
+    expect(yield* Provider.use.closest(ProviderID.make("nonexistent"), ["model"])).toBeUndefined()
   }),
 )
 
@@ -451,7 +425,6 @@ it.instance(
     expect(providers[ProviderID.anthropic].models["my-sonnet"]).toBeDefined()
 
     const model = yield* Provider.use.getModel(ProviderID.anthropic, ModelID.make("my-sonnet"))
-    expect(model).toBeDefined()
     expect(String(model.id)).toBe("my-sonnet")
     expect(model.name).toBe("My Sonnet Alias")
   }),
@@ -632,7 +605,6 @@ it.instance("getSmallModel returns appropriate small model", () =>
   Effect.gen(function* () {
     yield* set("ANTHROPIC_API_KEY", "test-api-key")
     const model = yield* Provider.use.getSmallModel(ProviderID.anthropic)
-    expect(model).toBeDefined()
     expect(model?.id).toContain("haiku")
   }),
 )
@@ -642,7 +614,6 @@ it.instance(
   Effect.gen(function* () {
     yield* set("ANTHROPIC_API_KEY", "test-api-key")
     const model = yield* Provider.use.getSmallModel(ProviderID.anthropic)
-    expect(model).toBeDefined()
     expect(String(model?.providerID)).toBe("anthropic")
     expect(String(model?.id)).toBe("claude-sonnet-4-20250514")
   }),
@@ -967,17 +938,6 @@ it.instance(
   },
 )
 
-it.instance("getModel returns consistent results", () =>
-  Effect.gen(function* () {
-    yield* set("ANTHROPIC_API_KEY", "test-api-key")
-    const model1 = yield* Provider.use.getModel(ProviderID.anthropic, ModelID.make("claude-sonnet-4-20250514"))
-    const model2 = yield* Provider.use.getModel(ProviderID.anthropic, ModelID.make("claude-sonnet-4-20250514"))
-    expect(model1.providerID).toEqual(model2.providerID)
-    expect(model1.id).toEqual(model2.id)
-    expect(model1).toEqual(model2)
-  }),
-)
-
 it.instance(
   "provider name defaults to id when not in database",
   Effect.gen(function* () {
@@ -998,23 +958,15 @@ it.instance(
   },
 )
 
-it.instance("ModelNotFoundError includes suggestions for typos", () =>
+it.instance("ModelNotFoundError suggests corrections for model and provider names", () =>
   Effect.gen(function* () {
     yield* set("ANTHROPIC_API_KEY", "test-api-key")
-    const error = yield* Provider.use.getModel(ProviderID.anthropic, ModelID.make("claude-sonet-4")).pipe(Effect.flip)
-    expect(error.suggestions).toBeDefined()
-    expect((error.suggestions ?? []).length).toBeGreaterThan(0)
-  }),
-)
-
-it.instance("ModelNotFoundError for provider includes suggestions", () =>
-  Effect.gen(function* () {
-    yield* set("ANTHROPIC_API_KEY", "test-api-key")
-    const error = yield* Provider.use
+    const model = yield* Provider.use.getModel(ProviderID.anthropic, ModelID.make("claude-sonet-4")).pipe(Effect.flip)
+    expect((model.suggestions ?? []).length).toBeGreaterThan(0)
+    const provider = yield* Provider.use
       .getModel(ProviderID.make("antropic"), ModelID.make("claude-sonnet-4"))
       .pipe(Effect.flip)
-    expect(error.suggestions).toBeDefined()
-    expect(error.suggestions).toContain("anthropic")
+    expect(provider.suggestions).toContain("anthropic")
   }),
 )
 
@@ -1026,40 +978,6 @@ it.instance("ModelNotFoundError suggests catalog models for unloaded providers",
       .pipe(Effect.flip)
     if (!Provider.ModelNotFoundError.isInstance(error)) throw error
     expect(error.suggestions ?? []).toContain("claude-haiku-4-5")
-  }),
-)
-
-it.instance("getProvider returns undefined for nonexistent provider", () =>
-  Effect.gen(function* () {
-    const provider = yield* Provider.Service.use((svc) => svc.getProvider(ProviderID.make("nonexistent")))
-    expect(provider).toBeUndefined()
-  }),
-)
-
-it.instance("getProvider returns provider info", () =>
-  Effect.gen(function* () {
-    yield* set("ANTHROPIC_API_KEY", "test-api-key")
-    const provider = yield* Provider.use.getProvider(ProviderID.anthropic)
-    expect(provider).toBeDefined()
-    expect(String(provider?.id)).toBe("anthropic")
-  }),
-)
-
-it.instance("closest returns undefined when no partial match found", () =>
-  Effect.gen(function* () {
-    yield* set("ANTHROPIC_API_KEY", "test-api-key")
-    const result = yield* Provider.use.closest(ProviderID.anthropic, ["nonexistent-xyz-model"])
-    expect(result).toBeUndefined()
-  }),
-)
-
-it.instance("closest checks multiple query terms in order", () =>
-  Effect.gen(function* () {
-    yield* set("ANTHROPIC_API_KEY", "test-api-key")
-    // First term won't match, second will
-    const result = yield* Provider.use.closest(ProviderID.anthropic, ["nonexistent", "haiku"])
-    expect(result).toBeDefined()
-    expect(result?.modelID).toContain("haiku")
   }),
 )
 
@@ -1157,7 +1075,6 @@ it.instance(
     yield* set("OPENAI_API_KEY", "test-api-key")
     const providers = yield* list
     const model = providers[ProviderID.openai].models["my-custom-model"]
-    expect(model).toBeDefined()
     expect(model.api.npm).toBe("@ai-sdk/openai")
   }),
   {
@@ -1182,16 +1099,13 @@ it.instance(
   Effect.gen(function* () {
     yield* set("OPENROUTER_API_KEY", "test-api-key")
     const providers = yield* list
-    expect(providers[ProviderID.openrouter]).toBeDefined()
 
     // New model not in database should inherit api.url from provider
     const intellect = providers[ProviderID.openrouter].models["prime-intellect/intellect-3"]
-    expect(intellect).toBeDefined()
     expect(intellect.api.url).toBe("https://openrouter.ai/api/v1")
 
     // Another new model should also inherit api.url
     const deepseek = providers[ProviderID.openrouter].models["deepseek/deepseek-r1-0528"]
-    expect(deepseek).toBeDefined()
     expect(deepseek.api.url).toBe("https://openrouter.ai/api/v1")
     expect(deepseek.name).toBe("DeepSeek R1")
   }),
@@ -1387,7 +1301,6 @@ it.instance(
     yield* set("ANTHROPIC_API_KEY", "test-api-key")
     const providers = yield* list
     const model = providers[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
-    expect(model.variants!["high"]).toBeDefined()
     expect(model.variants!["high"].thinking.budgetTokens).toBe(20000)
   }),
   {
@@ -1460,7 +1373,6 @@ it.instance(
     yield* set("ANTHROPIC_API_KEY", "test-api-key")
     const providers = yield* list
     const model = providers[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
-    expect(model.variants!["high"]).toBeDefined()
     // Should have both the generated thinking config and the custom option
     expect(model.variants!["high"].thinking).toBeDefined()
     expect(model.variants!["high"].extraOption).toBe("custom-value")
@@ -1503,11 +1415,8 @@ it.instance(
     const model = providers[ProviderID.make("custom-reasoning")].models["reasoning-model"]
     expect(model.variants).toBeDefined()
     // Enabled variants should exist
-    expect(model.variants!["low"]).toBeDefined()
     expect(model.variants!["low"].reasoningEffort).toBe("low")
-    expect(model.variants!["medium"]).toBeDefined()
     expect(model.variants!["medium"].reasoningEffort).toBe("medium")
-    expect(model.variants!["custom"]).toBeDefined()
     expect(model.variants!["custom"].reasoningEffort).toBe("custom")
     expect(model.variants!["custom"].budgetTokens).toBe(5000)
     // Disabled variant should not exist
@@ -1579,7 +1488,6 @@ it.instance(
     yield* set("GOOGLE_APPLICATION_CREDENTIALS", "test-creds")
     const providers = yield* list
     const model = providers[ProviderID.make("vertex-openai")].models["gpt-4"]
-    expect(model).toBeDefined()
     expect(model.api.npm).toBe("@ai-sdk/openai-compatible")
   }),
   {
@@ -1725,13 +1633,11 @@ it.effect("plugin config providers persist after instance dispose", () =>
     }).pipe(provideInstanceEffect(dir))
 
     const first = yield* loadAndList
-    expect(first[ProviderID.make("demo")]).toBeDefined()
     expect(first[ProviderID.make("demo")].models[ModelID.make("chat")]).toBeDefined()
 
     yield* Effect.promise(() => disposeAllInstances())
 
     const second = yield* loadAndList
-    expect(second[ProviderID.make("demo")]).toBeDefined()
     expect(second[ProviderID.make("demo")].models[ModelID.make("chat")]).toBeDefined()
   }).pipe(provideMultiInstance),
 )

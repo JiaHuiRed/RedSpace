@@ -51,6 +51,7 @@ process.env["XDG_DATA_HOME"] = path.join(dir, "share")
 process.env["XDG_CACHE_HOME"] = path.join(dir, "cache")
 process.env["XDG_CONFIG_HOME"] = path.join(dir, "config")
 process.env["XDG_STATE_HOME"] = path.join(dir, "state")
+// 每次建测试实例都要解析目录。补缺失的模型即可，保留各供应商的样本，避免重新导入全量快照。
 process.env["REDCODE_MODELS_PATH"] = path.join(import.meta.dir, "tool", "fixtures", "models-api.json")
 // 260827 cc: 目录已经钉在上面那份 fixture 上，可 ModelsDev 层每次构建仍会 forkScoped 一个
 // 后台 refresh 去真拉 models.dev（~3MB）—— 对测试是纯死工作，还制造了"第二个用例必挂"：

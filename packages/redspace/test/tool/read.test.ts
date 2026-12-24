@@ -160,8 +160,7 @@ describe("tool.read external_directory permission", () => {
 
       yield* exec(dir, { filePath: path.join(outer, "secret.txt") }, next)
       const ext = items.find((item) => item.permission === "external_directory")
-      expect(ext).toBeDefined()
-      expect(ext!.patterns).toContain(glob(path.join(outer, "*")))
+      expect(ext?.patterns).toContain(glob(path.join(outer, "*")))
     }),
   )
 
@@ -180,8 +179,7 @@ describe("tool.read external_directory permission", () => {
 
         yield* exec(dir, { filePath: alt }, next)
         const read = items.find((item) => item.permission === "read")
-        expect(read).toBeDefined()
-        expect(read!.patterns).toEqual([path.relative(dir, full(target))])
+        expect(read?.patterns).toEqual([path.relative(dir, full(target))])
       }),
     )
   }
@@ -194,8 +192,7 @@ describe("tool.read external_directory permission", () => {
       const { items, next } = asks()
       yield* exec(dir, { filePath: path.join(dir, "src", "secret.ts") }, next)
       const read = items.find((item) => item.permission === "read")
-      expect(read).toBeDefined()
-      expect(read!.patterns).toEqual([path.join("src", "secret.ts")])
+      expect(read?.patterns).toEqual([path.join("src", "secret.ts")])
     }),
   )
 
@@ -209,8 +206,7 @@ describe("tool.read external_directory permission", () => {
 
       yield* exec(dir, { filePath: path.join(outer, "external") }, next)
       const ext = items.find((item) => item.permission === "external_directory")
-      expect(ext).toBeDefined()
-      expect(ext!.patterns).toContain(glob(path.join(outer, "external", "*")))
+      expect(ext?.patterns).toContain(glob(path.join(outer, "external", "*")))
     }),
   )
 
@@ -509,7 +505,6 @@ describe("tool.read truncation", () => {
 
       const result = yield* exec(dir, { filePath: path.join(dir, "image.png") })
       expect(result.metadata.truncated).toBe(false)
-      expect(result.attachments).toBeDefined()
       expect(result.attachments?.length).toBe(1)
       expect(result.attachments?.[0]).not.toHaveProperty("id")
       expect(result.attachments?.[0]).not.toHaveProperty("sessionID")
@@ -534,7 +529,6 @@ describe("tool.read truncation", () => {
     Effect.gen(function* () {
       const result = yield* exec(FIXTURES_DIR, { filePath: path.join(FIXTURES_DIR, "large-image.png") })
       expect(result.metadata.truncated).toBe(false)
-      expect(result.attachments).toBeDefined()
       expect(result.attachments?.length).toBe(1)
       expect(result.attachments?.[0].type).toBe("file")
       expect(result.attachments?.[0]).not.toHaveProperty("id")
@@ -646,7 +640,6 @@ describe("tool.read loaded instructions", () => {
       expect(result.output).toContain("test content")
       expect(result.output).toContain("system-reminder")
       expect(result.output).toContain("Test Instructions")
-      expect(result.metadata.loaded).toBeDefined()
       expect(result.metadata.loaded).toContain(path.join(dir, "subdir", "AGENTS.md"))
     }),
   )

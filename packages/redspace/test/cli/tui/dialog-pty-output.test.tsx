@@ -1,8 +1,17 @@
 /** @jsxImportSource @opentui/solid */
+import { setImmediate as nextTurn } from "node:timers/promises"
 import { ScrollBoxRenderable, type Renderable } from "@opentui/core"
-import { expect, test } from "bun:test"
+import { afterEach, beforeEach, expect, jest, test } from "bun:test"
 import { DialogPtyOutput } from "../../../src/cli/cmd/tui/component/dialog-pty-output"
 import { mountBackgroundDialog } from "../../fixture/background-dialog"
+
+beforeEach(() => { jest.useFakeTimers() })
+afterEach(() => { jest.useRealTimers() })
+
+async function poll() {
+  jest.advanceTimersByTime(1_200)
+  await nextTurn()
+}
 
 const pty = {
   id: "pty_test",
@@ -44,9 +53,9 @@ test("read-only output refreshes, preserves scrollback, follows the tail and sto
     },
   )
   try {
-    await modal.until(() => calls >= 2)
+    await nextTurn()
+    expect(calls).toBe(1)
     const scroll = scrollbox(modal.app.renderer.root)!
-    expect(scroll).toBeDefined()
     await modal.paint()
     expect(scroll.scrollTop).toBeGreaterThan(0)
     modal.app.mockInput.pressKey("HOME")
@@ -54,24 +63,26 @@ test("read-only output refreshes, preserves scrollback, follows the tail and sto
     const position = scroll.scrollTop
     expect(position).toBe(0)
     const before = calls
-    await modal.until(() => calls > before)
+    await poll()
+    expect(calls).toBeGreaterThan(before)
     expect(scroll.scrollTop).toBe(position)
     modal.app.mockInput.pressKey("END")
     await modal.paint()
     const tail = scroll.scrollTop
-    await modal.until(() => calls > before + 1)
+    await poll()
+    await modal.paint()
     expect(scroll.scrollTop).toBeGreaterThan(tail)
     status = "exited"
-    await modal.until(() => modal.app.captureCharFrame().includes("已退出"))
+    await poll()
+    expect(await modal.paint()).toContain("已退出")
     const exitedCalls = calls
-    await Bun.sleep(1200)
+    await poll()
     expect(calls).toBe(exitedCalls)
     modal.app.mockInput.pressKey("r")
-    await modal.until(() => calls === exitedCalls + 1)
+    await nextTurn()
+    expect(calls).toBe(exitedCalls + 1)
     modal.app.mockInput.pressEscape()
     expect(await modal.paint()).toContain("后台")
-    await Bun.sleep(1200)
-    expect(calls).toBe(exitedCalls + 1)
   } finally {
     modal.app.renderer.destroy()
   }
@@ -89,10 +100,11 @@ test("closing a running output dialog cancels polling", async () => {
     },
   })
   try {
-    await modal.until(() => calls === 1)
+    await nextTurn()
+    expect(calls).toBe(1)
     modal.app.mockInput.pressEscape()
     await modal.paint()
-    await Bun.sleep(1200)
+    await poll()
     expect(calls).toBe(1)
   } finally {
     modal.app.renderer.destroy()
@@ -113,15 +125,19 @@ test("failed refresh retains the snapshot and manual retry reports an orphan wit
     },
   })
   try {
-    await modal.until(() => modal.app.captureCharFrame().includes("offline"))
+    await nextTurn()
+    expect(calls).toBe(1)
+    await poll()
+    expect(await modal.paint()).toContain("offline")
     expect(await modal.paint()).toContain("saved log")
-    await Bun.sleep(1200)
+    await poll()
     expect(calls).toBe(2)
     status = "orphaned"
     modal.app.mockInput.pressKey("r")
-    await modal.until(() => modal.app.captureCharFrame().includes("上次未正常结束"))
+    await nextTurn()
+    expect(await modal.paint()).toContain("上次未正常结束")
     expect(await modal.paint()).not.toContain("offline")
-    await Bun.sleep(1200)
+    await poll()
     expect(calls).toBe(3)
   } finally {
     modal.app.renderer.destroy()

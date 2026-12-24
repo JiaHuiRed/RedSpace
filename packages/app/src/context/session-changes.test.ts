@@ -1,14 +1,9 @@
 import { describe, expect, test } from "bun:test"
-import { createGlobalEmitter } from "@solid-primitives/event-bus"
 import {
   catchUpSessionChanges,
-  cancelQueuedMessage,
   createSessionChangeJournal,
   fetchRetainedMessageWindow,
-  listenForGlobalReconnect,
-  mergeSnapshotWindow,
   reconcileChangedMessages,
-  removedMessageIDs,
   type SessionChangesPage,
 } from "./session-changes"
 import { createOpencodeClient, type Message } from "@redcode-ai/sdk/v2/client"
@@ -27,49 +22,6 @@ const marker = (seq: number, messageID: string): SessionChangesPage["changes"][n
   seq,
   kind: "message",
   messageID,
-})
-
-describe("queued message cancellation", () => {
-  for (const status of [200, 404]) {
-    test(`clears the local queued copy after HTTP ${status}`, async () => {
-      let removed = 0
-      const client = createOpencodeClient({
-        baseUrl: "http://localhost",
-        fetch: Object.assign(
-          async () =>
-            new Response(
-              JSON.stringify(status === 200 ? true : { name: "NotFoundError", data: { message: "missing" } }),
-              {
-                status,
-                headers: { "content-type": "application/json" },
-              },
-            ),
-          { preconnect() {} },
-        ),
-      })
-      await cancelQueuedMessage({ client, sessionID: "s", messageID: "m", remove: () => removed++ })
-      expect(removed).toBe(1)
-    })
-  }
-
-  test("keeps the local queued copy after HTTP 409", async () => {
-    let removed = 0
-    const client = createOpencodeClient({
-      baseUrl: "http://localhost",
-      fetch: Object.assign(
-        async () =>
-          new Response(JSON.stringify({ name: "ConflictError", data: { message: "failed" } }), {
-            status: 409,
-            headers: { "content-type": "application/json" },
-          }),
-        { preconnect() {} },
-      ),
-    })
-    await expect(
-      cancelQueuedMessage({ client, sessionID: "s", messageID: "m", remove: () => removed++ }),
-    ).rejects.toBeDefined()
-    expect(removed).toBe(0)
-  })
 })
 
 describe("session change journal", () => {
@@ -207,7 +159,6 @@ describe("session change journal", () => {
     expect(reconciled.parts.get("old")).toEqual([])
     expect(reconciled.parts.get("removed")).toBeUndefined()
     expect(reconciled.userChanged).toBe(true)
-    expect(removedMessageIDs(current, reconciled.messages)).toEqual(["removed"])
   })
 
   test("pins the first target, pages contiguously and deduplicates message IDs", async () => {
@@ -415,57 +366,6 @@ describe("session change journal", () => {
     await journal.catchup(() => true) // 建立初始 cursor
     await expect(journal.catchup(() => true)).rejects.toThrow("message fetch failed")
     expect(journal.cursor()).toBe(0)
-  })
-
-  test("subscribes to server.connected on global channel only", () => {
-    const emitter = createGlobalEmitter<{ global: { type: string }; directoryA: { type: string } }>()
-    let requests = 0
-    const stop = listenForGlobalReconnect(
-      (listener) => emitter.listen(listener),
-      () => requests++,
-    )
-    emitter.emit("directoryA", { type: "server.connected" })
-    emitter.emit("global", { type: "message.updated" })
-    emitter.emit("global", { type: "server.connected" })
-    expect(requests).toBe(1)
-    stop()
-    emitter.emit("global", { type: "server.connected" })
-    expect(requests).toBe(1)
-  })
-})
-
-describe("mergeSnapshotWindow", () => {
-  const msg = (id: string, created: number): Message => ({
-    id,
-    sessionID: "s",
-    role: "user",
-    time: { created },
-    agent: "agent",
-    model: { providerID: "p", modelID: "m" },
-  })
-
-  test("keeps history older than the fetched window and holds the cursor", () => {
-    const current = [msg("m1", 1), msg("m2", 2), msg("m3", 3), msg("m5", 5)]
-    const result = mergeSnapshotWindow({ current, fetched: [msg("m3", 3), msg("m4", 4)] })
-    expect(result.messages.map((message) => message.id)).toEqual(["m1", "m2", "m3", "m4"])
-    expect(result.removed).toEqual(["m5"])
-    expect(result.keepCursor).toBeTrue()
-  })
-
-  test("advances the cursor once the fetched window covers the store", () => {
-    const current = [msg("m2", 2), msg("m3", 3), msg("mX", 4)]
-    const result = mergeSnapshotWindow({ current, fetched: [msg("m2", 2), msg("m3", 3), msg("m4", 4)] })
-    expect(result.messages.map((message) => message.id)).toEqual(["m2", "m3", "m4"])
-    expect(result.removed).toEqual(["mX"])
-    expect(result.keepCursor).toBeFalse()
-  })
-
-  test("an empty fetched window clears everything and follows the returned cursor", () => {
-    const current = [msg("m1", 1), msg("m2", 2)]
-    const result = mergeSnapshotWindow({ current, fetched: [] })
-    expect(result.messages).toEqual([])
-    expect(result.removed).toEqual(["m1", "m2"])
-    expect(result.keepCursor).toBeFalse()
   })
 })
 

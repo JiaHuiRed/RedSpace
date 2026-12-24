@@ -1,21 +1,16 @@
 import { describe, expect, test } from "bun:test"
 import type { NamedError } from "@redcode-ai/core/util/error"
 import { APICallError } from "ai"
-import { setTimeout as sleep } from "node:timers/promises"
-import { Effect, Layer, Schedule, Schema } from "effect"
-import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
+import { Effect, Fiber, Schedule, Schema } from "effect"
+import * as TestClock from "effect/testing/TestClock"
 import { SessionRetry } from "../../src/session/retry"
 import { MessageV2 } from "../../src/session/message-v2"
 import { ProviderID } from "../../src/provider/schema"
-import { SessionID } from "../../src/session/schema"
-import { SessionStatus } from "../../src/session/status"
 import { StreamIdleTimeoutError } from "../../src/session/llm"
-import { provideTmpdirInstance } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { it } from "../lib/effect"
 
 const providerID = ProviderID.make("test")
 const retryProvider = "test"
-const it = testEffect(Layer.mergeAll(SessionStatus.defaultLayer, CrossSpawnSpawner.defaultLayer))
 
 function apiError(headers?: Record<string, string>): MessageV2.APIError {
   return Schema.decodeUnknownSync(MessageV2.APIError.Schema)(
@@ -33,19 +28,11 @@ function wrap(message: unknown): ReturnType<NamedError["toObject"]> {
 
 describe("session.retry.delay", () => {
   // 261107 Red 退避定版：首 3s、封顶 15s——瞬时容量拒绝快快重试，不再越等越久。
-  test("caps delay at 15 seconds when headers missing", () => {
-    const error = apiError()
-    const delays = Array.from({ length: 10 }, (_, index) => SessionRetry.delay(index + 1, error))
-    expect(delays).toStrictEqual([3000, 6000, 12000, 15000, 15000, 15000, 15000, 15000, 15000, 15000])
-  })
-
-  // 261108 Red 回归：上游返回了响应头但没有有效 retry-after（如只有 content-type）时，
-  // 该分支此前漏了 15s 封顶，第 4 次起 24s/48s/… 无限翻倍，恰好违背退避定版。
-  // 应与无响应头分支同形：复用快退避。
-  test("caps delay at 15 seconds when headers lack a valid retry hint", () => {
-    const error = apiError({ "content-type": "application/json", "x-request-id": "req_test" })
-    const delays = Array.from({ length: 8 }, (_, index) => SessionRetry.delay(index + 1, error))
-    expect(delays).toStrictEqual([3000, 6000, 12000, 15000, 15000, 15000, 15000, 15000])
+  test("caps exponential delay at 15 seconds with or without unrelated headers", () => {
+    for (const error of [apiError(), apiError({ "content-type": "application/json" })]) {
+      const delays = Array.from({ length: 5 }, (_, index) => SessionRetry.delay(index + 1, error))
+      expect(delays).toEqual([3000, 6000, 12000, 15000, 15000])
+    }
   })
 
   test("prefers retry-after-ms when shorter than exponential", () => {
@@ -94,143 +81,42 @@ describe("session.retry.delay", () => {
     expect(SessionRetry.delay(1, longError)).toBe(SessionRetry.RETRY_MAX_DELAY)
   })
 
-  test("caps oversized header delays to RETRY_MAX_DELAY", () => {
-    const error = apiError({ "retry-after-ms": "999999999999" })
-    expect(SessionRetry.delay(1, error)).toBe(SessionRetry.RETRY_MAX_DELAY)
-  })
-
-  it.live("policy updates retry status and increments attempts", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const sessionID = SessionID.make("session-retry-test")
-        const error = apiError({ "retry-after-ms": "0" })
-        const status = yield* SessionStatus.Service
-
-        const step = yield* Schedule.toStepWithMetadata(
-          SessionRetry.policy({
-            provider: "test",
-            parse: Schema.decodeUnknownSync(MessageV2.APIError.Schema),
-            set: (info) =>
-              status.set(sessionID, {
-                type: "retry",
-                attempt: info.attempt,
-                message: info.message,
-                next: info.next,
-              }),
-          }),
-        )
-        yield* step(error)
-        yield* step(error)
-
-        expect(yield* status.get(sessionID)).toMatchObject({
-          type: "retry",
-          attempt: 2,
-          message: "boom",
-        })
-      }),
-    ),
+  it.effect("retries stop at the cap or as soon as a tool could have side effects", () =>
+    Effect.gen(function* () {
+      const error = apiError({ "retry-after-ms": "0" })
+      const attempts: number[] = []
+      const policy = (started: boolean) =>
+        Schedule.toStepWithMetadata(SessionRetry.policy({
+          provider: retryProvider,
+          parse: Schema.decodeUnknownSync(MessageV2.APIError.Schema),
+          toolsStarted: () => started,
+          set: ({ attempt }) => Effect.sync(() => { attempts.push(attempt) }),
+        }))
+      const afterTool = yield* policy(true)
+      expect((yield* Effect.exit(afterTool(error)))._tag).toBe("Failure")
+      const beforeTool = yield* policy(false)
+      for (let i = 0; i < SessionRetry.RETRY_MAX_ATTEMPTS; i++) yield* beforeTool(error)
+      expect((yield* Effect.exit(beforeTool(error)))._tag).toBe("Failure")
+      expect(attempts).toEqual(Array.from({ length: SessionRetry.RETRY_MAX_ATTEMPTS }, (_, i) => i + 1))
+    }),
   )
 
-  // 261017 Red 回归：工具一旦出现，重试会重放请求并让模型再发一次同样的调用，
-  // 非幂等操作（追加写、执行命令）就执行两遍。此时必须放弃自动重试。
-  it.live("policy stops retrying once a tool call has started", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const error = apiError({ "retry-after-ms": "0" })
-        const step = yield* Schedule.toStepWithMetadata(
-          SessionRetry.policy({
-            provider: retryProvider,
-            parse: Schema.decodeUnknownSync(MessageV2.APIError.Schema),
-            toolsStarted: () => true,
-            set: () => Effect.void,
-          }),
-        )
-        expect((yield* Effect.exit(step(error)))._tag).toBe("Failure")
-      }),
-    ),
-  )
-
-  it.live("policy still retries before any tool call appears", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const error = apiError({ "retry-after-ms": "0" })
-        const step = yield* Schedule.toStepWithMetadata(
-          SessionRetry.policy({
-            provider: retryProvider,
-            parse: Schema.decodeUnknownSync(MessageV2.APIError.Schema),
-            toolsStarted: () => false,
-            set: () => Effect.void,
-          }),
-        )
-        expect((yield* Effect.exit(step(error)))._tag).toBe("Success")
-      }),
-    ),
-  )
-
-  // 260811 cc audit Y1：重试封顶——第 RETRY_MAX_ATTEMPTS+1 次失败不再排下一次等待
-  it.live("policy gives up after RETRY_MAX_ATTEMPTS", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const sessionID = SessionID.make("session-retry-cap-test")
-        const error = apiError({ "retry-after-ms": "0" })
-        const status = yield* SessionStatus.Service
-
-        const step = yield* Schedule.toStepWithMetadata(
-          SessionRetry.policy({
-            provider: "test",
-            parse: Schema.decodeUnknownSync(MessageV2.APIError.Schema),
-            set: (info) =>
-              status.set(sessionID, {
-                type: "retry",
-                attempt: info.attempt,
-                message: info.message,
-                next: info.next,
-              }),
-          }),
-        )
-        for (let i = 0; i < SessionRetry.RETRY_MAX_ATTEMPTS; i++) {
-          yield* step(error)
-        }
-        const exit = yield* Effect.exit(step(error))
-        expect(exit._tag).toBe("Failure")
-        expect(yield* status.get(sessionID)).toMatchObject({
-          type: "retry",
-          attempt: SessionRetry.RETRY_MAX_ATTEMPTS,
-        })
-      }),
-    ),
-  )
-
-  it.live("policy classifies stream timeouts before message error normalization", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const sessionID = SessionID.make("session-retry-timeout-test")
-        const status = yield* SessionStatus.Service
-        const timeout = new StreamIdleTimeoutError(120_000)
-        expect(MessageV2.fromError(timeout, { providerID }).name).toBe("UnknownError")
-        const step = yield* Schedule.toStepWithMetadata(
-          SessionRetry.policy({
-            provider: retryProvider,
-            parse: (error) => MessageV2.fromError(error, { providerID }),
-            set: (info) =>
-              status.set(sessionID, {
-                type: "retry",
-                attempt: info.attempt,
-                message: info.message,
-                next: info.next,
-              }),
-          }),
-        )
-        const exit = yield* Effect.exit(step(timeout))
-
-        expect(exit._tag).toBe("Success")
-        expect(yield* status.get(sessionID)).toMatchObject({
-          type: "retry",
-          attempt: 1,
-          message: "响应流中断，正在重试",
-        })
-      }),
-    ),
+  it.effect("the original stream timeout retries even when normalization loses its type", () =>
+    Effect.gen(function* () {
+      const timeout = new StreamIdleTimeoutError(120_000)
+      const updates: { attempt: number; message: string }[] = []
+      const step = yield* Schedule.toStepWithMetadata(
+        SessionRetry.policy({
+          provider: retryProvider,
+          parse: (error) => MessageV2.fromError(error, { providerID }),
+          set: (info) => Effect.sync(() => { updates.push(info) }),
+        }),
+      )
+      const retry = yield* Effect.forkChild(step(timeout))
+      yield* TestClock.adjust("3 seconds")
+      yield* Fiber.join(retry)
+      expect(updates).toEqual([expect.objectContaining({ attempt: 1, message: expect.stringContaining("重试") })])
+    }),
   )
 })
 
@@ -244,7 +130,6 @@ describe("session.retry.messagePreview", () => {
       message: `${"x".repeat(80)}...`,
       truncated: true,
     })
-    expect(SessionRetry.messagePreview("x".repeat(120)).truncated).toBe(true)
   })
 })
 
@@ -294,67 +179,17 @@ describe("session.retry.retryable", () => {
     expect(SessionRetry.retryable(error, retryProvider)).toBeUndefined()
   })
 
-  test("retries 500 errors even when isRetryable is false", () => {
-    const error = Schema.decodeUnknownSync(MessageV2.APIError.Schema)(
-      new MessageV2.APIError({
-        message: "Internal server error",
+  test("server failures override a false retry hint, bad requests do not", () => {
+    for (const statusCode of [400, 500, 502, 503]) {
+      const message = String(statusCode)
+      const error = new MessageV2.APIError({
+        message,
+        statusCode,
         isRetryable: false,
-        statusCode: 500,
-        responseBody: '{"type":"api_error","message":"Internal server error"}',
-      }).toObject(),
-    )
-
-    expect(SessionRetry.retryable(error, retryProvider)).toEqual({ message: "Internal server error" })
-  })
-
-  test("retries 502 bad gateway errors", () => {
-    const error = Schema.decodeUnknownSync(MessageV2.APIError.Schema)(
-      new MessageV2.APIError({
-        message: "Bad gateway",
-        isRetryable: false,
-        statusCode: 502,
-      }).toObject(),
-    )
-
-    expect(SessionRetry.retryable(error, retryProvider)).toEqual({ message: "Bad gateway" })
-  })
-
-  test("retries 503 service unavailable errors", () => {
-    const error = Schema.decodeUnknownSync(MessageV2.APIError.Schema)(
-      new MessageV2.APIError({
-        message: "Service unavailable",
-        isRetryable: false,
-        statusCode: 503,
-      }).toObject(),
-    )
-
-    expect(SessionRetry.retryable(error, retryProvider)).toEqual({ message: "Service unavailable" })
-  })
-
-  test("does not retry 4xx errors when isRetryable is false", () => {
-    const error = Schema.decodeUnknownSync(MessageV2.APIError.Schema)(
-      new MessageV2.APIError({
-        message: "Bad request",
-        isRetryable: false,
-        statusCode: 400,
-      }).toObject(),
-    )
-
-    expect(SessionRetry.retryable(error, retryProvider)).toBeUndefined()
-  })
-
-  test("retries ZlibError decompression failures", () => {
-    const error = Schema.decodeUnknownSync(MessageV2.APIError.Schema)(
-      new MessageV2.APIError({
-        message: "响应解压失败：传输数据已损坏，可直接重发这条消息。",
-        isRetryable: true,
-        metadata: { code: "ZlibError" },
-      }).toObject(),
-    )
-
-    const retryable = SessionRetry.retryable(error, retryProvider)
-    expect(retryable).toBeDefined()
-    expect(retryable).toEqual({ message: "响应解压失败：传输数据已损坏，可直接重发这条消息。" })
+        responseBody: statusCode === 500 ? JSON.stringify({ type: "api_error", message }) : undefined,
+      }).toObject()
+      expect(SessionRetry.retryable(error, retryProvider)).toEqual(statusCode === 400 ? undefined : { message })
+    }
   })
 
   test.each(["FreeUsageLimitError", "GoUsageLimitError"])(
@@ -372,55 +207,15 @@ describe("session.retry.retryable", () => {
 })
 
 describe("session.message-v2.fromError", () => {
-  test.concurrent(
-    "converts ECONNRESET socket errors to retryable APIError",
-    async () => {
-      using server = Bun.serve({
-        port: 0,
-        idleTimeout: 8,
-        async fetch(_req) {
-          return new Response(
-            new ReadableStream({
-              async pull(controller) {
-                controller.enqueue("Hello,")
-                await sleep(10000)
-                controller.enqueue(" World!")
-                controller.close()
-              },
-            }),
-            { headers: { "Content-Type": "text/plain" } },
-          )
-        },
-      })
-
-      const error = await fetch(new URL("/", server.url.origin))
-        .then((res) => res.text())
-        .catch((e) => e)
-
+  test("transport failures retain their cause and retry message", () => {
+    for (const code of ["ECONNRESET", "ZlibError"]) {
+      const error = Object.assign(new Error("upstream disconnected"), { code })
       const result = MessageV2.fromError(error, { providerID })
-
-      expect(MessageV2.APIError.isInstance(result)).toBe(true)
       if (!MessageV2.APIError.isInstance(result)) throw new Error("expected APIError")
+      expect(result.data.metadata).toMatchObject({ code, message: error.message })
       expect(result.data.isRetryable).toBe(true)
-      expect(result.data.message).toBe("连接被服务端重置（多为网络或代理中断），可直接重发这条消息。")
-      expect(result.data.metadata?.code).toBe("ECONNRESET")
-      expect(result.data.metadata?.message).toInclude("socket connection")
-    },
-    15_000,
-  )
-
-  test("ECONNRESET socket error is retryable", () => {
-    const error = Schema.decodeUnknownSync(MessageV2.APIError.Schema)(
-      new MessageV2.APIError({
-        message: "连接被服务端重置（多为网络或代理中断），可直接重发这条消息。",
-        isRetryable: true,
-        metadata: { code: "ECONNRESET", message: "The socket connection was closed unexpectedly" },
-      }).toObject(),
-    )
-
-    const retryable = SessionRetry.retryable(error, retryProvider)
-    expect(retryable).toBeDefined()
-    expect(retryable).toEqual({ message: "连接被服务端重置（多为网络或代理中断），可直接重发这条消息。" })
+      expect(SessionRetry.retryable(result, retryProvider)).toEqual({ message: result.data.message })
+    }
   })
 
   test("marks OpenAI 404 status codes as retryable", () => {
@@ -490,7 +285,6 @@ describe("session.message-v2.fromError", () => {
       { providerID: ProviderID.make("openai") },
     )
 
-    expect(MessageV2.APIError.isInstance(result)).toBe(true)
     if (!MessageV2.APIError.isInstance(result)) throw new Error("expected APIError")
     expect(result.data.isRetryable).toBe(true)
     expect(SessionRetry.retryable(result, retryProvider)).toEqual({

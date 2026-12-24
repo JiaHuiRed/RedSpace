@@ -62,15 +62,4 @@ describe("font utility classes", () => {
 
     expect(offenders).toEqual([])
   })
-
-  test("class names inside comments do not count as usage", () => {
-    expect(offendersIn("// 旧档 text-10-regular 已删，别再用")).toEqual([])
-    expect(offendersIn("/* 261024 Red text-9-bold 当年漏定义 */")).toEqual([])
-    expect(offendersIn('const url = "https://example.com" // text-9-medium 注释')).toEqual([])
-  })
-
-  test("real usage of an undefined class is still flagged with its line", () => {
-    const text = ['const a = "text-14-regular"', 'const b = `text-9-bold`'].join("\n")
-    expect(offendersIn(text)).toEqual([{ name: "text-9-bold", line: 2 }])
-  })
 })

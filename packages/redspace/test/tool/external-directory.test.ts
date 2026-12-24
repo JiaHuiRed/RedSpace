@@ -72,8 +72,7 @@ describe("tool.assertExternalDirectory", () => {
       yield* provideInstance(directory)(assertExternalDirectoryEffect(ctx, target))
 
       const req = requests.find((r) => r.permission === "external_directory")
-      expect(req).toBeDefined()
-      expect(req!.patterns).toEqual([expected])
+      expect(req?.patterns).toEqual([expected])
       expect(req!.always).toEqual([expected])
     }),
   )
@@ -89,8 +88,7 @@ describe("tool.assertExternalDirectory", () => {
       yield* provideInstance(directory)(assertExternalDirectoryEffect(ctx, target, { kind: "directory" }))
 
       const req = requests.find((r) => r.permission === "external_directory")
-      expect(req).toBeDefined()
-      expect(req!.patterns).toEqual([expected])
+      expect(req?.patterns).toEqual([expected])
       expect(req!.always).toEqual([expected])
     }),
   )
@@ -127,8 +125,7 @@ describe("tool.assertExternalDirectory", () => {
 
           const req = requests.find((r) => r.permission === "external_directory")
           const expected = glob(path.join(outerTmp, "*"))
-          expect(req).toBeDefined()
-          expect(req!.patterns).toEqual([expected])
+          expect(req?.patterns).toEqual([expected])
           expect(req!.always).toEqual([expected])
         }),
       { git: true },
@@ -148,8 +145,7 @@ describe("tool.assertExternalDirectory", () => {
 
           const req = requests.find((r) => r.permission === "external_directory")
           const expected = path.join(root, "*")
-          expect(req).toBeDefined()
-          expect(req!.patterns).toEqual([expected])
+          expect(req?.patterns).toEqual([expected])
           expect(req!.always).toEqual([expected])
         }),
       { git: true },

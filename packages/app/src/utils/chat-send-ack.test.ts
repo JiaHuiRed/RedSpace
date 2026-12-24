@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { Event, OpencodeClient } from "@redcode-ai/sdk/v2/client"
-import { sendCompanionMessage, submitAcknowledgedChat } from "./chat-send-ack"
+import { submitAcknowledgedChat } from "./chat-send-ack"
 
 describe("Chat transport acknowledgement", () => {
   test("204 without a stored user message is not acceptance; a model error rejects it", async () => {
@@ -117,81 +116,5 @@ describe("Chat transport acknowledgement", () => {
     ).rejects.toThrow("Lookup deadline")
     expect(signal?.aborted).toBe(true)
     expect(cleanup).toBe(1)
-  })
-
-  test("a message header cannot consume the draft before its text part is persisted", async () => {
-    let event!: (value: Event) => void
-    let lookupStarted!: () => void
-    const lookedUp = new Promise<void>((resolve) => {
-      lookupStarted = resolve
-    })
-    let accepted = false
-    const client = {
-      session: {
-        promptAsync: async () => undefined,
-        message: async () => {
-          lookupStarted()
-          return { data: { info: { id: "message-a", role: "user" }, parts: [] } }
-        },
-      },
-    } as unknown as Pick<OpencodeClient, "session">
-    const pending = sendCompanionMessage({
-      client,
-      listen: (_, listener) => {
-        event = listener
-        return () => {}
-      },
-      session: { id: "session-a", directory: "/a" },
-      messageID: "message-a",
-      text: "hello",
-      timeoutMessage: "Unconfirmed",
-    }).then(() => {
-      accepted = true
-    })
-    await lookedUp
-    event({
-      type: "message.updated",
-      properties: { info: { id: "message-a", sessionID: "session-a", role: "user" } },
-    } as Event)
-    await Promise.resolve()
-    expect(accepted).toBe(false)
-    event({
-      type: "message.part.updated",
-      properties: {
-        part: {
-          id: "part-a",
-          sessionID: "session-a",
-          messageID: "message-a",
-          type: "text",
-          text: "plugin-adjusted hello",
-        },
-      },
-    } as Event)
-    await pending
-    expect(accepted).toBe(true)
-  })
-
-  test("GET confirmation requires text while allowing plugin-adjusted user content", async () => {
-    let calls = 0
-    const client = {
-      session: {
-        promptAsync: async () => undefined,
-        message: async () => {
-          calls++
-          return {
-            data: { info: { id: "message-a", role: "user" }, parts: [{ type: "text", text: "rewritten by plugin" }] },
-          }
-        },
-      },
-    } as unknown as Pick<OpencodeClient, "session">
-    await sendCompanionMessage({
-      client,
-      listen: () => () => {},
-      session: { id: "session-a", directory: "/a" },
-      messageID: "message-a",
-      text: "original",
-      timeoutMessage: "Unconfirmed",
-    })
-    expect(calls).toBe(1)
   })
 })

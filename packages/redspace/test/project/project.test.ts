@@ -108,7 +108,6 @@ describe("Project.fromDirectory", () => {
 
       const { project } = yield* run((svc) => svc.fromDirectory(tmp))
 
-      expect(project).toBeDefined()
       // 260722 起，无根提交的 git 目录走按路径计算的 fallback id，不再共用 global sentinel。
       expect(project.id).toMatch(/^path-/)
       expect(project.vcs).toBe("git")
@@ -336,8 +335,6 @@ describe("Project.discover", () => {
       yield* run((svc) => svc.discover(project))
 
       const updated = Project.get(project.id)
-      expect(updated).toBeDefined()
-      expect(updated!.icon).toBeDefined()
       expect(updated!.icon?.url).toStartWith("data:")
       expect(updated!.icon?.url).toContain("base64")
       expect(updated!.icon?.color).toBeUndefined()
@@ -380,7 +377,6 @@ describe("Project.discover", () => {
       yield* run((svc) => svc.discover(updatedProject))
 
       const updated = Project.get(project.id)
-      expect(updated).toBeDefined()
       expect(updated!.icon?.override).toBe("data:image/png;base64,override")
       expect(updated!.icon?.url).toBeUndefined()
     }),
@@ -515,7 +511,6 @@ describe("Project.update", () => {
 
       yield* run((svc) => svc.update({ projectID: project.id, name: "Updated Name" }))
 
-      expect(eventPayload).not.toBeNull()
       expect(eventPayload.payload.type).toBe("project.updated")
       expect(eventPayload.payload.properties.name).toBe("Updated Name")
     }),
@@ -562,7 +557,6 @@ describe("Project.list and Project.get", () => {
       const { project } = yield* run((svc) => svc.fromDirectory(tmp))
 
       const found = Project.get(project.id)
-      expect(found).toBeDefined()
       expect(found!.id).toBe(project.id)
     }),
   )

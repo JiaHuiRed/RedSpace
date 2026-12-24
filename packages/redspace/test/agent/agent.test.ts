@@ -89,7 +89,6 @@ it.instance("legacy agent names resolve through the alias table", () =>
     }
     for (const [legacy, target] of Object.entries(expected)) {
       const agent = yield* load((svc) => svc.get(legacy))
-      expect(agent).toBeDefined()
       expect(agent?.name).toBe(target)
     }
     // 阴性对照：不在别名表里的名字仍然解析不到
@@ -138,7 +137,6 @@ it.instance(
 it.instance('legacy "build" resolves to redmind with the same default properties', () =>
   Effect.gen(function* () {
     const build = yield* load((svc) => svc.get("build"))
-    expect(build).toBeDefined()
     expect(build?.mode).toBe("primary")
     expect(build?.native).toBe(true)
     expect(evalPerm(build, "edit")).toBe("allow")
@@ -162,7 +160,6 @@ it.instance("plan agent denies edits except .redcode/plans/*", () =>
 it.instance("explore agent denies edit and write", () =>
   Effect.gen(function* () {
     const explore = yield* load((svc) => svc.get("explore"))
-    expect(explore).toBeDefined()
     expect(explore?.mode).toBe("subagent")
     expect(evalPerm(explore, "edit")).toBe("deny")
     expect(evalPerm(explore, "write")).toBe("deny")
@@ -224,10 +221,8 @@ it.instance("md-defined subagents carry their frontmatter", () =>
     const explore = yield* load((svc) => svc.get("explore"))
     const execute = yield* load((svc) => svc.get("execute"))
     for (const agent of [explore, execute]) {
-      expect(agent).toBeDefined()
       expect(agent?.mode).toBe("subagent")
       expect(agent?.native).toBe(true)
-      expect(agent?.prompt).toBeTruthy()
       expect(agent?.prompt?.startsWith("---")).toBe(false)
       expect(agent?.description).toBeTruthy()
     }
@@ -346,7 +341,6 @@ scout.instance(
 it.instance('legacy "general" resolves to execute, which still denies todo tools', () =>
   Effect.gen(function* () {
     const general = yield* load((svc) => svc.get("general"))
-    expect(general).toBeDefined()
     expect(general?.mode).toBe("subagent")
     expect(general?.hidden).toBeUndefined()
     expect(evalPerm(general, "todowrite")).toBe("deny")
@@ -419,7 +413,6 @@ it.instance(
 it.instance("compaction agent denies all permissions", () =>
   Effect.gen(function* () {
     const compaction = yield* load((svc) => svc.get("compaction"))
-    expect(compaction).toBeDefined()
     expect(compaction?.hidden).toBe(true)
     expect(evalPerm(compaction, "bash")).toBe("deny")
     expect(evalPerm(compaction, "edit")).toBe("deny")
@@ -432,7 +425,6 @@ it.instance(
   () =>
     Effect.gen(function* () {
       const custom = yield* load((svc) => svc.get("my_custom_agent"))
-      expect(custom).toBeDefined()
       expect(String(custom?.model?.providerID)).toBe("openai")
       expect(String(custom?.model?.modelID)).toBe("gpt-4")
       expect(custom?.description).toBe("My custom agent")
@@ -455,7 +447,6 @@ it.instance(
   () =>
     Effect.gen(function* () {
       const build = yield* load((svc) => svc.get("build"))
-      expect(build).toBeDefined()
       expect(String(build?.model?.providerID)).toBe("anthropic")
       expect(String(build?.model?.modelID)).toBe("claude-3")
       expect(build?.description).toBe("Custom build agent")
