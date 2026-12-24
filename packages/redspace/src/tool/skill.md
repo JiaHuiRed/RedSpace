@@ -1,1 +1,1 @@
-Load a skill explicitly requested by the user, or one whose workflow is needed for the task. Choose its exact name from `available_skills` and read its instructions and relevant bundled resources. Reuse already-loaded instructions. A typo fix or quick lookup alone does not require a skill. Returns a `<skill_content name="...">` block with the loaded content.
+Load a skill by its exact name. Follow the returned `<skill_content>` and relevant bundled references. Reuse already-loaded instructions. A typo fix or quick lookup alone needs no skill.

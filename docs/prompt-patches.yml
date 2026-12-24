@@ -33,6 +33,24 @@ patches:
       261223 改写成场景化措辞：定义/入口/用法先用 RCI，已知路径 read，字面量 fff/grep。
       三工具加 read/edit 全可见时 382 字节，仍在 384 字节上限内；出站测试复核可见性裁剪。
 
+  - id: default-outcomes
+    file: packages/redspace/src/session/prompt/default.md
+    anchor: 'match each requested outcome to the evidence in hand'
+    intent: 普通行动任务按请求补齐漏项，复用已有验证证据，纠正同一范围内的同类问题
+    review_after: 2027-03-01
+    status: >-
+      261224 仅替换原有交付、纠偏和委派段落。以多交付物、仅咨询、取消及同输入已通过为复核场景。
+      若出现无依据扩大范围、重复检查或交付模板化，优先收窄该句。离线检查只验证装配和工具边界。
+
+  - id: task-skill-routing
+    file: packages/redspace/src/session/system.ts
+    anchor: 'A keyword match alone is insufficient'
+    intent: 用户指名与实际工作流触发技能，避免同名关键词误触发
+    review_after: 2027-03-01
+    status: >-
+      261224 保留权限裁剪和名称兜底，去掉工具说明里重复的目录介绍。
+      复核直接指名、简单查找及同词异义，观察是否漏掉需要的技能。
+
   - id: default-tool-order
     file: packages/redspace/src/session/prompt/default.md
     anchor: 'serialize conflicting writes'
@@ -128,6 +146,7 @@ patches:
     intent: GPT 按问题复杂度调查、依据证据回应质疑，在授权范围内完成交付和验证
     review_after: 2027-03-01
     status: >-
+      261224 保留 GPT 对继续执行、实际前提和无诊断失败的专属提示。逐项补漏归公共基线。
       261221 保留验证失败复查与矛盾结果报告。去除重复的风险陈述要求，排查自行附加的前置条件后继续交付。复核 failed-check 和授权后继续。
       261212 区分询问理由、反证和偏好，复杂问题比较不同解释；去掉与 Soul 和 conversation.md 重叠的语气限制。
       GPT-6.3 Astra 在 failed-check 旧提示样本中核对输入后停在不支持的诊断命令；新提示下，

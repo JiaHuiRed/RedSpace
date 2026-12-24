@@ -521,21 +521,22 @@ const BACKGROUND_DESCRIPTION = [
 
 const Isolation = Schema.optional(Schema.Literal("worktree")).annotate({
   description:
-    'When set to "worktree", run the subagent in an isolated git worktree (separate working directory + branch). Only for parallel experimental branch work intended to be discarded: the isolated child cannot write to absolute paths in the parent workspace (by design), and its changes are not merged back — integration is the caller\'s job. Read-only agents such as explore reject isolation.',
+    "Separate Git worktree and branch for disposable experiments. No writes to parent paths or automatic merge. Omit for read-only work. The explore agent rejects isolation.",
 })
 
 const ModelTier = Schema.optional(Schema.Literals(["light", "strong"])).annotate({
   description: "For a fresh task with model tiers listed below: light for routine work, strong when deeper reasoning is needed.",
 })
 
+const ResumeID = Schema.optional(Schema.String).annotate({
+  description: "Resume a prior session with its context. Omit for new tasks. The explore agent cannot resume.",
+})
+
 const BaseParameters = Schema.Struct({
   description: Schema.String.annotate({ description: "A short (3-5 words) description of the task" }),
   prompt: Schema.String.annotate({ description: "The task for the agent to perform" }),
   subagent_type: Schema.String.annotate({ description: "The type of specialized agent to use for this task" }),
-  task_id: Schema.optional(Schema.String).annotate({
-    description:
-      "This should only be set if you mean to resume a previous task (you can pass a prior task_id and the task will continue the same subagent session as before instead of creating a fresh one)",
-  }),
+  task_id: ResumeID,
   command: Schema.optional(Schema.String).annotate({ description: "The command that triggered this task" }),
   isolation: Isolation,
   model_tier: ModelTier,
@@ -545,10 +546,7 @@ export const Parameters = Schema.Struct({
   description: Schema.String.annotate({ description: "A short (3-5 words) description of the task" }),
   prompt: Schema.String.annotate({ description: "The task for the agent to perform" }),
   subagent_type: Schema.String.annotate({ description: "The type of specialized agent to use for this task" }),
-  task_id: Schema.optional(Schema.String).annotate({
-    description:
-      "This should only be set if you mean to resume a previous task (you can pass a prior task_id and the task will continue the same subagent session as before instead of creating a fresh one)",
-  }),
+  task_id: ResumeID,
   command: Schema.optional(Schema.String).annotate({ description: "The command that triggered this task" }),
   background: Schema.optional(Schema.Boolean).annotate({
     description: "When true, launch the subagent in the background and return immediately",

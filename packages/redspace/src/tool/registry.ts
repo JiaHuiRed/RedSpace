@@ -558,13 +558,7 @@ export const layer = Layer.effect(
       if (!names || names === "No skills are currently available.") return names
       // 261128 Red 去掉与 skill.md 重复的分段介绍：完整描述已在 <available_skills>，这里只留
       // 名字来源与名字表（表尾截断时仍能给出全部合法值）。
-      return [
-        "Load a matching skill's full instructions and bundled-resource references.",
-        "",
-        "Each skill's full description is in the <available_skills> block of the system prompt — decide from there. The names below are the valid values for the name parameter:",
-        "",
-        names,
-      ].join("\n")
+      return ["Valid skill names (see <available_skills> for descriptions)", names].join("\n")
     })
 
     const describeTask = Effect.fn("ToolRegistry.describeTask")(function* (agent: Agent.Info) {

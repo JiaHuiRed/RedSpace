@@ -6,14 +6,13 @@ import DESCRIPTION from "./git.md" with { type: "text" }
 
 export const Parameters = Schema.Struct({
   operation: Schema.Literals(["status", "diff", "log", "show", "branch", "stash_list"]).annotate({
-    description:
-      "Which git operation to run: status (working tree), diff (vs ref), log (history), show (file at ref), branch (current), stash_list (stashes)",
+    description: "Use show for commits or files and branch for current and default branches.",
   }),
   ref: Schema.optional(Schema.String).annotate({
     description: "Reference for diff/show (default: HEAD). Examples: HEAD, main, dev, HEAD~3",
   }),
   path: Schema.optional(Schema.String).annotate({
-    description: "File path for show/diff operations. Relative to repository root.",
+    description: "Repository-relative file for show only. Omit to see the commit. Diff ignores this field.",
   }),
   maxCount: Schema.optional(Schema.Number).annotate({
     description: "Max log entries to return (default: 10, max: 100)",

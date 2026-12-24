@@ -172,7 +172,7 @@ export const layer = Layer.effect(
         // if the first tool call creates or removes files matching a skill's paths.
         const skills = [
           "Skills provide specialized instructions and workflows for specific tasks.",
-          "Use the skill tool to load a skill when a task matches its description.",
+          "Load a skill the user requests or whose workflow the task requires. A keyword match alone is insufficient.",
           // the agents seem to ingest the information about skills a bit better if we present a more verbose
           // version of them here and a less verbose version in tool description, rather than vice versa.
           Skill.fmt(list, { verbose: true, projectRoot: ctx.project.vcs === "git" ? ctx.worktree : ctx.directory }),
