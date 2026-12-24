@@ -9,12 +9,17 @@ import { ModelID, ProviderID } from "@/provider/schema"
 import { Goal } from "@/session/goal"
 import { GoalContinuation } from "@/session/goal-continuation"
 import { MessageV2 } from "@/session/message-v2"
+import { SessionRunState } from "@/session/run-state"
 import { SessionPrompt } from "@/session/prompt"
 import { SessionReminders } from "@/session/reminders"
 import { MessageID, PartID, SessionID } from "@/session/schema"
 import { Session } from "@/session/session"
 import { testEffect } from "../lib/effect"
 
+const runs = Layer.mock(SessionRunState.Service, {
+  exits: Effect.succeed(Stream.never),
+  isBusy: () => Effect.succeed(false),
+})
 const it = testEffect(Layer.empty)
 const sessionID = SessionID.make("ses_turn_consumers")
 const session = { id: sessionID, agent: "redmind" } as Session.Info
@@ -80,7 +85,8 @@ it.live("goal continuation and budget wrap-up both yield to cancellations and un
       const layer = GoalContinuation.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
-            Layer.mock(Bus.Service, { subscribe: () => Effect.succeed(Stream.never), publish: () => Effect.void }),
+            runs,
+            Layer.mock(Bus.Service, { publish: () => Effect.void }),
             Layer.mock(Config.Service, {
               get: () => Effect.succeed({ experimental: { goal_auto_continue: true } } as Config.Info),
             }),
@@ -118,13 +124,20 @@ it.live("goal continuation and budget wrap-up both yield to cancellations and un
           message("wait"),
         ]) {
           messages.push(last)
-          yield* service.maybeContinue(sessionID)
+          yield* service.maybeContinue({ sessionID, messageID: last.info.id, reason: "completed" })
           expect(prompts).toBe(0)
           expect(marks).toBe(0)
           messages.pop()
         }
-        messages.push(reply(task))
-        yield* service.maybeContinue(sessionID)
+        const finished = reply(task)
+        messages.push(finished)
+        const messageID = finished.info.id
+        for (const reason of ["verification_failed", "verification_blocked", "no_progress", "already_settled"] as const)
+          yield* service.maybeContinue({ sessionID, messageID, reason })
+        yield* service.maybeContinue({ sessionID, messageID: cancelled.info.id, reason: "completed" })
+        expect(prompts).toBe(0)
+        expect(marks).toBe(0)
+        yield* service.maybeContinue({ sessionID, messageID, reason: "completed" })
         expect(prompts).toBe(1)
         expect(marks).toBe(tokens === budget ? 1 : 0)
       }).pipe(Effect.provide(layer))
@@ -143,7 +156,8 @@ it.live("parent steering records do not pause goal continuation; real user input
     const layer = GoalContinuation.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
-          Layer.mock(Bus.Service, { subscribe: () => Effect.succeed(Stream.never), publish: () => Effect.void }),
+          runs,
+          Layer.mock(Bus.Service, { publish: () => Effect.void }),
           Layer.mock(Config.Service, {
             get: () => Effect.succeed({ experimental: { goal_auto_continue: true } } as Config.Info),
           }),
@@ -163,6 +177,7 @@ it.live("parent steering records do not pause goal continuation; real user input
             prompt: (input) =>
               Effect.sync(() => {
                 expect(JSON.stringify(input.parts)).toContain("<goal>original goal</goal>")
+                expect(input.parts).toMatchObject([{ synthetic: true, metadata: { goal_continuation: true } }])
                 expect(JSON.stringify(input.parts)).not.toMatch(/goal_(done|set|clear)/)
                 prompts++
                 const next = message("goal continuation")
@@ -176,17 +191,22 @@ it.live("parent steering records do not pause goal continuation; real user input
     )
     yield* Effect.gen(function* () {
       const continuation = yield* GoalContinuation.Service
-      yield* continuation.maybeContinue(sessionID)
+      const complete = () => continuation.maybeContinue({
+        sessionID,
+        messageID: messages.findLast((m) => m.info.role === "assistant")!.info.id,
+        reason: "completed",
+      })
+      yield* complete()
       expect(prompts).toBe(1)
       messages.push(reply(messages.at(-1)!))
       messages.push(message("user steered child", true))
       now += 31_000
-      yield* continuation.maybeContinue(sessionID)
+      yield* complete()
       expect(prompts).toBe(2)
       const later = message("new parent task")
       messages.push(later, reply(later))
       now += 31_000
-      yield* continuation.maybeContinue(sessionID)
+      yield* complete()
       expect(prompts).toBe(2)
     }).pipe(Effect.provide(layer))
   }),

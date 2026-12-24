@@ -711,6 +711,7 @@ export const layer = Layer.effect(
           return {
             id: tool.id,
             builtinExecution: s.execution.get(tool),
+            builtinEdit: (tool.id === "write" || tool.id === "edit" || tool.id === "apply_patch") && s.builtin.includes(tool),
             description: [
               output.description,
               tool.id === RunCodeTool.id ? runCodeSdk?.text : undefined,

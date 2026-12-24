@@ -7,6 +7,7 @@ import * as Log from "@redcode-ai/core/util/log"
 import { Config } from "@/config/config"
 import { Permission } from "@/permission"
 import type { SessionID } from "./schema"
+import { VerificationRepair } from "./verification-repair"
 import type { MessageV2 } from "./message-v2"
 
 // 261109 Karina RC-05 任务收尾的定向验证。
@@ -124,6 +125,7 @@ export function collectChanges(
   if (group.files.size === 0) return
   group.hash = patches.at(-1)?.hash ?? group.hash
   pending.set(key, group)
+  return new Set(fromTools.flatMap((file) => relative(file) ?? []))
 }
 
 export interface Interface {
@@ -133,6 +135,7 @@ export interface Interface {
     ruleset: Permission.Ruleset
     changed: readonly string[]
     hash?: string
+    only?: Check
     signal?: AbortSignal
   }) => Effect.Effect<Report>
   readonly render: (report: Report) => string
@@ -192,6 +195,7 @@ export const layer: Layer.Layer<
       ruleset: Permission.Ruleset
       changed: readonly string[]
       hash?: string
+      only?: Check
       signal?: AbortSignal
     }) {
       const settings = (yield* config.get()).verification
@@ -253,16 +257,20 @@ export const layer: Layer.Layer<
         seen.add(key)
         return true
       })
-      const selection = deduped.slice(0, maxChecks)
-      const truncated = deduped.slice(maxChecks)
+      const only = input.only
+      const selection = deduped.slice(0, maxChecks).filter((item) =>
+        !only || (item.name === only.name && item.command === only.command && displayCwd(input.worktree, item.cwd) === only.cwd),
+      )
+      const truncated = only ? [] : deduped.slice(maxChecks)
 
       if (selection.length === 0) {
         return {
           ...base,
           packages: dirs.map((dir) => displayCwd(input.worktree, dir)),
           status: "not_run" as const,
-          not_run_reason:
-            dirs.length === 0
+          not_run_reason: only
+            ? "failed command no longer selected"
+            : dirs.length === 0
               ? "no package.json found for the changed files"
               : `no verification script matched (auto: ${AUTO_SCRIPTS.join(", ")}; disabled: ${[...disabled].join(", ") || "none"})`,
           unrelated_change_warning: protectedHits,
@@ -339,8 +347,10 @@ export const layer: Layer.Layer<
             ? {}
             : {
                 reason: truncate(
-                  result.value.stderr.toString("utf8").trim() ||
-                    result.value.stdout.toString("utf8").trim() ||
+                  VerificationRepair.failureReason(
+                    result.value.stderr.toString("utf8").trim(),
+                    result.value.stdout.toString("utf8").trim(),
+                  ) ||
                     `exit ${result.value.exitCode}`,
                   MAX_REASON_CHARS,
                 ),

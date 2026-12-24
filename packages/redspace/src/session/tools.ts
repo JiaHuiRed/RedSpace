@@ -114,6 +114,7 @@ export async function dispatchNestedTool(
 
 export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   batch?: ToolBatch
+  repairPath?: string
   skillNames?: string
   recovery?: Recovery.Run
   agent: Agent.Info
@@ -132,6 +133,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   const tools: Record<string, AITool> = {}
   const records = new WeakMap<object, Recovery.Call>()
   const builtins = new WeakMap<object, Tool.BuiltinExecution>()
+  const edits = new WeakSet<object>()
+  let dispatched = false
   const run = yield* EffectBridge.make()
   const plugin = yield* Plugin.Service
   const permission = yield* Permission.Service
@@ -211,6 +214,13 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       Effect.suspend(() => {
         const signal = options.abortSignal
         signal?.throwIfAborted()
+        // Check the effective paths after hooks and patch expansion. Still require normal approval below.
+        if (input.repairPath) {
+          const files = req.metadata.files
+          if (req.permission !== "edit" || req.patterns.length !== 1 || req.patterns[0].replaceAll("\\", "/") !== input.repairPath ||
+              (name === "apply_patch" && (!Array.isArray(files) || files.length !== 1 || files[0]?.type !== "update")))
+            return Effect.die(new Error("Verification repair is limited to one in-place update of the diagnosed file"))
+        }
         const resume = pauseToolTiming(options)
         const approval = permission
           .ask(markMobileRead({
@@ -390,6 +400,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           inputSchema: jsonSchema(schema),
           execute,
         })
+    if (input.repairPath && "builtinEdit" in item && item.builtinEdit) edits.add(tools[item.id])
     if ("builtinExecution" in item && item.builtinExecution) builtins.set(tools[item.id], item.builtinExecution)
   }
 
@@ -863,10 +874,14 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   for (const [name, item] of Object.entries(tools)) {
     if (item.type !== "provider") item.strict ??= false
     const execute = item.execute
-    if (!execute || (!input.processor.guardToolCall && !input.batch)) continue
+    if (!execute || (!input.processor.guardToolCall && !input.batch && !input.repairPath)) continue
     const guard = input.processor.guardToolCall
     const execution = builtins.get(item)
     const wrapped = async (args: unknown, original: ToolExecutionOptions<Record<string, unknown>>) => {
+      if (input.repairPath) {
+        if (dispatched || !edits.has(item)) throw new Error("Only one built-in edit is allowed during verification repair")
+        dispatched = true
+      }
       const batch = nestedBatches.get(original) ?? input.batch
       const options = batch ? { ...original } : original
       const call = input.recovery && Recovery.plan(input.recovery, input.processor.message.id, name, execution?.kind)

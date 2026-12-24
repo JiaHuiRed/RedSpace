@@ -56,6 +56,8 @@ import { Config } from "@/config/config"
 import { ConfigMarkdown } from "@/config/markdown"
 import { SessionSummary } from "./summary"
 import { SessionVerification } from "./verification"
+import { VerificationRepair } from "./verification-repair"
+import { Turn } from "./turn"
 import { NamedError } from "@redcode-ai/core/util/error"
 import { SessionProcessor } from "./processor"
 import { beginBabyTurn, type BabyObserver } from "./token-baby"
@@ -415,9 +417,9 @@ export const layer = Layer.effect(
 
     const reportVerification = Effect.fnUntraced(function* (input: {
       session: Session.Info
-      messageID: MessageID
       root: string
       changes: SessionVerification.Changes
+      only?: SessionVerification.Check
     }) {
       const sessionID = input.session.id
       const agent = yield* agents.get(input.changes.agent)
@@ -430,6 +432,7 @@ export const layer = Layer.effect(
         ruleset,
         changed: [...input.changes.files],
         hash: input.changes.hash,
+        only: input.only,
       })
       // 261109 Wonyoung 报告默认不作为可见正文（verification.notice），但日志必须
       // 无条件留一份：事后要能重建「这轮到底验了什么、为什么没跑」。
@@ -440,11 +443,19 @@ export const layer = Layer.effect(
         checks: report.checks.map((check) => `${check.name}:${check.status}`),
         not_run_reason: report.not_run_reason,
       })
+      return report
+    })
+
+    const showVerification = Effect.fnUntraced(function* (
+      sessionID: SessionID,
+      messageID: MessageID,
+      report: SessionVerification.Report,
+    ) {
       const notice = yield* verification.notice(report)
       if (notice) {
         yield* appendNotice({
           sessionID,
-          messageID: input.messageID,
+          messageID,
           text: notice,
           metadata: { verification: report },
         })
@@ -1582,6 +1593,16 @@ export const layer = Layer.effect(
       const slog = elog.with({ sessionID })
       let historyReader: ReturnType<typeof MessageV2.createHistoryReader> | undefined
       const pendingChecks = new Map<string, SessionVerification.Changes>()
+      const root = projectRoot(ctx)
+      let repair: VerificationRepair.Attempt | undefined
+      let eligible: MessageID | undefined
+      let exhaustedTools: MessageID | undefined
+      let end: Turn.StopReason
+      const flushRepair = Effect.fnUntraced(function* (messageID?: MessageID) {
+        if (!repair) return
+        yield* showVerification(sessionID, messageID ?? repair.messageID, repair.report)
+        repair = undefined
+      })
       let personalRecall: { userID: MessageID; text?: string } | undefined
       let structured: unknown
       let step = recovery?.step ?? 0
@@ -1629,6 +1650,7 @@ export const layer = Layer.effect(
       }
       const resetQueuedTurn = (messageID: MessageID) => {
         ownQueuedTurn(messageID)
+        eligible = undefined
         baby = undefined
         step = 0
         loopTracker.reset()
@@ -1654,7 +1676,10 @@ export const layer = Layer.effect(
         yield* slog.info("loop", { step })
 
         const scheduledCompaction = yield* state.runScheduledCompaction(sessionID)
-        if (scheduledCompaction === "stop") break
+        if (scheduledCompaction === "stop") {
+          end = "compaction"
+          break
+        }
         if (scheduledCompaction === "continue") {
           forceContinue = false
           step++
@@ -1741,6 +1766,10 @@ export const layer = Layer.effect(
           throw new Error("No user message found in stream. This should never happen.")
         }
 
+        if (repair && lastUser.id !== repair.userID) {
+          yield* flushRepair()
+          forceContinue = false
+        }
         const lastAssistantIndex = msgs.findLastIndex((msg) => msg.info.id === lastAssistant?.id)
         const lastAssistantMsg = msgs[lastAssistantIndex]
         // Some providers return "stop" even when the assistant message contains tool calls.
@@ -1778,7 +1807,10 @@ export const layer = Layer.effect(
             yield* sessions.updateMessage({ ...lastAssistant, error })
             yield* bus.publish(Session.Event.Error, { sessionID, error })
             const next = yield* sessions.claimQueuedMessage(sessionID)
-            if (!next) break
+            if (!next) {
+              end = "empty_response"
+              break
+            }
             resetQueuedTurn(next.id)
             continue
           }
@@ -1798,7 +1830,7 @@ export const layer = Layer.effect(
               attempt: emptyCount,
               model: lastUser.model.modelID,
             })
-          } else if (outputLoss && !outputLossRetried) {
+          } else if (outputLoss && !outputLossRetried && !repair) {
             // 261106 Red 冒号收尾可能是工具调用丢失，也可能是正常结束；只续跑一次。
             outputLossRetried = true
             loopRecoveryPrompt = OutputLoss.RECOVERY_PROMPT
@@ -1821,18 +1853,55 @@ export const layer = Layer.effect(
                 text: OutputLoss.notice(),
               })
             }
-            const delivered =
-              lastAssistant.parentID === lastUser.id &&
-              lastAssistant.finish === "stop" &&
-              lastAssistant.time.completed &&
-              !lastAssistant.error &&
-              !lastAssistant.summary &&
-              hasVisibleText &&
-              !outputLoss
-            if (delivered && ownership.commitment?.userID === lastUser.id) yield* settleCommitment(ownership, Date.now())
+            const delivered = lastAssistant.parentID === lastUser.id && Turn.completed(lastAssistant) &&
+              hasVisibleText && !outputLoss && lastAssistant.id !== exhaustedTools
             const freshSession = yield* sessions.get(sessionID).pipe(Effect.orDie)
-            if (delivered) baby?.finish(lastAssistant, freshSession.tokens)
             const lastUserMsg = msgs.findLast((msg) => msg.info.id === lastUser.id)
+            const ownChanges = pendingChecks.size === 0
+            const edited = !freshSession.parentID && step > 0 && !repair
+              ? SessionVerification.collectChanges(pendingChecks, root, lastUser, msgs)
+              : undefined
+            let next = yield* sessions.claimQueuedMessage(sessionID)
+            let reason = Turn.delivery({ step, exhaustedTools: lastAssistant.id === exhaustedTools, outputLoss: !!outputLoss, delivered })
+            if (repair) {
+              reason = VerificationRepair.reason(repair.report) ?? reason
+              yield* flushRepair(lastAssistant.id)
+            } else if (!next) {
+              for (const changes of pendingChecks.values()) {
+                const report = yield* reportVerification({ session: freshSession, root, changes }).pipe(
+                  Effect.catchDefect((cause) => Effect.sync(() => log.error("verification report failed", { cause }))),
+                )
+                if (!report) {
+                  reason = "verification_blocked"
+                  continue
+                }
+                const failure = VerificationRepair.reason(report)
+                if (failure) reason = failure
+                const target = delivered && ownChanges && edited && eligible === lastAssistant.id
+                  ? VerificationRepair.target(root, report, edited)
+                  : undefined
+                if (target) {
+                  const before = yield* VerificationRepair.fingerprint(root, target.file)
+                  next = yield* sessions.claimQueuedMessage(sessionID)
+                  if (before && !next) {
+                    repair = {
+                      userID: lastUser.id, messageID: lastAssistant.id, changes, report, target, before, phase: "fix",
+                    }
+                    break
+                  }
+                }
+                yield* showVerification(sessionID, lastAssistant.id, report)
+              }
+              pendingChecks.clear()
+              if (repair) {
+                eligible = undefined
+                forceContinue = true
+                yield* slog.info("turn.continue", { ...Turn.next("verification_repair"), step })
+                continue
+              }
+            }
+            if (delivered && ownership.commitment?.userID === lastUser.id) yield* settleCommitment(ownership, Date.now())
+            if (delivered) baby?.finish(lastAssistant, freshSession.tokens)
             yield* extractCommitments({
               session: freshSession,
               user: lastUser,
@@ -1850,23 +1919,11 @@ export const layer = Layer.effect(
               ),
               Effect.forkIn(scope),
             )
-            if (!freshSession.parentID) SessionVerification.collectChanges(pendingChecks, projectRoot(ctx), lastUser, msgs)
-            const next = yield* sessions.claimQueuedMessage(sessionID)
             if (next) {
               resetQueuedTurn(next.id)
               continue
             }
-            // Queue drain is the only check boundary. Never borrow a later agent's
-            // authority, or lose earlier edits when the last request is read-only.
-            for (const changes of pendingChecks.values()) {
-              yield* reportVerification({
-                session: freshSession,
-                messageID: lastAssistant.id,
-                root: projectRoot(ctx),
-                changes,
-              }).pipe(Effect.catchCause((cause) => Effect.sync(() => log.error("verification report failed", { cause }))))
-            }
-            yield* slog.info("exiting loop")
+            end = reason
             break
           }
         }
@@ -1963,7 +2020,10 @@ export const layer = Layer.effect(
             },
             nativeSpec.enabled,
           )
-          if (result === "stop") break
+          if (result === "stop") {
+            end = "compaction"
+            break
+          }
           continue
         }
 
@@ -2016,6 +2076,7 @@ export const layer = Layer.effect(
             resetQueuedTurn(next.id)
             continue
           }
+          end = "step_limit"
           break
         }
         if (nativeSpec.enabled) msgs = NativeRuntime.project(sessionID, msgs, nativeSpec, nativeBlocks)
@@ -2143,7 +2204,8 @@ export const layer = Layer.effect(
           })
           .pipe(Effect.onInterrupt(() => finalizeInterruptedAssistant))
 
-        const outcome: "break" | "continue" = yield* Effect.gen(function* () {
+        const attempt = repair
+        const outcome: Turn.Decision = yield* Effect.gen(function* () {
           const lastUserMsg = msgs.findLast((m) => isUserTurn(m.info, m.parts))
           const bypassAgentCheck = lastUserMsg?.parts.some((p) => p.type === "agent") ?? false
           const promptOps = yield* ops()
@@ -2157,6 +2219,7 @@ export const layer = Layer.effect(
 
           const tools = yield* SessionTools.resolve({
             batch,
+            repairPath: attempt ? path.relative(ctx.worktree, path.resolve(root, attempt.target.file)).replaceAll("\\", "/") : undefined,
             skillNames: catalog.skillNames,
             recovery: ownership.recovery,
             agent,
@@ -2708,7 +2771,13 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           const format = stepSettings.user.format ?? { type: "text" as const }
           // injection-registry: structured-output
           if (format.type === "json_schema") system.push(STRUCTURED_OUTPUT_SYSTEM_PROMPT)
-          const prefix = PrefixShape.capture(system, sortedTools)
+          // Keep the pinned definitions intact. Restrict only the two exceptional requests.
+          const offered = !attempt
+            ? sortedTools
+            : attempt.phase === "fix"
+              ? Struct.pick(sortedTools, VerificationRepair.tools)
+              : {}
+          const prefix = PrefixShape.capture(system, offered)
           // 260721 Red prefix shape diagnostic: detect system/tool change mid-session
           {
             const diag = PrefixShape.diagnose(prefix, sessionID, modelKey)
@@ -2776,6 +2845,10 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           // 同一任务跨过午夜还没有新 user 轮时，仅在已稳定的历史之后补当前日期。
           const today = new Date().toDateString()
           const overnight = new Date(stepSettings.user.time.created).toDateString() !== today
+          const feedback = attempt && VerificationRepair.feedback(attempt)
+          if (feedback) log.info("verification.feedback", {
+            sessionID, step, version: 1, phase: attempt?.phase, bytes: Buffer.byteLength(feedback), position: "requestTail",
+          })
           const requestTail: ModelMessage[] = [
             ...(overnight ? [{ role: "user" as const, content: `[System notice] Today's date: ${today}.` }] : []),
             ...(personalContext ? [{ role: "user" as const, content: personalContext }] : []),
@@ -2783,10 +2856,11 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             ...(ownership.recovery?.summary ? [{ role: "user" as const, content: ownership.recovery.summary }] : []),
             // 260710 Red loop recovery prompt 注入（跨 step 重复检测触发）
             ...(loopRecoveryPrompt ? [{ role: "user" as const, content: loopRecoveryPrompt }] : []),
+            ...(feedback ? [{ role: "user" as const, content: feedback }] : []),
             // 260814 Red stall nudge 注入已退役——repeat-tool-reminder 软层接管（见 runLoop 顶部注释）
             // 260731 Red 原本这里还有第三条注入：每步一条 <reasoning-language> 的 user turn。
             // 已撤除，原因见本文件上方「可见思考的语言/称呼约束注入已撤除」那段注释。
-            ...(isLastStep ? [{ role: "assistant" as const, content: MAX_STEPS }] : []),
+            ...(isLastStep && !attempt ? [{ role: "assistant" as const, content: MAX_STEPS }] : []),
           ]
           const outgoing: ModelMessage[] = [...stabilizedMsgs, ...requestTail]
           // 260820 cc 上下文构成快照，供 /session/:id/context-inspect 查看。与上面两个探针
@@ -2850,7 +2924,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 ? lastRealTokens + estimateModelMessages([...unreported, ...requestTail], model)
                 : estimateModelMessages(outgoing, model) +
                   Token.estimate(system.join("\n")) +
-                  Token.estimate(JSON.stringify(sortedTools))
+                  Token.estimate(JSON.stringify(offered))
             if (plannedTokens >= budget.triggerTokens) {
               // 261010 Red 在请求发出前处理新增输入/换小窗口，不等 provider 报溢出。
               nativeAttemptRevision = nativeRevision
@@ -2863,7 +2937,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 model: stepSettings.user.model,
                 auto: true,
               })
-              return "continue" as const
+              return Turn.next("compaction")
             }
           }
           const result = yield* handle.process(
@@ -2876,7 +2950,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               lastCompactionAt: nativeBlocks ? nativeBlocks.at(-1)?.committedAt ?? 0 : undefined,
               system,
               messages: outgoing,
-              tools: sortedTools,
+              tools: offered,
               model: stepSettings.model,
               toolChoice: format.type === "json_schema" ? "required" : undefined,
             },
@@ -2893,7 +2967,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 userSystem: stepSettings.user.system,
                 userTools: stepSettings.user.tools,
                 system,
-                tools: sortedTools,
+                tools: offered,
               })
               if (ownedQueuedMessageID) {
                 const messageID = ownedQueuedMessageID
@@ -2948,7 +3022,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             }).toObject()
             yield* sessions.updateMessage(handle.message)
             yield* bus.publish(Session.Event.Error, { sessionID, error: handle.message.error })
-            return "break" as const
+            return Turn.stop("tool_failure")
           }
 
           // 261113 Red 流内 n-gram 重复命中（正文或 reasoning 通道）：可见说明已由 processor 写进
@@ -2962,14 +3036,14 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             }).toObject()
             yield* sessions.updateMessage(handle.message)
             yield* bus.publish(Session.Event.Error, { sessionID, error: handle.message.error })
-            return "break" as const
+            return Turn.stop("repeat_loop")
           }
 
           if (structured !== undefined) {
             handle.message.structured = structured
             handle.message.finish = handle.message.finish ?? "stop"
             yield* sessions.updateMessage(handle.message)
-            return "break" as const
+            return Turn.stop("structured")
           }
 
           const finished = handle.message.finish && !["tool-calls", "unknown"].includes(handle.message.finish)
@@ -2982,7 +3056,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               }).toObject()
               yield* sessions.updateMessage(handle.message)
               yield* bus.publish(Session.Event.Error, { sessionID, error: handle.message.error })
-              return "break" as const
+              return Turn.stop("content_filter")
             }
             if (format.type === "json_schema") {
               handle.message.error = new MessageV2.StructuredOutputError({
@@ -2990,11 +3064,51 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 retries: 0,
               }).toObject()
               yield* sessions.updateMessage(handle.message)
-              return "break" as const
+              return Turn.stop("model_error")
             }
           }
 
-          if (result === "stop") return "break" as const
+          if (handle.stoppedByPermission) return Turn.stop("permission")
+          if (result === "stop") return Turn.stop(handle.message.error ? "model_error" : "processor_stop")
+
+          if (attempt) {
+            const parts = MessageV2.parts(handle.message.id)
+            if (attempt.phase === "summary") {
+              if (!Turn.completed(handle.message) || !parts.some((p) => p.type === "text" && p.text.trim()) ||
+                  parts.some((p) => p.type === "tool")) return Turn.stop("incomplete")
+              return Turn.next("response")
+            }
+            if (!VerificationRepair.applied(parts)) return Turn.stop("no_progress")
+            const after = yield* VerificationRepair.fingerprint(root, attempt.target.file)
+            if (!after || after === attempt.before) return Turn.stop("no_progress")
+            const retry = yield* reportVerification({
+              session: yield* sessions.get(sessionID).pipe(Effect.orDie),
+              root,
+              changes: { ...attempt.changes, hash: parts.findLast((part) => part.type === "patch")?.hash },
+              only: attempt.target.check,
+            })
+            attempt.report = VerificationRepair.reconcile(attempt.report, attempt.target.check, retry)
+            attempt.phase = "summary"
+            attempt.messageID = handle.message.id
+            forceContinue = true
+            return Turn.next("verification_summary")
+          }
+
+          // Reserve the correction and its tool-free closeout in the same budget. A replayed
+          // assistant or an unrelated synthetic prompt cannot acquire a new repair allowance.
+          const goalActive = activeGoal?.status === "active"
+          const withinBudget = !goalActive || (activeGoal.turn_count < Goal.MAX_TURNS &&
+            activeGoal.tokens_used + usageTokens < (nativeConfig.experimental?.goal_token_budget ?? Goal.DEFAULT_TOKEN_BUDGET))
+          if (
+            Turn.completed(handle.message) &&
+            step + 2 <= maxSteps &&
+            withinBudget &&
+            !chatMode && !sessionInfo.parentID && !sessionInfo.companionID &&
+            !agent.hidden && agent.mode !== "subagent" && agent.name !== "plan" &&
+            lastUser.id !== resumedUser &&
+            VerificationRepair.hasTask(lastUserMsg?.parts, goalActive) &&
+            Object.keys(LLMRequestPrep.resolveTools(Struct.pick(sortedTools, VerificationRepair.tools), rules, switches)).length
+          ) eligible = handle.message.id
 
           // 260710 Red 跨 step loop recovery：检查本轮文本输出是否与前几轮高度相似
           {
@@ -3008,7 +3122,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 yield* slog.warn("text.loop.recovery", { level, textLen: fullText.length })
                 yield* bus.publish(Session.Event.LoopDetected, { sessionID, type: level, textLen: fullText.length })
                 if (level === "stop") {
-                  return "break" as const
+                  return Turn.stop("repeat_loop")
                 }
                 // nudge / replan: 在下一轮注入恢复提示
                 loopRecoveryPrompt = RECOVERY_PROMPTS[level]
@@ -3037,6 +3151,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               // 纠正过 MAX_SALVAGE_RECOVERIES 次还在重犯，再续跑就是烧 token 陪它打转。
               // 放它正常收尾——XML 已经被摘干净，用户至少不会对着一坨标签，
               // 但必须留一句可见说明，否则看起来就是模型无缘无故什么都没做。
+              exhaustedTools = handle.message.id
               yield* slog.error("toolcall.text_form.exhausted", {
                 step,
                 tools,
@@ -3146,21 +3261,30 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               })
             }
           }
-          return "continue" as const
+          if (result === "compact") return Turn.next("compaction")
+          if (forceContinue || loopRecoveryPrompt) return Turn.next("recovery")
+          return Turn.next(handle.message.finish === "tool-calls" ? "tools" : "response")
         }).pipe(
           Effect.ensuring(Effect.sync(() => batch?.finish())),
           Effect.ensuring(instruction.clear(handle.message.id)),
           Effect.onInterrupt(() => finalizeInterruptedAssistant),
         )
-        if (outcome === "break") break
-        continue
+        if (outcome.kind === "stop") {
+          end = outcome.reason
+          break
+        }
+        yield* slog.debug("turn.continue", { reason: outcome.reason, step })
       }
 
       if (!(yield* config.get()).compaction?.native?.enabled)
         yield* compaction.prune({ sessionID }).pipe(Effect.ignore, Effect.forkIn(scope))
       // 260801 Red Goal token 记账：无 active goal 时 UPDATE no-op，零成本
       yield* goal.addUsage({ sessionID, tokens: usageTokens }).pipe(Effect.ignore)
-      return yield* lastAssistant(sessionID)
+      if (repair) yield* flushRepair((yield* lastAssistant(sessionID)).info.id)
+      const final = yield* lastAssistant(sessionID)
+      yield* slog.info("turn.exit", { reason: end, step })
+      yield* state.recordExit({ sessionID, messageID: final.info.id, reason: end })
+      return final
     })
 
     const loop: (input: LoopInput, onCancelled?: Effect.Effect<void>, recovery?: Recovery.Run) => Effect.Effect<MessageV2.WithParts> = Effect.fn(

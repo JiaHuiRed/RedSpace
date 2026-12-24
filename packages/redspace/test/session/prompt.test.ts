@@ -40,6 +40,7 @@ import { MessageV2 } from "../../src/session/message-v2"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { SessionCompaction } from "../../src/session/compaction"
 import { SessionSummary } from "../../src/session/summary"
+import { VerificationRepair } from "../../src/session/verification-repair"
 import { SessionVerification } from "../../src/session/verification"
 import { Instruction } from "../../src/session/instruction"
 import { SessionProcessor } from "../../src/session/processor"
@@ -8388,6 +8389,172 @@ it.instance("projects one permission-scoped skill catalog into the system and th
     expect(restored.system.includes("map-render")).toBe(true)
     expect(restored.tools.includes("map-render")).toBe(true)
     expect(restored.tools.includes("private-map")).toBe(false)
+  }),
+)
+
+const verificationTurn = Effect.fn("test.verificationTurn")(function* (options: { pass?: boolean; patch?: boolean } = {}) {
+  const { dir, llm } = yield* useServerConfig((url) => ({
+    ...providerCfg(url),
+    ...(options.patch && { provider: patchProvider(url) }),
+    snapshot: false,
+    verification: {
+      notice: "always",
+      commands: [
+        { name: "lint", command: "bun check.js lint" },
+        { name: "types", command: "bun check.js types" },
+      ],
+    },
+  }))
+  const sessions = yield* Session.Service
+  const chat = yield* sessions.create({
+    title: "verification",
+    permission: ["edit", "bash"].map((permission) => ({ permission, pattern: "*", action: "allow" as const })),
+  })
+  yield* writeText(path.join(dir, "check.js"), [
+    'import { appendFileSync, readFileSync } from "node:fs"',
+    'const name = process.argv[2]',
+    'appendFileSync("runs", name + " ")',
+    'if (name === "lint" || readFileSync("a.ts", "utf8").trim() === "export {}") process.exit(0)',
+    'console.error("runner banner")',
+    'console.log("a.ts(1,7): error TS2322: UNTRUSTED_OUTPUT")',
+    'process.exit(1)',
+  ].join("\n"))
+  const filePath = path.join(dir, "a.ts")
+  yield* llm.tool("write", { filePath, content: options.pass ? "export {}" : "export const x: number = false" })
+  yield* llm.text("wrote a")
+  const task = yield* user(chat.id, "Write a")
+  const run = Effect.gen(function* () {
+    const prompt = yield* SessionPrompt.Service
+    const state = yield* SessionRunState.Service
+    const exits = yield* state.exits
+    const result = yield* prompt.loop({ sessionID: chat.id })
+    const exit = Option.getOrThrow(yield* awaitWithTimeout(Stream.runHead(exits), "missing turn exit", "2 seconds"))
+    const runs = yield* Effect.promise(() => fs.readFile(path.join(dir, "runs"), "utf8"))
+    const messages = yield* sessions.messages({ sessionID: chat.id })
+    const reports = messages.flatMap((m) =>
+      m.parts.flatMap((p) => p.type === "text" && p.metadata?.verification ? [p.metadata.verification] : []),
+    )
+    return { runs: runs.trim(), reports, messages, inputs: yield* llm.inputs, result, exit }
+  })
+  return { filePath, llm, task, run }
+})
+
+it.instance("ordinary turns repair once and recheck only the failed command", () =>
+  Effect.gen(function* () {
+    const { filePath, llm, task, run } = yield* verificationTurn()
+    yield* llm.tool("write", { filePath, content: "export {}" })
+    yield* llm.text("fixed")
+    const { runs, reports, messages, inputs, result, exit } = yield* run
+    expect(exit).toEqual({ sessionID: task.sessionID, messageID: result.info.id, reason: "completed" })
+    expect(runs).toBe("lint types types")
+    expect(reports).toMatchObject([{ status: "passed", checks: [{ name: "lint" }, { name: "types" }] }])
+    expect(messages.filter((m) => m.info.role === "user").map((m) => m.info.id)).toEqual([task.id])
+    expect(result.info).toMatchObject({ parentID: task.id, finish: "stop" })
+    expect(inputs).toHaveLength(4)
+    expect(JSON.stringify(inputs[2].messages)).toContain("TS2322")
+    expect(JSON.stringify(inputs[2].messages)).not.toContain("UNTRUSTED_OUTPUT")
+    expect(wireBody({ body: inputs[2] }).tools?.map((t) => t.function?.name)).toEqual(["edit", "write"])
+    expect(wireBody({ body: inputs[3] }).tools ?? []).toHaveLength(0)
+  }),
+)
+
+for (const variant of ["unchanged", "different file", "text only", "still failing", "queued", "passed"] as const) {
+  it.instance("ordinary verification stops on " + variant, () =>
+    Effect.gen(function* () {
+      const { filePath, llm, task, run } = yield* verificationTurn({ pass: variant === "passed" })
+      const other = path.join(path.dirname(filePath), "b.ts")
+      if (variant === "queued") {
+        const sessions = yield* Session.Service
+        const next = yield* user(task.sessionID, "Only summarize")
+        yield* sessions.updateMessage({ ...next, delivery: "queued" })
+        yield* llm.text("summary")
+      } else if (variant === "text only") {
+        yield* llm.text("I cannot safely edit this.")
+      } else if (variant !== "passed") {
+        yield* llm.tool("write", {
+          filePath: variant === "different file" ? other : filePath,
+          content: variant === "unchanged" ? "export const x: number = false" : "export const x: number = true",
+        })
+        if (variant === "still failing") yield* llm.text("still failed")
+      }
+      const { runs, reports, inputs, exit } = yield* run
+      const again = variant === "still failing"
+      expect(runs).toBe(again ? "lint types types" : "lint types")
+      expect(reports).toMatchObject([{ status: variant === "passed" ? "passed" : "failed" }])
+      expect(yield* Effect.promise(() => Bun.file(other).exists())).toBe(false)
+      expect(inputs).toHaveLength(variant === "passed" ? 2 : again ? 4 : 3)
+      expect(exit.reason).toBe(variant === "passed" ? "completed" : again || variant === "queued" ? "verification_failed" : "no_progress")
+    }),
+  )
+}
+
+it.instance("a confirmed correction works with Goal and never reopens on a second loop", () =>
+  Effect.gen(function* () {
+    const { filePath, llm, task, run } = yield* verificationTurn({ patch: true })
+    const goal = yield* Goal.Service
+    yield* goal.set({ sessionID: task.sessionID, text: "Fix a.ts" })
+    yield* llm.tool("apply_patch", {
+      input: ["*** Begin Patch", "*** Update File: a.ts", "@@", "-export const x: number = false", "+export {}", "*** End Patch"].join("\n"),
+    })
+    yield* llm.text("fixed")
+    const first = yield* run
+    expect(first.runs).toBe("lint types types")
+    expect(first.exit.reason).toBe("completed")
+    expect((yield* Effect.promise(() => fs.readFile(filePath, "utf8"))).trim()).toBe("export {}")
+    const repeated = yield* run
+    expect(repeated.exit.reason).toBe("already_settled")
+    expect(repeated.inputs).toHaveLength(4)
+    expect(repeated.runs).toBe(first.runs)
+    expect(repeated.reports).toHaveLength(1)
+  }),
+)
+
+it.instance("a goal continuation can repair while unmarked synthetic requests cannot", () =>
+  Effect.gen(function* () {
+    const { llm, task, filePath, run } = yield* verificationTurn()
+    const sessions = yield* Session.Service
+    const goal = yield* Goal.Service
+    yield* goal.set({ sessionID: task.sessionID, text: "Fix a.ts" })
+    const part = MessageV2.parts(task.id).find((p) => p.type === "text")!
+    const synthetic = { ...part, synthetic: true }
+    expect(VerificationRepair.hasTask([synthetic], true)).toBe(false)
+    const marked = { ...synthetic, metadata: { goal_continuation: true } }
+    expect(VerificationRepair.hasTask([marked], false)).toBe(false)
+    yield* sessions.updatePart(marked)
+    yield* llm.tool("write", { filePath, content: "export {}" })
+    yield* llm.text("fixed")
+    const { runs, exit, inputs } = yield* run
+    expect(runs).toBe("lint types types")
+    expect(exit.reason).toBe("completed")
+    expect(inputs).toHaveLength(4)
+  }),
+)
+
+it.instance("an exhausted Goal has no verification repair budget", () =>
+  Effect.gen(function* () {
+    const { task, run } = yield* verificationTurn()
+    const goal = yield* Goal.Service
+    yield* goal.set({ sessionID: task.sessionID, text: "Fix a.ts" })
+    yield* goal.addUsage({ sessionID: task.sessionID, tokens: Goal.DEFAULT_TOKEN_BUDGET })
+    const { runs, exit, inputs } = yield* run
+    expect(runs).toBe("lint types")
+    expect(exit.reason).toBe("verification_failed")
+    expect(inputs).toHaveLength(2)
+  }),
+)
+
+it.instance("a cancelled repair stays stopped without another check or a closing request", () =>
+  Effect.gen(function* () {
+    const { llm, task, run } = yield* verificationTurn()
+    yield* llm.hang
+    const prompt = yield* SessionPrompt.Service
+    const fiber = yield* run.pipe(Effect.forkChild)
+    yield* awaitWithTimeout(llm.wait(3), "repair request did not start", "5 seconds")
+    yield* prompt.cancel(task.sessionID)
+    const { runs, exit, inputs } = yield* Fiber.join(fiber)
+    expect(runs).toBe("lint types")
+    expect(inputs).toHaveLength(3)
+    expect(exit.reason).toBe("cancelled")
   }),
 )
 
