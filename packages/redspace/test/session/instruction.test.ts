@@ -171,6 +171,22 @@ describe("Instruction.resolve", () => {
     ),
   )
 
+  it.live("a rule that did not fit still belongs to a sibling read with room", () =>
+    withFiles(
+      { "src/AGENTS.md": "Parent ".repeat(80), "src/a/AGENTS.md": "Nested ".repeat(80) },
+      (dir) =>
+        Effect.gen(function* () {
+          const svc = yield* Instruction.Service
+          const id = MessageID.make("msg_budget-claim")
+          const first = yield* svc.resolve([], path.join(dir, "src", "a", "file.ts"), id)
+          expect(first.map((item) => item.filepath)).toEqual([path.join(dir, "src", "a", "AGENTS.md")])
+          const second = yield* svc.resolve([], path.join(dir, "src", "b.ts"), id)
+          expect(second.map((item) => item.filepath)).toEqual([path.join(dir, "src", "AGENTS.md")])
+        }),
+      { instruction_budget: { max_resolved_bytes: 1050 } },
+    ),
+  )
+
   it.live("clear allows nearby instructions to be attached again for the same message", () =>
     withFiles({ "subdir/AGENTS.md": "# Subdir Instructions", "subdir/nested/file.ts": "const x = 1" }, (dir) =>
       Effect.gen(function* () {

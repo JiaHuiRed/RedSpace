@@ -114,6 +114,7 @@ export async function dispatchNestedTool(
 
 export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   batch?: ToolBatch
+  skillNames?: string
   recovery?: Recovery.Run
   agent: Agent.Info
   model: Provider.Model
@@ -242,6 +243,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     modelID: ModelID.make(input.model.api.id),
     providerID: input.model.providerID,
     agent: input.agent,
+    skillNames: input.skillNames,
     sessionID: input.session.id,
   })
   const desktop =

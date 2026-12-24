@@ -7,6 +7,7 @@ import * as Log from "@redcode-ai/core/util/log"
 import { Config } from "@/config/config"
 import { Permission } from "@/permission"
 import type { SessionID } from "./schema"
+import type { MessageV2 } from "./message-v2"
 
 // 261109 Karina RC-05 任务收尾的定向验证。
 //
@@ -65,18 +66,13 @@ const MAX_LISTED_FILES = 10
 // 10 条文件路径 × 任意长度、配置里的检查名同样没有长度约束，靠列举截断不够。
 const MAX_REPORT_BYTES = 4096
 
-// 按字节截断且不切坏多字节字符；与 session/instruction.ts 的 truncateToBytes 同法。
+// Reserve the marker before clipping. encodeInto never writes half a code point.
 const capBytes = (text: string, limit: number) => {
-  const encoder = new TextEncoder()
-  if (encoder.encode(text).byteLength <= limit) return text
-  let lo = 0
-  let hi = text.length
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1
-    if (encoder.encode(text.slice(0, mid)).byteLength <= limit) lo = mid
-    else hi = mid - 1
-  }
-  return text.slice(0, lo) + "\n[verification report truncated]"
+  if (Buffer.byteLength(text) <= limit) return text
+  const marker = "\n[verification report truncated]"
+  const buffer = new Uint8Array(limit - Buffer.byteLength(marker))
+  const { read } = new TextEncoder().encodeInto(text, buffer)
+  return text.slice(0, read) + marker
 }
 
 // 261109 Karina 自动选检查的脚本名单保持窄：只认 typecheck。lint 会扫全仓、
@@ -89,6 +85,45 @@ const truncate = (text: string, limit: number) => (text.length <= limit ? text :
 const displayCwd = (root: string, dir: string) => {
   const rel = path.relative(root, dir)
   return rel === "" ? "." : rel.replaceAll("\\", "/")
+}
+
+// Retain only affected paths across queued requests, never whole tool results.
+export type Changes = { files: Set<string>; hash?: string; agent: string; bashDisabled: boolean }
+export function collectChanges(
+  pending: Map<string, Changes>,
+  root: string,
+  user: MessageV2.User,
+  msgs: MessageV2.WithParts[],
+) {
+  const turnParts = msgs
+    .filter((msg) => msg.info.role === "assistant" && msg.info.parentID === user.id)
+    .flatMap((msg) => msg.parts)
+  const relative = (file: unknown) => {
+    if (typeof file !== "string" || !file || file.includes("\0")) return
+    const abs = path.isAbsolute(file) ? file : path.resolve(root, file)
+    const rel = path.relative(root, abs).replaceAll("\\", "/")
+    return rel && rel !== ".." && !rel.startsWith("../") && !path.isAbsolute(rel) ? rel : undefined
+  }
+  const patches = turnParts.filter((part): part is MessageV2.PatchPart => part.type === "patch")
+  const fromTools = turnParts.flatMap((part): unknown[] => {
+    if (part.type !== "tool" || part.state.status !== "completed" || part.state.metadata?.blocked === true) return []
+    if (part.tool === "edit" || part.tool === "write") return [part.state.input?.filePath]
+    // 没有快照时以工具回执为准。移动可能跨包，relativePath 只含目的路径。
+    if (part.tool !== "apply_patch") return []
+    const files = part.state.metadata?.files
+    if (!Array.isArray(files)) return []
+    return files.flatMap((file) => [file?.filePath, file?.movePath])
+  })
+  const bashDisabled = user.tools?.bash === false
+  const key = JSON.stringify([user.agent, bashDisabled])
+  const group: Changes = pending.get(key) ?? { files: new Set<string>(), agent: user.agent, bashDisabled }
+  for (const file of [...patches.flatMap((part) => part.files), ...fromTools]) {
+    const rel = relative(file)
+    if (rel) group.files.add(rel)
+  }
+  if (group.files.size === 0) return
+  group.hash = patches.at(-1)?.hash ?? group.hash
+  pending.set(key, group)
 }
 
 export interface Interface {
@@ -121,8 +156,8 @@ export const layer: Layer.Layer<
 
     // 从改动文件向上找最近的 package.json。用 AppFileSystem.contains 而不是字符串前缀，
     // 理由与 session/instruction.ts 的 isWithinRoot 相同：同前缀兄弟目录不是项目内。
-    const packageOf = Effect.fnUntraced(function* (root: string, file: string) {
-      let dir = path.dirname(path.resolve(root, file))
+    const packageOf = Effect.fnUntraced(function* (root: string, directory: string) {
+      let dir = path.resolve(root, directory)
       while (AppFileSystem.contains(root, dir)) {
         if (yield* fs.existsSafe(path.join(dir, "package.json"))) return dir
         if (dir === root) return undefined
@@ -184,14 +219,12 @@ export const layer: Layer.Layer<
       )
 
       // 受影响包：同一目录只算一次；路径按 worktree 相对形式展示。
-      const dirs: string[] = []
-      yield* Effect.forEach(changed, (file) =>
-        packageOf(input.worktree, file).pipe(
-          Effect.map((dir) => {
-            if (dir && !dirs.includes(dir)) dirs.push(dir)
-          }),
-        ),
-      )
+      const packages = new Set<string>()
+      for (const dir of new Set(changed.map((file) => path.dirname(file)))) {
+        const pkg = yield* packageOf(input.worktree, dir)
+        if (pkg) packages.add(pkg)
+      }
+      const dirs = [...packages]
       const disabled = new Set(settings?.disabled_scripts ?? [])
 
       const planned: { name: string; command: string; cwd: string }[] = []
@@ -357,8 +390,8 @@ export const layer: Layer.Layer<
           ? value.changed_files.join(", ")
           : `${value.changed_files.slice(0, MAX_LISTED_FILES).join(", ")} 等 ${value.changed_files.length} 个`
       const lines = [`交付验证：${value.status}`]
-      if (value.changed_files.length > 0) lines.push(`改动文件（${value.changed_files.length}）：${files}`)
-      for (const check of value.checks) {
+      const ordered = value.checks.toSorted((a, b) => Number(b.status === "failed") - Number(a.status === "failed"))
+      for (const check of ordered) {
         const parts = [check.name, check.cwd === "." ? undefined : check.cwd, check.status]
         if (check.exit_code !== undefined) parts.push(`exit ${check.exit_code}`)
         if (check.duration_ms !== undefined) parts.push(`${(check.duration_ms / 1000).toFixed(1)}s`)
@@ -369,6 +402,7 @@ export const layer: Layer.Layer<
         lines.push(`受保护路径被改动：${value.unrelated_change_warning.join(", ")}`)
       }
       if (value.not_run_reason) lines.push(`未运行原因：${value.not_run_reason}`)
+      if (value.changed_files.length > 0) lines.push(`改动文件（${value.changed_files.length}）：${files}`)
       return capBytes(lines.join("\n"), MAX_REPORT_BYTES)
     }
 

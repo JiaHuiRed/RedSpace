@@ -369,14 +369,17 @@ describe("SessionVerification", () => {
     Effect.gen(function* () {
       const svc = yield* SessionVerification.Service
       const text = svc.render({
-        status: "passed",
-        changed_files: Array.from({ length: 10 }, () => "x".repeat(2000)),
+        status: "failed",
+        changed_files: Array.from({ length: 10 }, () => "🌏".repeat(2000)),
         packages: [],
-        checks: [],
-        unrelated_change_warning: [],
+        checks: [{ name: "typecheck", command: "bun run typecheck", status: "failed", cwd: ".", exit_code: 2 }],
+        unrelated_change_warning: ["config.ts"],
         generated_at: 0,
       })
-      expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(4096 + 64)
+      expect(Buffer.byteLength(text)).toBeLessThanOrEqual(4096)
+      expect(text.isWellFormed()).toBe(true)
+      expect(text).toContain("typecheck")
+      expect(text).toContain("config.ts")
       expect(text).toContain("[verification report truncated]")
     }).pipe(Effect.provide(provideVerification({}))),
   )

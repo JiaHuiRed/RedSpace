@@ -55,6 +55,26 @@ export const layer = Layer.effect(
       const last = lastRunAt.get(sessionID)
       if (last !== undefined && now - last < MIN_CONTINUE_INTERVAL_MS) return
 
+      // idle also follows cancellation, a failed request or a paused tool chain.
+      // Only a normal reply can trigger either continuation or the final budget
+      // message. A child's steering receipt does not belong to the parent turn.
+      const latest = yield* sessions
+        .findMessage(sessionID, (m) => m.info.role === "assistant" || isUserTurn(m.info, m.parts))
+        .pipe(Effect.orDie)
+      if (Option.isNone(latest)) return
+      const reply = latest.value.info
+      if (
+        reply.role !== "assistant" ||
+        reply.error ||
+        reply.summary ||
+        reply.agent === "plan" ||
+        !reply.time.completed ||
+        reply.finish !== "stop"
+      )
+        return
+      const prev = lastSteer.get(sessionID)
+      if (prev !== undefined && reply.parentID !== prev) return
+
       // 预算耗尽后只安排一次收尾；先成功写入消息再停用目标。
       const budget = cfg.experimental?.goal_token_budget ?? DEFAULT_TOKEN_BUDGET
       if (g.tokens_used >= budget) {
@@ -79,12 +99,6 @@ export const layer = Layer.effect(
         yield* ops.loop({ sessionID }).pipe(Effect.ignore, Effect.forkIn(scope, { startImmediately: true }))
         return
       }
-
-      // 用户在上一次自动续跑后已插话，就不再代为推进。
-      const latest = yield* sessions.findMessage(sessionID, (m) => isUserTurn(m.info, m.parts)).pipe(Effect.orDie)
-      if (Option.isNone(latest)) return
-      const prev = lastSteer.get(sessionID)
-      if (prev !== undefined && latest.value.info.id !== prev) return
 
       lastRunAt.set(sessionID, now)
       const agent = (yield* sessions.get(sessionID).pipe(Effect.orDie)).agent

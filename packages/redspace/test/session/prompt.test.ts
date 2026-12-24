@@ -1773,6 +1773,54 @@ const nonIdempotentPlugin = Layer.mock(Plugin.Service)({
 })
 const itColdResume = testEffect(makeHttp({ plugin: nonIdempotentPlugin }))
 
+itColdResume.instance("only the active request can consume a once-only memory transform", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Recall queue" })
+    const first = "首条消息只召回当前任务的规则"
+    const next = "下一轮才召回这条排队需求"
+    recallSeen.clear()
+    recallBlock = "[recall-once]"
+    for (const text of [first, next]) {
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        ...(text === next ? { delivery: "queue" as const } : {}),
+        parts: [{ type: "text", text }],
+      })
+    }
+    yield* llm.text("done one")
+    yield* llm.text("done two")
+    yield* prompt.loop({ sessionID: chat.id })
+    const sent = (yield* llm.inputs).map((input) => JSON.stringify(input))
+    expect(sent).toHaveLength(2)
+    expect(sent[0]).toContain(first + recallBlock)
+    expect(sent[0]).not.toContain(next)
+    expect(sent[1]).toContain(next + recallBlock)
+    expect(sent[1]).toContain(first + recallBlock)
+    expect(JSON.stringify(yield* sessions.messages({ sessionID: chat.id }))).not.toContain(recallBlock)
+
+    yield* Effect.promise(() => PromptPin.flush())
+    dropSession(chat.id)
+    recallSeen.clear()
+    recallBlock = "[RECALL:2]"
+    yield* llm.text("done three")
+    yield* prompt.prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      parts: [{ type: "text", text: "下一次启动的新任务" }],
+    })
+    const cold = JSON.stringify((yield* llm.inputs).at(-1))
+    expect(cold.includes(first + "[recall-once]")).toBe(true)
+    expect(cold.includes(next + "[recall-once]")).toBe(true)
+    expect(cold).toContain("下一次启动的新任务" + recallBlock)
+  }),
+)
+
 itColdResume.instance("legacy compaction on a cold session rebuilds the retained tail before auto-resume", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig((url) => ({
@@ -8248,6 +8296,172 @@ noLLMServer.instance(
 //
 // 261113 Red Windows smoke 超时后有子进程被清理，但无法确定卡在哪一层。原夹具缺少
 // lockfile，会经 npm 启动 bun；这里直接运行 bun，只测收尾报告，不依赖包管理器启动链。
+it.instance("places a matching project example before the real Chinese request and pins it only once", () =>
+  Effect.gen(function* () {
+    const { dir, llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Project examples" })
+    const file = path.join(dir, ".redcode/MEMORY.md")
+    const example = "先看近景穗尖和风向，再对照远景。"
+    const query = "帮我把河湾村的麦穗改得更自然"
+    yield* writeText(file, `- #33 河湾村 麦穗：${example}\n- 地图水面：先检查反射。\n`)
+    yield* writeText(path.join(dir, "sample.txt"), "near field")
+    yield* llm.tool("read", { filePath: path.join(dir, "sample.txt") })
+    yield* llm.text("done")
+    yield* prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: query }] })
+    yield* Effect.promise(() => PromptPin.flush())
+    yield* writeText(file, "- 河湾村 麦穗：later version")
+    dropSession(chat.id)
+    yield* llm.text("fine")
+    yield* prompt.prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      parts: [{ type: "text", text: "看看河湾村的其他地方" }],
+    })
+    const requests = yield* llm.inputs
+    expect(requests).toHaveLength(3)
+    const history = requests.map((body) =>
+      (body.messages as { role: string; content: unknown }[]).filter((msg) => msg.role === "user"),
+    )
+    for (const users of history) {
+      const text = JSON.stringify(users)
+      expect(text.split(example)).toHaveLength(2)
+      expect(text.indexOf(example)).toBeLessThan(text.indexOf(query))
+      expect(text).not.toContain("反射")
+      expect(text).not.toContain("later version")
+    }
+    expect(history[0]).toHaveLength(1)
+    expect(history[0][0]).toEqual(history[2][0])
+    expect(JSON.stringify(yield* sessions.messages({ sessionID: chat.id }))).not.toContain(example)
+  }),
+)
+
+it.instance("projects one permission-scoped skill catalog into the system and the tool", () =>
+  Effect.gen(function* () {
+    const { dir, llm } = yield* useServerConfig(providerCfg)
+    for (const name of ["map-render", "private-map"]) {
+      yield* writeText(
+        path.join(dir, ".redcode/skill", name, "SKILL.md"),
+        `---\nname: ${name}\ndescription: Workflow for ${name}\npaths: [maps/*.ts]\n---\nInspect the map.`,
+      )
+    }
+    const file = path.join(dir, "maps/first.ts")
+    yield* writeText(file, "export {}")
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({
+      permission: [{ permission: "skill", pattern: "private-map", action: "deny" }],
+    })
+    const ask = (text: string, disable = false) =>
+      Effect.gen(function* () {
+        yield* llm.text("done")
+        yield* prompt.prompt({
+          sessionID: chat.id,
+          agent: "build",
+          model: ref,
+          ...(disable ? { tools: { skill: false } } : {}),
+          parts: [{ type: "text", text }],
+        })
+        const sent = (yield* llm.inputs).at(-1)!
+        return { system: JSON.stringify(sent.messages), tools: JSON.stringify(sent.tools) }
+      })
+    yield* llm.tool("skill", { name: "unknown" })
+    const first = yield* ask("看一下地图")
+    expect(first.system.includes("not found")).toBe(true)
+    expect(first.system.includes("map-render")).toBe(true)
+    expect(first.tools.includes("map-render")).toBe(true)
+    expect(first.system.includes("private-map")).toBe(false)
+    expect(first.tools.includes("private-map")).toBe(false)
+    yield* Effect.promise(() => fs.unlink(file))
+    yield* Effect.promise(() => PromptPin.flush())
+    dropSession(chat.id)
+    const cold = yield* ask("沿用前次的地图规则")
+    expect(cold.system.includes("map-render")).toBe(true)
+    expect(cold.tools.includes("map-render")).toBe(true)
+    const off = yield* ask("这一轮不用技能", true)
+    expect(off.system.includes("<available_skills>")).toBe(false)
+    expect(off.tools.includes("map-render")).toBe(false)
+    yield* writeText(file, "export {}")
+    const restored = yield* ask("再看一下地图")
+    expect(restored.system.includes("map-render")).toBe(true)
+    expect(restored.tools.includes("map-render")).toBe(true)
+    expect(restored.tools.includes("private-map")).toBe(false)
+  }),
+)
+
+it.instance("verifies edits once even when the final queued reply is read-only", () =>
+  Effect.gen(function* () {
+    const { dir, llm } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      snapshot: false,
+      verification: { notice: "always", commands: [{ name: "check", command: "bun check.js" }] },
+    }))
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({
+      permission: ["edit", "bash"].map((permission) => ({ permission, pattern: "*", action: "allow" as const })),
+    })
+    yield* writeText(path.join(dir, "check.js"), "process.exit(0)\n")
+    yield* llm.tool("write", { filePath: path.join(dir, "a.ts"), content: "export {}" })
+    yield* llm.text("wrote a")
+    yield* llm.tool("write", { filePath: path.join(dir, "b.ts"), content: "export {}" })
+    yield* llm.text("wrote b")
+    yield* llm.text("summary")
+    yield* user(chat.id, "Write a")
+    for (const text of ["Write b", "Summarize"]) {
+      const queued = yield* user(chat.id, text)
+      yield* sessions.updateMessage({ ...queued, delivery: "queued" })
+    }
+    yield* prompt.loop({ sessionID: chat.id })
+    const reports = (yield* sessions.messages({ sessionID: chat.id })).flatMap((message) =>
+      message.parts.flatMap((part) =>
+        part.type === "text" && part.metadata?.verification ? [part.metadata.verification] : [],
+      ),
+    )
+    expect(reports).toMatchObject([
+      { status: "passed", changed_files: ["a.ts", "b.ts"], checks: [{ name: "check", status: "passed" }] },
+    ])
+  }),
+)
+
+it.instance("a queued follow-up cannot lift the editing turn's shell restriction", () =>
+  Effect.gen(function* () {
+    const { dir, llm } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      snapshot: false,
+      verification: { notice: "always", commands: [{ name: "check", command: "bun check.js" }] },
+    }))
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({
+      permission: ["edit", "bash"].map((permission) => ({ permission, pattern: "*", action: "allow" as const })),
+    })
+    yield* writeText(path.join(dir, "check.js"), "process.exit(0)\n")
+    yield* llm.tool("write", { filePath: path.join(dir, "a.ts"), content: "export {}" })
+    yield* llm.text("wrote a")
+    yield* llm.text("summary")
+    yield* prompt.prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      tools: { bash: false },
+      noReply: true,
+      parts: [{ type: "text", text: "write without shell" }],
+    })
+    const next = yield* user(chat.id, "Summarize")
+    yield* sessions.updateMessage({ ...next, delivery: "queued" })
+    yield* prompt.loop({ sessionID: chat.id })
+    const reports = (yield* sessions.messages({ sessionID: chat.id })).flatMap((message) =>
+      message.parts.flatMap((part) =>
+        part.type === "text" && part.metadata?.verification ? [part.metadata.verification] : [],
+      ),
+    )
+    expect(reports).toMatchObject([{ changed_files: ["a.ts"], checks: [{ name: "check", status: "skipped" }] }])
+  }),
+)
+
 it.instance(
   "appends a verification report after a turn that changed files",
   () =>

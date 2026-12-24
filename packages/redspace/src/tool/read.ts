@@ -418,7 +418,17 @@ export const ReadTool = Tool.define(
         }
       }
 
-      const loaded = yield* instruction.resolve(ctx.messages, filepath, ctx.messageID)
+      // Only claim a rule when its text will actually be delivered. An unreadable
+      // file or a rejected attachment must not suppress a later successful read.
+      const withInstructions = Effect.fnUntraced(function* (text: string) {
+        const items = yield* instruction.resolve(ctx.messages, filepath, ctx.messageID)
+        return {
+          output: items.length
+            ? text + "\n\n<system-reminder>\n" + items.map((item) => item.content).join("\n\n") + "\n</system-reminder>"
+            : text,
+          loaded: items.map((item) => item.filepath),
+        }
+      })
       const sample = yield* readSample(filepath, Number(stat.size), SAMPLE_BYTES)
 
       const mime = sniffAttachmentMime(sample, AppFileSystem.mimeType(filepath))
@@ -442,21 +452,22 @@ export const ReadTool = Tool.define(
             metadata: {
               preview: output,
               truncated: true,
-              loaded: loaded.map((item) => item.filepath),
+              loaded: [] as string[],
             },
           }
         }
         const bytes = yield* fs.readFile(filepath)
         const readPath = yield* FileTime.record(ctx.sessionID, filepath)
         const msg = isPdfAttachment(mime) ? "PDF read successfully" : "Image read successfully"
+        const result = yield* withInstructions(msg)
         return {
           title,
-          output: msg,
+          output: result.output,
           metadata: {
             readPath,
             preview: msg,
             truncated: false,
-            loaded: loaded.map((item) => item.filepath),
+            loaded: result.loaded,
           },
           attachments: [
             {
@@ -538,18 +549,15 @@ export const ReadTool = Tool.define(
 
       yield* warm(filepath)
 
-      if (loaded.length > 0) {
-        output += `\n\n<system-reminder>\n${loaded.map((item) => item.content).join("\n\n")}\n</system-reminder>`
-      }
-
+      const result = yield* withInstructions(output)
       return {
         title,
-        output,
+        output: result.output,
         metadata: {
           readPath,
           preview: file.raw.slice(0, 20).join("\n"),
           truncated,
-          loaded: loaded.map((item) => item.filepath),
+          loaded: result.loaded,
         },
       }
     })

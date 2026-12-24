@@ -164,6 +164,7 @@ export interface Interface {
     providerID: ProviderID
     modelID: ModelID
     agent: Agent.Info
+    skillNames?: string
     sessionID?: SessionID
   }) => Effect.Effect<Tool.Def[]>
 }
@@ -549,10 +550,12 @@ export const layer = Layer.effect(
       return (yield* all()).map((tool) => tool.id)
     })
 
-    const describeSkill = Effect.fn("ToolRegistry.describeSkill")(function* (agent: Agent.Info) {
-      const ctx = yield* InstanceState.context
-      const list = yield* skill.available(agent, ctx.directory)
-      if (list.length === 0) return "No skills are currently available."
+    const describeSkill = Effect.fn("ToolRegistry.describeSkill")(function* (agent: Agent.Info, skillNames?: string) {
+      const names = skillNames ?? Skill.fmt(yield* skill.available(agent, (yield* InstanceState.context).directory), {
+        verbose: false,
+        namesOnly: true,
+      })
+      if (!names || names === "No skills are currently available.") return names
       // 261128 Red 去掉与 skill.md 重复的分段介绍：完整描述已在 <available_skills>，这里只留
       // 名字来源与名字表（表尾截断时仍能给出全部合法值）。
       return [
@@ -560,7 +563,7 @@ export const layer = Layer.effect(
         "",
         "Each skill's full description is in the <available_skills> block of the system prompt — decide from there. The names below are the valid values for the name parameter:",
         "",
-        Skill.fmt(list, { verbose: false, namesOnly: true }),
+        names,
       ].join("\n")
     })
 
@@ -712,7 +715,7 @@ export const layer = Layer.effect(
               output.description,
               tool.id === RunCodeTool.id ? runCodeSdk?.text : undefined,
               tool.id === TaskTool.id ? yield* describeTask(input.agent) : undefined,
-              tool.id === SkillTool.id ? yield* describeSkill(input.agent) : undefined,
+              tool.id === SkillTool.id ? yield* describeSkill(input.agent, input.skillNames) : undefined,
             ]
               .filter(Boolean)
               .join("\n"),

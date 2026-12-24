@@ -42,9 +42,100 @@ function message(text: string, record = false): MessageV2.WithParts {
   }
 }
 
+function reply(parent: MessageV2.WithParts, overrides?: Partial<MessageV2.Assistant>): MessageV2.WithParts {
+  return {
+    info: {
+      id: MessageID.ascending(),
+      role: "assistant",
+      parentID: parent.info.id,
+      sessionID,
+      agent: "redmind",
+      mode: "redmind",
+      modelID: ModelID.make("test"),
+      providerID: ProviderID.make("test"),
+      time: { created: Date.now(), completed: Date.now() },
+      path: { cwd: ".", root: "." },
+      cost: 0,
+      tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+      finish: "stop",
+      ...overrides,
+    },
+    parts: [],
+  }
+}
+
+it.live("goal continuation and budget wrap-up both yield to cancellations and unanswered input", () =>
+  Effect.gen(function* () {
+    const task = message("work")
+    const cancelled = reply(task, {
+      error: MessageV2.fromError(new DOMException("Aborted", "AbortError"), { providerID: ProviderID.make("test") }),
+    })
+    const queued = message("queued")
+    if (queued.info.role === "user") queued.info.delivery = "queued"
+    const budget = 200_000
+    for (const tokens of [0, budget]) {
+      let prompts = 0
+      let marks = 0
+      const messages = [task]
+      const layer = GoalContinuation.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(Bus.Service, { subscribe: () => Effect.succeed(Stream.never), publish: () => Effect.void }),
+            Layer.mock(Config.Service, {
+              get: () => Effect.succeed({ experimental: { goal_auto_continue: true } } as Config.Info),
+            }),
+            Layer.mock(Goal.Service, {
+              get: () => Effect.succeed({ text: "task", status: "active", tokens_used: tokens, turn_count: 1 }),
+              mark: () =>
+                Effect.sync(() => {
+                  marks++
+                }),
+              tick: () => Effect.void,
+            }),
+            Layer.mock(Session.Service, {
+              get: () => Effect.succeed(session),
+              findMessage: (_id, predicate) => Effect.sync(() => Option.fromNullishOr(messages.findLast(predicate))),
+            }),
+            Layer.mock(SessionPrompt.Service, {
+              prompt: () =>
+                Effect.sync(() => {
+                  prompts++
+                  return message("follow up")
+                }),
+              loop: () => Effect.succeed(task),
+            }),
+          ),
+        ),
+      )
+      yield* Effect.gen(function* () {
+        const service = yield* GoalContinuation.Service
+        for (const last of [
+          cancelled,
+          reply(task, { finish: "tool-calls" }),
+          reply(task, { summary: true }),
+          reply(task, { agent: "plan" }),
+          queued,
+          message("wait"),
+        ]) {
+          messages.push(last)
+          yield* service.maybeContinue(sessionID)
+          expect(prompts).toBe(0)
+          expect(marks).toBe(0)
+          messages.pop()
+        }
+        messages.push(reply(task))
+        yield* service.maybeContinue(sessionID)
+        expect(prompts).toBe(1)
+        expect(marks).toBe(tokens === budget ? 1 : 0)
+      }).pipe(Effect.provide(layer))
+    }
+  }),
+)
+
 it.live("parent steering records do not pause goal continuation; real user input still does", () =>
   Effect.gen(function* () {
-    const messages = [message("original task")]
+    const original = message("original task")
+    const messages = [original, reply(original)]
     let now = Date.now()
     const clock = spyOn(Date, "now").mockImplementation(() => now)
     yield* Effect.addFinalizer(() => Effect.sync(() => clock.mockRestore()))
@@ -87,11 +178,13 @@ it.live("parent steering records do not pause goal continuation; real user input
       const continuation = yield* GoalContinuation.Service
       yield* continuation.maybeContinue(sessionID)
       expect(prompts).toBe(1)
+      messages.push(reply(messages.at(-1)!))
       messages.push(message("user steered child", true))
       now += 31_000
       yield* continuation.maybeContinue(sessionID)
       expect(prompts).toBe(2)
-      messages.push(message("new parent task"))
+      const later = message("new parent task")
+      messages.push(later, reply(later))
       now += 31_000
       yield* continuation.maybeContinue(sessionID)
       expect(prompts).toBe(2)
