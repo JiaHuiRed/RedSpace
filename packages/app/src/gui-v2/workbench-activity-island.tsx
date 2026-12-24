@@ -10,6 +10,7 @@ import type { MusicPlayer } from "./music-player"
 import type { IslandClipboard } from "./island-clipboard"
 import { ClipboardIcon, IslandClipboardPanel, clipboardLabels } from "./island-clipboard-panel"
 import { IslandCompanions, IslandPortrait, type IslandActivity } from "./island-companions"
+import { Envelope, MailDialog } from "@/pet/post-office"
 import { ReaderActivityContext, useCompanionGuests } from "./workspace-pet"
 import { createV2Tooltip } from "./v2-tooltip"
 import { isTypingKey, matchesWorkspaceShortcut, searchShortcut, shortcutAria, shortcutLabel, workspaceBinding } from "./workspace-shortcuts"
@@ -68,6 +69,7 @@ export function ActivityIsland(props: {
   const approvalLabel = { zh: "待授权", en: "Awaiting approval" }[guiV2Locale]
   const pendingLabel = { zh: "状态同步中", en: "Syncing status" }[guiV2Locale]
   const [open, setOpen] = createSignal<Tab>()
+  const [mail, setMail] = createSignal(false)
   const [notice, setNotice] = createSignal<Notice>()
   const [query, setQuery] = createSignal("")
   const needle = createMemo(() => query().trim().toLowerCase())
@@ -109,7 +111,7 @@ export function ActivityIsland(props: {
     const current = reader?.current()
     if (approvals().length || needsInput() || current?.permissions?.length || current?.questions?.length) return "approval"
     if (props.sessions?.rowsFor("working").length || (current?.status && current.status.type !== "idle")) return "working"
-    return props.music?.state.playing ? "music" : "resting"
+    return props.music?.state.playing ? "music" : guests.night() ?? "resting"
   })
   const groups = createMemo<readonly Collection[]>(() => {
     const group = open()
@@ -437,6 +439,9 @@ export function ActivityIsland(props: {
         >
           <Show when={!open() && !guests.solo()} fallback={<SealIcon aria-hidden="true" />}>
             <IslandPortrait activity={activity()} egg={guests.egg()} />
+            <Show when={activity() === "postcard" || activity() === "sleeping"}>
+              <span class="island-envelope"><Envelope /></span>
+            </Show>
           </Show>
         </button>
         <Show when={approvals().length}>
@@ -603,6 +608,9 @@ export function ActivityIsland(props: {
         )}</Show>
       </div>
       <div class="workbench-island-fold" ref={fold} aria-hidden="true" />
+      <Show when={mail() && guests.baby?.view.record}>{(record) => (
+        <MailDialog b={record()} controller={guests.baby!} close={() => setMail(false)} />
+      )}</Show>
       <Show when={props.clipboard?.state.dragging}><div class="island-clipboard-drop">{clipboardLabels.drop}</div></Show>
       <Show when={open()}>
         {(selected) => (
@@ -620,7 +628,7 @@ export function ActivityIsland(props: {
             }}
           >
             <Show when={!guests.solo()}>
-              <IslandCompanions activity={activity()} egg={guests.egg()} />
+              <IslandCompanions activity={activity()} egg={guests.egg()} onMail={() => setMail(true)} />
             </Show>
             <div class="island-pane">
               <Show when={selected() === "clipboard" && props.clipboard}>{(clipboard) => <IslandClipboardPanel clipboard={clipboard()} />}</Show>

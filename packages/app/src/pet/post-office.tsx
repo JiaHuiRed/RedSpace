@@ -3,6 +3,7 @@ import { createStore } from "solid-js/store"
 import { favorite, isKeepsake, keepsakes, type Baby, type Keepsake, type Lesson, type WorkStamp } from "@redcode-ai/ui/token-baby"
 import type { BabyController } from "./baby-controller"
 import { letterText, titles } from "./letters"
+import { NightMail } from "./night-mail"
 import { activityName, workFacts, type Fact } from "./work-report"
 import "./post-office.css"
 
@@ -32,7 +33,7 @@ export function WorkReceipt(props: { stamp: WorkStamp; tone?: Lesson; sealed?: b
   )
 }
 
-function Envelope() {
+export function Envelope() {
   return (
     <svg viewBox="0 0 40 32" width="26" height="22" aria-hidden="true">
       <rect x="1" y="2" width="38" height="28" rx="4" fill="#fff4cf" stroke="#a04a32" stroke-width="2" />
@@ -45,14 +46,15 @@ function Envelope() {
 }
 
 const voice = { hug: "黏人的赤豆", look: "好奇的赤豆", joke: "调皮的赤豆" }
-type Page = "收工" | "信件" | "布置"
+const pages = ["收工", "信件", "晚安", "布置"] as const
+type Page = (typeof pages)[number]
 
-function MailDialog(props: { b: Baby; controller: BabyController; close: () => void }) {
+export function MailDialog(props: { b: Baby; controller: BabyController; close: () => void }) {
   const c = props.controller
   const inbox = () => props.b.post?.inbox
   const album = () => props.b.post?.album ?? []
   const [view, set] = createStore({
-    page: (inbox() || !props.b.last ? "信件" : "收工") as Page,
+    page: (props.b.night?.waiting ? "晚安" : inbox() || !props.b.last ? "信件" : "收工") as Page,
     bond: 0,
   })
   const letter = () => album().find((l) => l.bond === view.bond) ?? album().at(-1)
@@ -82,14 +84,16 @@ function MailDialog(props: { b: Baby; controller: BabyController; close: () => v
           <button type="button" aria-label="关闭邮局" onClick={props.close}>×</button>
         </header>
         <nav aria-label="邮局栏目">
-          <For each={["收工", "信件", "布置"] as const}>{(page) => (
+          <For each={pages}>{(page) => (
             <button type="button" aria-pressed={page === view.page} onClick={() => set("page", page)}>
               {page}{page === "信件" && (inbox() ? " · 待拆" : ` ${album().length}`)}
+              {page === "晚安" && props.b.night?.waiting && " · 回信"}
             </button>
           )}</For>
         </nav>
         <Show when={c.view.error}><div role="alert">{c.view.error}</div></Show>
-        <Show when={props.b.paused}><small>陪伴已暂停，可以重读旧信。恢复后再拆信和布置。</small></Show>
+        <Show when={props.b.paused}><small>陪伴已暂停，可以重读旧信。恢复后再收寄和布置。</small></Show>
+        <Show when={view.page === "晚安"}><NightMail b={props.b} controller={c} /></Show>
         <Show when={view.page === "收工"}>
           <Show when={props.b.last} fallback={<p>下次完成本机任务，赤会把收工记录放在这里。</p>}>
             {(s) => <WorkReceipt stamp={s()} tone={favorite(props.b)} />}
@@ -146,14 +150,14 @@ function MailDialog(props: { b: Baby; controller: BabyController; close: () => v
 export function PostOffice(props: { controller: BabyController; cottage?: boolean }) {
   const [open, setOpen] = createSignal(false)
   const b = () => props.controller.view.record
-  const unread = () => !!b()?.post?.inbox
+  const unread = () => !!(b()?.post?.inbox || b()?.night?.waiting)
   return (
     <>
       <button type="button" class={props.cottage ? "cottage-postbox" : "bean-post-entry"}
         aria-label={unread() ? "赤豆邮局 · 有待拆来信" : "赤豆邮局"} aria-haspopup="dialog"
         data-unread={unread()} onClick={() => setOpen(true)}>
         <Envelope />
-        <Show when={!props.cottage}>赤豆邮局 <span>{unread() ? "有信等你拆" : "收工 · 信件 · 布置"} ›</span></Show>
+        <Show when={!props.cottage}>赤豆邮局 <span>{unread() ? "有信等你拆" : "收工 · 信件 · 晚安 · 布置"} ›</span></Show>
       </button>
       <Show when={open() && b()}>{(record) => <MailDialog b={record()} controller={props.controller} close={() => setOpen(false)} />}</Show>
     </>

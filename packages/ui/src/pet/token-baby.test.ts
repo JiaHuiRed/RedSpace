@@ -161,6 +161,21 @@ test("ordinary chat can collect all six decorations; rotating post never replace
   expect(isBaby({ ...b, post: { ...b.post, placed: ["missing"] } })).toBeFalse()
 })
 
+test("night mail works offline and keeps the first successful task separate from ordinary mail", () => {
+  using dir = temporary()
+  const store = babyStore(dir.path)
+  store.change({ command: "adopt", revision: 0 }, 1)
+  for (let i = 2; i <= 12; i++) store.settle(String(i), i, turn, 13)
+  const act = (command: "lamp" | "morning") => store.change({ command, revision: store.read()!.revision }, 14)!
+  const { bond, post } = act("lamp")
+  expect(act("morning")).toMatchObject({ bond, night: { album: [{ wish: "lamp" }] } })
+  act("lamp")
+  store.settle("failed", 15, { ...turn, failed: true }, 16)
+  store.settle("first", 17, { ...turn, activity: "chat" }, 18)
+  store.settle("later", 19, turn, 20)
+  expect(act("morning")).toMatchObject({ post, night: { album: [{ wish: "lamp", via: "chat" }, { wish: "lamp" }] } })
+})
+
 test("two clients see one stamped settlement, a stale open cannot consume another letter", () => {
   using dir = temporary()
   const a = babyStore(dir.path)

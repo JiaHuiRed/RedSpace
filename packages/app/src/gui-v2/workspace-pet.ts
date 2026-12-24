@@ -1,5 +1,6 @@
 import type { DesktopPetBridge } from "@redcode-ai/ui/desktop-pet"
 import type { PetSnapshot } from "@redcode-ai/ui/pet-state"
+import { nightState } from "@redcode-ai/ui/token-baby"
 import { createContext, createSignal, useContext, type Accessor } from "solid-js"
 import { createBabyController } from "@/pet/baby-controller"
 import { beanImage } from "@/pet/baby-sprite"
@@ -20,7 +21,11 @@ export function useCompanionGuests() {
     const record = baby?.view.record
     if (!solo() && record && !record.born) return beanImage(record.warmth, 0)
   }
-  return { solo, egg }
+  const night = () => {
+    const record = baby?.view.record
+    if (record && !solo()) return nightState(record)
+  }
+  return { solo, egg, night, baby }
 }
 
 // In the reader the project list is lazy. The island and the desktop pet can

@@ -403,6 +403,7 @@ function annual(day: number, now: number) {
 }
 
 export function createDuo(random = Math.random) {
+  const sleeping = still("sleep")
   let identity = ""
   let last = ""
   let hint = ""
@@ -430,6 +431,7 @@ export function createDuo(random = Math.random) {
       due = now + input.idleMs
     }
     if (!b) return
+    if (b.night !== previous?.night) active = undefined
     if (b.born && previous && !previous.born) {
       active = undefined
       pending.add("birthday")
@@ -480,6 +482,7 @@ export function createDuo(random = Math.random) {
       active = { beats: [taps % 3 === 0 ? chi("pats", line) : bean("pats", line)], start: now }
       return active.beats[0]
     }
+    if (b.night === "sleeping" && !manual) return sleeping
     if (!manual && (!input.auto || now < cooldown || (now < due && !input.coffee))) return
     const pool = episodes.filter((e) => unlocked(e, b, now))
     const year = new Date(now).getFullYear()

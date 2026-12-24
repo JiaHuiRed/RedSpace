@@ -292,7 +292,7 @@ export function BabyBook(props: { controller: BabyController; petEnabled: boolea
                     when={!panel.confirm}
                     fallback={
                       <>
-                        <span>永久清空养成记录、羁绊、收工报告、信件和纪念品？</span>
+                        <span>永久清空养成记录、羁绊、收工报告、信件、明信片和纪念品？</span>
                         <button type="button" onClick={() => set("confirm", false)}>
                           取消
                         </button>

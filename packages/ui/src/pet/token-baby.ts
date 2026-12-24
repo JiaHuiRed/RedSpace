@@ -25,7 +25,10 @@ export type BabyReport = {
 }
 export type WorkStamp = BabyReport & { activity: Activity; recovered: boolean }
 export type BabyLetter = { subject: MailSubject; tone: Lesson; bond: number; stamp?: WorkStamp }
-export type BabyCommand = "adopt" | "pause" | "resume" | "release" | Lesson | "open" | Keepsake
+export const wishes = ["lamp", "quilt", "sea"] as const
+export type Wish = (typeof wishes)[number]
+export type Postcard = { wish: Wish; via?: Activity }
+export type BabyCommand = "adopt" | "pause" | "resume" | "release" | Lesson | "open" | Keepsake | Wish | "morning"
 export type BabyAction = { command: BabyCommand; revision: number }
 export type BabyTurn = {
   output: number
@@ -54,6 +57,7 @@ export type Baby = {
   // Additive v2 fields: an older host can still read the pet and preserve the mailbox.
   last?: WorkStamp
   post?: { album: BabyLetter[]; inbox?: BabyLetter; sent: number; placed: Keepsake[] }
+  night?: { waiting?: Postcard; album: Postcard[] }
 }
 
 export type BabyBridge = {
@@ -68,6 +72,21 @@ function count(n: unknown): n is number {
 
 export function isKeepsake(value: string): value is Keepsake {
   return keepsakes.some((name) => name === value)
+}
+
+function isWish(value: string): value is Wish {
+  return wishes.some((name) => name === value)
+}
+
+function validNight(night: NonNullable<Baby["night"]>) {
+  const card = (c: Postcard) => !!c && isWish(c.wish) &&
+    (c.via === undefined || (typeof c.via === "string" && Object.hasOwn(firstWords, c.via)))
+  return (
+    !!night && (night.waiting === undefined || card(night.waiting)) &&
+    Array.isArray(night.album) && night.album.length <= wishes.length * (1 + Object.keys(firstWords).length) &&
+    night.album.every(card) &&
+    new Set(night.album.map((c) => c.wish + ":" + c.via)).size === night.album.length
+  )
 }
 
 function validStamp(stamp: WorkStamp) {
@@ -112,7 +131,8 @@ export function isBabyAction(action: unknown): action is BabyAction {
   return (
     count(revision) &&
     typeof command === "string" &&
-    (["adopt", "pause", "resume", "release", "open"].includes(command) || isKeepsake(command) || Object.hasOwn(lessons, command))
+    (["adopt", "pause", "resume", "release", "open", "morning"].includes(command) ||
+      isWish(command) || isKeepsake(command) || Object.hasOwn(lessons, command))
   )
 }
 
@@ -147,7 +167,8 @@ export function isBaby(value: unknown): value is Baby {
     b.recent.length <= 5 &&
     b.recent.every((v) => typeof v === "string" && Object.hasOwn(lessons, v)) &&
     (b.last === undefined || validStamp(b.last)) &&
-    (b.post === undefined || validPost(b.post, b.bond))
+    (b.post === undefined || validPost(b.post, b.bond)) &&
+    (b.night === undefined || (!!b.born && validNight(b.night)))
   )
 }
 
@@ -184,6 +205,17 @@ export function teachBaby(current: Baby | null, action: BabyAction, now: number)
     return { ...b, paused: command === "pause", since: now }
   }
   if (b.paused) throw new Error("养成已暂停")
+  if (isWish(command)) {
+    if (!b.born) throw new Error("等赤豆破壳再说晚安吧")
+    if (b.night?.waiting) throw new Error("还有一张回信没拆")
+    return { ...b, night: { waiting: { wish: command }, album: b.night?.album ?? [] } }
+  }
+  if (command === "morning") {
+    if (!b.night?.waiting) throw new Error("没有待拆的晚安回信")
+    const { waiting: card, album } = b.night
+    const rest = album.filter((c) => c.wish !== card.wish || c.via !== card.via)
+    return { ...b, night: { album: [card, ...rest] } }
+  }
   if (command === "open") {
     if (!b.post?.inbox) throw new Error("信箱里没有新信")
     const { album, inbox } = b.post
@@ -244,6 +276,10 @@ export function settleBaby(current: Baby, turn: BabyTurn, now: number): Baby {
   b.bond++
   b.streak = turn.failed ? 0 : Math.min(3, b.streak + 1)
   b.star ??= turn.recovered ? "cross" : b.streak === 3 ? "dot" : null
+  // 首次顺利收工定格回信。直接回家也能拆信，无需为此开启会话。
+  if (b.night?.waiting && !b.night.waiting.via && (!turn.failed || turn.recovered)) {
+    b.night = { ...b.night, waiting: { ...b.night.waiting, via: turn.activity } }
+  }
   deliver(b)
   return b
 }
@@ -267,6 +303,11 @@ export function babyStage(b: Baby) {
 export type BabyDisplay = Pick<Baby, "warmth" | "word" | "bond" | "star" | "born" | "adopted" | "last"> & {
   tone?: Lesson
   reply?: Lesson
+  night?: "sleeping" | "postcard"
+}
+
+export function nightState(b: Baby) {
+  if (b.night?.waiting) return b.night.waiting.via ? "postcard" : "sleeping"
 }
 
 export function babyDisplay(b?: Baby | null): BabyDisplay | undefined {
@@ -279,6 +320,7 @@ export function babyDisplay(b?: Baby | null): BabyDisplay | undefined {
     born: b.born,
     adopted: b.adopted,
     last: b.last,
+    night: nightState(b),
     tone: favorite(b),
     reply: b.taughtAt >= 0 && b.bond === b.taughtAt + 1 ? b.recent.at(-1) : undefined,
   }

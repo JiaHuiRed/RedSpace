@@ -44,7 +44,7 @@ function CoffeeScene() {
 }
 
 function Visitors(props: { night: boolean }) {
-  const { solo, egg } = useCompanionGuests()
+  const { solo, egg, night } = useCompanionGuests()
   return (
     <Show
       when={!solo() && !egg()}
@@ -55,7 +55,7 @@ function Visitors(props: { night: boolean }) {
         </div>
       }
     >
-      <Show when={props.night} fallback={<CoffeeScene />}>
+      <Show when={props.night || night() === "sleeping"} fallback={<CoffeeScene />}>
         <div class="cottage-guests" role="img" aria-label={t("companion.home.sleep")}>
           <DuoSprite pose="sleep" />
           <span class="cottage-snooze" aria-hidden="true">

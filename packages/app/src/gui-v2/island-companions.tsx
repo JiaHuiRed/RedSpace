@@ -7,6 +7,8 @@ const poses = {
   music: "ribbon",
   clipboard: "book",
   resting: "sleep",
+  sleeping: "sleep",
+  postcard: "book",
   approval: "book",
   complete: "star",
   cuddle: "hug",
@@ -19,6 +21,8 @@ const copy = {
     music: "陪你听歌",
     clipboard: "帮你记着",
     resting: "打个小盹",
+    sleeping: "回小屋拆信",
+    postcard: "拆开晚安回信",
     approval: "等你看看",
     pat: "摸摸赤和赤豆",
     chi: "赤",
@@ -33,6 +37,8 @@ const copy = {
     music: "Music time",
     clipboard: "Keeping notes",
     resting: "Napping",
+    sleeping: "Come home",
+    postcard: "Read postcard",
     approval: "Needs attention",
     pat: "Pet Chi and Bean",
     chi: "Chi",
@@ -52,7 +58,7 @@ export function IslandPortrait(props: { activity: keyof typeof poses; egg?: stri
   )
 }
 
-export function IslandCompanions(props: { activity: IslandActivity; egg?: string }) {
+export function IslandCompanions(props: { activity: IslandActivity; egg?: string; onMail: () => void }) {
   const [speaker, setSpeaker] = createSignal<"chi" | "bean">()
   let timer: ReturnType<typeof setTimeout>
   onCleanup(() => clearTimeout(timer))
@@ -72,16 +78,19 @@ export function IslandCompanions(props: { activity: IslandActivity; egg?: string
     if (props.egg) return copy.egg
     return copy[props.activity]
   }
+  const mail = () => props.activity === "sleeping" || props.activity === "postcard"
+  const label = () => mail() ? caption() : props.egg ? copy.egg : copy.pat
   return (
     <button
       type="button"
       class="island-companions"
-      data-action="island-pat"
+      data-action={mail() ? "island-mail" : "island-pat"}
       data-speaker={speaker()}
-      aria-label={props.egg ? copy.egg : copy.pat}
-      data-v2-tooltip={props.egg ? copy.egg : copy.pat}
-      onPointerDown={(event) => event.preventDefault()}
-      onClick={pat}
+      aria-label={label()}
+      aria-haspopup={mail() ? "dialog" : undefined}
+      data-v2-tooltip={label()}
+      onPointerDown={(event) => { if (!mail()) event.preventDefault() }}
+      onClick={() => mail() ? props.onMail() : pat()}
     >
       <span class="island-portrait">
         <IslandPortrait activity={speaker() ? "cuddle" : props.activity} egg={props.egg} />

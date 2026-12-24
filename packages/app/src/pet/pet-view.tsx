@@ -313,7 +313,8 @@ export function PetView(props: PetViewProps) {
       suppressClickTarget = undefined
       if (event.detail !== 0) return
     }
-    if ((babyPressed && event.detail !== 0) || (event.target as Element).closest(".pet-layer-bean") || playing()) {
+    if ((babyPressed && event.detail !== 0) || (event.target as Element).closest(".pet-layer-bean") ||
+        (playing() && baby()?.night !== "sleeping")) {
       babyPressed = false
       if (props.display.kind === "idle") advanceDuo(true)
       return
