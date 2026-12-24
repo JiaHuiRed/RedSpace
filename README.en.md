@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-[![Version](https://badgen.net/badge/Version/1.3.4/blue)](CHANGELOG.md)
+[![Version](https://badgen.net/badge/Version/1.3.5/blue)](CHANGELOG.md)
 [![Platform](https://badgen.net/badge/Platform/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
@@ -56,7 +56,7 @@ When working across projects, click any session card to switch sessions, or use 
 
 Open **Flight Recorder → Runtime** to check server memory, background jobs, and local desktop processes. On Windows, compare two snapshots to see which processes appeared or disappeared.
 
-In **Music**, you can queue local tracks, direct audio links, and public audio from web pages together. Links stay in the current window only.
+In **Music**, you can queue local tracks, direct audio links, and public audio from web pages together. Links stay in the current window only. Pick a wallpaper, or adopt the desktop pets from **Settings → General**: they move into the companion cottage, join you on the activity island, revisit recent tasks together, and leave good-night letters.
 
 In Settings → Engineering → [Subagent model tiers](docs/notes/implemented/subagent-model-tiers.md), choose a Light and a Strong model for each of `explore` and `execute`, with separate reasoning effort for each tier. The main agent picks a tier for each task. Resumed tasks keep their previous model and effort.
 

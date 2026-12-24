@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
-  "version": "1.3.4",
+  "version": "1.3.5",
   "name": "redcode",
   "type": "module",
   "license": "MIT",

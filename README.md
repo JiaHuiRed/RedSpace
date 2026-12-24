@@ -2,7 +2,7 @@
 
 简体中文 · [English](README.en.md)
 
-[![版本](https://badgen.net/badge/版本/1.3.4/blue)](CHANGELOG.md)
+[![版本](https://badgen.net/badge/版本/1.3.5/blue)](CHANGELOG.md)
 [![平台](https://badgen.net/badge/平台/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
@@ -48,7 +48,7 @@ Windows 10 22H2（19045）和 Windows 11 的 x64 桌面版内置[电脑操作](M
 
 聊到故事里的角色，接好[生图服务](MANUAL.md#33-生图与改图)就可以请伙伴画出来，再接着改图。在桌面上，还能为伙伴开启[梦境日记](MANUAL.md#53-梦境日记与微信)，或把这段对话接到微信上。
 
-工作或聊天时，想听歌就打开侧栏的「音乐」，选本地目录或贴一条音频链接。还可以换上喜欢的壁纸，到「设置 → 通用」请出桌宠「赤」。
+工作或聊天时，想听歌就打开侧栏的「音乐」，选本地目录或贴一条音频链接。还可以换上喜欢的壁纸，到「设置 → 通用」请出桌宠「赤」和「赤豆」：她们会住进伙伴小屋，在灵动岛陪你工作，闲时一起回顾最近任务，或留一张晚安纸条。
 
 ## 🚀 安装与启动
 
