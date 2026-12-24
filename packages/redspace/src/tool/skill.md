@@ -1,1 +1,1 @@
-Load a skill by its exact name. Follow the returned `<skill_content>` and relevant bundled references. Reuse already-loaded instructions. A typo fix or quick lookup alone needs no skill.
+Load a skill by its exact name. Follow the returned `<skill_content>` and relevant bundled references. Reuse already-loaded instructions. A typo fix or quick lookup alone needs no skill. Loading a workflow only retrieves instructions. If asked to save a decision, carry out the authorized write and check its result. If asked how the workflow works, explain it without writing.

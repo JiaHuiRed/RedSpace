@@ -1,11 +1,3 @@
-Inspect the environment — OS info, environment variables, paths, and system configuration. Use this when you need to understand the system context the agent is running in.
+Inspect platform, paths, RAM, CPU or named environment variables. For a missing command, `{"vars":["PATH"]}` shows search paths. Use a shell lookup to confirm the executable or a disk command for free storage. An entry on PATH can point to an empty directory.
 
-Great for:
-
-- Checking what OS / platform is in use (`process.platform`, `os.release()`)
-- Inspecting environment variables (`PATH`, `HOME`, `SHELL`, etc.)
-- Checking available disk space or memory
-- Verifying tool/command availability
-- Debugging why a command isn't working by checking env state
-
-Use this BEFORE the shell tool when debugging environment issues.
+Named variables return their values. Request only non-secret data relevant to the question.

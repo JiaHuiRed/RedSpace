@@ -2641,11 +2641,11 @@ export const layer = Layer.effect(
             // injection-registry: rci-routing
             system.push(
               [
-                "Workspace search: prefer these tools over shell, even GDScript.",
-                visible.code_symbol && "Definitions: code_symbol(name[,file]); no lines = body.",
+                "Workspace search: RCI before shell, even GDScript.",
+                visible.code_symbol && "Def: code_symbol(name[,file]); no lines = body.",
                 visible.code_context && "Entry: code_context with source terms.",
                 visible.code_refs && "Usage: code_refs(name); answer from its LSP if enough; verify text hits.",
-                "Known paths: read. Literals: fff/grep. Read ranges/gaps. UI: IndexGraph. Partial ≠ exhaustive.",
+                "Known paths: read. Read ranges/gaps. Literals: fff/grep if present. UI: IndexGraph if present. Partial ≠ exhaustive.",
                 visible.read && visible.edit && "Before edit: read target lines; search doesn't count.",
               ].filter(Boolean).join(" "),
             )

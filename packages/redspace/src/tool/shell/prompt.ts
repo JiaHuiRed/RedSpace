@@ -96,7 +96,7 @@ function chainGuidance(name: string) {
 function outputNotes(name: string, limits: Limits) {
   return `# Parameters and output
 - Supply \`command\` and a concise 5-10 word \`description\`.
-- The default shell for this tool is \`${name}\`. Use the optional \`shell\` parameter ("bash" = Git Bash, "powershell" = PowerShell 7+) only when the command needs the other syntax; omit it otherwise.
+- The configured shell is \`${name}\`. Only Windows supports a per-call \`shell\` override ("bash" for Git Bash, "powershell" for PowerShell 7+). Omit it for the default route.
 - \`timeout\` is milliseconds: default 120000, maximum 600000 (larger values are clamped).
 - Do not separate commands with newlines; quoted multiline strings are allowed.
 - Run checks directly. Output over ${limits.maxLines} lines or ${limits.maxBytes} bytes is truncated and saved automatically. Use Read/Grep on the saved file as needed. Avoid manual logs and pagination.`

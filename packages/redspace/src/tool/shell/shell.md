@@ -10,6 +10,8 @@ Use the terminal for commands such as builds and tests. Use dedicated tools for 
 
 ${commandSection}
 
+A background launch returns a job receipt. For example, after starting a build, use the returned poll arguments and collect its exit status. A PID or missing status leaves the outcome unknown. Avoid launching a second build to check the first.
+
 # Git and GitHub
 
 - Before committing, review status, diff and recent history. Reuse current results, stage only intended files and never commit secrets. Match the repository's commit style.

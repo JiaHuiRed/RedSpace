@@ -32,6 +32,7 @@ patches:
       两轮引用题一轮直接回答、一轮补读，另测信息缺失时能追查来源。见 2026-12-20-rci-sessions.md。
       261223 改写成场景化措辞：定义/入口/用法先用 RCI，已知路径 read，字面量 fff/grep。
       三工具加 read/edit 全可见时 382 字节，仍在 384 字节上限内；出站测试复核可见性裁剪。
+      261224 路由按工具可用性给出备选，完整 383 字节。工具内示范限定范围、列文件大纲和区分同名引用。
 
   - id: default-outcomes
     file: packages/redspace/src/session/prompt/default.md
@@ -41,6 +42,7 @@ patches:
     status: >-
       261224 仅替换原有交付、纠偏和委派段落。以多交付物、仅咨询、取消及同输入已通过为复核场景。
       若出现无依据扩大范围、重复检查或交付模板化，优先收窄该句。离线检查只验证装配和工具边界。
+      261224 加入追溯版本与修复、参照入口与改动对象、构建与点击三组例子。复核同一输入已验证后能否直接交付。
 
   - id: task-skill-routing
     file: packages/redspace/src/session/system.ts
@@ -50,6 +52,7 @@ patches:
     status: >-
       261224 保留权限裁剪和名称兜底，去掉工具说明里重复的目录介绍。
       复核直接指名、简单查找及同词异义，观察是否漏掉需要的技能。
+      261224 区分读取流程、实际保存与单纯咨询。开发配置目录沿用 .redcode，应用自身设置不触发。
 
   - id: default-tool-order
     file: packages/redspace/src/session/prompt/default.md
@@ -59,6 +62,7 @@ patches:
     status: >-
       261215 对照 DSH 5cbf6b8d 的工具与委派指引。RedSpace 的跨文件补丁逐项写入，
       格式化也可改写同一文件。复核部分失败后的重复写入、已知文件委派和串行化范围。
+      261224 工具内补一次完整待办更新、窄范围委派、超时沿用原任务、后台退出状态、按文件比较和部分写入恢复。
 
   - id: deepseek-tool-round
     file: packages/redspace/src/session/prompt/deepseek.md
@@ -91,6 +95,7 @@ patches:
     review_after: 2027-03-01
     status: >-
       261221 适用于 question 可见的请求。复核时覆盖既有授权、不同发布目标、缺少关键输入及明确拒绝。
+      261224 加入同一发布目标和变更目标的对照。跳过的问题不产生授权。
 
   - id: work-rules
     file: packages/redspace/src/session/prompt/work-rules.md

@@ -50,7 +50,7 @@ export const ContextSearchTool = Tool.build({
 
 export const ContextRestoreTool = Tool.build({
   id: "context_restore",
-  description: "Restore a compressed block to its original history projection, without deleting raw messages or archive records. Restore a consuming parent before its nested children. This may exceed the context budget; automatic compaction remains a safety boundary.",
+  description: "Restore a compressed block with ref `block:<id>` only when you need it back in the active history. For one missing fact, read the reference instead. Restore a consuming parent before nested children. Raw messages and archives remain intact. Restoring can trigger compaction again.",
   parameters: Schema.Struct({ ref: Schema.String }),
   execute: (args, ctx) => Effect.gen(function* () {
     yield* options

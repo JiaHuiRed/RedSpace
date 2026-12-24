@@ -1,12 +1,3 @@
-Read a webpage's full content as clean markdown. Use after web_search when highlights are insufficient or to read any known URL.
+Fetch one fully qualified HTTP or HTTPS URL per call. For two pages, issue two independent calls, each with a single `url` string. Prefer HTTPS when available. The tool uses the supplied scheme.
 
-Best for: Extracting full content from known URLs. Batch multiple URLs in one call.
-Returns: Clean text content and metadata from the page(s).
-
-Usage notes:
-
-- The URL must be a fully-formed valid URL
-- HTTP URLs will be automatically upgraded to HTTPS
-- Format options: "markdown" (default), "text", or "html"
-- This tool is read-only and does not modify any files
-- Results may be summarized if the content is very large. Use `Read` tool on large result files for full content.
+HTML defaults to Markdown. Choose `text` for plain text or `html` for markup. Supported images return as attachments. Responses over 5 MiB are rejected. If output is truncated, follow the returned file path when provided.
