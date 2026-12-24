@@ -31,7 +31,7 @@ const SKILL_PATTERN = "**/SKILL.md"
 // actual schemas instead of guesses.
 const CUSTOMIZE_REDCODE_SKILL_NAME = "customize-redcode"
 const CUSTOMIZE_REDCODE_SKILL_DESCRIPTION =
-  "Use ONLY when the user is editing or creating redcode's own configuration: redcode.json, redcode.jsonc, files under .opencode/, or files under ~/.config/opencode/. Also use when creating or fixing redcode agents, subagents, skills, plugins, MCP servers, or permission rules. Do not use for the user's own application code, or for any project that is not configuring redcode itself."
+  "Use for RedSpace's own development configuration (redcode.json, redcode.jsonc, project .redcode/ or ~/.redcode/), including agents, skills, plugins, MCP servers and permission rules. Editing the user's application settings alone does not require this skill."
 
 export const Info = Schema.Struct({
   name: Schema.String,

@@ -630,6 +630,38 @@ root_type Monster;`
 })
 
 describe("tool.read loaded instructions", () => {
+  it.live("sends the nearby rules on a first media read, with the same evidence as text", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const rules = path.join(dir, "art", "AGENTS.md")
+      const file = path.join(dir, "art", "reference.pdf")
+      yield* put(rules, "Match the reference scale.")
+      yield* put(file, Buffer.from("%PDF-1.7 sample"))
+      const result = yield* exec(dir, { filePath: file })
+      expect(result.attachments?.[0].mime).toBe("application/pdf")
+      expect(result.metadata.loaded).toEqual([rules])
+      expect(result.output).toContain("Match the reference scale.")
+    }),
+  )
+
+  it.live("a failed binary read cannot take instructions away from a later read", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const rules = path.join(dir, "assets", "AGENTS.md")
+      yield* put(rules, "Keep authored names.")
+      const binary = path.join(dir, "assets", "bad.bin")
+      yield* put(binary, Buffer.from([0, 0, 0, 0, 0, 0, 0]))
+      const file = path.join(dir, "assets", "notes.txt")
+      yield* put(file, "asset notes")
+      yield* provideInstance(dir)(Effect.gen(function* () {
+        expect(Exit.isFailure(yield* run({ filePath: binary }).pipe(Effect.exit))).toBe(true)
+        const result = yield* run({ filePath: file })
+        expect(result.output).toContain("Keep authored names.")
+        expect(result.metadata.loaded).toEqual([rules])
+      }))
+    }),
+  )
+
   it.live("loads AGENTS.md from parent directory and includes in metadata", () =>
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped()

@@ -40,6 +40,7 @@ import { MessageV2 } from "../../src/session/message-v2"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { SessionCompaction } from "../../src/session/compaction"
 import { SessionSummary } from "../../src/session/summary"
+import { VerificationRepair } from "../../src/session/verification-repair"
 import { SessionVerification } from "../../src/session/verification"
 import { Instruction } from "../../src/session/instruction"
 import { SessionProcessor } from "../../src/session/processor"
@@ -1772,6 +1773,54 @@ const nonIdempotentPlugin = Layer.mock(Plugin.Service)({
   init: () => Effect.void,
 })
 const itColdResume = testEffect(makeHttp({ plugin: nonIdempotentPlugin }))
+
+itColdResume.instance("only the active request can consume a once-only memory transform", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Recall queue" })
+    const first = "首条消息只召回当前任务的规则"
+    const next = "下一轮才召回这条排队需求"
+    recallSeen.clear()
+    recallBlock = "[recall-once]"
+    for (const text of [first, next]) {
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        ...(text === next ? { delivery: "queue" as const } : {}),
+        parts: [{ type: "text", text }],
+      })
+    }
+    yield* llm.text("done one")
+    yield* llm.text("done two")
+    yield* prompt.loop({ sessionID: chat.id })
+    const sent = (yield* llm.inputs).map((input) => JSON.stringify(input))
+    expect(sent).toHaveLength(2)
+    expect(sent[0]).toContain(first + recallBlock)
+    expect(sent[0]).not.toContain(next)
+    expect(sent[1]).toContain(next + recallBlock)
+    expect(sent[1]).toContain(first + recallBlock)
+    expect(JSON.stringify(yield* sessions.messages({ sessionID: chat.id }))).not.toContain(recallBlock)
+
+    yield* Effect.promise(() => PromptPin.flush())
+    dropSession(chat.id)
+    recallSeen.clear()
+    recallBlock = "[RECALL:2]"
+    yield* llm.text("done three")
+    yield* prompt.prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      parts: [{ type: "text", text: "下一次启动的新任务" }],
+    })
+    const cold = JSON.stringify((yield* llm.inputs).at(-1))
+    expect(cold.includes(first + "[recall-once]")).toBe(true)
+    expect(cold.includes(next + "[recall-once]")).toBe(true)
+    expect(cold).toContain("下一次启动的新任务" + recallBlock)
+  }),
+)
 
 itColdResume.instance("legacy compaction on a cold session rebuilds the retained tail before auto-resume", () =>
   Effect.gen(function* () {
@@ -8248,6 +8297,338 @@ noLLMServer.instance(
 //
 // 261113 Red Windows smoke 超时后有子进程被清理，但无法确定卡在哪一层。原夹具缺少
 // lockfile，会经 npm 启动 bun；这里直接运行 bun，只测收尾报告，不依赖包管理器启动链。
+it.instance("places a matching project example before the real Chinese request and pins it only once", () =>
+  Effect.gen(function* () {
+    const { dir, llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Project examples" })
+    const file = path.join(dir, ".redcode/MEMORY.md")
+    const example = "先看近景穗尖和风向，再对照远景。"
+    const query = "帮我把河湾村的麦穗改得更自然"
+    yield* writeText(file, `- #33 河湾村 麦穗：${example}\n- 地图水面：先检查反射。\n`)
+    yield* writeText(path.join(dir, "sample.txt"), "near field")
+    yield* llm.tool("read", { filePath: path.join(dir, "sample.txt") })
+    yield* llm.text("done")
+    yield* prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: query }] })
+    yield* Effect.promise(() => PromptPin.flush())
+    yield* writeText(file, "- 河湾村 麦穗：later version")
+    dropSession(chat.id)
+    yield* llm.text("fine")
+    yield* prompt.prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      parts: [{ type: "text", text: "看看河湾村的其他地方" }],
+    })
+    const requests = yield* llm.inputs
+    expect(requests).toHaveLength(3)
+    const history = requests.map((body) =>
+      (body.messages as { role: string; content: unknown }[]).filter((msg) => msg.role === "user"),
+    )
+    for (const users of history) {
+      const text = JSON.stringify(users)
+      expect(text.split(example)).toHaveLength(2)
+      expect(text.indexOf(example)).toBeLessThan(text.indexOf(query))
+      expect(text).not.toContain("反射")
+      expect(text).not.toContain("later version")
+    }
+    expect(history[0]).toHaveLength(1)
+    expect(history[0][0]).toEqual(history[2][0])
+    expect(JSON.stringify(yield* sessions.messages({ sessionID: chat.id }))).not.toContain(example)
+  }),
+)
+
+it.instance("projects one permission-scoped skill catalog into the system and the tool", () =>
+  Effect.gen(function* () {
+    const { dir, llm } = yield* useServerConfig(providerCfg)
+    for (const name of ["map-render", "private-map"]) {
+      yield* writeText(
+        path.join(dir, ".redcode/skill", name, "SKILL.md"),
+        `---\nname: ${name}\ndescription: Workflow for ${name}\npaths: [maps/*.ts]\n---\nInspect the map.`,
+      )
+    }
+    const file = path.join(dir, "maps/first.ts")
+    yield* writeText(file, "export {}")
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({
+      permission: [{ permission: "skill", pattern: "private-map", action: "deny" }],
+    })
+    const ask = (text: string, disable = false) =>
+      Effect.gen(function* () {
+        yield* llm.text("done")
+        yield* prompt.prompt({
+          sessionID: chat.id,
+          agent: "build",
+          model: ref,
+          ...(disable ? { tools: { skill: false } } : {}),
+          parts: [{ type: "text", text }],
+        })
+        const sent = (yield* llm.inputs).at(-1)!
+        return { system: JSON.stringify(sent.messages), tools: JSON.stringify(sent.tools) }
+      })
+    yield* llm.tool("skill", { name: "unknown" })
+    const first = yield* ask("看一下地图")
+    expect(first.system.includes("not found")).toBe(true)
+    expect(first.system.includes("map-render")).toBe(true)
+    expect(first.tools.includes("map-render")).toBe(true)
+    expect(first.system.includes("private-map")).toBe(false)
+    expect(first.tools.includes("private-map")).toBe(false)
+    yield* Effect.promise(() => fs.unlink(file))
+    yield* Effect.promise(() => PromptPin.flush())
+    dropSession(chat.id)
+    const cold = yield* ask("沿用前次的地图规则")
+    expect(cold.system.includes("map-render")).toBe(true)
+    expect(cold.tools.includes("map-render")).toBe(true)
+    const off = yield* ask("这一轮不用技能", true)
+    expect(off.system.includes("<available_skills>")).toBe(false)
+    expect(off.tools.includes("map-render")).toBe(false)
+    yield* writeText(file, "export {}")
+    const restored = yield* ask("再看一下地图")
+    expect(restored.system.includes("map-render")).toBe(true)
+    expect(restored.tools.includes("map-render")).toBe(true)
+    expect(restored.tools.includes("private-map")).toBe(false)
+  }),
+)
+
+const verificationTurn = Effect.fn("test.verificationTurn")(function* (options: { pass?: boolean; patch?: boolean } = {}) {
+  const { dir, llm } = yield* useServerConfig((url) => ({
+    ...providerCfg(url),
+    ...(options.patch && { provider: patchProvider(url) }),
+    snapshot: false,
+    verification: {
+      notice: "always",
+      commands: [
+        { name: "lint", command: "bun check.js lint" },
+        { name: "types", command: "bun check.js types" },
+      ],
+    },
+  }))
+  const sessions = yield* Session.Service
+  const chat = yield* sessions.create({
+    title: "verification",
+    permission: ["edit", "bash"].map((permission) => ({ permission, pattern: "*", action: "allow" as const })),
+  })
+  yield* writeText(path.join(dir, "check.js"), [
+    'import { appendFileSync, readFileSync } from "node:fs"',
+    'const name = process.argv[2]',
+    'appendFileSync("runs", name + " ")',
+    'if (name === "lint" || readFileSync("a.ts", "utf8").trim() === "export {}") process.exit(0)',
+    'console.error("runner banner")',
+    'console.log("a.ts(1,7): error TS2322: UNTRUSTED_OUTPUT")',
+    'process.exit(1)',
+  ].join("\n"))
+  const filePath = path.join(dir, "a.ts")
+  yield* llm.tool("write", { filePath, content: options.pass ? "export {}" : "export const x: number = false" })
+  yield* llm.text("wrote a")
+  const task = yield* user(chat.id, "Write a")
+  const run = Effect.gen(function* () {
+    const prompt = yield* SessionPrompt.Service
+    const state = yield* SessionRunState.Service
+    const exits = yield* state.exits
+    const result = yield* prompt.loop({ sessionID: chat.id })
+    const exit = Option.getOrThrow(yield* awaitWithTimeout(Stream.runHead(exits), "missing turn exit", "2 seconds"))
+    const runs = yield* Effect.promise(() => fs.readFile(path.join(dir, "runs"), "utf8"))
+    const messages = yield* sessions.messages({ sessionID: chat.id })
+    const reports = messages.flatMap((m) =>
+      m.parts.flatMap((p) => p.type === "text" && p.metadata?.verification ? [p.metadata.verification] : []),
+    )
+    return { runs: runs.trim(), reports, messages, inputs: yield* llm.inputs, result, exit }
+  })
+  return { filePath, llm, task, run }
+})
+
+it.instance("ordinary turns repair once and recheck only the failed command", () =>
+  Effect.gen(function* () {
+    const { filePath, llm, task, run } = yield* verificationTurn()
+    yield* llm.tool("write", { filePath, content: "export {}" })
+    yield* llm.text("fixed")
+    const { runs, reports, messages, inputs, result, exit } = yield* run
+    expect(exit).toEqual({ sessionID: task.sessionID, messageID: result.info.id, reason: "completed" })
+    expect(runs).toBe("lint types types")
+    expect(reports).toMatchObject([{ status: "passed", checks: [{ name: "lint" }, { name: "types" }] }])
+    expect(messages.filter((m) => m.info.role === "user").map((m) => m.info.id)).toEqual([task.id])
+    expect(result.info).toMatchObject({ parentID: task.id, finish: "stop" })
+    expect(inputs).toHaveLength(4)
+    expect(JSON.stringify(inputs[2].messages)).toContain("TS2322")
+    expect(JSON.stringify(inputs[2].messages)).not.toContain("UNTRUSTED_OUTPUT")
+    expect(wireBody({ body: inputs[2] }).tools?.map((t) => t.function?.name)).toEqual(["edit", "write"])
+    expect(wireBody({ body: inputs[3] }).tools ?? []).toHaveLength(0)
+  }),
+)
+
+for (const variant of ["unchanged", "different file", "text only", "still failing", "queued", "passed"] as const) {
+  it.instance("ordinary verification stops on " + variant, () =>
+    Effect.gen(function* () {
+      const { filePath, llm, task, run } = yield* verificationTurn({ pass: variant === "passed" })
+      const other = path.join(path.dirname(filePath), "b.ts")
+      if (variant === "queued") {
+        const sessions = yield* Session.Service
+        const next = yield* user(task.sessionID, "Only summarize")
+        yield* sessions.updateMessage({ ...next, delivery: "queued" })
+        yield* llm.text("summary")
+      } else if (variant === "text only") {
+        yield* llm.text("I cannot safely edit this.")
+      } else if (variant !== "passed") {
+        yield* llm.tool("write", {
+          filePath: variant === "different file" ? other : filePath,
+          content: variant === "unchanged" ? "export const x: number = false" : "export const x: number = true",
+        })
+        if (variant === "still failing") yield* llm.text("still failed")
+      }
+      const { runs, reports, inputs, exit } = yield* run
+      const again = variant === "still failing"
+      expect(runs).toBe(again ? "lint types types" : "lint types")
+      expect(reports).toMatchObject([{ status: variant === "passed" ? "passed" : "failed" }])
+      expect(yield* Effect.promise(() => Bun.file(other).exists())).toBe(false)
+      expect(inputs).toHaveLength(variant === "passed" ? 2 : again ? 4 : 3)
+      expect(exit.reason).toBe(variant === "passed" ? "completed" : again || variant === "queued" ? "verification_failed" : "no_progress")
+    }),
+  )
+}
+
+it.instance("a confirmed correction works with Goal and never reopens on a second loop", () =>
+  Effect.gen(function* () {
+    const { filePath, llm, task, run } = yield* verificationTurn({ patch: true })
+    const goal = yield* Goal.Service
+    yield* goal.set({ sessionID: task.sessionID, text: "Fix a.ts" })
+    yield* llm.tool("apply_patch", {
+      input: ["*** Begin Patch", "*** Update File: a.ts", "@@", "-export const x: number = false", "+export {}", "*** End Patch"].join("\n"),
+    })
+    yield* llm.text("fixed")
+    const first = yield* run
+    expect(first.runs).toBe("lint types types")
+    expect(first.exit.reason).toBe("completed")
+    expect((yield* Effect.promise(() => fs.readFile(filePath, "utf8"))).trim()).toBe("export {}")
+    const repeated = yield* run
+    expect(repeated.exit.reason).toBe("already_settled")
+    expect(repeated.inputs).toHaveLength(4)
+    expect(repeated.runs).toBe(first.runs)
+    expect(repeated.reports).toHaveLength(1)
+  }),
+)
+
+it.instance("a goal continuation can repair while unmarked synthetic requests cannot", () =>
+  Effect.gen(function* () {
+    const { llm, task, filePath, run } = yield* verificationTurn()
+    const sessions = yield* Session.Service
+    const goal = yield* Goal.Service
+    yield* goal.set({ sessionID: task.sessionID, text: "Fix a.ts" })
+    const part = MessageV2.parts(task.id).find((p) => p.type === "text")!
+    const synthetic = { ...part, synthetic: true }
+    expect(VerificationRepair.hasTask([synthetic], true)).toBe(false)
+    const marked = { ...synthetic, metadata: { goal_continuation: true } }
+    expect(VerificationRepair.hasTask([marked], false)).toBe(false)
+    yield* sessions.updatePart(marked)
+    yield* llm.tool("write", { filePath, content: "export {}" })
+    yield* llm.text("fixed")
+    const { runs, exit, inputs } = yield* run
+    expect(runs).toBe("lint types types")
+    expect(exit.reason).toBe("completed")
+    expect(inputs).toHaveLength(4)
+  }),
+)
+
+it.instance("an exhausted Goal has no verification repair budget", () =>
+  Effect.gen(function* () {
+    const { task, run } = yield* verificationTurn()
+    const goal = yield* Goal.Service
+    yield* goal.set({ sessionID: task.sessionID, text: "Fix a.ts" })
+    yield* goal.addUsage({ sessionID: task.sessionID, tokens: Goal.DEFAULT_TOKEN_BUDGET })
+    const { runs, exit, inputs } = yield* run
+    expect(runs).toBe("lint types")
+    expect(exit.reason).toBe("verification_failed")
+    expect(inputs).toHaveLength(2)
+  }),
+)
+
+it.instance("a cancelled repair stays stopped without another check or a closing request", () =>
+  Effect.gen(function* () {
+    const { llm, task, run } = yield* verificationTurn()
+    yield* llm.hang
+    const prompt = yield* SessionPrompt.Service
+    const fiber = yield* run.pipe(Effect.forkChild)
+    yield* awaitWithTimeout(llm.wait(3), "repair request did not start", "5 seconds")
+    yield* prompt.cancel(task.sessionID)
+    const { runs, exit, inputs } = yield* Fiber.join(fiber)
+    expect(runs).toBe("lint types")
+    expect(inputs).toHaveLength(3)
+    expect(exit.reason).toBe("cancelled")
+  }),
+)
+
+it.instance("verifies edits once even when the final queued reply is read-only", () =>
+  Effect.gen(function* () {
+    const { dir, llm } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      snapshot: false,
+      verification: { notice: "always", commands: [{ name: "check", command: "bun check.js" }] },
+    }))
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({
+      permission: ["edit", "bash"].map((permission) => ({ permission, pattern: "*", action: "allow" as const })),
+    })
+    yield* writeText(path.join(dir, "check.js"), "process.exit(0)\n")
+    yield* llm.tool("write", { filePath: path.join(dir, "a.ts"), content: "export {}" })
+    yield* llm.text("wrote a")
+    yield* llm.tool("write", { filePath: path.join(dir, "b.ts"), content: "export {}" })
+    yield* llm.text("wrote b")
+    yield* llm.text("summary")
+    yield* user(chat.id, "Write a")
+    for (const text of ["Write b", "Summarize"]) {
+      const queued = yield* user(chat.id, text)
+      yield* sessions.updateMessage({ ...queued, delivery: "queued" })
+    }
+    yield* prompt.loop({ sessionID: chat.id })
+    const reports = (yield* sessions.messages({ sessionID: chat.id })).flatMap((message) =>
+      message.parts.flatMap((part) =>
+        part.type === "text" && part.metadata?.verification ? [part.metadata.verification] : [],
+      ),
+    )
+    expect(reports).toMatchObject([
+      { status: "passed", changed_files: ["a.ts", "b.ts"], checks: [{ name: "check", status: "passed" }] },
+    ])
+  }),
+)
+
+it.instance("a queued follow-up cannot lift the editing turn's shell restriction", () =>
+  Effect.gen(function* () {
+    const { dir, llm } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      snapshot: false,
+      verification: { notice: "always", commands: [{ name: "check", command: "bun check.js" }] },
+    }))
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({
+      permission: ["edit", "bash"].map((permission) => ({ permission, pattern: "*", action: "allow" as const })),
+    })
+    yield* writeText(path.join(dir, "check.js"), "process.exit(0)\n")
+    yield* llm.tool("write", { filePath: path.join(dir, "a.ts"), content: "export {}" })
+    yield* llm.text("wrote a")
+    yield* llm.text("summary")
+    yield* prompt.prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      tools: { bash: false },
+      noReply: true,
+      parts: [{ type: "text", text: "write without shell" }],
+    })
+    const next = yield* user(chat.id, "Summarize")
+    yield* sessions.updateMessage({ ...next, delivery: "queued" })
+    yield* prompt.loop({ sessionID: chat.id })
+    const reports = (yield* sessions.messages({ sessionID: chat.id })).flatMap((message) =>
+      message.parts.flatMap((part) =>
+        part.type === "text" && part.metadata?.verification ? [part.metadata.verification] : [],
+      ),
+    )
+    expect(reports).toMatchObject([{ changed_files: ["a.ts"], checks: [{ name: "check", status: "skipped" }] }])
+  }),
+)
+
 it.instance(
   "appends a verification report after a turn that changed files",
   () =>

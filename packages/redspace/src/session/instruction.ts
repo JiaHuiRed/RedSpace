@@ -588,7 +588,6 @@ export const layer: Layer.Layer<
           continue
         }
 
-        set.add(found)
         const content = yield* read(found)
         if (content && bytes(content) > maxSourceBytes) {
           Log.Default.warn(
@@ -601,7 +600,10 @@ export const layer: Layer.Layer<
             Log.Default.warn(
               `Nearby instruction skipped, over instruction_budget.max_resolved_bytes (${maxResolvedBytes}): ${size} bytes: ${found}`,
             )
-          } else {
+          } else if (!set.has(found)) {
+            // A concurrent sibling may have delivered it during read(). Skipping a
+            // file for lack of room must leave it available to a sibling with room.
+            set.add(found)
             resolvedBytes += size
             results.push({ filepath: found, content: formatted })
           }

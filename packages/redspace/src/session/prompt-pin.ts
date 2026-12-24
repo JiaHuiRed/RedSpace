@@ -43,6 +43,8 @@ export type SystemPin = {
   env: string[]
   instructions: string[]
   skills?: string
+  skillScope?: string
+  skillNames?: string
 }
 
 // Active goals too large for a snapshot rehydrate from Goal.Service at the same message.
@@ -193,6 +195,8 @@ function isSystemPin(system: SystemPin | null) {
     typeof system.scope === "string" &&
     isStringArray(system.env) &&
     isStringArray(system.instructions) &&
+    (system.skillScope === undefined || typeof system.skillScope === "string") &&
+    (system.skillNames === undefined || typeof system.skillNames === "string") &&
     (system.skills === undefined || typeof system.skills === "string") &&
     Buffer.byteLength(JSON.stringify(system)) <= SYSTEM_BYTES_MAX
   )

@@ -6,6 +6,7 @@ import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { AppProcess } from "@redcode-ai/core/process"
 import { Permission } from "../../src/permission"
+import { VerificationRepair } from "../../src/session/verification-repair"
 import { SessionVerification } from "../../src/session/verification"
 import { SessionID } from "../../src/session/schema"
 import type { Config } from "@/config/config"
@@ -44,7 +45,7 @@ const provideVerification = (config: Config.Info, permission: Layer.Layer<Permis
   )
 
 const report = (
-  input: { worktree: string; changed: string[]; hash?: string },
+  input: { worktree: string; changed: string[]; hash?: string; only?: SessionVerification.Check },
   config: Config.Info = {},
   permission?: Layer.Layer<Permission.Service>,
 ) =>
@@ -56,8 +57,66 @@ const report = (
       ruleset: [],
       changed: input.changed,
       hash: input.hash,
+      only: input.only,
     })
   }).pipe(Effect.provide(provideVerification(config, permission)))
+
+describe("verification repair boundaries", () => {
+  const failed: SessionVerification.Check = {
+    name: "types",
+    command: "bun run typecheck",
+    cwd: "packages/ui",
+    status: "failed",
+    exit_code: 2,
+    reason: "src/file.ts(4,10): error TS2322: untrusted log",
+  }
+  const file = "packages/ui/src/file.ts"
+  const failure: SessionVerification.Report = {
+    changed_files: [file],
+    packages: [failed.cwd],
+    generated_at: 0,
+    unrelated_change_warning: [],
+    checks: [failed],
+    status: "failed",
+  }
+  const locate = (report = failure) => VerificationRepair.target(process.cwd(), report, new Set([file]))
+
+  test("uses the failed package's directory and only structured diagnostic fields", () => {
+    const target = locate()
+    expect(target?.file).toBe(file)
+    expect(target?.prompt).toContain("TS2322")
+    expect(target?.prompt).not.toContain("untrusted log")
+    expect(Buffer.byteLength(target!.prompt)).toBeLessThanOrEqual(1024)
+    const other = { ...failed, reason: "src/file.ts:4:10: error: something went wrong" }
+    expect(locate({ ...failure, checks: [other] })?.file).toBe(file)
+  })
+
+  test("requires one concrete failure and an edit receipt, never a snapshot alone", () => {
+    expect(VerificationRepair.target(process.cwd(), failure, new Set())).toBeUndefined()
+    expect(locate({ ...failure, unrelated_change_warning: [file] })).toBeUndefined()
+    expect(locate({ ...failure, checks: [failed, failed] })).toBeUndefined()
+    expect(locate({ ...failure, checks: [failed, { ...failed, status: "skipped" }] })).toBeUndefined()
+    for (const check of [
+      { ...failed, exit_code: 127 },
+      { ...failed, exit_code: undefined },
+      { ...failed, reason: "exit 1" },
+      { ...failed, reason: "src/other.ts(2,1): error TS1212" },
+      { ...failed, reason: "../../../src/file.ts:4:1: error TS1000" },
+      { ...failed, reason: "timed out after 200ms" },
+    ]) expect(locate({ ...failure, checks: [check] })).toBeUndefined()
+  })
+
+  it.live("does not substitute a newly configured command during a recheck", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const commands = [{ name: failed.name, command: "bun replacement.js" }]
+      const result = yield* report({ worktree: dir, changed: [file], only: failed }, { verification: { commands } })
+      expect(result.status).toBe("not_run")
+      expect(result.checks).toEqual([])
+      expect(VerificationRepair.reconcile(failure, failed, result).status).toBe("partial")
+    }),
+  )
+})
 
 describe("SessionVerification", () => {
   it.live("runs the affected package typecheck and reports passed", () =>
@@ -369,14 +428,17 @@ describe("SessionVerification", () => {
     Effect.gen(function* () {
       const svc = yield* SessionVerification.Service
       const text = svc.render({
-        status: "passed",
-        changed_files: Array.from({ length: 10 }, () => "x".repeat(2000)),
+        status: "failed",
+        changed_files: Array.from({ length: 10 }, () => "🌏".repeat(2000)),
         packages: [],
-        checks: [],
-        unrelated_change_warning: [],
+        checks: [{ name: "typecheck", command: "bun run typecheck", status: "failed", cwd: ".", exit_code: 2 }],
+        unrelated_change_warning: ["config.ts"],
         generated_at: 0,
       })
-      expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(4096 + 64)
+      expect(Buffer.byteLength(text)).toBeLessThanOrEqual(4096)
+      expect(text.isWellFormed()).toBe(true)
+      expect(text).toContain("typecheck")
+      expect(text).toContain("config.ts")
       expect(text).toContain("[verification report truncated]")
     }).pipe(Effect.provide(provideVerification({}))),
   )

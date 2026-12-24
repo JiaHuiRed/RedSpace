@@ -24,9 +24,8 @@ export const SkillTool = Tool.define(
         Effect.gen(function* () {
           const info = yield* skill.get(params.name)
           if (!info) {
-            const all = yield* skill.all()
-            const available = all.map((item) => item.name).join(", ")
-            throw new Error(`Skill "${params.name}" not found. Available skills: ${available || "none"}`)
+            // The unfiltered registry can include denied and out-of-directory skills.
+            throw new Error(`Skill "${params.name}" not found. Check the current available_skills list.`)
           }
 
           yield* ctx.ask({

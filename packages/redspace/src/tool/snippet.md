@@ -1,6 +1,3 @@
-Re-read a specific code symbol (function, class, etc.) by its snippet ID, without reading the entire file.
+Re-read a previously listed range using the exact ID from `<snippets>` (e.g. `AgentRunner_L12`). The ID stores a line range. Matching names and line numbers can recur across files.
 
-- Snippet IDs are returned by the Read tool in the `<snippets>` section (e.g. `AgentRunner_L12`).
-- The output includes line numbers and a `[path#TAG]` header, so you can directly use it with the Edit tool's hashline format.
-- Use this when you need to revisit a specific function or class you've already seen, saving context window space.
-- If the snippet ID is not found (e.g. the file was modified), re-read the file to get updated snippet IDs.
+Check the returned path and numbered lines. After edits that shift lines, a missing ID, or an unexpected path, read the intended file again. A fresh `[path#TAG]` identifies the current file version, but the range can still be stale or incomplete.

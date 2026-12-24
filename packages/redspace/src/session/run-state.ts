@@ -1,13 +1,16 @@
 import { InstanceState } from "@/effect/instance-state"
 import { Runner } from "@/effect/runner"
 import { BackgroundJob } from "@/background/job"
-import { Effect, Latch, Layer, Scope, Context, Semaphore } from "effect"
+import { Cause, Effect, Latch, Layer, Scope, Context, Semaphore, PubSub, Stream } from "effect"
 import * as Session from "./session"
 import { MessageV2 } from "./message-v2"
 import { SessionID } from "./schema"
+import type { Turn } from "./turn"
 import { SessionStatus } from "./status"
 
 export interface Interface {
+  readonly recordExit: (exit: Turn.Exit) => Effect.Effect<void>
+  readonly exits: Effect.Effect<Stream.Stream<Turn.Exit>, never, Scope.Scope>
   readonly isBusy: (sessionID: SessionID) => Effect.Effect<boolean>
   readonly assertNotBusy: (sessionID: SessionID) => Effect.Effect<void, Session.BusyError>
   readonly cancel: (sessionID: SessionID) => Effect.Effect<void>
@@ -34,7 +37,7 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@redcode/SessionRunState") {}
 
-type RunnerFrame = { runner: Runner.Runner<MessageV2.WithParts>; cancelled: boolean }
+type RunnerFrame = { runner: Runner.Runner<MessageV2.WithParts>; cancelled: boolean; exit?: Turn.Exit }
 type CompactionResult = "continue" | "stop"
 type CompactionWork = { run: Effect.Effect<CompactionResult>; clearAdmission: Effect.Effect<void> }
 type CompactionJob = CompactionWork & { phase: "queued" | "running" | "settling" }
@@ -49,6 +52,7 @@ export const layer = Layer.effect(
       Effect.fn("SessionRunState.state")(function* () {
         const scope = yield* Scope.Scope
         const runners = new Map<SessionID, RunnerFrame>()
+        const exits = yield* PubSub.sliding<Turn.Exit>(256)
         yield* Effect.addFinalizer(
           Effect.fnUntraced(function* () {
             for (const frame of runners.values()) frame.cancelled = true
@@ -57,16 +61,29 @@ export const layer = Layer.effect(
               discard: true,
             })
             runners.clear()
+            yield* PubSub.shutdown(exits)
           }),
         )
         return {
           runners,
+          exits,
           scope,
           compactions: new Map<SessionID, CompactionJob>(),
           compactionAdmission: Semaphore.makeUnsafe(1),
         }
       }),
     )
+
+    // Publish once, after the owning runner is idle. Joining callers and shells never synthesize a turn.
+    const recordExit = Effect.fn("SessionRunState.recordExit")(function* (exit: Turn.Exit) {
+      const data = yield* InstanceState.get(state)
+      const frame = data.runners.get(exit.sessionID)
+      if (frame && frame.exit?.reason !== "cancelled") frame.exit = exit
+    })
+    const exits = Effect.gen(function* () {
+      const data = yield* InstanceState.get(state)
+      return Stream.fromSubscription(yield* PubSub.subscribe(data.exits))
+    })
 
     const runner = Effect.fn("SessionRunState.runner")(function* (
       sessionID: SessionID,
@@ -77,13 +94,15 @@ export const layer = Layer.effect(
       if (existing) return existing
       const next = Runner.make<MessageV2.WithParts>(data.scope, {
         onIdle: Effect.gen(function* () {
+          const frame = data.runners.get(sessionID)
           data.runners.delete(sessionID)
           yield* status.set(sessionID, { type: "idle" })
+          if (frame?.exit) yield* PubSub.publish(data.exits, frame.exit)
         }),
         onBusy: status.set(sessionID, { type: "busy" }),
         onInterrupt,
       })
-      const frame = { runner: next, cancelled: false }
+      const frame: RunnerFrame = { runner: next, cancelled: false }
       data.runners.set(sessionID, frame)
       return frame
     })
@@ -157,7 +176,10 @@ export const layer = Layer.effect(
     // 面板上的「已取消」才等于执行真的停下（261107 实测：cancelled 后子会话仍在写文件）。
     const stopRunner = Effect.fnUntraced(function* (runners: Map<SessionID, RunnerFrame>, sessionID: SessionID) {
       const existing = runners.get(sessionID)
-      if (existing?.runner.busy) existing.cancelled = true
+      if (existing?.runner.busy) {
+        existing.cancelled = true
+        existing.exit = { sessionID, reason: "cancelled" }
+      }
       if (!existing || !existing.runner.busy) {
         yield* status.set(sessionID, { type: "idle" })
         return
@@ -184,7 +206,11 @@ export const layer = Layer.effect(
       onCancelled?: Effect.Effect<void>,
     ) {
       const frame = yield* runner(sessionID, onInterrupt)
-      const result = yield* frame.runner.ensureRunning(work)
+      const result = yield* frame.runner.ensureRunning(work.pipe(
+        Effect.onError((cause) => Effect.sync(() => {
+          frame.exit = { sessionID, reason: Cause.hasInterruptsOnly(cause) ? "cancelled" : "runner_error" }
+        })),
+      ))
       if (frame.cancelled && onCancelled) yield* onCancelled
       return result
     })
@@ -208,6 +234,8 @@ export const layer = Layer.effect(
     })
 
     return Service.of({
+      recordExit,
+      exits,
       isBusy,
       assertNotBusy,
       cancel,

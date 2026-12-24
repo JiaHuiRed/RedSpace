@@ -1,6 +1,6 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
-import { favorite, isKeepsake, keepsakes, type Baby, type Keepsake, type Lesson, type WorkStamp } from "@redcode-ai/ui/token-baby"
+import { favorite, hasUnreadMail, isKeepsake, keepsakes, type Baby, type Keepsake, type Lesson, type WorkStamp } from "@redcode-ai/ui/token-baby"
 import type { BabyController } from "./baby-controller"
 import { letterText, titles } from "./letters"
 import { NightMail } from "./night-mail"
@@ -150,7 +150,7 @@ export function MailDialog(props: { b: Baby; controller: BabyController; close: 
 export function PostOffice(props: { controller: BabyController; cottage?: boolean }) {
   const [open, setOpen] = createSignal(false)
   const b = () => props.controller.view.record
-  const unread = () => !!(b()?.post?.inbox || b()?.night?.waiting)
+  const unread = () => hasUnreadMail(b())
   return (
     <>
       <button type="button" class={props.cottage ? "cottage-postbox" : "bean-post-entry"}

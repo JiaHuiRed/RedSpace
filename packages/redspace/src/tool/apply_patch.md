@@ -1,18 +1,6 @@
-Use the `apply_patch` tool to edit files. Your patch language is a stripped‑down, file‑oriented diff format designed to be easy to parse and safe to apply. You can think of it as a high‑level envelope:
+Group related changes between `*** Begin Patch` and `*** End Patch`. Start each with an Add, Update or Delete header. Prefix added lines with `+` (including every new file line), removed lines with `-` and unchanged context with a space. For a rename put Move immediately after Update. Delete takes only a header.
 
-*** Begin Patch
-[ one or more file sections ]
-*** End Patch
-
-Within that envelope, you get a sequence of file operations.
-You MUST include a header to specify the action you are taking.
-Each operation starts with one of three headers:
-
-*** Add File: <path> - create a new file. Every following line is a + line (the initial contents).
-*** Delete File: <path> - remove an existing file. Nothing follows.
-*** Update File: <path> - patch an existing file in place (optionally with a rename).
-
-Example patch:
+For two edits to the same file, use one Update header with two `@@` sections in source order. Add can overwrite an existing file. Read before deleting or replacing a whole file. After a partial write failure, inspect affected paths and retry only the outstanding edits.
 
 ```
 *** Begin Patch
@@ -26,8 +14,3 @@ Example patch:
 *** Delete File: obsolete.txt
 *** End Patch
 ```
-
-It is important to remember:
-
-- You must include a header with your intended action (Add/Delete/Update)
-- You must prefix new lines with `+` even when creating a new file

@@ -1,15 +1,20 @@
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
-import { createContext, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
+import { hasUnreadMail } from "@redcode-ai/ui/token-baby"
+import { createContext, createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from "solid-js"
 import { LanguageProvider, useLanguage } from "@/context/language"
 import { PlatformProvider, type MobileGatewayBridge } from "@/context/platform"
+import { BabyBookDialog, bookProgress, bookStatus, bookTitle } from "@/pet/baby-book"
+import { beanImage } from "@/pet/baby-sprite"
+import type { BabyController } from "@/pet/baby-controller"
 import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
 import { isNewSessionRoute, sessionDisplayTitle, workspaceHref, type WorkspaceEntry } from "./workspace-sessions"
 import type { DesktopLifecycle } from "./desktop-lifecycle"
 import { MusicIcon, musicLabels } from "./music-panel"
 import { createV2Tooltip } from "./v2-tooltip"
+import { WorkspacePetContext } from "./workspace-pet"
 import { WorkspaceSettings } from "./workspace-settings"
 import type { SettingsServersProps } from "./workspace-settings-servers"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
@@ -201,7 +206,41 @@ export function WorkspaceRail(props: RailProps) {
   )
 }
 
+function BabyBookButton(props: { controller: BabyController; onOpen: () => void }) {
+  const view = props.controller.view
+  const unread = () => hasUnreadMail(view.record)
+  // Hover reads the same live snapshot as the island. It must never trigger a disk read or an action.
+  const tip = createV2Tooltip({
+    placement: "right",
+    label: () => {
+      const b = view.record
+      return [bookTitle, bookStatus(view), b && bookProgress(b), unread() && "有信等你拆"].filter(Boolean).join(" · ")
+    },
+  })
+  return (
+    <>
+      <button
+        type="button"
+        class="gui-v2-rail-control"
+        data-action="rail-baby"
+        aria-label={bookTitle}
+        aria-haspopup="dialog"
+        {...tip.trigger}
+        onClick={props.onOpen}
+      >
+        <span class="gui-v2-rail-bean" data-unread={unread()}>
+          <img alt="" draggable={false} src={beanImage(view.record?.warmth ?? 0, view.record?.born ?? 0)} />
+        </span>
+        <span class="gui-v2-rail-label">{bookTitle}</span>
+      </button>
+      {tip.tooltip()}
+    </>
+  )
+}
+
 function RailBody(props: RailProps) {
+  const baby = useContext(WorkspacePetContext)?.baby
+  const [bookOpen, setBookOpen] = createSignal(false)
   const language = useLanguage()
   const [choosing, setChoosing] = createSignal(false)
   const [browseID, setBrowseID] = createSignal<string>()
@@ -314,6 +353,17 @@ function RailBody(props: RailProps) {
           <span class="gui-v2-rail-label">{musicLabels.music}</span>
         </button>
         {musicTip.tooltip()}
+        <Show when={baby}>
+          {(controller) => (
+            <BabyBookButton
+              controller={controller()}
+              onOpen={() => {
+                if (narrow() && props.expanded) close()
+                setBookOpen(true)
+              }}
+            />
+          )}
+        </Show>
         <button
           type="button"
           class="gui-v2-rail-control"
@@ -596,6 +646,9 @@ function RailBody(props: RailProps) {
           }}
         />
       </aside>
+      <Show when={bookOpen() && baby}>
+        {(controller) => <BabyBookDialog controller={controller()} onClose={() => setBookOpen(false)} />}
+      </Show>
       <Show when={props.expanded}>
         <button type="button" tabindex="-1" class="gui-v2-rail-scrim" aria-label={t("rail.collapse")} onClick={close} />
       </Show>

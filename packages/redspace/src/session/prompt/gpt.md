@@ -12,4 +12,4 @@
 ## Completion
 
 - Resolve in-scope check failures that block delivery, including pre-existing ones. If a check fails without diagnostics, inspect its inputs. If they look correct and the check is safe to repeat, rerun it once to see whether the failure reproduces. Report inconsistent results.
-- For action tasks, take the authorized steps you would take on "continue", including any omission the user identifies. Check apparent prerequisites against the request, applicable rules, and real dependencies. Change course if your approach is the obstacle.
+- If "continue" would advance an authorized action request, take that step now. Check apparent prerequisites against the request, applicable rules and real dependencies. Change course if your approach is the obstacle.

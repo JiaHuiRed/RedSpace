@@ -21,7 +21,7 @@ exports[`tool parameters JSON Schema (wire shape) bash 1`] = `
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "background": {
-      "description": "Start the command detached in the background and return immediately with its pid and log path; timeout does not apply. Use for long builds/tests, then poll the log path with a follow-up command instead of starting the same command again.",
+      "description": "Run detached without timeout. Poll with the returned arguments. Use redspace-jobs to list active jobs or redspace-stop with the job directory as workdir to stop one.",
       "type": "boolean",
     },
     "command": {
@@ -31,6 +31,10 @@ exports[`tool parameters JSON Schema (wire shape) bash 1`] = `
     "description": {
       "description": "Describe the command in 5-10 words, e.g. 'Runs focused unit tests'.",
       "type": "string",
+    },
+    "keep_alive_on_exit": {
+      "description": "Background only. Defaults to true. Set false to stop on session archive/deletion, workspace disposal or host exit.",
+      "type": "boolean",
     },
     "shell": {
       "description": "Shell to run the command with. 'default' or omitted uses this tool's configured shell. 'bash' and 'powershell' explicitly pick Git Bash or PowerShell 7+ on Windows; ignored on other platforms.",
@@ -410,7 +414,7 @@ exports[`tool parameters JSON Schema (wire shape) task 1`] = `
       "type": "string",
     },
     "isolation": {
-      "description": "When set to "worktree", run the subagent in an isolated git worktree (separate working directory + branch). Only for parallel experimental branch work intended to be discarded: the isolated child cannot write to absolute paths in the parent workspace (by design), and its changes are not merged back — integration is the caller's job. Read-only agents such as explore reject isolation.",
+      "description": "Separate Git worktree and branch for disposable experiments. No writes to parent paths or automatic merge. Omit for read-only work. The explore agent rejects isolation.",
       "enum": [
         "worktree",
       ],
@@ -433,7 +437,7 @@ exports[`tool parameters JSON Schema (wire shape) task 1`] = `
       "type": "string",
     },
     "task_id": {
-      "description": "This should only be set if you mean to resume a previous task (you can pass a prior task_id and the task will continue the same subagent session as before instead of creating a fresh one)",
+      "description": "Resume a prior session with its context. Omit for new tasks. The explore agent cannot resume.",
       "type": "string",
     },
   },

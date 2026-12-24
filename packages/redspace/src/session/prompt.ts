@@ -36,6 +36,7 @@ import { SessionCompaction } from "./compaction"
 import { Bus } from "../bus"
 import { SystemPrompt } from "./system"
 import { Instruction } from "./instruction"
+import { memoryHint } from "./memory-hint"
 import { get as getCanary, check as checkCanary } from "./canary"
 import { Plugin } from "../plugin"
 import MAX_STEPS from "../session/prompt/max-steps.md" with { type: "text" }
@@ -55,12 +56,15 @@ import { Config } from "@/config/config"
 import { ConfigMarkdown } from "@/config/markdown"
 import { SessionSummary } from "./summary"
 import { SessionVerification } from "./verification"
+import { VerificationRepair } from "./verification-repair"
+import { Turn } from "./turn"
 import { NamedError } from "@redcode-ai/core/util/error"
 import { SessionProcessor } from "./processor"
 import { beginBabyTurn, type BabyObserver } from "./token-baby"
 import * as PrefixShape from "./prefix-shape"
 import { Tool } from "@/tool/tool"
 import { Permission } from "@/permission"
+import { Wildcard } from "@redcode-ai/core/util/wildcard"
 import { SessionStatus } from "./status"
 import { LLM } from "./llm"
 import { LLMRequestPrep } from "./llm/request"
@@ -186,7 +190,7 @@ const STRUCTURED_OUTPUT_SYSTEM_PROMPT = `IMPORTANT: The user has requested struc
 const EXTERNAL_COMPRESS_TOOLS = new Set(["compress-range", "compress-message"])
 const DCP_TOOLS = ["compress", ...EXTERNAL_COMPRESS_TOOLS, "dcp_read", "dcp_search"]
 const GUIDANCE_TOOLS = [
-  "task", "goal_done", "companion_memory", "session_query", "code_context", "code_symbol", "code_refs", "read", "edit",
+  "task", "goal_done", "skill", "companion_memory", "session_query", "code_context", "code_symbol", "code_refs", "read", "edit",
   ...DCP_TOOLS, ...computerNames,
 ]
 
@@ -411,66 +415,47 @@ export const layer = Layer.effect(
       ).pipe(Effect.catch(() => Effect.void))
     })
 
-    // 主会话统一验证，子会话不重复执行。需要显示的报告随正文附上 metadata.verification。
     const reportVerification = Effect.fnUntraced(function* (input: {
-      sessionID: SessionID
-      user: MessageV2.User
-      messageID: MessageID
-      msgs: MessageV2.WithParts[]
+      session: Session.Info
+      root: string
+      changes: SessionVerification.Changes
+      only?: SessionVerification.Check
     }) {
-      const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
-      if (session.parentID) return
-      const ctx = yield* InstanceState.context
-      const root = projectRoot(ctx)
-      const turnParts = input.msgs
-        .filter((msg) => msg.info.role === "assistant" && msg.info.parentID === input.user.id)
-        .flatMap((msg) => msg.parts)
-      const relative = (file: unknown) => {
-        if (typeof file !== "string" || !file || file.includes("\0")) return
-        const abs = path.isAbsolute(file) ? file : path.resolve(root, file)
-        const rel = path.relative(root, abs).replaceAll("\\", "/")
-        return rel && rel !== ".." && !rel.startsWith("../") && !path.isAbsolute(rel) ? rel : undefined
-      }
-      const patches = turnParts.filter((part): part is MessageV2.PatchPart => part.type === "patch")
-      const fromTools = turnParts.flatMap((part): unknown[] => {
-        if (part.type !== "tool" || part.state.status !== "completed" || part.state.metadata?.blocked === true) return []
-        if (part.tool === "edit" || part.tool === "write") return [part.state.input?.filePath]
-        // 没有快照时以工具回执为准。移动可能跨包，relativePath 只含目的路径。
-        if (part.tool !== "apply_patch") return []
-        const files = part.state.metadata?.files
-        if (!Array.isArray(files)) return []
-        return files.flatMap((file) => [file?.filePath, file?.movePath])
-      })
-      const changed = [
-        ...new Set(
-          [...patches.flatMap((part) => part.files), ...fromTools]
-            .map(relative)
-            .filter((file): file is string => Boolean(file)),
-        ),
-      ]
-      if (changed.length === 0) return
-      const agent = yield* agents.get(input.user.agent)
+      const sessionID = input.session.id
+      const agent = yield* agents.get(input.changes.agent)
+      const inherited = Permission.merge(agent?.permission ?? [], input.session.permission ?? [])
+      // A later request cannot lift a previous request's temporary shell restriction.
+      const ruleset = input.changes.bashDisabled ? Permission.applySwitches(inherited, { bash: false }) : inherited
       const report = yield* verification.report({
-        sessionID: input.sessionID,
-        worktree: root,
-        ruleset: Permission.merge(agent?.permission ?? [], session.permission ?? []),
-        changed,
-        hash: patches.at(-1)?.hash,
+        sessionID,
+        worktree: input.root,
+        ruleset,
+        changed: [...input.changes.files],
+        hash: input.changes.hash,
+        only: input.only,
       })
       // 261109 Wonyoung 报告默认不作为可见正文（verification.notice），但日志必须
       // 无条件留一份：事后要能重建「这轮到底验了什么、为什么没跑」。
       log.info("verification", {
-        session: input.sessionID,
+        session: sessionID,
         status: report.status,
         changed_files: report.changed_files,
         checks: report.checks.map((check) => `${check.name}:${check.status}`),
         not_run_reason: report.not_run_reason,
       })
+      return report
+    })
+
+    const showVerification = Effect.fnUntraced(function* (
+      sessionID: SessionID,
+      messageID: MessageID,
+      report: SessionVerification.Report,
+    ) {
       const notice = yield* verification.notice(report)
       if (notice) {
         yield* appendNotice({
-          sessionID: input.sessionID,
-          messageID: input.messageID,
+          sessionID,
+          messageID,
           text: notice,
           metadata: { verification: report },
         })
@@ -1607,6 +1592,17 @@ export const layer = Layer.effect(
       const ctx = yield* InstanceState.context
       const slog = elog.with({ sessionID })
       let historyReader: ReturnType<typeof MessageV2.createHistoryReader> | undefined
+      const pendingChecks = new Map<string, SessionVerification.Changes>()
+      const root = projectRoot(ctx)
+      let repair: VerificationRepair.Attempt | undefined
+      let eligible: MessageID | undefined
+      let exhaustedTools: MessageID | undefined
+      let end: Turn.StopReason
+      const flushRepair = Effect.fnUntraced(function* (messageID?: MessageID) {
+        if (!repair) return
+        yield* showVerification(sessionID, messageID ?? repair.messageID, repair.report)
+        repair = undefined
+      })
       let personalRecall: { userID: MessageID; text?: string } | undefined
       let structured: unknown
       let step = recovery?.step ?? 0
@@ -1654,6 +1650,7 @@ export const layer = Layer.effect(
       }
       const resetQueuedTurn = (messageID: MessageID) => {
         ownQueuedTurn(messageID)
+        eligible = undefined
         baby = undefined
         step = 0
         loopTracker.reset()
@@ -1679,7 +1676,10 @@ export const layer = Layer.effect(
         yield* slog.info("loop", { step })
 
         const scheduledCompaction = yield* state.runScheduledCompaction(sessionID)
-        if (scheduledCompaction === "stop") break
+        if (scheduledCompaction === "stop") {
+          end = "compaction"
+          break
+        }
         if (scheduledCompaction === "continue") {
           forceContinue = false
           step++
@@ -1727,19 +1727,10 @@ export const layer = Layer.effect(
             : undefined
         if (retainedQueuedMessage) msgs.push(retainedQueuedMessage)
 
-        const {
-          user: latestUser,
-          assistant: lastAssistant,
-          finished: lastFinished,
-          tasks,
-        } = MessageV2.latest(
-          msgs.filter(
-            (m) =>
-              m.info.role !== "user" ||
-              m.info.id === ownedQueuedMessageID ||
-              !MessageV2.isPendingDelivery(m.info.delivery),
-          ),
-        )
+        // A pending message is still editable. It cannot consume one-shot recall, select
+        // an agent for a tool or acquire a pin before this loop owns its delivery.
+        msgs = msgs.filter((m) => MessageV2.isVisibleInTurn(m, { busyEnter, ownedQueuedMessageID }))
+        const { user: latestUser, assistant: lastAssistant, finished: lastFinished, tasks } = MessageV2.latest(msgs)
         // A claimed turn is logically newer than the compaction trigger even when its timestamp is older.
         // A subsequent steer still takes precedence, as it does outside compacted history.
         const claimed = claimedUserID ? msgs.find((message) => message.info.id === claimedUserID)?.info : undefined
@@ -1775,6 +1766,10 @@ export const layer = Layer.effect(
           throw new Error("No user message found in stream. This should never happen.")
         }
 
+        if (repair && lastUser.id !== repair.userID) {
+          yield* flushRepair()
+          forceContinue = false
+        }
         const lastAssistantIndex = msgs.findLastIndex((msg) => msg.info.id === lastAssistant?.id)
         const lastAssistantMsg = msgs[lastAssistantIndex]
         // Some providers return "stop" even when the assistant message contains tool calls.
@@ -1812,7 +1807,10 @@ export const layer = Layer.effect(
             yield* sessions.updateMessage({ ...lastAssistant, error })
             yield* bus.publish(Session.Event.Error, { sessionID, error })
             const next = yield* sessions.claimQueuedMessage(sessionID)
-            if (!next) break
+            if (!next) {
+              end = "empty_response"
+              break
+            }
             resetQueuedTurn(next.id)
             continue
           }
@@ -1832,7 +1830,7 @@ export const layer = Layer.effect(
               attempt: emptyCount,
               model: lastUser.model.modelID,
             })
-          } else if (outputLoss && !outputLossRetried) {
+          } else if (outputLoss && !outputLossRetried && !repair) {
             // 261106 Red 冒号收尾可能是工具调用丢失，也可能是正常结束；只续跑一次。
             outputLossRetried = true
             loopRecoveryPrompt = OutputLoss.RECOVERY_PROMPT
@@ -1855,18 +1853,55 @@ export const layer = Layer.effect(
                 text: OutputLoss.notice(),
               })
             }
-            const delivered =
-              lastAssistant.parentID === lastUser.id &&
-              lastAssistant.finish === "stop" &&
-              lastAssistant.time.completed &&
-              !lastAssistant.error &&
-              !lastAssistant.summary &&
-              hasVisibleText &&
-              !outputLoss
-            if (delivered && ownership.commitment?.userID === lastUser.id) yield* settleCommitment(ownership, Date.now())
+            const delivered = lastAssistant.parentID === lastUser.id && Turn.completed(lastAssistant) &&
+              hasVisibleText && !outputLoss && lastAssistant.id !== exhaustedTools
             const freshSession = yield* sessions.get(sessionID).pipe(Effect.orDie)
-            if (delivered) baby?.finish(lastAssistant, freshSession.tokens)
             const lastUserMsg = msgs.findLast((msg) => msg.info.id === lastUser.id)
+            const ownChanges = pendingChecks.size === 0
+            const edited = !freshSession.parentID && step > 0 && !repair
+              ? SessionVerification.collectChanges(pendingChecks, root, lastUser, msgs)
+              : undefined
+            let next = yield* sessions.claimQueuedMessage(sessionID)
+            let reason = Turn.delivery({ step, exhaustedTools: lastAssistant.id === exhaustedTools, outputLoss: !!outputLoss, delivered })
+            if (repair) {
+              reason = VerificationRepair.reason(repair.report) ?? reason
+              yield* flushRepair(lastAssistant.id)
+            } else if (!next) {
+              for (const changes of pendingChecks.values()) {
+                const report = yield* reportVerification({ session: freshSession, root, changes }).pipe(
+                  Effect.catchDefect((cause) => Effect.sync(() => log.error("verification report failed", { cause }))),
+                )
+                if (!report) {
+                  reason = "verification_blocked"
+                  continue
+                }
+                const failure = VerificationRepair.reason(report)
+                if (failure) reason = failure
+                const target = delivered && ownChanges && edited && eligible === lastAssistant.id
+                  ? VerificationRepair.target(root, report, edited)
+                  : undefined
+                if (target) {
+                  const before = yield* VerificationRepair.fingerprint(root, target.file)
+                  next = yield* sessions.claimQueuedMessage(sessionID)
+                  if (before && !next) {
+                    repair = {
+                      userID: lastUser.id, messageID: lastAssistant.id, changes, report, target, before, phase: "fix",
+                    }
+                    break
+                  }
+                }
+                yield* showVerification(sessionID, lastAssistant.id, report)
+              }
+              pendingChecks.clear()
+              if (repair) {
+                eligible = undefined
+                forceContinue = true
+                yield* slog.info("turn.continue", { ...Turn.next("verification_repair"), step })
+                continue
+              }
+            }
+            if (delivered && ownership.commitment?.userID === lastUser.id) yield* settleCommitment(ownership, Date.now())
+            if (delivered) baby?.finish(lastAssistant, freshSession.tokens)
             yield* extractCommitments({
               session: freshSession,
               user: lastUser,
@@ -1884,20 +1919,11 @@ export const layer = Layer.effect(
               ),
               Effect.forkIn(scope),
             )
-            const next = yield* sessions.claimQueuedMessage(sessionID)
             if (next) {
               resetQueuedTurn(next.id)
               continue
             }
-            // 261109 Karina RC-05 只在真正结束一轮时出交付报告；排队消息续跑走上面的
-            // continue，不算收尾。验证失败不阻断收尾——坏脚本不能把正常回合变成错误。
-            yield* reportVerification({
-              sessionID,
-              user: lastUser,
-              messageID: lastAssistant.id,
-              msgs,
-            }).pipe(Effect.catchCause((cause) => Effect.sync(() => log.error("verification report failed", { cause }))))
-            yield* slog.info("exiting loop")
+            end = reason
             break
           }
         }
@@ -1994,7 +2020,10 @@ export const layer = Layer.effect(
             },
             nativeSpec.enabled,
           )
-          if (result === "stop") break
+          if (result === "stop") {
+            end = "compaction"
+            break
+          }
           continue
         }
 
@@ -2047,9 +2076,23 @@ export const layer = Layer.effect(
             resetQueuedTurn(next.id)
             continue
           }
+          end = "step_limit"
           break
         }
         if (nativeSpec.enabled) msgs = NativeRuntime.project(sessionID, msgs, nativeSpec, nativeBlocks)
+        if (turnStartUserID === undefined) turnStartUserID = stepSettings.user
+        // 260814 Red queue 模式续跑边界：上一轮 assistant 已完成而 lastUser 更新
+        // （排队消息触发续跑，没走 break），新轮起点前移——排队消息从"对本轮隐藏"
+        // 转为"新轮的开轮输入"。steer 模式不动这个边界（260729 修过的雷区）。
+        else if (
+          busyEnter === "queue" &&
+          lastAssistant?.finish &&
+          MessageV2.compareTime(stepSettings.user, lastAssistant) > 0
+        ) {
+          turnStartUserID = stepSettings.user
+        }
+        const visibility = { busyEnter, ownedQueuedMessageID, turnStart: turnStartUserID }
+        if (busyEnter === "queue") msgs = msgs.filter((m) => MessageV2.isVisibleInTurn(m, visibility))
         touchSession(sessionID)
         const modelKey = `${model.providerID}/${model.id}`
         // 261122 Red 重启沿用当前会话的系统段。新会话、升级、目录/模式或显式指令配置变化会重新组装。
@@ -2099,6 +2142,20 @@ export const layer = Layer.effect(
             .filter((message) => !pinnedMessages.messages.has(message.info.id))
             .map((message) => [message.info.id, hashText(JSON.stringify(message.parts))]),
         )
+        const mainCode = !chatMode && !stepSettings.session.parentID
+        const newRequest =
+          mainCode &&
+          step === 1 &&
+          !agent.hidden &&
+          agent.mode !== "subagent" &&
+          lastUser.id !== resumedUser &&
+          !pinnedMessages.messages.has(lastUser.id)
+        const hintQuery = newRequest
+          ? msgs
+              .findLast((m) => m.info.id === lastUser.id)
+              ?.parts.flatMap((part) => (part.type === "text" && !part.synthetic && !part.ignored ? [part.text] : []))
+              .join("\n")
+          : undefined
         msgs = yield* SessionReminders.apply({ messages: msgs, agent, session: stepSettings.session }).pipe(
           Effect.provideService(RuntimeFlags.Service, flags),
           Effect.provideService(AppFileSystem.Service, fsys),
@@ -2147,13 +2204,23 @@ export const layer = Layer.effect(
           })
           .pipe(Effect.onInterrupt(() => finalizeInterruptedAssistant))
 
-        const outcome: "break" | "continue" = yield* Effect.gen(function* () {
+        const attempt = repair
+        const outcome: Turn.Decision = yield* Effect.gen(function* () {
           const lastUserMsg = msgs.findLast((m) => isUserTurn(m.info, m.parts))
           const bypassAgentCheck = lastUserMsg?.parts.some((p) => p.type === "agent") ?? false
           const promptOps = yield* ops()
 
+          const rules = Permission.merge(agent.permission, stepSettings.session.permission ?? [])
+          const skillScope = hashText(JSON.stringify(rules.filter((rule) => Wildcard.match("skill", rule.permission))))
+          const refreshSkills = pinnedSystem?.skillScope !== skillScope || pinnedSystem.skillNames === undefined
+          const catalog = refreshSkills
+            ? yield* sys.skills({ ...agent, permission: rules })
+            : { skills: pinnedSystem.skills, skillNames: pinnedSystem.skillNames }
+
           const tools = yield* SessionTools.resolve({
             batch,
+            repairPath: attempt ? path.relative(ctx.worktree, path.resolve(root, attempt.target.file)).replaceAll("\\", "/") : undefined,
+            skillNames: catalog.skillNames,
             recovery: ownership.recovery,
             agent,
             session: stepSettings.session,
@@ -2185,10 +2252,7 @@ export const layer = Layer.effect(
           for (const k of Object.keys(tools).sort()) sortedTools[k] = tools[k]
 
           // 260706 Red cache tool definitions for prefix stability.
-          // registry.tools() calls describeSkill()/describeTask() every step, which read from disk
-          // (Glob.scan for skill path patterns) and agent state. If a build agent creates files
-          // matching skill patterns, the Skill tool description changes → tool schema JSON mutates →
-          // entire prefix cache breaks from the tool definitions onward (thousands of tokens).
+          // The skill description follows the permission-scoped catalog above.
           // Fix: pin descriptions + schemas from the first step, overlay on subsequent steps.
           // 261017 Red StructuredOutput 除外——它的 schema 跟随本轮 format（见 overlayToolDefs）。
           const cachedTools = _caches.tools.get(sessionID)
@@ -2236,23 +2300,12 @@ export const layer = Layer.effect(
           //    而不是上一轮的结束点。
           // 2) 没有去重。同一条消息即使确实是中途新到的，也只该提醒一次 —— 它本身就在
           //    msgs 里，模型看得到，反复强调只会让它以为又来了一条新指令。
-          if (turnStartUserID === undefined) turnStartUserID = stepSettings.user
-          // 260814 Red queue 模式续跑边界：上一轮 assistant 已完成而 lastUser 更新
-          // （排队消息触发续跑，没走 break），新轮起点前移——排队消息从"对本轮隐藏"
-          // 转为"新轮的开轮输入"。steer 模式不动这个边界（260729 修过的雷区）。
-          else if (
-            busyEnter === "queue" &&
-            lastAssistant?.finish &&
-            MessageV2.compareTime(stepSettings.user, lastAssistant) > 0
-          ) {
-            turnStartUserID = stepSettings.user
-          }
           let userReminderText: string | undefined
           if (busyEnter === "steer" && step > 1) {
             const parts: string[] = []
             for (const m of msgs) {
               // 待领引导在 promote 转为 steer 后才参与提醒。
-              if (!MessageV2.shouldRemindUserInput(m, turnStartUserID, remindedUserIDs)) continue
+              if (!MessageV2.shouldRemindUserInput(m, visibility.turnStart, remindedUserIDs)) continue
               const text = m.parts
                 .filter((p): p is MessageV2.TextPart => p.type === "text" && !p.ignored && !p.synthetic)
                 .map((p) => p.text)
@@ -2300,31 +2353,62 @@ export const layer = Layer.effect(
               after: textLength(transformTail.parts),
             })
 
+          const instructions = pinnedSystem
+            ? pinnedSystem.instructions
+            : yield* instruction.system({ memory: !chatMode, agents: !chatMode }).pipe(Effect.orDie)
+          // injection-registry: memory-example
+          // Attach to the outbound copy after plugin recall, ahead of the real
+          // request. Never create an extra user turn or write to the transcript.
+          if (hintQuery) {
+            const request = msgs.findLast((m) => m.info.id === lastUser.id)
+            if (request && isUserTurn(request.info, request.parts)) {
+              const visibleText = request.parts
+                .flatMap((part) => (part.type === "text" && !part.ignored ? [part.text] : []))
+                .join("\n")
+              const text = memoryHint(instructions, hintQuery, visibleText)
+              if (text) {
+                request.parts.unshift({
+                  id: PartID.ascending(),
+                  messageID: lastUser.id,
+                  sessionID,
+                  type: "text",
+                  synthetic: true,
+                  text,
+                })
+                log.info("memory example", { version: 1, bytes: Buffer.byteLength(text), messageID: lastUser.id })
+              }
+            }
+          }
+
           // 260618 Red pin post-DCP message content for prefix cache stability.
           // DCP modifies old messages cumulatively (prune grows, nudge anchors shift, priority tags change).
           // By restoring already-sent messages from cache, the prefix stays identical across turns.
+          const pinMessage = (msg: MessageV2.WithParts) => {
+            const mid = msg.info.id
+            pinnedMessages.messages.set(mid, structuredClone(msg.parts))
+            if (originalParts.get(mid) !== hashText(JSON.stringify(msg.parts))) pinnedMessages.transformed.add(mid)
+            if (msg.info.role === "user")
+              log.info("msg-pin first", {
+                "msg.id": mid,
+                "msg.delivery": msg.info.delivery ?? "",
+                "msg.length": textLength(msg.parts),
+              })
+          }
           let newlyPinned = 0
           {
             let pinned = 0,
               cached = 0
             for (const msg of msgs) {
-              // 260927 Red 待发文本仍可编辑；未领取前不能把它的旧 parts 钉进模型前缀。
-              if (msg.info.role === "user" && msg.info.delivery === "queued") continue
+              // Until acknowledgement a failed request may still be edited and retried.
+              if (msg.info.role === "user" && MessageV2.isPendingDelivery(msg.info.delivery)) continue
               const mid = msg.info.id
               const parts = pinnedMessages.messages.get(mid)
               if (parts) {
                 msg.parts = parts as typeof msg.parts
                 pinned++
               } else {
-                pinnedMessages.messages.set(mid, structuredClone(msg.parts))
-                if (originalParts.get(mid) !== hashText(JSON.stringify(msg.parts))) pinnedMessages.transformed.add(mid)
+                pinMessage(msg)
                 cached++
-                if (msg.info.role === "user")
-                  log.info("msg-pin first", {
-                    "msg.id": mid,
-                    "msg.delivery": msg.info.delivery ?? "",
-                    "msg.length": textLength(msg.parts),
-                  })
               }
               // 260706 Red: periodic yield so event loop can serve heartbeat + health check
               if ((pinned + cached) % 10 === 0) {
@@ -2349,9 +2433,8 @@ export const layer = Layer.effect(
             ? yield* companions.contextRevision(stepSettings.session.companionID!).pipe(Effect.orDie)
             : undefined
           const refreshCompanion = personalChat && cachedSystem?.companionRevision !== companionRevision
-          // 只过滤模型历史，不改 msgs 本体。待领引导可能在 promote 和读投影之间落库；
-          // 在这里仍需过滤，直到下一步 promote。
-          const visibility = { busyEnter, ownedQueuedMessageID, turnStart: turnStartUserID }
+          // Plugins may have introduced additional messages. Apply the same visibility
+          // policy to the actual model projection.
           const visibleMsgs = msgs.filter((m) => MessageV2.isVisibleInTurn(m, visibility))
           const modelHistory = omitHistoryReferences ? withoutMessageReferences(visibleMsgs) : visibleMsgs
           const soulID = _caches.souls.has(sessionID)
@@ -2374,7 +2457,6 @@ export const layer = Layer.effect(
             // 驱逐集合按会话共享，所以同一会话的所有模型都需要重新序列化。
             _caches.modelMsgs.delete(sessionID)
           }
-          const rules = Permission.merge(agent.permission, stepSettings.session.permission ?? [])
           // 仅预判提示中会用到的工具，避免按插件工具总数再次扫描权限。
           const visible = LLMRequestPrep.resolveTools(Struct.pick(sortedTools, GUIDANCE_TOOLS), rules, switches)
           const activeGoal = yield* goal.get(sessionID)
@@ -2410,12 +2492,8 @@ export const layer = Layer.effect(
             else if (current && item.digest === digest) goalNotices?.set(item.anchor, current)
           }
           const projection = { evictedMedia: mediaOptions && evicted, goalNotices }
-          const [skills, env, instructions, mcpGuide, modelMsgs, soul, companion, companionAgents] = yield* Effect.all([
-            pinnedSystem ? Effect.succeed(pinnedSystem.skills) : sys.skills(agent),
+          const [env, mcpGuide, modelMsgs, soul, companion, companionAgents] = yield* Effect.all([
             pinnedSystem ? Effect.succeed(pinnedSystem.env) : sys.environment(model),
-            pinnedSystem
-              ? Effect.succeed(pinnedSystem.instructions)
-              : instruction.system({ memory: !chatMode, agents: !chatMode }).pipe(Effect.orDie),
             // 260904 cc MCP 服务器自报的用途说明。跟 env/instructions/skills 一样按会话缓存：
             // 服务器是后台连接的（STARTUP_GRACE 之后陆续连上），不缓存的话同一会话里这段会
             // 中途出现，把前缀缓存打掉。代价是会话开始后才连上的服务器要等下一个会话才带上说明。
@@ -2453,12 +2531,13 @@ export const layer = Layer.effect(
                 }).pipe(Effect.catch(() => Effect.succeed(COMPANION_AGENTS)))
               : Effect.succeed(COMPANION_AGENTS),
           ])
-          if (!cachedSystem) {
+          if (!cachedSystem || refreshSkills) {
             const systemCache = {
               sessionID,
               modelKey,
               scope: systemScope,
-              skills,
+              ...catalog,
+              skillScope,
               env,
               instructions,
               mcpGuide,
@@ -2472,14 +2551,14 @@ export const layer = Layer.effect(
             cachedSystem.companionRevision = companionRevision
           }
           // 261122 Red 冷组装和消息更新只写一次，把同一轮的系统段、工具和历史一起替换。
-          if (!cachedSystem || newlyPinned > 0 || evictedChanged || goalChanged) {
+          const savePin = () => {
             const tools = _caches.tools.get(sessionID)?.defs
             if (tools)
               PromptPin.save({
                 sessionID,
                 tools,
                 mcpGuide,
-                system: { scope: systemScope, skills, env, instructions },
+                system: { scope: systemScope, ...catalog, skillScope, env, instructions },
                 messages: pinnedMessages.messages,
                 stableMessages: true,
                 transformed: pinnedMessages.transformed,
@@ -2488,6 +2567,10 @@ export const layer = Layer.effect(
                 evicted: [...pinnedMessages.evicted],
               })
           }
+          // A claimed request may still fail before its first acknowledgement. Only
+          // freeze its transformed parts after delivery, together with the other pins.
+          const dirty = !cachedSystem || refreshSkills || newlyPinned > 0 || evictedChanged || goalChanged
+          if (!ownedQueuedMessageID && dirty) savePin()
           // 261007 Red tool-result 配对净化：steer 场景下单侧缓存拼接曾让同一批 tool-result
           // 复制发出（根因分析见 message-v2.ts 的 sanitizeToolResultPairing 注释）。净化放在
           // 缓存拼接之前，保证缓存里存的与实际发送一致，后续 slice 以净化后下标对齐。
@@ -2512,7 +2595,6 @@ export const layer = Layer.effect(
           }
           // 261128 Red 主 Code 的身份和相处契约放在 skills 后、日期前；Chat 和子任务沿用原顺序。
           // docs/notes/implemented/architecture/2026-11-17-code-prompt-voice-ownership.md
-          const mainCode = !chatMode && !stepSettings.session.parentID
           const sessionPrompts = [
             // injection-registry: commit-attribution
             ...(chatMode ? [] : [`# Git\nCommit attribution: ${soul.commitPrefix}.`]),
@@ -2530,7 +2612,7 @@ export const layer = Layer.effect(
             ...(mainCode ? [] : sessionPrompts),
             ...(companion ? [companion] : []),
             ...(mcpGuide ? [mcpGuide] : []),
-            ...(skills ? [skills] : []),
+            ...(visible.skill && catalog.skills ? [catalog.skills] : []),
             ...(mainCode ? sessionPrompts : []),
           ]
           // system 仍在全部历史之前。日期基准随可见历史确定，跨天变化由 MessageV2 在新轮前报告。
@@ -2559,11 +2641,11 @@ export const layer = Layer.effect(
             // injection-registry: rci-routing
             system.push(
               [
-                "Workspace search: prefer these tools over shell, even GDScript.",
-                visible.code_symbol && "Definitions: code_symbol(name[,file]); no lines = body.",
+                "Workspace search: RCI before shell, even GDScript.",
+                visible.code_symbol && "Def: code_symbol(name[,file]); no lines = body.",
                 visible.code_context && "Entry: code_context with source terms.",
                 visible.code_refs && "Usage: code_refs(name); answer from its LSP if enough; verify text hits.",
-                "Known paths: read. Literals: fff/grep. Read ranges/gaps. UI: IndexGraph. Partial ≠ exhaustive.",
+                "Known paths: read. Read ranges/gaps. Literals: fff/grep if present. UI: IndexGraph if present. Partial ≠ exhaustive.",
                 visible.read && visible.edit && "Before edit: read target lines; search doesn't count.",
               ].filter(Boolean).join(" "),
             )
@@ -2689,7 +2771,13 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           const format = stepSettings.user.format ?? { type: "text" as const }
           // injection-registry: structured-output
           if (format.type === "json_schema") system.push(STRUCTURED_OUTPUT_SYSTEM_PROMPT)
-          const prefix = PrefixShape.capture(system, sortedTools)
+          // Keep the pinned definitions intact. Restrict only the two exceptional requests.
+          const offered = !attempt
+            ? sortedTools
+            : attempt.phase === "fix"
+              ? Struct.pick(sortedTools, VerificationRepair.tools)
+              : {}
+          const prefix = PrefixShape.capture(system, offered)
           // 260721 Red prefix shape diagnostic: detect system/tool change mid-session
           {
             const diag = PrefixShape.diagnose(prefix, sessionID, modelKey)
@@ -2757,6 +2845,10 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           // 同一任务跨过午夜还没有新 user 轮时，仅在已稳定的历史之后补当前日期。
           const today = new Date().toDateString()
           const overnight = new Date(stepSettings.user.time.created).toDateString() !== today
+          const feedback = attempt && VerificationRepair.feedback(attempt)
+          if (feedback) log.info("verification.feedback", {
+            sessionID, step, version: 1, phase: attempt?.phase, bytes: Buffer.byteLength(feedback), position: "requestTail",
+          })
           const requestTail: ModelMessage[] = [
             ...(overnight ? [{ role: "user" as const, content: `[System notice] Today's date: ${today}.` }] : []),
             ...(personalContext ? [{ role: "user" as const, content: personalContext }] : []),
@@ -2764,10 +2856,11 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             ...(ownership.recovery?.summary ? [{ role: "user" as const, content: ownership.recovery.summary }] : []),
             // 260710 Red loop recovery prompt 注入（跨 step 重复检测触发）
             ...(loopRecoveryPrompt ? [{ role: "user" as const, content: loopRecoveryPrompt }] : []),
+            ...(feedback ? [{ role: "user" as const, content: feedback }] : []),
             // 260814 Red stall nudge 注入已退役——repeat-tool-reminder 软层接管（见 runLoop 顶部注释）
             // 260731 Red 原本这里还有第三条注入：每步一条 <reasoning-language> 的 user turn。
             // 已撤除，原因见本文件上方「可见思考的语言/称呼约束注入已撤除」那段注释。
-            ...(isLastStep ? [{ role: "assistant" as const, content: MAX_STEPS }] : []),
+            ...(isLastStep && !attempt ? [{ role: "assistant" as const, content: MAX_STEPS }] : []),
           ]
           const outgoing: ModelMessage[] = [...stabilizedMsgs, ...requestTail]
           // 260820 cc 上下文构成快照，供 /session/:id/context-inspect 查看。与上面两个探针
@@ -2831,7 +2924,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 ? lastRealTokens + estimateModelMessages([...unreported, ...requestTail], model)
                 : estimateModelMessages(outgoing, model) +
                   Token.estimate(system.join("\n")) +
-                  Token.estimate(JSON.stringify(sortedTools))
+                  Token.estimate(JSON.stringify(offered))
             if (plannedTokens >= budget.triggerTokens) {
               // 261010 Red 在请求发出前处理新增输入/换小窗口，不等 provider 报溢出。
               nativeAttemptRevision = nativeRevision
@@ -2844,7 +2937,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 model: stepSettings.user.model,
                 auto: true,
               })
-              return "continue" as const
+              return Turn.next("compaction")
             }
           }
           const result = yield* handle.process(
@@ -2857,7 +2950,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               lastCompactionAt: nativeBlocks ? nativeBlocks.at(-1)?.committedAt ?? 0 : undefined,
               system,
               messages: outgoing,
-              tools: sortedTools,
+              tools: offered,
               model: stepSettings.model,
               toolChoice: format.type === "json_schema" ? "required" : undefined,
             },
@@ -2874,11 +2967,14 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 userSystem: stepSettings.user.system,
                 userTools: stepSettings.user.tools,
                 system,
-                tools: sortedTools,
+                tools: offered,
               })
               if (ownedQueuedMessageID) {
                 const messageID = ownedQueuedMessageID
                 yield* sessions.acknowledgeQueuedMessage({ sessionID, messageID }).pipe(Effect.orDie)
+                const delivered = visibleMsgs.find((msg) => msg.info.id === messageID)
+                if (delivered) pinMessage(delivered)
+                savePin()
                 if (ownedQueuedMessageID === messageID) ownedQueuedMessageID = undefined
                 if (ownership.messageID === messageID) ownership.messageID = undefined
               }
@@ -2926,7 +3022,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             }).toObject()
             yield* sessions.updateMessage(handle.message)
             yield* bus.publish(Session.Event.Error, { sessionID, error: handle.message.error })
-            return "break" as const
+            return Turn.stop("tool_failure")
           }
 
           // 261113 Red 流内 n-gram 重复命中（正文或 reasoning 通道）：可见说明已由 processor 写进
@@ -2940,14 +3036,14 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             }).toObject()
             yield* sessions.updateMessage(handle.message)
             yield* bus.publish(Session.Event.Error, { sessionID, error: handle.message.error })
-            return "break" as const
+            return Turn.stop("repeat_loop")
           }
 
           if (structured !== undefined) {
             handle.message.structured = structured
             handle.message.finish = handle.message.finish ?? "stop"
             yield* sessions.updateMessage(handle.message)
-            return "break" as const
+            return Turn.stop("structured")
           }
 
           const finished = handle.message.finish && !["tool-calls", "unknown"].includes(handle.message.finish)
@@ -2960,7 +3056,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               }).toObject()
               yield* sessions.updateMessage(handle.message)
               yield* bus.publish(Session.Event.Error, { sessionID, error: handle.message.error })
-              return "break" as const
+              return Turn.stop("content_filter")
             }
             if (format.type === "json_schema") {
               handle.message.error = new MessageV2.StructuredOutputError({
@@ -2968,11 +3064,51 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 retries: 0,
               }).toObject()
               yield* sessions.updateMessage(handle.message)
-              return "break" as const
+              return Turn.stop("model_error")
             }
           }
 
-          if (result === "stop") return "break" as const
+          if (handle.stoppedByPermission) return Turn.stop("permission")
+          if (result === "stop") return Turn.stop(handle.message.error ? "model_error" : "processor_stop")
+
+          if (attempt) {
+            const parts = MessageV2.parts(handle.message.id)
+            if (attempt.phase === "summary") {
+              if (!Turn.completed(handle.message) || !parts.some((p) => p.type === "text" && p.text.trim()) ||
+                  parts.some((p) => p.type === "tool")) return Turn.stop("incomplete")
+              return Turn.next("response")
+            }
+            if (!VerificationRepair.applied(parts)) return Turn.stop("no_progress")
+            const after = yield* VerificationRepair.fingerprint(root, attempt.target.file)
+            if (!after || after === attempt.before) return Turn.stop("no_progress")
+            const retry = yield* reportVerification({
+              session: yield* sessions.get(sessionID).pipe(Effect.orDie),
+              root,
+              changes: { ...attempt.changes, hash: parts.findLast((part) => part.type === "patch")?.hash },
+              only: attempt.target.check,
+            })
+            attempt.report = VerificationRepair.reconcile(attempt.report, attempt.target.check, retry)
+            attempt.phase = "summary"
+            attempt.messageID = handle.message.id
+            forceContinue = true
+            return Turn.next("verification_summary")
+          }
+
+          // Reserve the correction and its tool-free closeout in the same budget. A replayed
+          // assistant or an unrelated synthetic prompt cannot acquire a new repair allowance.
+          const goalActive = activeGoal?.status === "active"
+          const withinBudget = !goalActive || (activeGoal.turn_count < Goal.MAX_TURNS &&
+            activeGoal.tokens_used + usageTokens < (nativeConfig.experimental?.goal_token_budget ?? Goal.DEFAULT_TOKEN_BUDGET))
+          if (
+            Turn.completed(handle.message) &&
+            step + 2 <= maxSteps &&
+            withinBudget &&
+            !chatMode && !sessionInfo.parentID && !sessionInfo.companionID &&
+            !agent.hidden && agent.mode !== "subagent" && agent.name !== "plan" &&
+            lastUser.id !== resumedUser &&
+            VerificationRepair.hasTask(lastUserMsg?.parts, goalActive) &&
+            Object.keys(LLMRequestPrep.resolveTools(Struct.pick(sortedTools, VerificationRepair.tools), rules, switches)).length
+          ) eligible = handle.message.id
 
           // 260710 Red 跨 step loop recovery：检查本轮文本输出是否与前几轮高度相似
           {
@@ -2986,7 +3122,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 yield* slog.warn("text.loop.recovery", { level, textLen: fullText.length })
                 yield* bus.publish(Session.Event.LoopDetected, { sessionID, type: level, textLen: fullText.length })
                 if (level === "stop") {
-                  return "break" as const
+                  return Turn.stop("repeat_loop")
                 }
                 // nudge / replan: 在下一轮注入恢复提示
                 loopRecoveryPrompt = RECOVERY_PROMPTS[level]
@@ -3015,6 +3151,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               // 纠正过 MAX_SALVAGE_RECOVERIES 次还在重犯，再续跑就是烧 token 陪它打转。
               // 放它正常收尾——XML 已经被摘干净，用户至少不会对着一坨标签，
               // 但必须留一句可见说明，否则看起来就是模型无缘无故什么都没做。
+              exhaustedTools = handle.message.id
               yield* slog.error("toolcall.text_form.exhausted", {
                 step,
                 tools,
@@ -3124,21 +3261,30 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               })
             }
           }
-          return "continue" as const
+          if (result === "compact") return Turn.next("compaction")
+          if (forceContinue || loopRecoveryPrompt) return Turn.next("recovery")
+          return Turn.next(handle.message.finish === "tool-calls" ? "tools" : "response")
         }).pipe(
           Effect.ensuring(Effect.sync(() => batch?.finish())),
           Effect.ensuring(instruction.clear(handle.message.id)),
           Effect.onInterrupt(() => finalizeInterruptedAssistant),
         )
-        if (outcome === "break") break
-        continue
+        if (outcome.kind === "stop") {
+          end = outcome.reason
+          break
+        }
+        yield* slog.debug("turn.continue", { reason: outcome.reason, step })
       }
 
       if (!(yield* config.get()).compaction?.native?.enabled)
         yield* compaction.prune({ sessionID }).pipe(Effect.ignore, Effect.forkIn(scope))
       // 260801 Red Goal token 记账：无 active goal 时 UPDATE no-op，零成本
       yield* goal.addUsage({ sessionID, tokens: usageTokens }).pipe(Effect.ignore)
-      return yield* lastAssistant(sessionID)
+      if (repair) yield* flushRepair((yield* lastAssistant(sessionID)).info.id)
+      const final = yield* lastAssistant(sessionID)
+      yield* slog.info("turn.exit", { reason: end, step })
+      yield* state.recordExit({ sessionID, messageID: final.info.id, reason: end })
+      return final
     })
 
     const loop: (input: LoopInput, onCancelled?: Effect.Effect<void>, recovery?: Recovery.Run) => Effect.Effect<MessageV2.WithParts> = Effect.fn(

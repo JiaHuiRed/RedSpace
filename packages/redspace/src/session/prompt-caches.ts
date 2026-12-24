@@ -72,8 +72,8 @@ export const PromptCaches = (globalWithCaches.__rc_prompt_caches ??= {
   msgPin: new Map<string, MessagePinCache>(),
   modelMsgs: new Map<string, Map<string, ModelMessagesCache>>(),
   // 260706 Red cache tool definitions (description+inputSchema) for prefix stability.
-  // describeSkill()/describeTask() rebuild tool descriptions from disk every step via Glob.scan;
-  // if skill/agent lists change mid-session the tool schema JSON mutates → prefix cache breaks.
+  // Skills use the permission-scoped snapshot in SystemPin. Other tool descriptions
+  // remain fixed if files or agent descriptions change mid-session.
   // 260804 Red tools cache is model-agnostic (descriptions come from disk, not model) — no modelKey.
   tools: new Map<string, ToolCache>(),
   request: new Map<string, RequestSnapshot>(),
@@ -199,8 +199,9 @@ export function overlayToolDefs(
   for (const [name, tool] of Object.entries(tools)) {
     const def = cached.get(name)
     if (!def) continue
-    // The generated SDK describes the current visible bindings and their lookup mode.
-    if (name !== "run_code") tool.description = def.description
+    // run_code and skill describe the currently visible bindings. The skill
+    // catalog is pinned separately and may have a different permission scope.
+    if (name !== "run_code" && name !== "skill") tool.description = def.description
     if (VOLATILE_TOOL_SCHEMAS.has(name)) continue
     tool.inputSchema = def.inputSchema
   }

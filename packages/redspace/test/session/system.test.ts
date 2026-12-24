@@ -91,9 +91,10 @@ describe("session.system", () => {
       const prompt = yield* SystemPrompt.Service
       const first = yield* prompt.skills(build)
       const second = yield* prompt.skills(build)
-      const output = first ?? (yield* Effect.fail(new NamedError.Unknown({ message: "missing skills output" })))
+      const output = first.skills ?? (yield* Effect.fail(new NamedError.Unknown({ message: "missing skills output" })))
 
-      expect(first).toBe(second)
+      expect(first).toEqual(second)
+      expect(first.skillNames).toContain("alpha-skill")
 
       const alpha = output.indexOf("<name>alpha-skill</name>")
       const middle = output.indexOf("<name>middle-skill</name>")

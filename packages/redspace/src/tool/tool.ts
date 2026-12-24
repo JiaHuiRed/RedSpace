@@ -104,6 +104,7 @@ export interface Def<
 > {
   id: string
   builtinExecution?: BuiltinExecution
+  builtinEdit?: boolean
   description: string
   parameters: Parameters
   jsonSchema?: JSONSchema7

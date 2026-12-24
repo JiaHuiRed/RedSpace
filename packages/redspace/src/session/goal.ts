@@ -11,6 +11,9 @@ import { GoalTable } from "./session.sql"
 // 一个 session 一个 goal（session_id 主键）。tokens_used/turn_count 供
 // 自动续跑的预算与轮次上限使用（goal-continuation.ts）。
 
+export const MAX_TURNS = 20
+export const DEFAULT_TOKEN_BUDGET = 200_000
+
 export const Status = Schema.Literals(["active", "done", "cleared", "blocked", "budget_limited"])
 export type Status = Schema.Schema.Type<typeof Status>
 

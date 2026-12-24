@@ -771,7 +771,8 @@ export const CodeRefsTool = Tool.define(
     }, Effect.orDie)
 
     return {
-      description: "Name or Owner.method. Anchor bare name via file+line+column (1-based UTF-16). Text unverified.",
+      description:
+        'Find usages by name or Owner.method. To disambiguate, anchor a bare name with file+line+column (1-based UTF-16) as in {"name":"save","file":"src/view.ts","line":8,"column":3}. Omit all three for {"name":"View.save"}. Text hits are candidates. An import alone does not prove a call.',
       parameters: Parameters,
       execute,
     }
