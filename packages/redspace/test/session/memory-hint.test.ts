@@ -36,3 +36,18 @@ test("ignores generic, untrusted, incomplete and oversized examples without clip
   expect(result).not.toContain("第一条")
   expect(result).toContain("第三条")
 })
+
+test("keeps negative instructions and independent objects out of the matching clause", () => {
+  const rules = [
+    snapshot(
+      "- 山谷村 风车：核对叶片旋转方向。\n- 战斗镜头：比较不同体型。\n- build cache: Inspect the raw hit count.",
+    ),
+  ]
+  expect(memoryHint(rules, "这次不要改山谷村的风车", "")).toBeUndefined()
+  expect(memoryHint(rules, "山谷村的房子和别处的风车", "")).toBeUndefined()
+  expect(memoryHint(rules, "山谷村的房子。北坡的风车", "")).toBeUndefined()
+  expect(memoryHint(rules, "skip build cache", "")).toBeUndefined()
+  expect(memoryHint(rules, "先不看山谷村的风车，只改战斗里的镜头", "")).toContain("比较不同体型")
+  expect(memoryHint(rules, "先不看山谷村的风车，只改战斗里的镜头", "")).not.toContain("叶片")
+  expect(memoryHint(rules, "山谷村的风车转得不自然", "")).toContain("叶片")
+})
