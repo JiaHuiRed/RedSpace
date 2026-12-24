@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-[![Version](https://badgen.net/badge/Version/1.3.5/blue)](CHANGELOG.md)
+[![Version](https://badgen.net/badge/Version/1.3.6/blue)](CHANGELOG.md)
 [![Platform](https://badgen.net/badge/Platform/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
@@ -46,7 +46,9 @@ Before your first conversation, [configure a model](MANUAL.md#21-添加-ai-模�
 
 The desktop app opens the V2 workbench by default: start a conversation from Home, see usage and sessions that need attention, and open HTML output, subagents, and context beside the conversation, with the file tree and diffs in the same view. The V1 interface was retired in 1.1.2.
 
-If a Code turn ends with one failing test that can run on its own, the empty composer may suggest rerunning it. Press `Tab` to put the suggestion in your draft. You decide when to send it.
+If just one check fails and the compiler points to a file edited during that turn, a main Code session can try one fix within its existing permissions. It reruns only the failed check, and only if the file contents changed. You can review the results in the verification panel.
+
+If one failing test can run on its own, the empty composer may suggest rerunning it. Press `Tab` to put the suggestion in your draft. You decide when to send it.
 
 The x64 desktop app includes experimental [Computer Use](MANUAL.md#48-授权助手操作一个窗口) on Windows 10 22H2 (19045) and Windows 11. In a main Code session on the built-in local service, click the monitor icon to the left of the composer, select an app and a window, then click **Allow access**. In Plan mode, open the same panel and choose **Find a control in the window** to highlight a button and click it yourself. This local search takes no screenshots and makes no model calls. Hide sensitive content before asking the assistant to inspect the window: screenshots and visible control names may be sent to the model and saved in the conversation. Press `Ctrl+Alt+F10` to pause.
 
@@ -56,7 +58,7 @@ When working across projects, click any session card to switch sessions, or use 
 
 Open **Flight Recorder → Runtime** to check server memory, background jobs, and local desktop processes. On Windows, compare two snapshots to see which processes appeared or disappeared.
 
-In **Music**, you can queue local tracks, direct audio links, and public audio from web pages together. Links stay in the current window only. Pick a wallpaper, or adopt the desktop pets from **Settings → General**: they move into the companion cottage, join you on the activity island, revisit recent tasks together, and leave good-night letters.
+In **Music**, you can queue local tracks, direct audio links, and public audio from web pages together. Links stay in the current window only. Pick a wallpaper, or adopt the desktop pets from **Settings → General**: they move into the companion cottage, join you on the activity island, revisit recent tasks together, and leave good-night letters. Click the puppy below **Music** in the desktop sidebar to open the notebook, track growth, and read letters.
 
 In Settings → Engineering → [Subagent model tiers](docs/notes/implemented/subagent-model-tiers.md), choose a Light and a Strong model for each of `explore` and `execute`, with separate reasoning effort for each tier. The main agent picks a tier for each task. Resumed tasks keep their previous model and effort.
 
