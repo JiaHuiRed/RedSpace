@@ -64,6 +64,15 @@ patches:
       格式化也可改写同一文件。复核部分失败后的重复写入、已知文件委派和串行化范围。
       261224 工具内补一次完整待办更新、窄范围委派、超时沿用原任务、后台退出状态、按文件比较和部分写入恢复。
 
+  - id: hy-verification-retry
+    file: packages/redspace/src/session/prompt/hy.md
+    anchor: 'Retry unchanged only to test a specific hypothesis'
+    intent: 混元收到报错后先定位并修复，再复跑受影响的检查。原样重试应有明确的验证目的。
+    review_after: 2027-03-01
+    status: >-
+      261224 收窄旧版「失败未解决即可复跑」的表述。复用通过结果仍由 default.md 负责。
+      用持续报错和偶发超时复核是否减少盲重试，同时保留必要的复查。
+
   - id: deepseek-tool-round
     file: packages/redspace/src/session/prompt/deepseek.md
     anchor: 'Send independent reads and searches in one response'
