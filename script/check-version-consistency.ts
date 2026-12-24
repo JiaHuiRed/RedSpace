@@ -4,6 +4,7 @@
 import { readFileSync } from "fs"
 import { join, dirname } from "path"
 import { fileURLToPath } from "url"
+import { TOKEN_BABY_VERSION } from "../packages/ui/src/pet/token-baby"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const root = join(__dirname, "..")
@@ -46,6 +47,8 @@ const VERSIONED_PACKAGES = [
 const readmeZH = read("README.md")
 const readmeEN = read("README.en.md")
 const changelog = read("CHANGELOG.md")
+// Token Baby 单独发版。核对最新功能条目，避免只改玩法、漏掉小本子的版本。
+const babyRelease = /^- \*\*\[?Token Baby v(\d+(?:\.\d+)+)\b/m.exec(changelog)?.[1]
 
 // GUI 入口不是固定文件名（V1 的 index.html 已退役，现由 rendererEntry() 决定）。
 // 从 desktop 源码取入口名而不是 import 桌面包：script/ 的类型检查不该把 electron 侧代码拖进来。
@@ -78,6 +81,11 @@ const checks = [
     name: "CHANGELOG 条目",
     ok: changelog.includes(`[${version}]`),
     detail: version,
+  },
+  {
+    name: "Token Baby 功能版本",
+    ok: babyRelease === TOKEN_BABY_VERSION,
+    detail: `小本子 v${TOKEN_BABY_VERSION} / 更新日志 ${babyRelease ? "v" + babyRelease : "缺少版本条目"}`,
   },
   {
     // __RC_VERSION__ 占位符 = 构建时自动注入，永远跟随 package.json，视为一致

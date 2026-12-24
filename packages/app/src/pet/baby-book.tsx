@@ -1,7 +1,10 @@
-import { createEffect, createMemo, For, onCleanup, Show } from "solid-js"
+import { Icon } from "@redcode-ai/ui/icon"
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import {
   HATCH,
+  TOKEN_BABY_VERSION,
+  TURN_CAP,
   babyDisplay,
   babyStage,
   favorite,
@@ -195,130 +198,184 @@ function Memories(props: { b: Baby; controller: BabyController }) {
   )
 }
 
-export function BabyBook(props: { controller: BabyController; petEnabled: boolean }) {
-  const [panel, set] = createStore({ open: false, confirm: false })
-  const c = () => props.controller
-  const b = () => c().view.record
-  const act = (command: "adopt" | "release" | "pause" | "resume") => {
-    set("confirm", false)
-    void c().change(command)
-  }
+export const bookTitle = "赤豆的小本子"
+
+function BookTitle() {
   return (
-    <section class="bean-book" aria-label="赤豆的小本子">
-      <button
-        type="button"
-        class="bean-entry"
-        aria-expanded={panel.open}
-        onClick={() => {
-          set({ open: !panel.open, confirm: false })
-          if (panel.open) void c().refresh()
-        }}
-      >
+    <span>
+      {bookTitle} <small>Token Baby v{TOKEN_BABY_VERSION}</small>
+    </span>
+  )
+}
+
+export function bookStatus(view: BabyController["view"]) {
+  if (view.error) return "读取失败"
+  if (!view.ready) return "读取中"
+  if (!view.record) return "领养赤豆"
+  return view.record.paused ? "已暂停" : babyStage(view.record)
+}
+
+export function bookProgress(b: Baby) {
+  return b.born ? "羁绊 " + b.bond : b.warmth.toLocaleString() + " / " + HATCH.toLocaleString()
+}
+
+export function BabyBook(props: { controller: BabyController; petEnabled: boolean }) {
+  const [open, setOpen] = createSignal(false)
+  return (
+    <section class="bean-book" aria-label={bookTitle}>
+      <button type="button" class="bean-entry" aria-expanded={open()} onClick={() => setOpen((value) => !value)}>
+        <BookTitle />
         <span>
-          赤豆的小本子 <small>Token Baby v0.3</small>
-        </span>
-        <span>
-          {b() ? (b()!.paused ? "已暂停" : babyStage(b()!)) : "领养赤豆"}　{panel.open ? "⌃" : "⌄"}
+          {bookStatus(props.controller.view)}　{open() ? "⌃" : "⌄"}
         </span>
       </button>
-      <Show when={panel.open}>
-        <div class="bean-inner">
-          <Show when={c().view.error}>
-            <p role="alert">
-              {c().view.error}{" "}
-              <button type="button" onClick={c().refresh}>
-                刷新
-              </button>
-            </p>
-          </Show>
-          <Show
-            when={b()}
-            fallback={
-              <Show when={c().view.ready && !c().view.error}>
-                <div class="bean-adopt">
-                  <img src="/pet/bean-egg-0.svg" alt="系着红围巾的蛋" />
-                  <div>
-                    <strong>赤在键盘旁捡到了一颗蛋。</strong>
-                    <p>
-                      领养后，主会话每轮最多计入 4,000 个实报输出 Token，攒够 12,000 就破壳。
-                      养成记录、任务数值报告和信件只留在本机，不保存对话，不额外调用模型。
-                      关掉桌宠只会隐藏她，想停记可以在这里暂停养成。
-                    </p>
-                    <button type="button" class="bean-primary" disabled={c().view.busy} onClick={() => act("adopt")}>
-                      一起养吧
-                    </button>
-                  </div>
-                </div>
-              </Show>
-            }
-          >
-            {(record) => (
-              <>
-                <div class="bean-profile">
-                  <img src={beanImage(record().warmth, record().born)} alt="赤豆" />
-                  <div>
-                    <strong>
-                      {babyStage(record())} ·{" "}
-                      {record().born ? "羁绊 " + record().bond : record().warmth.toLocaleString() + " / 12,000"}
-                    </strong>
-                    <Show
-                      when={record().born}
-                      fallback={
-                        <>
-                          <progress aria-label="孵化进度" max={HATCH} value={record().warmth} />
-                          <p>敲敲蛋壳，听听她的动静。每轮最多计 4,000，离开多久都不会降温。</p>
-                        </>
-                      }
-                    >
-                      <p>
-                        每完成一个有效回合，羁绊加一。桌宠空闲时，点赤或按 R 看最近收工，按 B 或点赤豆看小剧场。
-                      </p>
-                    </Show>
-                  </div>
-                </div>
-                <Show when={record().last}>
-                  {(stamp) => <WorkReceipt stamp={stamp()} tone={favorite(record())} />}
-                </Show>
-                <Show when={!props.petEnabled}>
-                  <p>开启上方的赤桌宠后，就能在桌面看见她们。</p>
-                </Show>
-                <Show when={record().born}>
-                  <PostOffice controller={props.controller} />
-                  <Memories b={record()} controller={c()} />
-                  <DuoTheater baby={babyDisplay({ ...record(), paused: false })!} />
-                </Show>
-                <div class="bean-buttons">
-                  <Show
-                    when={!panel.confirm}
-                    fallback={
-                      <>
-                        <span>永久清空养成记录、羁绊、收工报告、信件、明信片和纪念品？</span>
-                        <button type="button" onClick={() => set("confirm", false)}>
-                          取消
-                        </button>
-                        <button type="button" disabled={c().view.busy} onClick={() => act("release")}>
-                          确认清空
-                        </button>
-                      </>
-                    }
-                  >
-                    <button
-                      type="button"
-                      disabled={c().view.busy}
-                      onClick={() => act(record().paused ? "resume" : "pause")}
-                    >
-                      {record().paused ? "继续陪伴" : "暂停养成"}
-                    </button>
-                    <button type="button" disabled={c().view.busy} onClick={() => set("confirm", true)}>
-                      清空记录
-                    </button>
-                  </Show>
-                </div>
-              </>
-            )}
-          </Show>
-        </div>
+      <Show when={open()}>
+        <BookPages controller={props.controller} petEnabled={props.petEnabled} />
       </Show>
     </section>
+  )
+}
+
+export function BabyBookDialog(props: { controller: BabyController; onClose: () => void }) {
+  let dialog!: HTMLDialogElement
+  let pressedBackdrop = false
+  onMount(() => {
+    dialog.showModal()
+    onCleanup(() => dialog.close())
+  })
+  return (
+    <dialog
+      ref={dialog}
+      class="bean-book-dialog"
+      aria-label={bookTitle}
+      lang="zh"
+      onClose={props.onClose}
+      on:keydown={(event) => {
+        if (event.key === "Escape") event.stopPropagation()
+      }}
+      onPointerDown={(event) => { pressedBackdrop = event.target === dialog }}
+      onClick={(event) => {
+        if (pressedBackdrop && event.target === dialog) dialog.close()
+        pressedBackdrop = false
+      }}
+    >
+      <div class="bean-book">
+        <header class="bean-book-heading">
+          <h2><BookTitle /></h2>
+          <button type="button" aria-label="关闭小本子" onClick={() => dialog.close()}>
+            <Icon name="close" />
+          </button>
+        </header>
+        <BookPages controller={props.controller} />
+      </div>
+    </dialog>
+  )
+}
+
+function BookPages(props: { controller: BabyController; petEnabled?: boolean }) {
+  const [confirming, setConfirming] = createSignal(false)
+  const c = props.controller
+  const b = () => c.view.record
+  onMount(() => void c.refresh())
+  const act = (command: "adopt" | "release" | "pause" | "resume") => {
+    setConfirming(false)
+    void c.change(command)
+  }
+  return (
+    <div class="bean-inner">
+      <Show when={c.view.error}>
+        <p role="alert">
+          {c.view.error}{" "}
+          <button type="button" onClick={c.refresh}>
+            刷新
+          </button>
+        </p>
+      </Show>
+      <Show
+        when={b()}
+        fallback={
+          <Show when={c.view.ready && !c.view.error}>
+            <div class="bean-adopt">
+              <img src="/pet/bean-egg-0.svg" alt="系着红围巾的蛋" />
+              <div>
+                <strong>赤在键盘旁捡到了一颗蛋。</strong>
+                <p>
+                  领养后，主会话每轮最多计入 {TURN_CAP.toLocaleString()} 个实报输出 Token，攒够 {HATCH.toLocaleString()} 就破壳。
+                  养成记录、任务数值报告和信件只留在本机，不保存对话，不额外调用模型。
+                  关掉桌宠只会隐藏她，想停记可以在这里暂停养成。
+                </p>
+                <button type="button" class="bean-primary" disabled={c.view.busy} onClick={() => act("adopt")}>
+                  一起养吧
+                </button>
+              </div>
+            </div>
+          </Show>
+        }
+      >
+        {(record) => (
+          <>
+            <div class="bean-profile">
+              <img src={beanImage(record().warmth, record().born)} alt="赤豆" />
+              <div>
+                <strong>
+                  {babyStage(record())} · {bookProgress(record())}
+                </strong>
+                <Show
+                  when={record().born}
+                  fallback={
+                    <>
+                      <progress aria-label="孵化进度" max={HATCH} value={record().warmth} />
+                      <p>敲敲蛋壳，听听她的动静。每轮最多计 {TURN_CAP.toLocaleString()}，离开多久都不会降温。</p>
+                    </>
+                  }
+                >
+                  <p>
+                    每完成一个有效回合，羁绊加一。桌宠空闲时，点赤或按 R 看最近收工，按 B 或点赤豆看小剧场。
+                  </p>
+                </Show>
+              </div>
+            </div>
+            <Show when={record().last}>
+              {(stamp) => <WorkReceipt stamp={stamp()} tone={favorite(record())} />}
+            </Show>
+            <Show when={props.petEnabled === false}>
+              <p>开启上方的赤桌宠后，就能在桌面看见她们。</p>
+            </Show>
+            <Show when={record().born}>
+              <PostOffice controller={c} />
+              <Memories b={record()} controller={c} />
+              <DuoTheater baby={babyDisplay({ ...record(), paused: false })!} />
+            </Show>
+            <div class="bean-buttons">
+              <Show
+                when={!confirming()}
+                fallback={
+                  <>
+                    <span>永久清空养成记录、羁绊、收工报告、信件、明信片和纪念品？</span>
+                    <button type="button" onClick={() => setConfirming(false)}>
+                      取消
+                    </button>
+                    <button type="button" disabled={c.view.busy} onClick={() => act("release")}>
+                      确认清空
+                    </button>
+                  </>
+                }
+              >
+                <button
+                  type="button"
+                  disabled={c.view.busy}
+                  onClick={() => act(record().paused ? "resume" : "pause")}
+                >
+                  {record().paused ? "继续陪伴" : "暂停养成"}
+                </button>
+                <button type="button" disabled={c.view.busy} onClick={() => setConfirming(true)}>
+                  清空记录
+                </button>
+              </Show>
+            </div>
+          </>
+        )}
+      </Show>
+    </div>
   )
 }

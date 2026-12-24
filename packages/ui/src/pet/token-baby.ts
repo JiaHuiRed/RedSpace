@@ -1,3 +1,6 @@
+// 功能版本随赤豆玩法发布，独立于本机存档的 schema 版本和宿主版本。
+export const TOKEN_BABY_VERSION = "0.4"
+
 // 只有本地回合的结算能改变成长。摸头、看回放、切换桌宠来源都不推进。
 export const HATCH = 12_000
 export const TURN_CAP = 4_000
@@ -304,6 +307,10 @@ export type BabyDisplay = Pick<Baby, "warmth" | "word" | "bond" | "star" | "born
   tone?: Lesson
   reply?: Lesson
   night?: "sleeping" | "postcard"
+}
+
+export function hasUnreadMail(b: Baby | null) {
+  return !!(b?.post?.inbox || b?.night?.waiting)
 }
 
 export function nightState(b: Baby) {

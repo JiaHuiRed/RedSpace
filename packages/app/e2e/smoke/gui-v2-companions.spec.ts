@@ -1,6 +1,7 @@
 // 伙伴管理：目录页新建伙伴、条目内改名。
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 import { json, mockRedCodeServer } from "../utils/mock-server"
+import { TOKEN_BABY_VERSION } from "@redcode-ai/ui/token-baby"
 import { fixture } from "./session-timeline.fixture"
 
 test.use({ trace: "off" })
@@ -14,13 +15,17 @@ const companions = [
   { id: "comp_b", name: "Beryl", directory: "C:/RedCode/companions/comp_b" },
 ]
 
-test("Token Baby opens a stamped letter, reviews a task and moves keepsakes", async ({ page }, info) => {
+async function setupBaby(page: Page) {
   await mockRedCodeServer(page, { ...fixture, sessions: [], pageMessages: () => ({ items: [] }) })
   await page.route((url) => url.port === PORT && url.pathname === "/companion", (route) => json(route, companions))
   await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
   await page.route("**/src/v2.tsx*", (route) => route.fulfill({
     contentType: "text/javascript", body: 'import "/e2e/fixture/token-baby.mjs"',
   }))
+}
+
+test("Token Baby opens a stamped letter, reviews a task and moves keepsakes", async ({ page }, info) => {
+  await setupBaby(page)
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "light" })
   await page.goto("/v2.html#chat")
   const box = page.locator(".cottage-postbox")
@@ -57,12 +62,73 @@ test("Token Baby opens a stamped letter, reviews a task and moves keepsakes", as
   if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("mobile.png") })
   await page.keyboard.press("Escape")
   await page.locator('[data-action="open-settings"]').click()
+  await expect(page.locator(".bean-entry small")).toBeVisible()
   await page.locator(".bean-entry").click()
   await page.locator(".bean-pills").getByText("纪念日").click()
   await page.locator('[data-scene="home"]').click()
   const next = page.getByRole("button", { name: "下一拍" })
   while (await next.isEnabled()) await next.click()
   await expect(page.locator(".bean-homecoming")).toBeVisible()
+})
+
+test("Token Baby opens directly in either rail and shares the book with settings", async ({ page }, info) => {
+  await setupBaby(page)
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
+  await page.goto("/v2.html#code")
+  const button = page.locator('[data-action="rail-baby"]')
+  const book = page.getByRole("dialog", { name: "赤豆的小本子" })
+  const toggle = page.locator('[data-action="toggle-sidebar"]')
+  const version = `Token Baby v${TOKEN_BABY_VERSION}`
+  await expect(button).toHaveAccessibleName("赤豆的小本子")
+  await page.setViewportSize({ width: 900, height: 480 })
+  await expect(page.locator('[data-action="open-settings"]')).toBeInViewport({ ratio: 1 })
+  await expect(button).toBeInViewport({ ratio: 1 })
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await button.hover()
+  await expect(page.getByRole("tooltip")).toContainText("羁绊")
+  await expect(page.getByRole("tooltip")).toContainText("有信等你拆")
+  await expect(book).toHaveCount(0)
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("rail-hover.png") })
+  await button.click()
+  await expect(page.locator("dialog.gui-v2-settings")).toHaveCount(0)
+  await expect(book.locator(".bean-book-heading")).toContainText(version)
+  await expect(book.locator(".bean-receipt")).toContainText("472,800")
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("rail-book.png") })
+  await book.locator(".bean-post-entry").click()
+  const mail = page.getByRole("dialog", { name: "赤豆邮局" })
+  await mail.getByText("拆开来信").click()
+  await page.keyboard.press("Escape")
+  await expect(mail).toHaveCount(0)
+  await expect(book).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(book).toHaveCount(0)
+  await expect(button).toBeFocused()
+  await expect(button.locator(".gui-v2-rail-bean")).toHaveAttribute("data-unread", "false")
+  await page.locator('[data-action="open-settings"]').click()
+  await expect(page.locator(".bean-entry")).toContainText(version)
+  await page.locator('[data-action="settings-desktop-pet"]').uncheck()
+  await page.locator(".bean-entry").click()
+  await expect(page.locator(".bean-post-entry")).toHaveAttribute("data-unread", "false")
+  await page.keyboard.press("Escape")
+  await page.locator('.gui-v2-rail [data-mode="chat"]').click()
+  await toggle.click()
+  await expect(button.locator(".gui-v2-rail-label")).toBeVisible()
+  await button.focus()
+  await expect(page.getByRole("tooltip")).toContainText("羁绊")
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("rail-expanded.png") })
+  await button.press("Enter")
+  await expect(book.locator(".bean-receipt")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(book).toHaveCount(0)
+  await expect(toggle).toHaveAttribute("aria-expanded", "true")
+  await page.setViewportSize({ width: 390, height: 740 })
+  await button.click()
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  await expect(book).toBeVisible()
+  expect(await book.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("rail-narrow.png") })
+  await book.getByRole("button", { name: "关闭小本子" }).click()
+  await expect(book).toHaveCount(0)
 })
 
 test("creating a companion posts once and opens it", async ({ page }) => {
