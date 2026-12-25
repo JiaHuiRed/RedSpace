@@ -99,7 +99,7 @@ function readCatalog(location: CatalogLocation): Catalog | undefined {
 
 /**
  * 每台服务器说明的硬上限。文本由第三方 MCP 服务器决定，本仓无从约束其长度，而它直接进
- * 模型上下文——**没有上限就是缺陷不是待办**（AGENTS.md 四问之④）。本机唯一提供者
+ * 模型上下文——**没有上限就是缺陷不是待办**（AGENTS.md 模型上下文规范）。本机唯一提供者
  * jcodemunch 是 931 字符（约 260 token），2000 给足余量又挡得住写长篇的服务器。
  * 超限从尾部截断并标注，别让模型以为自己看到的是全部。
  */

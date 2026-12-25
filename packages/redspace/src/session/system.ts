@@ -53,7 +53,6 @@ export const wantsStepAnchor = (modelID: string, providerID: string) =>
 const withDefaultPrompt = (prompt: string) => [PROMPT_DEFAULT, prompt]
 
 // 261025 Red 交付调优仅绑定有失效证据的 GPT/Step，其它家族保留原提示词与锚点。
-// injection-registry: delivery-interaction-contract
 // docs/notes/implemented/architecture/2026-09-24-prompt-instruction-ownership.md
 const withDeliveryPrompt = (prompt: string) => [...withDefaultPrompt(prompt), PROMPT_WORKING_STYLE]
 

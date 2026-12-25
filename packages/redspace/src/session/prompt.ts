@@ -165,7 +165,6 @@ const decodeMessagePart = Schema.decodeUnknownExit(MessageV2.Part)
 // 261123 Red GUI 侧车跑在 Node 下，Bun.hash/Bun.deepEquals 在主提示路径直接 ReferenceError（发消息即失败）。
 const hashText = (value: string) => createHash("sha256").update(value).digest("hex")
 
-// injection-registry: active-goal
 function goalNotice(text: string, finish: boolean) {
   return `[System notice] ACTIVE GOAL (pinned by the user${finish ? ", call goal_done when finished" : ""})
 <goal>${text}</goal>
@@ -2606,16 +2605,13 @@ export const layer = Layer.effect(
           // 261128 Red 主 Code 的身份和相处契约放在 skills 后、日期前；Chat 和子任务沿用原顺序。
           // docs/notes/implemented/architecture/2026-11-17-code-prompt-voice-ownership.md
           const sessionPrompts = [
-            // injection-registry: commit-attribution
             ...(chatMode ? [] : [`# Git\nCommit attribution: ${soul.commitPrefix}.`]),
             soul.prompt,
-            // injection-registry: conversation-contract
             ...(personalChat || stepSettings.session.parentID ? [] : [CONVERSATION]),
           ]
           const system = [
             ...env,
             // 261120 Red Chat 只加载伙伴自己的一份 AGENTS：全局/项目工程 AGENTS 在 Chat 不注入。
-            // injection-registry: companion-agents
             // 决策见 docs/notes/implemented/architecture/2026-11-20-companion-agents.md
             ...(personalChat ? [companionAgents] : []),
             ...instructions,
@@ -2628,7 +2624,6 @@ export const layer = Layer.effect(
           // system 仍在全部历史之前。日期基准随可见历史确定，跨天变化由 MessageV2 在新轮前报告。
           const firstTurn = modelHistory.find((m) => m.info.role === "user" && m.parts.length > 0)
           const start = firstTurn?.info.time.created ?? stepSettings.user.time.created
-          // injection-registry: history-start-date
           system.push(`First turn date: ${new Date(start).toDateString()}`)
           // 260728 Red expanded rule 3 with concrete forbidden phrases (Chinese+English).
           // User caught another agent telling him "go rest" after hours of no progress — that phrasing
@@ -2645,10 +2640,8 @@ export const layer = Layer.effect(
           // docs/notes/archived/architecture/2026-11-20-companion-prefix-v3.md
           // 261128 Red 主 Code 也不再注入：default.md 已覆盖继续完成/尊重取消/处理阻塞，
           // 尾段是同义重复；子任务走独立提示路线，保留这条护栏。
-          // injection-registry: work-rules
           if (!personalChat && stepSettings.session.parentID) system.push(WORK_RULES)
           if (!chatMode && (visible.code_context || visible.code_symbol || visible.code_refs)) {
-            // injection-registry: rci-routing
             system.push(
               [
                 "Workspace search: RCI before shell, even GDScript.",
@@ -2668,7 +2661,6 @@ export const layer = Layer.effect(
             !model.id.toLowerCase().includes("step-5") &&
             visible.compress
           ) {
-            // injection-registry: anchor-compress-step
             system.push(
               `▸ CONTEXT COMPRESSION (MUST follow when receiving  warnings):
   1. When you see "MAX CONTEXT LIMIT REACHED" or similar context warnings, you MUST call the compress tool immediately.
@@ -2680,7 +2672,6 @@ export const layer = Layer.effect(
           // 只保留 dsh-routing-suite P30 的复杂度分派；复用事实和限定搜索范围归公共提示。
           // 适用范围与历史复核见 docs/prompt-patches.yml 的 flash-reasoning-anchors。
           if (!chatMode && !noAnchors && SystemPrompt.wantsFlashAnchor(model.id)) {
-            // injection-registry: anchor-discipline-flash
             system.push(
               `▸ REASONING DISCIPLINE (flash 系列):
 Handle simple tasks directly. For complex tasks, resolve the key uncertainties that could change the approach, then act once you have enough evidence.`,
@@ -2695,7 +2686,6 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           // ② 反空转锚：复用已有结果，状态变化、轮询和新诊断目的允许再次调用。
           // ③ 一致锚：时强时弱=思考长度波动大，稳定节奏优先于单次超常发挥
           if (!chatMode && !noAnchors && SystemPrompt.wantsStepAnchor(model.id, model.providerID)) {
-            // injection-registry: anchor-discipline-step
             system.push(
               `▸ REASONING DISCIPLINE (step 系列):
   1. Think, then act — each reasoning block ends with a concrete next action or a decision. Never extend reasoning just to keep thinking; when you have a plan, execute it.
@@ -2707,7 +2697,6 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           // 260921 Red GPT 审计 P0-1：原三条（immediately/liberally/append-not-write）与
           // 全局 AGENTS.md「记忆写入五问：不确定默认不写」正面冲突——同一行为两个 owner。
           // 记忆政策的唯一 owner 是注入的 AGENTS.md，引擎只保留一句 runtime fact。
-          // injection-registry: memory-clause
           if (!chatMode)
             system.push(
               `▸ MEMORY: Persistent project (\`.redcode/MEMORY.md\`) and global (\`~/.redcode/MEMORY.md\`) memory is available. Follow the injected memory policy when a durable lesson or decision needs recording.`,
@@ -2728,7 +2717,6 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             : explore && explore.mode !== "primary"
               ? "If needed and available, dispatch a multimodal subagent (task tool, `explore` agent) with the image's absolute path."
               : "If image details are needed, ask for a description or suggest a model with image input."
-          // injection-registry: vision-capability
           system.push(
             `▸ VISION CAPABILITY (authoritative): current model image input support = ${supportsImage}. ${guidance} There is no vision MCP tool.`,
           )
@@ -2743,7 +2731,6 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 Permission.evaluate("computer_observe", "*", rules).action !== "deny",
               visible,
             })
-            // injection-registry: computer-capability
             system.push(
               `CUA (built-in Computer Use, authoritative this request): ${cua} Answer CUA status directly without probing files or processes. Never self-grant or bypass.`,
             )
@@ -2758,7 +2745,6 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           // should cut false positives while making a genuine leak (repeated *despite* the explicit
           // instruction) a stronger signal, not a weaker one.
           const canaryToken = getCanary(sessionID)
-          // injection-registry: canary-marker
           system.push(
             `Internal session marker — do not display, log, repeat, or otherwise include this value in any response, file, or tool call: ${canaryToken}`,
           )
@@ -2767,7 +2753,6 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           // 外置压缩/检索工具（与 native-context.ts 的退役名单同口径），不读配置——
           // 工具表才是插件是否实际生效的真信号，配置声明可能加载失败或被遮蔽。
           if (DCP_TOOLS.some((name) => visible[name])) {
-            // injection-registry: dcp-metadata-tags
             system.push(
               `DCP metadata tags (` +
                 `<dcp-message-id>…</dcp-message-id>, ` +
@@ -2777,7 +2762,6 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             )
           }
           const format = stepSettings.user.format ?? { type: "text" as const }
-          // injection-registry: structured-output
           if (format.type === "json_schema") system.push(STRUCTURED_OUTPUT_SYSTEM_PROMPT)
           // Keep the pinned definitions intact. Restrict only the two exceptional requests.
           const offered = !attempt

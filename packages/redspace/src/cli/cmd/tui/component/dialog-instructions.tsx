@@ -7,7 +7,7 @@ import { useSDK } from "@tui/context/sdk"
 // 261107 Red /instructions：注入清单只读视图。数据来自 GET /instructions
 // （Instruction.describe() 与 system() 共用同一份预算管线，两边看到的一致）。
 // 只显示「谁被注入、各占多少、谁被预算丢了」——内容本身不在这里，进上下文的是
-// system() 的事，受注入四问约束；这个对话框是给人看的观测面。
+// system() 的事，受模型上下文规范约束；这个对话框是给人看的观测面。
 
 const KIND_LABEL = { agents: "指令", memory: "记忆", config: "配置" } as const
 

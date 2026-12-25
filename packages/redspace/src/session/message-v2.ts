@@ -1001,7 +1001,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
   const evictedMedia =
     options?.evictedMedia ?? markEvictedMedia(options?.evictionInput ?? input, options?.keepRecentMedia)
   // system 标注历史首轮日期。后续日期变更随新一轮追加，重放只依赖 time.created。
-  //   决策与模型可见四问：docs/notes/implemented/feature/2026-11-14-continue-eligibility-and-date-change-notice.md
+  //   决策：docs/notes/implemented/feature/2026-11-14-continue-eligibility-and-date-change-notice.md
   let previousUserDate: string | undefined
   // A restored goal precedes the user. A tool update follows the entire assistant/tool/media group.
   const appendGoal = (text: string) =>

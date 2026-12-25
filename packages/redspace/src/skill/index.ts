@@ -376,7 +376,7 @@ export const defaultLayer = layer.pipe(
   Layer.provide(RuntimeFlags.defaultLayer),
 )
 
-// 260911 Red skill description 硬上限（模型可见四问之④）。description 来源是用户/第三方
+// 260911 Red skill description 硬上限（AGENTS.md 模型上下文上限规范）。description 来源是用户/第三方
 // SKILL.md frontmatter，长度不受控，而它随 <available_skills> 每轮全量注入系统提示词——
 // 没有上限就是缺陷不是待办。与 mcp/index.ts 的 MAX_INSTRUCTION_CHARS 同一纪律：超限从
 // 尾部截断并标注，别让模型以为自己看到的是全部。1024 对齐 Pi 的 MAX_DESCRIPTION_LENGTH；

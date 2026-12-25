@@ -6,7 +6,7 @@ import { InstanceState } from "@/effect/instance-state"
 import DESCRIPTION from "./github.md" with { type: "text" }
 
 // 261024 Red GitHub 原生工具：薄封装已认证的 gh CLI（读侧），替代常关的官方 GitHub MCP。
-//   设计边界：只读（无创建/修改面）、输出有界（四问第 4 条的逐面上限）、子进程显式超时。
+//   设计边界：只读（无创建/修改面）、输出有界（逐面上限）、子进程显式超时。
 export const Parameters = Schema.Struct({
   operation: Schema.Literals(["pr", "pr_reviews", "pr_checks", "pr_diff", "issue", "list"]).annotate({
     description:

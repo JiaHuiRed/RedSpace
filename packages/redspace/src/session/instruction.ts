@@ -41,8 +41,8 @@ const RETENTION = { agents: 0, memory: 1, config: 2 } as const
 type SourceKind = keyof typeof RETENTION
 
 // 261107 Red 注入清单的对外形状：describe() 返回、/instructions HTTP 面与 TUI 对话框
-// 共用。只描述「谁被注入、各占多少、谁被预算丢了」，不携带内容本身——内容进上下文有
-// 四问约束，清单是给人看的观测面。
+// 共用。只描述「谁被注入、各占多少、谁被预算丢了」，不携带内容本身——内容进上下文须
+// 满足模型上下文的有界与预算规范，清单是给人看的观测面。
 export const SourceInfo = Schema.Struct({
   path: Schema.String,
   kind: Schema.Literals(["agents", "memory", "config"]),

@@ -46,7 +46,6 @@ export function target(root: string, report: Verification.Report, edited: Set<st
   if (!edited.has(file) || !/^[\p{L}\p{N}_./@+-]+$/u.test(file) || file.startsWith("../") || path.isAbsolute(file))
     return
   const diagnostic = { file, line: point.row, column: point.column, code: point.code }
-  // injection-registry: verification-repair
   const prompt =
     "[System notice] Verification failed in a file you edited. Location data: " +
     JSON.stringify(diagnostic) +

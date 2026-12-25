@@ -309,7 +309,7 @@ function unquote(text: string) {
 function exploreGitDirectory(root: Node): string | undefined {
   const reject = () => {
     // 261024 Red 文案带允许形状：上次 RedMon 实证零指导 = 盲试 3 次 → 重复失败熔断。
-    //   固定短句、不回显命令，四问上限口径不变。
+    //   固定短句、不回显命令，错误输出长度保持有界。
     throw new Error(
       "Explore only supports literal read-only Git queries: git log/show/diff/blame/rev-parse/ls-files/branch, with or without `git -C <dir>` (rev-list only `--count HEAD|--all`). No shell composition, redirection, globs, --output/--no-index, or aliases.",
     )

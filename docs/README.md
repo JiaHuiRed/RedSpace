@@ -22,4 +22,4 @@
 - [审计](audits/)、[体验回顾](experience/)、[版本复审](reviews/)、[提示词实验](prompt/)和[交接](kun/)按当时的版本理解。引用旧问题时核对后续提交。原有路径保留，避免破坏历史链接。
 - [视觉方案](Visual/)、[预览与验收页面](previews/)和[素材](assets/)供对照。电脑操作的[离线样页](previews/computer-use-fixture.html)仍用于验收。
 
-根目录保留[注入登记表](injection-registry.jsonc)和[提示词补丁台账](prompt-patches.yml)。前者由 `bun run check:injection-registry` 校验，后者按复核日期核对适用范围与实际表现。
+根目录保留[提示词补丁台账](prompt-patches.yml)，按复核日期核对模型专属补丁的适用范围与实际表现。

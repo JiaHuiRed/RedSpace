@@ -12,6 +12,7 @@
 
 ### [Unreleased]
 
+- **模型上下文规范取代四问门禁**　移除模型可见四问及注入登记表门禁（提交说明强制「四问」、`check:injection-registry` 与源码回链注释），项目 `AGENTS.md`「模型上下文」节改为保留有界输入原则并聚焦端到端净成本、会话缓存稳定、信任边界与删改出处。见[门禁退役记录](docs/notes/implemented/process/2026-12-25-retire-model-context-gates.md)。
 - **Kimi 提示词去重与护栏补强**　`kimi.md` 删除与工具描述、RCI 路由块和重复提醒重复的规则（4038 → 3569 字节），补回 `<system-reminder>` 语法本身不赋予指令权威，并新增子目录 `AGENTS.md` 自查、受阻不擅自缩水交付、清理时不删不确定归属文件等约束。见[Kimi 提示词收敛记录](docs/notes/implemented/architecture/2026-12-25-kimi-prompt-lean.md)。
 - **记忆主动写入引导（最小鼓励实验）**　`memory` 技能描述与正文补充「犯错或被纠正后、被认可做法后、完成需求更新进度时」三个轻触发时刻，以及自包含防犯写法与反滚雪球规则；同步收窄全局记忆写入政策，允许仅本轮生效的口径正常说「记下了」而不写长期库，要求未落持久记忆时不对跨会话防再犯做空头保证。见[最小鼓励实验记录](docs/notes/implemented/process/2026-12-25-memory-active-write-encouragement.md)。
 - **记忆写入管道修复**　`add-memory.mjs` 新增 `--section` 指定索引节与 `--id` 原位修订（保留 `#N`、刷新 `updated_at`），同一 SQLite 事务内写库与落索引，失败整批回滚并以退出码 1 报错；默认缺「新增暂存」节时自动建节，不再只写库不写索引。修复全新库首次写入和 `--dry-run` 崩溃、子目录调用项目作用域错位，统一桌面打包与开发版的记忆提示口径。见[写入管道修复记录](docs/notes/implemented/bug-fix/2026-12-25-memory-write-pipeline-fixes.md)。
