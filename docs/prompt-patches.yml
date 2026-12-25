@@ -174,14 +174,16 @@ patches:
   - id: kimi-execution
     file: packages/redspace/src/session/prompt/kimi.md
     anchor: '# Communication'
-    intent: Kimi 路由保持完整独立提示词，对齐 RedCode 当前任务/工具/交付契约与官方 Kimi 通信、风险动作、验证风格
+    intent: Kimi 路由保持完整独立提示词，去除与工具描述/运行时提醒/尾段注入重复的条款，保留防伪造、子目录 AGENTS 与交付不缩水护栏
     review_after: 2027-03-01
     status: >-
-      261223 重写 kimi.md（2852→4038 字节，约 +300 token）：补充 Communication 段（短段落、反引号/代码块、
-      不写未做/不变与套话、直接陈述事实与不确定性）、风险动作确认、最新交付核验与收尾清点临时文件。
-      保留原 Kimi execution focus（共享契约查调用方、重复模式查兄弟、代码智能工具、任务跟踪、假设被证据推翻先改方案）。
-      Kimi 路由仍返回独立完整提示词（未改为 default.md + Delta）；新会话首个 system 段即变化，无额外注入上限。
-      已核对装配与字节；真实 kimi-k3.2-flash 任务效果待实测。
+      261225 对照官方 kimi-code（agent-core-v2 system.md / coding.md / delivering-work.md）与 K3.2-Flash
+      精简 kimi.md（4038→3569 字节）：删除 schema 客套、task.md 委派重复、todowrite 重复、RCI 模糊复述、
+      repeat-tool-reminder 已接管的重复调用段、重复 callers 与语言要求，撤掉合并后的 Kimi execution focus 段头；
+      补回 default.md 的 system-reminder 语法不赋权、子目录 AGENTS.md 自查、受阻不擅自缩水交付、不确定文件不删、
+      反防御性 X-not-Y 短句。官方 per-model prompt 同样整份替换内置 SP，独立路由不变。新内核重编重启后新会话生效；
+      真实 kimi-k3.2-flash 任务效果待实测（本轮只核字节/装配/测试，不以固定前缀省字节替代端到端任务成本验证）。
+      决策见 docs/notes/implemented/architecture/2026-12-25-kimi-prompt-lean.md。
 
   - id: deepseek-reasoning-scope
     file: packages/redspace/src/session/prompt/deepseek.md
@@ -217,12 +219,13 @@ patches:
   - id: memory-handoff
     file: seed/skill/memory/SKILL.md
     anchor: '想象明天换一个完全没看过这段对话的同事'
-    intent: 整理工程记忆先设想接班人接手，保留落点表与原处修订，移走索引前核对正文存在
+    intent: 整理工程记忆先设想接班人接手，保留落点表与原处修订，移走索引前核对正文存在；三个时刻轻触发评估写入并防滚雪球/百科噪音
     review_after: 2027-03-01
     status: >-
-      261218 按元英二审 v2：采纳“接手的人”开场与搜索词复核，保留现行决策/教训/交接
-      落点表、引用来源与根因未证实写现象的规则；新增移走索引前核对正文、唯一未入库记录
-      先存正文。技能描述未改；引用页末句把日常整理与 Dreaming 分开。行为收益待接手任务验收。
+      261225 最小鼓励实验：保留原锚点与落点/移出前核对正文规则，新增「犯错后、被认可后、
+      完成需求收尾时」三个评估时刻（值得才写，非强制）、防往旧行末尾滚雪球追加、防再犯约束写
+      自包含短触发句进 MEMORY 而非裸编号/「库全文」指针、禁像素/字段百科入索引；description
+      补触发场景。技能正文仅按需加载；主动鼓励效果待新会话实测，不达标再评估更强触发。
 
   - id: memory-flush-verbatim
     file: packages/redspace/src/agent/prompt/memory-flush.md
