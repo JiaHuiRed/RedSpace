@@ -2,12 +2,14 @@
 
 项目索引在 `.redcode/MEMORY.md`，全局索引在 `~/.redcode/MEMORY.md`；分别超过 4800 / 8800 个 UTF-16 字符时先剪枝。较长的私有交接沿用项目 `.redcode/docs/`。已有文档承载正文时，索引指向该文档即可。
 
-需要独立召回的条目存于 `~/.redcode/supermemory.db`（`memories`，`source='manual'`）。新增使用 `~/.redcode/scripts/` 下的 `add-memory.mjs`：
+需要独立召回的条目存于 `~/.redcode/supermemory.db`（`memories`，`source='manual'`）。写入与修订统一用 `~/.redcode/scripts/add-memory.mjs`（用 Bun 运行）：
 
-- **全局**：`bun ~/.redcode/scripts/add-memory.mjs --index "触发词：动作" "标题（YYMMDD）…"`。脚本按库与索引的最大编号加一，两处都自动加 `#NN`。
-- **项目**：`bun ~/.redcode/scripts/add-memory.mjs --workspace "<项目根>" --index "标题：动作" "[项目名·技法] 标题（YYMMDD）…"`。分类用「踩坑」「决策」或「技法」，项目条目不编号。
-
-索引追加到「新增暂存」；缺少此节时脚本仍写库，手动把入口放到对应主题。修订保留原记录 ID 和全局编号。全局编号改动用 `check-memory-dualwrite.mjs` 核对，项目条目按项目与标题查回；一批写库完成后用 `export-memory-backup.mjs` 做滚动备份。两脚本均在上述目录，用 Bun 运行。
+- **新增全局**：`bun ~/.redcode/scripts/add-memory.mjs --index "触发词：动作" "<触发条件、动作与一句边界>"`。脚本按库与 MEMORY 的最大编号加一，给正文和独立索引行加 `#NN`；不用另加 `（YYMMDD）` 日期标签（库里有 `created_at`）。
+- **新增项目**：`bun ~/.redcode/scripts/add-memory.mjs --workspace "<项目根>" --index "触发词：动作" "<触发条件、动作与边界>"`。项目条目正文不编号；从子目录执行也会向上解析 git 根作用域。
+- **指定索引落点**：默认追加到 `新增暂存` 节（没有该节会自动新建，不会只入库不写索引）；加 `--section "<已有二级节名>"` 可写入指定节。显式指定的节不存在时**整批失败、退出码 1、不写库也不改文件**。相同独立索引行在目标节已存在时不重复插入。
+- **原位修订（同一事实更新，不另插新行）**：`bun ~/.redcode/scripts/add-memory.mjs --id <db行id> "<修订后全文>"`。这里的 `--id` 是 `supermemory.db` 的整数行 `id`，不是正文里的 `#N`。修订保留全局原 `#N` 编号、刷新 `updated_at`；未显式传 `--workspace` 时按该行自身所属项目处理。同时传 `--index` 时，若目标节里有唯一的 `- #N ` 独立索引行就原位替换，否则追加；不会改 `- **标签**：…` 这类合并行。
+- **原子性**：索引内容先算好，文件写入放在 SQLite 同一事务里；任一步失败（包括 MEMORY 写盘报错）回滚 DB 写入并以退出码 1 报错，不留半双写。`--dry-run` 只做预检（含 `--section` 是否存在），不创建或修改任何文件与库。
+- **核对与备份**：全局 `#N` 编号一致性用 `check-memory-dualwrite.mjs` 核对（合法移出索引的归档条目只提示不阻断）；项目条目按 `project` 与 `row id` 查库核对。一批写库完成后用 `export-memory-backup.mjs` 做滚动备份。
 
 移出索引后正文仍可通过 `/recall` 或查库取回。用户明确要求删除库正文时，按确认的 ID 清单先留独立备份，再删除并核对索引和全文检索。
 

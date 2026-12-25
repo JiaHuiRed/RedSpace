@@ -12,6 +12,7 @@
 
 ### [Unreleased]
 
+- **记忆写入管道修复**　`add-memory.mjs` 新增 `--section` 指定索引节与 `--id` 原位修订（保留 `#N`、刷新 `updated_at`），同一 SQLite 事务内写库与落索引，失败整批回滚并以退出码 1 报错；默认缺「新增暂存」节时自动建节，不再只写库不写索引。修复全新库首次写入和 `--dry-run` 崩溃、子目录调用项目作用域错位，统一桌面打包与开发版的记忆提示口径。见[写入管道修复记录](docs/notes/implemented/bug-fix/2026-12-25-memory-write-pipeline-fixes.md)。
 - **工程记忆召回统一**　主 Code 每轮历史记忆召回收归内核，替代原索引行复读逻辑，并支持用 `memory_recall` 配置控制条数与精确字节预算（默认单轮 3 KiB、最多 3 条）；开启时本机旧私仓召回插件自动让位，设为 `memory_recall.enabled: false` 可回退。检索改为跨分句分配词预算并按稀有度与多词命中排序，已注入内容随 Prompt Pin 跨轮次和重启原样回放、不再重复注入。见[统一召回记录](docs/notes/implemented/architecture/2026-12-24-memory-recall-unification.md)。
 - **会话标题菜单**　展开标题旁的「…」后，点击菜单外的区域或用键盘将焦点移出菜单就会收起。再次打开时，删除操作仍需二次确认。
 

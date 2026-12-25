@@ -8357,6 +8357,12 @@ it.instance("recalls matching DB memory before the real user request and pins it
     expect(history[0]).toHaveLength(1)
     expect(history[0][0]).toEqual(history[2][0])
     expect(JSON.stringify(yield* sessions.messages({ sessionID: chat.id }))).not.toContain(example)
+    const systemText = requests
+      .map((body) => JSON.stringify((body.messages as { role: string; content: unknown }[]).filter((m) => m.role === "system")))
+      .join("\n")
+    expect(systemText).toContain("MEMORY: Persistent project")
+    expect(systemText).toContain("Follow the injected memory policy")
+    expect(systemText).not.toContain("load the memory skill")
   }),
 )
 

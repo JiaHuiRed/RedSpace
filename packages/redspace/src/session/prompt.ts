@@ -7,7 +7,7 @@ import {
   documentReferenceKind,
 } from "@redcode-ai/core/util/document-reference"
 import { projectRoot } from "@/project/root"
-import { bundledResources, profileDirectory } from "@redcode-ai/core/profile"
+import { profileDirectory } from "@redcode-ai/core/profile"
 import { isUserTurn } from "@redcode-ai/core/util/message-turn"
 import path from "path"
 import os from "os"
@@ -2710,9 +2710,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           // injection-registry: memory-clause
           if (!chatMode)
             system.push(
-              bundledResources()
-                ? `▸ MEMORY: For durable decisions and user preferences, load the memory skill. Both indexes may be absent. Use ${path.join(projectRoot(ctx), profileDirectory(), "MEMORY.md")} for this project and ${path.join(Global.Path.config, "MEMORY.md")} for cross-project preferences.`
-                : `▸ MEMORY: Persistent project (\`.redcode/MEMORY.md\`) and global (\`~/.redcode/MEMORY.md\`) memory is available. Follow the injected memory policy when a durable lesson or decision needs recording.`,
+              `▸ MEMORY: Persistent project (\`.redcode/MEMORY.md\`) and global (\`~/.redcode/MEMORY.md\`) memory is available. Follow the injected memory policy when a durable lesson or decision needs recording.`,
             )
           // 模型的读图能力和本轮可派发的任务是两件事。附件占位只记落盘路径，派发提示只在这里给。
           const supportsImage = model.capabilities.input.image
