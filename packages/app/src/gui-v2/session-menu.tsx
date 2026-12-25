@@ -1,6 +1,6 @@
 import { imeComposing, isImeKey } from "@redcode-ai/ui/hooks"
 // 会话级动作：重命名、分享、删除。全部以服务端返回为准，失败留在菜单里说明。
-import { createSignal, onCleanup, Show } from "solid-js"
+import { createEffect, createSignal, onCleanup, Show } from "solid-js"
 import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { t } from "./strings"
 
@@ -11,6 +11,7 @@ export function SessionMenu(props: {
   onRenamed: (title: string) => void
   onDeleted: () => void
 }) {
+  let root!: HTMLDivElement
   let mounted = true
   onCleanup(() => (mounted = false))
   const [open, setOpen] = createSignal(false)
@@ -31,6 +32,19 @@ export function SessionMenu(props: {
     setError(undefined)
     setShared(undefined)
   }
+
+  createEffect(() => {
+    if (!open()) return
+    const outside = (event: Event) => {
+      if (event.target instanceof Node && !root.contains(event.target)) close()
+    }
+    document.addEventListener("pointerdown", outside, true)
+    document.addEventListener("focusin", outside)
+    onCleanup(() => {
+      document.removeEventListener("pointerdown", outside, true)
+      document.removeEventListener("focusin", outside)
+    })
+  })
 
   async function rename(event: Event) {
     event.preventDefault()
@@ -110,7 +124,7 @@ export function SessionMenu(props: {
   }
 
   return (
-    <div class="gui-v2-session-menu" data-slot="session-menu">
+    <div ref={root} class="gui-v2-session-menu" data-slot="session-menu">
       <button
         type="button"
         class="gui-v2-session-menu-trigger"

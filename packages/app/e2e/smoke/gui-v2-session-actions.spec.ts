@@ -90,6 +90,25 @@ test("sharing shows the link and the menu offers to stop sharing", async ({ page
   await expect.poll(() => calls.map((call) => call.method)).toEqual(["POST", "DELETE", "POST"])
 })
 
+test("clicking outside or tabbing away dismisses the session menu and resets delete confirmation", async ({ page }) => {
+  const calls: Call[] = []
+  const menu = await open(page, { calls })
+  const trigger = menu.locator('[data-action="session-menu"]')
+  const remove = menu.locator('[data-action="session-delete"]')
+  await trigger.click()
+  await remove.click()
+  await expect(remove).toHaveAttribute("data-confirm", "")
+  await page.locator(".gui-v2-title").click()
+  await expect(menu.getByRole("menu")).toBeHidden()
+
+  await trigger.click()
+  await expect(remove).toBeVisible()
+  await expect(remove).not.toHaveAttribute("data-confirm", "")
+  await page.keyboard.press("Shift+Tab")
+  await expect(menu.getByRole("menu")).toBeHidden()
+  expect(calls).toHaveLength(0)
+})
+
 test("deleting takes two clicks and returns to the session list", async ({ page }) => {
   const calls: Call[] = []
   const menu = await open(page, { calls })
