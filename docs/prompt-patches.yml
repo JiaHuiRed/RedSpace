@@ -219,13 +219,13 @@ patches:
   - id: memory-handoff
     file: seed/skill/memory/SKILL.md
     anchor: '想象明天换一个完全没看过这段对话的同事'
-    intent: 整理工程记忆先设想接班人接手，保留落点表与原处修订，移走索引前核对正文存在；三个时刻轻触发评估写入并防滚雪球/百科噪音
+    intent: 需求交付时主动交接；区分全局教训、项目事实与当前搭档的经历，普通项目不误切同行
     review_after: 2027-03-01
     status: >-
-      261225 最小鼓励实验：保留原锚点与落点/移出前核对正文规则，新增「犯错后、被认可后、
-      完成需求收尾时」三个评估时刻（值得才写，非强制）、防往旧行末尾滚雪球追加、防再犯约束写
-      自包含短触发句进 MEMORY 而非裸编号/「库全文」指针、禁像素/字段百科入索引；description
-      补触发场景。技能正文仅按需加载；主动鼓励效果待新会话实测，不达标再评估更强触发。
+      261225 同行 V1.1：保留纠正、认可与完成需求时的轻触发，按需写、原处修订，移出前核对正文。
+      仅明确试点改用指定 RedSpace.md；当事搭档用自己的口吻更新已确认的本机交接。全局 AGENTS
+      提供常驻提示，技能正文按需加载。复核新窗口无人提醒时的落盘、误写、串身份与重复记忆；
+      先观察，不增加后台请求。见 2026-12-25-memory-active-write-encouragement.md。
 
   - id: memory-flush-verbatim
     file: packages/redspace/src/agent/prompt/memory-flush.md
