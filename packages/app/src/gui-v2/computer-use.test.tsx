@@ -215,7 +215,7 @@ test("requires a window and uses the current RedMind role without an independent
   await click("use")
   expect(button("start")?.disabled).toBe(true)
   expect(document.querySelector("dialog input:checked")).toBeNull()
-  expect(document.querySelector("dialog small")?.textContent).toBe("Experimental · 1.0")
+  expect(document.querySelector("dialog small")?.textContent).toBe("Experimental · 1.3")
   expect(document.querySelector("dialog")?.textContent).toContain(
     "names of visible controls may be sent to the selected model",
   )

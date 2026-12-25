@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import type { ComputerRecord } from "@redcode-ai/core/computer-use"
-import { isSelectionKey, sameControl } from "./actions"
+import { isSelectionKey, matchesEdit, sameControl } from "./actions"
 import type { NativeAction } from "./native-input"
 import type { ControlEvidence } from "./window-watch"
 
@@ -70,6 +70,12 @@ export function verification(
     return { outcome: "uncertain", reason: "unstable", note: "View not settled. Observe again before acting." }
   if (alternate && (sent !== true || !before?.enabled || before.password || !changed))
     return { outcome: "uncertain", reason: "unverified", note: "Could not confirm the click. Do not repeat." }
+  if (action.kind === "type" && before?.role === "Edit") {
+    if (!matchesEdit(before, after) || !after?.focused)
+      return { outcome: "uncertain", reason: "target_changed", note: "Edit focus lost. Text not confirmed." }
+    if (sent === "unchanged")
+      return { outcome: "unchanged", reason: "no_effect", note: "Same field still focused. Text appeared unchanged." }
+  }
   if (action.kind === "type" && sent !== "unchanged")
     return { outcome: "uncertain", reason: "unverified", note: "Could not verify the requested text." }
   if (sent === "unchanged" || changed === false)

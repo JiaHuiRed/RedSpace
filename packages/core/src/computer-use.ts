@@ -94,6 +94,7 @@ export function validComputerRegion(value: unknown): value is ComputerRegion {
 export type ComputerRecord = {
   version: 1
   action: "observe" | "click" | "scroll" | "type" | "key"
+  steps?: Pick<ComputerRecord, "action" | "approval" | "dispatch" | "outcome" | "reason" | "samples" | "elapsedMs">[]
   mode: ComputerMode
   beforeID?: string
   afterID?: string
@@ -116,6 +117,7 @@ export type ComputerRecord = {
   region?: ComputerRegion
   reason?:
     | "protected"
+    | "focus_pending"
     | "denied"
     | "target_changed"
     | "expired"

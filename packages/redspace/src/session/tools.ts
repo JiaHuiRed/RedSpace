@@ -268,6 +268,14 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           input.agent.name,
           input.model.capabilities.input.image && input.model.capabilities.toolcall,
           (key) => Permission.evaluate(key, "*", input.agent.permission, input.session.permission ?? []).action !== "deny",
+          (tool, args, ctx) =>
+            plugin
+              .trigger(
+                "tool.use.pre",
+                { tool, sessionID: ctx.sessionID, callID: ctx.callID, args },
+                { denied: false as boolean, reason: undefined as string | undefined },
+              )
+              .pipe(Effect.map((result) => !result.denied), Effect.orDie),
         )
       : []
   for (const item of [...registered.filter((item) => !computerNames.has(item.id)), ...desktop]) {

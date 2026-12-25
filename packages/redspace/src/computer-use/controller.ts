@@ -6,7 +6,10 @@ import {
   describe,
   isSelectionKey,
   nativeKeys,
-  resolveAction,
+  matchesEdit,
+  resolveSteps,
+  safeEdit,
+  type EditIdentity,
   sameControl,
   type Request,
 } from "./actions"
@@ -27,7 +30,7 @@ import { randomUUID } from "node:crypto"
 import { MAX_ATTACHMENT_BASE64_BYTES } from "@/session/image-tokens"
 import { completeImageMime, imageDimensions, MAX_SOURCE_PIXELS } from "@/util/media"
 import type { DesktopApp, DesktopWindow, Driver, Frame, OpenDriver, WindowElement } from "./driver"
-import type { watchWindow, WindowWatch } from "./window-watch"
+import type { ControlEvidence, watchWindow, WindowWatch } from "./window-watch"
 import { actionDigest, atEdge, verification, visualChange, OperationError } from "./verification"
 import { cleanupFailed } from "./native-wire"
 import { UnsupportedCapture } from "./native-driver"
@@ -72,7 +75,9 @@ type Grant = {
   guideClearQueued?: boolean
   guideChoices?: { bounds: string; time: number; items: Map<string, { item: WindowElement; offset: number }> }
   observation?: Observation
-  editGrant?: { turn: string; id: string; name: string }
+  editGrant?: EditIdentity & { turn: string; bounds: string }
+  focusCheck?: { turn: string; time: number; bounds: string; field?: EditIdentity; deferred: boolean }
+  emptyControls?: string
   observeStreak?: { turn: string; count: number }
   frames: Map<string, number>
   total: number
@@ -137,6 +142,8 @@ export function createController(
   }
   function invalidate(g: Grant) {
     g.editGrant = undefined
+    g.focusCheck = undefined
+    g.emptyControls = undefined
     g.observation = undefined
     g.confirming = false
     g.point = undefined
@@ -580,6 +587,7 @@ export function createController(
     // The authoritative server role can reduce access independently of renderer events.
     if (restrictComputerMode(state.mode, role) !== state.mode) void changeMode(g, role)
     if (g.editGrant?.turn !== turn) g.editGrant = undefined
+    if (g.focusCheck?.turn !== turn) g.focusCheck = undefined
     const epoch = g.epoch.signal
     const mode = state.mode
     const target = g.target
@@ -602,7 +610,7 @@ export function createController(
       budget,
       async run(abort, request, region, query) {
         const started = now()
-        const record: ComputerRecord = {
+        const summary: ComputerRecord = {
           version: 1,
           action: request?.kind ?? "observe",
           ...(request && { dispatch: "not_sent" as const }),
@@ -613,6 +621,8 @@ export function createController(
           samples: 0,
           bytes: 0,
         }
+        let record = summary
+        let stepStarted = started
         // History must distinguish blocked gestures too, without recording raw input.
         if (
           request?.kind === "click" &&
@@ -626,11 +636,26 @@ export function createController(
           record.reason = reason
           if (record.dispatch === "unconfirmed" && (outcome === "verified" || outcome === "changed"))
             record.dispatch = "observed"
-          record.elapsedMs = Math.max(0, now() - started)
-          return record
+          record.elapsedMs = Math.max(0, now() - stepStarted)
+          if (record !== summary) {
+            const { action, approval, dispatch, samples, elapsedMs } = record
+            summary.steps!.push({ action, approval, dispatch, outcome, reason, samples, elapsedMs })
+            summary.samples += samples
+            if (record.capture) summary.capture = record.capture
+            if (record.role) summary.role = record.role
+            if (approval === "denied" || approval === "approved" || summary.approval === "none")
+              summary.approval = approval
+            if (dispatch !== "not_sent") summary.dispatch = dispatch
+            summary.outcome = outcome
+            summary.reason = reason
+            record = summary
+          }
+          summary.elapsedMs = Math.max(0, now() - started)
+          return summary
         }
         function fail(message: string, reason: ComputerRecord["reason"]) {
-          return new OperationError(message, complete("blocked", reason))
+          // The catch below finalizes in-flight steps exactly once, including failed captures.
+          return new OperationError(message, record === summary ? complete("blocked", reason) : { ...record, reason })
         }
         if (!valid() || abort.aborted) throw fail("Desktop access inactive", "interrupted")
         if (g.busy) throw fail("Only one desktop operation at a time", "busy")
@@ -661,24 +686,29 @@ export function createController(
               "stale",
             )
         }
-        let action: ReturnType<typeof resolveAction> | undefined
+        let steps: ReturnType<typeof resolveSteps>
         try {
-          if (request && observation) action = resolveAction(request, observation)
+          steps = request && observation ? resolveSteps(request, observation) : []
         } catch {
           throw fail("Invalid action or unavailable element in this observation. Nothing sent.", "unsupported")
         }
-        const element = request && "element" in request ? observation?.controls?.[request.element - 1] : undefined
+        const sequence = steps.length > 1
+        if (g.attempts + steps.length > INPUT_LIMIT)
+          throw fail("Insufficient input budget for the entire call. Nothing sent.", "budget")
+        if (sequence) summary.steps = []
+        if (request?.kind === "type") summary.textLength = request.text.length
         if (region) {
           const { x, y, width, height } = region
           record.region = { x, y, width, height }
         }
-        if (action && request) {
-          record.beforeID = observation!.id
+        if (steps.length && observation) {
+          const { action, request, element } = steps[0]
+          record.beforeID = observation.id
           if ("x" in request) {
             record.point = { x: request.x, y: request.y }
             if (request.space === "pixel") {
               record.space = "pixel"
-              record.imageSize = { width: observation!.width, height: observation!.height }
+              record.imageSize = { width: observation.width, height: observation.height }
             }
           }
           if (action.kind === "type" && action.replace) record.replace = true
@@ -687,7 +717,6 @@ export function createController(
             record.point = { x: element.x, y: element.y }
           }
           if (action.kind === "scroll") record.delta = action.delta
-          if (action.kind === "type") record.textLength = action.text.length
         }
         if (!request && region === undefined && find === undefined && !query?.offset) {
           const count = g.observeStreak?.turn === turn ? g.observeStreak.count + 1 : 1
@@ -716,191 +745,343 @@ export function createController(
           validate(frame)
           if (frame.capture) record.capture = frame.capture
           // Titles may change on navigation. Geometry, owner and thread cannot.
-          if (action && observation && geometry(frame.bounds) !== geometry(observation.bounds))
+          if (request && observation && geometry(frame.bounds) !== geometry(observation.bounds))
             throw fail("Target changed during verification. Do not retry.", "target_changed")
           return frame
         }
         try {
-          let frame: Frame
+          let frame!: Frame
           let note = ""
           let usable = !region
-          if (action && observation && request) {
+          if (observation && request) {
             const watch = g.watch!
-            const point = "x" in action ? action : undefined
-            const replacing = action.kind === "type" && action.replace
-            const evidence = await watch.inspect(replacing ? "replace-begin" : point)
-            current(g, signal)
-            if (evidence && /^[A-Za-z]{1,40}$/.test(evidence.role)) record.role = evidence.role
-            if (element && !matchesElement(element, evidence))
-              return {
-                record: complete("blocked", "target_changed"),
-                output: "Element changed or obscured. No action sent. Observe again before selecting a target.",
-              }
-            const decision = approval(mode, action, evidence, request.purpose, target.label)
-            if (decision === "deny") {
-              pause("无法确认安全的输入焦点或目标控件，请手动核对")
-              return {
-                record: complete("blocked", "protected"),
-                output:
-                  "No action sent. Target or input focus unavailable, disabled or protected. Paused. Do not retry.",
-              }
-            }
-            if (atEdge(action, evidence))
-              return {
-                record: complete("boundary", "edge"),
-                output: "Already at the scroll boundary. Nothing sent. Observe again before a different action.",
-              }
-            const digest = actionDigest(action, evidence)
-            if (digest === g.unresolved) {
-              pause("上一次相同操作的结果尚未确认，请核对窗口后恢复")
-              return {
-                record: complete("blocked", "duplicate"),
-                output: "Previous effect unconfirmed. Repeat blocked. Paused. Do not retry.",
-              }
-            }
-            // Auto may already allow ordinary typing here. It must not consume
-            // the user's grant for the next single click in that same field.
-            const eligible =
-              decision === "ask-edit" ||
-              (decision === "allow" &&
-                evidence?.role === "Edit" &&
-                (action.kind === "type" || (action.kind === "key" && action.key !== "Tab")))
-                ? evidence
+            let fingerprint = observation.fingerprint
+            let field: EditIdentity | undefined
+            const recent = g.focusCheck
+            g.focusCheck = undefined
+            const pending =
+              recent &&
+              recent.turn === turn &&
+              recent.bounds === geometry(observation.bounds, true) &&
+              now() >= recent.time &&
+              now() - recent.time <= MINUTE
+                ? recent
                 : undefined
-            const reuse =
-              eligible &&
-              g.editGrant?.turn === turn &&
-              g.editGrant.id === eligible.id &&
-              g.editGrant.name === eligible.name
-            if (!reuse) g.editGrant = undefined
-            let remember = false
-            g.point = point && {
-              x: (point.x + 0.5) / point.width,
-              y: (point.y + 0.5) / point.height,
-              bounds: observation.bounds,
-              time: now(),
-            }
-            if (decision !== "allow" && !reuse) {
-              const control = evidence ? caption(evidence.role + " " + evidence.name) : "无法识别，请核对截图坐标"
-              const scope = eligible
-                ? "本轮允许此输入框：后续普通单击、输入和左右移动光标（含 Home / End）不再询问。敏感操作和回车仍需确认。暂停即撤销。"
-                : "允许一次后台操作？"
-              g.confirming = true
-              const approved = await host.ask(
-                {
-                  message: `${scope}\n窗口　${caption(target.label)}\n控件　${control}\n${describe(action)}\n模型说明　${caption(request.purpose)}`,
-                  options: eligible ? ["仅允许这一次", "拒绝", "本轮允许此输入框"] : ["仅允许这一次", "拒绝"],
-                },
-                signal,
+            const entry = request.kind === "type" ? request.text : undefined
+            const sequenceLabel = steps
+              .map(({ action }) =>
+                action.kind === "click" ? "单击" : action.kind === "type" ? "输入" : "回车（单独确认）",
               )
-              g.confirming = false
-              current(g, signal)
-              remember = !!eligible && approved === 2
-              if (approved !== 0 && !remember) {
-                record.approval = "denied"
-                pause("已拒绝操作")
-                return { record: complete("cancelled", "denied"), output: "Action denied. Paused. Do not retry." }
-              }
-              record.approval = "approved"
-              const latest = await watch.inspect(replacing ? "replace-check" : point)
-              current(g, signal)
-              if (!sameControl(evidence, latest)) {
-                pause("审批期间目标已改变，请核对后恢复")
-                return {
-                  record: complete("blocked", "target_changed"),
-                  output: "Target changed. Nothing sent. Paused. Do not retry.",
+              .join(" → ")
+            for (const [index, step] of steps.entries()) {
+              const { action, request, element } = step
+              if (sequence) {
+                stepStarted = now()
+                record = {
+                  version: 1,
+                  action: action.kind,
+                  mode,
+                  dispatch: "not_sent",
+                  outcome: "observed",
+                  approval: "none",
+                  elapsedMs: 0,
+                  samples: 0,
+                  bytes: 0,
                 }
               }
-            } else record.approval = "auto"
-            if (g.previewing) await g.previewing
-            current(g, signal)
-            await watch.check()
-            current(g, signal)
-            if (!fresh())
-              return { record: complete("blocked", "expired"), output: "Expired. No action sent. Observe again." }
-            const sent = await watch.dispatch(action, observation.bounds, evidence, () => {
-              // Last synchronous barrier at native prepare, after the queue and
-              // before the only frame that allows an effectful operation.
+              function stop(outcome: ComputerRecord["outcome"], reason: ComputerRecord["reason"], output: string) {
+                const prefix =
+                  sequence && index
+                    ? `Stopped at step ${index + 1}/${steps.length}. ${index} earlier step(s) dispatched. Do not replay. `
+                    : ""
+                return { record: complete(outcome, reason), output: prefix + output }
+              }
               current(g, signal)
-              if (!fresh() || !valid()) throw new Error("Stale window authorization")
-              g.attempts++
-              if (g.point) g.point.time = now()
-              g.dispatching = true
-              record.dispatch = "unconfirmed"
-              g.unresolved = digest
-            })
-            current(g, signal)
-            if (sent === "already") {
-              record.dispatch = "not_sent"
-              g.dispatching = false
-              g.unresolved = undefined
-              return {
-                record: complete("verified"),
-                output: "Field already matched. No write sent. Observe before another action.",
+              if (!fresh()) {
+                if (index) pause("后续操作前截图已过期，请核对已执行的步骤")
+                return stop(
+                  "blocked",
+                  "expired",
+                  index ? "Observation expired. Paused." : "Expired. No action sent. Observe again.",
+                )
               }
-            }
-            if (!sent) {
-              record.dispatch = "not_sent"
-              g.dispatching = false
-              g.unresolved = undefined
-              pause("窗口或控件已变化，或不支持此操作。请核对后恢复")
-              return {
-                record: complete("blocked", "target_changed"),
-                output: "Native target rejected the action before input. Nothing sent. Paused. Do not retry.",
+              const point = "x" in action ? action : undefined
+              const replacing = action.kind === "type" && action.replace
+              const evidence = await watch.inspect(replacing ? "replace-begin" : point)
+              current(g, signal)
+              if (evidence && /^[A-Za-z]{1,40}$/.test(evidence.role)) record.role = evidence.role
+              if (element && !matchesElement(element, evidence)) {
+                if (sequence) pause("输入框已变化，请核对窗口")
+                return stop(
+                  "blocked",
+                  "target_changed",
+                  sequence
+                    ? "Element changed. Paused."
+                    : "Element changed or obscured. No action sent. Observe again before selecting a target.",
+                )
               }
-            }
-            // Only captures repeat. An unchanged first sample is common during page loads.
-            let previous: Frame | undefined
-            let stable = false
-            for (const ms of [100, 200, 350, 350]) {
-              await delay(ms, signal)
-              const sample = await capture()
-              stable = visualChange(previous?.fingerprint, sample.fingerprint) === false
-              previous = sample
-              if (stable && visualChange(observation.fingerprint, sample.fingerprint)) break
-              if (!sample.fingerprint) break
-            }
-            frame = previous!
-            const after = await watch.inspect(point)
-            current(g, signal)
-            const result = verification(
-              action,
-              evidence,
-              after,
-              sent,
-              stable,
-              visualChange(observation.fingerprint, frame.fingerprint),
-            )
-            record.outcome = result.outcome
-            record.reason = result.reason
-            if (eligible && (remember || g.editGrant)) {
-              const confirmed =
-                result.outcome !== "uncertain" && (action.kind !== "type" || result.outcome === "verified")
-              g.editGrant =
-                confirmed &&
-                after?.focused &&
-                after.enabled &&
-                !after.password &&
-                after.role === "Edit" &&
-                after.id === eligible.id &&
-                after.name === eligible.name
-                  ? { turn, id: eligible.id, name: eligible.name }
+              const decision = approval(mode, action, evidence, request.purpose, target.label)
+              const keyboard = action.kind === "type" || action.kind === "key"
+              // Allow a single fresh observation after a plain click. This never dispatches,
+              // grants permission, or revives the consumed observation or a paused grant.
+              if (
+                index === 0 &&
+                pending &&
+                keyboard &&
+                !replacing &&
+                !pending.deferred &&
+                (!evidence ||
+                  (safeEdit(evidence) && !evidence.focused && (!pending.field || matchesEdit(pending.field, evidence))))
+              ) {
+                g.focusCheck = { ...pending, deferred: true }
+                return stop(
+                  "blocked",
+                  "focus_pending",
+                  "Focus not ready. No input sent. Observe the full window again before input. Do not repeat the click.",
+                )
+              }
+              if (decision === "deny" || (sequence && !safeEdit(evidence))) {
+                pause("无法确认安全的输入焦点或目标控件，请手动核对")
+                return stop(
+                  "blocked",
+                  "protected",
+                  "Step blocked. Target or input focus unavailable, disabled or protected. Paused. Do not retry.",
+                )
+              }
+              const expected = field ?? (keyboard ? pending?.field : undefined)
+              if (expected && !matchesEdit(expected, evidence)) {
+                pause("输入焦点已切换，请核对后恢复")
+                return stop("blocked", "target_changed", "Different field. Paused. Do not retry.")
+              }
+              if (sequence && safeEdit(evidence)) field ??= { id: evidence.id, name: evidence.name }
+              if (atEdge(action, evidence))
+                return {
+                  record: complete("boundary", "edge"),
+                  output: "Already at the scroll boundary. Nothing sent. Observe again before a different action.",
+                }
+              const digest = actionDigest(action, evidence)
+              // A prior unconfirmed action must not be hidden by a leading click.
+              // The only exception is a fresh type after the immediately preceding focus click.
+              if (digest === g.unresolved || (sequence && g.unresolved && !(pending && action.kind === "type"))) {
+                pause("上一次相同操作的结果尚未确认，请核对窗口后恢复")
+                return {
+                  record: complete("blocked", "duplicate"),
+                  output: "Previous effect unconfirmed. Repeat blocked. Paused. Do not retry.",
+                }
+              }
+              // Auto may already allow ordinary typing here. It must not consume
+              // the user's grant for the next single click in that same field.
+              const eligible =
+                decision === "ask-edit" ||
+                (decision === "allow" &&
+                  evidence?.role === "Edit" &&
+                  (action.kind === "type" || (action.kind === "key" && action.key !== "Tab")))
+                  ? evidence
                   : undefined
-            }
-            g.unresolved = result.outcome === "unchanged" || result.outcome === "uncertain" ? digest : undefined
-            const confirmOnly =
-              (action.kind === "type" && action.replace) ||
-              (action.kind === "click" && action.variant !== undefined) ||
-              (action.kind === "key" && isSelectionKey(action.key))
-            if (confirmOnly && result.outcome === "uncertain") {
-              pause("本次操作结果不明，请核对窗口后手动恢复")
-              return {
-                record: complete("uncertain", result.reason),
-                output: "Action dispatched once. Result uncertain. Paused for user review. Do not repeat.",
+              const reuse =
+                eligible &&
+                g.editGrant?.turn === turn &&
+                g.editGrant.bounds === geometry(observation.bounds, true) &&
+                g.editGrant.id === eligible.id &&
+                g.editGrant.name === eligible.name
+              if (!reuse) g.editGrant = undefined
+              let remember = false
+              g.point = point && {
+                x: (point.x + 0.5) / point.width,
+                y: (point.y + 0.5) / point.height,
+                bounds: observation.bounds,
+                time: now(),
               }
+              if (decision !== "allow" && !reuse) {
+                const control = evidence ? caption(evidence.role + " " + evidence.name) : "无法识别，请核对截图坐标"
+                const scope = eligible
+                  ? "本轮允许此输入框：后续普通单击、输入和左右移动光标（含 Home / End）不再询问。敏感操作和回车仍需确认。暂停即撤销。"
+                  : "允许一次后台操作？"
+                g.confirming = true
+                const heading = sequence ? `第 ${index + 1}/${steps.length} 步　${sequenceLabel}\n` : ""
+                const line = sequence && action.kind === "key" ? `\n刚输入的文字　${JSON.stringify(entry)}` : ""
+                const approved = await host.ask(
+                  {
+                    message: `${heading}${scope}\n窗口　${caption(target.label)}\n控件　${control}\n${describe(action)}${line}\n模型说明　${caption(request.purpose)}`,
+                    options: eligible ? ["仅允许这一次", "拒绝", "本轮允许此输入框"] : ["仅允许这一次", "拒绝"],
+                  },
+                  signal,
+                )
+                g.confirming = false
+                current(g, signal)
+                remember = !!eligible && approved === 2
+                if (approved !== 0 && !remember) {
+                  record.approval = "denied"
+                  pause("已拒绝操作")
+                  return stop("cancelled", "denied", "Action denied. Paused. Do not retry.")
+                }
+                record.approval = "approved"
+                const latest = await watch.inspect(replacing ? "replace-check" : point)
+                current(g, signal)
+                if (!sameControl(evidence, latest)) {
+                  pause("审批期间目标已改变，请核对后恢复")
+                  return stop(
+                    "blocked",
+                    "target_changed",
+                    "Target changed. No input for this step. Paused. Do not retry.",
+                  )
+                }
+              } else record.approval = "auto"
+              if (g.previewing) await g.previewing
+              current(g, signal)
+              await watch.check()
+              current(g, signal)
+              if (!fresh()) {
+                if (index) pause("审批期间截图已过期，请核对已执行的步骤")
+                return stop(
+                  "blocked",
+                  "expired",
+                  index ? "Observation expired. Paused." : "Expired. No action sent. Observe again.",
+                )
+              }
+              const sent = await watch.dispatch(action, observation.bounds, evidence, () => {
+                // Last synchronous barrier at native prepare, after the queue and
+                // before the only frame that allows an effectful operation.
+                current(g, signal)
+                if (!fresh() || !valid() || g.attempts >= INPUT_LIMIT) throw new Error("Stale window authorization")
+                g.attempts++
+                if (g.point) g.point.time = now()
+                g.dispatching = true
+                record.dispatch = "unconfirmed"
+                g.unresolved = digest
+              })
+              current(g, signal)
+              if (sent === "already" && !replacing) throw new Error("Unexpected native reply")
+              if (sent === "already") {
+                record.dispatch = "not_sent"
+                g.dispatching = false
+                g.unresolved = undefined
+                return {
+                  record: complete("verified"),
+                  output: "Field already matched. No write sent. Observe before another action.",
+                }
+              }
+              if (!sent) {
+                record.dispatch = "not_sent"
+                g.dispatching = false
+                g.unresolved = undefined
+                pause("窗口或控件已变化，或不支持此操作。请核对后恢复")
+                return stop(
+                  "blocked",
+                  "target_changed",
+                  sequence
+                    ? "Native target rejected this step. Paused."
+                    : "Native target rejected the action before input. Nothing sent. Paused. Do not retry.",
+                )
+              }
+              // Only reads repeat. Let the keyboard catch up within the existing
+              // capture schedule, but never wait past a different or protected field.
+              let previous: Frame | undefined
+              const focusing = sequence && action.kind === "click" && field
+              let focus: ControlEvidence | undefined
+              let stable = false
+              for (const ms of [100, 200, 350, 350]) {
+                await delay(ms, signal)
+                const sample = await capture()
+                stable = visualChange(previous?.fingerprint, sample.fingerprint) === false
+                previous = sample
+                if (
+                  sequence &&
+                  action.kind !== "key" &&
+                  (geometry(sample.bounds, true) !== geometry(observation.bounds, true) ||
+                    sample.width !== observation.width ||
+                    sample.height !== observation.height)
+                )
+                  throw fail("Window changed between steps. Do not retry.", "target_changed")
+                if (!sample.fingerprint) break
+                if (!stable) continue
+                if (focusing) {
+                  focus = await watch.inspect()
+                  current(g, signal)
+                  if (!focus || (matchesEdit(focusing, focus) && !focus.focused)) continue
+                  break
+                }
+                if (visualChange(fingerprint, sample.fingerprint) || (sequence && sent === "matched")) break
+              }
+              frame = previous!
+              const after = focusing ? focus : await watch.inspect(point)
+              current(g, signal)
+              let result = verification(
+                action,
+                evidence,
+                after,
+                sent,
+                stable,
+                visualChange(fingerprint, frame.fingerprint),
+              )
+              if (sequence && field && action.kind !== "key") {
+                if (!stable || !matchesEdit(field, after) || !after?.focused)
+                  result = {
+                    outcome: "uncertain",
+                    reason: stable ? "target_changed" : "unstable",
+                    note: "Could not verify stable focus on the same Edit.",
+                  }
+                else if (action.kind === "click")
+                  result = { outcome: "verified", note: "Focus confirmed in the same Edit." }
+              }
+              if (
+                !sequence &&
+                action.kind === "click" &&
+                (!action.variant || action.variant === "single") &&
+                stable &&
+                (!evidence || safeEdit(evidence)) &&
+                (!after || safeEdit(after)) &&
+                (!evidence || !after || matchesEdit(evidence, after))
+              ) {
+                const control = evidence ?? after
+                g.focusCheck = {
+                  turn,
+                  time: now(),
+                  bounds: geometry(observation.bounds, true),
+                  deferred: false,
+                  field: control && { id: control.id, name: control.name },
+                }
+              }
+              record.outcome = result.outcome
+              record.reason = result.reason
+              if (eligible && (remember || g.editGrant)) {
+                const confirmed =
+                  result.outcome !== "uncertain" && (action.kind !== "type" || result.outcome === "verified")
+                g.editGrant =
+                  confirmed && after?.focused && matchesEdit(eligible, after)
+                    ? { turn, id: eligible.id, name: eligible.name, bounds: geometry(observation.bounds, true) }
+                    : undefined
+              }
+              g.unresolved = result.outcome === "unchanged" || result.outcome === "uncertain" ? digest : undefined
+              if (
+                sequence &&
+                result.outcome !== "verified" &&
+                !(action.kind === "key" && result.outcome === "changed")
+              ) {
+                pause("短序列已停止，请核对此步结果后恢复")
+                return stop(result.outcome, result.reason, `This step was dispatched once. ${result.note} Paused.`)
+              }
+              if (index < steps.length - 1) {
+                complete(result.outcome, result.reason)
+                fingerprint = frame.fingerprint
+                continue
+              }
+              const confirmOnly =
+                (action.kind === "type" && action.replace) ||
+                (action.kind === "click" && action.variant !== undefined) ||
+                (action.kind === "key" && isSelectionKey(action.key))
+              if (confirmOnly && result.outcome === "uncertain") {
+                pause("本次操作结果不明，请核对窗口后手动恢复")
+                return {
+                  record: complete("uncertain", result.reason),
+                  output: "Action dispatched once. Result uncertain. Paused for user review. Do not repeat.",
+                }
+              }
+              usable = stable
+              note = sequence
+                ? `${steps.length} steps dispatched once each. ${action.kind === "key" ? "Text verified before Enter. " : ""}${result.note} Do not replay. `
+                : `Action dispatched once. ${result.note} Do not repeat if uncertain. `
             }
-            usable = stable
-            note = `Action dispatched once. ${result.note} Do not repeat if uncertain. `
           } else {
             if (mode === "plan" && g.point?.guide) await clearGuide(g, signal)
             frame = await capture()
@@ -909,14 +1090,20 @@ export function createController(
           g.bytes += frame.data.length
           g.total++
           g.frames.set(turn, count + 1)
-          record.bytes = frame.data.length
-          const id = (record.afterID = randomUUID())
+          summary.bytes = frame.data.length
+          const id = (summary.afterID = randomUUID())
           const { controls, ...image } = frame
           const list =
             find !== undefined && usable ? controlList(controls, find, query?.offset, frame.moreControls) : undefined
           if (list) record.controls = list.controls.length
           // A partial scan cannot establish uniqueness, even for the preview.
-          if (!action) {
+          if (g.editGrant && g.editGrant.bounds !== geometry(frame.bounds, true)) g.editGrant = undefined
+          if (g.focusCheck && g.focusCheck.bounds !== geometry(frame.bounds, true)) g.focusCheck = undefined
+          if (g.emptyControls !== frame.bounds || controls?.length) g.emptyControls = undefined
+          if (find === "" && !query?.offset && !frame.moreControls && !controls?.length) g.emptyControls = frame.bounds
+          if (g.emptyControls && !list && !region)
+            note += "Last control scan was empty. Prefer screenshot coordinates. "
+          if (!request) {
             const match =
               find && !frame.moreControls && !query?.offset && list?.controls.length === 1
                 ? list.controls[0]
@@ -952,6 +1139,8 @@ export function createController(
               .replace(/[\p{Cc}\p{Cf}]/gu, " ")
             if (label && label !== target.label) {
               g.editGrant = undefined
+              g.focusCheck = undefined
+              g.emptyControls = undefined
               target.label = label
               publish({ ...state, label })
             }
@@ -987,14 +1176,17 @@ export function createController(
                     : "窗口操作失败，请核对目标后恢复",
             )
           throw new OperationError(
-            action
-              ? g.dispatching
+            request
+              ? g.dispatching || summary.dispatch === "observed"
                 ? "Action interrupted or result unknown. Do not retry."
                 : "Action interrupted. Nothing sent. Do not retry."
               : unsupported
                 ? "Window unavailable for background capture. Do not retry."
                 : "Observation failed or cancelled. Check desktop status.",
-            complete(g.dispatching ? "uncertain" : reason === "interrupted" ? "cancelled" : "blocked", reason),
+            complete(
+              record.dispatch === "unconfirmed" ? "uncertain" : reason === "interrupted" ? "cancelled" : "blocked",
+              reason,
+            ),
           )
         } finally {
           signal.removeEventListener("abort", interrupt)

@@ -61,7 +61,7 @@ const copy = {
     mode: "会话模式",
     limit: "授权上限",
     editForTurn:
-      "可选择在本轮允许对同一个已识别的 Edit 输入框进行普通单击、输入普通文本和左右移动光标（含 Home / End）。暂停、切换模式或开始新的用户轮次后，此许可失效。",
+      "可选择在本轮允许对同一个已识别的 Edit 输入框进行普通单击、输入普通文本和左右移动光标（含 Home / End）。暂停、切换模式或开始新的用户轮次后，此许可失效。一次可连续单击、输入和按 Enter，每步单独计数。",
     confirmActions: "敏感操作、Enter、选择文本、双击和右键单击仍需逐次确认，调用控件和整栏替换也一样。",
     budget: "RedMind 和 Auto 最多操作 10 分钟或 50 次，先到即停。单轮或本次授权的截图额度可能提前用完。",
     scope: {
@@ -120,7 +120,7 @@ const copy = {
     mode: "Session mode",
     limit: "Access limit",
     editForTurn:
-      "You can allow single clicks, ordinary text entry and left/right caret movement (including Home and End) in the same identified Edit field for this turn. This permission ends when you pause, switch modes or start a new turn.",
+      "You can allow single clicks, ordinary text entry and left/right caret movement (including Home and End) in the same identified Edit field for this turn. This permission ends when you pause, switch modes or start a new turn. A click, text entry and Enter can share one call. Each counts separately.",
     confirmActions:
       "Sensitive actions, Enter, text selection, double-clicks and right-clicks still need individual approval, as do invoking controls and replacing field contents.",
     budget:
@@ -357,7 +357,7 @@ function ComputerTitle() {
     <h2>
       <Monitor />
       {copy.title}
-      <small>{copy.experimental} · 1.0</small>
+      <small>{copy.experimental} · 1.3</small>
     </h2>
   )
 }

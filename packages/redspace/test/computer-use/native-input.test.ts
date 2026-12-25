@@ -34,6 +34,18 @@ test("captions and literal text are data even when they look like shell code", (
   expect(line).not.toContain("Get-Date")
 })
 
+test("guarded Enter requires a focused Edit and has no ordinary key fallback", () => {
+  const draft = { ...type, guardEnter: true } as const
+  const submit = { kind: "key", key: "Enter", guardEnter: true } as const
+  expect(encodeAction(draft, bounds, control)).toStartWith("send draft ")
+  expect(encodeAction(submit, bounds, control)).toStartWith("send submit ")
+  expect(() => encodeAction({ ...draft, replace: true }, bounds, control)).toThrow()
+  expect(() => encodeAction({ ...submit, key: "Tab" }, bounds, control)).toThrow()
+  for (const action of [draft, submit])
+    for (const extra of [{ focused: false }, { role: "Document" }, { password: true }, { enabled: false }])
+      expect(() => encodeAction(action, bounds, { ...control, ...extra })).toThrow()
+})
+
 test("window, control, text and key arguments cannot inject protocol commands", () => {
   for (const value of ["", bounds + "\nfocus", bounds + " |", bounds + "\0"])
     expect(() => encodeAction(click, value, undefined)).toThrow()
@@ -285,9 +297,9 @@ public static class RedSpaceInputFixture {
       var p = button.PointToScreen(new Point(button.Width/2,button.Height/2));
       Console.WriteLine(String.Join(" ", (uint)form.Handle.ToInt64(), p.X - form.Left, p.Y - form.Top));
       System.Threading.ThreadPool.QueueUserWorkItem(delegate {
-        for (int i = 0; i < 2 && Console.ReadLine() == "change"; i++) {
+        for (int i = 0; i < 3 && Console.ReadLine() == "change"; i++) {
           form.Invoke(new Action(delegate {
-            edit.Text = i == 0 ? "Draft" : "Other";
+            edit.Text = i == 0 ? "Draft" : i == 1 ? "Other" : new string('a', edit.Text.Length);
             Console.WriteLine("changed");
           }));
         }
@@ -410,6 +422,19 @@ test.if(process.platform === "win32" && process.arch === "x64" && process.env.RE
       await confirm()
       expect(await replace()).toBe("already")
       expect((await events.next()).value).toBe("set value")
+      const draft = () => watch.dispatch({ kind: "type", text: "x", guardEnter: true }, after.bounds, recipient)
+      const enter = () => watch.dispatch({ kind: "key", key: "Enter", guardEnter: true }, after.bounds, recipient)
+      expect(await enter()).toBe(false)
+      expect(await draft()).toBe("matched")
+      child.stdin.write("change\n")
+      expect((await events.next()).value).toBe("changed")
+      expect(await watch.inspect()).toEqual(recipient)
+      expect(await enter()).toBe(false)
+      expect(await draft()).toBe("matched")
+      await watch.check()
+      expect(await watch.inspect()).toEqual(recipient)
+      expect(await enter()).toBe(true)
+      expect(await enter()).toBe(false)
       // WM_CHAR reached the edit, but the fixture changed focus before the
       // verification pass. It is not safe to report this as never dispatched.
       await rejects(watch.dispatch({ kind: "type", text: "#" }, after.bounds, recipient), /结果未知/)

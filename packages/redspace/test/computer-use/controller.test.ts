@@ -1,5 +1,8 @@
 import { UnsupportedCapture } from "../../src/computer-use/native-driver"
 import { afterEach, expect, test } from "bun:test"
+import { Effect } from "effect"
+import { MessageID, SessionID } from "../../src/session/schema"
+import { ComputerPrivacy } from "../../src/session/computer-privacy"
 import {
   supportsComputerUse,
   type ComputerHost,
@@ -21,6 +24,7 @@ const sample: Frame = {
   mime: "image/png",
   bounds: "0,0,2,1",
 }
+const line = { kind: "type", text: "hello-private", purpose: "draft" } as const
 const sessionID = "ses_main"
 const signal = new AbortController().signal
 const cleanup: (() => void)[] = []
@@ -39,6 +43,7 @@ function rig(
     inspect?: () => ControlEvidence | undefined
     delay?: (ms: number, signal: AbortSignal) => Promise<void>
     sent?: boolean | "matched" | "unchanged" | "already"
+    onDispatch?: (action: NativeAction) => boolean | "matched" | "unchanged"
   } = {},
 ) {
   const events: string[] = []
@@ -91,7 +96,7 @@ function rig(
             ) => {
               prepare?.()
               events.push([action.kind, bounds, ...("x" in action ? [action.x, action.y] : [])].join(" "))
-              return options.sent ?? true
+              return options.onDispatch?.(action) ?? options.sent ?? true
             },
             check: async () => {
               events.push("checked")
@@ -685,6 +690,10 @@ test("authorization wall clock and attempt caps survive pauses and mode changes"
     let frame = await run(signal)
     for (let j = 0; j < 7 && i < 50; j++, i++) {
       const observationID = frame.output.match(/Observation ([^ ]+)/)![1]
+      if (i === 49) {
+        await expect(run(signal, { ...line, observationID, enter: true })).rejects.toThrow("Insufficient input budget")
+        expect(r.events.filter((e) => e === "checked")).toHaveLength(49)
+      }
       frame = await run(signal, { kind: "click", observationID, x: 100, y: 100, purpose: "back" })
       expect(frame.frame).toEqual(sample)
     }
@@ -1298,4 +1307,379 @@ test("a stale second selection, mode change and elevation each retire the previo
   clearable = false
   expect((await show(next)).state.phase).toBe("paused")
   expect(r.events.slice(-2)).toEqual(["clear", "unhighlight"])
+})
+
+const focus = { x: 1, y: 0, space: "pixel" } as const
+const field = control("Message", "Edit")
+
+test("one bounded call uses one final image, three native checks and separately approved Enter", async () => {
+  const dispatched: NativeAction[] = []
+  const prompts: string[] = []
+  const r = rig({
+    inspect: () => ({ ...field, focused: dispatched.length > 0 }),
+    driver: { observe: async () => ({ ...sample, fingerprint: fingerprint(70 * dispatched.length) }) },
+    ask: async ({ message, options }) => {
+      prompts.push(message)
+      return options.length === 3 ? 2 : 0
+    },
+    onDispatch: (action) => {
+      dispatched.push(action)
+      return action.kind === "type" ? "matched" : true
+    },
+  })
+  await r.start()
+  const { observationID } = await r.request()
+  const input = { ...line, observationID, focus, enter: true }
+  const { record, frame, output } = await r.access().run(signal, input)
+  expect(dispatched).toEqual([
+    { kind: "click", x: 1, y: 0, width: 2, height: 1 },
+    { kind: "type", text: line.text, guardEnter: true },
+    { kind: "key", key: "Enter", guardEnter: true },
+  ])
+  expect(r.events.filter((item) => item === "checked")).toHaveLength(3)
+  expect(prompts).toHaveLength(2)
+  expect(prompts[0]).toContain("1/3")
+  expect(prompts[1]).toContain("3/3")
+  expect(prompts[1]).toContain("Enter")
+  expect(record).toMatchObject({
+    action: "type",
+    beforeID: observationID,
+    outcome: "changed",
+    samples: 6,
+    bytes: sample.data.length,
+    dispatch: "observed",
+    textLength: line.text.length,
+  })
+  expect(record?.steps?.map(({ action, outcome, approval }) => [action, outcome, approval])).toEqual([
+    ["click", "verified", "approved"],
+    ["type", "verified", "auto"],
+    ["key", "changed", "approved"],
+  ])
+  expect(output).toContain("2/8")
+  expect(output).toContain("Inputs 3/50")
+  expect(output).toContain("effect visually")
+  expect(frame?.fingerprint).toBe(fingerprint(210))
+  expect(JSON.stringify([record, output])).not.toContain(line.text)
+  expect(JSON.stringify(record)).not.toContain(field.name)
+  await expect(r.access().run(signal, input)).rejects.toThrow("stale")
+  expect(dispatched).toHaveLength(3)
+})
+
+test("same three native actions as separate calls return four full views including the first observation", async () => {
+  let hits = 0
+  const r = rig({
+    inspect: () => ({ ...field, focused: hits > 0 }),
+    driver: { observe: async () => ({ ...sample, fingerprint: fingerprint(70 * hits) }) },
+    onDispatch: (action) => {
+      hits++
+      return action.kind === "type" ? "matched" : true
+    },
+    ask: async ({ options }) => (options.length === 3 ? 2 : 0),
+  })
+  await r.start()
+  const { observationID } = await r.request()
+  const click = await r.access().run(signal, { kind: "click", ...focus, observationID, purpose: line.purpose })
+  const type = await r.access().run(signal, { ...line, observationID: click.record!.afterID! })
+  const enter = await r
+    .access()
+    .run(signal, { kind: "key", key: "Enter", purpose: line.purpose, observationID: type.record!.afterID! })
+  expect(enter.output).toContain("4/8")
+  expect(enter.output).toContain("Inputs 3/50")
+  expect(enter.frame?.fingerprint).toBe(fingerprint(210))
+})
+
+test("a late focus after a sequence click uses the remaining samples without repeating input", async () => {
+  let hits = 0
+  let reads = 0
+  const r = rig({
+    inspect: () => (hits === 1 && ++reads === 1 ? undefined : field),
+    onDispatch: (action) => {
+      hits++
+      return action.kind === "type" ? "matched" : true
+    },
+  })
+  await r.start()
+  const { observationID } = await r.request()
+  const result = await r.access().run(signal, { ...line, focus, observationID })
+  expect(result.record?.steps?.map((s) => s.samples)).toEqual([3, 2])
+  expect(hits).toBe(2)
+  expect(result.record?.outcome).toBe("verified")
+})
+
+test("a numbered Edit can be focused without visual change, with one-time approval per step", async () => {
+  const r = rig({
+    inspect: () => field,
+    driver: { observe: async () => ({ ...sample, controls: [{ ...field, x: 500, y: 0 }] }) },
+    onDispatch: (action) => (action.kind === "type" ? "matched" : true),
+  })
+  await r.start()
+  const before = await r.access().run(signal, undefined, undefined, { controls: true })
+  const { record } = await r
+    .access()
+    .run(signal, { ...line, observationID: before.record!.afterID!, focus: { element: 1 } })
+  expect(record).toMatchObject({ element: 1, outcome: "verified", samples: 4 })
+  expect(record?.steps?.map((s) => s.approval)).toEqual(["approved", "approved"])
+  expect(r.state().phase).toBe("active")
+})
+
+test("validate all text, target and modes before even the first click", async () => {
+  const r = rig({ inspect: () => field })
+  await r.start()
+  const { observationID } = await r.request()
+  const input = { ...line, observationID, focus }
+  for (const extra of [
+    { text: "bad\nline" },
+    { replace: true },
+    { focus: { ...focus, element: 1 } },
+    { focus: { ...focus, variant: "right" } },
+    { focus: { element: 2 } },
+    { focus: { ...focus, x: 2 } },
+  ]) {
+    await expect(r.access().run(signal, { ...input, ...extra })).rejects.toThrow("Invalid action")
+  }
+  expect(r.events).toEqual(["observe"])
+})
+
+test("unverified, unchanged, moved or protected typing stops before Enter even after a screen change", async () => {
+  for (const result of ["missing", "unchanged", "changed", "password", "disabled", "unfocused", "unstable"] as const) {
+    let calls = 0
+    let samples = 0
+    const r = rig({
+      inspect: () =>
+        !calls
+          ? field
+          : result === "changed"
+            ? { ...field, id: "9" }
+            : result === "password"
+              ? { ...field, password: true }
+              : result === "disabled"
+                ? { ...field, enabled: false }
+                : result === "unfocused"
+                  ? { ...field, focused: false }
+                  : field,
+      onDispatch: () => {
+        calls++
+        return result === "missing" ? true : result === "unchanged" ? "unchanged" : "matched"
+      },
+      driver: {
+        observe: async () => ({
+          ...sample,
+          fingerprint: fingerprint(result === "unstable" ? 40 * samples++ : 80 * calls),
+        }),
+      },
+    })
+    await r.start()
+    const { observationID } = await r.request()
+    const { record, frame } = await r.access().run(signal, { ...line, observationID, enter: true })
+    expect(calls).toBe(1)
+    expect(record?.steps).toHaveLength(1)
+    expect(record?.dispatch).toBe("unconfirmed")
+    expect(record?.outcome).toBe(result === "unchanged" ? "unchanged" : "uncertain")
+    expect(frame).toBeUndefined()
+    expect(r.state().phase).toBe("paused")
+    await r.command("close")
+  }
+})
+
+test("a field change, refusal, expiry or app policy change at Enter cannot replay a confirmed edit", async () => {
+  for (const reason of ["target_changed", "denied", "expired", "policy"] as const) {
+    let moved = false
+    let revoked = false
+    const r = rig({
+      inspect: () => (moved ? { ...field, id: "3/4" } : field),
+      sent: "matched",
+      driver: {
+        checkPolicy: () => {
+          if (revoked) throw new Error("policy")
+        },
+      },
+      ask: async ({ message }) => {
+        if (!message.includes("2/2")) return 0
+        if (reason === "target_changed") moved = true
+        if (reason === "denied") return 1
+        if (reason === "expired") for (let i = 0; i < 7; i++) r.tick(10000)
+        if (reason === "policy") revoked = true
+        return 0
+      },
+    })
+    await r.start()
+    const { observationID } = await r.request()
+    const run = r.access().run(signal, { ...line, observationID, enter: true })
+    if (reason === "policy") {
+      await expect(run).rejects.toThrow("Do not retry")
+      expect(r.state().phase).toBe("off")
+    } else {
+      const { record, output } = await run
+      expect(record).toMatchObject({ dispatch: "observed", reason })
+      expect(record?.steps?.map((s) => s.dispatch)).toEqual(["observed", "not_sent"])
+      expect(output).toContain("1 earlier step")
+      expect(output).not.toContain("Nothing sent")
+      expect(r.state().phase).toBe("paused")
+    }
+    expect(r.events.filter((e) => e.startsWith("type "))).toHaveLength(1)
+    expect(r.events.some((e) => e.startsWith("key "))).toBe(false)
+    await r.command("close")
+  }
+})
+
+test("one transient focus miss consumes the frame, keeps the turn grant and requires the same field", async () => {
+  for (const retry of ["ready", "missing", "other", "protected"] as const) {
+    let current: ControlEvidence | undefined = field
+    let approvals = 0
+    const r = rig({
+      inspect: () => current,
+      sent: "matched",
+      ask: async () => {
+        approvals++
+        return 2
+      },
+    })
+    await r.start()
+    const click = await r.access().run(signal, await r.request())
+    current = retry === "missing" ? { ...field, focused: false } : undefined
+    const old = { ...line, observationID: click.record!.afterID! }
+    const miss = await r.access().run(signal, old)
+    expect(miss.record).toMatchObject({ reason: "focus_pending", dispatch: "not_sent", outcome: "blocked" })
+    expect(r.state().phase).toBe("active")
+    await expect(r.access().run(signal, old)).rejects.toThrow("stale")
+    current =
+      retry === "other"
+        ? { ...field, id: "8" }
+        : retry === "protected"
+          ? { ...field, password: true }
+          : retry === "missing"
+            ? undefined
+            : field
+    const { observationID } = await r.request()
+    const next = await r.access().run(signal, { ...line, observationID })
+    expect(approvals).toBe(1)
+    expect(next.record?.dispatch).toBe(retry === "ready" ? "observed" : "not_sent")
+    expect(r.state().phase).toBe(retry === "ready" ? "active" : "paused")
+    await r.command("close")
+  }
+})
+
+test("empty control hint never substitutes a real Plan query and expires with the window", async () => {
+  let bounds = sample.bounds
+  let controls = 0
+  const r = rig({
+    driver: {
+      observe: async (_id, _signal, _region, query) => {
+        if (query) controls++
+        return { ...sample, bounds, controls: query && controls > 1 ? [{ ...field, x: 500, y: 500 }] : undefined }
+      },
+    },
+  })
+  await r.start("plan")
+  const observe = (query?: { controls?: boolean; find?: string }) =>
+    r.access("first", "plan").run(signal, undefined, undefined, query)
+  await observe({ controls: true })
+  expect((await observe()).output).toContain("Last control scan was empty")
+  bounds = "0,0,3,1"
+  expect((await observe()).output).not.toContain("Last control scan")
+  const search = await observe({ find: "Message" })
+  expect(controls).toBe(2)
+  expect(search.output).toContain("Message")
+  expect((await observe({ find: "missing" })).output).toContain("No match")
+  expect((await observe()).output).not.toContain("Last control scan")
+})
+
+test("computer_type gates every constituent tool before dispatch and projects only length and ID", async () => {
+  const permissions: string[] = []
+  const r = rig({ inspect: () => field, sent: "matched" })
+  cleanup.push(bindAccess(r.c.access, r.c.availability))
+  await r.start()
+  const { observationID } = await r.request()
+  const input = { observationID, text: line.text, purpose: line.text, focus, enter: true }
+  expect(ComputerPrivacy.publicInput("computer_type", input)).toEqual({ observationID, textLength: line.text.length })
+  const hookInputs: Record<string, unknown>[] = []
+  const execute = (deny?: string, args: unknown = input) => {
+    const tool = computerTools(
+      sessionID,
+      "first",
+      "redmind",
+      true,
+      (key) => key !== deny,
+      (key, args) => {
+        hookInputs.push(args)
+        return Effect.succeed(deny !== "hook:" + key)
+      },
+    ).find((t) => t.id === "computer_type")!
+    return Effect.runPromise(
+      tool.execute(args, {
+        sessionID: SessionID.descending(),
+        messageID: MessageID.ascending(),
+        agent: "redmind",
+        messages: [],
+        abort: signal,
+        ask: ({ permission }) =>
+          Effect.sync(() => {
+            permissions.push(permission)
+          }),
+        metadata: () => Effect.void,
+      }),
+    )
+  }
+  for (const deny of ["computer_click", "computer_key", "hook:computer_click", "hook:computer_key"])
+    await expect(execute(deny)).rejects.toThrow()
+  await expect(execute(undefined, { ...input, focus: { ...focus, variant: "double" } })).rejects.toThrow()
+  expect(r.events).toEqual(["observe"])
+  expect(permissions).toEqual([])
+  const result = await execute()
+  expect(permissions).toEqual(["computer_click", "computer_type", "computer_key"])
+  expect(result.output).not.toContain(line.text)
+  expect(JSON.stringify(hookInputs)).not.toContain(line.text)
+  expect(hookInputs.at(-1)?.key).toBe("Enter")
+})
+
+test("a partial sequence never receives the non-dispatch retry allowance", () => {
+  for (const reason of ["expired", "stale", "unsupported", "focus_pending"]) {
+    expect(ComputerPrivacy.recoverableTyping("blocked", reason, "not_sent")).toBe(true)
+    expect(ComputerPrivacy.recoverableTyping("blocked", reason, null)).toBe(reason !== "focus_pending")
+    expect(ComputerPrivacy.recoverableTyping("blocked", reason, "observed")).toBe(false)
+    expect(ComputerPrivacy.recoverableTyping("blocked", reason, "unconfirmed")).toBe(false)
+  }
+})
+
+test("unsettled focus after a sequence click never advances, even following a previous standalone click", async () => {
+  let hits = 0
+  const r = rig({
+    inspect: () => (hits === 2 ? undefined : field),
+    driver: { observe: async () => ({ ...sample, fingerprint: fingerprint(60 * hits) }) },
+    onDispatch: () => {
+      hits++
+      return true
+    },
+  })
+  await r.start()
+  const click = await r.access().run(signal, await r.request())
+  const result = await r.access().run(signal, { ...line, focus, enter: true, observationID: click.record!.afterID! })
+  expect(result.record).toMatchObject({ dispatch: "unconfirmed", outcome: "uncertain", reason: "target_changed" })
+  expect(result.record?.steps).toHaveLength(1)
+  expect(hits).toBe(2)
+  expect(r.state().phase).toBe("paused")
+})
+
+test("a title change during the edit stops the sequence and records only the attempted step", async () => {
+  let typed = false
+  const r = rig({
+    inspect: () => field,
+    driver: { observe: async () => ({ ...sample, bounds: typed ? "0,0,2,1,10,30,TmV3" : "0,0,2,1,10,30,Private" }) },
+    onDispatch: () => {
+      typed = true
+      return "matched"
+    },
+  })
+  await r.start()
+  const { observationID } = await r.request()
+  await expect(r.access().run(signal, { ...line, observationID, enter: true })).rejects.toMatchObject({
+    record: {
+      dispatch: "unconfirmed",
+      outcome: "uncertain",
+      reason: "target_changed",
+      steps: [{ action: "type", dispatch: "unconfirmed", outcome: "uncertain" }],
+    },
+  })
+  expect(r.events.some((e) => e.startsWith("key "))).toBe(false)
+  expect(r.state().phase).toBe("paused")
 })

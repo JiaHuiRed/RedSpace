@@ -335,6 +335,7 @@ public static class RedSpaceWindowWatch {
       string response = "ok";
       // An expired observation or cancelled approval may not reach dispatch.
       if (replacement != null && replacement.Age.ElapsedMilliseconds >= 90000) replacement = null;
+      if (pendingEnter != null && pendingEnter.Age.ElapsedMilliseconds >= 60000) pendingEnter = null;
       Sample(target, owner, thread);
       if (status == "ok" && command != "check") {
         var send = command.StartsWith("send ", StringComparison.Ordinal);

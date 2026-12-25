@@ -5,8 +5,8 @@ type Point = { x: number; y: number; width: number; height: number }
 export type NativeAction =
   | ({ kind: "click"; variant?: ClickVariant } & Point)
   | ({ kind: "scroll"; delta: number } & Point)
-  | { kind: "type"; text: string; replace?: boolean }
-  | { kind: "key"; key: string }
+  | { kind: "type"; text: string; replace?: boolean; guardEnter?: true }
+  | { kind: "key"; key: string; guardEnter?: true }
 
 function invalid(): never {
   throw new Error("窗口操作参数或控件已失效，请重新观察")
@@ -71,6 +71,10 @@ export function encodeAction(action: NativeAction, bounds: string, evidence: Con
     if (action.kind === "type") {
       if (!validNativeText(action.text) || !["Edit", "Document"].includes(evidence.role)) invalid()
       if (action.replace !== undefined && typeof action.replace !== "boolean") invalid()
+      if (action.guardEnter) {
+        if (action.replace || evidence.role !== "Edit") invalid()
+        fields[1] = "draft"
+      }
       if (action.replace) {
         if (evidence.role !== "Edit") invalid()
         fields[1] = "replace"
@@ -78,6 +82,10 @@ export function encodeAction(action: NativeAction, bounds: string, evidence: Con
       fields.push(Buffer.from(action.text).toString("base64"))
     } else if (action.kind === "key" && nativeKeys.some((key) => key === action.key)) {
       if (isSelectionKey(action.key) && evidence.role !== "Edit") invalid()
+      if (action.guardEnter) {
+        if (action.key !== "Enter" || evidence.role !== "Edit") invalid()
+        fields[1] = "submit"
+      }
       fields.push(action.key)
     } else invalid()
   }
@@ -306,9 +314,19 @@ export const inputSource = String.raw`
     return false;
   }
 
+  // The same Edit can be rewritten by the app while Enter awaits approval.
+  // Keep the exact readback only inside this watcher, for one dispatch.
+  sealed class Draft {
+    public string Proof, Value, Bounds;
+    public IntPtr Field;
+    public readonly System.Diagnostics.Stopwatch Age = System.Diagnostics.Stopwatch.StartNew();
+  }
+  static Draft pendingEnter;
+
   static string TypeAndVerify(IntPtr target, uint thread, uint owner, IntPtr focus, string bounds, string proof,
-                              string[] control, string text) {
+                              string[] control, string text, bool guardEnter) {
     var before = control[2] == "Edit" ? EditValue(target, thread, owner, focus, control[1]) : null;
+    if (guardEnter && before == null) return "rejected";
     if (Inspect("focus", target, thread, owner) != proof || !SameWindow(target, thread, owner, bounds) ||
         !TypeText(target, thread, owner, focus, text, proof)) return "rejected";
 
@@ -322,7 +340,10 @@ export const inputSource = String.raw`
       if (Inspect("focus", target, thread, owner) != proof || Focus(target, thread, owner) != focus ||
           !SameWindow(target, thread, owner, bounds)) return "rejected";
       if (after == null) return "sent";
-      if (after == previous && MatchesEdit(before, after, text)) return "matched";
+      if (after == previous && MatchesEdit(before, after, text)) {
+        if (guardEnter) pendingEnter = new Draft { Proof = proof, Value = after, Bounds = bounds, Field = focus };
+        return "matched";
+      }
       changed |= after != before;
       previous = after;
     }
@@ -395,9 +416,11 @@ export const inputSource = String.raw`
   }
 
   static string Perform(string command, IntPtr target, uint thread, uint owner) {
+      var draft = pendingEnter;
+      pendingEnter = null;
       var fields = command.Split(' ');
       string kind = fields[1], bounds = fields[2], proof = fields[3];
-      bool keyboard = kind == "type" || kind == "key" || kind == "replace";
+      bool keyboard = kind == "type" || kind == "key" || kind == "replace" || kind == "draft" || kind == "submit";
       int length = keyboard ? 5 : kind == "click" ? (fields.Length == 9 ? 9 : 8) : kind == "scroll" ? 9 : 0;
       if (fields.Length != length || !SameWindow(target, thread, owner, bounds)) return "rejected";
       string query = keyboard ? "focus" : "point " + String.Join(" ", fields, 4, 4);
@@ -416,16 +439,24 @@ export const inputSource = String.raw`
             : Click(target, thread, owner, bounds, query, proof, length == 8 ? null : fields[8]);
           break;
         case "scroll": sent = Scroll(target, thread, owner, bounds, query, control, fields[8]); break;
+        case "submit":
+          if (fields[4] != "Enter" || draft == null || draft.Age.ElapsedMilliseconds >= 60000 ||
+              draft.Proof != proof || draft.Field != focus || draft.Bounds != bounds || control[2] != "Edit" ||
+              EditValue(target, thread, owner, focus, control[1]) != draft.Value ||
+              Inspect("focus", target, thread, owner) != proof || Focus(target, thread, owner) != focus ||
+              !SameWindow(target, thread, owner, bounds)) return "rejected";
+          sent = Key(focus, target, owner, "Enter"); break;
         case "key":
           if (fields[4].Contains("+"))
             return control[2] == "Edit" ? Select(target, thread, owner, focus, bounds, proof, fields[4]) : "rejected";
           sent = Key(focus, target, owner, fields[4]); break;
         case "replace":
+        case "draft":
         case "type":
           if (control[2] != "Edit" && control[2] != "Document") return "rejected";
           var text = new UTF8Encoding(false, true).GetString(Convert.FromBase64String(fields[4]));
           if (kind == "replace") return Replace(target, thread, owner, focus, bounds, proof, control, text);
-          return TypeAndVerify(target, thread, owner, focus, bounds, proof, control, text);
+          return TypeAndVerify(target, thread, owner, focus, bounds, proof, control, text, kind == "draft");
         default: return "rejected";
       }
       return sent ? "sent" : "rejected";

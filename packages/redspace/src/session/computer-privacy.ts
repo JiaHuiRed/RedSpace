@@ -30,10 +30,21 @@ export class TypingRetryBlockedError extends Error {
   }
 }
 
+// Older single actions had no dispatch field. A partial sequence must never
+// unlock another edit, even if only the last step timed out before dispatch.
+export function recoverableTyping(outcome: string | null, reason: string | null, dispatch: string | null) {
+  if (outcome !== "blocked" || (dispatch !== null && dispatch !== "not_sent")) return false
+  if (reason === "focus_pending") return dispatch === "not_sent"
+  return reason === "stale" || reason === "expired" || reason === "unsupported"
+}
+
 // Only controller outcomes recorded before dispatch can rule out a partial edit.
 function rejectedInput(computer: unknown) {
   if (!isRecord(computer) || computer.outcome !== "blocked") return
+  if (computer.dispatch && computer.dispatch !== "not_sent") return
   switch (computer.reason) {
+    case "focus_pending":
+      return "No input sent. Focus not ready. Observe the full window again before typing."
     case "stale":
     case "expired":
       return "No input sent. Observation expired or stale. Observe the window again before typing."

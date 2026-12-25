@@ -37,10 +37,11 @@ export function invokable(role: string) {
 }
 
 type Coordinates = { x: number; y: number; space?: "pixel" | "normalized" }
+export type FocusTarget = Coordinates | { element: number }
 export type Request = { observationID: string; purpose: string } & (
   | ({ kind: "click"; variant?: ClickVariant } & (Coordinates | { element: number }))
   | ({ kind: "scroll"; delta: number } & Coordinates)
-  | { kind: "type"; text: string; replace?: boolean }
+  | { kind: "type"; text: string; replace?: boolean; focus?: FocusTarget; enter?: boolean }
   | { kind: "key"; key: string }
 )
 
@@ -100,6 +101,49 @@ export function resolveAction(
     default:
       throw new Error("Unsupported desktop action")
   }
+}
+
+// Build a closed set of operations. Resolve every step before the first
+// approval, so an invalid line/target cannot leave a partially executed click.
+export function resolveSteps(request: Request, frame: Parameters<typeof resolveAction>[1]) {
+  function step(req: Request) {
+    const action = resolveAction(req, frame)
+    const element = "element" in req ? frame.controls?.[req.element - 1] : undefined
+    return { action, element, request: req }
+  }
+  if (request.kind !== "type") return [step(request)]
+  const { focus, enter, replace, observationID, purpose, text } = request
+  if (enter !== undefined && typeof enter !== "boolean") throw new Error("Invalid submission")
+  if (replace && (focus !== undefined || enter)) throw new Error("Replacement must be a single action")
+  const line = step({ kind: "type", observationID, purpose, replace, text })
+  const steps = [line]
+  if (focus !== undefined) {
+    if (
+      !focus ||
+      typeof focus !== "object" ||
+      Object.keys(focus).some((key) => !["x", "y", "space", "element"].includes(key))
+    )
+      throw new Error("Invalid focus target")
+    const point = step({ ...focus, kind: "click", observationID, purpose })
+    if (point.element && point.element.role !== "Edit") throw new Error("Expected an Edit element")
+    steps.unshift(point)
+  }
+  if (enter) {
+    const submit = step({ kind: "key", key: "Enter", observationID, purpose })
+    if (line.action.kind !== "type" || submit.action.kind !== "key") throw new Error("Invalid input sequence")
+    line.action.guardEnter = true
+    submit.action.guardEnter = true
+    steps.push(submit)
+  }
+  return steps
+}
+
+export type EditIdentity = Pick<ControlEvidence, "id" | "name">
+export function safeEdit(control?: ControlEvidence): control is ControlEvidence & { role: "Edit" } {
+  return !!control?.id && control.role === "Edit" && control.enabled && !control.password
+}
+export function matchesEdit(field: EditIdentity, control?: ControlEvidence) {
+  return safeEdit(control) && field.id === control.id && field.name === control.name
 }
 
 // Only positive, bounded UI Automation evidence can relax approval. A model's

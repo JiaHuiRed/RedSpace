@@ -70,6 +70,7 @@ export function history(scope: { sessionID: SessionID; parentID: MessageID; mess
         required: sql<string | null>`json_extract(${data}, '$.state.metadata.failureGuard.readRequiredPath')`,
         read: sql<string | null>`json_extract(${data}, '$.state.metadata.readPath')`,
         typingFailure: sql<string | null>`json_extract(${data}, '$.state.metadata.typingFailure')`,
+        computerDispatch: sql<string | null>`json_extract(${data}, '$.state.metadata.computer.dispatch')`,
         computerOutcome: sql<string | null>`json_extract(${data}, '$.state.metadata.computer.outcome')`,
         computerReason: sql<string | null>`json_extract(${data}, '$.state.metadata.computer.reason')`,
       })
@@ -110,7 +111,7 @@ export function history(scope: { sessionID: SessionID; parentID: MessageID; mess
     // Observing again supplies a new frame, not evidence of a previous edit. Only
     // a confirmed edit or a proven validation failure is safe to follow with typing.
     if (ComputerPrivacy.isTyping(row.tool)) {
-      if (row.computerOutcome === "blocked" && ["stale", "expired", "unsupported"].includes(row.computerReason ?? "")) {
+      if (ComputerPrivacy.recoverableTyping(row.computerOutcome, row.computerReason, row.computerDispatch)) {
         // One fresh observation or corrected line may recover a proven non-dispatch.
         if (++rejectedEdits > 1) typingRetryBlocked = true
       } else if (row.status === "completed" && row.computerOutcome === "verified") {

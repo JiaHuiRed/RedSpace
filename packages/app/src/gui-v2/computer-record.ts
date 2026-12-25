@@ -53,6 +53,7 @@ const outcomes = {
   cancelled: label("操作已中止", "Action interrupted"),
 } satisfies Record<ComputerRecord["outcome"], string>
 const reasons = {
+  focus_pending: label("焦点尚未就绪，需重新观察", "Focus not ready. Observe again."),
   protected: label("无法确认安全的目标或焦点", "Could not verify a safe target or focus"),
   denied: label("用户未允许本次操作", "The user declined this action"),
   target_changed: label("目标已改变", "The target changed"),
@@ -65,7 +66,7 @@ const reasons = {
   duplicate: label("已阻止重复操作", "Repeated action prevented"),
   capture_failed: label("无法获取有效截图", "Could not capture a valid screenshot"),
   unsupported: label("目标不支持此操作", "The target does not support this action"),
-  budget: label("已用完截图额度", "Screenshot budget exhausted"),
+  budget: label("截图或操作额度不足", "Insufficient screenshot or action budget"),
   cleanup: label("驱动清理未确认，需重新授权", "Driver cleanup unconfirmed. Authorize again."),
   busy: label("已有操作正在执行", "Another action was in progress"),
   stale: label("需要新的整窗截图", "A new full-window screenshot is needed"),
@@ -142,8 +143,9 @@ export function computerDetail(part: ToolPart) {
   const elapsed = record?.elapsedMs ?? (done ? state.time.end - state.time.start : undefined)
   const point = record?.point
   const max = record?.space === "pixel" ? 1919 : 999
-  const target =
-    (action === "click" || action === "scroll") && count(point?.x, max) && count(point?.y, max) ? point : undefined
+  const steps = action === "type" && Array.isArray(record?.steps) ? record.steps.slice(0, 3) : []
+  const aimed = action === "click" || action === "scroll" || steps[0]?.action === "click"
+  const target = aimed && count(point?.x, max) && count(point?.y, max) ? point : undefined
   function marker() {
     if (!target || record?.space !== "pixel") return target
     const size = record.imageSize
@@ -164,6 +166,15 @@ export function computerDetail(part: ToolPart) {
       ? label("替换全部内容", "Replace entire field")
       : (click ?? selection ?? name),
   ]
+  // Treat persisted steps like other untrusted history. Never render raw keys, descriptions or tool input.
+  const trail = steps.flatMap((step) => {
+    const name = step?.action === "key" ? "Enter" : lookup(actions, step?.action)
+    const status = lookup(outcomes, step?.outcome)
+    if (!name || !status) return []
+    const sent = step.dispatch === "not_sent" ? label("未派发", "Not sent") : status
+    return [name + " (" + sent + ")"]
+  })
+  if (trail.length) detail[0] = trail.join(" → ")
   if (action === "observe" && count(record?.controls)) {
     const n = record.controls
     detail.push(label(`${n} 个控件`, `${n} ${n === 1 ? "control" : "controls"}`))
