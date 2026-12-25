@@ -6,7 +6,7 @@
 
 每组沿用第一份清单记录结果，其他链接定位具体机制和反例。版本号表示清单的来源，实测须注明实际提交和环境。
 
-- **同行 V1.1**　[共享项目稿、独立成长与手工试点](notes/proposed/architecture/2026-12-25-workspace-partner-v1-1.md) · [项目交接](../RedSpace.md) · [旧搭档交接](notes/proposed/architecture/2026-12-25-workspace-partner-v1.md#给旧搭档的交接) · [V1 离线原型](previews/workspace-partner-v1.html)。Code 自动装配尚未切换。
+- **同行 V1.1**　[初生实验手册](plans/2026-12-25-soul-birth.md) · [共享项目稿、独立成长与手工试点](notes/proposed/architecture/2026-12-25-workspace-partner-v1-1.md) · [项目交接](../RedSpace.md) · [旧搭档交接](notes/proposed/architecture/2026-12-25-workspace-partner-v1.md#给旧搭档的交接) · [V1 离线原型](previews/workspace-partner-v1.html)。Code 自动装配尚未切换。
 - **赤豆桌面版**　[0.5 至 1.0 路线与拆分方案](plans/2026-12-25-chidou-desktop-roadmap.md)说明自主行为、双人互动、小游戏和只读存档的边界。
 - **长会话缓存**　[请求完整性和前缀复用](plans/2026-12-22-long-session-prefix.md)记录读图、桌面授权、目标变化、大附件恢复和未命中统计的对照方法。
 - **检索与长任务**　[真实模型对照](plans/2026-12-21-rci-verification-first.md)记录首次有效修改和用户实际等待。按[压缩成本](plans/2026-12-20-rci-compaction.md)计算摘要、缓存重建和补读。[工具与交接](plans/2026-12-19-harness-efficiency.md)、[执行收敛](notes/implemented/feature/2026-10-14-execute-prompt-convergence.md)和[历史图片](notes/implemented/feature/2026-10-24-media-eviction.md)共用任务结果。

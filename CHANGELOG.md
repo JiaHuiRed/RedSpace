@@ -11,6 +11,7 @@
 ---
 
 ### [Unreleased]
+- **同行 · 初生实验**　[实验手册](docs/plans/2026-12-25-soul-birth.md)提供三组 Soul 起点、跨会话换题与盲测步骤，分开检验干净首装和手工交接。
 - **同行 V1.1 · 主动交接试点**　[新方案与试用方式](docs/notes/proposed/architecture/2026-12-25-workspace-partner-v1-1.md)。更新记忆提示与 `memory` 技能，让搭档在需求完成时按需交接，不等提醒。已明确参加试点的会话共享项目稿，个人经历分开保留。当前仍需手工接入。
 - **同行 V1 · 旧搭档交接**　[简版提案](docs/notes/proposed/architecture/2026-12-25-workspace-partner-v1.md#给旧搭档的交接)补充了可直接交给旧会话的整理说明，区分项目短稿和本机私人交接。自动切换仍在设计阶段。
 - **同行 V1 · 设计与离线预览**　[项目短稿](RedSpace.md)、[设计与试验](docs/notes/proposed/architecture/2026-12-25-workspace-partner-v1.md)和[离线原型](docs/previews/workspace-partner-v1.html)可对照空白起步、继承人物、临时来访与共同经历。现有会话、工程记忆和个人档案保持原样。
