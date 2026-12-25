@@ -1174,7 +1174,7 @@ export const layer: Layer.Layer<
           Effect.mapError((error) => new InvalidSoul({ soul: soulInfo?.id ?? "", message: error.message })),
         )
         if (local) {
-          partner = { root, draft: local.draft, seedHash: soulInfo && saveSoulVersion(soulInfo) }
+          partner = { root, draft: local.draft, handoff: local.handoff, seedHash: soulInfo && saveSoulVersion(soulInfo) }
           soulInfo = local.soul
         }
       } else if (mode === "code") {

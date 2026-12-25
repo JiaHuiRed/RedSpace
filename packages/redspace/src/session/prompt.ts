@@ -2741,7 +2741,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           if (partner)
             system.push(
               mainCode
-                ? WorkspacePartner.reminder(soul.info?.id)
+                ? WorkspacePartner.reminder(soul.info?.id, partner.handoff)
                 : "▸ MEMORY: Return findings to the main session; leave workspace handoff and personal notes to it.",
             )
           else if (!chatMode)

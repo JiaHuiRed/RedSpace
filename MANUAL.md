@@ -296,6 +296,8 @@ Soul 是一份描述搭档身份、语气和协作习惯的 Markdown 文件。�
 
 项目交接在 `.redcode/RedSpace.md`，个人副本在 `.redcode/souls/<id>.md`。Git 项目要求这些文件已忽略且未跟踪；打包整个目录时也请排除 `.redcode/`。移走 `.redcode/.partner` 后，新会话回到普通模式。[试用范围与限制](docs/notes/implemented/architecture/2026-12-25-workspace-partner-v1-1.md#现在怎样试)
 
+**老项目不用先搬文件。** 启用后，如果共享稿还是空的，新窗会先带上旧项目 `MEMORY.md` 的内容（最多 12 KiB），提醒搭档结合当前代码整理。只有本项目的库记录时也会提示，不会把整库发给模型。写好共享稿后，再开新窗就只用新稿。重编译不会自动启用同行，也不会改掉旧会话的记忆来源。
+
 想加一位自己的搭档，在个人目录里创建 `souls/chi.md`。下面是一份完整示例。
 
 ```markdown

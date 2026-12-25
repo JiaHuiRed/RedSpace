@@ -4,6 +4,7 @@
 
 - 用项目根的 `.redcode/RedSpace.md` 交接，最多 12 KiB。个人经历写固定提示指定的 `.redcode/souls/<id>.md`，全文含元数据最多 16 KiB。按 UTF-8 计算，接近上限先合并；不改身份和原有设定。别枚举其他档案或凭称呼猜路径。
 - 写前重读最新稿，确认仍是 Git 忽略且未跟踪的本机文件。只改相关段落；有冲突先核对，不重建丢失档案，不提交。新主会话读新稿，旧窗的固定前缀不会跟着变。
+- `First handoff` 时旧项目索引只供参考，超过 12 KiB 的部分按需读原件。查旧库用实际 `memory_recall.db_path`（默认 `~/.redcode/supermemory.db`）与 `~/.redcode/scripts/memory-scope.mjs` 的 `workspaceScope(项目根).key`。只读 `memories` 中 `project` 精确匹配此键的相关行，先看少量标题再按需看正文。不按目录名认领，不自动迁移其他工作区、旧版手工档案或 Chat 数据。
 
 ## 手工同行（仅已明确参加的主 Code 会话）
 

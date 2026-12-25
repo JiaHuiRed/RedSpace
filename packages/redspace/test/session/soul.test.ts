@@ -300,6 +300,25 @@ describe("session.soul", () => {
   )
 
   it.instance(
+    "workspace partner bounds an oversized legacy index without altering the file or splitting Unicode",
+    () =>
+      Effect.gen(function* () {
+        const root = (yield* TestInstance).directory
+        yield* WorkspacePartner.enable(root)
+        const file = path.join(root, WorkspacePartner.legacyIndex)
+        const text = "旧项目🐳".repeat(2000)
+        fs.writeFileSync(file, text)
+        const opened = yield* WorkspacePartner.open(root)
+        expect(opened?.handoff).toBe("index")
+        expect(Buffer.byteLength(opened!.draft)).toBeLessThanOrEqual(12 * 1024)
+        expect(opened?.draft).toContain("Legacy index truncated")
+        expect(opened?.draft).not.toContain("�")
+        expect(fs.readFileSync(file, "utf8")).toBe(text)
+      }),
+    { git: true },
+  )
+
+  it.instance(
     "workspace partner rejects tracked files, ignore exceptions, linked directories and oversized drafts before copying",
     () =>
       Effect.gen(function* () {

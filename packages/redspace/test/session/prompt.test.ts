@@ -8421,6 +8421,80 @@ it.instance(
 )
 
 it.instance(
+  "workspace partner hands off an old index once and freezes the transition across cold recovery",
+  () =>
+    Effect.gen(function* () {
+      const { dir, llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), instructions: [".redcode/*.md"] }))
+      const sessions = yield* Session.Service
+      const prompt = yield* SessionPrompt.Service
+      const index = path.join(dir, WorkspacePartner.legacyIndex)
+      const draft = path.join(dir, WorkspacePartner.brief)
+      yield* writeText(path.join(dir, ".redcode/.gitignore"), projectScaffold[".gitignore"])
+      yield* writeText(index, "Old project: check the bridge before delivery.")
+      yield* WorkspacePartner.enable(dir)
+      const ask = Effect.fnUntraced(function* (session: Session.Info) {
+        yield* llm.text("done")
+        yield* prompt.prompt({ sessionID: session.id, model: ref, parts: [{ type: "text", text: "Check the delivery path." }] })
+        return ((yield* llm.inputs).at(-1)!.messages as { content: string }[])[0].content
+      })
+      const first = yield* sessions.create({ title: "First handoff" })
+      yield* llm.tool("read", { filePath: draft })
+      yield* llm.tool("edit", { filePath: draft, oldString: "## 重点教训", newString: "## 重点教训\n\nVerified bridge." })
+      const initial = yield* ask(first)
+      expect(initial).toContain("First handoff:")
+      expect(initial).toContain(`Engineering memory from: ${index}`)
+      expect(initial.split("Old project:")).toHaveLength(2)
+      expect(initial).not.toContain("Verified bridge.")
+      expect(yield* Effect.promise(() => fs.readFile(index, "utf8"))).toBe("Old project: check the bridge before delivery.")
+      const next = yield* ask(yield* sessions.create({ title: "After handoff" }))
+      expect(next).toContain(`Engineering memory from: ${draft}`)
+      expect(next).toContain("Verified bridge.")
+      expect(next).not.toContain("Old project:")
+      expect(next).not.toContain("First handoff:")
+      yield* writeText(index, "Changed after transition.")
+      yield* Effect.promise(() => PromptPin.flush())
+      dropSession(first.id)
+      PromptPin.drop(first.id)
+      yield* Effect.promise(() => PromptPin.flush())
+      expect(yield* ask(first)).toBe(initial)
+      const child = yield* ask(yield* sessions.create({ parentID: first.id, title: "Child" }))
+      expect(child).toContain("Old project:")
+      expect(child).not.toContain("First handoff:")
+    }),
+  { git: true },
+)
+
+it.instance(
+  "workspace partner distinguishes a scaffold from a DB-only project without injecting DB rows",
+  () =>
+    Effect.gen(function* () {
+      const dir = (yield* TestInstance).directory
+      const dbPath = path.join(dir, "old-project.db")
+      const { llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), memory_recall: { db_path: dbPath } }))
+      const db = new SqliteDatabase(dbPath)
+      db.exec("CREATE TABLE memories (project TEXT, content TEXT)")
+      db.exec("INSERT INTO memories VALUES ('global','global'),('ws:other','other')")
+      db.close(true)
+      yield* writeText(path.join(dir, ".redcode/.gitignore"), projectScaffold[".gitignore"])
+      yield* writeText(path.join(dir, WorkspacePartner.legacyIndex), projectScaffold["MEMORY.md"].replaceAll("\n", "\r\n"))
+      yield* WorkspacePartner.enable(dir)
+      expect((yield* WorkspacePartner.open(dir))?.handoff).toBeUndefined()
+      const project = new SqliteDatabase(dbPath)
+      project.query("INSERT INTO memories VALUES (?, 'private-db-sentinel')").run(MemoryRecall.workspaceScope(dir)!.key)
+      project.close(true)
+      expect(yield* MemoryRecall.hasProjectHistory(dir, { db_path: dbPath, enabled: false })).toBe(false)
+      const session = yield* (yield* Session.Service).create({ title: "DB handoff" })
+      yield* llm.text("done")
+      yield* (yield* SessionPrompt.Service).prompt({ sessionID: session.id, model: ref, parts: [{ type: "text", text: "Hi" }] })
+      const wire = JSON.stringify((yield* llm.inputs).at(-1))
+      expect(wire).toContain("this workspace has project DB records")
+      expect(wire).not.toContain("private-db-sentinel")
+      expect(wire).not.toContain("当前目标、已完成结果")
+    }),
+  { git: true },
+)
+
+it.instance(
   "workspace partner keeps a disabled recall plugin from restoring the old project DB",
   () =>
     Effect.gen(function* () {

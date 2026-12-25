@@ -146,7 +146,7 @@ function extract(messages: MessageV2.WithParts[]) {
   return paths
 }
 
-type Options = { memory?: boolean; agents?: boolean; partner?: { draft: string } | false }
+type Options = { memory?: boolean; agents?: boolean; partner?: Pick<WorkspacePartner.Snapshot, "draft" | "handoff"> | false }
 
 export interface Interface {
   readonly clear: (messageID: MessageID) => Effect.Effect<void>
@@ -290,7 +290,7 @@ export const layer: Layer.Layer<
     // 260929 Red 唯一的发现实现，两个投影：systemPaths() 只要路径集合（给 resolve 判重），
     // system() 要路径 + 保留优先级（超预算时决定丢谁）。原来是同一个函数只返回 Set，
     // 优先级无处安放；按路径字符串反推类别又脆又容易和发现逻辑漂移。
-    const discover = Effect.fnUntraced(function* (partner = false) {
+    const discover = Effect.fnUntraced(function* (partner?: string) {
       const config = yield* cfg.get()
       const ctx = yield* InstanceState.context
       const root = projectRoot(ctx)
@@ -351,7 +351,7 @@ export const layer: Layer.Layer<
           // 后果是双向的：读会去盘符根读，写也会写到盘符根。本机 C:/D:/E: 三个盘根下都留着
           // 一整套被 scaffold 出来的 .redcode/（MEMORY.md + .gitignore + package.json +
           // node_modules），就是这么来的。非 git 项目退回 ctx.directory 作为项目根。
-          const projectMemory = partner ? path.join(root, WorkspacePartner.brief) : path.join(local, "MEMORY.md")
+          const projectMemory = partner ?? path.join(local, "MEMORY.md")
           if (partner || (yield* fs.existsSafe(projectMemory))) add(projectMemory, "memory")
         }
       }
@@ -377,7 +377,8 @@ export const layer: Layer.Layer<
     })
 
     const systemPaths = Effect.fn("Instruction.systemPaths")(function* () {
-      const found = yield* discover(WorkspacePartner.marked(projectRoot(yield* InstanceState.context)))
+      const root = projectRoot(yield* InstanceState.context)
+      const found = yield* discover(WorkspacePartner.marked(root) ? path.join(root, WorkspacePartner.brief) : undefined)
       return new Set(found.map((item) => item.path))
     })
 
@@ -392,7 +393,8 @@ export const layer: Layer.Layer<
       const partner = options?.memory === false
         ? false
         : options?.partner ?? (yield* WorkspacePartner.open(root).pipe(Effect.orDie))
-      const discovered = (yield* discover(!!partner)).filter(
+      const source = partner ? path.join(root, partner.handoff === "index" ? WorkspacePartner.legacyIndex : WorkspacePartner.brief) : undefined
+      const discovered = (yield* discover(source)).filter(
         (source) =>
           (options?.memory !== false || source.kind !== "memory") &&
           (options?.agents !== false || source.kind !== "agents"),
@@ -403,7 +405,7 @@ export const layer: Layer.Layer<
 
       const files = yield* Effect.forEach(
         discovered.map((item) => item.path),
-        (file) => partner && file === path.join(root, WorkspacePartner.brief) ? Effect.succeed(partner.draft) : read(file),
+        (file) => partner && file === source ? Effect.succeed(partner.draft) : read(file),
         { concurrency: 8 },
       )
       const remote = yield* Effect.forEach(urls, fetch, { concurrency: 4 })

@@ -309,6 +309,10 @@ export function packRecallBlock(input: PackInput) {
   return { block, selected, skippedBudgetIds }
 }
 
+function databasePath(config?: MemoryRecallOptions) {
+  return config?.db_path ?? path.join(Global.Path.config, "supermemory.db")
+}
+
 function openDb(file: string) {
   return Effect.tryPromise({
     try: async (): Promise<DbHandle> => {
@@ -331,6 +335,23 @@ function openDb(file: string) {
     catch: (cause) => cause,
   })
 }
+
+// A blank partner brief can belong to a DB-only project. Check ownership without
+// reading any historical content into the prompt or enabling project recall.
+export const hasProjectHistory = Effect.fnUntraced(function* (root: string, config?: MemoryRecallOptions) {
+  const file = databasePath(config)
+  if (config?.enabled === false || !fs.existsSync(file)) return false
+  const key = workspaceScope(root)?.key
+  if (!key) return false
+  return yield* Effect.acquireUseRelease(
+    openDb(file),
+    (db) => Effect.try(() => db.all("SELECT 1 FROM memories WHERE project = ? LIMIT 1", [key]).length > 0),
+    (db) => Effect.sync(() => db.close()),
+  ).pipe(Effect.catch(() => {
+    log.warn("Could not check legacy project memory for handoff")
+    return Effect.succeed(false)
+  }))
+})
 
 function queryTermRows(db: DbHandle, term: string, scopeKey: string) {
   const match = `"${term.replace(/"/g, '""')}"`
@@ -402,7 +423,7 @@ export const run = (input: RecallInput): Effect.Effect<RecallResult> => {
       return { reason: "session-budget" }
     }
 
-    const dbPath = cfg.db_path ?? path.join(Global.Path.config, "supermemory.db")
+    const dbPath = databasePath(cfg)
     const dbExists = yield* Effect.sync(() => fs.existsSync(dbPath)).pipe(Effect.orElseSucceed(() => false))
     if (!dbExists) return {}
 
