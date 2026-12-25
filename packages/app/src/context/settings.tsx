@@ -68,6 +68,7 @@ export interface Settings {
   assistantProfile: UserProfile
   personalization: {
     lastSoul: string
+    workspaceSouls?: Record<string, string>
   }
 }
 
@@ -482,9 +483,10 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
       },
       personalization: {
         // 261008 Red 按调用时读取默认人格，避免初始化期 memo 缓存使新会话沿用旧选择。
-        lastSoul: () => store.personalization?.lastSoul ?? "",
-        setLastSoul(value: string) {
-          setStore("personalization", "lastSoul", value)
+        lastSoul: (workspace: string) =>
+          store.personalization?.workspaceSouls?.[workspace] ?? store.personalization?.lastSoul ?? "",
+        setLastSoul(value: string, workspace: string) {
+          setStore("personalization", "workspaceSouls", (previous) => ({ ...previous, [workspace]: value }))
         },
         soulAvatar(id: string | undefined) {
           return readSoulAvatar(media, id)

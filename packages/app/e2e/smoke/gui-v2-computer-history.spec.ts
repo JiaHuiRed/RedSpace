@@ -118,7 +118,7 @@ test("desktop consent explains visible controls and actions that always need app
   expect(await calls()).toEqual([])
   if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("entry.png") })
   await accessory.click()
-  await expect(dialog).toContainText(zh ? "实验功能 · 1.0" : "Experimental · 1.0")
+  await expect(dialog).toContainText(zh ? "实验功能 · 1.3" : "Experimental · 1.3")
   await expect(dialog).toContainText(
     zh
       ? "可见控件的名称可能发送给所选模型并保存在会话历史中"

@@ -1519,7 +1519,7 @@ export function SessionReader(props: SessionReaderProps) {
     setSoul(next)
     if (!persistDraft) return
     if (bucket) writeDraftSoul(bucket, next)
-    if (next && props.mode === "code") workspaceSettingsActions.setLastSoul(next)
+    if (next && bucket && props.mode === "code") workspaceSettingsActions.setLastSoul(next, bucket)
   }
 
   function rememberIdentity(next: { model?: ModelSelection; variant?: string; agent?: string }) {
@@ -2463,7 +2463,7 @@ export function SessionReader(props: SessionReaderProps) {
       sessionID={liveSessionID ?? prepared()?.id}
       current={liveSessionID ? props.soul : (prepared()?.soul ?? soul())}
       onChange={chooseSoul}
-      preferredSoul={props.draft && props.mode === "code" ? workspaceLastSoul : undefined}
+      preferredSoul={bucket && props.mode === "code" ? () => workspaceLastSoul()?.(bucket) : undefined}
     />
   )
 

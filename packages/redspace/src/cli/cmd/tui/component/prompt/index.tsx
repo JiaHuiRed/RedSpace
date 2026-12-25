@@ -1540,7 +1540,7 @@ export function Prompt(props: PromptProps) {
       }
 
       sessionID = res.data.id
-      if (res.data.soul && res.data.mode !== "chat") kv.set("tui.lastSoul", res.data.soul)
+      if (res.data.soul && res.data.mode !== "chat" && !local.soul.saved()) local.soul.select(res.data.soul)
     }
     if (!sessionID) return false
 

@@ -39,15 +39,28 @@ test("home drafts keep their selected Souls while sharing the connection roster"
     await page.locator(`[data-home-project-id="${item.id}"]`).click()
     await expect(project).toContainText(item.name)
   }
-  await choose("bamboo")
-  await go(1)
-  await expect(soul).toContainText("青竹")
   await choose("lake")
-  await go(0)
-  await expect(soul).toContainText("青竹")
   await go(1)
+  await expect(soul).toContainText("青竹")
+  await choose("bamboo")
+  await go(0)
   await expect(soul).toContainText("镜湖")
+  await go(1)
+  await expect(soul).toContainText("青竹")
   expect(calls).toEqual({ souls: 1, companions: 0 })
+
+  // A sent or discarded draft leaves only the workspace preference behind.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("RedCode.gui-v2.new-draft.v1:") && key.endsWith(":soul")) localStorage.removeItem(key)
+    }
+  })
+  await page.reload()
+  await expect(project).toBeVisible()
+  if (!(await project.innerText()).includes(workspaces[0]!.name)) await go(0)
+  await expect(soul).toContainText("镜湖")
+  await go(1)
+  await expect(soul).toContainText("青竹")
   if (process.env.REDCODE_E2E_CAPTURE_SOUL_ROSTER === "1") {
     await page.screenshot({ path: info.outputPath("RedSpace-切换工作区-Soul.png"), animations: "disabled" })
   }
