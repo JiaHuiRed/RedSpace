@@ -95,7 +95,7 @@ const BeanArt = (() => {
     const style = state.diary.outfit
     const rest = phase === "nap" || phase === "snooze"
     const fast = dog.speed > 10
-    const hop = dog.y < 386 && !rest && phase !== "lookout"
+    const hop = state.trip ? state.trip.path === "brook" && !!state.trip.move : dog.y < 386 && !rest && phase !== "lookout"
     const run = fast && !reduced && !hop
     const step = run ? Math.sin(t * (dog.speed > 245 ? 18 : 12)) : 0
     const pawWave = held && !reduced ? Math.sin(t * 21) : step
@@ -126,7 +126,7 @@ const BeanArt = (() => {
     const bob = run ? Math.abs(step) * -6 : 0
     at(0, bob, 0, () => {
       // Far legs, curved tail and the two separately planted forepaws.
-      const side = fast ? -dog.dir : 1
+      const side = state.trip ? -dog.dir : fast ? -dog.dir : 1
       at(side * 25, -36, -0.25 + w * 0.48, () => {
         curve("M0 7 C44 23 70 -15 41 -28 Q30 -32 29 -20 Q29 -12 36 -11 Q28 0 4 -6Z", cream, ink, 2.6)
         curve("M36 -11 C25 -16 28 -32 41 -28 Q56 -24 54 -7 Q43 -17 36 -11", "#ad2c42")
@@ -136,6 +136,21 @@ const BeanArt = (() => {
           oval(0, 13, 13, 18, "#f3c39d", ink, 2.4)
         })
       }
+      if (state.trip) at(side*56,-40,-0.1*side + w*0.045,()=>{
+        curve("M-18 -35Q-7 -48 13 -39Q32 -35 32 -14V12Q32 25 17 26H-15Z",
+          grad(-8,-34,25,25,"#ffc94f","#f08737","#cb5633"),ink,3)
+        curve("M-10 -33Q8 -51 26 -32L33 -16Q24 0 -4 -5Z","#5db6a0","#365958",2.8)
+        curve("M5 3H33V19Q18 27 7 19Z","#ffc655",ink,2)
+        curve("M13 -14L23 -15L24 2L14 3Z","#fff0ac",ink,2)
+        oval(19,-5,2,2,ink)
+        oval(19,15,4.6,3.8,"#b14b35")
+        for (let i=-1;i<=1;i++) oval(19+i*5,9+2*Math.abs(i),1.8,2.2,"#b14b35")
+        at(6,-38,0.1,()=>{
+          curve("M-31 -9H25Q35 -9 35 2Q35 14 24 14H-31Z","#ef6857",ink,2.6)
+          oval(24,2,11,11,"#fff0ce",ink,2.4)
+          curve("M26 4Q19 6 20 0T32 3M6 -8V13",null,"#ba563e",2.7)
+        })
+      },side,1)
       if (style === "bee" && !rest) {
         const flap = Math.sin(t * (run || hop ? 26 : 7))
         for (const s of [-1,1]) at(s*30,-38,s*(1.08+flap*0.2),()=>{
@@ -150,6 +165,10 @@ const BeanArt = (() => {
         curve("M-41 -58Q-52 -6 0 -9Q52 -6 41 -58Z",red,ink,2)
         const stripe = style === "bee" ? "#704029" : "#fff3d6"
         curve("M-37 -35Q0 -18 37 -35M-29 -22Q0 -11 29 -22",null,stripe,style==="bee"?6:2)
+      }
+      if (state.trip) {
+        curve("M-37 -58Q-40 -38 -27 -22M37 -58Q40 -38 27 -22",null,ink,10)
+        curve("M-37 -58Q-40 -38 -27 -22M37 -58Q40 -38 27 -22",null,"#ffb63d",6)
       }
       for (const s of [-1,1]) {
         const swing = held ? 0.86 + pawWave * s * 0.68 : hop ? 0.9 : 0.12 + pawWave * 0.8

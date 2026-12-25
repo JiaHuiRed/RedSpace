@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
-<title>赤豆和姐姐们 · 0.7</title>
+<title>赤豆 · 小狗旅行记 0.8</title>
 <link rel="stylesheet" href="yard.css">
 </head>
 <body>
@@ -36,7 +36,11 @@
     </button>
     <button id="scene" title="切换小院与新家 (X)"><svg><use href="#ico-door"/></svg><span id="nextScene">去小院</span></button>
     <button id="sisters" title="邀请姐姐 (G)" aria-haspopup="dialog"><svg viewBox="0 0 32 32"><path d="M3 16Q1 6 11 6Q15 6 17 11Q24 0 30 10Q34 19 16 29Z" fill="#ff9087"/><path d="M3 3V13M-2 8H8" stroke="#f9bf43" stroke-width="3"/></svg>姐姐们</button>
+    <button id="travel" title="小狗旅行记 (T)" aria-haspopup="dialog">
+      <svg viewBox="0 0 32 32"><path d="M11 8V4Q16 0 21 4V8"/><rect x="3" y="7" width="26" height="22" rx="7" fill="#ffbd54"/><path d="M4 14Q15 23 28 14" fill="#dd6538"/><rect x="12" y="16" width="8" height="7" rx="2" fill="#fff9d3"/></svg>旅行
+    </button>
     </div>
+    <b id="travelTitle" hidden></b>
     <div class="tools">
       <button id="light" title="切换昼夜" aria-label="切换昼夜"><svg><use href="#ico-moon"/></svg></button>
       <button id="pause" title="暂停 (P)" aria-label="暂停"><svg><use href="#ico-pause"/></svg></button>
@@ -46,6 +50,7 @@
     </div>
   </header>
   <div id="field">
+    <canvas id="panorama" width="1" height="1" aria-hidden="true" hidden></canvas>
     <canvas id="interior" width="1920" height="896" aria-hidden="true"></canvas>
     <div id="places" hidden>
       <button class="location"></button>
@@ -61,6 +66,8 @@
       <button data-key="steps"><img src="assets/steps.svg" alt=""></button>
     </div>
     <canvas id="action" width="1920" height="896" aria-hidden="true"></canvas>
+    <button id="shelf" class="hit" title="换一件旅行纪念物" aria-label="选择旅行纪念物" hidden></button>
+    <div id="trailTargets" hidden><button></button><button></button><button></button></div>
     <button class="hit" id="chi" aria-label="让赤抱抱赤豆"></button>
     <button class="hit" id="dog" aria-label="摸摸赤豆，也可以拖动抱起她"></button>
     <button class="hit" id="ball" aria-label="抛球，也可以拖动后松手"></button>
@@ -104,13 +111,31 @@
       <button id="restore">复原</button>
       <button id="placed" class="done">布置好啦</button>
     </nav>
+    <nav id="trailNav" aria-label="在路上" hidden>
+      <strong id="trailStatus"></strong><button id="goHome" class="done" title="回家 (Esc)"></button>
+    </nav>
     <div id="hint" role="status">试着把赤豆抱起来，或者拖动小球抛给她。</div>
   </footer>
+  <dialog id="atlas" aria-labelledby="atlasTitle">
+    <form method="dialog"><button aria-label="收起地图"><svg><use href="#ico-close"/></svg></button></form>
+    <div class="paper">
+      <div class="binding"></div>
+      <small class="volume">CHIDOU　 /　 VOL. 0.8</small>
+      <h1 id="atlasTitle">小狗旅行记</h1>
+      <div id="routes">
+        <button data-route="woods"><canvas width="480" height="220" aria-hidden="true"></canvas><b>1　苔溪森林</b><small></small></button>
+        <button data-route="coast"><canvas width="480" height="220" aria-hidden="true"></canvas><b>2　风铃海岸</b><small></small></button>
+      </div>
+      <div class="shelfTitle"><b>旅行纪念物</b><span id="collected"></span><button id="putAway">收进书包</button></div>
+      <div id="cabinet"></div>
+      <p id="shelfHelp"></p>
+    </div>
+  </dialog>
   <dialog id="guests" aria-labelledby="guestTitle">
     <form method="dialog"><button aria-label="取消邀请"><svg><use href="#ico-close"/></svg></button></form>
     <div class="paper">
       <div class="binding"></div>
-      <small class="volume">CHIDOU　 /　 VOL. 0.7</small>
+      <small class="volume">CHIDOU　 /　 VOL. 0.8</small>
       <h1 id="guestTitle">今天和谁一起玩？</h1>
       <div id="cards"></div>
       <p>点一张卡片邀请她。再点场景里的姐姐，就能再玩一次。</p>
@@ -120,7 +145,7 @@
     <form method="dialog"><button aria-label="合上小本子" title="合上 (Esc)"><svg><use href="#ico-close"/></svg></button></form>
     <div class="paper">
       <div class="binding"></div>
-      <small class="volume">CHIDOU　 /　 VOL. 0.7</small>
+      <small class="volume">CHIDOU　 /　 VOL. 0.8</small>
       <h1 id="bookTitle">赤豆的小本子</h1>
       <p id="habit"></p>
       <div class="totals">
@@ -128,6 +153,7 @@
         <div><svg><use href="#ico-hide"/></svg><span>找到赤豆</span><strong id="finds"></strong></div>
       </div>
       <p id="friendLog"></p>
+      <p id="travelLog"></p>
       <details id="album" hidden>
         <summary>赤和赤豆的旧相册</summary>
         <select id="chapters" aria-label="收工、信件、晚安与小剧场"></select>
@@ -146,11 +172,12 @@
       <label>让她自己玩 <input type="checkbox" id="auto"></label>
       <label>减少动态效果 <input type="checkbox" id="less"></label>
       <p class="help">点窗台、睡垫或玩具箱，按 1、2、3 也能让她去对应的位置。按 D 布置，拖动家具或选好后按 1、2、3 放置。按 V 换装，X 出门或回家。</p>
+      <p class="help">T 打开旅行地图，数字键选路、跳石头或找东西。Esc 随时回家。回家后点墙上的纪念物可以更换。</p>
       <p class="help">G 邀请姐姐，按 1、2、3 选目标，J 再玩一次。Esc 离开游戏。</p>
       <p class="help">点赤让她抱一抱。F 抛球，H 捉迷藏，按 1、2、3 找她。Esc 返回，P 暂停，B 翻本子。</p>
       <p id="storage" role="status" hidden></p>
       <button id="reset" class="link">清空本档的独立版记录</button>
-      <div id="decide" hidden>清空当前档的习惯、游戏次数、来客记录、布置和衣着，无法恢复。RedSpace 的原档不受影响。
+      <div id="decide" hidden>清空当前档的习惯、游戏次数、来客记录、旅行纪念物、布置和衣着，无法恢复。RedSpace 的原档不受影响。
       <div><button id="keep">取消</button><button id="erase">确认清空</button></div></div>
     </div>
   </dialog>
@@ -162,6 +189,7 @@
     <img id="egg2" src="assets/bean-egg-2.svg" alt="">
   </div>
 </main>
+<script src="trail.js"></script>
 <script src="play.js"></script>
 <script src="art.js"></script>
 <script src="yard.js"></script>
@@ -170,6 +198,9 @@
 <script src="sisters.js"></script>
 <script src="archive.js"></script>
 <script src="visitors.js"></script>
+<script src="panorama.js"></script>
+<script src="treasures.js"></script>
+<script src="travel.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

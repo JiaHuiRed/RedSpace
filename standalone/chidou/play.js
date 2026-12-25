@@ -1,6 +1,7 @@
 // Shared between the small desktop window, the yard and the offline edition.
 // Logical points, seconds, and positive Y down. All random choices are injectable.
 const BeanPlay = (() => {
+  const travel = typeof module !== "undefined" ? require("./trail.js") : BeanTrail
   const floor = 388
   const radius = 26
   const ground = floor - radius
@@ -17,14 +18,15 @@ const BeanPlay = (() => {
   const validCount = n => Number.isSafeInteger(n) && n >= 0 && n <= 99999
 
   function habits(value, id) {
-    const old = [1, 2, 3].includes(value?.version) && value.id === id ? value : {}
+    const old = [1, 2, 3, 4].includes(value?.version) && value.id === id ? value : {}
     const home = old.version >= 2 ? old : {}
-    const visits = old.version === 3 ? old : {}
+    const visits = old.version >= 3 ? old : {}
     const slots = home.slots
     const valid = Array.isArray(slots) && slots.length === places.length &&
       slots.every((item, i) => item === null || (furniture.includes(item) && slots.indexOf(item) === i))
     return {
-      version: 3, id,
+      version: 4, id,
+      travel: travel.collection(old.version === 4 ? old.travel : null),
       guest: guests.includes(visits.guest) ? visits.guest : "chi",
       friends: Object.fromEntries(guests.slice(1).map(key => [key,
         validCount(visits.friends?.[key]) ? visits.friends[key] : 0])),
@@ -61,12 +63,13 @@ const BeanPlay = (() => {
     const dog = { x: 498, y: floor, dir: 1, speed: 0, vy: 0 }
     const ball = { x: 745, y: ground, vx: 0, vy: 0, spin: 0 }
     const state = {
-      round: null, compact: false, editing: false, destination: null,
+      trip: null, round: null, compact: false, editing: false, destination: null,
       dog, ball, diary, lessons, t: 0, phase: "idle", elapsed: 0, next: 8,
       quiet: false, paused: false, message: "", speaker: "bean", messageEnd: 0,
       attempts: [], secret: -1, playerThrow: false,
       targetX: dog.x, assisted: false, previous: "",
     }
+    const trail = travel.create(state, { save, random, say, cancel, change })
     let lastTouch = -Infinity
     let returnX = 575
     let landing
@@ -123,7 +126,7 @@ const BeanPlay = (() => {
       save(diary)
     }
     function compact(on) {
-      if (state.compact === on) return
+      if (state.compact === on || state.trip) return
       if (state.round || state.destination || state.phase === "hide") cancel()
       state.compact = on
     }
@@ -363,6 +366,7 @@ const BeanPlay = (() => {
       state.t += dt
       state.elapsed += dt
       if (state.t >= state.messageEnd) state.message = ""
+      if (state.trip) return trail.step(dt)
       const age = state.elapsed
       switch (state.phase) {
         case "greet":
@@ -578,7 +582,7 @@ const BeanPlay = (() => {
       }
     }
     return {
-      state, tick, cancel, companion, inviteGuest, challenge, pat, call, visit, lift, drop, grabBall, launch, hide, find, invite, say,
+      state, trail, tick, cancel, companion, inviteGuest, challenge, pat, call, visit, lift, drop, grabBall, launch, hide, find, invite, say,
       inside, switchRoom, compact, dress, approach, moveItem, defaultLayout, position,
     }
   }

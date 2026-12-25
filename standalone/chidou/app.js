@@ -20,14 +20,17 @@
   }
 
   function remember(key, value) {
-    try { localStorage.setItem("chidou.07." + key, JSON.stringify(value)) }
+    try { localStorage.setItem("chidou.08." + key, JSON.stringify(value)) }
     catch { $("storage").hidden = false; $("storage").textContent = "暂时无法保存，当前窗口仍可玩。" }
   }
   function recall(key) {
     try {
       // Keep earlier copies intact on upgrade. A saved JSON null is an explicit reset.
-      const value = localStorage.getItem("chidou.07." + key) ?? localStorage.getItem("chidou.06." + key) ?? localStorage.getItem("chidou.05." + key)
-      return JSON.parse(value)
+      for (const version of ["08","07","06","05"]) {
+        const value = localStorage.getItem("chidou." + version + "." + key)
+        if (value !== null) return JSON.parse(value)
+      }
+      return null
     }
     catch { return null }
   }
@@ -51,6 +54,7 @@
     refresh: () => { previousPhase = ""; paint() },
   })
   const visitors = initVisitors({ $, current: () => game, playing, act, sync, closePanel: decor.close, cancelGesture })
+  const travel = initTravel({ $, current: () => game, playing, sync, act, closePanel: decor.close, cancelGesture })
   c.scale(2,2)
   scenery.scale(2,2)
   function persist() {
@@ -85,7 +89,7 @@
     return view?.status === "ready"
   }
   function playing() {
-    return available() && !stopped && !document.hidden && !diary.open && !$("guests").open
+    return available() && !stopped && !document.hidden && !diary.open && !$("guests").open && !$("atlas").open
   }
   function createGame() {
     decor.close()
@@ -98,7 +102,7 @@
     game.state.quiet = quiet
     game.compact(floating)
     previousPhase = ""
-    if (available() && !quiet) game.say(game.inside() ? "快来，我有新家啦！" : "今天玩什么呀？", "bean", 3.6)
+    if (available() && !quiet) game.say(game.inside() ? "我的小书包装好啦！" : "今天玩什么呀？", "bean", 3.6)
   }
 
   function sourceStatus() {
@@ -118,6 +122,9 @@
       habits[favorite] > 1 ? descriptions[favorite] : "还在东瞧西看，今天先来认识一下小院吧。"
     $("fetches").textContent = available() ? record.fetches : "—"
     $("finds").textContent = available() ? record.finds : "—"
+    $("travelLog").textContent = available() ?
+      "旅行纪念物　" + record.travel.found.length + " / 4" +
+      (record.travel.shown ? "　家里摆着" + BeanTrail.paths[record.travel.shown].gift + "。" : "") : ""
     visitors.details(view)
     $("reset").disabled = !available()
     $("auto").checked = !quiet
@@ -191,6 +198,7 @@
     const changed = !view || next.source !== view.source || next.adopted !== view.adopted || next.status !== view.status
     if (!changed && JSON.stringify(next) === JSON.stringify(view)) return
     if (changed) {
+      if ($("atlas").open) $("atlas").close()
       cancelGesture()
       $("decide").hidden = true
       $("reset").hidden = false
@@ -274,7 +282,7 @@
         leap: "看她的鼻尖！",
         bring: "叼稳了，送回杏子手里。",
         cheer: "点姐姐或按 J 再来一次，按 G 换个玩伴。",
-        idle: guest === "chi" ? "点「姐姐们」邀请新朋友，也可以按 G。" : "点" + BeanSisters.names[guest] + "再玩一次，按 G 换个玩伴。",
+        idle: guest === "chi" ? "点「旅行」背上小书包，或者按 G 请姐姐来玩。" : "点" + BeanSisters.names[guest] + "再玩一次，按 G 换个玩伴。",
         approach:"她记得家具在哪儿。试试趁她跑过去时挪个位置。",
         lookout:night ? "萤火虫也来串门了。" : "那只蝴蝶又飞回来啦。",
         snooze:"嘘，留一盏小灯给她吧。",
@@ -309,8 +317,13 @@
     const hide = phase === "hide"
     const hug = phase === "cuddle"
     c.clearRect(0,0,960,448)
+    if (travel.render(c,s,night,reduced,!available() || stopped)) {
+      previousPhase = ""
+      return
+    }
     backdrop()
     decor.render(night, !available() || stopped)
+    travel.shelf(c,s,game.inside(),!available() || stopped)
     const watch = game.inside() ? BeanRoom.play(c,s,night,reduced) : null
     if (!game.inside()) decorate(s)
     const shadow = night ? "#0e143854" : "#50512538"
@@ -443,7 +456,7 @@
     sync()
   }
   async function toggleFloat() {
-    if (!host || !game || !available() && !floating) return
+    if (!host || !game || game.state.trip || !available() && !floating) return
     cancelGesture()
     decor.close()
     floating = await host.float(!floating)
@@ -471,7 +484,7 @@
   $("auto").onchange = () => {
     quiet = !$("auto").checked
     game.state.quiet = quiet
-    if (quiet && !game.state.round && !["hide","carry","deliver","chase"].includes(game.state.phase)) game.cancel()
+    if (quiet && !game.state.trip && !game.state.round && !["hide","carry","deliver","chase"].includes(game.state.phase)) game.cancel()
     persist()
   }
   $("less").onchange = () => { reduced = $("less").checked; persist() }
@@ -500,8 +513,10 @@
     }
   }
   window.addEventListener("keydown",e => {
-    if (diary.open || $("guests").open || !game || e.repeat || e.altKey || e.metaKey || e.ctrlKey || e.isComposing) return
+    if (diary.open || $("guests").open || $("atlas").open || !game || e.repeat || e.altKey || e.metaKey || e.ctrlKey || e.isComposing) return
     const k = e.key.toLowerCase()
+    if (travel.shortcut(k)) return e.preventDefault()
+    if (game.state.trip && !["b","p","escape"].includes(k)) return
     if (k === "g") { visitors.open(); return e.preventDefault() }
     if (k === "j" && !floating && !game.state.editing) { act(game.visit); return e.preventDefault() }
     if (game.state.round && ["1","2","3"].includes(k)) {

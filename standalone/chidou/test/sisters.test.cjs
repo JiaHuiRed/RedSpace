@@ -19,7 +19,7 @@ test("0.6 keeps the room and outfit, 0.7 tracks visitors per adoption with bound
     finds: 3,
   }
   const diary = habits(old, 1)
-  assert.deepEqual(diary, { ...old, version: 3, guest: "chi", friends: { apricot: 0, aqua: 0 } })
+  assert.deepEqual(diary, { ...old, version: 4, travel: { found: [], shown: null }, guest: "chi", friends: { apricot: 0, aqua: 0 } })
   const carried = { ...diary, guest: "aqua", friends: { apricot: 7, aqua: 99999 } }
   assert.deepEqual(habits(carried, 1), carried)
   assert.deepEqual(habits(carried, 2), habits(null, 2))

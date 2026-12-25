@@ -9,7 +9,7 @@ function advance(game, seconds) {
 test("0.5 records retain the memories and scores, and an invalid layout is repaired separately", () => {
   const legacy = Object.freeze({ version: 1, id: 12, memories: ["look", "hug"], fetches: 23, finds: 4 })
   const current = habits(legacy, 12)
-  assert.deepEqual(current, { ...legacy, version: 3, guest: "chi", friends: { apricot: 0, aqua: 0 }, inside: true, slots: furniture, outfit: "red" })
+  assert.deepEqual(current, { ...legacy, version: 4, travel: { found: [], shown: null }, guest: "chi", friends: { apricot: 0, aqua: 0 }, inside: true, slots: furniture, outfit: "red" })
   const broken = { ...current, outfit: "../bad", slots: ["bed", "bed", null] }
   assert.deepEqual(habits(broken, 12), current)
   assert.deepEqual(habits(broken, 13), habits(null, 13))

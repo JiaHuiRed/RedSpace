@@ -11,6 +11,7 @@
 ---
 
 ### [Unreleased]
+- **赤豆独立桌面版 0.8 · 小狗旅行记**　按 T 背上小书包，去苔溪森林踏石过溪、找萤火，或到风铃海岸挖贝壳、给纸船引路。随时能回家，完成后可把纪念物摆在墙上。保留 0.5 至 0.7 的独立记录，不改 RedSpace 原档。[操作说明](standalone/chidou/) · [设计与验收](docs/notes/implemented/feature/2026-12-25-chidou-travel.md)
 - **赤豆独立桌面版 0.7 · 姐姐们**　按 G 邀请杏子飞纸飞机、和小澈追泡泡。独立版可回看已解锁的剧场、收工、旧信和晚安卡，出门能看到已摆放的纪念物。RedSpace 的赤豆小本子新增可撤销的「切换到独立陪伴」，收起内置赤豆，保留赤的工作提示与原档结算。[启动与操作](standalone/chidou/) · [拆分记录](docs/notes/implemented/feature/2026-12-25-chidou-sisters.md)
 - **[电脑操作 1.3](docs/notes/implemented/feature/2026-12-25-computer-use-13.md)** 同一普通输入框可以一次请求单击、输入和回车，只回传最后一张图。回车仍单独确认，内容被改写就停。刚单击后短暂读不到焦点时，可先重新观察一次，无需手动恢复。操作明细分步显示结果。
 - **赤豆独立桌面版 0.6 · 赤豆的新家**　[独立工程](standalone/chidou/)新增可往返的小屋、可换位和收起的窗台、睡垫、玩具箱，以及四套装扮。赤豆会追着蝴蝶看、钻进被窝、翻球和找赤。沿用可访问的 0.5 记录，继续只读 RedSpace 的养成档。见[实现与内置版分工](docs/notes/implemented/feature/2026-12-25-chidou-home.md)。
