@@ -8,12 +8,23 @@ const BeanPlay = (() => {
   const spots = [362, 591, 820]
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x))
   const types = ["hug", "look", "joke"]
+  const furniture = ["window", "bed", "chest"]
+  const places = [385, 600, 815]
+  const outfits = ["red", "sailor", "berry", "bee"]
+  const sill = 213
+  const pillow = 308
   const validCount = n => Number.isSafeInteger(n) && n >= 0 && n <= 99999
 
   function habits(value, id) {
-    const old = value?.version === 1 && value.id === id ? value : {}
+    const old = [1, 2].includes(value?.version) && value.id === id ? value : {}
+    const home = old.version === 2 ? old : {}
+    const slots = home.slots
+    const valid = Array.isArray(slots) && slots.length === places.length &&
+      slots.every((item, i) => item === null || (furniture.includes(item) && slots.indexOf(item) === i))
     return {
-      version: 1, id,
+      version: 2, id, inside: home.inside !== false,
+      slots: valid ? slots.slice() : furniture.slice(),
+      outfit: outfits.includes(home.outfit) ? home.outfit : "red",
       memories: Array.isArray(old.memories) ? old.memories.filter(x => types.includes(x)).slice(-12) : [],
       fetches: validCount(old.fetches) ? old.fetches : 0,
       finds: validCount(old.finds) ? old.finds : 0,
@@ -44,6 +55,7 @@ const BeanPlay = (() => {
     const dog = { x: 498, y: floor, dir: 1, speed: 0, vy: 0 }
     const ball = { x: 745, y: ground, vx: 0, vy: 0, spin: 0 }
     const state = {
+      compact: false, editing: false, destination: null,
       dog, ball, diary, lessons, t: 0, phase: "idle", elapsed: 0, next: 8,
       quiet: false, paused: false, message: "", speaker: "bean", messageEnd: 0,
       attempts: [], secret: -1, playerThrow: false,
@@ -76,11 +88,18 @@ const BeanPlay = (() => {
       ball.y = ground
       ball.vy = ball.vx = 0
     }
+    function inside() {
+      return diary.inside && !state.compact
+    }
+    function position(item) {
+      return inside() && furniture.includes(item) ? places[diary.slots.indexOf(item)] : undefined
+    }
     function rest(delay = 9 + random() * 11) {
       change("idle")
       state.next = state.t + delay
       dog.y = floor
       dog.vy = 0
+      state.destination = null
       state.secret = -1
       state.attempts = []
       state.playerThrow = false
@@ -89,6 +108,61 @@ const BeanPlay = (() => {
     function cancel() {
       rest()
       say("")
+    }
+    function switchRoom() {
+      if (state.paused || state.compact) return
+      cancel()
+      diary.inside = !diary.inside
+      save(diary)
+    }
+    function compact(on) {
+      if (state.compact === on) return
+      if (state.destination || state.phase === "hide") cancel()
+      state.compact = on
+    }
+    function dress(outfit) {
+      if (!outfits.includes(outfit) || state.paused || outfit === diary.outfit) return
+      diary.outfit = outfit
+      save(diary)
+    }
+    function approach(item, byHand = false) {
+      const x = position(item)
+      if (x === undefined || state.paused) return
+      if (byHand && state.destination === item) return cancel()
+      cancel()
+      state.destination = item
+      state.targetX = x
+      change("approach")
+      if (byHand) remember(({ window: "look", bed: "hug", chest: "joke" })[item])
+    }
+    function layout(slots) {
+      if (state.paused || !inside()) return
+      const item = state.destination
+      const old = position(item)
+      diary.slots = slots
+      save(diary)
+      if (!item || old === position(item)) return
+      state.targetX = position(item) ?? dog.x
+      if (position(item) === undefined) state.destination = null
+      say("")
+      if (dog.y < floor) {
+        dog.vy = 0
+        change("descend")
+      } else if (state.destination) change("approach")
+      else rest()
+    }
+    // A destination belongs to the piece of furniture, not to a coordinate.
+    function moveItem(item, slot) {
+      if (!furniture.includes(item) || !Number.isInteger(slot) || slot < -1 || slot >= places.length) return
+      const next = diary.slots.slice()
+      const from = next.indexOf(item)
+      if (from === slot) return
+      if (from !== -1) next[from] = next[slot] ?? null
+      if (slot !== -1) next[slot] = item
+      layout(next)
+    }
+    function defaultLayout() {
+      layout(furniture.slice())
     }
     function walkTo(x, speed, dt) {
       const delta = x - dog.x
@@ -106,6 +180,8 @@ const BeanPlay = (() => {
     function autonomous() {
       const next = choose(preferences(state.lessons, diary), random, state.previous)
       state.previous = next
+      const item = ({ sniff: "window", nap: "bed", offer: "chest" })[next]
+      if (position(item) !== undefined) return approach(item)
       if (next === "offer") return invite()
       if (next === "visit") state.targetX = chi + 73
       if (next === "sniff" || next === "stroll")
@@ -145,6 +221,16 @@ const BeanPlay = (() => {
     }
     function drop() {
       if (state.phase !== "held") return
+      const near = furniture.find(item => Math.abs(dog.x - position(item)) < 82 &&
+        Math.abs(dog.y - (item === "window" ? sill : pillow)) < 58)
+      if (near && dog.x > chi + 100) {
+        state.destination = near
+        state.targetX = position(near)
+        dog.vy = 0
+        change("descend")
+        remember(near === "bed" ? "hug" : near === "window" ? "look" : "joke")
+        return
+      }
       landing = dog.x < chi + 100 ? "cuddle" : "shake"
       change("fall")
       remember("hug")
@@ -227,7 +313,51 @@ const BeanPlay = (() => {
       const age = state.elapsed
       switch (state.phase) {
         case "idle":
-          if (!state.quiet && state.t >= state.next) autonomous()
+          if (!state.quiet && !state.editing && state.t >= state.next) autonomous()
+          break
+        case "approach":
+          if (walkTo(state.targetX, 263, dt)) {
+            if (state.destination === "chest") change("rummage")
+            else change("climb")
+          }
+          break
+        case "climb": {
+          const high = state.destination === "window"
+          const t = Math.min(1, age / (high ? 0.56 : 0.37))
+          dog.y = floor - (floor - (high ? sill : pillow)) * t - (high ? 237 : 136) * t * (1 - t)
+          if (t === 1) {
+            change(high ? "lookout" : "snooze")
+            if (!high) say("就睡一小会儿……", "bean", 2)
+          }
+          break
+        }
+        case "lookout":
+        case "snooze":
+          if (age > (state.phase === "lookout" ? 6 : 8)) {
+            state.destination = null
+            dog.vy = -92
+            change("descend")
+          }
+          break
+        case "descend":
+          if (fall(dt)) {
+            if (state.destination) change("approach")
+            else rest()
+          }
+          break
+        case "rummage":
+          if (age > 1.05) {
+            state.destination = null
+            state.assisted = false
+            state.playerThrow = false
+            returnX = dog.x
+            ball.x = dog.x
+            ball.y = 198
+            ball.vx = dog.x > 500 ? -430 : 430
+            ball.vy = -523
+            change("chase")
+            say("翻到啦！")
+          }
           break
         case "pat": if (age > 2.4) rest(); break
         case "nap": if (age > 7) rest(); break
@@ -359,9 +489,12 @@ const BeanPlay = (() => {
         left -= dt
       }
     }
-    return { state, tick, cancel, pat, call, visit, lift, drop, grabBall, launch, hide, find, invite, say }
+    return {
+      state, tick, cancel, pat, call, visit, lift, drop, grabBall, launch, hide, find, invite, say,
+      inside, switchRoom, compact, dress, approach, moveItem, defaultLayout, position,
+    }
   }
 
-  return { create, preferences, choose, habits, floor, ground, spots, chi, clamp }
+  return { create, preferences, choose, habits, floor, ground, spots, chi, clamp, furniture, places, outfits, sill, pillow }
 })()
 if (typeof module !== "undefined") module.exports = BeanPlay

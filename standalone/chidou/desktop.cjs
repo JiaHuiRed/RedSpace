@@ -41,7 +41,7 @@ function setFloat(on) {
 function main() {
   const area = screen.getPrimaryDisplay().workArea
   win = new BrowserWindow({
-    title: "赤豆今天在干嘛",
+    title: "赤豆的新家",
     width: Math.min(area.width, 960), height: Math.min(area.height, 640),
     frame: false, transparent: true, resizable: false, maximizable: false,
     show: false, backgroundColor: "#00000000",

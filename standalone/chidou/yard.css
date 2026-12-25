@@ -135,3 +135,76 @@ body.floating #shell, body.floating.night #shell { background:none; border-radiu
 .floating .dragbar::after { display:block; content:""; margin:7px auto; width:38px;height:3px;background:#ffeaca;border-radius:2px }
 .floating #voice { top:96px !important; max-width:350px; font-size:21px }
 .floating #sleep { top:56% }
+
+.identity { display:flex; align-items:center; gap:12px }
+#scene {
+  gap:6px; border:2px solid var(--outline); background:var(--cream); box-shadow:var(--rim);
+  padding:9px 14px; border-radius:28px; font-size:15px; white-space:nowrap;
+}
+#scene:hover { background:#ffe6ba }
+#scene:active { transform:translateY(2px) }
+.floating .identity { display:none }
+#interior { position:absolute; inset:0; width:100%; height:100%; pointer-events:none }
+.location { position:absolute; transform:translate(-50%, -50%); left:0; top:0; width:192px; height:112px;
+  border-radius:18px; touch-action:none; font-size:18px }
+.location:hover, .location:focus-visible { outline:3px dashed white; box-shadow:0 0 0 5px #c357457d }
+.arranging .location {
+  z-index:2; height:300px; cursor:grab; flex-direction:column; justify-content:end; border:3px dashed #fff9dc;
+  background:#fff8d92b; box-shadow:inset 0 0 0 1.5px #aa6245b0,0 0 0 1.5px #aa6245b0;
+}
+.arranging .location::after {
+  content:attr(aria-label); margin-bottom:4px; background:var(--cream); color:#67362a;
+  border:2px solid var(--outline); padding:4px 14px; border-radius:22px; box-shadow:0 2px #915545;
+}
+.arranging .location[aria-pressed=true], .arranging .location[data-hover=true] {
+  border-style:solid; border-color:#ffe48a; box-shadow:0 0 0 3px #d55237; background:#ffdc602e;
+}
+.arranging .location[aria-pressed=true]::after { color:#fffbe3; background:#bd472e }
+.arranging .hit, .arranging #voice { pointer-events:none; visibility:hidden }
+#ghost { width:204px; height:310px; position:absolute; transform:translate(-50%,-50%);
+  opacity:.85; filter:drop-shadow(0 6px 6px #51202f66); pointer-events:none; z-index:3 }
+#outfits button[data-outfit]::before {
+  content:""; width:24px; height:24px; border-radius:50%; background:var(--swatch);
+  border:1.5px solid #974733; box-shadow:inset 0 0 0 2px #ffffff87
+}
+[data-outfit=red] { --swatch:linear-gradient(150deg,#f9524c 44%,#ffd674 45% 56%,#ad1c2f 57%) }
+[data-outfit=sailor] { --swatch:repeating-linear-gradient(-35deg,#3d81ca 0 5px,#fff9dc 5px 10px) }
+[data-outfit=berry] { --swatch:radial-gradient(ellipse at 5px 5px,#ffefc2 1.8px,transparent 2px) 0 0/9px 10px,#f37496 }
+[data-outfit=bee] { --swatch:repeating-linear-gradient(35deg,#ffcf44 0 6px,#763d25 6px 11px) }
+#layout [data-away=true] { color:#97654f; text-decoration:underline dashed; text-underline-offset:4px }
+nav .done { background:#ac382f; color:#fffadd }
+nav .done:hover { background:#c85338 }
+#layout button, #outfits button { min-height:50px }
+#hint { color:#fffcf1; background:#5a332bdd }
+@media (max-width:930px) {
+  #mainNav button { padding-inline:10px }
+}
+@media (max-width:790px), (max-height:552px) {
+  #mainNav button { padding-inline:6px }
+  .identity { gap:7px }
+  #scene { padding:5px 9px; font-size:13px; gap:4px }
+  #scene svg { width:20px;height:20px }
+  #layout button, #outfits button { min-height:39px; font-size:13px; padding:6px 10px }
+}
+@media (max-width:620px), (max-height:420px) {
+  #mainNav button { flex-direction:column; font-size:12px; padding:4px 1vw; gap:2px }
+  #mainNav svg { width:22px; height:22px }
+  #layout button, #outfits button { font-size:12px; padding:4px 1.1vw; min-height:39px; white-space:nowrap }
+  #outfits button, #layout button { flex-direction:column }
+  nav { gap:1px; padding:4px }
+  #scene { font-size:12px; padding:6px 9px }
+  #scene svg { display:none }
+  #hint { font-size:12px }
+  #profile b { font-size:14px }
+}
+@media (max-width:400px) {
+  .identity { gap:4px }
+  #mainNav button { font-size:11px; padding-inline:0.8vw }
+  #layout button, #outfits button { font-size:11px }
+  #profile { padding:4px 7px }
+  #profile img { width:27px; height:30px }
+  .tools button { width:31px; height:31px }
+  .tools { gap:4px }
+  #scene { padding:5px 7px }
+  #hint { max-width:94vw }
+}

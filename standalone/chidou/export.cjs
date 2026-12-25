@@ -18,7 +18,7 @@ let html = read("index.html")
     const bytes = readFileSync(join(__dirname, path))
     return 'src="data:image/' + mime[type] + ';base64,' + bytes.toString("base64") + '"'
   })
-if (hashes.length !== 4 || html.includes("../../packages/") || html.includes("<script src="))
+if (hashes.length !== 6 || html.includes("../../packages/") || html.includes("<script src="))
   throw Error("Incomplete offline bundle")
 html = html.replace("script-src 'self'", "script-src " + hashes.join(" "))
 mkdirSync(dir, { recursive: true })

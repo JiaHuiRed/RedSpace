@@ -20,11 +20,15 @@
   }
 
   function remember(key, value) {
-    try { localStorage.setItem("chidou.05." + key, JSON.stringify(value)) }
+    try { localStorage.setItem("chidou.06." + key, JSON.stringify(value)) }
     catch { $("storage").hidden = false; $("storage").textContent = "暂时无法保存，当前窗口仍可玩。" }
   }
   function recall(key) {
-    try { return JSON.parse(localStorage.getItem("chidou.05." + key)) }
+    try {
+      // Keep the 0.5 copy intact on upgrade. A saved JSON null is an explicit reset.
+      const value = localStorage.getItem("chidou.06." + key) ?? localStorage.getItem("chidou.05." + key)
+      return JSON.parse(value)
+    }
     catch { return null }
   }
 
@@ -41,6 +45,11 @@
   const c = $("action").getContext("2d")
   const scenery = $("yard").getContext("2d")
   const { oval, at, curve } = shapes(c)
+  let background = ""
+  const decor = initDecor({
+    $, current: () => game, playing, point, cancelGesture,
+    refresh: () => { previousPhase = ""; paint() },
+  })
   c.scale(2,2)
   scenery.scale(2,2)
   function persist() {
@@ -50,7 +59,14 @@
     document.body.classList.toggle("night", night)
     $("light").querySelector("use").setAttribute("href", night ? "#ico-sun" : "#ico-moon")
     $("light").title = night ? "切换到白天" : "切换到夜晚"
-    drawYard(scenery, night)
+  }
+  function backdrop() {
+    if (floating) return
+    const key = [game.inside(), night].join("/")
+    if (background === key) return
+    background = key
+    if (game.inside()) BeanRoom.wall(scenery,night)
+    else drawYard(scenery,night)
   }
   function layout() {
     const scale = Math.min(shell.clientWidth / 960, shell.clientHeight / (floating ? 465 : 635))
@@ -71,6 +87,7 @@
     return available() && !stopped && !document.hidden && !diary.open
   }
   function createGame() {
+    decor.close()
     const id = view.adopted ?? "free"
     const key = "yard." + view.source
     const entries = BeanPlay.habits(available() ? recall(key) : null, id)
@@ -78,8 +95,9 @@
       lessons: view.recent || [], diary: entries, save: d => remember(key, d),
     })
     game.state.quiet = quiet
+    game.compact(floating)
     previousPhase = ""
-    if (available() && !quiet) game.say("今天玩什么呀？", "bean", 3.6)
+    if (available() && !quiet) game.say(game.inside() ? "快来，我有新家啦！" : "今天玩什么呀？", "bean", 3.6)
   }
 
   function sourceStatus() {
@@ -92,7 +110,7 @@
     const favorite = Object.keys(habits).sort((a,b) => habits[b] - habits[a])[0]
     const descriptions = {
       hug: "最近总往赤身边凑。有时候都睡着了，爪子还搭在姐姐手上。",
-      look: "每个角落都得闻一闻。今天那只篮子里面，会不会又多了什么？",
+      look: "每个角落都得闻一闻。窗台那边好像有东西在发光。",
       joke: "听见球落地，耳朵就先跑过去了。最喜欢你把球扔得远远的！",
     }
     $("habit").textContent = !available() ? problems[view.status][1] :
@@ -106,6 +124,7 @@
     for (const option of $("select").children) option.setAttribute("aria-pressed", option.dataset.id === source)
   }
   function cancelGesture() {
+    decor.endDrag()
     if (gesture) {
       const old = gesture
       gesture = null
@@ -115,6 +134,7 @@
   }
   function sync() {
     const blocked = !available() || stopped
+    if (blocked) decor.close()
     const state = game.state
     state.paused = !playing()
     $("origin").textContent = sourceStatus()
@@ -167,6 +187,8 @@
     if (duo && $("duo").naturalWidth) {
       const x = s.elapsed < 0.58 ? 0 : s.elapsed < 3.3 ? 192 : 384
       c.drawImage($("duo"), x, 0, 192, 192, chi-91, floor-236, 250, 250)
+      const [a,b] = x === 0 ? [36,127] : x === 192 ? [38,127] : [27,151]
+      BeanArt.clip(c,s.diary.outfit,chi-91+a*250/192,floor-236+b*250/192,-0.25,0.65)
     } else if ($("portrait").naturalWidth) {
       const h = 263 + (reduced ? 0 : Math.sin(s.t*2)*2)
       c.drawImage($("portrait"), chi-131.5, floor-h+25, 263, h)
@@ -197,10 +219,10 @@
   }
   function react(s) {
     if (reduced) return
-    if (s.phase === "nap") {
+    if (s.phase === "nap" || s.phase === "snooze") {
       c.font = "bold 23px sans-serif"
       c.fillStyle = "#564661"
-      c.fillText("z ᙆ", s.dog.x+43, s.dog.y-161+Math.sin(s.t*3)*5)
+      c.fillText("z ᙆ", s.dog.x+65, s.dog.y-137+Math.sin(s.t*3)*5)
     }
     if (!["pat","found","carry","help"].includes(s.phase)) return
     const heart = s.phase === "pat"
@@ -216,12 +238,17 @@
   }
   function label(s) {
     const busy = s.phase === "hide"
-    if (previousPhase !== s.phase) {
-      previousPhase = s.phase
+    const mode = s.phase + (s.editing ? ":edit" : "") + (game.inside() ? ":home" : "")
+    if (previousPhase !== mode) {
+      previousPhase = mode
       $("seek").querySelector("span").textContent = busy ? "不藏了" : "捉迷藏"
       $("seek").setAttribute("aria-pressed", busy)
       $("fetch").setAttribute("aria-pressed", ["chase","carry","deliver","aim","offer","help"].includes(s.phase))
-      $("hint").textContent = ({
+      $("hint").textContent = decor.hint() || ({
+        approach:"她记得家具在哪儿。试试趁她跑过去时挪个位置。",
+        lookout:night ? "萤火虫也来串门了。" : "那只蝴蝶又飞回来啦。",
+        snooze:"嘘，留一盏小灯给她吧。",
+        rummage:"小兔子后面藏了什么？",
         held:"松开手，看她落地。放到赤身边试试？",
         aim:"向上或左右甩动，松手把球抛出去。",
         found:"找到啦！再来一局也可以换个地方玩。",
@@ -231,7 +258,7 @@
         cuddle:"让她们靠一会儿吧。",
         carry:"接到了！等她把球叼回来。",
         deliver:"小球还给你啦。",
-      })[s.phase] || "试着把赤豆抱起来，或者拖动小球抛给她。"
+      })[s.phase] || (game.inside() ? "点窗台、睡垫或玩具箱，也可以把赤豆抱过去。" : "试着把赤豆抱起来，或者拖动小球抛给她。")
     }
     const voice = $("voice")
     voice.hidden = !s.message || !available() || stopped
@@ -252,7 +279,10 @@
     const hide = phase === "hide"
     const hug = phase === "cuddle"
     c.clearRect(0,0,960,448)
-    decorate(s)
+    backdrop()
+    decor.render(night, !available() || stopped)
+    const watch = game.inside() ? BeanRoom.play(c,s,night,reduced) : null
+    if (!game.inside()) decorate(s)
     const shadow = night ? "#0e143854" : "#50512538"
     oval(chi+9,floor-1,104,13,shadow)
     drawChi(s,hug)
@@ -261,7 +291,7 @@
       if (egg.naturalWidth) c.drawImage(egg,440,floor-154,140,168)
     }
     button.dog.hidden = hide || hug || !available()
-    button.ball.hidden = hide || !available()
+    button.ball.hidden = hide || !available() || phase === "rummage"
     $("chi").hidden = hide
     $("boxes").hidden = !hide
     if (hide) {
@@ -275,20 +305,24 @@
       })
     } else if (available()) {
       if (!hug) {
-        oval(dog.x,floor,Math.max(23,49-(floor-dog.y)*0.12),8,shadow)
-        pup(c,s,gaze,reduced)
+        if (phase !== "snooze" && phase !== "lookout")
+          oval(dog.x,floor,Math.max(23,49-(floor-dog.y)*0.12),8,shadow)
+        pup(c,s,watch || gaze,reduced)
+        if (phase === "snooze") BeanRoom.blanket(c,s,night,reduced)
         move(button.dog,dog.x,dog.y-76)
       }
-      if(phase !== "carry") oval(ball.x,floor,23,5,shadow)
-      toy(c,ball)
-      move(button.ball,ball.x,ball.y)
+      if (phase !== "rummage") {
+        if (phase !== "carry") oval(ball.x,floor,23,5,shadow)
+        toy(c,ball)
+        move(button.ball,ball.x,ball.y)
+      }
       react(s)
     }
     label(s)
   }
   function loop(time) {
     if (!playing()) return
-    const still = ["idle","nap","cuddle","inspect","hide"].includes(game.state.phase)
+    const still = ["idle","nap","snooze","lookout","cuddle","inspect","hide"].includes(game.state.phase)
     if (!last || time - last >= (still ? (reduced ? 145 : 40) : 15)) {
       game.tick(last ? (time - last)/1000 : 0)
       last = time
@@ -302,7 +336,7 @@
     return { x: (e.clientX - r.x)*960/r.width, y: (e.clientY - r.y)*448/r.height, t: e.timeStamp }
   }
   function pointerDown(e) {
-    if (gesture || !playing() || e.button !== 0) return
+    if (gesture || !playing() || e.button !== 0 || e.isPrimary === false) return
     const p = point(e)
     const target = e.currentTarget
     const obj = game.state[target.id]
@@ -367,6 +401,7 @@
     cancelGesture()
     if (!game || diary.open) return
     if (floating) return toggleFloat().then(() => { if (!floating) book() })
+    decor.close()
     $("reset").hidden = false
     $("decide").hidden = true
     diary.showModal()
@@ -375,17 +410,19 @@
   async function toggleFloat() {
     if (!host || !game || !available() && !floating) return
     cancelGesture()
-    if (game.state.phase === "hide") game.cancel()
+    decor.close()
     floating = await host.float(!floating)
+    game.compact(floating)
     pass = false
     host.pass(false)
     document.body.classList.toggle("floating",floating)
     $("float").title = floating ? "回到小院" : "切换桌角模式"
     $("float").setAttribute("aria-label", $("float").title)
     layout()
+    sync()
   }
   $("profile").onclick = $("book").onclick = book
-  $("light").onclick = () => { night = !night; light(); persist(); if (game) paint() }
+  $("light").onclick = () => { night = !night; previousPhase = ""; light(); persist(); if (game) paint() }
   $("pause").onclick = pause
   $("wake").onclick = () => available() ? pause() : book()
   $("float").onclick = toggleFloat
@@ -430,6 +467,7 @@
   window.addEventListener("keydown",e => {
     if (diary.open || !game || e.repeat || e.altKey || e.metaKey || e.ctrlKey || e.isComposing) return
     const k = e.key.toLowerCase()
+    if (decor.shortcut(k)) return e.preventDefault()
     if (k === "p") pause()
     else if (k === "b") book()
     else if (k === "escape" && floating) toggleFloat()

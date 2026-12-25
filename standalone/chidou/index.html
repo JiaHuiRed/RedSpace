@@ -4,11 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
-<title>赤豆的小院 · 赤豆今天在干嘛</title>
+<title>赤豆的新家 · 0.6</title>
 <link rel="stylesheet" href="yard.css">
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="ico-door" viewBox="0 0 32 32"><path d="M4 15L16 4l12 11v13H4Z" fill="#ffd683"/><path d="M1 16L16 2l15 14" stroke="#d75140" stroke-width="4"/><path d="M12 28V18q4-6 8 0v10Z" fill="#70c4aa"/></symbol>
+  <symbol id="ico-dress" viewBox="0 0 32 32"><path d="M10 4q6 9 12 0l9 6-4 8-4-2v13H9V16l-4 2-4-8Z" fill="#fe96a7"/><path d="M16 21q-8-7-3-8l3 2q8-6 0 6Z" fill="#fff7d5" stroke="#fff7d5"/></symbol>
+  <symbol id="ico-place" viewBox="0 0 32 32"><path d="M6 22V9q0-6 6-6h8q6 0 6 6v13" fill="#75b7db"/><path d="M5 25v4m22-4v4"/><path d="M8 18h16v-4a3.5 3.5 0 0 1 7 0v11H1V14a3.5 3.5 0 0 1 7 0Z" fill="#a6e2eb"/></symbol>
   <symbol id="ico-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
   <symbol id="ico-play" viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></symbol>
   <symbol id="ico-moon" viewBox="0 0 24 24"><path d="M20 14A9 9 0 1 1 10 3a8 8 0 0 0 10 11Z" fill="#9990ce"/><path d="M18 2v6m-3-3h6"/></symbol>
@@ -26,10 +29,13 @@
   <canvas id="yard" width="1920" height="1280" aria-hidden="true"></canvas>
   <div class="dragbar"></div>
   <header>
+    <div class="identity">
     <button id="profile" title="打开赤豆的小本子">
       <img src="../../packages/app/public/pet/bean.png" draggable="false" alt="">
-      <span><b>赤豆的小院</b><small id="origin">自由玩耍</small></span>
+      <span><b id="homeTitle">赤豆的新家</b><small id="origin">自由玩耍</small></span>
     </button>
+    <button id="scene" title="切换小院与新家 (X)"><svg><use href="#ico-door"/></svg><span id="nextScene">去小院</span></button>
+    </div>
     <div class="tools">
       <button id="light" title="切换昼夜" aria-label="切换昼夜"><svg><use href="#ico-moon"/></svg></button>
       <button id="pause" title="暂停 (P)" aria-label="暂停"><svg><use href="#ico-pause"/></svg></button>
@@ -39,6 +45,12 @@
     </div>
   </header>
   <div id="field">
+    <canvas id="interior" width="1920" height="896" aria-hidden="true"></canvas>
+    <div id="places" hidden>
+      <button class="location"></button>
+      <button class="location"></button>
+      <button class="location"></button>
+    </div>
     <canvas id="action" width="1920" height="896" aria-hidden="true"></canvas>
     <button class="hit" id="chi" aria-label="让赤抱抱赤豆"></button>
     <button class="hit" id="dog" aria-label="摸摸赤豆，也可以拖动抱起她"></button>
@@ -48,6 +60,7 @@
       <button class="hit" aria-label="找第二个篮子"></button>
       <button class="hit" aria-label="找第三个篮子"></button>
     </div>
+    <canvas id="ghost" width="408" height="620" hidden aria-hidden="true"></canvas>
     <output id="voice" aria-live="polite" hidden></output>
   </div>
   <div id="sleep" hidden>
@@ -55,12 +68,29 @@
     <button id="wake" class="primary">继续玩</button>
   </div>
   <footer>
-    <nav aria-label="一起玩">
+    <nav id="mainNav" aria-label="一起玩">
+      <button id="wardrobe" title="打开衣橱 (V)"><svg><use href="#ico-dress"/></svg>衣橱</button>
+      <button id="arrange" title="布置新家 (D)"><svg><use href="#ico-place"/></svg>布置</button>
       <button id="pet" title="摸摸头 (M)"><svg><use href="#ico-paw"/></svg>摸摸头</button>
       <button id="fetch" title="抛接球 (F)"><svg><use href="#ico-ball"/></svg>抛接球</button>
       <button id="seek" title="捉迷藏 (H)"><svg><use href="#ico-hide"/></svg><span>捉迷藏</span></button>
       <button id="call" title="叫她过来 (C)"><svg><use href="#ico-bell"/></svg>叫过来</button>
       <button id="book" title="打开小本子 (B)"><svg><use href="#ico-book"/></svg>小本子</button>
+    </nav>
+    <nav id="outfits" hidden aria-label="衣橱">
+      <button data-outfit="red">红围巾</button>
+      <button data-outfit="sailor">小水手</button>
+      <button data-outfit="berry">草莓睡帽</button>
+      <button data-outfit="bee">小蜜蜂</button>
+      <button id="dressed" class="done">穿好啦</button>
+    </nav>
+    <nav id="layout" hidden aria-label="布置新家">
+      <button data-item="window">窗台</button>
+      <button data-item="bed">睡垫</button>
+      <button data-item="chest">玩具箱</button>
+      <button id="stow" disabled>收起</button>
+      <button id="restore">复原</button>
+      <button id="placed" class="done">布置好啦</button>
     </nav>
     <div id="hint" role="status">试着把赤豆抱起来，或者拖动小球抛给她。</div>
   </footer>
@@ -68,7 +98,7 @@
     <form method="dialog"><button aria-label="合上小本子" title="合上 (Esc)"><svg><use href="#ico-close"/></svg></button></form>
     <div class="paper">
       <div class="binding"></div>
-      <small class="volume">CHIDOU　 /　 VOL. 0.5</small>
+      <small class="volume">CHIDOU　 /　 VOL. 0.6</small>
       <h1 id="bookTitle">赤豆的小本子</h1>
       <p id="habit"></p>
       <div class="totals">
@@ -83,10 +113,11 @@
       <p class="browser">离线试玩 · 小院里的互动单独记录，不连接 RedSpace。</p>
       <label>让她自己玩 <input type="checkbox" id="auto"></label>
       <label>减少动态效果 <input type="checkbox" id="less"></label>
-      <p class="help">点击赤会有抱抱。提起赤豆再松手，或者轻轻一抛小球。藏好后按 1、2、3 找她。按 Esc 结束游戏，P 暂停，B 翻本子。</p>
+      <p class="help">点窗台、睡垫或玩具箱，按 1、2、3 也能让她去对应的位置。按 D 布置，拖动家具或选好后按 1、2、3 放置。按 V 换装，X 出门或回家。</p>
+      <p class="help">点赤让她抱一抱。F 抛球，H 捉迷藏，按 1、2、3 找她。Esc 返回，P 暂停，B 翻本子。</p>
       <p id="storage" role="status" hidden></p>
-      <button id="reset" class="link">清空本档的小院记录</button>
-      <div id="decide" hidden>只清空当前小院的习惯和游戏次数，无法恢复。RedSpace 的原档不受影响。
+      <button id="reset" class="link">清空本档的独立版记录</button>
+      <div id="decide" hidden>清空当前档的习惯、游戏次数、布置和衣着，无法恢复。RedSpace 的原档不受影响。
       <div><button id="keep">取消</button><button id="erase">确认清空</button></div></div>
     </div>
   </dialog>
@@ -101,6 +132,8 @@
 <script src="play.js"></script>
 <script src="art.js"></script>
 <script src="yard.js"></script>
+<script src="room.js"></script>
+<script src="decor.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

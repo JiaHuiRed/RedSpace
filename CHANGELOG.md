@@ -11,6 +11,7 @@
 ---
 
 ### [Unreleased]
+- **赤豆独立桌面版 0.6 · 赤豆的新家**　[独立工程](standalone/chidou/)新增可往返的小屋、可换位和收起的窗台、睡垫、玩具箱，以及四套装扮。赤豆会追着蝴蝶看、钻进被窝、翻球和找赤。沿用可访问的 0.5 记录，继续只读 RedSpace 的养成档。见[实现与内置版分工](docs/notes/implemented/feature/2026-12-25-chidou-home.md)。
 - **赤豆独立桌面版 0.5 · 赤豆今天在干嘛**　从 [独立目录](standalone/chidou/) 可打开小院、抱起赤豆、抛接球、捉迷藏或切换到桌角。桌面版只读专用养成库，小院单独保存习惯与游戏次数。离线试玩可以单独导出，RedSpace 内置小本子维持 0.4。见[实现与验收](docs/notes/implemented/feature/2026-12-25-chidou-desktop.md)。
 - **模型显示名统一**　会话消息头和输入框底部改为显示模型目录里的名称（如 `Hy4.1 flash`），不再直接显示内部 `modelID`；目录未加载或查不到时回退 ID，展开详情仍保留 `providerID / modelID`。显示名与选择器共用一份 60s 目录缓存，设置保存后一并失效。
 
