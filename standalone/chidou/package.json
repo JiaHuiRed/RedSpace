@@ -1,0 +1,16 @@
+{
+  "name": "chidou-desktop",
+  "productName": "赤豆",
+  "version": "0.5.0",
+  "private": true,
+  "license": "MIT",
+  "main": "desktop.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "export": "node export.cjs"
+  },
+  "devDependencies": {
+    "electron": "44.12.1"
+  }
+}
