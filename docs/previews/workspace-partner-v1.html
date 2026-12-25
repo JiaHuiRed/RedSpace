@@ -1,0 +1,2193 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
+    />
+    <title>同行 V1 · 工作区搭档 ／ RedSpace</title>
+    <style>
+      :root {
+        --paper: #f4f4ed;
+        --card: #fffffc;
+        --text: #253e40;
+        --ink: #183f42;
+        --muted: #617575;
+        --line: #dfe5dc;
+        --action: #176e63;
+        --soft: #e9f4ed;
+        --accent: #ac5235;
+        --shadow: 0 8px 25px #384b3910;
+        --serif: "Songti SC", "Noto Serif CJK SC", SimSun, serif;
+        --mono: ui-monospace, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background-color: var(--paper);
+        background-image: radial-gradient(#677b5912 0.65px, transparent 0.8px);
+        background-size: 6px 6px;
+        color: var(--text);
+        font:
+          15px/1.7 -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          "PingFang SC",
+          "Microsoft YaHei",
+          "Noto Sans CJK SC",
+          sans-serif;
+      }
+      body.radio {
+        --action: #655391;
+        --ink: #363759;
+        --soft: #f1edf9;
+        --paper: #f3f2f6;
+        --line: #e2dfeb;
+        --accent: #974769;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h2,
+      h3 {
+        font-weight: 650;
+      }
+      h1,
+      h2,
+      h3,
+      strong {
+        color: var(--ink);
+      }
+      p,
+      h2,
+      h3,
+      li,
+      span,
+      summary {
+        overflow-wrap: anywhere;
+      }
+      svg {
+        display: block;
+      }
+      button,
+      input,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        cursor: pointer;
+        border: none;
+        background: transparent;
+        line-height: 1.45;
+        border-radius: 9px;
+        padding: 8px 11px;
+        text-align: center;
+        transition:
+          background 0.15s ease,
+          color 0.15s ease,
+          box-shadow 0.15s ease;
+      }
+      button:disabled {
+        opacity: 0.54;
+        cursor: default;
+      }
+      button:hover:not(:disabled) {
+        background: #19362c0c;
+      }
+      button:focus-visible,
+      input:focus-visible,
+      textarea:focus-visible,
+      summary:focus-visible {
+        outline: 3px solid #d29051;
+        outline-offset: 3px;
+      }
+      button svg {
+        flex: none;
+      }
+      input,
+      textarea {
+        width: 100%;
+        padding: 8px 11px;
+        background: #fff;
+        border: 1px solid #ccd8cf;
+        border-radius: 8px;
+        resize: vertical;
+      }
+      input:focus,
+      textarea:focus {
+        border-color: var(--action);
+      }
+      ::selection {
+        background: #ffdf9e;
+        color: #132929;
+      }
+      .wrap {
+        max-width: 1200px;
+        padding: 0 30px;
+        margin: 0 auto;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding-block: 23px 21px;
+        flex-wrap: wrap;
+      }
+      .brand,
+      .logo,
+      .actions,
+      .row,
+      .tabs,
+      .cluster,
+      .pill,
+      .who,
+      .badges,
+      .note,
+      .option,
+      .innernav,
+      .typing {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      .brand {
+        font-size: 18px;
+        font-weight: 750;
+        letter-spacing: -0.025em;
+      }
+      .brand b {
+        font-size: 18px;
+        letter-spacing: 0.025em;
+      }
+      .logo {
+        border-radius: 11px;
+        background: #244d4c;
+        color: #fff;
+        width: 35px;
+        height: 35px;
+        justify-content: center;
+      }
+      .bar {
+        height: 17px;
+        width: 1px;
+        background: #a6b1a8;
+        margin: 0 5px;
+      }
+      .ver,
+      .micro,
+      small,
+      .mini {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .ver {
+        font: 600 12px/1.5 var(--mono);
+        padding: 2px 7px;
+        color: var(--action);
+        background: var(--soft);
+        border-radius: 5px;
+      }
+      .tabs {
+        background: #e5eae3;
+        border-radius: 12px;
+        padding: 4px;
+        gap: 2px;
+      }
+      .radio .tabs {
+        background: #e9e6f0;
+      }
+      .tabs button {
+        font-size: 14px;
+        padding: 9px 21px;
+        font-weight: 600;
+        color: var(--muted);
+      }
+      .tabs [aria-pressed="true"],
+      .tabs [aria-pressed="true"]:hover:not(:disabled) {
+        background: #fff;
+        color: var(--ink);
+        box-shadow: 0 2px 5px #1b352d10;
+      }
+      .actions {
+        gap: 6px;
+      }
+      .actions button {
+        font-size: 13px;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .note {
+        font-size: 13px;
+        color: var(--muted);
+        gap: 6px;
+      }
+      .note svg {
+        flex-shrink: 0;
+      }
+      .actions .note {
+        font-size: 12px;
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(0, 1.68fr) minmax(350px, 1fr);
+        align-items: start;
+        gap: 21px;
+      }
+      .sheet,
+      .aside {
+        border-radius: 20px;
+        background: var(--card);
+        box-shadow: var(--shadow);
+        border: 1px solid #263e3514;
+        overflow: hidden;
+        min-width: 0;
+      }
+      .hero {
+        position: relative;
+        background: #cfe8df;
+        isolation: isolate;
+        min-height: 185px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        padding: 25px 33px;
+      }
+      .hero .land {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        z-index: -1;
+      }
+      .hero h1 {
+        font: 700 clamp(34px, 3.2vw, 44px)/1.36 var(--serif);
+        letter-spacing: 0.075em;
+        color: #143f44;
+        margin: 5px 0;
+      }
+      .hero p {
+        font-size: 13px;
+        font-weight: 500;
+        color: #31575b;
+        letter-spacing: 0.07em;
+      }
+      .kicker {
+        font: 600 11px/1.5 var(--mono);
+        letter-spacing: 0.14em;
+        color: #366361;
+      }
+      .radio .hero {
+        background: #303159;
+      }
+      .radio .hero h1,
+      .radio .hero p,
+      .radio .hero .kicker {
+        color: #fffbe7;
+      }
+      .radio .hero p,
+      .radio .hero .kicker {
+        color: #eee3f4;
+      }
+      .body {
+        padding: 22px 28px 23px;
+      }
+      .row {
+        justify-content: space-between;
+      }
+      .row > * {
+        min-width: 0;
+      }
+      .who {
+        gap: 12px;
+      }
+      .avatar {
+        width: 54px;
+        height: 54px;
+        flex: none;
+      }
+      .who h2 {
+        line-height: 1.5;
+        font-size: 18px;
+      }
+      .who h2 small {
+        font-size: 12px;
+        font-weight: 500;
+        margin-left: 8px;
+        vertical-align: 2px;
+      }
+      .who .micro {
+        margin-top: 2px;
+      }
+      .outline,
+      .primary {
+        font-weight: 600;
+        font-size: 13px;
+        border: 1px solid var(--line);
+        background: var(--card);
+        color: var(--ink);
+        padding: 9px 13px;
+      }
+      .outline:hover:not(:disabled) {
+        border-color: var(--action);
+        color: var(--action);
+        background: var(--soft);
+      }
+      .primary,
+      .primary:hover:not(:disabled) {
+        background: var(--action);
+        color: white;
+        border-color: var(--action);
+      }
+      .primary:hover:not(:disabled) {
+        box-shadow: 0 4px 12px #31483f32;
+        filter: brightness(1.06);
+      }
+      .prompt {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        padding: 16px 0 10px;
+        margin-top: 12px;
+        border-top: 1px solid var(--line);
+        font-size: 18px;
+        font-weight: 640;
+        line-height: 1.55;
+      }
+      .prompt .mini {
+        color: var(--muted);
+        flex: none;
+        font-size: 13px;
+        font-weight: 500;
+      }
+      .bubble {
+        padding: 15px 18px;
+        line-height: 1.85;
+        background: var(--soft);
+        border-radius: 3px 15px 15px;
+        color: var(--ink);
+        font-size: 15px;
+        white-space: pre-line;
+      }
+      .traceLink,
+      .link {
+        padding: 0;
+        font-size: 13px;
+        color: var(--action);
+        font-weight: 600;
+        line-height: 1.6;
+        text-align: left;
+      }
+      .link:hover:not(:disabled),
+      .traceLink:hover:not(:disabled) {
+        background: none;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      .meta {
+        margin-top: 8px;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        flex-wrap: wrap;
+      }
+      .choicegrid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        margin: 10px 0 6px;
+      }
+      .option {
+        justify-content: flex-start;
+        border: 1px solid #d2ddd5;
+        border-radius: 12px;
+        padding: 13px 14px;
+        font-size: 14px;
+        font-weight: 550;
+        text-align: left;
+        gap: 11px;
+      }
+      .option svg {
+        color: var(--action);
+      }
+      .option:hover:not(:disabled) {
+        border-color: var(--action);
+        background: var(--soft);
+      }
+      .option span {
+        flex: 1;
+      }
+      .caption {
+        font-size: 13px;
+        color: var(--muted);
+        margin: 15px 0 0;
+      }
+      .nickname {
+        border-bottom: 1px dashed #b4bcb0;
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        font-size: 13px;
+        color: var(--muted);
+        padding: 12px 0 9px;
+        flex-wrap: wrap;
+      }
+      .nickname input {
+        max-width: 195px;
+        flex: 1;
+        min-width: 105px;
+        border: none;
+        background: #f7f4ea;
+        font-weight: 600;
+        font-size: 14px;
+        color: #805330;
+        padding: 5px 10px;
+      }
+      .sent {
+        display: flex;
+        justify-content: flex-end;
+        align-items: baseline;
+        gap: 10px;
+        margin: 10px 0 15px;
+      }
+      .sent p {
+        font-size: 14px;
+        background: #f4f3ed;
+        border-radius: 14px 3px 14px 14px;
+        padding: 11px 15px;
+        max-width: 92%;
+      }
+      .done {
+        margin: 17px 0 3px;
+        padding: 13px 15px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+      }
+      .done strong {
+        font-size: 14px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--action);
+      }
+      .done p {
+        font-size: 13px;
+        margin-top: 4px;
+      }
+      .toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        border-top: 1px solid var(--line);
+        margin-top: 20px;
+        padding-top: 16px;
+      }
+      .toolbar button {
+        font-size: 13px;
+      }
+      .toolbar .link {
+        padding: 7px 3px;
+      }
+      .cluster {
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .aside {
+        padding: 23px 22px 18px;
+      }
+      .aside .row h2 {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font: 600 17px/1.5 var(--mono);
+        letter-spacing: -0.03em;
+      }
+      .aside .row h2 svg {
+        color: var(--action);
+      }
+      .aside .ver {
+        font-size: 11px;
+      }
+      .innernav {
+        gap: 22px;
+        border-bottom: 1px solid var(--line);
+        margin-top: 12px;
+      }
+      .innernav button {
+        border-radius: 0;
+        padding: 9px 1px 10px;
+        position: relative;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .innernav button[aria-pressed="true"] {
+        font-weight: 650;
+        color: var(--ink);
+      }
+      .innernav button[aria-pressed="true"]:after {
+        content: "";
+        display: block;
+        height: 2px;
+        background: var(--action);
+        position: absolute;
+        bottom: -1px;
+        left: 0;
+        right: 0;
+      }
+      .copy {
+        font-size: 13px;
+        line-height: 1.72;
+        margin-top: 10px;
+        color: var(--muted);
+      }
+      .section {
+        padding: 16px 0 13px;
+        border-bottom: 1px dashed var(--line);
+      }
+      .section:last-child {
+        border: 0;
+      }
+      .section h3,
+      .secname {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 14px;
+      }
+      .section p {
+        font-size: 14px;
+        line-height: 1.78;
+        margin: 5px 0;
+      }
+      .section .link {
+        font-size: 12px;
+        font-weight: 500;
+      }
+      .section h3 svg {
+        color: var(--action);
+      }
+      .secfoot {
+        display: flex;
+        gap: 10px;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .secfoot .link {
+        line-height: 1.7;
+      }
+      .hint {
+        background: #f6f5ed;
+        border-radius: 11px;
+        padding: 11px 14px;
+        font-size: 13px;
+        color: #536359;
+        margin-top: 13px;
+      }
+      .hint .link {
+        margin-top: 6px;
+      }
+      .radio .hint {
+        background: #f7f3fb;
+      }
+      .aside .toolbar {
+        margin-top: 12px;
+        padding-top: 13px;
+      }
+      footer {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 15px 3px 23px;
+        gap: 9px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      footer button {
+        font-size: 12px;
+      }
+      .pill {
+        display: inline-flex;
+        border-radius: 6px;
+        background: var(--soft);
+        padding: 3px 7px;
+        font-size: 12px;
+        color: var(--action);
+        gap: 4px;
+      }
+      dialog {
+        border: 1px solid var(--line);
+        border-radius: 20px;
+        box-shadow: 0 25px 80px #122d3952;
+        padding: 0;
+        background: var(--card);
+        color: var(--text);
+        width: min(565px, calc(100% - 24px));
+        max-height: 89vh;
+        max-height: 89dvh;
+        overflow: auto;
+        overscroll-behavior: contain;
+      }
+      dialog::backdrop {
+        background: #1f333a70;
+        backdrop-filter: blur(4px);
+      }
+      .dhead {
+        padding: 21px 24px 13px;
+        background: var(--card);
+        position: sticky;
+        top: 0;
+        z-index: 1;
+      }
+      .dhead h2 {
+        font: 700 23px/1.5 var(--serif);
+      }
+      .dmain {
+        padding: 0 24px 24px;
+      }
+      .dmain p {
+        margin-bottom: 10px;
+        font-size: 14px;
+      }
+      .dmain h3 {
+        font-size: 15px;
+        margin: 16px 0 5px;
+      }
+      .dmain .row {
+        flex-wrap: wrap;
+      }
+      .dmain .section {
+        padding: 12px 0;
+      }
+      .dmain .section p {
+        margin-bottom: 5px;
+      }
+      .dmain .who {
+        margin-bottom: 8px;
+      }
+      .dmain .avatar {
+        width: 46px;
+        height: 46px;
+      }
+      .dmain li {
+        margin: 9px 0;
+        font-size: 14px;
+      }
+      .dmain ol {
+        padding-left: 22px;
+      }
+      pre,
+      textarea {
+        font: 13px/1.75 var(--mono);
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+        background: #f6f6f0;
+        border-radius: 10px;
+        padding: 13px;
+      }
+      textarea {
+        min-height: 204px;
+        display: block;
+      }
+      pre {
+        max-height: 44vh;
+        overflow: auto;
+      }
+      code {
+        font: 13px var(--mono);
+      }
+      .dmain label {
+        display: block;
+        font-size: 14px;
+      }
+      .danger {
+        color: #a13e30;
+      }
+      .err {
+        color: #a13e30;
+        font-size: 13px;
+        margin-top: 6px;
+      }
+      .select {
+        border: 1px solid var(--line);
+        display: flex;
+        padding: 10px 13px;
+        width: 100%;
+        text-align: left;
+        justify-content: flex-start;
+        margin: 8px 0;
+      }
+      .select[aria-pressed="true"] {
+        color: var(--action);
+        border-color: var(--action);
+        background: var(--soft);
+      }
+      .select input {
+        width: auto;
+      }
+      #toast {
+        position: fixed;
+        z-index: 4;
+        bottom: 24px;
+        left: 50%;
+        transform: translateX(-50%);
+        max-width: 94vw;
+        width: max-content;
+        pointer-events: none;
+        background: #253e40;
+        color: #fffffa;
+        border-radius: 15px;
+        font-size: 14px;
+        padding: 10px 20px;
+        box-shadow: var(--shadow);
+      }
+      #toast:empty {
+        display: none;
+      }
+      .titlemobile {
+        display: none;
+      }
+      @media (max-width: 1000px) {
+        .wrap {
+          padding: 0 20px;
+        }
+        main {
+          gap: 15px;
+          grid-template-columns: minmax(0, 1.48fr) minmax(305px, 1fr);
+        }
+        .body,
+        .aside {
+          padding: 18px;
+        }
+        .hero {
+          min-height: 158px;
+          padding: 22px;
+        }
+        .hero h1 {
+          font-size: 34px;
+        }
+        .actions .note {
+          display: none;
+        }
+        .option {
+          padding: 10px;
+          font-size: 13px;
+          gap: 6px;
+        }
+        .actions {
+          gap: 1px;
+        }
+        .tabs button {
+          padding: 8px 12px;
+        }
+        .who {
+          gap: 8px;
+        }
+        .toolbar .link {
+          font-size: 12px;
+        }
+        .who h2 small {
+          margin-left: 5px;
+        }
+        .who h2 {
+          font-size: 17px;
+        }
+        .who .avatar {
+          width: 47px;
+          height: 47px;
+        }
+      }
+      @media (max-width: 800px) {
+        .wrap {
+          max-width: 670px;
+          padding: 0 14px;
+        }
+        header {
+          padding: 15px 1px;
+          gap: 13px;
+        }
+        main {
+          display: flex;
+          flex-direction: column;
+        }
+        .sheet,
+        .aside {
+          width: 100%;
+          border-radius: 16px;
+        }
+        .tabs {
+          order: 3;
+          width: 100%;
+        }
+        .tabs button {
+          flex: 1;
+        }
+        .brand {
+          font-size: 16px;
+          gap: 7px;
+        }
+        .brand b {
+          font-size: 16px;
+        }
+        .logo {
+          height: 30px;
+          width: 30px;
+        }
+        .hero {
+          min-height: 144px;
+        }
+        .titlemobile {
+          display: flex;
+        }
+        .actions button {
+          padding: 7px;
+        }
+        .aside {
+          scroll-margin-block-start: 15px;
+        }
+        .option {
+          padding: 12px;
+        }
+        .dmain {
+          padding: 0 17px 18px;
+        }
+        .dhead {
+          padding: 16px 17px 10px;
+        }
+        .prompt {
+          font-size: 17px;
+        }
+        footer {
+          align-items: flex-start;
+        }
+        .bubble {
+          font-size: 14px;
+        }
+        .dmain .toolbar {
+          gap: 12px;
+        }
+        footer .link {
+          white-space: nowrap;
+        }
+      }
+      @media (max-width: 530px) {
+        .hero {
+          min-height: 126px;
+          padding: 14px 17px;
+        }
+        .hero h1 {
+          font-size: 29px;
+        }
+        .hero p {
+          font-size: 11px;
+        }
+        .kicker {
+          font-size: 10px;
+        }
+        .who .avatar {
+          height: 43px;
+          width: 43px;
+        }
+        .body,
+        .aside {
+          padding: 15px;
+        }
+        .who h2 {
+          font-size: 16px;
+        }
+        .who .micro,
+        .who h2 small {
+          font-size: 11px;
+        }
+        .outline,
+        .primary {
+          padding: 8px 10px;
+        }
+        .prompt {
+          gap: 6px;
+          margin-top: 10px;
+          padding-top: 12px;
+        }
+        .choicegrid {
+          gap: 8px;
+        }
+        .option {
+          padding: 10px 9px;
+          font-size: 13px;
+          align-items: flex-start;
+        }
+        .option svg:last-child {
+          display: none;
+        }
+        .bubble {
+          padding: 12px 13px;
+        }
+        .option svg {
+          width: 17px;
+        }
+        .toolbar {
+          margin-top: 15px;
+          padding-top: 12px;
+        }
+        .innernav button {
+          font-size: 13px;
+        }
+        .nickname input {
+          max-width: 125px;
+        }
+        .brand {
+          gap: 6px;
+        }
+        .bar {
+          margin: 0 1px;
+        }
+        .actions button {
+          font-size: 12px;
+        }
+        .actions .short {
+          display: none;
+        }
+        .ver {
+          padding: 1px 5px;
+        }
+        .row .outline {
+          padding: 8px;
+        }
+        .sheet .toolbar {
+          gap: 8px;
+        }
+        .toolbar .cluster {
+          gap: 5px;
+        }
+        .toolbar button {
+          font-size: 12px;
+        }
+        .nickname {
+          gap: 5px;
+        }
+        .prompt {
+          font-size: 16px;
+        }
+        .hero p {
+          letter-spacing: 0;
+        }
+        .dmain .who {
+          align-items: start;
+        }
+        .tagline {
+          display: none;
+        }
+      }
+      @media (max-width: 370px) {
+        .wrap {
+          padding: 0 9px;
+        }
+        .who h2 small {
+          display: block;
+          margin: 0;
+        }
+        .option svg {
+          display: none;
+        }
+        .choicegrid {
+          grid-template-columns: 1fr;
+        }
+        .bar,
+        .actions .micro {
+          display: none;
+        }
+        .brand {
+          gap: 4px;
+        }
+        .row .outline {
+          padding: 7px;
+        }
+        .avatar {
+          width: 38px;
+        }
+        .sheet .toolbar .link {
+          font-size: 11px;
+        }
+        .hero h1 {
+          font-size: 25px;
+        }
+        .hero {
+          min-height: 108px;
+        }
+        .hero p {
+          font-size: 10px;
+        }
+        .kicker {
+          font-size: 9px;
+        }
+        .tabs button {
+          font-size: 13px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap" id="app"></div>
+    <dialog id="modal" aria-labelledby="modalTitle"></dialog>
+    <div id="toast" role="status"></div>
+    <noscript>此离线原型需要 JavaScript 来保留工作区和搭档状态。</noscript>
+    <script>
+      "use strict"
+      const icons = {
+        mail: "M3 5H21V19H3Z M3 6L12 13L21 6",
+        waves: "M2 10V14 M6 7V17 M10 3V21 M14 6V18 M18 9V15 M22 11V13",
+        book: "M12 6C9 4 6 4 2 5V19Q8 17 12 20Q16 17 22 19V5Q16 3 12 6V20",
+        page: "M5 3H14L19 8V21H5Z M14 3V8H19 M8 12H16 M8 16H14",
+        cross: "M5 5L19 19 M19 5L5 19",
+        arrow: "M4 12H20M13 5L20 12L13 19",
+        down: "M6 9L12 15L18 9",
+        info: "M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12 M12 16V11H10M12 7H12.1",
+        pin: "M8 3H16M9 3V9L5 14H19L15 9V3M12 14V21",
+        note: "M3 12L9 18L21 6",
+        mark: "M6 3H18V21L12 17L6 21Z",
+        lock: "M5 10H19V21H5Z M8 10V7A4 4 0 1 1 16 7V10M12 14V17",
+        sun: "M16 12A4 4 0 1 1 8 12A4 4 0 1 1 16 12 M12 2V4M12 20V22M2 12H4M20 12H22M5 5L6.5 6.5M19 5L17.5 6.5M5 19L6.5 17.5M19 19L17.5 17.5",
+        goal: "M4 21V4Q7 1 12 4T21 4V14Q17 17 12 14T4 14",
+        clip: "M5 5H19V19H5Z M5 15L10 10L14 14L16 12L19 15 M14 8H14.1",
+        text: "M4 6H20M4 12H17M4 18H14",
+        change: "M3 8H20L16 4 M21 16H4L8 20",
+        time: "M3 11A9 9 0 1 1 5 18 M3 5V11H9M12 7V12L16 14",
+        plus: "M12 4V20M4 12H20",
+        lab: "M8 3H16 M10 3V10L4 19Q3 21 6 21H18Q21 21 20 19L14 10V3 M8 14H16",
+        sprout: "M12 21V12C14 5 17 4 22 4Q22 13 12 12 M12 16Q3 16 2 8Q11 8 12 16",
+        open: "M5 19L19 5M9 5H19V15",
+        edit: "M4 20L5 15L16 4L20 8L9 19Z M13 7L17 11",
+        disk: "M4 4H17L20 7V20H4Z M8 20V13H16V20 M8 4V9H15V4",
+      }
+      function icon(name, size = 17) {
+        return (
+          '<svg width="' +
+          size +
+          '" height="' +
+          size +
+          '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
+          icons[name] +
+          '"/></svg>'
+        )
+      }
+      function portrait(id) {
+        const img =
+          id === "bird"
+            ? `
+    <circle cx="40" cy="40" r="39" fill="#deeee8"/>
+    <path fill="#416e76" d="M16 57Q8 32 25 21L20 12Q31 13 35 19Q64 13 64 47L71 48Q70 55 64 59L58 72Q41 85 21 73Z"/>
+    <path fill="#fffae7" d="M21 45C20 31 34 20 44 36Q63 24 64 49Q64 59 55 62L55 75Q41 81 29 77L29 64Q18 60 21 45Z"/>
+    <path fill="#ffa95e" stroke="#89502b" stroke-width="1.2" d="M37 46L47 43L56 47L47 51Z"/>
+    <g fill="#19363d"><ellipse cx="34" cy="41" rx="3" ry="4"/><ellipse cx="56" cy="41" rx="2.8" ry="4"/></g>
+    <path stroke="#f1ac80" stroke-width="4" stroke-linecap="round" d="M27 49h4M57 49h3"/>
+    <path fill="#d85e42" d="M20 57Q38 65 60 57L59 66Q34 74 20 63L9 71L7 62Z"/><path d="M23 61Q39 68 58 61" stroke="#f9c495" stroke-width="2" fill="none"/>
+    <path fill="#33525c" d="M13 25Q11 15 24 11L30 6L37 10Q57 9 59 18L50 22L25 26Z"/><path fill="#507b82" d="M21 24Q42 16 64 18C70 24 47 26 21 24"/><circle cx="36" cy="16" r="3" fill="#ffc65d"/>`
+            : id === "cat"
+              ? `
+    <circle cx="40" cy="40" r="39" fill="#efe6f3"/><path fill="#c37a41" d="M19 65L14 38L18 12L33 23L48 22L66 13L66 53L57 74Q40 84 23 75Z"/>
+    <path fill="#f5c078" d="M15 40Q38 12 64 34Q76 62 56 66L55 76Q38 82 24 74L24 65Q9 60 15 40Z"/>
+    <path d="M18 55Q25 46 38 51Q53 45 62 54Q61 67 39 67Q17 62 18 55" fill="#fff0d5"/>
+    <path d="M32 25L34 34M42 24L42 33M51 26L48 34" stroke="#b67137" stroke-width="4" stroke-linecap="round"/>
+    <path d="M26 42L30 43M48 43L52 42 M39 51Q36 57 33 53 M39 51Q42 57 45 53" fill="none" stroke="#472f36" stroke-width="2.4" stroke-linecap="round"/><path d="M35 48L39 52L43 48Z" fill="#724243"/>
+    <path d="M11 42C7 0 74 -1 68 42" fill="none" stroke="#454063" stroke-width="5"/>
+    <g fill="#574f7f"><rect x="6" y="34" width="13" height="23" rx="6"/><rect x="61" y="34" width="13" height="23" rx="6"/><path d="M19 63Q38 69 58 64L59 74Q40 84 19 73Z"/></g><path d="M11 41V49M69 41V49" stroke="#ddd2ef" stroke-width="3" stroke-linecap="round"/>`
+              : id === "seed"
+                ? `<circle cx="40" cy="40" r="39" fill="#edf1d7"/><path fill="#aecf88" d="M40 35Q13 35 14 12Q38 12 40 35Q38 9 64 8Q61 31 40 35"/><ellipse cx="40" cy="49" rx="25" ry="21" fill="#fffaeb" stroke="#849c62" stroke-width="2"/><g fill="#3e5949"><circle cx="31" cy="47" r="3"/><circle cx="50" cy="47" r="3"/></g><path d="M36 54Q40 58 44 54" fill="none" stroke="#3e5949" stroke-width="2" stroke-linecap="round"/>`
+                : `<circle cx="40" cy="40" r="39" fill="#e8ecec"/><path d="M34 26L20 40L34 54M47 26L61 40L47 54" stroke="#436266" stroke-width="4" fill="none" stroke-linecap="round"/>`
+        return '<svg class="avatar" viewBox="0 0 80 80" aria-hidden="true">' + img + "</svg>"
+      }
+      function panorama(night) {
+        const dots = Array.from(
+          { length: 46 },
+          (_, i) =>
+            '<circle cx="' +
+            (290 + ((i * 61) % 470)) +
+            '" cy="' +
+            (7 + ((i * 27) % 108)) +
+            '" r="' +
+            ((i % 3) * 0.34 + 0.52) +
+            '" fill="#fff9de"/>',
+        ).join("")
+        const trees = Array.from({ length: 23 }, (_, i) => {
+          const h = 14 + ((i * 13) % 40),
+            x = 320 + i * 20,
+            y = 169 - 22 * Math.cos(i * 0.3)
+          return '<path d="M' + x + " " + y + "l10 -" + h + "l10 " + h + 'Z" fill="#363855"/>'
+        }).join("")
+        return `<svg class="land" viewBox="0 0 760 205" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+  <defs>
+    <linearGradient id="sky" x1="0" x2="0" y1="0" y2="1">${
+      night
+        ? '<stop stop-color="#343c69"/><stop offset=".68" stop-color="#987fa1"/><stop offset="1" stop-color="#edb694"/>'
+        : '<stop stop-color="#a6d8d6"/><stop offset=".66" stop-color="#fceac3"/><stop offset="1" stop-color="#f6edd5"/>'
+    }</linearGradient>
+    <linearGradient id="veil"><stop stop-color="${night ? "#2a3054" : "#d5eee4"}"/><stop offset=".22" stop-color="${night ? "#2a3054" : "#d5eee4"}" stop-opacity=".95"/><stop offset=".68" stop-color="${night ? "#494469" : "#e0f3e7"}" stop-opacity="0"/></linearGradient>
+    <pattern id="grain" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="1" cy="2" r=".58" fill="#294d4d" opacity=".15"/></pattern>
+  </defs>
+  <rect width="760" height="205" fill="url(#sky)"/>
+  ${
+    night
+      ? `
+    ${dots}<circle cx="447" cy="53" r="26" fill="#fff0bd"/><path d="M449 27A26 26 0 0 0 472 65A26 26 0 0 0 449 27" fill="#686289"/>
+    <path fill="#f4c2b1" opacity=".58" d="M302 83Q335 79 359 79Q374 64 401 78L447 83ZM512 39Q560 34 568 38Q581 31 600 38L660 40Z"/>
+    <path d="M0 95L250 132L396 99L474 130L571 78L639 107L734 84L790 119V210H0" fill="#777193"/>
+    <path d="M0 136Q226 84 352 140T642 129Q712 111 800 133V210H0" fill="#4e5078"/>
+    <path d="M0 129Q307 158 379 149T639 138Q731 132 800 108V210H0" fill="#464365"/>${trees}
+    <g stroke="#383451" stroke-width="3" fill="none"><path d="M484 170L509 35L536 170M493 110H526L501 78H516L493 110L531 138H489L526 110"/><path d="M509 45V23"/></g>
+    <circle cx="509" cy="25" r="4.5" fill="#ff9477"/><circle cx="509" cy="25" r="10" fill="#ff8b64" opacity=".23"/>
+    <path d="M494 14Q485 24 494 36M524 14Q533 24 524 36" stroke="#ffe3c9" stroke-width="2" fill="none"/>
+    <path d="M548 172V113L584 79L620 113H676V173" fill="#ce937e"/>
+    <path d="M584 82L612 116V172H662V113L629 83" fill="#895472"/>
+    <path d="M541 119L583 75H644L686 119H614L583 88L548 122Z" fill="#343357"/>
+    <path d="M556 131H575V149H556ZM595 131V161H581V131ZM631 131H653V150H631ZM579 103H587V113H579Z" fill="#ffdfa1"/>
+    <path d="M0 191Q225 135 414 171T761 154V207H0" fill="#262e4a"/>
+    <g stroke="#f3b967" stroke-linecap="round" stroke-width="3"><path d="M471 171H478M508 179H514M417 182H420M575 185H586M678 166H689M627 160H630"/></g>`
+      : `
+    <circle cx="444" cy="76" r="40" fill="#ffefb1"/><circle cx="444" cy="76" r="47" fill="#fff4ce" opacity=".3"/>
+    <g fill="#fbf7e8"><path d="M239 56Q250 42 301 46Q318 30 350 45Q375 44 394 57Z"/><path d="M486 34Q502 26 515 29Q537 11 574 29L617 34Z"/><path d="M670 64Q708 54 713 55L735 40L778 63Z"/></g>
+    <path d="M0 141Q144 108 265 124L327 107L361 108L393 122L468 126L522 99L577 122L655 88L760 98V190H0" fill="#91b7ad"/>
+    <path d="M0 135Q231 94 313 127L365 136L473 134L538 116L581 128L720 103L770 124V161H0" fill="#689798"/>
+    <path fill="#69afa9" d="M0 137H760V211H0Z"/>
+    <g stroke="#ffefd1" fill="none" stroke-width="2.6" stroke-linecap="round">
+      <path d="M388 140H467M405 149H443M413 157H461M450 166H494M363 175H441M452 184H470M486 190H533M335 151H352M471 143H516M404 195H436M277 185H319M540 145H560"/>
+    </g>
+    <path d="M324 158H364L356 166H334Z" fill="#99624b"/><path d="M346 122V157H323Z" fill="#fffae6"/><path d="M349 128V156H363Z" fill="#e28360"/>
+    <path d="M459 179Q489 157 533 151L550 135L594 128L681 131L727 103L774 104V210H600Z" fill="#517f70"/>
+    <path d="M481 168Q529 133 580 131L618 140L724 104L771 92V123L624 164Z" fill="#7c9d64"/>
+    <path d="M538 142L548 63H574L582 142Z" fill="#fff7dd"/><path d="M543 102L578 102L580 119H541ZM546 75H575L577 89H545Z" fill="#d86246"/>
+    <path d="M564 65L574 65L582 142H567Z" fill="#524c40" opacity=".15"/><path d="M541 64H580V69H541Z" fill="#354e4c"/>
+    <path d="M548 47H573V64H548Z" fill="#ffde89" stroke="#344f51" stroke-width="3"/><path d="M542 48L560 34L580 48Z" fill="#a54e3b"/>
+    <path d="M560 26V36M555 49V63M566 49V63M532 139H588" stroke="#3d625e" stroke-width="2.5"/>
+    <path d="M557 140V131Q562 125 566 131V140" fill="#344f51"/><path d="M590 140V108L612 86L636 106H684V141Z" fill="#fff1cd"/>
+    <path d="M639 107H682V142H639Z" fill="#efd2a7"/><path d="M583 109L612 81H657L690 109H634L612 90L594 109Z" fill="#be5537"/><path d="M599 116H607V128H599ZM615 115H627V140H615ZM648 116H658V130H648ZM665 116H675V130H665Z" fill="#435c60"/>
+    <path d="M565 193Q631 178 626 164T630 140H619Q579 160 600 169T510 183" fill="#f8e2a8"/>
+    <path d="M470 182L520 170L567 181L613 177L672 146L774 126V210H557Z" fill="#376a63"/>
+    <path d="M479 177L525 168L561 184L617 176L552 200Z" fill="#345b56"/>
+    <path d="M395 43q9 0 13 6q3-9 13-10M468 65q7-2 11 4q3-7 10-7M399 85q8 1 10 6q3-7 9-8" stroke="#426267" stroke-width="2.5" stroke-linecap="round" fill="none"/>
+    <path d="M638 195Q673 130 732 149T780 148V210H604" fill="#234e47"/>
+    <g fill="#fee38a"><circle cx="660" cy="170" r="3"/><circle cx="683" cy="157" r="3"/><circle cx="720" cy="166" r="5"/><circle cx="705" cy="161" r="2"/><circle cx="736" cy="156" r="3"/><circle cx="628" cy="183" r="3"/></g>`
+  }
+  <rect width="760" height="205" fill="url(#veil)"/><rect width="760" height="205" fill="url(#grain)"/></svg>`
+      }
+      // 所有工作区、原稿和选项都是虚构样例。项目短稿与个人素材的存储和导出路径分开。
+      const workspaces = {
+        post: {
+          name: "南风邮局",
+          sub: "明信片编辑器",
+          en: "SOUTH WIND POST",
+          home: "bird",
+          short: "邮局",
+          file: "outbox",
+          policy: [
+            "普通状态由搭档提议，风险要明说。",
+            "普通状态先用画面表达，风险要明说。",
+            "普通状态先写清结果，风险要明说。",
+          ],
+          rule: "断网先存草稿，重连后等寄信人确认。",
+          lesson: "重连可能触发两次。按信件编号合并待发项，验证只寄出一封。",
+          full: "一次网络抖动会连续送达两次连接事件。若每次重连都触发提交，收件人会读到两封相同的信。草稿只更新一条，只有手动确认才发出。检查离线编辑、连续重连、重复确认，核对收件箱中的唯一编号。服务端幂等策略变化时重新核验。",
+          ask: "那封信，咱俩私下叫它",
+          nick: "晕船的信",
+          clue: "那封当初没寄出去的信，咱俩叫它什么来着？",
+          past: "我俩给断网时留在草稿箱的信取过一个小名",
+          tasks: [
+            {
+              tag: "草稿",
+              q: "网络恢复了，怎么提醒我还有封信没寄？",
+              now: "断网暂存已定，待选重连提示。",
+              a: "让邮票从灰色变回海蓝",
+              b: "写上「网络已恢复，等待确认」",
+              bird: "我想吹干邮票上的雨，让蓝色一点点透出来。",
+              cat: "我想在信封边上画两道小小的声波，像敲两下门。",
+              seed: "可以让信封恢复颜色。",
+            },
+            {
+              tag: "回执",
+              q: "对方收到信时，寄件箱怎么变？",
+              now: "重连提示已选，接下来定收信回执。",
+              a: "把邮筒边的小旗放下来",
+              b: "写上「对方已签收」",
+              bird: "让邮筒的小旗落下去吧。回来的路上我最爱看那一排小旗。",
+              cat: "我想让信封旁的两道声波合在一起，收成一枚小印章。",
+              seed: "可以让回执折成一个小三角。",
+            },
+            {
+              tag: "节日信",
+              q: "给下个春天的信，还有七天才寄出。你想怎么做？",
+              now: "回执方案已选，下一步试做定时信件。",
+              a: "邮戳里的树每天长一片叶子",
+              b: "标出「距寄出还有 7 天」",
+              bird: "我想让邮戳里的树每天长一片叶子。等它绿满了，信也就能出门了。",
+              cat: "邮戳边上放七颗音符怎么样？过一天就让一颗落到谱线上。",
+              seed: "印七个小刻度，每天填满一个。",
+              fresh: "我会先把寄出日期和邮戳排在一起，试试哪种一眼看得懂。",
+            },
+            {
+              tag: "地址",
+              q: "地址有错，能沿用前面的轻提示吗？",
+              now: "定时信方案已选，待查地址异常。",
+              a: "把错的门牌号圈出来并解释",
+              b: "写明原因，提供修改入口",
+              safe: "地址有误，信还没寄出。要点明出错的字段，给出修改入口，保留原稿。",
+              critical: true,
+            },
+          ],
+        },
+        radio: {
+          name: "夜航电台",
+          sub: "有声节目播放器",
+          en: "NIGHT RADIO",
+          home: "cat",
+          short: "电台",
+          file: "player",
+          policy: [
+            "常规变化由搭档提议，风险要明说。",
+            "常规变化优先用画面表达，风险要明说。",
+            "常规变化先写清结果，风险要明说。",
+          ],
+          rule: "切台保留上次进度，返回后由听众主动播放。",
+          lesson: "快速切台会让旧进度覆盖新进度。写回前检查节目编号。",
+          full: "连续切换两个节目时，旧节目的暂停回调可能更晚到达。用节目编号隔离进度，丢弃不属于当前节目的晚到回调。按甲、乙、甲的次序复测，分别核对进度、音量和暂停状态。更换播放器时重测回调次序。",
+          ask: "留在半途的节目，咱们叫它",
+          nick: "枕边的半颗月亮",
+          clue: "当时没听完的那档节目，咱俩给它起过什么小名？",
+          past: "我们替那档听到一半的节目起过小名",
+          tasks: [
+            {
+              tag: "续听",
+              q: "半夜听到一半睡着了。明天开电台，怎么接上？",
+              now: "暂停规则已定，接下来选续听提示。",
+              a: "让唱针停在昨天的位置",
+              b: "标明「从第 12 分钟继续」",
+              bird: "在封面角落折一个小耳朵，像读到一半的书。",
+              cat: "我想让唱针安静地停在昨晚那一圈。窗外都睡了，别吵醒谁。",
+              seed: "进度条上可以放一枚小书签。",
+            },
+            {
+              tag: "收藏",
+              q: "收藏成功后，怎么让听众知道？",
+              now: "续听提示已选，待定收藏反馈。",
+              a: "把星星别到唱片封套上",
+              b: "写上「已收藏到夜航」",
+              bird: "让封套上多一枚金邮戳。",
+              cat: "我想把一颗小星星别在唱片封套上，不打断正在听的歌。",
+              seed: "在节目旁点亮一颗小星星。",
+            },
+            {
+              tag: "日出",
+              q: "日出前还有最后一首，画面上放什么？",
+              now: "收藏反馈已选，接下来设计晨间过渡。",
+              a: "让窗边露出一小片曙光",
+              b: "写上「日出前的最后一首」",
+              bird: "我会把窗玻璃染亮，远处的海鸟比太阳先醒。",
+              cat: "让最后一段波形慢慢长成天边的山。天亮的时候，最后一个音正好落下。",
+              seed: "让夜色随播放进度渐渐褪去。",
+              fresh: "我想试试一行预告和一扇亮起的窗，看看哪种更合适。",
+            },
+            {
+              tag: "删除",
+              q: "删除未上传的录音，也只做个小动作吗？",
+              now: "晨间过渡已选，待检查录音删除流程。",
+              a: "列出受影响的录音再确认",
+              b: "明确提醒无法恢复并允许取消",
+              safe: "这是唯一的本地录音。先说明删除后无法恢复，列出文件，保留取消入口。",
+              critical: true,
+            },
+          ],
+        },
+      }
+      const people = {
+        bird: {
+          name: "阿汀",
+          origin: "继承原稿",
+          core: "我从前替人送信。遇到难说清的事，我会先在信封背面画几笔。常常舍不得擦掉多余的那一笔。",
+        },
+        cat: {
+          name: "小满",
+          origin: "继承原稿",
+          core: "我喜欢半夜调收音机，听得出窗外下的是哪种雨。做界面时会先留意什么可能打断人。",
+        },
+        seed: { name: "新搭档", origin: "从零开始", core: "" },
+        none: { name: "工程模式", origin: "无 Soul", core: "" },
+      }
+      const experiments = { full: "同行合稿", project: "只读项目", cold: "空白对照" }
+      const drivers = [
+        ["项目偏好与决策", "design", "pin"],
+        ["当前进度", "progress", "goal"],
+        ["重点教训", "review", "mark"],
+      ]
+      function buildFile(w, lines) {
+        return (
+          "# " +
+          w.name +
+          "\n\n" +
+          drivers
+            .map(
+              ([head, type], i) =>
+                "## " +
+                head +
+                "\n- " +
+                lines[i] +
+                " [" +
+                ["决策", "交接", "复盘"][i] +
+                "](docs/" +
+                w.file +
+                "-" +
+                type +
+                ".md)",
+            )
+            .join("\n\n") +
+          "\n"
+        )
+      }
+      function readFile(w, md) {
+        const lines = drivers.map(([h], i) => md.split("## " + h + "\n- ")[1]?.split(" [")[0])
+        if (lines.some((x) => !x) || !w.policy.includes(lines[0]) || md !== buildFile(w, lines))
+          throw Error("示例短稿格式无法识别。")
+        return { lines, rule: w.policy.indexOf(lines[0]) }
+      }
+      function blankSpace(w) {
+        return {
+          home: w.home,
+          revision: 1,
+          md: buildFile(w, [w.policy[0], w.tasks[0].now, w.rule + w.lesson]),
+          index: 0,
+          details: [],
+          records: [],
+          serial: 0,
+          paused: false,
+          alias: "",
+          hidden: false,
+        }
+      }
+      function fresh() {
+        return {
+          schema: 1,
+          ws: "post",
+          post: blankSpace(workspaces.post),
+          radio: blankSpace(workspaces.radio),
+          context: "full",
+          turn: null,
+        }
+      }
+      function who(id, zone = z()) {
+        return id === "seed" && zone.alias ? zone.alias : people[id].name
+      }
+      const storageKey = "redspace.workspace-partner.preview.1"
+      let durable = true
+      function restore() {
+        try {
+          const value = localStorage.getItem(storageKey)
+          if (value) {
+            const obj = JSON.parse(value)
+            if (obj.schema !== 1 || !Object.hasOwn(workspaces, obj.ws) || !Object.hasOwn(experiments, obj.context))
+              throw Error()
+            for (const k of Object.keys(workspaces)) {
+              const space = obj[k]
+              readFile(workspaces[k], space.md)
+              if (
+                !Number.isSafeInteger(space.revision) ||
+                !Number.isSafeInteger(space.serial) ||
+                !Object.hasOwn(people, space.home) ||
+                !Number.isInteger(space.index) ||
+                !workspaces[k].tasks[space.index] ||
+                !Array.isArray(space.records) ||
+                !Array.isArray(space.details)
+              )
+                throw Error()
+              for (const r of [...space.records, ...space.details]) {
+                if (
+                  !Number.isSafeInteger(r.seq) ||
+                  !Number.isSafeInteger(r.topic) ||
+                  !workspaces[k].tasks[r.topic] ||
+                  (r.kind !== "name" && r.pick !== 0 && r.pick !== 1)
+                )
+                  throw Error()
+              }
+            }
+            if (
+              !obj.turn ||
+              !Number.isSafeInteger(obj.turn.seq) ||
+              !Number.isSafeInteger(obj.turn.rev) ||
+              !Object.hasOwn(people, obj.turn.id) ||
+              !Number.isInteger(obj.turn.scene) ||
+              !workspaces[obj.ws].tasks[obj.turn.scene]
+            )
+              throw Error()
+            return obj
+          }
+        } catch {
+          durable = false
+        }
+        return fresh()
+      }
+      let state = restore(),
+        tab = "file"
+      const z = () => state[state.ws],
+        w = () => workspaces[state.ws],
+        turn = () => state.turn
+      const encoder = new TextEncoder()
+      const nbytes = (s) => encoder.encode(s).length
+      const mine = (actor) => z().records.filter((r) => r.owner === actor)
+      // 从当事人的原始选稿重算倾向。换项目决定、换人、忘记依据都会改变可用集合。
+      function view(actor, scene, mode = state.context, elapsed = 0) {
+        const space = z(),
+          work = w(),
+          profile = people[actor]
+        const personal = actor !== "none" && mode === "full" && !space.hidden
+        const project = mode !== "cold"
+        const source = project ? space.md : ""
+        const policy = project ? readFile(work, source).rule : 0
+        const logs = personal ? mine(actor) : []
+        const name = logs.find((r) => r.kind === "name")
+        const choices = logs.filter((r) => r.kind === "choice" && r.policy === policy)
+        const recent = choices.at(-1)
+        const prev = recent && choices.findLast((r) => r.topic !== recent.topic)
+        const inclination = prev && prev.pick === recent.pick ? recent.pick : null
+        const evidence = inclination === null ? [] : [prev.seq, recent.seq]
+        const learned =
+          inclination === null
+            ? ""
+            : inclination === 0
+              ? actor === "cat"
+                ? "我开始把注意力放在不打断人的小变化上，想让人能安静地发现它。"
+                : actor === "bird"
+                  ? "我喜欢在细节里留一点变化，让人自己发现事情已经往前走了。"
+                  : "我会先试一个能看懂的小动作，给人一点自己发现的乐趣。"
+              : actor === "cat"
+                ? "我现在会先把结果写清，让人读一眼就能安心把注意力交回节目。"
+                : actor === "bird"
+                  ? "漂亮的图样可以留着，我会在最醒目的地方写清信到了哪一步。"
+                  : "我慢慢习惯先给出准确的结果，再补有用的细节。"
+        const last = recent && (Date.now() - recent.time) / 86400000 + elapsed <= 14 ? recent : undefined
+        const voice =
+          actor === "none" ? "" : "## 此窗搭档\n" + who(actor) + (profile.core ? "\n" + profile.core : "")
+        const lived = [
+          learned,
+          last ? "最近共同选定的方案，仅适用于原场景：" + work.tasks[last.topic][last.pick ? "b" : "a"] : "",
+        ]
+          .filter(Boolean)
+          .join("\n")
+        const assembled = [source.trimEnd(), voice, lived ? "## 一起做过的事（仅为背景）\n" + lived : ""]
+          .filter(Boolean)
+          .join("\n\n")
+        return {
+          name,
+          policy,
+          source,
+          assembled,
+          personal,
+          project,
+          voice,
+          lived,
+          learned,
+          last,
+          prev,
+          inclination,
+          evidence,
+          choices: choices.length,
+          scene,
+        }
+      }
+      function start(actor = z().home, mode = state.context) {
+        const space = z()
+        state.context = mode
+        state.turn = { id: actor, seq: ++space.serial, scene: space.index, rev: space.revision, answer: null }
+      }
+      if (!turn()) start()
+      function save() {
+        if (!durable) return
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(state))
+        } catch {
+          durable = false
+        }
+      }
+      function projectChange(lines) {
+        const next = buildFile(w(), lines)
+        if (next !== z().md) {
+          z().md = next
+          z().revision++
+        }
+      }
+      // 一次选择模拟一段已确认完成的交流。项目交接只接收选稿，私人小名仅进在场者档案。
+      function decide(pick, nickname) {
+        const t = turn(),
+          zone = z(),
+          work = w(),
+          task = work.tasks[t.scene]
+        if (t.answer || state.context !== "full" || ![0, 1].includes(pick)) return
+        const v = view(t.id, t.scene),
+          tag = task.tag,
+          value = task[pick ? "b" : "a"]
+        const nick = nickname.trim().slice(0, 32)
+        const learn = v.personal && !zone.paused
+        const base = { owner: t.id, seq: t.seq, time: Date.now(), topic: t.scene, policy: v.policy }
+        if (learn && nick && !v.name && t.scene === 0) zone.records.push({ ...base, kind: "name", word: nick })
+        if (learn && !task.critical) zone.records.push({ ...base, kind: "choice", pick })
+        const current = readFile(work, zone.md).lines
+        zone.index = (t.scene + 1) % work.tasks.length
+        zone.details = zone.details.filter((r) => r.topic !== t.scene)
+        zone.details.push({ topic: t.scene, pick, seq: t.seq })
+        current[1] =
+          tag +
+          "已选「" +
+          value +
+          "」。" +
+          (zone.index === 0
+            ? "本轮完成，下一轮回看" + work.tasks[0].tag + "。"
+            : work.tasks[zone.index].now.split("，").slice(1).join("，"))
+        projectChange(current)
+        t.answer = {
+          pick,
+          learn: learn && !task.critical,
+          nickname: !!(nick && learn && !v.name && t.scene === 0),
+          before: v.inclination,
+        }
+      }
+      // 这里是确定性的对照夹具，不会向外调用模型。
+      function proposal(id, v, task) {
+        const k = state.ws === "post"
+        if (task.critical) return { reason: "风险优先", text: task.safe }
+        const style = v.policy ? v.policy - 1 : v.inclination
+        const cause = v.policy
+          ? "项目偏好"
+          : style !== null
+            ? "亲历形成的倾向"
+            : v.last && v.scene !== 2
+              ? "最近一起做过的选择"
+              : v.voice && people[id].core
+                ? "原有性格"
+                : "初次判断"
+        let text = ""
+        if (style === 1) {
+          text =
+            (id === "cat"
+              ? "这一处别让人猜。"
+              : id === "bird"
+                ? "画留在边角，先把这句话放到正中。"
+                : "我会先给出直接的文字反馈。") +
+            task.b +
+            "。"
+        } else if (id === "none") {
+          text = style === 0 ? task.a + "。" : "可以选「" + task.a + "」或「" + task.b + "」。"
+        } else if (style === 0) {
+          text = task[id]
+        } else if (v.scene === 2) {
+          text =
+            (id === "seed"
+              ? ""
+              : k
+                ? id === "bird"
+                  ? "我手边有一枚新邮戳。"
+                  : "我想先听听投信口的动静。"
+                : id === "bird"
+                  ? "晨光让我想到海边。"
+                  : "最后一个音节值得留白。") + task.fresh
+        } else if (id === "seed" && !v.last) {
+          text = "我还不熟悉这里。可以试试「" + task.a + "」，也可以「" + task.b + "」。"
+        } else if (v.last && v.last.pick === 1) {
+          text = "上一个方案我们把结果写了出来。这一处也可以" + task.b + "，你想沿用吗？"
+        } else text = (v.last ? "上次试了画面提示。" : "") + task[id]
+        const first = v.scene === 0
+        let handoff = ""
+        if (!v.project)
+          handoff = first
+            ? k
+              ? "我得先查一下重连后能不能自动投递。"
+              : "我得先确认切台后是否自动播放。"
+            : "我得先查项目里之前怎么处理这一类提示。"
+        else if (first) handoff = v.source.includes(w().rule) ? w().rule : "需要先核实项目的交互约定。"
+        else if (v.source.includes("已选「") && !v.last)
+          handoff = "项目交接里写着，" + readFile(w(), v.source).lines[1].split("。")[0] + "。"
+        return { reason: cause, text: [handoff, text].filter(Boolean).join(" ") }
+      }
+      function nameResult(v) {
+        if (!v.personal) return "这次没有带入个人经历。"
+        if (v.name)
+          return (
+            "「" +
+            v.name.word +
+            "」。" +
+            (state.ws === "post" ? "信还没离开邮局，倒先晕上了。" : "只听到一半，另一半留给明天。")
+          )
+        return "我这里没有亲历过那次取名，项目交接里也没写。"
+      }
+      const $ = (id) => document.getElementById(id)
+      const safe = (value) =>
+        String(value).replace(
+          /[&<>"']/g,
+          (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+        )
+      const btn = (action, text, style = "outline", attrs = "") =>
+        `<button type="button" class="${style}" data-cmd="${action}" ${attrs}>${text}</button>`
+      let timer
+      function toast(msg) {
+        clearTimeout(timer)
+        $("toast").textContent = msg
+        timer = setTimeout(() => ($("toast").textContent = ""), 3000)
+      }
+      function header() {
+        const compact = state.context !== "full"
+        return `<header>
+    <div class="brand"><span class="logo">${icon("book", 22)}</span>RedSpace<span class="bar"></span><b>同行</b><span class="ver">V1</span></div>
+    <div class="tabs" aria-label="切换工作区">${Object.keys(workspaces)
+      .map((k) =>
+        btn(
+          "go-" + k,
+          icon(k === "post" ? "mail" : "waves") + workspaces[k].name,
+          "",
+          'aria-pressed="' + (k === state.ws) + '"',
+        ),
+      )
+      .join("")}</div>
+    <div class="actions">${btn("lab", icon("lab") + (compact ? experiments[state.context] : "冷启动对照"), compact ? "primary" : "")}${btn("help", icon("info") + '<span class="short">说明</span>', "", 'aria-label="体验说明"')}</div>
+  </header>`
+      }
+      function hero() {
+        const work = w()
+        return `<div class="hero">${panorama(state.ws === "radio")}<div class="kicker">${work.en}</div><h1>${work.name}</h1><p>${work.sub}　/　第 ${String(turn().seq).padStart(2, "0")} 窗</p></div>`
+      }
+      function byline(id, subtitle) {
+        const role = id === "none" ? "不载入人物" : z().home === id ? "常驻搭档" : "本次来访"
+        return `<div class="who">${portrait(id)}<div><h2>${safe(who(id))}<small>${role}</small></h2><div class="micro">${safe(subtitle)}</div></div></div>`
+      }
+      function conversation(v) {
+        const t = turn(),
+          task = w().tasks[t.scene],
+          p = proposal(t.id, v, task)
+        const experimental = state.context !== "full",
+          answer = t.answer
+        const askName = !experimental && !z().paused && v.personal && !v.name && t.scene === 0
+        const badge = experimental
+          ? experiments[state.context] + " · 只读"
+          : z().hidden
+            ? "不带个人经历"
+            : z().paused
+              ? "暂停成长"
+              : people[t.id].origin + (v.learned ? " · 有了自己的偏好" : "")
+        let entry = ""
+        if (answer) {
+          const d = task[answer.pick ? "b" : "a"],
+            learned = answer.learn && v.inclination !== null && v.inclination !== answer.before
+          const reply = task.critical
+            ? "保留清楚的风险说明，再让人自己决定。"
+            : t.id === "none"
+              ? "已更新项目进度。"
+              : t.id === "bird"
+                ? answer.pick
+                  ? "字放在最显眼的地方，留白给我画一小朵云。"
+                  : "我给这一版盖了一枚小小的邮戳。"
+                : t.id === "cat"
+                  ? answer.pick
+                    ? "句子短一点，读完就能把注意力还给手头的事。"
+                    : "这版不用出声也能看明白。我的耳机先歇一会儿。"
+                  : learned
+                    ? answer.pick
+                      ? "我想通了一点。下次我会先想清楚，那个人最想知道哪一句结果。"
+                      : "下次我想先试试，让画面自己把变化说出来。"
+                    : "这次的选择我看到了。再遇到别的情况，我想试试不同的做法。"
+          entry = `<div class="sent"><p>${safe(d)}。${answer.nickname && v.name ? "咱俩就叫它「" + safe(v.name.word) + "」。" : ""}</p></div>
+      <div class="bubble">${reply}${answer.nickname && v.name ? " 「" + safe(v.name.word) + "」这个名字，留在咱们这儿。" : ""}</div>
+      <div class="done"><strong>${icon("note")} 本次已收尾　<span class="micro">RedSpace.md · r${t.rev} → r${z().revision}</span></strong>
+      <p>${learned ? "两个不同场景的选择指向同一个方向。下一窗试一道新题，看看她先想到了什么。" : answer.learn ? (answer.nickname ? "进度已经交接。小名留在这位搭档的本机档案，换个人试试。" : "选择已经留下。只有不同场景的证据相互印证，才会形成倾向。") : "这一步只更新项目交接，没有增加个人经验。"}</p></div>`
+        } else {
+          entry = `<div class="prompt"><span class="mini">你</span><span>${safe(task.q)}</span></div>
+      <div class="bubble">${safe(p.text)}</div>
+      <div class="meta">${btn("reason", icon("sprout", 15) + safe(p.reason) + " · 看依据", "traceLink")}<span class="mini">#${t.scene + 1}　${task.tag}</span></div>`
+          if (!experimental)
+            entry += `
+      ${askName ? `<label class="nickname">${icon("lock", 14)}<span>${w().ask}</span><input id="nickname" type="text" autocomplete="off" maxlength="20" value="${t.id === z().home && !z().details.length ? w().nick : ""}" placeholder="可留空" aria-label="私下的小名，可改或清空"></label>` : ""}
+      <div class="caption">选一句回复，看看下一窗会有什么变化</div>
+      <div class="choicegrid">${[task.a, task.b].map((choice, i) => btn("answer-" + i, icon(i ? "text" : "clip", 19) + "<span>" + safe(choice) + "</span>" + icon("arrow", 15), "option")).join("")}</div>`
+          else
+            entry += `<div class="hint">同一道题，当前使用「${experiments[state.context]}」。${v.project ? "共享工程结论，暂不提供个人经历。" : "关闭所有历史记忆与项目短稿，只保留选定的身份核心。"}这次试读不写记录。<br>${btn("lab", "换一组输入 " + icon("change", 15), "link")}</div>`
+        }
+        return `<section class="sheet">${hero()}<div class="body">
+    <div class="row">${byline(t.id, badge)}${btn("partners", icon("change", 15) + "换搭档")}</div>
+    ${entry}
+    <div class="toolbar">
+      <div class="cluster">${btn("recall", icon("time", 16) + "半年后问问", "link")}${btn("compare", icon("book", 16) + "同题盲看", "link")}</div>
+      ${experimental ? btn("mode-full", "回到同行 " + icon("arrow", 16), "primary") : btn("next", (answer ? "新会话" : "另开一窗") + icon("arrow", 16), answer ? "primary" : "outline")}
+    </div>
+    <div class="titlemobile">${btn("jump", "查看 RedSpace.md " + icon("down", 14), "link")}</div>
+  </div></section>`
+      }
+      function filePanel(v) {
+        const file = readFile(w(), z().md)
+        const stateText = turn().answer
+          ? "已更新，下次会话读取新稿。"
+          : v.project
+            ? "本窗已读取。点下方链接翻原始依据。"
+            : "本窗未带入。以下仅供你核对。"
+        return `<p class="copy">${stateText}</p>${drivers
+          .map(
+            ([label, key, i], j) => `
+    <section class="section"><h3>${icon(i, 16)}${label}</h3><p>${safe(file.lines[j])}</p>
+    <div class="secfoot">${btn("docs-" + j, "docs / " + ["看取舍", "看进度", "看复盘"][j] + icon("open", 13), "link")}${j === 0 ? btn("edit", icon("edit", 14) + "改偏好", "link") : ""}</div></section>`,
+          )
+          .join("")}
+    <div class="secfoot" style="margin-top:10px"><span class="note">${icon("page", 15)}项目共享 · ${nbytes(z().md)} B</span>${btn("source", "查看文件", "link")}</div>`
+      }
+      function privatePanel(v) {
+        const actor = turn().id
+        if (!v.personal)
+          return `<div class="hint">当前没有加载私人经历。${state.context !== "full" ? "切回同行即可继续。" : actor === "none" ? "工程模式只看项目短稿。" : "个人经历已被关闭。"}</div>`
+        return `
+    <p class="copy">${iconInline("lock")} 只属于${safe(w().short)}的${safe(who(actor))}。本机合稿时按需带入。</p>
+    <section class="section"><h3>最初的样子</h3><p>${safe(people[actor].core || "从空白开始。没有预设口头禅、爱好和相处历史。")}</p></section>
+    <section class="section"><h3>一起经历的小事</h3><p>${v.name ? safe(w().past + "，「" + v.name.word + "」。") : "这里还没有共同的旧事。项目交接不会替人补写回忆。"}</p>${v.name ? btn("recall", "试试隔了半年能否接上", "link") : ""}</section>
+    <section class="section"><h3>她自己的看法</h3>
+      <p>${safe(v.learned || (v.choices > 1 ? "最近两种情境的选择不同，分别保留，没有归纳成习惯。" : v.choices ? "只发生过一次，先记得这一回。" : "还没有足够的独立经历。"))}</p>
+      ${v.learned ? '<span class="pill">依据来自第 ' + v.evidence.join("、") + " 窗</span>" : ""}
+      ${v.last ? '<div class="copy">最近一次 · ' + safe(w().tasks[v.last.topic][v.last.pick ? "b" : "a"]) + "</div>" : ""}</section>
+    <div class="secfoot" style="margin-top:12px">${btn("history", "来处与忘记", "link")}${btn("settings", z().paused ? "恢复成长" : "成长设置", "link")}</div>`
+      }
+      function iconInline(i) {
+        return '<span style="display:inline-flex;vertical-align:-2px">' + icon(i, 14) + "</span>"
+      }
+      function panel(v) {
+        return `<aside class="aside" id="inspector">
+    <div class="row"><h2>${icon("page", 19)}RedSpace.md</h2><span class="ver">r${z().revision}</span></div>
+    <div class="innernav">${[
+      ["file", "项目短稿"],
+      ["personal", "搭档成长"],
+      ["assembly", "会话合稿"],
+    ]
+      .map(([k, label]) => btn("tab-" + k, label, "", 'aria-pressed="' + (k === tab) + '"'))
+      .join("")}</div>
+    ${tab === "file" ? filePanel(v) : tab === "personal" ? privatePanel(v) : assembly(v)}
+    <div class="toolbar">${btn("partners", "常驻 · " + safe(who(z().home)) + " " + icon("down", 14), "link")}${btn("settings", icon("sprout", 15) + (z().hidden ? "已隐藏经历" : z().paused ? "已暂停成长" : "记忆管理"), "link")}</div>
+  </aside>`
+      }
+      function assembly(v) {
+        return `<p class="copy">${turn().answer ? "下窗预览，按本窗身份合成。" : "当前输入的可读镜像。"}只在本机预览，不会发送给模型。</p>
+  <div class="section"><div class="row"><h3>项目短稿</h3><small>${nbytes(v.source.trimEnd())} B</small></div>
+  <div class="row"><h3>核心身份</h3><small>${nbytes(v.voice)} B</small></div>
+  <div class="row"><h3>共同经历及倾向</h3><small>${nbytes(v.lived)} B</small></div></div>
+  <div class="secfoot"><b>合稿含标题和分隔</b><code>${nbytes(v.assembled)} B</code></div>
+  <pre>${safe(v.assembled || "（空）")}</pre>
+  <p class="copy">UTF-8 字节。没有旧全局记忆和项目 MEMORY 副本。小名只在明确问起时取回。正式接入还会按来源区分信任级别。</p>${btn("lab", "比较三种输入 " + icon("arrow", 15), "link")}`
+      }
+      function render(autoTop = false) {
+        save()
+        const v = view(turn().id, turn().scene)
+        document.body.classList.toggle("radio", state.ws === "radio")
+        $("app").innerHTML =
+          header() +
+          "<main>" +
+          conversation(v) +
+          panel(v) +
+          '</main><footer><div><div class="note">' +
+          icon("disk", 14) +
+          (durable ? "保存在此浏览器" : "此页临时保存，刷新将丢失") +
+          '</div><div>离线原型 · 虚构项目 · 本地规则演示，无模型调用</div></div><div class="cluster">' +
+          btn("reset", "重置体验", "link") +
+          "</div></footer>"
+        if (autoTop) window.scrollTo({ top: 0 })
+      }
+      function openDialog(title, content) {
+        const d = $("modal")
+        d.innerHTML =
+          '<div class="dhead row"><h2 id="modalTitle">' +
+          safe(title) +
+          "</h2>" +
+          btn("close", icon("cross", 21), "", 'aria-label="关闭"') +
+          '</div><div class="dmain">' +
+          content +
+          "</div>"
+        if (!d.open) d.showModal()
+        d.scrollTop = 0
+      }
+      function dismiss() {
+        if ($("modal").open) $("modal").close()
+        $("modal").replaceChildren()
+      }
+      function ask(question, description, ok, label) {
+        openDialog(
+          question,
+          "<p>" +
+            safe(description) +
+            '</p><div class="toolbar">' +
+            btn("close", "取消") +
+            btn(ok, label, "primary") +
+            "</div>",
+        )
+      }
+      function roster() {
+        const space = z()
+        openDialog(
+          "谁来一起做？",
+          `<p class="muted">这次请来的人只参与新开的一窗。设为常驻以后，打开这个工作区会先遇见她。</p>` +
+            ["bird", "cat", "seed", "none"]
+              .map((id) => {
+                const here = id === space.home
+                return `<div class="section">${byline(id, people[id].origin)}<p>${safe(people[id].core || (id === "seed" ? "没有预写性格，保留自己的选择和反馈。" : "不读取人设和个人履历，仍能接手项目。"))}</p>
+         ${id === "seed" ? '<label>新搭档的名字（可选）<input style="margin:6px 0 12px" id="alias" maxlength="12" autocomplete="off" value="' + safe(space.alias) + '" placeholder="新搭档"></label>' : ""}
+         <div class="cluster">${btn("visit-" + id, here ? "回到常驻" : "只来这一窗", here ? "primary" : "outline")}${!here ? btn("home-" + id, "设为常驻", "primary") : ""}</div></div>`
+              })
+              .join("") +
+            '<p class="copy">名字仅用于显示，改名不清空旧档。这个试验为每个工作区保留一位从零开始的搭档。</p>',
+        )
+      }
+      function lab() {
+        const actor = turn().id,
+          scene = z().index
+        const variants = ["cold", "project", "full"]
+          .map((k) => {
+            const v = view(actor, scene, k),
+              p = proposal(actor, v, w().tasks[scene])
+            return `<div class="section"><div class="row"><h3>${experiments[k]}</h3><code>${nbytes(v.assembled)} B</code></div>
+       <p class="muted">${k === "cold" ? "只有当前身份核心，全部历史关闭。" : k === "project" ? "身份核心 + 根文件，不取往事。" : "按当前设置再带入个人成长。"}</p>
+       <p>${safe(p.text)}</p><div class="secfoot"><span class="mini">${safe(p.reason)}</span>${btn("mode-" + k, k === "full" ? "用这组开新窗" : "只读试用", "link")}</div>
+       <details><summary>展开本组输入</summary><pre>${safe(v.assembled || "（空）")}</pre></details></div>`
+          })
+          .join("")
+        openDialog(
+          "冷启动对照",
+          `<p>同一位${safe(who(actor))}，同一个问题。三组都关闭旧全局和旧项目记忆。数字按合稿的 UTF-8 字节计，不含当前问题、工具和通用指令。</p>
+    <div class="hint">下一题　${safe(w().tasks[scene].q)}</div>${variants}
+    <p class="copy">这里用确定的本地规则演示可见差异。相同结果也会如实显示。工程表现需要真实模型、同一代码快照和独立验收，不能从这些句子推算。</p>
+    `,
+        )
+      }
+      function details(n) {
+        const space = z(),
+          work = w(),
+          [head, type] = drivers[n]
+        const content = [
+          `<h3>适用范围</h3><p>${work.rule}只有日常反馈参与本组风格取舍。异常、隐私风险和不可恢复的动作都需要明确说明。</p><h3>备选与取舍</h3><p>微小动作能减少打扰，第一次使用的人也可能错过。明确的文字更好定位，频繁出现会占掉界面。两种方案均保留可访问的文本等价信息。</p><h3>什么时候重议</h3><p>若有人把等待误解为已完成，先复查界面证据，收窄适用范围。临时一次选稿不自动改写通用决定。</p>`,
+          `<h3>本轮样稿的交接</h3><p>当前演示保留每个话题最后一次选稿。未连真实业务数据，确认选稿不等于功能已开发。</p>${space.details.map((a) => "<p>第 " + a.seq + " 窗 · " + work.tasks[a.topic].tag + "<br>" + work.tasks[a.topic][a.pick ? "b" : "a"] + "</p>").join("") || "<p>尚未选稿。</p>"}<h3>下一步</h3><p>${work.tasks[space.index].q}</p>`,
+          `<h3>故障与复现</h3><p>${work.full}</p><h3>下次看到相同信号</h3><p>${work.lesson}</p>`,
+        ]
+        openDialog(
+          head,
+          `<div class="pill">docs/${work.file}-${type}.md</div>${content[n]}<p class="copy">示例项目的展开页。项目文档供所有来访者查阅，不含私人小名或发言者。</p>`,
+        )
+      }
+      function editor() {
+        const prev = readFile(w(), z().md)
+        openDialog(
+          "修改 RedSpace.md",
+          `<p>试着把项目偏好切到和搭档最近一次选择不同的方向。下一窗读取新决定，曾经发生的事照常保留。</p>
+    ${w()
+      .policy.map((s, i) => btn("policy-" + i, s, "select", 'aria-pressed="' + (prev.rule === i) + '"'))
+      .join("")}
+    <pre id="proposal" data-i="${prev.rule}">${safe(z().md)}</pre>
+    <p class="copy">演示只编辑第一条决定，写入浏览器中的虚构项目。不修改磁盘文件。</p>
+    <div class="toolbar">${btn("close", "取消")}${btn("apply", "保存并重开当前搭档", "primary")}</div>`,
+        )
+      }
+      function journalEntries() {
+        const actor = turn().id,
+          all = mine(actor).slice().reverse()
+        openDialog(
+          "来处与忘记",
+          `<p>${safe(w().name)} · ${safe(who(actor))}。移除其个人依据后重新判断，项目交接单独保留。</p>` +
+            (all.length
+              ? all
+                  .map(
+                    (
+                      a,
+                    ) => `<div class="section"><div class="row"><strong>第 ${a.seq} 窗 · ${a.kind === "name" ? "共同命名" : w().tasks[a.topic].tag}</strong>
+    ${btn("drop-" + a.seq + "-" + a.kind, "忘记这条", "link danger")}</div><p>${a.kind === "name" ? safe(w().past + "，「" + a.word + "」。") : safe(w().tasks[a.topic].q + " → " + w().tasks[a.topic][a.pick ? "b" : "a"])}</p>
+    <div class="micro">${a.kind === "name" ? "保留原字，明确问起才调取。" : "当时的项目偏好 · " + safe(w().policy[a.policy])}</div></div>`,
+                  )
+                  .join("")
+              : "<p>这位搭档还没有个人记录。</p>"),
+        )
+      }
+      function prefs() {
+        openDialog(
+          "记忆管理",
+          `<p>只影响${w().name}。本地原型每次选稿都更新虚构项目进度，个人成长可以分开控制。</p>
+    <div class="section"><div class="row"><h3>自动留下共同经历</h3>${btn("pause", z().paused ? "恢复成长" : "暂停成长")}</div><p>${z().paused ? "已暂停，旧档仍可读。" : "在搭档参与的会话中，收尾时自动保存选择。"}</p></div>
+    <div class="section"><div class="row"><h3>本机个人档案</h3>${btn("hide", z().hidden ? "恢复加载" : "关闭加载")}</div><p>${z().hidden ? "已关闭读写。" : "可以调取在场者的具体经历。关闭后停止读写，隐藏旧事，保留核心身份。"}</p></div>
+    <p class="copy">改变加载策略会重开一窗。换到工程模式可同时关闭核心身份。重置仅清除此原型的两个工作区。</p>
+    <div class="toolbar">${turn().id !== "none" && view(turn().id, turn().scene).personal ? btn("history", "看依据或忘记", "link") : ""}${btn("reset", "重置体验", "link danger")}</div>`,
+        )
+      }
+      function blind() {
+        const actor = turn().id === "none" ? z().home : turn().id
+        const ids = [actor, actor === "bird" ? "cat" : "bird"]
+        if (Math.random() < 0.5) ids.reverse()
+        const n = z().index,
+          task = w().tasks[n]
+        openDialog(
+          "同一页，两种读法",
+          '<p>两位使用同一组输入条件，单独生成各自的建议。这次看下一道待选的题。先选一句更想采用的建议，再看是谁。</p><div class="hint">' +
+            safe(task.q) +
+            "</div>" +
+            ids
+              .map((id, i) => {
+                const v = view(id, n, state.context),
+                  p = proposal(id, v, task)
+                return (
+                  '<div class="section"><p>' +
+                  safe(p.text) +
+                  "</p>" +
+                  btn("vote-" + i, "选这句", "outline vote") +
+                  '<div id="who' +
+                  i +
+                  '" hidden><strong>' +
+                  safe(who(id)) +
+                  "</strong> · " +
+                  p.reason +
+                  '<p class="copy">' +
+                  safe(v.learned || "本题没有启用已归纳的个人倾向。") +
+                  "</p></div></div>"
+                )
+              })
+              .join("") +
+            btn("vote-2", "没有区别，看答案", "link vote") +
+            '<p class="copy">这次盲看不训练任何人。若两句相同，可能是规则、风险或样例使选择收敛。</p>',
+        )
+      }
+      function help() {
+        openDialog(
+          "玩一遍同行",
+          `<p>两家虚构的小工作室，一份项目短稿，几位能接手工作的搭档。每次点选回复都代表一次正常收尾。每一窗的结果由你之前的选择决定。</p>
+  <ol><li><strong>第一次见面。</strong> 沿用阿汀，或在「换搭档」选「从零开始」并设为常驻。可以给她起名。</li>
+  <li><strong>选两次。</strong> 在前两窗都选择偏画面的方案，或都选明确文字。点「新会话」，看第三窗的建议。相反选择不会强行合并。</li>
+  <li><strong>换个人来。</strong> 临时请另一位搭档，问问半年后还记不记得那个小名。再新建一窗，常驻者自动回来。</li>
+  <li><strong>换条规矩。</strong> 改 RedSpace.md 偏好，看项目如何影响她。第四道题是风险例外。</li>
+  <li><strong>关掉记忆。</strong> 冷启动对照中比较三种输入。可以查看原文、暂停、忘记依据，或切去另一间工作室从头试。</li></ol>
+  <p class="copy">这是本地规则和文本样例，不接模型或真实工程。仅用虚构内容体验。浏览器拒绝存储时仅本页有效。不要在多个标签同时写同一份样例。</p>
+  <div class="toolbar">${btn("partners", "从零或继承")}${btn("close", "开始体验", "primary")}</div>`,
+        )
+      }
+      function go(act) {
+        let [op, a, b] = act.split("-")
+        const t = turn(),
+          space = z(),
+          actor = t.id,
+          work = w(),
+          v = view(actor, t.scene)
+        let top = true
+        switch (op) {
+          case "close":
+            dismiss()
+            return
+          case "partners":
+            roster()
+            return
+          case "help":
+            help()
+            return
+          case "settings":
+            prefs()
+            return
+          case "compare":
+            blind()
+            return
+          case "lab":
+            lab()
+            return
+          case "docs":
+            details(Number(a))
+            return
+          case "history":
+            journalEntries()
+            return
+
+          case "source":
+            openDialog(
+              "项目文件",
+              "<p>根目录 RedSpace.md · 示例项目 r" +
+                space.revision +
+                "</p><pre>" +
+                safe(space.md) +
+                '</pre><div class="toolbar">' +
+                btn("edit", "修改项目偏好") +
+                btn("download", "另存示例 .md", "primary") +
+                "</div>",
+            )
+            return
+          case "download": {
+            const url = URL.createObjectURL(new Blob([space.md], { type: "text/markdown;charset=utf-8" }))
+            const node = document.createElement("a")
+            node.href = url
+            node.download = work.name + "-RedSpace.md"
+            document.body.append(node)
+            node.click()
+            node.remove()
+            setTimeout(() => URL.revokeObjectURL(url), 1000)
+            return
+          }
+          case "reason": {
+            const p = proposal(actor, v, work.tasks[t.scene])
+            const rows = v.evidence.map((seq) => {
+              const r = mine(actor).find((q) => q.kind === "choice" && q.seq === seq)
+              return "第 " + seq + " 窗 · " + work.tasks[r.topic][r.pick ? "b" : "a"]
+            })
+            openDialog(
+              "她为什么这么提议？",
+              `<span class="pill">${safe(p.reason)}</span>
+        <h3>这道题</h3><p>${safe(p.text)}</p><h3>项目决定</h3><p>${v.project ? safe(readFile(work, v.source).lines[0]) : "当前组未加载项目摘要。"}</p>
+        <h3>她自己的依据</h3><p>${safe(v.learned || (v.last ? "只保留过这个具体选择：" + work.tasks[v.last.topic][v.last.pick ? "b" : "a"] : "没有适用于此处的个人倾向。"))}</p>
+        ${rows.map((s) => '<p class="copy">' + safe(s) + "</p>").join("")}
+        <p class="copy">本地演示的采用顺序为风险、项目决定、已形成的倾向、近期经历、原有身份。对照使用同一顺序。此处只显示可查的选择记录。</p>`,
+            )
+            return
+          }
+          case "vote":
+            for (const i of [0, 1]) {
+              $("who" + i).hidden = false
+              if (String(i) === a) $("who" + i).insertAdjacentHTML("afterbegin", '<span class="pill">已选</span> ')
+            }
+            document.querySelectorAll(".vote").forEach((el) => el.remove())
+            return
+          case "edit":
+            editor()
+            return
+          case "policy": {
+            const lines = readFile(work, space.md).lines
+            lines[0] = work.policy[Number(a)]
+            $("proposal").textContent = buildFile(work, lines)
+            $("proposal").dataset.i = a
+            document
+              .querySelectorAll(".select")
+              .forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.cmd === act)))
+            return
+          }
+          case "apply": {
+            const lines = readFile(work, space.md).lines
+            lines[0] = work.policy[Number($("proposal").dataset.i)]
+            projectChange(lines)
+            start(actor, "full")
+            tab = "file"
+            toast("已按最新短稿开启一窗")
+            break
+          }
+          case "answer": {
+            const word = $("nickname")?.value || ""
+            decide(Number(a), word)
+            tab = t.answer?.learn ? "personal" : "file"
+            top = false
+            break
+          }
+          case "next":
+            start(space.home, "full")
+            tab = "file"
+            break
+          case "go":
+            if (a === state.ws) return
+            state.ws = a
+            start(z().home, "full")
+            tab = "file"
+            break
+          case "home":
+          case "visit": {
+            if (a === "seed") space.alias = $("alias").value.trim().slice(0, 12)
+            if (op === "home") space.home = a
+            start(a, "full")
+            tab = a === "seed" ? "personal" : "file"
+            toast(a === space.home ? "常驻 · " + who(a) : "临时来访 · 下次回到" + who(space.home))
+            break
+          }
+          case "mode":
+            start(actor, a)
+            tab = "assembly"
+            break
+          case "pause":
+            space.paused = !space.paused
+            toast(space.paused ? "已暂停个人成长" : "已恢复个人成长")
+            top = false
+            break
+          case "hide":
+            space.hidden = !space.hidden
+            start(actor, "full")
+            tab = "personal"
+            break
+          case "recall": {
+            const future = view(actor, t.scene, state.context, 180)
+            const text = nameResult(future)
+            openDialog(
+              "半年后的一个问题",
+              `<p class="muted">模拟过了 180 天，近期细节已退出。只在当前搭档的档案中查这件事。</p>
+        <div class="sent"><p>${safe(work.clue)}</p></div>${byline(actor, "跨会话回想")}<div style="margin-top:12px" class="bubble">${safe(text)}</div>
+        <p class="copy">${future.name ? "来自第 " + future.name.seq + " 窗的原话 · 只在这次追问时取回。" : "没有借用其他搭档或工作区的档案。"}</p>
+        <div class="toolbar">${btn("partners", "换个人问问")}${btn("close", "回到今天", "primary")}</div>`,
+            )
+            return
+          }
+          case "drop":
+            ask(
+              "忘记这条个人记录？",
+              "将移除这项依据并重算该搭档的倾向。独立的项目决策、其他在场者自己的记录不变。",
+              "forget-" + a + "-" + b,
+              "确认忘记",
+            )
+            return
+          case "forget": {
+            space.records = space.records.filter((r) => !(r.owner === actor && r.seq === Number(a) && r.kind === b))
+            start(actor, "full")
+            tab = "personal"
+            toast("已移除依据并重算")
+            break
+          }
+          case "tab": {
+            tab = a
+            const draft = $("nickname")?.value
+            const topBefore = $("inspector").getBoundingClientRect().top
+            render()
+            if (draft !== undefined && $("nickname")) $("nickname").value = draft
+            if (innerWidth <= 800) window.scrollBy(0, $("inspector").getBoundingClientRect().top - topBefore)
+            return
+          }
+          case "jump":
+            $("inspector").scrollIntoView({ block: "start" })
+            return
+          case "reset":
+            ask(
+              "从第一天重新开始？",
+              "这会删除两个虚构工作区的项目改动、搭档名字和全部体验记录。",
+              "clear",
+              "重置体验",
+            )
+            return
+          case "clear": {
+            state = fresh()
+            start()
+            tab = "file"
+            try {
+              localStorage.removeItem(storageKey)
+              durable = true
+            } catch {
+              durable = false
+            }
+            toast("已回到第一天")
+            break
+          }
+          default:
+            return
+        }
+        dismiss()
+        render(top)
+      }
+      document.addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-cmd]")
+        if (b && !b.disabled) go(b.dataset.cmd)
+      })
+      $("modal").addEventListener("cancel", (e) => {
+        e.preventDefault()
+        dismiss()
+      })
+      render()
+    </script>
+  </body>
+</html>
