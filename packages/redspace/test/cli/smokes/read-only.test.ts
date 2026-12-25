@@ -10,6 +10,7 @@ describe("RedSpace terminal entrypoints", () => {
         const result = yield* redcode.spawn(["--help"])
         redcode.expectExit(result, 0, "--help")
         expect(result.stderr).toContain("redcode [project]")
+        expect(result.stderr).toContain("--partner")
         for (const name of ["attach", "acp", "serve", "web", "github"]) {
           expect(result.stderr).toContain("redcode " + name)
         }

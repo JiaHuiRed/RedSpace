@@ -45,6 +45,7 @@ import { ProjectPanel, WorkspaceFileReview } from "./project-panel"
 import type { ReviewComment, ReviewDraft } from "./review-comments"
 import type { SettingsServersProps } from "./workspace-settings-servers"
 import { WorkspaceSplit, type RailInspector } from "./workspace-split"
+import { SelectedFilePathContext } from "./desktop-bridge"
 import type { DesktopSampler } from "./flight-runtime"
 import type { IslandApproval } from "./workbench-activity-island"
 import { subscribeTaskNotifications } from "./workspace-task-notifications"
@@ -1357,6 +1358,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         <ComputerContext.Provider value={computer}>
           {computer && <ComputerDialogs computer={computer} currentSessionID={mode() === "code" ? route().sessionID : undefined} />}
         <SessionTabDock.Provider value={sessionTabDock}>
+        <SelectedFilePathContext.Provider value={props.pathForSelectedFile}>
         <WorkspaceSplit
           desktopSampler={props.desktopSampler}
           pathForSelectedFile={props.pathForSelectedFile}
@@ -1594,6 +1596,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             </div>
           </main>
         </WorkspaceSplit>
+        </SelectedFilePathContext.Provider>
         </SessionTabDock.Provider>
         </ComputerContext.Provider>
         </WorkspaceFileReview.Provider>

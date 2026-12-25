@@ -833,6 +833,46 @@ describe("session.compaction.process", () => {
     )
   }
 
+  itCompaction.instance("native continuation after a steer linked to the marker still accepts the next message", () => {
+    const responses = llm()
+    responses.push(reply("Earlier work completed."))
+    return Effect.gen(function* () {
+      const ssn = yield* SessionNs.Service
+      const ctx = yield* TestInstance
+      const chat = yield* ssn.create({ title: "Steer during compaction" })
+      const first = yield* createUserMessage(chat.id, "Earlier task")
+      const done = yield* createAssistantMessage(chat.id, first.id, ctx.directory)
+      yield* ssn.updatePart({
+        id: PartID.ascending(), messageID: done.id, sessionID: chat.id, type: "text",
+        text: "Completed implementation. ".repeat(500),
+      })
+      const steer = yield* ssn.appendMessage({
+        id: MessageID.ascending(), sessionID: chat.id, role: "user", agent: "build",
+        time: { created: Date.now() }, model: ref, delivery: "pending_steer",
+      })
+      yield* ssn.updatePart({
+        id: PartID.ascending(), messageID: steer.id, sessionID: chat.id, type: "text", text: "Finish now",
+      })
+      yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: true })
+      yield* ssn.deliverQueuedMessage({ sessionID: chat.id, messageID: steer.id })
+      const messages = yield* ssn.messages({ sessionID: chat.id })
+      const marker = messages.at(-2)!
+      expect(marker.info.selectedChildID).toBe(steer.id)
+      expect(yield* SessionCompaction.use.process({
+        parentID: marker.info.id, messages, sessionID: chat.id, auto: true,
+      })).toBe("continue")
+      const next = yield* createUserMessage(chat.id, "Another message")
+      const after = yield* ssn.messages({ sessionID: chat.id })
+      expect(after.map(m => m.info.id)).toEqual([
+        first.id, done.id, marker.info.id, steer.id, expect.any(String), expect.any(String), next.id,
+      ])
+      expect(after.at(-2)?.parts[0]).toMatchObject({ synthetic: true, metadata: { compaction_continue: true } })
+    }).pipe(withCompaction({
+      llm: responses.layer, provider: wide(),
+      config: cfg({ native: { enabled: true, trigger_tokens: 60000, target_tokens: 40000, reminder_tokens: 54000, summary_max_tokens: 1000 } }),
+    }))
+  })
+
   itCompaction.instance("native summary excludes pinned media and history outside its incremental window", () => {
     const responses = llm()
     const inputs: LLM.StreamInput[] = []
@@ -877,6 +917,7 @@ describe("session.compaction.process", () => {
       })).toBe("continue")
       const wire = JSON.stringify(inputs[0]?.messages)
       expect(wire).toContain("First window completed.")
+      expect(wire).toContain("still visible after compaction")
       expect(wire).toContain("SECOND_WINDOW_EVIDENCE")
       expect(wire).not.toContain("FIRST_WINDOW_RAW_EVIDENCE")
       expect(wire).not.toContain("LATEST_UNCOMPRESSED_REQUEST")

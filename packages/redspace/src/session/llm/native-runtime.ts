@@ -2,6 +2,7 @@ import { declareTool } from "../tool-batch"
 import type { Auth } from "@/auth"
 import type { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
+import { hasAstraAudio } from "@/provider/astra-media"
 import { errorMessage } from "@/util/error"
 import { isRecord } from "@/util/record"
 import { asSchema, type ModelMessage, type Tool } from "ai"
@@ -73,6 +74,8 @@ export function stream(input: StreamInput): StreamResult {
   const actualFetch = fetch ?? globalThis.fetch
   const current = statusWithFetch(input, fetch)
   if (current.type === "unsupported") return current
+  if (hasAstraAudio(input.model, input.messages))
+    return { type: "unsupported", reason: "Astra audio requires the Responses SDK transport" }
 
   // 260902 cc provider 工具（GPT-5 的 Responses custom tool，见 tool/freeform.ts）没有
   // JSON schema 形态：nativeTools 下面那条 nativeSchema 路径会把它压成一个参数是字符串的

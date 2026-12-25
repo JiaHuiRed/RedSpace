@@ -2,6 +2,7 @@ import { SessionConfirm } from "./session-confirm"
 import { ImageDialog } from "./image-dialog"
 import { errorDetail } from "./session-error"
 import { DOCUMENT_REFERENCE_MIME, documentReferenceKind } from "@redcode-ai/core/util/document-reference"
+import { CODEX_VIDEO_REFERENCE_MIME, isCodexVideoFile, isMediaReferenceMime, mediaReferenceKind } from "@redcode-ai/core/util/media-reference"
 import { readCommentPart } from "@/utils/comment-note"
 import { reviewLocation } from "./review-comment-list"
 import type {
@@ -358,7 +359,11 @@ function AttachmentReference(props: {
   const label = () => props.screen?.label || props.file.filename?.trim() || t("reader.file")
   const mime = () => props.file.mime === DOCUMENT_REFERENCE_MIME
     ? documentReferenceKind(props.file.filename ?? "") === "xlsx" ? "XLSX" : "Markdown"
-    : props.file.mime?.trim() || ""
+    : isMediaReferenceMime(props.file.mime)
+      ? isCodexVideoFile(label())
+        ? `${t("reader.video")} · ${t(props.file.mime === CODEX_VIDEO_REFERENCE_MIME ? "reader.videoCodex" : "reader.videoLocal")}`
+        : t(mediaReferenceKind(label()) === "audio" ? "reader.audio" : "reader.video")
+      : props.file.mime?.trim() || ""
   const source = () => attachmentSource(props.file)
   const available = () => (props.tool ? source() === "tool" : source() === "data")
   const [state, setState] = createSignal<"idle" | "loading" | "ready" | "failed">("idle")

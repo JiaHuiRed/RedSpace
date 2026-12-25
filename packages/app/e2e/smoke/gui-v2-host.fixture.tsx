@@ -8,14 +8,16 @@ const host = window as Window & {
   computerUse?: GuiV2ShellProps["computerUse"]
 }
 const { target } = resolveBrowserConnection()
+const localMedia = new URLSearchParams(location.search).has("local-media")
 render(
   () => (
     <LocalDocumentReferenceContext.Provider value={() => new URLSearchParams(location.search).has("local-docs")}>
     <GuiV2Shell
-      serverKey="desktop:test"
+      serverKey={localMedia ? "desktop:local" : "desktop:test"}
       serverUrl={target.url}
       connect={async () => createSdkForServer({ server: target })}
       writeAttachment={async (directory, filename) => `${directory}/.attachments/${filename}`}
+      pathForSelectedFile={localMedia ? (file) => `C:/Clips/${file.name}` : undefined}
       chooseDirectory={async () => undefined}
       notifyTask={host.notifyTask}
       computerUse={host.computerUse}

@@ -6,7 +6,7 @@
 
 每组沿用第一份清单记录结果，其他链接定位具体机制和反例。版本号表示清单的来源，实测须注明实际提交和环境。
 
-- **同行 V1.1**　[初生实验手册](plans/2026-12-25-soul-birth.md) · [共享项目稿、独立成长与手工试点](notes/proposed/architecture/2026-12-25-workspace-partner-v1-1.md) · [项目交接](../RedSpace.md) · [旧搭档交接](notes/proposed/architecture/2026-12-25-workspace-partner-v1.md#给旧搭档的交接) · [V1 离线原型](previews/workspace-partner-v1.html)。Code 自动装配尚未切换。
+- **同行 V1.1**　[用 `--partner` 启用工作区搭档](notes/implemented/architecture/2026-12-25-workspace-partner-v1-1.md#现在怎样试) · [初生实验手册](plans/2026-12-25-soul-birth.md) · [项目交接](../RedSpace.md) · [旧搭档交接](notes/proposed/architecture/2026-12-25-workspace-partner-v1.md#给旧搭档的交接) · [V1 离线原型](previews/workspace-partner-v1.html)。
 - **赤豆桌面版**　[0.5 至 1.0 路线与拆分方案](plans/2026-12-25-chidou-desktop-roadmap.md)说明自主行为、双人互动、小游戏和只读存档的边界。
 - **长会话缓存**　[请求完整性和前缀复用](plans/2026-12-22-long-session-prefix.md)记录读图、桌面授权、目标变化、大附件恢复和未命中统计的对照方法。
 - **检索与长任务**　[真实模型对照](plans/2026-12-21-rci-verification-first.md)记录首次有效修改和用户实际等待。按[压缩成本](plans/2026-12-20-rci-compaction.md)计算摘要、缓存重建和补读。[工具与交接](plans/2026-12-19-harness-efficiency.md)、[执行收敛](notes/implemented/feature/2026-10-14-execute-prompt-convergence.md)和[历史图片](notes/implemented/feature/2026-10-24-media-eviction.md)共用任务结果。
@@ -14,6 +14,7 @@
 - **GUI V2**　[第二轮界面评审](plans/2026-12-23-gui-v2-visual-review.md)记录会话布局和后台字号的复核方法，以及主题、胶囊、伙伴小屋、字体分组与飞行记录仪的五项建议。
 - **Windows 桌面**　[十小时使用](plans/2026-12-13-redspace-v1.2.0-10h.md)合并[冷暖启动和跨日接续](kun/2026-12-01-first-pass.md)、[输入法与托盘](notes/implemented/bug-fix/2026-12-05-gui-v2-audit-followup.md)、[通知](notes/implemented/bug-fix/2026-09-30-session-notification-delivery.md)、[桌宠](notes/implemented/feature/2026-11-18-tui-shared-desktop-pet.md)。[安装和升级](plans/2026-12-08-standalone-windows-harness.md)一并核实[依赖树](plans/2026-12-13-redspace-v1.2.0.md)、[进程退出](notes/implemented/bug-fix/2026-10-21-sidecar-supervisor.md)、[WSL 延迟](notes/implemented/bug-fix/2026-10-21-wsl-async-path.md)和[MCP 首次调用](notes/implemented/architecture/2026-11-11-mcp-lazy-startup-and-tool-catalog-stability.md)。[Git Bash 停止命令与后台作业管理](plans/2026-12-23-windows-git-bash-process-tree.md)说明取消、退出和保留规则。
 - **电脑操作与跨端**　[Windows 客户端清单](plans/computer-use-windows-qa.md)覆盖[单窗授权与操作](notes/implemented/feature/2026-12-17-computer-use-10.md)。真机按[配对](plans/lan-relay-v0.1.md)、[委托与撤销](plans/lan-relay-v0.2.md)连跑，另核[微信投递与回程](notes/implemented/feature/2026-12-01-weixin-companion-chat.md)。
+- **Windows 语音随行**　[中文识别对照与接入计划](plans/2026-12-25-windows-voice-companion.md)从本地录音回放开始，分开验收断句、会话投递、插话停播和任务停止。
 - **记忆与交互**　[按需查文档](notes/proposed/architecture/2026-12-01-memory-v4-1.md)核算选用率、正确率、往返和费用。[本机记忆](notes/proposed/architecture/2026-10-19-memory-v4.md)保留人工对账，[伙伴长聊](notes/implemented/architecture/2026-11-29-chat-friend-first.md)和[输入联想](notes/implemented/feature/2026-12-19-composer-next-step-suggestions.md)按实际体验验收。
 
 ## 查历史和候选方案

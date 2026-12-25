@@ -17,6 +17,7 @@ import { FetchHttpClient } from "effect/http"
 import fs from "fs/promises"
 import path from "path"
 import { Session } from "@/session/session"
+import { Storage } from "@/storage/storage"
 import { LLM } from "../../src/session/llm"
 import { SessionPrompt } from "../../src/session/prompt"
 import { SessionRevert } from "../../src/session/revert"
@@ -129,6 +130,7 @@ function makeHttp() {
   const deps = Layer.mergeAll(
     Companion.defaultLayer,
     Session.defaultLayer,
+    Storage.defaultLayer,
     Snapshot.defaultLayer,
     LLM.defaultLayer,
     Env.defaultLayer,

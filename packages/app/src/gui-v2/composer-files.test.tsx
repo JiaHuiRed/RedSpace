@@ -1,4 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
+import { CODEX_VIDEO_REFERENCE_MIME, MEDIA_REFERENCE_MIME } from "@redcode-ai/core/util/media-reference"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { createRoot } from "solid-js"
 import { render } from "solid-js/web"
@@ -525,4 +526,97 @@ test("remote local-file imports explain the limitation; workspace @ references s
     Array(2).fill(["application/x-redspace-document-reference", 0, "workspace"]),
   )
   expect(readComposerFiles([{ ...store.files()[0], path: undefined, dataUrl: "data:text/plain;base64,AAAA" }], directory)).toEqual([])
+})
+
+test("local Code keeps large native selections and workspace media as removable path-only references", async () => {
+  const fake = fakeWriter()
+  const options = {
+    directory, storageKey: `${storageKey}.native`, writeAttachment: fake.writeAttachment, localDocumentReferences: () => true, code: () => true,
+    pathForSelectedFile: (file: File) => `E:\\clips\\${file.name}`,
+  }
+  const store = createComposerFiles(options)
+  const video = file("take #1.MP4", "video/mp4")
+  Object.defineProperty(video, "size", { value: 2 ** 32 })
+  const read = spyOn(video, "arrayBuffer")
+  await store.add([video])
+  expect(read).not.toHaveBeenCalled()
+  expect(fake.calls).toHaveLength(0)
+  const audio = { filename: "音.wav", path: `${directory}/音.wav`, mime: "text/plain" }
+  store.attachPath(audio)
+  store.attachPath(audio)
+  expect(store.files().map(({ id, ...rest }) => rest)).toEqual([
+    { filename: video.name, path: `E:\\clips\\${video.name}`, mime: MEDIA_REFERENCE_MIME, size: 0, source: "selected" },
+    { ...audio, mime: MEDIA_REFERENCE_MIME, size: 0, source: "workspace" },
+  ])
+  const restored = createComposerFiles(options)
+  expect(restored.files()).toEqual(store.files())
+  restored.remove(restored.files()[0]!.id)
+  expect(createComposerFiles(options).files()).toEqual(store.files().slice(1))
+  for (const path of ["relative/take #1.MP4", "E:/../take #1.MP4", "//host/take #1.MP4", "E:/other.mp4"]) {
+    expect(readComposerFiles([{ ...store.files()[0], path }], directory)).toEqual([])
+  }
+})
+
+test("Codex intent survives restore but cannot bypass file, model, local or Code checks", async () => {
+  const fake = fakeWriter()
+  let supported = true
+  let local = true
+  let code = true
+  const options = {
+    directory, storageKey: `${storageKey}.codex`, writeAttachment: fake.writeAttachment,
+    localDocumentReferences: () => local, code: () => code, codexVideoModel: () => supported,
+  }
+  const store = createComposerFiles(options)
+  await store.add([file("sample.WEBM", "video/webm"), file("audio.wav", "audio/wav"), file("clip.mov", "video/quicktime")])
+  for (const item of store.files()) store.setVideoChannel(item.id, true)
+  const restored = createComposerFiles(options)
+  expect(restored.files().map((item) => item.mime)).toEqual([CODEX_VIDEO_REFERENCE_MIME, MEDIA_REFERENCE_MIME, MEDIA_REFERENCE_MIME])
+  expect(restored.canSubmit()).toBe(true)
+  const [video, ...other] = restored.files()
+  expect(readComposerFiles(other.map((item) => ({ ...item, mime: CODEX_VIDEO_REFERENCE_MIME })), directory)).toEqual([])
+  expect(readComposerFiles([{ ...video, path: undefined, dataUrl: `data:${CODEX_VIDEO_REFERENCE_MIME};base64,AAAA`, size: 3 }], directory)).toEqual([])
+  local = false
+  expect(restored.canSubmit()).toBe(false)
+  local = true
+  code = false
+  expect(restored.canSubmit()).toBe(false)
+  code = true
+  supported = false
+  expect(restored.canSubmit()).toBe(false)
+  restored.setVideoChannel(video!.id, false)
+  restored.setVideoChannel(video!.id, true)
+  expect(restored.canSubmit()).toBe(true)
+  expect(createComposerFiles(options).files()[0]?.mime).toBe(MEDIA_REFERENCE_MIME)
+  expect(fake.calls).toHaveLength(3)
+})
+
+test("media fallback is bounded, rejects disguised archives and never embeds media in drafts", async () => {
+  const fake = fakeWriter()
+  const options = { directory, storageKey: `${storageKey}.fallback`, writeAttachment: fake.writeAttachment, localDocumentReferences: () => true, code: () => true }
+  const store = createComposerFiles(options)
+  const large = file("too-big.mov", "video/quicktime")
+  Object.defineProperty(large, "size", { value: 2 ** 32 })
+  await store.add([large, file("archive.mp4", "application/zip"), file("sound.wav", "audio/wav")])
+  expect(fake.calls).toHaveLength(1)
+  expect(store.files()[0]).toMatchObject({ filename: "sound.wav", mime: MEDIA_REFERENCE_MIME, size: 8 })
+  expect(localStorage.getItem(options.storageKey)).not.toContain("base64")
+  expect(createComposerFiles(options).files()).toEqual(store.files())
+  expect(readComposerFiles([{ ...store.files()[0], path: undefined, dataUrl: `data:${MEDIA_REFERENCE_MIME};base64,AAAA`, size: 3 }], directory)).toEqual([])
+})
+
+test("non-local and non-Code composers cannot import media or resolve native paths", async () => {
+  const fake = fakeWriter()
+  let resolved = 0
+  for (const code of [true, false]) {
+    const store = createComposerFiles({
+      directory, storageKey: `${storageKey}.blocked`, writeAttachment: fake.writeAttachment, code: () => code, localDocumentReferences: () => !code,
+      pathForSelectedFile: () => { resolved++; return "D:/take.mp4" },
+    })
+    await store.add([file("take.mp4", "video/mp4")])
+    store.attachPath({ filename: "take.mp4", path: `${directory}/take.mp4`, mime: "text/plain" })
+    expect(store.files()).toEqual([])
+    expect(store.error()).toContain("Code")
+  }
+  expect(resolved).toBe(0)
+  expect(fake.calls).toHaveLength(0)
 })

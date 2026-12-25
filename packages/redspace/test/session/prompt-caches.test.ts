@@ -9,7 +9,7 @@ import {
   touchSession,
 } from "../../src/session/prompt-caches"
 import type { RequestSnapshot } from "../../src/session/prompt-caches"
-import type { Tool } from "ai"
+import { jsonSchema, type Tool } from "ai"
 
 // 260811 cc audit R4: 分代结算的边界语义——只清目标会话的 msgPin/modelMsgs，
 // system/tools 与别的会话不受牵连。
@@ -264,6 +264,23 @@ describe("sent request generation", () => {
 })
 
 describe("overlayToolDefs", () => {
+  test("a pinned JSON tool cannot replace the current provider's freeform input", () => {
+    const current = { apply_patch: { type: "provider", inputSchema: { type: "string" } } }
+    overlayToolDefs(current, new Map([["apply_patch", { description: "json", inputSchema: { type: "object" } }]]))
+    expect(current.apply_patch).toEqual({ type: "provider", inputSchema: { type: "string" } })
+  })
+
+  test("read ranges follow media support on cold resume and model switches without unpinning compatible definitions", () => {
+    const base = jsonSchema({ type: "object", properties: { filePath: { type: "string" } } })
+    const media = jsonSchema({ type: "object", properties: { filePath: { type: "string" }, media: { type: "object" } } })
+    for (const [before, now] of [[base, media], [media, base], [base, base], [media, media]] as const) {
+      const current = { read: { description: "live", inputSchema: now } }
+      overlayToolDefs(current, new Map([["read", { description: "pinned", inputSchema: before }]]))
+      expect(current.read.inputSchema).toBe(now)
+      expect(current.read.description).toBe(before === now ? "pinned" : "live")
+    }
+  })
+
   test("run_code bindings and search_tools signature follow the same request across SDK size changes", () => {
     const defs = (compact: boolean) => ({
       run_code: { description: compact ? "lookup signature" : "inline bindings", inputSchema: {} },

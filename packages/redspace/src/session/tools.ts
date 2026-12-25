@@ -1,10 +1,14 @@
 import { computerNames, computerTools } from "@/computer-use/tools"
+import path from "node:path"
+import type { Question } from "@/question"
+import { videoKey, type VideoRead } from "./codex-video"
 import { markMobileRead, mobileRead } from "@/permission/mobile-read"
 import { recordMcpCall } from "./flight-mcp"
 import * as Recovery from "./recovery"
 import { pauseToolTiming, ToolBatch } from "./tool-batch"
 import * as WebQaPreview from "./webqa-preview"
 import { Agent } from "@/agent/agent"
+import { supportsMediaClips } from "@/provider/astra-media"
 import { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
 import { MCP } from "@/mcp"
@@ -113,6 +117,7 @@ export async function dispatchNestedTool(
 }
 
 export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
+  video?: { readers: Map<string, VideoRead>; question: Question.Interface; directory: string }
   batch?: ToolBatch
   repairPath?: string
   skillNames?: string
@@ -151,6 +156,28 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       !Permission.disabled([id], rules).has(id) &&
       !(childCapabilities && capabilityDeniedForSet(childCapabilities, id)),
   )
+
+  const videoFor = (args: unknown) => {
+    if (!input.video || !args || typeof args !== "object" || !("filePath" in args) || typeof args.filePath !== "string") return
+    return input.video.readers.get(videoKey(path.resolve(input.video.directory, args.filePath)))
+  }
+
+  // Question and file permission waits both outlive the SDK callback on cancellation
+  // unless we interrupt their fibers (which also dismisses the outstanding dialog).
+  function waitForUser<A>(options: object, signal: AbortSignal | undefined, approval: Effect.Effect<A>) {
+    if (!signal) return approval
+    const cancelled = Effect.callback<never>((done) => {
+      const abort = () => done(Effect.die(signal.reason))
+      if (signal.aborted) return abort()
+      signal.addEventListener("abort", abort, { once: true })
+      return Effect.sync(() => signal.removeEventListener("abort", abort))
+    })
+    const resume = pauseToolTiming(options)
+    return Effect.raceFirst(approval, cancelled).pipe(
+      Effect.ensuring(Effect.sync(() => resume?.())),
+      Effect.tap(() => Effect.sync(() => signal.throwIfAborted())),
+    )
+  }
 
   // 261017 Red run_code 的嵌套调用桥：目标仍取同一张 AI SDK 工具表，因此 hook、
   // capability、permission、truncate 全部照旧；程序只拿到 output 文本，中间结果不进对话。
@@ -221,7 +248,6 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               (name === "apply_patch" && (!Array.isArray(files) || files.length !== 1 || files[0]?.type !== "update")))
             return Effect.die(new Error("Verification repair is limited to one in-place update of the diagnosed file"))
         }
-        const resume = pauseToolTiming(options)
         const approval = permission
           .ask(markMobileRead({
             ...req,
@@ -233,25 +259,14 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             Effect.tapError(() => Effect.sync(() => records.get(options)?.denied())),
             Effect.orDie,
           )
-        if (!signal) return approval
-        // The SDK calls through a separate Effect bridge. Interrupt the permission
-        // fiber too so its finalizer dismisses the outstanding approval in the UI.
-        const cancelled = Effect.callback<never>((done) => {
-          const abort = () => done(Effect.die(signal.reason))
-          if (signal.aborted) return abort()
-          signal.addEventListener("abort", abort, { once: true })
-          return Effect.sync(() => signal.removeEventListener("abort", abort))
-        })
-        return Effect.raceFirst(approval, cancelled).pipe(
-          Effect.ensuring(Effect.sync(() => resume?.())),
-          Effect.tap(() => Effect.sync(() => signal.throwIfAborted())),
-        )
+        return waitForUser(options, signal, approval)
       }),
   })
 
   const registered = yield* registry.tools({
     modelID: ModelID.make(input.model.api.id),
     providerID: input.model.providerID,
+    mediaClips: supportsMediaClips(input.model),
     agent: input.agent,
     skillNames: input.skillNames,
     sessionID: input.session.id,
@@ -296,6 +311,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     const freeform = Freeform.spec(input.model, item.id)
     const execute = (rawArgs: any, options: ToolExecutionOptions<Record<string, unknown>>) => {
       let args = Freeform.normalizeInput(item.id, rawArgs) ?? (rawArgs as Record<string, unknown>)
+      const selected = item.id === "read" ? videoFor(args) : undefined
       return run.promise(
         Effect.gen(function* () {
           // 260811 cc audit Y5：返回值此前被丢弃，插件 SDK 承诺的 output.args 改写
@@ -349,6 +365,39 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             } as any
           }
           options.abortSignal?.throwIfAborted()
+          if (input.video && item.id === "read" && "builtinExecution" in item && item.builtinExecution?.kind === "read") {
+            if (selected !== videoFor(args)) throw new Error("A hook cannot change the selected video channel.")
+            const question = input.video.question
+            if (selected) {
+              if (options.context?.programmatic || options.context?.programmaticRead)
+                throw new Error("Codex video requires a direct read call.")
+              ctx.codexVideo = (clip) => selected({
+                ...clip,
+                async confirm(file, size) {
+                  const allow = "仅本次上传"
+                  const approval = question.ask({
+                    sessionID: ctx.sessionID,
+                    tool: { messageID: ctx.messageID, callID: options.toolCallId },
+                    questions: [{
+                      header: "Codex 云端视频",
+                      question: `将完整原片上传到 OpenAI（Codex 视频理解）？即使只看片段也要上传整个文件，服务端可能保留副本。\n${file}\n${size.toLocaleString("en-US")} 字节`,
+                      options: [
+                        { label: "不上传", description: "停止这次读取。要用本地模式，请重新选择附件。" },
+                        { label: allow, description: "仅上传这份文件，允许本会话后续读取已上传的片段。" },
+                      ],
+                      custom: false,
+                    }],
+                  }).pipe(
+                    Effect.map((answers) => answers.length === 1 && answers[0].length === 1 && answers[0][0] === allow),
+                    Effect.catch(() => Effect.succeed(false)),
+                  )
+                  const allowed = await run.promise(waitForUser(options, clip.signal, approval))
+                  if (!allowed) ctx.checkpoint?.denied()
+                  return allowed
+                },
+              })
+            }
+          }
           const result = yield* item.execute(args, ctx).pipe(
             Effect.tapError((error) =>
               plugin
@@ -892,7 +941,9 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       }
       const batch = nestedBatches.get(original) ?? input.batch
       const options = batch ? { ...original } : original
-      const call = input.recovery && Recovery.plan(input.recovery, input.processor.message.id, name, execution?.kind)
+      // A cloud read may write a remote file. Never treat an interrupted upload as retryable.
+      const kind = name === "read" && videoFor(args) ? undefined : execution?.kind
+      const call = input.recovery && Recovery.plan(input.recovery, input.processor.message.id, name, kind)
       const dispatch = async (signal?: AbortSignal) => {
         if (batch) options.abortSignal = signal
         const children = batch && name === "run_code" ? new ToolBatch(batch.limit) : undefined
@@ -918,7 +969,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       // A cancelled waiter stays planned in the recovery journal. No side effect was dispatched.
       return batch ? batch.run(wrapped, options, args, dispatch) : dispatch(options.abortSignal)
     }
-    input.batch?.bind(wrapped, execution?.kind === "read" && execution.parallel)
+    const parallel = execution?.kind === "read" && execution.parallel
+    input.batch?.bind(wrapped, parallel && name === "read" && input.video ? (args) => !videoFor(args) : parallel)
     tools[name] = { ...item, execute: wrapped }
   }
   return tools

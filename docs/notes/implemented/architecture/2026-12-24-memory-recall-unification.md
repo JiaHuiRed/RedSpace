@@ -24,7 +24,7 @@ GitHub `dev` 上只看主仓源码看不到完整召回链：真正给 Code 每�
 
 | 字段 | 默认值 | 含义 |
 | --- | --- | --- |
-| `enabled` | `true` | 主 Code 每轮统一召回开关；`false` 时内核完全不查库不注入，同时给插件传 `kernelMemoryRecall:false` |
+| `enabled` | `true` | 主 Code 每轮统一召回开关；`false` 时内核不查库不注入。普通窗允许插件接管，同行窗不接管 |
 | `db_path` | `<Global.Path.config>/supermemory.db` | 只读打开的库路径；文件不存在直接返回零字节，绝不创建空库文件 |
 | `max_hits` | `3` | 每轮最多注入条数 |
 | `max_query_terms` | `20` | 单条用户消息最多检索词数，跨分句轮询分配 |
@@ -50,9 +50,10 @@ GitHub `dev` 上只看主仓源码看不到完整召回链：真正给 Code 每�
 ### 审计、让位与回退
 
 - 审计写 `Global.Path.log` 下 `memory-recall-audit.jsonl`，沿用既有分析器 schema：注入事件不带 `type`（`injected_ids` 为 DB rowid，`tokens` 用 `Token.estimateReporting` 仅供诊断并另记精确 `bytes`），miss 写 `recall-miss`，预算/去重跳过写 `recall-skip`（`reason`: `session-budget`/`dedup`/`budget`）。审计文件上限 8 MiB（尾部保留轮换）、单事件 16 KiB；**审计写失败则不注入**。全链路 fail-open，异常只记 warning（错误消息，不含用户原话和记忆正文）。
-- **同二进制握手让位，杜绝新旧版本交接真空**：`packages/plugin` 的 `experimental.chat.messages.transform` input 增加可选字段 `kernelMemoryRecall?: boolean`。`prompt.ts` 在调用 `plugin.trigger` 时传入 `kernelMemoryRecall: nativeConfig.memory_recall?.enabled !== false`（`src/plugin/index.ts` 的 `context = { ...input, ... }` 原样透传）。
+- **同二进制握手让位，杜绝新旧版本交接真空**：`packages/plugin` 的 `experimental.chat.messages.transform` input 增加可选字段 `kernelMemoryRecall?: boolean`。`true` 表示召回由内核决定，包括明确禁止旧插件注入的情形。
   - 新内核 + 召回开启：插件收到 `input.kernelMemoryRecall === true` 直接返回，不碰消息、不写审计，内核独占本轮注入。
-  - 新内核 + `memory_recall.enabled:false`：内核不注入，插件收到 `false` 继续执行原逻辑——单开关回退到旧插件。
+  - 普通窗 + `memory_recall.enabled:false`：内核不注入，插件收到 `false` 继续执行原逻辑——单开关回退到旧插件。
+  - [工作区同行](2026-12-25-workspace-partner-v1-1.md)：项目稿替代项目库自动召回，只检索全局。插件无法单独排除项目行，因此始终传 `true`；关闭内核召回时也不让插件补发。
   - **未重编的旧二进制**（含仍在运行的 1.3.5 和刚合 dev 前的构建）：不调用本代码路径，`input` 里没有 `kernelMemoryRecall`，私仓插件保持原行为继续召回。这样即使私仓插件文件先同步而主程序还没重编，也不会出现「插件让位了、内核模块却不在」的召回真空。
   - 不用 `config` hook 猜默认值的原因：配置里省略 `memory_recall` 时无法区分「新二进制默认开启」与「旧二进制不认识这个键」，只有实际走到召回代码路径的内核最清楚自己会不会注入。
 
@@ -77,7 +78,7 @@ GitHub `dev` 上只看主仓源码看不到完整召回链：真正给 Code 每�
 
 ## 模型可见改动四问
 
-1. **行为与适用对象**：仅主 Code 会话的新用户请求（`newRequest`）出站副本在原话前插入一个 `synthetic: true` 的 `<system-reminder>` 低信任历史证据块，内容来自 `supermemory.db` 当前项目 + global 的命中条目；替代原 `memory-hint` 的常驻行复读。Chat、子会话、工具循环后续步骤不触发；已发送块在后续轮次和冷恢复中原样回放。`memory_recall.enabled:false` 关闭内核召回并让位给外部插件。
+1. **行为与适用对象**：仅主 Code 会话的新用户请求（`newRequest`）出站副本在原话前插入一个 `synthetic: true` 的 `<system-reminder>` 低信任历史证据块，内容来自 `supermemory.db` 当前项目 + global（同行窗仅 global）的命中条目；替代原 `memory-hint` 的常驻行复读。Chat、子会话、工具循环后续步骤不触发；已发送块在后续轮次和冷恢复中原样回放。
 2. **字节或 token 变化**：`system` 固定前缀与工具 schema 变化 **0 B**。每轮注入块为精确字节封顶（默认整块 ≤3,072 UTF-8 字节、≤3 条），对比旧私仓插件审计块 p50 2,580 B、单轮上限约 450「估算 token」：封顶字节从约 4 KB 收敛到 3,072 B；若按 `Token.estimateReporting`（`len/4` + CJK 加权）估算，满额块约 500–700 诊断 token（非精确 tokenizer、非账单实测），无命中为 0 B。原 `memory-hint` 0/8 命中的系统上少掉其偶发的 ≤1,024 B 复读块。
 3. **首个缓存变更位置**：在最新一条新用户消息的出站 parts 前部（`unshift` 一个 synthetic part，位于用户原话之前）。只在首次发送前确定并随该消息 pin；`system`、工具定义和既往 user/assistant 消息均不改写。同一条消息后续工具步骤、下一轮历史重放与冷恢复都从 `pinnedMessages` 逐字节恢复，不产生历史中段二次改写。私仓旧插件改为「不改 user text part」后，`msg-pin transform` 长度变化日志对新会话不再触发。
 4. **注入上限和超限处理**：单轮整块 `turn_budget_bytes` 默认 3,072 UTF-8 B（含 wrapper、编号和标签），`max_hits` 默认 3 条；仍在 pin 历史中的块总字节超过 `session_budget_bytes`（默认 24,576 B）时整轮跳过；单条正文超过 `max_entry_bytes`（默认 1,536 B）先在换行处截断并附 DB id 标记，装箱仍超剩余预算的条目整条跳过并试后续候选；查询词最多 `max_query_terms`（默认 20）个、输入超过 16 KiB 的用户文本不触发检索；审计单事件 ≤16 KiB、总量 ≤8 MiB 轮换。所有数值除固定审计上限外均可由 `memory_recall` 配置覆盖并在加载时校验正整数。

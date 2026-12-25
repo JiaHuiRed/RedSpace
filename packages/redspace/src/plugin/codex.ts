@@ -430,6 +430,22 @@ function codexRoutingHint(body: BodyInit | null | undefined, decoded?: unknown):
     : `model=${value.model}`
 }
 
+// Only an active first-party subscription transport can also use Codex Apps.
+// Keep this off the public provider options and the text request recorder.
+const videoTransports = new WeakMap<object, () => Promise<{
+  account: string
+  check: () => Promise<void>
+  request: (url: string, init: RequestInit) => Promise<Response>
+}>>()
+
+export function codexVideoTransport(transport: unknown) {
+  if (typeof transport === "function") return videoTransports.get(transport)
+}
+
+function userAgent() {
+  return `opencode/${InstallationVersion} (${os.platform()} ${os.release()}; ${os.arch()})`
+}
+
 export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPluginOptions = {}): Promise<Hooks> {
   const issuer = options.issuer ?? ISSUER
   const codexApiEndpoint = options.codexApiEndpoint ?? CODEX_API_ENDPOINT
@@ -466,7 +482,7 @@ export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPlug
         const auth = await getAuth()
         if (auth.type !== "oauth") return {}
 
-        return {
+        const subscription = {
           apiKey: OAUTH_DUMMY_KEY,
           async fetch(requestInput: RequestInfo | URL, init?: RequestInit) {
             const readBody = RequestEvidence.claimParsedBody(init)
@@ -539,6 +555,33 @@ export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPlug
             return response
           },
         }
+        if (codexApiEndpoint === CODEX_API_ENDPOINT && issuer === ISSUER) {
+          videoTransports.set(subscription.fetch, async () => {
+            const current = await getAuth()
+            const account = current?.type === "oauth" && current.accountId
+            if (!account) throw new Error("Codex video requires a signed-in ChatGPT account.")
+            const check = async () => {
+              const next = await getAuth()
+              if (next?.type !== "oauth" || next.accountId !== account)
+                throw new Error("Codex video account changed.")
+            }
+            return {
+              account,
+              check,
+              async request(url, init) {
+                if (!/^https:\/\/chatgpt\.com\/backend-api\/(?:ps\/mcp|files(?:\/file_[\w-]+\/uploaded)?)$/.test(url))
+                  throw new Error("Invalid Codex video endpoint.")
+                await check()
+                const prepared = await prepareOAuthRequest(getAuth, refresh, init, { requireOAuth: true })
+                if (prepared.accountId !== account) throw new Error("Codex video account changed.")
+                prepared.headers.set("originator", "redcode")
+                prepared.headers.set("User-Agent", userAgent())
+                return fetchWithProxy(url, { ...init, headers: prepared.headers, redirect: "error" })
+              },
+            }
+          })
+        }
+        return subscription
       },
       // 261127 Red 第一个真正消费 AuthImageHook 的订阅插件。只发官方 images 目标；
       // 图片正文不进入文本 RequestEvidence / flight recorder，也不复用 LLM turn 的头。
@@ -691,7 +734,7 @@ export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPlug
     "chat.headers": async (input, output) => {
       if (input.model.providerID !== "openai") return
       output.headers.originator = "redcode"
-      output.headers["User-Agent"] = `opencode/${InstallationVersion} (${os.platform()} ${os.release()}; ${os.arch()})`
+      output.headers["User-Agent"] = userAgent()
       // 261012 Red 原 session_id（下划线）头网关层不认、从未生效；标准 session-id 头已由
       // llm/request.ts 在 oauth 路径发出（与 prompt_cache_key 同源），这里不再重复。
     },

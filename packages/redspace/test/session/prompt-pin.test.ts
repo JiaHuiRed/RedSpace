@@ -165,6 +165,24 @@ describe("prompt-pin", () => {
     expect(await asSchema(rebuilt).jsonSchema).toEqual(await asSchema(schema).jsonSchema)
   })
 
+  test("a legacy Responses freeform stub cannot discard the pinned read schema or recording reference", async () => {
+    await fs.mkdir(pinDir, { recursive: true })
+    const sessionID = "ses_media"
+    const read = { description: "previous read", inputSchema: { type: "object", properties: { filePath: {} } } }
+    const messages = { msg_media: [{ type: "file", url: "file:///sample.mp4" }] }
+    const file = path.join(pinDir, `${sessionID}.json`)
+    for (const type of ["string", "object"]) {
+      const tools = { read, apply_patch: { inputSchema: { type } } }
+      await fs.writeFile(file, JSON.stringify({ version: 3, sessionID, savedAt: Date.now(), tools, messages }), "utf8")
+      const pin = PromptPin.load(sessionID)
+      if (type === "object") expect(pin).toBeUndefined()
+      else {
+        expect(pin?.tools).toEqual({ read })
+        expect(pin?.messages).toEqual(messages)
+      }
+    }
+  })
+
   // 261029 Red P2 回归：JSON 语法合法但结构损坏的 pin 必须弃用回退，
   // 不能流到消费端的 Object.entries/overlay 上炸掉冷启动轮
   test("合法 JSON 但结构损坏弃用", async () => {

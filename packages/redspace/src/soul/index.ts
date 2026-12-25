@@ -221,6 +221,16 @@ function legacySummary(file: string, content: string): Summary | undefined {
   return { id, name, displayName: name, commitPrefix: name }
 }
 
+// A workspace copy is one exact file, not a second registry. Never scan other partners for a match.
+export function parseWorkspaceSoul(file: string, raw: string, id: string): Info | undefined {
+  if (Buffer.byteLength(raw) > MAX_SOUL_BYTES) return undefined
+  const parsed = validateDocument(raw)
+  if (parsed.kind === "invalid") return undefined
+  const summary = parsed.kind === "valid" ? summaryFrom(parsed.metadata) : legacySummary(file, parsed.content)
+  if (summary?.id !== id) return undefined
+  return { ...summary, path: file, content: parsed.content.trim() }
+}
+
 function scan(dir: string): { items: Scanned[]; issues: Issue[] } {
   const entries = fs.existsSync(dir)
     ? fs

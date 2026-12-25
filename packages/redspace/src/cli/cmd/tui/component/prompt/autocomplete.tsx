@@ -7,6 +7,8 @@ import { createMemo, createResource, createEffect, onMount, onCleanup, Index, Sh
 import { createStore } from "solid-js/store"
 import { useEditorContext } from "@tui/context/editor"
 import { useProject } from "@tui/context/project"
+import { useProjectNavigation } from "@tui/context/project-navigation"
+import { mediaMention, mediaLabel } from "./attachment"
 import { useSDK } from "@tui/context/sdk"
 import { useSync } from "@tui/context/sync"
 import { getScrollAcceleration } from "../../util/scroll"
@@ -87,6 +89,7 @@ export function Autocomplete(props: {
   const sdk = useSDK()
   const sync = useSync()
   const project = useProject()
+  const navigation = useProjectNavigation()
   const slashes = useCommandSlashes()
   const modeStack = useOpencodeModeStack()
   const { theme } = useTheme()
@@ -173,7 +176,9 @@ export function Autocomplete(props: {
 
     const charAfterCursor = displayCharAt(props.value, currentCursorOffset)
     const needsSpace = charAfterCursor !== " "
-    const append = "@" + text + (needsSpace ? " " : "")
+    const label = part.type === "file" && mediaLabel(part)
+    const virtualText = "@" + text + (label ? ` [${label}]` : "")
+    const append = virtualText + (needsSpace ? " " : "")
 
     input.cursorOffset = store.index
     const startCursor = input.logicalCursor
@@ -183,7 +188,6 @@ export function Autocomplete(props: {
     input.deleteRange(startCursor.row, startCursor.col, endCursor.row, endCursor.col)
     input.insertText(append)
 
-    const virtualText = "@" + text
     const extmarkStart = store.index
     const extmarkEnd = extmarkStart + Bun.stringWidth(virtualText)
 
@@ -241,6 +245,8 @@ export function Autocomplete(props: {
     // 261110 Red 文件 URL 以所属项目目录拼接；进程 cwd 在多项目切换后仍是启动目录
     const baseDir = (sync.path.directory || sdk.directory || process.cwd()).replace(/\/+$/, "")
     const fullPath = path.isAbsolute(item) ? item : path.join(baseDir, item)
+    const media = mediaMention(fullPath, item, navigation?.enabled === true)
+    if (media) return media
     const urlObj = pathToFileURL(fullPath)
     const filename =
       lineRange && !item.endsWith("/")
@@ -286,7 +292,10 @@ export function Autocomplete(props: {
         ? `${input.item}#${input.lineRange.startLine}${input.lineRange.endLine ? `-${input.lineRange.endLine}` : ""}`
         : input.item
     }`
-    const urlObj = pathToFileURL(path.join(input.root, input.item))
+    const fullPath = path.join(input.root, input.item)
+    const media = mediaMention(fullPath, `${input.alias}/${input.item}`, navigation?.enabled === true)
+    if (media) return media
+    const urlObj = pathToFileURL(fullPath)
 
     if (input.lineRange && !input.item.endsWith("/")) {
       urlObj.searchParams.set("start", String(input.lineRange.startLine))

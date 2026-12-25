@@ -7,7 +7,7 @@
 
 ## 问题
 
-八个常开 MCP 的用量极不均衡（`redcode.db` part 表，近 30 天，共 409 个活跃会话）：
+2026-11-11 前 30 天的 `redcode.db` 样本覆盖 409 个活跃会话。各 MCP 的用量极不均衡：
 
 | MCP | 30 天调用 | 覆盖会话 | 备注 |
 | --- | --- | --- | --- |
@@ -23,7 +23,7 @@
 
 后三个（markitdown / su-prememory / chrome-devtools）合计 30 天 9 次调用，但**每次启动仍然 spawn 进程并握手**。chrome-devtools 挂了两个月零调用，纯粹是启动开销。
 
-现有缓解只到"不阻塞首屏"这一层：`mcp/index.ts:1029-1081` 的 `connectAll` 用 1.5 秒宽限期，超出的后台继续连（注释里记着 2026-08-31 那次实测 13 秒首屏卡顿）。**但进程照样起、握手照样做、失败重试照样跑**——省的是等待，不是成本。
+原先 `connectAll` 只给启动留 1.5 秒宽限期，超出的后台继续连。这样能缩短首屏等待，却没有减少进程、握手和重试。
 
 ## codex 的做法
 
@@ -47,75 +47,33 @@
 
 即：工具目录不再每轮全量重发，而是作为历史里的状态段做 diff（新增发 developer notice、变更发完整替换、删除发通知，删整个 namespace 时成员并入一条）。`exec` 不可用时保留 entry hash，恢复后对齐。测试里专门断言 "incremental requests preserve input prefixes"。
 
-## 我们的现状（已实现 vs 缺失）
-
-已经有的，不要重复造：
-
-| 机制 | 位置 | 作用 |
-| --- | --- | --- |
-| MCP 工具磁盘缓存（tools + instructions） | `mcp/index.ts:49-88` | 未连接时用缓存定义进工具表 |
-| cache-first 工具表 | `mcp/index.ts:1464-1498` | 服务器未连上时注入 `convertMcpToolCached` stub |
-| stub 有界等待连接 | `mcp/index.ts:508-541` | 等待连接后走与 live 相同的调用体 |
-| 工具描述钉住 + overlay | `session/prompt.ts` `overlayToolDefs` + `prompt-pin.ts` | 描述漂移不打掉前缀 |
-| instructions 上限 | `mcp/index.ts:90-114`（单项 2000 / 合计 8192） | 第三方文本有硬上限 |
-| 启动宽限 1.5s + 后台连接 | `mcp/index.ts:1049-1081` | 不阻塞首屏 |
-
-缺的只有一步：**`serverWaitConnected`（`mcp/index.ts:494`）只轮询状态、不会触发 create**，注入的 stub（`:508-541`）拿到的 `waitUntilConnected` 就是纯 wait。所以 deferred 服务器在没有后台连接的情况下会等到超时然后报 "not connected"。
-
 ## 决策
 
-### A. 真懒启动（P0）
+### A. 按需连接
 
-新增配置字段，默认保持现状（动现有行为的事不做隐式）：
+[连接实现](../../../../packages/redspace/src/mcp/index.ts)复用已有的磁盘工具目录。原来缓存工具只能等后台连接；若只跳过启动而不改首次调用，等待就会超时。
 
-```jsonc
-"mcp": {
-  "markitdown": { ..., "startup": "lazy" }
-}
-```
+- `startup` 默认 `eager`。只有显式配置 `lazy`、类型为 `local`、工具目录缓存有效且非空时，`shouldDeferStartup` 才保留快照，`connectAll` 标为 `deferred` 并跳过创建。冷启动缺缓存仍要连接取清单。
+- [本地目录键](../../../../packages/redspace/src/mcp/catalog.ts)区分服务名、命令、工作目录和配置的环境变量。像 RedGD 这样目标项目固定的服务，应在本机配置把 `cwd` 固定到目标项目，避免每开一个无关目录都重新扫描。工作区相关的服务仍按目录隔离。
+- `tools()` 使用快照构造工具，仍检查启用状态和工具名单。首次调用时，`serverWaitConnected` 触发 `connect()`，复用创建锁并有界等待。`deferred` 不是连接失败，也不同于手动断开的 `disabled`。
+- 连上后与普通工具共用 `mcpToolExecute`。是否[重试](../../../../packages/redspace/src/mcp/retry.ts)看重试模式、本地是否确认未发送，以及工具是否声明只读或幂等。不能凭 `unknown tool` 等远端文字断定可以重放。
 
-`startup: "eager"`（默认）| `"lazy"`。`lazy` 生效需要两个条件同时满足，否则自动降级 eager：
+### B. 工具目录冻结（未实施）
 
-1. 磁盘缓存存在且非空（`readMcpToolsCache` 有内容）
-2. 服务器类型是 `local`（远程/需要 OAuth 的保持 eager，握手本身就是认证）
-
-实现：
-
-- `connectAll` 跳过 lazy 服务器，`s.status[name] = { status: "deferred" }`
-- `tools()` 的 cache-first 分支把 `deferred` 当作未连接处理（现有逻辑天然覆盖）
-- `serverWaitConnected` 增加一个按需触发：状态是 `deferred` 时先 `createAndStoreInState`（已有的并发锁会防重复创建），再进轮询
-- 首次调用失败且错误是 "unknown tool" 时，强制重连一次再报错——缓存定义可能落后于服务器升级（对应 codex #60038 的"报错不要静默"）
-- 状态展示区分 `deferred` / `connecting`，UI 上不显示成"连接失败"
-
-### B. 工具目录冻结（P1，待 A 上线后再评估）
-
-codex 的响应是"在历史里增量声明工具变更"，前提是它自己控制 wire 格式（Responses Lite）。我们每轮向供应商发全量 `tools` 数组，**没有这个控制点**——工具集合一变，tools 段及其后的所有消息全部作废（前缀从 tools 开始失效）。
-
-所以只有两个选择：
-
-- 维持现状：依赖 `overlayToolDefs` 钉描述 + cache-first 保证集合稳定
-- 加 `experimental.freeze_tool_set`：会话首轮定死集合，后续新增工具不注入（只记日志）
-
-建议先做 A 并观察：A 让"缓存即完整集合"，集合稳定性大部分已经解决。B 只在实测仍有频繁工具表抖动时再做。
+首轮冻结整份工具表会让本会话看不到后来增加的工具。只有实际请求仍频繁因工具表变化丢失缓存，才值得重新评估。现有[按需发送工具定义](../feature/2026-10-26-search-tools-gated-activation.md#扩展到-mcp-和短调查)控制模型能看到什么，与服务何时启动是两件事。
 
 ## 备选与否决理由
 
 - **Responses-style 增量 tool 声明**：否决——wire 层在供应商手里，OpenAI 的 `incremental_tools` 不是 Chat Completions 的公开字段，我们无法表达"这次只改 namespace B"。
-- **彻底不 spawn 未声明的 MCP（默认 lazy）**：否决——默认值改变会让"首次调用等 3-10 秒连接"变成所有人的体验，而大多数服务器（jcodemunch/fff/webqa）本来就是主力，eager 更划算。必须按服务器显式选择。
+- **默认 lazy**：否决——高频服务会把启动延迟转嫁给首次调用，按服务器显式选择更合适。
 - **用 pin 里的工具表完全替代 live defs**：否决——服务器升级删了工具后，模型会一直调用不存在的工具；只能作为"启动窗口内的临时"存在。
 
 ## 后果
 
-- 收益：3 个低频 MCP 不 spawn（进程数 8→5），省启动握手的 CPU/内存；chrome-devtools 这类零调用服务器彻底不启动。
-- 代价：lazy 服务器首次调用要等连接（30s 单步超时内），期间该工具调用是阻塞的；缓存过期的工具名会产生一次失败调用。
-- 识别签名：日志里出现 `MCP startup exceeded its budget` 且服务器配置为 lazy，说明缓存判定或按需 create 没生效。
-- 验证计划：`test/mcp/lifecycle.test.ts` 加 lazy 分支用例（跳过 create、缓存工具可用、首次调用触发创建）；真机量启动到首屏时间、MCP 进程数、首次调用延迟，与现状对照。
+- 有效缓存能省掉未用服务的启动开销，代价是首次调用等待连接，过期工具名也可能导致调用失败。等待上限取决于生效的超时配置。
+- `MCP startup exceeded its budget` 说明创建超时。先区分冷启动取清单和首次调用触发的连接，不能凭这条日志判断懒启动失效。
+- 若 `timeout` 大于 60 秒却在约一分钟报 `-32001`，检查 `Client.connect` 的第二个参数。传输层外部计时器不能覆盖 SDK 自己给 `initialize` 设的 60 秒默认值，二者须使用同一配置。
 
 ## 落地记录（261111）
 
-- 配置：`config/mcp.ts` 的 Local 增加 `startup: "eager" | "lazy"`。
-- 状态：`mcp/index.ts` 的 `Status` 增加 `deferred`；`connectAll` 对它跳过 spawn；状态展示（`cli/cmd/mcp.ts`、`cli/cmd/doctor.ts`）单独分支——既不算失败也不算连接中。
-- 按需连接：`serverWaitConnected` 接受可选 `ensure`，首个调用在 `deferred` 状态时触发一次 `connect()`，复用既有并发锁与退避清理。
-- 回链：`shouldDeferStartup` 与 `connectAll` 的注释指向本文。
-- 测试：`test/mcp/lifecycle.test.ts` 新增三例（有缓存不 spawn、无缓存降级 eager、首次调用触发创建），34 pass / 0 fail；`bun run typecheck` 0；OpenAPI 已重新生成。
-- 待补：真机量启动到首屏时间与 MCP 进程数（预期 8→5；需在用户配置里给 markitdown / su-prememory / chrome-devtools 加 `startup: "lazy"`）、首次调用延迟。
+[生命周期回归](../../../../packages/redspace/test/mcp/lifecycle.test.ts)覆盖有缓存不启动、无缓存立即连接和首次调用触发创建。真机对照需固定项目和配置，分别量冷启动、暖启动及首次调用的进程数和延迟；不能把原样本的预期进程数当作实测。

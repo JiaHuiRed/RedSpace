@@ -40,6 +40,15 @@ import { SessionRetry } from "@/session/retry"
 import { createStore, produce, unwrap } from "solid-js/store"
 import { usePromptHistory, type PromptInfo } from "./history"
 import { normalizePastedPath } from "./paste-path"
+import {
+  attachmentPart,
+  attachmentVirtualText,
+  mediaLabel,
+  pastedMedia,
+  toggleVideoChannel,
+  videoChannels,
+  type Attachment,
+} from "./attachment"
 import { createSubmissionController, scheduleNewSessionHandoff } from "./submission"
 import { computePromptTraits } from "./traits"
 import { assign, expandPastedTextPlaceholders } from "./part"
@@ -64,6 +73,7 @@ import { DialogSoul } from "@tui/component/dialog-soul"
 import { DialogModel } from "@tui/component/dialog-model"
 import { DialogVariant } from "@tui/component/dialog-variant"
 import { DialogAlert } from "../../ui/dialog-alert"
+import { DialogSelect } from "../../ui/dialog-select"
 // 261011 Red 主动压缩键复用侧栏 context 的口径（compact 数字格式 / 档位色 / 最后一条主请求）。
 import { barColor, compact, contextSource } from "../../feature-plugins/sidebar/context"
 import { useToast } from "../../ui/toast"
@@ -595,8 +605,49 @@ export function Prompt(props: PromptProps) {
     }
   })
 
+  const canChooseVideo = () => navigation?.enabled && !companionID() && store.mode === "normal"
+  const videos = createMemo(() => videoChannels(store.prompt.parts))
+  const cloudVideos = createMemo(() => videos().filter((item) => item.cloud))
+
+  function chooseVideo() {
+    if (!canChooseVideo()) return
+    const choices = videos()
+    if (!choices.length) {
+      toast.show({ variant: "info", message: "先粘贴或 @ 引用 MP4、WebM 视频，再切换本地或 Codex 云端。" })
+      return
+    }
+    const toggle = (choice: (typeof choices)[number]) => {
+      if (!canChooseVideo()) return
+      const parts = toggleVideoChannel(store.prompt.parts, choice)
+      if (parts) setPrompt({ input: store.prompt.input, parts })
+    }
+    if (choices.length === 1) return toggle(choices[0]!)
+    dialog.replace(() => (
+      <DialogSelect
+        title="视频通道 · 回车切换所选附件"
+        options={choices.map((choice) => ({
+          title: `${choice.cloud ? "Codex 云端" : "本地"} · ${choice.label}`,
+          description: choice.part.source?.type === "file" ? choice.part.source.path : undefined,
+          value: choice.index,
+          onSelect: () => {
+            dialog.clear()
+            toggle(choice)
+          },
+        }))}
+      />
+    ))
+  }
+
   const promptCommands = createMemo(() =>
     [
+      {
+        title: "切换视频通道 (video)",
+        desc: "MP4 / WebM · 本地或 Codex 云端",
+        name: "prompt.video",
+        category: "Prompt",
+        enabled: !!canChooseVideo(),
+        run: chooseVideo,
+      },
       {
         title: "清空输入",
         name: "prompt.clear",
@@ -662,7 +713,7 @@ export function Prompt(props: PromptProps) {
               {
                 filename: "clipboard",
                 mime: content.mime,
-                content: content.data,
+                url: `data:${content.mime};base64,${content.data}`,
               },
               scope,
             )
@@ -1302,6 +1353,15 @@ export function Prompt(props: PromptProps) {
     if (workspaceCreating()) return false
     if (auto()?.visible) return false
     if (!store.prompt.input) return false
+    // Prompt history is shared across local and attached TUI sessions.
+    if (!navigation?.enabled && store.prompt.parts.some((part) => part.type === "file" && mediaLabel(part))) {
+      toast.show({ variant: "warning", message: "远程连接不能发送本地音视频引用，请移除附件后再发送" })
+      return false
+    }
+    if (cloudVideos().length && !canChooseVideo()) {
+      toast.show({ variant: "warning", message: "Codex 云端视频仅限本地 Code，请移除附件后再发送。" })
+      return false
+    }
     const agent = local.agent.current()
     if (!agent) return false
     const trimmed = store.prompt.input.trim()
@@ -1615,37 +1675,6 @@ export function Prompt(props: PromptProps) {
     )
   }
 
-  function attachmentCount(parts: PromptInfo["parts"], pdf: boolean) {
-    return parts.filter((x) => {
-      if (x.type !== "file") return false
-      if (pdf) return x.mime === "application/pdf"
-      return x.mime.startsWith("image/")
-    }).length
-  }
-
-  function attachmentVirtualText(count: number, pdf: boolean) {
-    return pdf ? `[PDF ${count + 1}]` : `[Image ${count + 1}]`
-  }
-
-  function attachmentPart(
-    file: { filename?: string; filepath?: string; content: string; mime: string },
-    virtualText: string,
-    start: number,
-    end: number,
-  ): DraftPart {
-    return {
-      type: "file" as const,
-      mime: file.mime,
-      filename: file.filename,
-      url: `data:${file.mime};base64,${file.content}`,
-      source: {
-        type: "file",
-        path: file.filepath ?? file.filename ?? "",
-        text: { start, end, value: virtualText },
-      },
-    }
-  }
-
   function pasteText(text: string, virtualText: string, scope: DraftScope) {
     if (staleScope(scope)) {
       stashStalePart(scope, virtualText, {
@@ -1696,6 +1725,8 @@ export function Prompt(props: PromptProps) {
     const trimmed = normalizedText.trim()
     const filepath = normalizePastedPath(trimmed)
     const isUrl = filepath !== undefined && /^(https?):\/\//.test(filepath)
+    const media = await pastedMedia(filepath ?? trimmed, navigation?.enabled === true)
+    if (media) return pasteAttachment(media, scope)
     if (filepath !== undefined && !isUrl) {
       try {
         const mime = await Filesystem.mimeType(filepath)
@@ -1717,7 +1748,7 @@ export function Prompt(props: PromptProps) {
                 filename,
                 filepath,
                 mime,
-                content,
+                url: `data:${mime};base64,${content}`,
               },
               scope,
             )
@@ -1752,19 +1783,14 @@ export function Prompt(props: PromptProps) {
     }, 0)
   }
 
-  async function pasteAttachment(
-    file: { filename?: string; filepath?: string; content: string; mime: string },
-    scope: DraftScope,
-  ) {
-    const pdf = file.mime === "application/pdf"
+  async function pasteAttachment(file: Attachment, scope: DraftScope) {
     if (staleScope(scope)) {
-      const count = attachmentCount(navigation?.draft(scope.directory, scope.sessionID)?.prompt.parts ?? [], pdf)
-      const virtualText = attachmentVirtualText(count, pdf)
-      stashStalePart(scope, virtualText, attachmentPart(file, virtualText, 0, 0))
+      const virtualText = attachmentVirtualText(navigation?.draft(scope.directory, scope.sessionID)?.prompt.parts ?? [], file)
+      stashStalePart(scope, virtualText, attachmentPart(file, virtualText))
       return
     }
     const extmarkStart = input.visualCursor.offset
-    const virtualText = attachmentVirtualText(attachmentCount(store.prompt.parts, pdf), pdf)
+    const virtualText = attachmentVirtualText(store.prompt.parts, file)
     const extmarkEnd = extmarkStart + virtualText.length
 
     input.insertText(virtualText + " ")
@@ -1780,7 +1806,7 @@ export function Prompt(props: PromptProps) {
     setStore(
       produce((draft) => {
         const partIndex = draft.prompt.parts.length
-        draft.prompt.parts.push(attachmentPart(file, virtualText, extmarkStart, extmarkEnd))
+        draft.prompt.parts.push(attachmentPart(file, virtualText, extmarkStart))
         draft.extmarkToPartIndex.set(extmarkId, partIndex)
       }),
     )
@@ -2101,6 +2127,19 @@ export function Prompt(props: PromptProps) {
               cursorColor={props.disabled ? theme.backgroundElement : theme.text}
               syntaxStyle={syntax()}
             />
+            <Show when={canChooseVideo() && videos().length}>
+              <box onMouseUp={chooseVideo}>
+                <text fg={cloudVideos().length ? theme.warning : theme.textMuted}>
+                  {cloudVideos().length
+                    ? `Codex 云端：${cloudVideos().map((item) => item.label).join("、")}`
+                    : "视频：本地"}
+                  {` · ${paletteShortcut()} → video ${cloudVideos().length ? "切换通道" : "可选 Codex 云端"}`}
+                </text>
+                <Show when={cloudVideos().length}>
+                  <text fg={theme.warning}>仅限 OpenAI GPT-6.3 Astra 订阅 · 读取时另行确认，确认后整片上传 OpenAI</text>
+                </Show>
+              </box>
+            </Show>
             <box flexDirection="row" flexShrink={0} paddingTop={1} gap={1} justifyContent="space-between">
               <box flexDirection="row" gap={1}>
                 <Show when={local.agent.current()} fallback={<box height={1} />}>

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { Effect, Layer } from "effect"
+import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import type { Info } from "../../src/soul/schema"
 import { PromptCaches } from "../../src/session/prompt-caches"
 import { render, sessionSoul } from "../../src/session/soul"
@@ -12,7 +13,11 @@ import { Bus } from "@/bus"
 import { Storage } from "@/storage/storage"
 import { SyncEvent } from "@/sync"
 import { RuntimeFlags } from "@/effect/runtime-flags"
-import { TestInstance } from "../fixture/fixture"
+import { TestInstance, provideInstance, tmpdirScoped } from "../fixture/fixture"
+import { WorkspacePartner } from "@/session/workspace-partner"
+import { Git } from "@/git"
+import { Instruction } from "@/session/instruction"
+import fs from "node:fs"
 import { Database, eq } from "@/storage/db"
 import { SessionTable, SoulVersionTable } from "@/session/session.sql"
 import path from "node:path"
@@ -29,6 +34,7 @@ const info = (overrides: Partial<Info> = {}): Info => ({
 
 const it = testEffect(
   Layer.mergeAll(
+    CrossSpawnSpawner.defaultLayer,
     Soul.defaultLayer,
     SessionNs.layer.pipe(
       Layer.provide(Bus.layer),
@@ -241,5 +247,90 @@ describe("session.soul", () => {
       yield* service.remove(duplicate.id)
       PromptCaches.souls.delete(parent.id)
     }),
+  )
+
+  it.instance(
+    "workspace partner opts in per root, never overwrites an existing copy and isolates the same ID in another project",
+    () =>
+      Effect.gen(function* () {
+        const a = (yield* TestInstance).directory
+        const b = yield* tmpdirScoped({ git: true })
+        const source = yield* tmpdirScoped()
+        const seed = "---\nid: sky\nname: Sky\n---\n\nStarting point."
+        const local = ".redcode/souls/sky.md"
+        fs.writeFileSync(path.join(source, "one.md"), seed)
+        const sessions = yield* SessionNs.Service
+        const create = sessions.create({ soul: "sky" }).pipe(Effect.provideService(Soul.directory, source))
+        const original = yield* create
+        expect(fs.existsSync(path.join(a, local))).toBe(false)
+        yield* WorkspacePartner.enable(a)
+        expect(fs.existsSync(path.join(a, local))).toBe(false)
+        expect(fs.existsSync(path.join(a, ".redcode/MEMORY.md"))).toBe(false)
+        const [one, two] = yield* Effect.all([create, create], { concurrency: 2 })
+        expect(one.soulBodyHash).toBe(original.soulBodyHash)
+        expect(two.soulBodyHash).toBe(original.soulBodyHash)
+        fs.appendFileSync(path.join(a, local), "\nJust in A.")
+        fs.writeFileSync(path.join(a, WorkspacePartner.brief), "Handoff A.")
+        yield* WorkspacePartner.enable(a)
+        const next = yield* create
+        expect(next.soulBodyHash).not.toBe(original.soulBodyHash)
+        expect(fs.readFileSync(path.join(a, WorkspacePartner.brief), "utf8")).toBe("Handoff A.")
+        const inventory = yield* Instruction.Service.use((svc) => svc.describe()).pipe(Effect.provide(Instruction.defaultLayer))
+        expect(inventory.sources).toContainEqual(expect.objectContaining({
+          path: path.join(a, WorkspacePartner.brief), kind: "memory", status: "injected", bytes: 10,
+        }))
+        yield* WorkspacePartner.enable(b)
+        const other = yield* create.pipe(provideInstance(b))
+        expect(other.soulBodyHash).toBe(original.soulBodyHash)
+        expect(fs.readFileSync(path.join(b, local), "utf8")).toBe(seed)
+        expect(fs.readFileSync(path.join(b, WorkspacePartner.brief), "utf8")).not.toContain("Handoff A.")
+        const file = path.join(a, local)
+        const invalid = seed.replace("id: sky", "id: lake")
+        fs.writeFileSync(file, invalid)
+        expect((yield* create.pipe(Effect.flip)).message).toContain("mismatched id")
+        expect(fs.readFileSync(file, "utf8")).toBe(invalid)
+        fs.writeFileSync(file, "🌊".repeat(4097))
+        expect((yield* create.pipe(Effect.flip)).message).toContain("16384")
+        const storage = yield* Storage.Service.pipe(Effect.provide(Storage.defaultLayer))
+        expect((yield* WorkspacePartner.restore(storage, next.id))?.draft).toBe("Handoff A.")
+        yield* sessions.remove(next.id)
+        expect(yield* WorkspacePartner.restore(storage, next.id)).toBeUndefined()
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "workspace partner rejects tracked files, ignore exceptions, linked directories and oversized drafts before copying",
+    () =>
+      Effect.gen(function* () {
+        const root = (yield* TestInstance).directory
+        const source = yield* tmpdirScoped()
+        const file = path.join(root, ".redcode/souls/sky.md")
+        const draft = path.join(root, WorkspacePartner.brief)
+        const registry = yield* Soul.Service
+        fs.writeFileSync(path.join(source, "sky.md"), "# Sky\nPrivate seed.")
+        const seed = yield* registry.get("sky").pipe(Effect.provideService(Soul.directory, source))
+        expect(seed?.id).toBe("sky")
+        yield* WorkspacePartner.enable(root)
+        const open = WorkspacePartner.open(root, seed)
+        fs.writeFileSync(draft, "界".repeat(4097))
+        expect((yield* open.pipe(Effect.flip)).message).toContain("12288")
+        fs.writeFileSync(draft, "private")
+        fs.writeFileSync(path.join(root, ".redcode/.gitignore"), "*\n!souls/\n!souls/*.md\n")
+        expect((yield* open.pipe(Effect.flip)).message).toContain("ignored, untracked")
+        expect(fs.existsSync(file)).toBe(false)
+        fs.writeFileSync(path.join(root, ".redcode/.gitignore"), "*\n")
+        const outside = yield* tmpdirScoped()
+        fs.symlinkSync(outside, path.dirname(file), process.platform === "win32" ? "junction" : "dir")
+        expect(yield* Effect.isFailure(open)).toBe(true)
+        expect(fs.existsSync(path.join(outside, "sky.md"))).toBe(false)
+        fs.unlinkSync(path.dirname(file))
+        const git = yield* Git.Service.pipe(Effect.provide(Git.defaultLayer))
+        expect((yield* git.run(["add", "-f", WorkspacePartner.brief], { cwd: root })).exitCode).toBe(0)
+        expect((yield* open.pipe(Effect.flip)).message).toContain("ignored, untracked")
+        expect(fs.existsSync(file)).toBe(false)
+        expect(fs.readFileSync(draft, "utf8")).toBe("private")
+      }),
+    { git: true },
   )
 })

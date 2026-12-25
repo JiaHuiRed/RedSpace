@@ -1,4 +1,5 @@
 import { DOCUMENT_REFERENCE_MIME } from "@redcode-ai/core/util/document-reference"
+import { CODEX_VIDEO_REFERENCE_MIME, MEDIA_REFERENCE_MIME } from "@redcode-ai/core/util/media-reference"
 import { pathToFileURL } from "node:url"
 import path from "node:path"
 import { describe, expect, test } from "bun:test"
@@ -3012,6 +3013,59 @@ describe("media eviction (keepRecentMedia)", () => {
    expect(recent).not.toContain("file-data")
    expect(recent).not.toContain("[historical image attachment removed]")
  })
+})
+
+test("recording references stay local and read clips replay only on supported routes", async () => {
+  const astra = {
+    ...model, id: ModelID.make("gpt-6.3-astra"), providerID: ProviderID.openai,
+    api: { ...model.api, id: "gpt-6.3-astra" },
+    capabilities: { ...model.capabilities, input: { ...model.capabilities.input, audio: true, image: true } },
+  }
+  const filePath = path.resolve("demo #1.mp4")
+  const audio = "data:audio/wav;base64," + "A".repeat(42668)
+  const input: MessageV2.WithParts[] = [
+    { info: userInfo("u"), parts: [{
+      ...basePart("u", "file"), type: "file", mime: MEDIA_REFERENCE_MIME,
+      filename: "demo #1.mp4", url: pathToFileURL(filePath).href,
+    }] },
+    { info: assistantInfo("a", "u"), parts: [{
+      ...basePart("a", "tool"), type: "tool", callID: "clip1", tool: "read",
+      state: {
+        status: "completed", input: { filePath }, output: "Coverage: [0, 1)", title: "", metadata: { mediaClip: true },
+        time: { start: 0, end: 1 },
+        attachments: [{ ...basePart("a", "recording"), type: "file", mime: "audio/wav", url: audio, filename: "audio-0s.wav" }],
+      },
+    }] },
+  ]
+  const output = await MessageV2.toModelMessages(input, astra)
+  const wire = JSON.stringify(output)
+  expect(wire).not.toContain("file:///")
+  expect(wire).not.toContain(MEDIA_REFERENCE_MIME)
+  expect(wire).toContain("demo #1.mp4")
+  expect(output.at(-1)?.role).toBe("user")
+  expect(wire.split(audio)).toHaveLength(2)
+  const recording = input[0].parts[0]
+  if (recording.type !== "file") throw new Error("missing recording")
+  const cloud = { ...recording, mime: CODEX_VIDEO_REFERENCE_MIME }
+  const reference = { info: input[0].info, parts: [cloud] }
+  const projected = JSON.stringify(await MessageV2.toModelMessages([reference, input[1]], astra))
+  expect(projected).toContain("separate user confirmation")
+  expect(projected).not.toContain("file:///")
+  expect(projected.split(audio)).toHaveLength(2)
+  expect(JSON.stringify(await MessageV2.toModelMessages([reference], model))).toContain("Do not upload")
+  expect(MessageV2.mediaReference({ ...cloud, filename: "voice.wav" })).toBeUndefined()
+  expect(MessageV2.mediaReference({ ...cloud, url: pathToFileURL(path.resolve("wrong.mov")).href })).toBeUndefined()
+  expect(MessageV2.mediaReference({ ...cloud, url: "https://example.invalid/clip.mp4" })).toBeUndefined()
+  expect(ImageTokens.estimateModelMessages(output, astra)).toBeLessThan(1000)
+  expect(JSON.stringify(await MessageV2.toModelMessages(input, model))).not.toContain("base64")
+  expect(JSON.stringify(await MessageV2.toModelMessages(input, astra, { stripMedia: true }))).not.toContain("base64")
+  expect(JSON.stringify(await MessageV2.toModelMessages(input, astra, { keepRecentMedia: 0 }))).not.toContain("base64")
+  const tool = input[1].parts[0]
+  if (tool.type !== "tool" || tool.state.status !== "completed") throw new Error("missing tool")
+  const untrusted = tool.state.attachments?.map((a) => ({ ...a, metadata: { trust: "untrusted" } }))
+  const forged = { ...tool, state: { ...tool.state, attachments: untrusted } }
+  const unsafe = await MessageV2.toModelMessages([{ info: input[1].info, parts: [forged] }], astra)
+  expect(JSON.stringify(unsafe)).not.toContain("base64")
 })
 
 test("document references render as short text on a text-only model and skip malformed links", async () => {

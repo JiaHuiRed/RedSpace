@@ -4,6 +4,14 @@ import {
   DOCUMENT_REFERENCE_PATH_BYTES,
   documentReferenceKind,
 } from "@redcode-ai/core/util/document-reference"
+import {
+  CODEX_VIDEO_REFERENCE_MIME,
+  MEDIA_REFERENCE_EXTENSIONS,
+  MEDIA_REFERENCE_MIME,
+  isCodexVideoFile,
+  isMediaReferenceMime,
+  mediaReferenceKind,
+} from "@redcode-ai/core/util/media-reference"
 import { readDraftValue, writeDraftValue } from "./draft-storage"
 import {
   MAX_ATTACHMENT_BYTES,
@@ -17,7 +25,7 @@ import { Identifier } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { For, Show, createSignal, getOwner, onCleanup, onMount } from "solid-js"
-import { guiV2Locale } from "./strings"
+import { guiV2Locale, t } from "./strings"
 import { ImageDialog } from "./image-dialog"
 import { createV2Tooltip } from "./v2-tooltip"
 import { attachShortcut, matchesWorkspaceShortcut, shortcutAria, workspaceBinding } from "./workspace-shortcuts"
@@ -27,11 +35,11 @@ export type ComposerFile = {
   id: string
   filename: string
   mime: string
-  // 桌面记录指向本会话 .attachments 下的文件；Web 记录没有 path，正文以 dataUrl 随记录走。
+  // 桌面附件默认落在 .attachments；workspace / selected 只记原路径，Web 内联记录只有 dataUrl。
   path?: string
   dataUrl?: string
   size: number
-  source?: "workspace"
+  source?: "workspace" | "selected"
 }
 
 export type WriteAttachment = (directory: string, filename: string, data: Uint8Array) => Promise<string>
@@ -42,15 +50,20 @@ export type ComposerFilesOptions = {
   writeAttachment?: WriteAttachment
   client?: OpencodeClient
   localDocumentReferences?: () => boolean
+  code?: () => boolean
+  codexVideoModel?: () => boolean
+  pathForSelectedFile?: (file: File) => string
 }
 
-type FailureReason = "size" | "inline" | "reference" | "unsupported" | "read"
+type FailureReason = "size" | "inline" | "reference" | "media" | "unsupported" | "read"
 
 const partID = /^prt_[0-9A-Za-z]+$/
 
-// 图片、普通文本、PDF 保持旧链路；两类文档仅持久化引用，不走 data URL。
+// 图片、普通文本、PDF 保持旧链路；文档和音视频仅持久化引用，不走 data URL。
 const SUPPORTED_MIMES = new Set([
   "image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf", "text/plain", DOCUMENT_REFERENCE_MIME,
+  MEDIA_REFERENCE_MIME,
+  CODEX_VIDEO_REFERENCE_MIME,
 ])
 
 const MIME_EXTENSION: Record<string, string> = {
@@ -67,13 +80,24 @@ const PICKER_ACCEPT = ACCEPTED_FILE_TYPES.filter((type) =>
   type.startsWith(".") ? !isArchiveFile({ name: `file${type}`, type: "" }) : !isArchiveFile({ name: "file", type }),
 ).join(",")
 const DOCUMENT_PICKER_ACCEPT = `${PICKER_ACCEPT},.markdown,.xlsx`
+const MEDIA_PICKER_ACCEPT = [DOCUMENT_PICKER_ACCEPT, ...MEDIA_REFERENCE_EXTENSIONS].join(",")
 
 const encoder = new TextEncoder()
-function validDocumentReference(filename: string, path: string) {
-  const kind = documentReferenceKind(filename)
-  return !!kind && kind === documentReferenceKind(path) &&
-    encoder.encode(path).length <= DOCUMENT_REFERENCE_PATH_BYTES &&
-    encoder.encode(filename).length <= DOCUMENT_REFERENCE_NAME_BYTES
+function validReference(mime: string, filename: string, path: string, original = false) {
+  if (encoder.encode(path).length > DOCUMENT_REFERENCE_PATH_BYTES ||
+    encoder.encode(filename).length > DOCUMENT_REFERENCE_NAME_BYTES) return false
+  if (mime === DOCUMENT_REFERENCE_MIME) {
+    const kind = documentReferenceKind(filename)
+    return !!kind && kind === documentReferenceKind(path)
+  }
+  if (mime === CODEX_VIDEO_REFERENCE_MIME && !isCodexVideoFile(filename)) return false
+  if (!mediaReferenceKind(filename) || extName(filename) !== extName(path) || /[\0\\/]/.test(filename)) return false
+  // encodeFilePath 会把反斜线变成分隔符；不接受相对路径、UNC、设备路径或目录跳转。
+  const absolute = /^[a-z]:[\\/]/i.test(path) ? path.slice(2).replaceAll("\\", "/") : path
+  if (!absolute.startsWith("/") || /[\0\\:]/.test(absolute)) return false
+  const parts = absolute.slice(1).split("/")
+  if (original && parts.at(-1) !== filename) return false
+  return parts.every((part) => part && part !== "." && part !== "..")
 }
 
 // core（packages/redspace/src/session/image-tokens.ts）按 MAX_ATTACHMENT_BASE64_BYTES = 5 MiB
@@ -126,6 +150,10 @@ const text = {
     attach: "Attach files",
     picker: "Images, text, and PDF",
     documentPicker: "Images, text, PDF, and XLSX / Markdown references",
+    mediaPicker: "Images, text, PDF, and references to XLSX, Markdown, audio, or video files",
+    media: "Audio and video references require a local desktop Code session.",
+    codexModel: "Codex Cloud requires an OpenAI GPT-6.3 Astra subscription. Select that model or switch to Local.",
+    codexNotice: "Codex Cloud requires an OpenAI GPT-6.3 Astra subscription. The server asks for one-time confirmation before uploading the entire video to OpenAI.",
     reference: "Use @ to reference a Markdown or XLSX file already in the workspace. Importing local files as references requires the local desktop server.",
     referenceBadge: "Reference",
     remove: "Remove",
@@ -144,6 +172,10 @@ const text = {
     attach: "添加附件",
     picker: "图片、文本或 PDF",
     documentPicker: "图片、文本、PDF 或 XLSX / Markdown 引用",
+    mediaPicker: "图片、文本、PDF，或引用 XLSX、Markdown、音频和视频",
+    media: "音视频引用仅支持桌面端的本地 Code 会话。",
+    codexModel: "Codex 云端需要 OpenAI GPT-6.3 Astra 订阅。请选择该模型或切回本地。",
+    codexNotice: "Codex 云端需要 OpenAI GPT-6.3 Astra 订阅。服务端会另行请求单次确认，确认后将整片上传至 OpenAI。",
     reference: "请用 @ 引用工作区里已有的 Markdown 或 XLSX。直接添加本机文件需要桌面本地服务。",
     referenceBadge: "引用",
     remove: "移除",
@@ -184,7 +216,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * 恢复校验：桌面记录只允许本会话 .attachments 下的小记录（id/文件名/mime/路径/大小），
+ * 恢复校验：除工作区引用与原生选择的媒体路径外，桌面记录只允许本会话 .attachments 下的小记录，
  * 即使记录里夹带 dataUrl 也剥掉；Web 记录的正文必须是与声明 mime/大小严格对齐的
  * data URL。调用方传 JSON 原文或已解析值都可以；非法项逐条丢弃而不是整份作废。
  */
@@ -219,11 +251,12 @@ export function readComposerFiles(value: unknown, directory: string): ComposerFi
     if (typeof filename !== "string" || !filename.trim()) continue
     if (typeof mime !== "string" || !SUPPORTED_MIMES.has(mime)) continue
     if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0 || size > MAX_ATTACHMENT_BYTES) continue
-    const reference = mime === DOCUMENT_REFERENCE_MIME
-    if (reference && (typeof path !== "string" || !validDocumentReference(filename, path))) continue
-    if (source === "workspace") {
-      if (size !== 0 || (mime !== "text/plain" && !reference) || typeof path !== "string" || !workspacePathInside(path, directory))
-        continue
+    const reference = mime === DOCUMENT_REFERENCE_MIME || isMediaReferenceMime(mime)
+    if (reference && (typeof path !== "string" || !validReference(mime, filename, path, source !== undefined))) continue
+    if (source === "workspace" || source === "selected") {
+      if (size !== 0 || (mime !== "text/plain" && !reference) || typeof path !== "string") continue
+      if (source === "workspace" && !workspacePathInside(path, directory)) continue
+      if (source === "selected" && !isMediaReferenceMime(mime)) continue
       if (bytes + size > MAX_PROMPT_ATTACHMENT_BYTES) continue
       ids.add(id)
       bytes += size
@@ -289,11 +322,11 @@ function readDataUrl(file: File, mime: string) {
 
 function failureMessage(reason: FailureReason, failed: number, total: number) {
   const detail =
-    reason === "size" ? text.tooLarge : reason === "inline" ? text.inline : reason === "reference" ? text.reference : reason === "unsupported" ? text.unsupported : text.unreadable
+    reason === "size" ? text.tooLarge : reason === "inline" ? text.inline : reason === "reference" ? text.reference : reason === "media" ? text.media : reason === "unsupported" ? text.unsupported : text.unreadable
   return failed < total ? `${text.partial(failed, total)} ${detail}` : detail
 }
 
-const FAILURE_PRIORITY: FailureReason[] = ["size", "inline", "reference", "unsupported", "read"]
+const FAILURE_PRIORITY: FailureReason[] = ["size", "inline", "reference", "media", "unsupported", "read"]
 
 function pickFailure(current: FailureReason | undefined, next: FailureReason) {
   if (!current) return next
@@ -343,30 +376,66 @@ export function createComposerFiles(options: ComposerFilesOptions) {
   }
 
   const localDocuments = () => !!options.writeAttachment && !!options.localDocumentReferences?.()
+  const localMedia = () => localDocuments() && !!options.code?.()
+  const codexVideo = () => localMedia() && !!options.codexVideoModel?.()
+  const hasCodexVideo = () => files().some((file) => file.mime === CODEX_VIDEO_REFERENCE_MIME)
+
+  function setVideoChannel(id: string, cloud: boolean) {
+    if (disposed || !localMedia() || (cloud && !codexVideo())) return
+    const file = files().find((item) => item.id === id)
+    if (!file || !isMediaReferenceMime(file.mime) || !isCodexVideoFile(file.filename)) return
+    const mime = cloud ? CODEX_VIDEO_REFERENCE_MIME : MEDIA_REFERENCE_MIME
+    if (file.mime !== mime) commit(files().map((item) => item === file ? { ...item, mime } : item))
+  }
+
+  // 已恢复的草稿也可能随服务切换而失去本地磁盘访问权；保留附件供移除，不发送路径。
+  function submitError() {
+    if (!localMedia() && files().some((file) => isMediaReferenceMime(file.mime))) return text.media
+    if (hasCodexVideo() && !codexVideo()) return text.codexModel
+  }
 
   async function attach(file: File, forGeneration: number): Promise<FailureReason | undefined> {
     const document = documentReferenceKind(file.name.trim())
     if (document && !localDocuments()) return "reference"
     if (!document && isArchiveFile(file)) return "unsupported"
-    if (!reserve(file.size)) return "size"
+    const media = mediaReferenceKind(file.name)
+    if (media && !localMedia()) return "media"
+    if (!media && /^(audio|video)\//i.test(file.type)) return "unsupported"
+    const reference = document ? DOCUMENT_REFERENCE_MIME : media ? MEDIA_REFERENCE_MIME : undefined
+    let selected: string | undefined
+    if (media) {
+      try {
+        selected = options.pathForSelectedFile?.(file)
+      } catch {
+        return "read"
+      }
+    }
+    const size = selected ? 0 : file.size
+    if (!reserve(size)) return "size"
 
     try {
-      const mime = document ? DOCUMENT_REFERENCE_MIME : await attachmentMime(file)
+      const mime = reference ?? await attachmentMime(file)
       if (forGeneration !== generation) return
       if (!mime || !SUPPORTED_MIMES.has(mime)) return "unsupported"
       const writeAttachment = options.writeAttachment
       // 与 core 的 oversizedNonPng / 二进制读盘闸门一致：PNG 与文本不受这条线影响。
       // Web 走 data URL 直传，core 没有对应读盘闸门，因此这条只约束桌面落盘分支。
-      if (!document && writeAttachment && file.size > CORE_INLINE_BYTES && mime !== "image/png" && mime !== "text/plain")
+      if (!reference && writeAttachment && file.size > CORE_INLINE_BYTES && mime !== "image/png" && mime !== "text/plain")
         return "inline"
 
       const id = Identifier.ascending("part")
       // 截图/部分拖入的 File 可能没有名字；记录需要一个可展示、可持久化的名字。
-      const filename = file.name.trim() || `attachment.${fileExtension(file, mime)}`
+      const filename = media ? file.name : file.name.trim() || `attachment.${fileExtension(file, mime)}`
+
+      if (selected) {
+        if (!validReference(mime, filename, selected, true)) return "read"
+        commit([...files(), { id, filename, mime, path: selected, size, source: "selected" }])
+        return
+      }
 
       if (writeAttachment) {
         const disk = document ? `${id}.${extName(filename)}` : diskName(id, file, mime)
-        if (document && !validDocumentReference(filename, `${options.directory}/.attachments/${disk}`)) return "read"
+        if (reference && !validReference(mime, filename, `${options.directory}/.attachments/${disk}`)) return "read"
         const data = new Uint8Array(await file.arrayBuffer())
         if (forGeneration !== generation) return
         // XLSX is an OOXML ZIP container. Preserve it verbatim; no unzip or parse at attachment time.
@@ -374,7 +443,7 @@ export function createComposerFiles(options: ComposerFilesOptions) {
         const path = await writeAttachment(options.directory, disk, data)
         if (forGeneration !== generation) return
         // 宿主返回的路径也必须落回本会话 .attachments，避免把记录指到别处。
-        if (!attachmentPathInside(path, options.directory) || (document && !validDocumentReference(filename, path))) return "read"
+        if (!attachmentPathInside(path, options.directory) || (reference && !validReference(mime, filename, path))) return "read"
         if (mime.startsWith("image/")) localImages.set(id, file.slice(0, file.size, mime))
         commit([...files(), { id, filename, mime, path, size: file.size }])
         return
@@ -389,7 +458,7 @@ export function createComposerFiles(options: ComposerFilesOptions) {
     } catch {
       return "read"
     } finally {
-      release(file.size, forGeneration)
+      release(size, forGeneration)
     }
   }
 
@@ -398,16 +467,22 @@ export function createComposerFiles(options: ComposerFilesOptions) {
   function attachPath(entry: { filename: string; mime: string; path: string }) {
     if (disposed || !workspacePathInside(entry.path, options.directory) || entry.mime !== "text/plain") return
     const document = documentReferenceKind(entry.filename)
-    if (document && !validDocumentReference(entry.filename, entry.path)) {
+    const media = mediaReferenceKind(entry.filename)
+    if (media && !localMedia()) {
+      setError(text.media)
+      return
+    }
+    const mime = document ? DOCUMENT_REFERENCE_MIME : media ? MEDIA_REFERENCE_MIME : entry.mime
+    if ((document || media) && !validReference(mime, entry.filename, entry.path, true)) {
       setError(text.unreadable)
       return
     }
     const existing = files()
-    if (existing.some((file) => file.path && comparablePath(file.path) === comparablePath(entry.path)) || existing.length >= MAX_PROMPT_ATTACHMENTS) return
+    if (existing.some((file) => file.path && comparablePath(file.path) === comparablePath(entry.path)) || existing.length + pending.count >= MAX_PROMPT_ATTACHMENTS) return
     setError(undefined)
     commit([
       ...existing,
-      { id: Identifier.ascending("part"), filename: entry.filename, mime: document ? DOCUMENT_REFERENCE_MIME : entry.mime, path: entry.path, size: 0, source: "workspace" as const },
+      { id: Identifier.ascending("part"), filename: entry.filename, mime, path: entry.path, size: 0, source: "workspace" as const },
     ])
   }
 
@@ -497,6 +572,12 @@ export function createComposerFiles(options: ComposerFilesOptions) {
     busy,
     error,
     localDocuments,
+    localMedia,
+    codexVideo,
+    hasCodexVideo,
+    setVideoChannel,
+    submitError,
+    canSubmit: () => !submitError(),
     warning: () => (unsaved() > 0 ? text.windowOnly(unsaved()) : undefined),
     add,
     attachPath,
@@ -554,7 +635,13 @@ function ComposerImage(props: { file: ComposerFile; read: ReturnType<typeof crea
  */
 export function ComposerFilesButton(props: { files: ReturnType<typeof createComposerFiles>; canPick?: boolean }) {
   let picker: HTMLInputElement | undefined
-  const pickerLabel = () => props.files.localDocuments() ? text.documentPicker : text.picker
+  let list: HTMLUListElement | undefined
+  function chooseChannel(id: string, cloud: boolean) {
+    props.files.setVideoChannel(id, cloud)
+    // Changing MIME replaces the keyed chip. Keep keyboard focus on its selected button.
+    list?.querySelector<HTMLButtonElement>(`li[data-id="${id}"] button[aria-pressed="true"]`)?.focus({ preventScroll: true })
+  }
+  const pickerLabel = () => props.files.localMedia() ? text.mediaPicker : props.files.localDocuments() ? text.documentPicker : text.picker
   const pickerTip = createV2Tooltip({ label: pickerLabel })
   onMount(() => {
     const keydown = (event: KeyboardEvent) => {
@@ -591,7 +678,7 @@ export function ComposerFilesButton(props: { files: ReturnType<typeof createComp
           data-slot="attachment-picker"
           type="file"
           multiple
-          accept={props.files.localDocuments() ? DOCUMENT_PICKER_ACCEPT : PICKER_ACCEPT}
+          accept={props.files.localMedia() ? MEDIA_PICKER_ACCEPT : props.files.localDocuments() ? DOCUMENT_PICKER_ACCEPT : PICKER_ACCEPT}
           aria-label={pickerLabel()}
           tabIndex={-1}
           onChange={(event) => {
@@ -608,16 +695,39 @@ export function ComposerFilesButton(props: { files: ReturnType<typeof createComp
         </span>
       </Show>
       <Show when={props.files.files().length > 0}>
-        <ul class="composer-files-list" aria-label={text.list}>
+        <ul ref={list} class="composer-files-list" aria-label={text.list}>
           <For each={props.files.files()}>
             {(file) => (
               <li class="composer-files-item" data-slot="attachment" data-id={file.id}>
                 <Show when={file.mime.startsWith("image/")}>
                   <ComposerImage file={file} read={props.files.readImage} />
                 </Show>
-                <span class="composer-files-name">{file.filename}</span>
+                <span class="composer-files-name" data-v2-tooltip={isCodexVideoFile(file.filename) ? file.filename : undefined}>{file.filename}</span>
                 <Show when={file.mime === DOCUMENT_REFERENCE_MIME}>
                   <span class="composer-files-reference" data-slot="document-reference">{text.referenceBadge}</span>
+                </Show>
+                <Show when={isMediaReferenceMime(file.mime)}>
+                  <span class="composer-files-reference" data-slot="media-reference">
+                    {t(mediaReferenceKind(file.filename) === "audio" ? "reader.audio" : "reader.video")}
+                  </span>
+                  <Show when={props.files.localMedia() && isCodexVideoFile(file.filename)}>
+                    <span class="composer-video-channel" role="group" aria-label={file.filename}>
+                      <button
+                        type="button"
+                        data-action="video-local"
+                        aria-pressed={file.mime === MEDIA_REFERENCE_MIME}
+                        onClick={() => chooseChannel(file.id, false)}
+                      >{t("reader.videoLocal")}</button>
+                      <button
+                        type="button"
+                        data-action="video-codex"
+                        aria-pressed={file.mime === CODEX_VIDEO_REFERENCE_MIME}
+                        disabled={!props.files.codexVideo()}
+                        data-v2-tooltip={props.files.codexVideo() ? text.codexNotice : text.codexModel}
+                        onClick={() => chooseChannel(file.id, true)}
+                      >{t("reader.videoCodex")}</button>
+                    </span>
+                  </Show>
                 </Show>
                 <button
                   type="button"
@@ -634,7 +744,12 @@ export function ComposerFilesButton(props: { files: ReturnType<typeof createComp
           </For>
         </ul>
       </Show>
-      <Show when={props.files.error()}>
+      <Show when={props.files.hasCodexVideo() && props.files.codexVideo()}>
+        <p class="composer-video-notice" role="status" data-slot="codex-video-notice">
+          {text.codexNotice}
+        </p>
+      </Show>
+      <Show when={props.files.submitError() ?? props.files.error()}>
         {(message) => (
           <p class="composer-files-error" data-slot="attachment-error" role="alert">
             {message()}

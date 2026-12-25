@@ -8,7 +8,7 @@
 
 - Inquiry 边界已在 `default.md`；steering 与摘要续接已在 `gpt.md`。第一轮应补缺口、迁移 owner，避免再加一份。
 - shell 描述由 `shell/shell.md` 与 `shell/prompt.ts` 生成，task 还拼接 `task.ts` 的 background 说明；只缩四个 Markdown 不足以覆盖工具成本。
-- `search_tools` 是当前 builtin/custom 工具目录查询，不激活 MCP 或 deferred tools。GATED 是过滤器。Deferred V2 属于另一次 runtime 工作。
+- `search_tools` 的发现与激活由[工具目录](../feature/2026-10-26-search-tools-gated-activation.md#扩展到-mcp-和短调查)负责。`enable` 可让获准的工具在下一次请求中可见，不执行工具。
 - `PrefixShape` 在最终请求准备前观测，未包含后续加入的模型 prompt、插件转换及最后工具过滤。其指纹和 token 估算不能代替最终 provider 请求或实际 cache usage。
 
 相关既有决策：[公共基线](2026-09-21-prompt-common-base.md)、[owner 收敛](2026-09-24-prompt-instruction-ownership.md)、[GPT 可见声线](2026-09-27-gpt-soul-visibility.md)。
@@ -29,7 +29,7 @@
 | 用户中途增加约束或问进度                                   | default              | 从 GPT 迁入共享契约；保留其他有效目标                |
 | 摘要/压缩完成                                              | default              | 从 GPT 迁入共享契约；续接原任务，不重做完成项        |
 | 不可逆、外部动作、拒绝调用                                 | default + 适用政策   | 保留批准边界；已授权不重问；执行器不替模型决定 scope |
-| 5+ 文件、仓库操作、Memory 等本机硬边界                     | 全局/项目 AGENTS     | 本轮不改；更严格的政策仍优先                         |
+| 仓库操作、工程记忆的授权边界                               | 全局/项目 AGENTS     | 按任务范围和操作后果判断                             |
 | 参数、workdir、引号、shell 差异、截断恢复、Git 命令构造    | shell contract       | 保留工具独有知识，删长篇通用方法论与重复示例         |
 | task 的 fresh/resume、background、隔离、返回语义           | task contract        | 保留真实 API 语义；缩短附加 background 说明          |
 | GPT 的可见声线、Step 原生工具通道、DeepSeek/GLM 已证实纠偏 | model delta          | 保留；不因字面相似机械删除                           |
@@ -98,7 +98,7 @@ DeepSeek 模糊询问中的尝试写入在本次新版样本未再出现；GLM/S
 - 输入/文件/失败控制 checksum：`d9a761b95bf9ecf999c21bd99aa66726e0ad5b1d0705b33cfdce229236c2d491`。前三家旧记录早于此字段，通过原始输入/history比对及已保留的用例来源哈希复核。用例源码哈希会因评分修正、格式化改变；这不等于输入变化。
 - 旧 GLM/Step 请求曾设置 native opt-in，但这些接入不支持 native，实际回退 SDK；GPT 与官方 DeepSeek 的有效对照均走 SDK。Codex 必须复用官方 auth loader、`chat.headers` 和 `chat.params` 两个协议 hook，禁止 OAuth 刷新和真实 server 调用。
 - 接入诊断不计行为失败：早期 DeepSeek 中转 403/402/429，最后改用已注册且认证的官方 `deepseek-flash`；GPT 的最初 400 来自评测入口漏接协议 hook，已修后重跑旧版。新版曾出现一次 HTTP 200 流中请求错误，同输入烟测恢复后重跑全组，原始异常记录保留；没有挑选最好分数覆盖记录。
-- 可重复入口在 `packages/opencode` 下运行，例如 `bun script/prompt-eval.ts --models deepseek/deepseek-flash --snapshot ../../.redcode/temp/prefix-before.json --output ../../.redcode/temp/prompt-eval-new-run --label before`。使用新的输出目录/标签，避免追加混入另一轮结果。冻结副本和完整原始结果是本机实验产物，不随本 note 自动同步。
+- 复算入口是 `packages/redspace` 下的 [script/prompt-eval.ts](../../../../packages/redspace/script/prompt-eval.ts)。`--models` 用实际可用的模型，`--snapshot` 指向保留的冻结副本，`--output` 和 `--label` 用新值，避免混入另一轮结果。冻结副本和原始结果只保存在实验机器。
 
 ## 模型可见改动四问
 

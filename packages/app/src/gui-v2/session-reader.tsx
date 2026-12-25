@@ -5,7 +5,8 @@ import { createSideChat } from "./side-chat-store"
 import { appendSideChatQuote, sideChatContext, sideChatSelection } from "./side-chat-context"
 import { SessionTabDock } from "./session-tab-dock"
 import { ComputerAccessory, ComputerContext } from "./computer-use"
-import { LocalDocumentReferenceContext } from "./desktop-bridge"
+import { LocalDocumentReferenceContext, SelectedFilePathContext } from "./desktop-bridge"
+import { CODEX_VIDEO_REFERENCE_MIME } from "@redcode-ai/core/util/media-reference"
 import type { Command, MessageVersionGroup, OpencodeClient, Part, Provider, Session, TextPart } from "@redcode-ai/sdk/v2/client"
 import { imeComposing } from "@redcode-ai/ui/hooks"
 import { MarkedProvider } from "@redcode-ai/ui/context/marked"
@@ -358,13 +359,17 @@ export function SessionReader(props: SessionReaderProps) {
   const sessionTabDock = useContext(SessionTabDock)
   const inspector = useContext(WorkspaceInspector)
   const localPet = useContext(WorkspacePetContext)?.baby
-  const submitOptions = (signal: AbortSignal) => ({
-    signal,
-    throwOnError: true as const,
-    ...(localPet && ["desktop:local", "sidecar"].includes(props.serverKey)
-      ? { headers: { "x-redspace-input": "desktop" } }
-      : {}),
-  })
+  function submitOptions(signal: AbortSignal, attempt: SendAttempt) {
+    // The composer has already handed off its files. Use the submitted snapshot, not the next draft.
+    const video = attempt.files?.some((file) => file.mime === CODEX_VIDEO_REFERENCE_MIME) && attachments.localMedia()
+    return {
+      signal,
+      throwOnError: true as const,
+      ...((localPet || video) && ["desktop:local", "sidecar"].includes(props.serverKey)
+        ? { headers: { "x-redspace-input": "desktop" } }
+        : {}),
+    }
+  }
   const fileReview = useContext(WorkspaceFileReview)
   const islandClipboard = useIslandClipboard()
   const [reviewFocus, setReviewFocus] = createSignal<ReviewAnchor>()
@@ -472,6 +477,12 @@ export function SessionReader(props: SessionReaderProps) {
     storageKey: attachmentsKey,
     writeAttachment: props.writeAttachment,
     localDocumentReferences: useContext(LocalDocumentReferenceContext),
+    code: () => props.mode === "code" && !props.session?.parentID,
+    codexVideoModel: () => {
+      const model = identity().model
+      return model?.providerID === "openai" && model.modelID === "gpt-6.3-astra"
+    },
+    pathForSelectedFile: useContext(SelectedFilePathContext),
     client: props.client,
   })
 
@@ -681,7 +692,7 @@ export function SessionReader(props: SessionReaderProps) {
   // Soul 选择是本地同步写入；发送瞬间仍会冻结当次快照，已有 prepared 会话则只读展示服务端事实。
   const hasPayload = () => hasText() || attachments.files().length > 0 || hasNotes()
   const sendable = () =>
-    !archived() && !attachments.busy() && !pendingRoute() && hasPayload()
+    !archived() && !attachments.busy() && !pendingRoute() && hasPayload() && attachments.canSubmit()
   const primaryStop = () => running() && !sending() && !hasPayload()
   const latestVisible = () => !stuck() && hasRows() && !latestFailed()
 
@@ -1772,7 +1783,7 @@ export function SessionReader(props: SessionReaderProps) {
               parts: sendParts(input.attempt, input.directory),
               ...input.selection,
             },
-            submitOptions(signal),
+            submitOptions(signal, input.attempt),
           )
           postAccepted = true
         },
@@ -1820,7 +1831,7 @@ export function SessionReader(props: SessionReaderProps) {
             parts: sendParts(input.attempt, input.directory),
             ...input.selection,
           }
-          const options = submitOptions(signal)
+          const options = submitOptions(signal, input.attempt)
           // The backend owns cancel → new prompt as one operation. Never race two HTTP calls.
           if (input.interrupt) await input.client.session.interruptPrompt(payload, options)
           else await input.client.session.promptAsync(payload, options)

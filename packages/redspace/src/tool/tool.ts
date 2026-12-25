@@ -1,6 +1,7 @@
 import { Effect, Schema, SchemaIssue } from "effect"
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import type { MessageV2 } from "../session/message-v2"
+import type { VideoClip, VideoRead } from "../session/codex-video"
 import type { Permission } from "../permission"
 import type { SessionID, MessageID } from "../session/schema"
 import * as Truncate from "./truncate"
@@ -79,6 +80,7 @@ export type Context<M extends Metadata = Metadata> = {
   messageID: MessageID
   agent: string
   checkpoint?: import("../session/recovery").Call
+  codexVideo?: (input: VideoClip) => ReturnType<VideoRead>
   abort: AbortSignal
   callID?: string
   extra?: { [key: string]: unknown }

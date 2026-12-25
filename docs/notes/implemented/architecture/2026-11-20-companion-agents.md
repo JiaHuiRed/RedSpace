@@ -13,12 +13,12 @@ Chat 主会话此前走与 Code 相同的 instruction 发现链：全局 `~/.red
 ## 决策
 
 - Chat 主会话不再注入任何 `kind === "agents"` 的来源（全局、项目一并跳过），工程 MEMORY 原本就已跳过。
-- 只注入唯一一份 `packages/redspace/src/session/prompt/companion-agents.md`：家是 workspace、醒来先用启动上下文、日记与 MEMORY 的写法、陪伴分寸、轻干活与交接、安全边界。
-- 支持用户覆盖 `~/.redcode/companion-agents.md`：`stat` 预检大小，非空且 ≤16 KiB 时用它，否则回退内置并写 `log.warn`。覆盖仍是同一份，不与任何 AGENTS 叠加。
+- 默认只注入一份[伙伴家规](../../../../packages/redspace/src/session/prompt/companion-agents.md)，说明工作区、日记与长期记忆的分工，以及何时交给 Code。
+- [装配时](../../../../packages/redspace/src/session/prompt.ts)优先使用非空且不超过 16 KiB 的 `~/.redcode/companion-agents.md`。超限会告警并回退；缺失、空白或读失败直接用内置文本。两份不叠加。
 - Code 路径不动：`agents` 默认为 true，`instruction.system()` 的行为与原来逐字节一致。
-- `chat.md` 删除与伙伴 AGENTS 重叠的陪伴/日记段落，只保留 Chat 模式契约（身份来源、个人上下文有界、证据类型、记忆归属、跨目录不改变归属）。
+- [Chat 基础提示](../../../../packages/redspace/src/session/prompt/chat.md)负责相处方式和行为边界，性格与口吻由 Soul 决定。[后续取舍](2026-11-29-chat-friend-first.md)
 
-实现点：`instruction.ts` 的 `evaluate` 新增 `agents` 过滤；`prompt.ts` 在 `personalChat` 时于 `env` 之后注入 `companionAgents`；登记表 `docs/injection-registry.jsonc` 增加 `companion-agents` 一行。
+实现点：`instruction.ts` 的 `evaluate` 按 `agents` 过滤；`prompt.ts` 在 `personalChat` 时于 `env` 之后注入 `companionAgents`。
 
 ## 备选与否决理由
 
@@ -33,5 +33,4 @@ Chat 主会话此前走与 Code 相同的 instruction 发现链：全局 `~/.red
 - Chat 固定前缀净减约 1.7K token（本机：移除约 2.1K、新增约 0.4K），Soul + memory 的占比升到一半以上。
 - 仅 Chat 主会话前缀从 env 后一段起作废一次；Code 与子任务逐字节不变。
 - 覆盖文件改动在下一轮请求生效；内容不变时前缀字节稳定。
-- 内置文件与覆盖文件都有 16 KiB 上限，超限回退并告警——这是注入面「没有上限就是缺陷」的落实。
 - 验证：redspace typecheck 通过；`instruction.test.ts` 42 pass（含新增 `agents:false` 同时挡掉 AGENTS/MEMORY 用例）；注入登记表自检 40 项有效。

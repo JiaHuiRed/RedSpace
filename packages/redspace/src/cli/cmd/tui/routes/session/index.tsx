@@ -32,6 +32,7 @@ import { Seal } from "@tui/component/seal"
 import { generateSubtleSyntax, selectedForeground, useTheme } from "@tui/context/theme"
 import { BoxRenderable, ScrollBoxRenderable, addDefaultParsers, TextAttributes, RGBA } from "@opentui/core"
 import { Prompt, type PromptRef } from "@tui/component/prompt"
+import { mediaLabel } from "@tui/component/prompt/attachment"
 import type {
   AssistantMessage as AssistantMessageInfo,
   Part,
@@ -2201,7 +2202,7 @@ export function UserMessage(props: {
                     })
                     return (
                       <text fg={theme.text}>
-                        <span style={{ bg: bg(), fg: theme.background }}> {MIME_BADGE[file.mime] ?? file.mime} </span>
+                        <span style={{ bg: bg(), fg: theme.background }}> {mediaLabel(file) ?? MIME_BADGE[file.mime] ?? file.mime} </span>
                         <span style={{ bg: theme.backgroundElement, fg: theme.textMuted }}> {file.filename} </span>
                       </text>
                     )

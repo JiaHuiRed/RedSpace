@@ -11,8 +11,14 @@
 ---
 
 ### [Unreleased]
+- **长会话**　修复压缩时插话可能让后续消息全部发送失败的问题。压缩会重新检查此前漏在窗口外的大段历史，减少刚压完又到临界点的情况。
+- **音视频理解**　在桌面 Code 和本地 TUI 里，用 OpenAI GPT-6.3 Astra 听录音、看录屏。默认用本机 FFmpeg 提取片段。使用 ChatGPT 订阅时，MP4、WebM 还可逐个切到「Codex 云端」，单独确认后才上传整片。[使用方法](MANUAL.md#34-听录音和看录屏)
+- **GPT 续聊**　修复自由格式 `apply_patch` 使整份提示快照失效的问题。旧会话也能按当前模型获得 `read` 的音视频参数，其他兼容的工具定义继续复用。
+- **语言服务**　读写工作区临时脚本、查询其引用时，不再因 `.redcode/temp/` 或打包版 `.redspace/temp/` 额外启动常驻语言服务。项目源码、插件和普通 `temp/` 目录仍可使用语义诊断。
+- **MCP 启动**　初始化握手遵守服务器配置的超时，不再被 SDK 提前截在 60 秒。本机 RedGD 固定使用目标项目的工作目录，其他项目可复用已有工具清单，按需启动 Godot。
+- **同行 · 工作区搭档**　首次用 `bun dev "项目绝对路径" --partner` 进入项目。发出第一条消息时，选中的 Code Soul 在 `.redcode/souls/` 有了自己的副本。不同搭档共用 `.redcode/RedSpace.md`，新窗接续已保存的变化，旧窗保留自己的版本。[使用与退出](docs/notes/implemented/architecture/2026-12-25-workspace-partner-v1-1.md#现在怎样试)
 - **同行 · 初生实验**　[实验手册](docs/plans/2026-12-25-soul-birth.md)提供三组 Soul 起点、跨会话换题与盲测步骤，分开检验干净首装和手工交接。
-- **同行 V1.1 · 主动交接试点**　[新方案与试用方式](docs/notes/proposed/architecture/2026-12-25-workspace-partner-v1-1.md)。更新记忆提示与 `memory` 技能，让搭档在需求完成时按需交接，不等提醒。已明确参加试点的会话共享项目稿，个人经历分开保留。当前仍需手工接入。
+- **同行 V1.1 · 主动交接试点**　[交接约定](docs/notes/implemented/architecture/2026-12-25-workspace-partner-v1-1.md)。更新记忆提示与 `memory` 技能，让搭档在需求完成时按需交接，不等提醒。已明确参加试点的会话共享项目稿，个人经历分开保留。
 - **会话套餐额度**　右侧胶囊和输入框共用当前模型供应商的额度。切换模型立即更新，其他套餐不再影响摘要和明细。同一供应商的多个账号分别显示，收到新的用量后自动刷新。
 - **同行 V1 · 旧搭档交接**　[简版提案](docs/notes/proposed/architecture/2026-12-25-workspace-partner-v1.md#给旧搭档的交接)补充了可直接交给旧会话的整理说明，区分项目短稿和本机私人交接。自动切换仍在设计阶段。
 - **同行 V1 · 设计与离线预览**　[项目短稿](RedSpace.md)、[设计与试验](docs/notes/proposed/architecture/2026-12-25-workspace-partner-v1.md)和[离线原型](docs/previews/workspace-partner-v1.html)可对照空白起步、继承人物、临时来访与共同经历。现有会话、工程记忆和个人档案保持原样。
@@ -28,6 +34,7 @@
 - **记忆主动写入引导（最小鼓励实验）**　`memory` 技能描述与正文补充「犯错或被纠正后、被认可做法后、完成需求更新进度时」三个轻触发时刻，以及自包含防犯写法与反滚雪球规则；同步收窄全局记忆写入政策，允许仅本轮生效的口径正常说「记下了」而不写长期库，要求未落持久记忆时不对跨会话防再犯做空头保证。见[最小鼓励实验记录](docs/notes/implemented/process/2026-12-25-memory-active-write-encouragement.md)。
 - **记忆写入管道修复**　`add-memory.mjs` 新增 `--section` 指定索引节与 `--id` 原位修订（保留 `#N`、刷新 `updated_at`），同一 SQLite 事务内写库与落索引，失败整批回滚并以退出码 1 报错；默认缺「新增暂存」节时自动建节，不再只写库不写索引。修复全新库首次写入和 `--dry-run` 崩溃、子目录调用项目作用域错位，统一桌面打包与开发版的记忆提示口径。见[写入管道修复记录](docs/notes/implemented/bug-fix/2026-12-25-memory-write-pipeline-fixes.md)。
 - **工程记忆召回统一**　主 Code 每轮历史记忆召回收归内核，替代原索引行复读逻辑，并支持用 `memory_recall` 配置控制条数与精确字节预算（默认单轮 3 KiB、最多 3 条）；开启时本机旧私仓召回插件自动让位，设为 `memory_recall.enabled: false` 可回退。检索改为跨分句分配词预算并按稀有度与多词命中排序，已注入内容随 Prompt Pin 跨轮次和重启原样回放、不再重复注入。见[统一召回记录](docs/notes/implemented/architecture/2026-12-24-memory-recall-unification.md)。
+- **[Code 工程记忆自动召回](docs/notes/implemented/architecture/2026-10-19-memory-v4-batch-a-b.md#自动召回)**　旧版和回退路径使用的本机私有插件会核对标题和完整技术词，减少闲聊片段带入无关经验的情况。手动 `/recall` 保留宽松检索。此调整随私仓插件生效，不随应用安装包分发。
 - **会话标题菜单**　展开标题旁的「…」后，点击菜单外的区域或用键盘将焦点移出菜单就会收起。再次打开时，删除操作仍需二次确认。
 
 ### [1.3.6] - 2026-12-24

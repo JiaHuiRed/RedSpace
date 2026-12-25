@@ -17,6 +17,16 @@
 review_after_default: 2027-03-01
 
 patches:
+  - id: astra-local-media-read
+    file: packages/redspace/src/tool/registry.ts
+    anchor: 'Read local video/audio directly.'
+    intent: 让能接收原声和图片的 OpenAI GPT-6.3 Astra 用 read 按需检查本机片段，不把稀疏画面当成整段视频
+    review_after: 2027-03-01
+    status: >-
+      261225 本机订阅接受 input_audio，拒绝直接声明 video_read。read 共用 media 参数，
+      本地和 Codex Apps 分别最多 8、24 帧，声明序列化增量 503 B。实测 4 秒合成片：
+      确认一次、上传一次、两页 16 帧及原声，三幕位置、转场和口令正确。复核订阅能力与回放。
+
   - id: rci-routing
     file: packages/redspace/src/session/prompt.ts
     anchor: 'Workspace search:'
@@ -223,8 +233,8 @@ patches:
     review_after: 2027-03-01
     status: >-
       261225 同行 V1.1：保留纠正、认可与完成需求时的轻触发，按需写、原处修订，移出前核对正文。
-      仅明确试点改用指定 RedSpace.md；当事搭档用自己的口吻更新已确认的本机交接。全局 AGENTS
-      提供常驻提示，技能正文按需加载。复核新窗口无人提醒时的落盘、误写、串身份与重复记忆；
+      --partner 启用后，内核在 MEMORY 段给出项目稿与当前工作区 Soul；手工试点沿用指定交接。
+      技能正文按需加载。复核新窗口无人提醒时的落盘、误写、串身份与重复记忆；
       先观察，不增加后台请求。见 2026-12-25-memory-active-write-encouragement.md。
 
   - id: memory-flush-verbatim
@@ -246,3 +256,5 @@ patches:
       261218 按元英二审 v2 并入 SUMMARY_TEMPLATE 的 Rules 段（原生与传统压缩共用），
       不改 compaction.md 的 system prompt、章节结构或摘要提交边界；新增登记行
       compaction-summary-template。验收看原生与传统压缩夹具的说话人、更正与原意保留。
+      261225 区分仍可见的背景和要合并的旧块，原生摘要以 2,000 token 为软目标。
+      复核增量摘要是否重复已完成事项，以及压后首个普通请求的实报上下文。

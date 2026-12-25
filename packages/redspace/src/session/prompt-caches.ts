@@ -1,5 +1,6 @@
 import type { ModelMessage, Tool } from "ai"
 import * as Log from "@redcode-ai/core/util/log"
+import { isRecord } from "@/util/record"
 import { MAX_SESSIONS, SESSION_TTL_MS, sessionEvictor } from "@/util/session-evictor"
 import { PromptPin, type SystemPin, type GoalNotice } from "./prompt-pin"
 import type { Snapshot as SoulSnapshot } from "./soul"
@@ -190,15 +191,22 @@ export function touchSession(sessionID: string, now = Date.now()) {
 // search_tools accepts signature only when this request's run_code SDK is compact.
 const VOLATILE_TOOL_SCHEMAS = new Set(["StructuredOutput", "search_tools"])
 
+function hasMediaRange(input: unknown) {
+  const schema = PromptPin.extractSchema(input)
+  return isRecord(schema) && isRecord(schema.properties) && "media" in schema.properties
+}
+
 /** 会话首轮只固定静态字段，随请求变化的描述和参数保留本轮值。 */
 export function overlayToolDefs(
-  tools: Record<string, { description?: unknown; inputSchema?: unknown }>,
+  tools: Record<string, { type?: unknown; description?: unknown; inputSchema?: unknown }>,
   cached: Map<string, { description: string; inputSchema: unknown }> | undefined,
 ) {
   if (!cached) return
   for (const [name, tool] of Object.entries(tools)) {
     const def = cached.get(name)
-    if (!def) continue
+    if (!def || tool.type === "provider") continue
+    // A pre-upgrade or different-model pin must neither hide nor advertise unsupported read ranges.
+    if (name === "read" && hasMediaRange(tool.inputSchema) !== hasMediaRange(def.inputSchema)) continue
     // run_code and skill describe the currently visible bindings. The skill
     // catalog is pinned separately and may have a different permission scope.
     if (name !== "run_code" && name !== "skill") tool.description = def.description

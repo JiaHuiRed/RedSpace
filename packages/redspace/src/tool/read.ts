@@ -3,6 +3,9 @@ import { NonNegativeInt } from "@redcode-ai/core/schema"
 import * as path from "path"
 import * as Tool from "./tool"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
+import { mediaReferenceKind } from "@redcode-ai/core/util/media-reference"
+import { supportsMediaClips } from "@/provider/astra-media"
+import { readMediaClip } from "./media-clip"
 import { LSP } from "@/lsp/lsp"
 import DESCRIPTION from "./read.md" with { type: "text" }
 import { InstanceState } from "@/effect/instance-state"
@@ -117,12 +120,26 @@ const RangeInput = Schema.Union([RangeScalar, Schema.Tuple([RangeScalar])]).pipe
     encode: SchemaGetter.transform((value) => value),
   }),
 )
-export const Parameters = WireParameters.mapFields((fields) => ({
+const MediaParameters = WireParameters.mapFields((fields) => ({
+  ...fields,
+  media: Schema.optional(
+    Schema.Struct({
+      start: Schema.optional(Schema.Finite),
+      end: Schema.optional(Schema.Finite),
+      fps: Schema.optional(Schema.Finite),
+      mode: Schema.optional(Schema.Literals(["audio", "frames", "both"])),
+    }).annotate({
+      description: "Seconds [start,end), up to 30s video or 60s audio. Default: first clip with sound. Local: up to 8 frames at ≤8 fps. Codex video: up to 24 frames at ≤60 fps.",
+    }),
+  ),
+}))
+export const Parameters = MediaParameters.mapFields((fields) => ({
   ...fields,
   offset: Schema.optional(RangeInput),
   limit: Schema.optional(RangeInput),
 }))
 export const ReadJsonSchema = ToolJsonSchema.fromSchema(WireParameters)
+export const MediaReadJsonSchema = ToolJsonSchema.fromSchema(MediaParameters)
 
 type ReadMetadata = { preview: string; truncated: boolean; loaded: string[]; readPath?: string }
 
@@ -337,6 +354,11 @@ export const ReadTool = Tool.define(
         // cwd 恰在 C 盘，一直掩盖着这个岔。UNC (\\server\share) 不受影响。
         filepath = path.resolve(instance.directory, filepath)
       }
+      const source = filepath
+      // A prompt expansion may use a no-op permission callback. Only a normal tool call can decode media.
+      const recording = !ctx.extra?.bypassCwdCheck && !!mediaReferenceKind(source) && supportsMediaClips(ctx.extra?.model)
+      if (ctx.codexVideo && !recording) return yield* Effect.fail(new Error("Codex video requires OpenAI GPT-6.3 Astra."))
+      if (recording && /^[\\/]{2}/.test(source)) return yield* Effect.fail(new Error("Media requires a local file."))
       if (process.platform === "win32") {
         filepath = AppFileSystem.normalizePath(filepath)
       }
@@ -350,20 +372,23 @@ export const ReadTool = Tool.define(
         ),
       )
 
+      if (recording && stat?.type === "File") filepath = yield* fs.realPath(filepath)
       yield* assertExternalDirectoryEffect(ctx, filepath, {
         bypass: Boolean(ctx.extra?.["bypassCwdCheck"]) || (yield* reference.contains(filepath)),
         kind: stat?.type === "Directory" ? "directory" : "file",
       })
 
       const mobile: MobileReadIntent | undefined =
-        stat?.type === "File"
+        !recording && stat?.type === "File"
           ? { directory: instance.directory, file: filepath, offset: params.offset || 1, limit: params.limit }
           : undefined
       yield* ctx.ask(
         markMobileRead(
           {
             permission: "read",
-            patterns: [path.relative(instance.worktree, filepath)],
+            patterns: recording
+              ? [...new Set([source, filepath].map((file) => path.relative(instance.worktree, file)))]
+              : [path.relative(instance.worktree, filepath)],
             always: ["*"],
             metadata: {},
           },
@@ -429,6 +454,30 @@ export const ReadTool = Tool.define(
           loaded: items.map((item) => item.filepath),
         }
       })
+      if (recording) {
+        // Approval can outlive the link that was checked. Decode only the approved physical file.
+        if (stat.type !== "File" || !mediaReferenceKind(filepath) || (yield* fs.realPath(filepath)) !== filepath)
+          return yield* Effect.fail(new Error("Media requires an unchanged, regular local file."))
+        if (params.offset !== undefined || params.limit !== undefined)
+          return yield* Effect.fail(new Error("Use media.start and media.end in seconds, not line offsets."))
+        const clip = yield* Effect.tryPromise({
+          try: (cancel) => {
+            const signal = AbortSignal.any([ctx.abort, cancel])
+            return ctx.codexVideo
+              ? ctx.codexVideo({ file: filepath, range: params.media, signal })
+              : readMediaClip(filepath, params.media, signal)
+          },
+          catch: (error) => (error instanceof Error ? error : new Error("Could not decode local recording.")),
+        })
+        const result = yield* withInstructions(clip.output)
+        return {
+          title,
+          output: result.output,
+          metadata: { mediaClip: true, preview: clip.output, truncated: false, loaded: result.loaded },
+          attachments: clip.attachments,
+        }
+      }
+      if (params.media) return yield* Effect.fail(new Error("Media ranges require a supported recording and GPT-6.3 Astra."))
       const sample = yield* readSample(filepath, Number(stat.size), SAMPLE_BYTES)
 
       const mime = sniffAttachmentMime(sample, AppFileSystem.mimeType(filepath))

@@ -300,6 +300,20 @@ describe("native context boundary", () => {
       expect(plan.segment).toEqual([message, assistant])
     })
 
+    test("reclaims history stranded before a newer window once the protected request moves on", () => {
+      const gap = step("msg_uncompressed")
+      const anchor = step("msg_window")
+      const fresh = step("msg_fresh")
+      const history = [gap, message, anchor, fresh, latest]
+      const size = (m: MessageV2.WithParts) => m === gap ? 60_000 : 10_000
+      const plan = planAutomatic(history, 40_000, 10_000, size, undefined, 100_000, 3)
+      expect(plan.segment).toEqual([gap, message, anchor, fresh])
+      expect(plan.released).toBeGreaterThanOrEqual(plan.required)
+      // A protected prefix of the same size is not a reason to invalidate the window.
+      expect(planAutomatic(history, 40_000, 10_000, size, m => m === gap ? 60_000 : 0, 100_000, 3).segment)
+        .toEqual([fresh])
+    })
+
     test("compares both sides of the current request without crossing a pending delivery", () => {
       const pending = {
         ...message,

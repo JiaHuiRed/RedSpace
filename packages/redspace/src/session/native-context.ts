@@ -70,7 +70,7 @@ export function assertExclusive(customToolIDs: string[]) {
 export function summaryPrompt(maxTokens: number) {
   return [
     "Summarize the supplied history for continuation. Do not execute the task.",
-    `Use at most ${maxTokens} tokens. Keep exact paths, identifiers, commands and errors needed to resume.`,
+    `Aim for ${Math.min(2000, maxTokens)} tokens or fewer; ${maxTokens} is the ceiling. Keep exact paths, identifiers, commands and errors only where needed to resume.`,
     "Preserve the user's goal, latest corrections, constraints and every unfinished request even if originals may be omitted.",
     "Distinguish facts from hypotheses and plans from completed work. Keep decisions, evidence, blockers and the next action.",
     "For material checks, state what passed, failed or remains unverified. A tool finishing does not imply success.",
@@ -159,10 +159,10 @@ export function planAutomatic(
     }
   }
   const boundary = startFloor > 0 && startFloor <= messages.length ? startFloor : 0
-  const start = merge ? 0 : boundary
   // 261010 Red 固定前缀超预算时历史回收需求可能为负，不能因此只摘第一条 user。
   // 保护正文不算回收量；queued / 未完工具切断候选段，绝不交给模型再等 commit 拒收。
-  const measured = messages.reduce((total, message) => total + measure(message), 0)
+  const costs = messages.map(message => ({ size: measure(message), kept: retained(message) }))
+  const measured = costs.reduce((total, cost) => total + cost.size, 0)
   const total = currentTokens > 0 ? currentTokens : measured
   const scale = currentTokens > 0 && measured > 0 ? total / measured : 1
   // 261012 Red required 口径扣除（拟修 C 收尾）：保护记录（锚点继承的 protectedRecords
@@ -172,8 +172,12 @@ export function planAutomatic(
   // 出处：docs/notes/archived/bug-fix/2026-10-12-native-compaction-under-reduction.md
   // 拟修 C；docs/notes/archived/architecture/2026-10-12-codex-compaction-design-comparison.md
   // 借鉴项 #2（codex 保留量独立预算，compact_remote_v2.rs:73）。
-  const floor = messages.reduce((sum, message) => sum + retained(message), 0) * scale
+  const floor = costs.reduce((sum, cost) => sum + cost.kept, 0) * scale
   const required = Math.max(summaryMaxTokens, total - floor - targetTokens + summaryMaxTokens)
+  // 上次可能只折叠了当前请求右侧的长工具段。左侧原文仍在每次请求中，却不算在活跃块预算里。
+  // 如果仅窗口前可回收的部分就超过压后目标，沿用合并选段；仍须跨过边界取得新进度。
+  const prefix = costs.slice(0, boundary).reduce((sum, cost) => sum + cost.size - cost.kept, 0) * scale
+  const start = merge || prefix > targetTokens ? 0 : boundary
   let released = 0
   let segmentStart = start
   let bestReleased = 0
@@ -189,7 +193,8 @@ export function planAutomatic(
     // 预检占位和自动续跑通知可以随整段折叠，但不能单独充当新增进度。
     if (isCompactionContinuation(message) || (message.info.role === "assistant" && message.info.finish === "context-preflight"))
       continue
-    const savings = (measure(message) - retained(message)) * scale
+    const cost = costs[end]!
+    const savings = (cost.size - cost.kept) * scale
     released += savings
     if (end < boundary || savings <= 0) continue
     if (released > 0 && released >= bestReleased) {

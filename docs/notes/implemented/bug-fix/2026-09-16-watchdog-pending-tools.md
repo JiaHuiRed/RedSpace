@@ -4,7 +4,7 @@
 
 ## 问题
 
-`guardFirstEvent`（`packages/opencode/src/session/llm.ts`）用单个布尔 `state.local` 表示"本地工具阶段"：任何 `tool-input-*` / `tool-call` 置 `true`，`tool-result` / `tool-error` 置 `false`（另有一条 `text-` / `reasoning-` / `step-` 顺带置 `false`）。单布尔的前提是"同一时刻至多一个工具在跑"，而 AI SDK 一个 step 里可以并行发出多个 `tool-call`，各自的 `tool-result` 陆续返回。
+旧版 [guardFirstEvent](../../../../packages/redspace/src/session/llm.ts) 用单个布尔 `state.local` 表示本地工具执行中。一个 step 里可以并行发出多个 `tool-call`，各自的 `tool-result` 陆续返回，不能共用一个结束标志。
 
 先返回的快工具把 `local` 清成 `false` 后，仍在执行的慢工具期间流上没有任何事件——120 秒后 `IDLE_EVENT_TIMEOUT` 看门狗把这段空窗判成「网关停摆」，`ctrl.abort()` 掐掉整轮。
 
@@ -17,7 +17,7 @@
 - `state.local: boolean` 换成 `state.pending: Set<string>`，按 `toolCallId` 记账：`tool-call` 入，`tool-result` / `tool-error` 出。看门狗判据改为 `state.pending.size > 0 → 跳过`，**全部工具都回来才恢复计时**。
 - 入口取 `tool-call` 而不是 `tool-input-*`：`tool-call` 才代表参数齐了、本地开始干活；参数流期间流上持续有事件刷新 `last`，本就不需要豁免。反过来若把参数流算作在途，参数中途断掉会让集合永不清空——永久免疫比误杀更糟（看门狗彻底失效）。
 - 删除 `text-` / `reasoning-` / `step-` 顺带清本地态的分支：那些事件只证明网关在说话，不能证明本地工具已跑完——并行工具场景下正是它把慢工具的豁免放跑了。
-- `guardFirstEvent` 导出，并接受第三个参数 `limits: { first; idle; tick }`（默认值即三个常量）。测试不再复刻，直接 `import` 真实现并注入毫秒级阈值（`first` 300ms / `idle` 400ms / `tick` 25ms），秒级跑完而不必等 75 / 120 秒。
+- [测试](../../../../packages/redspace/test/session/llm-idle-guard.test.ts)直接调用 `guardFirstEvent`，通过第三个参数 `limits` 注入毫秒级阈值，避免复制实现或等待生产超时。
 - 新增两条用例：并行工具（快工具已返回、慢工具仍在跑的静默期内不得被误杀）；工具全部结束后网关静默仍须报 `StreamIdleTimeoutError`（防豁免做成永久免疫）。
 
 ## 备选与否决理由
@@ -29,6 +29,6 @@
 
 ## 后果
 
-- 判定语义更窄也更准：只要还有工具没回来就不计时，其余时间一律按事件间隔计时。
-- 代价：若某个工具的 `tool-result` 永远不来（既不超时也不出错），看门狗在该轮不再兜底。本地工具自身有超时（bash 600s / repo_clone 300s），权限等待本就没有上界，故不额外加豁免上限；真要兜底应在工具侧解决。
+- 有本地工具在途时，流看门狗不替工具判超时。若工具一直不返回结果或错误，要在工具侧排查。
+- 首事件和普通事件间静默分别看 `FIRST_EVENT_TIMEOUT`、`IDLE_EVENT_TIMEOUT`。已收到推理但尚无正文或工具产出时，静默由外层 `reasoningStall` 处理。
 - 识别签名：日志里 `llm.stream idle watchdog fired` 现在带 `pendingTools`（原先带 `local: false`）。若再见到该行且 `pendingTools > 0`，说明豁免逻辑又漏了在途工具。

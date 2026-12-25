@@ -4,6 +4,8 @@ import * as Log from "@redcode-ai/core/util/log"
 import { MAX_SOUL_BYTES, type Info } from "@/soul/schema"
 import type { Interface as SoulService } from "@/soul"
 import type { Interface as CompanionService } from "@/companion/companion"
+import type { Storage } from "@/storage/storage"
+import { WorkspacePartner } from "./workspace-partner"
 import { PromptCaches } from "./prompt-caches"
 import { Database } from "@/storage/db"
 import { SessionTable, SoulVersionTable } from "./session.sql"
@@ -28,6 +30,7 @@ function boundedLabel(value: string | undefined) {
 export type Snapshot = {
   id: string
   chat?: { companionID?: string }
+  partner?: WorkspacePartner.Snapshot
   hash?: string
   info?: Info
   prompt: string
@@ -100,6 +103,7 @@ export function sessionSoul(
   soulID: string | undefined,
   souls: Pick<SoulService, "get">,
   companions?: Pick<CompanionService, "getSoul">,
+  storage?: Storage.Interface,
 ) {
   const lookup = Effect.fnUntraced(function* (id: string, chat: Snapshot["chat"]) {
     if (!chat) return yield* souls.get(id)
@@ -128,9 +132,10 @@ export function sessionSoul(
       const pinnedID = row ? row.soul ?? undefined : soulID
       const pinnedHash = row?.soul_body_hash ?? undefined
       const chat = row?.mode === "chat" ? { companionID: row.companionID ?? undefined } : undefined
+      const partner = !chat && row && storage ? yield* WorkspacePartner.restore(storage, sessionID) : undefined
       const versionInfo = pinnedHash ? yield* Effect.sync(() => readSoulVersion(pinnedID, pinnedHash)) : undefined
       if (pinnedHash && !versionInfo) log.warn("pinned soul version is missing or invalid", { sessionID, soulID: pinnedID, hash: pinnedHash })
-      const info = versionInfo ?? (pinnedID ? yield* lookup(pinnedID, chat) : undefined)
+      const info = versionInfo ?? (pinnedID && !partner ? yield* lookup(pinnedID, chat) : undefined)
       const valid =
         info &&
         Buffer.byteLength(info.content, "utf8") <= MAX_SOUL_BYTES &&
@@ -141,6 +146,7 @@ export function sessionSoul(
       snapshot = {
         id: pinnedID ?? "",
         chat,
+        partner,
         hash: pinnedHash,
         info: valid,
         commitPrefix: rendered?.commitPrefix ?? "AI",
@@ -154,7 +160,7 @@ export function sessionSoul(
         log.warn("pinned soul is missing or invalid", { sessionID, soulID: pinnedID })
         snapshot.missingWarned = true
       }
-    } else if (snapshot.id && !snapshot.missingWarned && !(yield* lookup(snapshot.id, snapshot.chat))) {
+    } else if (!snapshot.partner && snapshot.id && !snapshot.missingWarned && !(yield* lookup(snapshot.id, snapshot.chat))) {
       // Keep the original session snapshot: file removal warns, but never changes identity mid-session.
       log.warn("cached pinned soul file is missing or invalid", { sessionID, soulID: snapshot.id })
       snapshot.missingWarned = true

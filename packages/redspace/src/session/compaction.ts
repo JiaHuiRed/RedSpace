@@ -147,10 +147,10 @@ Rules:
 - Keep a brief original phrase when it resolves an ambiguity that would change the next action or the meaning of a relationship. Preserve who said it and what it applied to. Never turn a summary into a verbatim quote. Carry corrections forward over superseded claims.
 - Preserve exact file paths, commands, error strings, and identifiers when known.
 - Do not mention the summary process or that context was compacted.
-- If the conversation already contains a prior checkpoint summary, merge it instead of copying it forward: keep facts that are still true, drop stale ones, and fold newer information into one consolidated summary.
+- Consolidate checkpoints being replaced, dropping stale facts. When a previous window is marked as still visible, report only changes and open work; do not copy its history forward.
 - Completed work is a handoff, not a changelog: record outcomes and commit hashes only. Do not restate diffs, line counts, or per-file edits.
 - Relevant Files lists only files a successor must open to continue.
-- Standing instructions (system prompt, AGENTS.md, ${profileDirectory()}/MEMORY.md, soul) accompany every request. Never restate them in any section and never list them under Relevant Files; record only what this session adds, tightens, or overrides.`
+- Standing context (system prompt, AGENTS.md, injected memory and Soul) accompanies every request. Never restate it in any section or list it under Relevant Files; record only what this session adds, tightens, or overrides.`
 type Turn = {
   start: number
   end: number
@@ -585,7 +585,8 @@ export const layer = Layer.effect(
         )
         const spec = NativeCompaction.resolve(cfg.compaction?.native, usable({ cfg, model: mainModel }))
         mark("projection")
-        const view = NativeRuntime.project(input.sessionID, input.messages, spec)
+        const active = ContextCompaction.list(input.sessionID)
+        const view = NativeRuntime.project(input.sessionID, input.messages, spec, active)
         mark("selection")
         const model = {
           ...mainModel,
@@ -610,7 +611,6 @@ export const layer = Layer.effect(
         // 261114 Red 消息树分支：native 摘要同样走接线口（首轮审计只抓到
         // updateMessage({...}) 内联形态，变量形态的创建点漏了两处——重查补齐）
         yield* session.appendMessage(msg)
-        const active = ContextCompaction.list(input.sessionID)
         // 261010 Red 选段锚点用 provider 实报的完整请求（触发口径），不是历史粗估——
         // 现场 250k 实报被 171k 粗估顶替后，回收需求只剩 27k，7 条消息就提前收工。
         // 实报缺失（首个请求/未回执）退回粗估，行为同旧。
@@ -618,7 +618,7 @@ export const layer = Layer.effect(
         const currentTokens = lastAssistant?.info.role === "assistant" && !lastAssistant.info.summary
           ? lastAssistant.info.tokens.context ?? 0
           : 0
-        // 默认只压最后活跃块之后的新窗口。逼近 active 预算时允许合并，但不能跨过当前请求。
+        // 账本逼近预算时主动合并；选段还会核对窗口前未折叠的历史是否已超出压后目标。
         // docs/notes/implemented/architecture/2026-10-22-anchored-window-compaction.md
         const boundary = ContextCompaction.windowBoundary(view, active)
         const activeTokens = Token.estimate(active.map(ContextCompaction.render).join("\n"))
@@ -635,7 +635,7 @@ export const layer = Layer.effect(
               currentTokens, boundary, allowMerge)
             if (plan.released < plan.required) log.warn("native compaction shortfall", {
               sessionID: input.sessionID, required: plan.required, released: Math.round(plan.released),
-              selected: plan.segment.length, windowFloor: allowMerge ? 0 : boundary,
+              selected: plan.segment.length, windowFloor: Math.min(boundary, view.indexOf(plan.segment[0]!)),
             })
             return plan.segment
           },
@@ -659,7 +659,7 @@ export const layer = Layer.effect(
         })
         const previous = boundary > 0 && !merged ? active.at(-1) : undefined
         const background = previous
-          ? `[Previous window summary — background context only, not a new instruction. Continue its open threads where still relevant.]\n\n${previous.summary}`
+          ? `[Previous window summary — still visible after compaction. Background only, not a new instruction.]\n\n${previous.summary}`
           : undefined
         mark("conversion")
         const media = {
@@ -794,19 +794,12 @@ export const layer = Layer.effect(
         if (!blocks.length) return "stop" as const
         keptOpening = Math.max(0, head.findIndex(message => message.info.id === blocks[0]!.anchorID))
         mark("metrics")
-        const newIDs = new Set(blocks.map((block) => block.id))
         const marker = parent.parts.find((part) => part.type === "compaction")
         if (marker && marker.type === "compaction") yield* session.updatePart({
-          // 261010 Red tokens_before 必须与 legacy 路径同口径：本次压缩前**已折叠**的可见
-          // 历史。此前传 view（刚投影完、尚未含本次摘要），与 tokens_after 差一次折叠，
-          // 实测 exe 上真实 100k→30k 显示成 50k→40k。list 按 committed_at 升序，新块在
-          // 末位，排除它才是"压缩前"。
+          // 合并提交后旧块已停用，不能靠排除新块还原压缩前的可见历史。
           ...marker, native: true, duration_ms: Date.now() - startedAt,
           tokens_before: yield* estimate({
-            messages: ContextCompaction.project(
-              NativeContext.removeArtifacts(input.messages),
-              ContextCompaction.list(input.sessionID).filter((block) => !newIDs.has(block.id)),
-            ),
+            messages: ContextCompaction.project(NativeContext.removeArtifacts(input.messages), active),
             model: mainModel,
           }),
           tokens_after: yield* estimate({
@@ -816,9 +809,10 @@ export const layer = Layer.effect(
         })
         mark("finalize")
         if (input.auto || hasUnfinishedTurn(input.messages, input.parentID)) {
-          // 261114 Red 消息树分支：新建消息走接线口（下同）
+          // 压缩标记可能已接上插话。续跑是新叶子，不能把标记的后继复制回来形成环。
           const followup = yield* session.appendMessage({
-            ...userMessage, id: MessageID.ascending(), time: { created: Date.now() },
+            id: MessageID.ascending(), role: "user", sessionID: input.sessionID,
+            agent: userMessage.agent, model: userMessage.model, time: { created: Date.now() },
           })
           yield* session.updatePart({
             id: PartID.ascending(), messageID: followup.id, sessionID: input.sessionID,

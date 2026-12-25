@@ -1,5 +1,10 @@
 import { computerGuidance, computerNames } from "@/computer-use/tools"
 import { realpath } from "node:fs/promises"
+import { CODEX_VIDEO_REFERENCE_MIME, MEDIA_REFERENCE_MIME, isMediaReferenceMime, mediaReferenceKind } from "@redcode-ai/core/util/media-reference"
+import { codexVideoTransport } from "@/plugin/codex"
+import { supportsMediaClips } from "@/provider/astra-media"
+import { Question } from "@/question"
+import { VideoSelections } from "./codex-video"
 import {
   DOCUMENT_REFERENCE_MIME,
   DOCUMENT_REFERENCE_NAME_BYTES,
@@ -37,6 +42,7 @@ import { Bus } from "../bus"
 import { SystemPrompt } from "./system"
 import { Instruction } from "./instruction"
 import { MemoryRecall } from "./memory-recall"
+import { WorkspacePartner } from "./workspace-partner"
 import { get as getCanary, check as checkCanary } from "./canary"
 import { Plugin } from "../plugin"
 import MAX_STEPS from "../session/prompt/max-steps.md" with { type: "text" }
@@ -225,6 +231,7 @@ export const layer = Layer.effect(
     const bus = yield* Bus.Service
     const status = yield* SessionStatus.Service
     const sessions = yield* Session.Service
+    const storage = yield* Storage.Service
     const companions = yield* Companion.Service
     const agents = yield* Agent.Service
     const provider = yield* Provider.Service
@@ -234,6 +241,8 @@ export const layer = Layer.effect(
     const commands = yield* Command.Service
     const config = yield* Config.Service
     const permission = yield* Permission.Service
+    const question = yield* Question.Service
+    const videos = yield* InstanceState.make(() => Effect.sync(() => new VideoSelections()))
     const verification = yield* SessionVerification.Service
     const fsys = yield* AppFileSystem.Service
     const mcp = yield* MCP.Service
@@ -1027,6 +1036,13 @@ export const layer = Layer.effect(
         "SessionPrompt.resolveUserPart",
       )(function* (part) {
         if (part.type === "file") {
+          if (isMediaReferenceMime(part.mime)) {
+            if (part.mime === CODEX_VIDEO_REFERENCE_MIME && (!input[localInput] || input.noReply))
+              return [syntheticText("Codex video unavailable: select the video in a local Code session.")]
+            if (!MessageV2.mediaReference(part) || part.source?.type === "resource")
+              return [syntheticText("Recording unavailable: select a supported local audio or video file.")]
+            return [{ ...part, messageID: info.id, sessionID: input.sessionID }]
+          }
           if (part.mime === DOCUMENT_REFERENCE_MIME) {
             const invalid = () => [syntheticText("Document reference unavailable: use an existing XLSX or Markdown file in the workspace.")]
             const kind = documentReferenceKind(part.filename ?? "")
@@ -1092,6 +1108,12 @@ export const layer = Layer.effect(
             case "file:": {
               log.info("file", { mime: part.mime })
               const filepath = fileURLToPath(part.url)
+              if (mediaReferenceKind(filepath) && (part.mime === "text/plain" ||
+                (info.model.providerID === "openai" && /^(video|audio)\//.test(part.mime)))) {
+                const media = { ...part, mime: MEDIA_REFERENCE_MIME, filename: part.filename ?? path.basename(filepath) }
+                if (!MessageV2.mediaReference(media)) return [syntheticText("Invalid local recording reference.")]
+                return [{ ...media, messageID: info.id, sessionID: input.sessionID }]
+              }
               // 261018 Red 压缩包只落盘不内联：不读盘、不转 base64，保留 file:// 交给
               // provider/transform 换成稳定的路径占位文本。走下面的通用二进制分支会先被
               // 3.75 MiB 读盘闸门拒绝，或把整包 base64 化——两条都与落盘设计相反。
@@ -1393,6 +1415,9 @@ export const layer = Layer.effect(
         { concurrency: 8 },
       ).pipe(Effect.map((x) => x.flat().map(assign)))
 
+      // Snapshot the actual local selection before plugins can add or rewrite parts.
+      if (input[localInput] && resolvedParts.some((part) => part.type === "file" && part.mime === CODEX_VIDEO_REFERENCE_MIME))
+        (yield* InstanceState.get(videos)).capture(resolvedParts)
       yield* plugin.trigger(
         "chat.message",
         {
@@ -2094,6 +2119,10 @@ export const layer = Layer.effect(
         if (busyEnter === "queue") msgs = msgs.filter((m) => MessageV2.isVisibleInTurn(m, visibility))
         touchSession(sessionID)
         const modelKey = `${model.providerID}/${model.id}`
+        const soul = yield* sessionSoul(sessionID, stepSettings.session.soul, souls, companions, storage)
+        const partner = soul.partner
+        if (partner && path.relative(partner.root, projectRoot(ctx)))
+          return yield* Effect.die(new Error("Open this workspace partner session in its original project"))
         // 261122 Red 重启沿用当前会话的系统段。新会话、升级、目录/模式或显式指令配置变化会重新组装。
         // 决策：docs/notes/implemented/feature/2026-11-17-prompt-pin-messages.md
         const systemScope = hashText(
@@ -2106,6 +2135,7 @@ export const layer = Layer.effect(
             chatMode,
             nativeConfig.instructions,
             nativeConfig.instruction_budget,
+            ...(partner ? ["workspace-partner-v1"] : []),
           ]),
         )
         const sessionSystem = _caches.system.get(sessionID)
@@ -2216,7 +2246,22 @@ export const layer = Layer.effect(
             ? yield* sys.skills({ ...agent, permission: rules })
             : { skills: pinnedSystem.skills, skillNames: pinnedSystem.skillNames }
 
+          const cloud = msgs.some((message) => message.info.role === "user" &&
+            message.parts.some((part) => part.type === "file" && part.mime === CODEX_VIDEO_REFERENCE_MIME))
+          const route = cloud && mainCode && !stepSettings.session.companionID && !agent.hidden &&
+            agent.mode !== "subagent" && supportsMediaClips(model)
+            ? yield* provider.getProvider(model.providerID)
+            : undefined
+          const base = route?.options.baseURL || model.api.url
+          const videoLogin = route && (!base || base === "https://api.openai.com/v1" || base === "https://api.openai.com/v1/")
+            ? codexVideoTransport(route.options.fetch)
+            : undefined
           const tools = yield* SessionTools.resolve({
+            video: cloud ? {
+              readers: (yield* InstanceState.get(videos)).readers(sessionID, stepSettings.user.id, msgs, videoLogin),
+              question,
+              directory: ctx.directory,
+            } : undefined,
             batch,
             repairPath: attempt ? path.relative(ctx.worktree, path.resolve(root, attempt.target.file)).replaceAll("\\", "/") : undefined,
             skillNames: catalog.skillNames,
@@ -2272,10 +2317,11 @@ export const layer = Layer.effect(
                   ]),
                 )
               : new Map(
-                  Object.entries(sortedTools).filter(([k]) => !computerNames.has(k)).map(([k, t]) => [
-                    k,
-                    { description: (t as any).description, inputSchema: (t as any).inputSchema },
-                  ]),
+                  // Provider tools carry their definition in args, not a pinnable description/schema pair.
+                  Object.entries(sortedTools).flatMap(([name, tool]) => {
+                    if (computerNames.has(name) || tool.type === "provider" || typeof tool.description !== "string") return []
+                    return [[name, { description: tool.description, inputSchema: tool.inputSchema }] as const]
+                  }),
                 )
             _caches.tools.set(sessionID, { sessionID, defs })
             if (pin) overlayToolDefs(sortedTools, defs)
@@ -2347,7 +2393,8 @@ export const layer = Layer.effect(
           const transformBefore = transformTail ? textLength(transformTail.parts) : 0
           yield* plugin.trigger(
             "experimental.chat.messages.transform",
-            { sessionID, kernelMemoryRecall: unifiedMemoryRecall },
+            // A legacy plugin cannot exclude project rows. In partner mode only the kernel may recall.
+            { sessionID, kernelMemoryRecall: unifiedMemoryRecall || !!partner },
             { messages: msgs },
           )
           if (transformTail && textLength(transformTail.parts) !== transformBefore)
@@ -2359,7 +2406,7 @@ export const layer = Layer.effect(
 
           const instructions = pinnedSystem
             ? pinnedSystem.instructions
-            : yield* instruction.system({ memory: !chatMode, agents: !chatMode }).pipe(Effect.orDie)
+            : yield* instruction.system({ memory: !chatMode, agents: !chatMode, partner: partner ?? false }).pipe(Effect.orDie)
           // Unified per-turn engineering memory recall. Runs on the outbound copy of
           // a new user turn before pinning; after pinning, parts are restored from
           // pinnedMessages byte-for-byte on later steps and cold restarts.
@@ -2368,6 +2415,7 @@ export const layer = Layer.effect(
             if (request && isUserTurn(request.info, request.parts)) {
               const recalled = yield* MemoryRecall.run({
                 query: memoryQuery,
+                globalOnly: !!partner,
                 worktree: ctx.worktree || ctx.directory,
                 directory: ctx.directory,
                 messageID: lastUser.id,
@@ -2446,9 +2494,6 @@ export const layer = Layer.effect(
           // policy to the actual model projection.
           const visibleMsgs = msgs.filter((m) => MessageV2.isVisibleInTurn(m, visibility))
           const modelHistory = omitHistoryReferences ? withoutMessageReferences(visibleMsgs) : visibleMsgs
-          const soulID = _caches.souls.has(sessionID)
-            ? undefined
-            : (yield* sessions.get(sessionID).pipe(Effect.orDie)).soul
           // 默认只驱逐已结束轮次的图片。中途追加的指令不改变本轮起点。
           const experimental = (yield* config.get()).experimental
           const mediaOptions = MessageV2.mediaEvictionOptions(experimental)
@@ -2501,7 +2546,7 @@ export const layer = Layer.effect(
             else if (current && item.digest === digest) goalNotices?.set(item.anchor, current)
           }
           const projection = { evictedMedia: mediaOptions && evicted, goalNotices }
-          const [env, mcpGuide, modelMsgs, soul, companion, companionAgents] = yield* Effect.all([
+          const [env, mcpGuide, modelMsgs, companion, companionAgents] = yield* Effect.all([
             pinnedSystem ? Effect.succeed(pinnedSystem.env) : sys.environment(model),
             // 260904 cc MCP 服务器自报的用途说明。跟 env/instructions/skills 一样按会话缓存：
             // 服务器是后台连接的（STARTUP_GRACE 之后陆续连上），不缓存的话同一会话里这段会
@@ -2514,7 +2559,6 @@ export const layer = Layer.effect(
                 ? Effect.succeed(coldPin.mcpGuide)
                 : mcpGuideText(),
             MessageV2.toModelMessagesEffect(modelHistory, model, projection),
-            sessionSoul(sessionID, soulID, souls, companions),
             cachedSystem && !refreshCompanion
               ? Effect.succeed(cachedSystem.companion)
               : personalChat
@@ -2693,11 +2737,14 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
   3. Carry decisions through to the requested result. For action tasks, complete the work and relevant verification; explain a blocker when further authorized progress requires user input or an external change.`,
             )
           }
-          // 260801 Red Windsurf-inspired memory clause: write now, not later.
-          // 260921 Red GPT 审计 P0-1：原三条（immediately/liberally/append-not-write）与
-          // 全局 AGENTS.md「记忆写入五问：不确定默认不写」正面冲突——同一行为两个 owner。
-          // 记忆政策的唯一 owner 是注入的 AGENTS.md，引擎只保留一句 runtime fact。
-          if (!chatMode)
+          // The selected handoff replaces the legacy destination, never append both.
+          if (partner)
+            system.push(
+              mainCode
+                ? WorkspacePartner.reminder(soul.info?.id)
+                : "▸ MEMORY: Return findings to the main session; leave workspace handoff and personal notes to it.",
+            )
+          else if (!chatMode)
             system.push(
               `▸ MEMORY: Persistent project (\`.redcode/MEMORY.md\`) and global (\`~/.redcode/MEMORY.md\`) memory is available. Follow the injected memory policy when a durable lesson or decision needs recording.`,
             )
@@ -3485,7 +3532,7 @@ export const defaultLayer = Layer.suspend(() =>
     Layer.provide(SessionCompaction.defaultLayer),
     Layer.provide(SessionProcessor.defaultLayer),
     Layer.provide(Command.defaultLayer),
-    Layer.provide(Permission.defaultLayer),
+    Layer.provide(Layer.mergeAll(Permission.defaultLayer, Question.defaultLayer)),
     Layer.provide(MCP.defaultLayer),
     Layer.provide(LSP.defaultLayer),
     Layer.provide(ToolRegistry.defaultLayer),
@@ -3544,7 +3591,9 @@ export const PromptInput = Schema.Struct({
     ]).annotate({ discriminator: "type" }),
   ),
 })
-export type PromptInput = Schema.Schema.Type<typeof PromptInput>
+// Set by the local HTTP adapter only. A JSON payload cannot set this marker.
+export const localInput = Symbol("local composer submission")
+export type PromptInput = Schema.Schema.Type<typeof PromptInput> & { [localInput]?: boolean }
 
 export class LoopInput extends Schema.Class<LoopInput>("SessionPrompt.LoopInput")({
   sessionID: SessionID,

@@ -47,6 +47,25 @@ test("inverted callbacks, reused IDs and an exclusive same-name plugin preserve 
   batch.finish()
 })
 
+test("the same reader can parallelize local files but holds a barrier across an upload", async () => {
+  const batch = new ToolBatch(4)
+  const read = {}
+  const signal = new AbortController().signal
+  batch.bind(read, (args) => args !== "cloud")
+  const events: string[] = []
+  const requests = ["first", "second", "cloud", "last"].map((file) => {
+    declareTool(read, file, file, signal)
+    return batch.run(read, { toolCallId: file }, file, async () => {
+      events.push(file)
+      await Promise.resolve()
+      events.push(`done:${file}`)
+    })
+  })
+  await Promise.all(requests)
+  expect(events).toEqual(["first", "second", "done:first", "done:second", "cloud", "done:cloud", "last", "done:last"])
+  batch.finish()
+})
+
 test("failed or unconfirmed receipts cannot contribute saved time", async () => {
   const batch = new ToolBatch(2)
   const tool = {}

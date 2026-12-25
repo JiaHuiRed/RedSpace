@@ -27,9 +27,9 @@ Flash 的环境检查以具体未知为条件；Step 和 MiniMax 的重复调用
 
 写入时机和项目／全局归属由 AGENTS 维护，memory skill 负责正文、索引、数据库和整理方法。相同教训修订原记录，保留 ID；续接信息写清已完成结果、未完成事项和下一步。
 
-独立 `project/template/MEMORY.md` 实际用于播种全局记忆，改为跨项目入口与教训索引。项目记忆在 `project/bootstrap.ts` 内生成，改成与 skill 对应的结构；私有进度说明改为状态变化时更新。播种条件及文件写入逻辑沿用原实现。
+全局记忆和项目记忆分别取[全局模板](../../../../packages/redspace/src/project/template/MEMORY.md)与[项目脚手架](../../../../packages/redspace/src/project/scaffold.ts)。私有进度在状态变化时更新。
 
-`add-memory.mjs` 的全局调用不预带 `#NN`，由 helper 同时给正文与索引编号；项目调用同时指定 `--project` 和 `--memory`。保留双写核对、编号不复用和本机备份协议。
+[写入脚本](../../../../seed/scripts/add-memory.mjs)给全局条目分配编号，调用者不预填 `#NN`。项目条目用 `--workspace <项目根>` 确定归属和索引路径，不按目录名共享。写库与索引核对见[本机约定](../../../../seed/skill/memory/references/redspace.md)。
 
 ### 场景技能
 

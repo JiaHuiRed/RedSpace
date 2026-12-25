@@ -106,6 +106,7 @@
   color: var(--v2-text-text-base);
 }
 
+.composer-video-channel button:focus-visible,
 .composer-files-remove:focus-visible,
 .composer-files-thumbnail:focus-visible,
 .composer-files-attach:focus-visible {
@@ -139,4 +140,65 @@
   border-radius: var(--v2-radius-control);
   background: var(--v2-surface-inset);
   color: var(--v2-text-text-muted);
+}
+
+/* Keep the model visible next to Send, even with several video selectors. */
+.session-reader-compose-shell .session-reader-compose-actions:has(.composer-files .composer-video-channel) {
+  flex-wrap: wrap;
+}
+
+.composer-files:has(.composer-video-channel) {
+  display: contents;
+}
+
+.composer-files-list:has(.composer-video-channel) {
+  order: -2;
+  flex-basis: 100%;
+  max-height: 24vh;
+  overflow-y: auto;
+}
+
+.composer-files:has(.composer-video-channel) > p {
+  order: -1;
+}
+
+.composer-video-channel {
+  display: inline-flex;
+  flex: none;
+  padding: 2px;
+  border-radius: var(--v2-radius-pill);
+  background: var(--v2-surface-inset);
+}
+
+.composer-video-channel button {
+  padding: 1px 7px;
+  border: 1px solid transparent;
+  border-radius: inherit;
+  background: none;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.composer-video-channel button:enabled:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.composer-video-channel button[aria-pressed="true"] {
+  border-color: var(--v2-border-border-base);
+  background: var(--v2-surface-panel);
+  color: var(--v2-text-text-base);
+  font-weight: 600;
+}
+
+.composer-video-channel button:disabled {
+  color: var(--v2-text-text-faint);
+  cursor: not-allowed;
+}
+
+.composer-video-notice {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--v2-text-text-base);
 }

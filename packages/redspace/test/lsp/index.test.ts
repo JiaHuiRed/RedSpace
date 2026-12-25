@@ -26,6 +26,42 @@ const disabledDownloadIt = testEffect(
 )
 
 describe("lsp.spawn", () => {
+  it.instance(
+    "workspace scratch scripts never start a second server or advertise semantic lookups",
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        const lsp = yield* LSP.Service
+        const probe = path.join(directory, ".redcode", "temp", "verify.mjs")
+        const roots = Effect.map(lsp.status(), (clients) =>
+          clients.filter((client) => client.id === "typescript").map((client) => client.root),
+        )
+        yield* lsp.touchFile(probe)
+        expect(yield* lsp.status()).toEqual([])
+        yield* lsp.touchFile(path.join(directory, "src", "index.ts"))
+        yield* lsp.touchFile(probe, "document")
+        yield* lsp.hover({ file: probe, line: 0, character: 0 })
+        expect(yield* roots).toEqual([""])
+        expect(yield* lsp.hasClients(probe, "references")).toBe(false)
+        expect(yield* lsp.hasClients(path.join(directory, ".redcode", "temp", "nested", "test.ts"))).toBe(false)
+        expect(yield* lsp.hasClients(path.join(directory, "temp", "test.ts"))).toBe(true)
+        expect(yield* lsp.hasClients(path.join(directory, ".redcode", "templates", "test.ts"))).toBe(true)
+        yield* lsp.touchFile(path.join(directory, ".redcode", "plugin", "index.ts"))
+        expect(yield* roots).toEqual(["", ".redcode"])
+        expect(yield* lsp.hasClients(probe)).toBe(false)
+      }),
+    {
+      config: { lsp: { typescript: { command: [process.execPath, fakeServerPath] } } },
+      files: {
+        "bun.lock": "{}",
+        "src/index.ts": "export const x = 1",
+        ".redcode/package-lock.json": "{}",
+        ".redcode/temp/verify.mjs": "export const check = 1",
+        ".redcode/plugin/index.ts": "export const plugin = 1",
+      },
+    },
+  )
+
   it.live("does not spawn builtin LSP for files outside instance", () =>
     provideTmpdirInstance(
       (dir) =>
@@ -240,10 +276,16 @@ for (const lsp of [true, false, { gdscript: { disabled: true } }] as const) {
         expect(yield* service.hasClients(script, "references")).toBe(lsp === true)
         expect(yield* service.hasClients(script)).toBe(false)
         expect(yield* service.hasClients(path.join(directory, "loose.gd"), "references")).toBe(false)
+        expect(yield* service.hasClients(path.join(directory, ".redcode/temp/test.gd"), "references")).toBe(false)
       }),
     {
       config: { lsp },
-      files: { "game/project.godot": "config_version=5", "game/scripts/hero.gd": "extends Node", "loose.gd": "" },
+      files: {
+        "game/project.godot": "config_version=5",
+        "game/scripts/hero.gd": "extends Node",
+        "loose.gd": "",
+        ".redcode/temp/project.godot": "config_version=5",
+      },
     },
   )
 }

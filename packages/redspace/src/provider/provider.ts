@@ -31,6 +31,7 @@ import { ModelStatus } from "./model-status"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { fetchWithProxy } from "@/util/proxy"
 import { RequestEvidence } from "@/session/request-evidence"
+import { lowerAstraAudio } from "./astra-media"
 
 const log = Log.create({ service: "provider" })
 
@@ -1811,12 +1812,15 @@ export const layer = Layer.effect(
             let text = opts.body
             const body = JSON.parse(text as string)
             const keepIds = body.store === true
+            const audio = model.providerID === "openai" && model.api.npm === "@ai-sdk/openai" && lowerAstraAudio(body)
             if (!keepIds && Array.isArray(body.input)) {
               for (const item of body.input) {
                 if ("id" in item) {
                   delete item.id
                 }
               }
+            }
+            if (audio || (!keepIds && Array.isArray(body.input))) {
               text = JSON.stringify(body)
               opts.body = text
             }

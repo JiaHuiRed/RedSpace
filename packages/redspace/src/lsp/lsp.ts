@@ -1,5 +1,7 @@
 import { BusEvent } from "@/bus/bus-event"
 import { Bus } from "@/bus"
+import { AppFileSystem } from "@redcode-ai/core/filesystem"
+import { profileDirectory } from "@redcode-ai/core/profile"
 import * as Log from "@redcode-ai/core/util/log"
 import * as LSPClient from "./client"
 import path from "path"
@@ -11,11 +13,21 @@ import { editorReferences, godotRoot, requestReferences, type ReferenceInput } f
 import { spawn as lspspawn } from "./launch"
 import { Effect, Layer, Context, Schema, ScopedCache } from "effect"
 import { InstanceState } from "@/effect/instance-state"
-import { containsPath } from "@/project/instance-context"
+import { containsPath, type InstanceContext } from "@/project/instance-context"
 import { NonNegativeInt } from "@redcode-ai/core/schema"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 
 const log = Log.create({ service: "lsp" })
+
+// A profile lockfile makes disposable probes look like a separate project.
+// Skip only managed scratch files, not plugins or the project's own temp/ tree.
+function acceptsFile(file: string, ctx: InstanceContext) {
+  if (!containsPath(file, ctx)) return false
+  const scratch = path.join(profileDirectory(), "temp")
+  if (AppFileSystem.contains(path.join(ctx.directory, scratch), file)) return false
+  if (ctx.worktree === "/" || ctx.worktree === ctx.directory) return true
+  return !AppFileSystem.contains(path.join(ctx.worktree, scratch), file)
+}
 
 export const Event = {
   Updated: BusEvent.define("lsp.updated", Schema.Struct({})),
@@ -230,7 +242,7 @@ export const layer = Layer.effect(
 
     const getClients = Effect.fnUntraced(function* (file: string) {
       const ctx = yield* InstanceState.context
-      if (!containsPath(file, ctx)) return [] as LSPClient.Info[]
+      if (!acceptsFile(file, ctx)) return [] as LSPClient.Info[]
       const s = yield* InstanceState.get(state)
       return yield* Effect.promise(async () => {
         const extension = path.parse(file).ext || file
@@ -371,6 +383,7 @@ export const layer = Layer.effect(
 
     const hasClients = Effect.fn("LSP.hasClients")(function* (file: string, purpose?: "references") {
       const ctx = yield* InstanceState.context
+      if (!acceptsFile(file, ctx)) return false
       const s = yield* InstanceState.get(state)
       return yield* Effect.promise(async () => {
         const extension = path.parse(file).ext || file
@@ -449,7 +462,7 @@ export const layer = Layer.effect(
     const references = Effect.fn("LSP.references")(function* (input: ReferenceInput) {
       if (input.file.endsWith(".gd") && (yield* InstanceState.get(state)).godot) {
         const ctx = yield* InstanceState.context
-        if (!containsPath(input.file, ctx)) return []
+        if (!acceptsFile(input.file, ctx)) return []
         const root = yield* Effect.promise(() => godotRoot(input.file, ctx.directory))
         if (root)
           return yield* Effect.promise((signal) =>

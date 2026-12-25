@@ -262,6 +262,24 @@ describe("tool.registry", () => {
     }),
   )
 
+  it.instance("only exposes recording ranges on Astra read, without changing the cached definition", () =>
+    Effect.gen(function* () {
+      const registry = yield* ToolRegistry.Service
+      const agent = yield* (yield* Agent.Service).get("build")
+      if (!agent) throw new Error("missing build agent")
+      for (const [id, mediaClips, expected] of [
+        ["gpt-6.3-astra", true, true],
+        ["gpt-6.3-astra", false, false],
+        ["gpt-6.2-astra", undefined, false],
+      ] as const) {
+        const tools = yield* registry.tools({ providerID: ProviderID.openai, modelID: ModelID.make(id), agent, mediaClips })
+        const read = tools.find((tool) => tool.id === "read")
+        expect(!!read?.jsonSchema?.properties?.media).toBe(expected)
+        expect(read?.description.includes("Read local video/audio")).toBe(expected)
+      }
+    }),
+  )
+
   it.instance("hides repo research tools unless experimental", () =>
     Effect.gen(function* () {
       const registry = yield* ToolRegistry.Service

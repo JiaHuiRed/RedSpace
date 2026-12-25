@@ -2,7 +2,8 @@ import * as Log from "@redcode-ai/core/util/log"
 import { toolReceipt } from "./tool-receipt"
 
 const log = Log.create({ service: "session.tool-batch" })
-const owners = new WeakMap<object, { batch: ToolBatch; read: boolean }>()
+type ParallelRead = boolean | ((args: unknown) => boolean)
+const owners = new WeakMap<object, { batch: ToolBatch; read: ParallelRead }>()
 const timers = new WeakMap<object, Timing>()
 
 // Only the actual local executor can grant a slot. Tool names and model-generated IDs
@@ -86,7 +87,7 @@ export class ToolBatch {
     if (!Number.isInteger(limit) || limit < 1 || limit > 10) throw new RangeError("Invalid tool concurrency")
   }
 
-  bind(execute: object, read: boolean) {
+  bind(execute: object, read: ParallelRead) {
     owners.set(execute, { batch: this, read })
   }
 
@@ -103,7 +104,8 @@ export class ToolBatch {
   abort = () => this.cancel(new DOMException("Tool batch stopped", "AbortError"))
 
   declare(execute: object, id: string, args: unknown, signal: AbortSignal) {
-    const read = owners.get(execute)?.read === true
+    const policy = owners.get(execute)?.read
+    const read = typeof policy === "function" ? policy(args) : policy === true
     if (this.closed) return
     if (signal.aborted) this.abort()
     if (this.stop.signal.aborted) return

@@ -44,6 +44,8 @@ export interface MemoryRecallOptions {
 
 export interface RecallInput {
   query: string
+  /** Workspace partner sessions share a short project brief instead of automatic project DB hits. */
+  globalOnly?: boolean
   worktree: string
   directory: string
   messageID: string
@@ -404,11 +406,13 @@ export const run = (input: RecallInput): Effect.Effect<RecallResult> => {
     const dbExists = yield* Effect.sync(() => fs.existsSync(dbPath)).pipe(Effect.orElseSucceed(() => false))
     if (!dbExists) return {}
 
-    const scope = yield* Effect.try({ try: () => workspaceScope(input.worktree || input.directory), catch: () => null }).pipe(
-      Effect.orElseSucceed(() => null),
-    )
-    const scopeKey = scope?.key ?? ""
-    const projectLabel = scope?.label ?? basename(input.directory)
+    const scope = input.globalOnly
+      ? undefined
+      : yield* Effect.try({ try: () => workspaceScope(input.worktree || input.directory), catch: () => null }).pipe(
+          Effect.orElseSucceed(() => null),
+        )
+    const scopeKey = input.globalOnly ? "global" : scope?.key ?? ""
+    const projectLabel = input.globalOnly ? "global" : scope?.label ?? basename(input.directory)
 
     const t0 = Date.now()
     return yield* Effect.acquireUseRelease(

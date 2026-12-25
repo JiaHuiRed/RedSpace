@@ -776,7 +776,8 @@ export const layer = Layer.effect(
           Effect.tryPromise({
             try: () => {
               const client = new Client({ name: "redcode", version: InstallationVersion })
-              return withTimeout(client.connect(t), timeout).then(() => {
+              // The outer deadline covers transport startup; initialize has its own 60s SDK default.
+              return withTimeout(client.connect(t, { timeout }), timeout).then(() => {
                 // 260809 Red: MCP SDK send() 在 stdin backpressure（write 返回 false）时挂
                 // once('drain')，子代理并行调用 MCP 工具会堆积 drain listener 超过默认上限，
                 // Bun 触发 MaxListenersExceededWarning 并把整个 WriteStream 对象 inspect dump
@@ -1860,7 +1861,7 @@ export const layer = Layer.effect(
         try: () => {
           const client = new Client({ name: "redcode", version: InstallationVersion })
           return client
-            .connect(transport)
+            .connect(transport, { timeout: mcpConfig.timeout ?? DEFAULT_TIMEOUT })
             .then(() => ({ authorizationUrl: "", oauthState, client }) satisfies AuthResult)
         },
         catch: (error) => error,

@@ -10,7 +10,8 @@ import { ShellTool } from "./shell"
 import { EditTool } from "./edit"
 import { GlobTool } from "./glob"
 import { GrepTool } from "./grep"
-import { ReadTool } from "./read"
+import { MediaReadJsonSchema, ReadTool } from "./read"
+import { ASTRA_MEDIA_MODEL } from "@/provider/astra-media"
 import { ImageTool } from "./image"
 import { Auth } from "@/auth"
 import { TaskTool } from "./task"
@@ -163,6 +164,7 @@ export interface Interface {
   readonly tools: (model: {
     providerID: ProviderID
     modelID: ModelID
+    mediaClips?: boolean
     agent: Agent.Info
     skillNames?: string
     sessionID?: SessionID
@@ -692,16 +694,19 @@ export const layer = Layer.effect(
         Effect.fnUntraced(function* (tool: Tool.Def) {
           using _ = log.time(tool.id)
           const parameters = runCodeSdk?.compact && tool.id === "search_tools" ? SearchToolsWithSignature : tool.parameters
+          // The static tool catalog only knows IDs. Live sessions also check the resolved adapter and modalities.
+          const mediaRead = tool === s.read && input.mediaClips !== false &&
+            input.providerID === "openai" && input.modelID === ASTRA_MEDIA_MODEL
+          const schema = mediaRead ? MediaReadJsonSchema : tool.jsonSchema
           const output = {
-            description: tool.description,
+            description: mediaRead
+              ? `${tool.description}\n- Read local video/audio directly. Use media for a specific interval or a closer look. Frames are sampled; audio is sent to the model, not transcribed.`
+              : tool.description,
             parameters,
-            jsonSchema: tool.jsonSchema,
+            jsonSchema: schema,
           }
           yield* plugin.trigger("tool.definition", { toolID: tool.id }, output)
-          const jsonSchema =
-            output.parameters === parameters || output.jsonSchema !== tool.jsonSchema
-              ? output.jsonSchema
-              : undefined
+          const jsonSchema = output.parameters === parameters || output.jsonSchema !== schema ? output.jsonSchema : undefined
           return {
             id: tool.id,
             builtinExecution: s.execution.get(tool),

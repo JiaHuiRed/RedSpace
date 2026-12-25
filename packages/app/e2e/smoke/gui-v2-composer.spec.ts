@@ -252,6 +252,193 @@ test("a tall composer image can be closed over the desktop title bar", async ({ 
   await expect(editor).toHaveValue("keep this draft")
 })
 
+test("local recording picker and workspace mentions send references, not raw audio or video", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
+  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
+  await page.route((url) => url.pathname === "/verify-v2-host.html", (route) => route.fulfill({
+    contentType: "text/html",
+    body: '<div id="root"></div><script type="module" src="/e2e/smoke/gui-v2-host.fixture.tsx"></script>',
+  }))
+  await page.route((url) => url.pathname === "/find/file", (route) => json(route, ["audio/commentary.wav"]))
+  await page.goto(`/verify-v2-host.html?local-docs=1&local-media=1#code/${fixture.project.id}/${id}`)
+  const editor = page.locator('textarea[data-slot="draft"]')
+  const picker = page.locator('[data-slot="attachment-picker"]')
+  const badges = page.locator('[data-slot="media-reference"]')
+  await expect(picker).toHaveAttribute("accept", /\.mp4/)
+  const video = { name: "Demo #1.mp4", mimeType: "video/mp4", buffer: Buffer.from("not inline") }
+  await picker.setInputFiles(video)
+  await expect(badges).toHaveCount(1)
+  await expect(page.locator('[data-action="video-codex"]')).toBeDisabled()
+  await page.locator('[data-action="remove-attachment"]').click()
+  await expect(badges).toHaveCount(0)
+  await picker.setInputFiles(video)
+  await editor.fill("@commentary")
+  await page.locator('[data-item-id="audio/commentary.wav"]').click()
+  await editor.fill("画面切换时，旁白说了什么？")
+  await expect(badges).toHaveCount(2)
+  await page.reload()
+  await expect(badges).toHaveText([/视频|Video/, /音频|Audio/])
+  await expect(page.locator('[data-action="video-local"]')).toHaveCount(1)
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL)
+    await page.screenshot({ path: info.outputPath("recordings.png") })
+  const request = page.waitForRequest((r) => r.url().includes(`/session/${id}/prompt_async`))
+  await page.locator('[data-action="send-message"]').click()
+  const submission = await request
+  expect(submission.headers()["x-redspace-input"]).toBeUndefined()
+  const payload = submission.postDataJSON() as { parts: Array<{ type: string; mime?: string; url?: string }> }
+  const files = payload.parts.filter((part) => part.type === "file")
+  expect(files.map((part) => part.url)).toEqual([
+    "file:///C:/Clips/Demo%20%231.mp4",
+    "file:///C:/RedCode/SmokeProject/audio/commentary.wav",
+  ])
+  expect(files.every((file) => file.mime === "application/x-redspace-media-reference")).toBe(true)
+  expect(JSON.stringify(payload)).not.toContain("base64")
+})
+
+async function setupCodexVideo(page: Page) {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
+  const model = { providerID: "openai", id: "gpt-6.3-astra" }
+  const astra = { ...session, model }
+  await mockRedCodeServer(page, {
+    ...fixture,
+    sessions: [astra],
+    provider: {
+      all: [{ id: "openai", name: "OpenAI", models: { [model.id]: { id: model.id, name: "GPT-6.3 Astra", limit: { context: 200_000 } } } }],
+      connected: ["openai"],
+      default: { providerID: model.providerID, modelID: model.id },
+    },
+    pageMessages: () => ({ items: [] }),
+  })
+  await page.route((url) => url.pathname === `/session/${id}`, (route) => json(route, astra))
+  await page.route((url) => url.pathname === "/verify-v2-host.html", (route) => route.fulfill({
+    contentType: "text/html",
+    body: '<div id="root"></div><script type="module" src="/e2e/smoke/gui-v2-host.fixture.tsx"></script>',
+  }))
+  return `/verify-v2-host.html?local-docs=1&local-media=1#code/${fixture.project.id}/${id}`
+}
+
+test("Codex video intent is per attachment across picker, drop, @ and reload", async ({ page }, info) => {
+  const url = await setupCodexVideo(page)
+  await page.route((url) => url.pathname === "/find/file", (route) => json(route, ["clips/scene.webm"]))
+  await page.goto(url)
+  const editor = page.locator('textarea[data-slot="draft"]')
+  const cloud = page.locator('[data-action="video-codex"]')
+  const local = page.locator('[data-action="video-local"]')
+  const notice = page.locator('[data-slot="codex-video-notice"]')
+  await page.locator('[data-slot="attachment-picker"]').setInputFiles({
+    name: "Demo #1.mp4", mimeType: "video/mp4", buffer: Buffer.from("fixture"),
+  })
+  await expect(local).toHaveAttribute("aria-pressed", "true")
+  await cloud.press("Space")
+  await expect(cloud).toBeFocused()
+  await expect(notice).toContainText("单次确认")
+  await local.click()
+  await expect(notice).toHaveCount(0)
+  await editor.dispatchEvent("drop", { dataTransfer: await page.evaluateHandle(() => {
+    const data = new DataTransfer()
+    data.items.add(new File(["fixture"], "take.MP4", { type: "video/mp4" }))
+    return data
+  }) })
+  await editor.fill("@scene")
+  await page.locator('[data-item-id="clips/scene.webm"]').click()
+  await editor.fill("比较这三个片段。")
+  await cloud.nth(2).click()
+  await cloud.nth(1).click()
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) {
+    await page.locator(".session-reader-composer").screenshot({ path: info.outputPath("video-light.png") })
+    await page.setViewportSize({ width: 850, height: 800 })
+    await page.emulateMedia({ colorScheme: "dark" })
+    await page.evaluate(() => {
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1" fill="slateblue"/></svg>'
+      localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({ chatBackground: "data:image/svg+xml," + encodeURIComponent(svg) }))
+    })
+  }
+  await page.reload()
+  await expect(local.first()).toHaveAttribute("aria-pressed", "true")
+  await expect(cloud.nth(1)).toHaveAttribute("aria-pressed", "true")
+  await expect(cloud.nth(2)).toHaveAttribute("aria-pressed", "true")
+  await expect(notice).toContainText("整片上传至 OpenAI")
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL)
+    await page.locator(".session-reader-composer").screenshot({ path: info.outputPath("video-dark.png") })
+  await page.locator('[data-action="remove-attachment"]').nth(1).click()
+  const request = page.waitForRequest((r) => r.url().includes(`/session/${id}/prompt_async`))
+  await page.locator('[data-action="send-message"]').click()
+  const payload = (await request).postDataJSON()
+  expect(payload.parts).toMatchObject([
+    { type: "text" },
+    { type: "file", mime: "application/x-redspace-media-reference", url: "file:///C:/Clips/Demo%20%231.mp4" },
+    { type: "file", mime: "application/x-redspace-codex-video-reference", url: "file:///C:/RedCode/SmokeProject/clips/scene.webm" },
+  ])
+  expect(JSON.stringify(payload)).not.toContain("base64")
+})
+
+for (const answer of ["不上传", "仅本次上传"]) {
+  test(`Codex video without a pet bridge requires a separate upload answer: ${answer}`, async ({ page }, info) => {
+    const url = await setupCodexVideo(page)
+    const filename = `${"synthetic-camera-".repeat(8)}示例 #1.mp4`
+    const path = `C:\\Clips\\${filename}`
+    const question = {
+      id: "que_video", sessionID: id,
+      questions: [{
+        header: "Codex 云端视频",
+        question: `将完整原片上传到 OpenAI（Codex 视频理解）？即使只看片段也要上传整个文件，服务端可能保留副本。\n${path}\n9,123,456 字节`,
+        options: [
+          { label: "不上传", description: "停止这次读取。要用本地模式，请重新选择附件。" },
+          { label: "仅本次上传", description: "仅上传这份文件，允许本会话后续读取已上传的片段。" },
+        ],
+        custom: false,
+      }],
+    }
+    const replies: unknown[] = []
+    let asked = false
+    const sent = Promise.withResolvers<void>()
+    await page.route((url) => url.pathname === "/global/event", async (route) => {
+      await sent.promise
+      const event = { directory, payload: { id: "evt_video", type: "question.asked", properties: question } }
+      const body = asked ? ": ok\n\n" : `data: ${JSON.stringify(event)}\n\n`
+      asked = true
+      await route.fulfill({ contentType: "text/event-stream", headers: { "access-control-allow-origin": "*" }, body })
+    })
+    await page.route((url) => url.pathname === "/question", (route) => json(route, asked && !replies.length ? [question] : []))
+    await page.route((url) => url.pathname === "/question/que_video/reply", (route) => {
+      replies.push(route.request().postDataJSON())
+      return json(route, true)
+    })
+    await page.goto(url)
+    await page.locator('[data-slot="attachment-picker"]').setInputFiles({ name: filename, mimeType: "video/mp4", buffer: Buffer.from("fixture") })
+    await page.locator('[data-action="video-codex"]').click()
+    const request = page.waitForRequest((r) => r.url().includes(`/session/${id}/prompt_async`) && r.method() === "POST")
+    await page.locator('[data-action="send-message"]').click()
+    const submission = await request
+    sent.resolve()
+    expect(submission.headers()["x-redspace-input"]).toBe("desktop")
+    expect(submission.postDataJSON().parts).toMatchObject([{
+      mime: "application/x-redspace-codex-video-reference", url: `file:///C:/Clips/${encodeURIComponent(filename)}`,
+    }])
+    const card = page.locator('[data-slot="question"][data-request-id="que_video"]')
+    const reply = card.locator('[data-action="question-reply"]')
+    await expect(card.getByRole("region", { name: "Codex 云端视频" })).toBeVisible()
+    await expect(card.locator(".session-controls-question")).toHaveText(question.questions[0]!.question)
+    expect(await card.locator('[data-slot="question-body"]').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await expect(card.locator('[data-slot="question-custom"]')).toHaveCount(0)
+    await expect(card.getByRole("radio").first()).toContainText("不上传")
+    await expect(card.getByRole("radio", { checked: true })).toHaveCount(0)
+    await expect(reply).toBeDisabled()
+    if (process.env.REDCODE_E2E_CAPTURE_VISUAL)
+      await card.screenshot({ path: info.outputPath("before-choice.png") })
+    await card.getByRole("radio", { name: new RegExp(`^${answer}`) }).click()
+    await expect(reply).toBeEnabled()
+    expect(replies).toEqual([])
+    if (process.env.REDCODE_E2E_CAPTURE_VISUAL)
+      await card.screenshot({ path: info.outputPath("explicit-choice.png") })
+    await reply.click()
+    await expect(card).toHaveCount(0)
+    expect(replies).toEqual([{ answers: [[answer]] }])
+  })
+}
+
 test("XLSX and Markdown references persist and send only file URLs", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 960 })
   if (process.env.REDCODE_E2E_CAPTURE_VISUAL)

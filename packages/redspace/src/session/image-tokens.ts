@@ -55,6 +55,12 @@ export function imageRequestTokens(model: Route, size?: Size) {
 // （type/mediaType/filename）本来就要占位置，占位串本身的贡献可以忽略。
 const PLACEHOLDER = "data:image/*;base64,<image>"
 
+// Local clips are mono 16 kHz PCM16. Count 10 context tokens/s rather
+// than treating every four characters of the encoded WAV as a text token.
+function clipTokens(value: string) {
+  return Math.ceil((value.length * 0.75) / 3200)
+}
+
 function isImagePayload(container: unknown, key: string, value: string): boolean {
   const record = container as Record<string, unknown> | undefined
   if (key === "image" && record?.type === "image") return true
@@ -76,6 +82,7 @@ function isImagePayload(container: unknown, key: string, value: string): boolean
  */
 export function countModelMessageContent(value: unknown) {
   const images: (Size | undefined)[] = []
+  let audio = 0
   const text = JSON.stringify(value, function (this: unknown, key: string, item: unknown) {
     if (typeof item !== "string") {
       // SDK v7 puts a URL object under data. Only the parent file part carries mediaType.
@@ -94,6 +101,10 @@ export function countModelMessageContent(value: unknown) {
         images.push(undefined)
       return item
     }
+    if ((key === "url" || key === "data") && item.startsWith("data:audio/wav;base64,")) {
+      audio += clipTokens(item)
+      return "data:audio/wav;base64,<audio>"
+    }
     if (!isImagePayload(this, key, item)) return item
     images.push(sentSize(item))
     // 远程 URL 原样留着；内联载荷换占位 —— 既包括 `data:image/...;base64,` 这种完整
@@ -101,7 +112,7 @@ export function countModelMessageContent(value: unknown) {
     const remote = /^https?:/i.test(item)
     return remote ? item : PLACEHOLDER
   })
-  return { text: Token.estimate(text ?? ""), images }
+  return { text: Token.estimate(text ?? "") + audio, images }
 }
 
 /** 按路由给模型消息估算 token：文本照旧 chars/4，图片按路由投影计价。 */
@@ -211,6 +222,7 @@ const MARKER_RESERVE = 120
  * base64/4 计的话 5MB 就是约 1.7M token，会把每一个合法 PDF 都判出局。
  */
 export function attachmentRequestTokens(mime: string, model: Route, url?: string): number {
+  if (mime === "audio/wav" && url) return clipTokens(url) + ATTACHMENT_ENVELOPE_TOKENS
   if (!mime.startsWith("image/")) return 0
   return imageRequestTokens(model, url ? sentSize(url) : undefined) + ATTACHMENT_ENVELOPE_TOKENS
 }

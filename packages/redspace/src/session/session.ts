@@ -37,6 +37,7 @@ import { PromptPin } from "./prompt-pin"
 import * as Recovery from "./recovery"
 import * as ContextCompaction from "./context-compaction"
 import type { InstanceContext } from "../project/instance-context"
+import { projectRoot } from "../project/root"
 import { InstanceState } from "@/effect/instance-state"
 import { Snapshot } from "@/snapshot"
 import { ProjectID } from "../project/schema"
@@ -57,6 +58,7 @@ import { Soul } from "@/soul"
 import { Companion } from "@/companion/companion"
 import { MAX_SOUL_BYTES, type Info as SoulInfo } from "@/soul/schema"
 import { saveSoulVersion } from "./soul"
+import { WorkspacePartner } from "./workspace-partner"
 
 const log = Log.create({ service: "session" })
 
@@ -709,6 +711,7 @@ export const layer: Layer.Layer<
       permission?: Permission.Ruleset
       soul?: string
       soulBodyHash?: string
+      partner?: WorkspacePartner.Snapshot
       mode?: Mode
       companionID?: string
     }) {
@@ -740,6 +743,7 @@ export const layer: Layer.Layer<
       }
       log.info("created", result)
 
+      if (input.partner) yield* storage.write(["session_partner", result.id], input.partner).pipe(Effect.orDie)
       yield* sync.run(Event.Created, { sessionID: result.id, info: result })
       const pluginOpt = yield* Effect.serviceOption(Plugin.Service)
       if (Option.isSome(pluginOpt)) {
@@ -852,6 +856,7 @@ export const layer: Layer.Layer<
         yield* sync.remove(sessionID)
         // 260904 cc storage 里那份 session_diff/<id>.json 跟着删——此前从不清理，本机 615 个文件里 186 个（22MB）是已删会话的孤儿
         yield* storage.remove(["session_diff", sessionID]).pipe(Effect.ignore)
+        yield* storage.remove(["session_partner", sessionID]).pipe(Effect.ignore)
         // 261118 Red 用户主动删除会话不走 evictor 的 dropSession，pin（v3 起含完整私人对话 parts）会残留。
         // 与 session_diff 并列清理：pin 路径含 sanitize，drop 是 fire-and-forget，失败留孤儿无害。
         yield* Effect.sync(() => PromptPin.drop(sessionID))
@@ -1143,6 +1148,7 @@ export const layer: Layer.Layer<
       if (mode === "chat" && input?.soul !== undefined && input.soul !== boundSoul)
         return yield* new InvalidCompanion({ companionID, message: "A Chat session keeps its companion's Soul" })
       let soulInfo: SoulInfo | undefined
+      let partner: WorkspacePartner.Snapshot | undefined
       if (companion) {
         soulInfo = yield* withCompanion(companion.id, (service) => service.getSoul(companion.id))
         if (soulInfo?.id !== companion.soulID)
@@ -1163,8 +1169,20 @@ export const layer: Layer.Layer<
           const [first] = yield* soulSvc.list()
           soulInfo = first ? yield* soulSvc.get(first.id) : undefined
         }
+        const root = projectRoot(ctx)
+        const local = yield* WorkspacePartner.open(root, soulInfo).pipe(
+          Effect.mapError((error) => new InvalidSoul({ soul: soulInfo?.id ?? "", message: error.message })),
+        )
+        if (local) {
+          partner = { root, draft: local.draft, seedHash: soulInfo && saveSoulVersion(soulInfo) }
+          soulInfo = local.soul
+        }
+      } else if (mode === "code") {
+        // A subtask may use shared engineering context, not the parent's personal history.
+        partner = yield* WorkspacePartner.restore(storage, parent.id)
       }
       const soulBodyHash =
+        (parent && partner?.seedHash) ??
         parent?.soulBodyHash ??
         (soulInfo && Buffer.byteLength(soulInfo.content, "utf8") <= MAX_SOUL_BYTES
           ? saveSoulVersion(soulInfo)
@@ -1180,6 +1198,7 @@ export const layer: Layer.Layer<
         workspaceID: input?.workspaceID ?? workspace,
         soul: parent?.soul ?? soulInfo?.id,
         soulBodyHash,
+        partner: partner && !path.relative(partner.root, projectRoot(ctx)) ? partner : undefined,
         mode,
         companionID,
       })
@@ -1199,6 +1218,9 @@ export const layer: Layer.Layer<
           })
       }
       const title = getForkedTitle(original.title)
+      const partner = original.mode === "chat" ? undefined : yield* WorkspacePartner.restore(storage, original.id)
+      if (partner && path.relative(partner.root, projectRoot(ctx)))
+        return yield* new NotFoundError({ message: "Fork a workspace partner session in its original project" })
       const session = yield* createNext({
         directory: ctx.directory,
         path: sessionPath(ctx.worktree, ctx.directory),
@@ -1206,6 +1228,7 @@ export const layer: Layer.Layer<
         title,
         soul: original.soul,
         soulBodyHash: original.soulBodyHash,
+        partner,
         mode: original.mode,
         companionID: original.companionID,
       })

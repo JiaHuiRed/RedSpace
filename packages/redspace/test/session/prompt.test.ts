@@ -3,6 +3,7 @@ import { noteBabyInput } from "@/session/token-baby"
 import { babyStore } from "@redcode-ai/ui/token-baby-store"
 import { bindAccess } from "@/computer-use/tools"
 import { DOCUMENT_REFERENCE_MIME } from "@redcode-ai/core/util/document-reference"
+import { CODEX_VIDEO_REFERENCE_MIME, MEDIA_REFERENCE_MIME } from "@redcode-ai/core/util/media-reference"
 import { NodeFileSystem } from "@effect/platform-node"
 import { FetchHttpClient } from "effect/http"
 import { expect, setSystemTime } from "bun:test"
@@ -75,6 +76,9 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Snippet } from "@/session/snippet"
 import { Soul } from "@/soul"
+import { WorkspacePartner } from "@/session/workspace-partner"
+import { MemoryRecall } from "@/session/memory-recall"
+import { projectScaffold } from "@/project/scaffold"
 import { Companion } from "@/companion/companion"
 import { Commitment } from "@/companion/commitment"
 import CONVERSATION from "@/session/prompt/conversation.md" with { type: "text" }
@@ -7537,6 +7541,33 @@ noLLMServer.instance(
 )
 
 noLLMServer.instance(
+  "keeps local recordings as references without eagerly reading media or following remote URLs",
+  () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const url = pathToFileURL(path.join(directory, "demo #1.mp4")).href
+      const session = yield* (yield* Session.Service).create({})
+      const part = { type: "file" as const, mime: MEDIA_REFERENCE_MIME, filename: "demo #1.mp4", url }
+      const message = yield* (yield* SessionPrompt.Service).prompt({
+        sessionID: session.id, noReply: true, agent: "build",
+        parts: [
+          part,
+          { ...part, url: "https://example.invalid/demo.mp4" },
+          { ...part, url: "data:video/mp4;base64,AAAA" },
+          { ...part, mime: CODEX_VIDEO_REFERENCE_MIME },
+        ],
+      })
+      const stored = yield* MessageV2.get({ sessionID: session.id, messageID: message.info.id })
+      expect(stored.parts.filter((p) => p.type === "file").map((p) => p.url)).toEqual([url])
+      expect(stored.parts.some((p) => p.type === "text" && p.text.includes("Codex video unavailable"))).toBe(true)
+      expect(JSON.stringify(stored.parts)).not.toContain("base64")
+      expect(JSON.stringify(stored.parts)).not.toContain("example.invalid")
+      yield* (yield* Session.Service).remove(session.id)
+    }),
+  { config: cfg, files: { "demo #1.mp4": "not a recording, must not decode on attachment" } },
+)
+
+noLLMServer.instance(
   "keeps XLSX and Markdown as document references and rejects non-local references",
   () =>
     Effect.gen(function* () {
@@ -8291,6 +8322,134 @@ noLLMServer.instance(
       }
     }),
   30_000,
+)
+
+it.instance(
+  "workspace partner pins one local Soul and shared brief, then carries actual edits to the next Code session",
+  () =>
+    Effect.gen(function* () {
+      const dir = (yield* TestInstance).directory
+      const dbPath = path.join(dir, "recall.db")
+      const { llm } = yield* useServerConfig((url) => ({
+        ...providerCfg(url),
+        memory_recall: { db_path: dbPath },
+        instructions: [".redcode/*.md", ".redcode/souls/*.md"],
+      }))
+      const db = new SqliteDatabase(dbPath)
+      db.exec("CREATE TABLE memories (id INTEGER PRIMARY KEY, project TEXT, content TEXT)")
+      db.exec("CREATE VIRTUAL TABLE memories_fts USING fts5(content, content='memories', content_rowid='id', tokenize='trigram')")
+      db.query("INSERT INTO memories VALUES (1, 'global', '河湾村麦穗风向 global-sentinel'), (2, ?, '河湾村麦穗风向 retired-db-sentinel')").run(
+        MemoryRecall.workspaceScope(dir)?.key ?? "",
+      )
+      db.exec("INSERT INTO memories_fts(memories_fts) VALUES('rebuild')")
+      db.close(true)
+      const sessions = yield* Session.Service
+      const prompt = yield* SessionPrompt.Service
+      const seeds = path.join(dir, "registry")
+      const seed = "---\nid: sky\nname: Sky\ncommit_prefix: SkyOwner\n---\n\nSky original."
+      yield* writeText(path.join(seeds, "first.md"), seed)
+      yield* writeText(path.join(seeds, "other.md"), "---\nid: lake\nname: Lake\n---\n\nLake original.")
+      yield* writeText(path.join(dir, "AGENTS.md"), "project-rule-sentinel")
+      yield* writeText(path.join(dir, ".redcode/.gitignore"), projectScaffold[".gitignore"])
+      yield* writeText(path.join(dir, ".redcode/MEMORY.md"), "retired-index-sentinel")
+      const draft = path.join(dir, WorkspacePartner.brief)
+      const local = path.join(dir, ".redcode/souls/sky.md")
+      const create = (soul: string) => sessions.create({ soul, title: "Project" }).pipe(Effect.provideService(Soul.directory, seeds))
+      const ask = Effect.fnUntraced(function* (session: Session.Info) {
+        yield* llm.text("done")
+        yield* prompt.prompt({ sessionID: session.id, model: ref, parts: [{ type: "text", text: "河湾村麦穗怎么调风向" }] })
+        const requests = yield* llm.inputs
+        return (requests[requests.length - 1].messages as { content: string }[])[0].content
+      })
+      const previous = yield* create("sky")
+      yield* WorkspacePartner.enable(dir)
+      yield* writeText(draft, "Shared first.")
+      const first = yield* create("sky")
+      expect(yield* Effect.promise(() => fs.readFile(local, "utf8"))).toBe(seed)
+      yield* llm.tool("read", { filePath: draft })
+      yield* llm.tool("edit", { filePath: draft, oldString: "Shared first.", newString: "Shared updated." })
+      yield* llm.tool("read", { filePath: local })
+      yield* llm.tool("edit", { filePath: local, oldString: "Sky original.", newString: "Sky original.\n\nA private name." })
+      const initial = yield* ask(first)
+      expect(yield* Effect.promise(() => fs.readFile(draft, "utf8"))).toBe("Shared updated.")
+      expect(yield* Effect.promise(() => fs.readFile(local, "utf8"))).toContain("A private name.")
+      expect(yield* Effect.promise(() => fs.readFile(path.join(seeds, "first.md"), "utf8"))).toBe(seed)
+      expectSystemOrder(initial, "project-rule-sentinel", "Shared first.", "Commit attribution: SkyOwner.", "Sky original.", CONVERSATION)
+      expect(initial).toContain(".redcode/souls/sky.md")
+      expect(initial).not.toContain("retired-index-sentinel")
+      expect(initial).not.toContain("MEMORY: Persistent project")
+      expect(initial.split("Shared first.")).toHaveLength(2)
+      expect(initial.split("Sky original.")).toHaveLength(2)
+      const requests = yield* llm.inputs
+      expect(requests).toHaveLength(5)
+      expect(JSON.stringify(requests[0])).toContain("global-sentinel")
+      expect(JSON.stringify(requests[0])).not.toContain("retired-db-sentinel")
+      for (const request of requests) expect((request.messages as { content: string }[])[0].content).toBe(initial)
+
+      yield* Effect.promise(() => PromptPin.flush())
+      dropSession(first.id)
+      PromptPin.drop(first.id)
+      yield* Effect.promise(() => PromptPin.flush())
+      expect(yield* ask(first)).toBe(initial)
+      yield* writeText(path.join(seeds, "first.md"), seed.replace("Sky original.", "New global seed."))
+      const visitor = yield* ask(yield* create("lake"))
+      expect(visitor).toContain("Shared updated.")
+      expect(visitor).toContain("Lake original.")
+      expect(visitor).not.toContain("A private name.")
+      const returned = yield* create("sky")
+      const current = yield* ask(returned)
+      expect(current).toContain("Shared updated.")
+      expect(current).toContain("A private name.")
+      expect(current).not.toContain("New global seed.")
+      expect(yield* ask(yield* sessions.fork({ sessionID: returned.id }))).toContain("A private name.")
+      const child = yield* ask(yield* sessions.create({ parentID: returned.id, title: "Investigate" }))
+      expect(child).toContain("Shared updated.")
+      expect(child).not.toContain("A private name.")
+      expect(child).not.toContain(".redcode/souls/sky.md")
+      const old = yield* ask(previous)
+      expect(old).toContain("retired-index-sentinel")
+      expect(old).not.toContain("Shared updated.")
+      expect(old).not.toContain("A private name.")
+      yield* Effect.promise(() => fs.rename(path.join(dir, ".redcode/.partner"), path.join(dir, ".redcode/.paused")))
+      const plain = yield* ask(yield* create("sky"))
+      expect(plain).toContain("New global seed.")
+      expect(plain).toContain("MEMORY: Persistent project")
+      expect(plain).not.toContain("A private name.")
+      expect(yield* Effect.promise(() => fs.readFile(local, "utf8"))).toContain("A private name.")
+    }),
+  { git: true },
+)
+
+it.instance(
+  "workspace partner keeps a disabled recall plugin from restoring the old project DB",
+  () =>
+    Effect.gen(function* () {
+      const dir = (yield* TestInstance).directory
+      const file = path.join(dir, "fallback.js")
+      yield* writeText(file, `export default async () => ({
+        "experimental.chat.messages.transform": (input, output) => {
+          if (input.kernelMemoryRecall) return
+          output.messages.at(-1).parts.find(p => p.type === "text").text += " LEGACY_PLUGIN_INJECTION"
+        }
+      })`)
+      const { llm } = yield* useServerConfig((url) => ({
+        ...providerCfg(url),
+        plugin: [pathToFileURL(file).href],
+        memory_recall: { enabled: false },
+      }))
+      const sessions = yield* Session.Service
+      const prompt = yield* SessionPrompt.Service
+      for (const partner of [false, true]) {
+        if (partner) yield* WorkspacePartner.enable(dir)
+        const session = yield* sessions.create({ title: "No recall" })
+        yield* llm.text("done")
+        yield* prompt.prompt({ sessionID: session.id, model: ref, parts: [{ type: "text", text: "Check status." }] })
+        const wire = JSON.stringify((yield* llm.inputs).at(-1))
+        expect(wire.includes("LEGACY_PLUGIN_INJECTION")).toBe(!partner)
+      }
+    }),
+  // TestInstance skips InstanceBootstrap; reproduce a normal workspace before opting in.
+  { git: true, files: { ".redcode/.gitignore": projectScaffold[".gitignore"] } },
 )
 
 // 261109 Karina RC-05 端到端：一轮里真的改了文件，收尾必须落一份可见报告。

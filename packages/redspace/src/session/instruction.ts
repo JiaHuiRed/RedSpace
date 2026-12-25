@@ -11,6 +11,7 @@ import { withTransientReadRetry } from "@/util/effect-http-client"
 import { Global } from "@redcode-ai/core/global"
 import * as Log from "@redcode-ai/core/util/log"
 import { projectRoot } from "@/project/root"
+import { WorkspacePartner } from "./workspace-partner"
 import type { MessageV2 } from "./message-v2"
 import type { MessageID } from "./schema"
 
@@ -145,11 +146,13 @@ function extract(messages: MessageV2.WithParts[]) {
   return paths
 }
 
+type Options = { memory?: boolean; agents?: boolean; partner?: { draft: string } | false }
+
 export interface Interface {
   readonly clear: (messageID: MessageID) => Effect.Effect<void>
   readonly systemPaths: () => Effect.Effect<Set<string>, AppFileSystem.Error>
-  readonly system: (options?: { memory?: boolean; agents?: boolean }) => Effect.Effect<string[], AppFileSystem.Error>
-  readonly describe: (options?: { memory?: boolean; agents?: boolean }) => Effect.Effect<Inventory, AppFileSystem.Error>
+  readonly system: (options?: Options) => Effect.Effect<string[], AppFileSystem.Error>
+  readonly describe: (options?: Options) => Effect.Effect<Inventory, AppFileSystem.Error>
   readonly find: (dir: string) => Effect.Effect<string | undefined, AppFileSystem.Error>
   readonly resolve: (
     messages: MessageV2.WithParts[],
@@ -287,12 +290,23 @@ export const layer: Layer.Layer<
     // 260929 Red 唯一的发现实现，两个投影：systemPaths() 只要路径集合（给 resolve 判重），
     // system() 要路径 + 保留优先级（超预算时决定丢谁）。原来是同一个函数只返回 Set，
     // 优先级无处安放；按路径字符串反推类别又脆又容易和发现逻辑漂移。
-    const discover = Effect.fnUntraced(function* () {
+    const discover = Effect.fnUntraced(function* (partner = false) {
       const config = yield* cfg.get()
       const ctx = yield* InstanceState.context
+      const root = projectRoot(ctx)
+      const local = path.join(root, profileDirectory())
+      const protect = partner || WorkspacePartner.marked(root)
       const found: { path: string; kind: SourceKind }[] = []
       const add = (file: string, kind: SourceKind) => {
         const resolved = path.resolve(file)
+        // Private copies can outlive opt-in. A broad glob must never turn one into a rule.
+        if (
+          kind === "config" &&
+          (AppFileSystem.contains(path.join(local, "souls"), resolved) ||
+            (protect && AppFileSystem.contains(path.join(global.config, "souls"), resolved)) ||
+            (protect && !path.relative(path.join(root, WorkspacePartner.brief), resolved)) ||
+            (partner && !path.relative(path.join(local, "MEMORY.md"), resolved)))
+        ) return
         // 同一路径只留第一次出现——与原来 Set 的去重语义一致
         if (found.some((item) => item.path === resolved)) return
         found.push({ path: resolved, kind })
@@ -337,8 +351,8 @@ export const layer: Layer.Layer<
           // 后果是双向的：读会去盘符根读，写也会写到盘符根。本机 C:/D:/E: 三个盘根下都留着
           // 一整套被 scaffold 出来的 .redcode/（MEMORY.md + .gitignore + package.json +
           // node_modules），就是这么来的。非 git 项目退回 ctx.directory 作为项目根。
-          const projectMemory = path.join(projectRoot(ctx), profileDirectory(), "MEMORY.md")
-          if (yield* fs.existsSafe(projectMemory)) add(projectMemory, "memory")
+          const projectMemory = partner ? path.join(root, WorkspacePartner.brief) : path.join(local, "MEMORY.md")
+          if (partner || (yield* fs.existsSafe(projectMemory))) add(projectMemory, "memory")
         }
       }
 
@@ -363,18 +377,22 @@ export const layer: Layer.Layer<
     })
 
     const systemPaths = Effect.fn("Instruction.systemPaths")(function* () {
-      const found = yield* discover()
+      const found = yield* discover(WorkspacePartner.marked(projectRoot(yield* InstanceState.context)))
       return new Set(found.map((item) => item.path))
     })
 
     // 261107 Red 预算管线只有一份：system()（注入文本，每轮热路径）与 describe()（注入
     // 清单，给 /instructions 与 HTTP 面）共用 evaluate()，防止两处各自演算预算语义后漂移。
     // evaluate 返回的 parts 与抽取前 system() 逐字节一致；report 是各来源命运的投影。
-    const evaluate = Effect.fn("Instruction.evaluate")(function* (options?: { memory?: boolean; agents?: boolean }) {
+    const evaluate = Effect.fn("Instruction.evaluate")(function* (options?: Options) {
       const config = yield* cfg.get()
       const maxSourceBytes = config.instruction_budget?.max_source_bytes ?? DEFAULT_INSTRUCTION_BUDGET.maxSourceBytes
       const maxTotalBytes = config.instruction_budget?.max_total_bytes ?? DEFAULT_INSTRUCTION_BUDGET.maxTotalBytes
-      const discovered = (yield* discover()).filter(
+      const root = projectRoot(yield* InstanceState.context)
+      const partner = options?.memory === false
+        ? false
+        : options?.partner ?? (yield* WorkspacePartner.open(root).pipe(Effect.orDie))
+      const discovered = (yield* discover(!!partner)).filter(
         (source) =>
           (options?.memory !== false || source.kind !== "memory") &&
           (options?.agents !== false || source.kind !== "agents"),
@@ -385,7 +403,7 @@ export const layer: Layer.Layer<
 
       const files = yield* Effect.forEach(
         discovered.map((item) => item.path),
-        read,
+        (file) => partner && file === path.join(root, WorkspacePartner.brief) ? Effect.succeed(partner.draft) : read(file),
         { concurrency: 8 },
       )
       const remote = yield* Effect.forEach(urls, fetch, { concurrency: 4 })
@@ -531,14 +549,14 @@ export const layer: Layer.Layer<
       return { parts, report, total, maxSourceBytes, maxTotalBytes }
     })
 
-    const system = Effect.fn("Instruction.system")(function* (options?: { memory?: boolean; agents?: boolean }) {
+    const system = Effect.fn("Instruction.system")(function* (options?: Options) {
       const { parts } = yield* evaluate(options)
       return parts
     })
 
     // 261107 Red 注入清单：谁被注入、各占多少字节、谁被预算丢弃。只给用户/HTTP 面，
     // 不进模型上下文。
-    const describe = Effect.fn("Instruction.describe")(function* (options?: { memory?: boolean; agents?: boolean }) {
+    const describe = Effect.fn("Instruction.describe")(function* (options?: Options) {
       const { report, total, maxSourceBytes, maxTotalBytes } = yield* evaluate(options)
       return { sources: report, totalBytes: total, budget: { maxSourceBytes, maxTotalBytes } }
     })

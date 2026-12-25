@@ -35,6 +35,8 @@ import {
   type DraftSession,
 } from "./session-draft"
 import type { ComposerFile } from "./composer-files"
+import { LocalDocumentReferenceContext } from "./desktop-bridge"
+import { CODEX_VIDEO_REFERENCE_MIME, MEDIA_REFERENCE_MIME } from "@redcode-ai/core/util/media-reference"
 import { createIslandClipboard, IslandClipboardContext, type IslandClipboard } from "./island-clipboard"
 
 function readerClipboard() {
@@ -288,6 +290,7 @@ async function mount(
     >
   > = {},
   clipboard?: IslandClipboard,
+  localReferences?: () => boolean,
 ) {
   const root = document.createElement("div")
   document.body.append(root)
@@ -304,6 +307,7 @@ async function mount(
   })
   const dispose = render(
     () => (
+      <LocalDocumentReferenceContext.Provider value={localReferences}>
       <IslandClipboardContext.Provider value={clipboard}><SessionReader
         client={scopedClient}
         directory={directory}
@@ -311,6 +315,7 @@ async function mount(
         serverKey={serverKey}
         {...props}
       /></IslandClipboardContext.Provider>
+      </LocalDocumentReferenceContext.Provider>
     ),
     root,
   )
@@ -1701,6 +1706,70 @@ test("an explicit model pick overrides the session model and drops its variant",
   } finally {
     view.dispose()
   }
+})
+
+test("restored media submits an encoded file URL only while the local Code guard is active", async () => {
+  resetReaderStorage()
+  const filename = "录音 #1%.wav"
+  const file = { id: "prt_audio", filename, mime: MEDIA_REFERENCE_MIME, path: `E:\\clips\\${filename}`, size: 0, source: "selected" }
+  localStorage.setItem(`${readerDraftKey(serverKey, directory, sessionID)}:files`, JSON.stringify([file]))
+  const [local, setLocal] = createSignal(true)
+  let accepted: PromptPayload | undefined
+  const { client, prompts } = sendClient({
+    prompt: (payload) => { accepted = payload },
+    lookup: (id) => accepted?.messageID === id ? storedUser(accepted) : undefined,
+  })
+  const view = await mount(fakeFeed({ rows }), client, {
+    mode: "code", writeAttachment: async () => { throw Error("unexpected write") },
+  }, undefined, local)
+  try {
+    expect(view.root.querySelector<HTMLInputElement>('[data-slot="attachment-picker"]')?.accept).toContain(".mp4")
+    expect(view.root.querySelector('[data-slot="media-reference"]')?.textContent).toMatch(/音频|Audio/)
+    setLocal(false)
+    sendButton(view.root).click()
+    expect(prompts).toHaveLength(0)
+    expect(view.root.querySelector('[data-slot="attachment-error"]')?.textContent).toContain("Code")
+    setLocal(true)
+    sendButton(view.root).click()
+    expect(prompts[0]?.parts).toHaveLength(1)
+    expect(prompts[0]?.parts[0]).toMatchObject({
+      type: "file", filename, mime: MEDIA_REFERENCE_MIME, url: `file:///E:/clips/${encodeURIComponent(filename)}`,
+    })
+    await waitFor(() => !view.root.querySelector('[data-slot="unconfirmed"]'), "media receipt")
+  } finally { view.dispose(); resetReaderStorage() }
+})
+
+test("a restored Codex video needs the selected OpenAI Astra model and remains reversible", async () => {
+  resetReaderStorage()
+  const filename = "clip.mp4"
+  const file = { id: "prt_clip", filename, mime: CODEX_VIDEO_REFERENCE_MIME, path: `E:\\clips\\${filename}`, size: 0, source: "selected" }
+  localStorage.setItem(`${readerDraftKey(serverKey, directory, sessionID)}:files`, JSON.stringify([file]))
+  const modelID = "gpt-6.3-astra"
+  const { client, prompts } = sendClient({
+    providers: () => ({ data: { providers: [{ id: "openai", name: "OpenAI", models: { [modelID]: { id: modelID, name: "Astra" } } }] } }),
+  })
+  const history = row("msg_video", "user", "Watch")
+  history.parts.push({
+    type: "file", id: file.id, sessionID, messageID: history.info.id, filename, mime: file.mime, url: "file:///E:/clips/clip.mp4",
+  })
+  const view = await mount(fakeFeed({ rows: [history] }), client, {
+    mode: "code", model: { providerID: "other", modelID }, writeAttachment: async () => { throw Error("unexpected write") },
+  }, undefined, () => true)
+  try {
+    expect(view.root.querySelector('[data-slot="file"]')?.textContent).toContain("Codex")
+    const cloud = () => view.root.querySelector<HTMLButtonElement>('[data-action="video-codex"]')!
+    expect(cloud().disabled).toBe(true)
+    expect(sendButton(view.root).disabled).toBe(true)
+    sendButton(view.root).click()
+    expect(prompts).toHaveLength(0)
+    view.root.querySelector<HTMLButtonElement>('[data-action="video-local"]')!.click()
+    expect(cloud().getAttribute("aria-pressed")).toBe("false")
+    expect(sendButton(view.root).disabled).toBe(false)
+    await chooseSessionModel(view.root, "openai", modelID)
+    expect(cloud().disabled).toBe(false)
+    cloud().click()
+    expect(cloud().getAttribute("aria-pressed")).toBe("true")
+  } finally { view.dispose(); resetReaderStorage() }
 })
 
 test("a file-only draft keeps a separate next draft while waiting for its exact attachment receipt", async () => {

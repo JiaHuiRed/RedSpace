@@ -10,6 +10,7 @@ import { LLMClient, RequestExecutor, WebSocketExecutor } from "@redcode-ai/llm/r
 import { Auth } from "@/auth"
 import { Config } from "@/config/config"
 import { Provider } from "@/provider/provider"
+import { lowerAstraAudio } from "@/provider/astra-media"
 import { ProviderTransform } from "@/provider/transform"
 import { ModelsDev } from "@redcode-ai/core/models-dev"
 import { Plugin } from "@/plugin"
@@ -1821,6 +1822,61 @@ describe("session.llm.stream", () => {
         }
       },
     },
+  )
+
+  test("Astra audio limits favor the latest clips and leave other models untouched", () => {
+    const file = (size: number) => ({ type: "input_file", file_data: "data:audio/wav;base64," + "A".repeat(size) })
+    const mib = 1024 * 1024
+    const input = [
+      { role: "user", content: [file(3 * mib), file(3 * mib)] },
+      { role: "user", content: [file(3 * mib), file(4 * mib)] },
+    ]
+    expect(lowerAstraAudio({ model: "gpt-6.2-astra", input })).toBe(false)
+    const types = () => input.flatMap((item) => item.content.map((part) => part.type))
+    expect(types()).toEqual(Array(4).fill("input_file"))
+    expect(lowerAstraAudio({ model: "gpt-6.3-astra", input })).toBe(true)
+    expect(types()).toEqual(["input_text", "input_audio", "input_audio", "input_text"])
+  })
+
+  it.instance(
+    "sends an Astra WAV as input_audio alongside images through the configured Responses transport",
+    () =>
+      Effect.gen(function* () {
+        const model = yield* Provider.use.getModel(ProviderID.openai, ModelID.make("gpt-6.3-astra"))
+        const sessionID = SessionID.make("session-audio")
+        const audio = "data:audio/wav;base64,UklGRg=="
+        const image = "data:image/jpeg;base64,/9j/2Q=="
+        const request = waitRequest("/responses", createEventResponse([
+          { type: "response.created", response: { id: "resp-audio", created_at: 1, model: model.id, service_tier: null } },
+          { type: "response.completed", response: {
+            incomplete_details: null, service_tier: null,
+            usage: { input_tokens: 1, output_tokens: 1, input_tokens_details: null, output_tokens_details: null },
+          } },
+        ], true))
+        yield* drainWith(llmLayerWithExecutor(RequestExecutor.defaultLayer, { experimentalNativeLlm: true }), {
+          user: {
+            id: MessageID.make("msg_audio"), role: "user", sessionID, agent: "test", time: { created: 1 },
+            model: { providerID: model.providerID, modelID: model.id },
+          },
+          sessionID, model, tools: {}, system: [],
+          agent: { name: "test", mode: "primary", options: {}, permission: [] },
+          messages: [{ role: "user", content: [
+            { type: "file", mediaType: "audio/wav", data: { type: "url", url: new URL(audio) } },
+            { type: "file", mediaType: "image/jpeg", data: { type: "url", url: new URL(image) } },
+          ] }],
+        })
+        const body = (yield* Effect.promise(() => request)).body
+        expect(body.input).toContainEqual({ role: "user", content: [
+          { type: "input_audio", audio_url: audio },
+          { type: "input_image", image_url: image },
+        ] })
+        expect(JSON.stringify(body)).not.toContain("input_file")
+      }),
+    { config: () => openAIConfig({
+      ...loadFixture("openai", "gpt-5.2").model,
+      id: "gpt-6.3-astra",
+      modalities: { input: ["text", "audio", "image"], output: ["text"] },
+    }, `${state.server!.url.origin}/v1`) },
   )
 
   it.instance(

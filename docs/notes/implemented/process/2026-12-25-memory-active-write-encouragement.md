@@ -12,7 +12,7 @@
 
 ## 同行 V1.1：需求结束就能交接
 
-[同行 V1.1](../../proposed/architecture/2026-12-25-workspace-partner-v1-1.md) 沿用轻触发，调整归属。实际提示在本机 `~/.redcode/AGENTS.md` 的「记忆」节，技能在 [seed/skill/memory](../../../../seed/skill/memory/SKILL.md)。不在模型专属提示或内核 `memory-clause` 再叠一份。新主 Code 会话明确试点时，用指定项目稿替代旧项目索引**作为写入目标**，个人变化只到本机已确认的 `handoff.md`。普通项目、全局经验、旧前缀装配和 Chat 保持原路。
+[同行 V1.1](../architecture/2026-12-25-workspace-partner-v1-1.md) 沿用轻触发，调整归属。日用提示在本机 `~/.redcode/AGENTS.md` 的「记忆」节，技能在 [seed/skill/memory](../../../../seed/skill/memory/SKILL.md)。用 `--partner` 启用后，内核替换 `MEMORY` 提示，给出本窗绑定的项目稿和 Soul 路径，不要求用户口头指定。仅手工试点使用原来的 `handoff.md`。普通项目和 Chat 沿用原路。
 
 近期样本中有先写项目进度、后来才因整理请求调用技能的情况，单改技能不足以引导写入。新提示把时机提前到每个需求交付，保留「不值得写就不写」。用实际文件差异和下一窗判断验收，不能用技能调用次数或旧会话写入量证明新提示有效。
 

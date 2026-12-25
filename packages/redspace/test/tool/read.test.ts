@@ -9,7 +9,7 @@ import { Config } from "@/config/config"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { LSP } from "@/lsp/lsp"
 import { mobileRead, prepareMobileRead, readMobileSnippet } from "@/permission/mobile-read"
-import { writeFile } from "node:fs/promises"
+import { symlink, writeFile } from "node:fs/promises"
 import { InstanceState } from "@/effect/instance-state"
 import { Permission } from "../../src/permission"
 import { SessionID, MessageID, PartID } from "../../src/session/schema"
@@ -130,6 +130,87 @@ const asks = () => {
 }
 
 describe("tool.read external_directory permission", () => {
+  it.live("checks read permissions before invoking a selected cloud video and never falls back on refusal", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const other = yield* tmpdirScoped()
+      const filePath = path.join(other, "test.mp4")
+      yield* put(filePath, Buffer.alloc(32))
+      const model = {
+        providerID: "openai",
+        api: { npm: "@ai-sdk/openai", id: "gpt-6.3-astra" },
+        capabilities: { input: { image: true, audio: true } },
+      }
+      const actions: string[] = []
+      const selected: Tool.Context = {
+        ...ctx,
+        extra: { model },
+        ask: (req) => Effect.sync(() => { actions.push(req.permission) }),
+        codexVideo: async (clip) => {
+          expect(clip.file).toBe(full(filePath))
+          expect(clip.range).toEqual({ start: 1 })
+          actions.push("cloud")
+          throw new Error("upload declined")
+        },
+      }
+      const args = { filePath, media: { start: 1 } }
+      const denied = yield* fail(dir, args, {
+        ...selected,
+        ask: () => Effect.die(new Error("blocked read")),
+      })
+      expect(denied.message).toContain("blocked read")
+      expect(actions).toEqual([])
+      const refused = yield* fail(dir, args, selected)
+      expect(refused.message).toContain("upload declined")
+      expect(actions).toEqual(["external_directory", "read", "cloud"])
+    }),
+  )
+
+  it.live("a recording reached through a workspace link still needs external and physical file approval", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const other = yield* tmpdirScoped()
+      const target = path.join(other, "meeting.wav")
+      yield* put(target, Buffer.alloc(16))
+      const link = path.join(dir, "clips")
+      yield* Effect.promise(() => symlink(other, link, process.platform === "win32" ? "junction" : "dir"))
+      const filePath = path.join(link, "meeting.wav")
+      const model = {
+        providerID: "openai",
+        api: { npm: "@ai-sdk/openai", id: "gpt-6.3-astra" },
+        capabilities: { input: { image: true, audio: true } },
+      }
+      const { items, next } = asks()
+      const error = yield* fail(dir, { filePath, media: { mode: "audio" } }, {
+        ...next,
+        extra: { model },
+        ask: (request) => next.ask(request).pipe(
+          Effect.andThen(request.permission === "read" ? Effect.die(new Error("denied before decode")) : Effect.void),
+        ),
+      })
+      expect(error.message).toContain("denied before decode")
+      expect(items.map((item) => item.permission)).toEqual(["external_directory", "read"])
+      expect(items[0]?.patterns).toContain(glob(path.join(other, "*")))
+      expect(items[1]?.patterns).toContain(path.relative(dir, full(target)))
+      expect(items[1]?.patterns).toContain(path.relative(dir, filePath))
+      expect(mobileRead(items[1])).toBeUndefined()
+    }),
+  )
+
+  it.instance("recording ranges cannot enable a model without audio input", () =>
+    Effect.gen(function* () {
+      const model = {
+        providerID: "openai",
+        api: { npm: "@ai-sdk/openai", id: "gpt-6.3-astra" },
+        capabilities: { input: { image: true, audio: false } },
+      }
+      const exit = yield* run({ filePath: "clip.mp4", media: {} }, { ...ctx, extra: { model } }).pipe(Effect.exit)
+      if (!Exit.isFailure(exit)) throw new Error("unexpected recording read")
+      expect(String(Cause.squash(exit.cause))).toContain("Media ranges require")
+    }),
+    { files: { "clip.mp4": "not a recording" } },
+  )
+
   it.live("allows reading absolute path inside project directory", () =>
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped()

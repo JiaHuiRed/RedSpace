@@ -6,7 +6,7 @@
 
 `seed/scripts/recall-memory.mjs` 先拼接全部候选再按字符截断。一个靠前的大条目会被截成半段，同时挤掉后面本可放下的完整短条目；模型既看到不完整经验，也失去更可执行的候选。
 
-`packages/opencode/test/seed/recall-memory.test.ts` 用隔离 SQLite 库复现：预算为 100 token 时，大条目 `#30` 超限，短条目 `#20` 可容纳；旧实现输出被截断的大条目而不含 `#20`。
+[隔离 SQLite 用例](../../../../packages/redspace/test/seed/recall-memory.test.ts)复现了这个问题：预算为 100 token 时，大条目 `#30` 超限，短条目 `#20` 可容纳；旧实现输出被截断的大条目而不含 `#20`。
 
 ## 决策
 

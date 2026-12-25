@@ -10,16 +10,14 @@
 
 ZCode 用 `pnpm architecture:context <module-id>` 解决同一件事（`scripts/architecture/index.mjs`），
 输出 owner/managed/requires/files/publicEntrypoints/direct dependency contracts/boundaries。
-RedCode 没有 module.ts + contract.ts 那套显式模块清单（见 todo #8，尚未落地），但
+RedCode 没有 module.ts + contract.ts 那套显式模块清单，但
 package.json 的 exports、workspace 依赖表、docs/notes、test/ 目录这四样现成信息已经足够拼出
 一份可用的阅读包。
 
 ## 决策
 
-- 新增 `script/module-context.ts`，根 package.json 加别名 `module:context`：
-  `bun run module:context <packages/app | packages/opencode/src/session | ...>`。
-- 只读、无副作用、不引入依赖（node:fs + node:path，Bun 直接跑），单次约 270ms。
-- 输出固定七段，顺序即阅读顺序：
+- 在仓库根目录运行 `bun run module:context packages/redspace/src/session`，也可以传包目录，如 `packages/app`。
+- [只读脚本](../../../../script/module-context.ts)输出以下内容：
   1. header —— repo 路径 + HEAD 短 sha + 生成时间（ HEAD 直接读 `.git/HEAD` 并解引用 ref，
      不起 git 子进程）
   2. Package —— name / version / 相关 scripts（dev/build/typecheck/test/lint）
@@ -38,21 +36,13 @@ package.json 的 exports、workspace 依赖表、docs/notes、test/ 目录这四
 
 ## 备选与否决理由
 
-- **复用 jcodemunch 索引**：否决——索引要额外构建与更新（见全局记忆 #156），且它答的是
-  「符号在哪」而不是「这个模块的边界与契约是什么」；本脚本答后者，两者互补不互斥。
+- **复用 jcodemunch 索引**：否决——索引要额外构建与更新，且符号位置不能说明模块契约。
 - **做成 architecture-check 的子命令**：否决——RedCode 没有 architecture-policy.yaml，
   挂过去会让脚本依赖一个不存在的门禁体系；独立脚本 + package.json 别名足够。
 - **输出 JSON**：否决——消费方是人（ agent 读），固定分段的文本比 JSON 更省 token 也更好读。
 
 ## 后果
 
-- 进场成本从「几十次工具调用」降到一次命令 + 一次阅读。
 - 只反映 package.json / 文件系统 / docs/notes 的静态事实，不解析 import 图：
-  `Consumed by` 是包级粒度，子路径级的真实反向依赖仍要靠 grep 或 jcodemunch。
-  这是已知边界，不是漏做——它决定「该读哪些文件」，不决定「能不能改」。
+  `Consumed by` 只到包级。查符号的实际调用用 [RCI](../feature/2026-12-18-rci.md#新会话路由) 的 `code_refs`，查路径字面量用 `grep`。
 - `largest files` 只列前 8 个；模块内若无代码文件则 Source map 为空段，不报错。
-
-## 回链
-
-- `script/module-context.ts`
-- `package.json`（`module:context` 脚本别名）

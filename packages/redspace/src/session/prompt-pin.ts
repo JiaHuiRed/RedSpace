@@ -140,6 +140,13 @@ function readPin(sessionID: string): Pin | undefined {
   try {
     const parsed = JSON.parse(raw) as Pin
     if (parsed?.version !== VERSION || parsed.sessionID !== sessionID) return undefined
+    // Older Responses sessions saved only the placeholder input type of the freeform tool.
+    // Rebuild that tool live; keep the rest of the snapshot subject to the usual validation.
+    const patch = parsed.tools?.apply_patch
+    if (
+      isRecord(patch) && Object.keys(patch).length === 1 &&
+      isRecord(patch.inputSchema) && Object.keys(patch.inputSchema).length === 1 && patch.inputSchema.type === "string"
+    ) delete parsed.tools.apply_patch
     // 261029 Red 语法合法但结构损坏（tools 为 null/数组/条目缺字段）同样弃用回退：
     // 否则坏 pin 流到消费端的 Object.entries/overlay 上炸掉冷启动轮，违背「损坏一律回退」
     if (
@@ -206,7 +213,7 @@ function isSystemPin(system: SystemPin | null) {
 // 直接 JSON.stringify 会丢标记只剩 { jsonSchema: ... } 残缺对象——消费端 prepareTools 的
 // asSchema() 分派会把它当函数调用直接 TypeError。落盘前提取纯 JSON Schema 数据；
 // 已是裸数据的（测试构造/非 SDK 形态）原样保留。
-function extractSchema(value: unknown): unknown {
+export function extractSchema(value: unknown): unknown {
   if (typeof value === "object" && value !== null && "jsonSchema" in value) {
     const s = (value as { jsonSchema: unknown }).jsonSchema
     if (typeof s === "object" && s !== null) return s

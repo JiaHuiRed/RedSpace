@@ -28,3 +28,20 @@
 4. 默认达到九张时保护当前轮和最近五张，显式窗口优先。图片载荷保护与工具结果预算继续独立工作。
 
 详见[长会话验收清单](../../../plans/2026-12-22-long-session-prefix.md)。
+
+## 2026-12-25 本地录音和视频片段
+
+在本机 Codex 订阅的 Responses 路由上，`gpt-6.3-astra` 接受 `input_audio`，但 `video_read` 和 `video` 均返回 400。不能用公开 API 的[视频工具](https://developers.openai.com/api/docs/guides/tools-video-understanding)推断订阅可用。改用已有 `read` 权限和调度，本机采样 JPEG 及单声道 16 kHz PCM WAV，模型可按秒选择区间并重读。没有联合视频编码，画面按图片计。如果订阅开放视频工具，重新对照时间精度、费用和历史重放再决定是否切换。
+
+- **适用范围**：[本地文件引用](../../../../packages/core/src/util/media-reference.ts)只投影成文件名、路径和使用提示，不授予访问权。名称、解码路径分别最多 255、1,024 个 UTF-8 字节。`read` 在实际的 OpenAI Astra 6.3 路由具备图片、音频能力时暴露 `media`。其他模型收到引用说明，不重放这些片段。
+- **固定前缀**：首个变化是 `read` 工具定义。`JSON.stringify` 后以 UTF-8 计，参数增加 350 B，描述增加 153 B，合计 503 B。其他模型不增加该声明。现有快照跨模型或升级时仅在 `media` 能力变化处使用当前 `read` 定义，见[续聊约束](2026-11-17-prompt-pin-messages.md#2026-12-25-模型相关的工具定义)。
+- **解码**：[本地读取](../../../../packages/redspace/src/tool/media-clip.ts)只允许自包含的本地格式，最多两个并发，子进程各限 15 秒。按 `[start,end)` 读最多 30 秒视频或 60 秒纯音频，每次最多 8 帧、8 fps，长边至多 960 像素。附件 data URL 合计上限 4 MiB，超过则提示缩短区间、降低帧率或只取一种模态。长文件默认从开头读，结果提示下一段起点。
+- **回放**：工具结果中的每段 WAV 和每张 JPEG 共用上面的驱逐窗口，源文件引用不占窗口。只回放可信 `read` 片段，不因历史重放自动读盘。`@ai-sdk/openai` 4.0.28 需在[派发时](../../../../packages/redspace/src/provider/astra-media.ts)把 WAV 转成 `input_audio`；有音频时不走仅能编码图像的实验运行时。单段 WAV data URL 最多 4 MiB，每次请求合计 8 MiB，优先保留较新的片段，超限改为文字提示。图片沿用默认 12 MiB 的独立预算。音轨按每秒约 10 个上下文 token 估算，不是计费承诺。
+
+### Codex Apps 视频（2026-12-25）
+
+订阅的 Responses 不接受直接声明视频工具，但 [Codex Apps](../../../../packages/redspace/src/provider/codex-video.ts) 提供 `get_metadata` 和 `video_view`。保留本地默认，云端按文件选用。两条通道共用 `read`，不额外挂常驻工具。一次最多 30 秒视频、24 帧或 60 秒纯音频，按游标取至多 8 页，PNG 和 WAV 合计不超过 8 MiB。
+
+[本机提交记录](../../../../packages/redspace/src/session/codex-video.ts)把授权绑定到会话、消息、附件、路径与登录账号。上传前单独确认整片，复核原文件句柄和身份。拒绝、取消或结果不明均不自动重传；历史和分叉不授予新上传权。签名地址和服务端引用不写入可回放消息。
+
+隔离源码会话实测：4 秒合成 MP4 确认一次、上传一次，官方服务两页返回 16 张画面和一段原声；Astra 正确识别三个场景、两次转场及中文口令。拒绝和取消在离线夹具中均为零上传。

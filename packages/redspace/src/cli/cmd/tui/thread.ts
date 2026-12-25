@@ -23,6 +23,7 @@ import {
 } from "@redcode-ai/core/util/redcode-process"
 import { validateSession } from "./validate-session"
 import { Companion } from "@/companion/companion"
+import { WorkspacePartner } from "@/session/workspace-partner"
 import { Effect } from "effect"
 
 declare global {
@@ -157,6 +158,11 @@ export const TuiThreadCommand = cmd({
         type: "string",
         describe: "agent to use",
       })
+      .option("partner", {
+        type: "boolean",
+        describe: "enable workspace-local Code Souls and RedSpace.md for this project",
+        conflicts: ["companion", "continue", "session", "fork"],
+      })
       .option("companion", {
         type: "string",
         describe: "open Chat with a companion",
@@ -197,7 +203,7 @@ export const TuiThreadCommand = cmd({
               cwd: process.cwd(),
               execPath: process.execPath,
               compiled: typeof REDCODE_WORKER_PATH !== "undefined",
-            }) ?? (await latestProjectDirectory())))
+            }) ?? (args.partner ? undefined : await latestProjectDirectory())))
       const file = await target()
       if (next) {
         try {
@@ -209,6 +215,19 @@ export const TuiThreadCommand = cmd({
       }
       // 261110 Red 没有可靠目录时保持 directory 为空，不能拿安装目录当项目。
       const cwd = next ? Filesystem.resolve(process.cwd()) : undefined
+      if (args.partner) {
+        if (!cwd) {
+          UI.error("--partner requires a project directory")
+          process.exitCode = 1
+          return
+        }
+        const failure = await Effect.runPromise(WorkspacePartner.enable(cwd).pipe(Effect.catch(Effect.succeed)))
+        if (failure) {
+          UI.error(errorMessage(failure))
+          process.exitCode = 1
+          return
+        }
+      }
       // 261110 Red 显式会话必须有归属目录可校验，否则中间件会按默认实例把它路由到别的项目。
       if (args.session && !cwd) {
         UI.error("--session requires a project directory: start redcode in that project or pass its path")

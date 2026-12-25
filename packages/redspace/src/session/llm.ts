@@ -21,6 +21,7 @@ import { LLMClient, RequestExecutor, WebSocketExecutor } from "@redcode-ai/llm/r
 import type { LLMClientService } from "@redcode-ai/llm/route"
 import { GitLabWorkflowLanguageModel } from "gitlab-ai-provider"
 import { ProviderTransform } from "@/provider/transform"
+import { hasAstraAudio } from "@/provider/astra-media"
 import { Config } from "@/config/config"
 import { ConfigRequestEvidence } from "@/config/request-evidence"
 import { ConfigToolInputGuard } from "@/config/tool-input-guard"
@@ -545,7 +546,10 @@ const live: Layer.Layer<
           temperature: prepared.params.temperature,
           topP: prepared.params.topP,
           topK: prepared.params.topK,
-          providerOptions: ProviderTransform.providerOptions(input.model, providerOptions),
+          providerOptions: ProviderTransform.providerOptions(
+            input.model,
+            hasAstraAudio(input.model, msgs) ? { ...providerOptions, passThroughUnsupportedFiles: true } : providerOptions,
+          ),
           activeTools: Object.keys(prepared.tools).filter((x) => x !== LLMAISDK.INVALID_TOOL_CALL),
           tools: prepared.tools,
           toolChoice,

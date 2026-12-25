@@ -721,7 +721,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       if (
         (source === "desktop" && process.versions.electron && process.env.REDCODE_CLIENT === "desktop") ||
         (source === "tui" && process.env.REDCODE_PROCESS_ROLE === "worker")
-      ) noteBabyInput(sessionID, payload.messageID)
+      ) {
+        noteBabyInput(sessionID, payload.messageID)
+        return true
+      }
     }
 
     const promptAsync = Effect.fn("SessionHttpApi.promptAsync")(function* (ctx: {
@@ -730,8 +733,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       request: HttpServerRequest.HttpServerRequest
     }) {
       yield* requireSession(ctx.params.sessionID)
-      noteLocalInput(ctx.request, ctx.params.sessionID, ctx.payload)
-      yield* promptSvc.prompt({ ...ctx.payload, sessionID: ctx.params.sessionID }).pipe(
+      const local = noteLocalInput(ctx.request, ctx.params.sessionID, ctx.payload)
+      yield* promptSvc.prompt({ ...ctx.payload, sessionID: ctx.params.sessionID, [SessionPrompt.localInput]: local }).pipe(
         Effect.catchCause((cause) =>
           Effect.gen(function* () {
             // 260915 Red cause 对象直接进日志会被 JSON 序列化成 defect:{}（Error 的
@@ -757,8 +760,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       request: HttpServerRequest.HttpServerRequest
     }) {
       yield* requireSession(ctx.params.sessionID)
-      noteLocalInput(ctx.request, ctx.params.sessionID, ctx.payload)
-      yield* promptSvc.interruptPrompt({ ...ctx.payload, sessionID: ctx.params.sessionID }).pipe(
+      const local = noteLocalInput(ctx.request, ctx.params.sessionID, ctx.payload)
+      yield* promptSvc.interruptPrompt({ ...ctx.payload, sessionID: ctx.params.sessionID, [SessionPrompt.localInput]: local }).pipe(
         Effect.catchCause((cause) =>
           Effect.gen(function* () {
             yield* Effect.logError("interrupt_prompt failed").pipe(

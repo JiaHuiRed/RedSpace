@@ -11,7 +11,7 @@
 - 通过已注册 Companion profile 识别个人工作区，跳过工程记忆脚手架。普通 Code 工作区仍生成原来的 `.redcode` 文件；已有文件和配置不删除，产品改名也不迁移兼容路径。
 - 核心工程 MEMORY 与维护条款按 `session.mode` 排除整个 Chat 家族；个人资料及记忆工具仍只给 Chat 主会话，子任务不额外获得私人历史。
 - Plugin SDK 增加可选 `promptModes`，只限制两种 prompt transform。引擎根据持久化 Session 绑定提供 `mode / companionID / parentID`，不信任调用方传入的模式。未声明的插件保持两种模式可用，旧的无会话调用按 Code；tool / auth / config 等钩子不受此字段影响。
-- 同步适配私有配置中的工程召回与 CORE 注入插件，只向 Code 注入；私有全局指令也明确工程记忆流程只约束 Code。必须安装对应私有配置更新，单独升级引擎不会猜测任意插件的用途。
+- 工程召回插件声明 `promptModes: ["code"]`。单独升级引擎不会替第三方插件判断用途。原 CORE 注入器已[退役](../architecture/2026-11-28-fixed-prefix-diet.md#决策)。
 - Chat 基础提示明确：外部目录中的实际任务和共享技能不改变个人记忆归属。日期日记仍在 `~/.redcode/companions/<id>/workspace/memory/YYYY-MM-DD.md`，旧资料及聊天原文按需查询，不把全部历史装进当前会话。
 
 ## 备选与否决理由
@@ -23,7 +23,7 @@
 
 ## 后果
 
-这不是任意第三方插件或文件工具的沙箱。全局 AGENTS、权限与工具仍有效；其他记忆插件需要自行声明适用模式。MCP / 全局普通技能共享，项目本地配置仍按当前实例目录发现，不因 shell 切换目录自动加载另一项目的技能。没有改变 Code 的 Soul、工程数据库或既有跨项目能力；本次不引入新的 Work 模式或记忆数据库。
+模式过滤不隔离任意第三方插件或文件工具。Chat 主会话的指令来源见[伙伴家规](../architecture/2026-11-20-companion-agents.md)。MCP 和普通技能仍受权限约束，切换 Shell 目录不会自动加载另一项目的技能。
 
 ## 验证
 

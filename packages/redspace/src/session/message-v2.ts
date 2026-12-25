@@ -1,4 +1,6 @@
 import { fileURLToPath } from "node:url"
+import { CODEX_VIDEO_REFERENCE_MIME, isCodexVideoFile, isMediaReferenceMime, mediaReferenceKind } from "@redcode-ai/core/util/media-reference"
+import { supportsMediaClips } from "@/provider/astra-media"
 import { DOCUMENT_REFERENCE_MIME, DOCUMENT_REFERENCE_NAME_BYTES, DOCUMENT_REFERENCE_PATH_BYTES, documentReferenceKind } from "@redcode-ai/core/util/document-reference"
 import { isUserTurn } from "@redcode-ai/core/util/message-turn"
 import { BusEvent } from "@/bus/bus-event"
@@ -50,6 +52,26 @@ interface FetchDecompressionError extends Error {
   code: "ZlibError"
   errno: number
   path: string
+}
+
+// The reference itself grants no read access. Only the read tool opens the file,
+// under the current directory and file permissions, including on a later turn.
+export function mediaReference(part: { filename?: string; url: string; mime?: string }) {
+  const name = part.filename ?? ""
+  const kind = mediaReferenceKind(name)
+  if (!kind || /[\0\r\n]/.test(name) || Buffer.byteLength(name) > DOCUMENT_REFERENCE_NAME_BYTES ||
+      part.url.length > DOCUMENT_REFERENCE_PATH_BYTES * 3 + 16) return
+  try {
+    const url = new URL(part.url)
+    if (url.protocol !== "file:" || url.host || url.search || url.hash) return
+    const path = fileURLToPath(url)
+    if (/^[\\/]{2}|[\0\r\n]/.test(path) || Buffer.byteLength(path) > DOCUMENT_REFERENCE_PATH_BYTES ||
+        mediaReferenceKind(path) !== kind) return
+    if (part.mime === CODEX_VIDEO_REFERENCE_MIME && (!isCodexVideoFile(name) || !isCodexVideoFile(path))) return
+    return { name, path, kind }
+  } catch {
+    return
+  }
 }
 
 function documentReferenceText(part: FilePart) {
@@ -895,7 +917,7 @@ export type ModelMessageOptions = {
 }
 
 // 261024 Red 驱逐标记预扫描：key = "<partID>"（用户附件）或 "<partID>#<attachmentIndex>"
-//   （工具附件）。只管 image/*——pdf 等非图片附件不占窗口也不驱逐。keepRecent 为空或负数
+//   （工具附件）。只管图片和录音片段，PDF 不占窗口也不驱逐。keepRecent 为空或负数
 //   时整体关闭（返回空集，回放逐字节与关闭前一致）。
 export function markEvictedMedia(
   input: WithParts[],
@@ -916,11 +938,12 @@ export function markEvictedMedia(
     const parts = input[i].parts
     for (let j = parts.length - 1; j >= 0; j--) {
       const part = parts[j]
-      if (part.type === "file" && part.mime?.startsWith("image/")) consider(part.id, protectedTurn)
+      if (part.type === "file" && (part.mime?.startsWith("image/") || part.mime === "audio/wav")) consider(part.id, protectedTurn)
       if (part.type === "tool" && part.state.status === "completed") {
         const attachments = part.state.attachments ?? []
         for (let k = attachments.length - 1; k >= 0; k--) {
-          if (attachments[k].mime?.startsWith("image/")) consider(`${part.id}#${k}`, protectedTurn)
+          if (attachments[k].mime?.startsWith("image/") || attachments[k].mime === "audio/wav")
+            consider(`${part.id}#${k}`, protectedTurn)
         }
       }
     }
@@ -937,6 +960,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
 ) {
   const result: UIMessage[] = []
   const toolNames = new Set<string>()
+  const clips = supportsMediaClips(model)
   let previousAssistant: Pick<Assistant, "providerID" | "modelID"> | undefined
   // Track media from tool results that need to be injected as user messages
   // for providers that don't support that media type in tool results.
@@ -1037,13 +1061,27 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
         // text/plain and directory files are converted into text parts, ignore them
         if (part.type === "file" && part.mime !== "text/plain" && part.mime !== "application/x-directory") {
           // Provider-facing output is a short path hint, never a fetchable file part.
-          if (part.mime === DOCUMENT_REFERENCE_MIME) {
+          if (isMediaReferenceMime(part.mime)) {
+            const ref = mediaReference(part)
+            if (!ref) continue
+            if (part.mime === CODEX_VIDEO_REFERENCE_MIME) {
+              const guidance = clips
+                ? "Call read directly on this path. Codex requires separate user confirmation before uploading the entire video. Use media for seconds [start,end), up to 24 frames. Never upload it yourself."
+                : "Requires OpenAI GPT-6.3 Astra with a ChatGPT subscription. Do not upload it."
+              userMessage.parts.push({ type: "text", text: `[Codex video: ${JSON.stringify(ref)}. ${guidance}]` })
+              continue
+            }
+            const hint = clips
+              ? "Use read on this path to inspect the recording. Choose media.start/end in seconds to revisit a segment."
+              : "Local recording only. Media reads require OpenAI GPT-6.3 Astra."
+            userMessage.parts.push({ type: "text", text: `[Local ${ref.kind}: ${JSON.stringify(ref)}. ${hint}]` })
+          } else if (part.mime === DOCUMENT_REFERENCE_MIME) {
             const text = documentReferenceText(part)
             if (text) userMessage.parts.push({ type: "text", text })
           } else if (evictedMedia.has(part.id)) {
             userMessage.parts.push({
               type: "text",
-              text: `[Historical image removed: ${part.filename ?? part.mime}]`,
+              text: `[Historical ${part.mime === "audio/wav" ? "audio" : "image"} removed: ${part.filename ?? part.mime}]`,
             })
           } else if (options?.stripMedia && isMedia(part.mime)) {
             userMessage.parts.push({
@@ -1120,7 +1158,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
 
     if (msg.info.role === "assistant") {
       const differentModel = `${model.providerID}/${model.id}` !== `${msg.info.providerID}/${msg.info.modelID}`
-      const media: Array<{ mime: string; url: string; filename?: string; prompt?: string }> = []
+      const media: Array<{ mime: string; url: string; filename?: string; prompt?: string; label?: string }> = []
 
       // 261104 Red 流式中的 assistant 不出站：并行请求（记忆召回/摘要类）会在主轮流式
       //   中途读库组装 body，把中间态条目带上线；条目收尾后下一请求前缀在该条目分叉、
@@ -1201,15 +1239,23 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
             //   一次驱逐省下的 tokens 反手烧回去。
             // A session can switch from a vision model to a text-only model.
             const webqa = isWebQaTool(part.tool)
+            const clip = part.tool === "read" && part.state.metadata?.mediaClip === true
             const rawAttachments = webqa && !model.capabilities.input.image ? [] : (part.state.attachments ?? [])
-            const keptAttachments = rawAttachments.filter((_, idx) => !evictedMedia.has(`${part.id}#${idx}`))
-            const evictedHere = keptAttachments.length !== rawAttachments.length
+            const keptAttachments = rawAttachments.filter((a, idx) => {
+              if (evictedMedia.has(`${part.id}#${idx}`)) return false
+              if (clip) return clips && a.metadata?.trust !== "untrusted"
+              return a.mime !== "audio/wav"
+            })
+            const removed = keptAttachments.length === rawAttachments.length
+              ? ""
+              : clip
+                ? "\n[Recording attachments omitted in part or in full. Re-read if needed.]"
+                : "\n[historical image attachment removed]"
             const fitted = ImageTokens.fitToolResult(
               {
                 text: part.state.time.compacted
                   ? "[Old tool result content cleared]"
-                  : truncateToolOutput(part.state.output, options?.toolOutputMaxChars) +
-                    (evictedHere ? "\n[historical image attachment removed]" : ""),
+                  : truncateToolOutput(part.state.output, options?.toolOutputMaxChars) + removed,
                 attachments: part.state.time.compacted || options?.stripMedia ? [] : keptAttachments,
               },
               model,
@@ -1223,10 +1269,14 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
             const mediaAttachments = attachments.filter((a) => isMedia(a.mime))
             // Native and SDK runtimes both accept user media. A file-data tool
             // result would otherwise be serialized as JSON in the native adapter.
-            const extractedMedia = mediaAttachments.filter((a) => webqa || !supportsMediaInToolResult(a))
+            const extractedMedia = mediaAttachments.filter((a) => clip || webqa || !supportsMediaInToolResult(a))
             if (extractedMedia.length > 0) {
               const prompt = computerNames.has(part.tool) ? computerAttachmentPrompt(part.tool, outputText) : undefined
-              media.push(...extractedMedia.map((attachment) => ({ ...attachment, prompt })))
+              media.push(...extractedMedia.map((attachment) => ({
+                ...attachment,
+                prompt,
+                label: clip ? `read ${part.callID.slice(0, 128)}: ${(attachment.filename ?? attachment.mime).slice(0, 64)}` : undefined,
+              })))
             }
             const finalAttachments = attachments.filter((a) => !extractedMedia.includes(a))
 
@@ -1322,14 +1372,16 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
                 text: SYNTHETIC_ATTACHMENT_PROMPT,
               },
               ...prompts.map((text) => ({ type: "text" as const, text })),
-              ...media.map((attachment) => ({
-                type: "file" as const,
-                // 260807 Red v7 适配（工具结果附件这条路径）；260808 抽成共用的
-                // toModelFileUrl —— 当时同样的规整只写在这里，用户手动附件那条漏了。
-                url: toModelFileUrl(attachment.url, attachment.mime),
-                mediaType: attachment.mime,
-                filename: attachment.filename,
-              })),
+              ...media.flatMap((attachment) => [
+                ...(attachment.label ? [{ type: "text" as const, text: attachment.label }] : []),
+                {
+                  type: "file" as const,
+                  // Normalize the same way as user attachments for the v7 SDK.
+                  url: toModelFileUrl(attachment.url, attachment.mime),
+                  mediaType: attachment.mime,
+                  filename: attachment.filename,
+                },
+              ]),
             ],
           })
         }

@@ -17,6 +17,7 @@ import { InstanceState } from "../../src/effect/instance-state"
 
 // Per-client state for controlling mock behavior
 interface MockClientState {
+  initializeTimeout?: number
   tools: Array<{
     name: string
     description?: string
@@ -162,11 +163,12 @@ void mock.module("@modelcontextprotocol/sdk/client/index.js", () => ({
       clientEvents.push("create")
     }
 
-    async connect(transport: { start: () => Promise<void> }) {
+    async connect(transport: { start: () => Promise<void> }, options?: { timeout?: number }) {
       this.transport = transport
       await transport.start()
       // After successful connect, bind to the last-created client name
       this._state = getOrCreateClientState(lastCreatedClientName)
+      this._state.initializeTimeout = options?.timeout
     }
 
     setNotificationHandler(schema: unknown, handler: (...args: any[]) => any) {
@@ -249,6 +251,18 @@ const { MCP } = await import("../../src/mcp/index")
 const { McpOAuthCallback } = await import("../../src/mcp/oauth-callback")
 
 const it = testEffect(MCP.defaultLayer)
+
+it.instance("passes a long startup timeout through to SDK initialize for local and remote servers", () =>
+  Effect.gen(function* () {
+    const mcp = yield* MCP.Service
+    lastCreatedClientName = "slow-local"
+    yield* mcp.add("slow-local", { type: "local", command: ["echo", "test"], timeout: 180_000 })
+    expect(getOrCreateClientState("slow-local").initializeTimeout).toBe(180_000)
+    lastCreatedClientName = "slow-remote"
+    yield* mcp.add("slow-remote", { type: "remote", url: "http://localhost:9999/mcp", oauth: false, timeout: 90_000 })
+    expect(getOrCreateClientState("slow-remote").initializeTimeout).toBe(90_000)
+  }),
+)
 
 it.instance(
   "does not create a second client while initial connection is pending",
