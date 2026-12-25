@@ -5,6 +5,7 @@ import { resolveBrowserConnection } from "../../src/utils/browser-server"
 const host = window as Window & {
   firstDeepLink?: string
   notifyTask?: GuiV2ShellProps["notifyTask"]
+  voice?: GuiV2ShellProps["voice"]
   computerUse?: GuiV2ShellProps["computerUse"]
 }
 const { target } = resolveBrowserConnection()
@@ -20,6 +21,7 @@ render(
       pathForSelectedFile={localMedia ? (file) => `C:/Clips/${file.name}` : undefined}
       chooseDirectory={async () => undefined}
       notifyTask={host.notifyTask}
+      voice={host.voice}
       computerUse={host.computerUse}
       subscribeDeepLinks={(receive) => {
         if (host.firstDeepLink) receive([host.firstDeepLink])

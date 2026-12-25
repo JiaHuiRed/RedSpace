@@ -45,7 +45,7 @@ import { ProjectPanel, WorkspaceFileReview } from "./project-panel"
 import type { ReviewComment, ReviewDraft } from "./review-comments"
 import type { SettingsServersProps } from "./workspace-settings-servers"
 import { WorkspaceSplit, type RailInspector } from "./workspace-split"
-import { SelectedFilePathContext } from "./desktop-bridge"
+import { SelectedFilePathContext, VoiceContext, type VoiceBridge } from "./desktop-bridge"
 import type { DesktopSampler } from "./flight-runtime"
 import type { IslandApproval } from "./workbench-activity-island"
 import { subscribeTaskNotifications } from "./workspace-task-notifications"
@@ -84,7 +84,7 @@ import "./liquid-glass.css"
 export { createSdkForServer } from "@/utils/server"
 // 桌面宿主用它注入微信接力桥；网页端不注入时入口自然消失。
 export { WeixinChatContext } from "./desktop-bridge"
-export type { WeixinChatBridge } from "./desktop-bridge"
+export type { WeixinChatBridge, VoiceBridge, VoicePhase, VoiceResult } from "./desktop-bridge"
 export type { SettingsServersProps } from "./workspace-settings-servers"
 // 桌面宿主用它读已保存的服务器连接，并复用同一套键与归一化口径。
 export { resolveServerList } from "@/context/server"
@@ -142,6 +142,7 @@ export type GuiV2ShellProps = DesktopLifecycle & {
   signIn?: (accept: (client: OpencodeClient) => void) => JSX.Element
   musicLibrary?: MusicLibrary
   desktopPet?: DesktopPetBridge
+  voice?: VoiceBridge
   computerUse?: ComputerBridge
   desktopSampler?: DesktopSampler
   mobileGateway?: MobileGatewayBridge
@@ -1358,6 +1359,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         <ComputerContext.Provider value={computer}>
           {computer && <ComputerDialogs computer={computer} currentSessionID={mode() === "code" ? route().sessionID : undefined} />}
         <SessionTabDock.Provider value={sessionTabDock}>
+        <VoiceContext.Provider value={props.voice}>
         <SelectedFilePathContext.Provider value={props.pathForSelectedFile}>
         <WorkspaceSplit
           desktopSampler={props.desktopSampler}
@@ -1597,6 +1599,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           </main>
         </WorkspaceSplit>
         </SelectedFilePathContext.Provider>
+        </VoiceContext.Provider>
         </SessionTabDock.Provider>
         </ComputerContext.Provider>
         </WorkspaceFileReview.Provider>

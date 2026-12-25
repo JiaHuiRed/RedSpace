@@ -1,10 +1,27 @@
 # Windows 语音随行：不切出工作窗口，接着跟原会话说话
 
-2026-12-25 · 方案待验证 · RedSpace `69a90c9e` · 先在 Windows 11 验证，再到 Windows 10 复测
+2026-12-25 · 单句对话进入 dev 试用 · 基线 `69a90c9e` · 先在 Windows 11 验证，再到 Windows 10 复测
 
 在 Blender 里选中一个球，问一句「刚才说的三角形怎么摆来着？」助手答到一半，用户插话：「等等，我说的是从正面看。」朗读停下来，助手按刚补充的角度继续解释。鼠标始终留在 Blender，物体名里没有多出一个字。回到 RedSpace，这几句就在原来的会话里。
 
-**第一步只验证能不能听准一句话。** 做一个独立的本地回放实验，输入录音，输出带时间的字幕和「此刻会发送什么」。不连接真实会话，不执行任何指令。交付同一批中文样本的识别对照和失败清单，再决定第一版用哪个引擎。
+## 现在能试什么
+
+[安装与操作](../../MANUAL.md#25-用语音接着聊) · [识别进程](../../packages/desktop/src/main/voice-worker.py) · [会话投递](../../packages/app/src/gui-v2/session-reader.tsx) · [界面回归](../../packages/app/e2e/smoke/gui-v2-voice.spec.ts)
+
+首版采用按次启动的本机 Whisper small，先验证中文单句在真实工作流里是否可用。桌面主进程限制本机主窗口、已有会话和单路录音，子进程从默认麦克风读 16 kHz 单声道 PCM。结束录音先关麦，再在 CPU 上做 int8 转写。每次都重新载入模型，有冷启动开销。取消、锁屏、挂起或宿主退出时释放收音。切换 RedSpace 会话废弃旧录音编号，切到其他软件不会转移收件人。
+
+确认时走已有文本发送与回执逻辑。模型、代理和推理档沿用当前选择。语音草稿仅在本窗保留，普通草稿、附件、评论和未确认队列不混用。用本次消息 ID 匹配已完成的助手回复，最多朗读 220 个字符，跳过代码块、工具输出和表格。只选本机中文声音，找不到时保留屏幕文字。连续收音、自动插话、悬浮窗和看屏仍在后续阶段。
+
+### 本地回放
+
+把经授权的普通话 WAV 转为 16 kHz 单声道 16 位 PCM，在源码根目录执行下列命令。这个入口只输出识别结果，无须打开 RedSpace，也不会发送消息。
+
+```powershell
+$voice = Join-Path $env:LOCALAPPDATA "RedSpace\voice"
+& "$voice\venv\Scripts\python.exe" -I -X utf8 .\packages\desktop\src\main\voice-worker.py "$voice\model" .\sample.wav
+```
+
+Linux 云端用 [WeNet 的 AISHELL 测试录音](https://github.com/wenet-e2e/wenet/blob/main/test/resources/aishell-BAC009S0724W0121.wav) 回放，4.28 秒的音频按 20 毫秒分块输入，识别进程返回简体中文，「房地产」里的「房」误为「法」。在同一条录音上把 beam 从 3 改为 5 未纠正该字。界面回归覆盖修改草稿、按原 ID 确认、避免重复发送和停播。会话接口、回复与本机声音使用测试替身。这个样本无法说明整体识别率或 Windows 实机延迟，下面的 20 条对照实验仍待执行。
 
 ## 为什么不靠输入法
 
@@ -12,11 +29,9 @@
 
 Skydive 的 Blender 实录里，短回复直接浮在视口上，用户无需来回切窗。抽帧能看见气泡和模型变化，不能用来判断是谁发起了操作、能否同时听说或端到端延迟。第一版借鉴这种不抢焦点的交互，不以持续传屏换取语音聊天。
 
-### 当前能复用什么
+### 运行边界
 
-- **收音**：[主窗口](../../packages/desktop/src/main/windows.ts)注册了[渲染进程权限检查](../../packages/desktop/src/main/renderer-permissions.ts)，允许项里没有麦克风。此次在桌面端和 GUI V2 未找到录音到语音识别（ASR）的完整入口。若用渲染进程采集，只对用户主动开启的可信主窗口申请音频，不给网页预览、子框架或摄像头一并放行。
-- **发消息**：[会话发送](../../packages/app/src/gui-v2/session-reader.tsx)区分普通消息、运行中补充和中断重发；[发送确认](../../packages/app/src/utils/chat-send-ack.ts)核对具体消息。语音定稿可以复用这里的文本投递与回执，不模拟键盘。
-- **出声**：[MiMo 语音合成](../../packages/ui/src/utils/speech.ts)已有整段 WAV 请求，[消息朗读](../../packages/ui/src/components/message-part.tsx)已有播放与取消。尚未确认 GUI V2 有可用的配置入口。先验证一句话的播放和停播，不能把整段返回当成流式首声。
+[渲染进程权限](../../packages/desktop/src/main/renderer-permissions.ts)保持原样。网页预览、远端连接、子会话和新会话草稿均不提供收音入口。[桌面宿主](../../packages/desktop/src/main/voice.ts)固定解释器、识别代码和模型目录，渲染层只能控制本次录音。离线转写后，确认发送的文字仍按会话的模型配置处理。
 
 ## 第一轮实验：照平常的语速说
 
