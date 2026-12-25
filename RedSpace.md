@@ -3,11 +3,11 @@
 ## 项目偏好与决策
 
 - 提示词按任务交付成本取舍。比较同题的漏交、返工、未命中输入和耗时，保留能改变决定的短例子。[对照与代价](docs/notes/implemented/architecture/2026-10-01-fixed-prefix-contract.md)
-- 主会话的搭档在新建时确定。换模型、重启、临时换人都要保留旧窗身份。项目结论可交接，私人经历只属于在场的搭档。[身份与快照](docs/notes/implemented/architecture/2026-10-07-soul-system-v2.md) · [同行设计](docs/notes/proposed/architecture/2026-12-25-workspace-partner-v1.md)
+- 主会话的搭档在新建时确定。换模型、重启、临时换人都要保留旧窗身份。同一工作区共享项目结论，个人成长按工作区和 Code Soul ID 分开。[身份与快照](docs/notes/implemented/architecture/2026-10-07-soul-system-v2.md) · [同行设计](docs/notes/proposed/architecture/2026-12-25-workspace-partner-v1-1.md)
 
 ## 当前进度
 
-- 同行 V1 可在原工作区由[旧搭档准备交接](docs/notes/proposed/architecture/2026-12-25-workspace-partner-v1.md#给旧搭档的交接)。生产 Code 仍走原入口。下一步验证新窗单次装配、来访隔离和回退。[试点顺序](docs/notes/proposed/architecture/2026-12-25-workspace-partner-v1.md#试点顺序)
+- 同行 V1.1 先在已确认的试点里验证无人提醒时的主动整理、换人接手和个人归属。全局经验保留；内核仍走原入口，先不做后台复盘。[试点与验收](docs/notes/proposed/architecture/2026-12-25-workspace-partner-v1-1.md#现在怎样试)
 - 赤豆独立桌面版已到 0.8。核对旧存档时同时看回家后的纪念物与原有记录。[旅行与兼容](docs/notes/implemented/feature/2026-12-25-chidou-travel.md)
 
 ## 重点教训
