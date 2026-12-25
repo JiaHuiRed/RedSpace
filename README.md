@@ -2,7 +2,7 @@
 
 简体中文 · [English](README.en.md)
 
-[![版本](https://badgen.net/badge/版本/1.3.6/blue)](CHANGELOG.md)
+[![版本](https://badgen.net/badge/版本/1.3.7/blue)](CHANGELOG.md)
 [![平台](https://badgen.net/badge/平台/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
@@ -29,6 +29,8 @@ RedSpace 是一个 AI 工作区。在 **Code** 里，你可以和编程搭档一
 - **改之前**，选 Plan 先看方案，确认涉及哪些文件。准备动手时切到 RedMind，自己决定哪些操作需要授权。
 - **进行中**，让子代理分头查代码、写测试。顶栏能看到哪些会话在工作、哪些在等你授权。想并行试两套方案，可以分别放在不同的 Git 工作树里。
 - **改完后**，在文件树旁逐行审查差异，把评论带回对话。接入 [WebQA](MANUAL.md#44-看网页直接在画面上说哪里要改) 后，还能在网页实况上框选问题，对照修改前后的画面。
+
+也可以把录屏交给搭档，问「旁白说到保存时，画面上哪个按钮变灰了？」在本地 Code 里选 GPT-6.3 Astra，默认由 FFmpeg 在本机提取原声和画面发给模型。使用 ChatGPT 订阅时，还可以选「Codex 云端」，单独确认后才上传整个视频。[听录音和看录屏](MANUAL.md#34-听录音和看录屏)
 
 收尾时，若只有一项检查失败，且编译器把错误定位到本轮改过的文件，Code 主会话可以在权限范围内补改一次。文件内容变了才重跑失败项。你可以在「本轮验证」查看结果。若有一条能单独重跑的失败用例，空输入框里可能会出现重跑建议。按 `Tab` 只填入草稿，发不发由你决定。
 
@@ -70,6 +72,8 @@ bun install
 | ---------- | --------------------- | ------------------------------------------------------------------------------- |
 | 桌面工作台 | `bun run dev:desktop` | 打开「设置 → 提供商」连接模型，再选「工作区」打开文件夹，或选「伙伴」新建伙伴。 |
 | 终端 TUI   | `bun dev`             | 用 `/connect` 接入提供商，`/models` 选择模型，`/code` 选项目，`/chat` 选伙伴。  |
+
+想让搭档在这个项目里接着上次的工作？首次运行 `bun dev "项目绝对路径" --partner` 启用[同行](MANUAL.md#47-自定义-code-搭档)。项目决定和进度由搭档共享，各自的经历分开保存。老项目可以先沿用旧索引，整理好交接后，新会话就读新稿。
 
 界面支持中文和英文。终端以交互式 TUI 为主，脚本可通过 SDK 或 HTTP API 连接服务。
 

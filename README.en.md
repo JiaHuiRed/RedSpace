@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-[![Version](https://badgen.net/badge/Version/1.3.6/blue)](CHANGELOG.md)
+[![Version](https://badgen.net/badge/Version/1.3.7/blue)](CHANGELOG.md)
 [![Platform](https://badgen.net/badge/Platform/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
@@ -38,6 +38,8 @@ From the repository root, pick an entry point:
 | Terminal (TUI) | `bun dev`             |
 | Desktop (GUI)  | `bun run dev:desktop` |
 
+To [enable workspace partners](MANUAL.md#47-自定义-code-搭档), run `bun dev "C:\path\to\project" --partner` once. Partners share project decisions and progress but keep their own experiences separate. Existing projects can use the old memory index until a partner writes a handoff for new sessions.
+
 The interface supports English and Chinese. Use the interactive TUI in a terminal or the SDK or HTTP API for scripts.
 
 Before your first conversation, [configure a model](MANUAL.md#21-添加-ai-模型) (manual in Chinese). RedSpace does not include model credits.
@@ -45,6 +47,8 @@ Before your first conversation, [configure a model](MANUAL.md#21-添加-ai-模�
 ## 🖥 Desktop workbench
 
 The desktop app opens the V2 workbench by default: start a conversation from Home, see usage and sessions that need attention, and open HTML output, subagents, and context beside the conversation, with the file tree and diffs in the same view. The V1 interface was retired in 1.1.2.
+
+With GPT-6.3 Astra in a local Code session, you can [ask about a recording](MANUAL.md#34-听录音和看录屏): “Which button turned gray when the narrator said ‘save’?” By default, FFmpeg extracts audio and sampled frames locally and sends them to the model. With a ChatGPT subscription, you can choose **Codex Cloud** instead. Uploading the entire video requires separate confirmation.
 
 If just one check fails and the compiler points to a file edited during that turn, a main Code session can try one fix within its existing permissions. It reruns only the failed check, and only if the file contents changed. You can review the results in the verification panel.
 

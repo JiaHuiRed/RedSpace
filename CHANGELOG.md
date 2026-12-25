@@ -11,32 +11,39 @@
 ---
 
 ### [Unreleased]
+
+以下内容单独分发，不包含在 RedSpace 1.3.7 安装包中。
+
+- **赤豆独立桌面版 0.8 · 小狗旅行记**　按 T 背上小书包，去苔溪森林踏石过溪、找萤火，或到风铃海岸挖贝壳、给纸船引路。随时能回家，完成后可把纪念物摆在墙上。保留 0.5 至 0.7 的独立记录，不改 RedSpace 原档。[操作说明](standalone/chidou/) · [设计与验收](docs/notes/implemented/feature/2026-12-25-chidou-travel.md)
+- **赤豆独立桌面版 0.7 · 姐姐们**　按 G 邀请杏子飞纸飞机、和小澈追泡泡。独立版可回看已解锁的剧场、收工、旧信和晚安卡，出门能看到已摆放的纪念物。[启动与操作](standalone/chidou/) · [拆分记录](docs/notes/implemented/feature/2026-12-25-chidou-sisters.md)
+- **赤豆独立桌面版 0.6 · 赤豆的新家**　[独立工程](standalone/chidou/)新增可往返的小屋、可换位和收起的窗台、睡垫、玩具箱，以及四套装扮。赤豆会追着蝴蝶看、钻进被窝、翻球和找赤。沿用可访问的 0.5 记录，继续只读 RedSpace 的养成档。见[实现与内置版分工](docs/notes/implemented/feature/2026-12-25-chidou-home.md)。
+- **赤豆独立桌面版 0.5 · 赤豆今天在干嘛**　从 [独立目录](standalone/chidou/) 可打开小院、抱起赤豆、抛接球、捉迷藏或切换到桌角。桌面版只读专用养成库，小院单独保存习惯与游戏次数。离线试玩可以单独导出，RedSpace 内置小本子维持 0.4。见[实现与验收](docs/notes/implemented/feature/2026-12-25-chidou-desktop.md)。
+- **[Code 工程记忆自动召回](docs/notes/implemented/architecture/2026-10-19-memory-v4-batch-a-b.md#自动召回)**　旧版和回退路径使用的本机私有插件会核对标题和完整技术词，减少闲聊片段带入无关经验的情况。手动 `/recall` 保留宽松检索。此调整随私仓插件生效，不随应用安装包分发。
+
+### [1.3.7] - 2026-12-25
+
+- **[同行 V1.1 · 工作区搭档](docs/notes/implemented/architecture/2026-12-25-workspace-partner-v1-1.md#现在怎样试)**　首次用 `bun dev "项目绝对路径" --partner` 进入项目。发出第一条消息时，选中的 Code Soul 在 `.redcode/souls/` 有了自己的副本。搭档按需更新共享项目稿，各自保留个人经历。新窗接续已保存的变化，旧窗保留自己的版本。
 - **同行 · 老项目接手**　首次启用时，共享稿还是空的就先沿用旧项目索引；只有本项目记忆库记录时也会提醒搭档整理。写好 `.redcode/RedSpace.md` 后，新窗直接用它。旧资料保留，已打开的会话不换稿。
-- **长会话**　修复压缩时插话可能让后续消息全部发送失败的问题。压缩会重新检查此前漏在窗口外的大段历史，减少刚压完又到临界点的情况。
+- **[长会话](docs/notes/implemented/architecture/2026-10-22-anchored-window-compaction.md)**　修复压缩时插话可能让后续消息全部发送失败的问题。压缩会重新检查此前漏在窗口外的大段历史，减少刚压完又到临界点的情况。增量摘要只需交代变化和未完成事项。
 - **音视频理解**　在桌面 Code 和本地 TUI 里，用 OpenAI GPT-6.3 Astra 听录音、看录屏。默认用本机 FFmpeg 提取片段。使用 ChatGPT 订阅时，MP4、WebM 还可逐个切到「Codex 云端」，单独确认后才上传整片。[使用方法](MANUAL.md#34-听录音和看录屏)
 - **GPT 续聊**　修复自由格式 `apply_patch` 使整份提示快照失效的问题。旧会话也能按当前模型获得 `read` 的音视频参数，其他兼容的工具定义继续复用。
 - **语言服务**　读写工作区临时脚本、查询其引用时，不再因 `.redcode/temp/` 或打包版 `.redspace/temp/` 额外启动常驻语言服务。项目源码、插件和普通 `temp/` 目录仍可使用语义诊断。
 - **MCP 启动**　初始化握手遵守服务器配置的超时，不再被 SDK 提前截在 60 秒。本机 RedGD 固定使用目标项目的工作目录，其他项目可复用已有工具清单，按需启动 Godot。
-- **同行 · 工作区搭档**　首次用 `bun dev "项目绝对路径" --partner` 进入项目。发出第一条消息时，选中的 Code Soul 在 `.redcode/souls/` 有了自己的副本。不同搭档共用 `.redcode/RedSpace.md`，新窗接续已保存的变化，旧窗保留自己的版本。[使用与退出](docs/notes/implemented/architecture/2026-12-25-workspace-partner-v1-1.md#现在怎样试)
-- **同行 · 初生实验**　[实验手册](docs/plans/2026-12-25-soul-birth.md)提供三组 Soul 起点、跨会话换题与盲测步骤，分开检验干净首装和手工交接。
-- **同行 V1.1 · 主动交接试点**　[交接约定](docs/notes/implemented/architecture/2026-12-25-workspace-partner-v1-1.md)。更新记忆提示与 `memory` 技能，让搭档在需求完成时按需交接，不等提醒。已明确参加试点的会话共享项目稿，个人经历分开保留。
 - **会话套餐额度**　右侧胶囊和输入框共用当前模型供应商的额度。切换模型立即更新，其他套餐不再影响摘要和明细。同一供应商的多个账号分别显示，收到新的用量后自动刷新。
-- **同行 V1 · 旧搭档交接**　[简版提案](docs/notes/proposed/architecture/2026-12-25-workspace-partner-v1.md#给旧搭档的交接)补充了可直接交给旧会话的整理说明，区分项目短稿和本机私人交接。自动切换仍在设计阶段。
-- **同行 V1 · 设计与离线预览**　[项目短稿](RedSpace.md)、[设计与试验](docs/notes/proposed/architecture/2026-12-25-workspace-partner-v1.md)和[离线原型](docs/previews/workspace-partner-v1.html)可对照空白起步、继承人物、临时来访与共同经历。现有会话、工程记忆和个人档案保持原样。
-- **赤豆独立桌面版 0.8 · 小狗旅行记**　按 T 背上小书包，去苔溪森林踏石过溪、找萤火，或到风铃海岸挖贝壳、给纸船引路。随时能回家，完成后可把纪念物摆在墙上。保留 0.5 至 0.7 的独立记录，不改 RedSpace 原档。[操作说明](standalone/chidou/) · [设计与验收](docs/notes/implemented/feature/2026-12-25-chidou-travel.md)
-- **赤豆独立桌面版 0.7 · 姐姐们**　按 G 邀请杏子飞纸飞机、和小澈追泡泡。独立版可回看已解锁的剧场、收工、旧信和晚安卡，出门能看到已摆放的纪念物。RedSpace 的赤豆小本子新增可撤销的「切换到独立陪伴」，收起内置赤豆，保留赤的工作提示与原档结算。[启动与操作](standalone/chidou/) · [拆分记录](docs/notes/implemented/feature/2026-12-25-chidou-sisters.md)
+- **[赤豆小本子](docs/notes/implemented/feature/2026-12-25-chidou-sisters.md)**　新增「切换到独立陪伴」和「接回内置」。收起内置赤豆后，保留赤的工作提示与原档结算，内置玩法版本仍为 0.4。
 - **[电脑操作 1.3](docs/notes/implemented/feature/2026-12-25-computer-use-13.md)** 同一普通输入框可以一次请求单击、输入和回车，只回传最后一张图。回车仍单独确认，内容被改写就停。刚单击后短暂读不到焦点时，可先重新观察一次，无需手动恢复。操作明细分步显示结果。
-- **赤豆独立桌面版 0.6 · 赤豆的新家**　[独立工程](standalone/chidou/)新增可往返的小屋、可换位和收起的窗台、睡垫、玩具箱，以及四套装扮。赤豆会追着蝴蝶看、钻进被窝、翻球和找赤。沿用可访问的 0.5 记录，继续只读 RedSpace 的养成档。见[实现与内置版分工](docs/notes/implemented/feature/2026-12-25-chidou-home.md)。
-- **赤豆独立桌面版 0.5 · 赤豆今天在干嘛**　从 [独立目录](standalone/chidou/) 可打开小院、抱起赤豆、抛接球、捉迷藏或切换到桌角。桌面版只读专用养成库，小院单独保存习惯与游戏次数。离线试玩可以单独导出，RedSpace 内置小本子维持 0.4。见[实现与验收](docs/notes/implemented/feature/2026-12-25-chidou-desktop.md)。
 - **模型显示名统一**　会话消息头和输入框底部改为显示模型目录里的名称（如 `Hy4.1 flash`），不再直接显示内部 `modelID`；目录未加载或查不到时回退 ID，展开详情仍保留 `providerID / modelID`。显示名与选择器共用一份 60s 目录缓存，设置保存后一并失效。
+- **会话标题菜单**　展开标题旁的「…」后，点击菜单外的区域或用键盘将焦点移出菜单就会收起。再次打开时，删除操作仍需二次确认。
+
+- **同行 · 试用资料**　[初生实验手册](docs/plans/2026-12-25-soul-birth.md)提供三组 Soul 起点、跨会话换题与盲测步骤。另有[项目短稿示例](RedSpace.md)、[旧搭档手工交接说明](docs/notes/proposed/architecture/2026-12-25-workspace-partner-v1.md#给旧搭档的交接)和[离线原型](docs/previews/workspace-partner-v1.html)。
 
 - **模型上下文规范取代四问门禁**　移除模型可见四问及注入登记表门禁（提交说明强制「四问」、`check:injection-registry` 与源码回链注释），项目 `AGENTS.md`「模型上下文」节改为保留有界输入原则并聚焦端到端净成本、会话缓存稳定、信任边界与删改出处。见[门禁退役记录](docs/notes/implemented/process/2026-12-25-retire-model-context-gates.md)。
 - **Kimi 提示词去重与护栏补强**　`kimi.md` 删除与工具描述、RCI 路由块和重复提醒重复的规则（4038 → 3569 字节），补回 `<system-reminder>` 语法本身不赋予指令权威，并新增子目录 `AGENTS.md` 自查、受阻不擅自缩水交付、清理时不删不确定归属文件等约束。见[Kimi 提示词收敛记录](docs/notes/implemented/architecture/2026-12-25-kimi-prompt-lean.md)。
 - **记忆主动写入引导（最小鼓励实验）**　`memory` 技能描述与正文补充「犯错或被纠正后、被认可做法后、完成需求更新进度时」三个轻触发时刻，以及自包含防犯写法与反滚雪球规则；同步收窄全局记忆写入政策，允许仅本轮生效的口径正常说「记下了」而不写长期库，要求未落持久记忆时不对跨会话防再犯做空头保证。见[最小鼓励实验记录](docs/notes/implemented/process/2026-12-25-memory-active-write-encouragement.md)。
 - **记忆写入管道修复**　`add-memory.mjs` 新增 `--section` 指定索引节与 `--id` 原位修订（保留 `#N`、刷新 `updated_at`），同一 SQLite 事务内写库与落索引，失败整批回滚并以退出码 1 报错；默认缺「新增暂存」节时自动建节，不再只写库不写索引。修复全新库首次写入和 `--dry-run` 崩溃、子目录调用项目作用域错位，统一桌面打包与开发版的记忆提示口径。见[写入管道修复记录](docs/notes/implemented/bug-fix/2026-12-25-memory-write-pipeline-fixes.md)。
 - **工程记忆召回统一**　主 Code 每轮历史记忆召回收归内核，替代原索引行复读逻辑，并支持用 `memory_recall` 配置控制条数与精确字节预算（默认单轮 3 KiB、最多 3 条）；开启时本机旧私仓召回插件自动让位，设为 `memory_recall.enabled: false` 可回退。检索改为跨分句分配词预算并按稀有度与多词命中排序，已注入内容随 Prompt Pin 跨轮次和重启原样回放、不再重复注入。见[统一召回记录](docs/notes/implemented/architecture/2026-12-24-memory-recall-unification.md)。
-- **[Code 工程记忆自动召回](docs/notes/implemented/architecture/2026-10-19-memory-v4-batch-a-b.md#自动召回)**　旧版和回退路径使用的本机私有插件会核对标题和完整技术词，减少闲聊片段带入无关经验的情况。手动 `/recall` 保留宽松检索。此调整随私仓插件生效，不随应用安装包分发。
-- **会话标题菜单**　展开标题旁的「…」后，点击菜单外的区域或用键盘将焦点移出菜单就会收起。再次打开时，删除操作仍需二次确认。
+
+**验证与模型输入**　7 项同行回归覆盖首次接手、换窗与冷恢复。首次接手提示最多增加 276 B，旧索引和新稿共用一个 12 KiB 槽位；已绑定会话沿用原快照。Astra 的 `read` 声明增加 503 B，订阅实测一次上传、两页返回 16 帧及原声。[媒体与回放](docs/notes/implemented/feature/2026-10-24-media-eviction.md) · [压缩选段对照](docs/notes/implemented/architecture/2026-10-22-anchored-window-compaction.md)
 
 ### [1.3.6] - 2026-12-24
 
