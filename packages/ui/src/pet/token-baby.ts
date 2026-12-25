@@ -31,7 +31,7 @@ export type BabyLetter = { subject: MailSubject; tone: Lesson; bond: number; sta
 export const wishes = ["lamp", "quilt", "sea"] as const
 export type Wish = (typeof wishes)[number]
 export type Postcard = { wish: Wish; via?: Activity }
-export type BabyCommand = "adopt" | "pause" | "resume" | "release" | Lesson | "open" | Keepsake | Wish | "morning"
+export type BabyCommand = "adopt" | "pause" | "resume" | "release" | Lesson | "open" | Keepsake | Wish | "morning" | "detach" | "attach"
 export type BabyAction = { command: BabyCommand; revision: number }
 export type BabyTurn = {
   output: number
@@ -47,6 +47,8 @@ export type Baby = {
   adopted: number
   since: number
   paused: boolean
+  // Display routing only. A missing field keeps pre-0.7 installations unchanged.
+  detached?: boolean
   warmth: number
   votes: Record<Activity, number>
   word: Activity
@@ -134,7 +136,7 @@ export function isBabyAction(action: unknown): action is BabyAction {
   return (
     count(revision) &&
     typeof command === "string" &&
-    (["adopt", "pause", "resume", "release", "open", "morning"].includes(command) ||
+    (["adopt", "pause", "resume", "release", "open", "morning", "detach", "attach"].includes(command) ||
       isWish(command) || isKeepsake(command) || Object.hasOwn(lessons, command))
   )
 }
@@ -145,6 +147,7 @@ export function isBaby(value: unknown): value is Baby {
   return (
     b.version === 2 &&
     typeof b.paused === "boolean" &&
+    (b.detached === undefined || typeof b.detached === "boolean") &&
     !!b.votes &&
     [
       b.revision,
@@ -203,6 +206,12 @@ export function teachBaby(current: Baby | null, action: BabyAction, now: number)
   if (!current || command === "adopt") throw new Error("请先确认领养状态")
   if (command === "release") return null
   const b = { ...current, revision: current.revision + 1 }
+  // Switching displays must not change the settlement cutoff, even mid-turn.
+  if (command === "detach" || command === "attach") {
+    const detached = command === "detach"
+    if (!!current.detached === detached) return current
+    return { ...b, detached }
+  }
   if (command === "pause" || command === "resume") {
     if (current.paused === (command === "pause")) throw new Error("重复操作")
     return { ...b, paused: command === "pause", since: now }
@@ -318,7 +327,7 @@ export function nightState(b: Baby) {
 }
 
 export function babyDisplay(b?: Baby | null): BabyDisplay | undefined {
-  if (!b || b.paused) return
+  if (!b || b.paused || b.detached) return
   return {
     warmth: b.warmth,
     word: b.word,

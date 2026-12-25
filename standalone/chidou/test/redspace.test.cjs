@@ -41,7 +41,7 @@ test("RedSpace can settle, teach, pause and re-adopt while the yard stays read-o
     store.change({ command, revision: store.read()?.revision ?? 0 }, ++clock)
     return display()
   }
-  const turn = { output: 4000, activity: "coding", failed: false, recovered: false }
+  const turn = { output: 4000, activity: "coding", report:{ output:4000, tools:2, hit:99.2 }, failed: false, recovered: false }
   assert.equal(teach("adopt").status, "egg")
   const adopted = store.read().adopted
   for (let i = 0; i < 14; i++) {
@@ -50,9 +50,19 @@ test("RedSpace can settle, teach, pause and re-adopt while the yard stays read-o
     assert.equal(display().status, i < 2 ? "egg" : "ready")
   }
   assert.equal(display().bond, 11)
+  const away = teach("detach")
+  assert.equal(away.detached,true)
+  assert.equal(away.bond,11)
+  assert.deepEqual(away.archive.letters,[])
+  assert.equal(away.archive.last.hit,99.2)
+  const opened = teach("open")
+  assert.equal(opened.archive.letters[0].stamp.tools,2)
+  assert.deepEqual(teach("sea").archive.cards,[])
+  assert.deepEqual(teach("morning").archive.cards,[{wish:"sea"}])
   assert.deepEqual(teach("hug").recent, ["hug"])
   assert.equal(teach("pause").status, "paused")
   assert.equal(teach("resume").adopted, adopted)
+  assert.equal(teach("attach").detached,undefined)
   assert.equal(teach("release").status, "empty")
   assert.equal(teach("adopt").status, "egg")
   assert.notEqual(store.read().adopted, adopted)

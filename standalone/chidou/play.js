@@ -8,6 +8,7 @@ const BeanPlay = (() => {
   const spots = [362, 591, 820]
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x))
   const types = ["hug", "look", "joke"]
+  const guests = ["chi", "apricot", "aqua"]
   const furniture = ["window", "bed", "chest"]
   const places = [385, 600, 815]
   const outfits = ["red", "sailor", "berry", "bee"]
@@ -16,13 +17,18 @@ const BeanPlay = (() => {
   const validCount = n => Number.isSafeInteger(n) && n >= 0 && n <= 99999
 
   function habits(value, id) {
-    const old = [1, 2].includes(value?.version) && value.id === id ? value : {}
-    const home = old.version === 2 ? old : {}
+    const old = [1, 2, 3].includes(value?.version) && value.id === id ? value : {}
+    const home = old.version >= 2 ? old : {}
+    const visits = old.version === 3 ? old : {}
     const slots = home.slots
     const valid = Array.isArray(slots) && slots.length === places.length &&
       slots.every((item, i) => item === null || (furniture.includes(item) && slots.indexOf(item) === i))
     return {
-      version: 2, id, inside: home.inside !== false,
+      version: 3, id,
+      guest: guests.includes(visits.guest) ? visits.guest : "chi",
+      friends: Object.fromEntries(guests.slice(1).map(key => [key,
+        validCount(visits.friends?.[key]) ? visits.friends[key] : 0])),
+      inside: home.inside !== false,
       slots: valid ? slots.slice() : furniture.slice(),
       outfit: outfits.includes(home.outfit) ? home.outfit : "red",
       memories: Array.isArray(old.memories) ? old.memories.filter(x => types.includes(x)).slice(-12) : [],
@@ -55,7 +61,7 @@ const BeanPlay = (() => {
     const dog = { x: 498, y: floor, dir: 1, speed: 0, vy: 0 }
     const ball = { x: 745, y: ground, vx: 0, vy: 0, spin: 0 }
     const state = {
-      compact: false, editing: false, destination: null,
+      round: null, compact: false, editing: false, destination: null,
       dog, ball, diary, lessons, t: 0, phase: "idle", elapsed: 0, next: 8,
       quiet: false, paused: false, message: "", speaker: "bean", messageEnd: 0,
       attempts: [], secret: -1, playerThrow: false,
@@ -100,6 +106,7 @@ const BeanPlay = (() => {
       dog.y = floor
       dog.vy = 0
       state.destination = null
+      state.round = null
       state.secret = -1
       state.attempts = []
       state.playerThrow = false
@@ -117,7 +124,7 @@ const BeanPlay = (() => {
     }
     function compact(on) {
       if (state.compact === on) return
-      if (state.destination || state.phase === "hide") cancel()
+      if (state.round || state.destination || state.phase === "hide") cancel()
       state.compact = on
     }
     function dress(outfit) {
@@ -183,7 +190,10 @@ const BeanPlay = (() => {
       const item = ({ sniff: "window", nap: "bed", offer: "chest" })[next]
       if (position(item) !== undefined) return approach(item)
       if (next === "offer") return invite()
-      if (next === "visit") state.targetX = chi + 73
+      if (next === "visit") {
+        state.targetX = chi + (companion() === "chi" ? 73 : 146)
+        if (companion() !== "chi") return change("greet")
+      }
       if (next === "sniff" || next === "stroll")
         state.targetX = dog.x < 530 ? 635 + random() * 190 : 320 + random() * 160
       change(next)
@@ -202,9 +212,52 @@ const BeanPlay = (() => {
       change("come")
       say("来啦！")
     }
+    function companion() {
+      return state.compact ? "chi" : diary.guest
+    }
+    function inviteGuest(id) {
+      if (state.paused || state.compact || !guests.includes(id)) return
+      cancel()
+      if (id !== diary.guest) {
+        diary.guest = id
+        save(diary)
+      }
+      visit()
+    }
+    function startRound(id) {
+      const plane = id === "apricot"
+      const familiar = diary.friends[id] > 0
+      state.round = {
+        id, plane, familiar, goal: null, popped: [],
+        targets: places.map((x, i) => ({ x, y: (plane ? [171, 108, 153] : [157, 107, 186])[i], i })),
+      }
+      change("choose")
+      say(plane ? (familiar ? "这次折了金色的，飞哪儿？" : "我是杏子。挑个圈，我来飞！") :
+        (familiar ? "看，泡泡里藏着小爱心。" : "我是小澈。先扑哪颗泡泡？"), "chi", 3.4)
+    }
+    function challenge(i) {
+      const r = state.round
+      if (state.paused || state.phase !== "choose" || ![0,1,2].includes(i) || r.popped.includes(i)) return
+      r.goal = r.targets[i]
+      r.duration = Math.max(0.95, Math.abs(r.goal.x - dog.x) / 445 + 0.52)
+      r.half = r.plane ? 0.4 : Math.sqrt(2 * (floor - r.goal.y - 100) / 1380)
+      say("")
+      change("dash")
+    }
+    function finishRound(r) {
+      diary.friends[r.id] = Math.min(99999, diary.friends[r.id] + 1)
+      diary.memories = [...diary.memories.slice(-11), r.plane ? "look" : "joke"]
+      lastTouch = state.t
+      save(diary)
+      rest()
+      change("cheer")
+      say(r.plane ? (r.familiar ? "金飞机上多了一枚爪印！" : "姐姐，换我飞给你！") :
+        (r.familiar ? "小爱心，送你一颗！" : "鼻尖上还剩一颗！"))
+    }
     function visit() {
       if (state.paused) return
       cancel()
+      if (companion() !== "chi") return startRound(companion())
       state.targetX = chi + 73
       change("visit")
       say("赤豆，过来靠一会儿。", "chi")
@@ -231,7 +284,7 @@ const BeanPlay = (() => {
         remember(near === "bed" ? "hug" : near === "window" ? "look" : "joke")
         return
       }
-      landing = dog.x < chi + 100 ? "cuddle" : "shake"
+      landing = dog.x < chi + 100 ? (companion() === "chi" ? "cuddle" : "pat") : "shake"
       change("fall")
       remember("hug")
     }
@@ -312,6 +365,40 @@ const BeanPlay = (() => {
       if (state.t >= state.messageEnd) state.message = ""
       const age = state.elapsed
       switch (state.phase) {
+        case "greet":
+          if (walkTo(state.targetX, 240, dt)) {
+            change("pat")
+            say(companion() === "apricot" ? "我的纸飞机呢？" : "想吹泡泡啦。")
+          }
+          break
+        case "choose": break
+        case "dash": {
+          const r = state.round
+          const arrived = walkTo(r.goal.x, 445, dt)
+          if (arrived && (!r.plane || age >= r.duration - r.half)) {
+            dog.dir = r.plane ? -1 : 1
+            change("leap")
+          }
+          break
+        }
+        case "leap": {
+          const r = state.round
+          // A ballistic jump with the nose at the selected target at its apex.
+          const height = floor - r.goal.y - 100
+          const u = Math.min(2, age / r.half)
+          dog.y = floor - height * u * (2 - u)
+          if (u >= 1 && !r.popped.includes(r.goal.i)) r.popped.push(r.goal.i)
+          if (u === 2) {
+            if (r.plane) change("bring")
+            else if (r.popped.length === 3) finishRound(r)
+            else change("choose")
+          }
+          break
+        }
+        case "bring":
+          if (walkTo(320, 350, dt)) finishRound(state.round)
+          break
+        case "cheer": if (age > 2.7) rest(); break
         case "idle":
           if (!state.quiet && !state.editing && state.t >= state.next) autonomous()
           break
@@ -381,6 +468,7 @@ const BeanPlay = (() => {
         case "fall":
           if (fall(dt)) {
             change(landing)
+            if (landing === "pat") { dog.x = chi + 138; say("稳稳接住！", "chi") }
             if (landing === "cuddle") { dog.x = chi + 73; say("接住啦！", "chi") }
           }
           break
@@ -490,11 +578,11 @@ const BeanPlay = (() => {
       }
     }
     return {
-      state, tick, cancel, pat, call, visit, lift, drop, grabBall, launch, hide, find, invite, say,
+      state, tick, cancel, companion, inviteGuest, challenge, pat, call, visit, lift, drop, grabBall, launch, hide, find, invite, say,
       inside, switchRoom, compact, dress, approach, moveItem, defaultLayout, position,
     }
   }
 
-  return { create, preferences, choose, habits, floor, ground, spots, chi, clamp, furniture, places, outfits, sill, pillow }
+  return { create, guests, preferences, choose, habits, floor, ground, spots, chi, clamp, furniture, places, outfits, sill, pillow }
 })()
 if (typeof module !== "undefined") module.exports = BeanPlay

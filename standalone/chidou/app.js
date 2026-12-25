@@ -20,13 +20,13 @@
   }
 
   function remember(key, value) {
-    try { localStorage.setItem("chidou.06." + key, JSON.stringify(value)) }
+    try { localStorage.setItem("chidou.07." + key, JSON.stringify(value)) }
     catch { $("storage").hidden = false; $("storage").textContent = "暂时无法保存，当前窗口仍可玩。" }
   }
   function recall(key) {
     try {
-      // Keep the 0.5 copy intact on upgrade. A saved JSON null is an explicit reset.
-      const value = localStorage.getItem("chidou.06." + key) ?? localStorage.getItem("chidou.05." + key)
+      // Keep earlier copies intact on upgrade. A saved JSON null is an explicit reset.
+      const value = localStorage.getItem("chidou.07." + key) ?? localStorage.getItem("chidou.06." + key) ?? localStorage.getItem("chidou.05." + key)
       return JSON.parse(value)
     }
     catch { return null }
@@ -50,6 +50,7 @@
     $, current: () => game, playing, point, cancelGesture,
     refresh: () => { previousPhase = ""; paint() },
   })
+  const visitors = initVisitors({ $, current: () => game, playing, act, sync, closePanel: decor.close, cancelGesture })
   c.scale(2,2)
   scenery.scale(2,2)
   function persist() {
@@ -84,7 +85,7 @@
     return view?.status === "ready"
   }
   function playing() {
-    return available() && !stopped && !document.hidden && !diary.open
+    return available() && !stopped && !document.hidden && !diary.open && !$("guests").open
   }
   function createGame() {
     decor.close()
@@ -117,11 +118,29 @@
       habits[favorite] > 1 ? descriptions[favorite] : "还在东瞧西看，今天先来认识一下小院吧。"
     $("fetches").textContent = available() ? record.fetches : "—"
     $("finds").textContent = available() ? record.finds : "—"
+    visitors.details(view)
     $("reset").disabled = !available()
     $("auto").checked = !quiet
     $("less").checked = reduced
     $("detail").textContent = sourceStatus() + (source === "guest" ? " · 单独存档，不连接 RedSpace。" : " · 只读，每 6 秒检查变化。")
+    if (available() && source !== "guest") $("detail").textContent += view.detached ?
+      "已切换到独立陪伴。教学和拆信仍在 RedSpace。" : "可在 RedSpace 的赤豆小本子里切换到独立陪伴。"
     for (const option of $("select").children) option.setAttribute("aria-pressed", option.dataset.id === source)
+  }
+  for (const button of $("souvenirs").children) {
+    const id = button.dataset.key
+    button.title = BeanArchive.titles[id]
+    button.setAttribute("aria-label",button.title)
+    button.onclick = () => act(() => {
+      if (!view.archive?.placed.includes(id) || game.inside() || floating) return
+      game.cancel()
+      game.say(BeanArchive.keepsake(id,view.archive,night),"bean",3.8)
+      if (!reduced && id === "pinwheel")
+        button.animate([{ transform:"rotate(0deg)" }, { transform:"rotate(720deg)" }],{ duration:1400, easing:"ease-out" })
+      if (!reduced && id === "swing")
+        button.animate([{ transform:"rotate(0deg)" }, { transform:"rotate(-9deg)" },
+          { transform:"rotate(9deg)" }, { transform:"rotate(0deg)" }],{ duration:1200, easing:"ease-in-out" })
+    })
   }
   function cancelGesture() {
     decor.endDrag()
@@ -149,8 +168,10 @@
       $("suggest").textContent = !available() ? (view.status === "egg" ? "温度 " + view.warmth + " / 12,000" : problems[view.status][1]) : "小院已经暂停。"
       $("wake").textContent = !available() ? "选择来源" : "继续玩"
     }
-    for(const key of ["pet","fetch","seek","call","ball","dog","chi"]) $(key).disabled = blocked
+    for(const key of ["sisters","pet","fetch","seek","call","ball","dog","chi"]) $(key).disabled = blocked
     for(const item of $("boxes").children) item.disabled = blocked
+    for (const button of $("souvenirs").children)
+      button.hidden = !view.archive?.placed.includes(button.dataset.key)
     details()
     cancelAnimationFrame(frame)
     last = 0
@@ -224,8 +245,8 @@
       c.fillStyle = "#564661"
       c.fillText("z ᙆ", s.dog.x+65, s.dog.y-137+Math.sin(s.t*3)*5)
     }
-    if (!["pat","found","carry","help"].includes(s.phase)) return
-    const heart = s.phase === "pat"
+    if (!["cheer","pat","found","carry","help"].includes(s.phase)) return
+    const heart = s.phase === "pat" || s.phase === "cheer"
     for (let i=0;i<3;i++) {
       const pct = (s.elapsed * 0.95 + i/3) % 1
       c.globalAlpha = Math.sin(pct*Math.PI)
@@ -238,18 +259,27 @@
   }
   function label(s) {
     const busy = s.phase === "hide"
-    const mode = s.phase + (s.editing ? ":edit" : "") + (game.inside() ? ":home" : "")
+    const guest = game.companion()
+    const mode = guest + s.phase + (s.editing ? ":edit" : "") + (game.inside() ? ":home" : "")
     if (previousPhase !== mode) {
       previousPhase = mode
       $("seek").querySelector("span").textContent = busy ? "不藏了" : "捉迷藏"
       $("seek").setAttribute("aria-pressed", busy)
       $("fetch").setAttribute("aria-pressed", ["chase","carry","deliver","aim","offer","help"].includes(s.phase))
+      $("chi").setAttribute("aria-label", BeanSisters.names[guest] + " · " + BeanSisters.hobbies[guest])
       $("hint").textContent = decor.hint() || ({
+        choose: s.round?.plane ? "点一个圈，让杏子把纸飞机飞过去。也可以按 1、2、3。" :
+          "点泡泡，帮赤豆把三颗都扑破吧。也可以按 1、2、3。",
+        dash: s.round?.plane ? "快跑，纸飞机飞过来啦！" : "盯住这颗，跳！",
+        leap: "看她的鼻尖！",
+        bring: "叼稳了，送回杏子手里。",
+        cheer: "点姐姐或按 J 再来一次，按 G 换个玩伴。",
+        idle: guest === "chi" ? "点「姐姐们」邀请新朋友，也可以按 G。" : "点" + BeanSisters.names[guest] + "再玩一次，按 G 换个玩伴。",
         approach:"她记得家具在哪儿。试试趁她跑过去时挪个位置。",
         lookout:night ? "萤火虫也来串门了。" : "那只蝴蝶又飞回来啦。",
         snooze:"嘘，留一盏小灯给她吧。",
         rummage:"小兔子后面藏了什么？",
-        held:"松开手，看她落地。放到赤身边试试？",
+        held:"松开手，看她落地。放到姐姐身边试试？",
         aim:"向上或左右甩动，松手把球抛出去。",
         found:"找到啦！再来一局也可以换个地方玩。",
         hide:"注意看，哪只篮子动了？点一下，或按 1、2、3。",
@@ -266,7 +296,7 @@
       if (voice.textContent !== s.message) voice.textContent = s.message
       const sister = s.speaker === "chi"
       voice.style.left = clamp(sister ? chi : s.dog.x,157,802) + "px"
-      voice.style.top = (sister ? 147 : Math.max(92,s.dog.y-179)) + "px"
+      voice.style.top = (sister ? (guest === "chi" ? 147 : 114) : Math.max(92,s.dog.y-179)) + "px"
     }
   }
   function move(target,x,y) {
@@ -285,13 +315,17 @@
     if (!game.inside()) decorate(s)
     const shadow = night ? "#0e143854" : "#50512538"
     oval(chi+9,floor-1,104,13,shadow)
-    drawChi(s,hug)
+    if (game.companion() === "chi") drawChi(s,hug)
+    else BeanSisters.draw(c,s,reduced)
+    visitors.render(s)
+    const invisible = !view.archive?.placed.length || floating || game.inside() || stopped || hide || !!s.round
+    if ($("souvenirs").hidden !== invisible) $("souvenirs").hidden = invisible
     if (view.status === "egg") {
       const egg = $(view.warmth < 4000 ? "egg0" : view.warmth < 8000 ? "egg1" : "egg2")
       if (egg.naturalWidth) c.drawImage(egg,440,floor-154,140,168)
     }
     button.dog.hidden = hide || hug || !available()
-    button.ball.hidden = hide || !available() || phase === "rummage"
+    button.ball.hidden = !!s.round || hide || !available() || phase === "rummage"
     $("chi").hidden = hide
     $("boxes").hidden = !hide
     if (hide) {
@@ -307,11 +341,12 @@
       if (!hug) {
         if (phase !== "snooze" && phase !== "lookout")
           oval(dog.x,floor,Math.max(23,49-(floor-dog.y)*0.12),8,shadow)
-        pup(c,s,watch || gaze,reduced)
+        pup(c,s,s.round?.goal || watch || gaze,reduced)
+        if (s.round) BeanSisters.overlay(c,s,reduced)
         if (phase === "snooze") BeanRoom.blanket(c,s,night,reduced)
         move(button.dog,dog.x,dog.y-76)
       }
-      if (phase !== "rummage") {
+      if (!s.round && phase !== "rummage") {
         if (phase !== "carry") oval(ball.x,floor,23,5,shadow)
         toy(c,ball)
         move(button.ball,ball.x,ball.y)
@@ -322,7 +357,7 @@
   }
   function loop(time) {
     if (!playing()) return
-    const still = ["idle","nap","snooze","lookout","cuddle","inspect","hide"].includes(game.state.phase)
+    const still = ["idle","nap","snooze","lookout","cuddle","inspect","hide","choose"].includes(game.state.phase)
     if (!last || time - last >= (still ? (reduced ? 145 : 40) : 15)) {
       game.tick(last ? (time - last)/1000 : 0)
       last = time
@@ -436,7 +471,7 @@
   $("auto").onchange = () => {
     quiet = !$("auto").checked
     game.state.quiet = quiet
-    if (quiet && !["hide","carry","deliver","chase"].includes(game.state.phase)) game.cancel()
+    if (quiet && !game.state.round && !["hide","carry","deliver","chase"].includes(game.state.phase)) game.cancel()
     persist()
   }
   $("less").onchange = () => { reduced = $("less").checked; persist() }
@@ -465,8 +500,14 @@
     }
   }
   window.addEventListener("keydown",e => {
-    if (diary.open || !game || e.repeat || e.altKey || e.metaKey || e.ctrlKey || e.isComposing) return
+    if (diary.open || $("guests").open || !game || e.repeat || e.altKey || e.metaKey || e.ctrlKey || e.isComposing) return
     const k = e.key.toLowerCase()
+    if (k === "g") { visitors.open(); return e.preventDefault() }
+    if (k === "j" && !floating && !game.state.editing) { act(game.visit); return e.preventDefault() }
+    if (game.state.round && ["1","2","3"].includes(k)) {
+      act(() => game.challenge(+k-1))
+      return e.preventDefault()
+    }
     if (decor.shortcut(k)) return e.preventDefault()
     if (k === "p") pause()
     else if (k === "b") book()

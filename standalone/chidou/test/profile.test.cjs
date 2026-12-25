@@ -96,3 +96,30 @@ test("declines WAL databases without leaving sidecar files", t => {
   assert.equal(read("desktop").status, "unsupported")
   assert.deepEqual(fs.readdirSync(dir), names)
 })
+
+test("only validated display fields from opened albums and placed keepsakes are projected", t => {
+  const { read, install } = fixture(t)
+  const { db, save } = install()
+  const stamp = { output: 124, tools: 3, recovered:false, activity:"chat", hit:0, tps:9, prompt:"private" }
+  const letter = { subject:"bell", tone:"look", bond:8, stamp, custom:"private" }
+  const record = { ...live, word:"coding", star:"dot", detached:true, last:stamp,
+    post:{ sent:8, album:[letter,{...letter, subject:"private"}], placed:["bell","steps","private"],
+      inbox:{...letter,subject:"star"} },
+    night:{waiting:{wish:"quilt"}, album:[{wish:"sea",via:"chat",body:"private"},{wish:"lamp",via:"private"}]} }
+  save(record)
+  const view = read("desktop",true)
+  assert.equal(view.detached,true)
+  assert.deepEqual(view.archive.placed,["bell"])
+  assert.deepEqual(view.archive.cards,[{wish:"sea",via:"chat"}])
+  assert.deepEqual(view.archive.letters.map(l=>l.subject),["bell"])
+  assert.equal(view.archive.last.hit,0)
+  assert.ok(!JSON.stringify(view).includes("private"))
+  const archive = require("../archive.js")
+  const items = archive.pages(view)
+  assert.ok(items.some(e=>e.title.includes("回车键门铃")))
+  assert.ok(items.some(e=>e.title.includes("晚安")))
+  assert.equal(archive.keepsake("bell",view.archive,false),"哒哒！")
+  save({...record,paused:true})
+  db.close()
+  assert.deepEqual(read("desktop",true),{source:"desktop",status:"paused"})
+})

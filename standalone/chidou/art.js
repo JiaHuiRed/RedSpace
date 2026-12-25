@@ -103,7 +103,7 @@ const BeanArt = (() => {
     const focus = ["chase", "offer", "roll", "aim", "help"].includes(phase) ? ball : gaze
     const look = focus ? Math.max(-1, Math.min(1, (focus.x - dog.x) / (phase === "lookout" ? 42 : 168))) : fast ? dog.dir : Math.sin(t * 1.6) * 0.24
     const up = focus ? Math.max(-1, Math.min(1, (focus.y - dog.y + 100) / 140)) : 0
-    const happy = phase === "pat" || phase === "found" || phase === "shake"
+    const happy = phase === "cheer" || phase === "pat" || phase === "found" || phase === "shake"
     const ink = "#7d3634", cream = "#fff1d9", wine = "#72142f"
     const fur = grad(0, -72, 0, -3, "#fffcee", cream, "#f1bf98")
     const cloth = {

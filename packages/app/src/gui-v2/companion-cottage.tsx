@@ -72,7 +72,7 @@ export function CompanionCottage(props: { residents: number }) {
   const controller = useContext(WorkspacePetContext)?.baby
   const guest = () => {
     const record = controller?.view.record
-    return record?.born && !record.paused && controller?.view.ready ? record : undefined
+    return record?.born && !record.paused && !record.detached && controller?.view.ready ? record : undefined
   }
   // Only wake at dawn/dusk. A manual preview lasts until then or until leaving home.
   onMount(() => {

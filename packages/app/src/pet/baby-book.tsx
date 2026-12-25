@@ -212,7 +212,7 @@ export function bookStatus(view: BabyController["view"]) {
   if (view.error) return "读取失败"
   if (!view.ready) return "读取中"
   if (!view.record) return "领养赤豆"
-  return view.record.paused ? "已暂停" : babyStage(view.record)
+  return view.record.paused ? "已暂停" : view.record.detached ? "独立陪伴" : babyStage(view.record)
 }
 
 export function bookProgress(b: Baby) {
@@ -277,7 +277,7 @@ function BookPages(props: { controller: BabyController; petEnabled?: boolean }) 
   const c = props.controller
   const b = () => c.view.record
   onMount(() => void c.refresh())
-  const act = (command: "adopt" | "release" | "pause" | "resume") => {
+  const act = (command: "adopt" | "release" | "pause" | "resume" | "detach" | "attach") => {
     setConfirming(false)
     void c.change(command)
   }
@@ -330,21 +330,41 @@ function BookPages(props: { controller: BabyController; petEnabled?: boolean }) 
                   }
                 >
                   <p>
-                    每完成一个有效回合，羁绊加一。桌宠空闲时，点赤或按 R 看最近收工，按 B 或点赤豆看小剧场。
+                    每完成一个有效回合，羁绊加一。
+                    {record().detached ? "收工、教学和拆信仍在这本小本子里。" : "桌宠空闲时，点赤或按 R 看最近收工，按 B 或点赤豆看小剧场。"}
                   </p>
                 </Show>
               </div>
             </div>
+            <section class="bean-routing">
+              <div>
+                <strong>{record().detached ? "独立陪伴" : "在 RedSpace 陪伴"}</strong>
+                <p>
+                  {record().detached
+                    ? "内置赤豆已收起。请单独打开赤豆桌面版，选中本档。随时可以接她回来。"
+                    : "已经在用赤豆桌面版？可收起桌角、灵动岛和小屋里的赤豆，保留赤的工作提示和养成记录。"}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={c.view.busy}
+                onClick={() => act(record().detached ? "attach" : "detach")}
+              >
+                {record().detached ? "接回内置" : "切换到独立陪伴"}
+              </button>
+            </section>
             <Show when={record().last}>
               {(stamp) => <WorkReceipt stamp={stamp()} tone={favorite(record())} />}
             </Show>
-            <Show when={props.petEnabled === false}>
+            <Show when={props.petEnabled === false && !record().detached}>
               <p>开启上方的赤桌宠后，就能在桌面看见她们。</p>
             </Show>
             <Show when={record().born}>
               <PostOffice controller={c} />
               <Memories b={record()} controller={c} />
-              <DuoTheater baby={babyDisplay({ ...record(), paused: false })!} />
+              <Show when={!record().detached}>
+                <DuoTheater baby={babyDisplay({ ...record(), paused: false, detached: false })!} />
+              </Show>
             </Show>
             <div class="bean-buttons">
               <Show

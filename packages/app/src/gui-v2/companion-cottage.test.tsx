@@ -50,7 +50,11 @@ test("the cottage follows the local egg, hatch and pause without writing to the 
     const guests = root.querySelector<HTMLButtonElement>("button.cottage-guests")!
     for (let i = 0; i < 4; i++) guests.click()
     expect(guests.textContent).toContain("我也要上班")
-    record = { ...record, paused: true }
+    record = { ...record, detached: true }
+    await refresh()
+    expect(root.querySelector(".bean-duo, .cottage-egg, button.cottage-guests")).toBeNull()
+    expect(root.querySelector(".cottage-chi")).not.toBeNull()
+    record = { ...record, detached: false, paused: true }
     await refresh()
     expect(root.querySelector(".bean-duo, .cottage-egg")).toBeNull()
     expect(root.querySelector(".cottage-chi")).not.toBeNull()

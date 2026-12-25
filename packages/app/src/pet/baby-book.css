@@ -367,3 +367,22 @@ section.bean-book {
     flex-shrink: 0;
   }
 }
+
+.bean-routing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  border-block: 1px solid var(--bean-line);
+  padding-block: 12px;
+}
+.bean-routing > div {
+  flex: 1 1 220px;
+}
+.bean-routing p {
+  margin-bottom: 0;
+  color: var(--bean-muted);
+}
+.bean-routing button {
+  background: var(--bean-hover);
+}

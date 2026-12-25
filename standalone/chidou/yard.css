@@ -208,3 +208,66 @@ nav .done:hover { background:#c85338 }
   #scene { padding:5px 7px }
   #hint { max-width:94vw }
 }
+
+#sisters {
+  border:2px solid #913e32; background:#bf473d; box-shadow:0 3px 0 #833824,0 7px 15px #70331c38;
+  color:#fff9db; border-radius:26px; font-size:15px; padding:9px 15px; gap:6px; white-space:nowrap;
+}
+#sisters:hover { background:#d55a46 }
+#guests { width:610px }
+#cards { display:flex; margin:20px 0; gap:12px }
+#cards button {
+  flex:1; min-width:0; flex-direction:column; padding:8px 6px 14px; border:2px solid #da9e7a;
+  background:linear-gradient(#ffc3ba,#fff0cc); border-radius:20px; box-shadow:0 4px #ce8257;
+}
+#cards [data-id=apricot] { background:linear-gradient(#ffda86,#fff0cc) }
+#cards [data-id=aqua] { background:linear-gradient(#a1e3da,#e3f5df) }
+#cards button:hover, #cards button[aria-pressed=true] { border-color:#963d35; box-shadow:0 4px #963d35 }
+#cards button:hover { transform:translateY(-3px) }
+#cards canvas { max-width:100%; aspect-ratio:1; width:150px; display:block }
+#cards b { font-size:20px }
+#cards span { font-size:14px }
+#cards small { margin-top:10px; font-weight:500 }
+#targets button { width:89px; height:89px; font-size:29px; color:#264463; text-shadow:0 2px 0 #fff }
+#targets.rings button {
+  color:#9c422c; background:#fff5dce6; outline:4px solid #a14a30; box-shadow:0 4px 10px #85351370;
+  border:5px dashed #ec8f29; outline-offset:3px;
+}
+#targets button:hover { background:#fff6be94; box-shadow:0 0 0 6px #fff }
+#album { padding:10px; border-radius:12px; background:#ffedcd; margin-bottom:12px }
+#album summary { cursor:pointer; font-size:15px; font-weight:700 }
+#chapters { width:100%; font:inherit; font-size:14px; border-radius:9px; background:#fffaf0; color:inherit; border:1px solid #c79868; padding:6px; margin-top:12px }
+.story { display:flex; align-items:center; gap:10px }
+#line { white-space:pre-line; overflow-wrap:anywhere }
+#pose { width:104px; height:104px; flex:none }
+#turn { display:flex; align-items:center; justify-content:space-between; font-size:14px }
+#turn button { border-radius:16px; padding:6px 14px; background:#fffaf0 }
+@media (max-width:650px) {
+  #sisters { padding:6px 9px; font-size:13px }
+  #sisters svg { display:none }
+  #cards { gap:6px }
+  #cards small { font-size:11px }
+  #cards span { font-size:12px }
+  #guests .paper { padding:23px 12px 16px 18px }
+  .identity { gap:6px }
+}
+@media (max-width:540px) {
+  body.desktop #profile span, #profile small, #scene svg { display:none }
+  body.desktop #profile { padding:2px }
+  #scene, #sisters { font-size:12px; padding:6px }
+  #pose { width:81px; height:81px }
+}
+@media (max-width:390px) {
+  #profile span { display:none }
+  #cards button { padding-inline:2px }
+}
+
+#souvenirs button { position:absolute; border-radius:18px; transform-origin:50% 50% }
+#souvenirs img { width:100%; height:auto; pointer-events:none }
+#souvenirs button:hover, #souvenirs button:focus-visible { filter:drop-shadow(0 0 5px #fff4a3) }
+#souvenirs [data-key=bell] { left:20px; top:139px; width:56px }
+#souvenirs [data-key=lights] { left:255px; top:5px; width:303px }
+#souvenirs [data-key=picnic] { left:331px; top:256px; width:182px }
+#souvenirs [data-key=swing] { left:808px; top:108px; width:118px; transform-origin:50% 0 }
+#souvenirs [data-key=steps] { left:288px; top:375px; width:128px }
+#souvenirs [data-key=pinwheel] { left:595px; top:183px; width:72px }

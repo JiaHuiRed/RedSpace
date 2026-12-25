@@ -32,7 +32,7 @@ function initDecor({ $, current, playing, point, refresh, cancelGesture }) {
     if (!same) {
       panel = key
       const g = current()
-      if (g.state.phase === "hide") g.cancel()
+      if (g.state.round || g.state.phase === "hide") g.cancel()
       g.state.editing = true
     }
     refresh()
@@ -155,12 +155,12 @@ function initDecor({ $, current, playing, point, refresh, cancelGesture }) {
       pieces.clearRect(0,0,960,448)
       if (inside) BeanRoom.pieces(pieces, diary.slots, night)
     }
-    const signature = [key, diary.outfit, compact, blocked, panel, selected, phase === "hide"].join("/")
+    const signature = [key, diary.outfit, compact, blocked, panel, selected, !!g.state.round, phase === "hide"].join("/")
     if (signature === cached) return
     cached = signature
     $("homeTitle").textContent = inside ? "赤豆的新家" : "赤豆的小院"
     $("nextScene").textContent = inside ? "去小院" : "回家"
-    $("places").hidden = !inside || blocked || phase === "hide"
+    $("places").hidden = !inside || blocked || !!g.state.round || phase === "hide"
     $("field").classList.toggle("arranging", arranging)
     $("mainNav").hidden = !!panel
     $("layout").hidden = !arranging

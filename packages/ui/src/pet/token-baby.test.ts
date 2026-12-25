@@ -191,3 +191,32 @@ test("two clients see one stamped settlement, a stale open cannot consume anothe
   a.change({ command: "release", revision: a.read()!.revision }, 135)
   expect(b.change({ command: "adopt", revision: 0 }, 136)?.post).toBeUndefined()
 })
+
+test("detaching hides the pet without stopping an in-flight settlement, resetting the profile or claiming mail", () => {
+  using dir = temporary()
+  const store = babyStore(dir.path)
+  const change = (command: "adopt" | "detach" | "attach" | "pause" | "resume" | "release" | "open", now: number) =>
+    store.change({ command, revision: store.read()?.revision ?? 0 }, now)
+  const egg = change("adopt", 10)!
+  expect(babyDisplay(egg)).toBeDefined()
+  const separate = change("detach", 13)!
+  expect(babyDisplay(separate)).toBeUndefined()
+  expect(isBaby({ ...separate, detached: "yes" })).toBe(false)
+  expect(separate.since).toBe(egg.since)
+  expect(() => store.change({ command: "attach", revision: egg.revision }, 14)).toThrow()
+  for (let i = 0; i < 11; i++) store.settle("turn-" + i, 12 + i, { ...turn, report }, 15 + i)
+  const grown = store.read()!
+  expect(grown.bond).toBe(8)
+  expect(grown.post?.inbox?.subject).toBe("hello")
+  expect(babyDisplay(grown)).toBeUndefined()
+  expect(change("open", 31)?.post?.album).toHaveLength(1)
+  change("pause", 32)
+  expect(babyDisplay(change("attach", 33))).toBeUndefined()
+  const back = change("resume", 34)!
+  expect(babyDisplay(back)?.adopted).toBe(egg.adopted)
+  expect(back.bond).toBe(8)
+  expect(back.last).toEqual(grown.last)
+  change("detach", 35)
+  change("release", 36)
+  expect(babyDisplay(change("adopt", 37))).toBeDefined()
+})

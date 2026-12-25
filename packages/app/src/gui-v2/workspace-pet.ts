@@ -16,7 +16,7 @@ export const ReaderActivityContext = createContext<ReturnType<typeof createReade
 // adopts or feeds a pet. Keep the egg until the local record actually hatches.
 export function useCompanionGuests() {
   const baby = useContext(WorkspacePetContext)?.baby
-  const solo = () => !!baby && (!baby.view.ready || !!baby.view.error || !!baby.view.record?.paused)
+  const solo = () => !!baby && (!baby.view.ready || !!baby.view.error || !!baby.view.record?.paused || !!baby.view.record?.detached)
   const egg = () => {
     const record = baby?.view.record
     if (!solo() && record && !record.born) return beanImage(record.warmth, 0)
