@@ -120,16 +120,25 @@ const tokenTotal = (tokens: TokenAggregate) =>
  * 失败不缓存，下一次组件挂载或打开浮层会重试。
  */
 const PROVIDER_CATALOG_TTL_MS = 60_000
-type CatalogEntry = { promise: Promise<Provider[] | undefined>; expiresAt: number }
+export type ProviderCatalog = { providers?: Provider[]; default?: Record<string, string> }
+type CatalogEntry = { promise: Promise<ProviderCatalog | undefined>; expiresAt: number }
 type CatalogCache = { entries: Map<string, CatalogEntry>; nextExpiry: number }
-const providerCatalogs = new WeakMap<OpencodeClient, CatalogCache>()
+let providerCatalogs = new WeakMap<OpencodeClient, CatalogCache>()
+// 设置保存模型/供应商偏好后发同窗口事件；不失效共享缓存，弹层会继续显示旧目录。
+if (typeof window !== "undefined") {
+  window.addEventListener("gui-v2:catalog-changed", () => {
+    providerCatalogs = new WeakMap()
+  })
+}
 
-export function loadReaderProviders(
+export function loadProviderCatalog(
   client: OpencodeClient,
   directory: string,
   force = false,
-): Promise<Provider[] | undefined> {
-  const key = pathKey(directory)
+  purpose?: "composer-suggestion",
+  signal?: AbortSignal,
+): Promise<ProviderCatalog | undefined> {
+  const key = `${pathKey(directory)}\0${purpose ?? ""}`
   let cache = providerCatalogs.get(client)
   if (!cache) {
     cache = { entries: new Map(), nextExpiry: Infinity }
@@ -151,11 +160,11 @@ export function loadReaderProviders(
   const entry: CatalogEntry = {
     expiresAt: Infinity,
     promise: Promise.resolve()
-      .then(() => client.config.providers({ directory }, { throwOnError: true }))
+      .then(() => client.config.providers({ directory, purpose }, { throwOnError: true, signal }))
       .then((result) => {
         entry.expiresAt = Date.now() + PROVIDER_CATALOG_TTL_MS
         cache.nextExpiry = Math.min(cache.nextExpiry, entry.expiresAt)
-        return result.data?.providers
+        return result.data
       })
       .catch(() => {
         if (entries.get(key) === entry) entries.delete(key)
@@ -164,6 +173,14 @@ export function loadReaderProviders(
   }
   entries.set(key, entry)
   return entry.promise
+}
+
+export function loadReaderProviders(
+  client: OpencodeClient,
+  directory: string,
+  force = false,
+): Promise<Provider[] | undefined> {
+  return loadProviderCatalog(client, directory, force).then((data) => data?.providers)
 }
 
 export function readerRows(props: { rows?: readonly SessionFeedRow[]; feed?: { rows: readonly SessionFeedRow[] } }) {
