@@ -13,7 +13,7 @@ import { createStore } from "solid-js/store"
 import { ModelEffortPickerView, type PickerProvider } from "@/components/model-effort-picker-view"
 import { recordRecentModel, type PickerModelKey } from "@/utils/model-picker"
 import type { SessionFeed } from "./session-feed"
-import { type CatalogModel, pickerLabels, readModelCatalog, recentModels, recentModelsKey } from "./model-catalog"
+import { createModelDisplayName, type CatalogModel, pickerLabels, readModelCatalog, recentModels, recentModelsKey } from "./model-catalog"
 import { ModelQuotaPanel } from "./session-model-quota"
 import { sessionModelT } from "./session-model.strings"
 import { t } from "./strings"
@@ -296,7 +296,14 @@ export function SessionModelPicker(props: {
     if (connected) onCleanup(connected)
   })
 
+  const displayName = createModelDisplayName(
+    props.client,
+    props.directory,
+    () => state.model?.providerID,
+    () => state.model?.modelID,
+  )
   const label = createMemo(() => {
+    if (displayName()) return displayName()
     if (props.sideChat) {
       const selected = state.models.find(m => m.providerID === state.model?.providerID && m.id === state.model?.modelID)
       return selected?.name || state.model?.modelID || props.sideChat.placeholder

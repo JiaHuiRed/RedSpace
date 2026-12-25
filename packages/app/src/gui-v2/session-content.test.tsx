@@ -259,6 +259,44 @@ test("user text stays literal and assistant rows show the recorded usage beside 
   }
 })
 
+test("assistant usage shows the catalog model name while details keep the recorded ID", async () => {
+  const catalogClient = {
+    config: {
+      providers: async () => ({
+        data: {
+          providers: [
+            { id: "prov", name: "Prov", models: { "hy4-flash": { id: "hy4-flash", name: "Hy4.1 flash" } } },
+          ],
+        },
+      }),
+    },
+  } as unknown as OpencodeClient
+  const view = mount(
+    row(
+      base("msg_catalog_name", "assistant", {
+        modelID: "hy4-flash",
+        providerID: "prov",
+        variant: "high",
+        tokens: { input: 10, output: 2, reasoning: 0, cache: { read: 90, miss: 10, write: 0 } },
+      }),
+      [textPart("msg_catalog_name", "prt_catalog_name", "usage name")],
+    ),
+    catalogClient,
+  )
+  try {
+    await waitFor(
+      () => view.root.querySelector('[data-slot="turn-usage"] summary')?.textContent?.includes("Hy4.1 flash") ?? false,
+      "catalog display name",
+    )
+    const details = view.root.querySelector<HTMLElement>('[data-slot="turn-usage"]')!
+    expect(details.querySelector("summary")?.textContent).toContain("Hy4.1 flash")
+    expect(details.querySelector("summary")?.textContent).toContain("high")
+    expect(details.querySelector("div")?.textContent).toContain("prov / hy4-flash")
+  } finally {
+    view.dispose()
+  }
+})
+
 test("reasoning and tool bodies stay collapsed until expanded", async () => {
   const parts: Part[] = [
     {

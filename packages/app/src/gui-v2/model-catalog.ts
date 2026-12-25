@@ -2,6 +2,8 @@ import { canSuggestWith, suggestionEffort } from "@redcode-ai/core/composer-sugg
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import type { ModelEffortPickerLabels, PickerModel, PickerProvider } from "@/components/model-effort-picker-view"
 import type { PickerModelKey } from "@/utils/model-picker"
+import { createEffect, createSignal, onCleanup, onMount, type Accessor } from "solid-js"
+import { loadProviderCatalog, loadReaderProviders } from "./reader-insights"
 import { modelHidden, readModelVisibility } from "./session-model-preferences"
 import { sessionModelT } from "./session-model.strings"
 
@@ -14,13 +16,14 @@ export async function readModelCatalog(
   signal?: AbortSignal,
   purpose?: "composer-suggestion",
 ) {
-  const [{ data }, visibility] = await Promise.all([
-    client.config.providers({ directory, purpose }, { throwOnError: true, signal }),
+  // 与消息头/输入框的显示名共用一份 60s 目录缓存，避免同目录重复打 /config/providers。
+  const [data, visibility] = await Promise.all([
+    loadProviderCatalog(client, directory ?? "", false, purpose, signal),
     readModelVisibility(),
   ])
   const providers: PickerProvider[] = []
   const models: CatalogModel[] = []
-  for (const provider of data.providers) {
+  for (const provider of data?.providers ?? []) {
     const start = models.length
     for (const model of Object.values(provider.models)) {
       if (modelHidden(visibility, provider.id, model.id)) continue
@@ -40,7 +43,44 @@ export async function readModelCatalog(
       providers.push({ id: provider.id, name: provider.name || provider.id, source: provider.source })
     }
   }
-  return { providers, models, defaults: data.default }
+  return { providers, models, defaults: data?.default }
+}
+
+/**
+ * 输入框与消息头统一显示目录里的模型名；目录未加载或查不到时由调用方回退到 modelID。
+ * 复用 reader-insights 的 60s TTL 目录缓存与在途去重；设置保存后共享缓存失效并重读。
+ */
+export function createModelDisplayName(
+  client: OpencodeClient,
+  directory: string | undefined,
+  providerID: () => string | undefined,
+  modelID: () => string | undefined,
+): Accessor<string | undefined> {
+  const [name, setName] = createSignal<string>()
+  const [revision, setRevision] = createSignal(0)
+  const dir = directory ?? ""
+  onMount(() => {
+    const refresh = () => setRevision((n) => n + 1)
+    window.addEventListener("gui-v2:catalog-changed", refresh)
+    onCleanup(() => window.removeEventListener("gui-v2:catalog-changed", refresh))
+  })
+  createEffect(() => {
+    revision()
+    const provider = providerID()
+    const id = modelID()
+    if (!provider || !id || typeof client.config?.providers !== "function") {
+      setName(undefined)
+      return
+    }
+    let alive = true
+    onCleanup(() => {
+      alive = false
+    })
+    void loadReaderProviders(client, dir).then((providers) => {
+      if (alive) setName(providers?.find((p) => p.id === provider)?.models[id]?.name)
+    })
+  })
+  return name
 }
 
 export const recentModelsKey = (serverKey?: string) => serverKey && `RedCode.gui-v2.models.recent:${serverKey}`

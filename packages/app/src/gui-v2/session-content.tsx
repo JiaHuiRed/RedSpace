@@ -1102,7 +1102,7 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
               {avatar()}
             </button>
           </Show>
-          <TurnUsage message={props.row.info} />
+          <TurnUsage message={props.row.info} client={props.client} directory={props.directory} />
         </header>
         <div class="session-reader-row-body">
           <For each={blocks().order}>

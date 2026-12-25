@@ -59,7 +59,7 @@ function fakeFeed() {
 function mountPicker(
   client: OpencodeClient,
   onSelect: (model: ModelSelection | undefined, variant?: string) => void,
-  extra: { feed?: SessionFeed } = {},
+  extra: { feed?: SessionFeed; initialModel?: ModelSelection } = {},
 ) {
   const root = document.createElement("div")
   document.body.append(root)
@@ -68,7 +68,7 @@ function mountPicker(
       <SessionModelPicker
         client={client}
         directory={directory}
-        initialModel={{ providerID: "p", modelID: "a" }}
+        initialModel={extra.initialModel ?? { providerID: "p", modelID: "a" }}
         initialVariant="high"
         onSelect={onSelect}
         feed={extra.feed}
@@ -138,6 +138,24 @@ test("settings catalog changes and model preferences reappear on the same picker
   await waitFor(() => !!view.root.querySelector('[data-model-id="a"]'), "reopened catalog")
   expect(loads).toBeGreaterThanOrEqual(2)
   expect(picked).toBeEmpty()
+})
+
+test("composer button shows the catalog display name for the selected model", async () => {
+  const client = {
+    config: {
+      providers: async () => ({
+        data: {
+          providers: [
+            { id: "p", name: "P", models: { "hy4-flash": { id: "hy4-flash", name: "Hy4.1 flash" } } },
+          ],
+        },
+      }),
+    },
+    provider: { quota: async () => ({ data: [] }) },
+  } as unknown as OpencodeClient
+  const view = mountPicker(client, () => {}, { initialModel: { providerID: "p", modelID: "hy4-flash" } })
+  await waitFor(() => view.root.querySelector(".gui-v2-model-name")?.textContent === "Hy4.1 flash", "display name")
+  expect(view.root.querySelector(".gui-v2-model-name")?.textContent).toBe("Hy4.1 flash")
 })
 
 test("hover reads real quota once, never submits, and the mounted feed keeps it current", async () => {
