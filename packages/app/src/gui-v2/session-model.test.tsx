@@ -177,7 +177,7 @@ test("hover reads real quota once, never submits, and the mounted feed keeps it 
     provider: {
       quota: async () => {
         quotaCalls += 1
-        return { data: [quotaSnapshot("p", 12)] }
+        return { data: [quotaSnapshot("opencode-go", 66), quotaSnapshot("p", 12)] }
       },
     },
   } as unknown as OpencodeClient
@@ -190,6 +190,8 @@ test("hover reads real quota once, never submits, and the mounted feed keeps it 
     () => view.root.querySelector('[data-slot="model-quota"]')?.textContent?.includes("12%") === true,
     "hover quota",
   )
+  expect(view.root.querySelector(".gui-v2-model-quota-title")?.textContent).toStartWith("P · ")
+  expect(view.root.querySelector('[data-slot="model-quota"]')?.textContent).not.toContain("66%")
   expect(quotaCalls).toBe(1)
   expect(picked).toBeEmpty()
 
@@ -236,6 +238,25 @@ test("picker disposal aborts a pending quota read started by reconnect", () => {
     pending.resolve({ data: [] })
   }
   expect(signals[0].aborted).toBe(true)
+})
+
+test("an older quota read cannot erase the first live response for the current provider", async () => {
+  const pending = Promise.withResolvers<{ data: ProviderQuota[] }>()
+  const client = { provider: { quota: () => pending.promise } } as unknown as OpencodeClient
+  const feed = fakeFeed()
+  const view = mountPicker(client, () => {}, { feed: feed.feed })
+  const summary = view.root.querySelector('[data-action="choose-model"]')!
+  summary.dispatchEvent(new MouseEvent("mouseenter"))
+  const hint = () => view.root.querySelector('[data-slot="model-quota"]')?.textContent
+  const send = (capturedAt: number, used: number) => feed.push({
+    type: "provider.quota.updated", properties: { ...quotaSnapshot("p", used), capturedAt },
+  } as unknown as Event)
+  send(3, 23)
+  send(2, 17)
+  pending.resolve({ data: [quotaSnapshot("opencode-go", 66)] })
+  await pending.promise
+  expect(hint()).toContain("23%")
+  expect(hint()).not.toContain("66%")
 })
 
 test("manage and connect entries use the same-window settings event and close the picker", async () => {

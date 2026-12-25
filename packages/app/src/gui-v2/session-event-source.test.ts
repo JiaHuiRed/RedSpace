@@ -52,6 +52,27 @@ function harness() {
   }
 }
 
+test("only global quota updates reach all directory feeds, once per listener", async () => {
+  using view = harness()
+  const other: string[] = []
+  const global: string[] = []
+  const off = view.source.listen("D:/other", (event) => other.push(event.type), () => {})
+  view.source.listenGlobal((event) => global.push(event.type), () => {})
+  const stream = view.attempts[0]!
+  stream.push("session.idle", "global")
+  stream.push("provider.quota.updated", "global")
+  stream.push("provider.quota.updated", "C:/repo")
+  await tick()
+  expect(view.log).toEqual(["provider.quota.updated", "provider.quota.updated"])
+  expect(other).toEqual(["provider.quota.updated"])
+  expect(global).toEqual(["session.idle", "provider.quota.updated", "provider.quota.updated"])
+  off()
+  stream.push("provider.quota.updated", "global")
+  await tick()
+  expect(other).toHaveLength(1)
+  expect(view.attempts).toHaveLength(1)
+})
+
 test("90 seconds without a first frame retires the stalled read and ignores its late connection", async () => {
   using view = harness()
   await tick()

@@ -70,6 +70,7 @@ import { readerWindow } from "./reader-window"
 import { createReaderTurns, loadReaderProviders } from "./reader-insights"
 import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-insights-view"
 import { SessionAgentPicker, SessionModelPicker, type ModelSelection } from "./session-model"
+import { createSessionQuota } from "./session-quota"
 import { SessionSoul } from "./session-soul"
 import { sessionView, type SessionViewState } from "./session-view"
 import {
@@ -383,6 +384,7 @@ export function SessionReader(props: SessionReaderProps) {
         cache: { server: props.serverKey, revision: props.session?.time.updated },
       })
     : EMPTY_FEED
+  const quota = createSessionQuota(props.client, props.directory, feed)
   const [turnProviders, setTurnProviders] = createSignal<Provider[]>()
   onMount(() => {
     if (!liveSessionID) return
@@ -2785,6 +2787,8 @@ export function SessionReader(props: SessionReaderProps) {
             sessionID={liveSessionID!}
             session={latestSession()}
             feed={feed}
+            quota={quota}
+            providerID={identity().model?.providerID}
             busy={running()}
             onJump={jumpToRow}
             onSearchHit={locateSearchHit}
@@ -3064,7 +3068,7 @@ export function SessionReader(props: SessionReaderProps) {
             <Show when={props.mode === "code" && !props.homeContext && !liveSessionID && !prepared()}>{soulPicker()}</Show>
             <SessionModelPicker
               client={props.client}
-              feed={feed}
+              quota={quota}
               directory={props.directory}
               serverKey={props.serverKey}
               initialModel={storedIdentity?.model ?? props.model}

@@ -7,7 +7,6 @@ import type {
   Goal,
   OpencodeClient,
   Provider,
-  ProviderQuota,
   Session,
   Todo,
   ToolPart,
@@ -39,6 +38,7 @@ import {
 } from "./reader-insights"
 import { readerText, type ReaderInsightsKey } from "./reader-insights.strings"
 import type { SessionFeed, SessionFeedRow } from "./session-feed"
+import { createSessionQuota, type SessionQuota } from "./session-quota"
 import { SessionSearch, type SessionSearchLocate } from "./session-search"
 import { setPartExpanded, type SessionViewState } from "./session-view"
 import { createV2Tooltip } from "./v2-tooltip"
@@ -93,6 +93,8 @@ export type ReaderCapsulesProps = {
   sessionID: string
   rows?: readonly SessionFeedRow[]
   feed?: ReaderFeed
+  quota?: SessionQuota
+  providerID?: string
   session?: Session
   busy?: boolean
   onConstruction?: () => void
@@ -883,7 +885,11 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   const [sessionInfo, setSessionInfo] = createSignal<Session | undefined>(props.session)
   const [ledgerDirty, setLedgerDirty] = createSignal(false, { equals: false })
   const [children, setChildren] = createSignal<readonly Session[] | undefined>(undefined)
-  const [quotas, setQuotas] = createSignal<readonly ProviderQuota[]>([])
+  const quota = props.quota ?? createSessionQuota(props.client, props.directory, props.feed)
+  // 输入框选中的模型可以先于下一次发送变更。显式还原服务端默认时不沿用旧供应商。
+  const quotas = createMemo(() => quota.forProvider(
+    "providerID" in props ? props.providerID : sessionInfo()?.model?.providerID,
+  ))
   const [todos, setTodos] = createSignal<readonly Todo[]>([])
   const [goal, setGoal] = createSignal<Goal>()
   const [planState, setPlanState] = createSignal<"idle" | "loading" | "ready" | "error">("idle")
@@ -901,8 +907,6 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   let disposed = false
   let childrenLoading = false
   let childrenAt = 0
-  let quotaLoading = false
-  let quotaAt = 0
   let planLoading = false
 
   onCleanup(() => {
@@ -948,19 +952,6 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
     childrenLoading = false
     if (disposed) return
     setChildren(result?.data ? (result.data as readonly Session[]) : undefined)
-  }
-
-  async function loadQuota(force = false) {
-    if (quotaLoading) return
-    if (!force && Date.now() - quotaAt < 15_000) return
-    quotaLoading = true
-    quotaAt = Date.now()
-    const result = await safeRead(() =>
-      props.client.provider.quota({ directory: props.directory }, { throwOnError: false }),
-    )
-    quotaLoading = false
-    if (disposed) return
-    setQuotas((result?.data ?? []) as readonly ProviderQuota[])
   }
 
   async function loadPlan(force = false) {
@@ -1009,16 +1000,6 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
     setStatusState("ready")
   }
 
-  function mergeQuota(next: ProviderQuota) {
-    setQuotas((current) => {
-      const index = current.findIndex((item) => item.providerID === next.providerID)
-      if (index === -1) return [...current, next]
-      const copy = current.slice()
-      copy[index] = next
-      return copy
-    })
-  }
-
   onMount(() => {
     const refreshProviders = async (force = false) => {
       const next = await loadReaderProviders(props.client, props.directory, force)
@@ -1029,7 +1010,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
     window.addEventListener("gui-v2:catalog-changed", onCatalogChanged)
     onCleanup(() => window.removeEventListener("gui-v2:catalog-changed", onCatalogChanged))
     void loadChildren(true)
-    void loadQuota(true)
+    void quota.load(15_000)
     void loadPlan()
     if (!props.feed) return
     const off = props.feed.subscribe((event) => {
@@ -1076,12 +1057,10 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
         setPlanState("ready")
         return
       }
-      if (event.type === "provider.quota.updated") mergeQuota(event.properties)
     })
     onCleanup(off)
     const offConnected = props.feed.subscribeConnected?.(() => {
       setLedgerDirty(true)
-      void loadQuota(true)
       void loadPlan(true)
       void loadChildren(true)
     })
@@ -1092,7 +1071,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
     if (!open()) return
     if (tab() === "context") {
       void loadChildren()
-      void loadQuota()
+      void quota.load(15_000)
     }
     if (tab() === "plan") void loadPlan()
     if (tab() === "status") void loadStatus()
@@ -1142,13 +1121,18 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
     (at, row) => Math.max(at, messageActivityTime(row.info, row.parts)), 0,
   ), 0)
 
+  function quotaPlan(id: string, plan: string) {
+    const name = providers()?.find((provider) => provider.id === id)?.name ?? id
+    return name.toLowerCase() === plan.toLowerCase() ? plan : `${name} · ${plan}`
+  }
+
   const quotaDetails = () => (
     <div class="reader-insight-list">
       <For each={quotas()}>
         {(quota) => (
           <div class="reader-quota">
             <div class="reader-quota-head">
-              <span>{quota.planType}</span>
+              <span>{quotaPlan(quota.providerID, quota.planType)}</span>
               <Show when={quota.accountID}>
                 {(account) => <small>{account()}</small>}
               </Show>

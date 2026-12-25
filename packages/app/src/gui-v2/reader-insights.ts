@@ -121,7 +121,11 @@ const tokenTotal = (tokens: TokenAggregate) =>
  */
 const PROVIDER_CATALOG_TTL_MS = 60_000
 export type ProviderCatalog = { providers?: Provider[]; default?: Record<string, string> }
-type CatalogEntry = { promise: Promise<ProviderCatalog | undefined>; expiresAt: number }
+type CatalogEntry = {
+  promise: Promise<ProviderCatalog | undefined>
+  providers?: Promise<Provider[] | undefined>
+  expiresAt: number
+}
 type CatalogCache = { entries: Map<string, CatalogEntry>; nextExpiry: number }
 let providerCatalogs = new WeakMap<OpencodeClient, CatalogCache>()
 // 设置保存模型/供应商偏好后发同窗口事件；不失效共享缓存，弹层会继续显示旧目录。
@@ -131,13 +135,13 @@ if (typeof window !== "undefined") {
   })
 }
 
-export function loadProviderCatalog(
+function catalogEntry(
   client: OpencodeClient,
   directory: string,
   force = false,
   purpose?: "composer-suggestion",
   signal?: AbortSignal,
-): Promise<ProviderCatalog | undefined> {
+): CatalogEntry {
   const key = `${pathKey(directory)}\0${purpose ?? ""}`
   let cache = providerCatalogs.get(client)
   if (!cache) {
@@ -155,7 +159,7 @@ export function loadProviderCatalog(
     }
   }
   const existing = entries.get(key)
-  if (!force && existing) return existing.promise
+  if (!force && existing) return existing
 
   const entry: CatalogEntry = {
     expiresAt: Infinity,
@@ -172,7 +176,11 @@ export function loadProviderCatalog(
       }),
   }
   entries.set(key, entry)
-  return entry.promise
+  return entry
+}
+
+export function loadProviderCatalog(...args: Parameters<typeof catalogEntry>) {
+  return catalogEntry(...args).promise
 }
 
 export function loadReaderProviders(
@@ -180,7 +188,8 @@ export function loadReaderProviders(
   directory: string,
   force = false,
 ): Promise<Provider[] | undefined> {
-  return loadProviderCatalog(client, directory, force).then((data) => data?.providers)
+  const entry = catalogEntry(client, directory, force)
+  return (entry.providers ??= entry.promise.then((data) => data?.providers))
 }
 
 export function readerRows(props: { rows?: readonly SessionFeedRow[]; feed?: { rows: readonly SessionFeedRow[] } }) {

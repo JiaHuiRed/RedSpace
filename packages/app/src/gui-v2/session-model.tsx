@@ -1,5 +1,5 @@
 import { isImeKey } from "@redcode-ai/ui/hooks"
-import type { OpencodeClient, ProviderQuota } from "@redcode-ai/sdk/v2/client"
+import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Capsule } from "@redcode-ai/ui/capsule"
 import { Icon } from "@redcode-ai/ui/icon"
 import { ProviderIcon } from "@redcode-ai/ui/provider-icon"
@@ -13,7 +13,8 @@ import { createStore } from "solid-js/store"
 import { ModelEffortPickerView, type PickerProvider } from "@/components/model-effort-picker-view"
 import { recordRecentModel, type PickerModelKey } from "@/utils/model-picker"
 import type { SessionFeed } from "./session-feed"
-import { createModelDisplayName, type CatalogModel, pickerLabels, readModelCatalog, recentModels, recentModelsKey } from "./model-catalog"
+import { createModelLabels, type CatalogModel, pickerLabels, readModelCatalog, recentModels, recentModelsKey } from "./model-catalog"
+import { createSessionQuota, type SessionQuota } from "./session-quota"
 import { ModelQuotaPanel } from "./session-model-quota"
 import { sessionModelT } from "./session-model.strings"
 import { t } from "./strings"
@@ -87,7 +88,7 @@ export function SessionModelPicker(props: {
   restoreRecent?: boolean
   sideChat?: { locked: boolean; placeholder: string; search: string }
   onSelect: (model: ModelSelection | undefined, variant?: string, persistDraft?: boolean) => void
-  /** 已挂会话的同一路 feed：额度随 provider.quota.updated 真实更新，不用另开连接。 */
+  quota?: SessionQuota
   feed?: SessionFeed
 }) {
   const recentKey = recentModelsKey(props.serverKey)
@@ -110,20 +111,16 @@ export function SessionModelPicker(props: {
     variant: props.initialVariant,
     recent: recentModels(recentKey),
   })
-  // 额度直读 /provider/quota（与 V1 模型按钮悬停同一条真实数据源）。已挂 feed 的
-  // provider.quota.updated 直接合并；没有事件时按 V1 的 60s 全局节奏做有界刷新。
-  // 悬停/聚焦只读快照或触发一次受限刷新，不提交任何选择；缺数据不造数。
-  const [quota, setQuota] = createStore<{ items: ProviderQuota[] }>({ items: [] })
+  const quota = props.quota ?? createSessionQuota(props.client, props.directory, props.feed)
+  const entries = createMemo(() => quota.forProvider(state.model?.providerID))
   const [quotaHint, setQuotaHint] = createSignal(false)
   const controller = new AbortController()
   // 目录缓存的代际：设置保存后的 gui-v2:catalog-changed 让旧请求作废并允许重新加载。
   let catalogGeneration = 0
-  let quotaAt = 0
-  let quotaLoading = false
   const QUOTA_REFRESH_MS = 60_000
   const picker = pickerLayer(() => {
     void load()
-    void loadQuota()
+    void quota.load(QUOTA_REFRESH_MS)
   })
   onCleanup(() => controller.abort())
   createEffect(() => {
@@ -140,10 +137,6 @@ export function SessionModelPicker(props: {
     const index = selectedEffortIndex(steps(), state.variant)
     return index >= 0 ? effortStepTone(index) : undefined
   }
-  const quotaProviderName = () =>
-    state.providers.find((provider) => provider.id === state.model?.providerID)?.name ?? t("reader.modelDefault")
-  const quotaTitle = () => sessionModelT("quota.title", { provider: quotaProviderName() })
-
   function restoreEffort(model: ModelSelection, current?: string, initial?: string) {
     const supported = state.models.find((item) => item.providerID === model.providerID && item.id === model.modelID)
     if (!supported) return
@@ -242,36 +235,6 @@ export function SessionModelPicker(props: {
     if (picker.open()) void load()
   }
 
-  async function loadQuota(force = false) {
-    if (quotaLoading) return
-    if (!force && quotaAt > 0 && Date.now() - quotaAt < QUOTA_REFRESH_MS) return
-    quotaLoading = true
-    quotaAt = Date.now()
-    try {
-      const read = props.client.provider?.quota
-      if (!read) return
-      const { data } = await read.call(props.client.provider, { directory: props.directory }, { signal: controller.signal })
-      if (!controller.signal.aborted) setQuota("items", Array.isArray(data) ? data : [])
-    } catch {
-      // 保留上一份真实快照；下一轮打开或 TTL 到期再试，不在悬停里反复打请求。
-    } finally {
-      quotaLoading = false
-    }
-  }
-
-  function mergeQuota(next: ProviderQuota) {
-    if (!next || typeof next.providerID !== "string") return
-    setQuota("items", (items) => {
-      const index = items.findIndex(
-        (item) => item.providerID === next.providerID && (item.accountID ?? "") === (next.accountID ?? ""),
-      )
-      if (index < 0) return [...items, next]
-      const copy = items.slice()
-      copy[index] = next
-      return copy
-    })
-  }
-
   onMount(() => {
     if (props.sideChat) void load()
     if (props.restoreRecent && (!state.model || (state.variant === undefined && efforts.has(modelKey(state.model))))) {
@@ -282,28 +245,24 @@ export function SessionModelPicker(props: {
     onCleanup(() => window.removeEventListener("gui-v2:catalog-changed", onCatalogChanged))
     // 弹层长时间打开时跟 V1 的全局额度刷新同节奏；不打开就不轮询。
     const timer = setInterval(() => {
-      if (picker.open()) void loadQuota()
+      if (picker.open()) void quota.load(QUOTA_REFRESH_MS)
     }, QUOTA_REFRESH_MS)
     onCleanup(() => clearInterval(timer))
-
-    const feed = props.feed
-    if (!feed) return
-    const off = feed.subscribe((event) => {
-      if (event.type === "provider.quota.updated") mergeQuota(event.properties)
-    })
-    onCleanup(off)
-    const connected = feed.subscribeConnected?.(() => void loadQuota(true))
-    if (connected) onCleanup(connected)
   })
 
-  const displayName = createModelDisplayName(
+  const labels = createModelLabels(
     props.client,
     props.directory,
     () => state.model?.providerID,
     () => state.model?.modelID,
   )
+  const quotaProviderName = () =>
+    state.providers.find((provider) => provider.id === state.model?.providerID)?.name ??
+    labels()?.provider ?? state.model?.providerID ?? t("reader.modelDefault")
+  const quotaTitle = () => sessionModelT("quota.title", { provider: quotaProviderName() })
   const label = createMemo(() => {
-    if (displayName()) return displayName()
+    const name = labels()?.model
+    if (name) return name
     if (props.sideChat) {
       const selected = state.models.find(m => m.providerID === state.model?.providerID && m.id === state.model?.modelID)
       return selected?.name || state.model?.modelID || props.sideChat.placeholder
@@ -328,12 +287,12 @@ export function SessionModelPicker(props: {
         aria-label={`${t("reader.model")}: ${state.model?.modelID ?? (props.restoreRecent ? sessionModelT("title.select") : t("reader.modelDefault"))}${state.variant && state.variant !== "default" ? ` · ${state.variant}` : ""}`}
         onMouseEnter={() => {
           setQuotaHint(true)
-          void loadQuota()
+          void quota.load(QUOTA_REFRESH_MS)
         }}
         onMouseLeave={() => setQuotaHint(false)}
         onFocus={() => {
           setQuotaHint(true)
-          void loadQuota()
+          void quota.load(QUOTA_REFRESH_MS)
         }}
         onBlur={() => setQuotaHint(false)}
       >
@@ -386,7 +345,7 @@ export function SessionModelPicker(props: {
                   onEffortReset={() => setEffort("default")}
                   labels={pickerLabels}
                 >
-                  <ModelQuotaPanel title={quotaTitle()} providerID={state.model?.providerID} quotas={quota.items} />
+                  <ModelQuotaPanel title={quotaTitle()} quotas={entries()} />
                 </ModelEffortPickerView>
               </Show>
             </Show>
@@ -396,7 +355,7 @@ export function SessionModelPicker(props: {
     </details>
     <Show when={!props.sideChat && quotaHint() && !picker.open()}>
       <div class="gui-v2-model-quota-hint" role="tooltip">
-        <ModelQuotaPanel title={quotaTitle()} providerID={state.model?.providerID} quotas={quota.items} />
+        <ModelQuotaPanel title={quotaTitle()} quotas={entries()} />
       </div>
     </Show>
     </div>

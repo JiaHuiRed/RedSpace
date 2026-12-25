@@ -44,13 +44,11 @@ function quotaRows(quota: ProviderQuota) {
  */
 export const ModelQuotaPanel: Component<{
   title: string
-  providerID?: string
   quotas: readonly ProviderQuota[]
 }> = (props) => {
-  const entries = createMemo(() => props.quotas.filter((quota) => quota.providerID === props.providerID))
-  const rows = createMemo(() => (entries().length === 1 ? quotaRows(entries()[0]!) : []))
+  const rows = createMemo(() => (props.quotas.length === 1 ? quotaRows(props.quotas[0]!) : []))
   const note = createMemo(() => {
-    if (entries().length > 1) return sessionModelT("quota.multiAccount")
+    if (props.quotas.length > 1) return sessionModelT("quota.multiAccount")
     if (rows().length === 0) return sessionModelT("quota.empty")
     return undefined
   })

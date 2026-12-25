@@ -375,6 +375,60 @@ test("session information starts collapsed and follows conversation activity, no
   }
 })
 
+test("quota follows the composer across providers and keeps the selected provider's accounts separate", async () => {
+  const window = (usedPercent: number) => ({ usedPercent, windowMinutes: 300, resetAfterSeconds: 0, resetAt: 0 })
+  const go = { providerID: "opencode-go", capturedAt: 1, planType: "OpenCode Go", monthly: window(66) }
+  const pro = {
+    providerID: "openai", accountID: "a", capturedAt: 2, planType: "pro",
+    primary: window(1), secondary: { ...window(23), windowMinutes: 10080 },
+  }
+  const [providerID, select] = createSignal<string | undefined>("openai")
+  const listeners = new Set<(event: SessionEvent) => void>()
+  const feed = {
+    rows: [],
+    subscribe(listener: (event: SessionEvent) => void) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+  const fake = client({ provider: { quota: async () => ({ data: [go, pro] }) } })
+  const view = mount(() => (
+    <ReaderCapsules client={fake} directory={directory} sessionID={sessionID} session={session()}
+      providerID={providerID()} feed={feed} />
+  ))
+  const summary = () => view.root.querySelector('[data-slot="quota-peak"]')!
+  const details = () => [...view.root.querySelectorAll(".reader-quota")].map((row) => row.textContent)
+  try {
+    openCapsules(view.root)
+    await waitFor(() => details().length > 0, "plan quota")
+    expect(summary().textContent).toBe("23%")
+    expect(details()).toHaveLength(1)
+    expect(details()[0]).toContain("pro")
+    expect(details()[0]).not.toContain("OpenCode Go")
+    select("opencode-go")
+    expect(summary().textContent).toBe("66%")
+    expect(details()[0]).toContain("OpenCode Go")
+    const update = (properties: ProviderQuota) => {
+      for (const receive of listeners) receive({ type: "provider.quota.updated", properties } as SessionEvent)
+    }
+    update({ ...pro, accountID: "b", primary: window(89) })
+    update({ ...pro, capturedAt: 3, primary: window(8) })
+    expect(summary().textContent).toBe("66%")
+    select("openai")
+    expect(summary().textContent).toBe("89%")
+    expect(details()).toHaveLength(2)
+    expect(details()[0]).toContain("8%")
+    select("without-plan")
+    expect(summary().getAttribute("data-empty")).toBe("true")
+    expect(details()).toHaveLength(0)
+    select(undefined)
+    expect(details()).toHaveLength(0)
+  } finally {
+    view.dispose()
+    view.root.remove()
+  }
+})
+
 test("capsules read cumulative usage from the session ledger, not the loaded rows", async () => {
   const child = {
     id: "ses_child",

@@ -47,16 +47,16 @@ export async function readModelCatalog(
 }
 
 /**
- * 输入框与消息头统一显示目录里的模型名；目录未加载或查不到时由调用方回退到 modelID。
+ * 输入框和额度提示一起读取模型名与供应商名，不依赖用户先打开模型选择器。
  * 复用 reader-insights 的 60s TTL 目录缓存与在途去重；设置保存后共享缓存失效并重读。
  */
-export function createModelDisplayName(
+export function createModelLabels(
   client: OpencodeClient,
   directory: string | undefined,
   providerID: () => string | undefined,
   modelID: () => string | undefined,
-): Accessor<string | undefined> {
-  const [name, setName] = createSignal<string>()
+) {
+  const [labels, setLabels] = createSignal<{ provider: string; model?: string }>()
   const [revision, setRevision] = createSignal(0)
   const dir = directory ?? ""
   onMount(() => {
@@ -68,19 +68,24 @@ export function createModelDisplayName(
     revision()
     const provider = providerID()
     const id = modelID()
-    if (!provider || !id || typeof client.config?.providers !== "function") {
-      setName(undefined)
-      return
-    }
+    setLabels(undefined)
+    if (!provider || !id || typeof client.config?.providers !== "function") return
     let alive = true
     onCleanup(() => {
       alive = false
     })
     void loadReaderProviders(client, dir).then((providers) => {
-      if (alive) setName(providers?.find((p) => p.id === provider)?.models[id]?.name)
+      if (!alive) return
+      const entry = providers?.find((p) => p.id === provider)
+      if (entry) setLabels({ provider: entry.name || provider, model: entry.models[id]?.name })
     })
   })
-  return name
+  return labels
+}
+
+export function createModelDisplayName(...args: Parameters<typeof createModelLabels>): Accessor<string | undefined> {
+  const labels = createModelLabels(...args)
+  return () => labels()?.model
 }
 
 export const recentModelsKey = (serverKey?: string) => serverKey && `RedCode.gui-v2.models.recent:${serverKey}`

@@ -115,8 +115,14 @@ export function createEventSource(client: OpencodeClient, generation?: () => num
         for (const listener of global) listener.connected(signal)
         continue
       }
-      const group = directories.get(pathKey(event.directory ?? "global"))
-      if (group) for (const listener of group) listener.event(event.payload as Event)
+      const directory = event.directory ?? "global"
+      // 额度由同一服务的账号共享。其他全局事件仍然只交给全局订阅者。
+      if (directory === "global" && event.payload.type === "provider.quota.updated") {
+        for (const group of directories.values()) for (const listener of group) listener.event(event.payload)
+      } else {
+        const group = directories.get(pathKey(directory))
+        if (group) for (const listener of group) listener.event(event.payload as Event)
+      }
       for (const listener of global) listener.event(event.payload as Event, event.directory)
     }
   }
