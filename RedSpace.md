@@ -7,7 +7,7 @@
 
 ## 当前进度
 
-- 主 Code 每轮工程召回已归内核。同行 V1 已有设计和离线原型，生产会话仍按原入口读取记忆。下一步先在隔离工作区验证本文件与旧项目摘要的单源切换、来访交接和撤回。[试点顺序](docs/notes/proposed/architecture/2026-12-25-workspace-partner-v1.md#试点顺序)
+- 同行 V1 可在原工作区由[旧搭档准备交接](docs/notes/proposed/architecture/2026-12-25-workspace-partner-v1.md#给旧搭档的交接)。生产 Code 仍走原入口。下一步验证新窗单次装配、来访隔离和回退。[试点顺序](docs/notes/proposed/architecture/2026-12-25-workspace-partner-v1.md#试点顺序)
 - 赤豆独立桌面版已到 0.8。核对旧存档时同时看回家后的纪念物与原有记录。[旅行与兼容](docs/notes/implemented/feature/2026-12-25-chidou-travel.md)
 
 ## 重点教训
