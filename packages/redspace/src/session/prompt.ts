@@ -36,7 +36,7 @@ import { SessionCompaction } from "./compaction"
 import { Bus } from "../bus"
 import { SystemPrompt } from "./system"
 import { Instruction } from "./instruction"
-import { memoryHint } from "./memory-hint"
+import { MemoryRecall } from "./memory-recall"
 import { get as getCanary, check as checkCanary } from "./canary"
 import { Plugin } from "../plugin"
 import MAX_STEPS from "../session/prompt/max-steps.md" with { type: "text" }
@@ -2150,7 +2150,7 @@ export const layer = Layer.effect(
           agent.mode !== "subagent" &&
           lastUser.id !== resumedUser &&
           !pinnedMessages.messages.has(lastUser.id)
-        const hintQuery = newRequest
+        const memoryQuery = newRequest
           ? msgs
               .findLast((m) => m.info.id === lastUser.id)
               ?.parts.flatMap((part) => (part.type === "text" && !part.synthetic && !part.ignored ? [part.text] : []))
@@ -2341,11 +2341,16 @@ export const layer = Layer.effect(
           // user 消息的 text part，queued 消息又跳过 pin，首次 pin 时内容可能已变 → 历史中段
           // 改写 = 该轮整段 miss（15:02 两个会话同时复现）。有界且不落正文：
           // 只记长度变化与消息 ID，用户原话不进普通日志（0.19.1 审计 F-03）。
+          const unifiedMemoryRecall = nativeConfig.memory_recall?.enabled !== false
           const textLength = (parts: MessageV2.WithParts["parts"]) =>
             parts.reduce((total, part) => total + (part.type === "text" ? part.text.length : 0), 0)
           const transformTail = msgs.findLast((message) => message.info.role === "user")
           const transformBefore = transformTail ? textLength(transformTail.parts) : 0
-          yield* plugin.trigger("experimental.chat.messages.transform", { sessionID }, { messages: msgs })
+          yield* plugin.trigger(
+            "experimental.chat.messages.transform",
+            { sessionID, kernelMemoryRecall: unifiedMemoryRecall },
+            { messages: msgs },
+          )
           if (transformTail && textLength(transformTail.parts) !== transformBefore)
             log.info("msg-pin transform", {
               "msg.id": transformTail.info.id,
@@ -2356,26 +2361,31 @@ export const layer = Layer.effect(
           const instructions = pinnedSystem
             ? pinnedSystem.instructions
             : yield* instruction.system({ memory: !chatMode, agents: !chatMode }).pipe(Effect.orDie)
-          // injection-registry: memory-example
-          // Attach to the outbound copy after plugin recall, ahead of the real
-          // request. Never create an extra user turn or write to the transcript.
-          if (hintQuery) {
+          // Unified per-turn engineering memory recall. Runs on the outbound copy of
+          // a new user turn before pinning; after pinning, parts are restored from
+          // pinnedMessages byte-for-byte on later steps and cold restarts.
+          if (memoryQuery && unifiedMemoryRecall) {
             const request = msgs.findLast((m) => m.info.id === lastUser.id)
             if (request && isUserTurn(request.info, request.parts)) {
-              const visibleText = request.parts
-                .flatMap((part) => (part.type === "text" && !part.ignored ? [part.text] : []))
-                .join("\n")
-              const text = memoryHint(instructions, hintQuery, visibleText)
-              if (text) {
+              const recalled = yield* MemoryRecall.run({
+                query: memoryQuery,
+                worktree: ctx.worktree || ctx.directory,
+                directory: ctx.directory,
+                messageID: lastUser.id,
+                sessionID,
+                config: nativeConfig.memory_recall,
+                priorParts: [...pinnedMessages.messages.values()],
+              })
+              if (recalled.text) {
                 request.parts.unshift({
                   id: PartID.ascending(),
                   messageID: lastUser.id,
                   sessionID,
                   type: "text",
                   synthetic: true,
-                  text,
+                  text: recalled.text,
                 })
-                log.info("memory example", { version: 1, bytes: Buffer.byteLength(text), messageID: lastUser.id })
+                log.info("memory recall", { bytes: recalled.bytes, messageID: lastUser.id })
               }
             }
           }

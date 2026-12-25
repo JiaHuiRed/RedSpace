@@ -6,6 +6,7 @@ import { DOCUMENT_REFERENCE_MIME } from "@redcode-ai/core/util/document-referenc
 import { NodeFileSystem } from "@effect/platform-node"
 import { FetchHttpClient } from "effect/http"
 import { expect, setSystemTime } from "bun:test"
+import { Database as SqliteDatabase } from "bun:sqlite"
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option } from "effect"
 import * as Stream from "effect/Stream"
 import * as TestConsole from "effect/testing/TestConsole"
@@ -8297,22 +8298,42 @@ noLLMServer.instance(
 //
 // 261113 Red Windows smoke 超时后有子进程被清理，但无法确定卡在哪一层。原夹具缺少
 // lockfile，会经 npm 启动 bun；这里直接运行 bun，只测收尾报告，不依赖包管理器启动链。
-it.instance("places a matching project example before the real Chinese request and pins it only once", () =>
+it.instance("recalls matching DB memory before the real user request and pins it only once", () =>
   Effect.gen(function* () {
-    const { dir, llm } = yield* useServerConfig(providerCfg)
+    const dbPath = path.join((yield* TestInstance).directory, "memory-recall-test.db")
+    const { dir, llm } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      memory_recall: { db_path: dbPath },
+    }))
+    yield* Effect.sync(() => {
+      const db = new SqliteDatabase(dbPath)
+      db.exec(
+        "CREATE TABLE memories (id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL, project TEXT NOT NULL DEFAULT 'global', source TEXT NOT NULL DEFAULT 'manual', created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')), updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')))",
+      )
+      db.exec(
+        "CREATE VIRTUAL TABLE memories_fts USING fts5(content, content='memories', content_rowid='id', tokenize='trigram')",
+      )
+      db.exec(
+        "CREATE TRIGGER memories_ai AFTER INSERT ON memories BEGIN INSERT INTO memories_fts(rowid, content) VALUES (new.id, new.content); END",
+      )
+      db.query("INSERT INTO memories (project, content) VALUES ('global', ?)").run(
+        "#901 河湾村麦穗风向守则：先看近景穗尖和风向，再对照远景。",
+      )
+      db.close(true)
+    })
     const prompt = yield* SessionPrompt.Service
     const sessions = yield* Session.Service
-    const chat = yield* sessions.create({ title: "Project examples" })
+    const chat = yield* sessions.create({ title: "Memory recall" })
     const file = path.join(dir, ".redcode/MEMORY.md")
     const example = "先看近景穗尖和风向，再对照远景。"
-    const query = "帮我把河湾村的麦穗改得更自然"
-    yield* writeText(file, `- #33 河湾村 麦穗：${example}\n- 地图水面：先检查反射。\n`)
+    const query = "河湾村麦穗怎么调风向"
+    yield* writeText(file, "- 河湾村麦穗：先检查反射。\n")
     yield* writeText(path.join(dir, "sample.txt"), "near field")
     yield* llm.tool("read", { filePath: path.join(dir, "sample.txt") })
     yield* llm.text("done")
     yield* prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: query }] })
     yield* Effect.promise(() => PromptPin.flush())
-    yield* writeText(file, "- 河湾村 麦穗：later version")
+    yield* writeText(file, "- 河湾村麦穗：later version")
     dropSession(chat.id)
     yield* llm.text("fine")
     yield* prompt.prompt({

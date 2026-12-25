@@ -12,6 +12,7 @@
 
 ### [Unreleased]
 
+- **工程记忆召回统一**　主 Code 每轮历史记忆召回收归内核，替代原索引行复读逻辑，并支持用 `memory_recall` 配置控制条数与精确字节预算（默认单轮 3 KiB、最多 3 条）；开启时本机旧私仓召回插件自动让位，设为 `memory_recall.enabled: false` 可回退。检索改为跨分句分配词预算并按稀有度与多词命中排序，已注入内容随 Prompt Pin 跨轮次和重启原样回放、不再重复注入。见[统一召回记录](docs/notes/implemented/architecture/2026-12-24-memory-recall-unification.md)。
 - **混元验证失败处理**　提示混元根据报错修复问题，再复跑受影响的检查。仅在验证具体假设时原样重试。
 - **普通任务与工具示例**　用版本来源、侧栏入口和构建结果说明何时动手、改到哪里、何时收工。补充后台结果收取、补丁部分失败和 RCI 同名消歧等例子，纠正网页抓取、环境查询与开发版配置路径说明。仅更新提示，不增加执行步骤。见[固定前缀记录](docs/notes/implemented/architecture/2026-10-01-fixed-prefix-contract.md)。
 - **普通任务收尾与工具说明**　使用通用工程提示的模型在交付前按原要求核对已有结果，补齐范围内的缺项，复用输入未变的通过记录。精简七个工具的重复说明，标明 Git 的路径参数只对 `show` 生效，以及 `explore` 不支持续跑和隔离分支。[请求对照](docs/notes/implemented/architecture/2026-10-01-fixed-prefix-contract.md#2026-12-24-按结果收尾和工具说明去重)

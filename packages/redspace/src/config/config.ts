@@ -334,6 +334,39 @@ export const Info = Schema.Struct({
   ).annotate({
     description: "Instruction prefix budget and remote fetch timeout",
   }),
+  memory_recall: Schema.optional(
+    Schema.Struct({
+      enabled: Schema.optional(Schema.Boolean).annotate({
+        description:
+          "Run unified per-turn engineering memory recall for main Code sessions. When enabled, a legacy memory-recall plugin observing config can stand down (default: true)",
+      }),
+      db_path: Schema.optional(Schema.String).annotate({
+        description:
+          "Path to supermemory.db, opened read-only. Defaults to supermemory.db in the global config directory (~/.redcode/supermemory.db)",
+      }),
+      max_hits: Schema.optional(PositiveInt).annotate({
+        description: "Maximum memory entries injected per user turn (default: 3)",
+      }),
+      max_query_terms: Schema.optional(PositiveInt).annotate({
+        description:
+          "Maximum retrieval terms per user message, interleaved across clauses so the first clause cannot exhaust the budget (default: 20)",
+      }),
+      turn_budget_bytes: Schema.optional(PositiveInt).annotate({
+        description:
+          "Hard UTF-8 byte cap of one injected memory block, including wrapper text. Entries are packed whole or excerpted with a marker, never silently cut in half (default: 3072)",
+      }),
+      session_budget_bytes: Schema.optional(PositiveInt).annotate({
+        description:
+          "Maximum total UTF-8 bytes of memory recall blocks still present in pinned session history (default: 24576)",
+      }),
+      max_entry_bytes: Schema.optional(PositiveInt).annotate({
+        description:
+          "Maximum UTF-8 bytes of one entry's body before excerpting at a line boundary with an explicit truncation marker and DB row id (default: 1536)",
+      }),
+    }),
+  ).annotate({
+    description: "Unified per-turn engineering memory recall for Code sessions",
+  }),
   // 261109 Karina RC-05 回合收尾的定向验证。默认开启，但只在回合真有文件改动、
   // 且受影响包存在 typecheck 脚本时才执行；没有匹配检查时报告 not_run 并写原因。
   verification: Schema.optional(

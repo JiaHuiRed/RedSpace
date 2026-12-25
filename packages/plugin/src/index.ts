@@ -379,7 +379,15 @@ export interface Hooks {
     },
   ) => Promise<void>
   "experimental.chat.messages.transform"?: (
-    input: { sessionID?: string; mode?: "code" | "chat"; companionID?: string; parentID?: string },
+    input: {
+      sessionID?: string
+      mode?: "code" | "chat"
+      companionID?: string
+      parentID?: string
+      // True when this binary's kernel unified engineering memory recall owns per-turn injection;
+      // external memory-recall plugins stand down only on binaries that pass true. Absent = legacy binary.
+      kernelMemoryRecall?: boolean
+    },
     output: {
       messages: {
         info: Message

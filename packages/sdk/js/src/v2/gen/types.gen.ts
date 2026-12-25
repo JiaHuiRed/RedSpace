@@ -2417,6 +2417,39 @@ export type Config = {
     fetch_timeout_ms?: number
   }
   /**
+   * Unified per-turn engineering memory recall for Code sessions
+   */
+  memory_recall?: {
+    /**
+     * Run unified per-turn engineering memory recall for main Code sessions. When enabled, a legacy memory-recall plugin observing config can stand down (default: true)
+     */
+    enabled?: boolean
+    /**
+     * Path to supermemory.db, opened read-only. Defaults to supermemory.db in the global config directory (~/.redcode/supermemory.db)
+     */
+    db_path?: string
+    /**
+     * Maximum memory entries injected per user turn (default: 3)
+     */
+    max_hits?: number
+    /**
+     * Maximum retrieval terms per user message, interleaved across clauses so the first clause cannot exhaust the budget (default: 20)
+     */
+    max_query_terms?: number
+    /**
+     * Hard UTF-8 byte cap of one injected memory block, including wrapper text. Entries are packed whole or excerpted with a marker, never silently cut in half (default: 3072)
+     */
+    turn_budget_bytes?: number
+    /**
+     * Maximum total UTF-8 bytes of memory recall blocks still present in pinned session history (default: 24576)
+     */
+    session_budget_bytes?: number
+    /**
+     * Maximum UTF-8 bytes of one entry's body before excerpting at a line boundary with an explicit truncation marker and DB row id (default: 1536)
+     */
+    max_entry_bytes?: number
+  }
+  /**
    * Task-end verification report
    */
   verification?: {
