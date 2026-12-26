@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { Bus } from "@/bus"
 import { Project } from "@/project/project"
+import { Git } from "@/git"
+import { AppProcess } from "@redcode-ai/core/process"
 import * as Log from "@redcode-ai/core/util/log"
 import { $ } from "bun"
 import path from "path"
@@ -66,6 +68,8 @@ function mockGitFailure(failArg: string) {
 
 function projectLayerWithFailure(failArg: string) {
   return Project.layer.pipe(
+    Layer.provide(Git.layer),
+    Layer.provide(AppProcess.layer),
     Layer.provide(mockGitFailure(failArg)),
     Layer.provide(Bus.defaultLayer),
     Layer.provide(AppFileSystem.defaultLayer),
@@ -76,6 +80,7 @@ function projectLayerWithFailure(failArg: string) {
 
 function projectLayerWithRuntimeFlags(flags: Parameters<typeof RuntimeFlags.layer>[0]) {
   return Project.layer.pipe(
+    Layer.provide(Git.defaultLayer),
     Layer.provide(Bus.defaultLayer),
     Layer.provide(AppFileSystem.defaultLayer),
     Layer.provide(NodePath.layer),

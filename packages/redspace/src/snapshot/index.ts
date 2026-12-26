@@ -1,6 +1,7 @@
 import { Cause, Duration, Effect, Layer, Schedule, Schema, Context, Sink } from "effect"
 import { createKeyedLock } from "@/util/keyed-lock"
-import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { ChildProcess } from "effect/process"
+import { Git } from "@/git"
 import { formatPatch, structuredPatch } from "diff"
 import path from "path"
 import { AppProcess } from "@redcode-ai/core/process"
@@ -51,20 +52,6 @@ const cfg = ["-c", "core.autocrlf=false", ...core]
 const quote = [...cfg, "-c", "core.quotepath=false"]
 const literal = [...core, "--literal-pathspecs"]
 const gitPath = (file: string) => path.sep === "\\" ? file.replaceAll("\\", "/") : file
-interface GitResult {
-  readonly code: ChildProcessSpawner.ExitCode
-  readonly text: string
-  readonly stderr: string
-  /** 被本进程的超时砍断,而不是 git 自己退出。与 code 各自独立,别互相推断。 */
-  readonly timedOut: boolean
-}
-
-// 260821 cc 冻结家族支线 B:snapshot 在**每一次编辑**都跑 git,是全仓最热的子进程路径,
-// 而此前这里没有任何超时上限。git 挂起(锁等待、凭据弹窗、stdin 管道半开)时事件循环
-// 没被阻塞,drift 探针一声不响,用户只能杀进程重开、丢掉整个会话。上限取宽松值:够大
-// 不会误伤大仓首次快照的合法慢操作,够小能把"永久冻结"变成"报错并留下日志"。
-// 决策与实证:docs/notes/implemented/bug-fix/2026-08-21-subprocess-timeout-git.md
-const TIMEOUT = Duration.seconds(120)
 
 type State = Omit<Interface, "init">
 
@@ -87,12 +74,17 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@redcode/Snapshot") {}
 
-export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProcess.Service | Config.Service> =
+export const layer: Layer.Layer<
+  Service,
+  never,
+  AppFileSystem.Service | AppProcess.Service | Git.Service | Config.Service
+> =
   Layer.effect(
     Service,
     Effect.gen(function* () {
       const fs = yield* AppFileSystem.Service
       const appProcess = yield* AppProcess.Service
+      const { command: git } = yield* Git.Service
       const config = yield* Config.Service
       const { withLock } = createKeyedLock<string>()
 
@@ -110,32 +102,6 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
           const feed = (list: string[]) => list.join("\0") + "\0"
           // 260624 Red 上游 bugfix: pathspec-from-file 场景加 :(top,literal) 前缀，子目录下路径相对 worktree root 解析
           const feedPathspec = (list: string[]) => list.map((p) => ":(top,literal)" + p).join("\0") + "\0"
-
-          const git = Effect.fnUntraced(
-            function* (cmd: string[], opts?: { cwd?: string; env?: Record<string, string>; stdin?: string }) {
-              const result = yield* appProcess.run(
-                ChildProcess.make("git", cmd, { cwd: opts?.cwd, env: opts?.env, extendEnv: true }),
-                { stdin: opts?.stdin, timeout: TIMEOUT },
-              )
-              return {
-                code: ChildProcessSpawner.ExitCode(result.exitCode),
-                text: result.stdout.toString("utf8"),
-                stderr: result.stderr.toString("utf8"),
-                timedOut: false,
-              } satisfies GitResult
-            },
-            Effect.catch((err) => {
-              // 超时单独留一条日志:这是今天完全没有的诊断面,挂起时日志里一个字都没有。
-              if (AppProcess.isTimeout(err)) log.error("snapshot git timed out", { command: err.command })
-              return Effect.succeed({
-                // code 1 是这里合成的失败标记,不是 git 真的返回过 1;真正的事实在 timedOut 上。
-                code: ChildProcessSpawner.ExitCode(1),
-                text: "",
-                stderr: err instanceof Error ? err.message : String(err),
-                timedOut: AppProcess.isTimeout(err),
-              })
-            }),
-          )
 
           const ignore = Effect.fnUntraced(function* (files: string[]) {
             if (!files.length) return new Set<string>()
@@ -160,37 +126,16 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
             return new Set(check.text.split("\0").filter(Boolean))
           })
 
-          const drop = Effect.fnUntraced(function* (files: string[]) {
+          const updateIndex = Effect.fnUntraced(function* (op: "add" | "rm", files: string[]) {
             if (!files.length) return true
+            const command = op === "add" ? ["add", "--all", "--sparse"] : ["rm", "--cached", "-f", "--ignore-unmatch"]
             const result = yield* git(
-              [
-                ...cfg,
-                ...args(["rm", "--cached", "-f", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul"]),
-              ],
-              {
-                cwd: state.directory,
-                stdin: feedPathspec(files),
-              },
+              [...cfg, ...args([...command, "--pathspec-from-file=-", "--pathspec-file-nul"])],
+              { cwd: state.directory, stdin: feedPathspec(files) },
             )
             if (result.code === 0) return true
-            log.warn("failed to remove ignored snapshot files", { exitCode: result.code, stderr: result.stderr })
+            log.warn("failed to update snapshot index", { op, exitCode: result.code, stderr: result.stderr })
             return false
-          })
-
-          const stage = Effect.fnUntraced(function* (files: string[]) {
-            if (!files.length) return true
-            const result = yield* git(
-              [...cfg, ...args(["add", "--all", "--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"])],
-              {
-                cwd: state.directory,
-                stdin: feedPathspec(files),
-              },
-            )
-            if (result.code !== 0) {
-              log.warn("failed to add snapshot files", { exitCode: result.code, stderr: result.stderr })
-              return false
-            }
-            return true
           })
 
           const exists = (file: string) => fs.exists(file).pipe(Effect.orDie)
@@ -318,33 +263,25 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
             if (ignored.size > 0) {
               const ignoredFiles = Array.from(ignored)
               log.info("removing gitignored files from snapshot", { count: ignoredFiles.length })
-              if (!(yield* drop(ignoredFiles))) return false
+              if (!(yield* updateIndex("rm", ignoredFiles))) return false
             }
 
             const allow = all.filter((item) => !ignored.has(item))
             if (!allow.length) return true
 
-            const large = new Set(
-              (yield* Effect.all(
-                allow.map((item) =>
-                  fs
-                    .stat(path.join(state.directory, item))
-                    .pipe(Effect.catch(() => Effect.void))
-                    .pipe(
-                      Effect.map((stat) => {
-                        if (!stat || stat.type !== "File") return
-                        const size = typeof stat.size === "bigint" ? Number(stat.size) : stat.size
-                        return size > limit ? item : undefined
-                      }),
-                    ),
-                ),
-                { concurrency: 8 },
-              )).filter((item): item is string => Boolean(item)),
+            // 大小上限只适用于快照首次收录的文件。已跟踪文件的修改和删除始终进入快照。
+            const large = yield* Effect.forEach(
+              untracked.filter((item) => !ignored.has(item)),
+              (item) => fs.stat(path.join(state.directory, item)).pipe(
+                Effect.map((stat) => stat.type === "File" && stat.size > limit ? item : undefined),
+                Effect.orElseSucceed(() => undefined),
+              ),
+              { concurrency: 8 },
             )
-            const block = new Set(untracked.filter((item) => large.has(item)))
+            const block = new Set(large.filter((item): item is string => item !== undefined))
             yield* sync(Array.from(block))
             // Stage only the allowed candidate paths so snapshot updates stay scoped.
-            return yield* stage(allow.filter((item) => !block.has(item)))
+            return yield* updateIndex("add", allow.filter((item) => !block.has(item)))
           })
 
           const cleanup = Effect.fnUntraced(function* () {
@@ -736,7 +673,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
                         cwd: state.directory,
                         extendEnv: true,
                       }),
-                      { stdin: refs.map((item) => item.ref).join("\n") + "\n", timeout: TIMEOUT },
+                      { stdin: refs.map((item) => item.ref).join("\n") + "\n", timeout: Git.LOCAL_TIMEOUT },
                     )
                     if (batch.exitCode !== 0) {
                       log.info("git cat-file --batch failed during snapshot diff, falling back to per-file git show", {
@@ -910,6 +847,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
 
 export const defaultLayer = layer.pipe(
   Layer.provide(AppProcess.defaultLayer),
+  Layer.provide(Git.defaultLayer),
   Layer.provide(AppFileSystem.defaultLayer),
   Layer.provide(Config.defaultLayer),
 )

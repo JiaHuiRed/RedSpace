@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test, vi } from "bun:test"
 import type { Event, Message, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
-import { createRoot } from "solid-js"
+import { createRoot, createSignal } from "solid-js"
 import { clearMessageWindow } from "@/context/message-window"
 import { createSessionFeed, type SessionFeed, type SessionFeedOptions } from "./session-feed"
 
@@ -451,14 +451,24 @@ describe("createSessionFeed", () => {
 
   test("a deleted session leaves no cached display window behind", async () => {
     const options: SessionFeedOptions = { cache: { server: "local", revision: 1 } }
-    const harness = setup({ messages: async () => page(historyOf(400).slice(-40)) }, options)
+    const held = historyOf(400).slice(-40)
+    const latest = pendingRead()
+    const harness = setup({
+      messages: (query, request) => query.limit === 40 ? Promise.resolve(page(held)) : latest.read(request?.signal),
+    }, options)
     let dispose: (() => void) | undefined
     try {
       await waitFor(() => harness.feed.status === "ready")
+      const reading = settled(harness.feed.loadLatest())
+      const signal = await latest.started
       harness.stream()!.push("/gui-v2/session-feed", event({
         id: "deleted", type: "session.deleted", properties: { sessionID: "ses_feed" },
       }))
       await flushTick()
+      latest.resolve(page(historyOf(10)))
+      expect((await reading).error).toMatchObject({ name: "AbortError" })
+      expect(signal?.aborted).toBe(true)
+      expect(harness.feed.rows.at(-1)?.info.id).toBe("msg_400")
       harness.dispose()
       let feed!: SessionFeed
       dispose = createRoot((unmount) => {
@@ -1221,6 +1231,24 @@ describe("createSessionFeed", () => {
     expect(secondResult.error).toBeUndefined()
     expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_500"])
     harness.dispose()
+  })
+
+  test("a network change cancels a queued jump before it starts its display read", async () => {
+    const [generation, switchNetwork] = createSignal(1)
+    const harness = setup({
+      messages: async (query) => page(query.limit === 40 ? historyOf(40) : historyOf(100)),
+    }, { networkGeneration: generation })
+    try {
+      await waitFor(() => harness.feed.status === "ready")
+      const jump = settled(harness.feed.loadLatest())
+      switchNetwork(2)
+      expect((await jump).error).toMatchObject({ name: "AbortError" })
+      expect(harness.calls.messages.some((call) => call.limit === 200)).toBe(false)
+      await harness.feed.loadLatest()
+      expect(harness.feed.rows.at(-1)?.info.id).toBe("msg_100")
+    } finally {
+      harness.dispose()
+    }
   })
 
   test("switching branches replaces a newer abandoned tail and skips its pending journal markers", async () => {

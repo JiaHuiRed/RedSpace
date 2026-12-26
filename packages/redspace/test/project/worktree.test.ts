@@ -75,16 +75,15 @@ const withCreatedWorktree = <A, E, R>(
     ({ info }) => removeCreatedWorktree(info.directory),
   )
 
-const git = Effect.fn("WorktreeTest.git")(function* (cwd: string, args: string[]) {
-  const service = yield* Git.Service
-  const result = yield* service.run(args, { cwd })
-  if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${result.stderr.toString("utf8")}`)
-  return result.text()
-})
-
 const gitResult = Effect.fn("WorktreeTest.gitResult")(function* (cwd: string, args: string[]) {
   const service = yield* Git.Service
-  return yield* service.run(args, { cwd })
+  return yield* service.command(args, { cwd })
+})
+
+const git = Effect.fn("WorktreeTest.git")(function* (cwd: string, args: string[]) {
+  const result = yield* gitResult(cwd, args)
+  if (result.code !== 0) throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`)
+  return result.text
 })
 
 describe("Worktree", () => {
@@ -177,7 +176,7 @@ describe("Worktree", () => {
           expect(normalizedList).toContain(normalizedDir)
 
           const branch = yield* gitResult(info.directory, ["symbolic-ref", "-q", "--short", "HEAD"])
-          expect(branch.exitCode).not.toBe(0)
+          expect(branch.code).not.toBe(0)
 
           const props = yield* Fiber.join(ready)
           expect(props.name).toBe(info.name)
@@ -237,36 +236,56 @@ describe("Worktree", () => {
   })
 
   describe("retention", () => {
+    const ignoreLocalFiles = Effect.fnUntraced(function* (...extra: string[]) {
+      const { directory } = yield* TestInstance
+      const fs = yield* AppFileSystem.Service
+      yield* fs.writeFileString(path.join(directory, ".gitignore"), [".redcode/", ...extra, ""].join("\n"))
+      yield* git(directory, ["add", ".gitignore"])
+      yield* git(directory, ["commit", "-m", "ignore local files"])
+    })
+
+    // 等待初始化写完，避免后台写入把用于保留期检查的旧 mtime 刷新。
+    const checkout = Effect.fnUntraced(function* (name: string) {
+      const svc = yield* Worktree.Service
+      const info = yield* svc.makeWorktreeInfo({ name })
+      yield* svc.createAndWait(info)
+      return info
+    })
+
+    const expireAndReap = Effect.fnUntraced(function* (clean: Worktree.Info, retained?: Worktree.Info) {
+      const fs = yield* AppFileSystem.Service
+      const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+      yield* fs.utimes(clean.directory, old, old)
+      if (retained) yield* fs.utimes(retained.directory, old, old)
+      yield* checkout("trigger")
+      yield* pollWithTimeout(
+        fs.exists(clean.directory).pipe(Effect.map((exists) => (exists ? undefined : true))),
+        `${clean.name} was never reaped`,
+      )
+      // 目录枚举顺序不定。确认另一份副本确实受到保护，而非尚未轮到它。
+      if (retained) {
+        const svc = yield* Worktree.Service
+        expect(yield* svc.removeIfSafe(retained)).toBe(false)
+        expect(yield* fs.exists(retained.directory)).toBe(true)
+      }
+    })
+
     it.instance(
       "retains ignored plans but reaps disposable caches after the retention window",
       () =>
         Effect.gen(function* () {
-          const test = yield* TestInstance
           const svc = yield* Worktree.Service
           const fs = yield* AppFileSystem.Service
-          yield* fs.writeFileString(path.join(test.directory, ".gitignore"), ".redcode/\nnode_modules/\n.turbo/\n")
-          yield* git(test.directory, ["add", ".gitignore"])
-          yield* git(test.directory, ["commit", "-m", "ignore plans and caches"])
-          const kept = yield* svc.makeWorktreeInfo({ name: "a-ignored" })
-          const cache = yield* svc.makeWorktreeInfo({ name: "z-cache" })
-          yield* svc.createAndWait(kept)
-          yield* svc.createAndWait(cache)
+          yield* ignoreLocalFiles("node_modules/", ".turbo/")
+          const kept = yield* checkout("a-ignored")
+          const cache = yield* checkout("z-cache")
           const plan = path.join(kept.directory, ".redcode/plans/unfinished.md")
           yield* fs.writeWithDirs(plan, "keep me")
           yield* fs.writeWithDirs(path.join(cache.directory, "node_modules/example/index.js"), "dependency")
           yield* fs.writeWithDirs(path.join(cache.directory, ".turbo/cache/build.log"), "cache")
           yield* fs.ensureDir(path.join(cache.directory, ".redcode/temp"))
           expect(yield* git(kept.directory, ["status", "--porcelain", "-uall"])).toBe("")
-          const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
-          yield* fs.utimes(kept.directory, old, old)
-          yield* fs.utimes(cache.directory, old, old)
-          yield* svc.createAndWait(yield* svc.makeWorktreeInfo({ name: "trigger" }))
-          yield* pollWithTimeout(
-            fs.exists(cache.directory).pipe(Effect.map((exists) => (exists ? undefined : true))),
-            "cache-only worktree was never reaped",
-          )
-          // 目录枚举没有顺序保证，另行等待这份副本完成同一检查。
-          expect(yield* svc.removeIfSafe(kept)).toBe(false)
+          yield* expireAndReap(cache, kept)
           expect(yield* fs.readFileString(plan)).toBe("keep me")
           expect((yield* svc.list()).some((entry) => entry.branch === kept.branch)).toBe(true)
           yield* svc.remove({ directory: kept.directory })
@@ -279,14 +298,13 @@ describe("Worktree", () => {
       "keeps ignored outputs and edited project templates even when Git reports a clean worktree",
       () =>
         Effect.gen(function* () {
-          const test = yield* TestInstance
+          const { directory } = yield* TestInstance
           const svc = yield* Worktree.Service
           const fs = yield* AppFileSystem.Service
-          yield* fs.writeFileString(path.join(test.directory, ".gitignore"), ".redcode/\n.redspace/\noutputs/\n")
-          yield* git(test.directory, ["add", ".gitignore"])
-          yield* git(test.directory, ["commit", "-m", "ignore local outputs"])
-          const info = yield* svc.makeWorktreeInfo({ name: "local-outputs" })
-          yield* svc.createAndWait(info)
+          // 用仓库自己的换行设置检出和查询。强制 LF 会把未改过的 CRLF 文件报告为修改。
+          yield* git(directory, ["config", "core.autocrlf", "true"])
+          yield* ignoreLocalFiles(".redspace/", "outputs/")
+          const info = yield* checkout("local-outputs")
           for (const name of [
             ".redspace/temp/result.png",
             ".redspace/plans/plan.md",
@@ -348,7 +366,7 @@ describe("Worktree", () => {
           expect(yield* fs.exists(info.directory)).toBe(false)
           expect(
             (yield* gitResult(test.directory, ["show-ref", "--verify", "--quiet", `refs/heads/${info.branch}`]))
-              .exitCode,
+              .code,
           ).toBe(1)
         }),
       { git: true },
@@ -375,28 +393,8 @@ describe("Worktree", () => {
       "reaps worktrees older than the retention window",
       () =>
         Effect.gen(function* () {
-          const test = yield* TestInstance
-          const svc = yield* Worktree.Service
-          const fs = yield* AppFileSystem.Service
-          yield* Effect.promise(() => Bun.write(path.join(test.directory, ".gitignore"), ".redcode/\n"))
-          yield* git(test.directory, ["add", ".gitignore"])
-          yield* git(test.directory, ["commit", "-m", "ignore runtime files"])
-
-          // 260917 Red 造旧目录必须用 createAndWait：create 只是把 bootstrap fork 出去就返回，
-          //   后台仍在往 worktree 里写文件，目录 mtime 随后被系统刷成"现在"——utimes 设的旧时间
-          //   当场被覆盖，reap 判定它没过期就跳过了。createAndWait 等到 bootstrap 真正落定。
-          const stale = yield* svc.makeWorktreeInfo({ name: "stale-one" })
-          yield* svc.createAndWait(stale)
-          expect(yield* fs.exists(stale.directory)).toBe(true)
-          const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
-          yield* fs.utimes(stale.directory, old, old)
-
-          yield* svc.createAndWait(yield* svc.makeWorktreeInfo({ name: "fresh-one" }))
-
-          yield* pollWithTimeout(
-            fs.exists(stale.directory).pipe(Effect.map((exists) => (exists ? undefined : (true as const)))),
-            "stale worktree was never reaped",
-          )
+          yield* ignoreLocalFiles()
+          yield* expireAndReap(yield* checkout("stale-one"))
         }),
       { git: true },
     )
@@ -420,29 +418,13 @@ describe("Worktree", () => {
       "keeps dirty worktrees out of automatic reap",
       () =>
         Effect.gen(function* () {
-          const test = yield* TestInstance
           const svc = yield* Worktree.Service
           const fs = yield* AppFileSystem.Service
-          yield* Effect.promise(() => Bun.write(path.join(test.directory, ".gitignore"), ".redcode/\n"))
-          yield* git(test.directory, ["add", ".gitignore"])
-          yield* git(test.directory, ["commit", "-m", "ignore runtime files"])
-
-          const clean = yield* svc.makeWorktreeInfo({ name: "stale-clean-signal" })
-          const dirty = yield* svc.makeWorktreeInfo({ name: "stale-dirty" })
-          yield* svc.createAndWait(clean)
-          yield* svc.createAndWait(dirty)
-          yield* Effect.promise(() => Bun.write(path.join(dirty.directory, "dirty.txt"), "keep\n"))
-
-          const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
-          yield* fs.utimes(clean.directory, old, old)
-          yield* fs.utimes(dirty.directory, old, old)
-          yield* svc.createAndWait(yield* svc.makeWorktreeInfo({ name: "fresh-dirty-signal" }))
-
-          yield* pollWithTimeout(
-            fs.exists(clean.directory).pipe(Effect.map((exists) => (exists ? undefined : (true as const)))),
-            "clean signal worktree was never reaped",
-          )
-          expect(yield* fs.exists(dirty.directory)).toBe(true)
+          yield* ignoreLocalFiles()
+          const clean = yield* checkout("stale-clean-signal")
+          const dirty = yield* checkout("stale-dirty")
+          yield* fs.writeFileString(path.join(dirty.directory, "dirty.txt"), "keep\n")
+          yield* expireAndReap(clean, dirty)
           yield* svc.remove({ directory: dirty.directory })
         }),
       { git: true },
@@ -455,35 +437,21 @@ describe("Worktree", () => {
           const test = yield* TestInstance
           const svc = yield* Worktree.Service
           const fs = yield* AppFileSystem.Service
-          yield* Effect.promise(() => Bun.write(path.join(test.directory, ".gitignore"), ".redcode/\n"))
-          yield* git(test.directory, ["add", ".gitignore"])
-          yield* git(test.directory, ["commit", "-m", "ignore runtime files"])
-
-          const clean = yield* svc.makeWorktreeInfo({ name: "stale-ref-signal" })
-          const unique = yield* svc.makeWorktreeInfo({ name: "stale-unique" })
-          yield* svc.createAndWait(clean)
-          yield* svc.createAndWait(unique)
-          yield* Effect.promise(() => Bun.write(path.join(unique.directory, "unique.txt"), "unique\n"))
+          yield* ignoreLocalFiles()
+          const clean = yield* checkout("stale-ref-signal")
+          const unique = yield* checkout("stale-unique")
+          yield* fs.writeFileString(path.join(unique.directory, "unique.txt"), "unique\n")
           yield* git(unique.directory, ["add", "unique.txt"])
           yield* git(unique.directory, ["commit", "-m", "unique worktree commit"])
 
-          const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
-          yield* fs.utimes(clean.directory, old, old)
-          yield* fs.utimes(unique.directory, old, old)
-          yield* svc.createAndWait(yield* svc.makeWorktreeInfo({ name: "fresh-ref-signal" }))
-
-          yield* pollWithTimeout(
-            fs.exists(clean.directory).pipe(Effect.map((exists) => (exists ? undefined : (true as const)))),
-            "clean ref signal worktree was never reaped",
-          )
-          expect(yield* fs.exists(unique.directory)).toBe(true)
+          yield* expireAndReap(clean, unique)
           const branch = yield* gitResult(test.directory, [
             "show-ref",
             "--verify",
             "--quiet",
             `refs/heads/${unique.branch}`,
           ])
-          expect(branch.exitCode).toBe(0)
+          expect(branch.code).toBe(0)
           yield* svc.remove({ directory: unique.directory })
         }),
       { git: true },

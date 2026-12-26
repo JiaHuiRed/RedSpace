@@ -68,6 +68,7 @@ import { SessionRevert, type RevertItem } from "./session-revert"
 import { SessionSearch } from "./session-search"
 import { SessionTurnRail } from "./session-turn-rail"
 import { markSearchPart } from "./reader-search-mark"
+import { createReadSlot } from "./reader-requests"
 import { readerWindow } from "./reader-window"
 import { createReaderTurns, loadReaderProviders } from "./reader-insights"
 import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-insights-view"
@@ -353,7 +354,7 @@ export function SessionReader(props: SessionReaderProps) {
   let stick = view?.follow ?? true
   // 上次离开时在读历史：首屏就绪后把保存的锚行放回原偏移。用户滚动或「回最新」会取消它。
   let restoreTarget = stick ? undefined : view?.anchor
-  let locating: AbortController | undefined
+  const locations = createReadSlot()
   let searchMark: ReturnType<typeof markSearchPart>
   // 桌面侧栏显式开合时，由 rail 持有回调；没有 Provider 时不注册任何观察。
   const reflow = useContext(ReaderReflow)
@@ -754,7 +755,7 @@ export function SessionReader(props: SessionReaderProps) {
     }
     const top = element.scrollTop
     if (Math.abs(top - lastTop) > 1) settledAnchor = undefined
-    if (!locating) {
+    if (!locations.active) {
       if (top < lastTop - 2) {
         // A shorter fold or a larger viewport can clamp scrollTop to a lower
         // maximum. That is still the tail, not a user scrolling into history.
@@ -804,11 +805,6 @@ export function SessionReader(props: SessionReaderProps) {
     searchMark = undefined
   }
 
-  function cancelLocate() {
-    locating?.abort()
-    locating = undefined
-  }
-
   function onReaderInput() {
     keepTailAfterSend = false
     restoreTarget = undefined
@@ -816,17 +812,25 @@ export function SessionReader(props: SessionReaderProps) {
       turnAnchor = undefined
       settledAnchor = undefined
     }
-    cancelLocate()
+    locations.abort()
   }
 
   function beginNavigation() {
-    keepTailAfterSend = false
-    turnAnchor = undefined
-    cancelLocate()
+    onReaderInput()
     clearSearchMark()
-    restoreTarget = undefined
     settledAnchor = undefined
     return ++readGeneration
+  }
+
+  function beginLocate(options?: { requested?: AbortSignal; preview?: boolean }) {
+    if (!options?.preview) beginNavigation()
+    const run = locations.begin(options?.requested)
+    return {
+      signal: run.signal,
+      finish() {
+        if (run.end()) rememberAnchor()
+      },
+    }
   }
 
   function openPart(row: HTMLElement, id: string) {
@@ -852,9 +856,8 @@ export function SessionReader(props: SessionReaderProps) {
 
   async function locateSearchHit(hit: SessionSearchHit, query: string, requested: AbortSignal) {
     if (requested.aborted || !viewport || hit.sessionID !== liveSessionID) return false
-    beginNavigation()
-    const run = (locating = new AbortController())
-    const signal = AbortSignal.any([run.signal, requested])
+    const run = beginLocate({ requested })
+    const { signal } = run
     try {
       const row = await readRow(hit.messageID, signal)
       signal.throwIfAborted()
@@ -882,10 +885,7 @@ export function SessionReader(props: SessionReaderProps) {
       refreshWindow()
       return true
     } finally {
-      if (locating === run) {
-        locating = undefined
-        rememberAnchor()
-      }
+      run.finish()
     }
   }
 
@@ -909,8 +909,7 @@ export function SessionReader(props: SessionReaderProps) {
 
   async function jumpToTurn(messageID: string) {
     if (!viewport) return false
-    beginNavigation()
-    const run = (locating = new AbortController())
+    const run = beginLocate()
     try {
       const found = await feed.loadAround(messageID, run.signal)
       if (run.signal.aborted || disposed) return
@@ -926,10 +925,7 @@ export function SessionReader(props: SessionReaderProps) {
     } catch {
       return run.signal.aborted ? undefined : false
     } finally {
-      if (locating === run) {
-        locating = undefined
-        rememberAnchor()
-      }
+      run.finish()
     }
   }
 
@@ -950,7 +946,7 @@ export function SessionReader(props: SessionReaderProps) {
   // 记下第一个可见行与它在视口里的偏移；跟随尾部时不需要锚点。
   function rememberAnchor() {
     const element = viewport
-    if (!element?.isConnected || !element.clientHeight || stick || locating) return
+    if (!element?.isConnected || !element.clientHeight || stick || locations.active) return
     if (turnAnchor) {
       if (view) view.anchor = { id: turnAnchor, offset: 0 }
       return
@@ -975,8 +971,7 @@ export function SessionReader(props: SessionReaderProps) {
   async function restoreReading(target: NonNullable<SessionViewState["anchor"]>, preview = false) {
     const element = viewport
     if (!element) return
-    if (!preview) beginNavigation()
-    const run = (locating = new AbortController())
+    const run = beginLocate({ preview })
     try {
       await nextFrame(run.signal)
       if (run.signal.aborted) return
@@ -993,10 +988,7 @@ export function SessionReader(props: SessionReaderProps) {
     } catch {
       // A missing anchor or unavailable history leaves the existing window intact.
     } finally {
-      if (locating === run) {
-        locating = undefined
-        rememberAnchor()
-      }
+      run.finish()
     }
     if (!preview && !run.signal.aborted && !disposed) await jumpLatest()
   }
@@ -1007,7 +999,7 @@ export function SessionReader(props: SessionReaderProps) {
       (active, previous) => {
         if (active === false) {
           rememberAnchor()
-          cancelLocate()
+          locations.abort()
           return
         }
         if (previous !== false || !firstReady) return
@@ -2384,7 +2376,7 @@ export function SessionReader(props: SessionReaderProps) {
             const anchor = settledAnchor
             if (
               !anchor?.node.isConnected ||
-              locating ||
+              locations.active ||
               prepending ||
               disposed ||
               props.desktop?.displayActive === false ||
@@ -2411,7 +2403,7 @@ export function SessionReader(props: SessionReaderProps) {
       disposed = true
       commandRead.abort()
       versionRead?.abort()
-      cancelLocate()
+      locations.abort()
       clearSearchMark()
       window.removeEventListener("pagehide", onPageHide)
       observer?.disconnect()
