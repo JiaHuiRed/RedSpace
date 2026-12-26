@@ -671,16 +671,15 @@
 .session-reader-compose-tools,
 .session-reader-accessories {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
 .session-reader-accessories {
   min-width: 0;
-  flex-wrap: wrap;
 }
 .session-reader-compose-tools {
   grid-area: tools;
-  flex-wrap: wrap;
   margin-block-end: 4px;
 }
 .session-reader-compose-tools .session-reader-interrupt {
@@ -698,12 +697,6 @@
   display: none;
 }
 
-[data-outer-dock] .session-reader-accessories {
-  position: absolute;
-  inset-inline-end: calc(100% + 6px);
-  inset-block-end: 0;
-  flex-direction: column;
-}
 @media (max-width: 560px) {
   .session-reader-compose-shell:has(.session-reader-accessories) .gui-v2-model-kind {
     display: none;

@@ -2368,11 +2368,8 @@ export function SessionReader(props: SessionReaderProps) {
               if (box) setRailFits(box.contentRect.width >= TURN_RAIL_MIN_WIDTH)
             }
             // Use the transcript's usable width even when the inspector or a native scrollbar takes space.
-            if (reader && main && entries.some((entry) => entry.target === element || entry.target === main)) {
+            if (reader && main && entries.some((entry) => entry.target === element)) {
               reader.style.setProperty("--session-reader-compose-width", element.clientWidth + "px")
-              const margin = element.getBoundingClientRect().left - main.getBoundingClientRect().left
-              // 36px accessory button, 6px gap and room for the focus ring.
-              reader.toggleAttribute("data-outer-dock", margin >= 44)
             }
             const width = rowList?.clientWidth ?? 0
             if (width > 0 && width !== rowListWidth) {
@@ -2402,7 +2399,6 @@ export function SessionReader(props: SessionReaderProps) {
     observer?.observe(element)
     if (split && observer) observer.observe(split)
     else if (liveSessionID) setRailFits(!split || split.clientWidth >= TURN_RAIL_MIN_WIDTH)
-    if (main) observer?.observe(main)
     if (content) observer?.observe(content)
     const onPageHide = () => {
       rememberAnchor()

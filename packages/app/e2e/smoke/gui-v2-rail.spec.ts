@@ -81,11 +81,9 @@ test("opening and closing the rail holds the editor selection, current reader an
   await expect(page.locator('[data-slot="latest"]')).toBeVisible()
   const skillBox = (await page.locator('[data-action="prompt-skills"]').boundingBox())!
   const latestBox = (await page.locator('[data-slot="latest"]').boundingBox())!
-  // The wide composer docks accessories on the left. The jump action stays above the editor.
-  const editorBox = (await editor.boundingBox())!
-  expect(skillBox.x + skillBox.width).toBeLessThanOrEqual(editorBox.x)
-  expect(skillBox.y + skillBox.height).toBeLessThanOrEqual(editorBox.y + editorBox.height)
-  expect(latestBox.y + latestBox.height).toBeLessThanOrEqual(editorBox.y)
+  const composer = (await page.locator("main .session-reader-composer").boundingBox())!
+  expect(skillBox.x + skillBox.width).toBeLessThanOrEqual(latestBox.x)
+  expect(Math.max(skillBox.y + skillBox.height, latestBox.y + latestBox.height)).toBeLessThanOrEqual(composer.y)
   expect(latestBox.y).toBeGreaterThanOrEqual((await viewport.boundingBox())!.y + (await viewport.boundingBox())!.height)
   const anchor = await viewport.evaluate((el) => {
     const base = el.getBoundingClientRect().top
