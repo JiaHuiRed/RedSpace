@@ -31,15 +31,12 @@ export function history(
   reader?: HistoryParts,
 ) {
   const active = blocks ?? ContextCompaction.list(sessionID)
-  const anchors = new Set(active.map((block) => block.anchorID))
-  const covered = new Set(active.flatMap((block) => block.sourceMessageIDs))
+  const hidden = new Set(active.flatMap((block) => block.sourceMessageIDs))
+  for (const block of active) hidden.delete(block.anchorID)
   return withHistoryReader(sessionID, reader, (history) => {
     let count = 0
     function* visible() {
-      // 261017 Red 过滤下推到分页层：被覆盖的消息连 part 都不再读（旧顺序是整页 hydrate
-      // 完再 continue，长会话每轮都要把已折叠的正文从库里捞出来再扔掉）。
-      const wanted = (info: MessageV2.Info) => !covered.has(info.id) || anchors.has(info.id)
-      for (const message of MessageV2.stream(sessionID, wanted, history, "prompt")) {
+      for (const message of MessageV2.streamUncovered(sessionID, hidden, history)) {
         if (++count > spec.maxMessages) throw new Error("Native history exceeds the configured message budget")
         yield message
       }

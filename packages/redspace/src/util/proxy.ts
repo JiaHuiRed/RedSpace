@@ -36,26 +36,27 @@ export function parseDefaultConnectionSettings(hex: string): string | undefined 
   // AUTO_DETECT（0x8，WPAD 本地解不出）都按直连处理。
   if ((bytes.readUInt32LE(8) & (PROXY_TYPE_PROXY | PROXY_TYPE_AUTO_PROXY_URL)) === 0) return undefined
   const proxyLen = bytes.readUInt32LE(12)
-  const proxy = bytes.subarray(16, 16 + proxyLen).toString("latin1")
+  const bypassOffset = 16 + proxyLen
+  if (bypassOffset > bytes.length) return undefined
+  const proxy = bytes.subarray(16, bypassOffset).toString("latin1")
   const host = proxy.match(/^[a-zA-Z0-9.-]+:\d{2,5}$/)?.[0]
-  return host ? `http://${host}` : pacProxyTarget(bytes)
+  return host ? `http://${host}` : pacProxyTarget(bytes, bypassOffset)
 }
 
 // 260902 Red PAC-only 兜底：proxyServer 字段为空时（WinINET「使用安装脚本」模式），
 // 读 blob 尾部的 file:// PAC，取第一个 PROXY host:port（本机 PAC 白名单都指向同一代理）。
 // URI 网页版 PAC 无法在本地执行 JS，返回 undefined（与 Electron 行为差异，GUI 仍可走 Chromium）。
-function pacProxyTarget(bytes: Buffer): string | undefined {
-  const proxyLen = bytes.readUInt32LE(12)
-  const bypassLen = bytes.readUInt32LE(16 + proxyLen)
-  const pacOffset = 16 + proxyLen + 4 + bypassLen + 4
+function pacProxyTarget(bytes: Buffer, bypassOffset: number): string | undefined {
+  if (bypassOffset + 4 > bytes.length) return undefined
+  const bypassLen = bytes.readUInt32LE(bypassOffset)
+  const pacOffset = bypassOffset + 4 + bypassLen + 4
   if (bytes.length < pacOffset) return undefined
   const pacLen = bytes.readUInt32LE(pacOffset - 4)
   if (bytes.length < pacOffset + pacLen) return undefined
   const pacUrl = bytes.subarray(pacOffset, pacOffset + pacLen).toString("latin1")
   if (!pacUrl.startsWith("file:///")) return undefined
   try {
-    const pacPath = decodeURIComponent(pacUrl.slice("file:///".length)).replace(/\//g, "\\")
-    const pac = readFileSync(pacPath, "utf8")
+    const pac = readFileSync(new URL(pacUrl), "utf8")
     const host = pac.match(/PROXY\s+([a-zA-Z0-9.-]+:\d{2,5})/)?.[1]
     return host ? `http://${host}` : undefined
   } catch {

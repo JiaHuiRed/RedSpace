@@ -20,8 +20,7 @@ import { dropMessageParts, dropSessionCaches } from "./session-cache"
 import { INACTIVE_MESSAGES_PER_SESSION, messageWindowHasNewerGap, messageWindowLimit } from "@/context/message-window"
 import { message as clean, sessionDiffs } from "@/utils/diffs"
 import { compareTime } from "@/utils/id"
-
-const SKIP_PARTS = new Set(["patch", "step-start", "step-finish"])
+import { appendPartDelta, partIndex, SKIP_PARTS, upsertPart } from "../message-parts"
 
 // 260801 Red GUI 每会话消息上限（仿 TUI sync.tsx:272-280 的 100 条 shift）：
 //   GUI store 无界增长，三千万 token 级长会话把全部消息+parts 常驻内存，
@@ -406,12 +405,6 @@ export function applyDirectoryEvent(input: {
             const index = messages.findIndex((m) => m.id === props.messageID)
             if (index >= 0) messages.splice(index, 1)
           }
-          const parts = draft.part[props.messageID]
-          if (parts) {
-            for (const part of parts) {
-              delete draft.part_text_accum_delta[part.id]
-            }
-          }
           delete draft.part[props.messageID]
         }),
       )
@@ -422,86 +415,31 @@ export function applyDirectoryEvent(input: {
       if (SKIP_PARTS.has(incoming.type)) break
       if (!input.store.message[incoming.sessionID]?.some((message) => message.id === incoming.messageID)) break
       const part = partForDisplay(incoming)
-      input.setStore(
-        produce((draft) => {
-          delete draft.part_text_accum_delta[part.id]
-        }),
-      )
-      const parts = input.store.part[part.messageID]
-      if (!parts) {
-        input.setStore("part", part.messageID, [part])
-        break
-      }
-      const result = Binary.search(parts, part.id, (p) => p.id)
-      if (result.found) {
-        input.setStore("part", part.messageID, result.index, reconcile(part))
-        break
-      }
-      input.setStore(
-        "part",
-        part.messageID,
-        produce((draft) => {
-          draft.splice(result.index, 0, part)
-        }),
-      )
+      if (input.store.part[part.messageID]) input.setStore("part", part.messageID, upsertPart(part))
+      else input.setStore("part", part.messageID, [part])
       break
     }
     case "message.part.removed": {
       const props = event.properties as { messageID: string; partID: string }
-      input.setStore(
-        produce((draft) => {
-          delete draft.part_text_accum_delta[props.partID]
-        }),
-      )
       const parts = input.store.part[props.messageID]
       if (!parts) break
-      const result = Binary.search(parts, props.partID, (p) => p.id)
-      if (result.found) {
-        input.setStore(
-          produce((draft) => {
-            const list = draft.part[props.messageID]
-            if (!list) return
-            const next = Binary.search(list, props.partID, (p) => p.id)
-            if (!next.found) return
-            list.splice(next.index, 1)
-            if (list.length === 0) delete draft.part[props.messageID]
-          }),
-        )
-      }
+      const index = partIndex(parts, props.partID)
+      if (index < 0) break
+      input.setStore(
+        produce((draft) => {
+          const list = draft.part[props.messageID]
+          list.splice(index, 1)
+          if (!list.length) delete draft.part[props.messageID]
+        }),
+      )
       break
     }
     case "message.part.delta": {
       const props = event.properties as { messageID: string; partID: string; field: string; delta: string }
       const parts = input.store.part[props.messageID]
       if (!parts) break
-      const result = Binary.search(parts, props.partID, (p) => p.id)
-      if (!result.found) break
-      // 261101 Red tool part 的 raw 流式增量（写长文档渐进预览）路由进 state.raw——
-      // raw 挂在 state 上，走下面的顶层字段追只会造出无主属性
-      if (props.field === "raw") {
-        input.setStore(
-          "part",
-          props.messageID,
-          produce((draft) => {
-            const part = draft[result.index]
-            if (part.type !== "tool" || part.state.status !== "pending") return
-            part.state.raw += props.delta
-          }),
-        )
-        break
-      }
-      // 260801 Red 每 delta 单次写入：TUI 对照（sync.tsx:327-343）只更新 part[field]，
-      //   readPartText(accum, part) 在 accum 缺失时 fallback part.text，双写冗余且 O(n²)
-      input.setStore(
-        "part",
-        props.messageID,
-        produce((draft) => {
-          const part = draft[result.index]
-          const field = props.field as keyof typeof part
-          const existing = part[field] as string | undefined
-          ;(part[field] as string) = (existing ?? "") + props.delta
-        }),
-      )
+      const index = partIndex(parts, props.partID)
+      if (index >= 0) input.setStore("part", props.messageID, index, appendPartDelta(props.field, props.delta))
       break
     }
     case "vcs.branch.updated": {

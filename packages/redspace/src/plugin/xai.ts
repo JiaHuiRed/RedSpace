@@ -1,9 +1,8 @@
 import type { Hooks, PluginInput } from "@redcode-ai/plugin"
 import * as Log from "@redcode-ai/core/util/log"
 import { OAUTH_DUMMY_KEY } from "../auth"
-import { createServer } from "http"
 import { InstallationVersion } from "@redcode-ai/core/installation/version"
-import { renderAuthErrorPage, renderAuthSuccessPage } from "./auth-page"
+import { createCodeCallback, generatePKCE, generateState, type PkceCodes } from "./oauth-callback"
 
 const log = Log.create({ service: "plugin.xai" })
 
@@ -36,10 +35,7 @@ const OAUTH_POLLING_SAFETY_MARGIN_MS = 3_000
 // xAI rejects redirect_uris that don't match what was registered for the
 // Grok-CLI client. The host:port pair is part of the registration, so we have
 // to bind the loopback server to this exact port.
-const OAUTH_HOST = "127.0.0.1"
-const OAUTH_PORT = 56121
-const OAUTH_REDIRECT_PATH = "/callback"
-const REDIRECT_URI = `http://${OAUTH_HOST}:${OAUTH_PORT}${OAUTH_REDIRECT_PATH}`
+const REDIRECT_URI = "http://127.0.0.1:56121/callback"
 
 // Refresh the access token a little before it actually expires so a single
 // long-running tool call doesn't have to recover from a mid-flight 401.
@@ -49,33 +45,6 @@ interface XaiAuthPluginOptions {
   authorizeUrl?: string
   tokenUrl?: string
   deviceAuthorizationUrl?: string
-}
-
-interface PkceCodes {
-  verifier: string
-  challenge: string
-}
-
-async function generatePKCE(): Promise<PkceCodes> {
-  const verifier = generateRandomString(64)
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))
-  return { verifier, challenge: base64UrlEncode(hash) }
-}
-
-function generateRandomString(length: number): string {
-  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
-  return Array.from(crypto.getRandomValues(new Uint8Array(length)))
-    .map((b) => chars[b % chars.length])
-    .join("")
-}
-
-function base64UrlEncode(buffer: ArrayBuffer): string {
-  const binary = String.fromCharCode(...new Uint8Array(buffer))
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
-}
-
-function generateState(): string {
-  return base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)).buffer)
 }
 
 // 261106 Red escapeHtml 移入 auth-page.ts 由模板内部统一执行；此处 re-export 维持既有导入面
@@ -291,177 +260,11 @@ export async function pollDeviceCodeToken(
   throw new Error("xAI device authorization timed out")
 }
 
-// 261106 Red HTML 模板抽至 auth-page.ts 与 codex.ts 共享；error 文本为普通字符串，
-// 模板内部统一转义（error_description 来自 URL 参数，不可信，不得原样进 HTML）
-const HTML_SUCCESS = renderAuthSuccessPage({ title: "RedCode - xAI Authorization Successful" })
-const HTML_ERROR = (error: string) =>
-  renderAuthErrorPage({ title: "RedCode - xAI Authorization Failed", error })
-
-// CORS allowlist for the loopback callback. The redirect_uri itself is
-// already bound to 127.0.0.1 and gated by PKCE+state, so we only accept
-// xAI's own auth origins for additional defense-in-depth on the OPTIONS
-// preflight.
-const CORS_ALLOWED_ORIGINS = new Set(["https://accounts.x.ai", "https://auth.x.ai"])
-
-interface PendingOAuth {
-  pkce: PkceCodes
-  state: string
-  resolve: (tokens: TokenResponse) => void
-  reject: (error: Error) => void
-}
-
-let oauthServer: ReturnType<typeof createServer> | undefined
-let pendingOAuth: PendingOAuth | undefined
-
-async function startOAuthServer(): Promise<{ port: number; redirectUri: string }> {
-  if (oauthServer) return { port: OAUTH_PORT, redirectUri: REDIRECT_URI }
-
-  const server = createServer((req, res) => {
-    const reqUrl = req.url || "/"
-    const url = new URL(reqUrl, `http://${OAUTH_HOST}:${OAUTH_PORT}`)
-
-    const origin = req.headers["origin"]
-    const allowOrigin = typeof origin === "string" && CORS_ALLOWED_ORIGINS.has(origin) ? origin : ""
-    if (allowOrigin) {
-      res.setHeader("Access-Control-Allow-Origin", allowOrigin)
-      res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS")
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type")
-      res.setHeader("Access-Control-Allow-Private-Network", "true")
-      res.setHeader("Vary", "Origin")
-    }
-
-    if (req.method === "OPTIONS") {
-      res.writeHead(204)
-      res.end()
-      return
-    }
-
-    if (url.pathname === OAUTH_REDIRECT_PATH) {
-      const code = url.searchParams.get("code")
-      const state = url.searchParams.get("state")
-      const error = url.searchParams.get("error")
-      const errorDescription = url.searchParams.get("error_description")
-
-      // 261106 Red state 验证必须先于一切分支，与 codex.ts 同构修复：错误回调同样来自
-      // 浏览器 URL，未验证就 reject/clear 会放行 CSRF 篡改进行中的登录。验证失败只回
-      // 错误页，不动 pendingOAuth。
-      if (!pendingOAuth || state !== pendingOAuth.state) {
-        res.writeHead(400, { "Content-Type": "text/html" })
-        res.end(HTML_ERROR("Invalid state - potential CSRF attack"))
-        return
-      }
-
-      if (error) {
-        const errorMsg = errorDescription || error
-        pendingOAuth.reject(new Error(errorMsg))
-        pendingOAuth = undefined
-        res.writeHead(200, { "Content-Type": "text/html" })
-        res.end(HTML_ERROR(errorMsg))
-        return
-      }
-
-      if (!code) {
-        const errorMsg = "Missing authorization code"
-        pendingOAuth.reject(new Error(errorMsg))
-        pendingOAuth = undefined
-        res.writeHead(400, { "Content-Type": "text/html" })
-        res.end(HTML_ERROR(errorMsg))
-        return
-      }
-
-      const current = pendingOAuth
-      pendingOAuth = undefined
-
-      exchangeCodeForTokens(code, current.pkce)
-        .then((tokens) => current.resolve(tokens))
-        .catch((err) => current.reject(err))
-
-      res.writeHead(200, { "Content-Type": "text/html" })
-      res.end(HTML_SUCCESS)
-      return
-    }
-
-    if (url.pathname === "/cancel") {
-      pendingOAuth?.reject(new Error("Login cancelled"))
-      pendingOAuth = undefined
-      res.writeHead(200)
-      res.end("Login cancelled")
-      return
-    }
-
-    res.writeHead(404)
-    res.end("Not found")
-  })
-
-  // listen() failures (e.g. EADDRINUSE because Grok-CLI is bound to the same
-  // pinned port) must clear `oauthServer` and remove our error listener,
-  // otherwise the next startOAuthServer() short-circuits on the truthy check
-  // and returns a redirect_uri pointing at nothing.
-  await new Promise<void>((resolve, reject) => {
-    const onError = (err: Error) => {
-      oauthServer = undefined
-      reject(err)
-    }
-    server.once("error", onError)
-    server.listen(OAUTH_PORT, OAUTH_HOST, () => {
-      server.removeListener("error", onError)
-      // After listen() succeeds, install a permanent log-only listener so
-      // that subsequent server errors (e.g. accept() failures, socket-level
-      // errors) don't trip Node's default "unhandled error event = throw"
-      // behavior and crash the entire redcode process. Matches the silent-
-      // swallow behavior the Codex plugin gets from its permanent
-      // `oauthServer!.on("error", reject)`.
-      server.on("error", (err) => log.warn("xai oauth server error", { error: err }))
-      log.info("xai oauth server started", { host: OAUTH_HOST, port: OAUTH_PORT })
-      resolve()
-    })
-    oauthServer = server
-  })
-
-  return { port: OAUTH_PORT, redirectUri: REDIRECT_URI }
-}
-
-function stopOAuthServer() {
-  if (oauthServer) {
-    oauthServer.close(() => log.info("xai oauth server stopped"))
-    oauthServer = undefined
-  }
-}
-
-function waitForOAuthCallback(pkce: PkceCodes, state: string): Promise<TokenResponse> {
-  // A previous in-flight authorize() that the user abandoned (or that is
-  // being superseded by a fresh attempt) still owns `pendingOAuth`. Reject
-  // it eagerly so its caller stops waiting on a state value that can never
-  // match the next callback.
-  if (pendingOAuth) {
-    pendingOAuth.reject(new Error("Superseded by a newer xAI authorize request"))
-    pendingOAuth = undefined
-  }
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(
-      () => {
-        if (pendingOAuth) {
-          pendingOAuth = undefined
-          reject(new Error("OAuth callback timeout - authorization took too long"))
-        }
-      },
-      5 * 60 * 1000,
-    )
-
-    pendingOAuth = {
-      pkce,
-      state,
-      resolve: (tokens) => {
-        clearTimeout(timeout)
-        resolve(tokens)
-      },
-      reject: (error) => {
-        clearTimeout(timeout)
-        reject(error)
-      },
-    }
-  })
-}
+const waitForOAuthCallback = createCodeCallback<TokenResponse>(
+  "xAI",
+  REDIRECT_URI,
+  new Set(["https://accounts.x.ai", "https://auth.x.ai"]),
+)
 
 interface RefreshResult {
   access: string
@@ -567,25 +370,17 @@ export async function XaiAuthPlugin(input: PluginInput, options: XaiAuthPluginOp
           label: "xAI Grok OAuth (SuperGrok Subscription)",
           type: "oauth",
           authorize: async () => {
-            await startOAuthServer()
-            const pkce = await generatePKCE()
+            const pkce = generatePKCE(48)
             const state = generateState()
             const nonce = generateState()
-            const authUrl = buildAuthorizeUrl(pkce, state, nonce, options)
-
-            const callbackPromise = waitForOAuthCallback(pkce, state)
-           // 260930 Red 用户放弃登录时 callback() 永不被调用，超时 reject 无人
-           // 消费会以 unhandledRejection 杀死整个 sidecar（同 codex 实证 crash）。
-           // 预挂空 catch 兜底；callback 内的 await 仍能收到原始 rejection。
-           callbackPromise.catch(() => {})
-
+            const { result } = await waitForOAuthCallback(state, (code) => exchangeCodeForTokens(code, pkce, options))
             return {
-              url: authUrl,
+              url: buildAuthorizeUrl(pkce, state, nonce, options),
               instructions: "Complete authorization in your browser. This window will close automatically.",
               method: "auto" as const,
               callback: async () => {
                 try {
-                  const tokens = await callbackPromise
+                  const tokens = await result
                   return {
                     type: "success" as const,
                     refresh: tokens.refresh_token,
@@ -595,8 +390,6 @@ export async function XaiAuthPlugin(input: PluginInput, options: XaiAuthPluginOp
                 } catch (err) {
                   log.error("xai oauth callback failed", { error: err })
                   return { type: "failed" as const }
-                } finally {
-                  stopOAuthServer()
                 }
               },
             }

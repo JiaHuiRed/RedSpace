@@ -358,6 +358,14 @@ describe("createSessionFeed", () => {
   })
 
   test("a warm revisit shows its cached window while taking a new watermark and rejects deltas without a fresh baseline", async () => {
+    const diff = { file: "large.ts", additions: 1, deletions: 0, patch: "x".repeat(1024 * 1024) }
+    const user: Message = {
+      ...message("ses_feed", "msg_request", "user", 0),
+      role: "user",
+      agent: "build",
+      model: { providerID: "test", modelID: "test" },
+      summary: { title: "edit", diffs: [diff] },
+    }
     const info = message("ses_feed", "msg_preview", "assistant", 1)
     const part = textPart("ses_feed", info.id, "prt_preview", "A")
     let reopened = false
@@ -369,7 +377,7 @@ describe("createSessionFeed", () => {
       changes: journal.page,
       messages: async (_query, request) => {
         if (reopened) await Promise.race([blocked, rejectOnAbort(request?.signal)])
-        return page([{ info, parts: [reopened ? { ...part, text: "ABC" } as Part : part] }])
+        return page([{ info: user, parts: [] }, { info, parts: [reopened ? { ...part, text: "ABC" } as Part : part] }])
       },
     }, options)
     let dispose: (() => void) | undefined
@@ -383,22 +391,30 @@ describe("createSessionFeed", () => {
         feed = createSessionFeed(harness.client, "/gui-v2/session-feed", "ses_feed", options)
         return unmount
       })
-      expect(feed.rows[0]?.parts[0]).toMatchObject({ text: "A" })
+      expect(feed.rows[1]?.parts[0]).toMatchObject({ text: "A" })
       expect(feed.status).toBe("loading")
       expect(feed.preview).toBe(true)
+      const preview = feed.rows[0]?.info
+      if (preview?.role !== "user") throw new Error("Expected cached user message")
+      expect(preview.summary?.title).toBe("edit")
+      expect(preview.summary?.diffs[0]).toMatchObject({ ...diff, patch: "" })
+      expect(diff.patch.length).toBe(1024 * 1024)
       await waitFor(() => harness.calls.messages.length === 2)
       expect(harness.calls.changes.at(-1)?.after).toBe("-1")
       harness.stream()!.push("/gui-v2/session-feed", partDelta(info.id, part.id, "C"))
       await flushTick()
       // The B delta happened while this reader was unmounted. Applying C to the old
       // cached A would protect an incorrect AC value from the authoritative snapshot.
-      expect(feed.rows[0]?.parts[0]).toMatchObject({ text: "A" })
+      expect(feed.rows[1]?.parts[0]).toMatchObject({ text: "A" })
       release()
       await waitFor(() => feed.status === "ready")
-      expect(feed.rows[0]?.parts[0]).toMatchObject({ text: "ABC" })
+      expect(feed.rows[1]?.parts[0]).toMatchObject({ text: "ABC" })
       expect(feed.preview).toBe(false)
+      const fresh = feed.rows[0]?.info
+      if (fresh?.role !== "user") throw new Error("Expected refreshed user message")
+      expect(fresh.summary?.diffs[0]?.patch?.length).toBe(1024 * 1024)
       harness.stream()!.push("/gui-v2/session-feed", partDelta(info.id, part.id, "D"))
-      await waitFor(() => (feed.rows[0]?.parts[0] as { text?: string })?.text === "ABCD")
+      await waitFor(() => (feed.rows[1]?.parts[0] as { text?: string })?.text === "ABCD")
     } finally {
       release()
       dispose?.()

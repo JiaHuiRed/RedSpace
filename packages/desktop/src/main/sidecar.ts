@@ -1,21 +1,11 @@
+import { useEnvProxy, useSystemCertificates } from "./network-env"
 import { computerSupported, installComputerChannel, type ComputerEvent, type ComputerRequest } from "./computer-channel"
 import { profileName, setBundledResources } from "@redcode-ai/core/profile"
 import { drizzle } from "drizzle-orm/node-sqlite/driver"
 import * as module from "node:module"
-import * as http from "node:http"
-import * as tls from "node:tls"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-
-type NodeHttpWithEnvProxy = typeof http & {
-  setGlobalProxyFromEnv: () => void
-}
-
-type NodeTlsWithSystemCertificates = typeof tls & {
-  getCACertificates: (type: "default" | "system") => string[]
-  setDefaultCACertificates: (certificates: string[]) => void
-}
 
 type StartCommand = {
   type: "start"
@@ -211,9 +201,8 @@ async function start(command: StartCommand) {
   const mark = (label: string) => console.error(`[sidecar-timing] ${label}: ${Math.round(performance.now() - t0)}ms`)
   try {
     prepareSidecarEnv(command.password, command.userDataPath)
-    ensureLoopbackNoProxy()
-    useSystemCertificates()
-    useEnvProxy()
+    useSystemCertificates(console)
+    useEnvProxy(console)
     enableCompileCache(command.userDataPath)
     const { Database, JsonMigration, Log, Server, installDesktopProxy, startDesktopDreams, installComputerUse } = await import("virtual:redcode-server")
     if (process.platform === "win32" && !["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"]
@@ -300,45 +289,6 @@ function prepareSidecarEnv(password: string, userDataPath: string) {
     REDCODE_SERVER_PASSWORD: password,
     XDG_STATE_HOME: process.env.XDG_STATE_HOME ?? userDataPath,
   })
-}
-
-function ensureLoopbackNoProxy() {
-  const loopback = ["127.0.0.1", "localhost", "::1"]
-  const upsert = (key: string) => {
-    const items = (process.env[key] ?? "")
-      .split(",")
-      .map((value: string) => value.trim())
-      .filter((value: string) => Boolean(value))
-
-    for (const host of loopback) {
-      if (items.some((value: string) => value.toLowerCase() === host)) continue
-      items.push(host)
-    }
-
-    process.env[key] = items.join(",")
-  }
-
-  upsert("NO_PROXY")
-  upsert("no_proxy")
-}
-
-function useSystemCertificates() {
-  try {
-    const nodeTls = tls as NodeTlsWithSystemCertificates
-    nodeTls.setDefaultCACertificates([
-      ...new Set([...nodeTls.getCACertificates("default"), ...nodeTls.getCACertificates("system")]),
-    ])
-  } catch (error) {
-    console.warn("failed to load system certificates", error)
-  }
-}
-
-function useEnvProxy() {
-  try {
-    ;(http as NodeHttpWithEnvProxy).setGlobalProxyFromEnv()
-  } catch (error) {
-    console.warn("failed to load proxy environment", error)
-  }
 }
 
 function parseCommand(value: unknown): SidecarCommand | undefined {

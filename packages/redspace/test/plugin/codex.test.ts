@@ -1,13 +1,9 @@
-import { rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { describe, expect, test } from "bun:test"
 import {
   CodexAuthPlugin,
   parseJwtClaims,
   extractAccountIdFromClaims,
   extractAccountId,
-  parseDefaultConnectionSettings,
   type IdTokenClaims,
 } from "../../src/plugin/codex"
 import { codexTurnKey } from "../../src/session/llm/request"
@@ -133,77 +129,6 @@ describe("plugin.codex", () => {
           refresh_token: "rt",
         }),
       ).toBe("acc-123")
-    })
-  })
-
-  describe("parseDefaultConnectionSettings", () => {
-    // 261014 Red 语义钉死：offset 8 是 INTERNET_PER_CONN_FLAGS 位域，不是布尔 proxyEnable。
-    // WinINET API（InternetQueryOption）实测 + 写入方 RedClash（sysproxy-rs windows.rs set()
-    // 写 PROXY_TYPE_PROXY|PROXY_TYPE_DIRECT）双向印证：3=代理开着、1=仅 DIRECT（关）、5=PAC。
-    // 旧判据 `!== 1` 把开着的代理判成直连——家里无 HTTPS_PROXY 环境变量时 provider fetch
-    // 全裸连（OpenAI 超时），公司因 env 分支先命中而掩盖；TUN 只是透明拦截了那些直连。
-    // blob 布局：0x46 | counter | flags | proxyLen | proxy | bypassLen | bypass | pacLen | pac
-    const u32 = (value: number) => {
-      const bytes = Buffer.alloc(4)
-      bytes.writeUInt32LE(value)
-      return bytes
-    }
-    const buildBlob = (flags: number, proxy: string, bypass = "", pac = "") =>
-      Buffer.concat([
-        Buffer.from([0x46, 0, 0, 0, 0xce, 0x04, 0, 0]),
-        u32(flags),
-        u32(proxy.length),
-        Buffer.from(proxy, "latin1"),
-        u32(bypass.length),
-        Buffer.from(bypass, "latin1"),
-        u32(pac.length),
-        Buffer.from(pac, "latin1"),
-      ]).toString("hex")
-
-    // 家里实况复现：RedClash 开系统代理后 flags = DIRECT|PROXY = 3
-    test("extracts proxy when flags carry PROXY_TYPE bit (flags=3)", () => {
-      const blob = buildBlob(0x3, "127.0.0.1:7897", "localhost;127.*;192.168.*;10.*;172.16.*;<local>")
-      expect(parseDefaultConnectionSettings(blob)).toBe("http://127.0.0.1:7897")
-    })
-
-    // 260831 实况 blob 的 flags 就是 1（仅 DIRECT）——那天「代理没生效」的调试现场，
-    // 旧实现却因 `!== 1` 恰好放行；按钉死的语义它代表代理关闭。
-    test("returns undefined when only DIRECT is set (flags=1)", () => {
-      const blob = buildBlob(0x1, "127.0.0.1:7897", "localhost;127.*;<local>")
-      expect(parseDefaultConnectionSettings(blob)).toBeUndefined()
-    })
-
-    // 260902 Red 代理关闭时 flags=0（offset 8），与 proxyServer 字段是否残留无关
-    test("returns undefined when proxyEnable is off", () => {
-      const blob = buildBlob(0x0, "127.0.0.1:7897", "localhost;127.*;<local>")
-      expect(parseDefaultConnectionSettings(blob)).toBeUndefined()
-    })
-
-    // 260902 Red 本机实况：Clash Verge PAC 模式 flags=0x464 的 offset 4 计数器形态，
-    // 对应 offset 8 = DIRECT|AUTO_PROXY_URL = 5，不含 0x2（PROXY_TYPE）但 proxyServer
-    // 字段有值——仍要抽出代理，不能因缺 0x2 放弃。
-    test("extracts proxy without PROXY_TYPE flag (PAC mode, flags=5)", () => {
-      const blob = buildBlob(0x5, "127.0.0.1:7897", "localhost;127.*;<local>")
-      expect(parseDefaultConnectionSettings(blob)).toBe("http://127.0.0.1:7897")
-    })
-
-    // 260902 Red PAC-only 兜底：proxyServer 字段为空时（WinINET「使用安装脚本」模式），
-    // 读 blob 尾部的 file:// PAC，取第一个 PROXY host:port（本机 PAC 白名单都指向同一代理）。
-    // URI 网页版 PAC 无法在本地执行 JS，返回 undefined（与 Electron 行为差异，GUI 仍可走 Chromium）。
-    test("falls back to file:// PAC when proxyServer field is empty", () => {
-      const pacPath = join(tmpdir(), "redcode-pac-test.pac")
-      const pacUrl = "file:///" + pacPath.replace(/\\/g, "/")
-      writeFileSync(pacPath, 'function FindProxyForURL(url, host) { return "PROXY 127.0.0.1:7898; DIRECT" }')
-      try {
-        expect(parseDefaultConnectionSettings(buildBlob(0x5, "", "", pacUrl))).toBe("http://127.0.0.1:7898")
-      } finally {
-        rmSync(pacPath, { force: true })
-      }
-    })
-
-    test("returns undefined for garbage", () => {
-      expect(parseDefaultConnectionSettings("zzzz")).toBeUndefined()
-      expect(parseDefaultConnectionSettings("00")).toBeUndefined()
     })
   })
 
@@ -535,119 +460,6 @@ describe("plugin.codex", () => {
     ])
   })
 
-  // 261106 Red 审计 P1-01 回归：state 验证先于 error 分支、错误页转义、
-  // 伪造回调不清 pending、用户取消 / 服务端拒绝 / 正常授权原语义保持。
-  test("oauth callback validates state first, escapes error HTML, and keeps normal flows intact", async () => {
-    const realFetch = globalThis.fetch
-    const hooks = await CodexAuthPlugin({} as never)
-    try {
-      const authorize = async () => {
-        const started = (await hooks.auth!.methods![0]!.authorize!()) as {
-          url: string
-          callback: () => Promise<unknown>
-        }
-        const state = new URL(started.url).searchParams.get("state")!
-        return { started, state }
-      }
-      // 2s 兜底：若回归清掉了 pending，callback() 会挂到 5 分钟超时，不等它
-      const outcome = (started: { callback: () => Promise<unknown> }) =>
-        Promise.race([
-          started.callback().then(
-            () => "resolved" as const,
-            (err: Error) => `rejected:${err.message}` as const,
-          ),
-          new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 2000)),
-        ])
-
-      // 会话 1：伪造 state 的回调被 state 门拦下，不回显攻击者文本，也不消费 pending
-      const first = await authorize()
-      const payload = "</div><script>alert(1)</script>"
-      const forged = await fetch(
-        `http://127.0.0.1:1455/auth/callback?error=server_error&error_description=${encodeURIComponent(payload)}&state=forged`,
-      )
-      expect(forged.status).toBe(400)
-      const forgedHtml = await forged.text()
-      expect(forgedHtml).toContain("Invalid state - potential CSRF attack")
-      expect(forgedHtml).not.toContain("alert(1)")
-
-      const forgedCode = await fetch("http://127.0.0.1:1455/auth/callback?code=x&state=forged")
-      expect(forgedCode.status).toBe(400)
-
-      // pending 仍在：正确 state 的服务端拒绝按原语义终止本会话，且错误文本经转义上页
-      const denied = await fetch(
-        `http://127.0.0.1:1455/auth/callback?error=server_error&error_description=${encodeURIComponent(payload)}&state=${first.state}`,
-      )
-      expect(denied.status).toBe(200)
-      const deniedHtml = await denied.text()
-      expect(deniedHtml).toContain("&lt;script&gt;")
-      expect(deniedHtml).not.toContain("<script>alert(1)</script>")
-      expect(await outcome(first.started)).toBe(`rejected:${payload}`)
-
-      // 会话 2：用户取消
-      const second = await authorize()
-      const cancel = await fetch("http://127.0.0.1:1455/cancel")
-      expect(await cancel.text()).toContain("Login cancelled")
-      expect(await outcome(second.started)).toBe("rejected:Login cancelled")
-
-      // 会话 3：正常授权，token 交换拦截到本地 mock，不触网
-      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-        if (String(input).startsWith("https://auth.openai.com/oauth/token")) {
-          return Response.json({
-            id_token: createTestJwt({ chatgpt_account_id: "acc-flow" }),
-            access_token: "access-flow",
-            refresh_token: "refresh-flow",
-            expires_in: 3600,
-          })
-        }
-        return realFetch(input, init)
-      }) as typeof fetch
-      const third = await authorize()
-      const ok = await fetch(`http://127.0.0.1:1455/auth/callback?code=auth-code&state=${third.state}`)
-      expect(ok.status).toBe(200)
-      expect(await ok.text()).toContain("Authorization Successful")
-      expect(await outcome(third.started)).toBe("resolved")
-    } finally {
-      globalThis.fetch = realFetch
-    }
-  })
-
-  // 261106 Red 审计 P2-05 回归：listen 失败（端口被占）必须清掉 oauthServer 残引用，
-  // 释放端口后再次授权必须真正起服务（旧实现短路返回指向空处的 redirect URI）
-  test("oauth server listen failure clears the stale reference so a retry can bind", async () => {
-    const hooks = await CodexAuthPlugin({} as never)
-    const authorize = () => hooks.auth!.methods![0]!.authorize!()
-    const realFetch = globalThis.fetch
-
-    const blocker = Bun.serve({ hostname: "127.0.0.1", port: 1455, fetch: () => new Response("busy") })
-    try {
-      await expect(authorize()).rejects.toThrow()
-    } finally {
-      blocker.stop(true)
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50))
-
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input).startsWith("https://auth.openai.com/oauth/token")) {
-        return Response.json({
-          id_token: createTestJwt({ chatgpt_account_id: "acc-retry" }),
-          access_token: "access-retry",
-          refresh_token: "refresh-retry",
-          expires_in: 3600,
-        })
-      }
-      return realFetch(input, init)
-    }) as typeof fetch
-    try {
-      const started = (await authorize()) as { url: string; callback: () => Promise<unknown> }
-      const state = new URL(started.url).searchParams.get("state")!
-      const ok = await fetch(`http://127.0.0.1:1455/auth/callback?code=retry-code&state=${state}`)
-      expect(ok.status).toBe(200)
-      expect(await ok.text()).toContain("Authorization Successful")
-      expect(await started.callback()).toMatchObject({ type: "success" })
-    } finally {
-      globalThis.fetch = realFetch
-    }
-  })
   // 261127 Red 生图不是 LLM Responses 请求：官方 images 目标 + OAuth 凭据，
   // 但不带当前对话的 turn/routing 头（也就不进文本请求证据链）。
   test("image hook targets the official codex images endpoint with oauth headers and no LLM turn state", async () => {

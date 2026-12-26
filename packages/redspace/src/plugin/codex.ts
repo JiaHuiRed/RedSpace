@@ -8,10 +8,9 @@ import { gptAtLeast } from "../provider/gpt-version"
 import { requestImage } from "../provider/image-wire"
 import os from "os"
 import { setTimeout as sleep } from "node:timers/promises"
-import { createServer } from "http"
 import { fetchWithProxy } from "../util/proxy"
 import { RequestEvidence } from "../session/request-evidence"
-import { renderAuthErrorPage, renderAuthSuccessPage } from "./auth-page"
+import { createCodeCallback, generatePKCE, generateState, type PkceCodes } from "./oauth-callback"
 export { parseDefaultConnectionSettings } from "../util/proxy"
 
 const log = Log.create({ service: "plugin.codex" })
@@ -26,7 +25,7 @@ const CODEX_IMAGE_BASE_URL = "https://chatgpt.com/backend-api/codex"
 // 261127 Red 官方 CLI 常量与订阅后端实测一致：gpt-image-2。不要写已退役的 gpt-image-1，
 // 它只是公开 API 的旧模型名，不能冒充已验证的订阅默认值。
 const CODEX_IMAGE_DEFAULT_MODEL = "gpt-image-2"
-const OAUTH_PORT = 1455
+const REDIRECT_URI = "http://localhost:1455/auth/callback"
 const OAUTH_POLLING_SAFETY_MARGIN_MS = 3000
 // 260831 cc ChatGPT 订阅认证下后端接受的型号。**实测得来，不是推的**：
 // `GET /backend-api/codex/models?client_version=…` 返回当前账号的权威名单，Plus 档曾是
@@ -51,37 +50,6 @@ function isModelAllowed(apiId: string): boolean {
 // 只存 turn 内第一个响应的 token，后续响应不覆盖。上限兜底防久驻进程累积。
 const TURN_STATE_MAX = 512
 const turnStates = new Map<string, string>()
-interface PkceCodes {
-  verifier: string
-  challenge: string
-}
-
-async function generatePKCE(): Promise<PkceCodes> {
-  const verifier = generateRandomString(43)
-  const encoder = new TextEncoder()
-  const data = encoder.encode(verifier)
-  const hash = await crypto.subtle.digest("SHA-256", data)
-  const challenge = base64UrlEncode(hash)
-  return { verifier, challenge }
-}
-
-function generateRandomString(length: number): string {
-  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
-  const bytes = crypto.getRandomValues(new Uint8Array(length))
-  return Array.from(bytes)
-    .map((b) => chars[b % chars.length])
-    .join("")
-}
-
-function base64UrlEncode(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer)
-  const binary = String.fromCharCode(...bytes)
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
-}
-
-function generateState(): string {
-  return base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)).buffer)
-}
 
 export interface IdTokenClaims {
   chatgpt_account_id?: string
@@ -123,11 +91,11 @@ export function extractAccountId(tokens: TokenResponse): string | undefined {
   return undefined
 }
 
-function buildAuthorizeUrl(redirectUri: string, pkce: PkceCodes, state: string): string {
+function buildAuthorizeUrl(issuer: string, pkce: PkceCodes, state: string): string {
   const params = new URLSearchParams({
     response_type: "code",
     client_id: CLIENT_ID,
-    redirect_uri: redirectUri,
+    redirect_uri: REDIRECT_URI,
     scope: "openid profile email offline_access",
     code_challenge: pkce.challenge,
     code_challenge_method: "S256",
@@ -136,7 +104,7 @@ function buildAuthorizeUrl(redirectUri: string, pkce: PkceCodes, state: string):
     state,
     originator: "redcode",
   })
-  return `${ISSUER}/oauth/authorize?${params.toString()}`
+  return `${issuer}/oauth/authorize?${params.toString()}`
 }
 
 interface TokenResponse {
@@ -153,8 +121,8 @@ interface CodexAuthPluginOptions {
   codexImageBaseURL?: string
 }
 
-async function exchangeCodeForTokens(code: string, redirectUri: string, pkce: PkceCodes): Promise<TokenResponse> {
-  const response = await fetchWithProxy(`${ISSUER}/oauth/token`, {
+async function exchangeCodeForTokens(issuer: string, code: string, verifier: string, redirectUri: string) {
+  const response = await fetchWithProxy(`${issuer}/oauth/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -162,13 +130,20 @@ async function exchangeCodeForTokens(code: string, redirectUri: string, pkce: Pk
       code,
       redirect_uri: redirectUri,
       client_id: CLIENT_ID,
-      code_verifier: pkce.verifier,
+      code_verifier: verifier,
     }).toString(),
   })
   if (!response.ok) {
     throw new Error(`Token exchange failed: ${response.status}`)
   }
-  return response.json()
+  const tokens: TokenResponse = await response.json()
+  return {
+    type: "success" as const,
+    refresh: tokens.refresh_token,
+    access: tokens.access_token,
+    expires: Date.now() + (tokens.expires_in ?? 3600) * 1000,
+    accountId: extractAccountId(tokens),
+  }
 }
 
 async function refreshAccessToken(refreshToken: string, issuer = ISSUER): Promise<TokenResponse> {
@@ -270,144 +245,7 @@ async function prepareOAuthRequest(
   return { headers, accountId: authWithAccount.accountId, oauth: true as const }
 }
 
-// 261106 Red HTML 模板抽至 auth-page.ts 与 xai.ts 共享；error 文本为普通字符串，
-// 模板内部统一转义（error_description 来自 URL 参数，不可信，不得原样进 HTML）
-const HTML_SUCCESS = renderAuthSuccessPage({ title: "RedCode - Codex Authorization Successful" })
-const HTML_ERROR = (error: string) =>
-  renderAuthErrorPage({ title: "RedCode - Codex Authorization Failed", error })
-
-interface PendingOAuth {
-  pkce: PkceCodes
-  state: string
-  resolve: (tokens: TokenResponse) => void
-  reject: (error: Error) => void
-}
-
-let oauthServer: ReturnType<typeof createServer> | undefined
-let pendingOAuth: PendingOAuth | undefined
-
-async function startOAuthServer(): Promise<{ port: number; redirectUri: string }> {
-  if (oauthServer) {
-    return { port: OAUTH_PORT, redirectUri: `http://localhost:${OAUTH_PORT}/auth/callback` }
-  }
-
-  oauthServer = createServer((req, res) => {
-    const url = new URL(req.url || "/", `http://localhost:${OAUTH_PORT}`)
-
-    if (url.pathname === "/auth/callback") {
-      const code = url.searchParams.get("code")
-      const state = url.searchParams.get("state")
-      const error = url.searchParams.get("error")
-      const errorDescription = url.searchParams.get("error_description")
-
-      // 261106 Red state 验证必须先于一切分支：错误回调同样来自浏览器 URL，未验证就
-      // reject/clear 会放行 CSRF 篡改进行中的登录。验证失败只回错误页，不动 pendingOAuth。
-      if (!pendingOAuth || state !== pendingOAuth.state) {
-        res.writeHead(400, { "Content-Type": "text/html" })
-        res.end(HTML_ERROR("Invalid state - potential CSRF attack"))
-        return
-      }
-
-      if (error) {
-        const errorMsg = errorDescription || error
-        pendingOAuth.reject(new Error(errorMsg))
-        pendingOAuth = undefined
-        res.writeHead(200, { "Content-Type": "text/html" })
-        res.end(HTML_ERROR(errorMsg))
-        return
-      }
-
-      if (!code) {
-        const errorMsg = "Missing authorization code"
-        pendingOAuth.reject(new Error(errorMsg))
-        pendingOAuth = undefined
-        res.writeHead(400, { "Content-Type": "text/html" })
-        res.end(HTML_ERROR(errorMsg))
-        return
-      }
-
-      const current = pendingOAuth
-      pendingOAuth = undefined
-
-      exchangeCodeForTokens(code, `http://localhost:${OAUTH_PORT}/auth/callback`, current.pkce)
-        .then((tokens) => current.resolve(tokens))
-        .catch((err) => current.reject(err))
-
-      res.writeHead(200, { "Content-Type": "text/html" })
-      res.end(HTML_SUCCESS)
-      return
-    }
-
-    if (url.pathname === "/cancel") {
-      pendingOAuth?.reject(new Error("Login cancelled"))
-      pendingOAuth = undefined
-      res.writeHead(200)
-      res.end("Login cancelled")
-      return
-    }
-
-    res.writeHead(404)
-    res.end("Not found")
-  })
-
-  await new Promise<void>((resolve, reject) => {
-    // 261106 Red 显式绑 loopback：不指定 host 会监听全部网络接口，局域网内其他机器
-    // 也能打到本机 OAuth 回调端口。redirect_uri 仍是 localhost（上游注册如此）。
-    // 261106 Red 审计 P2-05：listen 失败（如端口被占）必须清掉 oauthServer 残引用，
-    // 否则下次 startOAuthServer 开头短路，返回指向空处的 redirect URI（对齐 xai
-    // 同款生命周期）。listen 成功后换 log-only 监听，accept/socket 错误不走
-    // Node 默认的 throw 杀进程。
-    const onError = (err: Error) => {
-      oauthServer = undefined
-      reject(err)
-    }
-    oauthServer!.once("error", onError)
-    oauthServer!.listen(OAUTH_PORT, "127.0.0.1", () => {
-      oauthServer!.removeListener("error", onError)
-      oauthServer!.on("error", (err) => log.warn("codex oauth server error", { error: err }))
-      log.info("codex oauth server started", { port: OAUTH_PORT })
-      resolve()
-    })
-  })
-
-  return { port: OAUTH_PORT, redirectUri: `http://localhost:${OAUTH_PORT}/auth/callback` }
-}
-
-function stopOAuthServer() {
-  if (oauthServer) {
-    oauthServer.close(() => {
-      log.info("codex oauth server stopped")
-    })
-    oauthServer = undefined
-  }
-}
-
-function waitForOAuthCallback(pkce: PkceCodes, state: string): Promise<TokenResponse> {
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(
-      () => {
-        if (pendingOAuth) {
-          pendingOAuth = undefined
-          reject(new Error("OAuth callback timeout - authorization took too long"))
-        }
-      },
-      5 * 60 * 1000,
-    ) // 5 minute timeout
-
-    pendingOAuth = {
-      pkce,
-      state,
-      resolve: (tokens) => {
-        clearTimeout(timeout)
-        resolve(tokens)
-      },
-      reject: (error) => {
-        clearTimeout(timeout)
-        reject(error)
-      },
-    }
-  })
-}
+const waitForOAuthCallback = createCodeCallback<Awaited<ReturnType<typeof exchangeCodeForTokens>>>("Codex", REDIRECT_URI)
 
 // 261013 Red 对齐官方 client.rs 的 model/tier 路由提示；只读最终请求，不改正文。
 function codexRoutingHint(body: BodyInit | null | undefined, decoded?: unknown): string | undefined {
@@ -611,34 +449,16 @@ export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPlug
           label: "ChatGPT Pro/Plus (browser)",
           type: "oauth",
           authorize: async () => {
-            const { redirectUri } = await startOAuthServer()
-            const pkce = await generatePKCE()
+            const pkce = generatePKCE(32)
             const state = generateState()
-            const authUrl = buildAuthorizeUrl(redirectUri, pkce, state)
-
-            const callbackPromise = waitForOAuthCallback(pkce, state)
-           // 260930 Red 用户放弃登录时 callback() 永不被调用，5 分钟超时的
-           // reject 无人消费会以 unhandledRejection 杀死整个 sidecar（实证
-           // crash）。预挂空 catch 兜底；callback 内的 await 仍能收到原始
-           // rejection。
-           callbackPromise.catch(() => {})
-
+            const { result } = await waitForOAuthCallback(state, (code) =>
+              exchangeCodeForTokens(issuer, code, pkce.verifier, REDIRECT_URI),
+            )
             return {
-              url: authUrl,
+              url: buildAuthorizeUrl(issuer, pkce, state),
               instructions: "Complete authorization in your browser. This window will close automatically.",
               method: "auto" as const,
-              callback: async () => {
-                const tokens = await callbackPromise
-                stopOAuthServer()
-                const accountId = extractAccountId(tokens)
-                return {
-                  type: "success" as const,
-                  refresh: tokens.refresh_token,
-                  access: tokens.access_token,
-                  expires: Date.now() + (tokens.expires_in ?? 3600) * 1000,
-                  accountId,
-                }
-              },
+              callback: () => result,
             }
           },
         },
@@ -646,7 +466,7 @@ export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPlug
           label: "ChatGPT Pro/Plus (headless)",
           type: "oauth",
           authorize: async () => {
-            const deviceResponse = await fetchWithProxy(`${ISSUER}/api/accounts/deviceauth/usercode`, {
+            const deviceResponse = await fetchWithProxy(`${issuer}/api/accounts/deviceauth/usercode`, {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
@@ -665,12 +485,12 @@ export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPlug
             const interval = Math.max(parseInt(deviceData.interval) || 5, 1) * 1000
 
             return {
-              url: `${ISSUER}/codex/device`,
+              url: `${issuer}/codex/device`,
               instructions: `Enter code: ${deviceData.user_code}`,
               method: "auto" as const,
               async callback() {
                 while (true) {
-                  const response = await fetchWithProxy(`${ISSUER}/api/accounts/deviceauth/token`, {
+                  const response = await fetchWithProxy(`${issuer}/api/accounts/deviceauth/token`, {
                     method: "POST",
                     headers: {
                       "Content-Type": "application/json",
@@ -688,31 +508,12 @@ export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPlug
                       code_verifier: string
                     }
 
-                    const tokenResponse = await fetchWithProxy(`${ISSUER}/oauth/token`, {
-                      method: "POST",
-                      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-                      body: new URLSearchParams({
-                        grant_type: "authorization_code",
-                        code: data.authorization_code,
-                        redirect_uri: `${ISSUER}/deviceauth/callback`,
-                        client_id: CLIENT_ID,
-                        code_verifier: data.code_verifier,
-                      }).toString(),
-                    })
-
-                    if (!tokenResponse.ok) {
-                      throw new Error(`Token exchange failed: ${tokenResponse.status}`)
-                    }
-
-                    const tokens: TokenResponse = await tokenResponse.json()
-
-                    return {
-                      type: "success" as const,
-                      refresh: tokens.refresh_token,
-                      access: tokens.access_token,
-                      expires: Date.now() + (tokens.expires_in ?? 3600) * 1000,
-                      accountId: extractAccountId(tokens),
-                    }
+                    return exchangeCodeForTokens(
+                      issuer,
+                      data.authorization_code,
+                      data.code_verifier,
+                      `${issuer}/deviceauth/callback`,
+                    )
                   }
 
                   if (response.status !== 403 && response.status !== 404) {
