@@ -1,7 +1,7 @@
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import { formatKeybind, matchKeybind, parseKeybind, type Keybind } from "@/context/command"
 import type { useSettings } from "@/context/settings"
-import { createSignal } from "solid-js"
+import { createSignal, onCleanup } from "solid-js"
 
 const mac = typeof navigator === "object" && /(Mac|iPod|iPhone|iPad)/.test(navigator.platform)
 
@@ -16,7 +16,9 @@ export const terminalShortcut = {
   defaultKey: "ctrl+`",
 } as const
 export const attachShortcut = { id: "file.attach", label: "settings.keys.attach", defaultKey: "mod+u" } as const
-export const workspaceShortcuts = [searchShortcut, terminalShortcut, attachShortcut] as const
+export const computerShortcut = { id: "v2.computer.open", label: "settings.keys.computer", defaultKey: "mod+shift+u" } as const
+export const voiceShortcut = { id: "v2.voice.toggle", label: "settings.keys.voice", defaultKey: "mod+shift+m" } as const
+export const workspaceShortcuts = [searchShortcut, terminalShortcut, attachShortcut, computerShortcut, voiceShortcut] as const
 
 export const sendShortcutID = "v2.prompt.send"
 
@@ -63,7 +65,14 @@ function override(id: string) {
 
 export function workspaceBinding(shortcut: Shortcut) {
   const value = override(shortcut.id)
-  return typeof value === "string" && isWorkspaceBinding(value) ? value : shortcut.defaultKey
+  if (typeof value === "string" && isWorkspaceBinding(value)) return value
+  // A previously customized key must not start the microphone or open a new panel on upgrade.
+  if (shortcut === voiceShortcut || shortcut === computerShortcut) {
+    const [key] = parseKeybind(shortcut.defaultKey)
+    if (key && workspaceShortcuts.some((item) => parseKeybind(override(item.id) ?? "").some((k) => sameKey(k, key))))
+      return "none"
+  }
+  return shortcut.defaultKey
 }
 
 export function workspaceBindingConflict(shortcut: Shortcut, value: string) {
@@ -102,6 +111,22 @@ export function matchesWorkspaceShortcut(shortcut: Shortcut, event: KeyboardEven
 }
 
 export { formatKeybind as shortcutLabel }
+
+export function bindAccessoryShortcut(button: HTMLButtonElement, shortcut: Shortcut) {
+  const keydown = (event: KeyboardEvent) => {
+    if (button.disabled || !button.isConnected || !matchesWorkspaceShortcut(shortcut, event)) return
+    if (button.closest("[inert], [hidden]") || !button.getClientRects().length) return
+    event.preventDefault()
+    button.click()
+  }
+  window.addEventListener("keydown", keydown)
+  onCleanup(() => window.removeEventListener("keydown", keydown))
+}
+
+export function shortcutTooltip(label: string, shortcut: Shortcut) {
+  const key = formatKeybind(workspaceBinding(shortcut))
+  return key ? `${label} · ${key}` : label
+}
 
 export function shortcutAria(value: string) {
   const names: Record<string, string> = { comma: ",", space: "Space", plus: "Plus", enter: "Enter" }

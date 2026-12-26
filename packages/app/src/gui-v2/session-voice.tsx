@@ -2,6 +2,7 @@ import { createEffect, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { VoiceBridge, VoicePhase, VoiceResult } from "./desktop-bridge"
 import { guiV2Locale } from "./strings"
+import { bindAccessoryShortcut, shortcutAria, shortcutTooltip, voiceShortcut, workspaceBinding } from "./workspace-shortcuts"
 import "./session-voice.css"
 
 const zh = guiV2Locale === "zh"
@@ -173,7 +174,9 @@ export function createSessionVoice(input: {
         type="button"
         class="reader-accessory-button"
         data-action="voice"
-        data-v2-tooltip={label()}
+        ref={(button) => bindAccessoryShortcut(button, voiceShortcut)}
+        aria-keyshortcuts={shortcutAria(workspaceBinding(voiceShortcut))}
+        data-v2-tooltip={shortcutTooltip(label(), voiceShortcut)}
         aria-label={label()}
         aria-pressed={ui.phase === "recording"}
         disabled={ui.phase !== "recording" && (active() || input.blocked())}

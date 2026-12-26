@@ -25,6 +25,7 @@ import {
 import { createStore } from "solid-js/store"
 import { Portal } from "solid-js/web"
 import { guiV2Locale } from "./strings"
+import { bindAccessoryShortcut, computerShortcut, shortcutAria, shortcutTooltip, workspaceBinding } from "./workspace-shortcuts"
 import "./computer-use.css"
 
 const copy = {
@@ -337,7 +338,9 @@ export function ComputerAccessory(props: { sessionID: string; agent?: string; or
             type="button"
             class="reader-accessory-button"
             data-action="computer-use"
-            data-v2-tooltip={copy.title}
+            ref={(button) => bindAccessoryShortcut(button, computerShortcut)}
+            aria-keyshortcuts={shortcutAria(workspaceBinding(computerShortcut))}
+            data-v2-tooltip={shortcutTooltip(copy.title, computerShortcut)}
             aria-label={copy.title}
             aria-haspopup="dialog"
             aria-expanded={computer.ui.panel === props.sessionID}
@@ -373,13 +376,15 @@ function ActiveAccessory(props: { computer: Computer }) {
             <button
               type="button"
               data-action="computer-manage"
+              ref={(button) => bindAccessoryShortcut(button, computerShortcut)}
+              aria-keyshortcuts={shortcutAria(workspaceBinding(computerShortcut))}
               aria-label={[copy.manage, active() ? names[c.state().mode ?? "plan"] : copy.paused, c.state().label].join(
                 " · ",
               )}
               aria-expanded={c.ui.panel === sessionID()}
               aria-haspopup="dialog"
               data-v2-tooltip={[
-                copy.manage,
+                shortcutTooltip(copy.manage, computerShortcut),
                 active() ? names[c.state().mode ?? "plan"] : copy.paused,
                 c.state().label,
                 c.higherMode() && copy.limited,
