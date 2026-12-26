@@ -72,9 +72,24 @@ export function SessionTabs(props: {
   let panel: HTMLDivElement | undefined
   let renameAction: HTMLButtonElement | undefined
   let renameInput: HTMLInputElement | undefined
+  const [expanded, setExpanded] = createSignal(false)
+  let selector: HTMLButtonElement | undefined
   let capsule: HTMLElement | undefined
+  createEffect(() => {
+    if (!expanded() || context()) return
+    const outside = (event: Event) => {
+      if (event.target instanceof Node && !capsule?.contains(event.target)) setExpanded(false)
+    }
+    document.addEventListener("pointerdown", outside)
+    document.addEventListener("focusin", outside)
+    onCleanup(() => {
+      document.removeEventListener("pointerdown", outside)
+      document.removeEventListener("focusin", outside)
+    })
+  })
   let featured: HTMLAnchorElement | undefined
   createEffect(on(() => props.active, () => {
+    setExpanded(false)
     setPreview(undefined)
     setAll(false)
   }, { defer: true }))
@@ -180,6 +195,15 @@ export function SessionTabs(props: {
 
   function navigateCapsule(event: KeyboardEvent) {
     if (context()) return
+    if (event.key === "Escape" && expanded() && !isImeKey(event)) {
+      event.preventDefault()
+      event.stopPropagation()
+      setAll(false)
+      setPreview(undefined)
+      setExpanded(false)
+      selector?.focus({ preventScroll: true })
+      return
+    }
     if (event.key === "Escape") {
       if (!all() && (!preview() || preview() === props.active)) return
       event.preventDefault()
@@ -302,6 +326,11 @@ export function SessionTabs(props: {
       aria-label={t("sessionTabs.label")}
       onKeyDown={navigateCapsule}
     >
+      <button ref={selector} type="button" class="gui-v2-button gui-v2-tab-selector"
+        data-action="toggle-session-cards" aria-expanded={expanded()} onClick={() => setExpanded(!expanded())}>
+        <span>{props.tabs.find((tab) => key(tab) === props.active)?.title ?? t("sessionTabs.label")}</span>
+        <strong>{t("compose.openTabs")} · {props.tabs.length} {expanded() ? "▴" : "▾"}</strong>
+      </button>
       <section class="gui-v2-session-tabs-panel" aria-label={t("sessionTabs.label")}>
         <Show when={!all()} fallback={
           <>

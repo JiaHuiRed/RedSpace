@@ -1,0 +1,244 @@
+import { expect, test, type Page } from "@playwright/test"
+import { mockRedCodeServer } from "../utils/mock-server"
+import { fixture } from "./session-timeline.fixture"
+
+const sessionID = fixture.sourceID
+const heard = "广州市法地产中介协会分析。"
+const voice = '[data-slot="voice"]'
+const mic = '[data-action="voice"]'
+const profile = { id: "voice-fixture", name: "Maple", soulID: "maple", directory: fixture.directory }
+type Prompt = { messageID: string; parts: { type: string; id: string; text: string }[] }
+
+async function open(page: Page, mode: "chat" | "code") {
+  const session = {
+    ...fixture.sessions[0]!,
+    mode,
+    ...(mode === "chat" ? { companionID: profile.id, soul: profile.soulID } : {}),
+  }
+  await page.setViewportSize({ width: mode === "chat" ? 620 : 1366, height: 768 })
+  await page.emulateMedia({ colorScheme: mode === "chat" ? "dark" : "light" })
+  await page.addInitScript(
+    ({ text, wallpaper }) => {
+      if (wallpaper) {
+        const svg =
+          '<svg xmlns="http://www.w3.org/2000/svg" width="620" height="768"><rect width="620" height="768" fill="#32385c"/></svg>'
+        localStorage.setItem(
+          "RedCode.media.dat:settings.media.v1",
+          JSON.stringify({ chatBackground: "data:image/svg+xml," + encodeURIComponent(svg) }),
+        )
+      }
+      localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
+      const original = window.fetch.bind(window)
+      window.fetch = (input, init) => {
+        if (new URL(input instanceof Request ? input.url : input, location.href).pathname !== "/global/event")
+          return original(input, init)
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            Object.assign(window, {
+              emitVoice: (event: unknown) =>
+                controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)),
+            })
+          },
+        })
+        return Promise.resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }))
+      }
+      let finish: () => void
+      const log: string[] = []
+      Object.assign(window, {
+        voiceLog: log,
+        voice: {
+          record: (id: string, target: string, phase: (p: string) => void) =>
+            new Promise((resolve) => {
+              log.push("record:" + target)
+              phase("recording")
+              finish = () => {
+                phase("processing")
+                resolve({ text })
+              }
+            }),
+          finish: () => finish(),
+          cancel: () => log.push("cancel"),
+        },
+        lateTranscript: () => finish(),
+        SpeechSynthesisUtterance: class {
+          constructor(public text: string) {}
+        },
+      })
+      Object.defineProperty(window, "speechSynthesis", {
+        value: {
+          getVoices: () => [
+            { lang: "zh-CN", localService: false },
+            { lang: "zh-CN", localService: true },
+          ],
+          speak: (item: SpeechSynthesisUtterance) =>
+            log.push((item.voice?.localService ? "local:" : "remote:") + item.text),
+          cancel: () => log.push("stop"),
+        },
+      })
+    },
+    { text: heard, wallpaper: mode === "chat" },
+  )
+  await mockRedCodeServer(page, {
+    ...fixture,
+    sessions: [session, fixture.sessions[1]!],
+    pageMessages: () => ({ items: [] }),
+  })
+  await page.route(
+    (url) => url.pathname === "/companion",
+    (route) => route.fulfill({ json: [profile] }),
+  )
+  await page.route("**/verify-v2-host.html*", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: '<div id="root"></div><script type="module" src="/e2e/smoke/gui-v2-host.fixture.tsx"></script>',
+    }),
+  )
+  const prompts: Prompt[] = []
+  let allow = false
+  let checks = 0
+  await page.route(
+    (url) => url.pathname === `/session/${sessionID}/prompt_async`,
+    (route) => {
+      prompts.push(route.request().postDataJSON())
+      return route.fulfill({ status: 204 })
+    },
+  )
+  await page.route(
+    (url) => url.pathname.startsWith(`/session/${sessionID}/message/`),
+    (route) => {
+      const prompt = prompts[0]!
+      checks++
+      if (!prompt || !allow) return route.fulfill({ status: 404, json: {} })
+      return route.fulfill({
+        json: {
+          info: { id: prompt.messageID, sessionID, role: "user" },
+          parts: prompt.parts.map((part) => ({ ...part, sessionID, messageID: prompt.messageID })),
+        },
+      })
+    },
+  )
+  const owner = mode === "code" ? fixture.project.id : profile.id
+  await page.goto(`/verify-v2-host.html?local-media#${mode}/${owner}/${sessionID}`)
+  await expect(page.locator(mic)).toBeEnabled({ timeout: 30_000 })
+  return {
+    prompts,
+    allow: () => {
+      allow = true
+    },
+    checks: () => checks,
+    log: () => page.evaluate(() => (window as unknown as { voiceLog: string[] }).voiceLog),
+  }
+}
+
+for (const mode of ["code", "chat"] as const) {
+  test(`${mode} confirms only edited speech, waits for receipt and reads its own reply`, async ({ page }, info) => {
+    const host = await open(page, mode)
+    const draft = page.locator('[data-slot="draft"]')
+    await draft.fill("Keyboard draft")
+    await page.locator('[data-slot="attachment-picker"]').setInputFiles({
+      name: "private.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("private attachment"),
+    })
+    await expect(page.locator('[data-slot="attachment"]')).toContainText("private.txt")
+    await draft.focus()
+    await page.keyboard.press("ControlOrMeta+Shift+m")
+    await expect(page.locator(voice)).toContainText(fixture.expected.sourceTitle)
+    await expect(page.locator(voice)).toHaveAttribute("data-phase", "recording")
+    await page.keyboard.press("ControlOrMeta+Shift+m")
+    const edit = page.locator(voice + " textarea")
+    await expect(edit).toHaveValue(heard)
+    await page.keyboard.press("ControlOrMeta+Shift+m")
+    await expect(edit).toHaveValue(heard)
+    expect(await host.log()).toEqual(["record:" + sessionID])
+    await edit.fill("")
+    await expect(page.locator('[data-action="voice-send"]')).toBeDisabled()
+    const text = (mode === "code" ? "! " : "/help ") + heard.replace("法地", "房地")
+    await edit.fill(text)
+    await expect(page.locator('[data-action="voice-send"]')).toBeInViewport()
+    if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("voice.png") })
+    expect(host.prompts).toHaveLength(0)
+    await page.locator('[data-action="voice-send"]').evaluate((button: HTMLButtonElement) => {
+      button.click()
+      button.click()
+    })
+    await expect.poll(host.checks).toBeGreaterThan(0)
+    await expect(page.locator(voice)).toHaveAttribute("data-phase", "sending")
+    host.allow()
+    await expect(page.locator(voice)).toHaveAttribute("data-phase", "waiting")
+    expect(host.prompts).toHaveLength(1)
+    const prompt = host.prompts[0]!
+    expect(prompt.parts).toEqual([{ type: "text", text, id: expect.any(String) }])
+    await expect(draft).toHaveValue("Keyboard draft")
+    await expect(page.locator('[data-slot="attachment"]')).toContainText("private.txt")
+
+    const [user, answer] = structuredClone(fixture.messages[sessionID]!.slice(0, 2))
+    user!.info.id = prompt.messageID
+    answer!.info.parentID = prompt.messageID
+    const reply = { ...answer!.parts[0]!, text: "收到。\n```sh\nsecret\n```" }
+    await page.evaluate(
+      ({ directory, events }) => {
+        const { emitVoice } = window as unknown as { emitVoice(event: unknown): void }
+        for (const payload of events) emitVoice({ directory, payload })
+      },
+      {
+        directory: fixture.directory,
+        events: [
+          { type: "message.updated", properties: { info: user!.info } },
+          {
+            type: "message.part.updated",
+            properties: { part: { ...prompt.parts[0], sessionID, messageID: prompt.messageID } },
+          },
+          { type: "message.updated", properties: { info: answer!.info } },
+          { type: "message.part.updated", properties: { part: reply } },
+        ],
+      },
+    )
+    await expect.poll(host.log).toEqual(["record:" + sessionID, "local:收到。"])
+    await page.locator('[data-action="voice-close"]').click()
+    await expect.poll(host.log).toContain("stop")
+  })
+}
+
+test("an existing shortcut wins over the new mic default and remapping takes effect immediately", async ({ page }, info) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("settings.v3", JSON.stringify({ keybinds: { "file.attach": "mod+shift+m" } }))
+  })
+  const host = await open(page, "code")
+  await expect(page.locator(mic)).not.toHaveAttribute("aria-keyshortcuts")
+  await page.keyboard.press("ControlOrMeta+Shift+m")
+  expect(await host.log()).toEqual([])
+  await page.locator('[data-action="open-settings"]').click()
+  await page.locator('[data-section="keys"]').click()
+  const edit = page.locator('[data-keybind="v2.voice.toggle"] [data-action="shortcut-record"]')
+  await edit.click()
+  await edit.press("ControlOrMeta+Shift+u")
+  await expect(page.locator('[data-slot="shortcut-error"]')).toBeVisible()
+  await edit.press("Alt+7")
+  await expect(edit).toContainText(/Alt.*7|⌥.*7/)
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("voice-keys.png") })
+  await page.keyboard.press("Escape")
+  await expect(page.locator(mic)).toHaveAttribute("aria-keyshortcuts", "Alt+7")
+  await page.keyboard.press("Alt+7")
+  await expect(page.locator(voice)).toHaveAttribute("data-phase", "recording")
+  await page.locator('[data-action="voice-finish"]').click()
+  await expect(page.locator(voice + " textarea")).toHaveValue(heard)
+  expect(host.prompts).toHaveLength(0)
+})
+
+test("switching A to B to A drops a late recording", async ({ page }) => {
+  const host = await open(page, "code")
+  await page.locator(mic).click()
+  await expect(page.locator(voice)).toHaveAttribute("data-phase", "recording")
+  for (const id of [fixture.targetID, fixture.sourceID]) {
+    await page.evaluate((hash) => {
+      location.hash = hash
+    }, `#code/${fixture.project.id}/${id}`)
+    await expect(page.locator(voice)).toHaveCount(0)
+    await expect(page.locator(mic)).toBeEnabled()
+  }
+  await page.evaluate(() => (window as unknown as { lateTranscript(): void }).lateTranscript())
+  await expect(page.locator(voice)).toHaveCount(0)
+  expect(await host.log()).toContain("cancel")
+  expect(host.prompts).toHaveLength(0)
+})

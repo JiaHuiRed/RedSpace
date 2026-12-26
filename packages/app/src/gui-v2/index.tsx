@@ -1,3 +1,4 @@
+import { ReaderActions, createReaderActions } from "./reader-actions"
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import { responseStatus } from "./session-error"
 import type { CompanionInfo, OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
@@ -45,7 +46,7 @@ import { ProjectPanel, WorkspaceFileReview } from "./project-panel"
 import type { ReviewComment, ReviewDraft } from "./review-comments"
 import type { SettingsServersProps } from "./workspace-settings-servers"
 import { WorkspaceSplit, type RailInspector } from "./workspace-split"
-import { SelectedFilePathContext } from "./desktop-bridge"
+import { SelectedFilePathContext, VoiceContext, type VoiceBridge } from "./desktop-bridge"
 import type { DesktopSampler } from "./flight-runtime"
 import type { IslandApproval } from "./workbench-activity-island"
 import { subscribeTaskNotifications } from "./workspace-task-notifications"
@@ -84,7 +85,7 @@ import "./liquid-glass.css"
 export { createSdkForServer } from "@/utils/server"
 // 桌面宿主用它注入微信接力桥；网页端不注入时入口自然消失。
 export { WeixinChatContext } from "./desktop-bridge"
-export type { WeixinChatBridge } from "./desktop-bridge"
+export type { WeixinChatBridge, VoiceBridge, VoicePhase, VoiceResult } from "./desktop-bridge"
 export type { SettingsServersProps } from "./workspace-settings-servers"
 // 桌面宿主用它读已保存的服务器连接，并复用同一套键与归一化口径。
 export { resolveServerList } from "@/context/server"
@@ -142,6 +143,7 @@ export type GuiV2ShellProps = DesktopLifecycle & {
   signIn?: (accept: (client: OpencodeClient) => void) => JSX.Element
   musicLibrary?: MusicLibrary
   desktopPet?: DesktopPetBridge
+  voice?: VoiceBridge
   computerUse?: ComputerBridge
   desktopSampler?: DesktopSampler
   mobileGateway?: MobileGatewayBridge
@@ -535,9 +537,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   }
   const mode = () => route().mode
   const showSessionTabs = () => mode() === "code" && (tabs().length > 1 || (tabs().length > 0 && !currentTab()))
-  const singleTab = () => {
-    const tab = tabs().length === 1 ? tabs()[0] : undefined
-    return tab && sessionTabKey(tab.ownerID, tab.sessionID) === currentTab() ? tab : undefined
+  const activeTab = () => {
+    const id = currentTab()
+    return id ? tabs().find((tab) => sessionTabKey(tab.ownerID, tab.sessionID) === id) : undefined
   }
   const sessionTabDock = () => (
     <Show when={showSessionTabs()}>
@@ -1198,7 +1200,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     })
   })
 
+  const readerActions = createReaderActions()
   return (
+    <ReaderActions.Provider value={readerActions}>
     <WorkspacePetContext.Provider value={pet}>
     <ReaderActivityContext.Provider value={readerActivity}>
     <IslandClipboardContext.Provider value={clipboard()}>
@@ -1214,6 +1218,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         data-component="gui-v2"
         data-sidebar={railOpen() ? "open" : "closed"}
         data-wallpaper={wallpaperURL() ? "" : undefined}
+        data-reader-contrast={workspaceAppearance().readerContrast !== false ? "" : undefined}
         style={
           wallpaperURL()
             ? {
@@ -1358,6 +1363,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         <ComputerContext.Provider value={computer}>
           {computer && <ComputerDialogs computer={computer} currentSessionID={mode() === "code" ? route().sessionID : undefined} />}
         <SessionTabDock.Provider value={sessionTabDock}>
+        <VoiceContext.Provider value={props.voice}>
         <SelectedFilePathContext.Provider value={props.pathForSelectedFile}>
         <WorkspaceSplit
           desktopSampler={props.desktopSampler}
@@ -1559,6 +1565,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                           desktop={props}
                           client={sdk}
                           serverKey={props.serverKey}
+                          serverUrl={props.serverUrl}
                           eventSource={eventSource()}
                           mode={readerMode}
                           owner={readerOwner()}
@@ -1568,8 +1575,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                           onUnauthorized={() => setList({ status: "unauthorized" })}
                           onSessionMissing={forgetSession}
                           onSessionOpened={readerMode === "code" ? (row, title) => rememberTab(readerOwner(), row, title) : undefined}
+                          pendingTitle={activeTab()?.title}
                           tabAction={
-                            <Show when={singleTab()} keyed>
+                            <Show when={tabs().length === 1 && activeTab()} keyed>
                               {(tab) => (
                                 <button
                                   type="button"
@@ -1597,6 +1605,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           </main>
         </WorkspaceSplit>
         </SelectedFilePathContext.Provider>
+        </VoiceContext.Provider>
         </SessionTabDock.Provider>
         </ComputerContext.Provider>
         </WorkspaceFileReview.Provider>
@@ -1607,6 +1616,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                 {...target}
                 hidden={mode() !== "code" || !terminalVisible()}
                 focusOnOpen={terminalVisible()}
+                onHide={toggleTerminal}
                 onClose={() => {
                   const restore = terminalReturnTo?.isConnected ? terminalReturnTo :
                     document.querySelector<HTMLButtonElement>('[data-action="rail-terminal"]')
@@ -1627,6 +1637,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     </IslandClipboardContext.Provider>
     </ReaderActivityContext.Provider>
     </WorkspacePetContext.Provider>
+    </ReaderActions.Provider>
   )
 }
 

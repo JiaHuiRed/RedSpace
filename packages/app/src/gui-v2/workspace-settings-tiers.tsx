@@ -38,7 +38,7 @@ export function SettingsModelTiers(props: {
   // 只读输入框的最近使用记录，编辑子代理不能改变下一条主会话的默认模型。
   const recent = createMemo(() => recentModels(recentModelsKey(props.serverKey)))
   return (
-    <SettingsGroup
+    <SettingsGroup scope="server"
       title={settingsCodeT("tiers.title")}
       description={settingsCodeT("tiers.hint")}
       item={{ "data-group": "subagent-model-tiers" }}
@@ -77,7 +77,7 @@ export function SettingsModelTiers(props: {
             if (await props.onSave(role, next)) setDraft(undefined)
           }
           return (
-            <section class="gui-v2-settings-row tier-role" data-tier-role={role}>
+            <section class="gui-v2-settings-row tier-role" data-tier-role={role} data-settings-search-title={role}>
               <header>
                 <strong>{role}</strong>
                 <Show when={dirty()}><span class="tier-unsaved">{settingsCodeT("tiers.unsaved")}</span></Show>
@@ -105,6 +105,7 @@ export function SettingsModelTiers(props: {
                 <For each={["light", "strong"] as const}>
                   {(tier) => {
                     const key = `${tier}_variant` as const
+                    const caption = settingsCodeT(`tiers.${role}.${tier}`)
                     const value = () => pair()?.[tier] ?? ""
                     const model = () => choices()?.byID.get(value())
                     const name = () => {
@@ -114,8 +115,8 @@ export function SettingsModelTiers(props: {
                     }
                     return (
                       <SettingsModelPicker
-                        label={`${role} · ${settingsCodeT(`tiers.${tier}`)}`}
-                        caption={settingsCodeT(`tiers.${tier}`)}
+                        label={`${role} · ${caption}`}
+                        caption={caption}
                         item={{ "data-subagent-tier": `${role}-${tier}` }}
                         name={name()}
                         provider={choices()?.names.get(model()?.providerID ?? "")}

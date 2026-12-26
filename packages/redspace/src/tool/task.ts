@@ -525,7 +525,7 @@ const Isolation = Schema.optional(Schema.Literal("worktree")).annotate({
 })
 
 const ModelTier = Schema.optional(Schema.Literals(["light", "strong"])).annotate({
-  description: "For a fresh task with model tiers listed below: light for routine work, strong when deeper reasoning is needed.",
+  description: "For new tasks with tiers listed for the role, follow its guidance. Omit to use the default (light).",
 })
 
 const ResumeID = Schema.optional(Schema.String).annotate({

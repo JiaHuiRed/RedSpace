@@ -27,7 +27,6 @@ import { Session as SessionNs } from "@/session/session"
 import { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { SessionStatus } from "../../src/session/status"
-import { SessionSummary } from "../../src/session/summary"
 import { ModelID, ProviderID } from "../../src/provider/schema"
 import type { Provider } from "@/provider/provider"
 import * as SessionProcessorModule from "../../src/session/processor"
@@ -48,22 +47,9 @@ import { Snippet } from "@/session/snippet"
 import * as ContextCompaction from "../../src/session/context-compaction"
 import { Database } from "../../src/storage/db"
 import { dropSession, PromptCaches } from "../../src/session/prompt-caches"
+import { noSessionSummary, ref } from "../fixture/session"
 
 void Log.init({ print: false })
-
-const summary = Layer.succeed(
-  SessionSummary.Service,
-  SessionSummary.Service.of({
-    summarize: () => Effect.void,
-    diff: () => Effect.succeed([]),
-    computeDiff: () => Effect.succeed([]),
-  }),
-)
-
-const ref = {
-  providerID: ProviderID.make("test"),
-  modelID: ModelID.make("test-model"),
-}
 
 const usage = (input: ConstructorParameters<typeof Usage>[0]) => new Usage(input)
 
@@ -379,7 +365,7 @@ function compactionProcessLayer(options?: CompactionProcessOptions) {
   )
   const processor = options?.llm
     ? SessionProcessorModule.SessionProcessor.layer.pipe(
-        Layer.provide(summary),
+        Layer.provide(noSessionSummary),
         Layer.provide(Image.defaultLayer),
         Layer.provide(RuntimeFlags.layer({})),
         Layer.provide(status),

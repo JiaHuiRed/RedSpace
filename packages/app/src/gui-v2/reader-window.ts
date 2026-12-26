@@ -1,9 +1,9 @@
 import { createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js"
 
-const BUFFER = 650
 const ESTIMATED_HEIGHT = 104
 const FULL_ROWS = 24
-const TAIL_ROWS = 16
+const NORMAL = { tail: 8, buffer: 650 }
+const PREVIEW = { tail: 4, buffer: 180 }
 
 // Match the existing V1 diagnostic switch. Plain DOM also restores browser Find and
 // cross-row selection for loaded messages when those take priority over virtualization.
@@ -15,8 +15,10 @@ function nativeTimeline() {
   }
 }
 
-export function readerWindow<T>(rows: Accessor<readonly T[]>, id: (row: T) => string) {
+export function readerWindow<T>(rows: Accessor<readonly T[]>, id: (row: T) => string, preview: Accessor<boolean>) {
   const native = nativeTimeline()
+  // 缓存预览只需填满当前视口。首屏同步完成或开始上翻时，恢复正常的屏外缓冲。
+  const size = () => preview() ? PREVIEW : NORMAL
   const heights = new Map<string, number>()
   const elements = new Map<HTMLElement, string>()
   const [revision, revise] = createSignal(0)
@@ -38,7 +40,7 @@ export function readerWindow<T>(rows: Accessor<readonly T[]>, id: (row: T) => st
     const n = rows().length
     if (native || n <= FULL_ROWS) return [0, n] as const
     const [start, end] = range()
-    return end > 0 ? ([Math.min(start, n - 1), Math.min(end, n)] as const) : ([n - TAIL_ROWS, n] as const)
+    return end > 0 ? ([Math.min(start, n - 1), Math.min(end, n)] as const) : ([n - size().tail, n] as const)
   }
   const top = (key: string) => {
     const { index, offsets } = layout()
@@ -58,8 +60,9 @@ export function readerWindow<T>(rows: Accessor<readonly T[]>, id: (row: T) => st
       }
       return lo
     }
-    let start = Math.min(rows().length - 1, firstAfter(offset - BUFFER))
-    let end = Math.min(rows().length, firstAfter(offset + height + BUFFER) + 1)
+    const { buffer } = size()
+    let start = Math.min(rows().length - 1, firstAfter(offset - buffer))
+    let end = Math.min(rows().length, firstAfter(offset + height + buffer) + 1)
     // Rows above a jump may still be unmeasured, so the estimated index of `offset` drifts.
     // Keep the reading anchor mounted; scroll compensation and the search mark depend on it.
     const at = anchor === undefined ? undefined : index.get(anchor)
@@ -102,10 +105,14 @@ export function readerWindow<T>(rows: Accessor<readonly T[]>, id: (row: T) => st
       observer?.unobserve(el)
     })
   }
-  function invalidateWidth() {
-    heights.clear()
-    for (const el of elements.keys()) setHeight(el, el.getBoundingClientRect().height)
-    revise((v) => v + 1)
+  function measure(reset = false) {
+    if (native || (!reset && untrack(rows).length <= FULL_ROWS)) return
+    if (reset) heights.clear()
+    let dirty = reset
+    for (const [el, key] of elements) {
+      if (!heights.has(key)) dirty = setHeight(el, el.getBoundingClientRect().height) || dirty
+    }
+    if (dirty) revise((v) => v + 1)
   }
   function prune() {
     const { index } = untrack(layout)
@@ -121,7 +128,8 @@ export function readerWindow<T>(rows: Accessor<readonly T[]>, id: (row: T) => st
     refresh,
     observe,
     bind,
-    invalidateWidth,
+    measure,
+    invalidateWidth: () => measure(true),
     prune,
   }
 }

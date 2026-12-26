@@ -1,5 +1,6 @@
 // 设置里的「我的智能伙伴」：卡片渲染、头像上传、主区域打开目录。
 import { expect, test } from "@playwright/test"
+import { captureVisual } from "../utils/capture-visual"
 import { json, mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
@@ -78,7 +79,7 @@ test("companion settings open local paths and share saved avatars with Chat", as
   )
 
   await page.goto(`/v2.html#code/${fixture.project.id}`)
-  await page.screenshot({ path: testInfo.outputPath("rail-glass.png") })
+  await captureVisual(page, testInfo, "rail-glass.png")
   await page.locator('[data-action="open-settings"]').click()
   await page.locator('[data-section="souls"]').click()
 
@@ -88,7 +89,7 @@ test("companion settings open local paths and share saved avatars with Chat", as
   await expect(card.locator(".gui-v2-companion-card-intro")).toHaveText("银白长发、浅色龙角，喜欢鸡腿的小龙娘。")
 
   // 主区域打开生效的 Soul 目录，而不是可能还留着旧导入稿的工作区。
-  await page.screenshot({ path: testInfo.outputPath("souls-cards.png") })
+  await captureVisual(page, testInfo, "souls-cards.png")
   await card.locator('[data-action="open-companion-folder"]').click()
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { __opened?: string }).__opened ?? ""))
@@ -117,7 +118,7 @@ test("companion settings open local paths and share saved avatars with Chat", as
     input.dispatchEvent(new Event("change", { bubbles: true }))
   })
   await expect(card.locator(".gui-v2-companion-card-avatar img")).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath("souls-cards.png") })
+  await captureVisual(page, testInfo, "souls-cards.png")
   const original = await card.locator(".gui-v2-companion-card-avatar img").getAttribute("src")
 
   // 文件页：按伙伴分组列出人设/身份/用户档案/记忆，点开交给系统编辑器。
@@ -129,7 +130,7 @@ test("companion settings open local paths and share saved avatars with Chat", as
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { __opened?: string }).__opened ?? ""))
     .toBe("C:/RedCode/companions/comp_a/souls/zhiwei.md")
-  await page.screenshot({ path: testInfo.outputPath("files-page.png") })
+  await captureVisual(page, testInfo, "files-page.png")
 
   await page.keyboard.press("Escape")
   await page.goto("/v2.html#chat")
@@ -226,7 +227,7 @@ test("Code partners use their own roster even if a Chat companion shares an ID",
   await expect(portrait).toBeVisible()
   const image = (await portrait.getAttribute("src"))!
   await page.mouse.move(10, 10)
-  await page.screenshot({ path: info.outputPath("RedSpace-Code搭档.png"), animations: "disabled" })
+  await captureVisual(page, info, "RedSpace-Code搭档.png")
 
   await page.keyboard.press("Escape")
   await page.goto("/v2.html#code")
@@ -240,4 +241,66 @@ test("Code partners use their own roster even if a Chat companion shares an ID",
   await expect(portrait).toHaveAttribute("src", image)
   await card.locator('[data-action="companion-avatar-remove"]').click()
   await expect(portrait).toHaveCount(0)
+})
+
+test("local Code opens the workspace copy from Files without reading its contents or offering remote paths", async ({ page }, info) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { api: { openPath: async (path: string) => Object.assign(window, { lastOpened: path }) } })
+  })
+  await mockRedCodeServer(page, {
+    provider: fixture.provider,
+    directory: fixture.directory,
+    project: fixture.project,
+    sessions: fixture.sessions,
+    pageMessages: () => ({ items: [] }),
+  })
+  const listings: string[] = []
+  const bodies: string[] = []
+  await page.route((url) => url.port === PORT && url.pathname === "/file", (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path")
+    if (!path?.startsWith(".redcode")) return route.fallback()
+    listings.push(path)
+    if (path === ".redcode") return json(route, [
+      { name: ".partner", type: "file" },
+      { name: "RedSpace.md", type: "file" },
+      { name: "souls", type: "directory" },
+    ])
+    return json(route, ["sky.md", "lake.md", "con.md", "../outside.md", "notes.txt"].map((name) => ({ name, type: "file" })))
+  })
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (url.pathname === "/file/content" && url.searchParams.get("path")?.includes(".redcode")) bodies.push(url.pathname)
+  })
+  await page.route("**/v2-partner.html*", (route) => route.fulfill({
+    contentType: "text/html",
+    body: '<div id="root"></div><script type="module" src="/e2e/smoke/gui-v2-host.fixture.tsx"></script>',
+  }))
+  const open = async (local: boolean) => {
+    await page.goto(`/v2-partner.html${local ? "?local-media" : ""}#code/${fixture.project.id}`)
+    await page.locator('[data-action="open-settings"]').click()
+    await page.locator('[data-section="files"]').click()
+    await expect(page.locator('[data-slot="settings-files"]')).toBeVisible()
+  }
+  await open(true)
+  const files = page.locator('[data-file^="project-"]')
+  await expect(files).toHaveCount(3)
+  await page.locator('[data-action="open-file-project-soul-sky"]').click()
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, "lastOpened"))).toBe(`${fixture.directory}/.redcode/souls/sky.md`)
+  await captureVisual(page, info, "project-souls.png")
+  await page.setViewportSize({ width: 520, height: 640 })
+  await page.locator('[data-action="open-file-project-brief"]').click()
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, "lastOpened"))).toBe(`${fixture.directory}/.redcode/RedSpace.md`)
+  await captureVisual(page, info, "project-souls-narrow.png")
+  // Chat can be unavailable without taking the project files panel down.
+  await page.route((url) => url.port === PORT && url.pathname === "/companion", (route) =>
+    route.fulfill({ status: 503, contentType: "application/json", body: "{}" }),
+  )
+  await page.locator('[data-section="general"]').click()
+  await page.locator('[data-section="files"]').click()
+  await expect(page.getByText(/加载伙伴失败|Could not load companions/)).toBeVisible()
+  await expect(files).toHaveCount(3)
+  await open(false)
+  await expect(files).toHaveCount(0)
+  expect(listings).toEqual([".redcode", ".redcode/souls", ".redcode", ".redcode/souls"])
+  expect(bodies).toEqual([])
 })

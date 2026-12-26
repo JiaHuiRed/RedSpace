@@ -15,7 +15,7 @@ import { TestInstance, provideInstance, tmpdirScoped } from "../fixture/fixture"
 import { Permission } from "../../src/permission"
 import { Agent } from "../../src/agent/agent"
 import { Truncate } from "@/tool/truncate"
-import { SessionID, MessageID } from "../../src/session/schema"
+import { SessionID } from "../../src/session/schema"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Plugin } from "../../src/plugin"
@@ -23,6 +23,7 @@ import { testEffect, pollWithTimeout } from "../lib/effect"
 import { Tool } from "@/tool/tool"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { IsolationBoundaryRef } from "@/effect/instance-ref"
+import { toolContext } from "../fixture/tool-context"
 
 const shellLayer = Layer.mergeAll(
   CrossSpawnSpawner.defaultLayer,
@@ -66,16 +67,7 @@ const fail = Effect.fn("ShellToolTest.fail")(function* (
   throw new Error(`expected command to fail: ${args.command}`)
 })
 
-const ctx = {
-  sessionID: SessionID.make("ses_test"),
-  messageID: MessageID.make("msg_test"),
-  callID: "",
-  agent: "build",
-  abort: AbortSignal.any([]),
-  messages: [],
-  metadata: () => Effect.void,
-  ask: () => Effect.void,
-}
+const ctx = toolContext({ callID: "" })
 
 Shell.acceptable.reset()
 const quote = (text: string) => `"${text}"`

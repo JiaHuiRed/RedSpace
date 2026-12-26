@@ -5,7 +5,6 @@ import { Agent } from "../../src/agent/agent"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Global } from "@redcode-ai/core/global"
-import { Config } from "@/config/config"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { LSP } from "@/lsp/lsp"
 import { mobileRead, prepareMobileRead, readMobileSnippet } from "@/permission/mobile-read"
@@ -25,11 +24,11 @@ import { Filesystem } from "@/util/filesystem"
 import { disposeAllInstances, provideInstance, TestInstance, tmpdir, tmpdirScoped } from "../fixture/fixture"
 import { git, githubBase } from "../fixture/git-reference"
 import { testEffect } from "../lib/effect"
-import { Reference } from "@/reference/reference"
 import { Hash } from "@redcode-ai/core/util/hash"
 import * as Bom from "@/util/bom"
-import { RepositoryCache } from "@/reference/repository-cache"
 import { Snippet } from "@/session/snippet"
+import { toolContext } from "../fixture/tool-context"
+import { referenceLayer } from "../fixture/search"
 
 const FIXTURES_DIR = path.join(import.meta.dir, "fixtures")
 
@@ -37,23 +36,7 @@ afterEach(async () => {
   await disposeAllInstances()
 })
 
-const ctx = {
-  sessionID: SessionID.make("ses_test"),
-  messageID: MessageID.make("msg_test"),
-  callID: "",
-  agent: "build",
-  abort: AbortSignal.any([]),
-  messages: [],
-  metadata: () => Effect.void,
-  ask: () => Effect.void,
-}
-
-const referenceLayer = (flags: Partial<RuntimeFlags.Info> = {}) =>
-  Reference.layer.pipe(
-    Layer.provide(Config.defaultLayer),
-    Layer.provide(RepositoryCache.defaultLayer),
-    Layer.provide(RuntimeFlags.layer(flags)),
-  )
+const ctx = toolContext({ callID: "" })
 
 const readLayer = (flags: Partial<RuntimeFlags.Info> = {}) =>
   Layer.mergeAll(

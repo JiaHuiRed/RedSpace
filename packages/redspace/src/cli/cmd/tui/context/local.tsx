@@ -19,8 +19,8 @@ import { Filesystem } from "@/util/filesystem"
 import { Locale } from "@/util/locale"
 import { errorMessage } from "@/util/error"
 import { useKV } from "./kv"
-import { resolveNewSessionSoul } from "../soul"
-import { useProjectNavigation } from "./project-navigation"
+import { resolveNewSessionSoul, soulPreference } from "../soul"
+import { projectDirectoryKey, useProjectNavigation } from "./project-navigation"
 import { companionLabel, sessionsForMode } from "../companion"
 
 export function parseModel(model: string) {
@@ -136,6 +136,11 @@ export const {
     )
     const [serverDefault, setServerDefault] = createStore<{ id?: string }>({})
     const [soulState, setSoulState] = createStore({ ready: false })
+    const preference = soulPreference(
+      kv,
+      projectDirectoryKey(sdk.directory),
+      navigation?.enabled ? "" : URL.parse(sdk.url)?.origin,
+    )
     function refreshSouls() {
       if (navigation?.enabled && !sdk.directory) return Promise.resolve(false)
       return Promise.all([
@@ -147,7 +152,7 @@ export const {
           setSouls(list.data)
           setServerDefault({ id: list.data.find((item) => item.id === fallback.data.id)?.id ?? list.data[0]?.id })
           setSoulState("ready", true)
-          const saved = kv.get("tui.lastSoul")
+          const saved = preference.saved()
           if (typeof saved === "string" && !list.data.some((item) => item.id === saved)) {
             toast.show({
               variant: "warning",
@@ -179,10 +184,7 @@ export const {
       ready: () => soulState.ready,
       refresh: refreshSouls,
       default: () => serverDefault.id,
-      saved: () => {
-        const saved = kv.get("tui.lastSoul")
-        return typeof saved === "string" ? saved : undefined
-      },
+      saved: preference.saved,
       current: () => {
         const saved = soul.saved()
         if (saved) return souls.find((item) => item.id === saved)
@@ -190,7 +192,7 @@ export const {
       },
       select(id: string) {
         if (!souls.some((item) => item.id === id)) return false
-        kv.set("tui.lastSoul", id)
+        preference.remember(id)
         return true
       },
       creationId() {

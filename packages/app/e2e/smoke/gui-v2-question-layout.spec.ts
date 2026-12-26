@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { captureVisual } from "../utils/capture-visual"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
@@ -35,7 +36,7 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 960, height: 620 
     const reply = card.locator('[data-action="question-reply"]')
     const input = page.locator('textarea[data-slot="draft"]')
     await expect(card).toBeVisible()
-    if (viewport.width === 1366) await page.screenshot({ path: info.outputPath("RedSpace-长提问.png"), animations: "disabled" })
+    if (viewport.width === 1366) await captureVisual(page, info, "RedSpace-长提问.png")
     await expect(next).toBeInViewport({ ratio: 1 })
     await expect(input).toBeInViewport({ ratio: 1 })
     await input.fill("保留这一份会话草稿")

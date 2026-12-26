@@ -87,8 +87,8 @@
 .composer-files-remove {
   display: inline-flex;
   flex: none;
-  width: 16px;
-  height: 16px;
+  width: 28px;
+  height: 28px;
   align-items: center;
   justify-content: center;
   padding: 0;
@@ -143,25 +143,31 @@
 }
 
 /* Keep the model visible next to Send, even with several video selectors. */
-.session-reader-compose-shell .session-reader-compose-actions:has(.composer-files .composer-video-channel) {
-  flex-wrap: wrap;
+.composer-file-tray:not(:has(> *)) {
+  display: none;
 }
 
-.composer-files:has(.composer-video-channel) {
-  display: contents;
+.composer-file-tray {
+  max-height: min(22vh, 184px);
+  overflow: auto;
+  align-items: flex-start;
 }
 
-.composer-files-list:has(.composer-video-channel) {
-  order: -2;
+.composer-file-tray .composer-files-list {
+  flex: 1 1 0;
+}
+
+.composer-file-tray .composer-files-item:not(:has(.composer-video-channel)) {
+  max-width: min(46%, 28ch);
+}
+
+.composer-file-tray .composer-files-item:only-child {
+  max-width: 100%;
+}
+
+.composer-file-tray > p {
   flex-basis: 100%;
-  max-height: 24vh;
-  overflow-y: auto;
 }
-
-.composer-files:has(.composer-video-channel) > p {
-  order: -1;
-}
-
 .composer-video-channel {
   display: inline-flex;
   flex: none;

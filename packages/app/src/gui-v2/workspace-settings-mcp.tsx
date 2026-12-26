@@ -240,7 +240,7 @@ export function SettingsMcpGroup(props: {
 
   return (
     <>
-      <SettingsGroup title={t("settings.code.mcp")} description={settingsMcpT("hint")}>
+      <SettingsGroup scope="directory" unsaved={formOpen()} title={t("settings.code.mcp")} description={settingsMcpT("hint")}>
         <Show when={failure()}>
           {(message) => (
             <p class="gui-v2-settings-mcp-error" role="alert" data-slot="settings-mcp-error">
@@ -270,6 +270,7 @@ export function SettingsMcpGroup(props: {
                     {authPending() === row.name ? settingsMcpT("action.authenticating") : settingsMcpT("action.authenticate")}
                   </SettingsButton>
                 </Show>
+                <small class="settings-scope" title={props.directory}>{t("compose.directoryRuntime")}</small>
                 <SettingsButton
                   action={connected(row) ? "disconnect-mcp" : "connect-mcp"}
                   disabled={!!pending() || !!authPending() || submitting()}
@@ -278,6 +279,7 @@ export function SettingsMcpGroup(props: {
                   {actionLabel(row)}
                 </SettingsButton>
                 <Show when={row.entry}>
+                  <small class="settings-scope">{t("compose.serverConfig")}</small>
                   <SettingsButton
                     action="toggle-mcp"
                     tone={row.entry!.enabled === false ? "default" : "quiet"}

@@ -7,7 +7,7 @@ import { guiV2Locale, t } from "./strings"
 const numbers = new Intl.NumberFormat(guiV2Locale)
 
 /** Use the recorded step, not today's picker or a percentage for the entire loaded window. */
-export function TurnUsage(props: { message: Message; client: OpencodeClient; directory?: string }) {
+export function TurnUsage(props: { message: Message; client: OpencodeClient; directory?: string; compact?: boolean; elapsed?: string }) {
   const assistant = () => (props.message.role === "assistant" && props.message.modelID ? props.message : undefined)
   return (
     <Show when={assistant()}>
@@ -23,14 +23,18 @@ export function TurnUsage(props: { message: Message; client: OpencodeClient; dir
         return (
           <details class="session-reader-usage" data-slot="turn-usage">
             <summary>
-              {displayName() ?? message().modelID}
-              {message().variant && message().variant !== "default" ? ` · ${message().variant}` : ""}
-              <Show when={rate() !== undefined}>
-                {" "}
-                · {t("reader.cache")}: {rate()}%
+              <Show when={!props.compact} fallback={t("compose.details")}>
+                {displayName() ?? message().modelID}
+                {message().variant && message().variant !== "default" ? ` · ${message().variant}` : ""}
+                <Show when={rate() !== undefined}> · {t("reader.cache")}: {rate()}%</Show>
               </Show>
             </summary>
             <div>
+              <Show when={props.compact}>
+                <span data-slot="message-elapsed">{props.elapsed}</span>
+                <span>{displayName() ?? message().modelID} {message().variant}</span>
+                <Show when={rate() !== undefined}><span>{t("reader.cache")} {rate()}%</span></Show>
+              </Show>
               <span>
                 {message().providerID} / {message().modelID}
               </span>

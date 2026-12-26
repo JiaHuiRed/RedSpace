@@ -1,41 +1,45 @@
 import { describe, expect, test } from "bun:test"
 import { ProviderTransform } from "@/provider/transform"
-import { ModelID, ProviderID } from "../../src/provider/schema"
+import { testModel, type ModelOverrides } from "../fixture/model"
+
+function claude35() {
+  return testModel({
+    id: "anthropic/claude-3-5-sonnet",
+    providerID: "anthropic",
+    api: { id: "claude-3-5-sonnet-20241022", url: "https://api.anthropic.com", npm: "@ai-sdk/anthropic" },
+    name: "Claude 3.5 Sonnet",
+    capabilities: { reasoning: false, input: { text: true, audio: false, image: true, video: false, pdf: true } },
+    cost: { input: 0.003, output: 0.015, cache: { read: 0.0003, write: 0.00375 } },
+    limit: { context: 200000, output: 8192 },
+  })
+}
+
+function gpt(apiID: string, providerID: "openai" | "azure" = "openai") {
+  const url = providerID === "azure" ? "https://azure.com" : "https://api.openai.com"
+  return testModel({
+    id: `${providerID}/${apiID}`,
+    providerID,
+    api: { id: apiID, url, npm: `@ai-sdk/${providerID}` },
+    name: apiID,
+    cost: { input: 0.03, output: 0.06, cache: { read: 0.001, write: 0.002 } },
+    limit: { context: 128_000, output: 4096 },
+  })
+}
 
 describe("ProviderTransform.options - setCacheKey", () => {
   const sessionID = "test-session-123"
 
-  const mockModel = {
-    id: "anthropic/claude-3-5-sonnet",
-    providerID: "anthropic",
-    api: {
-      id: "claude-3-5-sonnet-20241022",
-      url: "https://api.anthropic.com",
-      npm: "@ai-sdk/anthropic",
-    },
-    name: "Claude 3.5 Sonnet",
-    capabilities: {
-      temperature: true,
-      reasoning: false,
-      attachment: true,
-      toolcall: true,
-      input: { text: true, audio: false, image: true, video: false, pdf: true },
-      output: { text: true, audio: false, image: false, video: false, pdf: false },
-      interleaved: false,
-    },
-    cost: {
-      input: 0.003,
-      output: 0.015,
-      cache: { read: 0.0003, write: 0.00375 },
-    },
-    limit: {
-      context: 200000,
-      output: 8192,
-    },
-    status: "active",
-    options: {},
-    headers: {},
-  } as any
+  const mockModel = claude35()
+  const openaiAdapter = () =>
+    testModel({
+      ...mockModel,
+      providerID: "openai",
+      api: {
+        id: "gpt-4",
+        url: "https://api.openai.com",
+        npm: "@ai-sdk/openai",
+      },
+    })
 
   test("should set promptCacheKey when providerOptions.setCacheKey is true", () => {
     const result = ProviderTransform.options({
@@ -70,31 +74,13 @@ describe("ProviderTransform.options - setCacheKey", () => {
   })
 
   test("should set promptCacheKey for openai provider regardless of setCacheKey", () => {
-    const openaiModel = {
-      ...mockModel,
-      providerID: "openai",
-      api: {
-        id: "gpt-4",
-        url: "https://api.openai.com",
-        npm: "@ai-sdk/openai",
-      },
-    }
-    const result = ProviderTransform.options({ model: openaiModel, sessionID, providerOptions: {} })
+    const result = ProviderTransform.options({ model: openaiAdapter(), sessionID, providerOptions: {} })
     expect(result.promptCacheKey).toBe(sessionID)
   })
 
   test("should use parent session ID for prompt cache affinity", () => {
-    const openaiModel = {
-      ...mockModel,
-      providerID: "openai",
-      api: {
-        id: "gpt-4",
-        url: "https://api.openai.com",
-        npm: "@ai-sdk/openai",
-      },
-    }
     const result = ProviderTransform.options({
-      model: openaiModel,
+      model: openaiAdapter(),
       sessionID,
       parentSessionID: "parent-session-456",
       providerOptions: {},
@@ -103,17 +89,8 @@ describe("ProviderTransform.options - setCacheKey", () => {
   })
 
   test("should set store=false for openai provider", () => {
-    const openaiModel = {
-      ...mockModel,
-      providerID: "openai",
-      api: {
-        id: "gpt-4",
-        url: "https://api.openai.com",
-        npm: "@ai-sdk/openai",
-      },
-    }
     const result = ProviderTransform.options({
-      model: openaiModel,
+      model: openaiAdapter(),
       sessionID,
       providerOptions: {},
     })
@@ -121,7 +98,7 @@ describe("ProviderTransform.options - setCacheKey", () => {
   })
 
   test("should set store=false for azure provider by default", () => {
-    const azureModel = {
+    const azureModel = testModel({
       ...mockModel,
       providerID: "azure",
       api: {
@@ -129,7 +106,7 @@ describe("ProviderTransform.options - setCacheKey", () => {
         url: "https://azure.com",
         npm: "@ai-sdk/azure",
       },
-    }
+    })
     const result = ProviderTransform.options({
       model: azureModel,
       sessionID,
@@ -143,37 +120,14 @@ describe("ProviderTransform.options - zai/zhipuai thinking", () => {
   const sessionID = "test-session-123"
 
   const createModel = (providerID: string) =>
-    ({
+    testModel({
       id: `${providerID}/glm-4.6`,
       providerID,
-      api: {
-        id: "glm-4.6",
-        url: "https://open.bigmodel.cn/api/paas/v4",
-        npm: "@ai-sdk/openai-compatible",
-      },
+      api: { id: "glm-4.6", url: "https://open.bigmodel.cn/api/paas/v4", npm: "@ai-sdk/openai-compatible" },
       name: "GLM 4.6",
-      capabilities: {
-        temperature: true,
-        reasoning: true,
-        attachment: true,
-        toolcall: true,
-        input: { text: true, audio: false, image: true, video: false, pdf: true },
-        output: { text: true, audio: false, image: false, video: false, pdf: false },
-        interleaved: false,
-      },
-      cost: {
-        input: 0.001,
-        output: 0.002,
-        cache: { read: 0.0001, write: 0.0002 },
-      },
-      limit: {
-        context: 128000,
-        output: 8192,
-      },
-      status: "active",
-      options: {},
-      headers: {},
-    }) as any
+      capabilities: { input: { text: true, audio: false, image: true, video: false, pdf: true } },
+      limit: { context: 128000, output: 8192 },
+    })
 
   for (const providerID of ["zai-coding-plan", "zai", "zhipuai-coding-plan", "zhipuai"]) {
     test(`${providerID} should set thinking cfg`, () => {
@@ -195,7 +149,7 @@ describe("ProviderTransform.options - google thinkingConfig gating", () => {
   const sessionID = "test-session-123"
 
   const createGoogleModel = (reasoning: boolean, npm: "@ai-sdk/google" | "@ai-sdk/google-vertex") =>
-    ({
+    testModel({
       id: `${npm === "@ai-sdk/google" ? "google" : "google-vertex"}/gemini-2.0-flash`,
       providerID: npm === "@ai-sdk/google" ? "google" : "google-vertex",
       api: {
@@ -204,28 +158,9 @@ describe("ProviderTransform.options - google thinkingConfig gating", () => {
         npm,
       },
       name: "Gemini 2.0 Flash",
-      capabilities: {
-        temperature: true,
-        reasoning,
-        attachment: true,
-        toolcall: true,
-        input: { text: true, audio: false, image: true, video: false, pdf: true },
-        output: { text: true, audio: false, image: false, video: false, pdf: false },
-        interleaved: false,
-      },
-      cost: {
-        input: 0.001,
-        output: 0.002,
-        cache: { read: 0.0001, write: 0.0002 },
-      },
-      limit: {
-        context: 1_000_000,
-        output: 8192,
-      },
-      status: "active",
-      options: {},
-      headers: {},
-    }) as any
+      capabilities: { reasoning, input: { text: true, audio: false, image: true, video: false, pdf: true } },
+      limit: { context: 1_000_000, output: 8192 },
+    })
 
   test("does not set thinkingConfig for google models without reasoning capability", () => {
     const result = ProviderTransform.options({
@@ -260,130 +195,34 @@ describe("ProviderTransform.options - google thinkingConfig gating", () => {
 describe("ProviderTransform.options - gpt-5 textVerbosity", () => {
   const sessionID = "test-session-123"
 
-  const createGpt5Model = (apiId: string) =>
-    ({
-      id: `openai/${apiId}`,
-      providerID: "openai",
-      api: {
-        id: apiId,
-        url: "https://api.openai.com",
-        npm: "@ai-sdk/openai",
-      },
-      name: apiId,
-      capabilities: {
-        temperature: true,
-        reasoning: true,
-        attachment: true,
-        toolcall: true,
-        input: { text: true, audio: false, image: true, video: false, pdf: false },
-        output: { text: true, audio: false, image: false, video: false, pdf: false },
-        interleaved: false,
-      },
-      cost: { input: 0.03, output: 0.06, cache: { read: 0.001, write: 0.002 } },
-      limit: { context: 128000, output: 4096 },
-      status: "active",
-      options: {},
-      headers: {},
-    }) as any
-
   test("gpt-5.2 should have textVerbosity set to low", () => {
-    const model = createGpt5Model("gpt-5.2")
+    const model = gpt("gpt-5.2")
     const result = ProviderTransform.options({ model, sessionID, providerOptions: {} })
     expect(result.textVerbosity).toBe("low")
   })
 
-  test("gpt-5.2-chat-latest should NOT have textVerbosity set (only supports medium)", () => {
-    const model = createGpt5Model("gpt-5.2-chat-latest")
-    const result = ProviderTransform.options({ model, sessionID, providerOptions: {} })
-    expect(result.textVerbosity).toBeUndefined()
-  })
-
-  test("gpt-5.2-chat should NOT have textVerbosity set", () => {
-    const model = createGpt5Model("gpt-5.2-chat")
-    const result = ProviderTransform.options({ model, sessionID, providerOptions: {} })
-    expect(result.textVerbosity).toBeUndefined()
-  })
-
-  test("gpt-5-chat should NOT have textVerbosity set", () => {
-    const model = createGpt5Model("gpt-5-chat")
-    const result = ProviderTransform.options({ model, sessionID, providerOptions: {} })
-    expect(result.textVerbosity).toBeUndefined()
-  })
-
-  test("gpt-5.2-codex should NOT have textVerbosity set (codex models excluded)", () => {
-    const model = createGpt5Model("gpt-5.2-codex")
-    const result = ProviderTransform.options({ model, sessionID, providerOptions: {} })
-    expect(result.textVerbosity).toBeUndefined()
-  })
+  for (const { id, note } of [
+    { id: "gpt-5.2-chat-latest", note: " (only supports medium)" },
+    { id: "gpt-5.2-chat" },
+    { id: "gpt-5-chat" },
+    { id: "gpt-5.2-codex", note: " (codex models excluded)" },
+  ]) {
+    test(`${id} should NOT have textVerbosity set${note ?? ""}`, () => {
+      const result = ProviderTransform.options({ model: gpt(id), sessionID, providerOptions: {} })
+      expect(result.textVerbosity).toBeUndefined()
+    })
+  }
 })
 
 describe("ProviderTransform.options - gpt-5 reasoningEffort", () => {
   const sessionID = "test-session-123"
 
-  const createModel = (apiId: string) =>
-    ({
-      id: `azure/${apiId}`,
-      providerID: "azure",
-      api: {
-        id: apiId,
-        url: "https://azure.com",
-        npm: "@ai-sdk/azure",
-      },
-      name: apiId,
-      capabilities: {
-        temperature: true,
-        reasoning: true,
-        attachment: true,
-        toolcall: true,
-        input: {
-          text: true,
-          audio: false,
-          image: true,
-          video: false,
-          pdf: false,
-        },
-        output: {
-          text: true,
-          audio: false,
-          image: false,
-          video: false,
-          pdf: false,
-        },
-        interleaved: false,
-      },
-      cost: {
-        input: 0.03,
-        output: 0.06,
-        cache: { read: 0.001, write: 0.002 },
-      },
-      limit: {
-        context: 128000,
-        output: 4096,
-      },
-      status: "active",
-      options: {},
-      headers: {},
-    }) as any
-
-  test("gpt-5-chat should NOT set reasoningEffort", () => {
-    const result = ProviderTransform.options({
-      model: createModel("gpt-5-chat"),
-      sessionID,
-      providerOptions: {},
+  for (const id of ["gpt-5-chat", "gpt-5.5"]) {
+    test(`${id} should NOT set reasoningEffort`, () => {
+      const result = ProviderTransform.options({ model: gpt(id, "azure"), sessionID, providerOptions: {} })
+      expect(result.reasoningEffort).toBeUndefined()
     })
-
-    expect(result.reasoningEffort).toBeUndefined()
-  })
-
-  test("gpt-5.5 should NOT set reasoningEffort", () => {
-    const result = ProviderTransform.options({
-      model: createModel("gpt-5.5"),
-      sessionID,
-      providerOptions: {},
-    })
-
-    expect(result.reasoningEffort).toBeUndefined()
-  })
+  }
 })
 
 // 260923 Red gpt-6 家族并入 gpt-5 默认参数组：官方 catalog 对 gpt-6-* 声明
@@ -392,35 +231,9 @@ describe("ProviderTransform.options - gpt-5 reasoningEffort", () => {
 describe("ProviderTransform.options - gpt-6 默认参数", () => {
   const sessionID = "test-session-123"
 
-  const createGpt6Model = (apiId: string) =>
-    ({
-      id: `openai/${apiId}`,
-      providerID: "openai",
-      api: {
-        id: apiId,
-        url: "https://api.openai.com",
-        npm: "@ai-sdk/openai",
-      },
-      name: apiId,
-      capabilities: {
-        temperature: true,
-        reasoning: true,
-        attachment: true,
-        toolcall: true,
-        input: { text: true, audio: false, image: true, video: false, pdf: false },
-        output: { text: true, audio: false, image: false, video: false, pdf: false },
-        interleaved: false,
-      },
-      cost: { input: 0.03, output: 0.06, cache: { read: 0.001, write: 0.002 } },
-      limit: { context: 128000, output: 4096 },
-      status: "active",
-      options: {},
-      headers: {},
-    }) as any
-
   test("gpt-6-sol 得到默认 effort / reasoning summary / verbosity", () => {
     const result = ProviderTransform.options({
-      model: createGpt6Model("gpt-6-sol"),
+      model: gpt("gpt-6-sol"),
       sessionID,
       providerOptions: {},
     })
@@ -432,7 +245,7 @@ describe("ProviderTransform.options - gpt-6 默认参数", () => {
 
   test("gpt-6-chat 若出现也不吃这套默认值（-chat 排除）", () => {
     const result = ProviderTransform.options({
-      model: createGpt6Model("gpt-6-chat"),
+      model: gpt("gpt-6-chat"),
       sessionID,
       providerOptions: {},
     })
@@ -445,38 +258,14 @@ describe("ProviderTransform.options - gateway", () => {
   const sessionID = "test-session-123"
 
   const createModel = (id: string) =>
-    ({
+    testModel({
       id,
       providerID: "vercel",
-      api: {
-        id,
-        url: "https://ai-gateway.vercel.sh/v3/ai",
-        npm: "@ai-sdk/gateway",
-      },
+      api: { id, url: "https://ai-gateway.vercel.sh/v3/ai", npm: "@ai-sdk/gateway" },
       name: id,
-      capabilities: {
-        temperature: true,
-        reasoning: true,
-        attachment: true,
-        toolcall: true,
-        input: { text: true, audio: false, image: true, video: false, pdf: true },
-        output: { text: true, audio: false, image: false, video: false, pdf: false },
-        interleaved: false,
-      },
-      cost: {
-        input: 0.001,
-        output: 0.002,
-        cache: { read: 0.0001, write: 0.0002 },
-      },
-      limit: {
-        context: 200_000,
-        output: 8192,
-      },
-      status: "active",
-      options: {},
-      headers: {},
-      release_date: "2024-01-01",
-    }) as any
+      capabilities: { input: { text: true, audio: false, image: true, video: false, pdf: true } },
+      limit: { context: 200_000, output: 8192 },
+    })
 
   test("puts gateway defaults under gateway key", () => {
     const model = createModel("anthropic/claude-sonnet-4")
@@ -490,43 +279,8 @@ describe("ProviderTransform.options - gateway", () => {
 })
 
 describe("ProviderTransform.providerOptions", () => {
-  const createModel = (overrides: Partial<any> = {}) =>
-    ({
-      id: "test/test-model",
-      providerID: "test",
-      api: {
-        id: "test-model",
-        url: "https://api.test.com",
-        npm: "@ai-sdk/openai",
-      },
-      name: "Test Model",
-      capabilities: {
-        temperature: true,
-        reasoning: true,
-        attachment: true,
-        toolcall: true,
-        input: { text: true, audio: false, image: true, video: false, pdf: false },
-        output: { text: true, audio: false, image: false, video: false, pdf: false },
-        interleaved: false,
-      },
-      cost: {
-        input: 0.001,
-        output: 0.002,
-        cache: { read: 0.0001, write: 0.0002 },
-      },
-      limit: {
-        context: 200_000,
-        output: 64_000,
-      },
-      status: "active",
-      options: {},
-      headers: {},
-      release_date: "2024-01-01",
-      ...overrides,
-    }) as any
-
   test("uses sdk key for non-gateway models", () => {
-    const model = createModel({
+    const model = testModel({
       providerID: "my-bedrock",
       api: {
         id: "anthropic.claude-sonnet-4",
@@ -541,7 +295,7 @@ describe("ProviderTransform.providerOptions", () => {
   })
 
   test("uses gateway model provider slug for gateway models", () => {
-    const model = createModel({
+    const model = testModel({
       providerID: "vercel",
       api: {
         id: "anthropic/claude-sonnet-4",
@@ -556,7 +310,7 @@ describe("ProviderTransform.providerOptions", () => {
   })
 
   test("falls back to gateway key when gateway api id is unscoped", () => {
-    const model = createModel({
+    const model = testModel({
       id: "anthropic/claude-sonnet-4",
       providerID: "vercel",
       api: {
@@ -572,7 +326,7 @@ describe("ProviderTransform.providerOptions", () => {
   })
 
   test("splits gateway routing options from provider-specific options", () => {
-    const model = createModel({
+    const model = testModel({
       providerID: "vercel",
       api: {
         id: "anthropic/claude-sonnet-4",
@@ -593,7 +347,7 @@ describe("ProviderTransform.providerOptions", () => {
   })
 
   test("falls back to gateway key when model id has no provider slug", () => {
-    const model = createModel({
+    const model = testModel({
       id: "claude-sonnet-4",
       providerID: "vercel",
       api: {
@@ -609,7 +363,7 @@ describe("ProviderTransform.providerOptions", () => {
   })
 
   test("maps amazon slug to bedrock for provider options", () => {
-    const model = createModel({
+    const model = testModel({
       providerID: "vercel",
       api: {
         id: "amazon/nova-2-lite",
@@ -624,7 +378,7 @@ describe("ProviderTransform.providerOptions", () => {
   })
 
   test("uses groq slug for groq models", () => {
-    const model = createModel({
+    const model = testModel({
       providerID: "vercel",
       api: {
         id: "groq/llama-3.3-70b-versatile",
@@ -639,14 +393,17 @@ describe("ProviderTransform.providerOptions", () => {
   })
 })
 
+function geminiPro() {
+  return testModel({
+    id: "google/gemini-3-pro",
+    providerID: "google",
+    api: { id: "gemini-3-pro", url: "https://generativelanguage.googleapis.com", npm: "@ai-sdk/google" },
+  })
+}
+
 describe("ProviderTransform.schema - gemini array items", () => {
   test("adds missing items for array properties", () => {
-    const geminiModel = {
-      providerID: "google",
-      api: {
-        id: "gemini-3-pro",
-      },
-    } as any
+    const geminiModel = geminiPro()
 
     const schema = {
       type: "object",
@@ -664,12 +421,7 @@ describe("ProviderTransform.schema - gemini array items", () => {
 })
 
 describe("ProviderTransform.schema - gemini nested array items", () => {
-  const geminiModel = {
-    providerID: "google",
-    api: {
-      id: "gemini-3-pro",
-    },
-  } as any
+  const geminiModel = geminiPro()
 
   test("adds type to 2D array with empty inner items", () => {
     const schema = {
@@ -777,12 +529,7 @@ describe("ProviderTransform.schema - gemini nested array items", () => {
 })
 
 describe("ProviderTransform.schema - gemini combiner nodes", () => {
-  const geminiModel = {
-    providerID: "google",
-    api: {
-      id: "gemini-3-pro",
-    },
-  } as any
+  const geminiModel = geminiPro()
 
   const walk = (node: any, cb: (node: any, path: (string | number)[]) => void, path: (string | number)[] = []) => {
     if (node === null || typeof node !== "object") {
@@ -877,12 +624,7 @@ describe("ProviderTransform.schema - gemini combiner nodes", () => {
 })
 
 describe("ProviderTransform.schema - gemini non-object properties removal", () => {
-  const geminiModel = {
-    providerID: "google",
-    api: {
-      id: "gemini-3-pro",
-    },
-  } as any
+  const geminiModel = geminiPro()
 
   test("removes properties from non-object types", () => {
     const schema = {
@@ -963,12 +705,7 @@ describe("ProviderTransform.schema - gemini non-object properties removal", () =
   })
 
   test("does not affect non-gemini providers", () => {
-    const openaiModel = {
-      providerID: "openai",
-      api: {
-        id: "gpt-4",
-      },
-    } as any
+    const openaiModel = gpt("gpt-4")
 
     const schema = {
       type: "object",
@@ -1134,27 +871,19 @@ describe("ProviderTransform.message - DeepSeek reasoning content", () => {
   const interleavedModel = (
     over: { apiID?: string; field?: "reasoning_content" | "reasoning_details"; provider?: string } = {},
   ) =>
-    ({
-      id: ModelID.make(`${over.provider ?? "x"}/${over.apiID ?? "deepseek-chat"}`),
-      providerID: ProviderID.make(over.provider ?? "x"),
+    testModel({
+      id: `${over.provider ?? "x"}/${over.apiID ?? "deepseek-chat"}`,
+      providerID: over.provider ?? "x",
       api: { id: over.apiID ?? "deepseek-chat", url: "https://example.com", npm: "@ai-sdk/openai-compatible" },
       name: "fixture",
       capabilities: {
-        temperature: true,
-        reasoning: true,
         attachment: false,
-        toolcall: true,
         input: { text: true, audio: false, image: false, video: false, pdf: false },
-        output: { text: true, audio: false, image: false, video: false, pdf: false },
         interleaved: { field: over.field ?? "reasoning_content" },
       },
-      cost: { input: 0.001, output: 0.002, cache: { read: 0.0001, write: 0.0002 } },
       limit: { context: 128000, output: 8192 },
-      status: "active",
-      options: {},
-      headers: {},
       release_date: "2023-04-01",
-    }) as const
+    })
 
   // 网关依赖纯文本轮的思维链恢复签名，不能只回传工具轮。
   for (const part of [
@@ -1228,38 +957,16 @@ describe("ProviderTransform.message - DeepSeek reasoning content", () => {
 
     const result = ProviderTransform.message(
       msgs,
-      {
-        id: ModelID.make("openai/gpt-4"),
-        providerID: ProviderID.make("openai"),
-        api: {
-          id: "gpt-4",
-          url: "https://api.openai.com",
-          npm: "@ai-sdk/openai",
-        },
+      testModel({
+        id: "openai/gpt-4",
+        providerID: "openai",
+        api: { id: "gpt-4", url: "https://api.openai.com", npm: "@ai-sdk/openai" },
         name: "GPT-4",
-        capabilities: {
-          temperature: true,
-          reasoning: false,
-          attachment: true,
-          toolcall: true,
-          input: { text: true, audio: false, image: true, video: false, pdf: false },
-          output: { text: true, audio: false, image: false, video: false, pdf: false },
-          interleaved: false,
-        },
-        cost: {
-          input: 0.03,
-          output: 0.06,
-          cache: { read: 0.001, write: 0.002 },
-        },
-        limit: {
-          context: 128000,
-          output: 4096,
-        },
-        status: "active",
-        options: {},
-        headers: {},
+        capabilities: { reasoning: false },
+        cost: { input: 0.03, output: 0.06, cache: { read: 0.001, write: 0.002 } },
+        limit: { context: 128000, output: 4096 },
         release_date: "2023-04-01",
-      },
+      }),
       {},
     )
 
@@ -1272,30 +979,10 @@ describe("ProviderTransform.message - DeepSeek reasoning content", () => {
 })
 
 describe("ProviderTransform.message - surrogate sanitization", () => {
-  const model = {
-    id: "test/test-model",
-    providerID: "test",
-    api: {
-      id: "test-model",
-      url: "https://api.test.com",
-      npm: "@ai-sdk/openai-compatible",
-    },
-    name: "Test Model",
-    capabilities: {
-      temperature: true,
-      reasoning: true,
-      attachment: true,
-      toolcall: true,
-      input: { text: true, audio: false, image: true, video: false, pdf: false },
-      output: { text: true, audio: false, image: false, video: false, pdf: false },
-      interleaved: false,
-    },
-    cost: { input: 0.001, output: 0.002, cache: { read: 0.0001, write: 0.0002 } },
+  const model = testModel({
+    api: { id: "test-model", url: "https://api.test.com", npm: "@ai-sdk/openai-compatible" },
     limit: { context: 128000, output: 8192 },
-    status: "active",
-    options: {},
-    headers: {},
-  } as any
+  })
 
   test("replaces lone surrogates in model-visible text", () => {
     const lone = "\uD83D"
@@ -1392,37 +1079,7 @@ describe("ProviderTransform.message - surrogate sanitization", () => {
 })
 
 describe("ProviderTransform.message - empty image handling", () => {
-  const mockModel = {
-    id: "anthropic/claude-3-5-sonnet",
-    providerID: "anthropic",
-    api: {
-      id: "claude-3-5-sonnet-20241022",
-      url: "https://api.anthropic.com",
-      npm: "@ai-sdk/anthropic",
-    },
-    name: "Claude 3.5 Sonnet",
-    capabilities: {
-      temperature: true,
-      reasoning: false,
-      attachment: true,
-      toolcall: true,
-      input: { text: true, audio: false, image: true, video: false, pdf: true },
-      output: { text: true, audio: false, image: false, video: false, pdf: false },
-      interleaved: false,
-    },
-    cost: {
-      input: 0.003,
-      output: 0.015,
-      cache: { read: 0.0003, write: 0.00375 },
-    },
-    limit: {
-      context: 200000,
-      output: 8192,
-    },
-    status: "active",
-    options: {},
-    headers: {},
-  } as any
+  const mockModel = claude35()
 
   test("should handle mixed valid and empty images", () => {
     const validBase64 =
@@ -1454,26 +1111,15 @@ describe("ProviderTransform.message - empty image handling", () => {
 // 261011 Red 压缩包占位：AI SDK 对非 pdf 的 application/* file part 会 throw
 // UnsupportedFunctionalityError，GUI 侧只落盘（file:// URL 进 data），服务端换成稳定文本占位。
 describe("ProviderTransform.message - archive attachment placeholder", () => {
-  const mockModel = {
+  const mockModel = testModel({
     id: "zhipuai/glm-5.3-flash",
     providerID: "zhipuai",
     api: { id: "glm-5.3-flash", url: "https://api.zhipuai.cn", npm: "@ai-sdk/openai-compatible" },
     name: "GLM 5.3 Flash",
-    capabilities: {
-      temperature: true,
-      reasoning: false,
-      attachment: true,
-      toolcall: true,
-      input: { text: true, audio: false, image: false, video: false, pdf: false },
-      output: { text: true, audio: false, image: false, video: false, pdf: false },
-      interleaved: false,
-    },
+    capabilities: { reasoning: false, input: { text: true, audio: false, image: false, video: false, pdf: false } },
     cost: { input: 0.001, output: 0.003, cache: { read: 0.0001, write: 0.001 } },
     limit: { context: 1000000, output: 8192 },
-    status: "active",
-    options: {},
-    headers: {},
-  } as any
+  })
 
   // 261109 Red 生产链路给到的是 AI SDK v7 形状：data 是 { type: "url", url: URL }，
   // 不是字符串。旧用例只测了字符串形态，恰好把「typeof === string 恒假、压缩包原样
@@ -1565,37 +1211,7 @@ describe("ProviderTransform.message - archive attachment placeholder", () => {
 })
 
 describe("ProviderTransform.message - anthropic empty content filtering", () => {
-  const anthropicModel = {
-    id: "anthropic/claude-3-5-sonnet",
-    providerID: "anthropic",
-    api: {
-      id: "claude-3-5-sonnet-20241022",
-      url: "https://api.anthropic.com",
-      npm: "@ai-sdk/anthropic",
-    },
-    name: "Claude 3.5 Sonnet",
-    capabilities: {
-      temperature: true,
-      reasoning: false,
-      attachment: true,
-      toolcall: true,
-      input: { text: true, audio: false, image: true, video: false, pdf: true },
-      output: { text: true, audio: false, image: false, video: false, pdf: false },
-      interleaved: false,
-    },
-    cost: {
-      input: 0.003,
-      output: 0.015,
-      cache: { read: 0.0003, write: 0.00375 },
-    },
-    limit: {
-      context: 200000,
-      output: 8192,
-    },
-    status: "active",
-    options: {},
-    headers: {},
-  } as any
+  const anthropicModel = claude35()
 
   test("filters out messages with empty string content", () => {
     const msgs = [
@@ -1713,7 +1329,7 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
   })
 
   test("filters empty content for bedrock provider", () => {
-    const bedrockModel = {
+    const bedrockModel = testModel({
       ...anthropicModel,
       id: "amazon-bedrock/anthropic.claude-opus-4-6",
       providerID: "amazon-bedrock",
@@ -1722,7 +1338,7 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
         url: "https://bedrock-runtime.us-east-1.amazonaws.com",
         npm: "@ai-sdk/amazon-bedrock",
       },
-    }
+    })
 
     const msgs = [
       { role: "user", content: "Hello" },
@@ -1745,7 +1361,7 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
   })
 
   test("does not filter for non-anthropic providers", () => {
-    const openaiModel = {
+    const openaiModel = testModel({
       ...anthropicModel,
       providerID: "openai",
       api: {
@@ -1753,7 +1369,7 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
         url: "https://api.openai.com",
         npm: "@ai-sdk/openai",
       },
-    }
+    })
 
     const msgs = [
       { role: "assistant", content: "" },
@@ -1837,7 +1453,7 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
   })
 
   test("splits vertex anthropic assistant messages when text trails tool calls", () => {
-    const model = {
+    const model = testModel({
       ...anthropicModel,
       providerID: "google-vertex-anthropic",
       api: {
@@ -1845,7 +1461,7 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
         url: "https://us-central1-aiplatform.googleapis.com",
         npm: "@ai-sdk/google-vertex/anthropic",
       },
-    }
+    })
 
     const msgs = [
       {
@@ -1876,30 +1492,29 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
 })
 
 describe("ProviderTransform.message - strip openai metadata when store=false", () => {
-  const openaiModel = {
-    id: "openai/gpt-5",
-    providerID: "openai",
-    api: {
-      id: "gpt-5",
-      url: "https://api.openai.com",
-      npm: "@ai-sdk/openai",
-    },
-    name: "GPT-5",
-    capabilities: {
-      temperature: true,
-      reasoning: true,
-      attachment: true,
-      toolcall: true,
-      input: { text: true, audio: false, image: true, video: false, pdf: false },
-      output: { text: true, audio: false, image: false, video: false, pdf: false },
-      interleaved: false,
-    },
-    cost: { input: 0.03, output: 0.06, cache: { read: 0.001, write: 0.002 } },
-    limit: { context: 128000, output: 4096 },
-    status: "active",
-    options: {},
-    headers: {},
-  } as any
+  const openaiModel = { ...gpt("gpt-5"), name: "GPT-5" }
+
+  const redcodeAdapter = () =>
+    testModel({
+      ...openaiModel,
+      providerID: "redcode",
+      api: {
+        id: "redcode-test",
+        url: "https://api.redcode.dev",
+        npm: "@ai-sdk/openai-compatible",
+      },
+    })
+
+  const anthropicAdapter = () =>
+    testModel({
+      ...openaiModel,
+      providerID: "anthropic",
+      api: {
+        id: "claude-3",
+        url: "https://api.anthropic.com",
+        npm: "@ai-sdk/anthropic",
+      },
+    })
 
   test("preserves itemId and reasoningEncryptedContent when store=false", () => {
     const msgs = [
@@ -1937,10 +1552,10 @@ describe("ProviderTransform.message - strip openai metadata when store=false", (
   })
 
   test("preserves itemId and reasoningEncryptedContent when store=false even when not openai", () => {
-    const zenModel = {
+    const zenModel = testModel({
       ...openaiModel,
       providerID: "zen",
-    }
+    })
     const msgs = [
       {
         role: "assistant",
@@ -2025,15 +1640,6 @@ describe("ProviderTransform.message - strip openai metadata when store=false", (
   })
 
   test("preserves metadata for non-openai packages when store is false", () => {
-    const anthropicModel = {
-      ...openaiModel,
-      providerID: "anthropic",
-      api: {
-        id: "claude-3",
-        url: "https://api.anthropic.com",
-        npm: "@ai-sdk/anthropic",
-      },
-    }
     const msgs = [
       {
         role: "assistant",
@@ -2052,21 +1658,12 @@ describe("ProviderTransform.message - strip openai metadata when store=false", (
     ] as any[]
 
     // store=false preserves metadata for non-openai packages
-    const result = ProviderTransform.message(msgs, anthropicModel, { store: false }) as any[]
+    const result = ProviderTransform.message(msgs, anthropicAdapter(), { store: false }) as any[]
 
     expect(result[0].content[0].providerOptions?.openai?.itemId).toBe("msg_123")
   })
 
   test("preserves metadata using providerID key when store is false", () => {
-    const redcodeModel = {
-      ...openaiModel,
-      providerID: "redcode",
-      api: {
-        id: "redcode-test",
-        url: "https://api.redcode.dev",
-        npm: "@ai-sdk/openai-compatible",
-      },
-    }
     const msgs = [
       {
         role: "assistant",
@@ -2085,22 +1682,13 @@ describe("ProviderTransform.message - strip openai metadata when store=false", (
       },
     ] as any[]
 
-    const result = ProviderTransform.message(msgs, redcodeModel, { store: false }) as any[]
+    const result = ProviderTransform.message(msgs, redcodeAdapter(), { store: false }) as any[]
 
     expect(result[0].content[0].providerOptions?.redcode?.itemId).toBe("msg_123")
     expect(result[0].content[0].providerOptions?.redcode?.otherOption).toBe("value")
   })
 
   test("preserves itemId across all providerOptions keys", () => {
-    const redcodeModel = {
-      ...openaiModel,
-      providerID: "redcode",
-      api: {
-        id: "redcode-test",
-        url: "https://api.redcode.dev",
-        npm: "@ai-sdk/openai-compatible",
-      },
-    }
     const msgs = [
       {
         role: "assistant",
@@ -2123,7 +1711,7 @@ describe("ProviderTransform.message - strip openai metadata when store=false", (
       },
     ] as any[]
 
-    const result = ProviderTransform.message(msgs, redcodeModel, { store: false }) as any[]
+    const result = ProviderTransform.message(msgs, redcodeAdapter(), { store: false }) as any[]
 
     expect(result[0].providerOptions?.openai?.itemId).toBe("msg_root")
     expect(result[0].providerOptions?.redcode?.itemId).toBe("msg_redcode")
@@ -2134,15 +1722,6 @@ describe("ProviderTransform.message - strip openai metadata when store=false", (
   })
 
   test("does not strip metadata for non-openai packages when store is not false", () => {
-    const anthropicModel = {
-      ...openaiModel,
-      providerID: "anthropic",
-      api: {
-        id: "claude-3",
-        url: "https://api.anthropic.com",
-        npm: "@ai-sdk/anthropic",
-      },
-    }
     const msgs = [
       {
         role: "assistant",
@@ -2160,7 +1739,7 @@ describe("ProviderTransform.message - strip openai metadata when store=false", (
       },
     ] as any[]
 
-    const result = ProviderTransform.message(msgs, anthropicModel, {}) as any[]
+    const result = ProviderTransform.message(msgs, anthropicAdapter(), {}) as any[]
 
     expect(result[0].content[0].providerOptions?.openai?.itemId).toBe("msg_123")
   })
@@ -2168,30 +1747,13 @@ describe("ProviderTransform.message - strip openai metadata when store=false", (
 
 describe("ProviderTransform.message - providerOptions key remapping", () => {
   const createModel = (providerID: string, npm: string) =>
-    ({
+    testModel({
       id: `${providerID}/test-model`,
       providerID,
-      api: {
-        id: "test-model",
-        url: "https://api.test.com",
-        npm,
-      },
-      name: "Test Model",
-      capabilities: {
-        temperature: true,
-        reasoning: false,
-        attachment: true,
-        toolcall: true,
-        input: { text: true, audio: false, image: true, video: false, pdf: true },
-        output: { text: true, audio: false, image: false, video: false, pdf: false },
-        interleaved: false,
-      },
-      cost: { input: 0.001, output: 0.002, cache: { read: 0.0001, write: 0.0002 } },
+      api: { id: "test-model", url: "https://api.test.com", npm },
+      capabilities: { reasoning: false, input: { text: true, audio: false, image: true, video: false, pdf: true } },
       limit: { context: 128000, output: 8192 },
-      status: "active",
-      options: {},
-      headers: {},
-    }) as any
+    })
 
   test("azure keeps 'azure' key and does not remap to 'openai'", () => {
     const model = createModel("azure", "@ai-sdk/azure")
@@ -2279,7 +1841,7 @@ describe("ProviderTransform.message - providerOptions key remapping", () => {
 
 describe("ProviderTransform.message - claude w/bedrock custom inference profile", () => {
   test("adds cachePoint", () => {
-    const model = {
+    const model = testModel({
       id: "amazon-bedrock/custom-claude-sonnet-4.5",
       providerID: "amazon-bedrock",
       api: {
@@ -2288,10 +1850,7 @@ describe("ProviderTransform.message - claude w/bedrock custom inference profile"
         npm: "@ai-sdk/amazon-bedrock",
       },
       name: "Custom inference profile",
-      capabilities: {},
-      options: {},
-      headers: {},
-    } as any
+    })
 
     const msgs = [
       {
@@ -2314,7 +1873,7 @@ describe("ProviderTransform.message - claude w/bedrock custom inference profile"
 
 describe("ProviderTransform.message - bedrock caching with non-bedrock providerID", () => {
   test("applies cache options at message level when npm package is amazon-bedrock", () => {
-    const model = {
+    const model = testModel({
       id: "aws/us.anthropic.claude-opus-4-6-v1",
       providerID: "aws",
       api: {
@@ -2323,10 +1882,7 @@ describe("ProviderTransform.message - bedrock caching with non-bedrock providerI
         npm: "@ai-sdk/amazon-bedrock",
       },
       name: "Claude Opus 4.6",
-      capabilities: {},
-      options: {},
-      headers: {},
-    } as any
+    })
 
     const msgs = [
       {
@@ -2350,32 +1906,16 @@ describe("ProviderTransform.message - bedrock caching with non-bedrock providerI
 })
 
 describe("ProviderTransform.message - cache control on gateway", () => {
-  const createModel = (overrides: Partial<any> = {}) =>
-    ({
+  const createModel = (overrides: ModelOverrides = {}) =>
+    testModel({
       id: "anthropic/claude-sonnet-4",
       providerID: "vercel",
-      api: {
-        id: "anthropic/claude-sonnet-4",
-        url: "https://ai-gateway.vercel.sh/v3/ai",
-        npm: "@ai-sdk/gateway",
-      },
+      api: { id: "anthropic/claude-sonnet-4", url: "https://ai-gateway.vercel.sh/v3/ai", npm: "@ai-sdk/gateway" },
       name: "Claude Sonnet 4",
-      capabilities: {
-        temperature: true,
-        reasoning: true,
-        attachment: true,
-        toolcall: true,
-        input: { text: true, audio: false, image: true, video: false, pdf: true },
-        output: { text: true, audio: false, image: false, video: false, pdf: false },
-        interleaved: false,
-      },
-      cost: { input: 0.001, output: 0.002, cache: { read: 0.0001, write: 0.0002 } },
+      capabilities: { input: { text: true, audio: false, image: true, video: false, pdf: true } },
       limit: { context: 200_000, output: 8192 },
-      status: "active",
-      options: {},
-      headers: {},
       ...overrides,
-    }) as any
+    })
 
   test("gateway does not set cache control for anthropic models", () => {
     const model = createModel()
@@ -2437,42 +1977,13 @@ describe("ProviderTransform.message - cache control on gateway", () => {
 })
 
 describe("ProviderTransform.variants", () => {
-  const createMockModel = (overrides: Partial<any> = {}): any => ({
-    id: "test/test-model",
-    providerID: "test",
-    api: {
-      id: "test-model",
-      url: "https://api.test.com",
-      npm: "@ai-sdk/openai",
-    },
-    name: "Test Model",
-    capabilities: {
-      temperature: true,
-      reasoning: true,
-      attachment: true,
-      toolcall: true,
-      input: { text: true, audio: false, image: true, video: false, pdf: false },
-      output: { text: true, audio: false, image: false, video: false, pdf: false },
-      interleaved: false,
-    },
-    cost: {
-      input: 0.001,
-      output: 0.002,
-      cache: { read: 0.0001, write: 0.0002 },
-    },
-    limit: {
-      context: 200_000,
-      output: 64_000,
-    },
-    status: "active",
-    options: {},
-    headers: {},
-    release_date: "2024-01-01",
-    ...overrides,
-  })
+  function modelsFor(providerID: string, npm: string, url: string) {
+    return (apiID: string, overrides: ModelOverrides = {}) =>
+      testModel({ id: apiID, providerID, api: { id: apiID, url, npm }, ...overrides })
+  }
 
   test("returns empty object when model has no reasoning capabilities", () => {
-    const model = createMockModel({
+    const model = testModel({
       capabilities: { reasoning: false },
     })
     const result = ProviderTransform.variants(model)
@@ -2480,7 +1991,7 @@ describe("ProviderTransform.variants", () => {
   })
 
   test("deepseek returns empty object", () => {
-    const model = createMockModel({
+    const model = testModel({
       id: "deepseek/deepseek-chat",
       providerID: "deepseek",
       api: {
@@ -2493,21 +2004,21 @@ describe("ProviderTransform.variants", () => {
     expect(result).toEqual({})
   })
 
+  const opencodeGo = modelsFor("opencode-go", "@ai-sdk/openai-compatible", "https://opencode.ai/zen/go/v1")
+
   // 260902 cc hy4 提升到特判。档位来自实测（opencode-go 网关：只有 none 让 reasoning_tokens
   // 归零，其余取值与不发参数落在同一区间且不单调），不是抄 models.dev。
   // 这几条钉的是"钉住"这件事本身——上游数据怎么变都不该动摇它。
   test("hy4 pins to none/high regardless of models.dev data", () => {
-    const model = createMockModel({
+    const model = opencodeGo("hy4-preview", {
       id: "opencode-go/hy4-preview",
-      providerID: "opencode-go",
-      api: { id: "hy4-preview", url: "https://opencode.ai/zen/go/v1", npm: "@ai-sdk/openai-compatible" },
       reasoningOptions: [{ type: "effort", values: ["none", "low", "medium", "high", "xhigh"] }],
     })
     expect(Object.keys(ProviderTransform.variants(model))).toEqual(["none", "high"])
   })
 
   test("hy4 matches the scoped id shape too", () => {
-    const model = createMockModel({
+    const model = testModel({
       id: "nano-gpt/tencent/hy4-preview",
       providerID: "nano-gpt",
       api: { id: "tencent/hy4-preview", url: "https://nano-gpt.com/api/v1", npm: "@ai-sdk/openai-compatible" },
@@ -2516,27 +2027,23 @@ describe("ProviderTransform.variants", () => {
   })
 
   test("hy3 still follows models.dev data (only hy4 was measured)", () => {
-    const model = createMockModel({
+    const model = opencodeGo("hy3", {
       id: "opencode-go/hy3",
-      providerID: "opencode-go",
-      api: { id: "hy3", url: "https://opencode.ai/zen/go/v1", npm: "@ai-sdk/openai-compatible" },
       reasoningOptions: [{ type: "effort", values: ["none", "low", "high"] }],
     })
     expect(Object.keys(ProviderTransform.variants(model))).toEqual(["none", "low", "high"])
   })
 
   test("hy4 matcher does not swallow hy40", () => {
-    const model = createMockModel({
+    const model = opencodeGo("hy40-x", {
       id: "opencode-go/hy40-x",
-      providerID: "opencode-go",
-      api: { id: "hy40-x", url: "https://opencode.ai/zen/go/v1", npm: "@ai-sdk/openai-compatible" },
       reasoningOptions: [{ type: "effort", values: ["none", "low", "high"] }],
     })
     expect(Object.keys(ProviderTransform.variants(model))).toEqual(["none", "low", "high"])
   })
 
   test("minimax returns empty object", () => {
-    const model = createMockModel({
+    const model = testModel({
       id: "minimax/minimax-model",
       providerID: "minimax",
       api: {
@@ -2550,7 +2057,7 @@ describe("ProviderTransform.variants", () => {
   })
 
   test("glm returns empty object", () => {
-    const model = createMockModel({
+    const model = testModel({
       id: "glm/glm-4",
       providerID: "glm",
       api: {
@@ -2563,15 +2070,11 @@ describe("ProviderTransform.variants", () => {
     expect(result).toEqual({})
   })
 
+  const mistral = modelsFor("mistral", "@ai-sdk/mistral", "https://api.mistral.com")
+
   test("mistral models with reasoning support return variants", () => {
-    const model = createMockModel({
+    const model = mistral("mistral-small-latest", {
       id: "mistral/mistral-small-latest",
-      providerID: "mistral",
-      api: {
-        id: "mistral-small-latest",
-        url: "https://api.mistral.com",
-        npm: "@ai-sdk/mistral",
-      },
       capabilities: { reasoning: true },
     })
     const result = ProviderTransform.variants(model)
@@ -2581,16 +2084,7 @@ describe("ProviderTransform.variants", () => {
   })
 
   test("mistral-medium-3.5 with reasoning returns variants", () => {
-    const model = createMockModel({
-      id: "mistral/mistral-medium-3.5",
-      providerID: "mistral",
-      api: {
-        id: "mistral-medium-3.5",
-        url: "https://api.mistral.com",
-        npm: "@ai-sdk/mistral",
-      },
-      capabilities: { reasoning: true },
-    })
+    const model = mistral("mistral-medium-3.5", { id: "mistral/mistral-medium-3.5", capabilities: { reasoning: true } })
     const result = ProviderTransform.variants(model)
     expect(result).toEqual({
       high: { reasoningEffort: "high" },
@@ -2598,60 +2092,28 @@ describe("ProviderTransform.variants", () => {
   })
 
   test("mistral without reasoning returns empty object", () => {
-    const model = createMockModel({
-      id: "mistral/mistral-large",
-      providerID: "mistral",
-      api: {
-        id: "mistral-large-latest",
-        url: "https://api.mistral.com",
-        npm: "@ai-sdk/mistral",
-      },
-      capabilities: { reasoning: false },
-    })
+    const model = mistral("mistral-large-latest", { id: "mistral/mistral-large", capabilities: { reasoning: false } })
     const result = ProviderTransform.variants(model)
     expect(result).toEqual({})
   })
 
   test("mistral large with reasoning returns empty object (only small supports reasoning)", () => {
-    const model = createMockModel({
-      id: "mistral/mistral-large",
-      providerID: "mistral",
-      api: {
-        id: "mistral-large-latest",
-        url: "https://api.mistral.com",
-        npm: "@ai-sdk/mistral",
-      },
-      capabilities: { reasoning: true },
-    })
+    const model = mistral("mistral-large-latest", { id: "mistral/mistral-large", capabilities: { reasoning: true } })
     const result = ProviderTransform.variants(model)
     expect(result).toEqual({})
   })
 
   describe("@openrouter/ai-sdk-provider", () => {
+    const openrouter = modelsFor("openrouter", "@openrouter/ai-sdk-provider", "https://openrouter.ai")
+
     test("returns empty object for non-qualifying models", () => {
-      const model = createMockModel({
-        id: "openrouter/test-model",
-        providerID: "openrouter",
-        api: {
-          id: "test-model",
-          url: "https://openrouter.ai",
-          npm: "@openrouter/ai-sdk-provider",
-        },
-      })
+      const model = openrouter("test-model", { id: "openrouter/test-model" })
       const result = ProviderTransform.variants(model)
       expect(result).toEqual({})
     })
 
     test("gpt models return OPENAI_EFFORTS with reasoning", () => {
-      const model = createMockModel({
-        id: "openrouter/gpt-4",
-        providerID: "openrouter",
-        api: {
-          id: "gpt-4",
-          url: "https://openrouter.ai",
-          npm: "@openrouter/ai-sdk-provider",
-        },
-      })
+      const model = openrouter("gpt-4", { id: "openrouter/gpt-4" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["none", "minimal", "low", "medium", "high", "xhigh"])
       expect(result.low).toEqual({ reasoning: { effort: "low" } })
@@ -2669,59 +2131,25 @@ describe("ProviderTransform.variants", () => {
       { id: "openai/gpt-5.2-chat-latest", efforts: ["medium"] },
     ]) {
       test(`${testCase.id} returns supported OpenAI reasoning efforts`, () => {
-        const result = ProviderTransform.variants(
-          createMockModel({
-            id: testCase.id,
-            providerID: "openrouter",
-            api: {
-              id: testCase.id,
-              url: "https://openrouter.ai",
-              npm: "@openrouter/ai-sdk-provider",
-            },
-          }),
-        )
+        const result = ProviderTransform.variants(openrouter(testCase.id))
         expect(Object.keys(result)).toEqual(testCase.efforts)
       })
     }
 
     test("gemini-3 returns OPENAI_EFFORTS with reasoning", () => {
-      const model = createMockModel({
-        id: "openrouter/gemini-3-5-pro",
-        providerID: "openrouter",
-        api: {
-          id: "gemini-3-5-pro",
-          url: "https://openrouter.ai",
-          npm: "@openrouter/ai-sdk-provider",
-        },
-      })
+      const model = openrouter("gemini-3-5-pro", { id: "openrouter/gemini-3-5-pro" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["none", "minimal", "low", "medium", "high", "xhigh"])
     })
 
     test("grok-4 returns empty object", () => {
-      const model = createMockModel({
-        id: "openrouter/grok-4",
-        providerID: "openrouter",
-        api: {
-          id: "grok-4",
-          url: "https://openrouter.ai",
-          npm: "@openrouter/ai-sdk-provider",
-        },
-      })
+      const model = openrouter("grok-4", { id: "openrouter/grok-4" })
       const result = ProviderTransform.variants(model)
       expect(result).toEqual({})
     })
 
     test("grok-3-mini returns low and high with reasoning", () => {
-      const model = createMockModel({
-        id: "openrouter/grok-3-mini",
-        providerID: "openrouter",
-        api: {
-          id: "grok-3-mini",
-          url: "https://openrouter.ai",
-          npm: "@openrouter/ai-sdk-provider",
-        },
-      })
+      const model = openrouter("grok-3-mini", { id: "openrouter/grok-3-mini" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["low", "high"])
       expect(result.low).toEqual({ reasoning: { effort: "low" } })
@@ -2730,16 +2158,10 @@ describe("ProviderTransform.variants", () => {
   })
 
   describe("@ai-sdk/gateway", () => {
+    const gateway = modelsFor("gateway", "@ai-sdk/gateway", "https://gateway.ai")
+
     test("anthropic sonnet 4.6 models return adaptive thinking options", () => {
-      const model = createMockModel({
-        id: "anthropic/claude-sonnet-4-6",
-        providerID: "gateway",
-        api: {
-          id: "anthropic/claude-sonnet-4-6",
-          url: "https://gateway.ai",
-          npm: "@ai-sdk/gateway",
-        },
-      })
+      const model = gateway("anthropic/claude-sonnet-4-6")
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["low", "medium", "high", "max"])
       expect(result.medium).toEqual({
@@ -2751,15 +2173,7 @@ describe("ProviderTransform.variants", () => {
     })
 
     test("anthropic sonnet 4.6 dot-format models return adaptive thinking options", () => {
-      const model = createMockModel({
-        id: "anthropic/claude-sonnet-4-6",
-        providerID: "gateway",
-        api: {
-          id: "anthropic/claude-sonnet-4.6",
-          url: "https://gateway.ai",
-          npm: "@ai-sdk/gateway",
-        },
-      })
+      const model = gateway("anthropic/claude-sonnet-4.6", { id: "anthropic/claude-sonnet-4-6" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["low", "medium", "high", "max"])
       expect(result.medium).toEqual({
@@ -2771,15 +2185,7 @@ describe("ProviderTransform.variants", () => {
     })
 
     test("anthropic opus 4.6 dot-format models return adaptive thinking options", () => {
-      const model = createMockModel({
-        id: "anthropic/claude-opus-4-6",
-        providerID: "gateway",
-        api: {
-          id: "anthropic/claude-opus-4.6",
-          url: "https://gateway.ai",
-          npm: "@ai-sdk/gateway",
-        },
-      })
+      const model = gateway("anthropic/claude-opus-4.6", { id: "anthropic/claude-opus-4-6" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["low", "medium", "high", "max"])
       expect(result.high).toEqual({
@@ -2791,15 +2197,7 @@ describe("ProviderTransform.variants", () => {
     })
 
     test("anthropic opus 4.7 models return adaptive thinking options with xhigh", () => {
-      const model = createMockModel({
-        id: "anthropic/claude-opus-4-7",
-        providerID: "gateway",
-        api: {
-          id: "anthropic/claude-opus-4-7",
-          url: "https://gateway.ai",
-          npm: "@ai-sdk/gateway",
-        },
-      })
+      const model = gateway("anthropic/claude-opus-4-7")
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["low", "medium", "high", "xhigh", "max"])
       expect(result.xhigh).toEqual({
@@ -2817,29 +2215,13 @@ describe("ProviderTransform.variants", () => {
     })
 
     test("anthropic opus 4.7 dot-format models return adaptive thinking options with xhigh", () => {
-      const model = createMockModel({
-        id: "anthropic/claude-opus-4-7",
-        providerID: "gateway",
-        api: {
-          id: "anthropic/claude-opus-4.7",
-          url: "https://gateway.ai",
-          npm: "@ai-sdk/gateway",
-        },
-      })
+      const model = gateway("anthropic/claude-opus-4.7", { id: "anthropic/claude-opus-4-7" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["low", "medium", "high", "xhigh", "max"])
     })
 
     test("anthropic models return anthropic thinking options", () => {
-      const model = createMockModel({
-        id: "anthropic/claude-sonnet-4",
-        providerID: "gateway",
-        api: {
-          id: "anthropic/claude-sonnet-4",
-          url: "https://gateway.ai",
-          npm: "@ai-sdk/gateway",
-        },
-      })
+      const model = gateway("anthropic/claude-sonnet-4")
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["high", "max"])
       expect(result.high).toEqual({
@@ -2857,15 +2239,7 @@ describe("ProviderTransform.variants", () => {
     })
 
     test("returns OPENAI_EFFORTS with reasoningEffort", () => {
-      const model = createMockModel({
-        id: "gateway/gateway-model",
-        providerID: "gateway",
-        api: {
-          id: "gateway-model",
-          url: "https://gateway.ai",
-          npm: "@ai-sdk/gateway",
-        },
-      })
+      const model = gateway("gateway-model", { id: "gateway/gateway-model" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["none", "minimal", "low", "medium", "high", "xhigh"])
       expect(result.low).toEqual({ reasoningEffort: "low" })
@@ -2883,33 +2257,17 @@ describe("ProviderTransform.variants", () => {
       { id: "openai/gpt-5-2-chat-latest", efforts: ["medium"] },
     ]) {
       test(`${testCase.id} returns supported OpenAI reasoning efforts`, () => {
-        const result = ProviderTransform.variants(
-          createMockModel({
-            id: testCase.id,
-            providerID: "gateway",
-            api: {
-              id: testCase.id,
-              url: "https://gateway.ai",
-              npm: "@ai-sdk/gateway",
-            },
-          }),
-        )
+        const result = ProviderTransform.variants(gateway(testCase.id))
         expect(Object.keys(result)).toEqual(testCase.efforts)
       })
     }
   })
 
   describe("@ai-sdk/github-copilot", () => {
+    const copilot = modelsFor("github-copilot", "@ai-sdk/github-copilot", "https://api.githubcopilot.com")
+
     test("standard models return low, medium, high", () => {
-      const model = createMockModel({
-        id: "gpt-4.5",
-        providerID: "github-copilot",
-        api: {
-          id: "gpt-4.5",
-          url: "https://api.githubcopilot.com",
-          npm: "@ai-sdk/github-copilot",
-        },
-      })
+      const model = copilot("gpt-4.5")
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["low", "medium", "high"])
       expect(result.low).toEqual({
@@ -2920,57 +2278,19 @@ describe("ProviderTransform.variants", () => {
     })
 
     test("gpt-5.1-codex-max includes xhigh", () => {
-      const model = createMockModel({
-        id: "gpt-5.1-codex-max",
-        providerID: "github-copilot",
-        api: {
-          id: "gpt-5.1-codex-max",
-          url: "https://api.githubcopilot.com",
-          npm: "@ai-sdk/github-copilot",
-        },
-      })
+      const model = copilot("gpt-5.1-codex-max")
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["low", "medium", "high", "xhigh"])
     })
 
-    test("gpt-5.1-codex-mini does not include xhigh", () => {
-      const model = createMockModel({
-        id: "gpt-5.1-codex-mini",
-        providerID: "github-copilot",
-        api: {
-          id: "gpt-5.1-codex-mini",
-          url: "https://api.githubcopilot.com",
-          npm: "@ai-sdk/github-copilot",
-        },
+    for (const id of ["gpt-5.1-codex-mini", "gpt-5.1-codex"]) {
+      test(`${id} does not include xhigh`, () => {
+        expect(Object.keys(ProviderTransform.variants(copilot(id)))).toEqual(["low", "medium", "high"])
       })
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["low", "medium", "high"])
-    })
-
-    test("gpt-5.1-codex does not include xhigh", () => {
-      const model = createMockModel({
-        id: "gpt-5.1-codex",
-        providerID: "github-copilot",
-        api: {
-          id: "gpt-5.1-codex",
-          url: "https://api.githubcopilot.com",
-          npm: "@ai-sdk/github-copilot",
-        },
-      })
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["low", "medium", "high"])
-    })
+    }
 
     test("gpt-5.2 includes xhigh", () => {
-      const model = createMockModel({
-        id: "gpt-5.2",
-        providerID: "github-copilot",
-        api: {
-          id: "gpt-5.2",
-          url: "https://api.githubcopilot.com",
-          npm: "@ai-sdk/github-copilot",
-        },
-      })
+      const model = copilot("gpt-5.2")
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["low", "medium", "high", "xhigh"])
       expect(result.xhigh).toEqual({
@@ -2980,111 +2300,71 @@ describe("ProviderTransform.variants", () => {
       })
     })
 
-    test("gpt-5.2-codex includes xhigh", () => {
-      const model = createMockModel({
-        id: "gpt-5.2-codex",
-        providerID: "github-copilot",
-        api: {
-          id: "gpt-5.2-codex",
-          url: "https://api.githubcopilot.com",
-          npm: "@ai-sdk/github-copilot",
-        },
+    for (const id of ["gpt-5.2-codex", "gpt-5.3-codex"]) {
+      test(`${id} includes xhigh`, () => {
+        expect(Object.keys(ProviderTransform.variants(copilot(id)))).toEqual(["low", "medium", "high", "xhigh"])
       })
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["low", "medium", "high", "xhigh"])
-    })
-
-    test("gpt-5.3-codex includes xhigh", () => {
-      const model = createMockModel({
-        id: "gpt-5.3-codex",
-        providerID: "github-copilot",
-        api: {
-          id: "gpt-5.3-codex",
-          url: "https://api.githubcopilot.com",
-          npm: "@ai-sdk/github-copilot",
-        },
-      })
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["low", "medium", "high", "xhigh"])
-    })
+    }
 
     test("gpt-5.4 includes xhigh", () => {
-      const model = createMockModel({
-        id: "gpt-5.4",
-        release_date: "2026-03-05",
-        providerID: "github-copilot",
-        api: {
-          id: "gpt-5.4",
-          url: "https://api.githubcopilot.com",
-          npm: "@ai-sdk/github-copilot",
-        },
-      })
+      const model = copilot("gpt-5.4", { release_date: "2026-03-05" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["low", "medium", "high", "xhigh"])
     })
   })
 
-  describe("@ai-sdk/cerebras", () => {
-    test("returns WIDELY_SUPPORTED_EFFORTS with reasoningEffort", () => {
-      const model = createMockModel({
-        id: "cerebras/llama-4",
-        providerID: "cerebras",
-        api: {
-          id: "llama-4-sc",
-          url: "https://api.cerebras.ai",
-          npm: "@ai-sdk/cerebras",
-        },
+  for (const { providerID, npm, url, id, apiID } of [
+    {
+      providerID: "cerebras",
+      npm: "@ai-sdk/cerebras",
+      url: "https://api.cerebras.ai",
+      id: "llama-4",
+      apiID: "llama-4-sc",
+    },
+    {
+      providerID: "togetherai",
+      npm: "@ai-sdk/togetherai",
+      url: "https://api.togetherai.com",
+      id: "llama-4",
+      apiID: "llama-4-sc",
+    },
+    {
+      providerID: "deepinfra",
+      npm: "@ai-sdk/deepinfra",
+      url: "https://api.deepinfra.com",
+      id: "llama-4",
+      apiID: "llama-4-sc",
+    },
+    {
+      providerID: "custom-provider",
+      npm: "@ai-sdk/openai-compatible",
+      url: "https://api.custom.com",
+      id: "custom-model",
+      apiID: "custom-model",
+    },
+  ]) {
+    describe(npm, () => {
+      test("returns WIDELY_SUPPORTED_EFFORTS with reasoningEffort", () => {
+        const model = testModel({ id: `${providerID}/${id}`, providerID, api: { id: apiID, url, npm } })
+        const result = ProviderTransform.variants(model)
+        expect(Object.keys(result)).toEqual(["low", "medium", "high"])
+        expect(result.low).toEqual({ reasoningEffort: "low" })
+        expect(result.high).toEqual({ reasoningEffort: "high" })
       })
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["low", "medium", "high"])
-      expect(result.low).toEqual({ reasoningEffort: "low" })
-      expect(result.high).toEqual({ reasoningEffort: "high" })
     })
-  })
-
-  describe("@ai-sdk/togetherai", () => {
-    test("returns WIDELY_SUPPORTED_EFFORTS with reasoningEffort", () => {
-      const model = createMockModel({
-        id: "togetherai/llama-4",
-        providerID: "togetherai",
-        api: {
-          id: "llama-4-sc",
-          url: "https://api.togetherai.com",
-          npm: "@ai-sdk/togetherai",
-        },
-      })
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["low", "medium", "high"])
-      expect(result.low).toEqual({ reasoningEffort: "low" })
-      expect(result.high).toEqual({ reasoningEffort: "high" })
-    })
-  })
+  }
 
   describe("@ai-sdk/xai", () => {
+    const xai = modelsFor("xai", "@ai-sdk/xai", "https://api.x.ai")
+
     test("grok-3 returns empty object", () => {
-      const model = createMockModel({
-        id: "xai/grok-3",
-        providerID: "xai",
-        api: {
-          id: "grok-3",
-          url: "https://api.x.ai",
-          npm: "@ai-sdk/xai",
-        },
-      })
+      const model = xai("grok-3", { id: "xai/grok-3" })
       const result = ProviderTransform.variants(model)
       expect(result).toEqual({})
     })
 
     test("grok-3-mini returns low and high with reasoningEffort", () => {
-      const model = createMockModel({
-        id: "xai/grok-3-mini",
-        providerID: "xai",
-        api: {
-          id: "grok-3-mini",
-          url: "https://api.x.ai",
-          npm: "@ai-sdk/xai",
-        },
-      })
+      const model = xai("grok-3-mini", { id: "xai/grok-3-mini" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["low", "high"])
       expect(result.low).toEqual({ reasoningEffort: "low" })
@@ -3092,67 +2372,17 @@ describe("ProviderTransform.variants", () => {
     })
   })
 
-  describe("@ai-sdk/deepinfra", () => {
-    test("returns WIDELY_SUPPORTED_EFFORTS with reasoningEffort", () => {
-      const model = createMockModel({
-        id: "deepinfra/llama-4",
-        providerID: "deepinfra",
-        api: {
-          id: "llama-4-sc",
-          url: "https://api.deepinfra.com",
-          npm: "@ai-sdk/deepinfra",
-        },
-      })
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["low", "medium", "high"])
-      expect(result.low).toEqual({ reasoningEffort: "low" })
-      expect(result.high).toEqual({ reasoningEffort: "high" })
-    })
-  })
-
-  describe("@ai-sdk/openai-compatible", () => {
-    test("returns WIDELY_SUPPORTED_EFFORTS with reasoningEffort", () => {
-      const model = createMockModel({
-        id: "custom-provider/custom-model",
-        providerID: "custom-provider",
-        api: {
-          id: "custom-model",
-          url: "https://api.custom.com",
-          npm: "@ai-sdk/openai-compatible",
-        },
-      })
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["low", "medium", "high"])
-      expect(result.low).toEqual({ reasoningEffort: "low" })
-      expect(result.high).toEqual({ reasoningEffort: "high" })
-    })
-  })
-
   describe("@ai-sdk/azure", () => {
+    const azure = modelsFor("azure", "@ai-sdk/azure", "https://azure.com")
+
     test("o1-mini returns empty object", () => {
-      const model = createMockModel({
-        id: "o1-mini",
-        providerID: "azure",
-        api: {
-          id: "o1-mini",
-          url: "https://azure.com",
-          npm: "@ai-sdk/azure",
-        },
-      })
+      const model = azure("o1-mini")
       const result = ProviderTransform.variants(model)
       expect(result).toEqual({})
     })
 
     test("standard azure models return custom efforts with reasoningSummary", () => {
-      const model = createMockModel({
-        id: "o1",
-        providerID: "azure",
-        api: {
-          id: "o1",
-          url: "https://azure.com",
-          npm: "@ai-sdk/azure",
-        },
-      })
+      const model = azure("o1")
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["low", "medium", "high"])
       expect(result.low).toEqual({
@@ -3163,63 +2393,30 @@ describe("ProviderTransform.variants", () => {
     })
 
     test("gpt-5 adds minimal effort", () => {
-      const model = createMockModel({
-        id: "gpt-5",
-        providerID: "azure",
-        api: {
-          id: "gpt-5",
-          url: "https://azure.com",
-          npm: "@ai-sdk/azure",
-        },
-      })
+      const model = azure("gpt-5")
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["minimal", "low", "medium", "high"])
     })
 
     for (const id of ["gpt-5-4", "gpt-5-5"]) {
       test(`${id} does not add minimal effort`, () => {
-        const result = ProviderTransform.variants(
-          createMockModel({
-            id,
-            providerID: "azure",
-            api: {
-              id,
-              url: "https://azure.com",
-              npm: "@ai-sdk/azure",
-            },
-          }),
-        )
+        const result = ProviderTransform.variants(azure(id))
         expect(Object.keys(result)).toEqual(["low", "medium", "high"])
       })
     }
   })
 
   describe("@ai-sdk/openai", () => {
+    const openai = modelsFor("openai", "@ai-sdk/openai", "https://api.openai.com")
+
     test("gpt-5-pro returns only high effort", () => {
-      const model = createMockModel({
-        id: "gpt-5-pro",
-        providerID: "openai",
-        api: {
-          id: "gpt-5-pro",
-          url: "https://api.openai.com",
-          npm: "@ai-sdk/openai",
-        },
-      })
+      const model = openai("gpt-5-pro")
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["high"])
     })
 
     test("standard openai models return custom efforts with reasoningSummary", () => {
-      const model = createMockModel({
-        id: "gpt-5",
-        providerID: "openai",
-        api: {
-          id: "gpt-5",
-          url: "https://api.openai.com",
-          npm: "@ai-sdk/openai",
-        },
-        release_date: "2024-06-01",
-      })
+      const model = openai("gpt-5", { release_date: "2024-06-01" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["minimal", "low", "medium", "high"])
       expect(result.low).toEqual({
@@ -3230,31 +2427,13 @@ describe("ProviderTransform.variants", () => {
     })
 
     test("models after 2025-11-13 include 'none' effort", () => {
-      const model = createMockModel({
-        id: "gpt-5-nano",
-        providerID: "openai",
-        api: {
-          id: "gpt-5-nano",
-          url: "https://api.openai.com",
-          npm: "@ai-sdk/openai",
-        },
-        release_date: "2025-11-14",
-      })
+      const model = openai("gpt-5-nano", { release_date: "2025-11-14" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["none", "minimal", "low", "medium", "high"])
     })
 
     test("models after 2025-12-04 include 'xhigh' effort", () => {
-      const model = createMockModel({
-        id: "openai/gpt-5-reasoning",
-        providerID: "openai",
-        api: {
-          id: "gpt-5-reasoning",
-          url: "https://api.openai.com",
-          npm: "@ai-sdk/openai",
-        },
-        release_date: "2025-12-05",
-      })
+      const model = openai("gpt-5-reasoning", { id: "openai/gpt-5-reasoning", release_date: "2025-12-05" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["none", "minimal", "low", "medium", "high", "xhigh"])
     })
@@ -3290,38 +2469,22 @@ describe("ProviderTransform.variants", () => {
     ]) {
       test(`${testCase.id} returns supported reasoning efforts`, () => {
         const result = ProviderTransform.variants(
-          createMockModel({
-            id: testCase.modelID ?? testCase.id,
-            providerID: "openai",
-            api: {
-              id: testCase.id,
-              url: "https://api.openai.com",
-              npm: "@ai-sdk/openai",
-            },
-            release_date: testCase.releaseDate,
-          }),
+          openai(testCase.id, { id: testCase.modelID ?? testCase.id, release_date: testCase.releaseDate }),
         )
         expect(Object.keys(result)).toEqual(testCase.efforts)
       })
     }
 
     test("gpt-50 (lookalike) does not get gpt-5 family treatment", () => {
-      const model = createMockModel({
-        id: "gpt-50",
-        providerID: "openai",
-        api: {
-          id: "gpt-50",
-          url: "https://api.openai.com",
-          npm: "@ai-sdk/openai",
-        },
-        release_date: "2024-01-01",
-      })
+      const model = openai("gpt-50", { release_date: "2024-01-01" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["low", "medium", "high"])
     })
   })
 
   describe("@ai-sdk/anthropic", () => {
+    const anthropic = modelsFor("anthropic", "@ai-sdk/anthropic", "https://api.anthropic.com")
+
     for (const testCase of [
       {
         name: "opus 4.5",
@@ -3350,17 +2513,7 @@ describe("ProviderTransform.variants", () => {
     ]) {
       for (const apiId of testCase.apiIds) {
         test(`${testCase.name} ${apiId} returns supported reasoning efforts`, () => {
-          const result = ProviderTransform.variants(
-            createMockModel({
-              id: `anthropic/${apiId}`,
-              providerID: "anthropic",
-              api: {
-                id: apiId,
-                url: "https://api.anthropic.com",
-                npm: "@ai-sdk/anthropic",
-              },
-            }),
-          )
+          const result = ProviderTransform.variants(anthropic(apiId, { id: `anthropic/${apiId}` }))
           expect(Object.keys(result)).toEqual(testCase.efforts)
           expect(result.high).toEqual(testCase.expectedHigh)
         })
@@ -3368,7 +2521,7 @@ describe("ProviderTransform.variants", () => {
     }
 
     test("github copilot opus 4.7 returns only medium reasoning effort", () => {
-      const model = createMockModel({
+      const model = testModel({
         id: "claude-opus-4.7",
         providerID: "github-copilot",
         api: {
@@ -3390,15 +2543,7 @@ describe("ProviderTransform.variants", () => {
     })
 
     test("returns high and max with thinking config", () => {
-      const model = createMockModel({
-        id: "anthropic/claude-4",
-        providerID: "anthropic",
-        api: {
-          id: "claude-4",
-          url: "https://api.anthropic.com",
-          npm: "@ai-sdk/anthropic",
-        },
-      })
+      const model = anthropic("claude-4", { id: "anthropic/claude-4" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["high", "max"])
       expect(result.high).toEqual({
@@ -3417,16 +2562,10 @@ describe("ProviderTransform.variants", () => {
   })
 
   describe("@ai-sdk/amazon-bedrock", () => {
+    const bedrock = modelsFor("bedrock", "@ai-sdk/amazon-bedrock", "https://bedrock.amazonaws.com")
+
     test("anthropic sonnet 4.6 returns adaptive reasoning options", () => {
-      const model = createMockModel({
-        id: "bedrock/anthropic-claude-sonnet-4-6",
-        providerID: "bedrock",
-        api: {
-          id: "anthropic.claude-sonnet-4-6",
-          url: "https://bedrock.amazonaws.com",
-          npm: "@ai-sdk/amazon-bedrock",
-        },
-      })
+      const model = bedrock("anthropic.claude-sonnet-4-6", { id: "bedrock/anthropic-claude-sonnet-4-6" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["low", "medium", "high", "max"])
       expect(result.max).toEqual({
@@ -3438,15 +2577,7 @@ describe("ProviderTransform.variants", () => {
     })
 
     test("anthropic opus 4.7 returns adaptive reasoning options with xhigh", () => {
-      const model = createMockModel({
-        id: "bedrock/anthropic-claude-opus-4-7",
-        providerID: "bedrock",
-        api: {
-          id: "anthropic.claude-opus-4-7",
-          url: "https://bedrock.amazonaws.com",
-          npm: "@ai-sdk/amazon-bedrock",
-        },
-      })
+      const model = bedrock("anthropic.claude-opus-4-7", { id: "bedrock/anthropic-claude-opus-4-7" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["low", "medium", "high", "xhigh", "max"])
       expect(result.xhigh).toEqual({
@@ -3466,15 +2597,7 @@ describe("ProviderTransform.variants", () => {
     })
 
     test("returns WIDELY_SUPPORTED_EFFORTS with reasoningConfig", () => {
-      const model = createMockModel({
-        id: "bedrock/llama-4",
-        providerID: "bedrock",
-        api: {
-          id: "llama-4-sc",
-          url: "https://bedrock.amazonaws.com",
-          npm: "@ai-sdk/amazon-bedrock",
-        },
-      })
+      const model = bedrock("llama-4-sc", { id: "bedrock/llama-4" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["low", "medium", "high"])
       expect(result.low).toEqual({
@@ -3537,7 +2660,7 @@ describe("ProviderTransform.variants", () => {
       ]) {
         test(`${testCase.apiId} returns supported thinking controls`, () => {
           const result = ProviderTransform.variants(
-            createMockModel({
+            testModel({
               id: `${provider.providerID}/${testCase.apiId}`,
               providerID: provider.providerID,
               api: {
@@ -3557,7 +2680,7 @@ describe("ProviderTransform.variants", () => {
 
   describe("@ai-sdk/cohere", () => {
     test("returns empty object", () => {
-      const model = createMockModel({
+      const model = testModel({
         id: "cohere/command-r",
         providerID: "cohere",
         api: {
@@ -3573,7 +2696,7 @@ describe("ProviderTransform.variants", () => {
 
   describe("@ai-sdk/groq", () => {
     test("returns none and WIDELY_SUPPORTED_EFFORTS with thinkingLevel", () => {
-      const model = createMockModel({
+      const model = testModel({
         id: "groq/llama-4",
         providerID: "groq",
         api: {
@@ -3595,7 +2718,7 @@ describe("ProviderTransform.variants", () => {
 
   describe("@ai-sdk/perplexity", () => {
     test("returns empty object", () => {
-      const model = createMockModel({
+      const model = testModel({
         id: "perplexity/sonar-plus",
         providerID: "perplexity",
         api: {
@@ -3610,16 +2733,10 @@ describe("ProviderTransform.variants", () => {
   })
 
   describe("@jerome-benoit/sap-ai-provider-v2", () => {
+    const sap = modelsFor("sap-ai-core", "@jerome-benoit/sap-ai-provider-v2", "https://api.ai.sap")
+
     test("anthropic models return thinking variants", () => {
-      const model = createMockModel({
-        id: "sap-ai-core/anthropic--claude-sonnet-4",
-        providerID: "sap-ai-core",
-        api: {
-          id: "anthropic--claude-sonnet-4",
-          url: "https://api.ai.sap",
-          npm: "@jerome-benoit/sap-ai-provider-v2",
-        },
-      })
+      const model = sap("anthropic--claude-sonnet-4", { id: "sap-ai-core/anthropic--claude-sonnet-4" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["high", "max"])
       expect(result.high).toEqual({
@@ -3637,15 +2754,7 @@ describe("ProviderTransform.variants", () => {
     })
 
     test("anthropic 4.6 models return adaptive thinking variants", () => {
-      const model = createMockModel({
-        id: "sap-ai-core/anthropic--claude-sonnet-4-6",
-        providerID: "sap-ai-core",
-        api: {
-          id: "anthropic--claude-sonnet-4-6",
-          url: "https://api.ai.sap",
-          npm: "@jerome-benoit/sap-ai-provider-v2",
-        },
-      })
+      const model = sap("anthropic--claude-sonnet-4-6", { id: "sap-ai-core/anthropic--claude-sonnet-4-6" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["low", "medium", "high", "max"])
       expect(result.low).toEqual({
@@ -3663,15 +2772,7 @@ describe("ProviderTransform.variants", () => {
     })
 
     test("gemini 2.5 models return thinkingConfig variants", () => {
-      const model = createMockModel({
-        id: "sap-ai-core/gcp--gemini-2.5-pro",
-        providerID: "sap-ai-core",
-        api: {
-          id: "gcp--gemini-2.5-pro",
-          url: "https://api.ai.sap",
-          npm: "@jerome-benoit/sap-ai-provider-v2",
-        },
-      })
+      const model = sap("gcp--gemini-2.5-pro", { id: "sap-ai-core/gcp--gemini-2.5-pro" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["high", "max"])
       expect(result.high).toEqual({
@@ -3689,15 +2790,7 @@ describe("ProviderTransform.variants", () => {
     })
 
     test("gpt models return reasoningEffort variants", () => {
-      const model = createMockModel({
-        id: "sap-ai-core/azure-openai--gpt-4o",
-        providerID: "sap-ai-core",
-        api: {
-          id: "azure-openai--gpt-4o",
-          url: "https://api.ai.sap",
-          npm: "@jerome-benoit/sap-ai-provider-v2",
-        },
-      })
+      const model = sap("azure-openai--gpt-4o", { id: "sap-ai-core/azure-openai--gpt-4o" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["low", "medium", "high"])
       expect(result.low).toEqual({ reasoningEffort: "low" })
@@ -3705,15 +2798,7 @@ describe("ProviderTransform.variants", () => {
     })
 
     test("o-series models return reasoningEffort variants", () => {
-      const model = createMockModel({
-        id: "sap-ai-core/azure-openai--o3-mini",
-        providerID: "sap-ai-core",
-        api: {
-          id: "azure-openai--o3-mini",
-          url: "https://api.ai.sap",
-          npm: "@jerome-benoit/sap-ai-provider-v2",
-        },
-      })
+      const model = sap("azure-openai--o3-mini", { id: "sap-ai-core/azure-openai--o3-mini" })
       const result = ProviderTransform.variants(model)
       expect(Object.keys(result)).toEqual(["low", "medium", "high"])
       expect(result.low).toEqual({ reasoningEffort: "low" })
@@ -3721,29 +2806,13 @@ describe("ProviderTransform.variants", () => {
     })
 
     test("sonar models return empty object", () => {
-      const model = createMockModel({
-        id: "sap-ai-core/perplexity--sonar-pro",
-        providerID: "sap-ai-core",
-        api: {
-          id: "perplexity--sonar-pro",
-          url: "https://api.ai.sap",
-          npm: "@jerome-benoit/sap-ai-provider-v2",
-        },
-      })
+      const model = sap("perplexity--sonar-pro", { id: "sap-ai-core/perplexity--sonar-pro" })
       const result = ProviderTransform.variants(model)
       expect(result).toEqual({})
     })
 
     test("mistral models return empty object", () => {
-      const model = createMockModel({
-        id: "sap-ai-core/mistral--mistral-large",
-        providerID: "sap-ai-core",
-        api: {
-          id: "mistral--mistral-large",
-          url: "https://api.ai.sap",
-          npm: "@jerome-benoit/sap-ai-provider-v2",
-        },
-      })
+      const model = sap("mistral--mistral-large", { id: "sap-ai-core/mistral--mistral-large" })
       const result = ProviderTransform.variants(model)
       expect(result).toEqual({})
     })
@@ -3751,7 +2820,7 @@ describe("ProviderTransform.variants", () => {
 
   describe("ai-gateway-provider (cloudflare-ai-gateway)", () => {
     const cfModel = (apiId: string, releaseDate = "2024-01-01") =>
-      createMockModel({
+      testModel({
         id: `cloudflare-ai-gateway/${apiId}`,
         providerID: "cloudflare-ai-gateway",
         api: {
@@ -3797,18 +2866,12 @@ describe("ProviderTransform.variants", () => {
 
 describe("ProviderTransform.smallOptions - gpt-5 chat/search", () => {
   const createModel = (apiId: string) => {
-    const model = {
+    const model = testModel({
       id: `openai/${apiId}`,
       providerID: "openai",
-      api: {
-        id: apiId,
-        url: "https://api.openai.com",
-        npm: "@ai-sdk/openai",
-      },
-      capabilities: { reasoning: true },
-      limit: { output: 64_000 },
+      api: { id: apiId, url: "https://api.openai.com", npm: "@ai-sdk/openai" },
       release_date: "2026-01-01",
-    } as any
+    })
     model.variants = ProviderTransform.variants(model)
     return model
   }
@@ -3851,17 +2914,11 @@ describe("ProviderTransform.smallOptions - gpt-5 chat/search", () => {
 
 describe("ProviderTransform.smallOptions - google thinking controls", () => {
   const createGoogleModel = (apiId: string) => {
-    const model = {
+    const model = testModel({
       id: `google/${apiId}`,
       providerID: "google",
-      api: {
-        id: apiId,
-        url: "https://generativelanguage.googleapis.com",
-        npm: "@ai-sdk/google",
-      },
-      capabilities: { reasoning: true },
-      limit: { output: 64_000 },
-    } as any
+      api: { id: apiId, url: "https://generativelanguage.googleapis.com", npm: "@ai-sdk/google" },
+    })
     model.variants = ProviderTransform.variants(model)
     return model
   }
@@ -3900,32 +2957,16 @@ describe("ProviderTransform.smallOptions - google thinking controls", () => {
 })
 
 describe("ProviderTransform.providerOptions - ai-gateway-provider", () => {
-  const createModel = (overrides: Partial<any> = {}) =>
-    ({
+  const createModel = () =>
+    testModel({
       id: "cloudflare-ai-gateway/openai/gpt-5.4",
       providerID: "cloudflare-ai-gateway",
-      api: {
-        id: "openai/gpt-5.4",
-        url: "https://gateway.ai.cloudflare.com/v1/compat",
-        npm: "ai-gateway-provider",
-      },
-      capabilities: {
-        temperature: false,
-        reasoning: true,
-        attachment: true,
-        toolcall: true,
-        input: { text: true, audio: false, image: true, video: false, pdf: true },
-        output: { text: true, audio: false, image: false, video: false, pdf: false },
-        interleaved: false,
-      },
+      api: { id: "openai/gpt-5.4", url: "https://gateway.ai.cloudflare.com/v1/compat", npm: "ai-gateway-provider" },
+      capabilities: { temperature: false, input: { text: true, audio: false, image: true, video: false, pdf: true } },
       cost: { input: 1, output: 1, cache: { read: 0, write: 0 } },
       limit: { context: 1_000_000, output: 128_000 },
-      status: "active",
-      options: {},
-      headers: {},
       release_date: "2026-03-05",
-      ...overrides,
-    }) as any
+    })
 
   test("routes options under openaiCompatible (the key @ai-sdk/openai-compatible reads)", () => {
     // Regression: previously fell back to providerID="cloudflare-ai-gateway",
@@ -3938,26 +2979,15 @@ describe("ProviderTransform.providerOptions - ai-gateway-provider", () => {
 // 260822 cc 请求级图片载荷累计上限（transform.ts capImageBytes）
 describe("ProviderTransform.message - cumulative image payload bound", () => {
   const visionModel = () =>
-    ({
-      id: ModelID.make("x/vision"),
-      providerID: ProviderID.make("x"),
+    testModel({
+      id: "x/vision",
+      providerID: "x",
       api: { id: "vision", url: "https://example.com", npm: "@ai-sdk/openai-compatible" },
       name: "vision fixture",
-      capabilities: {
-        temperature: true,
-        reasoning: false,
-        attachment: true,
-        toolcall: true,
-        input: { text: true, audio: false, image: true, video: false, pdf: false },
-        output: { text: true, audio: false, image: false, video: false, pdf: false },
-      },
-      cost: { input: 0.001, output: 0.002, cache: { read: 0.0001, write: 0.0002 } },
+      capabilities: { reasoning: false },
       limit: { context: 128000, output: 8192 },
-      status: "active",
-      options: {},
-      headers: {},
       release_date: "2023-04-01",
-    }) as any
+    })
 
   // 内容不同 → sha256 不同 → 临时路径不同，正好也能验占位路径的稳定性
   const png = (seed: string, n: number) => `data:image/png;base64,${seed.repeat(n)}`

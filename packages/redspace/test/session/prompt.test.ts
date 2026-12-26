@@ -1,4 +1,5 @@
 import { Global } from "@redcode-ai/core/global"
+import { Turn } from "@/session/turn"
 import { noteBabyInput } from "@/session/token-baby"
 import { babyStore } from "@redcode-ai/ui/token-baby-store"
 import { bindAccess } from "@/computer-use/tools"
@@ -6,7 +7,7 @@ import { DOCUMENT_REFERENCE_MIME } from "@redcode-ai/core/util/document-referenc
 import { CODEX_VIDEO_REFERENCE_MIME, MEDIA_REFERENCE_MIME } from "@redcode-ai/core/util/media-reference"
 import { NodeFileSystem } from "@effect/platform-node"
 import { FetchHttpClient } from "effect/http"
-import { expect, setSystemTime } from "bun:test"
+import { expect, setSystemTime, spyOn } from "bun:test"
 import { Database as SqliteDatabase } from "bun:sqlite"
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option } from "effect"
 import * as Stream from "effect/Stream"
@@ -41,7 +42,6 @@ import { LLM } from "../../src/session/llm"
 import { MessageV2 } from "../../src/session/message-v2"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { SessionCompaction } from "../../src/session/compaction"
-import { SessionSummary } from "../../src/session/summary"
 import { VerificationRepair } from "../../src/session/verification-repair"
 import { SessionVerification } from "../../src/session/verification"
 import { Instruction } from "../../src/session/instruction"
@@ -94,22 +94,9 @@ import { TaskStatusTool } from "@/tool/task_status"
 import { InstanceRef } from "@/effect/instance-ref"
 import { dropSession, PromptCaches } from "@/session/prompt-caches"
 import { PromptPin } from "@/session/prompt-pin"
+import { noSessionSummary, providerCfg, ref, user } from "../fixture/session"
 
 void Log.init({ print: false })
-
-const summary = Layer.succeed(
-  SessionSummary.Service,
-  SessionSummary.Service.of({
-    summarize: () => Effect.void,
-    diff: () => Effect.succeed([]),
-    computeDiff: () => Effect.succeed([]),
-  }),
-)
-
-const ref = {
-  providerID: ProviderID.make("test"),
-  modelID: ModelID.make("test-model"),
-}
 
 function withSh<A, E, R>(fx: () => Effect.Effect<A, E, R>) {
   return Effect.acquireUseRelease(
@@ -326,7 +313,7 @@ function makePrompt(input?: {
     input?.processor === "blocking"
       ? blockingProcessor
       : SessionProcessor.layer.pipe(
-          Layer.provide(summary),
+          Layer.provide(noSessionSummary),
           Layer.provide(imageLayer),
           Layer.provide(RuntimeFlags.layer({})),
           Layer.provideMerge(deps),
@@ -340,7 +327,7 @@ function makePrompt(input?: {
     Layer.provide(SessionRevert.defaultLayer),
     Layer.provide(imageLayer),
     Layer.provide(Reference.defaultLayer),
-    Layer.provide(summary),
+    Layer.provide(noSessionSummary),
     Layer.provideMerge(input?.run ?? run),
     Layer.provideMerge(compact),
     Layer.provideMerge(proc),
@@ -352,7 +339,7 @@ function makePrompt(input?: {
     Layer.provide(RuntimeFlags.layer({})),
     Layer.provideMerge(deps),
     Layer.provide(SessionVerification.defaultLayer),
-    Layer.provide(summary),
+    Layer.provide(noSessionSummary),
   )
 }
 
@@ -426,50 +413,7 @@ const unixNoLLMServer = process.platform !== "win32" ? noLLMServer.instance : no
 
 // Config that registers a custom "test" provider with a "test-model" model
 // so provider model lookup succeeds inside the loop.
-const cfg = {
-  provider: {
-    test: {
-      name: "Test",
-      id: "test",
-      env: [],
-      npm: "@ai-sdk/openai-compatible",
-      models: {
-        "test-model": {
-          id: "test-model",
-          name: "Test Model",
-          attachment: false,
-          reasoning: false,
-          temperature: false,
-          tool_call: true,
-          release_date: "2025-01-01",
-          limit: { context: 100000, output: 10000 },
-          cost: { input: 0, output: 0 },
-          options: {},
-        },
-      },
-      options: {
-        apiKey: "test-key",
-        baseURL: "http://localhost:1/v1",
-      },
-    },
-  },
-}
-
-function providerCfg(url: string) {
-  return {
-    ...cfg,
-    provider: {
-      ...cfg.provider,
-      test: {
-        ...cfg.provider.test,
-        options: {
-          ...cfg.provider.test.options,
-          baseURL: url,
-        },
-      },
-    },
-  }
-}
+const cfg = providerCfg()
 
 function instrumentPromptFile(input: {
   path: string
@@ -608,37 +552,9 @@ const deferredAsPromise = <A>(deferred: Deferred.Deferred<A>): PromiseLike<A> =>
   },
 })
 
-function defer<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void
-  const promise = new Promise<T>((done) => {
-    resolve = done
-  })
-  return { promise, resolve }
-}
-
 const succeedVoid = (deferred: Deferred.Deferred<void>) => {
   Effect.runSync(Deferred.succeed(deferred, void 0).pipe(Effect.ignore))
 }
-
-const user = Effect.fn("test.user")(function* (sessionID: SessionID, text: string) {
-  const session = yield* Session.Service
-  const msg = yield* session.updateMessage({
-    id: MessageID.ascending(),
-    role: "user",
-    sessionID,
-    agent: "build",
-    model: ref,
-    time: { created: Date.now() },
-  })
-  yield* session.updatePart({
-    id: PartID.ascending(),
-    messageID: msg.id,
-    sessionID,
-    type: "text",
-    text,
-  })
-  return msg
-})
 
 const seed = Effect.fn("test.seed")(function* (sessionID: SessionID, opts?: { finish?: string }) {
   const session = yield* Session.Service
@@ -2978,7 +2894,7 @@ raceNoLLMServer.instance(
       const queued = yield* user(chat.id, "claimed before processor create")
       yield* sessions.updateMessage({ ...queued, delivery: "queued" })
 
-      const started = defer<void>()
+      const started = Promise.withResolvers<void>()
       processorCreateStarted.push(started.resolve)
       const running = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
       yield* Effect.promise(() => started.promise)
@@ -3002,7 +2918,7 @@ it.instance("acknowledges a queued message only after response content arrives",
     yield* seed(chat.id, { finish: "stop" })
     const queued = yield* user(chat.id, "wait for response")
     yield* sessions.updateMessage({ ...queued, delivery: "queued" })
-    const response = defer<void>()
+    const response = Promise.withResolvers<void>()
     yield* llm.hold("receipt response", response.promise)
 
     const running = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
@@ -3027,7 +2943,7 @@ it.instance("promotes a message arriving during finish into one subsequent model
       noReply: true,
       parts: [{ type: "text", text: "original turn" }],
     })
-    const response = defer<void>()
+    const response = Promise.withResolvers<void>()
     yield* llm.hold("original reply", response.promise)
     yield* llm.text("promoted reply")
 
@@ -3089,7 +3005,7 @@ it.instance("promotes an older queued message without mistaking the active reply
       delivery: "queue",
       parts: [{ type: "text", text: "older queued promotion" }],
     })
-    const response = defer<void>()
+    const response = Promise.withResolvers<void>()
     yield* llm.hold("original response", response.promise)
     yield* llm.text("promoted response")
 
@@ -3407,7 +3323,7 @@ for (const manual of [false, true]) {
         id: PartID.ascending(), sessionID: chat.id, messageID: history.assistant.id, type: "text",
         text: "BEFORE_CURRENT_REQUEST ".repeat(600),
       })
-      const held = defer<void>()
+      const held = Promise.withResolvers<void>()
       for (let i = 0; i < 5; i++) {
         const file = path.join(dir, `step-${i}.txt`)
         yield* writeText(file, `TOOL_EVIDENCE_${i} `.repeat(350))
@@ -3440,6 +3356,197 @@ for (const manual of [false, true]) {
       expect(ContextCompaction.list(chat.id)).toHaveLength(2)
       expect(result.parts.some((part) => part.type === "text" && part.text === "Finished after two compactions.")).toBe(true)
       expect(yield* llm.calls).toBe(8)
+    }),
+  )
+}
+
+function windowConfig(url: string) {
+  const cfg = providerCfg(url)
+  cfg.provider.test.models["test-model"].limit.context = 600_000
+  return {
+    ...cfg,
+    compaction: { auto: true, prune: false, native: { enabled: true, trigger_tokens: 400_000, target_tokens: 110_000 } },
+  }
+}
+
+const windowHistory = Effect.fn("test.windowHistory")(function* (sessionID: SessionID) {
+  const sessions = yield* Session.Service
+  const history = yield* seed(sessionID, { finish: "stop" })
+  yield* sessions.updatePart({
+    id: PartID.ascending(), sessionID, messageID: history.assistant.id, type: "text",
+    text: "Previously completed task with supporting evidence. ".repeat(800),
+  })
+})
+
+const windowProbe = Effect.fn("test.windowProbe")(function* () {
+  const { dir, llm } = yield* useServerConfig(windowConfig)
+  const { sessions, prompt, chat } = yield* boot({ title: "Native turn boundary" })
+  yield* Effect.addFinalizer(() => Effect.sync(() => dropSession(chat.id)))
+  yield* windowHistory(chat.id)
+  const send = (text: string) => prompt.prompt({
+    sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }],
+  })
+  const markers = sessions.messages({ sessionID: chat.id }).pipe(Effect.map((messages) =>
+    messages.flatMap((m) => m.parts.filter((p) => p.type === "compaction"))))
+  return { dir, llm, send, markers, id: chat.id }
+})
+
+for (const total of [399_999, 400_000]) {
+  it.instance(`native delivery at ${total} stops without an automatic summary or a second answer`, () =>
+    Effect.gen(function* () {
+      const { llm, send, markers } = yield* windowProbe()
+      yield* llm.text("The report is complete.", { usage: { input: total - 100, output: 100 } })
+      const result = yield* send("Report the outcome.")
+      expect(yield* llm.calls).toBe(1)
+      expect(yield* markers).toEqual([])
+      expect(result.parts.some((p) => p.type === "text" && p.text === "The report is complete.")).toBe(true)
+    }),
+  )
+}
+
+for (const cold of [false, true]) {
+  it.instance(`native deferred compaction protects the next real input (${cold ? "cold" : "warm"})`, () =>
+    Effect.gen(function* () {
+      const { llm, send, markers, id } = yield* windowProbe()
+      yield* llm.text("First result delivered.", { usage: { input: 399_900, output: 100 } })
+      yield* send("First task")
+      expect(yield* llm.calls).toBe(1)
+      if (cold) dropSession(id)
+      yield* llm.text("History checkpoint.", { usage: { input: 5_000, output: 50 } })
+      yield* llm.text("Second result delivered.", { usage: { input: 6_000, output: 80 } })
+      const result = yield* send("NEW_USER_QUESTION")
+      const sessions = yield* Session.Service
+      const active = (yield* sessions.messages({ sessionID: id })).find((m) =>
+        m.parts.some((part) => part.type === "text" && part.text === "NEW_USER_QUESTION"),
+      )
+      expect(active).toBeDefined()
+      expect(result.info).toMatchObject({ parentID: active!.info.id })
+      const requests = (yield* llm.inputs).map((body) => JSON.stringify(body))
+      expect(requests).toHaveLength(3)
+      expect(requests[1]).toContain("Summarize the supplied")
+      expect(requests[1]).not.toContain("NEW_USER_QUESTION")
+      expect(requests[2]!.split("NEW_USER_QUESTION")).toHaveLength(2)
+      expect(result.parts.some((p) => p.type === "text" && p.text === "Second result delivered.")).toBe(true)
+      const saved = yield* markers
+      expect(saved).toHaveLength(1)
+      expect(saved[0]!.trigger).toMatchObject({
+        source: "deferred", limit: 400_000, context: 399_900, step: 400_000, tool_tokens: 0,
+      })
+      expect(saved[0]!.trigger!.count).toBe(400_000 + saved[0]!.trigger!.tail_tokens!)
+      expect(saved[0]!.queue_ms).toBeGreaterThanOrEqual(0)
+      expect(saved[0]!.reused_snapshot).toBe(!cold)
+    }),
+  )
+}
+
+it.instance("native preflight excludes earlier local results and provider-executed results in a multi-step reply", () =>
+  Effect.gen(function* () {
+    const { llm, id, send, markers } = yield* windowProbe()
+    const sessions = yield* Session.Service
+    const { assistant } = yield* seed(id, { finish: "stop" })
+    const owner = { sessionID: id, messageID: assistant.id }
+    const tokens = { ...assistant.tokens, context: 399_000, input: 399_000, output: 100, total: 399_100 }
+    for (const providerExecuted of [false, true]) {
+      yield* sessions.updatePart({ ...owner, id: PartID.ascending(), type: "step-start" })
+      yield* sessions.updatePart({
+        ...owner, id: PartID.ascending(), type: "tool", tool: "read", callID: providerExecuted ? "remote" : "local",
+        metadata: { providerExecuted },
+        state: {
+          status: "completed", input: {}, title: "read", metadata: {}, time: { start: 1, end: 2 },
+          output: "Already accounted for in the latest request. ".repeat(350),
+        },
+      })
+      yield* sessions.updatePart({
+        ...owner, id: PartID.ascending(), type: "step-finish", tokens, cost: 0,
+        reason: providerExecuted ? "stop" : "tool-calls",
+      })
+    }
+    yield* sessions.updateMessage({
+      ...assistant, time: { ...assistant.time, completed: Date.now() },
+      tokens: { ...tokens, total: 798_200, input: 798_000, output: 200 },
+    })
+    yield* llm.text("New reply.", { usage: { input: 399_200, output: 10 } })
+    yield* send("One more question")
+    const requests = yield* llm.inputs
+    expect(requests).toHaveLength(1)
+    expect(JSON.stringify(requests[0])).toContain("Already accounted for")
+    expect(yield* markers).toEqual([])
+  }),
+)
+
+it.instance("native provider context rejection still compacts immediately and retries", () =>
+  Effect.gen(function* () {
+    const { llm, send, markers } = yield* windowProbe()
+    yield* llm.error(400, { error: { code: "context_length_exceeded", message: "This model's maximum context length is 128000 tokens" } })
+    yield* llm.text("Recovered checkpoint.", { usage: { input: 5_000, output: 50 } })
+    yield* llm.text("Recovered answer.", { usage: { input: 6_000, output: 80 } })
+    const answer = yield* send("Recover after rejection")
+    expect(yield* llm.calls).toBe(3)
+    expect((yield* markers)[0]).toMatchObject({ overflow: true, trigger: { source: "overflow", limit: 400_000 } })
+    expect(answer.parts.some((part) => part.type === "text" && part.text === "Recovered answer.")).toBe(true)
+  }),
+)
+
+it.instance("native deferred compaction belongs to its marker, never the reserved queued user", () =>
+  Effect.gen(function* () {
+    const { llm, id, markers } = yield* windowProbe()
+    const prompt = yield* SessionPrompt.Service
+    const submit = (text: string, queued?: boolean) => prompt.prompt({
+      sessionID: id, agent: "build", model: ref, noReply: true, delivery: queued ? "queue" : undefined,
+      parts: [{ type: "text", text }],
+    })
+    yield* submit("First request")
+    const next = yield* submit("QUEUED_AT_LIMIT", true)
+    yield* llm.text("All done.", { usage: { input: 399_900, output: 100 } })
+    yield* llm.text("Prior task summary.", { usage: { input: 5_000, output: 50 } })
+    yield* llm.text("Answered the queued question.", { usage: { input: 6_000, output: 80 } })
+    const answer = yield* prompt.loop({ sessionID: id })
+    const sent = (yield* llm.inputs).map((body) => JSON.stringify(body))
+    expect(sent).toHaveLength(3)
+    expect(sent.map((item) => item.includes("QUEUED_AT_LIMIT"))).toEqual([false, false, true])
+    expect(answer.info.role === "assistant" && answer.info.parentID).toBe(next.info.id)
+    expect((yield* markers)[0]).toMatchObject({ trigger: { source: "deferred" }, native: true })
+    expect((yield* markers)[0]!.duration_ms).toBeDefined()
+    expect(userDelivery(yield* MessageV2.get({ sessionID: id, messageID: next.info.id }))).toBe("delivered")
+  }),
+)
+
+for (const [input, lines, source] of [
+  [399_900, 360, "provider"],
+  [399_000, 360, "preflight"],
+  [399_000, 4, undefined],
+] as const) {
+  it.instance(`native local tool results with ${input} input tokens and ${lines} lines`, () =>
+    Effect.gen(function* () {
+      const { dir, llm, send, markers } = yield* windowProbe()
+      const filePath = path.join(dir, "evidence.txt")
+      yield* writeText(filePath, Array.from({ length: lines }, (_, i) => `Evidence line ${i} with result for task ${i * 3}`).join("\n"))
+      yield* llm.push(reply().tool("read", { filePath }).usage({ input, output: 100 }).item())
+      if (source) yield* llm.text("History checkpoint.", { usage: { input: 5_000, output: 50 } })
+      yield* llm.text("Evidence received.", { usage: { input: 6_000, output: 80 } })
+      const answer = yield* send("Inspect the evidence.")
+      expect(answer.info.role === "assistant" && answer.info.time.firstText).toBeGreaterThan(0)
+      const receipt = answer.parts.find((part) => part.type === "step-finish")
+      if (source) expect(receipt?.preflight).toBeUndefined()
+      else {
+        expect(receipt?.preflight?.tool_tokens).toBeGreaterThan(0)
+        expect(receipt?.preflight?.projected).toBeLessThan(400_000)
+        expect(receipt?.preflight?.projected).toBe(receipt!.preflight!.context_plus_tail + 100 + receipt!.preflight!.tool_tokens)
+      }
+      const requests = (yield* llm.inputs).map((body) => JSON.stringify(body))
+      expect(requests).toHaveLength(source ? 3 : 2)
+      expect(requests.at(-1)!.split("Evidence line 0 ")).toHaveLength(2)
+      const saved = yield* markers
+      expect(saved).toHaveLength(source ? 1 : 0)
+      if (!source) return
+      expect(requests[1]).toContain("Summarize the supplied")
+      const trigger = saved[0]!.trigger!
+      expect(trigger).toMatchObject({ source, context: input, limit: 400_000 })
+      if (source === "provider") expect(trigger.count).toBe(400_000)
+      if (source === "preflight") {
+        expect(trigger.tool_tokens).toBeGreaterThan(1_000)
+        expect(trigger.count).toBe(input + 100 + trigger.tool_tokens! + trigger.tail_tokens!)
+      }
     }),
   )
 }
@@ -3691,6 +3798,29 @@ it.instance("native preflight does not reuse usage measured before a committed b
   }),
 )
 
+it.instance("a failed turn handoff releases the next queued message before its preparation", () =>
+  Effect.gen(function* () {
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({})
+    yield* seed(chat.id, { finish: "stop" })
+    const queued = yield* user(chat.id, "next")
+    yield* sessions.updateMessage({ ...queued, delivery: "queued" })
+
+    const fault = new Error("handoff failed")
+    const handoff = spyOn(Turn, "delivery").mockImplementationOnce(() => {
+      throw fault
+    })
+    const result = yield* prompt.loop({ sessionID: chat.id }).pipe(
+      Effect.exit,
+      Effect.ensuring(Effect.sync(() => handoff.mockRestore())),
+    )
+    expect(Exit.isFailure(result) && Cause.squash(result.cause)).toBe(fault)
+    yield* sessions.editQueuedMessage({ sessionID: chat.id, messageID: queued.id, text: "try again" })
+    expect(userDelivery(yield* MessageV2.get({ sessionID: chat.id, messageID: queued.id }))).toBe("queued")
+  }),
+)
+
 it.instance("preparation failure releases a queued reservation for later delivery", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)
@@ -3933,7 +4063,7 @@ it.instance("busy steer lands as pending_steer and reaches the model only after 
     const chat = yield* sessions.create({ title: "Busy steer pending" })
     const file = path.join(dir, "busy-steer.txt")
     yield* writeText(file, "evidence")
-    const held = defer<void>()
+    const held = Promise.withResolvers<void>()
     yield* Effect.addFinalizer(() => Effect.sync(() => held.resolve()))
     yield* llm.push(reply().wait(held.promise).tool("read", { filePath: file }).item())
     yield* llm.tool("todoread", {})
@@ -4004,7 +4134,7 @@ it.instance("steer pending at turn end is consumed by submitter retry exactly on
     const prompt = yield* SessionPrompt.Service
     const sessions = yield* Session.Service
     const chat = yield* sessions.create({ title: "Steer pending at turn end" })
-    const held = defer<void>()
+    const held = Promise.withResolvers<void>()
     // 第一响应：纯文本 stop，无工具调用——旧 loop 第一步即退出，无后续 step 领取
     yield* llm.push(reply().wait(held.promise).text("first answer").stop().item())
     yield* llm.text("answer after retry")
@@ -4067,7 +4197,7 @@ it.instance("steer accepted during native compaction reaches the next request on
       type: "text",
       text: "Historical unprotected context. ".repeat(4_000),
     })
-    const held = defer<void>()
+    const held = Promise.withResolvers<void>()
     yield* Effect.addFinalizer(() => Effect.sync(() => held.resolve()))
     yield* llm.push(reply().wait(held.promise).text("Compressed summary").stop().item())
     yield* llm.text("Answer after compaction", { usage: { input: 50, output: 10 } })
@@ -4190,7 +4320,7 @@ it.instance("interruptPrompt cancels the running turn and executes the new messa
     const prompt = yield* SessionPrompt.Service
     const sessions = yield* Session.Service
     const chat = yield* sessions.create({ title: "Interrupt prompt" })
-    const held = defer<void>()
+    const held = Promise.withResolvers<void>()
     yield* llm.push(reply().wait(held.promise).text("stale answer").stop().item())
     yield* llm.text("fresh answer")
 
@@ -4235,7 +4365,7 @@ it.instance("pending steer survives cancel without replaying stale wire input in
     const initialText = "initial task before cancel"
     const steerText = "steer submitted before cancel"
     const freshText = "fresh message after cancel"
-    const held = defer<void>()
+    const held = Promise.withResolvers<void>()
     yield* Effect.addFinalizer(() => Effect.sync(() => held.resolve()))
     // 1) 取消前挂住的响应；2) 复工首请求后的工具调用；3) 工具结果续步后的正常收尾。
     yield* llm.push(reply().wait(held.promise).text("stale answer").stop().item())
@@ -4381,7 +4511,7 @@ for (const native of [false, true]) {
       })
       const file = path.join(dir, "manual-compaction-read.txt")
       yield* writeText(file, "current task evidence")
-      const held = defer<void>()
+      const held = Promise.withResolvers<void>()
       yield* llm.push(reply().wait(held.promise).tool("read", { filePath: file }).item())
       yield* llm.text("Earlier work summarized; continue the current implementation.")
       yield* llm.text("Current implementation continues.")
@@ -4430,7 +4560,7 @@ for (const isolated of [false, true]) {
             resolvePromptParts: prompt.resolvePromptParts,
             runIsolated: () => Effect.die("unexpected isolation setup"),
           }
-          const held = defer<void>()
+          const held = Promise.withResolvers<void>()
           yield* llm.hold("original answer", held.promise)
           yield* llm.text("corrected answer")
           yield* jobs.start({
@@ -4524,7 +4654,7 @@ it.instance("user steering records the parent trace before the child model turn 
       resolvePromptParts: prompt.resolvePromptParts,
       runIsolated: () => Effect.die("unexpected isolation setup"),
     }
-    const held = defer<void>()
+    const held = Promise.withResolvers<void>()
     yield* llm.hold("original answer", held.promise)
     yield* llm.text("corrected answer")
     yield* jobs.start({
@@ -4656,8 +4786,8 @@ for (const busyEnter of ["steer", "queue"] as const) {
       const jobs = yield* BackgroundJob.Service
       const parent = yield* sessions.create({})
       const child = yield* sessions.create({ parentID: parent.id })
-      const parentGate = defer<void>()
-      const childGate = defer<void>()
+      const parentGate = Promise.withResolvers<void>()
+      const childGate = Promise.withResolvers<void>()
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           parentGate.resolve()
@@ -4840,7 +4970,7 @@ it.instance("n-gram repetition stops the turn with a single request and a persis
     const sessions = yield* Session.Service
     const status = yield* SessionStatus.Service
     const bus = yield* Bus.Service
-    const gate = defer<void>()
+    const gate = Promise.withResolvers<void>()
     const unit = "abcdefghij".repeat(8) // 80 字符 = NGRAM_WINDOW，滑动窗口必然重复
     const repeated = unit.repeat(12)
     const afterTrip = "AFTER_NGRAM_TRIP_MUST_NOT_APPEAR"
@@ -5734,7 +5864,7 @@ for (const outcome of ["success", "exhausted", "cancelled"] as const) {
         }),
       ).pipe(Effect.forkScoped)
       const onModel = (id: string) => (hit: { body: Record<string, unknown> }) => hit.body.model === id
-      const gate = defer<void>()
+      const gate = Promise.withResolvers<void>()
       yield* Effect.addFinalizer(() => Effect.sync(() => gate.resolve()))
       const quota = { type: "error", error: { type: "GoUsageLimitError", message: "Subscription quota exceeded" } }
       yield* llm.toolMatch(onModel("test-model"), "task", {
@@ -6161,85 +6291,51 @@ it.instance("failed subtask preserves metadata on error tool state", () =>
   }),
 )
 
-it.instance(
-  "running subtask preserves metadata after tool-call transition",
-  () =>
-    Effect.gen(function* () {
-      const { llm } = yield* useServerConfig(subtaskCfg)
-      const prompt = yield* SessionPrompt.Service
-      const sessions = yield* Session.Service
-      const chat = yield* sessions.create({ title: "Pinned" })
-      yield* llm.hang
-      const msg = yield* user(chat.id, "hello")
-      yield* addSubtask(chat.id, msg.id)
+for (const [source, agent, requests] of [
+  ["subtask", "general", 1],
+  ["task tool", "redmind", 2],
+] as const) {
+  it.instance(
+    `running ${source} preserves metadata after tool-call transition`,
+    () =>
+      Effect.gen(function* () {
+        const { llm } = yield* useServerConfig(subtaskCfg)
+        const prompt = yield* SessionPrompt.Service
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({
+          title: "Pinned",
+          ...(source === "task tool" && { permission: [{ permission: "*", pattern: "*", action: "allow" as const }] }),
+        })
+        const msg = yield* user(chat.id, "hello")
+        if (source === "subtask") yield* addSubtask(chat.id, msg.id)
+        else yield* llm.tool("task", {
+          description: "inspect bug",
+          prompt: "look into the cache key path",
+          subagent_type: "general",
+        })
+        yield* llm.hang
+        const fiber = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
 
-      const fiber = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
+        // Metadata is written before dispatch. A missing child model can briefly look "running".
+        yield* awaitWithTimeout(llm.wait(requests), "child request did not reach the test provider", "5 seconds")
+        const child = (yield* llm.hits)[requests - 1]
+        expect(userMessageCount(child.body, "look into the cache key path")).toBe(1)
+        const messages = yield* MessageV2.filterCompactedEffect(chat.id)
+        const assistant = messages.findLast((m) => m.info.role === "assistant" && m.info.agent === agent)
+        expect(assistant?.parts.find((part) => part.type === "tool" && part.tool === "task")).toMatchObject({
+          state: {
+            status: "running",
+            title: "inspect bug",
+            metadata: { parentSessionId: chat.id, sessionId: expect.any(String), model: ref },
+          },
+        })
 
-      const tool = yield* pollWithTimeout(
-        Effect.gen(function* () {
-          const msgs = yield* MessageV2.filterCompactedEffect(chat.id)
-          const taskMsg = msgs.find((item) => item.info.role === "assistant" && item.info.agent === "general")
-          const tool = taskMsg?.parts.find((part): part is MessageV2.ToolPart => part.type === "tool")
-          if (tool?.state.status === "running" && tool.state.metadata?.sessionId) return tool
-        }),
-        "timed out waiting for running subtask metadata",
-      )
-
-      if (tool.state.status !== "running") return
-      expect(typeof tool.state.metadata?.sessionId).toBe("string")
-      expect(tool.state.title).toBeDefined()
-      expect(tool.state.metadata?.model).toBeDefined()
-
-      yield* prompt.cancel(chat.id)
-      yield* Fiber.await(fiber)
-    }),
-  5_000,
-)
-
-it.instance(
-  "running task tool preserves metadata after tool-call transition",
-  () =>
-    Effect.gen(function* () {
-      const { llm } = yield* useServerConfig(providerCfg)
-      const prompt = yield* SessionPrompt.Service
-      const sessions = yield* Session.Service
-      const chat = yield* sessions.create({
-        title: "Pinned",
-        permission: [{ permission: "*", pattern: "*", action: "allow" }],
-      })
-      yield* llm.tool("task", {
-        description: "inspect bug",
-        prompt: "look into the cache key path",
-        subagent_type: "general",
-      })
-      yield* llm.hang
-      yield* user(chat.id, "hello")
-
-      const fiber = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
-
-      const tool = yield* pollWithTimeout(
-        Effect.gen(function* () {
-          const msgs = yield* MessageV2.filterCompactedEffect(chat.id)
-          // 260828 cc 别名自愈存储：入参写 "build"，落库的是解析后的 "redmind"
-          const assistant = msgs.findLast((item) => item.info.role === "assistant" && item.info.agent === "redmind")
-          const tool = assistant?.parts.find(
-            (part): part is MessageV2.ToolPart => part.type === "tool" && part.tool === "task",
-          )
-          if (tool?.state.status === "running" && tool.state.metadata?.sessionId) return tool
-        }),
-        "timed out waiting for running task metadata",
-      )
-
-      if (tool.state.status !== "running") return
-      expect(typeof tool.state.metadata?.sessionId).toBe("string")
-      expect(tool.state.title).toBe("inspect bug")
-      expect(tool.state.metadata?.model).toBeDefined()
-
-      yield* prompt.cancel(chat.id)
-      yield* Fiber.await(fiber)
-    }),
-  10_000,
-)
+        yield* prompt.cancel(chat.id)
+        yield* Fiber.await(fiber)
+      }),
+    10_000,
+  )
+}
 
 it.instance(
   "loop sets status to busy then idle",
@@ -6341,7 +6437,7 @@ raceNoLLMServer.instance(
         parts: [{ type: "text", text: "first" }],
       })
 
-      const firstCreate = defer<void>()
+      const firstCreate = Promise.withResolvers<void>()
       processorCreateStarted.push(firstCreate.resolve)
       const first = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
       yield* Effect.promise(() => firstCreate.promise)
@@ -6367,7 +6463,7 @@ raceNoLLMServer.instance(
         parts: [{ type: "text", text: "second" }],
       })
 
-      const secondCreate = defer<void>()
+      const secondCreate = Promise.withResolvers<void>()
       processorCreateStarted.push(secondCreate.resolve)
       const second = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
       yield* Effect.promise(() => secondCreate.promise)
@@ -8369,19 +8465,22 @@ it.instance(
       yield* llm.tool("read", { filePath: draft })
       yield* llm.tool("edit", { filePath: draft, oldString: "Shared first.", newString: "Shared updated." })
       yield* llm.tool("read", { filePath: local })
-      yield* llm.tool("edit", { filePath: local, oldString: "Sky original.", newString: "Sky original.\n\nA private name." })
+      yield* llm.tool("edit", { filePath: local, oldString: "Sky original.", newString: "Sky revised.\n\nA private name." })
+      yield* llm.tool("partner_history", { target: "project", query: "Shared first." })
       const initial = yield* ask(first)
       expect(yield* Effect.promise(() => fs.readFile(draft, "utf8"))).toBe("Shared updated.")
       expect(yield* Effect.promise(() => fs.readFile(local, "utf8"))).toContain("A private name.")
       expect(yield* Effect.promise(() => fs.readFile(path.join(seeds, "first.md"), "utf8"))).toBe(seed)
       expectSystemOrder(initial, "project-rule-sentinel", "Shared first.", "Commit attribution: SkyOwner.", "Sky original.", CONVERSATION)
       expect(initial).toContain(".redcode/souls/sky.md")
+      expect(initial).toContain("edit any part of its body in place")
       expect(initial).not.toContain("retired-index-sentinel")
       expect(initial).not.toContain("MEMORY: Persistent project")
       expect(initial.split("Shared first.")).toHaveLength(2)
       expect(initial.split("Sky original.")).toHaveLength(2)
       const requests = yield* llm.inputs
-      expect(requests).toHaveLength(5)
+      expect(requests).toHaveLength(6)
+      expect(JSON.stringify(requests.at(-1)?.messages)).toContain("低信任，仅供参考")
       expect(JSON.stringify(requests[0])).toContain("global-sentinel")
       expect(JSON.stringify(requests[0])).not.toContain("retired-db-sentinel")
       for (const request of requests) expect((request.messages as { content: string }[])[0].content).toBe(initial)
@@ -8400,12 +8499,15 @@ it.instance(
       const current = yield* ask(returned)
       expect(current).toContain("Shared updated.")
       expect(current).toContain("A private name.")
+      expect(current).toContain("Sky revised.")
+      expect(current).not.toContain("Sky original.")
       expect(current).not.toContain("New global seed.")
       expect(yield* ask(yield* sessions.fork({ sessionID: returned.id }))).toContain("A private name.")
       const child = yield* ask(yield* sessions.create({ parentID: returned.id, title: "Investigate" }))
       expect(child).toContain("Shared updated.")
       expect(child).not.toContain("A private name.")
       expect(child).not.toContain(".redcode/souls/sky.md")
+      expect(JSON.stringify((yield* llm.inputs).at(-1)?.tools)).not.toContain("partner_history")
       const old = yield* ask(previous)
       expect(old).toContain("retired-index-sentinel")
       expect(old).not.toContain("Shared updated.")
@@ -8415,6 +8517,7 @@ it.instance(
       expect(plain).toContain("New global seed.")
       expect(plain).toContain("MEMORY: Persistent project")
       expect(plain).not.toContain("A private name.")
+      expect(JSON.stringify((yield* llm.inputs).at(-1)?.tools)).not.toContain("partner_history")
       expect(yield* Effect.promise(() => fs.readFile(local, "utf8"))).toContain("A private name.")
     }),
   { git: true },
@@ -8652,9 +8755,11 @@ it.instance("projects one permission-scoped skill catalog into the system and th
   }),
 )
 
-const verificationTurn = Effect.fn("test.verificationTurn")(function* (options: { pass?: boolean; patch?: boolean } = {}) {
+const verificationTurn = Effect.fn("test.verificationTurn")(function* (
+  options: { pass?: boolean; patch?: boolean; atLimit?: boolean } = {},
+) {
   const { dir, llm } = yield* useServerConfig((url) => ({
-    ...providerCfg(url),
+    ...(options.atLimit ? windowConfig(url) : providerCfg(url)),
     ...(options.patch && { provider: patchProvider(url) }),
     snapshot: false,
     verification: {
@@ -8681,7 +8786,11 @@ const verificationTurn = Effect.fn("test.verificationTurn")(function* (options: 
   ].join("\n"))
   const filePath = path.join(dir, "a.ts")
   yield* llm.tool("write", { filePath, content: options.pass ? "export {}" : "export const x: number = false" })
-  yield* llm.text("wrote a")
+  if (options.atLimit) {
+    yield* windowHistory(chat.id)
+    yield* llm.text("wrote a", { usage: { input: 399_900, output: 100 } })
+    yield* llm.text("Previous history checkpoint.", { usage: { input: 5_000, output: 50 } })
+  } else yield* llm.text("wrote a")
   const task = yield* user(chat.id, "Write a")
   const run = Effect.gen(function* () {
     const prompt = yield* SessionPrompt.Service
@@ -8698,6 +8807,25 @@ const verificationTurn = Effect.fn("test.verificationTurn")(function* (options: 
   })
   return { filePath, llm, task, run }
 })
+
+it.instance("native compaction at delivery preserves one scoped verification repair", () =>
+  Effect.gen(function* () {
+    const { filePath, llm, task, run } = yield* verificationTurn({ atLimit: true })
+    yield* llm.tool("write", { filePath, content: "export {}" })
+    yield* llm.text("fixed")
+    const { runs, reports, inputs, result, exit } = yield* run
+    expect(runs).toBe("lint types types")
+    expect(exit.reason).toBe("completed")
+    expect(result.info).toMatchObject({ parentID: task.id })
+    expect(reports).toMatchObject([{ status: "passed" }])
+    expect(inputs).toHaveLength(5)
+    expect(JSON.stringify(inputs[2])).toContain("Summarize the supplied")
+    expect(JSON.stringify(inputs[3])).toContain("TS2322")
+    expect(JSON.stringify(inputs[3])).not.toContain("UNTRUSTED_OUTPUT")
+    expect(wireBody({ body: inputs[3] }).tools?.map((t) => t.function?.name)).toEqual(["edit", "write"])
+    expect(wireBody({ body: inputs[4] }).tools ?? []).toHaveLength(0)
+  }),
+)
 
 it.instance("ordinary turns repair once and recheck only the failed command", () =>
   Effect.gen(function* () {

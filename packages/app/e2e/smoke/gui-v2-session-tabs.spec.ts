@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { captureVisual } from "../utils/capture-visual"
 import { json, mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
@@ -53,6 +54,10 @@ test("one active tab keeps its actions in the heading and gives the transcript t
   await expect(close).toHaveCount(0)
   await stage.locator(".gui-v2-session-fan-close").click()
   await expect(title.locator("h1")).toHaveText(long.title)
+  // Restoring a reader at desktop width starts with the capsules docked.
+  const panel = stage.locator('[data-slot="capsules-panel"]')
+  await expect(panel).toBeInViewport()
+  await panel.locator('[data-action="collapse-capsules"]').click()
   await checkHeading()
   await expect(draft).toHaveValue("Keep this draft")
   await close.click()
@@ -94,7 +99,7 @@ test("the session capsule switches across workspaces, keeps drafts, and fits nar
   const islandSearch = page.locator('[data-slot="island-search"]')
   await expect(islandSearch).toBeVisible()
   await expect.poll(() => islandSearch.evaluate(hitTest)).toBe(true)
-  await page.screenshot({ path: info.outputPath("session-capsule-island-clear.png"), animations: "disabled" })
+  await captureVisual(page, info, "session-capsule-island-clear.png")
 
   await expect(tabs.getByRole("link", { name: `SPRM · ${b.title}` })).toHaveAttribute("aria-current", "page")
   expect(await tabs.locator(".gui-v2-session-tabs-toggle").count()).toBe(0)
@@ -118,7 +123,7 @@ test("the session capsule switches across workspaces, keeps drafts, and fits nar
 
   }).toBe(true)
   await expect.poll(() => rightCapsule.evaluate(hitTest)).toBe(true)
-  await page.screenshot({ path: info.outputPath("session-capsule-portrait-1080p.png"), animations: "disabled" })
+  await captureVisual(page, info, "session-capsule-portrait-1080p.png")
 
   await page.evaluate((hash) => {
     location.hash = hash
@@ -127,19 +132,23 @@ test("the session capsule switches across workspaces, keeps drafts, and fits nar
   await page.setViewportSize({ width: 420, height: 760 })
   if (await railToggle.getAttribute("aria-expanded") === "true") await railToggle.click()
   const card = tabs.getByRole("region", { name: "Open conversations" })
-  await expect(card).toBeInViewport({ ratio: 0.95 })
-  const compact = (await card.boundingBox())!
+  const selector = tabs.locator('[data-action="toggle-session-cards"]')
+  await expect(selector).toBeInViewport({ ratio: 0.95 })
+  const compact = (await selector.boundingBox())!
   const viewport = (await page.locator(".session-reader-viewport").boundingBox())!
   expect(compact.y + compact.height).toBeLessThanOrEqual(viewport.y)
-  expect(compact.height).toBeLessThan(150)
+  expect(compact.height).toBeLessThanOrEqual(36)
+  await selector.click()
+  await expect(card).toBeInViewport({ ratio: 0.95 })
   await expect(tabs.getByRole("link", { name: `RedSpace · ${c.title}` })).toHaveAttribute("aria-current", "page")
-  await page.screenshot({ path: info.outputPath("session-capsule-compact.png"), animations: "disabled" })
+  await captureVisual(page, info, "session-capsule-compact.png")
   await tabs.getByRole("link", { name: `SPRM · ${b.title}` }).click()
   await expect(heading).toHaveText(b.title)
   await expect(draft).toHaveValue("Draft for SPRM")
 
   await page.reload()
   await expect(heading).toHaveText(b.title)
+  await selector.click()
   await tabs.getByRole("button", { name: `Close tab: SPRM · ${b.title}` }).click()
   await expect(heading).toHaveText(c.title)
   await expect(tabs.getByRole("link", { name: `SPRM · ${b.title}` })).toHaveCount(0)
@@ -208,7 +217,7 @@ test("first send from a second project's home opens its conversation tab", async
   const tabs = page.getByRole("navigation", { name: "Open conversations" })
   await expect(tabs.getByRole("link", { name: `SPRM · ${created.title}` })).toHaveAttribute("aria-current", "page")
   await expect(page.locator("main h1")).toHaveText(created.title)
-  await page.screenshot({ path: info.outputPath("workspace-first-send.png") })
+  await captureVisual(page, info, "workspace-first-send.png")
   await tabs.getByRole("link", { name: `RedSpace · ${a.title}` }).click()
   await expect(page.locator("main h1")).toHaveText(a.title)
 })
@@ -249,7 +258,7 @@ test("tab context menu renames the correct worktree without navigating", async (
   await other.click({ button: "right" })
   await expect(page.locator("body")).toHaveAttribute("data-tab-context-prevented", "true")
   await expect(page.getByRole("menuitem", { name: "Rename" })).toBeFocused()
-  await page.screenshot({ path: info.outputPath("session-tab-rename.png") })
+  await captureVisual(page, info, "session-tab-rename.png")
   await page.getByRole("menuitem", { name: "Rename" }).click()
   const input = page.getByRole("textbox", { name: "Rename" })
   await expect(input).toBeFocused()

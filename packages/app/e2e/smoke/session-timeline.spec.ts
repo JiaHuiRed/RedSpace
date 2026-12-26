@@ -23,9 +23,7 @@ async function switchTarget(page: Page) {
 }
 
 test.describe("smoke: session timeline", () => {
-  test.setTimeout(240_000)
-
-  test("renders seeded timeline in order while paging through history", async ({ page }) => {
+  async function openHistory(page: Page) {
     const errors = trackPageErrors(page)
     const pages: { before?: string; count: number }[] = []
     const rows = fixture.messages[fixture.targetID]!
@@ -51,6 +49,35 @@ test.describe("smoke: session timeline", () => {
     await switchTarget(page)
     const scroller = page.locator(viewport)
     const older = scroller.locator('[data-slot="older"]')
+    const prepend = async (id: string) => {
+      const count = pages.length
+      const anchor = scroller.locator(`[data-row-id="${id}"]`)
+      await expect(anchor).toBeInViewport()
+      await older.click()
+      await expect.poll(() => pages.length).toBe(count + 1)
+      await expect.poll(() => scroller.evaluate((node) => node.scrollTop)).toBeGreaterThan(1)
+      await expect(anchor).toBeInViewport()
+    }
+    return { errors, pages, rows, scroller, older, prepend }
+  }
+
+  test("prepending older messages keeps the first loaded row in view", async ({ page }) => {
+    const { errors, pages, rows, older, prepend } = await openHistory(page)
+    const first = rows.at(-40)!.info.id
+    await older.scrollIntoViewIfNeeded()
+    await prepend(first)
+    expect(pages).toEqual([
+      { before: undefined, count: 40 },
+      { before: first, count: 80 },
+    ])
+    await expect(page.locator('[data-component="toast"][data-variant="error"]')).toHaveCount(0)
+    expect(errors).toEqual([])
+  })
+
+  test("renders seeded timeline in order while paging through history", async ({ page }) => {
+    test.skip(process.env.REDCODE_E2E_HEAVY !== "1", "run with REDCODE_E2E_HEAVY=1")
+    test.setTimeout(240_000)
+    const { errors, pages, rows, scroller, older, prepend } = await openHistory(page)
     const seenParts = new Set<string>()
     const seenRows = new Set<string>()
     const expected = rows.map((item) => ({
@@ -99,14 +126,7 @@ test.describe("smoke: session timeline", () => {
         }
       }
       if (!(await older.count())) break
-      const count = pages.length
-      const id = windows.at(-1)![0]!.id
-      const anchor = scroller.locator(`[data-row-id="${id}"]`)
-      await expect(anchor).toBeInViewport()
-      await older.click()
-      await expect.poll(() => pages.length).toBe(count + 1)
-      await expect.poll(() => scroller.evaluate((node) => node.scrollTop)).toBeGreaterThan(1)
-      await expect(anchor).toBeInViewport()
+      await prepend(windows.at(-1)![0]!.id)
     }
     expect(pages).toEqual([
       { before: undefined, count: 40 },

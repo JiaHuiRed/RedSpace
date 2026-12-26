@@ -221,11 +221,36 @@ test("commands can be added and removed from the keys page", async ({ page }) =>
   await section.locator('[data-action="command-add"]').click()
   const form = section.locator('[data-slot="command-form"]')
   await form.locator("input[aria-label]").first().fill("ship")
-  await form.locator("input[aria-label]").nth(1).fill("Ship $ARGUMENTS")
+  const name = form.locator("input[aria-label]").first()
+  await name.fill("two words")
+  await expect(form.locator('[data-slot="command-error"]')).toBeVisible()
+  await expect(section.locator('[data-action="command-save"]')).toBeDisabled()
+  await name.fill("init")
+  await expect(form.locator('[data-slot="command-error"]')).toBeVisible()
+  await name.fill("ship")
+  await form.locator("textarea").fill("Ship $ARGUMENTS\nCheck results")
   await section.locator('[data-action="command-save"]').click()
   await expect.poll(() => calls.length).toBe(2)
   const saved = (calls[1]!.body as { command: Record<string, { template: string }> }).command
-  expect(saved.ship!.template).toBe("Ship $ARGUMENTS")
+  expect(saved.ship!.template).toBe("Ship $ARGUMENTS\nCheck results")
+  await section.locator('[data-action="command-edit"]').click()
+  await expect(name).toBeDisabled()
+  await form.locator("textarea").fill("Deploy $ARGUMENTS")
+  await form.locator('input[aria-label]').last().fill("docs")
+  await expect(form.locator("pre")).toHaveText("Deploy docs")
+  await section.locator('[data-action="command-save"]').click()
+  await expect(section).toContainText("Deploy $ARGUMENTS")
+  await section.locator('[data-action="command-copy"]').click()
+  await expect(name).toHaveValue("ship-copy")
+  await expect(form.locator("textarea")).toHaveValue("Deploy $ARGUMENTS")
+  await name.fill("ship")
+  await expect(section.locator('[data-action="command-save"]')).toBeDisabled()
+  await section.locator('[data-action="command-cancel"]').click()
+  await section.locator('[data-action="command-remove"]').click()
+  await expect(section).not.toContainText("/ship")
+  await section.locator('[data-action="command-undo"]').click()
+  await expect(section).toContainText("/ship")
+  expect(calls).toHaveLength(5)
 })
 
 test("shortcut remapping preserves the draft, rejects conflicts, and survives reload", async ({ page }, info) => {
@@ -363,7 +388,7 @@ test("subagent menus stay next to their own button when settings scroll or resiz
   await expect(menu).toHaveCount(0)
 })
 
-test("subagent tiers share the composer picker, save effort per model and reset", async ({ page }) => {
+test("subagent tiers share the composer picker, save effort per model and reset", async ({ page }, info) => {
   const provider = structuredClone(fixture.provider)
   const first = provider.all[0]!
   const original = first.models["claude-opus-4-6"]
@@ -391,6 +416,10 @@ test("subagent tiers share the composer picker, save effort per model and reset"
   const picker = panel.locator('[data-component="model-effort-picker"]')
   const save = panel.locator('[data-action="save-subagent-models-execute"]')
   const hint = panel.locator('[data-tier-role="execute"] .gui-v2-settings-row-hint')
+  const zh = info.project.use.locale?.startsWith("zh")
+  await expect(panel.locator(".tier-choice > span")).toHaveText(
+    zh ? ["轻量", "更强", "常规", "攻坚"] : ["Light", "Strong", "Standard", "Complex"],
+  )
   await expect(save).toBeDisabled()
   await light.click()
   await picker.locator('[data-model-id="luna"]').click()

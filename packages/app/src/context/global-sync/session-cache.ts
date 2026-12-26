@@ -82,19 +82,10 @@ type SessionCache = {
   part: Record<string, Part[] | undefined>
   permission: Record<string, PermissionRequest[] | undefined>
   question: Record<string, QuestionRequest[] | undefined>
-  part_text_accum_delta: Record<string, string | undefined>
 }
 
-export function dropMessageParts(
-  store: Pick<SessionCache, "part" | "part_text_accum_delta">,
-  messageIDs: Iterable<string>,
-) {
-  for (const messageID of messageIDs) {
-    for (const part of store.part[messageID] ?? []) {
-      delete store.part_text_accum_delta[part.id]
-    }
-    delete store.part[messageID]
-  }
+export function dropMessageParts(store: Pick<SessionCache, "part">, messageIDs: Iterable<string>) {
+  for (const messageID of messageIDs) delete store.part[messageID]
 }
 
 export function dropSessionCaches(

@@ -290,6 +290,7 @@ function App() {
           openProjectDirectory={active()?.type === "http" ? undefined : window.api.openPath}
           revealPath={active()?.type === "http" ? undefined : window.api.revealPath}
           openPath={active()?.type === "http" ? undefined : window.api.openPath}
+          voice={["desktop:local", "sidecar"].includes(activeKey()) ? window.api.voice : undefined}
           computerUse={["desktop:local", "sidecar"].includes(activeKey()) ? window.api.computerUse : undefined}
           desktopSampler={["desktop:local", "sidecar"].includes(activeKey()) ? window.api.getRuntimeSnapshot : undefined}
           mobileGateway={mobileGatewayForWindow(activeKey(), window.api)}

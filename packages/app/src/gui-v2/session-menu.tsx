@@ -1,3 +1,4 @@
+import { useReaderActions } from "./reader-actions"
 import { imeComposing, isImeKey } from "@redcode-ai/ui/hooks"
 // 会话级动作：重命名、分享、删除。全部以服务端返回为准，失败留在菜单里说明。
 import { createEffect, createSignal, onCleanup, Show } from "solid-js"
@@ -7,10 +8,22 @@ import { t } from "./strings"
 export function SessionMenu(props: {
   client: OpencodeClient
   directory: string
+  serverUrl?: string
   session: Session
   onRenamed: (title: string) => void
   onDeleted: () => void
 }) {
+  const reader = useReaderActions()
+  const service = () => {
+    try {
+      return props.serverUrl ? new URL(props.serverUrl).host : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const [confirmShare, setConfirmShare] = createSignal(false)
+  const [copyState, setCopyState] = createSignal<"copied" | "failed">()
+  let trigger!: HTMLButtonElement
   let root!: HTMLDivElement
   let mounted = true
   onCleanup(() => (mounted = false))
@@ -30,7 +43,8 @@ export function SessionMenu(props: {
     setRenaming(false)
     setConfirmDelete(false)
     setError(undefined)
-    setShared(undefined)
+    setConfirmShare(false)
+    setCopyState(undefined)
   }
 
   createEffect(() => {
@@ -38,11 +52,19 @@ export function SessionMenu(props: {
     const outside = (event: Event) => {
       if (event.target instanceof Node && !root.contains(event.target)) close()
     }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || isImeKey(event) || event.defaultPrevented) return
+      event.preventDefault()
+      close()
+      trigger.focus({ preventScroll: true })
+    }
+    document.addEventListener("keydown", escape)
     document.addEventListener("pointerdown", outside, true)
     document.addEventListener("focusin", outside)
     onCleanup(() => {
       document.removeEventListener("pointerdown", outside, true)
       document.removeEventListener("focusin", outside)
+      document.removeEventListener("keydown", escape)
     })
   })
 
@@ -68,6 +90,16 @@ export function SessionMenu(props: {
     }
   }
 
+  async function copyLink(url: string) {
+    setCopyState(undefined)
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopyState("copied")
+    } catch {
+      setCopyState("failed")
+    }
+  }
+
   async function toggleShare() {
     if (busy()) return
     setBusy("share")
@@ -84,14 +116,12 @@ export function SessionMenu(props: {
             { throwOnError: true },
           )
       const url = result.data?.share?.url
+      if (!wasShared && !url) throw new Error("Missing share URL")
+      setConfirmShare(false)
       setShareState(!!url)
       setShared(url)
-      if (url) {
-        // 复制失败不影响分享本身；链接仍在菜单里可见。
-        await navigator.clipboard?.writeText(url).catch(() => undefined)
-      } else {
-        setOpen(false)
-      }
+      if (!url) return close()
+      if (open()) await copyLink(url)
     } catch {
       setError(isShared() ? t("session.unshare.failed") : t("session.share.failed"))
     } finally {
@@ -127,6 +157,7 @@ export function SessionMenu(props: {
     <div ref={root} class="gui-v2-session-menu" data-slot="session-menu">
       <button
         type="button"
+        ref={trigger}
         class="gui-v2-session-menu-trigger"
         data-action="session-menu"
         aria-label={t("session.menu")}
@@ -148,6 +179,8 @@ export function SessionMenu(props: {
                   data-action="session-rename"
                   disabled={!!busy()}
                   onClick={() => {
+                    setConfirmShare(false)
+                    setConfirmDelete(false)
                     setDraft(props.session.title ?? "")
                     setRenaming(true)
                   }}
@@ -159,7 +192,11 @@ export function SessionMenu(props: {
                   role="menuitem"
                   data-action="session-share"
                   disabled={!!busy()}
-                  onClick={() => void toggleShare()}
+                  onClick={() => {
+                    setConfirmDelete(false)
+                    if (isShared()) void toggleShare()
+                    else setConfirmShare(true)
+                  }}
                 >
                   {busy() === "share"
                     ? t("session.share.busy")
@@ -173,7 +210,7 @@ export function SessionMenu(props: {
                   data-action="session-delete"
                   data-confirm={confirmDelete() ? "" : undefined}
                   disabled={!!busy()}
-                  onClick={() => void remove()}
+                  onClick={() => { setConfirmShare(false); void remove() }}
                 >
                   {busy() === "delete"
                     ? t("session.delete.busy")
@@ -181,6 +218,12 @@ export function SessionMenu(props: {
                       ? t("session.delete.confirm")
                       : t("session.delete")}
                 </button>
+                <Show when={reader?.current()?.sessionID === props.session.id}>
+                  <button type="button" role="menuitem" data-action="session-find" onClick={() => {
+                    close()
+                    reader?.current()?.find()
+                  }}>{t("compose.find")}</button>
+                </Show>
               </>
             }
           >
@@ -203,14 +246,25 @@ export function SessionMenu(props: {
               </button>
             </form>
           </Show>
-          <Show when={shared()}>
+          <Show when={confirmShare() && !isShared()}>
+            <div class="gui-v2-session-menu-note" data-slot="share-confirm">
+              <strong>{props.session.title}</strong>
+              <Show when={service()}>{(host) => <div>{host()}</div>}</Show>
+              <p>{t("compose.shareInfo")} {t("compose.linkScope")}</p>
+              <button type="button" data-action="confirm-share" disabled={!!busy()} onClick={() => void toggleShare()}>
+                {t("compose.confirmShare")}
+              </button>
+              <button type="button" disabled={!!busy()} onClick={() => setConfirmShare(false)}>{t("compose.cancel")}</button>
+            </div>
+          </Show>
+          <Show when={isShared() && (shared() || props.session.share?.url)}>
             {(url) => (
-              <p class="gui-v2-session-menu-note" data-slot="session-share-link">
-                {t("session.share.copied")}
-                <a href={url()} target="_blank" rel="noreferrer">
-                  {url()}
-                </a>
-              </p>
+              <div class="gui-v2-session-menu-note" data-slot="session-share-link">
+                <span role="status">{t(copyState() === "copied" ? "session.share.copied" :
+                  copyState() === "failed" ? "compose.shareFailed" : "compose.created")}</span>
+                <a href={url()} target="_blank" rel="noreferrer">{url()}</a>
+                <button type="button" data-action="copy-share" onClick={() => void copyLink(url())}>{t("compose.copyLink")}</button>
+              </div>
             )}
           </Show>
           <Show when={error()}>

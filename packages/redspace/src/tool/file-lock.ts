@@ -5,6 +5,7 @@ import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { createKeyedLock } from "@/util/keyed-lock"
 import * as Bom from "@/util/bom"
 import { identity } from "@/session/recovery-proof"
+import { save } from "@/session/partner-guard"
 import { FileTime } from "@/file/time"
 import type { Format } from "@/format"
 import type * as Tool from "./tool"
@@ -70,13 +71,27 @@ export const writeLockedFile = Effect.fn("FileLock.writeLockedFile")(function* (
   const { file, version, source, text, bom } = input
   yield* verifyFile(fs, file, version, source, ctx.abort)
   const content = Bom.join(text, bom)
-  ctx.abort.throwIfAborted()
   const checkpoint = ctx.checkpoint
-  checkpoint?.writing(file, source ? Bom.join(source.text, source.bom) : null, content)
-  yield* fs.writeWithDirs(file, content)
-  const formatted = yield* format.file(file)
+  const oldContent = source?.bom ? "\uFEFF" + source.text : source?.text
+  const before = () => {
+    ctx.abort.throwIfAborted()
+    checkpoint?.writing(file, oldContent ?? null, content)
+  }
+  const { saved, notice } = yield* save(
+    ctx,
+    [{ filePath: file, oldContent, newContent: content, type: source ? "update" : "add" }],
+    before,
+  )
+  let formatted = false
+  if (!saved.has(file)) {
+    before()
+    yield* fs.writeWithDirs(file, content)
+    formatted = yield* format.file(file)
+  }
   const result = formatted ? yield* Bom.syncFile(fs, file, bom) : text
+  // partner-guard commits by atomic rename, so the inode changed without an ordinary write.
+  if (saved.has(file)) checkpoint?.replaced()
   if (checkpoint) yield* Effect.promise(() => checkpoint.written(formatted))
   yield* FileTime.record(ctx.sessionID, file)
-  return result
+  return { text: result, notice }
 })

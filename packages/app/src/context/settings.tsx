@@ -59,6 +59,8 @@ export interface Settings {
     // 261109 Karina UX-08：壁纸遮罩强度（0-60，默认 18 与 --frost-alpha-veil 一致）。
     // 壁纸复杂/偏亮时用户可自行加深，正文可读性优先。
     wallpaperDim: number
+    readerContrast?: boolean
+    detailedUsage?: boolean
   }
   keybinds: Record<string, string>
   notifications: NotificationSettings
@@ -68,6 +70,7 @@ export interface Settings {
   assistantProfile: UserProfile
   personalization: {
     lastSoul: string
+    workspaceSouls?: Record<string, string>
   }
 }
 
@@ -381,6 +384,14 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         // 261109 Karina UX-08：0-60 的遮罩强度，越界一律钳回；读的时候也钳，
         // 防止旧配置文件里被手改成离谱值。
         wallpaperDim: createMemo(() => Math.max(0, Math.min(60, store.appearance?.wallpaperDim ?? 18))),
+        readerContrast: createMemo(() => store.appearance?.readerContrast !== false),
+        detailedUsage: createMemo(() => store.appearance?.detailedUsage === true),
+        setDetailedUsage(value: boolean) {
+          setStore("appearance", "detailedUsage", value)
+        },
+        setReaderContrast(value: boolean) {
+          setStore("appearance", "readerContrast", value)
+        },
         setWallpaperDim(value: number) {
           setStore("appearance", "wallpaperDim", Math.max(0, Math.min(60, Math.round(value))))
         },
@@ -482,9 +493,10 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
       },
       personalization: {
         // 261008 Red 按调用时读取默认人格，避免初始化期 memo 缓存使新会话沿用旧选择。
-        lastSoul: () => store.personalization?.lastSoul ?? "",
-        setLastSoul(value: string) {
-          setStore("personalization", "lastSoul", value)
+        lastSoul: (workspace: string) =>
+          store.personalization?.workspaceSouls?.[workspace] ?? store.personalization?.lastSoul ?? "",
+        setLastSoul(value: string, workspace: string) {
+          setStore("personalization", "workspaceSouls", (previous) => ({ ...previous, [workspace]: value }))
         },
         soulAvatar(id: string | undefined) {
           return readSoulAvatar(media, id)

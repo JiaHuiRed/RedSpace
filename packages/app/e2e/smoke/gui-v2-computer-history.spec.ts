@@ -117,8 +117,8 @@ test("desktop consent explains visible controls and actions that always need app
   await expect(dialog).toBeHidden()
   expect(await calls()).toEqual([])
   if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("entry.png") })
-  await accessory.click()
-  await expect(dialog).toContainText(zh ? "实验功能 · 1.0" : "Experimental · 1.0")
+  await page.keyboard.press("ControlOrMeta+Shift+u")
+  await expect(dialog).toContainText(zh ? "实验功能 · 1.3" : "Experimental · 1.3")
   await expect(dialog).toContainText(
     zh
       ? "可见控件的名称可能发送给所选模型并保存在会话历史中"
@@ -173,7 +173,7 @@ test("desktop consent explains visible controls and actions that always need app
       return host.previewSamples()
     })
   expect(await samples()).toBe(0)
-  await page.locator('[data-action="computer-manage"]').click()
+  await page.keyboard.press("ControlOrMeta+Shift+u")
   await dialog.locator('[data-action="computer-preview"]').click()
   await expect(dialog.locator(".computer-screen img")).toBeVisible()
   await expect(dialog.locator(".computer-pointer")).toBeVisible()

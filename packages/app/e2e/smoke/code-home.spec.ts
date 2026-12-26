@@ -87,7 +87,7 @@ test("Code home keeps the draft while browsing idle history and sends only on En
   const composer = page.locator(".workbench-home-compose")
   const usage = page.locator(".workbench-home-usage-panel")
   await expect(usage).toBeVisible()
-  await expect(composer.locator('[data-action="choose-model"]')).toContainText(fixture.provider.default.modelID)
+  await expect(composer.locator('[data-action="choose-model"]')).toContainText("Claude Opus 4.6")
   const column = (await composer.boundingBox())!
   expect(column.x + column.width).toBeLessThanOrEqual((await usage.boundingBox())!.x)
   const text = "First from the workspace"

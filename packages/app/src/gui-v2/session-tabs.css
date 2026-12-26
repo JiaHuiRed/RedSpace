@@ -538,3 +538,52 @@
     margin: 0;
   }
 }
+
+.gui-v2-session-tabs > .gui-v2-tab-selector {
+  display: none;
+}
+
+@media (max-height: 820px) {
+  @container gui-v2-split (width < 1200px) {
+    .session-reader-stage > .gui-v2-session-tabs {
+      position: relative;
+      min-width: 0;
+      height: 32px;
+      z-index: 6;
+    }
+
+    .session-reader-stage .gui-v2-tab-selector {
+      display: flex;
+      gap: 14px;
+      justify-content: space-between;
+      align-items: center;
+      height: 32px;
+      width: 100%;
+      background: var(--v2-surface-panel);
+      font-size: var(--v2-type-secondary);
+    }
+
+    .gui-v2-tab-selector span {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    .gui-v2-tab-selector strong {
+      flex: none;
+      color: var(--v2-text-text-muted);
+    }
+
+    .session-reader-stage .gui-v2-tab-selector[aria-expanded="false"] + .gui-v2-session-tabs-panel {
+      display: none;
+    }
+
+    .session-reader-stage .gui-v2-tab-selector[aria-expanded="true"] + .gui-v2-session-tabs-panel {
+      position: absolute;
+      inset: 36px 0 auto;
+      background: var(--v2-surface-popover);
+      border-radius: var(--v2-radius-panel);
+      box-shadow: var(--v2-elevation-floating);
+    }
+  }
+}

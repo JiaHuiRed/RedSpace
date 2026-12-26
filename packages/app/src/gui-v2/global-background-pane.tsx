@@ -5,7 +5,7 @@ import { pathKey } from "@/utils/path-key"
 import { isAbsoluteServerPath, isServerRoot } from "./server-directory-picker"
 import type { WorkspaceEntry } from "./workspace-sessions"
 import { WorkspaceInspector } from "./workspace-inspector"
-import { guiV2Locale } from "./strings"
+import { guiV2Locale, t } from "./strings"
 import "./global-background-pane.css"
 
 type Job = BackgroundListResponse[number]
@@ -270,6 +270,12 @@ function DirectoryTasks(props: { client: OpencodeClient; directory: string; onOp
                   {job.status !== "running" ? ` · ${elapsed(job.startedAt, job.completedAt)}` : ""}
                 </span>
               </div>
+              <Show when={job.model}>
+                {(model) => <span class="global-background-note">
+                  {model().providerID}/{model().modelID}
+                  <Show when={job.modelFallback === "quota_exhausted"}> · {t("compose.fallback")}</Show>
+                </span>}
+              </Show>
               <Show when={job.error}><span class="global-background-note">{job.error}</span></Show>
               <div class="global-background-actions">
                 <Show when={job.sessionID || job.parentSessionID}>

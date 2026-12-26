@@ -14,7 +14,7 @@ test("context card uses loaded turns, clears the transcript, and preserves confi
     const t=1700000000000+i*10000
     return [
       {...user!,info:{...user!.info,id:u,time:{created:t}},parts:[{...user!.parts[0]!,id:'prt_u_'+i,messageID:u,text:["先核对上下文占用的口径。","继续。","也看看长对话的表现。","保留压缩前的读数。","这轮压缩后继续。","看看底部入口的位置。","看一下会话用量环展开后的效果。"][i]}, ...(i===4 ? [{id:"prt_compact",sessionID:fixture.sourceID,messageID:u,type:"compaction",auto:true,tokens_before:393000,tokens_after:218000}] : [])]},
-      {...assistant!,info:{...assistant!.info,id:a,parentID:u,time:{created:t+50,firstChunk:t+1290,completed:t+7290},tokens:{input:n/100,context:n,output:432,reasoning:0,cache:{read:n*.99,write:0}}},parts:[{...assistant!.parts[0]!,type:"text",id:'prt_a_'+i,messageID:a,text:i===6?"上下文占用与会话累计用量是两回事。点开输入框左侧的小环，就能查看当前窗口。":"已核对这一轮的窗口占用。"}]},
+      {...assistant!,info:{...assistant!.info,id:a,parentID:u,time:{created:t+50,firstChunk:t+1290,completed:t+7290},tokens:{input:n/100,context:n,output:432,reasoning:0,cache:{read:n*.99,write:0}}},parts:[{...assistant!.parts[0]!,type:"text",id:'prt_a_'+i,messageID:a,text:i===6?"上下文占用与会话累计用量是两回事。点开输入框上方的小环，就能查看当前窗口。":"已核对这一轮的窗口占用。"}]},
     ]
   })
   const f = structuredClone(fixture)

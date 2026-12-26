@@ -41,6 +41,21 @@ const local = localWorkbench()
 const api: ElectronAPI = {
   initialLocale: preloadLocale(process.argv),
   getRuntimeSnapshot: local ? (mode) => ipcRenderer.invoke("get-runtime-snapshot", mode) : undefined,
+  voice: local && process.platform === "win32" ? {
+    async record(id, sessionID, onPhase) {
+      const update = (_event: unknown, token: string, phase: unknown) => {
+        if (token === id && (phase === "recording" || phase === "processing")) onPhase(phase)
+      }
+      ipcRenderer.on("voice:phase", update)
+      try {
+        return await ipcRenderer.invoke("voice:record", id, sessionID)
+      } finally {
+        ipcRenderer.removeListener("voice:phase", update)
+      }
+    },
+    finish: (id) => ipcRenderer.send("voice:finish", id),
+    cancel: (id) => ipcRenderer.send("voice:cancel", id),
+  } : undefined,
   computerUse: local && process.argv.includes("--redspace-computer-use") ? {
     command: (command) => ipcRenderer.invoke("computer:command", command),
     subscribe: (listener) => {

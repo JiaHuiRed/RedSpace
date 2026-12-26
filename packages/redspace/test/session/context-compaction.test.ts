@@ -118,6 +118,7 @@ describe("native compression ledger", () => {
         (reader) => Effect.sync(() => reader.dispose()),
       )
       const spec = NativeCompaction.resolve({ enabled: true })
+      const emptyRevision = NativeRuntime.revision(chat.id, [])
       expect(NativeRuntime.history(chat.id, spec, [], reader)).toEqual(messages)
       const blocks = ContextCompaction.commit({
         sessionID: chat.id,
@@ -127,6 +128,9 @@ describe("native compression ledger", () => {
         mode: "auto",
         requestID: "history-update-cache-native",
       })
+      const revision = NativeRuntime.revision(chat.id, blocks)
+      expect(revision).toBe(NativeRuntime.revision(chat.id))
+      expect(revision).not.toBe(emptyRevision)
       const receiveSteer = yield* session.updateMessage({
         ...last, id: MessageID.ascending(), delivery: "steer", time: { created: 4 },
       })
@@ -140,6 +144,9 @@ describe("native compression ledger", () => {
       expect(incremental.flatMap((message) => message.parts).some((part) =>
         part.type === "text" && part.text.includes("A completed investigation."))).toBe(true)
       yield* Effect.promise(() => expectSameHistoryWire(baseline, incremental))
+      ContextCompaction.deactivate(chat.id, blocks[0]!.id)
+      expect(NativeRuntime.revision(chat.id, blocks)).toBe(revision)
+      expect(NativeRuntime.revision(chat.id)).toBe(emptyRevision)
     }),
   )
 

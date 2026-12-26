@@ -1016,9 +1016,74 @@ export type SessionMessageContentProps = {
   // 会话的视图状态：折叠开合记在这里，阅读器卸载后保留。
   view?: SessionViewState
   actions?: SessionMessageActions
+  compactUsage?: boolean
+  onQuote?: (text: string) => void
+  onSideQuote?: (text: string) => void
+}
+
+function ReplyActions(props: {
+  body: () => HTMLElement
+  raw: () => string
+  onQuote?: (text: string) => void
+  onSideQuote?: (text: string) => void
+}) {
+  const [result, setResult] = createSignal<"ok" | "failed">()
+  const [more, setMore] = createSignal(false)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(timer))
+  function reply(selection = false) {
+    const body = props.body()
+    const picked = selection && window.getSelection()
+    if (picked && body.contains(picked.anchorNode) && body.contains(picked.focusNode) && picked.toString().trim()) return picked.toString()
+    const blocks = body.querySelectorAll<HTMLElement>(":scope > [data-slot=text]")
+    return Array.from(blocks, (block) => {
+      const copy = block.cloneNode(true) as HTMLElement
+      copy.querySelectorAll("button, [aria-hidden=true], [role=tooltip], [data-slot=code-toolbar]").forEach((node) => node.remove())
+      for (const node of copy.querySelectorAll("p, li, h1, h2, h3, h4, h5, h6, pre, tr, br")) node.after("\n")
+      return copy.textContent?.trimEnd()
+    }).filter(Boolean).join("\n\n") || props.raw()
+  }
+  async function copy(markdown: boolean) {
+    setMore(false)
+    try {
+      await navigator.clipboard.writeText(markdown ? props.raw() : reply())
+      setResult("ok")
+    } catch {
+      setResult("failed")
+    }
+    clearTimeout(timer)
+    timer = setTimeout(() => setResult(undefined), 2600)
+  }
+  return (
+    <footer class="session-reader-row-actions reader-reply-actions" data-result={result()}
+      onMouseDown={(event) => event.preventDefault()}
+      onMouseLeave={() => setMore(false)}
+      onFocusOut={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setMore(false) }}
+      onKeyDown={(event) => { if (event.key === "Escape") setMore(false) }}>
+      <button type="button" class="session-reader-row-action" data-action="copy-reply" onClick={() => void copy(false)}>
+        {t(result() === "ok" ? "compose.copied" : result() === "failed" ? "compose.failed" : "compose.copy")}
+      </button>
+      <Show when={props.onQuote}>
+        <button type="button" class="session-reader-row-action" data-action="quote-reply"
+          onClick={() => props.onQuote?.(reply(true))}>{t("compose.quoted")}</button>
+      </Show>
+      <button type="button" class="session-reader-row-action" aria-label={t("compose.more")} aria-expanded={more()}
+        data-action="reply-more" onClick={() => setMore(!more())}>⋯</button>
+      <Show when={more()}>
+        <button type="button" class="session-reader-row-action" data-action="copy-markdown" onClick={() => void copy(true)}>
+          {t("compose.raw")}
+        </button>
+        <Show when={props.onSideQuote}>
+          <button type="button" class="session-reader-row-action" data-action="quote-side"
+            onClick={() => props.onSideQuote?.(reply(true))}>{t("compose.sideQuote")}</button>
+        </Show>
+      </Show>
+    </footer>
+  )
 }
 
 export function SessionMessageContent(props: SessionMessageContentProps) {
+  let body!: HTMLDivElement
   const user = () => props.row.info.role === "user"
   const duration = createMemo(() => {
     const message = props.row.info
@@ -1089,7 +1154,7 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
             </span>
           </Show>
           <span class="session-reader-role">{name()}</span>
-          <Show when={duration()}>
+          <Show when={!props.compactUsage && duration()}>
             {(value) => (
               <span class="session-reader-elapsed" data-slot="message-elapsed">{text("elapsed")} {value()}</span>
             )}
@@ -1107,9 +1172,9 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
               {avatar()}
             </button>
           </Show>
-          <TurnUsage message={props.row.info} client={props.client} directory={props.directory} />
+          <TurnUsage message={props.row.info} client={props.client} directory={props.directory} compact={props.compactUsage} elapsed={duration() && `${text("elapsed")} ${duration()}`} />
         </header>
-        <div class="session-reader-row-body">
+        <div class="session-reader-row-body" ref={body}>
           <For each={blocks().order}>
             {(id) => {
               const items = () => blocks().blocks.get(id) ?? []
@@ -1129,6 +1194,10 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
             )}
           </Show>
         </div>
+        <Show when={!user() && parts().some((item) => item.type === "text" && !item.synthetic)}>
+          <ReplyActions body={() => body} onQuote={props.onQuote} onSideQuote={props.onSideQuote}
+            raw={() => parts().flatMap((item) => item.type === "text" && !item.synthetic ? [item.text] : []).join("\n\n")} />
+        </Show>
         <Show when={version() || (canRewind() && (props.actions?.revert || props.actions?.fork))}>
           <footer class="session-reader-row-actions">
             <Show when={version()}>

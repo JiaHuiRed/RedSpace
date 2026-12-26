@@ -4,6 +4,8 @@ export type AppearanceSnapshot = {
   chatBackground: string
   homeBackground: string
   wallpaperDim: number
+  readerContrast?: boolean
+  detailedUsage?: boolean
   // Mirrors of values the terminal needs outside the provider tree. The rail
   // bridge owns these writes, so readers stay reactive to settings.v3.
   fontSize: number
@@ -23,7 +25,7 @@ const [workspaceAppearanceState, setWorkspaceAppearanceState] = createSignal<App
 export { setWorkspaceAppearanceState }
 
 export const workspaceAppearance = workspaceAppearanceState
-export const [workspaceLastSoul, setWorkspaceLastSoul] = createSignal<string>()
+export const [workspaceLastSoul, setWorkspaceLastSoul] = createSignal<(key: string) => string>()
 
 // V1 plays one sound per channel: completion, permission prompts and errors.
 // The V2 event stream mounts outside the settings island, so both the lookup of
@@ -39,7 +41,7 @@ type WorkspaceSettingsActions = {
   soulAvatar: (id: string | undefined) => string
   // Chat 头像建键时把旧 soulID 键下的当前值快照进来（只建一次）；设置桥未挂载时不动作。
   claimChatAvatar: (companionID: string, legacySoulID: string | undefined) => void
-  setLastSoul: (id: string) => void
+  setLastSoul: (id: string, workspace: string) => void
   setChatBackground: (value: string) => void
   setHomeBackground: (value: string) => void
   setWallpaperDim: (value: number) => void

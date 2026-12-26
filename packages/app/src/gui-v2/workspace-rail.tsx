@@ -638,6 +638,7 @@ function RailBody(props: RailProps) {
           directory={props.directory}
           appVersion={props.appVersion}
           servers={props.servers}
+          localCode={props.mode === "code" && (props.serverKey === "desktop:local" || props.serverKey === "sidecar")}
           sessionID={props.sessionID}
           mobileGateway={props.mobileGateway}
           railExpanded={props.expanded}

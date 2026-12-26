@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import { captureVisual } from "../utils/capture-visual"
 import type { GlobalRuntimeStats } from "@redcode-ai/sdk/v2/client"
 import { json, mockRedCodeServer } from "../utils/mock-server"
 import { summary } from "./flight-recorder.fixture"
@@ -101,7 +102,7 @@ test("the flight recorder opens in the side pane from the rail and closes again"
   await expect(side.getByTestId("flight-recorder-global-model-input")).toBeVisible()
   await side.locator(".recorder-filters > summary").click()
   expect(errors).toEqual([])
-  await page.screenshot({ path: info.outputPath("flight-pane.png") })
+  await captureVisual(page, info, "flight-pane.png")
 
   await page.locator('[data-action="close-side-pane"]').click()
   await expect(page.locator('[data-slot="flight-recorder-scroll"]')).toHaveCount(0)
@@ -160,7 +161,7 @@ for (const mode of ["dark", "light"] as const) {
     await expect(server).toContainText("+14.0 MiB")
     expect(reads()).toBe(2)
     await noOverflow()
-    await page.screenshot({ path: info.outputPath(`flight-runtime-${mode}.png`), animations: "disabled" })
+    await captureVisual(page, info, `flight-runtime-${mode}.png`)
 
     await refresh.click()
     await expect(side.getByTestId("flight-server-error")).toContainText(

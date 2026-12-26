@@ -849,3 +849,25 @@ button.gui-v2-review-gutter:is(:hover, :focus-visible),
 }
 .gui-v2-source-coordinate { opacity: .72; }
 .gui-v2-side-title button.gui-v2-source-back + button { margin-inline-start: 0; }
+
+.reader-recent-checks {
+  font-size: var(--v2-type-meta);
+  color: var(--v2-text-text-muted);
+  padding: 5px 8px;
+  border-block-end: 1px solid var(--v2-border-border-muted);
+}
+.reader-recent-checks :is(summary, button) {
+  cursor: pointer;
+  min-height: 26px;
+  line-height: 26px;
+}
+.reader-recent-checks button {
+  display: block;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  color: inherit;
+}
+.reader-recent-checks button:hover {
+  text-decoration: underline;
+}

@@ -1508,3 +1508,72 @@
    content: "✓";
  }
 }
+
+.gui-v2-settings-group-head h3 {
+  display: inline;
+}
+
+.settings-scope {
+  display: inline-block;
+  margin-inline: 4px;
+  padding: 2px 7px;
+  background: var(--v2-surface-row);
+  color: var(--v2-text-text-muted);
+  border-radius: var(--v2-radius-pill);
+  font-size: var(--v2-type-meta);
+  font-weight: 500;
+}
+
+.gui-v2-settings [data-search-hit] {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: -2px;
+  background: var(--v2-surface-active);
+}
+
+.gui-v2-command-template,
+.gui-v2-command-preview {
+  border-radius: var(--v2-radius-control);
+  padding: 8px;
+  font-size: var(--v2-type-secondary);
+  color: inherit;
+  background: var(--v2-surface-row);
+  border: 1px solid var(--v2-border-border-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 25vh;
+  overflow: auto;
+  user-select: text;
+}
+
+.gui-v2-command-template {
+  width: min(300px, 100%);
+  resize: vertical;
+}
+
+.reader-wallpaper-sample {
+  background-size: cover;
+  background-position: center;
+  border-radius: var(--v2-radius-card);
+  padding-inline: 9%;
+  border: 1px solid var(--v2-border-border-muted);
+}
+
+.reader-wallpaper-sample > div {
+  display: grid;
+  gap: 6px;
+  padding: 14px;
+  background-color: color-mix(in srgb, var(--v2-background-bg-base) var(--sample-veil), transparent);
+}
+
+.reader-wallpaper-sample[data-contrast] > div {
+  --sample-opacity: clamp(38%, calc(67% - var(--sample-veil) * 0.42), 67%);
+  background-image: linear-gradient(light-dark(rgb(255 255 255 / var(--sample-opacity)), rgb(12 14 24 / var(--sample-opacity))) 0 0);
+  color: light-dark(#252934, #f7f8fc);
+}
+
+.reader-wallpaper-sample span {
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  padding: 6px 10px;
+  background: var(--v2-glass-ambient, var(--v2-surface-panel));
+}

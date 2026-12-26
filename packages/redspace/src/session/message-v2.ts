@@ -21,10 +21,7 @@ import { Snapshot } from "@/snapshot"
 import { SyncEvent } from "../sync"
 import { Database } from "@/storage/db"
 import { NotFoundError } from "@/storage/storage"
-import { and, asc, getTableColumns, sql } from "drizzle-orm"
-import { desc } from "drizzle-orm"
-import { eq } from "drizzle-orm"
-import { inArray } from "drizzle-orm"
+import { and, asc, desc, eq, getTableColumns, inArray, sql, type SQL } from "drizzle-orm"
 import { MessageTable, PartTable, SessionTable } from "./session.sql"
 import * as ProviderError from "@/provider/error"
 import { iife } from "@/util/iife"
@@ -299,12 +296,27 @@ export const AgentPart = Schema.Struct({
 }).annotate({ identifier: "AgentPart" })
 export type AgentPart = Types.DeepMutable<Schema.Schema.Type<typeof AgentPart>>
 
+// 触发计数和历史正文估算分开保存。只含数字和枚举，不携带请求内容。
+const CompactionTrigger = Schema.Struct({
+  source: Schema.Literals(["provider", "preflight", "deferred", "overflow", "manual"]),
+  limit: Schema.optional(NonNegativeInt),
+  count: Schema.optional(NonNegativeInt),
+  context: Schema.optional(NonNegativeInt),
+  step: Schema.optional(NonNegativeInt),
+  tool_tokens: Schema.optional(NonNegativeInt),
+  tail_tokens: Schema.optional(NonNegativeInt),
+})
+export type CompactionTrigger = Schema.Schema.Type<typeof CompactionTrigger>
+
 export const CompactionPart = Schema.Struct({
   ...partBase,
   type: Schema.Literal("compaction"),
   auto: Schema.Boolean,
   native: Schema.optional(Schema.Boolean),
   overflow: Schema.optional(Schema.Boolean),
+  trigger: Schema.optional(CompactionTrigger),
+  reused_snapshot: Schema.optional(Schema.Boolean),
+  queue_ms: Schema.optional(NonNegativeInt),
   tail_start_id: Schema.optional(MessageID),
   // 260813 Red compaction 前后 token 对比：process 完成后回填，UI 分割线展示
   tokens_before: Schema.optional(NonNegativeInt),
@@ -370,6 +382,12 @@ export const StepFinishPart = Schema.Struct({
   //  写入。只由执行链明确传递的 ID 填入；估算、旧消息或无法对应的记录没有此字段。
   //  请求行被容量淘汰后账单上的关联号仍保留，但不参与成本计算。
   requestID: Schema.optional(Schema.String.check(Schema.isMaxLength(REQUEST_ID_MAX_LENGTH))),
+  // 仅随可比的工具回传实报保存。一次写账，不存正文、调用 ID 或另一份请求。
+  preflight: Schema.optional(Schema.Struct({
+    context_plus_tail: NonNegativeInt,
+    projected: NonNegativeInt,
+    tool_tokens: NonNegativeInt,
+  })),
   tokens: Schema.Struct({
     total: Schema.optional(Schema.Finite),
     // 260819 cc: 本次请求的提示词总量 = 这一刻的真实上下文大小。与 total 的区别要紧：
@@ -627,8 +645,9 @@ export const Assistant = Schema.Struct({
     created: NonNegativeInt,
     // 260811 cc TTFT 埋点：第一个流式分片到达的时刻。此前只有 created/completed，
     // 排队+预填+解码三段全糊在一起，"首次交互慢"到底慢在哪无从分辨。
-    // created→firstChunk = 等第一个字（排队/预填），firstChunk→completed = 吐字（解码）。
     firstChunk: Schema.optional(NonNegativeInt),
+    // 过滤思考和指令回声后实际下发正文的时刻。纯工具步骤可以始终没有正文。
+    firstText: Schema.optional(NonNegativeInt),
     completed: Schema.optional(NonNegativeInt),
   }),
   error: Schema.optional(AssistantErrorSchema),
@@ -1432,24 +1451,41 @@ export function continuable(message: Assistant & { parts: Part[] }): boolean {
   )
 }
 
+// The SDK emits local tool results after the assistant that requested them. Split
+// the UI sequence once, before conversion drops IDs, so preflight can use the
+// real outgoing tail (including extracted media and intervening notices).
+export const projectModelMessages = Effect.fnUntraced(function* (
+  input: WithParts[],
+  model: Provider.Model,
+  options?: ModelMessageOptions,
+  anchor?: MessageID,
+) {
+  const { messages, tools } = yield* toUIMessages(input, model, options)
+  yield* Effect.yieldNow
+  const visible = messages.filter((msg) => msg.parts.some((part) => part.type !== "step-start"))
+  const index = anchor ? visible.findLastIndex((msg) => msg.role === "assistant" && msg.id === anchor) : -1
+  const convert = (items: typeof visible) =>
+    convertToModelMessages(items, {
+      //@ts-expect-error (convertToModelMessages expects a ToolSet but only actually needs tools[name]?.toModelOutput)
+      tools,
+    })
+  if (index < 0) return { messages: yield* Effect.promise(() => convert(visible)), covered: undefined }
+  const end = index + 1
+  const head = yield* Effect.promise(() => convert(end === visible.length ? visible : visible.slice(0, end)))
+  const covered = head.at(-1)?.role === "tool" ? head.length - 1 : head.length
+  if (end < visible.length) {
+    const tail = yield* Effect.promise(() => convert(visible.slice(end)))
+    return { messages: head.concat(tail), covered }
+  }
+  return { messages: head, covered }
+})
+
 export const toModelMessagesEffect = Effect.fnUntraced(function* (
   input: WithParts[],
   model: Provider.Model,
   options?: ModelMessageOptions,
 ) {
-  const { messages, tools } = yield* toUIMessages(input, model, options)
-  // 260706 Red: yield here so event loop can serve heartbeat + health check before next sync work
-  yield* Effect.yieldNow
-  const result = yield* Effect.promise(() =>
-    convertToModelMessages(
-      messages.filter((msg) => msg.parts.some((part) => part.type !== "step-start")),
-      {
-        //@ts-expect-error (convertToModelMessages expects a ToolSet but only actually needs tools[name]?.toModelOutput)
-        tools,
-      },
-    ),
-  )
-  return result
+  return (yield* projectModelMessages(input, model, options)).messages
 })
 
 // 主请求和摘要共用保留数量。主请求另有默认批量驱逐与已结算记录。
@@ -1571,15 +1607,39 @@ export const lastUserAgent = Effect.fn("MessageV2.lastUserAgent")(function* (ses
 
 export const attachedMessage = sql`IFNULL(json_extract(${MessageTable.data}, '$.detached'), 0) = 0`
 
+// Standard reads hide detached branches. The branch switcher uses allIncludingDetached.
+function messageRows(
+  db: Database.TxOrDb,
+  where: SQL | undefined,
+  limit: number,
+  projection?: "prompt",
+  direction?: "newer",
+) {
+  const order = direction === "newer" ? asc : desc
+  const data =
+    projection === "prompt"
+      ? sql<string>`CASE
+        WHEN json_extract(${MessageTable.data}, '$.role') = 'user'
+        THEN json_remove(${MessageTable.data}, '$.summary.diffs')
+        ELSE ${MessageTable.data}
+      END`
+      : MessageTable.data
+  return db
+    .select({ ...getTableColumns(MessageTable), data })
+    .from(MessageTable)
+    .where(and(where, attachedMessage))
+    .orderBy(order(MessageTable.time_created), order(MessageTable.id))
+    .limit(limit)
+    .all()
+    .map((row) => ({ ...row, data: typeof row.data === "string" ? JSON.parse(row.data) : row.data }))
+}
+
 export const page = Effect.fn("MessageV2.page")(function* (input: {
   sessionID: SessionID
   limit: number
   before?: string
   after?: string
   direction?: "newer"
-  // 261017 Red 在读取分片之前按消息元数据过滤。原生压缩要跳过大量被覆盖的旧消息，
-  // 旧顺序是整页 hydrate 完再丢——长会话每轮都把已折叠的历史正文从库里读出来、
-  // 反序列化，再原地扔掉。过滤只依赖 message.data，不需要 part。
   filter?: (info: Info) => boolean
   history?: HistoryParts
   // Prompt 路径不需要 user.summary.diffs；在 SQL 出口裁剪，避免大 blob 出库和 JS 反序列化。
@@ -1588,37 +1648,12 @@ export const page = Effect.fn("MessageV2.page")(function* (input: {
   const before = input.before ? cursor.decode(input.before) : undefined
   const after = input.after ? cursor.decode(input.after) : undefined
   const where = and(
-    before
-      ? and(eq(MessageTable.session_id, input.sessionID), older(before))
-      : after
-        ? and(eq(MessageTable.session_id, input.sessionID), newer(after))
-        : eq(MessageTable.session_id, input.sessionID),
-    // 261114 Red 2d 分岛（revert.cleanup 不再删行）：detached 是 cleanup 打的内部
-    //   标记（裸 json_set，不进 Info schema），弃岛对所有标准读侧隐形——分页/
-    //   流/上下文组装/GUI 分页统一走这里。版本切换器（Phase 3）读岛时绕过本原语。
-    attachedMessage,
+    eq(MessageTable.session_id, input.sessionID),
+    before ? older(before) : after ? newer(after) : undefined,
   )
   const rows = Database.use((db) => {
     if (!before && !after) input.history?.begin(db)
-    const data =
-      input.projection === "prompt"
-        ? sql<string>`CASE
-          WHEN json_extract(${MessageTable.data}, '$.role') = 'user'
-          THEN json_remove(${MessageTable.data}, '$.summary.diffs')
-          ELSE ${MessageTable.data}
-        END`
-        : MessageTable.data
-    return db
-      .select({ ...getTableColumns(MessageTable), data })
-      .from(MessageTable)
-      .where(where)
-      .orderBy(
-        input.direction === "newer" ? asc(MessageTable.time_created) : desc(MessageTable.time_created),
-        input.direction === "newer" ? asc(MessageTable.id) : desc(MessageTable.id),
-      )
-      .limit(input.limit + 1)
-      .all()
-      .map((row) => ({ ...row, data: typeof row.data === "string" ? JSON.parse(row.data) : row.data }))
+    return messageRows(db, where, input.limit + 1, input.projection, input.direction)
   })
   if (rows.length === 0) {
     const row = Database.use((db) =>
@@ -1675,29 +1710,59 @@ export const allIncludingDetached = Effect.fn("MessageV2.allIncludingDetached")(
   })
 })
 
+const STREAM_PAGE_SIZE = 50
+
+// Walk the covering index once. Only fetch JSON and parts for IDs outside the
+// compressed ranges. A whole batch may be hidden or detached, so the index
+// cursor always advances on the last scanned key, not the last visible message.
+export function* streamUncovered(sessionID: SessionID, hidden: ReadonlySet<MessageID>, history?: HistoryParts) {
+  if (!hidden.size) return yield* stream(sessionID, undefined, history, "prompt")
+  const session = eq(MessageTable.session_id, sessionID)
+  const indexPageSize = 1024
+  let before: Cursor | undefined
+  const ids: MessageID[] = []
+  function read() {
+    const rows = Database.use((db) => messageRows(db, and(session, inArray(MessageTable.id, ids)), ids.length, "prompt"))
+    ids.length = 0
+    return hydrate(rows, history)
+  }
+  while (true) {
+    const keys: Cursor[] = Database.use((db) => {
+      if (!before) history?.begin(db)
+      return db
+        .select({ id: MessageTable.id, time: MessageTable.time_created })
+        .from(MessageTable)
+        .where(and(session, before && older(before)))
+        .orderBy(desc(MessageTable.time_created), desc(MessageTable.id))
+        .limit(indexPageSize)
+        .all()
+    })
+    for (const key of keys) {
+      if (hidden.has(key.id)) continue
+      ids.push(key.id)
+      if (ids.length === STREAM_PAGE_SIZE) yield* read()
+    }
+    if (keys.length < indexPageSize) break
+    before = keys.at(-1)
+  }
+  if (ids.length) yield* read()
+}
+
 export function* stream(
   sessionID: SessionID,
   filter?: (info: Info) => boolean,
   history?: HistoryParts,
   projection?: "prompt",
 ) {
-  const size = 50
   let before: string | undefined
   while (true) {
     const next = Effect.runSync(
-      page({ sessionID, limit: size, before, filter, history, projection }).pipe(
+      page({ sessionID, limit: STREAM_PAGE_SIZE, before, filter, history, projection }).pipe(
         Effect.catchIf(NotFoundError.isInstance, () =>
           Effect.succeed({ items: [] as WithParts[], more: false, cursor: undefined }),
         ),
       ),
     )
-    if (next.items.length === 0) {
-      // 261017 Red 过滤可能把整页都筛掉。只要还有更早的消息就继续翻页，
-      // 不能把「这一页没剩可见项」当成流结束。
-      if (!next.more || !next.cursor) break
-      before = next.cursor
-      continue
-    }
     for (let i = next.items.length - 1; i >= 0; i--) {
       yield next.items[i]
     }
@@ -2055,21 +2120,16 @@ export function filterCompactedOrdered(
       if (msg.info.id === retain) break
       continue
     }
-    if (msg.info.role === "user" && completed.has(msg.info.id)) {
-      const part = msg.parts.find((item): item is CompactionPart => item.type === "compaction")
-      if (!part) continue
-      // 261010 Red 原生范围投影由检查点账本拥有，不借 legacy 的单一截断边界裁原文。
-      if (part.native) continue
-      if (!part.tail_start_id) break
-      retain = part.tail_start_id
-      if (msg.info.id === retain) break
+    if (msg.info.role === "assistant") {
+      if (isUsableCompactionSummary(msg)) completed.add(msg.info.parentID)
       continue
     }
-    if (msg.info.role === "user" && completed.has(msg.info.id) && msg.parts.some((part) => part.type === "compaction"))
-      break
-    // 261113 Red 只有可用的摘要才算压缩完成：空正文、估算 step-finish（"unknown"）、
-    // 长度截断（"length"）或带 error 都会让半份摘要冒充成功边界。
-    if (msg.info.role === "assistant" && isUsableCompactionSummary(msg)) completed.add(msg.info.parentID)
+    if (!completed.has(msg.info.id)) continue
+    const part = msg.parts.find((item) => item.type === "compaction")
+    // Native compaction owns its ranges. Only a completed legacy marker can stop the scan.
+    if (!part || part.native) continue
+    retain = part.tail_start_id
+    if (!retain || msg.info.id === retain) break
   }
   result.reverse()
   // 261114 Red 树过滤（review finding 2）：必须在**重排前**的时序收集集上走链。
@@ -2083,33 +2143,23 @@ export function filterCompactedOrdered(
   // A queued turn can have an old creation time but be linked after the compaction boundary.
   // Resolve only selected edges missing from the loaded tail; do not reopen the compacted prefix.
   const chain = tree ? visiblePath(result, undefined, readLinked) : result
-  const compactionIndex = chain.findLastIndex(
-    (msg) =>
-      msg.info.role === "user" &&
-      msg.parts.some((item): item is CompactionPart => item.type === "compaction" && item.tail_start_id !== undefined),
-  )
-  const compaction = chain[compactionIndex]
-  const part = compaction?.parts.find(
-    (item): item is CompactionPart => item.type === "compaction" && item.tail_start_id !== undefined,
-  )
-  const summaryIndex = compaction
-    ? chain.findIndex(
-        (msg, index) =>
-          index > compactionIndex &&
-          msg.info.role === "assistant" &&
-          // 261113 Red 重排只接受可用摘要：空正文、finish="unknown"/"length" 或带 error
-          // 都不参与尾部重排，否则失败摘要把原文顶出模型输入。
-          isUsableCompactionSummary(msg) &&
-          msg.info.parentID === compaction.info.id,
-      )
-    : -1
-  const tailIndex = part?.tail_start_id ? chain.findIndex((msg) => msg.info.id === part.tail_start_id) : -1
-  if (tailIndex >= 0 && tailIndex < compactionIndex && summaryIndex > compactionIndex) {
-    return [
-      ...chain.slice(compactionIndex, summaryIndex + 1),
-      ...chain.slice(tailIndex, compactionIndex),
-      ...chain.slice(summaryIndex + 1),
-    ]
+  // Reorder only the last retained tail on the selected branch. An incomplete
+  // summary cannot move or hide the original messages.
+  for (let index = chain.length - 1; index >= 0; index--) {
+    const marker = chain[index]
+    if (marker.info.role !== "user") continue
+    const part = marker.parts.find(
+      (item): item is CompactionPart => item.type === "compaction" && item.tail_start_id !== undefined,
+    )
+    if (!part) continue
+    const tail = chain.findIndex((msg) => msg.info.id === part.tail_start_id)
+    if (tail < 0 || tail >= index) break
+    const summary = chain.findIndex(
+      (msg, i) =>
+        i > index && msg.info.role === "assistant" && msg.info.parentID === marker.info.id && isUsableCompactionSummary(msg),
+    )
+    if (summary < 0) break
+    return [...chain.slice(index, summary + 1), ...chain.slice(tail, index), ...chain.slice(summary + 1)]
   }
   return chain
 }
@@ -2152,25 +2202,34 @@ export function latest(msgs: WithParts[]) {
   let user: User | undefined
   let assistant: Assistant | undefined
   let finished: Assistant | undefined
-  // 261013 Red 流超时/取消没有 finish，但已落终态的摘要不能再抢占新用户轮。
+  let assistantIndex = -1
+  let finishedParts: Part[] | undefined
+  // 已落终态的失败摘要没有 finish，也不能重新触发旧压缩任务。
   const failedCompactions = new Set<MessageID>()
-  for (const msg of msgs) {
-    const info = msg.info
-    if (isUserTurn(info, msg.parts) && (!user || compareTime(info, user) > 0)) user = info
-    if (info.role === "assistant" && (!assistant || compareTime(info, assistant) > 0)) assistant = info
-    if (info.role === "assistant" && info.finish && (!finished || compareTime(info, finished) > 0)) finished = info
-    if (info.role === "assistant" && info.summary && info.error && info.time.completed !== undefined)
-      failedCompactions.add(info.parentID)
+  for (let i = 0; i < msgs.length; i++) {
+    const { info, parts } = msgs[i]
+    if (info.role === "user") {
+      if ((!user || compareTime(info, user) > 0) && isUserTurn(info, parts)) user = info
+      continue
+    }
+    if (!assistant || compareTime(info, assistant) > 0) {
+      assistant = info
+      assistantIndex = i
+    }
+    if (info.finish && (!finished || compareTime(info, finished) > 0)) {
+      finished = info
+      finishedParts = parts
+    }
+    if (info.summary && info.error && info.time.completed !== undefined) failedCompactions.add(info.parentID)
   }
-  const tasks = msgs.flatMap((m) =>
-    finished && compareTime(m.info, finished) <= 0
-      ? []
-      : m.parts.filter(
-          (p): p is CompactionPart | SubtaskPart =>
-            p.type === "subtask" || (p.type === "compaction" && !failedCompactions.has(m.info.id)),
-        ),
-  )
-  return { user, assistant, finished, tasks }
+  const tasks: (CompactionPart | SubtaskPart)[] = []
+  for (const { info, parts } of msgs) {
+    if (finished && compareTime(info, finished) <= 0) continue
+    for (const part of parts) {
+      if (part.type === "subtask" || (part.type === "compaction" && !failedCompactions.has(info.id))) tasks.push(part)
+    }
+  }
+  return { user, assistant, assistantIndex, finished, finishedParts, tasks }
 }
 
 export function isPendingDelivery(delivery: User["delivery"]) {

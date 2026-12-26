@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { captureVisual } from "../utils/capture-visual"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
@@ -60,11 +61,23 @@ test("the file tree opens from the rail button, shows a file, and closes again",
   // 侧栏只有一栏宽：文件树在上、内容在下，点文件就地显示。
   await page.locator('[data-action="project-panel-file"][data-path="README.md"]').click()
   await expect(page.locator('[data-slot="file-view"]')).toContainText("export const app = 1")
-  await page.screenshot({ path: info.outputPath("file-tree.png") })
+  await captureVisual(page, info, "file-tree.png")
 
   // 展开目录会按路径取下一层。
   await page.locator('[data-action="project-panel-dir"][data-path="src"]').click()
   await expect(page.locator('[data-action="project-panel-file"][data-path="src/app.ts"]')).toBeVisible()
+
+  const draft = page.locator('main textarea[data-slot="draft"]')
+  await draft.fill("See the code")
+  await draft.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(3, 3))
+  const row = page.locator('.gui-v2-project-file-row:has([data-path="src/app.ts"])')
+  await row.hover()
+  await row.locator('[data-action="reference-file"]').click()
+  await expect(draft).toHaveValue("See @src/app.ts the code")
+  await expect(page.locator('[data-slot="attachment"]')).toContainText("app.ts")
+  await page.locator('[data-slot="file-head"] [data-action="reference-file"]').click()
+  await expect(draft).toHaveValue("See @src/app.ts @README.md the code")
+  await expect(page.locator('[data-slot="attachment"]')).toHaveCount(2)
 
   // 再点侧栏按钮整栏收起。
   await rail.click()

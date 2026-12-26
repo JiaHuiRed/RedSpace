@@ -17,6 +17,7 @@ export const SKILL_DECK_LIMIT = 32
 
 export type SkillCommand = {
   id: string
+  source?: string
   trigger: string
   title: string
   description?: string
@@ -27,7 +28,7 @@ export type SkillDeckSaved = {
   favorites: string[]
 }
 
-const filters = ["all", "recent", "favorites"] as const
+const filters = ["all", "recent", "favorites", "command", "skill"] as const
 type SkillFilter = (typeof filters)[number]
 
 const EMPTY: SkillDeckSaved = { recent: [], favorites: [] }
@@ -102,20 +103,22 @@ export async function writeSkillDeckSaved(value: SkillDeckSaved) {
   }
 }
 
-/**
- * 技能面板：命令表由阅读器按 source === "skill" 传入，已装载技能来自本会话已完成的
- * skill 工具 part。只有空草稿才允许插入，插入的是 `/trigger ` 原文，不直接发送。
- */
+/** 与斜杠补全共享目录命令表。选择只编辑草稿，保留显式发送。 */
 export function SkillDeck(props: {
   commands: readonly SkillCommand[]
   loaded: readonly string[]
   canInsert: boolean
+  withDraft?: boolean
+  showLabel?: boolean
+  onFile?: () => void
+  onRetry?: () => void
   onInsert: (command: SkillCommand) => void
 }) {
   const [panel, setPanel] = createStore({ open: false, query: "", filter: "all" as SkillFilter })
   const [saved, setSaved] = createStore<SkillDeckSaved>({ recent: [], favorites: [] })
   const [search, setSearch] = createSignal<HTMLInputElement>()
   const triggerTip = createV2Tooltip({ label: () => skillDeckT(panel.open ? "close" : "hint") })
+  const [placement, setPlacement] = createSignal<{ below: boolean; height: number }>()
   let root: HTMLDivElement | undefined
   let trigger: HTMLButtonElement | undefined
   let disposed = false
@@ -154,7 +157,19 @@ export function SkillDeck(props: {
     on(
       () => panel.open,
       (open) => {
-        if (open) queueMicrotask(() => search()?.focus())
+        if (!open) return
+        const fit = () => {
+          const area = root?.closest(".session-reader-compose-shell")?.getBoundingClientRect() ?? trigger?.getBoundingClientRect()
+          if (!area) return
+          const top = document.querySelector(".gui-v2-header")?.getBoundingClientRect().bottom ?? 0
+          const above = area.top - top - 16
+          const below = window.innerHeight - (trigger?.getBoundingClientRect().bottom ?? area.bottom) - 16
+          setPlacement({ below: below > above && above < 300, height: Math.max(96, above < 300 ? Math.max(above, below) : above) })
+        }
+        fit()
+        window.addEventListener("resize", fit)
+        onCleanup(() => window.removeEventListener("resize", fit))
+        queueMicrotask(() => search()?.focus({ preventScroll: true }))
       },
     ),
   )
@@ -164,11 +179,17 @@ export function SkillDeck(props: {
   const skills = createMemo(() => props.commands)
   const visible = createMemo(() => {
     const query = panel.query.trim().toLocaleLowerCase()
-    const list =
-      panel.filter === "all"
-        ? skills()
-        : saved[panel.filter].flatMap((id) => skills().find((command) => command.id === id) ?? [])
-    return list.filter((command) => `${command.title} ${command.description ?? ""}`.toLocaleLowerCase().includes(query))
+    const filter = panel.filter
+    const byId = new Map(skills().map((item) => [item.id, item]))
+    const ordered = filter === "all" ? new Set([...saved.favorites, ...saved.recent, ...byId.keys()])
+      : filter === "skill" || filter === "command" ? byId.keys() : saved[filter]
+    const list: SkillCommand[] = []
+    for (const id of ordered) {
+      const item = byId.get(id)
+      if (!item || (filter === "skill" && item.source !== "skill") || (filter === "command" && item.source === "skill")) continue
+      if (`/${item.title} ${item.description ?? ""}`.toLocaleLowerCase().includes(query)) list.push(item)
+    }
+    return list
   })
 
   function persist(next: SkillDeckSaved) {
@@ -206,16 +227,19 @@ export function SkillDeck(props: {
         aria-label={skillDeckT("title")}
         ref={trigger}
         data-action="prompt-skills"
+        data-labelled={props.showLabel || undefined}
         aria-expanded={panel.open}
         aria-haspopup="dialog"
         {...triggerTip.trigger}
         onClick={toggle}
       >
         <Icon name="bullet-list" size="small" />
+        <Show when={props.showLabel}><span>{skillDeckT("title")}</span></Show>
       </button>
       {triggerTip.tooltip()}
       <Show when={panel.open}>
-        <div class="gui-v2-skill-deck-panel" role="dialog" aria-label={skillDeckT("title")}>
+        <div class="gui-v2-skill-deck-panel" role="dialog" aria-label={skillDeckT("title")}
+          data-below={placement()?.below || undefined} style={{ "--available": placement() ? `${placement()!.height}px` : undefined }}>
           <input
             ref={setSearch}
             type="search"
@@ -241,7 +265,14 @@ export function SkillDeck(props: {
                 </button>
               )}
             </For>
+            <Show when={props.onFile}>
+              <button type="button" class="gui-v2-skill-deck-filter" data-action="quick-file"
+                onClick={() => { setPanel("open", false); props.onFile?.() }}>{skillDeckT("file")}</button>
+            </Show>
           </div>
+          <Show when={props.onRetry}>
+            <button type="button" class="gui-v2-skill-deck-filter" onClick={() => props.onRetry?.()}>{skillDeckT("retry")}</button>
+          </Show>
           <Show when={loaded().length > 0}>
             <p class="gui-v2-skill-deck-loaded" data-slot="skill-deck-loaded">
               {skillDeckT("loaded")}: {loaded().join(" · ")}
@@ -257,7 +288,8 @@ export function SkillDeck(props: {
                 return (
                   <div class="gui-v2-skill-deck-item" data-skill={command.id}>
                     <div class="gui-v2-skill-deck-copy">
-                      <strong>{command.title}</strong>
+                      <strong>/{command.title}</strong>
+                      <small>{command.source === "mcp" ? "MCP" : skillDeckT(command.source === "skill" ? "skill" : "command")}</small>
                       <Show when={command.description}>
                         {(description) => <p {...descriptionTip.trigger}>{description()}</p>}
                       </Show>
@@ -283,7 +315,7 @@ export function SkillDeck(props: {
                         disabled={!props.canInsert}
                         onClick={() => insert(command)}
                       >
-                        {skillDeckT("insert")}
+                        {skillDeckT(props.withDraft ? "args" : "insert")}
                       </button>
                     </div>
                   </div>
@@ -292,7 +324,7 @@ export function SkillDeck(props: {
             </For>
           </div>
           <p class="gui-v2-skill-deck-hint" data-slot="skill-deck-hint">
-            {skillDeckT(props.canInsert ? "hint" : "draft")}
+            {skillDeckT(props.canInsert ? props.withDraft ? "preview" : "hint" : "draft")}
           </p>
         </div>
       </Show>

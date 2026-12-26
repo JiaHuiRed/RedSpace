@@ -8,9 +8,10 @@ import { settlePromptCaches } from "./prompt-caches"
 import type { SessionID } from "./schema"
 
 // 261010 Red 压缩版本由持久化活跃块决定；恢复/重启不依赖插件旁路状态。
-// 261105 Red 只 hash 块 id（listIDs 不解析摘要），与 list().map(id) 结果一致。
-export function revision(sessionID: SessionID) {
-  return createHash("sha256").update(JSON.stringify(ContextCompaction.listIDs(sessionID))).digest("hex")
+// 组装时版本和投影必须来自同一份快照。响应后复核只查最新 id，避免再次解码摘要。
+export function revision(sessionID: SessionID, blocks?: readonly ContextCompaction.Block[]) {
+  const ids = blocks ? blocks.map((block) => block.id) : ContextCompaction.listIDs(sessionID)
+  return createHash("sha256").update(JSON.stringify(ids)).digest("hex")
 }
 
 export function settle(sessionID: SessionID, previous: string, next: string) {
@@ -31,15 +32,12 @@ export function history(
   reader?: HistoryParts,
 ) {
   const active = blocks ?? ContextCompaction.list(sessionID)
-  const anchors = new Set(active.map((block) => block.anchorID))
-  const covered = new Set(active.flatMap((block) => block.sourceMessageIDs))
+  const hidden = new Set(active.flatMap((block) => block.sourceMessageIDs))
+  for (const block of active) hidden.delete(block.anchorID)
   return withHistoryReader(sessionID, reader, (history) => {
     let count = 0
     function* visible() {
-      // 261017 Red 过滤下推到分页层：被覆盖的消息连 part 都不再读（旧顺序是整页 hydrate
-      // 完再 continue，长会话每轮都要把已折叠的正文从库里捞出来再扔掉）。
-      const wanted = (info: MessageV2.Info) => !covered.has(info.id) || anchors.has(info.id)
-      for (const message of MessageV2.stream(sessionID, wanted, history, "prompt")) {
+      for (const message of MessageV2.streamUncovered(sessionID, hidden, history)) {
         if (++count > spec.maxMessages) throw new Error("Native history exceeds the configured message budget")
         yield message
       }

@@ -3829,7 +3829,7 @@ function directClient(options: {
   searches?: string[]
 }) {
   const reject = () => Promise.reject(Object.assign(new Error("server rejected"), { cause: { status: 500 } }))
-  // 命令表在 onMount 异步读取；用例要等它落地，否则 /init 会被当成普通消息。
+  // 命令表在 onMount 异步读取，加载完成前保留命令草稿。
   let markReady!: () => void
   const ready = new Promise<void>((resolve) => (markReady = resolve))
   const client = {
@@ -3866,7 +3866,7 @@ function directClient(options: {
   return { client, ready }
 }
 
-test("a leading ! runs the text as a shell command and leaves no message attempt", async () => {
+test("a leading ! requires confirmation and leaves no message attempt", async () => {
   resetReaderStorage()
   const calls: DirectCall[] = []
   const { client, ready } = directClient({ calls })
@@ -3876,6 +3876,8 @@ test("a leading ! runs the text as a shell command and leaves no message attempt
   try {
     typeDraft(view.root, "!rg --files -g *.ts")
     sendButton(view.root).click()
+    expect(calls).toHaveLength(0)
+    view.root.querySelector<HTMLButtonElement>('[data-action="confirm-shell"]')!.click()
     await waitFor(() => calls.length === 1, "shell request")
     expect(calls[0]).toMatchObject({ kind: "shell", params: { command: "rg --files -g *.ts", sessionID, directory } })
     await waitFor(() => calls.length === 1 && draftField(view.root).value === "", "editor cleared")
@@ -3908,7 +3910,7 @@ test("a known slash command goes through the command endpoint with its arguments
   }
 })
 
-test("an unknown slash command is still delivered as a normal message", async () => {
+test("an unknown slash command needs explicit consent to send as text", async () => {
   resetReaderStorage()
   const calls: DirectCall[] = []
   const { client, ready } = directClient({ calls, commands: [{ name: "init" }] })
@@ -3917,9 +3919,56 @@ test("an unknown slash command is still delivered as a normal message", async ()
   await ready
   try {
     typeDraft(view.root, "/definitely-not-a-command")
+    expect(sendButton(view.root).disabled).toBe(true)
+    expect(calls).toHaveLength(0)
+    view.root.querySelector<HTMLButtonElement>('[data-action="send-as-text"]')!.click()
     sendButton(view.root).click()
     await waitFor(() => calls.length === 1, "prompt request")
     expect(calls[0]!.kind).toBe("prompt")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("Markdown images and leading Chinese exclamations are sent as text", async () => {
+  for (const text of ["![demo](demo.png)", "!这条不该执行！", "!! one more change"]) {
+    resetReaderStorage()
+    const calls: DirectCall[] = []
+    const { client, ready } = directClient({ calls })
+    const view = await mount(fakeFeed({ rows: [row("msg_one", "user", "First", 1)] }), client)
+    await ready
+    try {
+      typeDraft(view.root, text)
+      sendButton(view.root).click()
+      await waitFor(() => calls.length === 1, "sent as text")
+      expect(calls[0]?.kind).toBe("prompt")
+      expect(view.root.querySelector('[data-action="confirm-shell"]')).toBeNull()
+    } finally {
+      view.dispose()
+    }
+  }
+})
+
+test("click completes a partial command and a catalog change refreshes the same editor", async () => {
+  resetReaderStorage()
+  const calls: DirectCall[] = []
+  const commands = [{ name: "check-page" }]
+  const { client, ready } = directClient({ calls, commands })
+  const view = await mount(fakeFeed({ rows: [row("msg_one", "user", "First", 1)] }), client)
+  await ready
+  try {
+    typeDraft(view.root, "/che")
+    await waitFor(() => !!view.root.querySelector('[data-item-id="check-page"]'), "command completion")
+    sendButton(view.root).click()
+    expect(draftField(view.root).value).toBe("/check-page ")
+    expect(calls).toHaveLength(0)
+    commands.push({ name: "audit-ui" })
+    window.dispatchEvent(new Event("gui-v2:commands-changed"))
+    typeDraft(view.root, "/audit-ui panel")
+    await waitFor(() => !sendButton(view.root).disabled, "new command available")
+    sendButton(view.root).click()
+    await waitFor(() => calls.length === 1, "one command")
+    expect(calls[0]).toMatchObject({ kind: "command", params: { command: "audit-ui", arguments: "panel" } })
   } finally {
     view.dispose()
   }
@@ -3935,6 +3984,8 @@ test("a rejected shell command returns the exact text to the editor", async () =
   try {
     typeDraft(view.root, "!git status")
     sendButton(view.root).click()
+    expect(calls).toHaveLength(0)
+    view.root.querySelector<HTMLButtonElement>('[data-action="confirm-shell"]')!.click()
     await waitFor(() => calls.length === 1, "shell request")
     await waitFor(() => draftField(view.root).value === "!git status", "text restored")
     expect(view.root.querySelector('[data-slot="send-error"]')?.textContent).toContain("may have run")

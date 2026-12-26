@@ -16,8 +16,10 @@ async function readConfig(client: OpencodeClient) {
 
 // 清单类端点在旧服务端上可能不存在：包成 async，缺端点的同步抛错会变成资源错误，
 // 只让那一行显示「读取失败」，而不是把整页渲染打断。
-async function readList<T>(run: () => Promise<{ data?: T }>) {
-  return (await run()).data
+async function readList<T>(run: () => Promise<{ data?: T }>, valid: (value: T) => boolean = Array.isArray) {
+  const { data } = await run()
+  if (!data || !valid(data)) throw new Error("Unexpected inventory response")
+  return data
 }
 
 // Solid 读取出错的资源会直接抛（没有 ErrorBoundary 就炸掉整页），所以先看 error 再读。
@@ -35,10 +37,13 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
   const [config, { refetch }] = createResource(() => readConfig(props.client))
   const [agents] = createResource(() => props.client.app.agents({}, { throwOnError: true }))
   const [shells] = createResource(() => readList(() => props.client.pty.shells({}, { throwOnError: true })))
-  const [skills] = createResource(() => readList(() => props.client.app.skills({}, { throwOnError: true })))
-  const [commands] = createResource(() => readList(() => props.client.command.list({}, { throwOnError: true })))
-  const [toolIDs] = createResource(() => readList(() => props.client.tool.ids({}, { throwOnError: true })))
-  const [instructions] = createResource(() => readList(() => props.client.app.instructions({}, { throwOnError: true })))
+  const [skills] = createResource(() => props.directory ?? "", (directory) => readList(() => props.client.app.skills({ directory: directory || undefined }, { throwOnError: true })))
+  const [commands] = createResource(() => props.directory ?? "", (directory) => readList(() => props.client.command.list({ directory: directory || undefined }, { throwOnError: true })))
+  const [toolIDs] = createResource(() => props.directory ?? "", (directory) => readList(() => props.client.tool.ids({ directory: directory || undefined }, { throwOnError: true })))
+  const [instructions] = createResource(() => props.directory ?? "", (directory) => readList(
+    () => props.client.app.instructions({ directory: directory || undefined }, { throwOnError: true }),
+    (value) => Array.isArray(value.sources) && typeof value.budget?.maxTotalBytes === "number",
+  ))
   const [busy, setBusy] = createSignal<string>()
   const [error, setError] = createSignal<string>()
 
@@ -113,7 +118,7 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
         )}
       </Show>
 
-      <SettingsGroup
+      <SettingsGroup scope="server"
         title={t("settings.code.agents")}
         description={t("settings.code.agents.hint")}
         item={{ "data-group": "agents" }}
@@ -155,7 +160,7 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
         onSave={(role, pair) => write(role, { subagent_models: { [role]: pair } })}
       />
 
-      <SettingsGroup title={t("settings.code.permissions")} description={t("settings.code.permissions.hint")}>
+      <SettingsGroup scope="server" title={t("settings.code.permissions")} description={t("settings.code.permissions.hint")}>
         <For each={["edit", "bash", "webfetch"] as const}>
           {(key) => (
             <SettingsRow
@@ -176,7 +181,7 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
         </For>
       </SettingsGroup>
 
-      <SettingsGroup title={settingsCodeT("shell.title")} description={settingsCodeT("shell.hint")}>
+      <SettingsGroup scope="server" title={settingsCodeT("shell.title")} description={settingsCodeT("shell.hint")}>
         <SettingsRow label={settingsCodeT("shell.title")} item={{ "data-shell": "default" }}>
           <SettingsSelect
             label={settingsCodeT("shell.title")}
@@ -216,7 +221,7 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
         onConfigChanged={() => void refetch()}
       />
 
-      <SettingsGroup title={settingsCodeT("inventory.title")} description={settingsCodeT("inventory.hint")}>
+      <SettingsGroup scope="directory" title={settingsCodeT("inventory.title")} description={settingsCodeT("inventory.hint")}>
         <Inventory
           kind="skills"
           title={settingsCodeT("inventory.skills")}
@@ -305,7 +310,7 @@ function Inventory(props: {
   children: JSX.Element
 }) {
   return (
-    <details class="gui-v2-settings-inventory" data-slot="inventory" data-kind={props.kind} data-state={props.state}>
+    <details data-settings-search-title={props.title} class="gui-v2-settings-inventory" data-slot="inventory" data-kind={props.kind} data-state={props.state}>
       <summary>
         <span class="gui-v2-settings-row-label">{props.title}</span>
         <span class="gui-v2-settings-row-value">
@@ -355,7 +360,7 @@ function ToolConcurrency(props: {
   }
 
   return (
-    <SettingsGroup title={settingsCodeT("tools.title")} item={{ "data-group": "parallel-tools" }}>
+    <SettingsGroup scope="server" unsaved={current() !== saved()} title={settingsCodeT("tools.title")} item={{ "data-group": "parallel-tools" }}>
       <SettingsRow
         label={settingsCodeT("tools.limit")}
         hint={settingsCodeT(current() === "auto" ? "tools.original" : "tools.hint")}

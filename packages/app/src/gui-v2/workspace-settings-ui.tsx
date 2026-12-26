@@ -1,3 +1,4 @@
+import { t } from "./strings"
 import { isImeKey } from "@redcode-ai/ui/hooks"
 // 设置页共用的排版原语：分组、行、控件。只负责视觉与最小无障碍，不懂业务。
 import { createEffect, For, on, Show, type JSX } from "solid-js"
@@ -25,6 +26,8 @@ export function SettingsPanel(props: {
 
 export function SettingsGroup(props: {
   title?: string
+  scope?: "local" | "server" | "directory"
+  unsaved?: boolean
   description?: string
   /** 组级 data-* 标记，供样式定位，例如 data-group="agents"。 */
   item?: Record<string, string>
@@ -32,13 +35,17 @@ export function SettingsGroup(props: {
 }) {
   return (
     <section class="gui-v2-settings-group" {...props.item}>
-      <Show when={props.title}>
-        {(title) => (
-          <header class="gui-v2-settings-group-head">
-            <h3>{title()}</h3>
-            <Show when={props.description}>{(text) => <p>{text()}</p>}</Show>
-          </header>
-        )}
+      <Show when={props.title || props.scope}>
+        <header class="gui-v2-settings-group-head">
+          <Show when={props.title}>{(title) => <h3>{title()}</h3>}</Show>
+          <Show when={props.scope}>
+            <small class="settings-scope" data-scope={props.scope}>
+              {t(props.scope === "local" ? "compose.scopeLocal" : props.scope === "server" ? "compose.scopeServer" : "compose.scopeDirectory")}
+            </small>
+          </Show>
+          <Show when={props.unsaved}><small class="tier-unsaved">{t("compose.unsaved")}</small></Show>
+          <Show when={props.description}>{(text) => <p>{text()}</p>}</Show>
+        </header>
       </Show>
       <div class="gui-v2-settings-rows">{props.children}</div>
     </section>

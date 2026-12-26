@@ -126,11 +126,11 @@ test("the deck lists commands, inserts once and persists the recent entry", asyn
   expect(JSON.parse(localStorage.getItem(SKILL_DECK_WEB_KEY)!).recent).toEqual(["review"])
 })
 
-test("insert is disabled while the draft is not empty", () => {
+test("insert explains incompatible drafts", () => {
   const { root } = mountDeck({ canInsert: false })
   open(root)
   expect(insertButton(root).disabled).toBe(true)
-  expect(root.textContent).toContain("Send or clear the current draft")
+  expect(root.textContent).toContain("Resolve the current command")
 })
 
 test("star toggles and persists favorites", async () => {
@@ -267,9 +267,9 @@ test("the reader inserts the chosen skill into an empty draft and blocks a secon
   expect(readName).not.toHaveBeenCalled()
   open(root)
   await waitFor(() => !!root.querySelector('[data-action="prompt-skills-insert"]'), "skill command list")
-  // 已装载技能来自本会话已完成的 skill 工具 part；source !== "skill" 的命令不进面板。
+  // 已装载技能来自本会话已完成的 skill 工具 part，面板同时列出普通命令。
   expect(root.textContent).toContain("Loaded in this session: commit")
-  expect(root.textContent).not.toContain("Create AGENTS.md")
+  expect(root.textContent).toContain("Create AGENTS.md")
   setName("diagnose")
   expect(root.textContent).toContain("Loaded in this session: diagnose")
 

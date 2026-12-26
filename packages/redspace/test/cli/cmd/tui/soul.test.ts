@@ -1,8 +1,21 @@
 import { describe, expect, test } from "bun:test"
-import { parseSoulChoice, resolveNewSessionSoul, unknownSoulMessage } from "../../../../src/cli/cmd/tui/soul"
+import { parseSoulChoice, resolveNewSessionSoul, soulPreference, unknownSoulMessage } from "../../../../src/cli/cmd/tui/soul"
 import { soulOptions } from "../../../../src/cli/cmd/tui/component/dialog-soul"
 
 describe("TUI Soul choices", () => {
+  test("restores the previous choice per workspace and keeps the legacy default for unseen projects", () => {
+    const kv = new Map([["tui.lastSoul", "initial"]])
+    const select = (dir: string, host = "") => soulPreference(kv, dir, host)
+    select("/A").remember("bamboo")
+    expect(select("/B").saved()).toBe("initial")
+    select("/B").remember("lake")
+    expect(select("/A").saved()).toBe("bamboo")
+    expect(select("/B").saved()).toBe("lake")
+    expect(select("/A", "https://remote.example").saved()).toBe("initial")
+    expect(select("").saved()).toBe("initial")
+    expect(kv.get("tui.lastSoul")).toBe("initial")
+  })
+
   test("opens the picker without an id and parses explicit ids", () => {
     expect(parseSoulChoice("/soul")).toEqual({ id: "", selector: true })
     expect(parseSoulChoice("/soul chi")).toEqual({ id: "chi", selector: false })

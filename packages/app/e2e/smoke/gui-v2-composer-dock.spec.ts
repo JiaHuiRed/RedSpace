@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
-test("the live composer has independent accessories and opens tasks in place", async ({ page, context }) => {
+test("the toolbar stays above the composer when resizing and opening a task", async ({ page, context }) => {
   await page.setViewportSize({ width: 1280, height: 820 })
   await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" })
@@ -13,7 +13,7 @@ test("the live composer has independent accessories and opens tasks in place", a
   const messages = [
     { ...request!, parts: [{ ...request!.parts[0]!, text: "把输入区简化一下，后台照旧在右侧看。" }] },
     { ...response!, info: { ...response!.info, tokens: { input: 92000, output: 260, reasoning: 0, cache: { read: 0, write: 0 }, context: 92000 } },
-      parts: [{ ...response!.parts[0]!, text: "我已把用量环和后台移到左边。子代理会在右侧打开，不切走主会话。" }] },
+      parts: [{ ...response!.parts[0]!, text: "用量环和后台入口都在输入框上方。子代理会在右侧打开，不切走主会话。" }] },
   ]
   await mockRedCodeServer(page, {
     ...fixture,
@@ -59,8 +59,7 @@ test("the live composer has independent accessories and opens tasks in place", a
     await expect(metrics).toBeHidden()
     await expect(trigger).toBeFocused()
   }
-  for (const width of [1280, 390, 340]) {
-    await page.setViewportSize({ width, height: 820 })
+  async function checkToolbar() {
     // ResizeObserver aligns the composer after a viewport resize.
     await expect.poll(() => composer.evaluate((el) => {
       const editor = el.getBoundingClientRect()
@@ -68,19 +67,23 @@ test("the live composer has independent accessories and opens tasks in place", a
       return Math.max(Math.abs(editor.left - transcript.left), Math.abs(editor.right - transcript.right))
     })).toBeLessThan(1)
     const position = (await composer.boundingBox())!
-    const axis = width >= 1280 ? "x" : "y"
-    const start = (await contextRing.boundingBox())![axis]
+    const first = (await skills.boundingBox())!
+    expect(first.x).toBeCloseTo(position.x, 0)
+    expect(first.y + first.height).toBeLessThanOrEqual(position.y)
+    let right = first.x
     for (const button of [skills, contextRing, sideChat, background]) {
       await expect(button).toBeInViewport()
       const box = (await button.boundingBox())!
       expect([box.width, box.height]).toEqual([36, 36])
-      expect(box[axis]).toBeCloseTo(start, 0)
-      if (width >= 1280) {
-        expect(box.x + box.width).toBeLessThanOrEqual(position.x)
-      } else {
-        expect(box.y + box.height).toBeLessThanOrEqual(position.y)
-      }
+      expect(box.y).toBeCloseTo(first.y, 0)
+      expect(box.x).toBeGreaterThanOrEqual(right)
+      right = box.x + box.width
     }
+    expect(right).toBeLessThanOrEqual(position.x + position.width)
+  }
+  for (const width of [2048, 1280, 390, 340]) {
+    await page.setViewportSize({ width, height: 820 })
+    await checkToolbar()
     const positions = await Promise.all((await controls.all()).map((item) => item.boundingBox()))
     expect(Math.max(...positions.map((p) => p!.y)) - Math.min(...positions.map((p) => p!.y))).toBeLessThan(5)
     expect(Math.max(...positions.map((p) => p!.x + p!.width))).toBeLessThanOrEqual(width)
@@ -97,19 +100,20 @@ test("the live composer has independent accessories and opens tasks in place", a
   const usage = (await main.locator(".reader-context-popover[role=dialog]").boundingBox())!
   expect(usage.x + usage.width).toBeLessThanOrEqual(340)
   await page.keyboard.press("Escape")
-  await page.setViewportSize({ width: 1280, height: 820 })
+  await page.setViewportSize({ width: 2048, height: 820 })
   await background.click()
   const panel = main.locator(".reader-background-panel")
   await expect(panel).toContainText("核对预览")
   await expect(panel).toContainText("读取界面结构")
   await expect(panel.locator('[data-slot="background-job-model"]')).toHaveText("deep/terra · 额度耗尽后切换")
   await expect(panel).not.toContainText("不相关的后台任务")
-  await expect(background).toHaveAccessibleName("会话后台 · 运行中: 1")
+  await expect(background).toHaveAccessibleName("本会话任务 · 运行中: 1")
 
   await panel.getByRole("button", { name: "查看子代理" }).click()
   const side = page.locator(".gui-v2-side")
   await expect(side.getByText("核对预览", { exact: true })).toBeVisible()
   await expect(side.locator("textarea")).toBeVisible()
+  await checkToolbar()
   await expect(editor).toHaveValue("主会话草稿留在原位。")
   expect(await original!.evaluate((node) => node === document.querySelector("main .session-reader-composer textarea"))).toBe(true)
   expect(new URL(page.url()).hash).toBe(`#code/${fixture.project.id}/${sessionID}`)

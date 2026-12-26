@@ -1,6 +1,7 @@
 import { Effect, Option, Schema, SchemaGetter, Scope, Stream } from "effect"
 import { NonNegativeInt } from "@redcode-ai/core/schema"
 import * as path from "path"
+import { isUtf8 } from "node:buffer"
 import * as Tool from "./tool"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { mediaReferenceKind } from "@redcode-ai/core/util/media-reference"
@@ -12,6 +13,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { markMobileRead, readMobileSnippet, type MobileReadIntent } from "@/permission/mobile-read"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import { Instruction } from "../session/instruction"
+import { onRead } from "@/session/partner-guard"
 import { isPdfAttachment, sniffAttachmentMime } from "@/util/media"
 import { Reference } from "@/reference/reference"
 import { Hash } from "@redcode-ai/core/util/hash"
@@ -215,7 +217,7 @@ export const ReadTool = Tool.define(
 
     const lines = Effect.fn("ReadTool.lines")(function* (
       filepath: string,
-      opts: { limit: number; offset: number; encoding: string },
+      opts: { limit: number; offset: number; encoding: string; size: number },
     ) {
       const start = opts.offset - 1
       const raw: string[] = []
@@ -231,8 +233,22 @@ export const ReadTool = Tool.define(
       // 指纹直接可用，省掉此前为了 4 个字符的 tag 再把整个文件全量读进内存一遍那趟。
       // 被掐断时指纹只覆盖了前半截，作废，由调用方走 fingerprint() 重算。
       const hasher = Hash.fileTagStream()
+      // Capture the same bytes as the displayed read, before BOM removal, line slicing and folding.
+      // Never retain a partial or unbounded file as the version for a later save.
+      let snapshot =
+        opts.encoding === "utf-8" &&
+        opts.size <= MAX_BYTES &&
+        /[\\/]\.redcode[\\/](?:RedSpace|souls[\\/][^\\/]+)\.md$/i.test(filepath)
+          ? Buffer.alloc(opts.size)
+          : undefined
+      let received = 0
       yield* fs.stream(filepath).pipe(
         Stream.map((bytes) => {
+          if (snapshot) {
+            if (received + bytes.length > snapshot.length) snapshot = undefined
+            else snapshot.set(bytes, received)
+            received += bytes.length
+          }
           const text = decoder.decode(bytes, { stream: true })
           hasher.update(text)
           return text
@@ -274,6 +290,10 @@ export const ReadTool = Tool.define(
         more: flags.more,
         offset: opts.offset,
         tag: flags.done ? undefined : hasher.digest(),
+        original:
+          !flags.done && snapshot && received === snapshot.length && isUtf8(snapshot)
+            ? snapshot.toString("utf8")
+            : undefined,
       }
     })
 
@@ -540,6 +560,7 @@ export const ReadTool = Tool.define(
         limit: params.limit ?? DEFAULT_READ_LIMIT,
         offset: params.offset || 1,
         encoding,
+        size: Number(stat.size),
       })
       if (file.count < file.offset && !(file.count === 0 && file.offset === 1)) {
         return yield* Effect.fail(
@@ -599,9 +620,10 @@ export const ReadTool = Tool.define(
       yield* warm(filepath)
 
       const result = yield* withInstructions(output)
+      const notice = file.original === undefined ? "" : yield* onRead(ctx, filepath, file.original)
       return {
         title,
-        output: result.output,
+        output: result.output + notice,
         metadata: {
           readPath,
           preview: file.raw.slice(0, 20).join("\n"),

@@ -15,7 +15,7 @@ const log = Log.create({ service: "git" })
 // 命令一个宽松但有限的上限:够大不会误伤大仓的合法慢操作,够小能把"永久冻结"变成
 // "两分钟后报错并留下日志"。需要更长的调用方自己传 opts.timeout。
 // 决策与实证:docs/notes/implemented/bug-fix/2026-08-21-subprocess-timeout-git.md
-const TIMEOUT = Duration.seconds(120)
+export const LOCAL_TIMEOUT = Duration.seconds(120)
 
 const cfg = [
   "--no-optional-locks",
@@ -129,7 +129,17 @@ export interface Options {
   readonly timeout?: Duration.Input
 }
 
+type CommandOptions = Omit<Partial<Options>, "stdin"> & { readonly stdin?: string }
+
 export interface Interface {
+  /** Use the caller's Git options unchanged. Checkout and status must agree on the repository's line endings. */
+  readonly command: (args: string[], opts?: CommandOptions) => Effect.Effect<{
+    code: number
+    text: string
+    stderr: string
+    truncated: boolean
+    timedOut: boolean
+  }>
   readonly run: (args: string[], opts: Options) => Effect.Effect<Result>
   readonly branch: (cwd: string) => Effect.Effect<string | undefined>
   readonly prefix: (cwd: string) => Effect.Effect<string>
@@ -181,10 +191,10 @@ export const layer = Layer.effect(
     const encoder = new TextEncoder()
     const stdin = (text: string) => Stream.make(encoder.encode(text))
 
-    const run = Effect.fn("Git.run")(
-      function* (args: string[], opts: Options) {
+    const execute = Effect.fn("Git.run")(
+      function* (args: string[], opts: Partial<Options>) {
         const result = yield* appProcess.run(
-          ChildProcess.make("git", [...cfg, ...args], {
+          ChildProcess.make("git", args, {
             cwd: opts.cwd,
             env: opts.env,
             extendEnv: true,
@@ -192,7 +202,7 @@ export const layer = Layer.effect(
             stdout: "pipe",
             stderr: "pipe",
           }),
-          { maxOutputBytes: opts.maxOutputBytes, timeout: opts.timeout ?? TIMEOUT },
+          { maxOutputBytes: opts.maxOutputBytes, timeout: opts.timeout ?? LOCAL_TIMEOUT },
         )
         return {
           exitCode: result.exitCode,
@@ -209,6 +219,18 @@ export const layer = Layer.effect(
         return Effect.succeed(fail(err))
       }),
     )
+
+    const run = (args: string[], opts: Options) => execute([...cfg, ...args], opts)
+    const command = Effect.fnUntraced(function* (args: string[], opts: CommandOptions = {}) {
+      const result = yield* execute(args, { ...opts, stdin: opts.stdin === undefined ? undefined : stdin(opts.stdin) })
+      return {
+        code: result.exitCode,
+        text: result.text(),
+        stderr: result.stderr.toString("utf8"),
+        truncated: result.truncated,
+        timedOut: result.timedOut,
+      }
+    })
 
     const text = Effect.fn("Git.text")(function* (args: string[], opts: Options) {
       return (yield* run(args, opts)).text()
@@ -514,6 +536,7 @@ export const layer = Layer.effect(
     })
 
     return Service.of({
+      command,
       run,
       branch,
       prefix,

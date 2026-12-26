@@ -200,6 +200,17 @@ export type CompactionPart = {
   auto: boolean
   native?: boolean
   overflow?: boolean
+  trigger?: {
+    source: "provider" | "preflight" | "deferred" | "overflow" | "manual"
+    limit?: number
+    count?: number
+    context?: number
+    step?: number
+    tool_tokens?: number
+    tail_tokens?: number
+  }
+  reused_snapshot?: boolean
+  queue_ms?: number
   tail_start_id?: string
   tokens_before?: number
   tokens_after?: number
@@ -275,6 +286,11 @@ export type StepFinishPart = {
   estimated?: boolean
   currency?: "USD" | "CNY"
   requestID?: string
+  preflight?: {
+    context_plus_tail: number
+    projected: number
+    tool_tokens: number
+  }
   tokens: {
     total?: number
     context?: number
@@ -479,6 +495,7 @@ export type AssistantMessage = {
   time: {
     created: number
     firstChunk?: number
+    firstText?: number
     completed?: number
   }
   error?:

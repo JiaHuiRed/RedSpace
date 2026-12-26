@@ -13,6 +13,7 @@ import {
   Suspense,
   Switch,
   untrack,
+  useContext,
   type JSX,
 } from "solid-js"
 import { pathKey } from "@/utils/path-key"
@@ -22,6 +23,7 @@ import { NEW_SESSION_ID, localSessionDrafts, type DraftSession, type RegisterHan
 import { guiV2Locale, t } from "./strings"
 import type { DesktopLifecycle } from "./desktop-lifecycle"
 
+import { SessionTabDock } from "./session-tab-dock"
 import { SessionMenu } from "./session-menu"
 import { ChatCompanionTools } from "./chat-companion-tools"
 import "./workspace-sessions.css"
@@ -94,6 +96,7 @@ export function WorkspaceSessions(props: {
   registerHandoff?: RegisterHandoff
   client: OpencodeClient
   serverKey: string
+  serverUrl?: string
   eventSource?: import("./session-event-source").SessionEventSource
   mode: ProductMode
   owner: WorkspaceEntry
@@ -107,12 +110,14 @@ export function WorkspaceSessions(props: {
   writeAttachment?: AttachmentWriter
   onUnauthorized: () => void
   onSessionMissing?: (sessionID: string) => void
+  pendingTitle?: string
   tabAction?: JSX.Element
   tabRename?: { ownerID: string; id: string; title: string }
   onSessionOpened?: (session: Session, title: string) => void
   // 已有会话的标题投影；左栏复用同一个 SSE 结果，不另开第二条流。
   onSessionTitle?: (id: string, title: string) => void
 }) {
+  const sessionTabDock = useContext(SessionTabDock)
   const [view, setView] = createSignal<View>({ kind: "loading" })
   const [attempt, setAttempt] = createSignal(0)
   const [recentNext, setRecentNext] = createSignal<string>()
@@ -387,8 +392,12 @@ export function WorkspaceSessions(props: {
   }
   const titleValue = () => {
     const row = session()
-    if (!row) return undefined
-    return sessionDisplayTitle(titles()[row.id] || row.title)
+    if (row) return sessionDisplayTitle(titles()[row.id] || row.title)
+    // 已打开的标签和当前工作区列表只提供标题，身份和正文仍须等服务端确认。
+    const id = props.sessionID
+    if (!id || view().kind !== "loading") return
+    const hint = props.pendingTitle || recent?.find((item) => item.id === id)?.title
+    if (hint) return sessionDisplayTitle(hint)
   }
   createEffect(() => {
     const row = session()
@@ -417,6 +426,7 @@ export function WorkspaceSessions(props: {
               <>
                 <SessionMenu
                   client={props.client}
+                  serverUrl={props.serverUrl}
                   directory={row.directory}
                   session={row}
                   onRenamed={(title) => applyTitle(row.id, title)}
@@ -455,9 +465,12 @@ export function WorkspaceSessions(props: {
       </Show>
       <Switch>
         <Match when={view().kind === "loading"}>
-          <p class="gui-v2-state" role="status">
-            {t("loading")}
-          </p>
+          <div class="session-reader-stage">
+            <Show when={props.mode === "code" && props.sessionID && !props.homeContext}>{sessionTabDock?.()}</Show>
+            <p class="gui-v2-state" role="status">
+              {t("loading")}
+            </p>
+          </div>
         </Match>
         <Match when={view().kind === "error" || view().kind === "missing"}>
           <div class="gui-v2-state" role="alert">

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { captureVisual } from "../utils/capture-visual"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
@@ -65,7 +66,7 @@ test("a busy turn has quiet tool groups, one plan panel and a separate stats str
   await expect(first.locator('[data-slot="tool-group-saving"]')).toHaveCount(0)
   await expect(groups.last().locator('[data-slot="tool-group-elapsed"]')).toContainText("1.4s")
   await expect(groups.last().locator('[data-slot="tool-group-saving"]')).toContainText("600ms")
-  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await groups.last().screenshot({ path: info.outputPath("timing.png") })
+  await captureVisual(groups.last(), info, "timing.png")
   const stats = main.locator('[data-slot="turn-stats"]')
   await expect(stats).toHaveCSS("font-size", "12px")
   await expect(stats).toHaveCSS("font-variant-numeric", "tabular-nums")
@@ -292,12 +293,12 @@ test("capsule metrics disclose their detail and review opens inside the capsule"
   await expect(summary.locator(".reader-insight-chevron")).toBeVisible()
   await expect(metric).not.toHaveAttribute("open", "")
   const collapsedHeight = (await panel.boundingBox())!.height
-  await panel.screenshot({ path: info.outputPath("capsule-collapsed.png") })
+  await captureVisual(panel, info, "capsule-collapsed.png")
   await summary.click()
   await expect.poll(async () => (await panel.boundingBox())!.height).toBeGreaterThan(collapsedHeight)
   await expect(metric).toHaveAttribute("open", "")
   await expect(metric.locator(".reader-insight-details")).toBeVisible()
-  await panel.screenshot({ path: info.outputPath("capsule-metrics.png") })
+  await captureVisual(panel, info, "capsule-metrics.png")
   await summary.press("Enter")
   await expect(metric).not.toHaveAttribute("open", "")
   await expect(metric.locator(".reader-insight-details")).toBeHidden()

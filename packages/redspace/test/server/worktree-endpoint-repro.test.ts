@@ -164,69 +164,29 @@ function setProjectStartCommand(input: { server: TestServer; directory: string; 
 }
 
 describe("worktree endpoint reproduction", () => {
-  worktreeTest(
-    "direct HttpApi worktree create returns without waiting for boot",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const server = yield* serverScoped()
-
-        const response = yield* createWorktreeScoped({
-          server,
-          directory: test.directory,
-          path: `${ExperimentalPaths.worktree}?directory=${encodeURIComponent(test.directory)}`,
-          init: {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({}),
-          },
-          timeoutLabel: "direct worktree create",
-        })
-
-        expect(response).toMatchObject({ directory: expect.any(String) })
-      }),
-    { git: true },
-  )
-
-  worktreeTest(
-    "direct HttpApi worktree create accepts missing body",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const server = yield* serverScoped()
-
-        const response = yield* createWorktreeScoped({
-          server,
-          directory: test.directory,
-          path: `${ExperimentalPaths.worktree}?directory=${encodeURIComponent(test.directory)}`,
-          init: { method: "POST", headers: { "content-type": "application/json" } },
-          timeoutLabel: "direct worktree create without body",
-        })
-
-        expect(response).toMatchObject({ directory: expect.any(String) })
-      }),
-    { git: true },
-  )
-
-  worktreeTest(
-    "direct HttpApi worktree create accepts missing content type and body",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const server = yield* serverScoped()
-
-        const response = yield* createWorktreeScoped({
-          server,
-          directory: test.directory,
-          path: `${ExperimentalPaths.worktree}?directory=${encodeURIComponent(test.directory)}`,
-          init: { method: "POST" },
-          timeoutLabel: "direct worktree create without content type or body",
-        })
-
-        expect(response).toMatchObject({ directory: expect.any(String) })
-      }),
-    { git: true },
-  )
+  const jsonHeaders = { "content-type": "application/json" }
+  for (const [name, init] of [
+    ["returns without waiting for boot", { headers: jsonHeaders, body: "{}" }],
+    ["accepts missing body", { headers: jsonHeaders }],
+    ["accepts missing content type and body", {}],
+  ] as const) {
+    worktreeTest(
+      `direct HttpApi worktree create ${name}`,
+      () =>
+        Effect.gen(function* () {
+          const test = yield* TestInstance
+          const response = yield* createWorktreeScoped({
+            server: yield* serverScoped(),
+            directory: test.directory,
+            path: `${ExperimentalPaths.worktree}?directory=${encodeURIComponent(test.directory)}`,
+            init: { method: "POST", ...init },
+            timeoutLabel: `direct worktree create ${name}`,
+          })
+          expect(response).toMatchObject({ directory: expect.any(String) })
+        }),
+      { git: true },
+    )
+  }
 
   worktreeTest(
     "workspace worktree create does not hang",

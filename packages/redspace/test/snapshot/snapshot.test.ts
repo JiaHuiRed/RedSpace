@@ -230,13 +230,17 @@ it.instance(
 )
 
 it.instance(
-  "large added files are skipped",
+  "the size cap skips new files but preserves edits to tracked files",
   withTrackedSnapshot(({ tmp, snapshot, before }) =>
     Effect.gen(function* () {
-      yield* write(`${tmp.path}/huge.txt`, new Uint8Array(2 * 1024 * 1024 + 1))
+      const large = new Uint8Array(2 * 1024 * 1024 + 1)
+      yield* write(`${tmp.path}/huge.txt`, large)
       expect((yield* snapshot.patch(before)).files).toEqual([])
       expect(yield* snapshot.diff(before)).toBe("")
       expect(yield* snapshot.track()).toBe(before)
+
+      yield* write(`${tmp.path}/a.txt`, large)
+      expect((yield* snapshot.patch(before)).files).toEqual([fwd(tmp.path, "a.txt")])
     }),
   ),
   { git: true },

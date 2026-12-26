@@ -1,3 +1,4 @@
+import { ReferenceFile } from "./reader-actions"
 import { MarkedProvider } from "@redcode-ai/ui/context/marked"
 import { dataUrlFromMediaValue } from "@redcode-ai/ui/pierre/media"
 import { previewImage, previewMarkdown } from "./deliverable-preview-target"
@@ -41,6 +42,9 @@ export function FileView(props: {
       <Show when={props.file.path}>
         <div class="gui-v2-project-subhead" data-slot="file-head">
           <code data-v2-tooltip={props.file.path}>{props.file.path}</code>
+          <Show when={props.navigation && props.file.path}>
+            <ReferenceFile directory={props.navigation!.directory} path={props.file.path!} />
+          </Show>
         </div>
       </Show>
       <Switch>

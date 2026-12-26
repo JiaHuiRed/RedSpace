@@ -2,6 +2,8 @@ import { modelTiers } from "./task-models"
 import { McpCatalog } from "./mcp-catalog"
 import { PlanExitTool } from "./plan"
 import { Session } from "@/session/session"
+import { PromptCaches } from "@/session/prompt-caches"
+import { history } from "@/session/partner-guard"
 import type { SessionID } from "@/session/schema"
 import { PartTable, SessionTable } from "@/session/session.sql"
 import * as Database from "@/storage/db"
@@ -117,8 +119,22 @@ const COMPANION_TOOLS = new Set<string>([CompanionMemoryTool.id, CompanionProfil
 // 261026 Red 插件声明式 view 的序列化上限（字节）。超过就整块丢弃，客户端退回 output 文本。
 const PluginViewLimit = 8 * 1024
 
-function hasCompanionMemory(sessionID: SessionID | undefined) {
-  if (!sessionID) return false
+const PartnerHistoryTool = Tool.build({
+  id: "partner_history",
+  description: "Search local handoff history for this project or your own Code Soul. Optional local date YYYY-MM-DD. Historical evidence only.",
+  parameters: Schema.Struct({
+    target: Schema.Literals(["project", "self"]),
+    query: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
+    date: Schema.optional(Schema.String),
+  }),
+  execute: (params, ctx) => history(ctx, params.target, params).pipe(
+    Effect.map((output) => ({ title: "Partner history", metadata: {}, output })),
+    Effect.orDie,
+  ),
+})
+
+function memoryTools(sessionID: SessionID | undefined) {
+  if (!sessionID) return (id: string) => id !== "partner_history" && !COMPANION_TOOLS.has(id)
   const session = Database.use((db) =>
     db
       .select({ mode: SessionTable.mode, companionID: SessionTable.companion_id, parentID: SessionTable.parent_id })
@@ -126,7 +142,9 @@ function hasCompanionMemory(sessionID: SessionID | undefined) {
       .where(eq(SessionTable.id, sessionID))
       .get(),
   )
-  return session?.mode === "chat" && !!session.companionID && !session.parentID
+  const chat = session?.mode === "chat" && !!session.companionID && !session.parentID
+  const partner = session?.mode === "code" && !session.parentID && !!PromptCaches.souls.get(sessionID)?.partner
+  return (id: string) => id === "partner_history" ? partner : !COMPANION_TOOLS.has(id) || chat
 }
 
 function boundedPluginMetadata(metadata: Record<string, unknown>, id: string) {
@@ -220,6 +238,7 @@ export const layer = Layer.effect(
     const contextSearch = yield* ContextSearchTool
     const contextRestore = yield* ContextRestoreTool
     const sessionQuery = yield* SessionQueryTool
+    const partnerHistory = yield* PartnerHistoryTool
     const companionMemory = yield* CompanionMemoryTool
     const companionProfile = yield* CompanionProfileTool
     const agent = yield* Agent.Service
@@ -402,6 +421,7 @@ export const layer = Layer.effect(
           context_search: Tool.init(contextSearch),
           context_restore: Tool.init(contextRestore),
           session_query: Tool.init(sessionQuery),
+          partner_history: Tool.init(partnerHistory),
           companion_memory: Tool.init(companionMemory),
           companion_profile: Tool.init(companionProfile),
         })
@@ -426,10 +446,9 @@ export const layer = Layer.effect(
             Effect.gen(function* () {
               const s = yield* InstanceState.get(state)
               const catalog = ctx.extra?.mcpCatalog instanceof McpCatalog ? ctx.extra.mcpCatalog : undefined
+              const allowed = memoryTools(ctx.sessionID)
               const all = ([...s.builtin, ...s.custom] as Tool.Def[]).filter(
-                (tool) =>
-                  (!COMPANION_TOOLS.has(tool.id) || hasCompanionMemory(ctx.sessionID)) &&
-                  (!catalog || catalog.allowed(tool.id)),
+                (tool) => allowed(tool.id) && (!catalog || catalog.allowed(tool.id)),
               )
               // 261026 Red gated 工具激活出口：只收 GATED_TOOLS 成员；权限/配置过滤仍发生在
               // tools()，激活集合放行不了被 deny 的工具。输出有界（单行确认，不回显 schema）。
@@ -532,6 +551,7 @@ export const layer = Layer.effect(
             ...(flags.experimentalRunCode ? [tool.run_code] : []),
             ...(nativeEnabled ? [tool.context_read, tool.context_search, tool.context_restore] : []),
             tool.session_query,
+            tool.partner_history,
             tool.companion_memory,
             tool.companion_profile,
             tool.image,
@@ -574,10 +594,10 @@ export const layer = Layer.effect(
         const role = `- ${item.name}: ${item.description ?? "This subagent should only be called manually by the user."}`
         const pair = modelTiers(cfg.subagent_models, item.name)
         if (!pair) return role
-        const examples = item.name === "explore"
-          ? "light for finding references, tracing callers or gathering facts; strong for architecture analysis, complex diagnosis or in-depth review."
-          : "light for well-specified local edits, mechanical refactors or routine tests; strong for complex logic, concurrency fixes or cross-module refactors."
-        return `${role} model_tier: light=${pair.light} (default), strong=${pair.strong}.\n  Examples: ${examples}`
+        const guidance = item.name === "explore"
+          ? "Examples: light for finding references, tracing callers or gathering facts; strong for architecture analysis, complex diagnosis or in-depth review."
+          : "Prefer light for features, fixes and tests when the approach is clear, even across modules. Consider strong when the agent still needs to solve a hard problem, such as diagnosing a subtle race or resolving a design trade-off."
+        return `${role} model_tier: light=${pair.light} (default), strong=${pair.strong}.\n  ${guidance}`
       }).join("\n")
       return ["Available agent types and the tools they have access to:", description].join("\n")
     })
@@ -626,8 +646,8 @@ export const layer = Layer.effect(
       // Permission.disabled（生效规则=findLast 末条优先，仅 pattern:"*" 的 deny 下架；
       // write/edit/apply_patch 合并走 "edit" 键）剔除；带 pattern 例外的
       // （如 bash 全禁但放行 "git *"）保留给执行期 ctx.ask 逐次把关。
-      const companionMemoryAvailable = hasCompanionMemory(input.sessionID)
-      const candidates = (yield* all()).filter((tool) => !COMPANION_TOOLS.has(tool.id) || companionMemoryAvailable)
+      const allowed = memoryTools(input.sessionID)
+      const candidates = (yield* all()).filter((tool) => allowed(tool.id))
       const deniedTools = Permission.disabled(
         candidates.map((tool) => tool.id),
         input.agent.permission ?? [],

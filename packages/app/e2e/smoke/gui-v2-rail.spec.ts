@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import { captureVisual } from "../utils/capture-visual"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
@@ -41,7 +42,7 @@ test("project links open the scoped workbench and its island without moving rail
   await expect(home).toContainText("smoke-project")
   await expect(page.locator('main textarea[data-slot="draft"]')).toBeVisible()
   await expect(page.locator('[data-component="workbench-home"]')).toBeVisible()
-  await page.screenshot({ path: info.outputPath("rail-expanded.png") })
+  await captureVisual(page, info, "rail-expanded.png")
   await page.locator('[data-island-tab="idle"]').click()
   await page.locator(`.workbench-island [data-session-id="${fixture.sourceID}"] a`).click()
   await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/${fixture.sourceID}$`))
@@ -80,7 +81,9 @@ test("opening and closing the rail holds the editor selection, current reader an
   await expect(page.locator('[data-slot="latest"]')).toBeVisible()
   const skillBox = (await page.locator('[data-action="prompt-skills"]').boundingBox())!
   const latestBox = (await page.locator('[data-slot="latest"]').boundingBox())!
-  expect(Math.abs(skillBox.y + skillBox.height / 2 - latestBox.y - latestBox.height / 2)).toBeLessThan(1)
+  const composer = (await page.locator("main .session-reader-composer").boundingBox())!
+  expect(skillBox.x + skillBox.width).toBeLessThanOrEqual(latestBox.x)
+  expect(Math.max(skillBox.y + skillBox.height, latestBox.y + latestBox.height)).toBeLessThanOrEqual(composer.y)
   expect(latestBox.y).toBeGreaterThanOrEqual((await viewport.boundingBox())!.y + (await viewport.boundingBox())!.height)
   const anchor = await viewport.evaluate((el) => {
     const base = el.getBoundingClientRect().top
@@ -136,7 +139,7 @@ test("narrow rail overlays the canvas, dismisses on Escape, and New opens a loca
   await toggle(page).click()
   await expect(page.locator(".gui-v2-rail-scrim")).toBeVisible()
   expect(await main.boundingBox()).toEqual(previous)
-  await page.screenshot({ path: info.outputPath("rail-narrow.png") })
+  await captureVisual(page, info, "rail-narrow.png")
   await page.keyboard.press("Escape")
   await expect(toggle(page)).toHaveAttribute("aria-expanded", "false")
   await page.locator('[data-action="rail-new"]').click()

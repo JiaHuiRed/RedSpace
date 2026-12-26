@@ -4,25 +4,17 @@ import { Layer } from "effect"
 import { Truncate } from "@/tool/truncate"
 import { Agent } from "../../src/agent/agent"
 import { EnvTool } from "../../src/tool/env"
-import { SessionID, MessageID } from "../../src/session/schema"
+import { SessionID } from "../../src/session/schema"
 import { Permission } from "../../src/permission"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 import type * as Tool from "../../src/tool/tool"
+import { toolContext } from "../fixture/tool-context"
 
 // 260810 cc audit R3: env 工具补了权限门（此前是全仓唯一无 ctx.ask 的取值通道，
 // vars 可直接回显 API key）。这里钉住：两个分支都必须先过 ask，且 pattern 可辨析。
 
-const ctx = {
-  sessionID: SessionID.make("ses_test-env"),
-  messageID: MessageID.make("msg_test"),
-  callID: "",
-  agent: "build",
-  abort: AbortSignal.any([]),
-  messages: [],
-  metadata: () => Effect.void,
-  ask: () => Effect.void,
-}
+const ctx = toolContext({ sessionID: SessionID.make("ses_test-env"), callID: "" })
 
 afterEach(async () => {
   await disposeAllInstances()

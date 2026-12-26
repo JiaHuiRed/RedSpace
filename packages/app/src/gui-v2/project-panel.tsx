@@ -1,3 +1,4 @@
+import { RecentChecks, ReferenceFile } from "./reader-actions"
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import type { Event as WorkspaceEvent, FileNode, OpencodeClient, VcsFileDiff, VcsInfo } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
@@ -75,6 +76,7 @@ const STATUS_LABEL: Record<NonNullable<VcsFileDiff["status"]>, ProjectPanelKey> 
 }
 
 type FolderProps = {
+  directory: string
   path: string
   tree: Partial<Record<string, FolderState>>
   expanded: Partial<Record<string, boolean>>
@@ -141,6 +143,7 @@ function Folder(props: FolderProps) {
                               <span class="gui-v2-project-badge">{projectT("files.ignored")}</span>
                             </Show>
                           </button>
+                          <ReferenceFile directory={props.directory} path={node.path} />
                           <Show when={props.onPreview && isHtmlPreviewFile(node.name)}>
                             <button
                               type="button"
@@ -175,6 +178,7 @@ function Folder(props: FolderProps) {
                         <Show when={props.expanded[node.path]}>
                           <div class="gui-v2-project-children">
                             <Folder
+                              directory={props.directory}
                               path={node.path}
                               tree={props.tree}
                               expanded={props.expanded}
@@ -427,6 +431,7 @@ function ChangesView(
                 <>
                   <div class="gui-v2-project-diffhead">
                     <code data-v2-tooltip={item.file}>{item.file}</code>
+                    <ReferenceFile directory={props.directory} path={item.file} />
                     <Show when={item.status}>
                       {(status) => (
                         <span class="gui-v2-project-status" data-status={status()}>
@@ -853,7 +858,9 @@ export function ProjectPanel(props: ProjectPanelProps) {
                     {projectT("files.refresh")}
                   </button>
                 </div>
+                <RecentChecks directory={props.directory} />
                 <Folder
+                  directory={props.directory}
                   path=""
                   tree={state.tree}
                   expanded={state.expanded}

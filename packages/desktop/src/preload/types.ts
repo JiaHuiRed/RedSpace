@@ -3,6 +3,7 @@ import type { DesktopRuntimeSnapshot } from "../../../app/src/gui-v2/flight-runt
 import type { Locale } from "../../../app/src/i18n/locale"
 import type { MusicLibrary } from "@redcode-ai/app/music-files"
 import type { DesktopMenuAction } from "@redcode-ai/app/desktop-menu"
+import type { VoiceBridge } from "@redcode-ai/app/gui-v2"
 import type { WeixinChatBridge } from "@redcode-ai/app/weixin-chat"
 import type { DesktopPetBridge } from "@redcode-ai/ui/desktop-pet"
 import type { SidecarState } from "../main/sidecar-supervisor"
@@ -67,6 +68,7 @@ export type FatalRendererError = {
 
 export type ElectronAPI = {
   readonly initialLocale?: Locale
+  voice?: VoiceBridge
   computerUse?: ComputerBridge
   getRuntimeSnapshot?: (mode: DesktopRuntimeSnapshot["scope"]) => Promise<DesktopRuntimeSnapshot>
   appVersion: string

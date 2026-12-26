@@ -3,20 +3,16 @@ import { Effect, Exit, Layer, Schema } from "effect"
 import type { Client as MCPClient } from "@modelcontextprotocol/sdk/client/index.js"
 import { generateText, jsonSchema, type ToolExecutionOptions } from "ai"
 import { createOpenAI } from "@ai-sdk/openai"
-import { Agent } from "@/agent/agent"
 import { MCP } from "@/mcp"
 import { MessageV2 } from "@/session/message-v2"
-import { MessageID, SessionID } from "@/session/schema"
-import { Provider } from "@/provider/provider"
 import { Permission } from "@/permission"
 import { Plugin } from "@/plugin"
 import { SessionTools } from "@/session/tools"
-import { Goal } from "@/session/goal"
 import { Truncate } from "@/tool/truncate"
 import { ToolRegistry } from "@/tool/registry"
 import { McpCatalog } from "@/tool/mcp-catalog"
-import type { TaskPromptOps } from "@/tool/task"
 import { testEffect } from "../lib/effect"
+import { toolInput } from "../fixture/session-tools"
 
 // 261006 Red MCP resource tools 的 session 层回归。这三个工具是模型可见、带 permission、
 // 可读外部二进制的入口，执行顺序（args 改写 → pre 钩子 → capability → permission →
@@ -46,26 +42,7 @@ type Fixture = {
 }
 
 const it = testEffect(Layer.empty)
-
-function createModel(): Provider.Model {
-  return {
-    id: "test-model",
-    providerID: "test",
-    name: "Test",
-    limit: { context: 100_000, output: 32_000 },
-    cost: { input: 0, output: 0, cache: { read: 0, write: 0, miss: 0 } },
-    capabilities: {
-      toolcall: true,
-      attachment: false,
-      reasoning: false,
-      temperature: true,
-      input: { text: true, image: false, audio: false, video: false },
-      output: { text: true, image: false, audio: false, video: false },
-    },
-    api: { id: "test-model", npm: "@ai-sdk/anthropic" },
-    options: {},
-  } as unknown as Provider.Model
-}
+const resolveInput = () => toolInput("@ai-sdk/anthropic")
 
 function layers(rec: Recorder, fixture: Fixture) {
   const client = { getServerCapabilities: () => ({ resources: {} }) } as unknown as MCPClient
@@ -168,32 +145,6 @@ function layers(rec: Recorder, fixture: Fixture) {
         ),
     }),
   )
-}
-
-function resolveInput() {
-  return {
-    agent: {
-      name: "build",
-      mode: "primary",
-      options: {},
-      permission: [{ permission: "*", pattern: "*", action: "allow" }],
-      temperature: 0,
-      topP: 1,
-    } satisfies Agent.Info,
-    model: createModel(),
-    session: { id: SessionID.descending(), permission: [] } as unknown as Parameters<
-      typeof SessionTools.resolve
-    >[0]["session"],
-    processor: {
-      message: { id: MessageID.ascending() } as unknown as MessageV2.Assistant,
-      updateToolCall: () => Effect.succeed(undefined),
-      completeToolCall: () => Effect.void,
-    },
-    bypassAgentCheck: false,
-    messages: [] as MessageV2.WithParts[],
-    promptOps: {} as unknown as TaskPromptOps,
-    goal: {} as unknown as Goal.Interface,
-  }
 }
 
 function callTool(tools: Record<string, unknown>, name: string, args: unknown) {

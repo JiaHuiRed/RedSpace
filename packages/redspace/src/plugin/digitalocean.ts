@@ -2,7 +2,8 @@ import type { Hooks, PluginInput } from "@redcode-ai/plugin"
 import type { Model } from "@redcode-ai/sdk/v2"
 import * as Log from "@redcode-ai/core/util/log"
 import { InstallationVersion } from "@redcode-ai/core/installation/version"
-import { createServer } from "http"
+import { randomBytes } from "node:crypto"
+import { createOAuthListener } from "./oauth-callback"
 
 const log = Log.create({ service: "plugin.digitalocean" })
 
@@ -19,14 +20,9 @@ const MAK_NAME_PREFIX = "redcode-oauth"
 interface ImplicitTokenPayload {
   access_token: string
   expires_in: number
-  state: string
 }
 
-interface PendingOAuth {
-  state: string
-  resolve: (tokens: ImplicitTokenPayload) => void
-  reject: (error: Error) => void
-}
+const waitForOAuthCallback = createOAuthListener<ImplicitTokenPayload>("DigitalOcean", OAUTH_PORT)
 
 interface ApiKeyInfo {
   uuid: string
@@ -40,25 +36,11 @@ interface RouterEntry {
   description?: string
 }
 
-let oauthServer: ReturnType<typeof createServer> | undefined
-let pendingOAuth: PendingOAuth | undefined
-
-function generateState(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32))
-  return Array.from(bytes)
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("")
-}
-
-function redirectUri(): string {
-  return `http://localhost:${OAUTH_PORT}${OAUTH_REDIRECT_PATH}`
-}
-
 function buildAuthorizeUrl(state: string): string {
   const params = new URLSearchParams({
     response_type: "token",
     client_id: DO_OAUTH_CLIENT_ID,
-    redirect_uri: redirectUri(),
+    redirect_uri: `http://localhost:${OAUTH_PORT}${OAUTH_REDIRECT_PATH}`,
     scope: "genai:create genai:read",
     state,
   })
@@ -92,14 +74,16 @@ const HTML_CALLBACK = `<!doctype html>
         const titleEl = document.getElementById("title")
         const msgEl = document.getElementById("msg")
         try {
+          const state = params.get("state") || search.get("state") || ""
           const body = error
-            ? { error, error_description: errorDescription || "" }
-            : { access_token: params.get("access_token") || "", expires_in: params.get("expires_in") || "0", state: params.get("state") || "" }
-          await fetch(${JSON.stringify(OAUTH_TOKEN_PATH)}, {
+            ? { state, error, error_description: errorDescription || "" }
+            : { access_token: params.get("access_token") || "", expires_in: params.get("expires_in") || "0", state }
+          const response = await fetch(${JSON.stringify(OAUTH_TOKEN_PATH)}, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body),
           })
+          if (!response.ok) throw new Error("Invalid or expired login. Please retry in RedCode.")
           if (error) {
             titleEl.textContent = "Authorization Failed"
             msgEl.textContent = errorDescription || error
@@ -119,109 +103,48 @@ const HTML_CALLBACK = `<!doctype html>
   </body>
 </html>`
 
-async function startOAuthServer(): Promise<void> {
-  if (oauthServer) return
-  oauthServer = createServer((req, res) => {
+function waitForToken(state: string) {
+  return waitForOAuthCallback((req, res, login) => {
     const url = new URL(req.url || "/", `http://localhost:${OAUTH_PORT}`)
-
     if (req.method === "GET" && url.pathname === OAUTH_REDIRECT_PATH) {
-      res.writeHead(200, { "Content-Type": "text/html" })
-      res.end(HTML_CALLBACK)
+      res.writeHead(200, { "Content-Type": "text/html" }).end(HTML_CALLBACK)
+      return
+    }
+    if (req.method !== "POST" || url.pathname !== OAUTH_TOKEN_PATH) {
+      res.writeHead(404).end("Not found")
       return
     }
 
-    if (req.method === "POST" && url.pathname === OAUTH_TOKEN_PATH) {
-      const chunks: Buffer[] = []
-      req.on("data", (chunk: Buffer) => chunks.push(chunk))
-      req.on("end", () => {
-        const raw = Buffer.concat(chunks).toString("utf8")
-        let body: Record<string, string> = {}
-        try {
-          body = raw ? JSON.parse(raw) : {}
-        } catch {
-          body = {}
-        }
-        if (!pendingOAuth) {
-          res.writeHead(409, { "Content-Type": "application/json" })
-          res.end(JSON.stringify({ error: "no_pending_oauth" }))
-          return
-        }
-        if (body.error) {
-          const message = body.error_description || body.error || "OAuth error"
-          pendingOAuth.reject(new Error(String(message)))
-          pendingOAuth = undefined
-          res.writeHead(200, { "Content-Type": "application/json" })
-          res.end(JSON.stringify({ ok: true }))
-          return
-        }
-        if (!body.access_token) {
-          pendingOAuth.reject(new Error("Missing access_token in callback"))
-          pendingOAuth = undefined
-          res.writeHead(400, { "Content-Type": "application/json" })
-          res.end(JSON.stringify({ error: "missing_access_token" }))
-          return
-        }
-        if (body.state !== pendingOAuth.state) {
-          pendingOAuth.reject(new Error("Invalid state - potential CSRF attack"))
-          pendingOAuth = undefined
-          res.writeHead(400, { "Content-Type": "application/json" })
-          res.end(JSON.stringify({ error: "invalid_state" }))
-          return
-        }
-        const expires = parseInt(body.expires_in || "0", 10)
-        pendingOAuth.resolve({
+    const chunks: Buffer[] = []
+    req.on("data", (chunk: Buffer) => chunks.push(chunk))
+    req.on("end", () => {
+      res.setHeader("Content-Type", "application/json")
+      let body: Record<string, string>
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString("utf8"))
+      } catch {
+        res.writeHead(400).end(JSON.stringify({ error: "invalid_json" }))
+        return
+      }
+      if (body?.state !== state) {
+        res.writeHead(400).end(JSON.stringify({ error: "invalid_state" }))
+        return
+      }
+      if (body.error) {
+        login.reject(new Error(body.error_description || body.error))
+      } else if (!body.access_token) {
+        login.reject(new Error("Missing access_token in callback"))
+        res.writeHead(400).end(JSON.stringify({ error: "missing_access_token" }))
+        return
+      } else {
+        const expires = parseInt(body.expires_in, 10)
+        login.resolve({
           access_token: body.access_token,
           expires_in: Number.isFinite(expires) && expires > 0 ? expires : 60 * 60 * 24 * 30,
-          state: body.state,
         })
-        pendingOAuth = undefined
-        res.writeHead(200, { "Content-Type": "application/json" })
-        res.end(JSON.stringify({ ok: true }))
-      })
-      return
-    }
-
-    res.writeHead(404)
-    res.end("Not found")
-  })
-
-  await new Promise<void>((resolve, reject) => {
-    oauthServer!.listen(OAUTH_PORT, () => {
-      log.info("digitalocean oauth server started", { port: OAUTH_PORT })
-      resolve()
+      }
+      res.end(JSON.stringify({ ok: true }))
     })
-    oauthServer!.on("error", reject)
-  })
-}
-
-function stopOAuthServer() {
-  if (!oauthServer) return
-  oauthServer.close(() => log.info("digitalocean oauth server stopped"))
-  oauthServer = undefined
-}
-
-function waitForOAuthCallback(state: string): Promise<ImplicitTokenPayload> {
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(
-      () => {
-        if (pendingOAuth) {
-          pendingOAuth = undefined
-          reject(new Error("OAuth callback timeout - authorization took too long"))
-        }
-      },
-      5 * 60 * 1000,
-    )
-    pendingOAuth = {
-      state,
-      resolve: (tokens) => {
-        clearTimeout(timeout)
-        resolve(tokens)
-      },
-      reject: (error) => {
-        clearTimeout(timeout)
-        reject(error)
-      },
-    }
   })
 }
 
@@ -359,13 +282,8 @@ export async function DigitalOceanAuthPlugin(input: PluginInput): Promise<Hooks>
           type: "oauth",
           label: "Login with DigitalOcean",
           async authorize() {
-            await startOAuthServer()
-            const state = generateState()
-            const callbackPromise = waitForOAuthCallback(state)
-           // 260930 Red 用户放弃登录时 callback() 永不被调用，超时 reject 无人
-           // 消费会以 unhandledRejection 杀死整个 sidecar（同 codex 实证 crash）。
-           // 预挂空 catch 兜底；callback 内的 await 仍能收到原始 rejection。
-           callbackPromise.catch(() => {})
+            const state = randomBytes(32).toString("hex")
+            const { result } = await waitForToken(state)
             return {
               url: buildAuthorizeUrl(state),
               instructions:
@@ -373,7 +291,7 @@ export async function DigitalOceanAuthPlugin(input: PluginInput): Promise<Hooks>
               method: "auto" as const,
               async callback() {
                 try {
-                  const tokens = await callbackPromise
+                  const tokens = await result
                   const apiKeyInfo = await createModelAccessKey(tokens.access_token)
                   const routerResult = await listRouters(tokens.access_token)
                   const routers = routerResult.ok ? routerResult.routers : []
@@ -398,8 +316,6 @@ export async function DigitalOceanAuthPlugin(input: PluginInput): Promise<Hooks>
                 } catch (err) {
                   log.error("digitalocean oauth callback failed", { error: err })
                   return { type: "failed" as const }
-                } finally {
-                  stopOAuthServer()
                 }
               },
             }

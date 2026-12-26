@@ -2,14 +2,14 @@ import type { BackgroundListResponse, OpencodeClient } from "@redcode-ai/sdk/v2/
 import { Icon } from "@redcode-ai/ui/icon"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, useContext } from "solid-js"
 import type { SessionEventSource } from "./session-feed"
-import { guiV2Locale } from "./strings"
+import { guiV2Locale, t } from "./strings"
 import { createV2Tooltip } from "./v2-tooltip"
 import { pathKey } from "@/utils/path-key"
 import { WorkspaceInspector } from "./workspace-inspector"
 
 const copy = {
-  en: { title: "Session background tasks", empty: "No background tasks in this session.", loading: "Loading…", error: "Could not load the tasks.", running: "Running", completed: "Complete", errorStatus: "Failed", cancelled: "Cancelled", open: "Open subagent", quotaFallback: "Switched after quota exhaustion" },
-  zh: { title: "会话后台", empty: "当前会话没有后台任务。", loading: "加载中…", error: "没能加载后台任务。", running: "运行中", completed: "已完成", errorStatus: "失败", cancelled: "已取消", open: "查看子代理", quotaFallback: "额度耗尽后切换" },
+  en: { title: "Session tasks", empty: "No background tasks in this session.", loading: "Loading…", error: "Could not load the tasks.", running: "Running", completed: "Complete", errorStatus: "Failed", cancelled: "Cancelled", open: "Open subagent", quotaFallback: "Switched after quota exhaustion" },
+  zh: { title: "本会话任务", empty: "当前会话没有后台任务。", loading: "加载中…", error: "没能加载后台任务。", running: "运行中", completed: "已完成", errorStatus: "失败", cancelled: "已取消", open: "查看子代理", quotaFallback: "额度耗尽后切换" },
 }[guiV2Locale]
 
 export function SessionBackground(props: {
@@ -159,6 +159,12 @@ export function SessionBackground(props: {
                 )}
               </For>
             </ul>
+          </Show>
+          <Show when={inspector}>
+            <button type="button" class="gui-v2-button" data-action="show-project-tasks" onClick={() => {
+              setOpen(false)
+              window.dispatchEvent(new Event("gui-v2:open-global-background"))
+            }}>{t("compose.allJobs")} ↗</button>
           </Show>
         </section>
       </Show>

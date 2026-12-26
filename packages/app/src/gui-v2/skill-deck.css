@@ -14,14 +14,19 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: min(360px, 100%);
-  max-height: min(55vh, 420px);
+  width: min(480px, 100%);
+  max-height: min(55vh, 420px, var(--available, 420px));
   padding: 12px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-panel);
   background: var(--v2-surface-popover);
   box-shadow: var(--v2-elevation-floating);
   overflow-y: auto;
+}
+
+.gui-v2-skill-deck-panel[data-below] {
+  top: 44px;
+  bottom: auto;
 }
 
 .gui-v2-skill-deck-search {
@@ -74,6 +79,8 @@
 }
 
 .gui-v2-skill-deck-list {
+  overflow-y: auto;
+  min-height: 65px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -90,6 +97,10 @@
 }
 
 .gui-v2-skill-deck-copy {
+  display: grid;
+  grid-template-columns: minmax(0, auto) max-content;
+  justify-content: start;
+  column-gap: 8px;
   min-width: 0;
   flex: 1;
 }
@@ -105,6 +116,7 @@
 }
 
 .gui-v2-skill-deck-copy p {
+  grid-column: 1 / -1;
   margin: 2px 0 0;
   overflow: hidden;
   display: -webkit-box;
@@ -158,4 +170,16 @@
 .gui-v2-skill-deck-filter:focus-visible {
   outline: 2px solid var(--v2-border-border-focus);
   outline-offset: 1px;
+}
+
+.gui-v2-skill-deck-copy small {
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+}
+
+.gui-v2-skill-deck .reader-accessory-button[data-labelled] {
+  width: auto;
+  padding-inline: 12px;
+  gap: 7px;
+  font-size: var(--v2-type-secondary);
 }

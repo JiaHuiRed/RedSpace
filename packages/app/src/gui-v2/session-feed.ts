@@ -16,9 +16,11 @@ import {
   reconcileChangedMessages,
   type SessionChangesPage,
 } from "@/context/session-changes"
+import { appendPartDelta, partIndex, SKIP_PARTS, sortParts, upsertPart } from "@/context/message-parts"
 import { message as cleanMessage } from "@/utils/diffs"
 import { compareTime } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
+import { createReadSlot, type ReadLease } from "./reader-requests"
 import { createEventSource, type SessionEventSource } from "./session-event-source"
 import { responseStatus, retryableRead } from "./session-error"
 import { sessionWindowCache } from "./session-window-cache"
@@ -45,9 +47,6 @@ const LATEST_LIMIT = 200
 const AROUND_SIDE = INITIAL_LIMIT / 2
 const FLUSH_MS = 16
 const CATCH_UP_RETRY_MS = [500, 1000]
-
-// 与 directory-sync 的 display store 保持同一份可见内容契约：patch/step 标记不进行。
-const SKIP_PARTS = new Set(["patch", "step-start", "step-finish"])
 
 export type SessionFeedStatus = "loading" | "ready" | "error"
 export type SessionFeedRow = { info: Message; parts: Part[] }
@@ -100,34 +99,6 @@ type Page = { rows: SessionFeedRow[]; cursor?: string }
 // 原始页：归一化统一放到最终 flush 之后，删除集合此时才是完整的（F07）。
 type RawPage = { data: { info: Message; parts: Part[] }[]; cursor?: string }
 
-type ReadLease = { signal: AbortSignal; isCurrent(): boolean; end(): void }
-
-// 单一读槽：同一类读取只有一个所有者；新读取 abort 旧读取，迟到响应没有提交权。
-function createReadSlot() {
-  let current: { id: number; controller: AbortController } | undefined
-  let sequence = 0
-  return {
-    begin(external?: AbortSignal): ReadLease {
-      current?.controller.abort()
-      const controller = new AbortController()
-      const id = ++sequence
-      current = { id, controller }
-      const signal = external ? AbortSignal.any([controller.signal, external]) : controller.signal
-      return {
-        signal,
-        isCurrent: () => current?.id === id && !signal.aborted,
-        end: () => {
-          if (current?.id === id) current = undefined
-        },
-      }
-    },
-    abort() {
-      current?.controller.abort()
-      current = undefined
-    },
-  }
-}
-
 const isAbortError = (error: unknown) =>
   error !== null && typeof error === "object" && "name" in error && error.name === "AbortError"
 
@@ -149,14 +120,6 @@ function sessionErrorMessage(error: NonNullable<EventSessionError["properties"][
 }
 
 const byRowTime = (a: SessionFeedRow, b: SessionFeedRow) => compareTime(a.info, b.info)
-
-// 260831 的语义序：reasoning 恒最前，段内按 id（=落库时间序）。与 directory-sync 一致。
-function sortParts(parts: Iterable<Part>): Part[] {
-  const sorted = [...parts].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  const reasoning = sorted.filter((part) => part.type === "reasoning")
-  if (reasoning.length === 0 || reasoning.length === sorted.length) return sorted
-  return [...reasoning, ...sorted.filter((part) => part.type !== "reasoning")]
-}
 
 export function createSessionFeed(
   client: OpencodeClient,
@@ -198,9 +161,6 @@ export function createSessionFeed(
   let catchUpRun: AbortController | undefined
   let catchUpTimer: ReturnType<typeof setTimeout> | undefined
   let catchUpQueued = false
-  // 整窗意图代次（回最新/定位共用）：排队中的旧意图被后一次点击取代后必须作废，
-  // 不能自行替换窗口。
-  let windowIntent = 0
 
   // 串行读所有权：补拉（changes→快照→逐条→apply）和分页/回底部互斥，
   // 权威写入永不交错，避免一次旧页提交清掉另一次读取的活动正文保护。
@@ -266,12 +226,17 @@ export function createSessionFeed(
     eventBatch.done()
   }
 
+  // 处理事件本身也可能删除会话或触发换窗。读页前、提交前都要让旧请求及时退出。
+  const flushCurrent = (current: () => boolean) => {
+    if (!current()) throw abortError()
+    flush()
+    if (!current()) throw abortError()
+  }
+
   const schedule = () => {
     if (flushTimer !== undefined) return
     flushTimer = setTimeout(flush, FLUSH_MS)
   }
-
-  const displayPart = (part: Part) => partForDisplay(part)
 
   const normalizeParts = (raw: readonly Part[] | undefined, messageID: string) => {
     if (!raw) return []
@@ -282,7 +247,7 @@ export function createSessionFeed(
       if (seen.has(candidate.id) || removedParts.has(candidate.id)) continue
       if (SKIP_PARTS.has(candidate.type)) continue
       seen.add(candidate.id)
-      parts.push(displayPart(candidate))
+      parts.push(partForDisplay(candidate))
     }
     return sortParts(parts)
   }
@@ -407,23 +372,10 @@ export function createSessionFeed(
         if (SKIP_PARTS.has(updated.type)) return
         const rowIndex = rowIndexes().get(updated.messageID)
         if (rowIndex === undefined) return
-        const part = displayPart(updated)
+        const part = partForDisplay(updated)
         unvalidatedParts.delete(part.id)
         touchPart(part.messageID, part.id)
-        const parts = state.rows[rowIndex]!.parts
-        const index = parts.findIndex((item) => item.id === part.id)
-        if (index !== -1 && parts[index]!.type === part.type) {
-          setState("rows", rowIndex, "parts", index, reconcile(part))
-          return
-        }
-        setState(
-          "rows",
-          rowIndex,
-          "parts",
-          reconcile(sortParts([...parts.filter((item) => item.id !== part.id), part]), {
-            key: "id",
-          }),
-        )
+        setState("rows", rowIndex, "parts", upsertPart(part))
         return
       }
       case "message.part.removed": {
@@ -431,8 +383,8 @@ export function createSessionFeed(
         if (authoritative > 0) removedParts.add(payload.properties.partID)
         const rowIndex = rowIndexes().get(payload.properties.messageID)
         if (rowIndex === undefined) return
-        const parts = state.rows[rowIndex]!.parts.filter((part) => part.id !== payload.properties.partID)
-        setState("rows", rowIndex, "parts", reconcile(parts, { key: "id" }))
+        const index = partIndex(state.rows[rowIndex]!.parts, payload.properties.partID)
+        if (index >= 0) setState("rows", rowIndex, "parts", produce((parts) => parts.splice(index, 1)))
         return
       }
       case "message.part.delta": {
@@ -441,25 +393,12 @@ export function createSessionFeed(
         if (unvalidatedParts.has(props.partID)) return
         const rowIndex = rowIndexes().get(props.messageID)
         if (rowIndex === undefined) return
-        const partIndex = unwrap(state.rows[rowIndex]!.parts).findIndex((part) => part.id === props.partID)
+        const index = partIndex(state.rows[rowIndex]!.parts, props.partID)
         // 孤立 delta（消息行或 part 基线尚未到手）直接丢弃，不据此新建 part/正文；
         // 初开在途的这段正文只能以下一次 part 快照或分页为准，feed 不负责无基线恢复。
-        if (partIndex === -1) return
+        if (index === -1) return
         touchPart(props.messageID, props.partID)
-        setState(
-          produce((draft) => {
-            const part = draft.rows[rowIndex]?.parts[partIndex]
-            if (!part) return
-            if (props.field === "raw") {
-              // 261101 Red 长文档进度走 tool.state.raw（与 event-reducer 同语义）。
-              if (part.type === "tool" && part.state.status === "pending") part.state.raw += props.delta
-              return
-            }
-            const value = (part as Record<string, unknown>)[props.field]
-            if (typeof value !== "string") return
-            ;(part as Record<string, unknown>)[props.field] = value + props.delta
-          }),
-        )
+        setState("rows", rowIndex, "parts", index, appendPartDelta(props.field, props.delta))
         return
       }
       case "session.status": {
@@ -479,9 +418,7 @@ export function createSessionFeed(
       case "session.deleted": {
         if (payload.properties.sessionID !== sessionID) return
         deleted = true
-        cancelCatchUp()
-        cacheValid = false
-        if (cacheScope) sessionWindowCache.forget(cacheScope)
+        invalidateWindow()
         return
       }
       default:
@@ -688,11 +625,12 @@ export function createSessionFeed(
   }
 
   // 所有权威窗口读取共用一个读槽；journal 快照和显式回底部互相驱逐，旧响应不能落盘。
-  const snapshotWindow = async (mode: "replace" | "merge", active: () => boolean, shared?: ReturnType<typeof windowReads.begin>) => {
+  const snapshotWindow = async (mode: "replace" | "merge", active: () => boolean, shared?: ReadLease) => {
     const lease = shared ?? windowReads.begin(journalSignal)
+    const current = () => active() && lease.isCurrent() && !disposed
     beginAuthoritative()
     try {
-      flush()
+      flushCurrent(current)
       resetLive()
       const retained = mode === "merge" && state.newer && state.rows.length > 0
       const limit = hasSnapshot
@@ -704,9 +642,7 @@ export function createSessionFeed(
       if (anchor) {
         try {
           const around = await fetchAround(anchor, lease.signal)
-          if (!active() || !lease.isCurrent() || disposed) throw abortError()
-          flush()
-          if (!active() || !lease.isCurrent() || disposed) throw abortError()
+          flushCurrent(current)
           if (commitAround(around, anchor)) return
         } catch (error) {
           if (!isMissingMessageError(error)) throw error
@@ -714,17 +650,15 @@ export function createSessionFeed(
       }
       const load = async () => {
         if (retained) {
-          const kept = await fetchRetained(limit, active, lease.signal)
-          if (!active() || !lease.isCurrent() || disposed) throw abortError()
+          const kept = await fetchRetained(limit, current, lease.signal)
+          if (!current()) throw abortError()
           if (kept) return { retained: true as const, kept }
         }
         const latest = await fetchPage({ limit, signal: lease.signal })
         return { retained: false as const, latest }
       }
       const loaded = await load()
-      if (!active() || !lease.isCurrent() || disposed) throw abortError()
-      flush()
-      if (!active() || !lease.isCurrent() || disposed) throw abortError()
+      flushCurrent(current)
       if (loaded.retained) commitRetained(loaded.kept)
       else
         commitLatest(
@@ -822,6 +756,22 @@ export function createSessionFeed(
     catchUpRun?.abort()
   }
 
+  const cancelReads = () => {
+    olderReads.abort()
+    windowReads.abort()
+    cancelCatchUp()
+  }
+
+  const forgetPreview = () => {
+    cacheValid = false
+    if (cacheScope) sessionWindowCache.forget(cacheScope)
+  }
+
+  const invalidateWindow = () => {
+    forgetPreview()
+    cancelReads()
+  }
+
   // 退避不占用串行读槽。重连、手动刷新或新窗口意图优先，仍从最后成功的水位开始。
   const requestCatchUp = async (attempt = 0) => {
     if (disposed || deleted) return
@@ -863,32 +813,23 @@ export function createSessionFeed(
     }
   }
 
+  const canLoadOlder = () => !disposed && !deleted && hasSnapshot && state.status === "ready" && state.more
+
   const loadOlder = (): Promise<void> => {
     if (olderPromise) return olderPromise
-    if (disposed || !hasSnapshot || state.status !== "ready" || !state.more) return Promise.resolve()
+    if (!canLoadOlder()) return Promise.resolve()
 
     const lease = olderReads.begin()
-    setState("loadingOlder", true)
-    const token = { promise: Promise.resolve() as Promise<void> }
-    const promise = exclusive(async () => {
-      // 锚点在串行任务里取：排队的窗口替换（回最新/定位）可能已经换了首行，
-      // 不能拿旧窗口的首条去读再拼进新窗口。
+    olderPromise = exclusive(async () => {
+      // 排队期间窗口可能已经替换。读取之前重新检查所有权，并从当前首行取游标。
       const before = state.rows[0]?.info.id
-      if (disposed || !hasSnapshot || state.status !== "ready" || !state.more || !before) {
-        if (olderPromise === token.promise) {
-          olderPromise = undefined
-          setState("loadingOlder", false)
-        }
-        return
-      }
+      if (!lease.isCurrent() || !canLoadOlder() || !before) return
       beginAuthoritative()
       try {
-        flush()
+        flushCurrent(lease.isCurrent)
         resetLive()
         const page = await fetchPage({ limit: OLDER_LIMIT, before, signal: lease.signal })
-        if (!lease.isCurrent() || disposed) return
-        flush()
-        if (!lease.isCurrent() || disposed) return
+        flushCurrent(lease.isCurrent)
         // 归一化放在第二次 flush 之后：删除事件可能是在页面读取期间才进入批次的（F07）。
         const rows = normalizePage(page.data)
         const existing = new Set(state.rows.map((row) => row.info.id))
@@ -897,119 +838,103 @@ export function createSessionFeed(
         next.sort(byRowTime)
         const capped = capWindow(next, "older")
         commitRows(capped.rows)
-        resetLive()
-        // 留最旧边意味着最新一侧被裁掉，实时消息不再直接接在末行。
         if (capped.removed > 0) setState("newer", true)
         setState("more", !!page.cursor)
       } catch {
-        // 旧页失败保留现有窗口；more 不变，下次仍可重试。
+        // 旧页失败时保留窗口和游标，允许重试。
       } finally {
         resetLive()
         endAuthoritative()
+      }
+    }).finally(() => {
+      lease.end()
+      olderPromise = undefined
+      setState("loadingOlder", false)
+    })
+    setState("loadingOlder", true)
+    return olderPromise
+  }
+
+  // 搜索定位和回到最新都在入队前抢占旧页与补拉。迟到的响应不能覆盖新窗口。
+  const replaceWindow = <T>(read: (lease: ReadLease) => Promise<T>, signal?: AbortSignal) => {
+    olderReads.abort()
+    cancelCatchUp()
+    const lease = windowReads.begin(signal)
+    return exclusive(async () => {
+      try {
+        if (!lease.isCurrent()) throw abortError()
+        const result = await read(lease)
+        if (!lease.isCurrent()) throw abortError()
+        return result
+      } catch (error) {
+        if (!lease.isCurrent()) throw abortError()
+        throw error
+      } finally {
         lease.end()
-        if (olderPromise === token.promise) {
-          olderPromise = undefined
-          setState("loadingOlder", false)
-        }
       }
     })
-    token.promise = promise
-    olderPromise = promise
-    return promise
   }
 
   // 定位到指定消息。已加载直接成功；否则以目标 id 作游标，一次装一段连续窗口：
   // 目标前 20 条 + 目标 + 其后 19 条，与首屏同量级，不随会话长度增长，也不从最新逐页回溯。
   // 邻页只含当前分支；session.message 仍可能读到已分离的版本，不能用来拼接历史。
   const loadAround = (messageID: string, signal: AbortSignal): Promise<boolean> => {
-    if (disposed || signal.aborted) return Promise.reject(abortError())
+    if (disposed || deleted || signal.aborted) return Promise.reject(abortError())
     initialWindow = false
     flush()
+    if (deleted) return Promise.reject(abortError())
     if (rowIndexes().has(messageID) && (hasSnapshot || !hadPreview)) {
       // 已加载的行不用重读；但这次定位比在途窗口读取更新，旧读取不能再替换窗口。
-      windowIntent++
       olderReads.abort()
       windowReads.abort()
       return Promise.resolve(true)
     }
 
-    const intent = ++windowIntent
-    olderReads.abort()
-    cancelCatchUp()
-    windowReads.abort()
-    const lease = windowReads.begin(signal)
-
-    return exclusive(async () => {
-      let reading = false
+    return replaceWindow(async (lease) => {
+      beginAuthoritative()
       try {
-        if (disposed || intent !== windowIntent || !lease.isCurrent()) throw abortError()
-        beginAuthoritative()
-        reading = true
-        flush()
+        flushCurrent(lease.isCurrent)
         resetLive()
-
         const page = await fetchAround(messageID, lease.signal)
-        flush()
-        if (!lease.isCurrent() || disposed || intent !== windowIntent) throw abortError()
+        flushCurrent(lease.isCurrent)
         return commitAround(page, messageID)
       } catch (error) {
-        if (disposed || !lease.isCurrent() || intent !== windowIntent) throw abortError()
         if (isMissingMessageError(error)) return false
         throw error
       } finally {
-        if (reading) {
-          resetLive()
-          endAuthoritative()
-        }
-        lease.end()
-        // 定位驱逐了在途补拉；成功、失败或取消都要补一次 journal，避免水位停在旧值。
-        // 被更新的意图取代时它的任务排在补拉前，仍会先按新意图换窗。
-        if (!disposed) requestCatchUp()
+        resetLive()
+        endAuthoritative()
       }
+    }, signal).finally(() => {
+      // 定位会取消在途补拉，即使没找到目标也要恢复同步。
+      void requestCatchUp()
     })
   }
 
   const loadLatest = (reason?: "branch"): Promise<void> => {
-    if (disposed) return Promise.reject(abortError())
+    if (disposed || deleted) return Promise.reject(abortError())
     if (!hasSnapshot && !hadPreview && reason !== "branch") return Promise.resolve()
     initialWindow = false
-    if (reason === "branch") {
-      cacheValid = false
-      if (cacheScope) sessionWindowCache.forget(cacheScope)
-    }
-    // 显式回到底部优先：驱逐在途旧页/补拉/窗口读取（含 catchup 的快照 HTTP），
-    // 迟到的响应不能越过这次意图；只有成功替换当前意图的窗口才 resolve。
-    const intent = ++windowIntent
-    olderReads.abort()
-    cancelCatchUp()
-    windowReads.abort()
-    return exclusive(async () => {
-      // 同一批排队里的旧意图已被后一次“回最新/定位”取代，不能再替换窗口。
-      if (disposed || intent !== windowIntent) throw abortError()
-      const active = () => !disposed && intent === windowIntent
+    if (reason === "branch") forgetPreview()
+    return replaceWindow(async (lease) => {
       if (reason === "branch") {
-        // A point lookup can still read a detached sibling. Take the new branch's
-        // watermark before its display page, so the old branch's changes are never replayed.
-        const lease = windowReads.begin()
+        // 先取新分支水位，再读展示页，避免回放旧分支的变更。
         journalSignal = lease.signal
         try {
-          await journal.catchup(() => active() && !lease.signal.aborted, (current) =>
-            snapshotWindow("replace", current, lease),
-          )
-          if (!active() || lease.signal.aborted) throw abortError()
+          await journal.catchup(lease.isCurrent, (current) => snapshotWindow("replace", current, lease))
+          if (!lease.isCurrent()) throw abortError()
         } finally {
-          lease.end()
           journalSignal = undefined
         }
       } else {
-        await snapshotWindow("replace", active)
+        await snapshotWindow("replace", lease.isCurrent, lease)
       }
       requestCatchUp()
     })
   }
 
   const retry = () => {
-    if (disposed) return
+    if (disposed || deleted) return
     if (!hasSnapshot) setState("status", "loading")
     requestCatchUp()
   }
@@ -1063,9 +988,7 @@ export function createSessionFeed(
     }
     lifetime.abort()
     unlisten()
-    olderReads.abort()
-    windowReads.abort()
-    cancelCatchUp()
+    cancelReads()
     eventBatch.done()
     subscribers.clear()
     connectionSubscribers.clear()
@@ -1078,12 +1001,8 @@ export function createSessionFeed(
   requestCatchUp()
   if (options?.networkGeneration) {
     createEffect(on(options.networkGeneration, () => {
-      if (disposed) return
-      cacheValid = false
-      if (cacheScope) sessionWindowCache.forget(cacheScope)
-      windowReads.abort()
-      olderReads.abort()
-      cancelCatchUp()
+      if (disposed || deleted) return
+      invalidateWindow()
       retry()
     }, { defer: true }))
   }
