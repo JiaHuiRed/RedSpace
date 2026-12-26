@@ -405,6 +405,8 @@ export function SessionReader(props: SessionReaderProps) {
   )
   const [outlineBranch, setOutlineBranch] = createSignal(0)
   const [railFits, setRailFits] = createSignal(false)
+  // 版本与目录都可能遍历整段历史。先拿到首屏和尾部消息 ID，避免用空版本先查一次目录。
+  const navigationReady = () => feed.status === "ready"
   const endings = createMemo(
     () =>
       new Map(
@@ -554,6 +556,7 @@ export function SessionReader(props: SessionReaderProps) {
   const rowWindow = readerWindow(
     () => feed.rows,
     (row) => row.info.id,
+    () => stick && !!feed.preview,
   )
   let windowFrame: number | undefined
   let rowListWidth = 0
@@ -706,6 +709,8 @@ export function SessionReader(props: SessionReaderProps) {
     const element = viewport
     if (!element || !stick || props.desktop?.displayActive === false) return
     element.scrollTop = element.scrollHeight
+    // scrollHeight 已完成布局。先补齐新行的高度，避免按估算位置卸掉视口内的长消息再重建。
+    rowWindow.measure()
     refreshWindow(false)
     // Mounting estimated tail rows can resize or clamp the viewport synchronously.
     element.scrollTop = element.scrollHeight
@@ -2241,12 +2246,16 @@ export function SessionReader(props: SessionReaderProps) {
     scheduleWindow()
   })
 
-  onMount(() => {
-    if (liveSessionID) {
+  createEffect(
+    on(navigationReady, (ready) => {
+      if (!liveSessionID || !ready) return
       void loadVersions()
       const stop = feed.subscribeConnected?.(() => void loadVersions(true))
       if (stop) onCleanup(stop)
-    }
+    }),
+  )
+
+  onMount(() => {
     // 命令表只影响 / 的识别；失败时按“没有命令”处理，不阻塞普通发送。
     const commandRead = new AbortController()
     void loadCommands(commandRead.signal)
@@ -2637,7 +2646,7 @@ export function SessionReader(props: SessionReaderProps) {
             <SessionTurnRail
               client={props.client}
               sessionID={sessionID()}
-              visible={railFits() && !inspector?.isOpen?.() && !sideChat()?.visible()}
+              visible={navigationReady() && railFits() && !inspector?.isOpen?.() && !sideChat()?.visible()}
               revision={`${outlineBranch()}:${outlineTail() ?? ""}`}
               onJump={jumpToTurn}
             />

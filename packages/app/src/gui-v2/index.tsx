@@ -536,9 +536,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   }
   const mode = () => route().mode
   const showSessionTabs = () => mode() === "code" && (tabs().length > 1 || (tabs().length > 0 && !currentTab()))
-  const singleTab = () => {
-    const tab = tabs().length === 1 ? tabs()[0] : undefined
-    return tab && sessionTabKey(tab.ownerID, tab.sessionID) === currentTab() ? tab : undefined
+  const activeTab = () => {
+    const id = currentTab()
+    return id ? tabs().find((tab) => sessionTabKey(tab.ownerID, tab.sessionID) === id) : undefined
   }
   const sessionTabDock = () => (
     <Show when={showSessionTabs()}>
@@ -1570,8 +1570,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                           onUnauthorized={() => setList({ status: "unauthorized" })}
                           onSessionMissing={forgetSession}
                           onSessionOpened={readerMode === "code" ? (row, title) => rememberTab(readerOwner(), row, title) : undefined}
+                          pendingTitle={activeTab()?.title}
                           tabAction={
-                            <Show when={singleTab()} keyed>
+                            <Show when={tabs().length === 1 && activeTab()} keyed>
                               {(tab) => (
                                 <button
                                   type="button"
