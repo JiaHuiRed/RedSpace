@@ -16647,6 +16647,55 @@
           "overflow": {
             "type": "boolean"
           },
+          "trigger": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": ["provider", "preflight", "deferred", "overflow", "manual"]
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "context": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "step": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "tool_tokens": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "tail_tokens": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["source"],
+            "additionalProperties": false
+          },
+          "reused_snapshot": {
+            "type": "boolean"
+          },
+          "queue_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
           "tail_start_id": {
             "type": "string",
             "pattern": "^msg"
@@ -16899,6 +16948,28 @@
           "requestID": {
             "type": "string",
             "maxLength": 64
+          },
+          "preflight": {
+            "type": "object",
+            "properties": {
+              "context_plus_tail": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "projected": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "tool_tokens": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["context_plus_tail", "projected", "tool_tokens"],
+            "additionalProperties": false
           },
           "tokens": {
             "type": "object",
@@ -17512,6 +17583,11 @@
                 "maximum": 9007199254740991
               },
               "firstChunk": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "firstText": {
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 9007199254740991

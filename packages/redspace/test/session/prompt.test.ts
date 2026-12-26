@@ -3360,6 +3360,197 @@ for (const manual of [false, true]) {
   )
 }
 
+function windowConfig(url: string) {
+  const cfg = providerCfg(url)
+  cfg.provider.test.models["test-model"].limit.context = 600_000
+  return {
+    ...cfg,
+    compaction: { auto: true, prune: false, native: { enabled: true, trigger_tokens: 400_000, target_tokens: 110_000 } },
+  }
+}
+
+const windowHistory = Effect.fn("test.windowHistory")(function* (sessionID: SessionID) {
+  const sessions = yield* Session.Service
+  const history = yield* seed(sessionID, { finish: "stop" })
+  yield* sessions.updatePart({
+    id: PartID.ascending(), sessionID, messageID: history.assistant.id, type: "text",
+    text: "Previously completed task with supporting evidence. ".repeat(800),
+  })
+})
+
+const windowProbe = Effect.fn("test.windowProbe")(function* () {
+  const { dir, llm } = yield* useServerConfig(windowConfig)
+  const { sessions, prompt, chat } = yield* boot({ title: "Native turn boundary" })
+  yield* Effect.addFinalizer(() => Effect.sync(() => dropSession(chat.id)))
+  yield* windowHistory(chat.id)
+  const send = (text: string) => prompt.prompt({
+    sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }],
+  })
+  const markers = sessions.messages({ sessionID: chat.id }).pipe(Effect.map((messages) =>
+    messages.flatMap((m) => m.parts.filter((p) => p.type === "compaction"))))
+  return { dir, llm, send, markers, id: chat.id }
+})
+
+for (const total of [399_999, 400_000]) {
+  it.instance(`native delivery at ${total} stops without an automatic summary or a second answer`, () =>
+    Effect.gen(function* () {
+      const { llm, send, markers } = yield* windowProbe()
+      yield* llm.text("The report is complete.", { usage: { input: total - 100, output: 100 } })
+      const result = yield* send("Report the outcome.")
+      expect(yield* llm.calls).toBe(1)
+      expect(yield* markers).toEqual([])
+      expect(result.parts.some((p) => p.type === "text" && p.text === "The report is complete.")).toBe(true)
+    }),
+  )
+}
+
+for (const cold of [false, true]) {
+  it.instance(`native deferred compaction protects the next real input (${cold ? "cold" : "warm"})`, () =>
+    Effect.gen(function* () {
+      const { llm, send, markers, id } = yield* windowProbe()
+      yield* llm.text("First result delivered.", { usage: { input: 399_900, output: 100 } })
+      yield* send("First task")
+      expect(yield* llm.calls).toBe(1)
+      if (cold) dropSession(id)
+      yield* llm.text("History checkpoint.", { usage: { input: 5_000, output: 50 } })
+      yield* llm.text("Second result delivered.", { usage: { input: 6_000, output: 80 } })
+      const result = yield* send("NEW_USER_QUESTION")
+      const sessions = yield* Session.Service
+      const active = (yield* sessions.messages({ sessionID: id })).find((m) =>
+        m.parts.some((part) => part.type === "text" && part.text === "NEW_USER_QUESTION"),
+      )
+      expect(active).toBeDefined()
+      expect(result.info).toMatchObject({ parentID: active!.info.id })
+      const requests = (yield* llm.inputs).map((body) => JSON.stringify(body))
+      expect(requests).toHaveLength(3)
+      expect(requests[1]).toContain("Summarize the supplied")
+      expect(requests[1]).not.toContain("NEW_USER_QUESTION")
+      expect(requests[2]!.split("NEW_USER_QUESTION")).toHaveLength(2)
+      expect(result.parts.some((p) => p.type === "text" && p.text === "Second result delivered.")).toBe(true)
+      const saved = yield* markers
+      expect(saved).toHaveLength(1)
+      expect(saved[0]!.trigger).toMatchObject({
+        source: "deferred", limit: 400_000, context: 399_900, step: 400_000, tool_tokens: 0,
+      })
+      expect(saved[0]!.trigger!.count).toBe(400_000 + saved[0]!.trigger!.tail_tokens!)
+      expect(saved[0]!.queue_ms).toBeGreaterThanOrEqual(0)
+      expect(saved[0]!.reused_snapshot).toBe(!cold)
+    }),
+  )
+}
+
+it.instance("native preflight excludes earlier local results and provider-executed results in a multi-step reply", () =>
+  Effect.gen(function* () {
+    const { llm, id, send, markers } = yield* windowProbe()
+    const sessions = yield* Session.Service
+    const { assistant } = yield* seed(id, { finish: "stop" })
+    const owner = { sessionID: id, messageID: assistant.id }
+    const tokens = { ...assistant.tokens, context: 399_000, input: 399_000, output: 100, total: 399_100 }
+    for (const providerExecuted of [false, true]) {
+      yield* sessions.updatePart({ ...owner, id: PartID.ascending(), type: "step-start" })
+      yield* sessions.updatePart({
+        ...owner, id: PartID.ascending(), type: "tool", tool: "read", callID: providerExecuted ? "remote" : "local",
+        metadata: { providerExecuted },
+        state: {
+          status: "completed", input: {}, title: "read", metadata: {}, time: { start: 1, end: 2 },
+          output: "Already accounted for in the latest request. ".repeat(350),
+        },
+      })
+      yield* sessions.updatePart({
+        ...owner, id: PartID.ascending(), type: "step-finish", tokens, cost: 0,
+        reason: providerExecuted ? "stop" : "tool-calls",
+      })
+    }
+    yield* sessions.updateMessage({
+      ...assistant, time: { ...assistant.time, completed: Date.now() },
+      tokens: { ...tokens, total: 798_200, input: 798_000, output: 200 },
+    })
+    yield* llm.text("New reply.", { usage: { input: 399_200, output: 10 } })
+    yield* send("One more question")
+    const requests = yield* llm.inputs
+    expect(requests).toHaveLength(1)
+    expect(JSON.stringify(requests[0])).toContain("Already accounted for")
+    expect(yield* markers).toEqual([])
+  }),
+)
+
+it.instance("native provider context rejection still compacts immediately and retries", () =>
+  Effect.gen(function* () {
+    const { llm, send, markers } = yield* windowProbe()
+    yield* llm.error(400, { error: { code: "context_length_exceeded", message: "This model's maximum context length is 128000 tokens" } })
+    yield* llm.text("Recovered checkpoint.", { usage: { input: 5_000, output: 50 } })
+    yield* llm.text("Recovered answer.", { usage: { input: 6_000, output: 80 } })
+    const answer = yield* send("Recover after rejection")
+    expect(yield* llm.calls).toBe(3)
+    expect((yield* markers)[0]).toMatchObject({ overflow: true, trigger: { source: "overflow", limit: 400_000 } })
+    expect(answer.parts.some((part) => part.type === "text" && part.text === "Recovered answer.")).toBe(true)
+  }),
+)
+
+it.instance("native deferred compaction belongs to its marker, never the reserved queued user", () =>
+  Effect.gen(function* () {
+    const { llm, id, markers } = yield* windowProbe()
+    const prompt = yield* SessionPrompt.Service
+    const submit = (text: string, queued?: boolean) => prompt.prompt({
+      sessionID: id, agent: "build", model: ref, noReply: true, delivery: queued ? "queue" : undefined,
+      parts: [{ type: "text", text }],
+    })
+    yield* submit("First request")
+    const next = yield* submit("QUEUED_AT_LIMIT", true)
+    yield* llm.text("All done.", { usage: { input: 399_900, output: 100 } })
+    yield* llm.text("Prior task summary.", { usage: { input: 5_000, output: 50 } })
+    yield* llm.text("Answered the queued question.", { usage: { input: 6_000, output: 80 } })
+    const answer = yield* prompt.loop({ sessionID: id })
+    const sent = (yield* llm.inputs).map((body) => JSON.stringify(body))
+    expect(sent).toHaveLength(3)
+    expect(sent.map((item) => item.includes("QUEUED_AT_LIMIT"))).toEqual([false, false, true])
+    expect(answer.info.role === "assistant" && answer.info.parentID).toBe(next.info.id)
+    expect((yield* markers)[0]).toMatchObject({ trigger: { source: "deferred" }, native: true })
+    expect((yield* markers)[0]!.duration_ms).toBeDefined()
+    expect(userDelivery(yield* MessageV2.get({ sessionID: id, messageID: next.info.id }))).toBe("delivered")
+  }),
+)
+
+for (const [input, lines, source] of [
+  [399_900, 360, "provider"],
+  [399_000, 360, "preflight"],
+  [399_000, 4, undefined],
+] as const) {
+  it.instance(`native local tool results with ${input} input tokens and ${lines} lines`, () =>
+    Effect.gen(function* () {
+      const { dir, llm, send, markers } = yield* windowProbe()
+      const filePath = path.join(dir, "evidence.txt")
+      yield* writeText(filePath, Array.from({ length: lines }, (_, i) => `Evidence line ${i} with result for task ${i * 3}`).join("\n"))
+      yield* llm.push(reply().tool("read", { filePath }).usage({ input, output: 100 }).item())
+      if (source) yield* llm.text("History checkpoint.", { usage: { input: 5_000, output: 50 } })
+      yield* llm.text("Evidence received.", { usage: { input: 6_000, output: 80 } })
+      const answer = yield* send("Inspect the evidence.")
+      expect(answer.info.role === "assistant" && answer.info.time.firstText).toBeGreaterThan(0)
+      const receipt = answer.parts.find((part) => part.type === "step-finish")
+      if (source) expect(receipt?.preflight).toBeUndefined()
+      else {
+        expect(receipt?.preflight?.tool_tokens).toBeGreaterThan(0)
+        expect(receipt?.preflight?.projected).toBeLessThan(400_000)
+        expect(receipt?.preflight?.projected).toBe(receipt!.preflight!.context_plus_tail + 100 + receipt!.preflight!.tool_tokens)
+      }
+      const requests = (yield* llm.inputs).map((body) => JSON.stringify(body))
+      expect(requests).toHaveLength(source ? 3 : 2)
+      expect(requests.at(-1)!.split("Evidence line 0 ")).toHaveLength(2)
+      const saved = yield* markers
+      expect(saved).toHaveLength(source ? 1 : 0)
+      if (!source) return
+      expect(requests[1]).toContain("Summarize the supplied")
+      const trigger = saved[0]!.trigger!
+      expect(trigger).toMatchObject({ source, context: input, limit: 400_000 })
+      if (source === "provider") expect(trigger.count).toBe(400_000)
+      if (source === "preflight") {
+        expect(trigger.tool_tokens).toBeGreaterThan(1_000)
+        expect(trigger.count).toBe(input + 100 + trigger.tool_tokens! + trigger.tail_tokens!)
+      }
+    }),
+  )
+}
+
 it.instance("native preflight does not immediately compact its own continuation on a high cold estimate", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig((url) => ({
@@ -8487,9 +8678,11 @@ it.instance("projects one permission-scoped skill catalog into the system and th
   }),
 )
 
-const verificationTurn = Effect.fn("test.verificationTurn")(function* (options: { pass?: boolean; patch?: boolean } = {}) {
+const verificationTurn = Effect.fn("test.verificationTurn")(function* (
+  options: { pass?: boolean; patch?: boolean; atLimit?: boolean } = {},
+) {
   const { dir, llm } = yield* useServerConfig((url) => ({
-    ...providerCfg(url),
+    ...(options.atLimit ? windowConfig(url) : providerCfg(url)),
     ...(options.patch && { provider: patchProvider(url) }),
     snapshot: false,
     verification: {
@@ -8516,7 +8709,11 @@ const verificationTurn = Effect.fn("test.verificationTurn")(function* (options: 
   ].join("\n"))
   const filePath = path.join(dir, "a.ts")
   yield* llm.tool("write", { filePath, content: options.pass ? "export {}" : "export const x: number = false" })
-  yield* llm.text("wrote a")
+  if (options.atLimit) {
+    yield* windowHistory(chat.id)
+    yield* llm.text("wrote a", { usage: { input: 399_900, output: 100 } })
+    yield* llm.text("Previous history checkpoint.", { usage: { input: 5_000, output: 50 } })
+  } else yield* llm.text("wrote a")
   const task = yield* user(chat.id, "Write a")
   const run = Effect.gen(function* () {
     const prompt = yield* SessionPrompt.Service
@@ -8533,6 +8730,25 @@ const verificationTurn = Effect.fn("test.verificationTurn")(function* (options: 
   })
   return { filePath, llm, task, run }
 })
+
+it.instance("native compaction at delivery preserves one scoped verification repair", () =>
+  Effect.gen(function* () {
+    const { filePath, llm, task, run } = yield* verificationTurn({ atLimit: true })
+    yield* llm.tool("write", { filePath, content: "export {}" })
+    yield* llm.text("fixed")
+    const { runs, reports, inputs, result, exit } = yield* run
+    expect(runs).toBe("lint types types")
+    expect(exit.reason).toBe("completed")
+    expect(result.info).toMatchObject({ parentID: task.id })
+    expect(reports).toMatchObject([{ status: "passed" }])
+    expect(inputs).toHaveLength(5)
+    expect(JSON.stringify(inputs[2])).toContain("Summarize the supplied")
+    expect(JSON.stringify(inputs[3])).toContain("TS2322")
+    expect(JSON.stringify(inputs[3])).not.toContain("UNTRUSTED_OUTPUT")
+    expect(wireBody({ body: inputs[3] }).tools?.map((t) => t.function?.name)).toEqual(["edit", "write"])
+    expect(wireBody({ body: inputs[4] }).tools ?? []).toHaveLength(0)
+  }),
+)
 
 it.instance("ordinary turns repair once and recheck only the failed command", () =>
   Effect.gen(function* () {

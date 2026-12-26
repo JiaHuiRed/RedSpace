@@ -119,10 +119,8 @@ import * as XmlToolCall from "./xml-tool-call"
 import { NativeCompaction } from "@/config/native-compaction"
 import { isCompactionContinuation, withoutMessageReferences } from "./native-context"
 import * as NativeRuntime from "./native-context-runtime"
-import * as ContextCompaction from "./context-compaction"
+import * as NativePreflight from "./native-preflight"
 import { usable as usableContext } from "./overflow"
-import { estimateModelMessages } from "./image-tokens"
-import { Token } from "@/util/token"
 import { OutputLoss } from "./output-loss"
 
 // @ts-ignore
@@ -1649,6 +1647,7 @@ export const layer = Layer.effect(
       // 压缩任务在两次模型请求之间提交。按账本版本去重，不能只在请求前后比较版本：
       // 那样会漏掉自己的提交，把整条长任务锁在第一次尝试上。
       let nativeAttemptRevision: string | undefined
+      let preflightMarker: MessageID | undefined
       // 260729 Red 本轮起点的用户消息 + 已提醒过的消息 id。用来区分「开启本轮的那条」
       // 和「回合中途新到的」—— 只有后者才该提醒，且只提醒一次（详见下方注入处的注释）。
       // 260814 Red 起点改存消息本体：ID 48 位编码 795 天回绕后字典序失真（见 MessageV2.compareTime），
@@ -1677,6 +1676,7 @@ export const layer = Layer.effect(
       }
       const resetQueuedTurn = (messageID: MessageID) => {
         selectQueuedTurn(messageID)
+        preflightMarker = undefined
         eligible = undefined
         baby = undefined
         step = 0
@@ -1986,7 +1986,9 @@ export const layer = Layer.effect(
           const result = yield* processCompaction(
             {
               messages: msgs,
-              parentID: stepSettings.user.id,
+              // A reserved queue item can outrank the marker as the active user.
+              // The summary and metrics must still belong to the marker itself.
+              parentID: task.messageID,
               sessionID,
               auto: task.auto,
               overflow: task.overflow,
@@ -2490,7 +2492,18 @@ export const layer = Layer.effect(
             else if (current && item.digest === digest) goalNotices?.set(item.anchor, current)
           }
           const projection = { evictedMedia: mediaOptions && evicted, goalNotices }
-          const [env, mcpGuide, modelMsgs, companion, companionAgents] = yield* Effect.all([
+          // 本次预检刚压完的同一轮先取新窗口实报，避免固定前缀粗估触发第二次摘要。
+          // 新插话和其他轮次仍需独立预检。
+          const resumingCheckpoint = lastAssistant?.summary && !userReminderText && (
+            (lastAssistant.parentID === preflightMarker && lastUser.id === claimedUserID) ||
+            visibleMsgs.some((message) => message.info.id === lastUser.id && isCompactionContinuation(message))
+          )
+          const preflight = nativeSpec.enabled && !nativeAutoAttempted && !nativeFailed && !resumingCheckpoint &&
+            nativeConfig.compaction?.auto !== false
+          const anchor = preflight
+            ? NativePreflight.anchor(modelHistory, model, nativeBlocks?.at(-1)?.committedAt ?? 0)
+            : undefined
+          const [env, mcpGuide, projected, companion, companionAgents] = yield* Effect.all([
             pinnedSystem ? Effect.succeed(pinnedSystem.env) : sys.environment(model),
             // 260904 cc MCP 服务器自报的用途说明。跟 env/instructions/skills 一样按会话缓存：
             // 服务器是后台连接的（STARTUP_GRACE 之后陆续连上），不缓存的话同一会话里这段会
@@ -2502,7 +2515,7 @@ export const layer = Layer.effect(
               : coldPin
                 ? Effect.succeed(coldPin.mcpGuide)
                 : mcpGuideText(),
-            MessageV2.toModelMessagesEffect(modelHistory, model, projection),
+            MessageV2.projectModelMessages(modelHistory, model, projection, anchor?.id),
             cachedSystem && !refreshCompanion
               ? Effect.succeed(cachedSystem.companion)
               : personalChat
@@ -2571,6 +2584,7 @@ export const layer = Layer.effect(
           // 261007 Red tool-result 配对净化：steer 场景下单侧缓存拼接曾让同一批 tool-result
           // 复制发出（根因分析见 message-v2.ts 的 sanitizeToolResultPairing 注释）。净化放在
           // 缓存拼接之前，保证缓存里存的与实际发送一致，后续 slice 以净化后下标对齐。
+          const modelMsgs = projected.messages
           const sanitized = MessageV2.sanitizeToolResultPairing(modelMsgs)
           if (sanitized.droppedIds.length > 0)
             log.warn("tool-result pairing sanitized", {
@@ -2859,68 +2873,49 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               messages,
             })
           recordContext(outgoing)
-          // 261010 Red 上次自动压缩失败（最后一条 summary assistant 带 error）时不再自动触发：
-          // 失败通常是结构性原因（预算配错、窗口太小），重试只会反复堆失败任务；交还用户处置。
-          // 刚提交后没有新实报，固定前缀或受保护输入的粗估仍可能越线。纯续跑先取一次
-          // 新窗口实报，避免模型还没执行就再次预检；新到的用户输入仍走预检。
-          const resumingCheckpoint = lastAssistant?.summary && !userReminderText &&
-            visibleMsgs.some((message) => message.info.id === lastUser.id && isCompactionContinuation(message))
-          if (nativeSpec.enabled && !nativeAutoAttempted && !nativeFailed && !resumingCheckpoint &&
-            nativeConfig.compaction?.auto !== false) {
+          let comparison: MessageV2.StepFinishPart["preflight"]
+          if (preflight) {
             const budget = NativeCompaction.resolve(
               nativeConfig.compaction?.native,
               usableContext({ cfg: nativeConfig, model, outputTokenMax: flags.outputTokenMax }),
             )
-            // 261106 Red 实报锚点覆盖该 assistant 记录为止的输入（含记录内晚到补写的 parts），
-            // 其后的消息才另行估算——中断/无 usage 记录的 reasoning 由此进入预检，不再漏出。
-            // 记录内部不重新投影，保留 261013 的排除语义，避免对已实报区间重复计数。
-            // 决策见 docs/notes/implemented/bug-fix/2026-11-06-preflight-usage-boundary.md。
-            const lastReal = yield* sessions
-              .findMessage(
-                sessionID,
-                // 261013 Red 跳过本轮零用量占位，先取最新实报，再校验模型，不能跨换模借旧数值。
-                (m) => m.info.role === "assistant" && !m.info.summary && (m.info.tokens.context ?? 0) > 0,
-              )
-              .pipe(Effect.orDie)
-            // 261012 Red 收窄写在谓词外（Info union 在谓词内不做 discriminant 收窄）；
-            // 没有同模型实报时才退回粗估，不能被当前占位消息遮蔽。
-            const lastAssistant = Option.isSome(lastReal) ? lastReal.value : undefined
-            const lastCommit = ContextCompaction.lastCommittedAt(sessionID)
-            const lastRealTokens =
-              lastAssistant?.info.role === "assistant" &&
-              !lastAssistant.info.summary &&
-              lastAssistant.info.providerID === model.providerID &&
-              lastAssistant.info.modelID === model.id &&
-              lastAssistant.info.time.created >= lastCommit
-                ? (lastAssistant.info.tokens.context ?? 0)
-                : 0
-            const usageMessageIndex =
-              lastRealTokens > 0 && lastAssistant?.info.role === "assistant"
-                ? visibleMsgs.findIndex((m) => m.info.id === lastAssistant.info.id)
-                : -1
-            const unreported =
-              usageMessageIndex >= 0
-                ? yield* MessageV2.toModelMessagesEffect(modelHistory.slice(usageMessageIndex + 1), model, projection)
-                : undefined
-            const plannedTokens =
-              lastRealTokens > 0 && unreported
-                ? lastRealTokens + estimateModelMessages([...unreported, ...requestTail], model)
-                : estimateModelMessages(outgoing, model) +
-                  Token.estimate(system.join("\n")) +
-                  Token.estimate(JSON.stringify(offered))
-            if (plannedTokens >= budget.triggerTokens) {
-              // 261010 Red 在请求发出前处理新增输入/换小窗口，不等 provider 报溢出。
+            const trigger = NativePreflight.check({
+              anchor,
+              // Dropped whole messages invalidate positional boundaries, just as for the prefix pin.
+              covered: sanitized.messages.length === modelMsgs.length ? projected.covered : undefined,
+              messages: outgoing,
+              model,
+              system,
+              tools: offered,
+              limit: budget.triggerTokens,
+            })
+            if (trigger.count >= budget.triggerTokens) {
               nativeAttemptRevision = nativeRevision
               handle.message.finish = "context-preflight"
               handle.message.time.completed = Date.now()
               yield* sessions.updateMessage(handle.message)
-              yield* compaction.create({
+              const marker = yield* compaction.create({
                 sessionID,
                 agent: stepSettings.user.agent,
                 model: stepSettings.user.model,
                 auto: true,
+                trigger,
               })
+              // 压缩占位和摘要都未交付。追问与验证修复仍属于真实用户，沿用队列
+              // 领取后的选轮逻辑。插话可以接管，合成续答不获得额外修复权限。
+              if (attempt || trigger.source === "deferred") {
+                preflightMarker = marker.messageID
+                claimedUserID = lastUser.id
+                forceContinue = true
+              }
               return Turn.next("compaction")
+            }
+            if (trigger.tool_tokens && trigger.context && trigger.tail_tokens !== undefined) {
+              comparison = {
+                context_plus_tail: trigger.context + trigger.tail_tokens,
+                projected: trigger.count,
+                tool_tokens: trigger.tool_tokens,
+              }
             }
           }
           const result = yield* handle.process(
@@ -2980,6 +2975,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                   return messages
                 })
               : undefined,
+            comparison,
           )
           if (handle.stoppedByPermission) yield* state.markStopped(sessionID)
           // 260710 Red 注入后清空，下一轮只在 loopTracker 再次触发时才重新设置
@@ -3093,8 +3089,9 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           ) eligible = handle.message.id
 
           // 260710 Red 跨 step loop recovery：检查本轮文本输出是否与前几轮高度相似
+          const responseParts = MessageV2.parts(handle.message.id)
           {
-            const textParts = MessageV2.parts(handle.message.id).filter(
+            const textParts = responseParts.filter(
               (p): p is MessageV2.TextPart => p.type === "text",
             )
             const fullText = textParts.map((p) => p.text).join("\n")
@@ -3186,13 +3183,24 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             result === "compact" && nativeSpec.enabled && !nativeAutoAttempted && !nativeFailed &&
             NativeRuntime.revision(sessionID) === nativeRevision
           ) {
+            // 先让既有交付判定处理排队、验证与修复。后续真实请求还会经过预检。
+            // 没有可供重建的实报时保留原来的立即压缩路径。
+            if (
+              handle.compactionTrigger?.source === "provider" && (handle.compactionTrigger.context ?? 0) > 0 &&
+              Turn.completed(handle.message) &&
+              handle.message.parentID === lastUser.id && !forceContinue && !loopRecoveryPrompt &&
+              exhaustedTools !== handle.message.id &&
+              responseParts.some((part) => part.type === "text" && !part.synthetic && !part.ignored && part.text.trim()) &&
+              !responseParts.some((part) => part.type === "tool" && !part.metadata?.providerExecuted)
+            ) return Turn.next("response")
             nativeAttemptRevision = nativeRevision
             yield* compaction.create({
               sessionID,
               agent: stepSettings.user.agent,
               model: stepSettings.user.model,
               auto: true,
-              overflow: !handle.message.finish,
+              overflow: handle.compactionTrigger?.source === "overflow" || !handle.message.finish,
+              trigger: handle.compactionTrigger,
             })
           }
           if (result === "compact" && !nativeSpec.enabled) {
