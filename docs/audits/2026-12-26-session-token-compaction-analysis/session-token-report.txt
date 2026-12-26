@@ -1,0 +1,230 @@
+样本上限: 1798254309426
+时间范围: 2026/12/10 10:21:49 ~ 2026/12/26 11:05:09
+最近 150 个 session: 主会话 104, 子代理 46
+step-finish 明细行: 16934, compaction 事件: 33
+
+=== 逐会话明细（按创建时间倒序）===
+#  | 主/子 | steps | comp | 首次压缩前累计total | 首次压缩tokens_before | 会话累计total | 表合计 | 峰值上下文
+ 1 | 主    |    68 |    0 |                   - |                     - |         7.40M |   7.40M |     175.6k | diff=0 | ses_ffe5d4fb0cfcdffefBAtEez0GZjkLh
+ 2 | 子    |     5 |    0 |                   - |                     - |         0.11M |   0.11M |      25.5k | diff=0 | ses_ffe5d4ff69b66ffenR0qiP0Rda6PH8
+ 3 | 子    |     9 |    0 |                   - |                     - |         0.36M |   0.36M |      48.8k | diff=0 | ses_ffe5d4ff97780ffe1tq7RjXDxNY8A6
+ 4 | 子    |    13 |    0 |                   - |                     - |         0.56M |   0.56M |      53.5k | diff=0 | ses_ffe5d4ff9fe17ffeSugIAjL93wfIR1
+ 5 | 子    |    11 |    0 |                   - |                     - |         0.34M |   0.34M |      36.1k | diff=0 | ses_ffe5d4ffa5e50ffeXhi9ovSaa9H3f3
+ 6 | 主    |   625 |    3 |            34435.6k |                275.1k |       148.99M | 148.99M |     400.9k | diff=0 | ses_ffe5d501a8076ffebCTzrhePi6Fs4d
+ 7 | 主    |   176 |    0 |                   - |                     - |        36.91M |  36.91M |     375.6k | diff=0 | ses_ffe5d503fb045ffeVhID0G6sl6JXzJ
+ 8 | 主    |    27 |    0 |                   - |                     - |         1.14M |   1.14M |      60.4k | diff=0 | ses_ffe5d505337a0ffe3waZseUe1b7I2y
+ 9 | 子    |     1 |    0 |                   - |                     - |         0.02M |   0.02M |      15.8k | diff=0 | ses_ffe5d53c853f3ffeLKtjYEemeU6bJy
+10 | 子    |     1 |    0 |                   - |                     - |         0.02M |   0.02M |      15.9k | diff=0 | ses_ffe5d53c853f7ffeslQNJ7It6T2Gk4
+11 | 子    |     1 |    0 |                   - |                     - |         0.02M |   0.02M |      15.8k | diff=0 | ses_ffe5d53c9a4afffe7dFPgTv2ip0GS6
+12 | 子    |     2 |    0 |                   - |                     - |         0.04M |   0.04M |      19.6k | diff=0 | ses_ffe5d53cc38a8ffe2ZFrxS0Oo9n0sX
+13 | 子    |     2 |    0 |                   - |                     - |         0.04M |   0.04M |      19.4k | diff=0 | ses_ffe5d53cc38abffeProSxSCekUnsu4
+14 | 主    |   242 |    0 |                   - |                     - |        37.01M |  37.01M |     245.9k | diff=0 | ses_ffe5d53ece4abffeGIdFaI7vZr3zfG
+15 | 主    |   101 |    0 |                   - |                     - |        12.64M |  12.64M |     222.3k | diff=0 | ses_ffe5d540579a8ffexj7LXIFiAZDxoO
+16 | 主    |   218 |    0 |                   - |                     - |        33.32M |  33.32M |     256.6k | diff=0 | ses_ffe5d5432d103ffegXAyZlD8jmswFU
+17 | 主    |   320 |    0 |                   - |                     - |        64.42M |  64.42M |     347.2k | diff=0 | ses_ffe5d54f8ffe5ffejFjNvxEI3mXVAM
+18 | 主    |   120 |    0 |                   - |                     - |        14.61M |  14.61M |     194.8k | diff=0 | ses_ffe5d5503def1ffe4oxbrptnFY6lXL
+19 | 主    |    60 |    0 |                   - |                     - |         4.66M |   4.66M |     103.3k | diff=0 | ses_ffe5d550cbad3ffe3UUAi8d389zcSJ
+20 | 主    |    82 |    0 |                   - |                     - |         9.11M |   9.11M |     174.3k | diff=0 | ses_ffe5d58fbb89bffeYtMERJWbKZ1ewK
+21 | 主    |    70 |    0 |                   - |                     - |         7.40M |   7.40M |     163.3k | diff=0 | ses_ffe5d592a4999ffeOeR4iwbQY5Q8h3
+22 | 主    |   135 |    0 |                   - |                     - |        20.47M |  20.47M |     252.3k | diff=0 | ses_ffe5d59cd733bffeZpyvdjNv7cz4Fb
+23 | 主    |   244 |    1 |            39630.3k |                308.8k |        50.65M |  50.65M |     397.7k | diff=0 | ses_ffe5d5a1670ecffeIi5iBRvWAVd7c6
+24 | 主    |   188 |    0 |                   - |                     - |        38.81M |  38.81M |     340.2k | diff=0 | ses_ffe5d5a648b31ffehGpj76V3Wk57ZN
+25 | 子    |    26 |    0 |                   - |                     - |         1.09M |   1.09M |      88.5k | diff=0 | ses_ffe5d5de76bc4ffeMqQoSs2Jxxn9i4
+26 | 子    |     9 |    0 |                   - |                     - |         0.22M |   0.22M |      30.1k | diff=0 | ses_ffe5d5df0a9acffeLsaplA0zwGc9aN
+27 | 子    |    31 |    0 |                   - |                     - |         2.89M |   2.89M |     154.3k | diff=0 | ses_ffe5d5df0a9aeffeHAdKSlT7JfXHoh
+28 | 子    |    23 |    0 |                   - |                     - |         0.78M |   0.78M |      43.5k | diff=0 | ses_ffe5d5df952beffeLJnZmZ6PaM0Y85
+29 | 子    |    29 |    0 |                   - |                     - |         1.18M |   1.18M |      54.7k | diff=0 | ses_ffe5d5df952c7ffeLFt024plVl2PVt
+30 | 主    |   124 |    0 |                   - |                     - |        20.26M |  20.26M |     271.0k | diff=0 | ses_ffe5d5dfa6908ffeVERyGHPIk4xr9O
+31 | 主    |    92 |    0 |                   - |                     - |        10.24M |  10.24M |     172.2k | diff=0 | ses_ffe5d5e16d50effeznwzded3qJStqS
+32 | 主    |    99 |    0 |                   - |                     - |        11.71M |  11.71M |     192.5k | diff=0 | ses_ffe5d5e49d762ffe0wzdAxoxAT6LjH
+33 | 主    |   165 |    0 |                   - |                     - |        28.03M |  28.03M |     267.2k | diff=0 | ses_ffe5d5e4daf9bffe7d7iKJ0i85ditk
+34 | 主    |    70 |    0 |                   - |                     - |         3.98M |   3.98M |      90.2k | diff=0 | ses_ffe5d5ea60322ffeME4cNQu5wckUW7
+35 | 主    |   166 |    1 |            24418.6k |                293.1k |        36.77M |  36.77M |     400.8k | diff=0 | ses_ffe5d5ee66d30ffeFnQBkC4xiTnGOr
+36 | 主    |    99 |    0 |                   - |                     - |        15.08M |  15.08M |     246.9k | diff=0 | ses_ffe5d5f339efcffejD0VkmbsNs07cZ
+37 | 主    |   219 |    1 |            32872.5k |                345.5k |        49.36M |  49.36M |     400.2k | diff=0 | ses_ffe5d5f43ef28ffea8o5CkhrbdcT9h
+38 | 主    |    57 |    0 |                   - |                     - |         6.65M |   6.65M |     185.8k | diff=0 | ses_ffe5d5f9a44a0ffezltcOhawNJPMnH
+39 | 主    |   152 |    0 |                   - |                     - |        37.96M |  37.96M |     381.5k | diff=0 | ses_ffe5d63609af6ffeq32h5wIHek0GiF
+40 | 主    |    13 |    0 |                   - |                     - |         0.57M |   0.57M |      58.6k | diff=0 | ses_ffe5d637299f6ffelaiVkcAlNRyfpc
+41 | 主    |   266 |    1 |            51435.6k |                281.8k |        57.96M |  57.96M |     398.8k | diff=0 | ses_ffe5d63949a64ffeNcsYv53SBVffp6
+42 | 主    |    47 |    0 |                   - |                     - |         2.35M |   2.35M |      76.3k | diff=0 | ses_ffe5d63c694f0ffeSVPTOgeZBMoLVE
+43 | 主    |   173 |    0 |                   - |                     - |        34.29M |  34.29M |     323.9k | diff=0 | ses_ffe5d641ab609ffe7uuaGOdGqlA0Tn
+44 | 主    |    79 |    0 |                   - |                     - |        11.18M |  11.18M |     200.3k | diff=0 | ses_ffe5d6456378affe6HL5fHqw9azMOR
+45 | 主    |   256 |    1 |            35257.0k |                289.8k |        52.48M |  52.48M |     399.3k | diff=0 | ses_ffe5d64b5e6c4ffe1ZfKb1FvuAbOXR
+46 | 主    |   192 |    0 |                   - |                     - |        43.08M |  43.08M |     374.4k | diff=0 | ses_ffe5d64cda929ffeYF0Ze1x3w1ROzY
+47 | 主    |    40 |    0 |                   - |                     - |         2.18M |   2.18M |      92.8k | diff=0 | ses_ffe5d64e10ffdffe1gEgBwV0X4ELIo
+48 | 主    |    80 |    0 |                   - |                     - |         9.16M |   9.16M |     166.8k | diff=0 | ses_ffe5d68bb4f3effeB6zjQun3Cuf6VE
+49 | 主    |    61 |    0 |                   - |                     - |        12.25M |  12.25M |     310.8k | diff=0 | ses_ffe5d68c2e6c2ffe9LXwb17tWH23y6
+50 | 主    |    81 |    0 |                   - |                     - |        13.48M |  13.48M |     254.6k | diff=0 | ses_ffe5d68dd4513ffeo94tRohgs6rv1x
+51 | 主    |    11 |    0 |                   - |                     - |         0.52M |   0.52M |      61.5k | diff=0 | ses_ffe5d68eaa030ffeqv24YCK4u3la5r
+52 | 主    |    86 |    0 |                   - |                     - |        11.46M |  11.46M |     200.2k | diff=0 | ses_ffe5d69085156ffezOuymzLB5qfjCh
+53 | 主    |    63 |    0 |                   - |                     - |         8.16M |   8.16M |     190.0k | diff=0 | ses_ffe5d692abdd8ffen1Wmd1rSpIhGff
+54 | 主    |     7 |    0 |                   - |                     - |         0.29M |   0.29M |      54.4k | diff=0 | ses_ffe5d6938a974ffedsp5sI7GAAajSC
+55 | 主    |   389 |    1 |            50059.7k |                207.5k |        80.65M |  80.65M |     351.6k | diff=0 | ses_ffe5d6950eb48ffeZnuoKEzuSU4Aw9
+56 | 主    |   110 |    0 |                   - |                     - |        23.42M |  23.42M |     295.9k | diff=0 | ses_ffe5d69a0076cffeu5vuRPxy0ghAhW
+57 | 主    |   185 |    1 |            38833.8k |                254.6k |        40.93M |  40.93M |     412.3k | diff=0 | ses_ffe5d69ad51c8ffeaEdXAEgZMLOtHa
+58 | 主    |    51 |    0 |                   - |                     - |         2.80M |   2.80M |      89.1k | diff=0 | ses_ffe5d69cf29c3ffe3KvMjGqAvUbRj5
+59 | 主    |   126 |    0 |                   - |                     - |        23.16M |  23.16M |     269.2k | diff=0 | ses_ffe5d72ad37e7ffedAPW91tuxMfvSg
+60 | 主    |   181 |    1 |            38385.2k |                270.2k |        41.32M |  41.32M |     399.3k | diff=0 | ses_ffe5d7344bc35ffed3ALXPQ3mpVgo2
+61 | 主    |   117 |    0 |                   - |                     - |        19.42M |  19.42M |     289.9k | diff=0 | ses_ffe5d734a27e5ffeLkkP8jRO0QEaNx
+62 | 主    |   125 |    0 |                   - |                     - |        16.99M |  16.99M |     209.5k | diff=0 | ses_ffe5d73b84974ffeyKOyKRtIs7I8qh
+63 | 主    |   425 |    2 |            33851.9k |                297.2k |       105.41M | 105.41M |     399.7k | diff=0 | ses_ffe5d73d05f5dffeZdz7S144R4Oh6M
+64 | 主    |   116 |    0 |                   - |                     - |        25.90M |  25.90M |     334.9k | diff=0 | ses_ffe5d73d2b819ffeiedoAPcEA6YYb4
+65 | 主    |   121 |    0 |                   - |                     - |        23.23M |  23.23M |     292.3k | diff=0 | ses_ffe5d7419e82affeZHqunpVC9ihAZD
+66 | 子    |    15 |    0 |                   - |                     - |         0.67M |   0.67M |      55.7k | diff=0 | ses_ffe5d77c3b150ffeUpmm5RTj3qy8DT
+67 | 子    |    28 |    0 |                   - |                     - |         2.21M |   2.21M |     108.3k | diff=0 | ses_ffe5d77c3b160ffeYwfd97Y1lddMeT
+68 | 子    |    33 |    0 |                   - |                     - |         2.68M |   2.68M |     108.4k | diff=0 | ses_ffe5d77c3b179ffesbEVoqgOwrWr0v
+69 | 主    |    59 |    0 |                   - |                     - |         5.39M |   5.39M |     151.3k | diff=0 | ses_ffe5d77d03f7dffebWuBYOnYrRaW6l
+70 | 主    |   137 |    0 |                   - |                     - |        16.00M |  16.00M |     202.0k | diff=0 | ses_ffe5d77e3d4c0ffenwSR24wz1eTwHZ
+71 | 主    |    57 |    0 |                   - |                     - |         4.85M |   4.85M |     118.2k | diff=0 | ses_ffe5d781398d4ffeHpZKmUctUYVqLF
+72 | 主    |   110 |    0 |                   - |                     - |        19.33M |  19.33M |     268.9k | diff=0 | ses_ffe5d78b1019fffeEjjbktcfNk4fsh
+73 | 主    |   168 |    1 |            35951.5k |                248.6k |        36.64M |  36.64M |     400.4k | diff=0 | ses_ffe5d78b1c95effeQtdrpD2IGV3Ds3
+74 | 主    |   523 |    3 |            47227.1k |                298.9k |       132.85M | 132.85M |     402.5k | diff=0 | ses_ffe5d78d0a03bffeZjVUxr3mDaVM3w
+75 | 主    |   118 |    0 |                   - |                     - |        16.11M |  16.11M |     244.0k | diff=0 | ses_ffe5d78fa391cffepsysbvfyk3azWe
+76 | 主    |    34 |    0 |                   - |                     - |         1.75M |   1.75M |      74.8k | diff=0 | ses_ffe5d790caaffffeC5KfdKKwaP7f70
+77 | 主    |   179 |    0 |                   - |                     - |        35.82M |  35.82M |     313.3k | diff=0 | ses_ffe5d793a4edbffep1QCwvj3o95qKw
+78 | 主    |    58 |    0 |                   - |                     - |         4.05M |   4.05M |      93.1k | diff=0 | ses_ffe5d7d119f81ffexzWWJr868lqS32
+79 | 主    |   433 |    2 |            32058.7k |                279.0k |       106.67M | 106.67M |     403.5k | diff=0 | ses_ffe5d7d527c5effezt3qO99mOrs0WJ
+80 | 主    |   130 |    0 |                   - |                     - |        19.09M |  19.09M |     248.4k | diff=0 | ses_ffe5d7d5fbc0effeBC3ZESWmnLDT8X
+81 | 主    |   219 |    0 |                   - |                     - |        49.77M |  49.77M |     394.6k | diff=0 | ses_ffe5d7dcc2005ffes2tk9B58bu05MH
+82 | 子    |    12 |    0 |                   - |                     - |         0.73M |   0.73M |      87.1k | diff=0 | ses_ffe5d7dd6ffabffeHfNAg850G9ahFT
+83 | 子    |    10 |    0 |                   - |                     - |         0.46M |   0.46M |      72.5k | diff=0 | ses_ffe5d7dd6ffb0ffeB7MskILKkXBmVH
+84 | 子    |     9 |    0 |                   - |                     - |         0.37M |   0.37M |      59.2k | diff=0 | ses_ffe5d7dd6ffb5ffe6IsqMj75iSDsab
+85 | 子    |    11 |    0 |                   - |                     - |         0.53M |   0.53M |      76.4k | diff=0 | ses_ffe5d7dd6ffbdffelWxuNjTQ7YCGBN
+86 | 主    |    73 |    0 |                   - |                     - |        10.38M |  10.38M |     208.1k | diff=0 | ses_ffe5d7ddad5e7ffeujmmokqYGe1Ay7
+87 | 主    |   290 |    2 |            35289.6k |                307.4k |        71.83M |  71.83M |     400.3k | diff=0 | ses_ffe5d7e045adeffek3t4PNJeXjirUD
+88 | 子    |    11 |    0 |                   - |                     - |         0.62M |   0.62M |      88.0k | diff=0 | ses_ffe5d7e0886d0ffeTMA16NMz5pRlhP
+89 | 子    |    12 |    0 |                   - |                     - |         0.54M |   0.54M |      70.9k | diff=0 | ses_ffe5d7e0886d5ffeGnDh586Y0OxsSa
+90 | 子    |    19 |    0 |                   - |                     - |         0.90M |   0.90M |      73.2k | diff=0 | ses_ffe5d7e144f06ffeLnUCkDBRVVU5Zo
+91 | 子    |    22 |    0 |                   - |                     - |         1.48M |   1.48M |      91.3k | diff=0 | ses_ffe5d7e144f0dffeGHT0LI24URy4YX
+92 | 子    |     8 |    0 |                   - |                     - |         0.62M |   0.62M |     129.8k | diff=0 | ses_ffe5d7e298dd2ffeMMYzLIeJ5OnBWH
+93 | 子    |    11 |    0 |                   - |                     - |         0.55M |   0.55M |      78.2k | diff=0 | ses_ffe5d7e298dd7ffeaKjcY21QLOgyat
+94 | 主    |   191 |    0 |                   - |                     - |        47.57M |  47.57M |     390.6k | diff=0 | ses_ffe5d7e2acb4affeJpSKPD1In7PFiI
+95 | 主    |   175 |    1 |            41619.6k |                268.1k |        42.26M |  42.26M |     402.6k | diff=0 | ses_ffe5d7e618af8ffehVOHq1oUf5PSTV
+96 | 主    |   113 |    0 |                   - |                     - |        12.69M |  12.69M |     196.4k | diff=0 | ses_ffe5d7e833448ffekPKJxkrXa8Mv8g
+97 | 主    |    43 |    0 |                   - |                     - |         2.73M |   2.73M |      86.8k | diff=0 | ses_ffe5d81ef32fcffekCHWMI3rvMKT3D
+98 | 子    |    45 |    0 |                   - |                     - |         3.53M |   3.53M |     111.1k | diff=0 | ses_ffe5d821ea1dfffeJUj5lo2GUS0w5g
+99 | 子    |     7 |    0 |                   - |                     - |         0.30M |   0.30M |      96.9k | diff=0 | ses_ffe5d8220017fffe03348fcD4n6c74
+100 | 子    |    20 |    0 |                   - |                     - |         1.73M |   1.73M |     120.0k | diff=0 | ses_ffe5d82200196ffeLjTcOWTBfmtGah
+101 | 主    |   111 |    0 |                   - |                     - |        15.59M |  15.59M |     210.2k | diff=0 | ses_ffe5d82296074ffec0x5nSnqAR8Cgt
+102 | 主    |    21 |    0 |                   - |                     - |         1.05M |   1.05M |      62.5k | diff=0 | ses_ffe5d823076c9ffeDtYZc05jod5cae
+103 | 主    |   319 |    1 |            65719.2k |                280.5k |        67.11M |  67.11M |     400.8k | diff=0 | ses_ffe5d824373f9ffeLBjrwuasuwBbDV
+104 | 主    |   227 |    1 |            50400.3k |                265.4k |        52.76M |  52.76M |     400.1k | diff=0 | ses_ffe5d82b54a5dffeT59s1OSFuDOTjg
+105 | 主    |   157 |    0 |                   - |                     - |        36.27M |  36.27M |     384.6k | diff=0 | ses_ffe5d833f5f90ffeGo1Ql2ZhRGjJe7
+106 | 主    |   302 |    1 |            52050.8k |                272.9k |        65.14M |  65.14M |     398.2k | diff=0 | ses_ffe5d8355b390ffeaW4mI3pf7AXpDz
+107 | 主    |    77 |    0 |                   - |                     - |         4.13M |   4.13M |      68.9k | diff=0 | ses_ffe5d83910a05ffe5blJid62Q3Qwgu
+108 | 主    |   322 |    2 |            40058.4k |                310.3k |        70.64M |  70.64M |     401.1k | diff=0 | ses_ffe5d83b8ee1cffeIS8Ne7tm1RtuDa
+109 | 主    |   231 |    0 |                   - |                     - |        47.62M |  47.62M |     395.9k | diff=0 | ses_ffe5d83b97fbeffeZoyfO2hHD4dzDo
+110 | 主    |    37 |    0 |                   - |                     - |         2.15M |   2.15M |      91.2k | diff=0 | ses_ffe5d8760f565ffe1CQ6YKvcWFGMem
+111 | 主    |   212 |    1 |            27428.9k |                293.9k |        43.07M |  43.07M |     398.8k | diff=0 | ses_ffe5d87a4ceebffe1eoiNEnVnZCbEu
+112 | 主    |   152 |    0 |                   - |                     - |        18.93M |  18.93M |     221.3k | diff=0 | ses_ffe5d886d2693ffeEZieXjORyTdeYW
+113 | 主    |   177 |    1 |            36500.3k |                266.3k |        37.84M |  37.84M |     400.4k | diff=0 | ses_ffe5d88e2d476ffeQWWYdbxikYK2uM
+114 | 主    |   254 |    0 |                   - |                     - |        43.52M |  43.52M |     310.1k | diff=0 | ses_ffe5d8cb42a5effestzKRvtLWJxhT5
+115 | 主    |    12 |    0 |                   - |                     - |         0.54M |   0.54M |      64.7k | diff=0 | ses_ffe5d8d024f9effeNbzBN8ckOGLXzm
+116 | 主    |   247 |    0 |                   - |                     - |        29.82M |  29.82M |     217.9k | diff=0 | ses_ffe5d8d2db599ffehsvd2tfyW5zo2l
+117 | 主    |    99 |    0 |                   - |                     - |         8.94M |   8.94M |     144.3k | diff=0 | ses_ffe5d8d50ee8affeK1zMos4vW47Hs5
+118 | 主    |    15 |    0 |                   - |                     - |         1.01M |   1.01M |      84.4k | diff=0 | ses_ffe5d8d5b2a02ffePJffBGRgLlmML1
+119 | 主    |     0 |    0 |                   - |                     - |         0.00M |   0.00M |       0.0k | diff=0 | ses_ffe5d8d615ed4ffeYMuDQ1BRs9gSbC
+120 | 主    |   390 |    0 |                   - |                     - |        81.30M |  81.30M |     375.3k | diff=0 | ses_ffe5d8dd93de0ffez1XtpRsDm78joG
+121 | 主    |    52 |    0 |                   - |                     - |         3.92M |   3.92M |      97.6k | diff=0 | ses_ffe5d9bc66e3affeockzAwtrsIvs5K
+122 | 主    |   164 |    0 |                   - |                     - |        20.33M |  20.33M |     192.8k | diff=0 | ses_ffe5d9be2ce28ffeQsUaO3y4MZIYjF
+123 | 主    |    35 |    0 |                   - |                     - |         1.66M |   1.66M |      60.7k | diff=0 | ses_ffe5d9bf0dadcffem2tAH0R7wJTgQ2
+124 | 子    |     9 |    0 |                   - |                     - |         0.29M |   0.29M |      51.0k | diff=0 | ses_ffe5d9c0e57e0ffePRsMNW2Bz5bF2m
+125 | 子    |     9 |    0 |                   - |                     - |         0.27M |   0.27M |      45.8k | diff=0 | ses_ffe5d9c0e57e5ffexRMhjCRqv8cf2v
+126 | 子    |    15 |    0 |                   - |                     - |         0.36M |   0.36M |      34.0k | diff=0 | ses_ffe5d9c1842e8ffetr6fPiuylibLUr
+127 | 子    |    14 |    0 |                   - |                     - |         0.40M |   0.40M |      42.2k | diff=0 | ses_ffe5d9c1842f1ffeLvR6V7N2zhBz8W
+128 | 子    |    85 |    0 |                   - |                     - |         9.63M |   9.63M |     176.5k | diff=0 | ses_ffe5d9c2fd1a0ffeOVLI1BIwiW0ijJ
+129 | 子    |    11 |    0 |                   - |                     - |         0.35M |   0.35M |      50.0k | diff=0 | ses_ffe5d9c320f79ffeKRSRKLuRPE7XeA
+130 | 子    |     9 |    0 |                   - |                     - |         0.23M |   0.23M |      41.5k | diff=0 | ses_ffe5d9c320f80ffelu12nQWLySx5gt
+131 | 子    |     8 |    0 |                   - |                     - |         0.26M |   0.26M |      46.9k | diff=0 | ses_ffe5d9c3a4bf5ffe42eOXKqg1GGf01
+132 | 子    |     8 |    0 |                   - |                     - |         0.16M |   0.16M |      29.1k | diff=0 | ses_ffe5d9c3b1953ffeZGt7aa6FILC99a
+133 | 子    |    45 |    0 |                   - |                     - |         3.51M |   3.51M |     118.9k | diff=0 | ses_ffe5d9c46646bffeAem1AuJZeRAkvP
+134 | 子    |     7 |    0 |                   - |                     - |         0.16M |   0.16M |      38.5k | diff=0 | ses_ffe5d9c4813d6ffeYBjdpGSbvF06Lp
+135 | 子    |     6 |    0 |                   - |                     - |         0.14M |   0.14M |      32.3k | diff=0 | ses_ffe5d9c4813ddffepMv5mk9w1b2txR
+136 | 子    |     9 |    0 |                   - |                     - |         0.26M |   0.26M |      45.5k | diff=0 | ses_ffe5d9c4813e3ffenlmSfacZgXuUy1
+137 | 主    |   333 |    1 |            44347.6k |                557.1k |        79.52M |  79.52M |     557.1k | diff=0 | ses_ffe5d9c48c7ecffeAdrIFQvcnmZaOr
+138 | 主    |    41 |    0 |                   - |                     - |         2.17M |   2.17M |      76.6k | diff=0 | ses_ffe5d9c60af00ffeZfH3d7C20Qh12x
+139 | 主    |   210 |    0 |                   - |                     - |        32.87M |  32.87M |     261.3k | diff=0 | ses_ffe5d9ca29d85ffewjeAxstgyR4ivN
+140 | 主    |    30 |    0 |                   - |                     - |         1.85M |   1.85M |      84.0k | diff=0 | ses_ffe5d9cc5c5c8ffeaxEz38esBGTHqg
+141 | 主    |   121 |    0 |                   - |                     - |        13.70M |  13.70M |     185.7k | diff=0 | ses_ffe5d9ce0fce9ffeWOy6zeVCIpFTm1
+142 | 主    |    59 |    0 |                   - |                     - |         3.68M |   3.68M |      92.8k | diff=0 | ses_ffe5d9d00f58dffemOFa1BZnvIgsbq
+143 | 主    |   558 |    1 |           101642.0k |                265.1k |       121.65M | 121.65M |     399.6k | diff=0 | ses_ffe5d9d66392bffeijXw24S017V820
+144 | 子    |     3 |    0 |                   - |                     - |         0.07M |   0.07M |      27.8k | diff=0 | ses_ffe5da146559dffeISdHsv3tYlkb47
+145 | 子    |     5 |    0 |                   - |                     - |         0.12M |   0.12M |      27.2k | diff=0 | ses_ffe5da14655aaffeego7l9WgThFWjJ
+146 | 主    |   232 |    0 |                   - |                     - |        37.82M |  37.82M |     284.4k | diff=0 | ses_ffe5da14717caffeNHUHEAo7L2g1Z5
+147 | 主    |     4 |    0 |                   - |                     - |         0.13M |   0.13M |      34.1k | diff=0 | ses_ffe5da14846f4ffeLx3c6agbpfQ6MB
+148 | 主    |   248 |    2 |            42689.2k |                931.6k |        53.22M |  53.22M |     931.6k | diff=0 | ses_ffe5da170d78bffedMhDTziYHlvIKw
+149 | 主    |   301 |    0 |                   - |                     - |        72.52M |  72.52M |     364.7k | diff=0 | ses_ffe5da1fc4dc4ffeIi831dMQuL8Mb1
+150 | 子    |    75 |    0 |                   - |                     - |         8.64M |   8.64M |     168.7k | diff=0 | ses_ffe5da23e3c10ffeF5Ps856M9JtEkM
+
+=== 全部最近150 (n=150) ===
+有压缩会话: 24/150, 压缩事件: 33 (auto 26, native 33, overflow 0)
+  首次压缩前累计 total token: n=24 均值=43.01M 中位=39.23M p10=32.30M p25=35.05M p75=47.94M p90=51.87M min=24.42M max=101.64M
+  首次压缩 tokens_before(窗口上下文): n=24 均值=319.5k 中位=281.2k p10=257.8k p25=267.7k p75=301.1k p90=334.9k min=207.5k max=931.6k
+  每次压缩触发 tokens_before(窗口上下文): n=33 均值=316.0k 中位=289.8k p10=256.7k p25=270.2k p75=307.4k p90=340.2k min=207.5k max=931.6k
+  压缩后 tokens_after(窗口上下文): n=33 均值=106.4k 中位=76.7k p10=65.9k p25=70.5k p75=100.2k p90=139.5k min=53.3k max=419.5k
+  相邻压缩间隔累计 total token: n=9 均值=30.94M 中位=27.12M p10=19.39M p25=26.25M p75=45.44M p90=47.31M min=0.26M max=49.73M
+  相邻压缩 tokens_before 增量(from after): n=9 均值=179.8k 中位=188.0k p10=136.3k p25=173.1k p75=218.3k p90=230.7k min=0.1k max=245.5k
+  会话累计 total token: n=150 均值=20.86M 中位=8.79M p10=0.25M p25=0.69M p75=36.16M p90=53.69M min=0.00M max=148.99M
+  会话峰值上下文 token: n=150 均值=196.7k 中位=173.2k p10=38.2k p25=71.3k p75=312.7k p90=399.7k min=0.0k max=931.6k
+  合计 total=3,128,862,458 (3128.86M), 其中 cache.read=3048.08M (97.4%), 总输出+推理=12.56M
+  分档: <100k=7  100k-500k=21  500k-1M=13  1M-5M=28  5M-10M=10  10M-50M=52  >=50M=19
+  压缩次数分布: 0次=126会话  1次=17会话  2次=5会话  3次=2会话
+
+=== 仅主会话(parent_id NULL) (n=104) ===
+有压缩会话: 24/104, 压缩事件: 33 (auto 26, native 33, overflow 0)
+  首次压缩前累计 total token: n=24 均值=43.01M 中位=39.23M p10=32.30M p25=35.05M p75=47.94M p90=51.87M min=24.42M max=101.64M
+  首次压缩 tokens_before(窗口上下文): n=24 均值=319.5k 中位=281.2k p10=257.8k p25=267.7k p75=301.1k p90=334.9k min=207.5k max=931.6k
+  每次压缩触发 tokens_before(窗口上下文): n=33 均值=316.0k 中位=289.8k p10=256.7k p25=270.2k p75=307.4k p90=340.2k min=207.5k max=931.6k
+  压缩后 tokens_after(窗口上下文): n=33 均值=106.4k 中位=76.7k p10=65.9k p25=70.5k p75=100.2k p90=139.5k min=53.3k max=419.5k
+  相邻压缩间隔累计 total token: n=9 均值=30.94M 中位=27.12M p10=19.39M p25=26.25M p75=45.44M p90=47.31M min=0.26M max=49.73M
+  相邻压缩 tokens_before 增量(from after): n=9 均值=179.8k 中位=188.0k p10=136.3k p25=173.1k p75=218.3k p90=230.7k min=0.1k max=245.5k
+  会话累计 total token: n=104 均值=29.60M 中位=19.38M p10=1.78M p25=6.33M p75=42.47M p90=69.58M min=0.00M max=148.99M
+  会话峰值上下文 token: n=104 均值=254.6k 中位=250.4k p10=75.3k p25=149.5k p75=386.1k p90=400.4k min=0.0k max=931.6k
+  合计 total=3,078,437,446 (3078.44M), 其中 cache.read=3000.85M (97.5%), 总输出+推理=12.11M
+  分档: <100k=1  100k-500k=2  500k-1M=3  1M-5M=19  5M-10M=8  10M-50M=52  >=50M=19
+  压缩次数分布: 0次=80会话  1次=17会话  2次=5会话  3次=2会话
+
+=== 仅子代理 (n=46) ===
+有压缩会话: 0/46, 压缩事件: 0 (auto 0, native 0, overflow 0)
+  首次压缩前累计 total token: (无样本)
+  首次压缩 tokens_before(窗口上下文): (无样本)
+  每次压缩触发 tokens_before(窗口上下文): (无样本)
+  压缩后 tokens_after(窗口上下文): (无样本)
+  相邻压缩间隔累计 total token: (无样本)
+  相邻压缩 tokens_before 增量(from after): (无样本)
+  会话累计 total token: n=46 均值=1.10M 中位=0.38M p10=0.05M p25=0.22M p75=0.87M p90=2.79M min=0.02M max=9.63M
+  会话峰值上下文 token: n=46 均值=65.7k 中位=52.2k p10=22.6k p25=34.5k p75=88.4k p90=119.5k min=15.8k max=176.5k
+  合计 total=50,425,012 (50.43M), 其中 cache.read=47.23M (93.7%), 总输出+推理=0.45M
+  分档: <100k=6  100k-500k=19  500k-1M=10  1M-5M=9  5M-10M=2  10M-50M=0  >=50M=0
+  压缩次数分布: 0次=46会话
+
+=== 补充口径（主会话）===
+首次压缩前 #6 ses_ffe5d501a8076ffebCTzrhePi6Fs4d: 累计total=34.44M = cache.read 33.93M + miss.input 349.0k + out/reason 154.1k; tokens_before=275.1k -> after=73.5k; 次数=3; 总累计=148.99M
+首次压缩前 #23 ses_ffe5d5a1670ecffeIi5iBRvWAVd7c6: 累计total=39.63M = cache.read 38.56M + miss.input 873.5k + out/reason 194.3k; tokens_before=308.8k -> after=92.2k; 次数=1; 总累计=50.65M
+首次压缩前 #35 ses_ffe5d5ee66d30ffeFnQBkC4xiTnGOr: 累计total=24.42M = cache.read 23.84M + miss.input 469.0k + out/reason 107.3k; tokens_before=293.1k -> after=73.1k; 次数=1; 总累计=36.77M
+首次压缩前 #37 ses_ffe5d5f43ef28ffea8o5CkhrbdcT9h: 累计total=32.87M = cache.read 32.33M + miss.input 418.5k + out/reason 124.1k; tokens_before=345.5k -> after=135.5k; 次数=1; 总累计=49.36M
+首次压缩前 #41 ses_ffe5d63949a64ffeNcsYv53SBVffp6: 累计total=51.44M = cache.read 50.62M + miss.input 662.9k + out/reason 157.1k; tokens_before=281.8k -> after=70.5k; 次数=1; 总累计=57.96M
+首次压缩前 #45 ses_ffe5d64b5e6c4ffe1ZfKb1FvuAbOXR: 累计total=35.26M = cache.read 34.70M + miss.input 420.8k + out/reason 135.2k; tokens_before=289.8k -> after=70.0k; 次数=1; 总累计=52.48M
+首次压缩前 #55 ses_ffe5d6950eb48ffeZnuoKEzuSU4Aw9: 累计total=50.06M = cache.read 48.05M + miss.input 1851.6k + out/reason 157.5k; tokens_before=207.5k -> after=55.0k; 次数=1; 总累计=80.65M
+首次压缩前 #57 ses_ffe5d69ad51c8ffeaEdXAEgZMLOtHa: 累计total=38.83M = cache.read 38.28M + miss.input 356.2k + out/reason 197.3k; tokens_before=254.6k -> after=65.2k; 次数=1; 总累计=40.93M
+首次压缩前 #60 ses_ffe5d7344bc35ffed3ALXPQ3mpVgo2: 累计total=38.39M = cache.read 37.83M + miss.input 402.9k + out/reason 154.3k; tokens_before=270.2k -> after=67.1k; 次数=1; 总累计=41.32M
+首次压缩前 #63 ses_ffe5d73d05f5dffeZdz7S144R4Oh6M: 累计total=33.85M = cache.read 33.23M + miss.input 456.3k + out/reason 162.8k; tokens_before=297.2k -> after=125.5k; 次数=2; 总累计=105.41M
+首次压缩前 #73 ses_ffe5d78b1c95effeQtdrpD2IGV3Ds3: 累计total=35.95M = cache.read 34.62M + miss.input 1131.6k + out/reason 196.6k; tokens_before=248.6k -> after=67.5k; 次数=1; 总累计=36.64M
+首次压缩前 #74 ses_ffe5d78d0a03bffeZjVUxr3mDaVM3w: 累计total=47.23M = cache.read 46.69M + miss.input 380.4k + out/reason 158.5k; tokens_before=298.9k -> after=76.6k; 次数=3; 总累计=132.85M
+首次压缩前 #79 ses_ffe5d7d527c5effezt3qO99mOrs0WJ: 累计total=32.06M = cache.read 31.52M + miss.input 410.6k + out/reason 123.1k; tokens_before=279.0k -> after=65.6k; 次数=2; 总累计=106.67M
+首次压缩前 #87 ses_ffe5d7e045adeffek3t4PNJeXjirUD: 累计total=35.29M = cache.read 34.80M + miss.input 334.6k + out/reason 159.5k; tokens_before=307.4k -> after=76.7k; 次数=2; 总累计=71.83M
+首次压缩前 #95 ses_ffe5d7e618af8ffehVOHq1oUf5PSTV: 累计total=41.62M = cache.read 40.98M + miss.input 445.1k + out/reason 192.3k; tokens_before=268.1k -> after=71.2k; 次数=1; 总累计=42.26M
+首次压缩前 #103 ses_ffe5d824373f9ffeLBjrwuasuwBbDV: 累计total=65.72M = cache.read 62.89M + miss.input 2577.7k + out/reason 253.8k; tokens_before=280.5k -> after=79.8k; 次数=1; 总累计=67.11M
+首次压缩前 #104 ses_ffe5d82b54a5dffeT59s1OSFuDOTjg: 累计total=50.40M = cache.read 49.62M + miss.input 580.4k + out/reason 202.5k; tokens_before=265.4k -> after=68.9k; 次数=1; 总累计=52.76M
+首次压缩前 #106 ses_ffe5d8355b390ffeaW4mI3pf7AXpDz: 累计total=52.05M = cache.read 51.46M + miss.input 412.2k + out/reason 177.0k; tokens_before=272.9k -> after=71.6k; 次数=1; 总累计=65.14M
+首次压缩前 #108 ses_ffe5d83b8ee1cffeIS8Ne7tm1RtuDa: 累计total=40.06M = cache.read 39.19M + miss.input 724.1k + out/reason 148.9k; tokens_before=310.3k -> after=91.5k; 次数=2; 总累计=70.64M
+首次压缩前 #111 ses_ffe5d87a4ceebffe1eoiNEnVnZCbEu: 累计total=27.43M = cache.read 26.84M + miss.input 407.2k + out/reason 178.6k; tokens_before=293.9k -> after=85.9k; 次数=1; 总累计=43.07M
+首次压缩前 #113 ses_ffe5d88e2d476ffeQWWYdbxikYK2uM: 累计total=36.50M = cache.read 35.93M + miss.input 411.1k + out/reason 158.3k; tokens_before=266.3k -> after=111.2k; 次数=1; 总累计=37.84M
+首次压缩前 #137 ses_ffe5d9c48c7ecffeAdrIFQvcnmZaOr: 累计total=44.35M = cache.read 43.97M + miss.input 309.6k + out/reason 66.8k; tokens_before=557.1k -> after=265.7k; 次数=1; 总累计=79.52M
+首次压缩前 #143 ses_ffe5d9d66392bffeijXw24S017V820: 累计total=101.64M = cache.read 100.70M + miss.input 756.3k + out/reason 190.6k; tokens_before=265.1k -> after=70.8k; 次数=1; 总累计=121.65M
+首次压缩前 #148 ses_ffe5da170d78bffedMhDTziYHlvIKw: 累计total=42.69M = cache.read 41.96M + miss.input 582.3k + out/reason 150.3k; tokens_before=931.6k -> after=419.5k; 次数=2; 总累计=53.22M
+每次压缩上下文净减少: 209.6k (中位 203.1k, min 104.7k, max 512.1k)
+首次压缩前累计total / 压缩次数: 49.87M (有压缩会话总累计 1645.72M / 33 次)
+主会话「非缓存新增 token」(miss.input+output+reasoning): 均值=746.0k 中位=456.8k p25=229.4k p75=1005.3k p90=1857.1k min=0.0k max=3420.0k
+  分档: <100k=9  100k-500k=47  500k-1M=22  1M-3M=23  >=3M=3
+首次压缩前「非缓存新增 token」: 均值=817.7k 中位=587.5k p25=550.8k p75=833.2k min=376.5k max=2831.5k
