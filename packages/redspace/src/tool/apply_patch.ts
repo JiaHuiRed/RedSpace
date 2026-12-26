@@ -16,6 +16,7 @@ import { File } from "../file"
 import { Format } from "../format"
 import * as Bom from "@/util/bom"
 import { FileTime } from "@/file/time"
+import { save } from "@/session/partner-guard"
 
 export const Parameters = Schema.Struct({
   // 261031 Red 字段名对齐 Codex（原来是 patchText）——DeepSeek 官方 harness 用 2,226 次
@@ -62,7 +63,7 @@ export const ApplyPatchTool = Tool.define(
       // Validate file paths and check permissions
       const fileChanges: Array<{
         filePath: string
-        oldContent: string
+        oldContent: string | undefined
         newContent: string
         type: "add" | "update" | "delete" | "move"
         movePath?: string
@@ -84,8 +85,12 @@ export const ApplyPatchTool = Tool.define(
             // "写前已读"守卫（见 file/time.ts）。断言全部放校验阶段——任一文件过期则整个
             // patch 一个字都不落盘，保住 all-or-nothing。add 撞上已有文件即整文件覆盖，
             // 语义同 write，须先读过。
-            if (yield* afs.existsSafe(filePath)) yield* FileTime.assert(ctx.sessionID, filePath)
-            const oldContent = ""
+            const exists = yield* afs.existsSafe(filePath)
+            if (exists) yield* FileTime.assert(ctx.sessionID, filePath)
+            const source = exists ? yield* Bom.readFile(afs, filePath) : undefined
+            const changed = source && Bom.detectEncodingChange(source.encoding)
+            if (changed) return yield* Effect.fail(new Error(`apply_patch verification failed: ${filePath} ${changed}`))
+            const oldContent = source?.text ?? ""
             const newContent =
               hunk.contents.length === 0 || hunk.contents.endsWith("\n") ? hunk.contents : `${hunk.contents}\n`
             const next = Bom.split(newContent)
@@ -100,8 +105,8 @@ export const ApplyPatchTool = Tool.define(
 
             fileChanges.push({
               filePath,
-              oldContent,
-              newContent: next.text,
+              oldContent: source?.bom ? "\uFEFF" + oldContent : source?.text,
+              newContent: Bom.join(next.text, next.bom),
               type: "add",
               diff,
               additions,
@@ -162,8 +167,8 @@ export const ApplyPatchTool = Tool.define(
 
             fileChanges.push({
               filePath,
-              oldContent,
-              newContent,
+              oldContent: source.bom ? "\uFEFF" + oldContent : oldContent,
+              newContent: Bom.join(newContent, bom),
               type: hunk.move_path ? "move" : "update",
               movePath,
               diff,
@@ -195,7 +200,7 @@ export const ApplyPatchTool = Tool.define(
 
             fileChanges.push({
               filePath,
-              oldContent: contentToDelete,
+              oldContent: source.bom ? "\uFEFF" + contentToDelete : contentToDelete,
               newContent: "",
               type: "delete",
               diff: deleteDiff,
@@ -248,43 +253,39 @@ export const ApplyPatchTool = Tool.define(
         })
       }
 
-      // Apply the changes
+      // Preflight the whole patch before writing even unrelated files.
+      const { saved, notice } = yield* save(ctx, fileChanges)
       const updates: Array<{ file: string; event: "add" | "change" | "unlink" }> = []
 
       for (const change of fileChanges) {
         const edited = change.type === "delete" ? undefined : (change.movePath ?? change.filePath)
+        const managed = saved.has(change.filePath) || (!!change.movePath && saved.has(change.movePath))
         switch (change.type) {
           case "add":
-            // Create parent directories (recursive: true is safe on existing/root dirs)
-
-            yield* afs.writeWithDirs(change.filePath, Bom.join(change.newContent, change.bom))
-            updates.push({ file: change.filePath, event: "add" })
-            break
-
           case "update":
-            yield* afs.writeWithDirs(change.filePath, Bom.join(change.newContent, change.bom))
-            updates.push({ file: change.filePath, event: "change" })
+            if (!managed) yield* afs.writeWithDirs(change.filePath, change.newContent)
+            updates.push({ file: change.filePath, event: change.type === "add" ? "add" : "change" })
             break
 
           case "move":
             if (change.movePath) {
-              // Create parent directories (recursive: true is safe on existing/root dirs)
-
-              yield* afs.writeWithDirs(change.movePath!, Bom.join(change.newContent, change.bom))
-              yield* afs.remove(change.filePath)
+              if (!managed) {
+                yield* afs.writeWithDirs(change.movePath, change.newContent)
+                yield* afs.remove(change.filePath)
+              }
               updates.push({ file: change.filePath, event: "unlink" })
               updates.push({ file: change.movePath, event: "add" })
             }
             break
 
           case "delete":
-            yield* afs.remove(change.filePath)
+            if (!managed) yield* afs.remove(change.filePath)
             updates.push({ file: change.filePath, event: "unlink" })
             break
         }
 
         if (edited) {
-          if (yield* format.file(edited)) {
+          if (!managed && (yield* format.file(edited))) {
             yield* Bom.syncFile(afs, edited, change.bom)
           }
           yield* FileTime.record(ctx.sessionID, edited)
@@ -335,7 +336,7 @@ export const ApplyPatchTool = Tool.define(
           files,
           diagnostics,
         },
-        output,
+        output: output + notice,
       }
     })
 

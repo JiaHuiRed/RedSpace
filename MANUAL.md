@@ -312,6 +312,8 @@ Soul 是一份描述搭档身份、语气和协作习惯的 Markdown 文件。�
 
 项目交接在 `.redcode/RedSpace.md`，个人副本在 `.redcode/souls/<id>.md`。Git 项目要求这些文件已忽略且未跟踪；打包整个目录时也请排除 `.redcode/`。移走 `.redcode/.partner` 后，新会话回到普通模式。[试用范围与限制](docs/notes/implemented/architecture/2026-12-25-workspace-partner-v1-1.md#现在怎样试)
 
+共享稿或个人副本达到 80% 时，文件工具会提示搭档整理，达到 90% 后不再接受会增加占用的修改。整理前改动的内容按版本留在本机数据目录的 `partner-history/`，绑定同行的主 Code 会话可用 `partner_history` 按关键词或本机日期查旧稿，每次至多 3 段、合计 4 KiB。旧版 Soul 未确认原稿边界时只允许在文末另起一行追加；边界确认后才可整理原文。若稿子已经超限、新会话打不开，在项目目录运行 `redcode debug partner` 检查或 `--backup` 备份，按显示版本用 `--restore <版本> --expect <当前指纹>` 恢复（个人副本加 `--soul <id>`）。这些是本机恢复操作，由你决定是否执行。
+
 想加一位自己的搭档，在个人目录里创建 `souls/chi.md`。下面是一份完整示例。
 
 ```markdown
