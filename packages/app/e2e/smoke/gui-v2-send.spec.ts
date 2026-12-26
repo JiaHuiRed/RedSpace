@@ -1,4 +1,5 @@
 import { expect, test, type Route } from "@playwright/test"
+import { captureVisual } from "../utils/capture-visual"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
@@ -428,7 +429,7 @@ test("a queued message waits above the editor and can be edited or withdrawn", a
   expect(await frame('[data-slot="row"][data-row-id="msg_queued"]')).toBe("dashed")
   expect(await frame('[data-slot="row"][data-row-id="msg_steering"]')).toBe("dashed")
   expect(await frame('[data-slot="row"][data-role="user"]:not([data-delivery])')).toBe("solid")
-  await page.screenshot({ path: info.outputPath("queue-light.png") })
+  await captureVisual(page, info, "queue-light.png")
 
   const editor = page.locator('textarea[data-slot="queue-editor"]')
   await items.nth(0).locator('[data-action="queue-edit"]').click()
@@ -438,13 +439,13 @@ test("a queued message waits above the editor and can be edited or withdrawn", a
   await editor.fill("   ")
   await expect(items.nth(0).locator('[data-action="queue-save"]')).toBeDisabled()
   await editor.fill("List only the risks")
-  await page.screenshot({ path: info.outputPath("queue-editing.png") })
+  await captureVisual(page, info, "queue-editing.png")
   await page.setViewportSize({ width: 390, height: 760 })
   await page.evaluate(() => {
     document.documentElement.dataset.colorScheme = "dark"
   })
   await expect(items.first()).toBeInViewport({ ratio: 0.95 })
-  await page.screenshot({ path: info.outputPath("queue-editing-dark-390.png") })
+  await captureVisual(page, info, "queue-editing-dark-390.png")
   await page.setViewportSize({ width: 1280, height: 760 })
   await page.evaluate(() => {
     delete document.documentElement.dataset.colorScheme

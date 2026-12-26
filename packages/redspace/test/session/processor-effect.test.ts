@@ -2,7 +2,7 @@ import { NodeFileSystem } from "@effect/platform-node"
 import { LLMEvent } from "@redcode-ai/llm"
 import { expect, test } from "bun:test"
 import { tool } from "ai"
-import { Cause, Effect, Exit, Fiber, Layer } from "effect"
+import { Cause, Clock, Duration, Effect, Exit, Fiber, Layer } from "effect"
 import path from "path"
 import z from "zod"
 import type { Agent } from "../../src/agent/agent"
@@ -21,6 +21,7 @@ import * as FlightRequestWriter from "@/session/flight-request-writer"
 import { LLM } from "../../src/session/llm"
 import { MessageV2 } from "../../src/session/message-v2"
 import { SessionProcessor } from "../../src/session/processor"
+import { SessionRetry } from "../../src/session/retry"
 import { SessionPrompt } from "../../src/session/prompt"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { SessionStatus } from "../../src/session/status"
@@ -1718,6 +1719,15 @@ it.live("session.processor effect tests capture reasoning from http mock", () =>
   ),
 )
 
+// retry.test.ts covers the backoff schedule. Keep the real clock for HTTP and
+// stream deadlines, and yield instead of waiting through the first retry.
+const skipFirstRetryDelay = Effect.updateService(Clock.Clock, (live) => {
+  const clock: Clock.Clock = Object.create(live)
+  clock.sleep = (duration) =>
+    Duration.toMillis(duration) === SessionRetry.RETRY_INITIAL_DELAY ? Effect.yieldNow : live.sleep(duration)
+  return clock
+})
+
 it.live("session.processor effect tests reset reasoning state across retries", () =>
   provideTmpdirServer(
     ({ dir, llm }) =>
@@ -1751,7 +1761,7 @@ it.live("session.processor effect tests reset reasoning state across retries", (
           system: [],
           messages: [{ role: "user", content: "reason" }],
           tools: {},
-        })
+        }).pipe(skipFirstRetryDelay)
 
         const parts = MessageV2.parts(msg.id)
         const reasoning = parts.filter((part): part is MessageV2.ReasoningPart => part.type === "reasoning")
@@ -1842,7 +1852,7 @@ it.live("session.processor effect tests retry recognized structured json errors"
           system: [],
           messages: [{ role: "user", content: "retry json" }],
           tools: {},
-        })
+        }).pipe(skipFirstRetryDelay)
 
         const parts = MessageV2.parts(msg.id)
 
@@ -1919,7 +1929,7 @@ for (const [scenario, stepModel] of [
                 },
               }),
             },
-          })
+          }).pipe(skipFirstRetryDelay)
 
           const parts = MessageV2.parts(msg.id)
           const requests = yield* llm.inputs
@@ -2022,7 +2032,7 @@ it.live("session.processor effect tests publish retry status updates", () =>
           system: [],
           messages: [{ role: "user", content: "retry" }],
           tools: {},
-        })
+        }).pipe(skipFirstRetryDelay)
 
         off()
 

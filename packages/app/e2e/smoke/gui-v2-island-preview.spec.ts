@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { captureVisual } from "../utils/capture-visual"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
@@ -47,7 +48,7 @@ test("the short island keeps explicit paging visible and never requests later pa
   expect(bounds.height).toBeLessThanOrEqual(266)
   expect(bounds.y + bounds.height).toBeLessThanOrEqual(273)
   expect(await list.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
-  await page.screenshot({ path: info.outputPath("RedSpace-island-up-to-270.png"), animations: "disabled" })
+  await captureVisual(page, info, "RedSpace-island-up-to-270.png")
   await list.evaluate((element) => { element.scrollTop = element.scrollHeight })
   await expect(nextButton).toBeInViewport({ ratio: 1 })
   const search = popup.getByRole("searchbox")

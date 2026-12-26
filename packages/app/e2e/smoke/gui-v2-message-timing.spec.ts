@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test"
 import type { AssistantMessage, Part, ReasoningPart, UserMessage } from "@redcode-ai/sdk/v2/client"
-import { mockRedCodeServer } from "../utils/mock-server"
+import { apiPath, mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
 test("message and thinking clocks tick independently and retain recorded durations", async ({ page }, info) => {
@@ -60,7 +60,7 @@ test("message and thinking clocks tick independently and retain recorded duratio
       ],
     }),
   })
-  await page.route((url) => url.port === "4096" && url.pathname === "/session/status", (route) =>
+  await page.route(apiPath("/session/status"), (route) =>
     route.fulfill({ json: busy ? { [sessionID]: { type: "busy" } } : {} }),
   )
   await page.goto(`/v2.html#code/${fixture.project.id}/${sessionID}`)

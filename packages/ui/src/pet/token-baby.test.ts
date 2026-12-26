@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { adoptBaby, babyDisplay, babyStage, favorite, isBaby, isBabyAction, keepsakes, mailSubjects, settleBaby, teachBaby, type BabyTurn } from "./token-baby"
 import { babyStore } from "./token-baby-store"
 
@@ -83,14 +84,35 @@ test("two clients share one local receipt, pause and re-adoption reject stale tu
   expect(a.read()?.warmth).toBe(0)
   expect(readFileSync(join(dir.path, "token-baby.sqlite")).includes("opaque-turn")).toBeFalse()
 })
-test("trimming receipts cannot make the oldest turn count again", () => {
+test("the 513th receipt evicts the oldest turn and replay cannot count it again", () => {
   using dir = temporary()
   const a = babyStore(dir.path)
   a.change({ command: "adopt", revision: 0 }, 10)
-  for (let i = 0; i < 513; i++) a.settle(String(i), 20 + i, turn, 1000)
-  expect(a.read()?.bond).toBe(510)
-  a.settle("0", 20, turn, 1001)
-  expect(a.read()?.bond).toBe(510)
+  let baby = a.settle("oldest", 20, turn, 1000)!
+  const db = new DatabaseSync(join(dir.path, "token-baby.sqlite"))
+  try {
+    // Batch only the intervening turns. The oldest ID and both boundary
+    // writes use the store so a replay has to pass its real deduplication.
+    db.exec("BEGIN")
+    const insert = db.prepare("INSERT INTO receipts (id, started) VALUES (?, ?)")
+    for (let i = 1; i < 511; i++) {
+      insert.run(`filler-${i}`, 20 + i)
+      baby = settleBaby(baby, turn, 1000)
+    }
+    db.prepare("UPDATE baby SET state = ? WHERE id = 1").run(JSON.stringify(baby))
+    db.exec("COMMIT")
+
+    const ledger = db.prepare("SELECT (SELECT count(*) FROM receipts) AS total, cutoff FROM baby WHERE id = 1")
+    a.settle("512", 531, turn, 1000)
+    expect(ledger.get()).toEqual({ total: 512, cutoff: 0 })
+    a.settle("513", 532, turn, 1000)
+    expect(ledger.get()).toEqual({ total: 512, cutoff: 20 })
+    expect(a.read()?.bond).toBe(510)
+    a.settle("oldest", 20, turn, 1001)
+    expect(a.read()?.bond).toBe(510)
+  } finally {
+    db.close()
+  }
 })
 test("a second client receives committed changes without polling", async () => {
   using dir = temporary()

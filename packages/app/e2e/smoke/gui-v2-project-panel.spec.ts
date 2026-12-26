@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { captureVisual } from "../utils/capture-visual"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
@@ -60,7 +61,7 @@ test("the file tree opens from the rail button, shows a file, and closes again",
   // 侧栏只有一栏宽：文件树在上、内容在下，点文件就地显示。
   await page.locator('[data-action="project-panel-file"][data-path="README.md"]').click()
   await expect(page.locator('[data-slot="file-view"]')).toContainText("export const app = 1")
-  await page.screenshot({ path: info.outputPath("file-tree.png") })
+  await captureVisual(page, info, "file-tree.png")
 
   // 展开目录会按路径取下一层。
   await page.locator('[data-action="project-panel-dir"][data-path="src"]').click()

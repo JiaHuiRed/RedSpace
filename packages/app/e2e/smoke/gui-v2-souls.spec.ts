@@ -1,5 +1,6 @@
 // 设置里的「我的智能伙伴」：卡片渲染、头像上传、主区域打开目录。
 import { expect, test } from "@playwright/test"
+import { captureVisual } from "../utils/capture-visual"
 import { json, mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
@@ -78,7 +79,7 @@ test("companion settings open local paths and share saved avatars with Chat", as
   )
 
   await page.goto(`/v2.html#code/${fixture.project.id}`)
-  await page.screenshot({ path: testInfo.outputPath("rail-glass.png") })
+  await captureVisual(page, testInfo, "rail-glass.png")
   await page.locator('[data-action="open-settings"]').click()
   await page.locator('[data-section="souls"]').click()
 
@@ -88,7 +89,7 @@ test("companion settings open local paths and share saved avatars with Chat", as
   await expect(card.locator(".gui-v2-companion-card-intro")).toHaveText("银白长发、浅色龙角，喜欢鸡腿的小龙娘。")
 
   // 主区域打开生效的 Soul 目录，而不是可能还留着旧导入稿的工作区。
-  await page.screenshot({ path: testInfo.outputPath("souls-cards.png") })
+  await captureVisual(page, testInfo, "souls-cards.png")
   await card.locator('[data-action="open-companion-folder"]').click()
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { __opened?: string }).__opened ?? ""))
@@ -117,7 +118,7 @@ test("companion settings open local paths and share saved avatars with Chat", as
     input.dispatchEvent(new Event("change", { bubbles: true }))
   })
   await expect(card.locator(".gui-v2-companion-card-avatar img")).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath("souls-cards.png") })
+  await captureVisual(page, testInfo, "souls-cards.png")
   const original = await card.locator(".gui-v2-companion-card-avatar img").getAttribute("src")
 
   // 文件页：按伙伴分组列出人设/身份/用户档案/记忆，点开交给系统编辑器。
@@ -129,7 +130,7 @@ test("companion settings open local paths and share saved avatars with Chat", as
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { __opened?: string }).__opened ?? ""))
     .toBe("C:/RedCode/companions/comp_a/souls/zhiwei.md")
-  await page.screenshot({ path: testInfo.outputPath("files-page.png") })
+  await captureVisual(page, testInfo, "files-page.png")
 
   await page.keyboard.press("Escape")
   await page.goto("/v2.html#chat")
@@ -226,7 +227,7 @@ test("Code partners use their own roster even if a Chat companion shares an ID",
   await expect(portrait).toBeVisible()
   const image = (await portrait.getAttribute("src"))!
   await page.mouse.move(10, 10)
-  await page.screenshot({ path: info.outputPath("RedSpace-Code搭档.png"), animations: "disabled" })
+  await captureVisual(page, info, "RedSpace-Code搭档.png")
 
   await page.keyboard.press("Escape")
   await page.goto("/v2.html#code")

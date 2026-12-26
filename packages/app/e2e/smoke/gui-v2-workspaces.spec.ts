@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { captureVisual } from "../utils/capture-visual"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
@@ -31,7 +32,7 @@ test("all workspaces are reachable by scrolling the home picker, not just by pro
   await expect(more).toHaveAttribute("aria-expanded", "true")
   await expect(options).toHaveCount(projects.length)
   await expect(page.locator(`[data-home-project-id="${projects[35]!.id}"]`)).toContainText("Night Studio")
-  await page.screenshot({ path: info.outputPath("directory.png") })
+  await captureVisual(page, info, "directory.png")
 
   const list = page.locator(".workbench-home-menu .workbench-home-options")
   await expect
@@ -148,7 +149,7 @@ test("the draft and its controls fit both desktop and narrow windows without scr
   await page.evaluate(() => {
     document.documentElement.dataset.colorScheme = "dark"
   })
-  await page.screenshot({ path: info.outputPath("workspaces-dark.png") })
+  await captureVisual(page, info, "workspaces-dark.png")
   for (const [width, height, scheme] of [
     [1440, 850, "dark"],
     [390, 730, "light"],
@@ -168,7 +169,7 @@ test("the draft and its controls fit both desktop and narrow windows without scr
     }
     await soul.click()
     await expect(page.locator('[data-soul-id="maple"]')).toBeInViewport({ ratio: 0.95 })
-    await page.screenshot({ path: info.outputPath(`draft-${scheme}-${width}.png`) })
+    await captureVisual(page, info, `draft-${scheme}-${width}.png`)
     await page.keyboard.press("Escape")
     await expect(editor).toHaveValue("梳理这个工程的入口，先给我看思路。")
   }
@@ -318,7 +319,7 @@ test("workspace hover uses the themed tooltip and keeps the picker usable", asyn
   await other.hover()
   await expect(tooltip).toHaveText(projects[1]!.worktree)
   await page.evaluate(() => { document.documentElement.dataset.colorScheme = "dark" })
-  await page.screenshot({ path: info.outputPath("workspace-tooltip.png") })
+  await captureVisual(page, info, "workspace-tooltip.png")
   await other.click()
   await expect(workspace).toContainText("Studio 2")
   await expect(tooltip).toHaveCount(0)

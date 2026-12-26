@@ -192,27 +192,6 @@ it.instance("explore agent bash is restricted to read-only git subcommands", () 
   }),
 )
 
-it.instance("explore agent asks for external directories and allows whitelisted external paths", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    const explore = yield* load((svc) => svc.get("explore"))
-    expect(explore).toBeDefined()
-    expect(Permission.evaluate("external_directory", "/some/other/path", explore!.permission).action).toBe("ask")
-    expect(Permission.evaluate("external_directory", Truncate.GLOB, explore!.permission).action).toBe("allow")
-    expect(
-      Permission.evaluate("external_directory", path.join(Global.Path.tmp, "agent-work"), explore!.permission).action,
-    ).toBe("allow")
-    // 260803 Red workspace temp is whitelisted alongside the global tmp dir
-    expect(
-      Permission.evaluate(
-        "external_directory",
-        path.join(test.directory, ".redcode", "temp", "agent-work"),
-        explore!.permission,
-      ).action,
-    ).toBe("allow")
-  }),
-)
-
 // 260828 cc 第 4c-1 步：explore / execute 的定义单一来源是 src/agent/definition/*.md，
 // 内建那份直接吃 frontmatter。下面四条守的是「frontmatter 真被吃进去了」以及「扁平白名单第一条
 // "*": deny 没有把 defaults 里的**对象型**权限一起打掉」——后者是 findLast 语义下最容易回归的一处。
@@ -250,7 +229,7 @@ it.instance("md-defined subagents carry their frontmatter", () =>
 it.instance("md-defined subagents keep the external directory whitelist", () =>
   Effect.gen(function* () {
     const test = yield* TestInstance
-    for (const name of ["execute"]) {
+    for (const name of ["explore", "execute"]) {
       const agent = yield* load((svc) => svc.get(name))
       expect(agent).toBeDefined()
       // md 里没有 external_directory，全靠 agent.ts 在 md 之后、user 之前重新宣告一遍

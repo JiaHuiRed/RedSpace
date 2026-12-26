@@ -1,6 +1,7 @@
 // V2 旧消息回滚与兄弟版本：先用已加载的用户轮次验证，再切换版本并重读当前分支。
 // revert / unrevert / select 都按真实方法、路径和请求体断言；失败以 HTTP 状态表达。
 import { expect, test, type Page } from "@playwright/test"
+import { captureVisual } from "../utils/capture-visual"
 import { json, mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
@@ -109,7 +110,7 @@ test("rewinding a user turn puts its text in the editor and the dock restores th
   await expect.poll(() => commands.length).toBe(1)
   expect(commands[0]).toEqual({ method: "POST", path: "revert", body: { messageID: users[0]!.info.id } })
   await expect(draft).toHaveValue(textOf(users[0]!))
-  await page.screenshot({ path: info.outputPath("rewind-light.png") })
+  await captureVisual(page, info, "rewind-light.png")
 
   // 恢复栏列出回滚点起的用户轮次；展开后逐条恢复，边界一步步前移。
   const dock = page.locator('[data-slot="revert-dock"]')
@@ -193,7 +194,7 @@ test("switching a sibling version re-reads the branch and stays usable in a narr
   // 截图要看到切换器本身，而不是只证明它在 DOM 里。
   await versions.scrollIntoViewIfNeeded()
   await expect(versions).toBeInViewport()
-  await page.screenshot({ path: info.outputPath("rewind-narrow-dark.png") })
+  await captureVisual(page, info, "rewind-narrow-dark.png")
 
   const before = lists.length
   await versions.locator('[data-action="version-next"]').click()

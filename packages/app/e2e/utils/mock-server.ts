@@ -1,6 +1,9 @@
 import type { Page, Route } from "@playwright/test"
 import type { SessionContextInspectResponse, SessionUsageResponse } from "@redcode-ai/sdk/v2/client"
 
+const serverPort = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
+export const apiPath = (path: string) => (url: URL) => url.port === serverPort && url.pathname === path
+
 const emptyList = new Set([
   "/companion",
   "/skill",
@@ -162,8 +165,7 @@ export async function mockRedCodeServer(page: Page, config: MockServerConfig) {
 
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url())
-    const targetPort = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
-    if (url.port !== targetPort) return route.fallback()
+    if (url.port !== serverPort) return route.fallback()
 
     const path = url.pathname
     if (path === "/global/event" || path === "/event") return sse(route)

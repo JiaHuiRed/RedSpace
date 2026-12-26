@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { captureVisual } from "../utils/capture-visual"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
@@ -12,7 +13,7 @@ test("the appearance font size rescales the V2 shell and survives a reload", asy
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
 
   const base = await fontSize()
-  await page.screenshot({ path: info.outputPath("home-14.png") })
+  await captureVisual(page, info, "home-14.png")
 
   await page.locator('[data-action="open-settings"]').click()
   await page.locator('[data-section="appearance"]').click()
@@ -21,17 +22,17 @@ test("the appearance font size rescales the V2 shell and survives a reload", asy
   await page.keyboard.press("Escape")
   await expect(page.locator("[data-home-project]")).toBeVisible()
   expect(await fits()).toBe(true)
-  await page.screenshot({ path: info.outputPath("home-20.png") })
+  await captureVisual(page, info, "home-20.png")
 
   // 阅读页和设置浮层是放大后最容易挤坏的两处，各留一张图人工过目。
   await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sessions[0]!.id}`)
   await expect(page.locator('[data-component="session-reader"]')).toBeVisible()
   expect(await fits()).toBe(true)
-  await page.screenshot({ path: info.outputPath("reader-20.png") })
+  await captureVisual(page, info, "reader-20.png")
   await page.locator('[data-action="open-settings"]').click()
   await page.locator('[data-section="appearance"]').click()
   await expect(page.locator('[data-action="settings-font-size"]')).toBeVisible()
-  await page.screenshot({ path: info.outputPath("settings-20.png") })
+  await captureVisual(page, info, "settings-20.png")
   await page.keyboard.press("Escape")
 
   await page.goto("/v2.html")

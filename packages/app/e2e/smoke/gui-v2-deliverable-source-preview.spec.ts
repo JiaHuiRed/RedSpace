@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test"
-import { mockRedCodeServer } from "../utils/mock-server"
+import { apiPath, mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
 async function firstVisibleSourceFrame(page: import("@playwright/test").Page) {
@@ -59,7 +59,7 @@ test("the current TSX deliverable opens as source in the right pane, not in anot
   ]
   const reads: URL[] = []
   await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: rows }) })
-  await page.route((url) => url.port === "4096" && url.pathname === "/file/content", (route) => {
+  await page.route(apiPath("/file/content"), (route) => {
     reads.push(new URL(route.request().url()))
     return reads.length === 1
       ? route.fulfill({ status: 503, json: { message: "Unavailable" } })
@@ -154,7 +154,7 @@ test("TXT, Markdown and images from the assistant stay in RedSpace whether opene
   ]
   await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: rows }) })
   const reads: string[] = []
-  await page.route((url) => url.port === "4096" && url.pathname === "/file/content", (route) => {
+  await page.route(apiPath("/file/content"), (route) => {
     const path = new URL(route.request().url()).searchParams.get("path")!
     reads.push(path)
     const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+H9s/nwAAAABJRU5ErkJggg=="
