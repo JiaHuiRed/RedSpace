@@ -594,10 +594,10 @@ export const layer = Layer.effect(
         const role = `- ${item.name}: ${item.description ?? "This subagent should only be called manually by the user."}`
         const pair = modelTiers(cfg.subagent_models, item.name)
         if (!pair) return role
-        const examples = item.name === "explore"
-          ? "light for finding references, tracing callers or gathering facts; strong for architecture analysis, complex diagnosis or in-depth review."
-          : "light for well-specified local edits, mechanical refactors or routine tests; strong for complex logic, concurrency fixes or cross-module refactors."
-        return `${role} model_tier: light=${pair.light} (default), strong=${pair.strong}.\n  Examples: ${examples}`
+        const guidance = item.name === "explore"
+          ? "Examples: light for finding references, tracing callers or gathering facts; strong for architecture analysis, complex diagnosis or in-depth review."
+          : "Prefer light for features, fixes and tests when the approach is clear, even across modules. Consider strong when the agent still needs to solve a hard problem, such as diagnosing a subtle race or resolving a design trade-off."
+        return `${role} model_tier: light=${pair.light} (default), strong=${pair.strong}.\n  ${guidance}`
       }).join("\n")
       return ["Available agent types and the tools they have access to:", description].join("\n")
     })

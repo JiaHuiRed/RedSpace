@@ -421,7 +421,7 @@ exports[`tool parameters JSON Schema (wire shape) task 1`] = `
       "type": "string",
     },
     "model_tier": {
-      "description": "For a fresh task with model tiers listed below: light for routine work, strong when deeper reasoning is needed.",
+      "description": "For new tasks with tiers listed for the role, follow its guidance. Omit to use the default (light).",
       "enum": [
         "light",
         "strong",

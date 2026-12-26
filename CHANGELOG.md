@@ -11,6 +11,7 @@
 ---
 
 ### [Unreleased]
+- **[子代理选档](docs/notes/implemented/subagent-model-tiers.md)**　`execute` 的两档改名为「常规」和「攻坚」。方案明确的跨模块改动也优先用常规档，遇到需要独立解决的难题时可直接选攻坚档。原有模型和推理强度设置继续生效。
 
 ### [1.3.7] - 2026-12-26
 - **同行 V1.2 · 沉淀**　已绑定同行的主 Code 会话在共享稿或个人 Soul 达到 80% 时收到整理提醒，90% 起拒绝净增长。旧稿按版本留在本机，`partner_history` 可按关键词或本机日期只读检索；超限无法开新会话时，用 `redcode debug partner` 备份、检查或恢复。旧 Soul 底稿边界未确认时只允许在文末追记，确认边界后才可整理原文。[设计、边界与验证](docs/notes/implemented/architecture/2026-12-26-workspace-partner-v1-2.md)

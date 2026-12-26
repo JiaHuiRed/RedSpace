@@ -60,7 +60,7 @@ Open **Flight Recorder → Runtime** to check server memory, background jobs, an
 
 In **Music**, you can queue local tracks, direct audio links, and public audio from web pages together. Links stay in the current window only. Pick a wallpaper, or adopt the desktop pets from **Settings → General**: they move into the companion cottage, join you on the activity island, revisit recent tasks together, and leave good-night letters. Click the puppy below **Music** in the desktop sidebar to open the notebook, track growth, and read letters.
 
-In Settings → Engineering → [Subagent model tiers](docs/notes/implemented/subagent-model-tiers.md), choose a Light and a Strong model for each of `explore` and `execute`, with separate reasoning effort for each tier. The main agent picks a tier for each task. Resumed tasks keep their previous model and effort.
+In Settings → Engineering → [Subagent model tiers](docs/notes/implemented/subagent-model-tiers.md), set the model and reasoning effort for each tier. `explore` offers Light and Strong. For `execute`, the main agent generally picks Standard when the approach is clear, even across modules. It can choose Complex directly for a difficult problem. Resumed tasks keep their previous model and effort.
 
 <p align="center">
   <img src="docs/assets/screenshot.png" width="760" alt="V2 workbench with navigation and project folders, the composer, and the usage dashboard">
