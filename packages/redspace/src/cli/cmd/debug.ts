@@ -23,9 +23,7 @@ const PartnerCommand = cmd({
     .option("backup", { type: "boolean", describe: "Preserve the current draft before manual repair" })
     .option("restore", { type: "string", describe: "Restore this exact archived version" })
     .option("expect", { type: "string", describe: "Expected current fingerprint" })
-    .option("pin-lines", { type: "number", describe: "Protect the first N lines of an existing Soul" })
-    .conflicts("restore", ["pin-lines", "backup"])
-    .conflicts("pin-lines", "backup")
+    .conflicts("restore", "backup")
     .strict(),
   async handler(args) {
     if (args.directory) process.chdir(args.directory)

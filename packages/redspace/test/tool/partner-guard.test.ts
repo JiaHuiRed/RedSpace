@@ -1,3 +1,4 @@
+import { Global } from "@redcode-ai/core/global"
 import { describe, expect } from "bun:test"
 import { Cause, Effect, Exit, Layer } from "effect"
 import fs from "node:fs"
@@ -137,15 +138,15 @@ describe("workspace partner built-in file tools", () => {
         const w = yield* workspace("Old decision.\n")
         const filePath = w.filePath
         const initial = yield* w.read.execute({ filePath }, w.ctx)
-        expect(initial.output).not.toContain("partner/v1.2")
+        expect(initial.output).not.toContain("partner/v1.3")
         const content = "决定🌊\r\n".repeat(820) // 9,840 UTF-8 bytes
         const saved = yield* w.write.execute({ filePath, content }, w.ctx)
-        expect(saved.output).toContain("partner/v1.2")
+        expect(saved.output).toContain("partner/v1.3")
         expect(saved.output).toContain("memory")
         expect(fs.readFileSync(filePath, "utf8")).toBe(content)
         const next = yield* turn(w.ctx.sessionID)
         const reminder = yield* w.read.execute({ filePath }, next)
-        expect(reminder.output).toContain("partner/v1.2")
+        expect(reminder.output).toContain("partner/v1.3")
         expect(reminder.output).toContain("memory")
         yield* rejected(w.write.execute({ filePath, content: content + "x".repeat(1220) }, next))
         expect(fs.readFileSync(filePath, "utf8")).toBe(content)
@@ -254,25 +255,96 @@ describe("workspace partner built-in file tools", () => {
   )
 
   it.instance(
-    "legacy copies are append-only until pinned; private history is not shared with another Soul",
+    "the owner can revise the opening and insert in the middle of a pre-existing Soul, with private history",
     () =>
       Effect.gen(function* () {
         const w = yield* workspace("Shared.\n")
-        const soul = "lake"
         const filePath = path.join(w.root, ".redcode/souls/lake.md")
-        const base = "---\nid: lake\nname: Lake\n---\n\nOriginal.\n"
-        const old = base + "Old note.\n"
-        fs.writeFileSync(filePath, old)
-        const lake = yield* w.create(soul)
+        const original = "---\nid: lake\nname: Lake\n---\n\n我，大肥鱼。\n今天下雨。"
+        fs.writeFileSync(filePath, original)
+        const lake = yield* w.create("lake")
         yield* w.read.execute({ filePath }, lake)
-        yield* rejected(w.write.execute({ filePath, content: base }, lake))
-        yield* w.write.execute({ filePath, content: old + "New note.\n" }, lake)
-        yield* maintenance({ soul, expect: fingerprint(old + "New note.\n"), pinLines: 6 })
-        yield* rejected(w.write.execute({ filePath, content: base.replace("Original", "Other") }, lake))
-        yield* w.write.execute({ filePath, content: base + "New note.\n" }, lake)
-        expect(yield* history(lake, "self", { query: "Old note" })).toContain("Old note")
-        expect(yield* history(w.ctx, "self", {})).not.toContain("Old note")
-        expect(yield* history(lake, "project", {})).not.toContain("Old note")
+        yield* w.edit.execute({ filePath, oldString: "我，大肥鱼", newString: "我，蓝色大肥鱼" }, lake)
+        const changed = original.replace("我，大肥鱼", "我，蓝色大肥鱼")
+        expect(fs.readFileSync(filePath, "utf8")).toBe(changed)
+        const input = `*** Begin Patch
+*** Update File: .redcode/souls/lake.md
+@@
+ 我，蓝色大肥鱼。
++我们给那封信取了名字。
+ 今天下雨。
+*** End Patch`
+        yield* w.patch.execute({ input }, lake)
+        const current = fs.readFileSync(filePath, "utf8")
+        expect(current.trimEnd()).toBe(changed.replace("\n今天", "\n我们给那封信取了名字。\n今天"))
+        const versions = yield* history(lake, "self", { query: "大肥鱼" })
+        expect(versions).toContain(fingerprint(original))
+        expect(versions).toContain(fingerprint(changed))
+        expect(yield* history(w.ctx, "self", {})).not.toContain("大肥鱼")
+        expect(yield* history(lake, "project", {})).not.toContain("大肥鱼")
+        yield* maintenance({ soul: "lake", restore: fingerprint(original), expect: fingerprint(current) })
+        expect(fs.readFileSync(filePath, "utf8")).toBe(original)
+        expect(yield* history(lake, "self", { query: "那封信" })).toContain(fingerprint(current))
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "manual replacement with a stale V1.2 base needs a fresh read but no repair or re-pin",
+    () =>
+      Effect.gen(function* () {
+        const w = yield* workspace("Shared.\n")
+        const filePath = path.join(w.root, ".redcode/souls/sky.md")
+        const key = WorkspacePartner.verifyRoot(w.root, true)
+        const dir = path.join(Global.Path.data, "partner-history", key.slice(3), "souls", "sky")
+        const pin = path.join(dir, "base")
+        expect(fs.existsSync(pin)).toBe(false)
+        const original = fs.readFileSync(filePath, "utf8")
+        const meta = `base-v1 ${original.length} ${fingerprint(original)}`
+        const legacy = `${meta} ${fingerprint(`${key}/sky/${meta}`)}`
+        fs.mkdirSync(dir, { recursive: true })
+        fs.writeFileSync(pin, legacy)
+        const stamp = new Date("2026-12-01T02:00:00Z")
+        fs.utimesSync(filePath, stamp, stamp)
+        yield* w.read.execute({ filePath }, w.ctx)
+        const external = original.replace("Original seed.", "手写的开头。🌧️\n手写的结尾。")
+        fs.writeFileSync(filePath, external)
+        fs.utimesSync(filePath, stamp, stamp)
+        yield* rejected(w.write.execute({ filePath, content: original + "lost" }, w.ctx))
+        expect(fs.readFileSync(filePath, "utf8")).toBe(external)
+        yield* w.read.execute({ filePath }, w.ctx)
+        const input = `[${filePath}#${Hash.fileTag(external)}]\nreplace 6..6:\n+ 手写的开头。🌧️\n+ 她在这里补了一句。`
+        yield* w.edit.execute({ input }, w.ctx)
+        const updated = fs.readFileSync(filePath, "utf8")
+        expect(updated).toBe(external.replace("\n手写的结尾", "\n她在这里补了一句。\n手写的结尾"))
+        const next = yield* w.create("sky")
+        yield* w.read.execute({ filePath }, next)
+        yield* w.write.execute({ filePath, content: updated + "接着写。" }, next)
+        expect(fs.readFileSync(filePath, "utf8")).toBe(updated + "接着写。")
+        expect(yield* maintenance({ soul: "sky" })).toContain(fingerprint(external))
+        expect(fs.readFileSync(pin, "utf8")).toBe(legacy)
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "private edits work up to the hard byte limit but cannot clear the body or change the Soul ID",
+    () =>
+      Effect.gen(function* () {
+        const w = yield* workspace("Shared.\n")
+        const filePath = path.join(w.root, ".redcode/souls/sky.md")
+        yield* w.read.execute({ filePath }, w.ctx)
+        const header = "---\nid: sky\nname: Sky\n---\n\n"
+        for (const content of [header + " \n", header.replace("sky", "lake") + "wrong owner"])
+          yield* rejected(w.write.execute({ filePath, content }, w.ctx))
+        const prefix = header + "蓝色🐟"
+        const full = prefix + "a".repeat(Soul.MAX_SOUL_BYTES - Buffer.byteLength(prefix))
+        expect(Buffer.byteLength(full)).toBe(Soul.MAX_SOUL_BYTES)
+        yield* w.write.execute({ filePath, content: full }, w.ctx)
+        yield* rejected(w.write.execute({ filePath, content: full + "x" }, w.ctx))
+        expect(fs.readFileSync(filePath, "utf8")).toBe(full)
+        yield* w.write.execute({ filePath, content: header + "精简稿。" }, w.ctx)
+        expect(fs.readFileSync(filePath, "utf8")).toBe(header + "精简稿。")
       }),
     { git: true },
   )
@@ -308,7 +380,7 @@ describe("workspace partner built-in file tools", () => {
         yield* w.read.execute({ filePath: w.filePath }, w.ctx)
         const content = "界".repeat(4097)
         const saved = yield* w.write.execute({ filePath: w.filePath, content }, w.ctx)
-        expect(saved.output).not.toContain("partner/v1.2")
+        expect(saved.output).not.toContain("partner/v1.3")
         expect(fs.readFileSync(w.filePath, "utf8")).toBe(content)
       }),
     { git: true },

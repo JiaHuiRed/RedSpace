@@ -12,7 +12,6 @@ import type { Storage } from "@/storage/storage"
 import { errorMessage } from "@/util/error"
 import { Filesystem } from "@/util/filesystem"
 import { workspaceScope } from "./memory-recall"
-import { pinBase } from "./partner-history"
 
 const marker = ".redcode/.partner"
 export const brief = ".redcode/RedSpace.md"
@@ -127,7 +126,7 @@ export const open = Effect.fn("WorkspacePartner.open")(function* (root: string, 
   const files = yield* checked(() => [marker, brief, ...(id === undefined ? [] : [soulPath(id)])])
   yield* checkPrivate(root, files)
   return yield* checked(() => {
-    const key = verifyRoot(root, false)
+    verifyRoot(root, false)
     const draft = readLocal(path.join(root, brief), maxBytes)
     if (!seed || !id) return { draft, soul: undefined }
     const file = path.join(root, soulPath(id))
@@ -136,7 +135,7 @@ export const open = Effect.fn("WorkspacePartner.open")(function* (root: string, 
       const raw = readLocal(seed.path, Soul.MAX_SOUL_BYTES)
       if (Soul.parseWorkspaceSoul(seed.path, raw, id)?.content !== seed.content)
         throw new Error(`The selected Soul changed during creation: ${id}`)
-      if (writeSoulIfAbsent(file, raw)) pinBase({ key, soul: id }, raw)
+      writeSoulIfAbsent(file, raw)
     }
     const soul = Soul.parseWorkspaceSoul(file, readLocal(file, Soul.MAX_SOUL_BYTES), id)
     if (!soul) throw new Error(`Invalid workspace Soul or mismatched id: ${file}`)
@@ -159,7 +158,7 @@ export const restore = Effect.fnUntraced(function* (storage: Storage.Interface, 
 
 export function reminder(id?: string) {
   const personal = id
-    ? ` Your private Soul: \`${soulPath(id)}\` (16 KiB). Keep only your own experiences and changed views there; preserve identity and frontmatter.`
+    ? ` Your private Soul: \`${soulPath(id)}\` (16 KiB). You and the user can edit any part of its body in place. Keep your own experiences there; preserve the Soul ID.`
     : " No personal file is bound."
   return `▸ MEMORY: 同行 enabled. Project-root \`${brief}\` (12 KiB) replaces the project index and DB for shared decisions, progress and lessons.${personal} When a result, correction or shared moment matters next time, use the memory skill if available and update the relevant file now, without waiting to be asked. Re-read and merge. Skip routine updates. Respect permissions and no-record requests. Keep handoffs out of global and other partners' Souls.`
 }

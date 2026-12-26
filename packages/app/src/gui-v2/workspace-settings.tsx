@@ -133,6 +133,7 @@ export function WorkspaceSettings(
     appVersion?: string
     // 服务器切换：列表、真实切换与健康检查由宿主提供；不传时该页只显示说明。
     servers?: SettingsServersProps
+    localCode?: boolean
     sessionID?: string
     mobileGateway?: MobileGatewayBridge
     closeRail: () => void
@@ -192,6 +193,7 @@ export function WorkspaceSettings(
                 serverKey={props.serverKey}
                 directory={props.directory}
                 servers={props.servers}
+                localCode={props.localCode}
                 sessionID={props.sessionID}
                 mobileGateway={props.mobileGateway}
                 connectIntent={connectIntent()}
@@ -410,6 +412,7 @@ function SettingsDialog(
     serverKey?: string
     directory?: string
     servers?: SettingsServersProps
+    localCode?: boolean
     sessionID?: string
     mobileGateway?: MobileGatewayBridge
     connectIntent: boolean
@@ -467,6 +470,7 @@ function SettingsDialog(
     row("providers", language.t("provider.custom.title"), "OAuth API Key 模型")
     row("models", language.t("settings.models.title"), "可见性 隐藏 visibility")
     for (const key of ["soul", "identity", "user", "memory"] as const) row("files", t(`settings.files.${key}`))
+    if (props.localCode && props.directory) row("files", t("settings.files.project"), "Soul RedSpace.md")
     row("code", t("settings.code.agents"), "agent 智能体")
     row("general", language.t("settings.general.section.sounds"), "音效 声音 提示音 sounds")
     for (const sound of ["agent", "permissions", "errors"] as const) {
@@ -707,7 +711,7 @@ function SettingsDialog(
               </Match>
               <Match when={props.section === "files"}>
                 <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
-                  {(client) => <SettingsFiles client={client} />}
+                  {(client) => <SettingsFiles client={client} directory={props.localCode ? props.directory : undefined} />}
                 </Show>
               </Match>
               <Match when={props.section === "keys"}>

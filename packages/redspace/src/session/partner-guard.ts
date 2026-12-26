@@ -26,7 +26,7 @@ type Change = {
 }
 
 const rescueLimit = 1024 * 1024
-const fail = (msg: string) => new Error(`partner/v1.2: ${msg}`)
+const fail = (msg: string) => new Error(`partner/v1.3: ${msg}`)
 const attempt = <A>(fn: () => A) => Effect.try({ try: fn, catch: (e) => fail(errorMessage(e)) })
 const marker = ".redcode/.partner"
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
@@ -47,9 +47,9 @@ function remember(ctx: Tool.Context, target: History.Target, text: string, limit
   if (seen.size > MAX_SESSIONS * 2) seen.delete(seen.keys().next().value ?? "")
   if (!notify) return ""
   const action = bytes * 10 >= limit * 8
-    ? "Use memory to consolidate this draft toward 60% after the task; protect the original base."
+    ? "Use memory to consolidate this draft toward 60% after the task."
     : "Merge related notes in place."
-  return `\npartner/v1.2 ${target.soul ? "self" : "project"} ${Buffer.byteLength(old)}→${bytes}/${limit} B ${version}. ${action}`
+  return `\npartner/v1.3 ${target.soul ? "self" : "project"} ${Buffer.byteLength(old)}→${bytes}/${limit} B ${version}. ${action}`
 }
 
 const binding = Effect.fnUntraced(function* (ctx: Tool.Context) {
@@ -127,17 +127,13 @@ function validate(entry: File, old: string, text: string, limit: number, restore
   const bytes = Buffer.byteLength(text)
   const size = Buffer.byteLength(old)
   const name = entry.target.soul ? "self" : "project"
-  if (bytes > limit || (!restore && bytes > size && bytes * 10 >= limit * 9))
-    throw fail(`${name} ${size}→${bytes}/${limit} B. No growth at 90%. Use memory to consolidate before saving.`)
+  if (bytes > limit) throw fail(`${name} ${size}→${bytes}/${limit} B. Shorten this draft before saving.`)
+  if (!entry.target.soul && !restore && bytes > size && bytes * 10 >= limit * 9)
+    throw fail(`project ${size}→${bytes}/${limit} B. No growth at 90%. Use memory to consolidate before saving.`)
   if (decoder.decode(Buffer.from(text)) !== text) throw fail("Invalid UTF-8")
-  if (!entry.target.soul) return
-  if (!Soul.parseWorkspaceSoul(entry.file, text, entry.target.soul)) throw fail("Invalid or mismatched Soul")
-  const length = History.baseLength(entry.target, old)
-  if (length === undefined && !text.startsWith(old))
-    throw fail("Unknown original Soul boundary. Append only, or have the user pin the original with debug partner.")
-  const base = old.slice(0, length)
-  if (!text.startsWith(base) || (text.length > base.length && !/[\r\n]$/.test(base) && !/^\r?\n/.test(text.slice(base.length))))
-    throw fail("Preserve the original Soul and start personal notes on a new line")
+  // The active Soul is a shared editable document. Only the session snapshot is frozen.
+  if (entry.target.soul && !Soul.parseWorkspaceSoul(entry.file, text, entry.target.soul))
+    throw fail("Invalid or mismatched Soul")
 }
 
 type Plan = File & { old: string; text: string; limit: number; temp: string }
@@ -231,7 +227,6 @@ export const maintenance = Effect.fn("WorkspacePartner.maintenance")(function* (
   backup?: boolean
   restore?: string
   expect?: string
-  pinLines?: number
 }) {
   const root = projectRoot(yield* InstanceState.context)
   const entry = yield* attempt(() => targetFile(root, options.soul))
@@ -244,30 +239,19 @@ export const maintenance = Effect.fn("WorkspacePartner.maintenance")(function* (
     const status = `${entry.relative}: ${Buffer.byteLength(old)}/${limit} B current=${version}`
     if (options.expect !== undefined && version !== options.expect)
       return yield* Effect.fail(fail("Draft changed; inspect the current version again"))
-    if (options.restore !== undefined || options.pinLines !== undefined) {
+    const restore = options.restore
+    if (restore !== undefined) {
       if (!options.expect) return yield* Effect.fail(fail("Inspect first, then pass --expect <current>"))
-      if (options.pinLines !== undefined) {
-        const n = options.pinLines
-        const lines = old.match(/[^\n]*\n|[^\n]+$/g) ?? []
-        const base = lines.slice(0, n).join("")
-        if (!target.soul || !Number.isSafeInteger(n) || n < 1 || n > lines.length ||
-          !Soul.parseWorkspaceSoul(entry.file, base, target.soul)?.content)
-          return yield* Effect.fail(fail("Choose a valid original Soul prefix including the metadata and body"))
-        yield* attempt(() => History.pinBase(target, base))
-        return `${status}\nProtected the first ${n} lines.`
-      }
-      const text = yield* attempt(() => History.load(target, options.restore ?? ""))
+      const text = yield* attempt(() => History.load(target, restore))
       const item = yield* plan(entry, old, text, limit, true)
       yield* attempt(() => commit([item]))
-      return `${entry.relative}: restored ${options.restore}; previous=${version}`
+      return `${entry.relative}: restored ${restore}; previous=${version}`
     }
     if (options.backup) {
       yield* attempt(() => History.archive(target, old))
       return `${status}\nArchived ${version}`
     }
-    const base = target.soul ? yield* attempt(() => History.baseLength(target, old)) : undefined
-    const protectedBytes = base === undefined ? "unknown" : Buffer.byteLength(old.slice(0, base))
     const hits = yield* attempt(() => History.search(target, options))
-    return `${status}${target.soul ? ` baseBytes=${protectedBytes}` : ""}\n${hits}`
+    return `${status}\n${hits}`
   }))
 })

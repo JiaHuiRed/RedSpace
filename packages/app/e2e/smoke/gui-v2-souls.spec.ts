@@ -242,3 +242,65 @@ test("Code partners use their own roster even if a Chat companion shares an ID",
   await card.locator('[data-action="companion-avatar-remove"]').click()
   await expect(portrait).toHaveCount(0)
 })
+
+test("local Code opens the workspace copy from Files without reading its contents or offering remote paths", async ({ page }, info) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { api: { openPath: async (path: string) => Object.assign(window, { lastOpened: path }) } })
+  })
+  await mockRedCodeServer(page, {
+    provider: fixture.provider,
+    directory: fixture.directory,
+    project: fixture.project,
+    sessions: fixture.sessions,
+    pageMessages: () => ({ items: [] }),
+  })
+  const listings: string[] = []
+  const bodies: string[] = []
+  await page.route((url) => url.port === PORT && url.pathname === "/file", (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path")
+    if (!path?.startsWith(".redcode")) return route.fallback()
+    listings.push(path)
+    if (path === ".redcode") return json(route, [
+      { name: ".partner", type: "file" },
+      { name: "RedSpace.md", type: "file" },
+      { name: "souls", type: "directory" },
+    ])
+    return json(route, ["sky.md", "lake.md", "con.md", "../outside.md", "notes.txt"].map((name) => ({ name, type: "file" })))
+  })
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (url.pathname === "/file/content" && url.searchParams.get("path")?.includes(".redcode")) bodies.push(url.pathname)
+  })
+  await page.route("**/v2-partner.html*", (route) => route.fulfill({
+    contentType: "text/html",
+    body: '<div id="root"></div><script type="module" src="/e2e/smoke/gui-v2-host.fixture.tsx"></script>',
+  }))
+  const open = async (local: boolean) => {
+    await page.goto(`/v2-partner.html${local ? "?local-media" : ""}#code/${fixture.project.id}`)
+    await page.locator('[data-action="open-settings"]').click()
+    await page.locator('[data-section="files"]').click()
+    await expect(page.locator('[data-slot="settings-files"]')).toBeVisible()
+  }
+  await open(true)
+  const files = page.locator('[data-file^="project-"]')
+  await expect(files).toHaveCount(3)
+  await page.locator('[data-action="open-file-project-soul-sky"]').click()
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, "lastOpened"))).toBe(`${fixture.directory}/.redcode/souls/sky.md`)
+  await captureVisual(page, info, "project-souls.png")
+  await page.setViewportSize({ width: 520, height: 640 })
+  await page.locator('[data-action="open-file-project-brief"]').click()
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, "lastOpened"))).toBe(`${fixture.directory}/.redcode/RedSpace.md`)
+  await captureVisual(page, info, "project-souls-narrow.png")
+  // Chat can be unavailable without taking the project files panel down.
+  await page.route((url) => url.port === PORT && url.pathname === "/companion", (route) =>
+    route.fulfill({ status: 503, contentType: "application/json", body: "{}" }),
+  )
+  await page.locator('[data-section="general"]').click()
+  await page.locator('[data-section="files"]').click()
+  await expect(page.getByText(/加载伙伴失败|Could not load companions/)).toBeVisible()
+  await expect(files).toHaveCount(3)
+  await open(false)
+  await expect(files).toHaveCount(0)
+  expect(listings).toEqual([".redcode", ".redcode/souls", ".redcode", ".redcode/souls"])
+  expect(bodies).toEqual([])
+})

@@ -72,21 +72,17 @@ test("corrupted bodies fail search, deduplication and recovery", () => {
   expect(() => history.search(target, {})).toThrow("完整性")
 })
 
-test("base pins persist JS boundaries and reject edits, truncation and replacement", () => {
+test("obsolete prefix pins never affect archiving, search or recovery", () => {
   const { target, root } = fixture()
   const owner = { ...target, soul: "alice" }
-  const base = "身份\r\n🐋"
-  expect(history.baseLength(owner, base)).toBeUndefined()
-  expect(fs.existsSync(root)).toBe(false)
-  history.pinBase(owner, base)
-  history.pinBase(owner, base)
-  expect(() => history.pinBase(owner, base + "!")).toThrow("不同")
-  expect(history.baseLength(owner, base + "成长")).toBe(base.length)
-  expect(() => history.baseLength(owner, "a" + base)).toThrow("底稿")
-  expect(() => history.baseLength(owner, "身份")).toThrow("底稿")
-  expect(history.baseLength({ ...owner, soul: "bob" }, base)).toBeUndefined()
-  fs.writeFileSync(path.join(root, "souls", "alice", "base"), "")
-  expect(() => history.baseLength(owner, base)).toThrow("底稿")
+  const dir = path.join(root, "souls", "alice")
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, "base"), "old metadata")
+  const revised = "新开头\r\n🐋"
+  history.archive(owner, revised)
+  expect(history.search(owner, { query: "新开头" })).toContain(history.fingerprint(revised))
+  expect(history.load(owner, history.fingerprint(revised))).toBe(revised)
+  expect(fs.readFileSync(path.join(dir, "base"), "utf8")).toBe("old metadata")
 })
 
 test("unsafe keys, version paths, junctions and hard links cannot alias a target", () => {
