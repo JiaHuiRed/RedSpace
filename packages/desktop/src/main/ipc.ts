@@ -5,7 +5,9 @@ import { answerComputerPrompt, computerUse } from "./computer-use"
 import { execFile } from "node:child_process"
 import { access, mkdir, writeFile } from "node:fs/promises"
 import { join, resolve, sep } from "node:path"
-import { BrowserWindow, Notification, app, dialog, ipcMain as electronIpcMain, shell } from "electron"
+import { voiceHost } from "./voice"
+import voiceWorker from "./voice-worker.py?raw"
+import { BrowserWindow, Notification, app, dialog, powerMonitor, ipcMain as electronIpcMain, shell } from "electron"
 import type { IpcMainEvent, IpcMainInvokeEvent } from "electron"
 import type { DesktopMenuAction } from "@redcode-ai/app/desktop-menu"
 import type { WeixinChatBridge, WeixinChatTarget } from "@redcode-ai/app/weixin-chat"
@@ -140,6 +142,42 @@ export function registerIpcHandlers(deps: Deps) {
     const source = BrowserWindow.fromWebContents(event.sender)
     return !!source && getMainWindows().includes(source) && localComputerPage(event.senderFrame.url)
   }
+  const voice = voiceHost(voiceWorker, process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "RedSpace", "voice") : "")
+  if (process.platform === "win32") {
+    void app.whenReady().then(() => {
+      powerMonitor.on("lock-screen", () => voice.cancel())
+      powerMonitor.on("suspend", () => voice.cancel())
+    })
+    app.on("before-quit", () => voice.cancel())
+  }
+  ipcMain.handle("voice:record", async (event, id: string, sessionID: string) => {
+    if (
+      process.platform !== "win32" || !isLocalWorkbench(event) || !initialized.get(event.sender)?.ready ||
+      typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id) ||
+      typeof sessionID !== "string" || !/^ses_[a-zA-Z0-9_-]{1,128}$/.test(sessionID)
+    ) return { error: "cancelled" }
+    const page = event.sender
+    const route = new URL(page.getURL()).hash.split("?")[0]
+    if (route.match(/^#(?:code|chat)\/[^/]+\/([^/]+)$/)?.[1] !== sessionID) return { error: "cancelled" }
+    const owner = page.id
+    const changed = () => {
+      if (page.isDestroyed() || new URL(page.getURL()).hash.split("?")[0] !== route) voice.cancel(owner, id)
+    }
+    page.on("did-navigate-in-page", changed)
+    try {
+      return await voice.record(owner, id, (phase) => {
+        if (!page.isDestroyed()) page.send("voice:phase", id, phase)
+      })
+    } finally {
+      page.off("did-navigate-in-page", changed)
+    }
+  })
+  ipcMain.on("voice:finish", (event, id: string) => {
+    if (isLocalWorkbench(event)) voice.finish(event.sender.id, id)
+  })
+  ipcMain.on("voice:cancel", (event, id: string) => {
+    if (isLocalWorkbench(event) && typeof id === "string") voice.cancel(event.sender.id, id)
+  })
   ipcMain.handle("desktop-pet:baby", (event, action?: unknown) => {
     if (!isLocalWorkbench(event) || !deps.baby) throw new Error("仅支持本机桌面工作区")
     if (action === undefined) return deps.baby.read()
@@ -195,7 +233,9 @@ export function registerIpcHandlers(deps: Deps) {
     const local = isLocalWorkbench(event)
     if (local && !initialized.has(client)) {
       initialized.set(client, { ready: false })
+      const owner = client.id
       const reset = () => {
+        voice.cancel(owner)
         initialized.delete(client)
         client.off("did-start-navigation", navigate)
         client.off("render-process-gone", reset)

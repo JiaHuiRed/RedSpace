@@ -5,7 +5,8 @@ import { createSideChat } from "./side-chat-store"
 import { appendSideChatQuote, sideChatContext, sideChatSelection } from "./side-chat-context"
 import { SessionTabDock } from "./session-tab-dock"
 import { ComputerAccessory, ComputerContext } from "./computer-use"
-import { LocalDocumentReferenceContext, SelectedFilePathContext } from "./desktop-bridge"
+import { createSessionVoice } from "./session-voice"
+import { LocalDocumentReferenceContext, SelectedFilePathContext, VoiceContext } from "./desktop-bridge"
 import { CODEX_VIDEO_REFERENCE_MIME } from "@redcode-ai/core/util/media-reference"
 import type { Command, MessageVersionGroup, OpencodeClient, Part, Provider, Session, TextPart } from "@redcode-ai/sdk/v2/client"
 import { imeComposing } from "@redcode-ai/ui/hooks"
@@ -1519,7 +1520,7 @@ export function SessionReader(props: SessionReaderProps) {
     setSoul(next)
     if (!persistDraft) return
     if (bucket) writeDraftSoul(bucket, next)
-    if (next && props.mode === "code") workspaceSettingsActions.setLastSoul(next)
+    if (next && bucket && props.mode === "code") workspaceSettingsActions.setLastSoul(next, bucket)
   }
 
   function rememberIdentity(next: { model?: ModelSelection; variant?: string; agent?: string }) {
@@ -1807,52 +1808,59 @@ export function SessionReader(props: SessionReaderProps) {
     }
   }
 
-  async function deliverExisting(input: {
+  type ExistingDelivery = {
     client: OpencodeClient
     directory: string
     sessionID: string
     attempt: SendAttempt
     selection: SendSelection
-    version: number
     interrupt: boolean
-  }) {
+  }
+
+  function postExisting(input: ExistingDelivery, accepted?: () => void) {
+    return submitAcknowledgedChat({
+      timeoutMessage: t("reader.sendUnknown"),
+      timeoutMs: 30_000,
+      pollMs: 1_000,
+      submit: async (signal) => {
+        const payload = {
+          directory: input.directory,
+          sessionID: input.sessionID,
+          messageID: input.attempt.messageID,
+          parts: sendParts(input.attempt, input.directory),
+          ...input.selection,
+        }
+        const options = submitOptions(signal, input.attempt)
+        // The backend owns cancel → new prompt as one operation. Never race two HTTP calls.
+        if (input.interrupt) await input.client.session.interruptPrompt(payload, options)
+        else await input.client.session.promptAsync(payload, options)
+        accepted?.()
+      },
+      lookup: (signal) => messageExists(input.client, input.directory, input.sessionID, input.attempt, signal),
+      subscribe: (notify) =>
+        feed.subscribe((event) => {
+          if (event.type === "message.part.updated") {
+            const part = event.properties.part
+            if (receipt(part, input.sessionID, input.attempt)) notify({ type: "accepted" })
+          }
+          if (
+            // An error event from the canceled turn is not a receipt for the new draft.
+            !input.interrupt &&
+            event.type === "session.error" &&
+            event.properties.sessionID === input.sessionID &&
+            event.properties.error
+          )
+            notify({ type: "error", error: event.properties.error })
+        }),
+    })
+  }
+
+  async function deliverExisting(input: ExistingDelivery & { version: number }) {
     const errorBaseline = feed.lastError?.id
     let postAccepted = false
     try {
-      await submitAcknowledgedChat({
-        timeoutMessage: t("reader.sendUnknown"),
-        timeoutMs: 30_000,
-        pollMs: 1_000,
-        submit: async (signal) => {
-          const payload = {
-            directory: input.directory,
-            sessionID: input.sessionID,
-            messageID: input.attempt.messageID,
-            parts: sendParts(input.attempt, input.directory),
-            ...input.selection,
-          }
-          const options = submitOptions(signal, input.attempt)
-          // The backend owns cancel → new prompt as one operation. Never race two HTTP calls.
-          if (input.interrupt) await input.client.session.interruptPrompt(payload, options)
-          else await input.client.session.promptAsync(payload, options)
-          postAccepted = true
-        },
-        lookup: (signal) => messageExists(input.client, input.directory, input.sessionID, input.attempt, signal),
-        subscribe: (notify) =>
-          feed.subscribe((event) => {
-            if (event.type === "message.part.updated") {
-              const part = event.properties.part
-              if (receipt(part, input.sessionID, input.attempt)) notify({ type: "accepted" })
-            }
-            if (
-              // An error event from the canceled turn is not a receipt for the new draft.
-              !input.interrupt &&
-              event.type === "session.error" &&
-              event.properties.sessionID === input.sessionID &&
-              event.properties.error
-            )
-              notify({ type: "error", error: event.properties.error })
-          }),
+      await postExisting(input, () => {
+        postAccepted = true
       })
       clearUnconfirmed(input.attempt)
     } catch (error) {
@@ -2463,7 +2471,7 @@ export function SessionReader(props: SessionReaderProps) {
       sessionID={liveSessionID ?? prepared()?.id}
       current={liveSessionID ? props.soul : (prepared()?.soul ?? soul())}
       onChange={chooseSoul}
-      preferredSoul={props.draft && props.mode === "code" ? workspaceLastSoul : undefined}
+      preferredSoul={bucket && props.mode === "code" ? () => workspaceLastSoul()?.(bucket) : undefined}
     />
   )
 
@@ -2537,6 +2545,48 @@ export function SessionReader(props: SessionReaderProps) {
     draftElement.focus({ preventScroll: true })
     draftElement.setSelectionRange(text.length, text.length)
   }
+
+  const bridge = useContext(VoiceContext)
+  const canRecord = () => !!liveSessionID && !!props.session && !props.session.parentID && !archived() &&
+    ["desktop:local", "sidecar"].includes(props.serverKey)
+  const voice = bridge && liveSessionID && createSessionVoice({
+    bridge,
+    enabled: canRecord,
+    sessionID: liveSessionID,
+    title: () => latestSession()?.title || liveSessionID,
+    blocked: () => sending() || running() || stopping() || !!unconfirmed() || !!revertPoint() ||
+      feed.status !== "ready" || !!feed.preview,
+    async send(text) {
+      // Keep keyboard drafts, files, review comments and direct commands completely out of this attempt.
+      const attempt = { text, messageID: Identifier.ascending("message"), partID: Identifier.ascending("part") }
+      const selection = { ...identity(), agent: agent() }
+      inFlight = true
+      setSending(true)
+      try {
+        followSubmission(true)
+        await postExisting({
+          client: props.client,
+          directory: props.directory,
+          sessionID: liveSessionID,
+          attempt,
+          selection,
+          interrupt: false,
+        })
+        return attempt.messageID
+      } finally {
+        inFlight = false
+        if (!disposed) setSending(false)
+      }
+    },
+    reply(messageID) {
+      const turn = turns().find((item) => item.user.id === messageID)
+      if (!turn?.complete) return
+      const end = turn.assistants.at(-1)
+      if (!end || end.error || end.parentID !== messageID) return ""
+      const parts = feedParts().get(end.id)
+      return parts?.flatMap((part) => part.type === "text" && !part.synthetic && !part.ignored ? [part.text] : []).join("\n") || undefined
+    },
+  })
 
   // The workspace keys the reader by session. Revoke the side stream on archive,
   // but never recreate it for main-stream tokens, title updates or model changes.
@@ -2867,6 +2917,7 @@ export function SessionReader(props: SessionReaderProps) {
                 />
               </Show>
               <Show when={showSessionTools()}>
+                <Show when={canRecord()}>{voice && voice.trigger()}</Show>
                 <ReaderContextUsage
                   client={props.client}
                   directory={props.directory}
@@ -2898,6 +2949,7 @@ export function SessionReader(props: SessionReaderProps) {
               </Show>
             </aside>
           </Show>
+          {voice && voice.panel()}
           <Show when={!archived() && liveSessionID && (running() || interrupting())}>
             <button
               type="button"

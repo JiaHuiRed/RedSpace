@@ -75,6 +75,7 @@
     /* Paint only the visible card or compact control, never its empty wrapper. */
     .gui-v2-main[data-wallpaper] :is(
       .session-reader-composer,
+      .session-voice,
       .session-reader-jump,
       [data-component="session-turn-rail"]:is(:hover, :has(:focus-visible)),
       .session-turn-rail-error,

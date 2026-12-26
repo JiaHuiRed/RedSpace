@@ -10,12 +10,19 @@ test.describe("quota reset times", () => {
     await page.addInitScript(() => {
       localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
     })
-    await mockRedCodeServer(page, { ...fixture, pageMessages })
+    const { providerID, modelID } = fixture.provider.default
+    const sessions = fixture.sessions.map((s) => ({ ...s, model: { providerID, id: modelID } }))
+    await mockRedCodeServer(page, { ...fixture, sessions, pageMessages })
     await page.route((url) => url.pathname === "/provider/quota", (route) =>
       route.fulfill({
         json: [{
           providerID: "opencode-go",
           planType: "OpenCode Go",
+          capturedAt: Date.UTC(2026, 11, 16, 15),
+          primary: { usedPercent: 98, windowMinutes: 300 },
+        }, {
+          providerID,
+          planType: "Test plan",
           capturedAt: Date.UTC(2026, 11, 16, 15),
           primary: { usedPercent: 4, windowMinutes: 300, resetAt: Date.UTC(2026, 11, 16, 16, 5) / 1000 },
           secondary: { usedPercent: 76, windowMinutes: 10080, resetAt: Date.UTC(2026, 11, 20, 10, 30) / 1000 },

@@ -248,7 +248,10 @@ function ReleaseHighlights(props: { version?: string }) {
 function SettingsBridge() {
   const settings = useSettings()
   setWorkspaceKeybinds(settings.keybinds)
-  createEffect(() => setWorkspaceLastSoul(settings.ready() ? settings.personalization.lastSoul() : undefined))
+  createEffect(() => {
+    const read = settings.ready() ? settings.personalization.lastSoul : undefined
+    setWorkspaceLastSoul(() => read)
+  })
 
   createEffect(() => {
     setWorkspaceProfile({

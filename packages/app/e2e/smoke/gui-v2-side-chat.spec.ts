@@ -266,7 +266,7 @@ for (const mode of ["code", "chat"] as const) {
     await action("quote").click()
     const quoted = mode === "chat" ? "> Reuse it on retries." : "> Keep one key.\n> Reuse it on retries."
     await expect(draft).toHaveValue(`Existing draft\n\n${quoted}`)
-    await expect(page.locator('[data-action="choose-model"]')).toContainText("claude-opus-4-6")
+    await expect(page.locator('[data-action="choose-model"]')).toContainText("Claude Opus 4.6")
     await expect(page.locator('[data-slot="attachment"]')).toContainText("private.png")
     await expect(page.locator('[data-slot="queue-item"]')).toContainText("Follow up with a diagram.")
     await expect(page.locator('[data-action="interrupt-and-send"]')).toBeEnabled()
@@ -281,9 +281,12 @@ for (const mode of ["code", "chat"] as const) {
       if (width !== 790) {
         expect(reader.x + reader.width).toBeLessThanOrEqual(side.x + 1)
         if (mode === "code") {
-          const agent = (await page.locator('[data-action="choose-agent"]').boundingBox())!
-          const submit = (await page.locator('[data-action="send-message"]').boundingBox())!
-          expect(agent.x + agent.width).toBeLessThanOrEqual(submit.x)
+          const agent = page.locator(".gui-v2-agent-picker")
+          const submit = page.locator('[data-action="send-message"]')
+          await expect.poll(async () => {
+            const [left, right] = await Promise.all([agent.boundingBox(), submit.boundingBox()])
+            return !!left && !!right && left.x + left.width <= right.x
+          }).toBe(true)
         }
       } else {
         expect(side.x).toBeLessThan(reader.x + reader.width)
@@ -432,5 +435,5 @@ test("wallpaper, glass and shared side pickers stay inside the panel in both the
   expect(requests[0]!.request().postDataJSON().model).toMatchObject({ modelID: "test-0", variant: "max" })
   await reply(requests[0]!)
   await expect(trigger).toHaveAttribute("aria-disabled", "true")
-  await expect(page.locator('[data-action="choose-model"]')).toContainText("claude-opus-4-6")
+  await expect(page.locator('[data-action="choose-model"]')).toContainText("Claude Opus 4.6")
 })

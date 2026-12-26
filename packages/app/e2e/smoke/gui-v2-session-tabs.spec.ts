@@ -53,6 +53,10 @@ test("one active tab keeps its actions in the heading and gives the transcript t
   await expect(close).toHaveCount(0)
   await stage.locator(".gui-v2-session-fan-close").click()
   await expect(title.locator("h1")).toHaveText(long.title)
+  // Restoring a reader at desktop width starts with the capsules docked.
+  const panel = stage.locator('[data-slot="capsules-panel"]')
+  await expect(panel).toBeInViewport()
+  await panel.locator('[data-action="collapse-capsules"]').click()
   await checkHeading()
   await expect(draft).toHaveValue("Keep this draft")
   await close.click()
