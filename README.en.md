@@ -50,7 +50,7 @@ If just one check fails and the compiler points to a file edited during that tur
 
 If one failing test can run on its own, the empty composer may suggest rerunning it. Press `Tab` to put the suggestion in your draft. You decide when to send it.
 
-The x64 desktop app includes experimental [Computer Use](MANUAL.md#48-授权助手操作一个窗口) on Windows 10 22H2 (19045) and Windows 11. In a main Code session on the built-in local service, click the monitor icon to the left of the composer, select an app and a window, then click **Allow access**. In Plan mode, open the same panel and choose **Find a control in the window** to highlight a button and click it yourself. This local search takes no screenshots and makes no model calls. Hide sensitive content before asking the assistant to inspect the window: screenshots and visible control names may be sent to the model and saved in the conversation. Press `Ctrl+Alt+F10` to pause.
+The x64 desktop app includes experimental [Computer Use](MANUAL.md#48-授权助手操作一个窗口) on Windows 10 22H2 (19045) and Windows 11. In a main Code session on the built-in local service, click the monitor icon above the composer, select an app and a window, then click **Allow access**. In Plan mode, open the same panel and choose **Find a control in the window** to highlight a button and click it yourself. This local search takes no screenshots and makes no model calls. Hide sensitive content before asking the assistant to inspect the window: screenshots and visible control names may be sent to the model and saved in the conversation. Press `Ctrl+Alt+F10` to pause.
 
 To follow a session on your phone, open **Settings → [LAN relay](docs/plans/lan-relay-v0.1.md)** on Windows and scan the QR code with RedSpace Mobile for Android on the same trusted network. You can read replies, send text, or stop a task in the selected session. In a top-level Code session, you can also [delegate source read approvals](docs/plans/lan-relay-v0.2.md) to one phone for five minutes. You decide each request separately. Commands, edits, and desktop control still need approval on the computer.
 
@@ -60,7 +60,7 @@ Open **Flight Recorder → Runtime** to check server memory, background jobs, an
 
 In **Music**, you can queue local tracks, direct audio links, and public audio from web pages together. Links stay in the current window only. Pick a wallpaper, or adopt the desktop pets from **Settings → General**: they move into the companion cottage, join you on the activity island, revisit recent tasks together, and leave good-night letters. Click the puppy below **Music** in the desktop sidebar to open the notebook, track growth, and read letters.
 
-In Settings → Engineering → [Subagent model tiers](docs/notes/implemented/subagent-model-tiers.md), choose a Light and a Strong model for each of `explore` and `execute`, with separate reasoning effort for each tier. The main agent picks a tier for each task. Resumed tasks keep their previous model and effort.
+In Settings → Engineering → [Subagent model tiers](docs/notes/implemented/subagent-model-tiers.md), set the model and reasoning effort for each tier. `explore` offers Light and Strong. For `execute`, the main agent generally picks Standard when the approach is clear, even across modules. It can choose Complex directly for a difficult problem. Resumed tasks keep their previous model and effort.
 
 <p align="center">
   <img src="docs/assets/screenshot.png" width="760" alt="V2 workbench with navigation and project folders, the composer, and the usage dashboard">

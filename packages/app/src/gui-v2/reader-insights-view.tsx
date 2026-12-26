@@ -59,7 +59,7 @@ const quotaResetFormat = new Intl.DateTimeFormat(guiV2Locale, {
 /**
  * 这两个组件只消费 reader 已经拿到的窗口与 SDK，不读 V1 全局 store，也不另开 SSE。
  *
- * - ReaderContextUsage：挂在输入框外左侧的用量环。
+ * - ReaderContextUsage：输入框上方工具栏中的用量环。
  * - ReaderCapsules：面板挂在 .session-reader-stage，收起时入口移至会话标题行。
  *   feed 可选，仅用于复用现有事件流更新计划/额度；rows 缺省时直接读 feed.rows。
  */

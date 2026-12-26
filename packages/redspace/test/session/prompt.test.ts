@@ -6076,85 +6076,51 @@ it.instance("failed subtask preserves metadata on error tool state", () =>
   }),
 )
 
-it.instance(
-  "running subtask preserves metadata after tool-call transition",
-  () =>
-    Effect.gen(function* () {
-      const { llm } = yield* useServerConfig(subtaskCfg)
-      const prompt = yield* SessionPrompt.Service
-      const sessions = yield* Session.Service
-      const chat = yield* sessions.create({ title: "Pinned" })
-      yield* llm.hang
-      const msg = yield* user(chat.id, "hello")
-      yield* addSubtask(chat.id, msg.id)
+for (const [source, agent, requests] of [
+  ["subtask", "general", 1],
+  ["task tool", "redmind", 2],
+] as const) {
+  it.instance(
+    `running ${source} preserves metadata after tool-call transition`,
+    () =>
+      Effect.gen(function* () {
+        const { llm } = yield* useServerConfig(subtaskCfg)
+        const prompt = yield* SessionPrompt.Service
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({
+          title: "Pinned",
+          ...(source === "task tool" && { permission: [{ permission: "*", pattern: "*", action: "allow" as const }] }),
+        })
+        const msg = yield* user(chat.id, "hello")
+        if (source === "subtask") yield* addSubtask(chat.id, msg.id)
+        else yield* llm.tool("task", {
+          description: "inspect bug",
+          prompt: "look into the cache key path",
+          subagent_type: "general",
+        })
+        yield* llm.hang
+        const fiber = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
 
-      const fiber = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
+        // Metadata is written before dispatch. A missing child model can briefly look "running".
+        yield* awaitWithTimeout(llm.wait(requests), "child request did not reach the test provider", "5 seconds")
+        const child = (yield* llm.hits)[requests - 1]
+        expect(userMessageCount(child.body, "look into the cache key path")).toBe(1)
+        const messages = yield* MessageV2.filterCompactedEffect(chat.id)
+        const assistant = messages.findLast((m) => m.info.role === "assistant" && m.info.agent === agent)
+        expect(assistant?.parts.find((part) => part.type === "tool" && part.tool === "task")).toMatchObject({
+          state: {
+            status: "running",
+            title: "inspect bug",
+            metadata: { parentSessionId: chat.id, sessionId: expect.any(String), model: ref },
+          },
+        })
 
-      const tool = yield* pollWithTimeout(
-        Effect.gen(function* () {
-          const msgs = yield* MessageV2.filterCompactedEffect(chat.id)
-          const taskMsg = msgs.find((item) => item.info.role === "assistant" && item.info.agent === "general")
-          const tool = taskMsg?.parts.find((part): part is MessageV2.ToolPart => part.type === "tool")
-          if (tool?.state.status === "running" && tool.state.metadata?.sessionId) return tool
-        }),
-        "timed out waiting for running subtask metadata",
-      )
-
-      if (tool.state.status !== "running") return
-      expect(typeof tool.state.metadata?.sessionId).toBe("string")
-      expect(tool.state.title).toBeDefined()
-      expect(tool.state.metadata?.model).toBeDefined()
-
-      yield* prompt.cancel(chat.id)
-      yield* Fiber.await(fiber)
-    }),
-  5_000,
-)
-
-it.instance(
-  "running task tool preserves metadata after tool-call transition",
-  () =>
-    Effect.gen(function* () {
-      const { llm } = yield* useServerConfig(providerCfg)
-      const prompt = yield* SessionPrompt.Service
-      const sessions = yield* Session.Service
-      const chat = yield* sessions.create({
-        title: "Pinned",
-        permission: [{ permission: "*", pattern: "*", action: "allow" }],
-      })
-      yield* llm.tool("task", {
-        description: "inspect bug",
-        prompt: "look into the cache key path",
-        subagent_type: "general",
-      })
-      yield* llm.hang
-      yield* user(chat.id, "hello")
-
-      const fiber = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
-
-      const tool = yield* pollWithTimeout(
-        Effect.gen(function* () {
-          const msgs = yield* MessageV2.filterCompactedEffect(chat.id)
-          // 260828 cc 别名自愈存储：入参写 "build"，落库的是解析后的 "redmind"
-          const assistant = msgs.findLast((item) => item.info.role === "assistant" && item.info.agent === "redmind")
-          const tool = assistant?.parts.find(
-            (part): part is MessageV2.ToolPart => part.type === "tool" && part.tool === "task",
-          )
-          if (tool?.state.status === "running" && tool.state.metadata?.sessionId) return tool
-        }),
-        "timed out waiting for running task metadata",
-      )
-
-      if (tool.state.status !== "running") return
-      expect(typeof tool.state.metadata?.sessionId).toBe("string")
-      expect(tool.state.title).toBe("inspect bug")
-      expect(tool.state.metadata?.model).toBeDefined()
-
-      yield* prompt.cancel(chat.id)
-      yield* Fiber.await(fiber)
-    }),
-  10_000,
-)
+        yield* prompt.cancel(chat.id)
+        yield* Fiber.await(fiber)
+      }),
+    10_000,
+  )
+}
 
 it.instance(
   "loop sets status to busy then idle",

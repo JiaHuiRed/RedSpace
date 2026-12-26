@@ -34,7 +34,8 @@ const withSession = <A, E, R>(
 const fill = Effect.fn("Test.fill")(function* (
   sessionID: SessionID,
   count: number,
-  time = (i: number) => Date.now() + i,
+  // Keep seeded turns before a reply created immediately after fill(), even on a fast clock.
+  time = (i: number) => i + 1,
 ) {
   const session = yield* SessionNs.Service
   const ids = [] as MessageID[]
@@ -366,10 +367,18 @@ describe("MessageV2.stream", () => {
         expect(all.map((item) => item.info.id)).toEqual(ids.toReversed())
 
         const hidden = new Set(ids.slice(-50))
-
         const items = Array.from(MessageV2.stream(sessionID, (info) => !hidden.has(info.id)))
-
         expect(items.map((item) => item.info.id)).toEqual(ids.slice(0, 10).reverse())
+        const reader = yield* historyReader(sessionID)
+        expect(Array.from(MessageV2.streamUncovered(sessionID, hidden, reader))).toEqual(items)
+
+        // An entire read can also consist of discarded branches. The older
+        // anchor and uncovered turns must still be returned on a warm read.
+        markIslandRows(all.slice(0, 50))
+        hidden.clear()
+        hidden.add(ids[5]!)
+        const expected = items.filter((item) => !hidden.has(item.info.id))
+        expect(Array.from(MessageV2.streamUncovered(sessionID, hidden, reader))).toEqual(expected)
       }),
     ),
   )

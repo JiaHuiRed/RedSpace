@@ -31,19 +31,7 @@ import {
   messageWindowLimit,
   setMessageWindowNewerGap,
 } from "./message-window"
-
-const SKIP_PARTS = new Set(["patch", "step-start", "step-finish"])
-
-// 260831 Red 语义序：reasoning（思考链）恒置最前，段内保持字典序（=落库时间序）。
-//   GLM-5.3-Flash 首轮流式里 tool_calls 会先于 thinking 到达，服务端按到达序写时间戳，
-//   字典序会把工具气泡甩到思考链前面（哥哥 260831 撞上）；思考链放最前是跨 vendor
-//   的稳定语义（GUI 正常会话一直是思考链在最上）。
-function sortParts(parts: Part[]) {
-  const sorted = parts.filter((part) => !!part?.id).sort((a, b) => cmp(a.id, b.id))
-  const reasoning = sorted.filter((part) => part.type === "reasoning")
-  if (reasoning.length === 0 || reasoning.length === sorted.length) return sorted
-  return [...reasoning, ...sorted.filter((part) => part.type !== "reasoning")]
-}
+import { insertPart, SKIP_PARTS, sortParts } from "./message-parts"
 
 function runInflight<T>(map: Map<string, Promise<T>>, key: string, task: () => Promise<T>) {
   const pending = map.get(key)
@@ -123,14 +111,7 @@ const mergeParts = (parts: Part[] | undefined, want: Part[]) => {
   let changed = false
   for (const part of want) {
     if (next.some((item) => item.id === part.id)) continue
-    // 数组已是语义序（reasoning 恒最前），不能用词典序二分：按语义段线性插位——
-    // reasoning 插到第一个非 reasoning 之前；其他插到同段内第一个字典序更大的之前。
-    const at = next.findIndex((item) => {
-      if (part.type === "reasoning") return item.type !== "reasoning"
-      if (item.type === "reasoning") return false
-      return cmp(item.id, part.id) > 0
-    })
-    next.splice(at === -1 ? next.length : at, 0, part)
+    insertPart(next, part)
     changed = true
   }
   if (!changed) return parts
@@ -187,33 +168,6 @@ export function applyOptimisticRemove(draft: OptimisticStore, input: OptimisticR
     if (at !== -1) messages.splice(at, 1)
   }
   delete draft.part[input.messageID]
-}
-
-function setOptimisticAdd(setStore: (...args: unknown[]) => void, input: OptimisticAddInput) {
-  setStore("message", input.sessionID, (messages: Message[] | undefined) => {
-    if (!messages) return [input.message]
-    const next = [...messages]
-    next.splice(insertIndex(messages, input.message), 0, input.message)
-    return next
-  })
-  setStore("part", input.message.id, sortParts(input.parts))
-}
-
-function setOptimisticRemove(setStore: (...args: unknown[]) => void, input: OptimisticRemoveInput) {
-  setStore("message", input.sessionID, (messages: Message[] | undefined) => {
-    if (!messages) return messages
-    const at = indexOfID(messages, input.messageID)
-    if (at === -1) return messages
-    const next = [...messages]
-    next.splice(at, 1)
-    return next
-  })
-  setStore("part", (part: Record<string, Part[] | undefined>) => {
-    if (!(input.messageID in part)) return part
-    const next = { ...part }
-    delete next[input.messageID]
-    return next
-  })
 }
 
 export const createDirSyncContext = (
@@ -282,12 +236,9 @@ export const createDirSyncContext = (
   const setOptimistic = (directory: string, sessionID: string, item: OptimisticItem) => {
     const key = keyFor(directory, sessionID)
     setPending(item.message.id, true)
-    const list = optimistic.get(key)
-    if (list) {
-      list.set(item.message.id, { message: item.message, parts: sortParts(item.parts) })
-      return
-    }
-    optimistic.set(key, new Map([[item.message.id, { message: item.message, parts: sortParts(item.parts) }]]))
+    const list = optimistic.get(key) ?? new Map<string, OptimisticItem>()
+    list.set(item.message.id, { message: item.message, parts: sortParts(item.parts) })
+    optimistic.set(key, list)
   }
 
   const clearOptimistic = (directory: string, sessionID: string, messageID?: string) => {
@@ -448,12 +399,7 @@ export const createDirSyncContext = (
           batch(() => {
             input.setStore("message", input.sessionID, reconcile(message, { key: "id" }))
             if (discarded.size > 0) {
-              for (const messageID of discarded) {
-                for (const part of store.part[messageID] ?? []) {
-                  input.setStore("part_text_accum_delta", part.id, undefined!)
-                }
-                input.setStore("part", messageID, undefined!)
-              }
+              input.setStore(produce((draft) => dropMessageParts(draft, discarded)))
               if (input.mode !== "prepend") input.setStore("message_trimmed", input.sessionID, true)
             }
             if (input.mode === "replace") input.setStore("message_trimmed", input.sessionID, capped.removed.length > 0)
@@ -519,13 +465,13 @@ export const createDirSyncContext = (
           const _directory = input.directory ?? directory
           const [, setStore] = target(input.directory)
           setOptimistic(_directory, input.sessionID, { message: input.message, parts: input.parts })
-          setOptimisticAdd(setStore as (...args: unknown[]) => void, input)
+          setStore(produce((draft) => applyOptimisticAdd(draft, input)))
         },
         remove(input: { directory?: string; sessionID: string; messageID: string }) {
           const _directory = input.directory ?? directory
           const [, setStore] = target(input.directory)
           clearOptimistic(_directory, input.sessionID, input.messageID)
-          setOptimisticRemove(setStore as (...args: unknown[]) => void, input)
+          setStore(produce((draft) => applyOptimisticRemove(draft, input)))
         },
         /** 这条消息是否还没被服务端确认。见 setOptimistic 上方的注释。 */
         isPending(messageID: string) {
@@ -550,11 +496,7 @@ export const createDirSyncContext = (
         }
         const [, setStore] = target()
         setOptimistic(directory, input.sessionID, { message, parts: input.parts })
-        setOptimisticAdd(setStore as (...args: unknown[]) => void, {
-          sessionID: input.sessionID,
-          message,
-          parts: input.parts,
-        })
+        setStore(produce((draft) => applyOptimisticAdd(draft, { sessionID: input.sessionID, message, parts: input.parts })))
       },
       async sync(sessionID: string, opts?: { force?: boolean; anchor?: string }) {
         const [store, setStore] = globalSync.child(directory)
@@ -760,25 +702,12 @@ export const createDirSyncContext = (
                   return result
                 })
                 setStore("message", sessionID, reconcile(capped.messages, { key: "id" }))
-                for (const messageID of merged.removed) {
-                  for (const part of store.part[messageID] ?? []) {
-                    setStore("part_text_accum_delta", part.id, undefined!)
-                  }
-                  setStore("part", messageID, undefined!)
-                }
-                for (const old of capped.removed) {
-                  for (const part of store.part[old.id] ?? []) {
-                    setStore("part_text_accum_delta", part.id, undefined!)
-                  }
-                  setStore("part", old.id, undefined!)
-                }
+                for (const messageID of merged.removed) setStore("part", messageID, undefined!)
+                for (const old of capped.removed) setStore("part", old.id, undefined!)
                 if (capped.removed.length > 0) setStore("message_trimmed", sessionID, true)
                 const retained = new Set(capped.messages.map((item) => item.id))
                 for (const item of next.part) {
                   if (!retained.has(item.id)) continue
-                  for (const part of [...(store.part[item.id] ?? []), ...item.part]) {
-                    setStore("part_text_accum_delta", part.id, undefined!)
-                  }
                   setStore(
                     "part",
                     item.id,
@@ -852,9 +781,6 @@ export const createDirSyncContext = (
                   // 261022 Red 权威增量已确认消息存在或删除，不再让旧乐观副本在下次拉页时复活。
                   clearOptimistic(directory, sessionID, messageID)
                   if (meta.newer[key] && !retainedBefore.has(messageID)) continue
-                  for (const part of [...(store.part[messageID] ?? []), ...(parts ?? [])]) {
-                    setStore("part_text_accum_delta", part.id, undefined!)
-                  }
                   setStore("part", messageID, parts ? parts.filter((part) => !SKIP_PARTS.has(part.type)) : undefined!)
                 }
                 setStore("message", sessionID, reconcile(messages, { key: "id" }))

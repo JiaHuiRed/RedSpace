@@ -1,4 +1,5 @@
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { sessionDiffs } from "@/utils/diffs"
 import type { SessionFeedRow } from "./session-feed"
 
 export type SessionWindowScope = {
@@ -14,6 +15,15 @@ export type SessionWindowSnapshot = {
   rows: SessionFeedRow[]
   more: boolean
   newer: boolean
+}
+
+// File details come from the authoritative read. Retaining patch strings here
+// evicts a whole 40-message preview for a single 1 MiB diff.
+function previewRow(row: SessionFeedRow): SessionFeedRow {
+  const info = row.info
+  if (info.role !== "user" || !info.summary?.diffs.length) return row
+  const summary = { ...info.summary, diffs: sessionDiffs(info.summary.diffs) }
+  return { ...row, info: { ...info, summary } }
 }
 
 // This is a disposable display preview, never a journal cursor or an authoritative baseline.
@@ -66,11 +76,12 @@ export function createSessionWindowCache(limits = { entries: 8, bytes: 8 * 1024 
     put(scope: SessionWindowScope, value: SessionWindowSnapshot) {
       forget(scope)
       if (!value.rows.length) return
-      const size = retainedBytes(value, Math.min(limits.bytes, limits.entryBytes))
+      const preview = { ...value, rows: value.rows.map(previewRow) }
+      const size = retainedBytes(preview, Math.min(limits.bytes, limits.entryBytes))
       if (size === undefined) return
       let copy: SessionWindowSnapshot
       try {
-        copy = structuredClone(value)
+        copy = structuredClone(preview)
       } catch {
         return
       }

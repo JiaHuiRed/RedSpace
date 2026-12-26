@@ -4,7 +4,7 @@
 
 ## 从源码启用
 
-在 Windows 运行 [build-and-package.bat](../../../../packages/desktop/build-and-package.bat)，从 `packages/desktop/dist/` 启动新构建的桌面版。单独运行 `packages/redspace/build.bat` 不会更新桌面版。打开本机 Code 主会话，点输入框左侧的显示器图标。[1.0](2026-12-17-computer-use-10.md) 已将两处入口合并到这里。授权前可先选 Plan 试读。详见[使用手册](../../../../MANUAL.md#48-授权助手操作一个窗口)。
+在 Windows 运行 [build-and-package.bat](../../../../packages/desktop/build-and-package.bat)，从 `packages/desktop/dist/` 启动新构建的桌面版。单独运行 `packages/redspace/build.bat` 不会更新桌面版。打开本机 Code 主会话，点输入框上方的显示器图标。[1.0](2026-12-17-computer-use-10.md) 已将两处入口合并到这里。授权前可先选 Plan 试读。详见[使用手册](../../../../MANUAL.md#48-授权助手操作一个窗口)。
 
 ## 0.8：允许连续编辑，不授权提交
 

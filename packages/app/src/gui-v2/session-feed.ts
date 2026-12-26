@@ -16,6 +16,7 @@ import {
   reconcileChangedMessages,
   type SessionChangesPage,
 } from "@/context/session-changes"
+import { appendPartDelta, partIndex, SKIP_PARTS, sortParts, upsertPart } from "@/context/message-parts"
 import { message as cleanMessage } from "@/utils/diffs"
 import { compareTime } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
@@ -45,9 +46,6 @@ const LATEST_LIMIT = 200
 const AROUND_SIDE = INITIAL_LIMIT / 2
 const FLUSH_MS = 16
 const CATCH_UP_RETRY_MS = [500, 1000]
-
-// 与 directory-sync 的 display store 保持同一份可见内容契约：patch/step 标记不进行。
-const SKIP_PARTS = new Set(["patch", "step-start", "step-finish"])
 
 export type SessionFeedStatus = "loading" | "ready" | "error"
 export type SessionFeedRow = { info: Message; parts: Part[] }
@@ -149,14 +147,6 @@ function sessionErrorMessage(error: NonNullable<EventSessionError["properties"][
 }
 
 const byRowTime = (a: SessionFeedRow, b: SessionFeedRow) => compareTime(a.info, b.info)
-
-// 260831 的语义序：reasoning 恒最前，段内按 id（=落库时间序）。与 directory-sync 一致。
-function sortParts(parts: Iterable<Part>): Part[] {
-  const sorted = [...parts].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  const reasoning = sorted.filter((part) => part.type === "reasoning")
-  if (reasoning.length === 0 || reasoning.length === sorted.length) return sorted
-  return [...reasoning, ...sorted.filter((part) => part.type !== "reasoning")]
-}
 
 export function createSessionFeed(
   client: OpencodeClient,
@@ -271,8 +261,6 @@ export function createSessionFeed(
     flushTimer = setTimeout(flush, FLUSH_MS)
   }
 
-  const displayPart = (part: Part) => partForDisplay(part)
-
   const normalizeParts = (raw: readonly Part[] | undefined, messageID: string) => {
     if (!raw) return []
     const seen = new Set<string>()
@@ -282,7 +270,7 @@ export function createSessionFeed(
       if (seen.has(candidate.id) || removedParts.has(candidate.id)) continue
       if (SKIP_PARTS.has(candidate.type)) continue
       seen.add(candidate.id)
-      parts.push(displayPart(candidate))
+      parts.push(partForDisplay(candidate))
     }
     return sortParts(parts)
   }
@@ -407,23 +395,10 @@ export function createSessionFeed(
         if (SKIP_PARTS.has(updated.type)) return
         const rowIndex = rowIndexes().get(updated.messageID)
         if (rowIndex === undefined) return
-        const part = displayPart(updated)
+        const part = partForDisplay(updated)
         unvalidatedParts.delete(part.id)
         touchPart(part.messageID, part.id)
-        const parts = state.rows[rowIndex]!.parts
-        const index = parts.findIndex((item) => item.id === part.id)
-        if (index !== -1 && parts[index]!.type === part.type) {
-          setState("rows", rowIndex, "parts", index, reconcile(part))
-          return
-        }
-        setState(
-          "rows",
-          rowIndex,
-          "parts",
-          reconcile(sortParts([...parts.filter((item) => item.id !== part.id), part]), {
-            key: "id",
-          }),
-        )
+        setState("rows", rowIndex, "parts", upsertPart(part))
         return
       }
       case "message.part.removed": {
@@ -431,8 +406,8 @@ export function createSessionFeed(
         if (authoritative > 0) removedParts.add(payload.properties.partID)
         const rowIndex = rowIndexes().get(payload.properties.messageID)
         if (rowIndex === undefined) return
-        const parts = state.rows[rowIndex]!.parts.filter((part) => part.id !== payload.properties.partID)
-        setState("rows", rowIndex, "parts", reconcile(parts, { key: "id" }))
+        const index = partIndex(state.rows[rowIndex]!.parts, payload.properties.partID)
+        if (index >= 0) setState("rows", rowIndex, "parts", produce((parts) => parts.splice(index, 1)))
         return
       }
       case "message.part.delta": {
@@ -441,25 +416,12 @@ export function createSessionFeed(
         if (unvalidatedParts.has(props.partID)) return
         const rowIndex = rowIndexes().get(props.messageID)
         if (rowIndex === undefined) return
-        const partIndex = unwrap(state.rows[rowIndex]!.parts).findIndex((part) => part.id === props.partID)
+        const index = partIndex(state.rows[rowIndex]!.parts, props.partID)
         // 孤立 delta（消息行或 part 基线尚未到手）直接丢弃，不据此新建 part/正文；
         // 初开在途的这段正文只能以下一次 part 快照或分页为准，feed 不负责无基线恢复。
-        if (partIndex === -1) return
+        if (index === -1) return
         touchPart(props.messageID, props.partID)
-        setState(
-          produce((draft) => {
-            const part = draft.rows[rowIndex]?.parts[partIndex]
-            if (!part) return
-            if (props.field === "raw") {
-              // 261101 Red 长文档进度走 tool.state.raw（与 event-reducer 同语义）。
-              if (part.type === "tool" && part.state.status === "pending") part.state.raw += props.delta
-              return
-            }
-            const value = (part as Record<string, unknown>)[props.field]
-            if (typeof value !== "string") return
-            ;(part as Record<string, unknown>)[props.field] = value + props.delta
-          }),
-        )
+        setState("rows", rowIndex, "parts", index, appendPartDelta(props.field, props.delta))
         return
       }
       case "session.status": {

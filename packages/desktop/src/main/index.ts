@@ -3,14 +3,13 @@ import { randomUUID } from "node:crypto"
 import { execFile } from "node:child_process"
 import { EventEmitter } from "node:events"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
-import * as http from "node:http"
 import { createServer } from "node:net"
 import { homedir, tmpdir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
-import { getCACertificates, setDefaultCACertificates } from "node:tls"
 import type { Event, ProcessMetric } from "electron"
 import { computerUse } from "./computer-use"
 import { computerSupported } from "./computer-channel"
+import { useEnvProxy, useSystemCertificates } from "./network-env"
 import { app, BrowserWindow, dialog, Menu, nativeTheme, powerMonitor, shell, Tray } from "electron"
 
 import contextMenu from "electron-context-menu"
@@ -246,15 +245,6 @@ const deepLinks = createDeepLinkDelivery((urls) => {
   sendDeepLinks(win, urls)
   return true
 })
-
-function useEnvProxy() {
-  try {
-    // Electron 41.2 runs Node 24.14.1; latest @types/node@24 is 24.12.2.
-    ;(http as any).setGlobalProxyFromEnv()
-  } catch (error) {
-    logger.warn("failed to load proxy environment", error)
-  }
-}
 
 function emitDeepLinks(urls: string[]) {
   deepLinks.emit(urls)
@@ -499,26 +489,6 @@ function showTray() {
   })
 }
 
-function ensureLoopbackNoProxy() {
-  const loopback = ["127.0.0.1", "localhost", "::1"]
-  const upsert = (key: string) => {
-    const items = (process.env[key] ?? "")
-      .split(",")
-      .map((value: string) => value.trim())
-      .filter((value: string) => Boolean(value))
-
-    for (const host of loopback) {
-      if (items.some((value: string) => value.toLowerCase() === host)) continue
-      items.push(host)
-    }
-
-    process.env[key] = items.join(",")
-  }
-
-  upsert("NO_PROXY")
-  upsert("no_proxy")
-}
-
 const main = Effect.gen(function* () {
   // 260624 Red 强制深色主题，让原生右键菜单跟 app 风格一致
   nativeTheme.themeSource = "dark"
@@ -647,20 +617,14 @@ const main = Effect.gen(function* () {
     })
   }
 
-  try {
-    setDefaultCACertificates([...new Set([...getCACertificates("default"), ...getCACertificates("system")])])
-  } catch (error) {
-    logger.warn("failed to load system certificates", error)
-  }
-
+  useSystemCertificates(logger)
   logger.log("app starting", {
     version: app.getVersion(),
     packaged: app.isPackaged,
     onboardingTest: Boolean(onboardingTestRoot),
   })
 
-  ensureLoopbackNoProxy()
-  useEnvProxy()
+  useEnvProxy(logger)
   // 260609 Red 删除 "<-loopback>"：该 token 是「取消 loopback 隐式旁路」=强制 127.0.0.1 走系统代理，
   //   开代理(如 7890)时渲染进程连本地 sidecar 全被代理截走 → Failed to fetch / 超时 11s。
   //   Chromium 默认就旁路 loopback，外部请求仍走系统代理，去掉此行即恢复本机回环直连。
@@ -945,8 +909,7 @@ const main = Effect.gen(function* () {
       if (mainWindow) sendSqliteMigrationProgress(mainWindow, progress)
     })
 
-    ensureLoopbackNoProxy()
-    useEnvProxy()
+    useEnvProxy(logger)
 
     // 261024 Red spawn 前等启动清扫落地：旧进程清理与新 sidecar 的先后是硬约束，不能为
     //   提速让新旧进程争抢同一棵进程树。清扫 promise 不会 reject（内部已逐条降级），
