@@ -8285,6 +8285,7 @@ it.instance(
       yield* llm.tool("edit", { filePath: draft, oldString: "Shared first.", newString: "Shared updated." })
       yield* llm.tool("read", { filePath: local })
       yield* llm.tool("edit", { filePath: local, oldString: "Sky original.", newString: "Sky original.\n\nA private name." })
+      yield* llm.tool("partner_history", { target: "project", query: "Shared first." })
       const initial = yield* ask(first)
       expect(yield* Effect.promise(() => fs.readFile(draft, "utf8"))).toBe("Shared updated.")
       expect(yield* Effect.promise(() => fs.readFile(local, "utf8"))).toContain("A private name.")
@@ -8296,7 +8297,8 @@ it.instance(
       expect(initial.split("Shared first.")).toHaveLength(2)
       expect(initial.split("Sky original.")).toHaveLength(2)
       const requests = yield* llm.inputs
-      expect(requests).toHaveLength(5)
+      expect(requests).toHaveLength(6)
+      expect(JSON.stringify(requests.at(-1)?.messages)).toContain("低信任，仅供参考")
       expect(JSON.stringify(requests[0])).toContain("global-sentinel")
       expect(JSON.stringify(requests[0])).not.toContain("retired-db-sentinel")
       for (const request of requests) expect((request.messages as { content: string }[])[0].content).toBe(initial)
@@ -8321,6 +8323,7 @@ it.instance(
       expect(child).toContain("Shared updated.")
       expect(child).not.toContain("A private name.")
       expect(child).not.toContain(".redcode/souls/sky.md")
+      expect(JSON.stringify((yield* llm.inputs).at(-1)?.tools)).not.toContain("partner_history")
       const old = yield* ask(previous)
       expect(old).toContain("retired-index-sentinel")
       expect(old).not.toContain("Shared updated.")
@@ -8330,6 +8333,7 @@ it.instance(
       expect(plain).toContain("New global seed.")
       expect(plain).toContain("MEMORY: Persistent project")
       expect(plain).not.toContain("A private name.")
+      expect(JSON.stringify((yield* llm.inputs).at(-1)?.tools)).not.toContain("partner_history")
       expect(yield* Effect.promise(() => fs.readFile(local, "utf8"))).toContain("A private name.")
     }),
   { git: true },

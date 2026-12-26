@@ -5,6 +5,14 @@ import threading
 import time
 import wave
 
+# On Windows, importing NumPy's native core can block behind the control
+# thread's pending stdin read. Load it before the thread can enter readline().
+try:
+    import numpy as np
+except Exception:
+    print("model", flush=True)
+    sys.exit(1)
+
 RATE = 16000
 LIMIT = 45
 
@@ -46,7 +54,6 @@ def capture():
 
 def transcribe(model_dir, pcm):
     os.environ["HF_HUB_OFFLINE"] = "1"
-    import numpy as np
     from faster_whisper import WhisperModel
 
     audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0

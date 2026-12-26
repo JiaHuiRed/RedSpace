@@ -114,7 +114,7 @@ export const EditTool = Tool.define(
           let diff = ""
           let contentOld = ""
           let contentNew = ""
-          yield* withFileLock(
+          const notice = yield* withFileLock(
             filePath,
             Effect.gen(function* () {
               const version = fileVersion(filePath)
@@ -158,19 +158,20 @@ export const EditTool = Tool.define(
                   if (bloat)
                     return yield* Effect.fail(new Error(`拒绝写入 ${filePath}：${bloat}。这是行尾转换 bug，请报告。`))
                 }
-                contentNew = yield* writeLockedFile(afs, format, ctx, {
+                const result = yield* writeLockedFile(afs, format, ctx, {
                   file: filePath,
                   version,
                   source: existed ? source : undefined,
                   text: contentNew,
                   bom: desiredBom,
                 })
+                contentNew = result.text
                 yield* bus.publish(File.Event.Edited, { file: filePath })
                 yield* bus.publish(FileWatcher.Event.Updated, {
                   file: filePath,
                   event: existed ? "change" : "add",
                 })
-                return
+                return result.notice
               }
 
               const info = yield* afs.stat(filePath).pipe(Effect.catch(() => Effect.succeed(undefined)))
@@ -257,13 +258,14 @@ export const EditTool = Tool.define(
                 if (bloat)
                   return yield* Effect.fail(new Error(`拒绝写入 ${filePath}：${bloat}。这是行尾转换 bug，请报告。`))
               }
-              contentNew = yield* writeLockedFile(afs, format, ctx, {
+              const result = yield* writeLockedFile(afs, format, ctx, {
                 file: filePath,
                 version,
                 source,
                 text: contentNew,
                 bom: desiredBom,
               })
+              contentNew = result.text
               yield* bus.publish(File.Event.Edited, { file: filePath })
               yield* bus.publish(FileWatcher.Event.Updated, {
                 file: filePath,
@@ -277,6 +279,7 @@ export const EditTool = Tool.define(
                   normalizeLineEndings(contentNew),
                 ),
               )
+              return result.notice
             }).pipe(Effect.orDie),
           )
 
@@ -317,7 +320,7 @@ export const EditTool = Tool.define(
               filediff,
             },
             title: `${path.relative(instance.worktree, filePath)}`,
-            output,
+            output: output + notice,
           }
         }),
     }
@@ -563,7 +566,7 @@ const executeHashline = (
     let contentOld = ""
     let contentNew = ""
     let diff = ""
-    yield* withFileLock(
+    const notice = yield* withFileLock(
       resolvedPath,
       Effect.gen(function* () {
         const version = fileVersion(resolvedPath)
@@ -652,13 +655,14 @@ const executeHashline = (
         }
         // 260810 cc audit R2: hashline 有 TAG 内容哈希校验（比 mtime 更强），不重复上
         // FileTime.assert；但写完要刷新记录，否则后续经典路径编辑会被误判为外部改动。
-        contentNew = yield* writeLockedFile(afs, format, ctx, {
+        const result = yield* writeLockedFile(afs, format, ctx, {
           file: resolvedPath,
           version,
           source,
           text: contentNew,
           bom: desiredBom,
         })
+        contentNew = result.text
         yield* bus.publish(File.Event.Edited, { file: resolvedPath })
         yield* bus.publish(FileWatcher.Event.Updated, { file: resolvedPath, event: "change" })
 
@@ -670,6 +674,7 @@ const executeHashline = (
             normalizeLineEndings(contentNew),
           ),
         )
+        return result.notice
       }).pipe(Effect.orDie),
     )
 
@@ -695,7 +700,7 @@ const executeHashline = (
     return {
       metadata: { diagnostics, diff, filediff },
       title: `${path.relative(instance.worktree, resolvedPath)}`,
-      output,
+      output: output + notice,
     }
   })
 

@@ -12,11 +12,12 @@ import type { Storage } from "@/storage/storage"
 import { errorMessage } from "@/util/error"
 import { Filesystem } from "@/util/filesystem"
 import { workspaceScope } from "./memory-recall"
+import { pinBase } from "./partner-history"
 
 const marker = ".redcode/.partner"
 export const brief = ".redcode/RedSpace.md"
 const template = "# RedSpace\n\n## 项目偏好与决策\n\n## 当前进度\n\n## 重点教训\n"
-const maxBytes = 12 * 1024
+export const maxBytes = 12 * 1024
 const Snapshot = Schema.Struct({
   root: Schema.String,
   draft: Schema.String.check(Schema.isMaxLength(maxBytes)),
@@ -24,7 +25,9 @@ const Snapshot = Schema.Struct({
 })
 export type Snapshot = typeof Snapshot.Type
 
-function soulPath(id: string) {
+export function soulPath(id: string) {
+  if (!Soul.ID_PATTERN.test(id) || id.length > 240 || /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(id))
+    throw new Error("Invalid workspace Soul filename")
   return `.redcode/souls/${id}.md`
 }
 
@@ -44,18 +47,18 @@ function localDirectory(root: string, relative: string, create: boolean) {
   return dir
 }
 
-function readLocal(file: string, limit: number) {
+export function readLocal(file: string, limit: number) {
   const info = fs.lstatSync(file)
   if (!info.isFile() || info.nlink !== 1) throw new Error(`Expected a private, regular file: ${file}`)
   if (info.size > limit) throw new Error(`Over ${limit} bytes: ${file}`)
-  const text = fs.readFileSync(file, "utf8")
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(file))
   if (Buffer.byteLength(text) > limit) throw new Error(`Over ${limit} bytes: ${file}`)
   return text
 }
 
 // check-ignore without --no-index omits tracked paths. Require a positive result for *each*
 // destination, including files not yet created. A clone cannot opt itself in with a tracked marker.
-const checkPrivate = Effect.fnUntraced(function* (root: string, files: string[]) {
+export const checkPrivate = Effect.fnUntraced(function* (root: string, files: string[]) {
   if (!fs.existsSync(path.join(root, ".git"))) return
   const git = yield* Git.Service
   const result = yield* git.run(["check-ignore", "--", ...files], { cwd: root, timeout: "5 seconds" })
@@ -80,7 +83,17 @@ function workspaceKey(root: string) {
     throw new Error("Choose an independent workspace, not a linked worktree")
   const key = workspaceScope(root)?.key
   if (!key) throw new Error("Choose a project directory, not a filesystem root")
-  return `v1 ${key}\n`
+  return key
+}
+
+// Also used for local rescue: validate ownership without opening an oversized draft.
+export function verifyRoot(root: string, personal: boolean) {
+  localDirectory(root, ".redcode", false)
+  if (personal) localDirectory(root, ".redcode/souls", false)
+  const key = workspaceKey(root)
+  if (readLocal(path.join(root, marker), 128) !== `v1 ${key}\n`)
+    throw new Error("Workspace partner belongs to another project")
+  return key
 }
 
 // TUI opt-in precedes instance bootstrap. Merely listing a directory or opening Chat must
@@ -90,7 +103,7 @@ export const enable = Effect.fn("WorkspacePartner.enable")(function* (root: stri
   if (git && path.relative(root, path.dirname(git)))
     return yield* Effect.fail(new Error("Launch --partner at the project root"))
   const key = yield* checked(() => {
-    const key = workspaceKey(root)
+    const key = `v1 ${workspaceKey(root)}\n`
     const fresh = !fs.existsSync(path.join(root, ".redcode"))
     const dir = localDirectory(root, ".redcode", true)
     if (fresh) writeSoulIfAbsent(path.join(dir, ".gitignore"), projectScaffold[".gitignore"])
@@ -111,14 +124,10 @@ export const enable = Effect.fn("WorkspacePartner.enable")(function* (root: stri
 export const open = Effect.fn("WorkspacePartner.open")(function* (root: string, seed?: Soul.Info) {
   if (!marked(root)) return
   const id = seed?.id
-  if (id !== undefined && (!Soul.ID_PATTERN.test(id) || id.length > 240 || /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(id)))
-    return yield* Effect.fail(new Error("Invalid workspace Soul filename"))
-  const files = [marker, brief, ...(id ? [soulPath(id)] : [])]
+  const files = yield* checked(() => [marker, brief, ...(id === undefined ? [] : [soulPath(id)])])
   yield* checkPrivate(root, files)
   return yield* checked(() => {
-    localDirectory(root, ".redcode", false)
-    if (readLocal(path.join(root, marker), 128) !== workspaceKey(root))
-      throw new Error("Workspace partner belongs to another project")
+    const key = verifyRoot(root, false)
     const draft = readLocal(path.join(root, brief), maxBytes)
     if (!seed || !id) return { draft, soul: undefined }
     const file = path.join(root, soulPath(id))
@@ -127,7 +136,7 @@ export const open = Effect.fn("WorkspacePartner.open")(function* (root: string, 
       const raw = readLocal(seed.path, Soul.MAX_SOUL_BYTES)
       if (Soul.parseWorkspaceSoul(seed.path, raw, id)?.content !== seed.content)
         throw new Error(`The selected Soul changed during creation: ${id}`)
-      writeSoulIfAbsent(file, raw)
+      if (writeSoulIfAbsent(file, raw)) pinBase({ key, soul: id }, raw)
     }
     const soul = Soul.parseWorkspaceSoul(file, readLocal(file, Soul.MAX_SOUL_BYTES), id)
     if (!soul) throw new Error(`Invalid workspace Soul or mismatched id: ${file}`)

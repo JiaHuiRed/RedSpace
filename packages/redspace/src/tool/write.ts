@@ -93,12 +93,12 @@ export const WriteTool = Tool.define(
             },
           })
 
-          yield* withFileLock(
+          const { notice } = yield* withFileLock(
             filepath,
             Effect.gen(function* () {
               ctx.abort.throwIfAborted()
               if (exists) yield* FileTime.assert(ctx.sessionID, filepath)
-              yield* writeLockedFile(fs, format, ctx, {
+              return yield* writeLockedFile(fs, format, ctx, {
                 file: filepath,
                 version: original,
                 source: exists ? source : undefined,
@@ -139,7 +139,7 @@ export const WriteTool = Tool.define(
               filepath,
               exists: exists,
             },
-            output,
+            output: output + notice,
           }
         }).pipe(Effect.orDie),
     }
