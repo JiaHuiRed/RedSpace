@@ -27,7 +27,7 @@ function CompanionFiles(props: { client: OpencodeClient; entry: CompanionInfo })
   }
 
   return (
-    <SettingsGroup title={props.entry.name?.trim() || props.entry.id}>
+    <SettingsGroup scope="server" title={props.entry.name?.trim() || props.entry.id}>
       <Show when={files().length > 0} fallback={<p class="gui-v2-settings-empty">{t("settings.files.unavailable")}</p>}>
         <For each={files()}>
           {(file) => (

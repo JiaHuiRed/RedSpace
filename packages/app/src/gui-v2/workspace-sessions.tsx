@@ -96,6 +96,7 @@ export function WorkspaceSessions(props: {
   registerHandoff?: RegisterHandoff
   client: OpencodeClient
   serverKey: string
+  serverUrl?: string
   eventSource?: import("./session-event-source").SessionEventSource
   mode: ProductMode
   owner: WorkspaceEntry
@@ -425,6 +426,7 @@ export function WorkspaceSessions(props: {
               <>
                 <SessionMenu
                   client={props.client}
+                  serverUrl={props.serverUrl}
                   directory={row.directory}
                   session={row}
                   onRenamed={(title) => applyTitle(row.id, title)}

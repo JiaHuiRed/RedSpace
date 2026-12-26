@@ -1598,7 +1598,14 @@ export function ReaderTurnStats(props: {
   const cost = createMemo(() => readerTurnCost(props.turn, props.providers))
   const summary = () => (
     <>
-      <Show when={props.turn.model?.modelID}>{(model) => <strong class="reader-turn-stats-model">{model()}</strong>}</Show>
+      <Show when={props.turn.model}>
+        {(model) => (
+          <strong class="reader-turn-stats-model" data-v2-tooltip={`${model().providerID}/${model().modelID}`}>
+            {props.providers?.find((entry) => entry.id === model().providerID)?.models[model().modelID]?.name || model().modelID}
+            {model().variant && model().variant !== "default" ? ` · ${model().variant}` : ""}
+          </strong>
+        )}
+      </Show>
       {duration() === undefined ? (
         <span data-slot="turn-state">
           {props.turn.finish === "tool-calls" ? readerText("turn.pending") : readerText("turn.running")}

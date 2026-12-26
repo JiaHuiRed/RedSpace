@@ -107,7 +107,7 @@ test("the toolbar stays above the composer when resizing and opening a task", as
   await expect(panel).toContainText("读取界面结构")
   await expect(panel.locator('[data-slot="background-job-model"]')).toHaveText("deep/terra · 额度耗尽后切换")
   await expect(panel).not.toContainText("不相关的后台任务")
-  await expect(background).toHaveAccessibleName("会话后台 · 运行中: 1")
+  await expect(background).toHaveAccessibleName("本会话任务 · 运行中: 1")
 
   await panel.getByRole("button", { name: "查看子代理" }).click()
   const side = page.locator(".gui-v2-side")

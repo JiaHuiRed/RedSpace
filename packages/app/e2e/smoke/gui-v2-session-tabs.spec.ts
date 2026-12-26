@@ -132,11 +132,14 @@ test("the session capsule switches across workspaces, keeps drafts, and fits nar
   await page.setViewportSize({ width: 420, height: 760 })
   if (await railToggle.getAttribute("aria-expanded") === "true") await railToggle.click()
   const card = tabs.getByRole("region", { name: "Open conversations" })
-  await expect(card).toBeInViewport({ ratio: 0.95 })
-  const compact = (await card.boundingBox())!
+  const selector = tabs.locator('[data-action="toggle-session-cards"]')
+  await expect(selector).toBeInViewport({ ratio: 0.95 })
+  const compact = (await selector.boundingBox())!
   const viewport = (await page.locator(".session-reader-viewport").boundingBox())!
   expect(compact.y + compact.height).toBeLessThanOrEqual(viewport.y)
-  expect(compact.height).toBeLessThan(150)
+  expect(compact.height).toBeLessThanOrEqual(36)
+  await selector.click()
+  await expect(card).toBeInViewport({ ratio: 0.95 })
   await expect(tabs.getByRole("link", { name: `RedSpace · ${c.title}` })).toHaveAttribute("aria-current", "page")
   await captureVisual(page, info, "session-capsule-compact.png")
   await tabs.getByRole("link", { name: `SPRM · ${b.title}` }).click()
@@ -145,6 +148,7 @@ test("the session capsule switches across workspaces, keeps drafts, and fits nar
 
   await page.reload()
   await expect(heading).toHaveText(b.title)
+  await selector.click()
   await tabs.getByRole("button", { name: `Close tab: SPRM · ${b.title}` }).click()
   await expect(heading).toHaveText(c.title)
   await expect(tabs.getByRole("link", { name: `SPRM · ${b.title}` })).toHaveCount(0)

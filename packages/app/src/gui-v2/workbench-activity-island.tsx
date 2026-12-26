@@ -1,3 +1,4 @@
+import { useReaderActions } from "./reader-actions"
 import type { Session } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { SealIcon } from "@redcode-ai/ui/seal-icon"
@@ -71,6 +72,7 @@ export function ActivityIsland(props: {
   const [open, setOpen] = createSignal<Tab>()
   const [mail, setMail] = createSignal(false)
   const [notice, setNotice] = createSignal<Notice>()
+  const readerActions = useReaderActions()
   const [query, setQuery] = createSignal("")
   const needle = createMemo(() => query().trim().toLowerCase())
   const triggers = new Map<Tab, HTMLButtonElement>()
@@ -324,6 +326,21 @@ export function ActivityIsland(props: {
     if (fromRail) triggers.get("music")?.focus({ preventScroll: true })
   }
 
+  function openSearch(query?: string) {
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active !== document.body && !root.contains(active)) returnTo = active
+    if (musicMode()) props.music?.setView("sessions")
+    show(open() === "music" || open() === "approvals" || open() === "clipboard" ? "working" : (open() ?? "working"))
+    if (query !== undefined) setQuery(query)
+    search?.focus({ preventScroll: true })
+    search?.select()
+  }
+
+  // SessionData can publish the directory after the island has mounted.
+  createEffect(() => {
+    if (props.sessions) readerActions?.registerTitles(openSearch)
+  })
+
   onMount(() => {
     const keydown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isTypingKey(event)) return
@@ -343,12 +360,7 @@ export function ActivityIsland(props: {
       )
         return
       event.preventDefault()
-      const active = document.activeElement
-      if (active instanceof HTMLElement && active !== document.body && !root.contains(active)) returnTo = active
-      if (musicMode()) props.music?.setView("sessions")
-      show(open() === "music" || open() === "approvals" || open() === "clipboard" ? "working" : (open() ?? "working"))
-      search?.focus({ preventScroll: true })
-      search?.select()
+      openSearch()
     }
     const toggleMusicFromRail = () => toggleMusic(true)
     window.addEventListener("gui-v2:toggle-music", toggleMusicFromRail)
@@ -670,6 +682,16 @@ export function ActivityIsland(props: {
                   </Show>
                 }
               >
+                <Show when={readerActions?.current()?.sessionID}>
+                  <div class="island-search-scope">
+                    <span>{t("compose.titles")}</span>
+                    <button type="button" data-action="search-current-body" onClick={() => {
+                      const value = query()
+                      close()
+                      readerActions?.current()?.find(value)
+                    }}>{t("compose.body")} →</button>
+                  </div>
+                </Show>
                 <label class="workbench-island-search">
                   <Icon name="magnifying-glass" size="small" />
                   <input

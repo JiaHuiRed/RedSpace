@@ -69,6 +69,9 @@ export type SessionSearchProps = {
   onClear?: () => void
   /** Chat 阅读器用折叠面板；默认常驻（Code 轮次页）。 */
   collapsible?: boolean
+  request?: { query?: string }
+  onCollapse?: () => void
+  onTitles?: (query: string) => void
 }
 
 type CachedSearch = {
@@ -312,7 +315,10 @@ export function SessionSearch(props: SessionSearchProps) {
         return
       }
       // 窄窗里定位成功后折起面板，正文可见；自动折起不动正文高亮。
-      if (collapsible() && narrowViewport()) setOpen(false)
+      if (collapsible() && narrowViewport()) {
+        setOpen(false)
+        props.onCollapse?.()
+      }
     } catch (error) {
       // reader 的“回最新/滚动/转其他轮”会主动中止并抛 AbortError，这不是定位失败。
       if (locateAbort !== controller || controller.signal.aborted || isAbortError(error)) return
@@ -326,10 +332,26 @@ export function SessionSearch(props: SessionSearchProps) {
     }
   }
 
+  let field: HTMLInputElement | undefined
+  createEffect(on(() => props.request, (request) => {
+    if (!request) return
+    setOpen(true)
+    if (request.query?.trim()) {
+      queryAbort?.abort()
+      setRunning(false)
+      setInput(request.query.slice(0, 256))
+      void runSearch()
+    }
+    queueMicrotask(() => field?.focus({ preventScroll: true }))
+  }))
+
   function toggle() {
     const next = !open()
     setOpen(next)
-    if (!next) stopLocate()
+    if (!next) {
+      stopLocate()
+      props.onCollapse?.()
+    }
   }
 
   function onKeyDown(event: KeyboardEvent) {
@@ -378,6 +400,7 @@ export function SessionSearch(props: SessionSearchProps) {
             }}
           >
             <input
+              ref={field}
               class="session-search-input"
               data-slot="session-search-input"
               type="text"
@@ -390,6 +413,14 @@ export function SessionSearch(props: SessionSearchProps) {
               enterkeyhint="search"
               onInput={(event) => setInput(event.currentTarget.value)}
             />
+            <Show when={props.onTitles}>
+              <button type="button" class="gui-v2-button" data-action="search-titles" onClick={() => {
+                const show = props.onTitles
+                const query = input()
+                toggle()
+                show?.(query)
+              }}>{t("compose.titles")}</button>
+            </Show>
             <button
               type="submit"
               class="gui-v2-button session-search-submit"

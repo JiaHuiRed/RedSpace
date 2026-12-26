@@ -1630,3 +1630,93 @@ button[data-action="side-chat-selection"]:disabled {
   margin-inline-start: 0.5rem;
   font-size: 0.75em;
 }
+
+.compose-dispatch {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: stretch;
+  position: relative;
+  flex: none;
+}
+
+.compose-dispatch select {
+  appearance: none;
+  width: 30px;
+  border: 0;
+  border-radius: 0 var(--v2-radius-control) var(--v2-radius-control) 0;
+  color: transparent;
+  background: var(--v2-text-text-base);
+  border-inline-start: 1px solid var(--v2-border-border-muted);
+  cursor: pointer;
+}
+
+.compose-dispatch select option {
+  color: var(--v2-text-text-base);
+  background: var(--v2-background-bg-base);
+}
+
+.compose-dispatch:has(select) .session-reader-send {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.compose-dispatch > span {
+  position: absolute;
+  right: 0;
+  width: 30px;
+  text-align: center;
+  align-self: center;
+  pointer-events: none;
+  color: var(--v2-background-bg-base);
+}
+
+.compose-intent {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-secondary);
+  overflow-wrap: anywhere;
+}
+
+.compose-intent > span {
+  margin-inline-end: auto;
+}
+
+.compose-intent code {
+  padding: 6px 10px;
+  background: var(--v2-surface-row);
+  border-radius: var(--v2-radius-control);
+  white-space: pre-wrap;
+  flex-basis: 100%;
+  max-height: 14vh;
+  overflow: auto;
+}
+
+.compose-intent button {
+  min-height: 28px;
+  padding-inline: 9px;
+  cursor: pointer;
+  color: var(--v2-text-text-base);
+  border-radius: var(--v2-radius-control);
+  border: 1px solid var(--v2-border-border-base);
+  background: var(--v2-surface-panel);
+}
+
+.compose-intent button:hover {
+  background: var(--v2-surface-active);
+}
+
+.reader-reply-actions {
+  justify-content: flex-start;
+}
+
+.reader-reply-actions .session-reader-row-action {
+  min-height: 26px;
+  min-width: 28px;
+}
+
+.reader-reply-actions[data-result] .session-reader-row-action {
+  opacity: 1;
+}

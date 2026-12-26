@@ -1,6 +1,6 @@
 // V2 的工程终端：一个 pty 会话 + ghostty-web 渲染，resize 走 HTTP，输入输出走 WebSocket。
 // 不复用 V1 的 Terminal 组件，因为它绑在 V1 的 context 树上；这里只保留必要协议。
-import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js"
+import { Show, createEffect, createSignal, on, onCleanup, onMount } from "solid-js"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import type { FitAddon, Terminal as Term } from "ghostty-web"
 import { terminalFontFamily } from "@/context/settings"
@@ -39,9 +39,14 @@ export function V2Terminal(props: {
   serverUrl?: string
   hidden?: boolean
   focusOnOpen: boolean
+  onHide?: () => void
   onClose: () => void
 }) {
   const { client, directory } = props
+  const [ending, setEnding] = createSignal(false)
+  createEffect(() => {
+    if (props.hidden) setEnding(false)
+  })
   const removePty = (ptyID: string) => client.pty.remove({ ptyID, directory }).catch(() => undefined)
   let container!: HTMLDivElement
   let term: Term | undefined
@@ -238,8 +243,16 @@ export function V2Terminal(props: {
         <span data-slot="terminal-directory" data-v2-tooltip={directory}>
           {directory}
         </span>
-        <button type="button" data-action="close-terminal" onClick={() => props.onClose()}>
-          {t("terminal.close")}
+        <Show when={props.onHide && !ending()}>
+          <button type="button" data-action="hide-terminal" onClick={props.onHide}>{t("compose.hide")}</button>
+        </Show>
+        <Show when={ending()}>
+          <strong role="alert">{t("compose.endConfirm")}</strong>
+          <button type="button" data-action="cancel-terminal-end" onClick={() => setEnding(false)}>{t("compose.cancel")}</button>
+        </Show>
+        <button type="button" data-action="close-terminal" data-confirm={ending() || undefined}
+          onClick={() => ending() ? props.onClose() : setEnding(true)}>
+          {t("compose.end")}
         </button>
       </header>
       <div class="gui-v2-terminal-body" ref={container} data-slot="terminal-screen" />

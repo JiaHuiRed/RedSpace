@@ -1,3 +1,6 @@
+import { workspaceAppearance } from "./workspace-settings-state"
+import { useReaderActions } from "./reader-actions"
+import { composerIntent, runDirect, type DirectAction } from "./composer-intent"
 import { errorDetail, responseStatus } from "./session-error"
 import { SideChatEntry } from "./side-chat-entry"
 import { SideChatPanel } from "./side-chat"
@@ -106,6 +109,7 @@ import {
   boundComposerFiles,
   type ComposerFile,
   ComposerFilesButton,
+  ComposerFileTray,
   createComposerFiles,
   readComposerFiles,
   type WriteAttachment,
@@ -360,6 +364,8 @@ export function SessionReader(props: SessionReaderProps) {
   const reflow = useContext(ReaderReflow)
   const sessionTabDock = useContext(SessionTabDock)
   const inspector = useContext(WorkspaceInspector)
+  const readerActions = useReaderActions()
+  const [searchRequest, setSearchRequest] = createSignal<{ query?: string }>()
   const localPet = useContext(WorkspacePetContext)?.baby
   function submitOptions(signal: AbortSignal, attempt: SendAttempt) {
     // The composer has already handed off its files. Use the submitted snapshot, not the next draft.
@@ -416,6 +422,16 @@ export function SessionReader(props: SessionReaderProps) {
         }),
       ),
   )
+  const compactSteps = createMemo(() => {
+    const ids = new Set<string>()
+    if (workspaceAppearance().detailedUsage) return ids
+    for (const turn of endings().values()) {
+      if (!turn.model || turn.assistants.some((step) => step.error || step.modelID !== turn.model!.modelID ||
+        step.providerID !== turn.model!.providerID || step.variant !== turn.model!.variant)) continue
+      for (const step of turn.assistants) ids.add(step.id)
+    }
+    return ids
+  })
   const latestEnding = createMemo(() => feed.newer ? undefined : [...endings().keys()].at(-1))
   // 轮次工件与技能面板都只看已加载窗口：不另拉历史，也不依赖 V1 的全局 store。
   const feedParts = createMemo(() => new Map(feed.rows.map((row) => [row.info.id, row.parts] as const)))
@@ -644,6 +660,14 @@ export function SessionReader(props: SessionReaderProps) {
   // 发送态与草稿版本分开：确认期间继续输入的新草稿不能被迟到的受理结果清掉。
   const [sending, setSending] = createSignal(false)
   const [sendError, setSendError] = createSignal<string | null>(null)
+  const [action, setAction] = createStore({
+    prefix: /^[!/]/.test(initialDraft) ? initialDraft : "",
+    literal: false,
+    review: false,
+    queued: false,
+    undo: undefined as string | undefined,
+    failed: false,
+  })
   const [hasText, setHasText] = createSignal(initialDraft.trim().length > 0)
   // 新建草稿把非默认的模型/effort/agent 存在本机草稿桶；离开/刷新后恢复，再用于首次发送。
   const storedIdentity = props.draft && bucket ? readDraftIdentity(bucket) : undefined
@@ -1098,6 +1122,13 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   function scheduleDraft(value: string) {
+    setAction({
+      prefix: /^[!/]/.test(value) ? value : "",
+      literal: false,
+      review: false,
+      undo: undefined,
+      ...(!value.trim() ? { queued: false } : {}),
+    })
     draft = value
     draftDirty = true
     clearDraftTimer()
@@ -1111,6 +1142,7 @@ export function SessionReader(props: SessionReaderProps) {
     // 发送瞬间就释放编辑框；原文进未确认槽，确认往返期间可以继续写下一句。
     setCompletion(undefined)
     if (draftElement) draftElement.value = ""
+    setAction({ prefix: "", literal: false, review: false, queued: false, undo: undefined })
     writeDraft(draftKey, "")
     draft = ""
     draftDirty = false
@@ -1668,6 +1700,7 @@ export function SessionReader(props: SessionReaderProps) {
   })
 
   async function deliverDraft(input: {
+    direct?: DirectAction
     client: OpencodeClient
     directory: string
     attempt: SendAttempt
@@ -1697,85 +1730,97 @@ export function SessionReader(props: SessionReaderProps) {
       if (bucket) writeDraftWorktree(bucket, data.directory)
       return data.directory
     }
+    const prepare = async (signal: AbortSignal) => {
+      // 重试先认上一次已成功创建的会话；只有服务端明确 404 才重建，401/5xx/网络失败都不另建。
+      if (target) {
+        const existing = await input.client.session.get(
+          { directory, sessionID: target.id },
+          { signal, throwOnError: false },
+        )
+        if (!existing.data) {
+          if (existing.response?.status === 404) {
+            if (!owns() || !matchesPrepared(target)) abandon()
+            if (bucket) {
+              writeDraftSession(bucket, undefined)
+              notifyDraftChange(bucket)
+            }
+            setPrepared(undefined)
+            target = undefined
+            directory = input.directory
+          } else {
+            throw existing.error ?? new Error(t("reader.sendUnknown"))
+          }
+        } else if (!draftSessionBelongs(existing.data, draft, directory)) {
+          // 目录/项目/伙伴对不上不是“会话没了”，不能借此再建一条。保留 prepared 等显式处理。
+          throw new Error(t("sessions.createError"))
+        } else {
+          const next = draftSessionOf(existing.data)
+          if (!owns() || !matchesPrepared(next)) abandon()
+          target = next
+          directory = next.directory
+          setPrepared(next)
+          if (bucket) writeDraftSession(bucket, next)
+          setSoul(next.soul)
+          if (bucket) writeDraftSoul(bucket, next.soul)
+          if (bucket) notifyDraftChange(bucket)
+        }
+      }
+      if (!target) {
+        if (draft.createWorktree) {
+          directory = await ensureWorktree(signal)
+          if (signal.aborted || !owns()) abandon()
+        }
+        const { data } = await input.client.session.create(
+          {
+            directory,
+            mode: draft.mode,
+            // Chat 的 Soul 由 companionID 服务端绑定，不能通过 create 换绑。
+            ...(draft.mode === "chat" ? { companionID: draft.ownerID } : input.soul ? { soul: input.soul } : {}),
+            ...(input.selection.agent ? { agent: input.selection.agent } : {}),
+            ...(input.selection.model
+              ? {
+                  model: {
+                    id: input.selection.model.modelID,
+                    providerID: input.selection.model.providerID,
+                    ...(input.selection.variant ? { variant: input.selection.variant } : {}),
+                  },
+                }
+              : {}),
+          },
+          { signal, throwOnError: true },
+        )
+        if (!draftSessionBelongs(data, draft, directory)) throw new Error(t("sessions.createError"))
+        const next = draftSessionOf(data)
+        if (!owns() || !matchesPrepared(next)) abandon()
+        target = next
+        if (bucket) writeDraftSession(bucket, target)
+        setPrepared(target)
+        // 会话一旦创建，Soul 已经是服务端事实；界面改为锁定显示，不再接受本地改选。
+        setSoul(target.soul)
+        if (bucket) writeDraftSoul(bucket, target.soul)
+        if (bucket) notifyDraftChange(bucket)
+      }
+      if (signal.aborted || !owns()) return abandon()
+      return target
+    }
     try {
+      // Commands return their own result. Polling for the raw draft would never acknowledge them.
+      if (input.direct) {
+        const session = await prepare(AbortSignal.timeout(30_000))
+        await runDirect(input.client, directory, session.id, input.direct, input.selection)
+        completeDraft(session, input.attempt)
+        return
+      }
       await submitAcknowledgedChat({
         timeoutMessage: t("reader.sendUnknown"),
         timeoutMs: 30_000,
         pollMs: 1_000,
         submit: async (signal) => {
-          // 重试先认上一次已成功创建的会话；只有服务端明确 404 才重建，401/5xx/网络失败都不另建。
-          if (target) {
-            const existing = await input.client.session.get(
-              { directory, sessionID: target.id },
-              { signal, throwOnError: false },
-            )
-            if (!existing.data) {
-              if (existing.response?.status === 404) {
-                if (!owns() || !matchesPrepared(target)) abandon()
-                if (bucket) {
-                  writeDraftSession(bucket, undefined)
-                  notifyDraftChange(bucket)
-                }
-                setPrepared(undefined)
-                target = undefined
-                directory = input.directory
-              } else {
-                throw existing.error ?? new Error(t("reader.sendUnknown"))
-              }
-            } else if (!draftSessionBelongs(existing.data, draft, directory)) {
-              // 目录/项目/伙伴对不上不是“会话没了”，不能借此再建一条。保留 prepared 等显式处理。
-              throw new Error(t("sessions.createError"))
-            } else {
-              const next = draftSessionOf(existing.data)
-              if (!owns() || !matchesPrepared(next)) abandon()
-              target = next
-              directory = next.directory
-              setPrepared(next)
-              if (bucket) writeDraftSession(bucket, next)
-              setSoul(next.soul)
-              if (bucket) writeDraftSoul(bucket, next.soul)
-              if (bucket) notifyDraftChange(bucket)
-            }
-          }
-          if (!target) {
-            if (draft.createWorktree) {
-              directory = await ensureWorktree(signal)
-              if (signal.aborted || !owns()) abandon()
-            }
-            const { data } = await input.client.session.create(
-              {
-                directory,
-                mode: draft.mode,
-                // Chat 的 Soul 由 companionID 服务端绑定，不能通过 create 换绑。
-                ...(draft.mode === "chat" ? { companionID: draft.ownerID } : input.soul ? { soul: input.soul } : {}),
-                ...(input.selection.agent ? { agent: input.selection.agent } : {}),
-                ...(input.selection.model
-                  ? {
-                      model: {
-                        id: input.selection.model.modelID,
-                        providerID: input.selection.model.providerID,
-                        ...(input.selection.variant ? { variant: input.selection.variant } : {}),
-                      },
-                    }
-                  : {}),
-              },
-              { signal, throwOnError: true },
-            )
-            if (!draftSessionBelongs(data, draft, directory)) throw new Error(t("sessions.createError"))
-            const next = draftSessionOf(data)
-            if (!owns() || !matchesPrepared(next)) abandon()
-            target = next
-            if (bucket) writeDraftSession(bucket, target)
-            setPrepared(target)
-            // 会话一旦创建，Soul 已经是服务端事实；界面改为锁定显示，不再接受本地改选。
-            setSoul(target.soul)
-            if (bucket) writeDraftSoul(bucket, target.soul)
-            if (bucket) notifyDraftChange(bucket)
-          }
+          const session = await prepare(signal)
           await input.client.session.promptAsync(
             {
               directory,
-              sessionID: target.id,
+              sessionID: session.id,
               messageID: input.attempt.messageID,
               // 行内评论是按草稿目录写的，文件引用仍按原目录组装。
               parts: sendParts(input.attempt, input.directory),
@@ -1794,7 +1839,7 @@ export function SessionReader(props: SessionReaderProps) {
     } catch (error) {
       if (error === ATTEMPT_ABANDONED || !owns()) return
       // 网络不确定只按稳定 ID 对账一次；绝不自动重发。
-      const confirmed = target
+      const confirmed = !input.direct && target
         ? await messageExists(input.client, directory, target.id, input.attempt).catch(() => false)
         : false
       if (confirmed && target) {
@@ -1874,35 +1919,41 @@ export function SessionReader(props: SessionReaderProps) {
     }
   }
 
-  // 斜杠命令与 shell 不产生需要确认的文本 part，服务端也没有按 messageID 幂等的槽；
-  // 因此它们不进未确认队列，失败只把原文放回输入框，绝不自动重试。
+  // The menu and keyboard completions share one directory-scoped command list.
   const [commandList, setCommandList] = createSignal<Command[]>()
   const skillCommands = createMemo<SkillCommand[]>(() =>
     (commandList() ?? [])
-      .filter((item) => item.source === "skill")
+      .filter((item) => item.name && !/\s/.test(item.name))
       .map((item) => ({
         id: item.name,
         trigger: item.name,
+        source: item.source ?? "command",
         title: item.name,
         ...(item.description ? { description: item.description } : {}),
       })),
   )
-  async function loadCommands(signal: AbortSignal) {
+  let commandRead: AbortController | undefined
+  async function loadCommands() {
+    commandRead?.abort()
+    commandRead = new AbortController()
+    const { signal } = commandRead
+    setCommandList(undefined)
+    setAction("failed", false)
     try {
       const { data } = await props.client.command.list({ directory: props.directory }, { signal, throwOnError: true })
-      if (!signal.aborted) setCommandList(Array.isArray(data) ? data : [])
+      if (!Array.isArray(data)) throw new Error("Invalid command list")
+      if (!signal.aborted) setCommandList(data)
     } catch {
-      // 命令表读不到只影响 / 的识别与补全，普通消息不受影响。
-      if (!signal.aborted) setCommandList([])
+      if (!signal.aborted) {
+        setAction("failed", true)
+        setCommandList([])
+      }
     }
   }
-
-  function commandOf(text: string) {
-    if (!text.startsWith("/")) return
-    const [name, ...rest] = text.slice(1).split(" ")
-    if (!name || !commandList()?.some((item) => item.name === name)) return
-    return { name, args: rest.join(" ") }
-  }
+  const direct = createMemo(() => action.literal ? undefined : composerIntent(action.prefix, commandList()))
+  createEffect(() => {
+    if (!running()) setAction("queued", false)
+  })
 
   // ── / 命令与 @ 文件补全 ────────────────────────────────────────────
   // 方向键选择候选时不移动光标。松键与单击同一位置都应保留选择和在途查询。
@@ -1910,6 +1961,7 @@ export function SessionReader(props: SessionReaderProps) {
     equals: (a, b) => a?.kind === b?.kind && a?.end === b?.end && a?.query === b?.query,
   })
   const [completionActive, setCompletionActive] = createSignal(0)
+  const [fileFailed, setFileFailed] = createSignal(false)
   const [fileItems, setFileItems] = createSignal<CompletionItem[]>()
   // undefined 表示还在等结果；只有明确的空列表才允许把未匹配的词当作正文发送。
   const completionItems = createMemo<CompletionItem[] | undefined>(() => {
@@ -1924,11 +1976,12 @@ export function SessionReader(props: SessionReaderProps) {
   })
 
   function refreshCompletion() {
-    if (draftElement) setCompletion(activeTrigger(draftElement.value, draftElement.selectionStart))
+    if (draftElement) setCompletion(action.literal ? undefined : activeTrigger(draftElement.value, draftElement.selectionStart))
   }
 
   createEffect(on(completion, (trigger) => {
     setCompletionActive(0)
+    setFileFailed(false)
     setFileItems(undefined)
     if (trigger?.kind !== "mention") return
     const request = new AbortController()
@@ -1940,7 +1993,10 @@ export function SessionReader(props: SessionReaderProps) {
         )
         if (!request.signal.aborted) setFileItems((data ?? []).map((path) => ({ id: path, label: path })))
       } catch {
-        if (!request.signal.aborted) setFileItems([])
+        if (!request.signal.aborted) {
+          setFileFailed(true)
+          setFileItems([])
+        }
       }
     }, 150)
     onCleanup(() => {
@@ -1955,16 +2011,7 @@ export function SessionReader(props: SessionReaderProps) {
     if (!trigger || !draftElement || !completionItems()?.includes(item)) return
     const next = replaceTrigger(draftElement.value, trigger, trigger.kind === "command" ? item.id : `@${item.id}`)
     // 正文保留 @path；输入框附件层决定按工作区路径引用，还是沿用文本附件展开。
-    if (trigger.kind === "mention") {
-      const absolute = /^([A-Za-z]:[\\/]|\/\/|\/)/.test(item.id)
-        ? item.id
-        : `${props.directory.replace(/[\\/]+$/, "")}/${item.id}`
-      attachments.attachPath({
-        filename: item.id.split(/[\\/]/).pop() || item.id,
-        mime: "text/plain",
-        path: absolute,
-      })
-    }
+    if (trigger.kind === "mention" && !attachProjectFile(item.id)) return
     draftElement.value = next.value
     draftElement.setSelectionRange(next.caret, next.caret)
     draftVersion++
@@ -2014,20 +2061,69 @@ export function SessionReader(props: SessionReaderProps) {
     draftElement.focus({ preventScroll: true })
   }
 
-  // 技能命令只在空草稿里插入：替换整段输入为 `/trigger `，光标停在参数前，不自动发送。
   function canInsertSkill() {
-    return !hasText() && attachments.files().length === 0 && !attachments.busy() && !hasNotes()
+    return !direct() && !attachments.files().length && !attachments.busy() && !hasNotes() && !pendingRoute()
+  }
+
+  function replaceDraft(value: string, undo?: string) {
+    if (!draftElement || disposed) return
+    draftElement.value = value
+    draftElement.setSelectionRange(value.length, value.length)
+    draftVersion++
+    setHasText(!!value.trim())
+    scheduleDraft(value)
+    setAction("undo", undo)
+    setCompletion(undefined)
+    draftElement.focus({ preventScroll: true })
+  }
+
+  function attachProjectFile(path: string) {
+    const absolute = /^(?:[A-Za-z]:)?[\\/]/.test(path) ? path : `${props.directory.replace(/[\\/]+$/, "")}/${path}`
+    return attachments.attachPath({ filename: path.split(/[\\/]/).pop() || path, mime: "text/plain", path: absolute })
+  }
+
+  function referenceFile(path: string) {
+    if (disposed || !draftElement || direct() || pendingRoute() || !attachProjectFile(path)) {
+      setSendError(t("compose.fileError"))
+      return false
+    }
+    const before = draftElement.value.slice(0, draftElement.selectionStart)
+    const after = draftElement.value.slice(draftElement.selectionStart)
+    const prefix = before + (before && !/\s$/.test(before) ? " " : "") + "@" + path + (/^\s/.test(after) ? "" : " ")
+    replaceDraft(prefix + after)
+    draftElement.setSelectionRange(prefix.length, prefix.length)
+    setSendError(null)
+    return true
+  }
+
+  createEffect(() => {
+    if (!readerActions || props.session?.parentID || props.desktop?.displayActive === false || archived()) return
+    readerActions.register({
+      directory: props.directory,
+      sessionID: liveSessionID,
+      find: (query) => setSearchRequest({ query }),
+      reference: referenceFile,
+      evidence: jumpToRow,
+      recent: () => [...endings().values()].slice(-10).flatMap((turn) => collectTurnChecks({
+        userMessageID: turn.user.id,
+        directory: props.directory,
+        messages: turn.assistants,
+        parts: (id) => feedParts().get(id) ?? [],
+      })).slice(-3).reverse(),
+    })
+  })
+
+  function beginFileSearch() {
+    if (!draftElement) return
+    const before = draftElement.value
+    replaceDraft(before + (before && !/\s$/.test(before) ? " @" : "@"), before)
+    refreshCompletion()
   }
 
   function insertSkill(command: SkillCommand) {
-    if (disposed || !draftElement || !canInsertSkill()) return
-    const { text, caret } = insertSkillText(command.trigger)
-    draftElement.value = text
-    draftElement.setSelectionRange(caret, caret)
-    draftVersion++
-    setHasText(text.trim().length > 0)
-    scheduleDraft(text)
-    draftElement.focus({ preventScroll: true })
+    if (!draftElement || !canInsertSkill()) return
+    const before = draftElement.value
+    replaceDraft(insertSkillText(command.trigger).text + before, before)
   }
 
   // 主动开启新一轮时离开历史；只补充正在执行的这一轮时，尊重当前阅读位置。
@@ -2036,58 +2132,17 @@ export function SessionReader(props: SessionReaderProps) {
     keepFollowingOnSend()
   }
 
-  async function sendDirect(
-    input: { kind: "shell"; text: string } | { kind: "command"; text: string; name: string; args: string },
-  ) {
+  async function sendDirect(input: DirectAction, original: string) {
     const sessionID = liveSessionID
     if (!sessionID) return
-    if (attachments.files().length || hasNotes()) {
-      setSendError(t("reader.command.attachments"))
-      return
-    }
     const wasReverted = !!revertPoint()
-    const directory = props.directory
-    const selection = identity()
-    // shell 与 command 都要求具体 agent；未选时用与 V1 相同的默认入口。
-    const agentName = agent() ?? "build"
-    const original = input.kind === "shell" ? `!${input.text}` : input.text
     followSubmission(true)
     const version = takeDraft()
     setSendError(null)
     inFlight = true
     setSending(true)
     try {
-      if (input.kind === "shell") {
-        await props.client.session.shell(
-          {
-            directory,
-            sessionID,
-            agent: agentName,
-            ...(selection.model
-              ? { model: { providerID: selection.model.providerID, modelID: selection.model.modelID } }
-              : {}),
-            command: input.text,
-          },
-          { throwOnError: true },
-        )
-      } else {
-        await props.client.session.command(
-          {
-            directory,
-            sessionID,
-            agent: agentName,
-            command: input.name,
-            arguments: input.args,
-            ...(selection.model
-              ? {
-                  model: `${selection.model.providerID}/${selection.model.modelID}`,
-                  ...(selection.variant ? { variant: selection.variant } : {}),
-                }
-              : {}),
-          },
-          { throwOnError: true },
-        )
-      }
+      await runDirect(props.client, props.directory, sessionID, input, { ...identity(), agent: agent() })
     } catch (error) {
       if (disposed) return
       const detail = errorDetail(error)
@@ -2102,7 +2157,7 @@ export function SessionReader(props: SessionReaderProps) {
     }
   }
 
-  async function send(intent: "normal" | "interrupt" = "normal") {
+  async function send(intent: "normal" | "interrupt" | "confirmed-shell" = "normal") {
     if (inFlight || pendingRoute()) return
     const interrupt = intent === "interrupt"
     if (interrupt && (!liveSessionID || !running() || stopping())) return
@@ -2116,18 +2171,28 @@ export function SessionReader(props: SessionReaderProps) {
     const text = draftElement?.value ?? draft
     if (!sendable()) return
 
-    // ! 与 /name 直接执行命令：它们没有可确认的文本 part，也不该进未确认队列。
-    if (liveSessionID && !running()) {
-      const shellText = text.startsWith("!") ? text.slice(1).trim() : ""
-      if (shellText) {
-        void sendDirect({ kind: "shell", text: shellText })
+    if (completion()) {
+      if (fileFailed()) return
+      const items = completionItems()
+      if (!items) return
+      const selected = items[completionActive()]
+      if (selected) return pickCompletion(selected)
+    }
+    const request = action.literal ? undefined : composerIntent(text, commandList())
+    if (request) {
+      if (request.kind === "unknown" || running() || interrupt) return
+      if (attachments.files().length || hasNotes()) {
+        setSendError(t("reader.command.attachments"))
         return
       }
-      const command = commandOf(text)
-      if (command) {
-        void sendDirect({ kind: "command", text, ...command })
-        return
+      if (request.kind === "shell") {
+        if (props.draft?.createWorktree && !prepared()) return
+        if (intent !== "confirmed-shell" || !action.review) {
+          setAction("review", true)
+          return
+        }
       }
+      if (liveSessionID) return sendDirect(request, text)
     }
 
     // 点击那一刻固定会话/目录/身份：确认往返期间切走，不能把 A 的内容发进 B。
@@ -2148,7 +2213,7 @@ export function SessionReader(props: SessionReaderProps) {
     const selection: SendSelection = {
       ...identity(),
       agent: agent(),
-      ...(liveSessionID && running() && !interrupt ? { delivery: "steer" as const } : {}),
+      ...(liveSessionID && running() && !interrupt ? { delivery: action.queued ? "queue" : "steer" } : {}),
     }
     // Soul 与模型/代理一样在点击这一刻冻结；create 往返期间改选择不能改写本次首发。
     if (text.includes(VISUAL_PROTOTYPE_REQUEST) && files.some((file) => file.filename === "webqa-before.jpg"))
@@ -2175,7 +2240,7 @@ export function SessionReader(props: SessionReaderProps) {
 
     try {
       if (props.draft)
-        await deliverDraft({ client, directory, attempt, selection, version, soul: soulAtSend })
+        await deliverDraft({ client, directory, attempt, selection, version, soul: soulAtSend, direct: request })
       else await deliverExisting({ client, directory, sessionID: liveSessionID!, attempt, selection, version, interrupt })
     } finally {
       inFlight = false
@@ -2256,9 +2321,8 @@ export function SessionReader(props: SessionReaderProps) {
   )
 
   onMount(() => {
-    // 命令表只影响 / 的识别；失败时按“没有命令”处理，不阻塞普通发送。
-    const commandRead = new AbortController()
-    void loadCommands(commandRead.signal)
+    window.addEventListener("gui-v2:commands-changed", loadCommands)
+    void loadCommands()
     rowWindow.observe(() => {
       if (stick) scheduleFollow()
       else scheduleWindow()
@@ -2410,7 +2474,8 @@ export function SessionReader(props: SessionReaderProps) {
       // 离开视图前记下阅读处；DOM 已脱离文档时沿用滚动停下时记下的那一份。
       rememberAnchor()
       disposed = true
-      commandRead.abort()
+      commandRead?.abort()
+      window.removeEventListener("gui-v2:commands-changed", loadCommands)
       versionRead?.abort()
       locations.abort()
       clearSearchMark()
@@ -2588,7 +2653,7 @@ export function SessionReader(props: SessionReaderProps) {
   // The workspace keys the reader by session. Revoke the side stream on archive,
   // but never recreate it for main-stream tokens, title updates or model changes.
   const sideMode = props.mode ?? (props.session?.mode === "chat" ? "chat" : "code")
-  const showSkills = () => props.mode === "code" && !props.homeContext
+  const showSkills = () => props.mode === "code"
   const showSessionTools = () => !!props.session && !!liveSessionID
   const sideEligible = createMemo(() => !!props.session && !props.session.parentID && !archived())
   const sideChat = createMemo(() => {
@@ -2627,9 +2692,12 @@ export function SessionReader(props: SessionReaderProps) {
       data-draft={props.draft ? "" : undefined}
       aria-busy={feed.status === "loading" || feed.loadingOlder}
     >
-      <Show when={props.mode === "chat" && liveSessionID}>
+      <Show when={(props.mode === "chat" || searchRequest()) && liveSessionID}>
         {(id) => (
           <SessionSearch
+            request={searchRequest()}
+            onTitles={readerActions?.titles()}
+            onCollapse={props.mode === "code" ? () => setSearchRequest(undefined) : undefined}
             client={props.client}
             directory={props.directory}
             sessionID={id()}
@@ -2767,6 +2835,13 @@ export function SessionReader(props: SessionReaderProps) {
                               assistant={assistant()}
                               source={feed.source}
                               actions={messageActions}
+                              compactUsage={compactSteps().has(row.info.id)}
+                              onQuote={!archived() && canQuote() && !direct() ? (text) => {
+                                const before = draftElement?.value ?? ""
+                                replaceDraft(appendSideChatQuote(before, text), before)
+                                flushDraft()
+                              } : undefined}
+                              onSideQuote={sideChat() ? (text) => sideChat()?.open(text) : undefined}
                               timingNow={liveTimedMessage() === row.info.id ? timingNow : undefined}
                             />
                             <Show when={ending()}>
@@ -2849,7 +2924,7 @@ export function SessionReader(props: SessionReaderProps) {
             providerID={identity().model?.providerID}
             busy={running()}
             onJump={jumpToRow}
-            onSearchHit={locateSearchHit}
+            onSearchHit={searchRequest() ? undefined : locateSearchHit}
             onClearSearch={clearSearchMark}
             reviewRequest={reviewFocus()}
             onConstruction={inspector?.construction && (() => inspector.construction?.(props.directory, liveSessionID!))}
@@ -2910,6 +2985,10 @@ export function SessionReader(props: SessionReaderProps) {
                   commands={skillCommands()}
                   loaded={loadedSkills()}
                   canInsert={canInsertSkill()}
+                  withDraft={hasText()}
+                  showLabel={!!props.homeContext}
+                  onFile={() => beginFileSearch()}
+                  onRetry={action.failed ? loadCommands : undefined}
                   onInsert={insertSkill}
                 />
               </Show>
@@ -2954,7 +3033,7 @@ export function SessionReader(props: SessionReaderProps) {
               data-action="interrupt-and-send"
               data-v2-tooltip={t("reader.interruptHint")}
               aria-busy={interrupting()}
-              disabled={stopping() || sending() || !sendable() || !!unconfirmed()}
+              disabled={stopping() || sending() || !sendable() || !!unconfirmed() || !!direct() || !!completion()}
               onClick={() => void send("interrupt")}
             >
               {t(interrupting() ? "reader.interrupting" : "reader.interruptSend")}
@@ -3044,6 +3123,44 @@ export function SessionReader(props: SessionReaderProps) {
               focusDraft={() => draftElement?.focus({ preventScroll: true })}
             />
           </Show>
+          <Show when={direct() || action.literal || action.undo !== undefined}>
+            <div class="compose-intent" data-slot="compose-intent">
+              <Show when={direct()}>{(request) => (
+                <>
+                  <span role="status">
+                    {request().kind === "unknown"
+                      ? t(action.failed ? "compose.error" : !commandList() ? "compose.loading" : "compose.missing")
+                      : running() ? t("compose.wait")
+                      : request().kind === "shell"
+                        ? props.draft?.createWorktree && !prepared() ? t("compose.tree")
+                        : `Shell · ${prepared()?.directory ?? props.directory}`
+                        : `${t("compose.run")} · ${action.prefix.split(/\s/, 1)[0]}`}
+                  </span>
+                  <Show when={action.failed}>
+                    <button type="button" onClick={() => void loadCommands()}>{t("retry")}</button>
+                  </Show>
+                  <Show when={action.review && !running() && request().kind === "shell"}>
+                    <code>{action.prefix.slice(1)}</code>
+                    <button type="button" data-action="confirm-shell" disabled={sending()} onClick={() => void send("confirmed-shell")}>{t("compose.execute")}</button>
+                    <button type="button" onClick={() => setAction("review", false)}>{t("compose.cancel")}</button>
+                  </Show>
+                  <button type="button" data-action="send-as-text" onClick={() => {
+                    setAction({ literal: true, review: false })
+                    setCompletion(undefined)
+                    setSendError(null)
+                    draftElement?.focus()
+                  }}>{t("compose.literal")}</button>
+                </>
+              )}</Show>
+              <Show when={action.literal}><span>{t("compose.text")}</span></Show>
+              <Show when={action.undo !== undefined}>
+                <button type="button" data-action="undo-insert" onClick={() => replaceDraft(action.undo!)}>{t("compose.undo")}</button>
+              </Show>
+            </div>
+          </Show>
+          <Show when={attachments.files().length || attachments.busy() || attachments.submitError() || attachments.error() || attachments.warning()}>
+            <ComposerFileTray files={attachments} />
+          </Show>
           <div class="session-reader-next-step-anchor">
           <textarea
             class="session-reader-draft"
@@ -3091,6 +3208,11 @@ export function SessionReader(props: SessionReaderProps) {
             }}
             onKeyDown={(event) => {
               if (isTypingKey(event)) return
+              if (event.key === "Escape" && action.review) {
+                setAction("review", false)
+                event.preventDefault()
+                return
+              }
               if (completionKey(event)) return
               if (event.key === "Escape" && suggestions.text()) {
                 event.preventDefault()
@@ -3118,13 +3240,14 @@ export function SessionReader(props: SessionReaderProps) {
               items={completionItems() ?? []}
               active={completionActive()}
               loading={completionItems() === undefined}
+              failed={fileFailed()}
               onPick={pickCompletion}
               onHover={setCompletionActive}
             />
           </Show>
           <div class="session-reader-compose-actions">
             {/* 桌面走落盘 .attachments，Web 走内存 data URL；两种通道都由 composer-files 自己判断。 */}
-            <ComposerFilesButton files={attachments} />
+            <ComposerFilesButton files={attachments} separateTray />
             <Show when={props.mode === "code" && !props.homeContext && !liveSessionID && !prepared()}>{soulPicker()}</Show>
             <SessionModelPicker
               client={props.client}
@@ -3154,6 +3277,7 @@ export function SessionReader(props: SessionReaderProps) {
             <Show
               when={primaryStop()}
               fallback={
+                <div class="compose-dispatch">
                 <button
                   type="button"
                   class="gui-v2-button session-reader-send"
@@ -3161,14 +3285,29 @@ export function SessionReader(props: SessionReaderProps) {
                   aria-keyshortcuts={shortcutAria(workspaceSendBinding())}
                   data-state={sending() ? "sending" : undefined}
                   aria-busy={sending()}
-                  disabled={sending() || !sendable() || !!unconfirmed()}
+                  disabled={sending() || !sendable() || !!unconfirmed() || !!(completion() && (!completionItems() || fileFailed())) ||
+                    (!!direct() && !completionItems()?.length && (running() || direct()?.kind === "unknown" || action.review ||
+                      (direct()?.kind === "shell" && !!props.draft?.createWorktree && !prepared())))}
                   onPointerDown={keepFollowingOnSend}
                   onClick={() => void send()}
                 >
                   {sending()
                     ? t("reader.sending")
-                    : t(running() ? "reader.sendFollowup" : "reader.send")}
+                    : completionItems()?.length ? t("compose.complete")
+                    : direct()?.kind === "shell" ? t("compose.shell")
+                    : direct() ? t("compose.run")
+                    : action.queued ? t("compose.later") : t(running() ? "reader.sendFollowup" : "reader.send")}
                 </button>
+                <Show when={running() && !props.session?.parentID && !direct() && !completion()}>
+                  <select aria-label={t("compose.timing")} data-action="send-timing" title={t("compose.timingHint")}
+                    value={action.queued ? "queue" : "steer"}
+                    onChange={(event) => setAction("queued", event.currentTarget.value === "queue")}>
+                    <option value="steer">{t("compose.steer")}</option>
+                    <option value="queue">{t("compose.later")}</option>
+                  </select>
+                  <span aria-hidden="true">▾</span>
+                </Show>
+                </div>
               }
             >
               <div ref={setStopTarget} class="session-reader-primary-stop" />

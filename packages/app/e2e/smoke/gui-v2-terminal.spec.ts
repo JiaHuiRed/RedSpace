@@ -132,6 +132,14 @@ test("the terminal docks below the workbench, toggles from the rail, and Close e
   expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(0)
 
 
+  await panel.locator('[data-action="hide-terminal"]').click()
+  await expect(panel).toBeHidden()
+  await railButton.click()
+  await expect(panel).toBeVisible()
+  expect(requests).toBe(1)
+  expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(0)
+  await panel.locator('[data-action="close-terminal"]').click()
+  await expect(panel.locator('[data-action="cancel-terminal-end"]')).toBeVisible()
   await panel.locator('[data-action="close-terminal"]').click()
   await expect(page.locator('[data-slot="terminal"]')).toHaveCount(0)
   // 关闭必须带上 directory，否则服务端按目录索引找不到这条 pty，shell 会残留。
@@ -147,6 +155,8 @@ test("the terminal docks below the workbench, toggles from the rail, and Close e
     .toBe(true)
   await openV2RailTool(page, "terminal")
   await expect.poll(() => requests).toBe(2)
+  await panel.locator('[data-action="close-terminal"]').click()
+  await expect(panel.locator('[data-action="cancel-terminal-end"]')).toBeVisible()
   await panel.locator('[data-action="close-terminal"]').click()
   await expect(panel).toHaveCount(0)
   lateCreate.resolve()
@@ -171,6 +181,8 @@ test("the terminal docks below the workbench, toggles from the rail, and Close e
   if (process.env.REDCODE_E2E_CAPTURE_TERMINAL === "1") {
     await panel.screenshot({ path: info.outputPath("RedSpace-终端已退出.png"), animations: "disabled" })
   }
+  await panel.locator('[data-action="close-terminal"]').click()
+  await expect(panel.locator('[data-action="cancel-terminal-end"]')).toBeVisible()
   await panel.locator('[data-action="close-terminal"]').click()
   await expect(panel).toHaveCount(0)
 

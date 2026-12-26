@@ -1,3 +1,4 @@
+import { ReaderActions, createReaderActions } from "./reader-actions"
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import { responseStatus } from "./session-error"
 import type { CompanionInfo, OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
@@ -1199,7 +1200,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     })
   })
 
+  const readerActions = createReaderActions()
   return (
+    <ReaderActions.Provider value={readerActions}>
     <WorkspacePetContext.Provider value={pet}>
     <ReaderActivityContext.Provider value={readerActivity}>
     <IslandClipboardContext.Provider value={clipboard()}>
@@ -1215,6 +1218,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         data-component="gui-v2"
         data-sidebar={railOpen() ? "open" : "closed"}
         data-wallpaper={wallpaperURL() ? "" : undefined}
+        data-reader-contrast={workspaceAppearance().readerContrast !== false ? "" : undefined}
         style={
           wallpaperURL()
             ? {
@@ -1561,6 +1565,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                           desktop={props}
                           client={sdk}
                           serverKey={props.serverKey}
+                          serverUrl={props.serverUrl}
                           eventSource={eventSource()}
                           mode={readerMode}
                           owner={readerOwner()}
@@ -1611,6 +1616,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                 {...target}
                 hidden={mode() !== "code" || !terminalVisible()}
                 focusOnOpen={terminalVisible()}
+                onHide={toggleTerminal}
                 onClose={() => {
                   const restore = terminalReturnTo?.isConnected ? terminalReturnTo :
                     document.querySelector<HTMLButtonElement>('[data-action="rail-terminal"]')
@@ -1631,6 +1637,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     </IslandClipboardContext.Provider>
     </ReaderActivityContext.Provider>
     </WorkspacePetContext.Provider>
+    </ReaderActions.Provider>
   )
 }
 
