@@ -35,7 +35,7 @@ const FIXED_KEYS = [
   { keys: "↑ ↓", label: "settings.keys.completion" },
 ] as const
 
-export function SettingsKeys(props: { client?: OpencodeClient }) {
+export function SettingsKeys(props: { client?: OpencodeClient; directory?: string }) {
   return (
     <SettingsPanel slot="settings-keys" title={t("settings.keys.title")} description={t("settings.keys.hint")}>
       <ShortcutsSection />
@@ -44,7 +44,7 @@ export function SettingsKeys(props: { client?: OpencodeClient }) {
         keyed
         fallback={<p class="gui-v2-settings-empty" role="status">{t("settings.keys.commands.connect")}</p>}
       >
-        {(client) => <CommandSettings client={client} />}
+        {(client) => <CommandSettings client={client} directory={props.directory} />}
       </Show>
       <SettingsGroup title={t("settings.keys.builtin")}>
         <For each={FIXED_KEYS}>
@@ -76,7 +76,7 @@ function ShortcutsSection() {
 
   return (
     <div class="gui-v2-settings-shortcuts">
-      <SettingsGroup title={t("settings.keys.shortcuts")} description={t("settings.keys.shortcuts.hint")}>
+      <SettingsGroup scope="local" title={t("settings.keys.shortcuts")} description={t("settings.keys.shortcuts.hint")}>
         <SettingsRow
           label={t("settings.keys.send")}
           hint={workspaceSendBinding() === "enter" ? t("settings.keys.shiftNewline") : t("settings.keys.enterNewline")}
@@ -105,7 +105,8 @@ function ShortcutsSection() {
             return (
               <SettingsRow
                 label={label}
-                hint={shortcut.id === "file.attach" ? t("settings.keys.attach.hint") : undefined}
+                hint={shortcut.id === "file.attach" ? t("settings.keys.attach.hint") :
+                  shortcut.id === "v2.voice.toggle" || shortcut.id === "v2.computer.open" ? t("compose.desktopOnly") : undefined}
                 item={{ "data-keybind": shortcut.id }}
               >
                 <button
@@ -180,7 +181,7 @@ function ShortcutsSection() {
   )
 }
 
-function CommandSettings(props: { client: OpencodeClient }) {
+function CommandSettings(props: { client: OpencodeClient; directory?: string }) {
   const [config, { refetch }] = createResource(() => readConfig(props.client))
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
@@ -188,7 +189,42 @@ function CommandSettings(props: { client: OpencodeClient }) {
   const [name, setName] = createSignal("")
   const [template, setTemplate] = createSignal("")
 
-  const commands = () => Object.entries((config.error ? undefined : config())?.command ?? {})
+  type Entry = NonNullable<Config["command"]>[string]
+  const [editing, setEditing] = createSignal<string>()
+  const [removed, setRemoved] = createSignal<{ name: string; entry: Entry }>()
+  const [sample, setSample] = createSignal("")
+  const [catalog, { refetch: reload }] = createResource(() => props.directory ?? "", async (directory) => {
+    try {
+      const result = await props.client.command.list({ directory: directory || undefined }, { throwOnError: true })
+      return result.data?.map((item) => item.name) ?? []
+    } catch {
+      return []
+    }
+  })
+  const commands = () => Object.entries((config.error ? undefined : config())?.command ?? {}).filter(([, entry]) => entry.template)
+  const normalized = () => name().replace(/^\//, "")
+  function validation() {
+    const key = normalized()
+    if (!key || /[\s/\\\u0000-\u001f]/.test(key) || key in Object.prototype || key === "prototype") return t("compose.invalid")
+    if (key === editing()) return
+    if (["init", "review", ...(catalog() ?? [])].includes(key) || commands().some(([id]) => id === key)) return t("compose.exists")
+  }
+  function edit(key?: string, copy = false) {
+    setEditing(copy ? undefined : key)
+    setName(key ? key + (copy ? "-copy" : "") : "")
+    setTemplate(key ? config()?.command?.[key]?.template ?? "" : "")
+    setSample("")
+    setError(undefined)
+    setAdding(true)
+  }
+  async function remove(name: string, entry: Entry) {
+    if (await write({ command: { [name]: { template: "" } } })) setRemoved({ name, entry })
+  }
+  async function undoDelete() {
+    const previous = removed()
+    if (!previous || commands().some(([key]) => key === previous.name)) return
+    if (await write({ command: { [previous.name]: previous.entry } })) setRemoved(undefined)
+  }
 
   async function write(patch: Config) {
     if (busy()) return
@@ -196,7 +232,8 @@ function CommandSettings(props: { client: OpencodeClient }) {
     setError(undefined)
     try {
       await props.client.global.config.update({ config: patch }, { throwOnError: true })
-      await refetch()
+      window.dispatchEvent(new Event("gui-v2:commands-changed"))
+      await Promise.all([refetch(), reload()])
       return true
     } catch {
       setError(t("settings.keys.failed"))
@@ -205,18 +242,14 @@ function CommandSettings(props: { client: OpencodeClient }) {
     }
   }
 
-  // 命令名是调用入口，去掉首尾空白和前导斜杠，空名或重名都不写入。
-  function saveCommand() {
-    const key = name().trim().replace(/^\/+/, "")
-    const body = template().trim()
-    if (!key || !body || config.loading || config.error) return
-    if (config()?.command?.[key]) return
-    void write({ command: { [key]: { template: body } } }).then((saved) => {
-      if (!saved) return
+  async function saveCommand() {
+    if (validation() || !template().trim() || config.loading || config.error || catalog.loading) return
+    const key = normalized()
+    const previous = editing() ? config()?.command?.[key] : undefined
+    if (await write({ command: { [key]: { ...previous, template: template() } } })) {
       setAdding(false)
-      setName("")
-      setTemplate("")
-    })
+      if (key === removed()?.name) setRemoved(undefined)
+    }
   }
 
   return (
@@ -229,7 +262,7 @@ function CommandSettings(props: { client: OpencodeClient }) {
         )}
       </Show>
 
-      <SettingsGroup title={t("settings.keys.commands")} description={t("settings.keys.commands.hint")}>
+      <SettingsGroup scope="server" unsaved={adding()} title={t("settings.keys.commands")} description={t("settings.keys.commands.hint")}>
         <Show
           when={commands().length > 0}
           fallback={
@@ -241,11 +274,17 @@ function CommandSettings(props: { client: OpencodeClient }) {
           <For each={commands()}>
             {([key, entry]) => (
               <SettingsRow label={`/${key}`} hint={entry.description} value={entry.template}>
+                <SettingsButton action="command-edit" disabled={busy() || adding()} onClick={() => edit(key)}>
+                  {t("compose.edit")}
+                </SettingsButton>
+                <SettingsButton action="command-copy" tone="quiet" disabled={busy() || adding()} onClick={() => edit(key, true)}>
+                  {t("compose.duplicate")}
+                </SettingsButton>
                 <SettingsButton
                   action="command-remove"
                   tone="quiet"
-                  disabled={busy()}
-                  onClick={() => void write({ command: { [key]: { template: "" } } })}
+                  disabled={busy() || adding()}
+                  onClick={() => void remove(key, entry)}
                 >
                   {t("settings.keys.commands.remove")}
                 </SettingsButton>
@@ -258,10 +297,15 @@ function CommandSettings(props: { client: OpencodeClient }) {
             <SettingsButton
               action="command-add"
               disabled={busy() || config.loading || !!config.error}
-              onClick={() => setAdding(true)}
+              onClick={() => edit()}
             >
               {t("settings.keys.commands.add")}
             </SettingsButton>
+            <Show when={removed()}>
+              <SettingsButton action="command-undo" disabled={busy()} onClick={() => void undoDelete()}>
+                {t("compose.undoDelete")} · {removed()?.name}
+              </SettingsButton>
+            </Show>
           </div>
         </Show>
 
@@ -271,26 +315,34 @@ function CommandSettings(props: { client: OpencodeClient }) {
               <SettingsInput
                 label={t("settings.keys.commands.name")}
                 value={name()}
-                placeholder="review"
+                placeholder="check-page"
+                disabled={!!editing() || busy()}
                 onInput={setName}
               />
             </SettingsRow>
+            <Show when={name() && validation()}>
+              <p role="alert" class="gui-v2-settings-error" data-slot="command-error">{validation()}</p>
+            </Show>
             <SettingsRow label={t("settings.keys.commands.template")} hint={t("settings.keys.commands.template.hint")}>
-              <SettingsInput
-                label={t("settings.keys.commands.template")}
-                value={template()}
-                placeholder={t("settings.keys.commands.template.placeholder")}
-                onInput={setTemplate}
-                onCommit={saveCommand}
-              />
+              <textarea class="gui-v2-command-template" rows={4} aria-label={t("settings.keys.commands.template")}
+                value={template()} disabled={busy()} placeholder={t("settings.keys.commands.template.placeholder")}
+                onInput={(event) => setTemplate(event.currentTarget.value)} />
             </SettingsRow>
+            <Show when={template().includes("$ARGUMENTS")}>
+              <SettingsRow label={t("compose.args")}>
+                <SettingsInput label={t("compose.args")} value={sample()} onInput={setSample} />
+              </SettingsRow>
+              <pre class="gui-v2-command-preview" aria-label={t("compose.previewPrompt")}>
+                {template().replaceAll("$ARGUMENTS", () => sample() || "$ARGUMENTS")}
+              </pre>
+            </Show>
             <div class="gui-v2-settings-actions">
-              <SettingsButton action="command-cancel" tone="quiet" onClick={() => setAdding(false)}>
+              <SettingsButton action="command-cancel" disabled={busy()} tone="quiet" onClick={() => setAdding(false)}>
                 {t("settings.keys.commands.cancel")}
               </SettingsButton>
               <SettingsButton
                 action="command-save"
-                disabled={busy() || !name().trim() || !template().trim()}
+                disabled={busy() || !!validation() || !template().trim() || catalog.loading || config.loading || !!config.error}
                 onClick={saveCommand}
               >
                 {t("settings.keys.commands.save")}

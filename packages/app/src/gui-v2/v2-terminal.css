@@ -62,3 +62,13 @@
 .gui-v2-terminal[hidden] {
   display: none;
 }
+
+.gui-v2-terminal-head:has([data-confirm]) {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.gui-v2-terminal-head [data-confirm] {
+  color: var(--v2-text-text-critical, #df6059);
+  border-color: currentColor;
+}

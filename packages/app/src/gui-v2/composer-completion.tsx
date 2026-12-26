@@ -9,6 +9,7 @@ export function ComposerCompletion(props: {
   items: CompletionItem[]
   active: number
   loading: boolean
+  failed?: boolean
   onPick: (item: CompletionItem) => void
   onHover: (index: number) => void
 }) {
@@ -24,7 +25,7 @@ export function ComposerCompletion(props: {
         when={props.items.length > 0}
         fallback={
           <p class="composer-completion-empty" data-slot="composer-completion-empty">
-            {props.loading
+            {props.failed ? t("compose.fileLookupFailed") : props.loading
               ? t("reader.completion.loading")
               : props.kind === "command"
                 ? t("reader.command.unknown")

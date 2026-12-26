@@ -265,6 +265,8 @@ function SettingsBridge() {
       chatBackground: settings.appearance.chatBackground(),
       homeBackground: settings.appearance.homeBackground(),
       wallpaperDim: settings.appearance.wallpaperDim(),
+      readerContrast: settings.appearance.readerContrast(),
+      detailedUsage: settings.appearance.detailedUsage(),
       fontSize: settings.appearance.fontSize(),
       terminalFont: settings.appearance.terminalFont(),
     })
@@ -466,7 +468,22 @@ function SettingsDialog(
     row("models", language.t("settings.models.title"), "可见性 隐藏 visibility")
     for (const key of ["soul", "identity", "user", "memory"] as const) row("files", t(`settings.files.${key}`))
     row("code", t("settings.code.agents"), "agent 智能体")
-    row("code", settingsCodeT("tiers.title"), "explore execute subagent effort 双模型 推理强度")
+    row("general", language.t("settings.general.section.sounds"), "音效 声音 提示音 sounds")
+    for (const sound of ["agent", "permissions", "errors"] as const) {
+      row("general", language.t(`settings.general.sounds.${sound}.title`), "音效 声音 通知 sound")
+    }
+    row("appearance", t("compose.fullTiming"), "步骤 详细 用量 耗时 密度")
+    row("appearance", t("compose.contrast"), "壁纸 对比度 阅读 wallpaper")
+    row("code", settingsCodeT("tiers.title"), "subagent effort 双模型 推理强度")
+    for (const role of ["explore", "execute"] as const) {
+      const names = [settingsCodeT(`tiers.${role}.light`), settingsCodeT(`tiers.${role}.strong`)]
+      row("code", role, names.join(" ") + (role === "execute" ? " 常规 攻坚 执行" : " 探索 轻量 更强"))
+    }
+    row("code", settingsCodeT("tools.limit"), "并行工具 并发 工具并发 并行读取 parallel")
+    row("code", settingsCodeT("shell.title"), "终端 shell")
+    for (const item of ["skills", "commands", "tools", "instructions"] as const) {
+      row("code", settingsCodeT(`inventory.${item}`), item === "instructions" ? "注入的指令 指令文件 instructions" : item)
+    }
     row("code", t("settings.code.permissions"))
     for (const key of ["edit", "bash", "webfetch"] as const) row("code", t(`settings.code.permissions.${key}`))
     row("code", t("settings.code.mcp"), "MCP")
@@ -476,8 +493,23 @@ function SettingsDialog(
     row("service", settingsServiceT("restart.label"), "重启 restart")
     row("service", settingsServiceT("diagnostics.title"), "诊断 diagnostics lsp formatter")
     row("keys", t("settings.keys.send"), "发送键 回车 enter send keyboard")
-    for (const shortcut of workspaceShortcuts) row("keys", t(shortcut.label))
-    row("keys", t("settings.keys.commands"), "斜杠 slash")
+    for (const shortcut of workspaceShortcuts) {
+      row("keys", t(shortcut.label), shortcut.label === "settings.keys.voice" ? "麦克风 录音 语音 microphone" :
+        shortcut.label === "settings.keys.search" ? "会话搜索 搜索会话 查找 search" : "")
+    }
+    row("keys", t("settings.keys.commands"), "自定义命令 斜杠命令 命令模板 slash custom")
+    for (const entry of panes) {
+      if (!entry.row) continue
+      const local = entry.section === "appearance" ||
+        (entry.section === "general" && entry.title !== settingsCodeT("composer.title")) ||
+        (entry.section === "keys" && entry.title !== t("settings.keys.commands"))
+      const inventory = (["skills", "commands", "tools", "instructions"] as const)
+        .some((key) => entry.section === "code" && entry.title === settingsCodeT(`inventory.${key}`))
+      const scope = local ? t("compose.scopeLocal") : inventory ? t("compose.scopeDirectory") : entry.title === t("settings.code.mcp")
+        ? t("compose.scopeDirectory") + " / " + t("compose.scopeServer")
+        : ["keys", "code", "service", "general"].includes(entry.section) ? t("compose.scopeServer") : undefined
+      if (scope) entry.pane += " · " + scope
+    }
     return panes
   }
   const searching = () => query().trim().length > 0
@@ -505,6 +537,12 @@ function SettingsDialog(
       // A group title at the bottom edge would leave every matching control off-screen.
       target.scrollIntoView({ block: target.matches(".gui-v2-settings-group-head h3") ? "start" : "nearest" })
       target.focus({ preventScroll: true })
+      if (row) {
+        const inventory = row.closest("details.gui-v2-settings-inventory")
+        if (inventory instanceof HTMLDetailsElement) inventory.open = true
+        row.dataset.searchHit = ""
+        setTimeout(() => delete row.dataset.searchHit, 1800)
+      }
     })
   }
   let pressedBackdrop = false
@@ -673,7 +711,7 @@ function SettingsDialog(
                 </Show>
               </Match>
               <Match when={props.section === "keys"}>
-                <SettingsKeys client={props.client} />
+                <SettingsKeys client={props.client} directory={props.directory} />
               </Match>
               <Match when={props.section === "code"}>
                 <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
@@ -725,7 +763,7 @@ function DesktopUpdateSettings(props: DesktopUpdates) {
   }
   return (
     <SettingsPanel title={t("desktop.update.title")} slot="desktop-updates">
-      <SettingsGroup>
+      <SettingsGroup scope="local">
         <SettingsRow label={t("desktop.update.check")}>
           <SettingsButton action="check-desktop-update" disabled={busy()} onClick={() => void check()}>
             {t("desktop.update.check")}
@@ -779,7 +817,7 @@ function GeneralSection(props: { desktop: boolean; client?: OpencodeClient; dire
   const name = () => workspaceProfile.displayName()
   return (
     <SettingsPanel title={language.t("settings.tab.general")} slot="settings-general">
-      <SettingsGroup>
+      <SettingsGroup scope="local">
         <SettingsRow
           label={language.t("settings.general.row.displayName.title")}
           hint={language.t("settings.general.row.displayName.description")}
@@ -835,7 +873,7 @@ function GeneralSection(props: { desktop: boolean; client?: OpencodeClient; dire
         )}
       </Show>
       <Show when={props.desktop}>
-        <SettingsGroup>
+        <SettingsGroup scope="local">
           <SettingsRow label={t("desktop.notify.general")}>
             <SettingsSwitch
               label={t("desktop.notify.general")}
@@ -859,7 +897,7 @@ function GeneralSection(props: { desktop: boolean; client?: OpencodeClient; dire
           </SettingsRow>
         </SettingsGroup>
       </Show>
-      <SettingsGroup>
+      <SettingsGroup scope="local">
         <Show when={pet}>
           <SettingsRow
             label={language.t("settings.general.row.petEnabled.title")}
@@ -884,10 +922,14 @@ function GeneralSection(props: { desktop: boolean; client?: OpencodeClient; dire
             onChange={(checked) => settings.general.setReleaseNotes(checked)}
           />
         </SettingsRow>
-        <Show when={props.client} keyed>
-          {(client) => <SettingsComposer client={client} directory={props.directory} serverKey={props.serverKey} />}
-        </Show>
       </SettingsGroup>
+      <Show when={props.client} keyed>
+        {(client) => (
+          <SettingsGroup scope="server">
+            <SettingsComposer client={client} directory={props.directory} serverKey={props.serverKey} />
+          </SettingsGroup>
+        )}
+      </Show>
       <SoundsSection />
     </SettingsPanel>
   )
@@ -900,13 +942,13 @@ function AppearanceSection() {
   const { appearance } = useSettings()
   return (
     <SettingsPanel title={language.t("settings.general.section.appearance")} slot="settings-appearance">
-      <SettingsGroup title={language.t("settings.general.row.theme.title")}>
+      <SettingsGroup scope="local" title={language.t("settings.general.row.theme.title")}>
         <WorkspaceThemeGallery
           label={language.t("settings.general.row.theme.title")}
           hint={language.t("settings.general.row.theme.description")}
         />
       </SettingsGroup>
-      <SettingsGroup title={t("settings.appearance.wallpaper")}>
+      <SettingsGroup scope="local" title={t("settings.appearance.wallpaper")}>
         <ImageRow
           label={language.t("settings.general.row.chatBackground.title")}
           value={workspaceAppearance().chatBackground}
@@ -938,8 +980,23 @@ function AppearanceSection() {
             <output>{workspaceAppearance().wallpaperDim}%</output>
           </span>
         </SettingsRow>
+        <SettingsRow label={t("compose.contrast")}>
+          <SettingsSwitch action="reader-contrast" label={t("compose.contrast")} checked={appearance.readerContrast()}
+            onChange={(value) => appearance.setReaderContrast(value)} />
+        </SettingsRow>
+        <div class="reader-wallpaper-sample" data-slot="wallpaper-sample" data-contrast={appearance.readerContrast() || undefined}
+          style={{
+            "background-image": `url(${JSON.stringify(workspaceAppearance().chatBackground || workspaceAppearance().homeBackground)})`,
+            "--sample-veil": `${workspaceAppearance().wallpaperDim}%`,
+          }}>
+          <div>
+            <strong>{t("compose.sample")}</strong>
+            <small>{t("compose.meta")} · src/main.ts</small>
+            <span>{t("reader.draft.placeholder")}</span>
+          </div>
+        </div>
       </SettingsGroup>
-      <SettingsGroup title={t("settings.appearance.fonts")}>
+      <SettingsGroup scope="local" title={t("settings.appearance.fonts")}>
         {/* The V2 platform bridge exposes no font enumeration, so these rows take a
             manual family name and treat an empty value as "system default" — the
             same "" sentinel V1's setters persist. */}
@@ -976,7 +1033,11 @@ function AppearanceSection() {
           </select>
         </SettingsRow>
       </SettingsGroup>
-      <SettingsGroup title={t("settings.appearance.other")}>
+      <SettingsGroup scope="local" title={t("settings.appearance.other")}>
+        <SettingsRow label={t("compose.fullTiming")}>
+          <SettingsSwitch action="detailed-usage" label={t("compose.fullTiming")} checked={appearance.detailedUsage()}
+            onChange={(value) => appearance.setDetailedUsage(value)} />
+        </SettingsRow>
         <SettingsRow label={language.t("settings.general.row.colorScheme.title")}>
           <SchemeStrip />
         </SettingsRow>
@@ -1026,7 +1087,7 @@ function SoundsSection() {
   const { sounds } = useSettings()
   const preview = (id: string) => workspaceSettingsActions.playSound(id)
   return (
-    <SettingsGroup title={language.t("settings.general.section.sounds")}>
+    <SettingsGroup scope="local" title={language.t("settings.general.section.sounds")}>
       <SoundField
         action="settings-sounds-agent"
         title={language.t("settings.general.sounds.agent.title")}

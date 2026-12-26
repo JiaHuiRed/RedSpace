@@ -1,5 +1,6 @@
 import type { OpencodeClient, SessionOutlineResponse } from "@redcode-ai/sdk/v2/client"
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js"
+import { Virtualizer } from "virtua/solid"
 import { guiV2Locale } from "./strings"
 import "./session-turn-rail.css"
 
@@ -54,28 +55,32 @@ export function SessionTurnRail(props: {
     else if (found === false) setFailed(true)
   }
 
+  function marker(entry: SessionOutlineResponse["entries"][number]) {
+    const preview = entry.prompt.replace(/\s+/g, " ").trim() || `${copy.turn} ${entry.turn}`
+    return (
+      <button
+        type="button"
+        data-message-id={entry.messageID}
+        aria-label={preview}
+        aria-current={active() === entry.messageID ? "true" : undefined}
+        aria-busy={jumping() === entry.messageID}
+        onClick={() => void jump(entry.messageID)}
+      >
+        <span class="session-turn-rail-preview" aria-hidden="true">{preview}</span>
+        <span class="session-turn-rail-tick" aria-hidden="true" />
+      </button>
+    )
+  }
+
   return (
     <Show when={entries().length > 1}>
       <nav data-component="session-turn-rail" aria-label={copy.label} hidden={!props.visible}>
         <div class="session-turn-rail-list">
-          <For each={entries()}>
-            {(entry) => {
-              const preview = entry.prompt.replace(/\s+/g, " ").trim() || `${copy.turn} ${entry.turn}`
-              return (
-                <button
-                  type="button"
-                  data-message-id={entry.messageID}
-                  aria-label={preview}
-                  aria-current={active() === entry.messageID ? "true" : undefined}
-                  aria-busy={jumping() === entry.messageID}
-                  onClick={() => void jump(entry.messageID)}
-                >
-                  <span class="session-turn-rail-preview" aria-hidden="true">{preview}</span>
-                  <span class="session-turn-rail-tick" aria-hidden="true" />
-                </button>
-              )
-            }}
-          </For>
+          {entries().length <= 32 ? (
+            <For each={entries()}>{marker}</For>
+          ) : (
+            <Virtualizer data={entries()} itemSize={24}>{marker}</Virtualizer>
+          )}
         </div>
         <Show when={failed()}>
           <p class="session-turn-rail-error" role="status">{copy.missing}</p>

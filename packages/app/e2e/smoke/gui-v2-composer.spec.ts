@@ -1,4 +1,4 @@
-// 输入区三件套：/ 命令、! 直接执行、@ 文件；以及从用户轮次分叉出新会话。
+// 输入区三件套：/ 命令、! 确认执行、@ 文件；以及从用户轮次分叉出新会话。
 // 全部走真实路由与请求体，不靠按钮成功响应伪造历史。
 import { expect, test, type Page } from "@playwright/test"
 import { json, mockRedCodeServer } from "../utils/mock-server"
@@ -149,6 +149,9 @@ test("the composer completes slash commands, files and runs shell text directly"
 
   // 移除附件后走 /session/:id/shell，清空输入，不产生消息请求。
   await draft.press("Enter")
+  await expect(reader.locator('[data-slot="compose-intent"]')).toContainText("rg --files")
+  expect(commands).toHaveLength(0)
+  await reader.locator('[data-action="confirm-shell"]').click()
   await expect.poll(() => commands.length).toBe(1)
   expect(commands[0]).toMatchObject({ method: "POST", path: "shell" })
   expect((commands[0]!.body as { command: string }).command).toBe("rg --files")
@@ -484,4 +487,95 @@ test("XLSX and Markdown references persist and send only file URLs", async ({ pa
   expect(files[0]?.url).toMatch(/^file:\/\/\/C:\/RedCode\/SmokeProject\/\.attachments\/prt_.*\.xlsx$/)
   expect(files[1]?.url).toBe("file:///C:/RedCode/SmokeProject/docs/Release%20Plan.md")
   expect(JSON.stringify(payload)).not.toContain("base64")
+})
+
+test("home quick actions preserve arguments and create a session before running the command", async ({ page }) => {
+  const created = { ...session, id: "ses_home_command", title: "Review" }
+  const sessions = [...fixture.sessions]
+  const calls: string[] = []
+  const api = (path: string) => (url: URL) => url.port === PORT && url.pathname === path
+  await mockRedCodeServer(page, { ...fixture, sessions, pageMessages: () => ({ items: [] }) })
+  await page.route(api("/command"), (r) => json(r, [{ name: "review", source: "command" }]))
+  await page.route(api("/session"), (r) => {
+    if (r.request().method() !== "POST") return r.fallback()
+    calls.push("create")
+    sessions.push(created)
+    return json(r, created)
+  })
+  await page.route(api(`/session/${created.id}`), (r) => json(r, created))
+  await page.route(api(`/session/${created.id}/command`), (r) => {
+    calls.push("command")
+    expect(r.request().postDataJSON()).toMatchObject({ command: "review", arguments: "src/main.ts" })
+    return json(r, {})
+  })
+  page.on("request", (r) => {
+    if (new URL(r.url()).pathname.endsWith("/prompt_async")) calls.push("prompt")
+  })
+  await page.goto("/v2.html")
+  const draft = page.locator('main textarea[data-slot="draft"]')
+  await draft.fill("src/main.ts")
+  const insert = async () => {
+    await page.locator('[data-action="prompt-skills"]').click()
+    await page.locator('[data-skill="review"] [data-action="prompt-skills-insert"]').click()
+  }
+  await insert()
+  await expect(draft).toHaveValue("/review src/main.ts")
+  await page.locator('[data-action="undo-insert"]').click()
+  await expect(draft).toHaveValue("src/main.ts")
+  await insert()
+  expect(calls).toHaveLength(0)
+  await page.locator('[data-action="send-message"]').click()
+  await expect(page).toHaveURL(new RegExp(created.id + "$"))
+  expect(calls).toEqual(["create", "command"])
+})
+
+test("compact previews preserve the editor and eight attachments leave room for model and mode", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 620 })
+  const reader = await open(page, { commands: [], searches: [] })
+  const toggle = page.locator('[data-action="toggle-sidebar"]')
+  if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click()
+  const draft = reader.locator('textarea[data-slot="draft"]')
+  await draft.fill("keep me")
+  await page.locator('[data-action="rail-browser"]').click()
+  const switcher = page.locator('[data-action="switch-split-view"]')
+  await expect(switcher).toBeVisible()
+  await switcher.click()
+  await expect(draft).toBeVisible()
+  await expect(draft).toHaveValue("keep me")
+  expect((await reader.locator('[data-slot="viewport"]').boundingBox())!.height).toBeGreaterThan(120)
+  await reader.locator('[data-slot="attachment-picker"]').setInputFiles(
+    Array.from({ length: 8 }, (_, index) => ({ name: `attachment-${index}.txt`, mimeType: "text/plain", buffer: Buffer.from("hello") })),
+  )
+  const attachments = reader.locator('[data-slot="attachment"]')
+  await expect(attachments).toHaveCount(2)
+  for (const control of ["choose-model", "choose-agent"]) {
+    expect((await reader.locator(`[data-action="${control}"]`).boundingBox())!.width).toBeGreaterThan(65)
+  }
+  await reader.locator('[data-action="toggle-attachments"]').click()
+  await expect(attachments).toHaveCount(8)
+  const remove = reader.locator('[data-action="remove-attachment"]').last()
+  expect((await remove.boundingBox())!.width).toBeGreaterThanOrEqual(28)
+  await remove.press("Enter")
+  await expect(attachments).toHaveCount(7)
+})
+
+test("title search and current history share the keyword, and quotes are reversible", async ({ page }) => {
+  const reader = await open(page, { commands: [], searches: [] })
+  const draft = reader.locator('textarea[data-slot="draft"]')
+  await draft.fill("One more thing")
+  const answer = reader.locator('[data-role="assistant"]:has([data-action="quote-reply"])').last()
+  await answer.hover()
+  await answer.locator('[data-action="quote-reply"]').click()
+  await expect(draft).toHaveValue(/^One more thing\n\n> /)
+  await reader.locator('[data-action="undo-insert"]').click()
+  await expect(draft).toHaveValue("One more thing")
+  await page.locator('[data-island-tab="idle"]').click()
+  const search = page.locator('[data-slot="island-search"]')
+  await search.fill("history")
+  await page.locator('[data-action="search-current-body"]').click()
+  const body = reader.locator('[data-slot="session-search-input"]')
+  await expect(body).toHaveValue("history")
+  await body.fill("navigation")
+  await reader.locator('[data-action="search-titles"]').click()
+  await expect(search).toHaveValue("navigation")
 })

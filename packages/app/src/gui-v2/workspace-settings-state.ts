@@ -4,6 +4,8 @@ export type AppearanceSnapshot = {
   chatBackground: string
   homeBackground: string
   wallpaperDim: number
+  readerContrast?: boolean
+  detailedUsage?: boolean
   // Mirrors of values the terminal needs outside the provider tree. The rail
   // bridge owns these writes, so readers stay reactive to settings.v3.
   fontSize: number

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test"
 import { trackPageErrors } from "../utils/errors"
-import { mockRedCodeServer } from "../utils/mock-server"
+import { json, mockRedCodeServer } from "../utils/mock-server"
 import { createRenderingBaseline, frozenRenderingSizes } from "./session-timeline.fixture"
 
 const nativeControl = process.env.REDCODE_E2E_NATIVE_CONTROL === "1"
@@ -251,6 +251,100 @@ test("the turn rail only fetches in a wide, unsplit reader and reuses its curren
   await page.locator('[data-action="close-side-pane"]').click()
   await expect(rail).toBeVisible()
   expect(reads).toBe(1)
+})
+
+test("a cached session fills the viewport before the fresh page arrives and stays at the tail", async ({ page }) => {
+  const fixture = createRenderingBaseline("manyTurns")
+  const { sessionID, expected } = fixture.sample
+  const hash = `#code/${fixture.project.id}/`
+  await page.setViewportSize({ width: 1280, height: 1080 })
+  await mockRedCodeServer(page, fixture)
+  await page.goto(`/v2.html${hash}${sessionID}`)
+  const viewport = page.locator(viewportSelector)
+  const tail = viewport.getByText(expected.tailText, { exact: true })
+  await expect(tail).toBeInViewport()
+  const other = fixture.sessions[0]!
+  await page.evaluate((value) => { location.hash = value }, hash + other.id)
+  await expect(page.locator("main h1")).toHaveText(other.title)
+  const snapshot = Promise.withResolvers<void>()
+  await page.route((url) => url.pathname === `/session/${sessionID}/message`, async (route) => {
+    await snapshot.promise
+    return route.fallback()
+  })
+  await page.locator(`[data-fan-side][href="${hash}${sessionID}"]`).click()
+  await expect(tail).toBeInViewport()
+  const reader = page.locator('[data-component="session-reader"]')
+  await expect(reader).toHaveAttribute("data-state", "loading")
+  await expect.poll(() => viewport.evaluate((el) =>
+    el.querySelector("[data-row-id]")!.getBoundingClientRect().top - el.getBoundingClientRect().top,
+  )).toBeLessThan(2)
+  snapshot.resolve()
+  await expect(reader).toHaveAttribute("data-state", "ready")
+  await expect(tail).toBeInViewport()
+})
+
+test("switching back to a changed session shows its tab first, then a single windowed turn rail", async ({ page }) => {
+  const fixture = createRenderingBaseline("manyTurns")
+  const { session, sessionID, messages, expected } = fixture.sample
+  const other = fixture.sessions[0]!
+  const path = `/session/${sessionID}`
+  const hash = `#code/${fixture.project.id}/`
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await mockRedCodeServer(page, fixture)
+  await page.goto(`/v2.html${hash}${sessionID}`)
+  const tail = page.locator(viewportSelector).getByText(expected.tailText, { exact: true })
+  await expect(tail).toBeInViewport()
+  await page.evaluate((value) => { location.hash = value }, hash + other.id)
+  await expect(page.locator("main h1")).toHaveText(other.title)
+  await page.setViewportSize({ width: 1920, height: 1080 })
+
+  const identity = Promise.withResolvers<void>()
+  const snapshot = Promise.withResolvers<void>()
+  const entries = messages.filter((m) => m.info.role === "user").map(({ info }, i) => ({
+    messageID: info.id, turn: i + 1, prompt: `Marker ${i + 1}`,
+  }))
+  const reads: string[] = []
+  let versions = 0
+  await page.route((url) => url.pathname === path + "/message-versions", (route) => {
+    versions++
+    return route.fallback()
+  })
+  await page.route((url) => url.pathname === path, async (route) => {
+    await identity.promise
+    return json(route, { ...session, title: "Updated title", time: { ...session.time, updated: session.time.updated + 1 } })
+  })
+  await page.route((url) => url.pathname === path + "/message", async (route) => {
+    reads.push("page")
+    await snapshot.promise
+    return route.fallback()
+  })
+  await page.route((url) => url.pathname === path + "/outline", (route) => {
+    reads.push("outline")
+    return json(route, { sessionID, entries })
+  })
+  await page.locator(`[data-fan-side][href="${hash}${sessionID}"]`).click()
+  await expect(page.locator("main h1")).toHaveText(session.title)
+  await expect(page.locator(`[data-fan-tab="${sessionID}"]`)).toBeVisible()
+  await expect(page.locator('[data-component="session-reader"]')).toHaveCount(0)
+  expect(reads).toEqual([])
+  identity.resolve()
+  await expect(page.locator("main h1")).toHaveText("Updated title")
+  await expect.poll(() => reads.length).toBeGreaterThan(0)
+  expect(reads).toEqual(["page"])
+  expect(versions).toBe(0)
+  await expect(tail).not.toBeAttached()
+  snapshot.resolve()
+  await expect(tail).toBeInViewport()
+  const list = page.locator(".session-turn-rail-list")
+  await expect(list.getByRole("button", { name: "Marker 1", exact: true })).toBeVisible()
+  expect(await list.locator("button").count()).toBeLessThan(50)
+  await list.evaluate((el) => { el.scrollTop = el.scrollHeight })
+  const last = list.locator(`[data-message-id="${expected.lastUserID}"]`)
+  await expect(last).toBeInViewport()
+  await last.click()
+  await expect(last).toHaveAttribute("aria-current", "true")
+  expect(reads).toEqual(["page", "outline"])
+  expect(versions).toBeGreaterThan(0)
 })
 
 test("turn rail anchors uneven virtual rows through measurement and releases them to wheel scrolling", async ({ page }, info) => {

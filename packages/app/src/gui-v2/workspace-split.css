@@ -178,3 +178,28 @@
   padding: 6px 12px;
   align-self: flex-end;
 }
+
+/* Keep both views mounted and full height so a tab switch preserves the draft and live page. */
+.gui-v2-split[data-view] > .gui-v2-side {
+  position: absolute;
+  inset: 36px 0 0;
+  z-index: 8;
+}
+
+.gui-v2-split[data-view] > .gui-v2-side > [data-direction],
+.gui-v2-split[data-view]:has(.gui-v2-main :is([data-slot="permission"], [data-slot="question"])) > .gui-v2-split-toggle {
+  display: none;
+}
+
+.gui-v2-split-toggle {
+  align-self: flex-start;
+  flex: 0 0 32px;
+  margin: 2px 12px;
+}
+
+.gui-v2-split[data-view="reader"] > .gui-v2-side,
+.gui-v2-split[data-view="side"]:not(:has(.gui-v2-main :is([data-slot="permission"], [data-slot="question"]))) > .gui-v2-main,
+.gui-v2-split[data-view]:has(.gui-v2-main :is([data-slot="permission"], [data-slot="question"])) > .gui-v2-side {
+  visibility: hidden;
+  pointer-events: none;
+}

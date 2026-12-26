@@ -253,3 +253,36 @@
     }
   }
 }
+
+/* Leave the artwork visible outside the reading column, even with a bright wallpaper. */
+@media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+  [data-component="gui-v2"][data-wallpaper][data-reader-contrast] .gui-v2-main[data-reader] {
+    --reading-opacity: clamp(38%, calc(67% - var(--workbench-veil, 18%) * 0.42), 67%);
+    --reading-surface: light-dark(rgb(255 255 255 / var(--reading-opacity)), rgb(12 14 24 / var(--reading-opacity)));
+    --reading-ink: light-dark(#232834, #eef1fe);
+    --v2-text-text-muted: var(--reading-ink);
+    --v2-text-text-faint: var(--reading-ink);
+    background-image: linear-gradient(90deg, transparent, var(--reading-surface) min(4%, 60px),
+      var(--reading-surface) calc(100% - min(4%, 60px)), transparent);
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: min(100%, calc(var(--session-reader-content-max) + 144px)) 100%;
+  }
+
+  [data-component="gui-v2"][data-wallpaper][data-reader-contrast] .gui-v2-main[data-reader] :is(
+    .session-reader-elapsed, .gui-v2-subtitle, .reader-turn-stats-summary, .session-reader-usage
+  ) {
+    font-size: max(12px, var(--v2-type-meta));
+    color: var(--reading-ink);
+  }
+
+  [data-component="gui-v2"][data-wallpaper][data-reader-contrast] .session-reader-draft::placeholder {
+    color: light-dark(#232834, #eef1fe);
+    opacity: 1;
+  }
+}
+
+[data-component="gui-v2"]:not([data-wallpaper]) .session-reader-draft::placeholder {
+  color: var(--v2-text-text-muted);
+  opacity: 1;
+}

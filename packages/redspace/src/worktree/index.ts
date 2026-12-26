@@ -180,20 +180,6 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@redcode/Worktree") {}
 
-type GitResult = {
-  truncated: boolean
-  code: number
-  text: string
-  stderr: string
-  /** 被本进程的超时砍断,而不是 git 自己退出。与 code 各自独立,别互相推断。 */
-  timedOut: boolean
-}
-
-// 260821 cc 冻结家族支线 B:worktree 的 git 与用户启动脚本此前都没有超时上限。
-// 本地 git 管道命令给宽松上限;网络类(fetch)单独放宽;用户配置的 start 脚本最容易
-// 挂死——它可能是个前台常驻进程或在等输入,挂住的是整个 worktree 创建流程。
-// 决策与实证:docs/notes/implemented/bug-fix/2026-08-21-subprocess-timeout-git.md
-const TIMEOUT = Duration.seconds(120)
 // 260904 Red 大仓首次 checkout 单独放宽时限，避免 --no-checkout 后 reset 被误杀。
 // 决策: docs/notes/implemented/bug-fix/2026-09-04-isolated-subagent-startup.md
 const CHECKOUT_TIMEOUT = Duration.minutes(10)
@@ -222,33 +208,7 @@ export const layer: Layer.Layer<
     const store = yield* InstanceStore.Service
     const statuses = yield* SessionStatus.Service
 
-    const git = Effect.fnUntraced(
-      function* (args: string[], opts?: { cwd?: string; timeout?: Duration.Input; maxOutputBytes?: number }) {
-        const result = yield* appProcess.run(
-          ChildProcess.make("git", args, { cwd: opts?.cwd, extendEnv: true, stdin: "ignore" }),
-          { timeout: opts?.timeout ?? TIMEOUT, maxOutputBytes: opts?.maxOutputBytes },
-        )
-        return {
-          code: result.exitCode,
-          truncated: result.stdoutTruncated,
-          text: result.stdout.toString("utf8"),
-          stderr: result.stderr.toString("utf8"),
-          timedOut: false,
-        } satisfies GitResult
-      },
-      Effect.catch((e) => {
-        // 超时单独留一条日志:这是今天完全没有的诊断面,挂起时日志里一个字都没有。
-        if (AppProcess.isTimeout(e)) log.error("worktree git timed out", { command: e.command })
-        return Effect.succeed({
-          // code 1 是这里合成的失败标记,不是 git 真的返回过 1;真正的事实在 timedOut 上。
-          code: 1,
-          truncated: false,
-          text: "",
-          stderr: e instanceof Error ? e.message : String(e),
-          timedOut: AppProcess.isTimeout(e),
-        } satisfies GitResult)
-      }),
-    )
+    const git = gitSvc.command
 
     const MAX_NAME_ATTEMPTS = 26
     const candidate = Effect.fn("Worktree.candidate")(function* (input: {
@@ -694,16 +654,6 @@ export const layer: Layer.Layer<
       return undefined
     })
 
-    const gitExpect = Effect.fnUntraced(function* (
-      args: string[],
-      opts: { cwd: string; timeout?: Duration.Input },
-      error: (r: GitResult) => Error,
-    ) {
-      const result = yield* git(args, opts)
-      if (result.code !== 0) return yield* error(result)
-      return result
-    })
-
     const runStartCommand = Effect.fnUntraced(
       function* (directory: string, cmd: string) {
         const [shell, args] = process.platform === "win32" ? ["cmd", ["/c", cmd]] : ["bash", ["-lc", cmd]]
@@ -799,57 +749,35 @@ export const layer: Layer.Layer<
         return yield* new ResetFailedError({ message: "Default branch not found" })
       }
 
+      const run = Effect.fnUntraced(function* (
+        args: string[],
+        failure: string,
+        opts: { cwd: string; timeout?: Duration.Input } = { cwd: worktreePath },
+      ) {
+        const result = yield* git(args, opts)
+        if (result.code !== 0) return yield* new ResetFailedError({ message: result.stderr || result.text || failure })
+        return result.text.trim()
+      })
       const sep = base.ref.indexOf("/")
       if (base.ref !== base.name && sep > 0) {
         const remote = base.ref.slice(0, sep)
         const branch = base.ref.slice(sep + 1)
-        yield* gitExpect(
-          ["fetch", remote, branch],
-          // 网络操作:凭据提示、死掉的 TCP 连接都能让它永远挂着,单独放宽而不是不设限。
-          { cwd: ctx.worktree, timeout: NETWORK_TIMEOUT },
-          (r) => new ResetFailedError({ message: r.stderr || r.text || `Failed to fetch ${base.ref}` }),
-        )
-      }
-
-      yield* gitExpect(
-        ["reset", "--hard", base.ref],
-        { cwd: worktreePath },
-        (r) => new ResetFailedError({ message: r.stderr || r.text || "Failed to reset worktree to target" }),
-      )
-
-      const cleanResult = yield* sweep(worktreePath)
-      if (cleanResult.code !== 0) {
-        return yield* new ResetFailedError({
-          message: cleanResult.stderr || cleanResult.text || "Failed to clean worktree",
+        yield* run(["fetch", remote, branch], `Failed to fetch ${base.ref}`, {
+          cwd: ctx.worktree,
+          timeout: NETWORK_TIMEOUT,
         })
       }
-
-      yield* gitExpect(
-        ["submodule", "update", "--init", "--recursive", "--force"],
-        { cwd: worktreePath },
-        (r) => new ResetFailedError({ message: r.stderr || r.text || "Failed to update submodules" }),
-      )
-
-      yield* gitExpect(
-        ["submodule", "foreach", "--recursive", "git", "reset", "--hard"],
-        { cwd: worktreePath },
-        (r) => new ResetFailedError({ message: r.stderr || r.text || "Failed to reset submodules" }),
-      )
-
-      yield* gitExpect(
-        ["submodule", "foreach", "--recursive", "git", "clean", "-fdx"],
-        { cwd: worktreePath },
-        (r) => new ResetFailedError({ message: r.stderr || r.text || "Failed to clean submodules" }),
-      )
-
-      const status = yield* git(["-c", "core.fsmonitor=false", "status", "--porcelain=v1"], { cwd: worktreePath })
-      if (status.code !== 0) {
-        return yield* new ResetFailedError({ message: status.stderr || status.text || "Failed to read git status" })
+      yield* run(["reset", "--hard", base.ref], "Failed to reset worktree to target")
+      const clean = yield* sweep(worktreePath)
+      if (clean.code !== 0) {
+        return yield* new ResetFailedError({ message: clean.stderr || clean.text || "Failed to clean worktree" })
       }
 
-      if (status.text.trim()) {
-        return yield* new ResetFailedError({ message: `Worktree reset left local changes:\n${status.text.trim()}` })
-      }
+      yield* run(["submodule", "update", "--init", "--recursive", "--force"], "Failed to update submodules")
+      yield* run(["submodule", "foreach", "--recursive", "git", "reset", "--hard"], "Failed to reset submodules")
+      yield* run(["submodule", "foreach", "--recursive", "git", "clean", "-fdx"], "Failed to clean submodules")
+      const status = yield* run(["-c", "core.fsmonitor=false", "status", "--porcelain=v1"], "Failed to read git status")
+      if (status) return yield* new ResetFailedError({ message: `Worktree reset left local changes:\n${status}` })
 
       yield* runStartScripts(worktreePath, { projectID: ctx.project.id }).pipe(
         Effect.catchCause((cause) => Effect.sync(() => log.error("worktree start task failed", { cause }))),

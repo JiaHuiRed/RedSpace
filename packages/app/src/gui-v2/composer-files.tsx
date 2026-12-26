@@ -478,12 +478,17 @@ export function createComposerFiles(options: ComposerFilesOptions) {
       return
     }
     const existing = files()
-    if (existing.some((file) => file.path && comparablePath(file.path) === comparablePath(entry.path)) || existing.length + pending.count >= MAX_PROMPT_ATTACHMENTS) return
+    if (existing.some((file) => file.path && comparablePath(file.path) === comparablePath(entry.path))) return true
+    if (existing.length + pending.count >= MAX_PROMPT_ATTACHMENTS) {
+      setError(t("compose.fileError"))
+      return
+    }
     setError(undefined)
     commit([
       ...existing,
       { id: Identifier.ascending("part"), filename: entry.filename, mime, path: entry.path, size: 0, source: "workspace" as const },
     ])
+    return true
   }
 
   async function add(selection: File[]): Promise<void> {
@@ -633,14 +638,8 @@ function ComposerImage(props: { file: ComposerFile; read: ReturnType<typeof crea
  * 挂在编辑框旁：按钮打开桌面文件选择，列表可逐项移除；部分失败保留成功项并就地提示。
  * Web 不提供桌面选文件，但 @ 引用仍须能逐条移除。
  */
-export function ComposerFilesButton(props: { files: ReturnType<typeof createComposerFiles>; canPick?: boolean }) {
+export function ComposerFilesButton(props: { files: ReturnType<typeof createComposerFiles>; canPick?: boolean; separateTray?: boolean }) {
   let picker: HTMLInputElement | undefined
-  let list: HTMLUListElement | undefined
-  function chooseChannel(id: string, cloud: boolean) {
-    props.files.setVideoChannel(id, cloud)
-    // Changing MIME replaces the keyed chip. Keep keyboard focus on its selected button.
-    list?.querySelector<HTMLButtonElement>(`li[data-id="${id}"] button[aria-pressed="true"]`)?.focus({ preventScroll: true })
-  }
   const pickerLabel = () => props.files.localMedia() ? text.mediaPicker : props.files.localDocuments() ? text.documentPicker : text.picker
   const pickerTip = createV2Tooltip({ label: pickerLabel })
   onMount(() => {
@@ -689,6 +688,23 @@ export function ComposerFilesButton(props: { files: ReturnType<typeof createComp
           }}
         />
       </Show>
+      <Show when={!props.separateTray}><ComposerFileTray files={props.files} /></Show>
+    </div>
+  )
+}
+
+export function ComposerFileTray(props: { files: ReturnType<typeof createComposerFiles> }) {
+  const [expanded, setExpanded] = createSignal(false)
+  const shown = () => props.files.files().filter((file, i) => i < 2 || isCodexVideoFile(file.filename))
+  const more = () => props.files.files().length - shown().length
+  let list: HTMLUListElement | undefined
+  function chooseChannel(id: string, cloud: boolean) {
+    props.files.setVideoChannel(id, cloud)
+    // Changing MIME replaces the keyed chip. Keep keyboard focus on its selected button.
+    list?.querySelector<HTMLButtonElement>(`li[data-id="${id}"] button[aria-pressed="true"]`)?.focus({ preventScroll: true })
+  }
+  return (
+    <div class="composer-files composer-file-tray" data-slot="attachment-tray">
       <Show when={props.files.busy()}>
         <span class="composer-files-busy" role="status">
           {text.busy}
@@ -696,13 +712,13 @@ export function ComposerFilesButton(props: { files: ReturnType<typeof createComp
       </Show>
       <Show when={props.files.files().length > 0}>
         <ul ref={list} class="composer-files-list" aria-label={text.list}>
-          <For each={props.files.files()}>
+          <For each={expanded() ? props.files.files() : shown()}>
             {(file) => (
               <li class="composer-files-item" data-slot="attachment" data-id={file.id}>
                 <Show when={file.mime.startsWith("image/")}>
                   <ComposerImage file={file} read={props.files.readImage} />
                 </Show>
-                <span class="composer-files-name" data-v2-tooltip={isCodexVideoFile(file.filename) ? file.filename : undefined}>{file.filename}</span>
+                <span class="composer-files-name" data-v2-tooltip={file.source === "workspace" ? file.path : file.filename}>{file.filename}</span>
                 <Show when={file.mime === DOCUMENT_REFERENCE_MIME}>
                   <span class="composer-files-reference" data-slot="document-reference">{text.referenceBadge}</span>
                 </Show>
@@ -743,6 +759,12 @@ export function ComposerFilesButton(props: { files: ReturnType<typeof createComp
             )}
           </For>
         </ul>
+        <Show when={more() > 0}>
+          <button type="button" class="gui-v2-button" data-action="toggle-attachments" aria-expanded={expanded()}
+            onClick={() => setExpanded(!expanded())}>
+            {expanded() ? t("compose.hide") : t("compose.moreFiles").replace("{count}", String(more()))}
+          </button>
+        </Show>
       </Show>
       <Show when={props.files.hasCodexVideo() && props.files.codexVideo()}>
         <p class="composer-video-notice" role="status" data-slot="codex-video-notice">

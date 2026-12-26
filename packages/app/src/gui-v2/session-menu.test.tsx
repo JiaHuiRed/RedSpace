@@ -108,6 +108,8 @@ test("sharing shows and copies the link, and the next click stops sharing", asyn
     view.root.querySelector<HTMLButtonElement>('[data-action="session-menu"]')!.click()
     await waitFor(() => !!view.root.querySelector('[data-action="session-share"]'), "menu open")
     view.root.querySelector<HTMLButtonElement>('[data-action="session-share"]')!.click()
+    expect(calls).toHaveLength(0)
+    view.root.querySelector<HTMLButtonElement>('[data-action="confirm-share"]')!.click()
     await waitFor(() => calls.length === 1, "share call")
     expect(calls[0]!.kind).toBe("share")
     await waitFor(() => !!view.root.querySelector('[data-slot="session-share-link"]'), "link shown")

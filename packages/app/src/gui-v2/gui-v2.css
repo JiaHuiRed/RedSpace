@@ -962,3 +962,56 @@ body {
 [data-component="gui-v2"] :is([data-tool-glyph="task"], [data-tool-glyph="brain"], [data-tool-glyph="mcp"], [data-tool-glyph="bubble-5"]) {
   color: light-dark(var(--v2-purple-700), var(--v2-purple-300));
 }
+
+.gui-v2-session-menu-panel:has(.gui-v2-session-menu-note) {
+  width: min(330px, 80vw);
+  max-height: 65vh;
+  overflow: auto;
+}
+
+.gui-v2-session-menu-note a {
+  display: block;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+
+.gui-v2-session-menu-panel [data-action="session-delete"] {
+  border-top: 1px solid var(--v2-border-border-muted);
+}
+
+.reader-file-actions,
+.island-search-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-secondary);
+}
+
+.island-search-scope {
+  justify-content: space-between;
+  padding: 2px 12px;
+}
+
+:is(.reader-file-actions, .island-search-scope) button {
+  color: inherit;
+  cursor: pointer;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 2px 5px;
+  border: none;
+  border-radius: var(--v2-radius-control);
+  background: transparent;
+}
+
+:is(.reader-file-actions, .island-search-scope) button:hover {
+  background: var(--v2-surface-active);
+  color: var(--v2-text-text-base);
+}
+
+@media (hover: hover) {
+  .gui-v2-project-file-row:not(:hover, :focus-within) .reader-file-actions {
+    opacity: 0;
+  }
+}

@@ -1,4 +1,5 @@
 import { Global } from "@redcode-ai/core/global"
+import { Turn } from "@/session/turn"
 import { noteBabyInput } from "@/session/token-baby"
 import { babyStore } from "@redcode-ai/ui/token-baby-store"
 import { bindAccess } from "@/computer-use/tools"
@@ -6,7 +7,7 @@ import { DOCUMENT_REFERENCE_MIME } from "@redcode-ai/core/util/document-referenc
 import { CODEX_VIDEO_REFERENCE_MIME, MEDIA_REFERENCE_MIME } from "@redcode-ai/core/util/media-reference"
 import { NodeFileSystem } from "@effect/platform-node"
 import { FetchHttpClient } from "effect/http"
-import { expect, setSystemTime } from "bun:test"
+import { expect, setSystemTime, spyOn } from "bun:test"
 import { Database as SqliteDatabase } from "bun:sqlite"
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option } from "effect"
 import * as Stream from "effect/Stream"
@@ -3603,6 +3604,29 @@ it.instance("native preflight does not reuse usage measured before a committed b
       result.parts.some((part) => part.type === "text" && part.text === "Response after committed compaction"),
     ).toBe(true)
     expect(yield* llm.calls).toBe(1)
+  }),
+)
+
+it.instance("a failed turn handoff releases the next queued message before its preparation", () =>
+  Effect.gen(function* () {
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({})
+    yield* seed(chat.id, { finish: "stop" })
+    const queued = yield* user(chat.id, "next")
+    yield* sessions.updateMessage({ ...queued, delivery: "queued" })
+
+    const fault = new Error("handoff failed")
+    const handoff = spyOn(Turn, "delivery").mockImplementationOnce(() => {
+      throw fault
+    })
+    const result = yield* prompt.loop({ sessionID: chat.id }).pipe(
+      Effect.exit,
+      Effect.ensuring(Effect.sync(() => handoff.mockRestore())),
+    )
+    expect(Exit.isFailure(result) && Cause.squash(result.cause)).toBe(fault)
+    yield* sessions.editQueuedMessage({ sessionID: chat.id, messageID: queued.id, text: "try again" })
+    expect(userDelivery(yield* MessageV2.get({ sessionID: chat.id, messageID: queued.id }))).toBe("queued")
   }),
 )
 

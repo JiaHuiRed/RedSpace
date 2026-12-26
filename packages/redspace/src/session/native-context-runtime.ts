@@ -8,9 +8,10 @@ import { settlePromptCaches } from "./prompt-caches"
 import type { SessionID } from "./schema"
 
 // 261010 Red 压缩版本由持久化活跃块决定；恢复/重启不依赖插件旁路状态。
-// 261105 Red 只 hash 块 id（listIDs 不解析摘要），与 list().map(id) 结果一致。
-export function revision(sessionID: SessionID) {
-  return createHash("sha256").update(JSON.stringify(ContextCompaction.listIDs(sessionID))).digest("hex")
+// 组装时版本和投影必须来自同一份快照。响应后复核只查最新 id，避免再次解码摘要。
+export function revision(sessionID: SessionID, blocks?: readonly ContextCompaction.Block[]) {
+  const ids = blocks ? blocks.map((block) => block.id) : ContextCompaction.listIDs(sessionID)
+  return createHash("sha256").update(JSON.stringify(ids)).digest("hex")
 }
 
 export function settle(sessionID: SessionID, previous: string, next: string) {

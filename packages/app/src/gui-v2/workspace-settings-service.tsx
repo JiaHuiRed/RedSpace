@@ -77,7 +77,7 @@ export function SettingsService(props: { client: OpencodeClient; directory?: str
 
   return (
     <SettingsPanel slot="settings-service" title={settingsServiceT("title")} description={settingsServiceT("hint")}>
-      <SettingsGroup title={settingsServiceT("status.title")}>
+      <SettingsGroup scope="server" title={settingsServiceT("status.title")}>
         <SettingsRow
           label={settingsServiceT("status.version")}
           item={{ "data-service": "version" }}
@@ -102,7 +102,7 @@ export function SettingsService(props: { client: OpencodeClient; directory?: str
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup title={settingsServiceT("maintenance.title")}>
+      <SettingsGroup scope="server" title={settingsServiceT("maintenance.title")}>
         <SettingsRow label={settingsServiceT("upgrade.label")} hint={settingsServiceT("upgrade.hint")} item={{ "data-service": "upgrade" }}>
           <SettingsButton action="upgrade-server" disabled={!!busy()} onClick={() => void upgrade()}>
             {busy() === "upgrade" ? settingsServiceT("upgrade.busy") : settingsServiceT("upgrade.action")}
@@ -131,7 +131,7 @@ export function SettingsService(props: { client: OpencodeClient; directory?: str
         </Show>
       </SettingsGroup>
 
-      <SettingsGroup title={settingsServiceT("diagnostics.title")} description={settingsServiceT("diagnostics.hint")}>
+      <SettingsGroup scope="server" title={settingsServiceT("diagnostics.title")} description={settingsServiceT("diagnostics.hint")}>
         <Diagnostics
           kind="lsp"
           title={settingsServiceT("diagnostics.lsp")}

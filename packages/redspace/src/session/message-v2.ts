@@ -2163,25 +2163,34 @@ export function latest(msgs: WithParts[]) {
   let user: User | undefined
   let assistant: Assistant | undefined
   let finished: Assistant | undefined
-  // 261013 Red 流超时/取消没有 finish，但已落终态的摘要不能再抢占新用户轮。
+  let assistantIndex = -1
+  let finishedParts: Part[] | undefined
+  // 已落终态的失败摘要没有 finish，也不能重新触发旧压缩任务。
   const failedCompactions = new Set<MessageID>()
-  for (const msg of msgs) {
-    const info = msg.info
-    if (isUserTurn(info, msg.parts) && (!user || compareTime(info, user) > 0)) user = info
-    if (info.role === "assistant" && (!assistant || compareTime(info, assistant) > 0)) assistant = info
-    if (info.role === "assistant" && info.finish && (!finished || compareTime(info, finished) > 0)) finished = info
-    if (info.role === "assistant" && info.summary && info.error && info.time.completed !== undefined)
-      failedCompactions.add(info.parentID)
+  for (let i = 0; i < msgs.length; i++) {
+    const { info, parts } = msgs[i]
+    if (info.role === "user") {
+      if ((!user || compareTime(info, user) > 0) && isUserTurn(info, parts)) user = info
+      continue
+    }
+    if (!assistant || compareTime(info, assistant) > 0) {
+      assistant = info
+      assistantIndex = i
+    }
+    if (info.finish && (!finished || compareTime(info, finished) > 0)) {
+      finished = info
+      finishedParts = parts
+    }
+    if (info.summary && info.error && info.time.completed !== undefined) failedCompactions.add(info.parentID)
   }
-  const tasks = msgs.flatMap((m) =>
-    finished && compareTime(m.info, finished) <= 0
-      ? []
-      : m.parts.filter(
-          (p): p is CompactionPart | SubtaskPart =>
-            p.type === "subtask" || (p.type === "compaction" && !failedCompactions.has(m.info.id)),
-        ),
-  )
-  return { user, assistant, finished, tasks }
+  const tasks: (CompactionPart | SubtaskPart)[] = []
+  for (const { info, parts } of msgs) {
+    if (finished && compareTime(info, finished) <= 0) continue
+    for (const part of parts) {
+      if (part.type === "subtask" || (part.type === "compaction" && !failedCompactions.has(info.id))) tasks.push(part)
+    }
+  }
+  return { user, assistant, assistantIndex, finished, finishedParts, tasks }
 }
 
 export function isPendingDelivery(delivery: User["delivery"]) {

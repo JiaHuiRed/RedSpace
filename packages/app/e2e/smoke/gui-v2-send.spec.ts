@@ -629,6 +629,15 @@ test("busy composer steers at the next step or interrupts in one explicit reques
     await transcript.evaluate((el) => { el.scrollTop -= 600 })
     await expect(latest).toBeEnabled()
     await expect(interrupt).toBeDisabled()
+    await page.route(api("/command"), (route) => route.fulfill({ json: [{ name: "review", source: "command" }] }))
+    await page.evaluate(() => window.dispatchEvent(new Event("gui-v2:commands-changed")))
+    await editor.fill("/review README.md")
+    await expect(page.locator('[data-slot="compose-intent"]')).toContainText("本轮结束后")
+    await expect(normal).toBeDisabled()
+    await expect(interrupt).toBeDisabled()
+    await editor.press("Enter")
+    expect(posts).toHaveLength(0)
+    await expect(editor).toHaveValue("/review README.md")
     await editor.fill("补充：保留原来的文件命名。")
     await expect(normal).toHaveText("发送补充")
     await expect(interrupt).toHaveText("中断并发送")
@@ -642,27 +651,39 @@ test("busy composer steers at the next step or interrupts in one explicit reques
       delivery: "steer", parts: [{ type: "text", text: "补充：保留原来的文件命名。" }],
     } })
 
+    await editor.fill("本轮后排队。")
+    const timing = page.locator('[data-action="send-timing"]')
+    await timing.selectOption("queue")
+    await normal.click()
+    await expect.poll(() => posts.length).toBe(2)
+    await expect(page.locator('[data-slot="unconfirmed"]')).toHaveCount(0)
+    expect(posts[1]).toMatchObject({ endpoint: "prompt_async", body: {
+      delivery: "queue", parts: [{ type: "text", text: "本轮后排队。" }],
+    } })
+    await editor.fill("保持默认")
+    await expect(timing).toHaveValue("steer")
+
     await expect(latest).toBeEnabled()
     await editor.fill("改方向：先只修复加载失败。")
     await interrupt.click()
-    await expect.poll(() => posts.length).toBe(2)
-    expect(posts[1]).toMatchObject({ endpoint: "interrupt_prompt", directory: fixture.directory, body: {
+    await expect.poll(() => posts.length).toBe(3)
+    expect(posts[2]).toMatchObject({ endpoint: "interrupt_prompt", directory: fixture.directory, body: {
       parts: [{ type: "text", text: "改方向：先只修复加载失败。" }],
     } })
-    expect(posts[1]?.body.delivery).toBeUndefined()
-    expect(posts[1]?.body.messageID).not.toBe(posts[0]?.body.messageID)
+    expect(posts[2]?.body.delivery).toBeUndefined()
+    expect(posts[2]?.body.messageID).not.toBe(posts[0]?.body.messageID)
     await expect(interrupt).toBeDisabled()
     await expect(interrupt).toHaveText("正在中断…")
     await expect(page.locator('[data-action="stop-session"]')).toBeDisabled()
     await editor.fill("下一条草稿，不要抢发。")
     await editor.press("Enter")
-    expect(posts).toHaveLength(2)
+    expect(posts).toHaveLength(3)
     restart.resolve()
     await expect(page.locator('[data-slot="unconfirmed"]')).toHaveCount(0)
     await expect(editor).toHaveValue("下一条草稿，不要抢发。\n")
     await expect(latest).toBeDisabled()
     await expect.poll(() => transcript.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2)
-    expect(posts.map(({ endpoint }) => endpoint)).toEqual(["prompt_async", "interrupt_prompt"])
+    expect(posts.map(({ endpoint }) => endpoint)).toEqual(["prompt_async", "prompt_async", "interrupt_prompt"])
   } finally {
     restart.resolve()
   }

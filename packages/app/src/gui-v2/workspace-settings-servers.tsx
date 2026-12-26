@@ -279,7 +279,7 @@ export function SettingsServers(props: SettingsServersProps) {
         )}
       </Show>
 
-      <SettingsGroup title={t("list.title")} description={t("list.hint")}>
+      <SettingsGroup scope="local" unsaved={form.open} title={t("list.title")} description={t("list.hint")}>
         <Show
           when={props.connections.length > 0}
           fallback={

@@ -1,3 +1,4 @@
+import { ReaderActions, createReaderActions } from "./reader-actions"
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import { responseStatus } from "./session-error"
 import type { CompanionInfo, OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
@@ -536,9 +537,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   }
   const mode = () => route().mode
   const showSessionTabs = () => mode() === "code" && (tabs().length > 1 || (tabs().length > 0 && !currentTab()))
-  const singleTab = () => {
-    const tab = tabs().length === 1 ? tabs()[0] : undefined
-    return tab && sessionTabKey(tab.ownerID, tab.sessionID) === currentTab() ? tab : undefined
+  const activeTab = () => {
+    const id = currentTab()
+    return id ? tabs().find((tab) => sessionTabKey(tab.ownerID, tab.sessionID) === id) : undefined
   }
   const sessionTabDock = () => (
     <Show when={showSessionTabs()}>
@@ -1199,7 +1200,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     })
   })
 
+  const readerActions = createReaderActions()
   return (
+    <ReaderActions.Provider value={readerActions}>
     <WorkspacePetContext.Provider value={pet}>
     <ReaderActivityContext.Provider value={readerActivity}>
     <IslandClipboardContext.Provider value={clipboard()}>
@@ -1215,6 +1218,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         data-component="gui-v2"
         data-sidebar={railOpen() ? "open" : "closed"}
         data-wallpaper={wallpaperURL() ? "" : undefined}
+        data-reader-contrast={workspaceAppearance().readerContrast !== false ? "" : undefined}
         style={
           wallpaperURL()
             ? {
@@ -1561,6 +1565,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                           desktop={props}
                           client={sdk}
                           serverKey={props.serverKey}
+                          serverUrl={props.serverUrl}
                           eventSource={eventSource()}
                           mode={readerMode}
                           owner={readerOwner()}
@@ -1570,8 +1575,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                           onUnauthorized={() => setList({ status: "unauthorized" })}
                           onSessionMissing={forgetSession}
                           onSessionOpened={readerMode === "code" ? (row, title) => rememberTab(readerOwner(), row, title) : undefined}
+                          pendingTitle={activeTab()?.title}
                           tabAction={
-                            <Show when={singleTab()} keyed>
+                            <Show when={tabs().length === 1 && activeTab()} keyed>
                               {(tab) => (
                                 <button
                                   type="button"
@@ -1610,6 +1616,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                 {...target}
                 hidden={mode() !== "code" || !terminalVisible()}
                 focusOnOpen={terminalVisible()}
+                onHide={toggleTerminal}
                 onClose={() => {
                   const restore = terminalReturnTo?.isConnected ? terminalReturnTo :
                     document.querySelector<HTMLButtonElement>('[data-action="rail-terminal"]')
@@ -1630,6 +1637,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     </IslandClipboardContext.Provider>
     </ReaderActivityContext.Provider>
     </WorkspacePetContext.Provider>
+    </ReaderActions.Provider>
   )
 }
 

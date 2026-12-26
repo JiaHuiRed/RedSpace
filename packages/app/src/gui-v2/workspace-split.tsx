@@ -69,7 +69,7 @@ const labels = {
     webqaWaiting: "Waiting for WebQA’s page…",
     child: "Subagent",
     flight: "Flight recorder",
-    background: "Background tasks",
+    background: "Project tasks",
     close: "Close side pane",
     resize: "Side pane width",
   },
@@ -82,7 +82,7 @@ const labels = {
     webqaWaiting: "等待 WebQA 打开页面…",
     child: "子代理",
     flight: "飞行记录仪",
-    background: "后台任务",
+    background: "项目后台",
     close: "关闭右栏",
     resize: "右栏宽度",
   },
@@ -113,6 +113,12 @@ export function WorkspaceSplit(props: {
   const [share, setShare] = createSignal(0.48)
   const [size, setSize] = createSignal({ width: 1000, height: 700 })
   const stacked = () => size().width <= 740
+  const compact = () => !!pane() && stacked() && size().height < 840
+  const [reading, setReading] = createSignal(false)
+  function switchView() {
+    setReading(!reading())
+    if (reading()) frame.querySelector<HTMLTextAreaElement>(".gui-v2-main .session-reader-draft")?.focus({ preventScroll: true })
+  }
   const length = () => (stacked() ? size().height : size().width)
   let opener: HTMLElement | undefined
   let frame!: HTMLDivElement
@@ -156,6 +162,7 @@ export function WorkspaceSplit(props: {
     if (focused instanceof HTMLElement && !aside?.contains(focused)) opener = focused
     props.preserve(() => {
       setBack(history)
+      setReading(false)
       setPane(value)
     })
   }
@@ -189,7 +196,10 @@ export function WorkspaceSplit(props: {
     props.onRailInspectorChange?.(kind === "html" || kind === "webqa" ? "browser" : kind === "flight" ? "flight" : undefined)
   })
   const sidebar = () => {
-    if (activePage() || activeWebQa()) return close()
+    if (activePage() || activeWebQa()) {
+      if (compact() && reading()) return setReading(false)
+      return close()
+    }
     if (live.snapshot()) {
       show({ kind: "webqa" })
       void live.refresh()
@@ -288,10 +298,15 @@ export function WorkspaceSplit(props: {
       <div
         class="gui-v2-split"
         data-pane={pane()?.kind}
+        data-view={compact() ? reading() ? "reader" : "side" : undefined}
         data-stacked={(!!pane() && stacked()) || undefined}
         ref={frame}
         style={{ "--side-share": `${share() * 100}%` }}
       >
+        <Show when={compact()}>
+          <button type="button" class="gui-v2-button gui-v2-split-toggle" data-action="switch-split-view"
+            onClick={switchView}>{t(reading() ? "compose.preview" : "compose.return")}</button>
+        </Show>
         {props.children}
         <Show when={pane() && props.client}>
           <aside
