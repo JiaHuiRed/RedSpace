@@ -296,12 +296,27 @@ export const AgentPart = Schema.Struct({
 }).annotate({ identifier: "AgentPart" })
 export type AgentPart = Types.DeepMutable<Schema.Schema.Type<typeof AgentPart>>
 
+// 触发计数和历史正文估算分开保存。只含数字和枚举，不携带请求内容。
+const CompactionTrigger = Schema.Struct({
+  source: Schema.Literals(["provider", "preflight", "deferred", "overflow", "manual"]),
+  limit: Schema.optional(NonNegativeInt),
+  count: Schema.optional(NonNegativeInt),
+  context: Schema.optional(NonNegativeInt),
+  step: Schema.optional(NonNegativeInt),
+  tool_tokens: Schema.optional(NonNegativeInt),
+  tail_tokens: Schema.optional(NonNegativeInt),
+})
+export type CompactionTrigger = Schema.Schema.Type<typeof CompactionTrigger>
+
 export const CompactionPart = Schema.Struct({
   ...partBase,
   type: Schema.Literal("compaction"),
   auto: Schema.Boolean,
   native: Schema.optional(Schema.Boolean),
   overflow: Schema.optional(Schema.Boolean),
+  trigger: Schema.optional(CompactionTrigger),
+  reused_snapshot: Schema.optional(Schema.Boolean),
+  queue_ms: Schema.optional(NonNegativeInt),
   tail_start_id: Schema.optional(MessageID),
   // 260813 Red compaction 前后 token 对比：process 完成后回填，UI 分割线展示
   tokens_before: Schema.optional(NonNegativeInt),
@@ -367,6 +382,12 @@ export const StepFinishPart = Schema.Struct({
   //  写入。只由执行链明确传递的 ID 填入；估算、旧消息或无法对应的记录没有此字段。
   //  请求行被容量淘汰后账单上的关联号仍保留，但不参与成本计算。
   requestID: Schema.optional(Schema.String.check(Schema.isMaxLength(REQUEST_ID_MAX_LENGTH))),
+  // 仅随可比的工具回传实报保存。一次写账，不存正文、调用 ID 或另一份请求。
+  preflight: Schema.optional(Schema.Struct({
+    context_plus_tail: NonNegativeInt,
+    projected: NonNegativeInt,
+    tool_tokens: NonNegativeInt,
+  })),
   tokens: Schema.Struct({
     total: Schema.optional(Schema.Finite),
     // 260819 cc: 本次请求的提示词总量 = 这一刻的真实上下文大小。与 total 的区别要紧：
@@ -624,8 +645,9 @@ export const Assistant = Schema.Struct({
     created: NonNegativeInt,
     // 260811 cc TTFT 埋点：第一个流式分片到达的时刻。此前只有 created/completed，
     // 排队+预填+解码三段全糊在一起，"首次交互慢"到底慢在哪无从分辨。
-    // created→firstChunk = 等第一个字（排队/预填），firstChunk→completed = 吐字（解码）。
     firstChunk: Schema.optional(NonNegativeInt),
+    // 过滤思考和指令回声后实际下发正文的时刻。纯工具步骤可以始终没有正文。
+    firstText: Schema.optional(NonNegativeInt),
     completed: Schema.optional(NonNegativeInt),
   }),
   error: Schema.optional(AssistantErrorSchema),
@@ -1429,24 +1451,41 @@ export function continuable(message: Assistant & { parts: Part[] }): boolean {
   )
 }
 
+// The SDK emits local tool results after the assistant that requested them. Split
+// the UI sequence once, before conversion drops IDs, so preflight can use the
+// real outgoing tail (including extracted media and intervening notices).
+export const projectModelMessages = Effect.fnUntraced(function* (
+  input: WithParts[],
+  model: Provider.Model,
+  options?: ModelMessageOptions,
+  anchor?: MessageID,
+) {
+  const { messages, tools } = yield* toUIMessages(input, model, options)
+  yield* Effect.yieldNow
+  const visible = messages.filter((msg) => msg.parts.some((part) => part.type !== "step-start"))
+  const index = anchor ? visible.findLastIndex((msg) => msg.role === "assistant" && msg.id === anchor) : -1
+  const convert = (items: typeof visible) =>
+    convertToModelMessages(items, {
+      //@ts-expect-error (convertToModelMessages expects a ToolSet but only actually needs tools[name]?.toModelOutput)
+      tools,
+    })
+  if (index < 0) return { messages: yield* Effect.promise(() => convert(visible)), covered: undefined }
+  const end = index + 1
+  const head = yield* Effect.promise(() => convert(end === visible.length ? visible : visible.slice(0, end)))
+  const covered = head.at(-1)?.role === "tool" ? head.length - 1 : head.length
+  if (end < visible.length) {
+    const tail = yield* Effect.promise(() => convert(visible.slice(end)))
+    return { messages: head.concat(tail), covered }
+  }
+  return { messages: head, covered }
+})
+
 export const toModelMessagesEffect = Effect.fnUntraced(function* (
   input: WithParts[],
   model: Provider.Model,
   options?: ModelMessageOptions,
 ) {
-  const { messages, tools } = yield* toUIMessages(input, model, options)
-  // 260706 Red: yield here so event loop can serve heartbeat + health check before next sync work
-  yield* Effect.yieldNow
-  const result = yield* Effect.promise(() =>
-    convertToModelMessages(
-      messages.filter((msg) => msg.parts.some((part) => part.type !== "step-start")),
-      {
-        //@ts-expect-error (convertToModelMessages expects a ToolSet but only actually needs tools[name]?.toModelOutput)
-        tools,
-      },
-    ),
-  )
-  return result
+  return (yield* projectModelMessages(input, model, options)).messages
 })
 
 // 主请求和摘要共用保留数量。主请求另有默认批量驱逐与已结算记录。

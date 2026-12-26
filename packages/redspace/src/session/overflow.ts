@@ -84,7 +84,7 @@ export function level(input: {
   return "ok"
 }
 
-function tokenCount(tokens: MessageV2.Assistant["tokens"]) {
+export function tokenCount(tokens: MessageV2.Assistant["tokens"]) {
   return tokens.total || tokens.input + tokens.output + tokens.cache.read + tokens.cache.write
 }
 

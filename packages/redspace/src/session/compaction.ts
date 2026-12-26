@@ -383,6 +383,7 @@ export interface Interface {
     model: MessageV2.User["model"]
     auto: boolean
     overflow?: boolean
+    trigger?: MessageV2.CompactionTrigger
   }) => Effect.Effect<MessageV2.CompactionPart>
 }
 
@@ -583,7 +584,10 @@ export const layer = Layer.effect(
         const mainModel = yield* provider.getModel(userMessage.model.providerID, userMessage.model.modelID).pipe(
           Effect.orDie,
         )
-        const spec = NativeCompaction.resolve(cfg.compaction?.native, usable({ cfg, model: mainModel }))
+        const spec = NativeCompaction.resolve(
+          cfg.compaction?.native,
+          usable({ cfg, model: mainModel, outputTokenMax: flags.outputTokenMax }),
+        )
         mark("projection")
         const active = ContextCompaction.list(input.sessionID)
         const view = NativeRuntime.project(input.sessionID, input.messages, spec, active)
@@ -614,10 +618,10 @@ export const layer = Layer.effect(
         // 261010 Red 选段锚点用 provider 实报的完整请求（触发口径），不是历史粗估——
         // 现场 250k 实报被 171k 粗估顶替后，回收需求只剩 27k，7 条消息就提前收工。
         // 实报缺失（首个请求/未回执）退回粗估，行为同旧。
-        const lastAssistant = view.findLast((message) => message.info.role === "assistant" && !message.info.summary)
-        const currentTokens = lastAssistant?.info.role === "assistant" && !lastAssistant.info.summary
-          ? lastAssistant.info.tokens.context ?? 0
-          : 0
+        const marker = parent.parts.find((part) => part.type === "compaction")
+        // 预检占位本身没有 usage。使用同一条已核对的实报及增量，避免选段时丢掉工具回传。
+        const last = view.findLast((message) => message.info.role === "assistant" && !message.info.summary)?.info
+        const measured = marker?.trigger?.count ?? (last?.role === "assistant" ? last.tokens.context ?? 0 : 0)
         // 账本逼近预算时主动合并；选段还会核对窗口前未折叠的历史是否已超出压后目标。
         // docs/notes/implemented/architecture/2026-10-22-anchored-window-compaction.md
         const boundary = ContextCompaction.windowBoundary(view, active)
@@ -632,7 +636,7 @@ export const layer = Layer.effect(
             const plan = NativeContext.planAutomatic(view, spec.targetTokens, spec.summaryMaxTokens,
               (message) => Token.estimate(ContextCompaction.content(message)),
               (message) => ContextCompaction.retainedTokens(message, active, spec),
-              currentTokens, boundary, allowMerge)
+              measured, boundary, allowMerge)
             if (plan.released < plan.required) log.warn("native compaction shortfall", {
               sessionID: input.sessionID, required: plan.required, released: Math.round(plan.released),
               selected: plan.segment.length, windowFloor: Math.min(boundary, view.indexOf(plan.segment[0]!)),
@@ -794,10 +798,12 @@ export const layer = Layer.effect(
         if (!blocks.length) return "stop" as const
         keptOpening = Math.max(0, head.findIndex(message => message.info.id === blocks[0]!.anchorID))
         mark("metrics")
-        const marker = parent.parts.find((part) => part.type === "compaction")
-        if (marker && marker.type === "compaction") yield* session.updatePart({
+        if (marker) yield* session.updatePart({
           // 合并提交后旧块已停用，不能靠排除新块还原压缩前的可见历史。
           ...marker, native: true, duration_ms: Date.now() - startedAt,
+          trigger: marker.trigger && { limit: spec.triggerTokens, ...marker.trigger },
+          reused_snapshot: reusedPrefix,
+          queue_ms: Math.max(0, startedAt - userMessage.time.created),
           tokens_before: yield* estimate({
             messages: ContextCompaction.project(NativeContext.removeArtifacts(input.messages), active),
             model: mainModel,
@@ -1368,6 +1374,7 @@ export const layer = Layer.effect(
       model: MessageV2.User["model"]
       auto: boolean
       overflow?: boolean
+      trigger?: MessageV2.CompactionTrigger
     }) {
       // 261104 Red 压缩父消息的 model.variant 曾在链路上游丢失（取证与代价见
       // docs/notes/archived/bug-fix/2026-10-12-gpt-6.1-sol-cache-instability.md §2026-11-04）：
@@ -1402,7 +1409,10 @@ export const layer = Layer.effect(
         type: "compaction",
         auto: input.auto,
         overflow: input.overflow,
-        ...((yield* config.get()).compaction?.native?.enabled ? { native: true } : {}),
+        ...((yield* config.get()).compaction?.native?.enabled ? {
+          native: true,
+          trigger: input.trigger ?? (!input.auto ? { source: "manual" } : undefined),
+        } : {}),
       })
     })
 

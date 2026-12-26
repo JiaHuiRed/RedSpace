@@ -14,7 +14,7 @@ import * as Session from "./session"
 import { LLM } from "./llm"
 import { MissingFinishReasonError } from "./llm/ai-sdk"
 import { MessageV2 } from "./message-v2"
-import { isOverflow } from "./overflow"
+import { ceiling, isOverflow, tokenCount } from "./overflow"
 import { PartID } from "./schema"
 import type { SessionID } from "./schema"
 import { SessionRetry } from "./retry"
@@ -74,6 +74,7 @@ export interface CompactionTiming {
 export interface Handle {
   readonly message: MessageV2.Assistant
   readonly compactionTiming?: CompactionTiming
+  readonly compactionTrigger?: MessageV2.CompactionTrigger
   readonly stoppedByPermission?: boolean
   readonly stoppedByToolFailure?: boolean
   // 261113 Red 流内 n-gram 重复检测命中并停止本轮（正文或 reasoning 任一通道）：prompt.ts 据此把
@@ -99,6 +100,7 @@ export interface Handle {
     streamInput: LLM.StreamInput,
     onResponse?: Effect.Effect<void>,
     rebuildHistoryAfterReferenceLoop?: Effect.Effect<LLM.StreamInput["messages"]>,
+    preflight?: MessageV2.StepFinishPart["preflight"],
   ) => Effect.Effect<Result>
   /** 261123 Red 真正下发给用户的第一个正文字片时刻（Date.now()）；首字延迟诊断只看这一个口径。 */
   readonly firstTextAt: number | undefined
@@ -165,7 +167,8 @@ interface ProcessorContext extends Input {
   snapshot: string | undefined
   blocked: boolean
   toolFailureStopped: boolean
-  needsCompaction: boolean
+  compactionTrigger?: MessageV2.CompactionTrigger
+  preflight?: MessageV2.StepFinishPart["preflight"]
   currentText: MessageV2.TextPart | undefined
   reasoningMap: Record<string, MessageV2.ReasoningPart>
   // 260710 Red n-gram 文本重复检测（单 step 内）
@@ -258,6 +261,7 @@ export const layer = Layer.effect(
     const scope = yield* Scope.Scope
     const status = yield* SessionStatus.Service
     const image = yield* Image.Service
+    const flags = yield* RuntimeFlags.Service
 
     const recordShellExit = Effect.fn("SessionProcessor.recordShellExit")(function* (
       address: Pick<ToolCall, "partID" | "messageID" | "sessionID">,
@@ -301,7 +305,6 @@ export const layer = Layer.effect(
         snapshot: initialSnapshot,
         blocked: false,
         toolFailureStopped: false,
-        needsCompaction: false,
         currentText: undefined,
         firstChunkAt: undefined,
         firstTextAt: undefined,
@@ -804,6 +807,7 @@ export const layer = Layer.effect(
         const markFirstText = () => {
           if (ctx.firstTextAt !== undefined) return
           ctx.firstTextAt = Date.now()
+          ctx.assistantMessage.time.firstText = ctx.firstTextAt
           slog.info("llm.firstText", {
             ms: ctx.firstTextAt - ctx.assistantMessage.time.created,
             ...(ctx.firstChunkAt ? { sinceEventMs: ctx.firstTextAt - ctx.firstChunkAt } : {}),
@@ -1188,8 +1192,6 @@ export const layer = Layer.effect(
               // 260816 Red: 峰谷定价按 step 完成时刻查价（记账定格，历史费用不随改价跳变）
               time: Date.now(),
             })
-            if (!ctx.assistantMessage.summary) {
-            }
             ctx.assistantMessage.finish = value.reason
             ctx.assistantMessage.cost += usage.cost
             // 260706 Red: 消息级 tokens 必须像 cost 一样跨 step 累加——一次 assistant 消息可能含多个
@@ -1237,6 +1239,7 @@ export const layer = Layer.effect(
               type: "step-finish",
               tokens: usage.tokens,
               cost: usage.cost,
+              ...(!estimated && ctx.preflight && usage.tokens.context ? { preflight: ctx.preflight } : {}),
               // 261126 Red 执行链明确传递的请求关联号与 cost/tokens 同一次写入；账单是
               // 权威记录，flight_request 行之后被容量淘汰也不会影响这里的历史关联。
               ...(value.requestID === undefined ? {} : { requestID: value.requestID }),
@@ -1247,6 +1250,7 @@ export const layer = Layer.effect(
               // 未声明币种的模型若产生了费用，记账侧按 USD 入桶（warn 见上方）。
               ...(usage.currency ? { currency: usage.currency } : {}),
             })
+            ctx.preflight = undefined
             if (!estimated && !ctx.assistantMessage.summary)
               input.baby?.step(usage.tokens, ctx.model.limit.context, value.requestID)
             yield* session.updateMessage(ctx.assistantMessage)
@@ -1270,11 +1274,17 @@ export const layer = Layer.effect(
                 messageID: ctx.assistantMessage.parentID,
               })
               .pipe(Effect.ignore, Effect.forkIn(scope))
-            if (
-              !ctx.assistantMessage.summary &&
-              isOverflow({ cfg: yield* config.get(), tokens: usage.tokens, model: ctx.model })
-            ) {
-              ctx.needsCompaction = true
+            if (!ctx.assistantMessage.summary) {
+              const budget = { cfg: yield* config.get(), model: ctx.model, outputTokenMax: flags.outputTokenMax }
+              if (isOverflow({ ...budget, tokens: usage.tokens })) {
+                // 保留命中阈值的单步，不能用 assistant 跨步累计的 total 还原。
+                ctx.compactionTrigger = {
+                  source: "provider",
+                  limit: ceiling(budget),
+                  count: tokenCount(usage.tokens),
+                  context: usage.tokens.context,
+                }
+              }
             }
             if (compactionTiming && usageStartedAt !== undefined) {
               compactionTiming.usageMs += performance.now() - usageStartedAt
@@ -1590,7 +1600,7 @@ export const layer = Layer.effect(
               ).toObject()
             : parsed
         if (MessageV2.ContextOverflowError.isInstance(error)) {
-          ctx.needsCompaction = true
+          ctx.compactionTrigger = { source: "overflow" }
           yield* bus.publish(Session.Event.Error, { sessionID: ctx.sessionID, error })
           return
         }
@@ -1618,11 +1628,12 @@ export const layer = Layer.effect(
         streamInput: LLM.StreamInput,
         onResponse?: Effect.Effect<void>,
         rebuildHistoryAfterReferenceLoop?: Effect.Effect<LLM.StreamInput["messages"]>,
+        preflight?: MessageV2.StepFinishPart["preflight"],
       ) {
         // 261122 Red 第二批：慢轮次摘要按 step 自身计，不把前几个 step 的时间算进来。
         const stepStartedAt = Date.now()
         slog.info("process")
-        ctx.needsCompaction = false
+        ctx.compactionTrigger = undefined
         let responseReceived = false
         let messages = streamInput.messages
         let smallerWriteRetry = false
@@ -1703,6 +1714,8 @@ export const layer = Layer.effect(
               // 261113 Red 估算用量也按 attempt 归属：上一 attempt 的字节/实报标志不能带过来
               ctx.streamedTextBytes = 0
               ctx.streamedReasoningBytes = 0
+              // 重试改变了历史或加了临时指令时，原预检不能拿来对比这次实报。
+              ctx.preflight = !smallerWriteRetry && messages === streamInput.messages ? preflight : undefined
               ctx.stepFinishBooked = false
               ctx.bookingEstimatedUsage = false
               stepFinishSeen = yield* Deferred.make<void>()
@@ -1767,7 +1780,7 @@ export const layer = Layer.effect(
               ),
               Stream.takeUntil(
                 () =>
-                  ctx.needsCompaction ||
+                  !!ctx.compactionTrigger ||
                   ctx.reasoningStallTripped ||
                   ctx.referenceLoop ||
                   ctx.ngramTripped ||
@@ -1873,12 +1886,12 @@ export const layer = Layer.effect(
           //   process 出口打点，与下一 step=loop 入口的时间差可二分「静默卡在 process
           //   内部（流消费/收尾）」还是「loop 组装段」。定位后整块删除。
           slog.info("step.exit", {
-            needsCompaction: ctx.needsCompaction,
+            needsCompaction: !!ctx.compactionTrigger,
             stall: ctx.reasoningStallTripped,
             blocked: ctx.blocked,
             hasError: ctx.assistantMessage.error !== undefined,
           })
-          if (ctx.needsCompaction) return "compact"
+          if (ctx.compactionTrigger) return "compact"
           if (ctx.referenceLoop) return "stop"
           // 260818 Red reasoning stall 兜底触发：思考已提升为正文、finish 已置 stop，
           // 与正常收尾同路径退出（runLoop 里 finish="stop" 会走正常 break 分支）
@@ -1940,6 +1953,9 @@ export const layer = Layer.effect(
         compactionTiming,
         get message() {
           return ctx.assistantMessage
+        },
+        get compactionTrigger() {
+          return ctx.compactionTrigger
         },
         get stoppedByPermission() {
           return ctx.blocked
