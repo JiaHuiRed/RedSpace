@@ -4,66 +4,16 @@ import { createOpenAI } from "@ai-sdk/openai"
 import { Effect, Layer, Schema } from "effect"
 import { Agent } from "@/agent/agent"
 import { MCP } from "@/mcp"
-import { MessageV2 } from "@/session/message-v2"
-import { MessageID, SessionID } from "@/session/schema"
-import { Provider } from "@/provider/provider"
 import { Permission } from "@/permission"
 import { Plugin } from "@/plugin"
 import { SessionTools } from "@/session/tools"
-import { Goal } from "@/session/goal"
 import { Tool } from "@/tool/tool"
 import { ToolRegistry } from "@/tool/registry"
 import { Truncate } from "@/tool/truncate"
-import type { TaskPromptOps } from "@/tool/task"
 import { testEffect } from "../lib/effect"
+import { toolInput } from "../fixture/session-tools"
 
 const it = testEffect(Layer.empty)
-
-function createModel(): Provider.Model {
-  return {
-    id: "test-model",
-    providerID: "test",
-    name: "Test",
-    limit: { context: 100_000, output: 32_000 },
-    cost: { input: 0, output: 0, cache: { read: 0, write: 0, miss: 0 } },
-    capabilities: {
-      toolcall: true,
-      attachment: false,
-      reasoning: false,
-      temperature: true,
-      input: { text: true, image: false, audio: false, video: false },
-      output: { text: true, image: false, audio: false, video: false },
-    },
-    api: { id: "test-model", npm: "@ai-sdk/openai" },
-    options: {},
-  } as unknown as Provider.Model
-}
-
-function resolveInput() {
-  return {
-    agent: {
-      name: "build",
-      mode: "primary",
-      options: {},
-      permission: [{ permission: "*", pattern: "*", action: "allow" }],
-      temperature: 0,
-      topP: 1,
-    } satisfies Agent.Info,
-    model: createModel(),
-    session: { id: SessionID.descending(), permission: [] } as unknown as Parameters<
-      typeof SessionTools.resolve
-    >[0]["session"],
-    processor: {
-      message: { id: MessageID.ascending() } as unknown as MessageV2.Assistant,
-      updateToolCall: () => Effect.succeed(undefined),
-      completeToolCall: () => Effect.void,
-    },
-    bypassAgentCheck: false,
-    messages: [] as MessageV2.WithParts[],
-    promptOps: {} as unknown as TaskPromptOps,
-    goal: {} as unknown as Goal.Interface,
-  }
-}
 
 describe("session.tools unknown arguments", () => {
   it.live("rejects SDK tool-call extras before the real tool executes and returns the error to the model", () =>
@@ -90,7 +40,7 @@ describe("session.tools unknown arguments", () => {
         ),
       )
       const item = yield* Tool.init(definition)
-      const tools = yield* SessionTools.resolve(resolveInput()).pipe(
+      const tools = yield* SessionTools.resolve(toolInput("@ai-sdk/openai")).pipe(
         Effect.provide(
           Layer.mergeAll(
             Layer.mock(Agent.Service)({ get: () => Effect.succeed({ name: "build" } as Agent.Info) }),
@@ -207,7 +157,7 @@ describe("session.tools unknown arguments", () => {
         ),
       )
       const item = yield* Tool.init(definition)
-      const tools = yield* SessionTools.resolve(resolveInput()).pipe(
+      const tools = yield* SessionTools.resolve(toolInput("@ai-sdk/openai")).pipe(
         Effect.provide(
           Layer.mergeAll(
             Layer.mock(Agent.Service)({ get: () => Effect.succeed({ name: "build" } as Agent.Info) }),

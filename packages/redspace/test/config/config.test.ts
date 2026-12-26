@@ -2092,18 +2092,21 @@ describe("deduplicatePluginOrigins", () => {
 
 describe("REDCODE_DISABLE_PROJECT_CONFIG", () => {
   it.instance(
-    "skips project config files when flag is set",
+    "keeps the global username and ignores project overrides and instructions",
     () =>
-      withProcessEnv(
-        "REDCODE_DISABLE_PROJECT_CONFIG",
-        "true",
-        Effect.gen(function* () {
-          const config = yield* Config.use.get()
-          expect(config.model).not.toBe("project/model")
-          expect(config.username).not.toBe("project-user")
-        }),
+      withGlobalConfig({ config: { username: "user-from-global" } }, () =>
+        withProcessEnv(
+          "REDCODE_DISABLE_PROJECT_CONFIG",
+          "true",
+          Effect.gen(function* () {
+            const config = yield* Config.use.get()
+            expect(config.username).toBe("user-from-global")
+            expect(config.model).not.toBe("project/model")
+            expect(config.instructions ?? []).not.toContain("./CUSTOM.md")
+          }),
+        ),
       ),
-    { config: { model: "project/model", username: "project-user" } },
+    { config: { model: "project/model", username: "project-user", instructions: ["./CUSTOM.md"] } },
   )
 
   it.instance("skips project .redcode/ directories when flag is set", () =>
@@ -2120,34 +2123,6 @@ describe("REDCODE_DISABLE_PROJECT_CONFIG", () => {
         expect(directories.some((d) => d.startsWith(test.directory))).toBe(false)
       }),
     ),
-  )
-
-  it.instance("still loads global config when flag is set", () =>
-    withProcessEnv(
-      "REDCODE_DISABLE_PROJECT_CONFIG",
-      "true",
-      Effect.gen(function* () {
-        const config = yield* Config.use.get()
-        expect(config).toBeDefined()
-        expect(config.username).toBeDefined()
-      }),
-    ),
-  )
-
-  it.instance(
-    "skips relative instructions with warning when flag is set but no config dir",
-    () =>
-      withProcessEnvs(
-        { REDCODE_CONFIG_DIR: undefined, REDCODE_DISABLE_PROJECT_CONFIG: "true" },
-        Effect.gen(function* () {
-          const test = yield* TestInstance
-          yield* AppFileSystem.use.writeWithDirs(path.join(test.directory, "CUSTOM.md"), "# Custom Instructions")
-          // The relative instruction should be skipped without error
-          const config = yield* Config.use.get()
-          expect(config).toBeDefined()
-        }),
-      ),
-    { config: { instructions: ["./CUSTOM.md"] } },
   )
 
   it.instance(

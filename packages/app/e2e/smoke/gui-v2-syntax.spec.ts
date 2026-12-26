@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { captureVisual } from "../utils/capture-visual"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
@@ -37,7 +38,7 @@ test("assistant Markdown tables share column widths across the header and body",
       expect(rows).toEqual([header, header])
     }
     expect(await prose.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
-    await prose.screenshot({ path: info.outputPath(`tables-${width}.png`), animations: "disabled" })
+    await captureVisual(prose, info, `tables-${width}.png`)
   }
 })
 
@@ -76,5 +77,5 @@ test("finished Markdown, tool JSON and numbered reads use syntax colors while lo
   await expect(bashOutput).toHaveText(log)
   await expect(bashOutput.locator("[data-syntax-token]")).toHaveCount(0)
   await expect(fold("sample_json").locator('[data-slot="tool-output"] [data-syntax-token]').first()).toBeVisible({ timeout: 20_000 })
-  await page.screenshot({ path: info.outputPath("RedSpace-tool-syntax.png"), animations: "disabled" })
+  await captureVisual(page, info, "RedSpace-tool-syntax.png")
 })

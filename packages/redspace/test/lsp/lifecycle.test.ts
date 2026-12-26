@@ -94,52 +94,31 @@ describe("LSP service lifecycle", () => {
     ),
   )
 
-  it.live("init() completes without error", () => provideTmpdirInstance(() => LSP.Service.use((lsp) => lsp.init())))
-
-  it.live("status() returns empty array initially", () =>
-    provideTmpdirInstance(() =>
-      LSP.Service.use((lsp) =>
-        Effect.gen(function* () {
-          const result = yield* lsp.status()
-          expect(Array.isArray(result)).toBe(true)
-          expect(result.length).toBe(0)
-        }),
-      ),
-    ),
-  )
-
-  it.live("diagnostics() returns empty object initially", () =>
-    provideTmpdirInstance(() =>
-      LSP.Service.use((lsp) =>
-        Effect.gen(function* () {
-          const result = yield* lsp.diagnostics()
-          expect(typeof result).toBe("object")
-          expect(Object.keys(result).length).toBe(0)
-        }),
-      ),
-    ),
-  )
-
-  it.live("hasClients() returns false for .ts files in instance when LSP is unset", () =>
+  it.live("repeated init leaves queries empty when LSP is unset", () =>
     provideTmpdirInstance((dir) =>
-      LSP.Service.use((lsp) =>
-        Effect.gen(function* () {
-          const result = yield* lsp.hasClients(path.join(dir, "test.ts"))
-          expect(result).toBe(false)
-        }),
-      ),
+      Effect.gen(function* () {
+        const lsp = yield* LSP.Service
+        yield* lsp.init()
+        yield* lsp.init()
+        const pos = { file: path.join(dir, "nonexistent.ts"), line: 0, character: 0 }
+        expect(yield* lsp.hasClients(path.join(dir, "test.ts"))).toBe(false)
+        expect(yield* lsp.status()).toEqual([])
+        expect(yield* lsp.diagnostics()).toEqual({})
+        expect(yield* lsp.workspaceSymbol("test")).toEqual([])
+        expect(yield* lsp.definition(pos)).toEqual([])
+        expect(yield* lsp.references(pos)).toEqual([])
+      }),
     ),
   )
 
-  it.live("hasClients() returns true for .ts files in instance when lsp is true", () =>
+  it.live("enabled LSP accepts TypeScript files only within the instance", () =>
     provideTmpdirInstance(
       (dir) =>
-        LSP.Service.use((lsp) =>
-          Effect.gen(function* () {
-            const result = yield* lsp.hasClients(path.join(dir, "test.ts"))
-            expect(result).toBe(true)
-          }),
-        ),
+        Effect.gen(function* () {
+          const lsp = yield* LSP.Service
+          expect(yield* lsp.hasClients(path.join(dir, "test.ts"))).toBe(true)
+          expect(yield* lsp.hasClients(path.join(dir, "..", "outside.ts"))).toBe(false)
+        }),
       { config: { lsp: true } },
     ),
   )
@@ -160,71 +139,6 @@ describe("LSP service lifecycle", () => {
           },
         },
       },
-    ),
-  )
-
-  it.live("hasClients() returns false for files outside instance", () =>
-    provideTmpdirInstance((dir) =>
-      LSP.Service.use((lsp) =>
-        Effect.gen(function* () {
-          const result = yield* lsp.hasClients(path.join(dir, "..", "outside.ts"))
-          expect(typeof result).toBe("boolean")
-        }),
-      ),
-    ),
-  )
-
-  it.live("workspaceSymbol() returns empty array with no clients", () =>
-    provideTmpdirInstance(() =>
-      LSP.Service.use((lsp) =>
-        Effect.gen(function* () {
-          const result = yield* lsp.workspaceSymbol("test")
-          expect(Array.isArray(result)).toBe(true)
-          expect(result.length).toBe(0)
-        }),
-      ),
-    ),
-  )
-
-  it.live("definition() returns empty array for unknown file", () =>
-    provideTmpdirInstance((dir) =>
-      LSP.Service.use((lsp) =>
-        Effect.gen(function* () {
-          const result = yield* lsp.definition({
-            file: path.join(dir, "nonexistent.ts"),
-            line: 0,
-            character: 0,
-          })
-          expect(Array.isArray(result)).toBe(true)
-        }),
-      ),
-    ),
-  )
-
-  it.live("references() returns empty array for unknown file", () =>
-    provideTmpdirInstance((dir) =>
-      LSP.Service.use((lsp) =>
-        Effect.gen(function* () {
-          const result = yield* lsp.references({
-            file: path.join(dir, "nonexistent.ts"),
-            line: 0,
-            character: 0,
-          })
-          expect(Array.isArray(result)).toBe(true)
-        }),
-      ),
-    ),
-  )
-
-  it.live("multiple init() calls are idempotent", () =>
-    provideTmpdirInstance(() =>
-      LSP.Service.use((lsp) =>
-        Effect.gen(function* () {
-          yield* lsp.init()
-          yield* lsp.init()
-          yield* lsp.init()
-        }),
-      ),
     ),
   )
 })

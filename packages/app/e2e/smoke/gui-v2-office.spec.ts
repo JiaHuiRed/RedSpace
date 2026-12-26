@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { captureVisual } from "../utils/capture-visual"
 import { openV2RailTool } from "../utils/v2-rail"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -334,7 +335,7 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   await expect(cross).toContainText("SPRM")
   await expect(cross).toHaveAttribute("href", `#code/${otherProject.id}/ses_cross`)
   await expect(office.getByText("不属于工作区")).toHaveCount(0)
-  await office.screenshot({ path: info.outputPath("office-overview.png") })
+  await captureVisual(office, info, "office-overview.png")
   await page.evaluate(({ directory }) => {
     const test = window as Window & { officeEmit?: (value: unknown) => void }
     test.officeEmit?.({ directory, payload: { type: "session.idle", properties: { sessionID: "ses_collision" } } })
@@ -380,7 +381,7 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   await expect(guest.locator("svg")).toHaveCSS("animation-name", "none")
   await office.getByRole("button", { name: "冰箱机位", exact: true }).click()
   await expect(office.getByText("知微来吃只鸡腿。")).toBeVisible()
-  await office.screenshot({ path: info.outputPath("office-chicken.png") })
+  await captureVisual(office, info, "office-chicken.png")
   await setWorking(true)
   await expect(guest).toHaveCount(0)
   await office.getByRole("button", { name: "俯视总览", exact: true }).click()
@@ -389,7 +390,7 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
 
   await office.getByRole("button", { name: "冰箱机位", exact: true }).click()
   await expect(office.getByText("厨房 · 冰箱机位")).toBeVisible()
-  await office.screenshot({ path: info.outputPath("office-fridge.png") })
+  await captureVisual(office, info, "office-fridge.png")
   await office.getByRole("button", { name: "俯视总览", exact: true }).click()
   const streams = await page.evaluate(() => (window as Window & { officeStreams?: number }).officeStreams)
   expect(streams).toBe(1)

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test"
-import { mockRedCodeServer } from "../utils/mock-server"
+import { captureVisual } from "../utils/capture-visual"
+import { apiPath, mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
 test("completed turn shows real Bun, Playwright and WebQA results, opens a failure line, and prepares a targeted rerun", async ({ page }, info) => {
@@ -24,7 +25,7 @@ test("completed turn shows real Bun, Playwright and WebQA results, opens a failu
     },
   ]
   await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: rows }) })
-  await page.route((url) => url.port === "4096" && url.pathname === "/file/content", (route) => {
+  await page.route(apiPath("/file/content"), (route) => {
     expect(new URL(route.request().url()).searchParams.get("path")).toBe("e2e/workspace.spec.ts")
     return route.fulfill({ json: { type: "text", content: Array.from({ length: 440 }, (_, i) => `// source line ${i + 1}`).join("\n") } })
   })
@@ -41,7 +42,7 @@ test("completed turn shows real Bun, Playwright and WebQA results, opens a failu
   const preview = page.locator('[data-component="workspace-file-preview"]')
   await expect(preview.locator('[data-source-line="420"][data-source-target="true"]')).toBeInViewport()
   await expect(preview.locator('[data-source-line="420"]')).toContainText("source line 420")
-  await page.screenshot({ path: info.outputPath("RedSpace-本轮验证.png"), animations: "disabled" })
+  await captureVisual(page, info, "RedSpace-本轮验证.png")
   await page.locator('[data-action="close-side-pane"]').click()
   const editor = page.locator('textarea[data-slot="draft"]')
   await editor.fill("保留我写的草稿")

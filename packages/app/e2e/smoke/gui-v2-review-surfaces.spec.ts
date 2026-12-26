@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test"
-import { mockRedCodeServer } from "../utils/mock-server"
+import { apiPath, mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
 test("files fill the drawer while the review capsule stacks files above the diff", async ({ page }, info) => {
@@ -18,11 +18,11 @@ test("files fill the drawer while the review capsule stacks files above the diff
     project: { ...fixture.project, name: "RedSpace Demo" },
     pageMessages,
   })
-  await page.route((url) => url.port === "4096" && url.pathname === "/file", (route) => route.fulfill({ json: files }))
-  await page.route((url) => url.port === "4096" && url.pathname === "/file/content", (route) =>
+  await page.route(apiPath("/file"), (route) => route.fulfill({ json: files }))
+  await page.route(apiPath("/file/content"), (route) =>
     route.fulfill({ json: { type: "text", content: "# Workspace notes\nOnly the sidebar reads this file." } }),
   )
-  await page.route((url) => url.port === "4096" && url.pathname === "/vcs/diff", (route) =>
+  await page.route(apiPath("/vcs/diff"), (route) =>
     route.fulfill({ json: [
       {
         file: "module-03.ts", status: "modified", additions: 2, deletions: 1,

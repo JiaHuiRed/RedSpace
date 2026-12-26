@@ -2,6 +2,7 @@
 // 复用 manyTurns 基线（500 轮/1000 条）证明命中在首屏 40 条、甚至 400 条以外；
 // 定位走 feed.loadAround 的两页定向邻页（每侧 20 条），before/after 都是普通 messageID。
 import { expect, test, type Page, type Route } from "@playwright/test"
+import { captureVisual } from "../utils/capture-visual"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { createRenderingBaseline, fixture as shared } from "./session-timeline.fixture"
 
@@ -269,7 +270,7 @@ test("Code: paged search reaches a folded tool beyond 400 messages and highlight
   await expect(draft).toHaveValue("draft kept while searching")
   expect(await original!.evaluate((el) => el === document.querySelector('main textarea[data-slot="draft"]'))).toBe(true)
   expect(new URL(page.url()).hash).toBe(`#code/${shared.project.id}/${codeSessionID}`)
-  await page.screenshot({ path: info.outputPath("code-search-hit.png") })
+  await captureVisual(page, info, "code-search-hit.png")
 
   // 两次定向邻页（每侧 <= 40 条），不是从最新逐页回溯整段历史；没有发命令。
   const locatePages = record.lists.slice(1)
@@ -343,7 +344,7 @@ test("Chat: folded search opens, locates an old reply, and a late locate never h
   await expect(toggle).toHaveAttribute("aria-expanded", "false")
   await toggle.click()
   await expect(input).toHaveValue(QUERY)
-  await page.screenshot({ path: info.outputPath("chat-search-narrow.png") })
+  await captureVisual(page, info, "chat-search-narrow.png")
 
   // 扣住 after 邻页，导航离开后再放行：迟到的定位不得把用户拽回会话。
   pin.target = rows[140]!.info.id

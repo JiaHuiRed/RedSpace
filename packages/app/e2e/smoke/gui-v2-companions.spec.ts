@@ -1,5 +1,6 @@
 // 伙伴管理：目录页新建伙伴、条目内改名。
 import { expect, test, type Page } from "@playwright/test"
+import { captureVisual } from "../utils/capture-visual"
 import { json, mockRedCodeServer } from "../utils/mock-server"
 import { TOKEN_BABY_VERSION } from "@redcode-ai/ui/token-baby"
 import { fixture } from "./session-timeline.fixture"
@@ -37,7 +38,7 @@ test("Token Baby opens a stamped letter, reviews a task and moves keepsakes", as
   await expect(post.locator(".post-paper")).toBeVisible()
   await post.getByText("82.35%").click()
   await expect(post.locator(".bean-review")).toContainText("82.35%")
-  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("letter.png") })
+  await captureVisual(page, info, "letter.png")
   await post.getByText("布置", { exact: true }).click()
   const bell = post.locator(".post-place").filter({ hasText: "回车键门铃" })
   await bell.click()
@@ -49,7 +50,7 @@ test("Token Baby opens a stamped letter, reviews a task and moves keepsakes", as
   await page.locator('[data-keepsake="bell"]').click()
   await expect(page.locator(".yard-reply")).toBeVisible()
   await page.locator(".yard-peek").evaluate((image: HTMLImageElement) => image.decode())
-  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("garden.png") })
+  await captureVisual(page, info, "garden.png")
   await page.locator(".cottage-time button").last().click()
   await page.locator('[data-keepsake="pinwheel"]').click()
   await expect(page.locator(".yard-reply")).toContainText("73.3 TPS")
@@ -59,7 +60,7 @@ test("Token Baby opens a stamped letter, reviews a task and moves keepsakes", as
   await box.click()
   await expect(post.locator(".bean-receipt")).toContainText("472,800")
   await expect(post.locator(".bean-receipt")).toContainText("81%")
-  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("mobile.png") })
+  await captureVisual(page, info, "mobile.png")
   await page.keyboard.press("Escape")
   await page.locator('[data-action="open-settings"]').click()
   await expect(page.locator(".bean-entry small")).toBeVisible()
@@ -88,12 +89,12 @@ test("Token Baby opens directly in either rail and shares the book with settings
   await expect(page.getByRole("tooltip")).toContainText("羁绊")
   await expect(page.getByRole("tooltip")).toContainText("有信等你拆")
   await expect(book).toHaveCount(0)
-  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("rail-hover.png") })
+  await captureVisual(page, info, "rail-hover.png")
   await button.click()
   await expect(page.locator("dialog.gui-v2-settings")).toHaveCount(0)
   await expect(book.locator(".bean-book-heading")).toContainText(version)
   await expect(book.locator(".bean-receipt")).toContainText("472,800")
-  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("rail-book.png") })
+  await captureVisual(page, info, "rail-book.png")
   await book.locator(".bean-post-entry").click()
   const mail = page.getByRole("dialog", { name: "赤豆邮局" })
   await mail.getByText("拆开来信").click()
@@ -115,7 +116,7 @@ test("Token Baby opens directly in either rail and shares the book with settings
   await expect(button.locator(".gui-v2-rail-label")).toBeVisible()
   await button.focus()
   await expect(page.getByRole("tooltip")).toContainText("羁绊")
-  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("rail-expanded.png") })
+  await captureVisual(page, info, "rail-expanded.png")
   await button.press("Enter")
   await expect(book.locator(".bean-receipt")).toBeVisible()
   await page.keyboard.press("Escape")
@@ -126,7 +127,7 @@ test("Token Baby opens directly in either rail and shares the book with settings
   await expect(toggle).toHaveAttribute("aria-expanded", "false")
   await expect(book).toBeVisible()
   expect(await book.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
-  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("rail-narrow.png") })
+  await captureVisual(page, info, "rail-narrow.png")
   await book.getByRole("button", { name: "关闭小本子" }).click()
   await expect(book).toHaveCount(0)
 })
@@ -394,7 +395,7 @@ test("the cottage lights occupied rooms and uses V2 card tooltips", async ({ pag
     await link.hover()
     await expect(page.getByRole("tooltip")).toHaveText(`打开会话 · ${name}`)
   }
-  await page.screenshot({ path: info.outputPath("RedSpace-双人小屋.png"), animations: "disabled" })
+  await captureVisual(page, info, "RedSpace-双人小屋.png")
   await page.mouse.move(0, 0)
   await expect(page.getByRole("tooltip")).toHaveCount(0)
 
@@ -404,7 +405,7 @@ test("the cottage lights occupied rooms and uses V2 card tooltips", async ({ pag
   const vacancy = house.locator('[data-slot="companion-vacancy"]')
   await expect(vacancy).toContainText("空着的一间")
   await expect(vacancy.locator('[data-action="companion-create"]')).toBeVisible()
-  await page.screenshot({ path: info.outputPath("RedSpace-单人小屋.png"), animations: "disabled" })
+  await captureVisual(page, info, "RedSpace-单人小屋.png")
 
   await page.setViewportSize({ width: 390, height: 790 })
   expect(await house.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)

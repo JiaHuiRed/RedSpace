@@ -41,7 +41,6 @@ import { LLM } from "../../src/session/llm"
 import { MessageV2 } from "../../src/session/message-v2"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { SessionCompaction } from "../../src/session/compaction"
-import { SessionSummary } from "../../src/session/summary"
 import { VerificationRepair } from "../../src/session/verification-repair"
 import { SessionVerification } from "../../src/session/verification"
 import { Instruction } from "../../src/session/instruction"
@@ -94,22 +93,9 @@ import { TaskStatusTool } from "@/tool/task_status"
 import { InstanceRef } from "@/effect/instance-ref"
 import { dropSession, PromptCaches } from "@/session/prompt-caches"
 import { PromptPin } from "@/session/prompt-pin"
+import { noSessionSummary, providerCfg, ref, user } from "../fixture/session"
 
 void Log.init({ print: false })
-
-const summary = Layer.succeed(
-  SessionSummary.Service,
-  SessionSummary.Service.of({
-    summarize: () => Effect.void,
-    diff: () => Effect.succeed([]),
-    computeDiff: () => Effect.succeed([]),
-  }),
-)
-
-const ref = {
-  providerID: ProviderID.make("test"),
-  modelID: ModelID.make("test-model"),
-}
 
 function withSh<A, E, R>(fx: () => Effect.Effect<A, E, R>) {
   return Effect.acquireUseRelease(
@@ -326,7 +312,7 @@ function makePrompt(input?: {
     input?.processor === "blocking"
       ? blockingProcessor
       : SessionProcessor.layer.pipe(
-          Layer.provide(summary),
+          Layer.provide(noSessionSummary),
           Layer.provide(imageLayer),
           Layer.provide(RuntimeFlags.layer({})),
           Layer.provideMerge(deps),
@@ -340,7 +326,7 @@ function makePrompt(input?: {
     Layer.provide(SessionRevert.defaultLayer),
     Layer.provide(imageLayer),
     Layer.provide(Reference.defaultLayer),
-    Layer.provide(summary),
+    Layer.provide(noSessionSummary),
     Layer.provideMerge(input?.run ?? run),
     Layer.provideMerge(compact),
     Layer.provideMerge(proc),
@@ -352,7 +338,7 @@ function makePrompt(input?: {
     Layer.provide(RuntimeFlags.layer({})),
     Layer.provideMerge(deps),
     Layer.provide(SessionVerification.defaultLayer),
-    Layer.provide(summary),
+    Layer.provide(noSessionSummary),
   )
 }
 
@@ -426,50 +412,7 @@ const unixNoLLMServer = process.platform !== "win32" ? noLLMServer.instance : no
 
 // Config that registers a custom "test" provider with a "test-model" model
 // so provider model lookup succeeds inside the loop.
-const cfg = {
-  provider: {
-    test: {
-      name: "Test",
-      id: "test",
-      env: [],
-      npm: "@ai-sdk/openai-compatible",
-      models: {
-        "test-model": {
-          id: "test-model",
-          name: "Test Model",
-          attachment: false,
-          reasoning: false,
-          temperature: false,
-          tool_call: true,
-          release_date: "2025-01-01",
-          limit: { context: 100000, output: 10000 },
-          cost: { input: 0, output: 0 },
-          options: {},
-        },
-      },
-      options: {
-        apiKey: "test-key",
-        baseURL: "http://localhost:1/v1",
-      },
-    },
-  },
-}
-
-function providerCfg(url: string) {
-  return {
-    ...cfg,
-    provider: {
-      ...cfg.provider,
-      test: {
-        ...cfg.provider.test,
-        options: {
-          ...cfg.provider.test.options,
-          baseURL: url,
-        },
-      },
-    },
-  }
-}
+const cfg = providerCfg()
 
 function instrumentPromptFile(input: {
   path: string
@@ -608,37 +551,9 @@ const deferredAsPromise = <A>(deferred: Deferred.Deferred<A>): PromiseLike<A> =>
   },
 })
 
-function defer<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void
-  const promise = new Promise<T>((done) => {
-    resolve = done
-  })
-  return { promise, resolve }
-}
-
 const succeedVoid = (deferred: Deferred.Deferred<void>) => {
   Effect.runSync(Deferred.succeed(deferred, void 0).pipe(Effect.ignore))
 }
-
-const user = Effect.fn("test.user")(function* (sessionID: SessionID, text: string) {
-  const session = yield* Session.Service
-  const msg = yield* session.updateMessage({
-    id: MessageID.ascending(),
-    role: "user",
-    sessionID,
-    agent: "build",
-    model: ref,
-    time: { created: Date.now() },
-  })
-  yield* session.updatePart({
-    id: PartID.ascending(),
-    messageID: msg.id,
-    sessionID,
-    type: "text",
-    text,
-  })
-  return msg
-})
 
 const seed = Effect.fn("test.seed")(function* (sessionID: SessionID, opts?: { finish?: string }) {
   const session = yield* Session.Service
@@ -2978,7 +2893,7 @@ raceNoLLMServer.instance(
       const queued = yield* user(chat.id, "claimed before processor create")
       yield* sessions.updateMessage({ ...queued, delivery: "queued" })
 
-      const started = defer<void>()
+      const started = Promise.withResolvers<void>()
       processorCreateStarted.push(started.resolve)
       const running = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
       yield* Effect.promise(() => started.promise)
@@ -3002,7 +2917,7 @@ it.instance("acknowledges a queued message only after response content arrives",
     yield* seed(chat.id, { finish: "stop" })
     const queued = yield* user(chat.id, "wait for response")
     yield* sessions.updateMessage({ ...queued, delivery: "queued" })
-    const response = defer<void>()
+    const response = Promise.withResolvers<void>()
     yield* llm.hold("receipt response", response.promise)
 
     const running = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
@@ -3027,7 +2942,7 @@ it.instance("promotes a message arriving during finish into one subsequent model
       noReply: true,
       parts: [{ type: "text", text: "original turn" }],
     })
-    const response = defer<void>()
+    const response = Promise.withResolvers<void>()
     yield* llm.hold("original reply", response.promise)
     yield* llm.text("promoted reply")
 
@@ -3089,7 +3004,7 @@ it.instance("promotes an older queued message without mistaking the active reply
       delivery: "queue",
       parts: [{ type: "text", text: "older queued promotion" }],
     })
-    const response = defer<void>()
+    const response = Promise.withResolvers<void>()
     yield* llm.hold("original response", response.promise)
     yield* llm.text("promoted response")
 
@@ -3407,7 +3322,7 @@ for (const manual of [false, true]) {
         id: PartID.ascending(), sessionID: chat.id, messageID: history.assistant.id, type: "text",
         text: "BEFORE_CURRENT_REQUEST ".repeat(600),
       })
-      const held = defer<void>()
+      const held = Promise.withResolvers<void>()
       for (let i = 0; i < 5; i++) {
         const file = path.join(dir, `step-${i}.txt`)
         yield* writeText(file, `TOOL_EVIDENCE_${i} `.repeat(350))
@@ -3933,7 +3848,7 @@ it.instance("busy steer lands as pending_steer and reaches the model only after 
     const chat = yield* sessions.create({ title: "Busy steer pending" })
     const file = path.join(dir, "busy-steer.txt")
     yield* writeText(file, "evidence")
-    const held = defer<void>()
+    const held = Promise.withResolvers<void>()
     yield* Effect.addFinalizer(() => Effect.sync(() => held.resolve()))
     yield* llm.push(reply().wait(held.promise).tool("read", { filePath: file }).item())
     yield* llm.tool("todoread", {})
@@ -4004,7 +3919,7 @@ it.instance("steer pending at turn end is consumed by submitter retry exactly on
     const prompt = yield* SessionPrompt.Service
     const sessions = yield* Session.Service
     const chat = yield* sessions.create({ title: "Steer pending at turn end" })
-    const held = defer<void>()
+    const held = Promise.withResolvers<void>()
     // 第一响应：纯文本 stop，无工具调用——旧 loop 第一步即退出，无后续 step 领取
     yield* llm.push(reply().wait(held.promise).text("first answer").stop().item())
     yield* llm.text("answer after retry")
@@ -4067,7 +3982,7 @@ it.instance("steer accepted during native compaction reaches the next request on
       type: "text",
       text: "Historical unprotected context. ".repeat(4_000),
     })
-    const held = defer<void>()
+    const held = Promise.withResolvers<void>()
     yield* Effect.addFinalizer(() => Effect.sync(() => held.resolve()))
     yield* llm.push(reply().wait(held.promise).text("Compressed summary").stop().item())
     yield* llm.text("Answer after compaction", { usage: { input: 50, output: 10 } })
@@ -4190,7 +4105,7 @@ it.instance("interruptPrompt cancels the running turn and executes the new messa
     const prompt = yield* SessionPrompt.Service
     const sessions = yield* Session.Service
     const chat = yield* sessions.create({ title: "Interrupt prompt" })
-    const held = defer<void>()
+    const held = Promise.withResolvers<void>()
     yield* llm.push(reply().wait(held.promise).text("stale answer").stop().item())
     yield* llm.text("fresh answer")
 
@@ -4235,7 +4150,7 @@ it.instance("pending steer survives cancel without replaying stale wire input in
     const initialText = "initial task before cancel"
     const steerText = "steer submitted before cancel"
     const freshText = "fresh message after cancel"
-    const held = defer<void>()
+    const held = Promise.withResolvers<void>()
     yield* Effect.addFinalizer(() => Effect.sync(() => held.resolve()))
     // 1) 取消前挂住的响应；2) 复工首请求后的工具调用；3) 工具结果续步后的正常收尾。
     yield* llm.push(reply().wait(held.promise).text("stale answer").stop().item())
@@ -4381,7 +4296,7 @@ for (const native of [false, true]) {
       })
       const file = path.join(dir, "manual-compaction-read.txt")
       yield* writeText(file, "current task evidence")
-      const held = defer<void>()
+      const held = Promise.withResolvers<void>()
       yield* llm.push(reply().wait(held.promise).tool("read", { filePath: file }).item())
       yield* llm.text("Earlier work summarized; continue the current implementation.")
       yield* llm.text("Current implementation continues.")
@@ -4430,7 +4345,7 @@ for (const isolated of [false, true]) {
             resolvePromptParts: prompt.resolvePromptParts,
             runIsolated: () => Effect.die("unexpected isolation setup"),
           }
-          const held = defer<void>()
+          const held = Promise.withResolvers<void>()
           yield* llm.hold("original answer", held.promise)
           yield* llm.text("corrected answer")
           yield* jobs.start({
@@ -4524,7 +4439,7 @@ it.instance("user steering records the parent trace before the child model turn 
       resolvePromptParts: prompt.resolvePromptParts,
       runIsolated: () => Effect.die("unexpected isolation setup"),
     }
-    const held = defer<void>()
+    const held = Promise.withResolvers<void>()
     yield* llm.hold("original answer", held.promise)
     yield* llm.text("corrected answer")
     yield* jobs.start({
@@ -4656,8 +4571,8 @@ for (const busyEnter of ["steer", "queue"] as const) {
       const jobs = yield* BackgroundJob.Service
       const parent = yield* sessions.create({})
       const child = yield* sessions.create({ parentID: parent.id })
-      const parentGate = defer<void>()
-      const childGate = defer<void>()
+      const parentGate = Promise.withResolvers<void>()
+      const childGate = Promise.withResolvers<void>()
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           parentGate.resolve()
@@ -4840,7 +4755,7 @@ it.instance("n-gram repetition stops the turn with a single request and a persis
     const sessions = yield* Session.Service
     const status = yield* SessionStatus.Service
     const bus = yield* Bus.Service
-    const gate = defer<void>()
+    const gate = Promise.withResolvers<void>()
     const unit = "abcdefghij".repeat(8) // 80 字符 = NGRAM_WINDOW，滑动窗口必然重复
     const repeated = unit.repeat(12)
     const afterTrip = "AFTER_NGRAM_TRIP_MUST_NOT_APPEAR"
@@ -5734,7 +5649,7 @@ for (const outcome of ["success", "exhausted", "cancelled"] as const) {
         }),
       ).pipe(Effect.forkScoped)
       const onModel = (id: string) => (hit: { body: Record<string, unknown> }) => hit.body.model === id
-      const gate = defer<void>()
+      const gate = Promise.withResolvers<void>()
       yield* Effect.addFinalizer(() => Effect.sync(() => gate.resolve()))
       const quota = { type: "error", error: { type: "GoUsageLimitError", message: "Subscription quota exceeded" } }
       yield* llm.toolMatch(onModel("test-model"), "task", {
@@ -6341,7 +6256,7 @@ raceNoLLMServer.instance(
         parts: [{ type: "text", text: "first" }],
       })
 
-      const firstCreate = defer<void>()
+      const firstCreate = Promise.withResolvers<void>()
       processorCreateStarted.push(firstCreate.resolve)
       const first = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
       yield* Effect.promise(() => firstCreate.promise)
@@ -6367,7 +6282,7 @@ raceNoLLMServer.instance(
         parts: [{ type: "text", text: "second" }],
       })
 
-      const secondCreate = defer<void>()
+      const secondCreate = Promise.withResolvers<void>()
       processorCreateStarted.push(secondCreate.resolve)
       const second = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
       yield* Effect.promise(() => secondCreate.promise)

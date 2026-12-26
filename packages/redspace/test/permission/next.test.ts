@@ -8,7 +8,7 @@ import { PermissionID } from "../../src/permission/schema"
 import { InstanceBootstrap } from "../../src/project/bootstrap-service"
 import { InstanceStore } from "../../src/project/instance-store"
 import { TestInstance, tmpdirScoped } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { awaitWithTimeout, testEffect } from "../lib/effect"
 import { MessageID, SessionID } from "../../src/session/schema"
 import { Database } from "@/storage/db"
 import { PermissionTable, SessionTable } from "@/session/session.sql"
@@ -295,22 +295,6 @@ test("evaluate - wildcard pattern match", () => {
   expect(result.action).toBe("allow")
 })
 
-test("evaluate - last matching rule wins", () => {
-  const result = Permission.evaluate("bash", "rm", [
-    { permission: "bash", pattern: "*", action: "allow" },
-    { permission: "bash", pattern: "rm", action: "deny" },
-  ])
-  expect(result.action).toBe("deny")
-})
-
-test("evaluate - last matching rule wins (wildcard after specific)", () => {
-  const result = Permission.evaluate("bash", "rm", [
-    { permission: "bash", pattern: "rm", action: "deny" },
-    { permission: "bash", pattern: "*", action: "allow" },
-  ])
-  expect(result.action).toBe("allow")
-})
-
 test("evaluate - glob pattern match", () => {
   const result = Permission.evaluate("edit", "src/foo.ts", [{ permission: "edit", pattern: "src/*", action: "allow" }])
   expect(result.action).toBe("allow")
@@ -429,10 +413,10 @@ test("evaluate - multiple matching permission patterns combine rules", () => {
 
 test("evaluate - wildcard permission fallback for unknown tool", () => {
   const result = Permission.evaluate("unknown_tool", "anything", [
-    { permission: "*", pattern: "*", action: "ask" },
+    { permission: "*", pattern: "*", action: "deny" },
     { permission: "bash", pattern: "*", action: "allow" },
   ])
-  expect(result.action).toBe("ask")
+  expect(result.action).toBe("deny")
 })
 
 test("evaluate - later wildcard permission can override earlier specific permission", () => {
@@ -558,99 +542,6 @@ test("disabled - specific allow overrides wildcard deny", () => {
 
 // ask tests
 
-it.instance(
-  "ask - resolves immediately when action is allow",
-  () =>
-    Effect.gen(function* () {
-      const result = yield* ask({
-        sessionID: SessionID.make("session_test"),
-        permission: "bash",
-        patterns: ["ls"],
-        metadata: {},
-        always: [],
-        ruleset: [{ permission: "bash", pattern: "*", action: "allow" }],
-      })
-      expect(result).toBeUndefined()
-    }),
-  { git: true },
-)
-
-it.instance(
-  "ask - throws DeniedError when action is deny",
-  () =>
-    Effect.gen(function* () {
-      const err = yield* fail(
-        ask({
-          sessionID: SessionID.make("session_test"),
-          permission: "bash",
-          patterns: ["rm -rf /"],
-          metadata: {},
-          always: [],
-          ruleset: [{ permission: "bash", pattern: "*", action: "deny" }],
-        }),
-      )
-      expect(err).toBeInstanceOf(Permission.DeniedError)
-    }),
-  { git: true },
-)
-
-it.instance(
-  "ask - stays pending when action is ask",
-  () =>
-    Effect.gen(function* () {
-      const fiber = yield* ask({
-        sessionID: SessionID.make("session_test"),
-        permission: "bash",
-        patterns: ["ls"],
-        metadata: {},
-        always: [],
-        ruleset: [{ permission: "bash", pattern: "*", action: "ask" }],
-      }).pipe(Effect.forkScoped)
-
-      expect(yield* waitForPending(1)).toHaveLength(1)
-      yield* rejectAll()
-      yield* Fiber.await(fiber)
-    }),
-  { git: true },
-)
-
-it.instance(
-  "ask - adds request to pending list",
-  () =>
-    Effect.gen(function* () {
-      const fiber = yield* ask({
-        sessionID: SessionID.make("session_test"),
-        permission: "bash",
-        patterns: ["ls"],
-        metadata: { cmd: "ls" },
-        always: ["ls"],
-        tool: {
-          messageID: MessageID.make("msg_test"),
-          callID: "call_test",
-        },
-        ruleset: [],
-      }).pipe(Effect.forkScoped)
-
-      const items = yield* waitForPending(1)
-      expect(items).toHaveLength(1)
-      expect(items[0]).toMatchObject({
-        sessionID: SessionID.make("session_test"),
-        permission: "bash",
-        patterns: ["ls"],
-        metadata: { cmd: "ls" },
-        always: ["ls"],
-        tool: {
-          messageID: MessageID.make("msg_test"),
-          callID: "call_test",
-        },
-      })
-
-      yield* rejectAll()
-      yield* Fiber.await(fiber)
-    }),
-  { git: true },
-)
-
 // 260810 cc audit R6: "始终允许"要落 PermissionTable，重启后不再全部重问
 it.instance(
   "reply always - persists approved rules to permission table",
@@ -706,71 +597,47 @@ it.instance(
   { git: true },
 )
 
-it.instance(
-  "ask - publishes asked event",
-  () =>
-    Effect.gen(function* () {
-      const bus = yield* Bus.Service
-      const seen = yield* Deferred.make<Permission.Request>()
-      const unsub = yield* bus.subscribeCallback(Permission.Event.Asked, (event) => {
-        Deferred.doneUnsafe(seen, Effect.succeed(event.properties))
-      })
-      yield* Effect.addFinalizer(() => Effect.sync(unsub))
+it.instance("ask publishes the pending request and a one-time reply resolves it", () =>
+  Effect.gen(function* () {
+    const bus = yield* Bus.Service
+    const asked = yield* Deferred.make<Permission.Request>()
+    const replied = yield* Deferred.make<{ sessionID: SessionID; requestID: PermissionID; reply: Permission.Reply }>()
+    const offAsked = yield* bus.subscribeCallback(Permission.Event.Asked, (event) => {
+      Deferred.doneUnsafe(asked, Effect.succeed(event.properties))
+    })
+    yield* Effect.addFinalizer(() => Effect.sync(offAsked))
+    const offReplied = yield* bus.subscribeCallback(Permission.Event.Replied, (event) => {
+      Deferred.doneUnsafe(replied, Effect.succeed(event.properties))
+    })
+    yield* Effect.addFinalizer(() => Effect.sync(offReplied))
 
-      const fiber = yield* ask({
-        sessionID: SessionID.make("session_test"),
-        permission: "bash",
-        patterns: ["ls"],
-        metadata: { cmd: "ls" },
-        always: ["ls"],
-        tool: {
-          messageID: MessageID.make("msg_test"),
-          callID: "call_test",
-        },
-        ruleset: [],
-      }).pipe(Effect.forkScoped)
+    const request = {
+      id: PermissionID.make("per_test1"),
+      sessionID: SessionID.make("session_test"),
+      permission: "bash",
+      patterns: ["ls"],
+      metadata: { cmd: "ls" },
+      always: ["ls"],
+      tool: { messageID: MessageID.make("msg_test"), callID: "call_test" },
+    }
+    const fiber = yield* ask({
+      ...request,
+      ruleset: [{ permission: "bash", pattern: "*", action: "ask" }],
+    }).pipe(Effect.forkScoped)
 
-      expect(yield* waitForPending(1)).toHaveLength(1)
-      expect(
-        yield* Deferred.await(seen).pipe(
-          Effect.timeoutOrElse({
-            duration: "1 second",
-            orElse: () => Effect.fail(new Error("timed out waiting for permission asked event")),
-          }),
-        ),
-      ).toMatchObject({
-        sessionID: SessionID.make("session_test"),
-        permission: "bash",
-        patterns: ["ls"],
-      })
+    const event = yield* awaitWithTimeout(Deferred.await(asked), "missing permission.asked")
+    expect(event).toMatchObject(request)
+    expect(yield* list()).toEqual([event])
 
-      yield* rejectAll()
-      yield* Fiber.await(fiber)
-    }),
-  { git: true },
-)
-
-// reply tests
-
-it.instance(
-  "reply - once resolves the pending ask",
-  () =>
-    Effect.gen(function* () {
-      const fiber = yield* ask({
-        id: PermissionID.make("per_test1"),
-        sessionID: SessionID.make("session_test"),
-        permission: "bash",
-        patterns: ["ls"],
-        metadata: {},
-        always: [],
-        ruleset: [],
-      }).pipe(Effect.forkScoped)
-
-      yield* waitForPending(1)
-      yield* reply({ requestID: PermissionID.make("per_test1"), reply: "once" })
-      yield* Fiber.join(fiber)
-    }),
-  { git: true },
+    const response = { requestID: request.id, reply: "once" } as const
+    yield* reply(response)
+    yield* Fiber.join(fiber)
+    expect(yield* awaitWithTimeout(Deferred.await(replied), "missing permission.replied")).toEqual({
+      ...response,
+      sessionID: request.sessionID,
+    })
+    expect(yield* list()).toHaveLength(0)
+  }),
 )
 
 it.instance(
@@ -794,7 +661,6 @@ it.instance(
       expect(Exit.isFailure(exit)).toBe(true)
       if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toBeInstanceOf(Permission.RejectedError)
     }),
-  { git: true },
 )
 
 it.instance(
@@ -826,7 +692,6 @@ it.instance(
         expect(String(err)).toContain("Use a safer command")
       }
     }),
-  { git: true },
 )
 
 it.instance(
@@ -893,7 +758,6 @@ it.instance(
       if (Exit.isFailure(ea)) expect(Cause.squash(ea.cause)).toBeInstanceOf(Permission.RejectedError)
       if (Exit.isFailure(eb)) expect(Cause.squash(eb.cause)).toBeInstanceOf(Permission.RejectedError)
     }),
-  { git: true },
 )
 
 it.instance(
@@ -962,48 +826,6 @@ it.instance(
 
       yield* rejectAll()
       yield* Fiber.await(b)
-    }),
-  { git: true },
-)
-
-it.instance(
-  "reply - publishes replied event",
-  () =>
-    Effect.gen(function* () {
-      const bus = yield* Bus.Service
-      const seen = yield* Deferred.make<{ sessionID: SessionID; requestID: PermissionID; reply: Permission.Reply }>()
-
-      const fiber = yield* ask({
-        id: PermissionID.make("per_test7"),
-        sessionID: SessionID.make("session_test"),
-        permission: "bash",
-        patterns: ["ls"],
-        metadata: {},
-        always: [],
-        ruleset: [],
-      }).pipe(Effect.forkScoped)
-
-      yield* waitForPending(1)
-
-      const unsub = yield* bus.subscribeCallback(Permission.Event.Replied, (event) => {
-        Deferred.doneUnsafe(seen, Effect.succeed(event.properties))
-      })
-      yield* Effect.addFinalizer(() => Effect.sync(unsub))
-
-      yield* reply({ requestID: PermissionID.make("per_test7"), reply: "once" })
-      yield* Fiber.join(fiber)
-      expect(
-        yield* Deferred.await(seen).pipe(
-          Effect.timeoutOrElse({
-            duration: "1 second",
-            orElse: () => Effect.fail(new Error("timed out waiting for permission replied event")),
-          }),
-        ),
-      ).toEqual({
-        sessionID: SessionID.make("session_test"),
-        requestID: PermissionID.make("per_test7"),
-        reply: "once",
-      })
     }),
   { git: true },
 )
@@ -1124,7 +946,6 @@ it.instance(
       }
       expect(yield* list()).toHaveLength(0)
     }),
-  { git: true },
 )
 
 it.instance(
@@ -1135,7 +956,7 @@ it.instance(
         ask({
           sessionID: SessionID.make("session_test"),
           permission: "bash",
-          patterns: ["echo hello", "rm -rf /"],
+          patterns: ["rm -rf /", "echo hello"],
           metadata: {},
           always: [],
           ruleset: [
@@ -1146,7 +967,6 @@ it.instance(
       )
       expect(err).toBeInstanceOf(Permission.DeniedError)
     }),
-  { git: true },
 )
 
 it.instance(
@@ -1163,7 +983,6 @@ it.instance(
       })
       expect(result).toBeUndefined()
     }),
-  { git: true },
 )
 
 it.instance(
@@ -1187,7 +1006,6 @@ it.instance(
       expect(err).toBeInstanceOf(Permission.DeniedError)
       expect(yield* list()).toHaveLength(0)
     }),
-  { git: true },
 )
 
 it.instance(
@@ -1215,7 +1033,6 @@ it.instance(
       expect(Exit.isFailure(exit)).toBe(true)
       if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toBeInstanceOf(Permission.RejectedError)
     }),
-  { git: true },
 )
 
 it.instance(

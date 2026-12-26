@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import { openV2RailTool } from "../utils/v2-rail"
-import { mockRedCodeServer } from "../utils/mock-server"
+import { apiPath, mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
 async function setup(page: Page, desktop = false) {
@@ -26,7 +26,7 @@ async function setup(page: Page, desktop = false) {
   const session = { ...fixture.sessions[1]!, projectID: other.id, directory: other.worktree, title: "检查 Atlas 的文档" }
   await mockRedCodeServer(page, { ...fixture, sessions: [fixture.sessions[0]!, session], pageMessages })
   let reads = 0
-  await page.route((url) => url.port === "4096" && url.pathname === "/project", (route) => {
+  await page.route(apiPath("/project"), (route) => {
     reads++
     // In the desktop case another window opens Atlas after this window's first catalog read.
     return route.fulfill({ json: desktop && reads === 1 ? [fixture.project] : [fixture.project, other] })
