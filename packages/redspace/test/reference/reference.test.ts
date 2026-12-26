@@ -4,26 +4,17 @@ import { Effect, Layer } from "effect"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { Global } from "@redcode-ai/core/global"
-import { Config } from "../../src/config/config"
 import { ConfigReference } from "../../src/config/reference"
-import { RuntimeFlags } from "../../src/effect/runtime-flags"
 import { Git } from "../../src/git"
 import { Reference } from "../../src/reference/reference"
-import { RepositoryCache } from "../../src/reference/repository-cache"
 import { disposeAllInstances, provideTmpdirInstance, tmpdirScoped } from "../fixture/fixture"
 import { git, githubBase } from "../fixture/git-reference"
 import { testEffect } from "../lib/effect"
+import { referenceLayer } from "../fixture/search"
 
 afterEach(async () => {
   await disposeAllInstances()
 })
-
-const referenceLayer = (flags: Partial<RuntimeFlags.Info> = {}) =>
-  Reference.layer.pipe(
-    Layer.provide(Config.defaultLayer),
-    Layer.provide(RepositoryCache.defaultLayer),
-    Layer.provide(RuntimeFlags.layer(flags)),
-  )
 
 const it = testEffect(
   Layer.mergeAll(AppFileSystem.defaultLayer, CrossSpawnSpawner.defaultLayer, Git.defaultLayer, referenceLayer()),

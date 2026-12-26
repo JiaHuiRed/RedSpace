@@ -20,23 +20,15 @@ import { Format } from "../../src/format"
 import { Agent } from "../../src/agent/agent"
 import { Bus } from "../../src/bus"
 import { Truncate } from "@/tool/truncate"
-import { SessionID, MessageID } from "../../src/session/schema"
+import { SessionID } from "../../src/session/schema"
 import * as Tool from "../../src/tool/tool"
 import { testEffect } from "../lib/effect"
 import { FileWatcher } from "../../src/file/watcher"
 import { FileTime } from "@/file/time"
 import { withFileLock } from "@/tool/file-lock"
+import { toolContext } from "../fixture/tool-context"
 
-const ctx = {
-  sessionID: SessionID.make("ses_test-edit-session"),
-  messageID: MessageID.make("msg_test"),
-  callID: "",
-  agent: "build",
-  abort: AbortSignal.any([]),
-  messages: [],
-  metadata: () => Effect.void,
-  ask: () => Effect.void,
-}
+const ctx = toolContext({ sessionID: SessionID.make("ses_test-edit-session"), callID: "" })
 
 afterEach(async () => {
   await disposeAllInstances()

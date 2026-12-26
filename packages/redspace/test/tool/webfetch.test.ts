@@ -4,10 +4,11 @@ import { FetchHttpClient } from "effect/http"
 import { Agent } from "../../src/agent/agent"
 import { Truncate } from "@/tool/truncate"
 import { WebFetchTool } from "../../src/tool/webfetch"
-import { SessionID, MessageID } from "../../src/session/schema"
+import { MessageID } from "../../src/session/schema"
 import { Tool } from "@/tool/tool"
 import { Config } from "@/config/config"
 import { testEffect } from "../lib/effect"
+import { toolContext } from "../fixture/tool-context"
 
 const it = testEffect(
   Layer.mergeAll(FetchHttpClient.layer, Truncate.defaultLayer, Agent.defaultLayer, Config.defaultLayer),
@@ -17,16 +18,7 @@ const it = testEffect(
 // 守卫里。放开配置而不是放宽守卫 —— 它们同时充当"本地地址要显式开"这条契约的用例。
 const allowLocal = { config: { webfetch: { allow_private_hosts: true } } }
 
-const ctx = {
-  sessionID: SessionID.make("ses_test"),
-  messageID: MessageID.make("msg_message"),
-  callID: "",
-  agent: "build",
-  abort: AbortSignal.any([]),
-  messages: [],
-  metadata: () => Effect.void,
-  ask: () => Effect.void,
-}
+const ctx = toolContext({ messageID: MessageID.make("msg_message"), callID: "" })
 
 const withFetch = <A, E, R>(
   fetch: (req: Request) => Response | Promise<Response>,

@@ -1,20 +1,13 @@
-import { NodeFileSystem } from "@effect/platform-node"
 import { LLMEvent } from "@redcode-ai/llm"
 import { expect, test } from "bun:test"
 import { tool } from "ai"
 import { Cause, Clock, Duration, Effect, Exit, Fiber, Layer } from "effect"
 import path from "path"
 import z from "zod"
-import type { Agent } from "../../src/agent/agent"
-import { Agent as AgentSvc } from "../../src/agent/agent"
 import { Bus } from "../../src/bus"
 import { InstanceState } from "@/effect/instance-state"
-import { Config } from "@/config/config"
-import { Image } from "@/image/image"
 import { Permission } from "../../src/permission"
-import { Plugin } from "../../src/plugin"
-import { Provider } from "@/provider/provider"
-import { ModelID, ProviderID } from "../../src/provider/schema"
+import { ModelID } from "../../src/provider/schema"
 import { Session } from "@/session/session"
 import * as Flight from "@/session/flight-recorder"
 import * as FlightRequestWriter from "@/session/flight-request-writer"
@@ -23,194 +16,26 @@ import { MessageV2 } from "../../src/session/message-v2"
 import { SessionProcessor } from "../../src/session/processor"
 import { SessionRetry } from "../../src/session/retry"
 import { SessionPrompt } from "../../src/session/prompt"
-import { MessageID, PartID, SessionID } from "../../src/session/schema"
+import { PartID } from "../../src/session/schema"
 import { SessionStatus } from "../../src/session/status"
-import { SessionSummary } from "../../src/session/summary"
-import { Snapshot } from "../../src/snapshot"
 import * as Log from "@redcode-ai/core/util/log"
-import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { provideTmpdirServer, TestInstance } from "../fixture/fixture"
-import { awaitWithTimeout, testEffect } from "../lib/effect"
+import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
 import { httpError, raw, reply, TestLLMServer } from "../lib/llm-server"
-import { SyncEvent } from "@/sync"
-import { RuntimeFlags } from "@/effect/runtime-flags"
-import { EventV2Bridge } from "@/event-v2-bridge"
-import { Snippet } from "@/session/snippet"
 import * as Stream from "effect/Stream"
 import { reminderFor } from "@/session/repeat-tool-reminder"
 import * as ToolFailureGuard from "@/session/tool-failure-guard"
+import { agent, assistant, providerCfg, ref, user } from "../fixture/session"
+import { processorLayer, processorServices, processorTurn } from "../fixture/processor"
 
 void Log.init({ print: false })
 
-const summary = Layer.succeed(
-  SessionSummary.Service,
-  SessionSummary.Service.of({
-    summarize: () => Effect.void,
-    diff: () => Effect.succeed([]),
-    computeDiff: () => Effect.succeed([]),
-  }),
-)
-
-const ref = {
-  providerID: ProviderID.make("test"),
-  modelID: ModelID.make("test-model"),
-}
-
-const cfg = {
-  provider: {
-    test: {
-      name: "Test",
-      id: "test",
-      env: [],
-      npm: "@ai-sdk/openai-compatible",
-      models: {
-        "test-model": {
-          id: "test-model",
-          name: "Test Model",
-          attachment: false,
-          reasoning: false,
-          temperature: false,
-          tool_call: true,
-          release_date: "2025-01-01",
-          limit: { context: 100000, output: 10000 },
-          cost: { input: 0, output: 0 },
-          options: {},
-        },
-      },
-      options: {
-        apiKey: "test-key",
-        baseURL: "http://localhost:1/v1",
-      },
-    },
-  },
-}
-
-function providerCfg(url: string, experimental?: Config.Info["experimental"]) {
-  return {
-    ...cfg,
-    ...(experimental ? { experimental } : {}),
-    provider: {
-      ...cfg.provider,
-      test: {
-        ...cfg.provider.test,
-        options: {
-          ...cfg.provider.test.options,
-          baseURL: url,
-        },
-      },
-    },
-  }
-}
-
-function agent(): Agent.Info {
-  return {
-    name: "build",
-    mode: "primary",
-    options: {},
-    permission: [{ permission: "*", pattern: "*", action: "allow" }],
-  }
-}
-
-function defer<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void
-  const promise = new Promise<T>((done) => {
-    resolve = done
-  })
-  return { promise, resolve }
-}
+const cfg = providerCfg()
 
 const waitFor = <A>(check: Effect.Effect<A | undefined>, message: string) =>
-  Effect.gen(function* () {
-    const stop = Date.now() + 500
-    while (Date.now() < stop) {
-      const value = yield* check
-      if (value !== undefined) return value
-      yield* Effect.sleep("10 millis")
-    }
-    return yield* Effect.fail(new Error(message))
-  })
-
-const user = Effect.fn("TestSession.user")(function* (sessionID: SessionID, text: string) {
-  const session = yield* Session.Service
-  const msg = yield* session.updateMessage({
-    id: MessageID.ascending(),
-    role: "user",
-    sessionID,
-    agent: "build",
-    model: ref,
-    time: { created: Date.now() },
-  })
-  yield* session.updatePart({
-    id: PartID.ascending(),
-    messageID: msg.id,
-    sessionID,
-    type: "text",
-    text,
-  })
-  return msg
-})
-
-const assistant = Effect.fn("TestSession.assistant")(function* (
-  sessionID: SessionID,
-  parentID: MessageID,
-  root: string,
-) {
-  const session = yield* Session.Service
-  const msg: MessageV2.Assistant = {
-    id: MessageID.ascending(),
-    role: "assistant",
-    sessionID,
-    mode: "build",
-    agent: "build",
-    path: { cwd: root, root },
-    cost: 0,
-    tokens: {
-      total: 0,
-      input: 0,
-      output: 0,
-      reasoning: 0,
-      cache: { read: 0, write: 0, miss: 0 },
-    },
-    modelID: ref.modelID,
-    providerID: ref.providerID,
-    parentID,
-    time: { created: Date.now() },
-    finish: "end_turn",
-  }
-  yield* session.updateMessage(msg)
-  return msg
-})
-
-const status = SessionStatus.layer.pipe(Layer.provideMerge(Bus.layer))
-const infra = Layer.mergeAll(NodeFileSystem.layer, CrossSpawnSpawner.defaultLayer)
-const deps = Layer.mergeAll(
-  Session.defaultLayer,
-  Snapshot.defaultLayer,
-  AgentSvc.defaultLayer,
-  Permission.defaultLayer,
-  Plugin.defaultLayer,
-  Config.defaultLayer,
-  Provider.defaultLayer,
-  status,
-  SyncEvent.defaultLayer,
-  EventV2Bridge.defaultLayer,
-  Snippet.defaultLayer,
-).pipe(Layer.provideMerge(infra))
-const processorLayer = SessionProcessor.layer.pipe(
-  Layer.provide(summary),
-  Layer.provide(Image.defaultLayer),
-  Layer.provide(RuntimeFlags.layer({})),
-  Layer.provideMerge(deps),
-)
+  pollWithTimeout(check, message, "500 millis")
 
 const it = testEffect(Layer.mergeAll(TestLLMServer.layer, processorLayer.pipe(Layer.provide(LLM.defaultLayer))))
-
-const boot = Effect.fn("test.boot")(function* () {
-  const processors = yield* SessionProcessor.Service
-  const session = yield* Session.Service
-  const provider = yield* Provider.Service
-  return { processors, session, provider }
-})
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -225,7 +50,7 @@ for (const scenario of [
     provideTmpdirServer(
       ({ dir, llm }) =>
         Effect.gen(function* () {
-          const { processors, session, provider } = yield* boot()
+          const { processors, session, provider } = yield* processorServices
           const permission = yield* Permission.Service
           const bus = yield* Bus.Service
           const requests: string[] = []
@@ -286,7 +111,7 @@ for (const scenario of [
             if (part?.state.status === "completed") expect(part.state.output).not.toContain("[System notice]")
           }
         }),
-      { config: (url) => providerCfg(url) },
+      { config: providerCfg },
     ),
   )
 }
@@ -295,8 +120,6 @@ it.live("session.processor effect tests idle-cuts a silent reasoning stream", ()
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
-
         // 261020 Red 主判据：供应商吐出一段思考后再也不吐新分片（hang = 永不发 done 哨兵），
         // 静默超过 idleMs 即收尾——这是 max 推理档上「思考很久但其实没卡」的正面对照：
         // 只要还在吐字就不该被掐，停止吐字才掐。
@@ -305,32 +128,9 @@ it.live("session.processor effect tests idle-cuts a silent reasoning stream", ()
         const thought = Array.from({ length: 40 }, (_, index) => `推理片段${index}:${"ab".repeat(8)}`).join("|")
         yield* llm.push(reply().reason(thought).hang())
 
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "idle")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const mdl = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: chat.id,
-          model: mdl,
-        })
+        const { chat, msg, handle, input } = yield* processorTurn(dir, "idle")
 
-        const value = yield* handle.process({
-          user: {
-            id: parent.id,
-            sessionID: chat.id,
-            role: "user",
-            time: parent.time,
-            agent: parent.agent,
-            model: { providerID: ref.providerID, modelID: ref.modelID },
-          } satisfies MessageV2.User,
-          sessionID: chat.id,
-          model: mdl,
-          agent: agent(),
-          system: [],
-          messages: [{ role: "user", content: "idle" }],
-          tools: {},
-        })
+        const value = yield* handle.process(input)
 
         const parts = MessageV2.parts(msg.id)
         const text = parts.find((part): part is MessageV2.TextPart => part.type === "text")
@@ -341,7 +141,7 @@ it.live("session.processor effect tests idle-cuts a silent reasoning stream", ()
           expect(stored.info.finish).toBe("stop")
         }
       }),
-    { config: (url) => providerCfg(url, { reasoningStall: { idleMs: 1_500 } }) },
+    { config: (url) => ({ ...providerCfg(url), experimental: { reasoningStall: { idleMs: 1_500 } } }) },
   ),
 )
 
@@ -364,23 +164,10 @@ testEffect(
   "session.processor cuts a hung gateway tail after finish without waiting for idleMs",
   Effect.gen(function* () {
     const { directory } = yield* TestInstance
-    const { processors, session, provider } = yield* boot()
-    const chat = yield* session.create({})
-    const parent = yield* user(chat.id, "tail")
-    const msg = yield* assistant(chat.id, parent.id, directory)
-    const model = yield* provider.getModel(ref.providerID, ref.modelID)
-    const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
+    const { handle, input } = yield* processorTurn(directory, "tail")
 
     const value = yield* awaitWithTimeout(
-      handle.process({
-        user: parent,
-        sessionID: chat.id,
-        model,
-        agent: agent(),
-        system: [],
-        messages: [{ role: "user", content: "tail" }],
-        tools: {},
-      }),
+      handle.process(input),
       "post-finish cutoff did not beat the idle timeout",
       "3 seconds",
     )
@@ -401,7 +188,7 @@ function withToolEvents(...events: LLMEvent[]) {
 
 const readSteps = Effect.fn("test.readSteps")(function* () {
   const { directory } = yield* TestInstance
-  const { processors, session, provider } = yield* boot()
+  const { processors, session, provider } = yield* processorServices
   const chat = yield* session.create({})
   const parent = yield* user(chat.id, "read files")
   const model = yield* provider.getModel(ref.providerID, ref.modelID)
@@ -511,7 +298,7 @@ it.live("session.processor doom_loop deny fails the tool call instead of the ste
  provideTmpdirServer(
    ({ dir, llm }) =>
      Effect.gen(function* () {
-       const { processors, session, provider } = yield* boot()
+       const { processors, session, provider } = yield* processorServices
        const chat = yield* session.create({})
        const previous = yield* user(chat.id, "look up weather")
        for (let i = 0; i < 3; i++) {
@@ -565,36 +352,10 @@ it.live("session.processor effect tests capture llm input cleanly", () =>
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
-
         yield* llm.text("hello", { usage: { input: 120, output: 2 } })
 
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "hi")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const mdl = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: chat.id,
-          model: mdl,
-        })
-
-        const input = {
-          user: {
-            id: parent.id,
-            sessionID: chat.id,
-            role: "user",
-            time: parent.time,
-            agent: parent.agent,
-            model: { providerID: ref.providerID, modelID: ref.modelID },
-          } satisfies MessageV2.User,
-          sessionID: chat.id,
-          model: mdl,
-          agent: agent(),
-          system: [],
-          messages: [{ role: "user", content: "hi" }],
-          tools: {},
-        } satisfies LLM.StreamInput
+        const session = yield* Session.Service
+        const { chat, msg, handle, input } = yield* processorTurn(dir, "hi")
 
         const value = yield* handle.process(input)
         const parts = MessageV2.parts(msg.id)
@@ -618,7 +379,7 @@ it.live("session.processor effect tests capture llm input cleanly", () =>
         expect(msg.tokens.cache).toMatchObject({ read: 0, covered: 0 })
         expect((yield* session.get(chat.id)).tokens?.cache.covered).toBe(0)
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -626,7 +387,7 @@ it.live("flight history separates an HTTP retry and a length continuation under 
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
+        const { processors, session, provider } = yield* processorServices
         yield* llm.push(
           httpError(503, { error: { message: "retry fixture" } }),
           raw({
@@ -664,7 +425,7 @@ it.live("flight history separates an HTTP retry and a length continuation under 
         expect(continuation).toMatchObject({ output: 7 })
         expect(continuation?.cacheRead).toBeUndefined()
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -674,7 +435,6 @@ it.live("session.processor streams pending tool args as throttled raw deltas", (
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
         const bus = yield* Bus.Service
 
         const rawDeltas: string[] = []
@@ -727,26 +487,10 @@ it.live("session.processor streams pending tool args as throttled raw deltas", (
           }),
         )
 
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "write a doc")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const mdl = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model: mdl })
+        const { msg, handle, input } = yield* processorTurn(dir, "write a doc")
 
         const value = yield* handle.process({
-          user: {
-            id: parent.id,
-            sessionID: chat.id,
-            role: "user",
-            time: parent.time,
-            agent: parent.agent,
-            model: { providerID: ref.providerID, modelID: ref.modelID },
-          } satisfies MessageV2.User,
-          sessionID: chat.id,
-          model: mdl,
-          agent: agent(),
-          system: [],
-          messages: [{ role: "user", content: "write a doc" }],
+          ...input,
           tools: {
             lookup: tool({
               description: "Look up information",
@@ -765,7 +509,7 @@ it.live("session.processor streams pending tool args as throttled raw deltas", (
         expect(part?.state.status).toBe("completed")
         if (part?.state.status === "completed") expect(part.state.input).toEqual(toolInput)
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -773,9 +517,7 @@ it.live("session.processor effect tests preserve text start time", () =>
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const gate = defer<void>()
-        const { processors, session, provider } = yield* boot()
-
+        const gate = Promise.withResolvers<void>()
         yield* llm.push(
           raw({
             head: [
@@ -801,34 +543,9 @@ it.live("session.processor effect tests preserve text start time", () =>
           }),
         )
 
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "hi")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const mdl = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: chat.id,
-          model: mdl,
-        })
+        const { msg, handle, input } = yield* processorTurn(dir, "hi")
 
-        const run = yield* handle
-          .process({
-            user: {
-              id: parent.id,
-              sessionID: chat.id,
-              role: "user",
-              time: parent.time,
-              agent: parent.agent,
-              model: { providerID: ref.providerID, modelID: ref.modelID },
-            } satisfies MessageV2.User,
-            sessionID: chat.id,
-            model: mdl,
-            agent: agent(),
-            system: [],
-            messages: [{ role: "user", content: "hi" }],
-            tools: {},
-          })
-          .pipe(Effect.forkChild)
+        const run = yield* handle.process(input).pipe(Effect.forkChild)
 
         yield* waitFor(
           Effect.sync(() => MessageV2.parts(msg.id).find((part): part is MessageV2.TextPart => part.type === "text")),
@@ -847,7 +564,7 @@ it.live("session.processor effect tests preserve text start time", () =>
         if (!text?.time?.start || !text.time.end) return
         expect(text.time.start).toBeLessThan(text.time.end)
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   )
 )
 
@@ -858,8 +575,7 @@ it.live("session.processor effect tests correct a leaked historical reference mi
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const gate = defer<void>()
-        const { processors, session, provider } = yield* boot()
+        const gate = Promise.withResolvers<void>()
         const bus = yield* Bus.Service
 
         // 客户端视角：delta 是纯追加，updated 是整条替换——纠偏只能靠后者
@@ -895,34 +611,9 @@ it.live("session.processor effect tests correct a leaked historical reference mi
           }),
         )
 
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "hi")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const mdl = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: chat.id,
-          model: mdl,
-        })
+        const { msg, handle, input } = yield* processorTurn(dir, "hi")
 
-        const run = yield* handle
-          .process({
-            user: {
-              id: parent.id,
-              sessionID: chat.id,
-              role: "user",
-              time: parent.time,
-              agent: parent.agent,
-              model: { providerID: ref.providerID, modelID: ref.modelID },
-            } satisfies MessageV2.User,
-            sessionID: chat.id,
-            model: mdl,
-            agent: agent(),
-            system: [],
-            messages: [{ role: "user", content: "hi" }],
-            tools: {},
-          })
-          .pipe(Effect.forkChild)
+        const run = yield* handle.process(input).pipe(Effect.forkChild)
 
         // 半截标记处理完就该看到纠偏后的整条 part，不必等 text-end
         yield* waitFor(
@@ -945,7 +636,7 @@ it.live("session.processor effect tests correct a leaked historical reference mi
         expect(deltas.join("")).toContain("先说结论：已经修了。")
         expect(deltas.join("")).toContain("收尾一句。")
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -953,24 +644,16 @@ it.live("session.processor retries a reference repetition once", () =>
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
         const marker = "[历史记录参考：msg_example]"
         yield* llm.push(reply().text(marker.repeat(30)).stop(), reply().text("正常继续").stop())
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "hi")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const model = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
-        const result = yield* handle.process({
-          user: parent, sessionID: chat.id, model, agent: agent(), system: [],
-          messages: [{ role: "user" as const, content: "hi" }], tools: {},
-        })
+        const { msg, handle, input } = yield* processorTurn(dir, "hi")
+        const result = yield* handle.process(input)
         expect(result).toBe("continue")
         expect(yield* llm.calls).toBe(2)
         const text = MessageV2.parts(msg.id).filter((part) => part.type === "text").map((part) => part.text).join("")
         expect(text).toBe("正常继续")
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -978,27 +661,19 @@ it.live("session.processor retries reference repetition when markers and newline
  provideTmpdirServer(
    ({ dir, llm }) =>
      Effect.gen(function* () {
-       const { processors, session, provider } = yield* boot()
        const marker = "[Historical reference: msg_001a180ffe3ca0015QYWW2GTomXHTT]"
        // 261028 Red 分片边界回归：标记与换行分别到货时，换行不算正文、不得重置
        // 连续计数——修复前 `\n` 分片走正文路径把 referenceMarkers 清零，永远攒不到判定。
        const chunked = reply().text(marker).text("\n").text(marker).text("\n").text(marker).text("\n").stop()
        yield* llm.push(chunked, reply().text("正常继续").stop())
-       const chat = yield* session.create({})
-       const parent = yield* user(chat.id, "hi")
-       const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-       const model = yield* provider.getModel(ref.providerID, ref.modelID)
-       const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
-       const result = yield* handle.process({
-         user: parent, sessionID: chat.id, model, agent: agent(), system: [],
-         messages: [{ role: "user" as const, content: "hi" }], tools: {},
-       })
+       const { msg, handle, input } = yield* processorTurn(dir, "hi")
+       const result = yield* handle.process(input)
        expect(result).toBe("continue")
        expect(yield* llm.calls).toBe(2)
        const text = MessageV2.parts(msg.id).filter((part) => part.type === "text").map((part) => part.text).join("")
        expect(text).toBe("正常继续")
      }),
-   { config: (url) => providerCfg(url) },
+   { config: providerCfg },
  ),
 )
 
@@ -1006,25 +681,17 @@ it.live("session.processor stops after a second reference repetition", () =>
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
         const marker = "[Historical reference: msg_001a180ffe3ca0015QYWW2GTomXHTT]"
         yield* llm.push(reply().text(marker.repeat(30)).stop(), reply().text(marker.repeat(30)).stop())
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "hi")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const model = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
-        const result = yield* handle.process({
-          user: parent, sessionID: chat.id, model, agent: agent(), system: [],
-          messages: [{ role: "user" as const, content: "hi" }], tools: {},
-        })
+        const { msg, handle, input } = yield* processorTurn(dir, "hi")
+        const result = yield* handle.process(input)
         expect(result).toBe("stop")
         expect(yield* llm.calls).toBe(2)
         const text = MessageV2.parts(msg.id).filter((part) => part.type === "text").map((part) => part.text).join("")
         expect(text).toContain("自动重试一次后仍未停止")
         expect(text).not.toContain("Historical reference")
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -1032,12 +699,11 @@ it.live("session.processor cancels the stream and stops on an n-gram repetition"
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
         const bus = yield* Bus.Service
         // 261113 Red 现场形态（ngram.repeat 37,187 字符后流继续到 79,903）：命中后没有掐流。
         // 这里用真 NgramDetector + 一段可控续流：命中点之后服务端挂在永不 resolve 的 gate 上，
         // 只有 process 真的取消流才会返回——不靠 sleep/超时掩盖。
-        const gate = defer<void>()
+        const gate = Promise.withResolvers<void>()
         const unit = "abcdefghij".repeat(8) // 80 字符 = NGRAM_WINDOW，滑动窗口必然重复
         const repeated = unit.repeat(12)
         const afterTrip = "AFTER_NGRAM_TRIP_MUST_NOT_APPEAR"
@@ -1063,16 +729,9 @@ it.live("session.processor cancels the stream and stops on an n-gram repetition"
           }),
         )
 
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "repeat")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const model = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
+        const { msg, handle, input } = yield* processorTurn(dir, "repeat")
 
-        const result = yield* handle.process({
-          user: parent, sessionID: chat.id, model, agent: agent(), system: [],
-          messages: [{ role: "user" as const, content: "repeat" }], tools: {},
-        })
+        const result = yield* handle.process(input)
 
         expect(result).toBe("stop")
         expect(handle.stoppedByRepeatLoop).toBe(true)
@@ -1107,7 +766,7 @@ it.live("session.processor cancels the stream and stops on an n-gram repetition"
         expect(loopEvents[0]?.textLen).toBeGreaterThanOrEqual(240)
         expect(loopEvents[0]?.textLen).toBeLessThanOrEqual(repeated.length)
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -1115,7 +774,7 @@ it.live("session.processor stops a reasoning-channel n-gram repetition without c
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
+        const { processors, session, provider } = yield* processorServices
         const bus = yield* Bus.Service
         const unit = "abcdefghij".repeat(8) // 80 字符 = NGRAM_WINDOW
         const repeated = unit.repeat(12)
@@ -1123,7 +782,7 @@ it.live("session.processor stops a reasoning-channel n-gram repetition without c
         // 261113 Red 真实现象：内联 <think> 被 ThinkTagScanner 拆进 reasoning 后，整段循环只出现在
         // reasoning-delta 里（text-delta 为空），只修正文路径会漏。这里的续流同样挂在永不 resolve
         // 的 gate 上——只有真取消才会返回。
-        const gate = defer<void>()
+        const gate = Promise.withResolvers<void>()
         const loopEvents: string[] = []
         const events = yield* bus.subscribe(Session.Event.LoopDetected)
         yield* Stream.runForEach(events, (event) =>
@@ -1213,7 +872,7 @@ it.live("session.processor stops a reasoning-channel n-gram repetition without c
         yield* waitFor(Effect.sync(() => (loopEvents.length > 0 ? loopEvents : undefined)), "reasoning ngram event missing")
         expect(loopEvents).toEqual(["ngram"])
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -1221,7 +880,6 @@ it.live("session.processor effect tests discard an echoed summary body across ch
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
         const bus = yield* Bus.Service
         const deltas: string[] = []
         const events = yield* bus.subscribe(MessageV2.Event.PartDelta)
@@ -1251,21 +909,8 @@ it.live("session.processor effect tests discard an echoed summary body across ch
             { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: {}, finish_reason: "stop" }] },
           ],
         }))
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "继续当前任务")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const model = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
-        const request = {
-          user: parent,
-          sessionID: chat.id,
-          model,
-          agent: agent(),
-          system: [],
-          messages: [{ role: "user" as const, content: "继续当前任务" }],
-          tools: {},
-        }
-        yield* handle.process(request)
+        const { msg, handle, input } = yield* processorTurn(dir, "继续当前任务")
+        yield* handle.process(input)
         const texts = () => MessageV2.parts(msg.id).filter((part) => part.type === "text")
         expect(texts().every((part) => part.text.trim() === "")).toBe(true)
         expect(deltas.join("")).not.toContain("内部摘要")
@@ -1282,7 +927,7 @@ it.live("session.processor effect tests discard an echoed summary body across ch
             { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: {}, finish_reason: "stop" }] },
           ],
         }))
-        yield* handle.process(request)
+        yield* handle.process(input)
         expect(texts().map((part) => part.text).join("")).toBe("正文。")
         expect(deltas.join("")).not.toContain("仅限内部的摘要")
         expect(deltas.join("")).not.toContain("[block:")
@@ -1298,15 +943,15 @@ it.live("session.processor effect tests discard an echoed summary body across ch
             { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: {}, finish_reason: "stop" }] },
           ],
         }))
-        yield* handle.process(request)
+        yield* handle.process(input)
         expect(deltas.slice(start).join("")).toBe("[blooper] 正常正文 ")
         expect(texts().map((part) => part.text).join("")).toBe("正文。[blooper] 正常正文 ")
 
         yield* llm.text("继续执行，正常正文。")
-        yield* handle.process(request)
+        yield* handle.process(input)
         expect(texts().map((part) => part.text).join("")).toBe("正文。[blooper] 正常正文 继续执行，正常正文。")
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -1314,7 +959,6 @@ it.live("session.processor preserves quoted summary markers and subsequent text 
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
         const bus = yield* Bus.Service
         const deltas: string[] = []
         const events = yield* bus.subscribe(MessageV2.Event.PartDelta)
@@ -1343,25 +987,13 @@ it.live("session.processor preserves quoted summary markers and subsequent text 
             { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: {}, finish_reason: "stop" }] },
           ],
         }))
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "说明摘要格式")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const model = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
-        yield* handle.process({
-          user: parent,
-          sessionID: chat.id,
-          model,
-          agent: agent(),
-          system: [],
-          messages: [{ role: "user" as const, content: "说明摘要格式" }],
-          tools: {},
-        })
+        const { msg, handle, input } = yield* processorTurn(dir, "说明摘要格式")
+        yield* handle.process(input)
         const text = MessageV2.parts(msg.id).find((part): part is MessageV2.TextPart => part.type === "text")
         expect(text?.text).toBe(chunks.join(""))
         expect(deltas.join("")).toBe(chunks.join(""))
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -1371,13 +1003,8 @@ it.live("session.processor records firstTextAt only when real body is delivered"
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const gate = defer<void>()
-        const { processors, session, provider } = yield* boot()
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "test")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const model = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
+        const gate = Promise.withResolvers<void>()
+        const { msg, handle, input } = yield* processorTurn(dir, "test")
         yield* llm.push(raw({
           head: [
             { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: { role: "assistant" } }] },
@@ -1389,10 +1016,7 @@ it.live("session.processor records firstTextAt only when real body is delivered"
             { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: {}, finish_reason: "stop" }] },
           ],
         }))
-        const run = yield* handle.process({
-          user: parent, sessionID: chat.id, model, agent: agent(), system: [],
-          messages: [{ role: "user" as const, content: "test" }], tools: {},
-        }).pipe(Effect.forkChild)
+        const run = yield* handle.process(input).pipe(Effect.forkChild)
         // 标记分片已处理（text part 已建立），此刻还没有任何正文下发
         yield* waitFor(
           Effect.sync(() => (MessageV2.parts(msg.id).some((part) => part.type === "text") ? true : undefined)),
@@ -1405,7 +1029,7 @@ it.live("session.processor records firstTextAt only when real body is delivered"
         yield* Fiber.join(run)
         expect(handle.firstTextAt).toBeDefined()
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -1413,7 +1037,7 @@ it.live("session.processor releases false prefixes and withholds history referen
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
+        const { processors, session, provider } = yield* processorServices
         const bus = yield* Bus.Service
         const deltas: string[] = []
         const off = yield* bus.subscribeCallback(MessageV2.Event.PartDelta, (event) => {
@@ -1462,7 +1086,7 @@ it.live("session.processor releases false prefixes and withholds history referen
         }
         off()
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -1470,8 +1094,7 @@ it.live("session.processor releases an incomplete summary prefix on interrupted 
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const gate = defer<void>()
-        const { processors, session, provider } = yield* boot()
+        const gate = Promise.withResolvers<void>()
         const bus = yield* Bus.Service
         const deltas: string[] = []
         const off = yield* bus.subscribeCallback(MessageV2.Event.PartDelta, (event) => {
@@ -1485,15 +1108,8 @@ it.live("session.processor releases an incomplete summary prefix on interrupted 
           wait: gate.promise,
           tail: [],
         }))
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "test")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const model = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
-        const run = yield* handle.process({
-          user: parent, sessionID: chat.id, model, agent: agent(), system: [],
-          messages: [{ role: "user" as const, content: "test" }], tools: {},
-        }).pipe(Effect.forkChild)
+        const { msg, handle, input } = yield* processorTurn(dir, "test")
+        const run = yield* handle.process(input).pipe(Effect.forkChild)
         yield* waitFor(Effect.sync(() => deltas.join("").includes("普通正文 ") ? true : undefined), "waiting for text")
         yield* Fiber.interrupt(run)
         gate.resolve()
@@ -1502,7 +1118,7 @@ it.live("session.processor releases an incomplete summary prefix on interrupted 
         expect(MessageV2.parts(msg.id).find((part) => part.type === "text")?.text).toBe("普通正文 [blo")
         off()
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -1579,7 +1195,7 @@ it.live("session.processor summary echo recovery retries the empty turn once and
         const messages = yield* sessions.messages({ sessionID: chat.id })
         expect(messages.flatMap((message) => message.parts).some((part) => part.type === "compaction")).toBe(false)
       }).pipe(Effect.provide(SessionPrompt.defaultLayer)),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -1629,7 +1245,7 @@ it.live("session.processor effect tests stop after token overflow requests compa
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
+        const { processors, session, provider } = yield* processorServices
 
         yield* llm.text("after", { usage: { input: 100, output: 0 } })
 
@@ -1645,14 +1261,7 @@ it.live("session.processor effect tests stop after token overflow requests compa
         })
 
         const value = yield* handle.process({
-          user: {
-            id: parent.id,
-            sessionID: chat.id,
-            role: "user",
-            time: parent.time,
-            agent: parent.agent,
-            model: { providerID: ref.providerID, modelID: ref.modelID },
-          } satisfies MessageV2.User,
+          user: parent,
           sessionID: chat.id,
           model: mdl,
           agent: agent(),
@@ -1667,7 +1276,7 @@ it.live("session.processor effect tests stop after token overflow requests compa
         expect(parts.some((part) => part.type === "text" && part.text === "after")).toBe(true)
         expect(parts.some((part) => part.type === "step-finish")).toBe(true)
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -1675,36 +1284,11 @@ it.live("session.processor effect tests capture reasoning from http mock", () =>
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
-
         yield* llm.push(reply().reason("think").text("done").stop())
 
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "reason")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const mdl = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: chat.id,
-          model: mdl,
-        })
+        const { msg, handle, input } = yield* processorTurn(dir, "reason")
 
-        const value = yield* handle.process({
-          user: {
-            id: parent.id,
-            sessionID: chat.id,
-            role: "user",
-            time: parent.time,
-            agent: parent.agent,
-            model: { providerID: ref.providerID, modelID: ref.modelID },
-          } satisfies MessageV2.User,
-          sessionID: chat.id,
-          model: mdl,
-          agent: agent(),
-          system: [],
-          messages: [{ role: "user", content: "reason" }],
-          tools: {},
-        })
+        const value = yield* handle.process(input)
 
         const parts = MessageV2.parts(msg.id)
         const reasoning = parts.find((part): part is MessageV2.ReasoningPart => part.type === "reasoning")
@@ -1715,7 +1299,7 @@ it.live("session.processor effect tests capture reasoning from http mock", () =>
         expect(reasoning?.text).toBe("think")
         expect(text?.text).toBe("done")
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -1732,36 +1316,11 @@ it.live("session.processor effect tests reset reasoning state across retries", (
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
-
         yield* llm.push(reply().reason("one").reset(), reply().reason("two").stop())
 
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "reason")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const mdl = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: chat.id,
-          model: mdl,
-        })
+        const { msg, handle, input } = yield* processorTurn(dir, "reason")
 
-        const value = yield* handle.process({
-          user: {
-            id: parent.id,
-            sessionID: chat.id,
-            role: "user",
-            time: parent.time,
-            agent: parent.agent,
-            model: { providerID: ref.providerID, modelID: ref.modelID },
-          } satisfies MessageV2.User,
-          sessionID: chat.id,
-          model: mdl,
-          agent: agent(),
-          system: [],
-          messages: [{ role: "user", content: "reason" }],
-          tools: {},
-        }).pipe(skipFirstRetryDelay)
+        const value = yield* handle.process(input).pipe(skipFirstRetryDelay)
 
         const parts = MessageV2.parts(msg.id)
         const reasoning = parts.filter((part): part is MessageV2.ReasoningPart => part.type === "reasoning")
@@ -1771,7 +1330,7 @@ it.live("session.processor effect tests reset reasoning state across retries", (
         expect(reasoning.some((part) => part.text === "two")).toBe(true)
         expect(reasoning.some((part) => part.text === "onetwo")).toBe(false)
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -1779,42 +1338,17 @@ it.live("session.processor effect tests do not retry unknown json errors", () =>
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
-
         yield* llm.error(400, { error: { message: "no_kv_space" } })
 
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "json")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const mdl = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: chat.id,
-          model: mdl,
-        })
+        const { handle, input } = yield* processorTurn(dir, "json")
 
-        const value = yield* handle.process({
-          user: {
-            id: parent.id,
-            sessionID: chat.id,
-            role: "user",
-            time: parent.time,
-            agent: parent.agent,
-            model: { providerID: ref.providerID, modelID: ref.modelID },
-          } satisfies MessageV2.User,
-          sessionID: chat.id,
-          model: mdl,
-          agent: agent(),
-          system: [],
-          messages: [{ role: "user", content: "json" }],
-          tools: {},
-        })
+        const value = yield* handle.process(input)
 
         expect(value).toBe("stop")
         expect(yield* llm.calls).toBe(1)
         expect(handle.message.error?.name).toBe("APIError")
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -1822,37 +1356,12 @@ it.live("session.processor effect tests retry recognized structured json errors"
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
-
         yield* llm.error(429, { type: "error", error: { type: "too_many_requests" } })
         yield* llm.text("after")
 
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "retry json")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const mdl = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: chat.id,
-          model: mdl,
-        })
+        const { msg, handle, input } = yield* processorTurn(dir, "retry json")
 
-        const value = yield* handle.process({
-          user: {
-            id: parent.id,
-            sessionID: chat.id,
-            role: "user",
-            time: parent.time,
-            agent: parent.agent,
-            model: { providerID: ref.providerID, modelID: ref.modelID },
-          } satisfies MessageV2.User,
-          sessionID: chat.id,
-          model: mdl,
-          agent: agent(),
-          system: [],
-          messages: [{ role: "user", content: "retry json" }],
-          tools: {},
-        }).pipe(skipFirstRetryDelay)
+        const value = yield* handle.process(input).pipe(skipFirstRetryDelay)
 
         const parts = MessageV2.parts(msg.id)
 
@@ -1861,7 +1370,7 @@ it.live("session.processor effect tests retry recognized structured json errors"
         expect(parts.some((part) => part.type === "text" && part.text === "after")).toBe(true)
         expect(handle.message.error).toBeUndefined()
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -1876,7 +1385,7 @@ for (const [scenario, stepModel] of [
     provideTmpdirServer(
       ({ dir, llm }) =>
         Effect.gen(function* () {
-          const { processors, session, provider } = yield* boot()
+          const { processors, session, provider } = yield* processorServices
           const head = { id: "chatcmpl-test", object: "chat.completion.chunk" }
           const chunks: unknown[] = [{ ...head, choices: [{ delta: { reasoning_content: "checking" } }] }]
           if (scenario === "truncated tool" || scenario === "valid tool") {
@@ -1996,7 +1505,7 @@ it.live("session.processor effect tests publish retry status updates", () =>
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
+        const { processors, session, provider } = yield* processorServices
         const bus = yield* Bus.Service
 
         yield* llm.error(503, { error: "boom" })
@@ -2018,14 +1527,7 @@ it.live("session.processor effect tests publish retry status updates", () =>
         })
 
         const value = yield* handle.process({
-          user: {
-            id: parent.id,
-            sessionID: chat.id,
-            role: "user",
-            time: parent.time,
-            agent: parent.agent,
-            model: { providerID: ref.providerID, modelID: ref.modelID },
-          } satisfies MessageV2.User,
+          user: parent,
           sessionID: chat.id,
           model: mdl,
           agent: agent(),
@@ -2040,7 +1542,7 @@ it.live("session.processor effect tests publish retry status updates", () =>
         expect(yield* llm.calls).toBe(2)
         expect(states).toStrictEqual([1])
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -2048,42 +1550,17 @@ it.live("session.processor effect tests compact on structured context overflow",
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
-
         yield* llm.error(400, { type: "error", error: { code: "context_length_exceeded" } })
 
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "compact json")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const mdl = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: chat.id,
-          model: mdl,
-        })
+        const { handle, input } = yield* processorTurn(dir, "compact json")
 
-        const value = yield* handle.process({
-          user: {
-            id: parent.id,
-            sessionID: chat.id,
-            role: "user",
-            time: parent.time,
-            agent: parent.agent,
-            model: { providerID: ref.providerID, modelID: ref.modelID },
-          } satisfies MessageV2.User,
-          sessionID: chat.id,
-          model: mdl,
-          agent: agent(),
-          system: [],
-          messages: [{ role: "user", content: "compact json" }],
-          tools: {},
-        })
+        const value = yield* handle.process(input)
 
         expect(value).toBe("compact")
         expect(yield* llm.calls).toBe(1)
         expect(handle.message.error).toBeUndefined()
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -2091,34 +1568,12 @@ it.live("session.processor effect tests complete AI SDK tool calls when native f
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
-
         yield* llm.tool("lookup", { query: "weather" })
 
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "tool")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const mdl = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: chat.id,
-          model: mdl,
-        })
+        const { msg, handle, input } = yield* processorTurn(dir, "tool")
 
         const value = yield* handle.process({
-          user: {
-            id: parent.id,
-            sessionID: chat.id,
-            role: "user",
-            time: parent.time,
-            agent: parent.agent,
-            model: { providerID: ref.providerID, modelID: ref.modelID },
-          } satisfies MessageV2.User,
-          sessionID: chat.id,
-          model: mdl,
-          agent: agent(),
-          system: [],
-          messages: [{ role: "user", content: "tool" }],
+          ...input,
           tools: {
             lookup: tool({
               description: "Look up information",
@@ -2148,7 +1603,7 @@ it.live("session.processor effect tests complete AI SDK tool calls when native f
         expect(call.state.time.start).toBeDefined()
         expect(call.state.time.end).toBeDefined()
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -2156,7 +1611,7 @@ it.live("session.processor effect tests mark pending tools as aborted on cleanup
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
+        const { processors, session, provider } = yield* processorServices
 
         yield* llm.toolHang("bash", { cmd: "pwd" })
 
@@ -2232,14 +1687,7 @@ it.live("session.processor effect tests mark pending tools as aborted on cleanup
 
         const run = yield* handle
           .process({
-            user: {
-              id: parent.id,
-              sessionID: chat.id,
-              role: "user",
-              time: parent.time,
-              agent: parent.agent,
-              model: { providerID: ref.providerID, modelID: ref.modelID },
-            } satisfies MessageV2.User,
+            user: parent,
             sessionID: chat.id,
             model: mdl,
             agent: agent(),
@@ -2274,7 +1722,7 @@ it.live("session.processor effect tests mark pending tools as aborted on cleanup
           expect(call.state.time.end).toBeDefined()
         }
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -2282,8 +1730,8 @@ it.live("session.processor effect tests record aborted errors and idle state", (
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const seen = defer<void>()
-        const { processors, session, provider } = yield* boot()
+        const seen = Promise.withResolvers<void>()
+        const { processors, session, provider } = yield* processorServices
         const bus = yield* Bus.Service
         const sts = yield* SessionStatus.Service
 
@@ -2308,14 +1756,7 @@ it.live("session.processor effect tests record aborted errors and idle state", (
 
         const run = yield* handle
           .process({
-            user: {
-              id: parent.id,
-              sessionID: chat.id,
-              role: "user",
-              time: parent.time,
-              agent: parent.agent,
-              model: { providerID: ref.providerID, modelID: ref.modelID },
-            } satisfies MessageV2.User,
+            user: parent,
             sessionID: chat.id,
             model: mdl,
             agent: agent(),
@@ -2346,7 +1787,7 @@ it.live("session.processor effect tests record aborted errors and idle state", (
         expect(state).toMatchObject({ type: "idle" })
         expect(errs).toContain("MessageAbortedError")
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -2354,39 +1795,13 @@ it.live("session.processor effect tests mark interruptions aborted without manua
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
         const sts = yield* SessionStatus.Service
 
         yield* llm.hang
 
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "interrupt")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const mdl = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: chat.id,
-          model: mdl,
-        })
+        const { chat, msg, handle, input } = yield* processorTurn(dir, "interrupt")
 
-        const run = yield* handle
-          .process({
-            user: {
-              id: parent.id,
-              sessionID: chat.id,
-              role: "user",
-              time: parent.time,
-              agent: parent.agent,
-              model: { providerID: ref.providerID, modelID: ref.modelID },
-            } satisfies MessageV2.User,
-            sessionID: chat.id,
-            model: mdl,
-            agent: agent(),
-            system: [],
-            messages: [{ role: "user", content: "interrupt" }],
-            tools: {},
-          })
-          .pipe(Effect.forkChild)
+        const run = yield* handle.process(input).pipe(Effect.forkChild)
 
         yield* llm.wait(1)
         yield* Fiber.interrupt(run)
@@ -2403,7 +1818,7 @@ it.live("session.processor effect tests mark interruptions aborted without manua
         }
         expect(state).toMatchObject({ type: "idle" })
       }),
-    { config: (url) => providerCfg(url) },
+    { config: providerCfg },
   ),
 )
 
@@ -2411,8 +1826,6 @@ it.live("session.processor effect tests stall-cuts a reasoning-only stream", () 
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
-        const { processors, session, provider } = yield* boot()
-
         // 260818 Red reasoning 流级 stall 兜底：只有超长思考、没有正文/工具，
         // step-finish 永不到达 —— 处理器应在阈值处中断，把思考提升为可见正文，
         // finish 置 "stop" 正常收尾，而不是让 turn 永远挂着。
@@ -2425,32 +1838,9 @@ it.live("session.processor effect tests stall-cuts a reasoning-only stream", () 
         expect(thought.length).toBeGreaterThan(30_001)
         yield* llm.push(reply().reason(thought).stop())
 
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "stall")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const mdl = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: chat.id,
-          model: mdl,
-        })
+        const { chat, msg, handle, input } = yield* processorTurn(dir, "stall")
 
-        const value = yield* handle.process({
-          user: {
-            id: parent.id,
-            sessionID: chat.id,
-            role: "user",
-            time: parent.time,
-            agent: parent.agent,
-            model: { providerID: ref.providerID, modelID: ref.modelID },
-          } satisfies MessageV2.User,
-          sessionID: chat.id,
-          model: mdl,
-          agent: agent(),
-          system: [],
-          messages: [{ role: "user", content: "stall" }],
-          tools: {},
-        })
+        const value = yield* handle.process(input)
 
         const parts = MessageV2.parts(msg.id)
         const text = parts.find((part): part is MessageV2.TextPart => part.type === "text")
@@ -2467,7 +1857,7 @@ it.live("session.processor effect tests stall-cuts a reasoning-only stream", () 
         }
       }),
     // 261020 Red 字符量退居高额兜底（默认 200K），这里压到 30001 复测同一条路径
-    { config: (url) => providerCfg(url, { reasoningStall: { maxChars: 30_001 } }) },
+    { config: (url) => ({ ...providerCfg(url), experimental: { reasoningStall: { maxChars: 30_001 } } }) },
   ),
 )
 

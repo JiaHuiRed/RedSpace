@@ -11,22 +11,14 @@ import { Format } from "../../src/format"
 import { Truncate } from "@/tool/truncate"
 import { Tool } from "@/tool/tool"
 import { Agent } from "../../src/agent/agent"
-import { SessionID, MessageID } from "../../src/session/schema"
+import { SessionID } from "../../src/session/schema"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 import { FileTime } from "@/file/time"
+import { toolContext } from "../fixture/tool-context"
 
-const ctx = {
-  sessionID: SessionID.make("ses_test-write-session"),
-  messageID: MessageID.make("msg_test"),
-  callID: "",
-  agent: "build",
-  abort: AbortSignal.any([]),
-  messages: [],
-  metadata: () => Effect.void,
-  ask: () => Effect.void,
-}
+const ctx = toolContext({ sessionID: SessionID.make("ses_test-write-session"), callID: "" })
 
 afterEach(async () => {
   await disposeAllInstances()

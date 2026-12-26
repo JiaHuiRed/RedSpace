@@ -6,26 +6,17 @@ import { Agent } from "../../src/agent/agent"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { Git } from "../../src/git"
 import { Global } from "@redcode-ai/core/global"
-import { MessageID, SessionID } from "../../src/session/schema"
 import { Truncate } from "../../src/tool/truncate"
 import { RepoOverviewTool } from "../../src/tool/repo_overview"
 import { disposeAllInstances, provideTmpdirInstance, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
+import { toolContext } from "../fixture/tool-context"
 
 afterEach(async () => {
   await disposeAllInstances()
 })
 
-const ctx = {
-  sessionID: SessionID.make("ses_test"),
-  messageID: MessageID.make("msg_test"),
-  callID: "",
-  agent: "scout",
-  abort: AbortSignal.any([]),
-  messages: [],
-  metadata: () => Effect.void,
-  ask: () => Effect.void,
-}
+const ctx = toolContext({ callID: "", agent: "scout" })
 
 const it = testEffect(
   Layer.mergeAll(

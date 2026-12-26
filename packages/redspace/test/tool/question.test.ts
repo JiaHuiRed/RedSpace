@@ -8,17 +8,14 @@ import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { Truncate } from "@/tool/truncate"
 import { testEffect } from "../lib/effect"
 import { Bus } from "../../src/bus"
+import { toolContext } from "../fixture/tool-context"
 
-const ctx = {
+const ctx = toolContext({
   sessionID: SessionID.make("ses_test-session"),
   messageID: MessageID.make("msg_test-message"),
   callID: "test-call",
   agent: "test-agent",
-  abort: AbortSignal.any([]),
-  messages: [],
-  metadata: () => Effect.void,
-  ask: () => Effect.void,
-}
+})
 
 const it = testEffect(
   Layer.mergeAll(

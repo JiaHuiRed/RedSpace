@@ -1,38 +1,18 @@
 import { expect, test } from "bun:test"
 import path from "node:path"
 import fs from "node:fs/promises"
-import { Effect, Exit, Layer } from "effect"
-import { AppFileSystem } from "@redcode-ai/core/filesystem"
-import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
-import { Agent } from "@/agent/agent"
-import { Ripgrep } from "@/file/ripgrep"
+import { Effect, Exit } from "effect"
 import { MessageID, SessionID } from "@/session/schema"
 import { CodeSymbolTool } from "@/tool/rci"
 import { symbols } from "@/tool/rci-symbol"
-import { Truncate } from "@/tool/truncate"
-import type * as Tool from "@/tool/tool"
-import { TestInstance, tmpdirScoped } from "../fixture/fixture"
+import { TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
+import { toolContext } from "../fixture/tool-context"
+import { searchLayer } from "../fixture/search"
 
-const it = testEffect(
-  Layer.mergeAll(
-    CrossSpawnSpawner.defaultLayer,
-    AppFileSystem.defaultLayer,
-    Ripgrep.defaultLayer,
-    Truncate.defaultLayer,
-    Agent.defaultLayer,
-  ),
-)
+const it = testEffect(searchLayer)
 
-const ctx = {
-  sessionID: SessionID.make("ses_rci"),
-  messageID: MessageID.make("msg_rci"),
-  agent: "build",
-  abort: AbortSignal.any([]),
-  messages: [],
-  metadata: () => Effect.void,
-  ask: () => Effect.void,
-} satisfies Tool.Context
+const ctx = toolContext({ sessionID: SessionID.make("ses_rci"), messageID: MessageID.make("msg_rci") })
 
 const cases = [
   [
