@@ -89,6 +89,8 @@ export const writeLockedFile = Effect.fn("FileLock.writeLockedFile")(function* (
     formatted = yield* format.file(file)
   }
   const result = formatted ? yield* Bom.syncFile(fs, file, bom) : text
+  // partner-guard commits by atomic rename, so the inode changed without an ordinary write.
+  if (saved.has(file)) checkpoint?.replaced()
   if (checkpoint) yield* Effect.promise(() => checkpoint.written(formatted))
   yield* FileTime.record(ctx.sessionID, file)
   return { text: result, notice }

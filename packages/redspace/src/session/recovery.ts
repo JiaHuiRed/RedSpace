@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import path from "node:path"
 import { and, desc, eq, sql } from "drizzle-orm"
 import { Schema } from "effect"
 import { Database } from "@/storage/db"
@@ -276,6 +277,14 @@ export function plan(row: Run, messageID: MessageID, name: string, builtin?: "wr
       // Planning follows SDK callback order, not the order inside the file lock.
       if (proof) proof.order = row.writeOrder = (row.writeOrder ?? 0) + 1
       update("uncertain", proof)
+    },
+    // A guarded handoff writes via atomic rename, which replaces the inode.
+    // Refresh the proof only after that controlled commit so written() still
+    // checks the actual post-write inode and bytes.
+    replaced() {
+      if (!action.proof) return
+      const key = Proof.identity(path.resolve(row.directory, action.proof.path))
+      if (key) update("uncertain", { ...action.proof, identity: key })
     },
     async written(formatted: boolean) {
       if (!action.proof) return

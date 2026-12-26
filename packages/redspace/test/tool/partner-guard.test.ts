@@ -14,6 +14,7 @@ import { ModelID, ProviderID } from "@/provider/schema"
 import { Reference } from "@/reference/reference"
 import { Instruction } from "@/session/instruction"
 import { history, maintenance } from "@/session/partner-guard"
+import * as Recovery from "@/session/recovery"
 import { fingerprint } from "@/session/partner-history"
 import { MessageID, type SessionID } from "@/session/schema"
 import { Session } from "@/session/session"
@@ -104,6 +105,31 @@ function rejected<A, E, R>(operation: Effect.Effect<A, E, R>) {
 }
 
 describe("workspace partner built-in file tools", () => {
+  it.instance(
+    "editing a guarded draft with a recovery checkpoint commits after atomic rename",
+    () =>
+      Effect.gen(function* () {
+        const w = yield* workspace("draft\n")
+        yield* w.read.execute({ filePath: w.filePath }, w.ctx)
+        const sessions = yield* Session.Service
+        const user = yield* sessions.updateMessage({
+          id: MessageID.ascending(),
+          sessionID: w.ctx.sessionID,
+          role: "user",
+          agent: "build",
+          time: { created: Date.now() },
+          model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
+        })
+        const session = yield* sessions.get(w.ctx.sessionID)
+        const run = Recovery.start(session!, user.id)!
+        const checkpoint = Recovery.plan(run, user.id, "edit", "write")
+        const ctx = { ...w.ctx, checkpoint }
+        yield* w.edit.execute({ filePath: w.filePath, oldString: "draft", newString: "draft updated" }, ctx)
+        expect(fs.readFileSync(w.filePath, "utf8")).toBe("draft updated\n")
+      }),
+    { git: true },
+  )
+
   it.instance(
     "write warns on crossing 80%, read reminds next turn, and write blocks net growth at 90%",
     () =>
