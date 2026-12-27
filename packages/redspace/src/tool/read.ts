@@ -1,4 +1,4 @@
-import { Effect, Option, Schema, SchemaGetter, Scope, Stream } from "effect"
+import { Effect, Option, Schema, SchemaGetter, Stream } from "effect"
 import { NonNegativeInt } from "@redcode-ai/core/schema"
 import * as path from "path"
 import { isUtf8 } from "node:buffer"
@@ -7,7 +7,6 @@ import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { mediaReferenceKind } from "@redcode-ai/core/util/media-reference"
 import { supportsMediaClips } from "@/provider/astra-media"
 import { readMediaClip } from "./media-clip"
-import { LSP } from "@/lsp/lsp"
 import DESCRIPTION from "./read.md" with { type: "text" }
 import { InstanceState } from "@/effect/instance-state"
 import { markMobileRead, readMobileSnippet, type MobileReadIntent } from "@/permission/mobile-read"
@@ -150,10 +149,8 @@ export const ReadTool = Tool.define(
   Effect.gen(function* () {
     const fs = yield* AppFileSystem.Service
     const instruction = yield* Instruction.Service
-    const lsp = yield* LSP.Service
     const reference = yield* Reference.Service
     const snippetService = yield* SnippetService
-    const scope = yield* Scope.Scope
 
     const miss = Effect.fn("ReadTool.miss")(function* (filepath: string) {
       const dir = path.dirname(filepath)
@@ -194,10 +191,6 @@ export const ReadTool = Tool.define(
         }),
         { concurrency: "unbounded" },
       ).pipe(Effect.map((items: string[]) => items.sort((a, b) => a.localeCompare(b))))
-    })
-
-    const warm = Effect.fn("ReadTool.warm")(function* (filepath: string) {
-      yield* lsp.touchFile(filepath).pipe(Effect.ignore, Effect.forkIn(scope))
     })
 
     const readSample = Effect.fn("ReadTool.readSample")(function* (
@@ -616,8 +609,6 @@ export const ReadTool = Tool.define(
         output += snippets.map((s) => `  ${s.id}  L${s.startLine}-${s.endLine}  ${s.name}`).join("\n")
         output += "\n</snippets>"
       }
-
-      yield* warm(filepath)
 
       const result = yield* withInstructions(output)
       const notice = file.original === undefined ? "" : yield* onRead(ctx, filepath, file.original)

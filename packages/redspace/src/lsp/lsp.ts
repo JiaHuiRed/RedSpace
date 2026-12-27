@@ -11,7 +11,8 @@ import { Config } from "@/config/config"
 import { Process } from "@/util/process"
 import { editorReferences, godotRoot, requestReferences, type ReferenceInput } from "./references"
 import { spawn as lspspawn } from "./launch"
-import { Effect, Layer, Context, Schema, ScopedCache } from "effect"
+import { Cause, Duration, Effect, Layer, Context, Option, RcMap, Schema, ScopedCache } from "effect"
+import { EffectBridge } from "@/effect/bridge"
 import { InstanceState } from "@/effect/instance-state"
 import { containsPath, type InstanceContext } from "@/project/instance-context"
 import { NonNegativeInt } from "@redcode-ai/core/schema"
@@ -125,15 +126,17 @@ const filterExperimentalServers = (servers: Record<string, LSPServer.Info>, flag
 }
 
 type LocInput = { file: string; line: number; character: number }
+type ServerKey = { root: string; id: string }
+type TouchMode = "document" | "full" | "first-open" | "sync"
 
 interface State {
   godot: boolean
   disposed: boolean
-  initializing: Set<LSPServer.Handle>
-  clients: LSPClient.Info[]
+  starting: number
+  pool: RcMap.RcMap<ServerKey, LSPClient.Info | undefined>
+  clients: Map<ServerKey, LSPClient.Info>
   servers: Record<string, LSPServer.Info>
   broken: Set<string>
-  spawning: Map<string, Promise<LSPClient.Info | undefined>>
 }
 
 export interface Interface {
@@ -141,7 +144,7 @@ export interface Interface {
   readonly init: () => Effect.Effect<void>
   readonly status: () => Effect.Effect<Status[]>
   readonly hasClients: (file: string, purpose?: "references") => Effect.Effect<boolean>
-  readonly touchFile: (input: string, diagnostics?: "document" | "full" | "first-open") => Effect.Effect<void>
+  readonly touchFile: (input: string, mode?: TouchMode) => Effect.Effect<void>
   readonly diagnostics: () => Effect.Effect<Record<string, LSPClient.Diagnostic[]>>
   readonly hover: (input: LocInput) => Effect.Effect<any>
   readonly definition: (input: LocInput) => Effect.Effect<any[]>
@@ -211,152 +214,133 @@ export const layer = Layer.effect(
           })
         }
 
+        const bridge = yield* EffectBridge.make()
         const s: State = {
           godot:
             !!cfg.lsp &&
             (cfg.lsp === true || !cfg.lsp.gdscript) &&
             !Object.values(servers).some((server) => server.extensions.includes(".gd")),
           disposed: false,
-          initializing: new Set(),
-          clients: [],
+          starting: 0,
+          clients: new Map(),
           servers,
           broken: new Set(),
-          spawning: new Map(),
+          pool: yield* RcMap.make({
+            // Each request borrows its own root's process. Status and cached diagnostics
+            // are observations, not leases. Other servers retain their instance lifetime.
+            idleTimeToLive: (key: ServerKey) => key.id === "typescript" ? Duration.minutes(2) : Duration.infinity,
+            lookup: (key) => launch(key),
+          }),
         }
 
-        yield* Effect.addFinalizer(() =>
-          Effect.promise(async () => {
-            s.disposed = true
-            await Promise.all([
-              ...Array.from(s.initializing, (handle) => Process.stop(handle.process)),
-              ...s.clients.map((client) => client.shutdown()),
-            ])
-          }),
-        )
+        const launch = Effect.fnUntraced(function* (key: ServerKey) {
+          const { root, id } = key
+          let handle: LSPServer.Handle | undefined
+          let client: LSPClient.Info | undefined
+          yield* Effect.addFinalizer(() =>
+            Effect.promise(async () => {
+              if (client && s.clients.delete(key)) {
+                await client.shutdown()
+                if (!s.disposed) await Bus.publish(ctx, Event.Updated, {})
+              } else if (handle) {
+                await Process.stop(handle.process)
+              }
+            }),
+          )
 
+          s.starting++
+          return yield* Effect.promise(async (signal) => {
+            handle = await servers[id].spawn(root, ctx, flags).catch((error) => {
+              log.error(`Failed to spawn LSP server ${id}`, { error })
+              return undefined
+            })
+            if (!handle) {
+              s.broken.add(root + id)
+              return
+            }
+            // The instance can close while an executable is still being resolved.
+            if (signal.aborted || s.disposed) {
+              await Process.stop(handle.process)
+              return
+            }
+            log.info("spawned lsp server", { serverID: id, root })
+
+            client = await LSPClient.create({ serverID: id, server: handle, root, directory: ctx.directory, instance: ctx })
+              .catch((error) => {
+                if (!signal.aborted) log.error(`Failed to initialize LSP client ${id}`, { error })
+                return undefined
+              })
+            if (signal.aborted || s.disposed) return
+            if (!client) {
+              s.broken.add(root + id)
+              await Process.stop(handle.process)
+              handle = undefined
+              return
+            }
+
+            s.clients.set(key, client)
+            client.connection.onDispose(() => {
+              // Only the exact entry that owned this connection can evict it. A late
+              // close after idle teardown must not invalidate the replacement.
+              if (!s.clients.delete(key) || s.disposed) return
+              bridge.fork(RcMap.invalidate(s.pool, key))
+              void Bus.publish(ctx, Event.Updated, {})
+            })
+            await Bus.publish(ctx, Event.Updated, {})
+            return client
+          }).pipe(Effect.ensuring(Effect.sync(() => { s.starting-- })))
+        })
+
+        yield* Effect.addFinalizer(() => Effect.sync(() => { s.disposed = true }))
         return s
       }),
-      // 260916 Red 与 MCP 同理：LSP server 是子进程，服务端实例无上限时不活跃项目的 LSP 永不退出。
+      // Bound the number of cached workspaces as well as idle TypeScript processes.
       10,
     )
 
-    const getClients = Effect.fnUntraced(function* (file: string) {
+    const run = Effect.fnUntraced(function* <T>(
+      file: string | undefined,
+      fn: (client: LSPClient.Info) => Promise<T>,
+      syncOnly = false,
+    ) {
       const ctx = yield* InstanceState.context
-      if (!acceptsFile(file, ctx)) return [] as LSPClient.Info[]
+      if (file !== undefined && !acceptsFile(file, ctx)) return []
       const s = yield* InstanceState.get(state)
-      return yield* Effect.promise(async () => {
+      const keys: ServerKey[] = []
+
+      if (file === undefined) {
+        keys.push(...s.clients.keys())
+      } else {
         const extension = path.parse(file).ext || file
-        const result: LSPClient.Info[] = []
-
-        async function schedule(server: LSPServer.Info, root: string, key: string) {
-          const handle = await server
-            .spawn(root, ctx, flags)
-            .then((value) => {
-              if (!value) s.broken.add(key)
-              return value
-            })
-            .catch((err) => {
-              s.broken.add(key)
-              log.error(`Failed to spawn LSP server ${server.id}`, { error: err })
-              return undefined
-            })
-
-          if (!handle) return undefined
-          if (s.disposed) {
-            await Process.stop(handle.process)
-            return undefined
-          }
-          log.info("spawned lsp server", { serverID: server.id, root })
-
-          s.initializing.add(handle)
-          const client = await LSPClient.create({
-            serverID: server.id,
-            server: handle,
-            root,
-            directory: ctx.directory,
-            instance: ctx,
-          }).catch(async (err) => {
-            if (s.disposed) return undefined
-            s.broken.add(key)
-            await Process.stop(handle.process)
-            log.error(`Failed to initialize LSP client ${server.id}`, { error: err })
-            return undefined
-          })
-
-          s.initializing.delete(handle)
-          if (!client) return undefined
-
-          const existing = s.clients.find((x) => x.root === root && x.serverID === server.id)
-          if (s.disposed || existing) {
-            await client.shutdown()
-            return s.disposed ? undefined : existing
-          }
-
-          s.clients.push(client)
-          return client
-        }
-
         for (const server of Object.values(s.servers)) {
           if (s.disposed) return []
           if (server.extensions.length && !server.extensions.includes(extension)) continue
-
-          const root = await server.root(file, ctx)
-          if (s.disposed) return []
-          if (!root) continue
-          if (s.broken.has(root + server.id)) continue
-
-          const match = s.clients.find((x) => x.root === root && x.serverID === server.id)
-          if (match) {
-            result.push(match)
-            continue
-          }
-
-          const inflight = s.spawning.get(root + server.id)
-          if (inflight) {
-            const client = await inflight
-            if (!client) continue
-            result.push(client)
-            continue
-          }
-
-          const task = schedule(server, root, root + server.id)
-          s.spawning.set(root + server.id, task)
-
-          task.finally(() => {
-            if (s.spawning.get(root + server.id) === task) {
-              s.spawning.delete(root + server.id)
-            }
-          })
-
-          const client = await task
-          if (s.disposed) return []
-          if (!client) continue
-
-          result.push(client)
-          await Bus.publish(ctx, Event.Updated, {})
+          const root = yield* Effect.promise(() => server.root(file, ctx))
+          if (root && !s.broken.has(root + server.id)) keys.push({ root, id: server.id })
         }
+      }
 
-        return s.disposed ? [] : result
-      })
-    })
-
-    const run = Effect.fnUntraced(function* <T>(file: string, fn: (client: LSPClient.Info) => Promise<T>) {
-      const clients = yield* getClients(file)
-      return yield* Effect.promise(() => Promise.all(clients.map((x) => fn(x))))
-    })
-
-    const runAll = Effect.fnUntraced(function* <T>(fn: (client: LSPClient.Info) => Promise<T>) {
-      const s = yield* InstanceState.get(state)
-      return yield* Effect.promise(() => Promise.all(s.clients.map((x) => fn(x))))
-    })
+      const clients: LSPClient.Info[] = []
+      for (const key of keys) {
+        if (s.disposed) return []
+        const borrow = syncOnly || file === undefined
+          ? RcMap.getOption(s.pool, key).pipe(Effect.map(Option.getOrUndefined))
+          : RcMap.get(s.pool, key)
+        const client = yield* borrow.pipe(
+          Effect.catchCauseIf((cause) => s.disposed && Cause.hasInterruptsOnly(cause), () => Effect.succeed(undefined)),
+        )
+        if (client) clients.push(client)
+      }
+      if (s.disposed) return []
+      return yield* Effect.promise(() => Promise.all(clients.map(fn)))
+    }, Effect.scoped)
 
     const runtimeStats = Effect.gen(function* () {
       const stats = { connected: 0, starting: 0, broken: 0 }
       for (const s of yield* ScopedCache.values(state.cache)) {
         if (s.disposed) continue
-        stats.connected += s.clients.length
-        // The spawning promise covers both launch and protocol initialization.
-        stats.starting += s.spawning.size
+        stats.connected += s.clients.size
+        stats.starting += s.starting
         stats.broken += s.broken.size
       }
       return stats
@@ -370,7 +354,7 @@ export const layer = Layer.effect(
       const ctx = yield* InstanceState.context
       const s = yield* InstanceState.get(state)
       const result: Status[] = []
-      for (const client of s.clients) {
+      for (const client of s.clients.values()) {
         result.push({
           id: client.serverID,
           name: s.servers[client.serverID].id,
@@ -398,36 +382,26 @@ export const layer = Layer.effect(
       })
     })
 
-    const touchFile = Effect.fn("LSP.touchFile")(function* (
-      input: string,
-      diagnostics?: "document" | "full" | "first-open",
-    ) {
+    const touchFile = Effect.fn("LSP.touchFile")(function* (input: string, mode?: TouchMode) {
       log.info("touching file", { file: input })
-      const clients = yield* getClients(input)
-      yield* Effect.promise(() =>
-        Promise.all(
-          clients.map(async (client) => {
-            const after = Date.now()
-            const version = await client.notify.open({ path: input })
-            if (!diagnostics || (diagnostics === "first-open" && version !== 0)) return
-            return client.waitForDiagnostics({
-              path: input,
-              version,
-              mode: diagnostics === "first-open" ? "document" : diagnostics,
-              after,
-            })
-          }),
-        ).catch((err) => {
-          log.error("failed to touch file", { err, file: input })
-        }),
+      const touch = async (client: LSPClient.Info) => {
+        const after = Date.now()
+        const version = await client.notify.open({ path: input })
+        if (!mode || mode === "sync" || (mode === "first-open" && version !== 0)) return
+        await client.waitForDiagnostics({ path: input, version, mode: mode === "first-open" ? "document" : mode, after })
+      }
+      yield* run(
+        input,
+        (client) => touch(client).catch((err) => log.error("failed to touch file", { err, file: input })),
+        mode === "sync",
       )
     })
 
     const diagnostics = Effect.fn("LSP.diagnostics")(function* () {
       const results: Record<string, LSPClient.Diagnostic[]> = {}
-      const all = yield* runAll(async (client) => client.diagnostics)
-      for (const result of all) {
-        for (const [p, diags] of result.entries()) {
+      const s = yield* InstanceState.get(state)
+      for (const client of s.clients.values()) {
+        for (const [p, diags] of client.diagnostics) {
           const arr = results[p] || []
           arr.push(...diags)
           results[p] = arr
@@ -497,7 +471,7 @@ export const layer = Layer.effect(
     })
 
     const workspaceSymbol = Effect.fn("LSP.workspaceSymbol")(function* (query: string) {
-      const results = yield* runAll((client) =>
+      const results = yield* run(undefined, (client) =>
         client.connection
           .sendRequest<Symbol[]>("workspace/symbol", { query })
           .then((result) => result.filter((x) => kinds.includes(x.kind)).slice(0, 10))

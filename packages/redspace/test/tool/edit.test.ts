@@ -1279,7 +1279,7 @@ describe("tool.edit diagnostics flag", () => {
 
         if (name.includes("旗标开启")) {
           expect(calls.diagnosticsCalls).toBe(0)
-          expect(calls.touchModes.every((mode) => mode === undefined)).toBe(true)
+          expect(calls.touchModes).toEqual(["sync"])
           expect(result.output).not.toContain("LSP errors detected")
           expect(result.metadata.diagnostics).toEqual({})
         } else {

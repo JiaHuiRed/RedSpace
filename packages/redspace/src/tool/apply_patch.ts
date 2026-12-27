@@ -303,7 +303,7 @@ export const ApplyPatchTool = Tool.define(
       for (const change of fileChanges) {
         if (change.type === "delete") continue
         const target = change.movePath ?? change.filePath
-        yield* lsp.touchFile(target, flags.disableLspDiagnostics ? undefined : "document")
+        yield* lsp.touchFile(target, flags.disableLspDiagnostics ? "sync" : "document")
       }
       const diagnostics = flags.disableLspDiagnostics ? {} : yield* lsp.diagnostics()
 
