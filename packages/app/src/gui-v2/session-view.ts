@@ -9,6 +9,15 @@ export type SessionViewState = {
   // 第一个可见行的身份，以及它在视口里的偏移（可为负）。恢复时把这一行放回同一偏移，
   // 而不是保存 scrollTop：宽度、字号或上方内容变了也能落到同一行附近。
   anchor?: { id: string; offset: number }
+  // 只记编辑位置。草稿由独立存储恢复，同长度改稿也要丢弃旧选区。
+  selection?: {
+    length: number
+    checksum: string
+    start: number
+    end: number
+    direction: HTMLTextAreaElement["selectionDirection"]
+    top: number
+  }
   // 用户显式展开（true）或收起（false）的 part；没有记录的 part 沿用组件默认值。
   expanded: Map<string, boolean>
 }

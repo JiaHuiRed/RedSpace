@@ -5,7 +5,7 @@ import { SealIcon } from "@redcode-ai/ui/seal-icon"
 import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, useContext } from "solid-js"
 import { guiV2Locale, t } from "./strings"
 import { sessionStamp, workbenchLabels, type Collection, type CollectionPhase } from "./workbench-home-data"
-import { sessionDisplayTitle, workspaceHref } from "./workspace-sessions"
+import { rankSessionTitles, sessionDisplayTitle, workspaceHref } from "./workspace-sessions"
 import { MusicCaption, MusicIcon, MusicPanel, musicLabels } from "./music-panel"
 import type { MusicPlayer } from "./music-player"
 import type { IslandClipboard } from "./island-clipboard"
@@ -122,7 +122,7 @@ export function ActivityIsland(props: {
   const pendingRows = createMemo(() => {
     if (!groups().length || (open() === "archived" && !needle())) return []
     const rows = props.sessions?.pendingRows?.() ?? []
-    return needle() ? rows.filter((row) => sessionDisplayTitle(row.title).toLowerCase().includes(needle())) : rows
+    return rankSessionTitles(rows, needle())
   })
   const matches = createMemo(() => {
     const result: Partial<Record<Collection, readonly Session[]>> = {}
@@ -130,7 +130,7 @@ export function ActivityIsland(props: {
     for (const group of groups()) {
       if (sessions().phaseFor(group) !== "ready") continue
       const rows = sessions().rowsFor(group)
-      result[group] = text ? rows.filter((row) => sessionDisplayTitle(row.title).toLowerCase().includes(text)) : rows
+      result[group] = rankSessionTitles(rows, text)
     }
     return result
   })

@@ -120,7 +120,7 @@ export function load(sessionID: string, history?: History): Pin | undefined {
     const parts = saved.map((item) => {
       if (!isRecord(item) || item.type !== "attachment-ref") return item
       const source = message.parts.find((part) => isRecord(part) && part.id === item.id)
-      return restoreAttachment(item, source)
+      return restoreAttachment(item, source, sessionID, id)
     })
     if (parts.every(isRecord)) restored.set(id, structuredClone(parts))
   }
@@ -260,10 +260,12 @@ function attachmentRef(part: unknown) {
   }
 }
 
-function restoreAttachment(ref: Record<string, unknown>, source: unknown) {
+function restoreAttachment(ref: Record<string, unknown>, source: unknown, sessionID: string, messageID: string) {
   if (!isRecord(source) || typeof source.id !== "string" || typeof ref.digest !== "string") return
+  if (source.sessionID !== sessionID || source.messageID !== messageID) return
   const files = attachmentFiles(source)
   if (!files.some(inlineFile)) return
+  if (files.some((file) => inlineFile(file) && (file.sessionID !== sessionID || file.messageID !== messageID))) return
   // Older references contain only the complete part's digest.
   if (ref.files === undefined) return digest(source) === ref.digest ? source : undefined
   if (!Array.isArray(ref.files) || ref.files.length !== files.length) return
@@ -272,6 +274,9 @@ function restoreAttachment(ref: Record<string, unknown>, source: unknown) {
     if (meta === null) return file
     if (!inlineFile(file) || !isRecord(meta) || meta.url !== null) return
     if (file.id !== meta.id || file.sessionID !== meta.sessionID || file.messageID !== meta.messageID) return
+    if (file.mime !== meta.mime || file.type !== meta.type) return
+    const trust = (part: Record<string, unknown>) => isRecord(part.metadata) ? part.metadata.trust : undefined
+    if (trust(file) !== trust(meta)) return
     return { ...meta, url: file.url }
   })
   if (!restored.every(isRecord)) return
@@ -298,7 +303,7 @@ function packMessages(messages: Map<string, unknown[]>, transformed?: ReadonlySe
   const references = new Map<string, unknown[]>()
   let bytes = 2
   for (const [id, original] of [...changed, ...recent]) {
-    const parts = transformed?.has(id) ? compactAttachments(original, stableMessages) : original
+    const parts = compactAttachments(original, stableMessages)
     let partBytes = stableMessages ? pinnedPartBytes.get(parts) : undefined
     if (partBytes === undefined) {
       partBytes = Buffer.byteLength(JSON.stringify(parts))

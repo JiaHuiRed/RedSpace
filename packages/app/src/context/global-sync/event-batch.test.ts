@@ -26,6 +26,31 @@ const drain = (batch: ReturnType<typeof createEventBatch>) => {
 }
 
 describe("createEventBatch", () => {
+  test("a focused reader preserves activity before prompts, errors and terminal snapshots", () => {
+    const batch = createEventBatch(true)
+    const first = delta("a", "before")
+    const approval = { type: "permission.asked", properties: {} } as Event
+    const completed = updated("a", "done")
+    if (completed.type === "message.part.updated" && completed.properties.part.type === "text") {
+      completed.properties.part.time = { start: 1, end: 2 }
+    }
+    const after = updated("a", "after")
+    const error = { type: "session.error", properties: { sessionID: "s1" } } as Event
+    expect(batch.push("d", first)).toBe(false)
+    expect(batch.push("d", approval)).toBe(true)
+    expect(batch.push("d", completed)).toBe(true)
+    expect(batch.push("d", after)).toBe(false)
+    expect(batch.push("d", error)).toBe(true)
+    const retry = updated("a", "retry")
+    batch.push("d", retry)
+    expect(drain(batch).map((item) => item.payload)).toEqual([first, approval, completed, after, error, retry])
+    batch.push("d", retry)
+    batch.clear()
+    expect(batch.pull()).toBeUndefined()
+    batch.push("d", after)
+    expect(drain(batch).map((item) => item.payload)).toEqual([after])
+  })
+
   test("opt-in merging requires adjacent positions and never crosses another event", () => {
     const batch = createEventBatch(true)
     const chunk = (offset: number, text: string) => ({

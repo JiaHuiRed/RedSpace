@@ -4,7 +4,7 @@ import { Effect } from "effect"
 import { LSP } from "@/lsp/lsp"
 import { Hash } from "@redcode-ai/core/util/hash"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
-import { symbols, withOwners, type OutlineItem } from "./rci-symbol"
+import { withOwners, type OutlineItem } from "./rci-symbol"
 import { COLLAPSE_MIN_RUN, foldVisibleLines } from "./read-history"
 import type * as Tool from "./tool"
 
@@ -117,7 +117,13 @@ function local(uri: string) {
 }
 
 export const outline = Effect.fnUntraced(function* (
-  data: { root: string; loaded: Map<string, string>; partial: boolean; single?: string },
+  data: {
+    root: string
+    loaded: Map<string, string>
+    partial: boolean
+    single?: string
+    access: { declarations: (file: string, text: string) => Effect.Effect<OutlineItem[]> }
+  },
   ctx: Tool.Context,
   params: { name?: string; file?: string; semantic?: boolean; lines?: number; maxBytes?: number; offset?: number },
   name?: string,
@@ -128,7 +134,7 @@ export const outline = Effect.fnUntraced(function* (
   let partial = data.partial
   for (const [file, src] of data.loaded) {
     ctx.abort.throwIfAborted()
-    const items = yield* Effect.promise(() => symbols(file, src))
+    const items = yield* data.access.declarations(file, src)
     files.set(path.resolve(data.root, file), { file, lines: src.split(/\r\n?|\n/), items })
   }
   let fallback = false

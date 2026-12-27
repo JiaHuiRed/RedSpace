@@ -9,6 +9,37 @@ export type QueuedEvent = { directory: string; payload: Event; at: number; epoch
 const deltaKey = (directory: string, messageID: string, partID: string, epoch = 0) =>
   `${epoch}:${directory}:${messageID}:${partID}`
 
+// The focused reader may wait for a frame. Do not let a later snapshot erase
+// events that approval or completion observers must see before that point.
+function endsFrame(event: Event) {
+  switch (event.type) {
+    case "message.removed":
+    case "message.part.removed":
+    case "session.deleted":
+    case "session.idle":
+    case "session.error":
+    case "permission.asked":
+    case "permission.replied":
+    case "question.asked":
+    case "question.replied":
+    case "question.rejected":
+      return true
+    case "session.status":
+      return event.properties.status.type !== "busy"
+    case "message.updated": {
+      const message = event.properties.info
+      return message.role === "assistant" && message.time.completed !== undefined
+    }
+    case "message.part.updated": {
+      const part = event.properties.part
+      if (part.type === "tool") return part.state.status === "completed" || part.state.status === "error"
+      return (part.type === "text" || part.type === "reasoning") && part.time?.end !== undefined
+    }
+    default:
+      return false
+  }
+}
+
 export function createEventBatch(mergeContiguous = false) {
   let active: QueuedEvent[] = []
   let spare: QueuedEvent[] = []
@@ -57,7 +88,7 @@ export function createEventBatch(mergeContiguous = false) {
             last.partID === next.partID && last.field === next.field && last.offset !== undefined &&
             last.offset + last.delta.length === next.offset && last.delta.length + next.delta.length <= 32768) {
           previous.payload = { ...previous.payload, properties: { ...last, delta: last.delta + next.delta } }
-          return
+          return false
         }
       }
     }
@@ -73,6 +104,9 @@ export function createEventBatch(mergeContiguous = false) {
       snapshotAt.set(deltaKey(directory, part.messageID, part.id, epoch), at)
     }
     active.push({ directory, payload, at, epoch })
+    if (!mergeContiguous || !endsFrame(payload)) return false
+    epoch++
+    return true
   }
 
   const pull = () => {
@@ -96,7 +130,17 @@ export function createEventBatch(mergeContiguous = false) {
     spare.length = 0
   }
 
-  return { push, pull, done }
+  const clear = () => {
+    active.length = 0
+    spare.length = 0
+    coalesced.clear()
+    snapshotAt.clear()
+    epoch = 0
+  }
+
+  // Disposal may run inside an observer of the batch being drained.
+  const pending = (matches: (item: QueuedEvent) => boolean) => active.some(matches) || spare.some(matches)
+  return { push, pull, done, clear, pending }
 }
 
 export const isSupersededDelta = (event: QueuedEvent, snapshots: Map<string, number> | undefined) => {

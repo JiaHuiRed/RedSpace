@@ -2,7 +2,7 @@ import { describe, expect } from "bun:test"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
-import { Cause, Effect, Exit, Layer } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { Agent } from "@/agent/agent"
@@ -750,6 +750,35 @@ it.instance(
       }
     }),
   { files: { "a.ts": "const draw = 7\n" } },
+)
+
+it.instance(
+  "cancelling an active semantic lookup interrupts the waiter before fallback scanning",
+  () =>
+    Effect.gen(function* () {
+      const refs = yield* init(yield* CodeRefsTool)
+      const started = yield* Deferred.make<void>()
+      const stopped = yield* Deferred.make<void>()
+      const ctrl = new AbortController()
+      const { next, scopes } = permissions()
+      const client = Layer.mock(LSP.Service, {
+        hasClients: () => Effect.succeed(true),
+        touchFile: () => Effect.void,
+        references: () => Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.ensuring(Deferred.succeed(stopped, undefined)),
+        ),
+      })
+      const pending = yield* refs.execute(
+        { name: "draw", file: "api.ts", line: 1, column: 10 }, { ...next, abort: ctrl.signal },
+      ).pipe(Effect.provide(client), Effect.exit, Effect.forkChild)
+      yield* Deferred.await(started).pipe(Effect.timeout("5 seconds"))
+      ctrl.abort()
+      expect(Exit.isFailure(yield* Fiber.join(pending).pipe(Effect.timeout("2 seconds")))).toBe(true)
+      expect(yield* Deferred.isDone(stopped)).toBe(true)
+      expect(scopes()).not.toContain("grep")
+    }),
+  { files: { "api.ts": "function draw() {}\n" } },
 )
 
 it.instance(

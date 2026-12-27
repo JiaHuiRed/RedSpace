@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import type { Message, OpencodeClient, Part, ToolPart } from "@redcode-ai/sdk/v2/client"
 import { MarkedProvider, useMarked } from "@redcode-ai/ui/context/marked"
 import { createSignal } from "solid-js"
+import { createStore } from "solid-js/store"
 import { render } from "solid-js/web"
 import type { SessionFeedRow } from "./session-feed"
 import { SessionMessageContent } from "./session-content"
@@ -706,6 +707,48 @@ test("a failed preview can be retried in one step from the same button", async (
     button.click()
     await waitFor(() => !!view.root.querySelector('[data-slot="attachment-preview"]'), "retried preview")
     expect(calls).toBe(2)
+  } finally {
+    view.dispose()
+    urls.restore()
+  }
+})
+
+test("a reconciled attachment cannot use another slot, keep a revoked preview or show a late result", async () => {
+  const [file, change] = createStore({
+    id: "file_a", sessionID, messageID: "msg_swap", type: "file" as const, mime: "image/png",
+    url: "redcode-attachment:1", metadata: { trust: "trusted" },
+  })
+  const tool = imageTool("msg_swap", "part_swap")
+  if (tool.state.status !== "completed") throw new Error("expected completed tool")
+  tool.state.attachments = [file]
+  const replies: Array<(result: unknown) => void> = []
+  const signals: AbortSignal[] = []
+  const client = { session: { toolAttachment: (_: unknown, options: { signal: AbortSignal }) => {
+    signals.push(options.signal)
+    return new Promise((resolve) => replies.push(resolve))
+  } } } as unknown as OpencodeClient
+  const urls = stubObjectUrls()
+  const view = mount(row(base("msg_swap", "assistant"), [tool]), client)
+  const button = () => view.root.querySelector<HTMLButtonElement>('[data-action="preview-attachment"]')
+  const preview = () => view.root.querySelector('[data-slot="attachment-preview"]')
+  const result = { data: new Blob(["test"], { type: "image/png" }) }
+  try {
+    expandTool(view.root)
+    await waitFor(() => !!view.root.querySelector('[data-slot="file"]'), "attachment")
+    expect(button()).toBeNull()
+    change("url", "redcode-attachment:0")
+    button()!.click()
+    change("id", "file_b")
+    expect(signals[0]?.aborted).toBe(true)
+    replies[0]!(result)
+    button()!.click()
+    replies[1]!(result)
+    await waitFor(() => !!preview(), "new attachment")
+    expect(urls.created).toHaveLength(1)
+    change("metadata", "trust", "untrusted")
+    expect(preview()).toBeNull()
+    expect(button()).toBeNull()
+    expect(urls.revoked).toEqual(urls.created)
   } finally {
     view.dispose()
     urls.restore()

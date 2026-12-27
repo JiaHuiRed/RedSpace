@@ -1728,11 +1728,49 @@ export const allIncludingDetached = Effect.fn("MessageV2.allIncludingDetached")(
 
 const STREAM_PAGE_SIZE = 50
 
+// Split a batch before loading parts older than a possible summary marker
+// or retained tail. Only filterCompactedOrdered decides whether to stop.
+// A failed/empty summary merely costs another read of the rest of this page.
+function historyBatches(reader?: HistoryParts, projection?: "prompt") {
+  const stops = new Set<MessageID>()
+  return function* (rows: (typeof MessageTable.$inferSelect)[]) {
+    let start = 0
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]
+      if (row.data.role === "assistant" && row.data.summary) stops.add(row.data.parentID)
+      if (!stops.delete(row.id)) continue
+      const group = hydrate(rows.slice(start, i + 1), reader, projection)
+      yield* group
+      start = i + 1
+      const marker = group.at(-1)?.parts.find((part) => part.type === "compaction")
+      if (marker?.tail_start_id && !marker.native) stops.add(marker.tail_start_id)
+    }
+    if (start < rows.length) yield* hydrate(start ? rows.slice(start) : rows, reader, projection)
+  }
+}
+
+function* compactableHistory(sessionID: SessionID, reader?: HistoryParts, projection?: "prompt") {
+  const read = historyBatches(reader, projection)
+  let before: Cursor | undefined
+  while (true) {
+    const rows = Database.use((db) => {
+      if (!before) reader?.begin(db)
+      const where = and(eq(MessageTable.session_id, sessionID), before && older(before))
+      return messageRows(db, where, STREAM_PAGE_SIZE, projection)
+    })
+    yield* read(rows)
+    if (rows.length < STREAM_PAGE_SIZE) return
+    const last = rows.at(-1)!
+    before = { id: last.id, time: last.time_created }
+  }
+}
+
 // Walk the covering index once. Only fetch JSON and parts for IDs outside the
 // compressed ranges. A whole batch may be hidden or detached, so the index
 // cursor always advances on the last scanned key, not the last visible message.
 export function* streamUncovered(sessionID: SessionID, hidden: ReadonlySet<MessageID>, history?: HistoryParts) {
-  if (!hidden.size) return yield* stream(sessionID, undefined, history, "prompt")
+  if (!hidden.size) return yield* compactableHistory(sessionID, history, "prompt")
+  const batch = historyBatches(history, "prompt")
   const session = eq(MessageTable.session_id, sessionID)
   const indexPageSize = 1024
   let before: Cursor | undefined
@@ -1740,7 +1778,7 @@ export function* streamUncovered(sessionID: SessionID, hidden: ReadonlySet<Messa
   function read() {
     const rows = Database.use((db) => messageRows(db, and(session, inArray(MessageTable.id, ids)), ids.length, "prompt"))
     ids.length = 0
-    return hydrate(rows, history, "prompt")
+    return batch(rows)
   }
   while (true) {
     const keys: Cursor[] = Database.use((db) => {
@@ -2188,7 +2226,7 @@ export const filterCompactedEffect = Effect.fnUntraced(function* (
   // Keep metadata pagination, branch edges and compaction decisions identical.
   // Only hydration of unchanged part rows is incremental.
   return withHistoryReader(sessionID, reader, (history) =>
-    filterCompactedOrdered(stream(sessionID, undefined, history, projection), true, (messageID) =>
+    filterCompactedOrdered(compactableHistory(sessionID, history, projection), true, (messageID) =>
       readStored({ sessionID, messageID }),
     ),
   )

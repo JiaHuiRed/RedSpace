@@ -9,7 +9,7 @@ import { pathToFileURL, fileURLToPath } from "url"
 import * as LSPServer from "./server"
 import { Config } from "@/config/config"
 import { Process } from "@/util/process"
-import { editorReferences, godotRoot, requestReferences, type ReferenceInput } from "./references"
+import { editorReferences, godotRoot, requestReferences, requestSymbolData, type ReferenceInput } from "./references"
 import { spawn as lspspawn } from "./launch"
 import { Effect, Layer, Context, Schema, ScopedCache } from "effect"
 import { InstanceState } from "@/effect/instance-state"
@@ -340,14 +340,14 @@ export const layer = Layer.effect(
       })
     })
 
-    const run = Effect.fnUntraced(function* <T>(file: string, fn: (client: LSPClient.Info) => Promise<T>) {
+    const run = Effect.fnUntraced(function* <T>(file: string, fn: (client: LSPClient.Info, signal: AbortSignal) => Promise<T>) {
       const clients = yield* getClients(file)
-      return yield* Effect.promise(() => Promise.all(clients.map((x) => fn(x))))
+      return yield* Effect.promise((signal) => Promise.all(clients.map((x) => fn(x, signal))))
     })
 
-    const runAll = Effect.fnUntraced(function* <T>(fn: (client: LSPClient.Info) => Promise<T>) {
+    const runAll = Effect.fnUntraced(function* <T>(fn: (client: LSPClient.Info, signal: AbortSignal) => Promise<T>) {
       const s = yield* InstanceState.get(state)
-      return yield* Effect.promise(() => Promise.all(s.clients.map((x) => fn(x))))
+      return yield* Effect.promise((signal) => Promise.all(s.clients.map((x) => fn(x, signal))))
     })
 
     const runtimeStats = Effect.gen(function* () {
@@ -472,34 +472,35 @@ export const layer = Layer.effect(
             }),
           )
       }
-      const results = yield* run(input.file, (client) => requestReferences(client.connection, input).catch(() => []))
+      const results = yield* run(input.file, (client, signal) =>
+        requestReferences(client.connection, {
+          ...input, signal: input.signal ? AbortSignal.any([input.signal, signal]) : signal,
+        }).catch(() => []),
+      )
       return results.flat().filter(Boolean)
     })
 
     const implementation = Effect.fn("LSP.implementation")(function* (input: LocInput) {
-      const results = yield* run(input.file, (client) =>
-        client.connection
-          .sendRequest("textDocument/implementation", {
-            textDocument: { uri: pathToFileURL(input.file).href },
-            position: { line: input.line, character: input.character },
-          })
-          .catch(() => null),
+      const results = yield* run(input.file, (client, signal) =>
+        requestSymbolData(client.connection, "textDocument/implementation", {
+          textDocument: { uri: pathToFileURL(input.file).href },
+          position: { line: input.line, character: input.character },
+        }, signal).catch(() => null),
       )
       return results.flat().filter(Boolean)
     })
 
     const documentSymbol = Effect.fn("LSP.documentSymbol")(function* (uri: string) {
       const file = fileURLToPath(uri)
-      const results = yield* run(file, (client) =>
-        client.connection.sendRequest("textDocument/documentSymbol", { textDocument: { uri } }).catch(() => []),
+      const results = yield* run(file, (client, signal) =>
+        requestSymbolData(client.connection, "textDocument/documentSymbol", { textDocument: { uri } }, signal).catch(() => []),
       )
       return (results.flat() as (DocumentSymbol | Symbol)[]).filter(Boolean)
     })
 
     const workspaceSymbol = Effect.fn("LSP.workspaceSymbol")(function* (query: string) {
-      const results = yield* runAll((client) =>
-        client.connection
-          .sendRequest<Symbol[]>("workspace/symbol", { query })
+      const results = yield* runAll((client, signal) =>
+        requestSymbolData<Symbol[]>(client.connection, "workspace/symbol", { query }, signal)
           .then((result) => result.filter((x) => kinds.includes(x.kind)).slice(0, 10))
           .catch(() => [] as Symbol[]),
       )
@@ -522,15 +523,13 @@ export const layer = Layer.effect(
       input: LocInput,
       direction: "callHierarchy/incomingCalls" | "callHierarchy/outgoingCalls",
     ) {
-      const results = yield* run(input.file, async (client) => {
-        const items = await client.connection
-          .sendRequest<unknown[] | null>("textDocument/prepareCallHierarchy", {
-            textDocument: { uri: pathToFileURL(input.file).href },
-            position: { line: input.line, character: input.character },
-          })
-          .catch(() => [] as unknown[])
+      const results = yield* run(input.file, async (client, signal) => {
+        const items = await requestSymbolData<unknown[] | null>(client.connection, "textDocument/prepareCallHierarchy", {
+          textDocument: { uri: pathToFileURL(input.file).href },
+          position: { line: input.line, character: input.character },
+        }, signal).catch(() => [])
         if (!items?.length) return []
-        return client.connection.sendRequest(direction, { item: items[0] }).catch(() => [])
+        return requestSymbolData(client.connection, direction, { item: items[0] }, signal).catch(() => [])
       })
       return results.flat().filter(Boolean)
     })

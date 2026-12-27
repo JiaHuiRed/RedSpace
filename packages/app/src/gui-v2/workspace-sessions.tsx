@@ -3,6 +3,7 @@ import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import {
   createEffect,
+  createMemo,
   createSignal,
   For,
   lazy,
@@ -89,6 +90,22 @@ export function retitleRow(rows: Session[] | undefined, id: string, title: strin
 // "New session"）原样保留。sidebar 复用同一投影。
 export function sessionDisplayTitle(title: string | undefined) {
   return title && sessionTitle(title) === title ? title : t("sessions.untitled")
+}
+
+// Preserve recency inside each match level and never mix separate collections.
+export function rankSessionTitles<T extends { title?: string }>(rows: readonly T[], query: string) {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return rows
+  const exact: T[] = []
+  const prefix: T[] = []
+  const contains: T[] = []
+  for (const row of rows) {
+    const title = sessionDisplayTitle(row.title).trim().toLowerCase()
+    if (title === needle) exact.push(row)
+    else if (title.startsWith(needle)) prefix.push(row)
+    else if (title.includes(needle)) contains.push(row)
+  }
+  return exact.concat(prefix, contains)
 }
 
 export function WorkspaceSessions(props: {
@@ -358,12 +375,7 @@ export function WorkspaceSessions(props: {
     leftList = false
     if (query()) queueMicrotask(() => element.focus())
   }
-  const needle = () => query().trim().toLowerCase()
   const filterScope = () => t(props.mode === "chat" ? "sessions.chatFilterScope" : "sessions.filterScope")
-  const filtered = (rows: Session[]) => {
-    const value = needle()
-    return value ? rows.filter((row) => (row.title ?? "").toLowerCase().includes(value)) : rows
-  }
   const applyTitle = (id: string, title: string) => {
     const value = title.trim()
     if (!value) return
@@ -382,6 +394,7 @@ export function WorkspaceSessions(props: {
     return state.kind === "list" ? state.rows : undefined
   }
   const listRows = () => list() ?? []
+  const filtered = createMemo(() => rankSessionTitles(listRows(), query()))
   const extraDrafts = () => {
     const known = new Set(listRows().map((row) => row.id))
     return localDrafts().filter((row) => !known.has(row.id))
@@ -547,14 +560,14 @@ export function WorkspaceSessions(props: {
                 data-slot="session-filter-count"
                 role="status"
                 aria-live="polite"
-                aria-label={`${filterScope()} ${filtered(listRows()).length} / ${listRows().length}`}
+                aria-label={`${filterScope()} ${filtered().length} / ${listRows().length}`}
               >
-                {filtered(listRows()).length} / {listRows().length}
+                {filtered().length} / {listRows().length}
               </p>
             </Show>
             <ul class="gui-v2-list" classList={{ "gui-v2-companion-recents-cards": props.mode === "chat" }}>
               <For
-                each={filtered(listRows())}
+                each={filtered()}
                 fallback={
                   <li class="gui-v2-state">{query().trim() ? t("sessions.filterEmpty") : t("sessions.empty")}</li>
                 }

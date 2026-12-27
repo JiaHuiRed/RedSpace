@@ -1,3 +1,4 @@
+import { SymbolIndex } from "./rci-index"
 import path from "node:path"
 import { Effect, Schema, Stream } from "effect"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
@@ -30,8 +31,25 @@ function local(root: string, file: string) {
   return file !== root && Filesystem.contains(root, file) && !/(^|[\\/])\.git([\\/]|$)/i.test(path.relative(root, file))
 }
 
+// The same workspace instance can serve context, outline and reference
+// calls. Only cache parsed declarations after an authorized live read.
+const indexes = new WeakMap<object, SymbolIndex>()
+
+export function untilCancelled(signal: AbortSignal) {
+  const stopped = Effect.callback<never>((resume) => {
+    const cancel = () => resume(Effect.die(signal.reason))
+    if (signal.aborted) return cancel()
+    signal.addEventListener("abort", cancel, { once: true })
+    return Effect.sync(() => signal.removeEventListener("abort", cancel))
+  })
+  return <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    signal.aborted ? Effect.die(signal.reason) : Effect.raceFirst(effect, stopped)
+}
+
 export const workspace = Effect.fnUntraced(function* (fs: AppFileSystem.Interface, ctx: Tool.Context) {
   const instance = yield* InstanceState.context
+  const index = indexes.get(instance) ?? new SymbolIndex()
+  indexes.set(instance, index)
   const alias = path.resolve(instance.directory)
   const canonical = (file: string) =>
     fs.realPath(file).pipe(
@@ -135,5 +153,7 @@ export const workspace = Effect.fnUntraced(function* (fs: AppFileSystem.Interfac
     },
     Effect.orElseSucceed(() => undefined),
   )
-  return { root, alias, scopeFor, getFile, askRead, readSource }
+  const declarations = (file: string, source: string) =>
+    Effect.promise((signal) => index.read(path.resolve(root, file), source, AbortSignal.any([ctx.abort, signal])))
+  return { root, alias, scopeFor, getFile, askRead, readSource, declarations }
 })

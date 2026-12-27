@@ -78,6 +78,7 @@ import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-in
 import { SessionAgentPicker, SessionModelPicker, type ModelSelection } from "./session-model"
 import { createSessionQuota } from "./session-quota"
 import { SessionSoul } from "./session-soul"
+import { checksum } from "@redcode-ai/core/util/encode"
 import { sessionView, type SessionViewState } from "./session-view"
 import {
   newDraftAttemptKey,
@@ -2327,7 +2328,15 @@ export function SessionReader(props: SessionReaderProps) {
       if (stick) scheduleFollow()
       else scheduleWindow()
     })
-    if (draftElement) props.onEditorReady?.(draftElement)
+    if (draftElement) {
+      const saved = view?.selection
+      if (saved && saved.length === draftElement.value.length && saved.checksum === checksum(draftElement.value)) {
+        draftElement.setSelectionRange(saved.start, saved.end, saved.direction)
+        draftElement.scrollTop = saved.top
+      }
+      // An explicit handoff from the new-session editor takes precedence.
+      props.onEditorReady?.(draftElement)
+    }
     if (props.registerHandoff)
       onCleanup(
         props.registerHandoff((targetBucket, text) => {
@@ -2473,6 +2482,14 @@ export function SessionReader(props: SessionReaderProps) {
     onCleanup(() => {
       // 离开视图前记下阅读处；DOM 已脱离文档时沿用滚动停下时记下的那一份。
       rememberAnchor()
+      if (view && draftElement) {
+        const field = draftElement
+        const digest = checksum(field.value)
+        view.selection = digest ? {
+          length: field.value.length, checksum: digest, start: field.selectionStart, end: field.selectionEnd,
+          direction: field.selectionDirection, top: field.scrollTop,
+        } : undefined
+      }
       disposed = true
       commandRead?.abort()
       window.removeEventListener("gui-v2:commands-changed", loadCommands)

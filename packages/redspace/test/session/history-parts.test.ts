@@ -13,6 +13,49 @@ const messageID = MessageID.make("msg_history")
 const parts = [{ id: PartID.make("prt_history"), sessionID, messageID, type: "text" as const, text: "cached history" }]
 
 describe("HistoryParts database clients", () => {
+  test("repeated images share a reader budget but retain independent metadata and release the last owner", () => {
+    const client = new BunDatabase(":memory:")
+    const db = drizzle({ client })
+    const reader = new HistoryParts(sessionID)
+    const other = new HistoryParts(SessionID.make("ses_other"))
+    const make = (id: MessageID, fill: string, owner = sessionID) => [{
+      type: "file" as const, id: PartID.ascending(), sessionID: owner, messageID: id, mime: "image/png",
+      url: "data:image/png;base64," + fill.repeat(768 * 1024), filename: id + ".png",
+    }]
+    try {
+      reader.begin(db)
+      const ids = Array.from({ length: 12 }, () => MessageID.ascending())
+      for (const id of ids) reader.remember(id, make(id, "A"))
+      expect(reader.usage()).toMatchObject({ messages: 12, images: 1, imageReferences: 12 })
+      expect(reader.usage().bytes).toBeLessThan(2 * 1024 * 1024)
+      const head = reader.read(ids[0])![0]
+      if (head.type !== "file") throw new Error("missing image")
+      head.filename = "changed"
+      expect(reader.read(ids[1])![0]).toMatchObject({ filename: ids[1] + ".png" })
+      const changed = MessageID.ascending()
+      reader.remember(changed, make(changed, "B"))
+      expect(reader.usage().images).toBe(2)
+      const rejected = MessageID.ascending()
+      reader.remember(rejected, [...make(rejected, "C"), { ...parts[0], text: "z".repeat(6 * 1024 * 1024) }])
+      expect(reader.read(rejected)).toBeUndefined()
+      expect(reader.usage()).toMatchObject({ images: 2, imageReferences: 13 })
+      other.begin(db)
+      other.remember(ids[0], make(ids[0], "A", other.sessionID))
+      expect(other.usage()).toMatchObject({ images: 1, imageReferences: 1 })
+      for (const id of ids) reader.invalidate(id)
+      expect(reader.usage()).toMatchObject({ images: 1, imageReferences: 1 })
+      reader.invalidate(changed)
+      expect(reader.usage().bytes).toBe(0)
+      expect(other.read(ids[0])).toHaveLength(1)
+      other.selectProjection("prompt")
+      expect(other.usage().bytes).toBe(0)
+    } finally {
+      reader.dispose()
+      other.dispose()
+      client.close()
+    }
+  })
+
   test("Bun SQLite invalidates cached history after another connection commits", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "redspace-history-bun-"))
     const file = path.join(dir, "history.db")

@@ -1,4 +1,4 @@
-import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import type { FilePart, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
 import { sessionDiffs } from "@/utils/diffs"
 import type { SessionFeedRow } from "./session-feed"
 
@@ -18,18 +18,38 @@ export type SessionWindowSnapshot = {
   newer: boolean
 }
 
-// File details come from the authoritative read. Retaining patch strings here
-// evicts a whole 40-message preview for a single 1 MiB diff.
-function previewRow(row: SessionFeedRow): SessionFeedRow {
-  const info = row.info
-  if (info.role !== "user" || !info.summary?.diffs.length) return row
-  const summary = { ...info.summary, diffs: sessionDiffs(info.summary.diffs) }
-  return { ...row, info: { ...info, summary } }
+// Keep file labels in the inactive preview. Raw data URLs remain in the
+// authoritative row only. An empty URL cannot fetch or preview stale bytes.
+function inline(file: FilePart) {
+  return file.url.length >= 64 * 1024 && file.url.startsWith("data:")
 }
 
-// This preview is never a journal cursor. Lossy entries cannot be revalidated.
-// Bound retained object/string size before cloning, so a large tool result is not duplicated
-// just to find out that it exceeds the cache budget.
+function previewPart(part: Part): Part {
+  if (part.type === "file" && inline(part)) return { ...part, url: "" }
+  if (part.type !== "tool" || part.state.status !== "completed") return part
+  const files = part.state.attachments
+  if (!files?.some(inline)) return part
+  const attachments = files.map((file) => inline(file) ? { ...file, url: "" } : file)
+  return { ...part, state: { ...part.state, attachments } }
+}
+
+function previewRow(row: SessionFeedRow): SessionFeedRow {
+  const info = row.info
+  const slim = info.role === "user" && info.summary?.diffs.length
+    ? { ...info, summary: { ...info.summary, diffs: sessionDiffs(info.summary.diffs) } }
+    : info
+  let parts = row.parts
+  for (let i = 0; i < row.parts.length; i++) {
+    const current = row.parts[i]!
+    const next = previewPart(current)
+    if (next === current) continue
+    if (parts === row.parts) parts = row.parts.slice()
+    parts[i] = next
+  }
+  return parts === row.parts && slim === info ? row : { ...row, info: slim, parts }
+}
+
+// Avoid serializing the entire window to discover that it exceeds the budget.
 function retainedBytes(value: unknown, limit: number) {
   let bytes = 0
   const seen = new WeakSet<object>()

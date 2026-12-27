@@ -1,3 +1,4 @@
+import { toolAttachmentIndex } from "@redcode-ai/core/util/tool-attachment"
 import { toolReceipt } from "@redcode-ai/core/util/tool-receipt"
 import { SessionConfirm } from "./session-confirm"
 import { ImageDialog } from "./image-dialog"
@@ -19,7 +20,7 @@ import type {
 import { Markdown } from "@redcode-ai/ui/markdown"
 import { Avatar } from "@redcode-ai/ui/avatar"
 import { ToolGlyph } from "@redcode-ai/ui/tool-glyph"
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, useContext } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { SessionEventSource, SessionFeedRow } from "./session-feed"
 import { WorkspaceInspector } from "./workspace-split"
@@ -356,7 +357,7 @@ function ReasoningFold(props: { part: ReasoningPart; streaming: boolean; timingN
   )
 }
 
-type ToolAttachment = { messageID: string; partID: string; index: number }
+type ToolAttachment = { sessionID: string; messageID: string; partID: string; index: number }
 
 function attachmentSource(file: FilePart): "data" | "tool" | undefined {
   if (!file.mime?.startsWith("image/")) return
@@ -386,8 +387,23 @@ function AttachmentReference(props: {
         ? `${t("reader.video")} · ${t(props.file.mime === CODEX_VIDEO_REFERENCE_MIME ? "reader.videoCodex" : "reader.videoLocal")}`
         : t(mediaReferenceKind(label()) === "audio" ? "reader.audio" : "reader.video")
       : props.file.mime?.trim() || ""
-  const source = () => attachmentSource(props.file)
-  const available = () => (props.tool ? source() === "tool" : source() === "data")
+  // A keyed row may survive a store reconciliation. Bind the preview and its
+  // dialog to the exact route and reference, even when the DOM is reused.
+  const owner = createMemo(() => {
+    const file = props.file
+    const tool = props.tool
+    const source = attachmentSource(file)
+    if (tool) {
+      // On older forks the nested file can still carry the parent's IDs.
+      // The enclosing tool is authoritative for the session attachment API.
+      if (tool.sessionID !== props.sessionID || source !== "tool" || toolAttachmentIndex(file.url) !== tool.index) return
+    } else if (file.sessionID !== props.sessionID || source !== "data") return
+    return {
+      client: props.client, directory: props.directory, sessionID: props.sessionID,
+      tool, fileID: file.id, messageID: file.messageID, mime: file.mime, url: file.url,
+    }
+  })
+  const available = () => !!owner()
   const [state, setState] = createSignal<"idle" | "loading" | "ready" | "failed">("idle")
   const [src, setSrc] = createSignal<string>()
   const [enlarged, setEnlarged] = createSignal(false)
@@ -406,28 +422,31 @@ function AttachmentReference(props: {
 
   onCleanup(close)
 
-  // A pair is mounted only once the user explicitly opens the screenshots.
-  onMount(() => {
-    if (props.screen && available()) void toggle()
-  })
+  createEffect(on(owner, (current) => {
+    close()
+    // Pairs are mounted only after the user opens the screenshot history.
+    if (current && props.screen) void toggle()
+  }))
 
   async function readImage(signal: AbortSignal, variant?: "thumbnail") {
-    const tool = props.tool
-    if (!tool || !available()) return
-    const result = await props.client.session
+    const route = owner()
+    const tool = route?.tool
+    if (!route || !tool || signal.aborted) return
+    const result = await route.client.session
       .toolAttachment(
         {
-          sessionID: props.sessionID,
+          sessionID: route.sessionID,
           messageID: tool.messageID,
           partID: tool.partID,
           index: String(tool.index),
-          directory: props.directory,
+          directory: route.directory,
           ...(variant ? { variant } : {}),
         },
         { throwOnError: false, signal },
       )
       // 网络拒绝与“没有可用数据”同路：落到 failed，可一步重试。
       .catch(() => undefined)
+    if (signal.aborted || route !== owner()) return
     const data = result?.data
     return data instanceof Blob && data.type.startsWith("image/") ? data : undefined
   }
@@ -445,7 +464,7 @@ function AttachmentReference(props: {
     controller = pending
     setState("loading")
     const data = await readImage(pending.signal, "thumbnail")
-    if (pending.signal.aborted) return
+    if (pending.signal.aborted || controller !== pending) return
     controller = undefined
     if (!data || typeof URL.createObjectURL !== "function") return setState("failed")
     objectUrl = URL.createObjectURL(data)
@@ -509,7 +528,8 @@ function AttachmentReference(props: {
               loading="lazy"
               decoding="async"
               referrerpolicy="no-referrer"
-              onError={() => {
+              onError={(event) => {
+                if (event.currentTarget.getAttribute("src") !== src()) return
                 close()
                 setState("failed")
               }}
@@ -573,7 +593,7 @@ function ComputerHistory(props: {
           client={props.client}
           directory={props.directory}
           sessionID={props.sessionID}
-          tool={{ messageID: part!.messageID, partID: part!.id, index: 0 }}
+          tool={{ sessionID: part!.sessionID, messageID: part!.messageID, partID: part!.id, index: 0 }}
         />
       )}
     </Show>
@@ -860,6 +880,7 @@ function ToolFold(props: {
                       directory={props.directory}
                       sessionID={props.sessionID}
                       tool={{
+                        sessionID: props.part.sessionID,
                         messageID: props.part.messageID,
                         partID: props.part.id,
                         index: index(),

@@ -1292,6 +1292,15 @@ export const layer: Layer.Layer<
           if (p.type === "compaction" && p.tail_start_id) {
             p.tail_start_id = idMap.get(p.tail_start_id)
           }
+          // A fork owns its copy even after the source session is deleted.
+          if (p.type === "tool" && p.state.status === "completed" && p.state.attachments?.length) {
+            p.state = {
+              ...p.state,
+              attachments: p.state.attachments.map((file) => ({
+                ...file, id: PartID.ascending(), sessionID: session.id, messageID: cloned.id,
+              })),
+            }
+          }
           yield* updatePart(p)
         }
       }

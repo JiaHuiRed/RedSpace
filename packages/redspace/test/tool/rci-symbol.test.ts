@@ -1,5 +1,36 @@
 import { expect, test } from "bun:test"
 import { symbols } from "@/tool/rci-symbol"
+import { SymbolIndex } from "@/tool/rci-index"
+
+test("an authorized source revision reuses only syntax, without retaining semantic overlays or stale edits", async () => {
+  let parsed = 0
+  const parse = (file: string, source: string) => {
+    parsed++
+    return symbols(file, source)
+  }
+  const index = new SymbolIndex(parse)
+  const signal = new AbortController().signal
+  const text = "func draw():\n  pass"
+  const hit = await index.read("hero.gd", text, signal)
+  hit[0].name = "serverOnly"
+  hit.pop()
+  expect((await index.read("hero.gd", text, signal))[0].name).toBe("draw")
+  expect(parsed).toBe(1)
+  expect((await index.read("hero.gd", text.replace("draw", "jump"), signal))[0].name).toBe("jump")
+  await index.read("other.gd", text, signal)
+  await new SymbolIndex(parse).read("hero.gd", text, signal)
+  expect(parsed).toBe(4)
+  const small = new SymbolIndex(parse, 8)
+  await small.read("hero.gd", text, signal)
+  await small.read("hero.gd", text, signal)
+  expect(parsed).toBe(6)
+  const ctrl = new AbortController()
+  const cancelled = index.read("cancelled.gd", text, ctrl.signal)
+  ctrl.abort()
+  await expect(cancelled).rejects.toThrow()
+  await index.read("cancelled.gd", text, signal)
+  expect(parsed).toBe(8)
+})
 
 test("extracts TS declarations and keeps same-name definitions separate", async () => {
   const source = [

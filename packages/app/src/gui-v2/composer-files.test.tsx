@@ -246,6 +246,34 @@ test("a write that resolves after replace never joins the new draft", async () =
   expect(readComposerFiles(localStorage.getItem(storageKey), directory)).toEqual([record("prt_new1")])
 })
 
+test("replacing a draft releases its busy state independently of unfinished writes", async () => {
+  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  const started = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  let index = 0
+  const store = createComposerFiles({
+    directory, storageKey,
+    writeAttachment: async (dir, filename) => {
+      const slot = index++
+      started[slot]!.resolve()
+      await gates[slot]!.promise
+      return dir + "/.attachments/" + filename
+    },
+  })
+  const previous = store.add([file("previous.png", "image/png")])
+  await started[0]!.promise
+  store.replace([])
+  expect(store.busy()).toBe(false)
+  const current = store.add([file("current.png", "image/png")])
+  await started[1]!.promise
+  gates[0]!.resolve()
+  await previous
+  expect(store.busy()).toBe(true)
+  gates[1]!.resolve()
+  await current
+  expect(store.busy()).toBe(false)
+  expect(store.files().map((item) => item.filename)).toEqual(["current.png"])
+})
+
 test("unmount cancels the old generation and never clears the new draft's storage", async () => {
   const started = Promise.withResolvers<void>()
   const gate = Promise.withResolvers<void>()

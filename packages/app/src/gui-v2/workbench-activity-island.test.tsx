@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import type { Session } from "@redcode-ai/sdk/v2/client"
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
+import { rankSessionTitles } from "./workspace-sessions"
 import { ActivityIsland, type IslandSessions } from "./workbench-activity-island"
 import type { Collection } from "./workbench-home-data"
 import { createReaderActivity, ReaderActivityContext } from "./workspace-pet"
@@ -53,6 +54,15 @@ test("the portrait follows the current reader before opening the project list an
   expect(pose()).toBe("hug")
   document.querySelector<HTMLButtonElement>('[data-action="island-toggle"]')!.click()
   expect(pose()).toBe("sleep")
+})
+
+test("local title search ranks exact, prefix and substring matches without mutating the source", () => {
+  const rows = ["meta red", "RED 2", "red", "Red 1", "other", "最初 Red", " RED "].map((title) => ({ title }))
+  expect(rankSessionTitles(rows, "  ReD ").map((row) => row.title)).toEqual([
+    "red", " RED ", "RED 2", "Red 1", "meta red", "最初 Red",
+  ])
+  expect(rankSessionTitles(rows, "  ")).toBe(rows)
+  expect(rows[0]?.title).toBe("meta red")
 })
 
 test("local search shows explicit pagination, keeps focus through loading and retry, then returns to search", async () => {

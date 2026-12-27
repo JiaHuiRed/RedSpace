@@ -3,6 +3,7 @@ import { createConnection } from "node:net"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import {
+  CancellationTokenSource,
   createMessageConnection,
   StreamMessageReader,
   StreamMessageWriter,
@@ -32,22 +33,46 @@ export function matchesDefinition(raw: unknown, input: ReferenceInput) {
   }
 }
 
+// Cancel only this request on a shared language server. The enclosing
+// interruptible Effect also releases its waiter if a server ignores cancellation.
+export async function requestSymbolData<T = unknown>(
+  connection: MessageConnection,
+  method: string,
+  params: object,
+  signal?: AbortSignal,
+) {
+  if (!signal) return connection.sendRequest<T>(method, params)
+  signal.throwIfAborted()
+  const source = new CancellationTokenSource()
+  const cancel = () => source.cancel()
+  signal.addEventListener("abort", cancel, { once: true })
+  try {
+    const result = await connection.sendRequest<T>(method, params, source.token)
+    signal.throwIfAborted()
+    return result
+  } finally {
+    signal.removeEventListener("abort", cancel)
+    source.dispose()
+  }
+}
+
 // A lexical guess is never sufficient. The *same* server must first identify
 // the exact declaration, including the selection inside a LocationLink.
 export async function requestReferences(connection: MessageConnection, input: ReferenceInput) {
+  if (input.signal?.aborted) return []
   const position = {
     textDocument: { uri: pathToFileURL(input.file).href },
     position: { line: input.line, character: input.character },
   }
   if (input.verifyDeclaration) {
-    const definition = await connection.sendRequest("textDocument/definition", position)
+    const definition = await requestSymbolData(connection, "textDocument/definition", position, input.signal)
     if (!matchesDefinition(definition, input)) return []
   }
   if (input.signal?.aborted) return []
-  const result = await connection.sendRequest("textDocument/references", {
+  const result = await requestSymbolData(connection, "textDocument/references", {
     ...position,
     context: { includeDeclaration: true },
-  })
+  }, input.signal)
   return Array.isArray(result) ? result : []
 }
 

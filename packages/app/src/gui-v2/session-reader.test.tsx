@@ -1124,6 +1124,37 @@ test("pagehide flushes a dirty draft before the debounce fires", async () => {
   }
 })
 
+test("returning to a draft restores the selection without stealing focus or applying it to revised text", async () => {
+  resetReaderStorage()
+  const first = await mount(fakeFeed({ rows }))
+  const field = typeDraft(first.root, "before/选中/after")
+  field.setSelectionRange(7, 9, "backward")
+  first.dispose()
+  const other = document.createElement("button")
+  document.body.append(other)
+  other.focus()
+  const second = await mount(fakeFeed({ rows }))
+  try {
+    const restored = draftField(second.root)
+    expect(restored.value.slice(restored.selectionStart, restored.selectionEnd)).toBe("选中")
+    expect(restored.selectionDirection).toBe("backward")
+    expect(document.activeElement).toBe(other)
+  } finally {
+    second.dispose()
+    other.remove()
+  }
+  writeDraftText(readerDraftKey(serverKey, directory, sessionID), "before/不同/after")
+  const third = await mount(fakeFeed({ rows }))
+  try {
+    const changed = draftField(third.root)
+    expect(changed.value).toBe("before/不同/after")
+    expect(changed.selectionStart).toBe(changed.selectionEnd)
+  } finally {
+    third.dispose()
+    resetReaderStorage()
+  }
+})
+
 test("mixed paste replaces the selection once and persists the text independently of the attachment", async () => {
   resetReaderStorage()
   const view = await mount(fakeFeed({ rows }), undefined, {

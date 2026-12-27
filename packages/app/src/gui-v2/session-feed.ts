@@ -21,6 +21,7 @@ import { appendPartDelta, partIndex, SKIP_PARTS, sortParts, upsertPart } from "@
 import { message as cleanMessage } from "@/utils/diffs"
 import { compareTime } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
+import { createReaderFrame } from "./reader-frame"
 import { createReadSlot, type ReadLease } from "./reader-requests"
 import { createEventSource, type SessionEventSource } from "./session-event-source"
 import { responseStatus, retryableRead } from "./session-error"
@@ -46,7 +47,6 @@ const OLDER_LIMIT = 80
 const LATEST_LIMIT = 200
 // 定位窗口与首屏同量级：目标前 20 条 + 目标 + 其后 19 条（共 40 条）。
 const AROUND_SIDE = INITIAL_LIMIT / 2
-const FLUSH_MS = 16
 const CATCH_UP_RETRY_MS = [500, 1000]
 
 export type SessionFeedStatus = "loading" | "ready" | "error"
@@ -167,7 +167,6 @@ export function createSessionFeed(
   // the authoritative part arrives. Do not refetch it on every token.
   const gaps = new Map<string, string>()
   let busySince: number | undefined
-  let flushTimer: ReturnType<typeof setTimeout> | undefined
   let olderPromise: Promise<void> | undefined
   let catchUpRun: AbortController | undefined
   let catchUpTimer: ReturnType<typeof setTimeout> | undefined
@@ -226,15 +225,16 @@ export function createSessionFeed(
     return { rows: capped.messages, removed: capped.removed.length }
   }
 
-  const flush = () => {
-    if (flushTimer !== undefined) {
-      clearTimeout(flushTimer)
-      flushTimer = undefined
-    }
+  const frame = createReaderFrame(flush)
+  function flush() {
+    frame.cancel()
     const pulled = eventBatch.pull()
     if (!pulled) return
-    batch(() => processBatch(pulled, (queued) => applyPayload(queued.payload), false))
-    eventBatch.done()
+    try {
+      batch(() => processBatch(pulled, (queued) => applyPayload(queued.payload), false))
+    } finally {
+      eventBatch.done()
+    }
   }
 
   // 处理事件本身也可能删除会话或触发换窗。读页前、提交前都要让旧请求及时退出。
@@ -242,11 +242,6 @@ export function createSessionFeed(
     if (!current()) throw abortError()
     flush()
     if (!current()) throw abortError()
-  }
-
-  const schedule = () => {
-    if (flushTimer !== undefined) return
-    flushTimer = setTimeout(flush, FLUSH_MS)
   }
 
   const normalizeParts = (raw: readonly Part[] | undefined, messageID: string) => {
@@ -1075,8 +1070,8 @@ export function createSessionFeed(
   const source = options?.source ?? createEventSource(client, options?.networkGeneration)
   let connected = false
   const unlisten = source.listen(directory, (event) => {
-    eventBatch.push(directory, event)
-    schedule()
+    if (disposed) return
+    frame.request(eventBatch.push(directory, event))
   }, () => {
     // Keep the first watermark and window together. Later connections supersede stalled reads.
     if (connected) cancelCatchUp()
@@ -1087,7 +1082,13 @@ export function createSessionFeed(
 
   const release = () => {
     if (disposed) return
-    if (cacheScope && cacheValid && hasSnapshot && !deleted) {
+    // A view may close in the same turn as a deletion, before the urgent
+    // microtask runs. Never make the deleted body a preview on reopening.
+    const removing = eventBatch.pending(({ payload }) =>
+      (payload.type === "message.removed" || payload.type === "message.part.removed" || payload.type === "session.deleted") &&
+      payload.properties.sessionID === sessionID,
+    )
+    if (cacheScope && cacheValid && hasSnapshot && !deleted && !removing) {
       const anchor = following() ? undefined : options?.anchor?.()
       const at = anchor ? state.rows.findIndex((row) => row.info.id === anchor) : -1
       const start = at >= 0 ? Math.max(0, at - AROUND_SIDE) : following() ? Math.max(0, state.rows.length - INITIAL_LIMIT) : 0
@@ -1102,14 +1103,11 @@ export function createSessionFeed(
       })
     }
     disposed = true
-    if (flushTimer !== undefined) {
-      clearTimeout(flushTimer)
-      flushTimer = undefined
-    }
+    frame.cancel()
     lifetime.abort()
     unlisten()
     cancelReads()
-    eventBatch.done()
+    eventBatch.clear()
     subscribers.clear()
     connectionSubscribers.clear()
     // 只撤销本 feed 的观察；运行中的任务属于 core，不在这里取消。

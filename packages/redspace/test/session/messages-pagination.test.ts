@@ -1022,6 +1022,30 @@ describe("MessageV2.filterCompacted", () => {
     ),
   )
 
+  it.instance("a summary at a page boundary loads only retained parts and a blank summary hides nothing", () =>
+    withSession(({ session, sessionID }) =>
+      Effect.gen(function* () {
+        yield* addUser(sessionID, "old".repeat(100_000))
+        const marker = yield* addUser(sessionID)
+        yield* addCompactionPart(sessionID, marker)
+        const summary = yield* addAssistant(sessionID, marker, { summary: true, finish: "end_turn" })
+        const id = PartID.ascending()
+        const text = { id, sessionID, messageID: summary, type: "text" as const }
+        yield* session.updatePart({ ...text, text: "summary" })
+        for (let i = 0; i < 49; i++) yield* addUser(sessionID, "tail " + i)
+        const reader = yield* historyReader(sessionID)
+        const messages = yield* MessageV2.filterCompactedEffect(sessionID, reader, "prompt")
+        expect(messages).toHaveLength(51)
+        expect(reader.usage().messages).toBe(51)
+        expect(reader.usage().bytes).toBeLessThan(100_000)
+        yield* session.updatePart({ ...text, text: " " })
+        const full = yield* MessageV2.filterCompactedEffect(sessionID, reader, "prompt")
+        expect(full).toHaveLength(52)
+        expect(full[0].parts[0]).toMatchObject({ text: "old".repeat(100_000) })
+      }),
+    ),
+  )
+
   it.instance("retains original tail when compaction stores tail_start_id", () =>
     withSession(({ session, sessionID }) =>
       Effect.gen(function* () {
@@ -1069,8 +1093,49 @@ describe("MessageV2.filterCompacted", () => {
         const result = MessageV2.filterCompacted(MessageV2.stream(sessionID))
 
         expect(result.map((item) => item.info.id)).toEqual([c1, s1, u2, a2, u3, a3])
+        const reader = yield* historyReader(sessionID)
+        const incremental = yield* MessageV2.filterCompactedEffect(sessionID, reader, "prompt")
+        expect(incremental.map((item) => item.info.id)).toEqual([c1, s1, u2, a2, u3, a3])
+        expect(reader.usage().messages).toBe(6)
+        yield* Effect.promise(() => expectSameHistoryWire(result, incremental))
       }),
     ),
+  )
+
+  it.instance("forked tool images keep their own identity and bytes after the original session is removed", () =>
+    Effect.gen(function* () {
+      const session = yield* SessionNs.Service
+      const source = yield* session.create({})
+      const user = yield* addUser(source.id, "inspect")
+      const assistant = yield* addAssistant(source.id, user, { finish: "end_turn" })
+      const file = {
+        id: PartID.ascending(), type: "file" as const, mime: "image/png", filename: "shot.png",
+        sessionID: source.id, messageID: assistant, url: "data:image/png;base64," + "A".repeat(70_000),
+      }
+      yield* session.updatePart({
+        id: PartID.ascending(), type: "tool", sessionID: source.id, messageID: assistant, tool: "read", callID: "read",
+        state: {
+          status: "completed", title: "read", output: "ok", input: {}, time: { start: 1, end: 2 },
+          metadata: {}, attachments: [file],
+        },
+      })
+      const child = yield* session.fork({ sessionID: source.id })
+      yield* session.remove(source.id)
+      const cache = new HistoryParts(child.id)
+      try {
+        const rows = yield* MessageV2.filterCompactedEffect(child.id, cache, "prompt")
+        const message = rows.find((row) => row.info.role === "assistant")!
+        const part = message.parts.find((item) => item.type === "tool")
+        if (part?.state.status !== "completed") throw new Error("missing forked tool result")
+        const copy = part.state.attachments![0]!
+        expect(copy.id).not.toBe(file.id)
+        expect(copy).toEqual({ ...file, id: copy.id, sessionID: child.id, messageID: message.info.id })
+        expect(cache.usage().images).toBe(1)
+      } finally {
+        cache.dispose()
+        yield* session.remove(child.id)
+      }
+    }),
   )
 
   it.instance("fork remaps compaction tail_start_id for filterCompacted", () =>

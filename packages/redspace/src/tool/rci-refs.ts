@@ -2,9 +2,9 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { Effect, Schema } from "effect"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
-import { Scope, sourceFilter, workspace, type LocalFile } from "./rci-workspace"
+import { Scope, sourceFilter, untilCancelled, workspace, type LocalFile } from "./rci-workspace"
 import { fileTier } from "./rci-context"
-import { indentedCode, symbols, withOwners, type OutlineItem } from "./rci-symbol"
+import { indentedCode, withOwners, type OutlineItem } from "./rci-symbol"
 import { Ripgrep } from "@/file/ripgrep"
 import { LSP } from "@/lsp/lsp"
 import { Filesystem } from "@/util/filesystem"
@@ -352,7 +352,7 @@ export const CodeRefsTool = Tool.define(
         throw new Error("Provide file, line and column together, or omit all three")
       }
       ctx.abort.throwIfAborted()
-      const { alias, root, scopeFor, getFile, askRead, readSource } = yield* workspace(fs, ctx)
+      const { alias, root, scopeFor, getFile, askRead, readSource, declarations: parseDeclarations } = yield* workspace(fs, ctx)
       const area = yield* scopeFor(params.scope, rg)
       const readLines = (file: string, limit: number) =>
         readSource(file, limit).pipe(Effect.map((src) => src?.split(/\r\n|\r|\n/)))
@@ -696,7 +696,7 @@ export const CodeRefsTool = Tool.define(
           if (/\.(?:gd|pyi?)$/i.test(target.physical) && /"""|'''/.test(source))
             multiline.set(target.physical, indentedCode(source).split(/\r?\n/))
           if (owner && !source.includes(parts.at(-1)!)) continue
-          const items = yield* Effect.promise(() => symbols(target.physical, source))
+          const items = yield* parseDeclarations(target.physical, source)
           const matches = owner ? Array.from(withOwners(items, owner), (item) => item.entry) : items
           for (const entry of matches) {
             if (entry.name !== name) continue
@@ -774,7 +774,7 @@ export const CodeRefsTool = Tool.define(
       description:
         'Find usages by name or Owner.method. To disambiguate, anchor a bare name with file+line+column (1-based UTF-16) as in {"name":"save","file":"src/view.ts","line":8,"column":3}. Omit all three for {"name":"View.save"}. Text hits are candidates. An import alone does not prove a call.',
       parameters: Parameters,
-      execute,
+      execute: (params: typeof Parameters.Type, ctx: Tool.Context) => execute(params, ctx).pipe(untilCancelled(ctx.abort)),
     }
   }),
 )

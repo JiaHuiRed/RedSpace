@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test, vi } from "bun:test"
 import type { Event, Message, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
 import { createRoot, createSignal } from "solid-js"
 import { clearMessageWindow } from "@/context/message-window"
+import { createReaderFrame } from "./reader-frame"
 import { createSessionFeed, type SessionFeed, type SessionFeedOptions } from "./session-feed"
 
 type Row = { info: Message; parts: Part[] }
@@ -19,7 +20,51 @@ type StreamEvent = { directory: string; payload: Event }
 
 const flushTick = () => new Promise((resolve) => setTimeout(resolve, 40))
 
-// 只推进微任务：让 SSE 事件进入 16ms 批次，但不触发 flush 定时器。
+test("one frame per burst, urgent events promote that batch and stale callbacks cannot flush another", async () => {
+  const frames: Array<() => void> = []
+  let renders = 0
+  let cancelled = 0
+  const frame = createReaderFrame(() => { renders++ }, (run) => {
+    frames.push(run)
+    return () => { cancelled++ }
+  })
+  for (let i = 0; i < 100; i++) frame.request(false)
+  expect(frames).toHaveLength(1)
+  frame.request(true)
+  frame.request(true)
+  expect(cancelled).toBe(1)
+  await Promise.resolve()
+  expect(renders).toBe(1)
+  frame.request(false)
+  frames[0]!()
+  expect(renders).toBe(1)
+  frames[1]!()
+  frames[1]!()
+  expect(renders).toBe(2)
+  frame.request(true)
+  frame.cancel()
+  await Promise.resolve()
+  expect(renders).toBe(2)
+})
+
+test("a suspended animation frame cannot hold a batch indefinitely", () => {
+  vi.useFakeTimers()
+  try {
+    using stalled = spyOn(globalThis, "requestAnimationFrame").mockImplementation(() => 1)
+    let count = 0
+    const frame = createReaderFrame(() => { count++ })
+    frame.request(false)
+    expect(count).toBe(0)
+    vi.advanceTimersByTime(48)
+    expect(count).toBe(1)
+    stalled.mock.calls[0]?.[0](0)
+    expect(count).toBe(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+// 只推进微任务，普通增量仍在等绘制，终态和审批可提前提交。
 const settleMicrotasks = async (turns = 32) => {
   for (let index = 0; index < turns; index++) await Promise.resolve()
 }
@@ -468,6 +513,10 @@ describe("createSessionFeed", () => {
       model: { providerID: "test", modelID: "test" },
       summary: { title: "edit", diffs: [diff] },
     }
+    const file: Part = {
+      type: "file", id: "prt_image", sessionID: "ses_feed", messageID: user.id,
+      mime: "image/png", filename: "frame.png", url: "data:image/png;base64," + "A".repeat(1200 * 1024),
+    }
     const info = message("ses_feed", "msg_preview", "assistant", 1)
     const part = textPart("ses_feed", info.id, "prt_preview", "A")
     let reopened = false
@@ -479,7 +528,7 @@ describe("createSessionFeed", () => {
       changes: journal.page,
       messages: async (_query, request) => {
         if (reopened) await Promise.race([blocked, rejectOnAbort(request?.signal)])
-        return page([{ info: user, parts: [] }, { info, parts: [reopened ? { ...part, text: "ABC" } as Part : part] }])
+        return page([{ info: user, parts: [file] }, { info, parts: [reopened ? { ...part, text: "ABC" } as Part : part] }])
       },
     }, options)
     let dispose: (() => void) | undefined
@@ -499,6 +548,7 @@ describe("createSessionFeed", () => {
       const preview = feed.rows[0]?.info
       if (preview?.role !== "user") throw new Error("Expected cached user message")
       expect(preview.summary?.title).toBe("edit")
+      expect(feed.rows[0]?.parts[0]).toMatchObject({ filename: "frame.png", url: "" })
       expect(preview.summary?.diffs[0]).toMatchObject({ ...diff, patch: "" })
       expect(diff.patch.length).toBe(1024 * 1024)
       await waitFor(() => harness.calls.messages.length === 2)
@@ -515,6 +565,7 @@ describe("createSessionFeed", () => {
       const fresh = feed.rows[0]?.info
       if (fresh?.role !== "user") throw new Error("Expected refreshed user message")
       expect(fresh.summary?.diffs[0]?.patch?.length).toBe(1024 * 1024)
+      expect(feed.rows[0]?.parts[0]).toMatchObject({ filename: "frame.png", url: file.url })
       harness.stream()!.push("/gui-v2/session-feed", partDelta(info.id, part.id, "D"))
       await waitFor(() => (feed.rows[1]?.parts[0] as { text?: string })?.text === "ABCD")
     } finally {
@@ -549,6 +600,29 @@ describe("createSessionFeed", () => {
       dispose?.()
       harness.dispose()
     }
+  })
+
+  test("closing in the same task as a deletion never retains or redelivers the pending batch", async () => {
+    let dispatch!: (value: Event) => void
+    const options: SessionFeedOptions = {
+      source: { listen: (_, listener) => { dispatch = listener; return () => {} } },
+      cache: { server: "local", revision: 1 },
+    }
+    const harness = setup({ messages: async () => page(historyOf(1)) }, options)
+    await waitFor(() => harness.feed.status === "ready")
+    const delivered: string[] = []
+    harness.feed.subscribe((message) => delivered.push(message.type))
+    dispatch(event({ id: "delete", type: "message.removed", properties: { sessionID: "ses_feed", messageID: "msg_1" } }))
+    harness.dispose()
+    const unmount = createRoot((dispose) => {
+      const next = createSessionFeed(harness.client, "/gui-v2/session-feed", "ses_feed", options)
+      expect(next.preview).toBe(false)
+      expect(next.rows).toHaveLength(0)
+      return dispose
+    })
+    unmount()
+    await settleMicrotasks()
+    expect(delivered).toEqual([])
   })
 
   test("a deleted session leaves no cached display window behind", async () => {

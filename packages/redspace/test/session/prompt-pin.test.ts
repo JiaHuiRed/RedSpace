@@ -301,6 +301,28 @@ describe("prompt-pin", () => {
     expect(PromptPin.load(sessionID)?.messages?.msg_a).toEqual([{ type: "text", text: "new" }])
   })
 
+  test("unmodified history pins reference ordinary images and reject changed trust or owner", async () => {
+    const sessionID = "ses_ordinary"
+    const id = "msg_image"
+    const file = {
+      id: "prt_image", type: "file", mime: "image/png", sessionID, messageID: id,
+      url: "data:image/png;base64," + "A".repeat(180 * 1024),
+    }
+    const text = { type: "text", text: "attached note" }
+    PromptPin.save({ sessionID, tools: defs(), mcpGuide: undefined, messages: new Map([[id, [text, file]]]) })
+    await PromptPin.flush()
+    const raw = await fs.readFile(path.join(pinDir, sessionID + ".json"), "utf8")
+    expect(raw).not.toContain("base64")
+    const read = (source: unknown) =>
+      PromptPin.load(sessionID, [{ info: { id, sessionID }, parts: [source] }])?.messages?.[id]
+    expect(read(file)).toEqual([text, file])
+    expect(read({ ...file, metadata: { trust: "untrusted" } })).toBeUndefined()
+    expect(read({ ...file, mime: "application/octet-stream" })).toBeUndefined()
+    expect(read({ ...file, sessionID: "ses_parent" })).toBeUndefined()
+    expect(read({ ...file, url: file.url.replace("AAAA", "BBBB") })).toBeUndefined()
+    expect(read(undefined)).toBeUndefined()
+  })
+
   test("large attachments restore only from the same unchanged source and respect settlement", async () => {
     const sessionID = "ses_ref"
     const id = "msg_ref"

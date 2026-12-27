@@ -3,10 +3,10 @@ import { Effect, Schema } from "effect"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Ripgrep } from "@/file/ripgrep"
 import { Filesystem } from "@/util/filesystem"
-import { Scope, sourceFilter, workspace } from "./rci-workspace"
+import { Scope, sourceFilter, untilCancelled, workspace } from "./rci-workspace"
 import { concepts, contextAfter, contextBefore, escapeTerm, rank, refine, terms } from "./rci-context"
 import { maxSymbolLines, outline } from "./rci-outline"
-import { symbols, type OutlineItem } from "./rci-symbol"
+import type { OutlineItem } from "./rci-symbol"
 import { importHints } from "./rci-imports"
 import * as Tool from "./tool"
 
@@ -428,7 +428,7 @@ export const CodeContextTool = Tool.define(
               const text = src.toLowerCase()
               if (keywords.filter((word) => text.includes(word)).length < minimum) continue
             }
-            const items = yield* Effect.promise(() => symbols(hit.file, src))
+            const items = yield* data.access.declarations(hit.file, src)
             if (inspect) {
               const task = containingTask(items, lines.get(hit.file)!, keywords, minimum)
               if (task && !selected.some((w) => w.file === hit.file && w.start <= task.line && task.line <= w.end))
@@ -486,7 +486,7 @@ export const CodeContextTool = Tool.define(
               ...(verified.length && { nativeCandidates: verified.length }),
             },
           )
-        }).pipe(Effect.orDie),
+        }).pipe(untilCancelled(ctx.abort), Effect.orDie),
     }
   }),
 )
@@ -515,7 +515,7 @@ export const CodeSymbolTool = Tool.define(
             ...view.location,
             ...view.source,
           })
-        }).pipe(Effect.orDie),
+        }).pipe(untilCancelled(ctx.abort), Effect.orDie),
     }
   }),
 )

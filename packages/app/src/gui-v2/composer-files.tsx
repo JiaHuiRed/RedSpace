@@ -510,8 +510,10 @@ export function createComposerFiles(options: ComposerFilesOptions) {
       }
       if (failed > 0 && forGeneration === generation) setError(failureMessage(reason!, failed, selection.length))
     } finally {
-      active -= 1
-      if (active === 0) setBusy(false)
+      if (forGeneration === generation) {
+        active -= 1
+        if (active === 0) setBusy(false)
+      }
     }
   }
 
@@ -550,9 +552,15 @@ export function createComposerFiles(options: ComposerFilesOptions) {
     commit(next)
   }
 
-  function replace(next: readonly ComposerFile[]) {
+  function resetPending() {
     generation += 1
     pending = { inlineBytes: 0, archiveBytes: 0, count: 0 }
+    active = 0
+    setBusy(false)
+  }
+
+  function replace(next: readonly ComposerFile[]) {
+    resetPending()
     for (const id of localImages.keys()) {
       if (!next.some((file) => file.id === id)) localImages.delete(id)
     }
@@ -565,8 +573,7 @@ export function createComposerFiles(options: ComposerFilesOptions) {
     if (disposed) return
     disposed = true
     localImages.clear()
-    generation += 1
-    pending = { inlineBytes: 0, archiveBytes: 0, count: 0 }
+    resetPending()
   }
 
   // 组件卸载即失效旧 generation；无 owner 的场景（测试/缓存实例）由调用方显式 dispose()。

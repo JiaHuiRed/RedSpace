@@ -73,6 +73,31 @@ test("the retained window budget evicts oldest entries and rejects oversized rep
   expect(cache.take(scope)).toBeUndefined()
 })
 
+test("large screenshots cannot evict the text preview or yield a false unchanged response", () => {
+  const cache = createSessionWindowCache()
+  const value = windowOf("text")
+  value.revisionKey = "key"
+  const file = {
+    id: "image", type: "file" as const, sessionID: scope.sessionID, messageID: "message-a",
+    mime: "image/png", url: "data:image/png;base64," + "x".repeat(1_100_000), filename: "frame.png",
+  }
+  value.rows[0]!.parts.push({
+    id: "tool", sessionID: scope.sessionID, messageID: "message-a", type: "tool", callID: "c", tool: "read",
+    state: {
+      status: "completed", title: "read", input: {}, output: "ok", time: { start: 1, end: 2 }, metadata: {},
+      attachments: [file, { ...file, id: "ref", url: "redcode-attachment:1" }],
+    },
+  })
+  cache.put(scope, value)
+  const preview = cache.take(scope)
+  expect(preview?.revisionKey).toBeUndefined()
+  expect(preview?.rows[0]?.parts[0]).toMatchObject({ text: "text" })
+  expect(preview?.rows[0]?.parts[1]).toMatchObject({
+    state: { attachments: [{ filename: "frame.png", url: "" }, { url: "redcode-attachment:1" }] },
+  })
+  expect(file.url.length).toBeGreaterThan(1_100_000)
+})
+
 test("the recent-session count is bounded even when all previews are small", () => {
   const cache = createSessionWindowCache({ entries: 2, bytes: 1024 * 1024, entryBytes: 1024 * 1024 })
   const value = windowOf("small")
