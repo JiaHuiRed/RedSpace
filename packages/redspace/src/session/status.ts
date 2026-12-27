@@ -1,3 +1,4 @@
+import { expired, RunOwner } from "./run-owner"
 import { BusEvent } from "@/bus/bus-event"
 import { Bus } from "@/bus"
 import { InstanceState } from "@/effect/instance-state"
@@ -92,10 +93,14 @@ export const layer = Layer.effect(
 
   const set = Effect.fn("SessionStatus.set")(function* (sessionID: SessionID, status: Info) {
     const data = yield* InstanceState.get(state)
+    const owner = yield* RunOwner
+    if (expired(owner, sessionID)) return
     if (status.type === "idle") {
-      yield* bus.publish(Event.Status, { sessionID, status })
-      yield* bus.publish(Event.Idle, { sessionID })
+      // Commit locally before notifying observers. A subscriber may start
+      // the next run while publish is suspended.
       data.delete(sessionID)
+      yield* bus.publish(Event.Status, { sessionID, status })
+      if (!data.has(sessionID) && !expired(owner, sessionID)) yield* bus.publish(Event.Idle, { sessionID })
       return
     }
     // 261023 Red 状态段打点：同类型重写保留段起点——retry 每个 attempt 都会 set 一次，
@@ -107,8 +112,9 @@ export const layer = Layer.effect(
     const continuing = previous && previous.type === status.type && "since" in previous
     const since = continuing ? ((previous as { since?: number }).since ?? now) : (status.since ?? now)
     const stamped = { ...status, since } as Info
-    yield* bus.publish(Event.Status, { sessionID, status: stamped })
+    if (expired(owner, sessionID)) return
     data.set(sessionID, stamped)
+    yield* bus.publish(Event.Status, { sessionID, status: stamped })
   })
 
     return Service.of({ get, list, listActive, set })

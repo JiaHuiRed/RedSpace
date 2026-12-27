@@ -252,6 +252,7 @@ export function plan(row: Run, messageID: MessageID, name: string, builtin?: "wr
       .get(),
   )
   let background: Promise<BackgroundShellExit> | undefined
+  let writeChecked = false
   function update(state: Action["state"], proof?: WriteProof) {
     const next = Database.use((db) =>
       db.update(calls).set({ state, proof }).where(eq(calls.id, action.id)).returning().get(),
@@ -260,6 +261,7 @@ export function plan(row: Run, messageID: MessageID, name: string, builtin?: "wr
     Object.assign(action, next)
   }
   return {
+    evidence: () => ({ denied: action.state === "blocked", writeChecked }),
     dispatch() {
       if (builtin !== "write") update("uncertain")
     },
@@ -270,6 +272,7 @@ export function plan(row: Run, messageID: MessageID, name: string, builtin?: "wr
       if (!action.proof && !background) update("blocked")
     },
     writing(file: string, before: string | null, content: string) {
+      writeChecked = false
       const proof = Proof.prepare(row.directory, file, before, content)
       if (proof && row.checked?.has(JSON.stringify([proof.path, proof.expected]))) {
         throw new Error("Recovered write already verified. Read the current file before making any new changes.")
@@ -293,6 +296,7 @@ export function plan(row: Run, messageID: MessageID, name: string, builtin?: "wr
         throw new Error("File changed during write")
       const requested = result.expected === action.proof.expected ? undefined : action.proof.expected
       update("uncertain", { ...action.proof, ...result, requested })
+      writeChecked = true
     },
     settle(result: unknown) {
       const m = (result as { metadata?: Record<string, unknown> } | undefined)?.metadata

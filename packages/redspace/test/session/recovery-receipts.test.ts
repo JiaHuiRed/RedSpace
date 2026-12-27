@@ -70,9 +70,10 @@ it.instance("recovery follows the claimed queue edge even when its creation time
       time: { created: 1 },
       delivery: "queued",
     })
-    expect((yield* sessions.claimQueuedMessage(sessionID))?.id).toBe(user.id)
+    const claim = yield* sessions.claimQueuedMessage(sessionID)
+    expect(claim?.id).toBe(user.id)
     const next = Recovery.start(yield* sessions.get(sessionID), user.id, run)!
-    yield* sessions.releaseQueuedMessage({ sessionID, messageID: user.id })
+    yield* sessions.releaseQueuedMessage(claim!)
     const resumed = yield* Effect.promise(() => resume(next))
     expect(resumed.result).toBe("resuming")
     if (resumed.result !== "resuming") return

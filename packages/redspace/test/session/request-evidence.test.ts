@@ -53,6 +53,20 @@ const clientLayer = LLMClient.layer.pipe(
   Layer.provide(Layer.mergeAll(RequestExecutor.defaultLayer, WebSocketExecutor.layer)),
 )
 const it = testEffect(clientLayer)
+
+test("fetch headers and SDK completion share one notification per actual request", async () => {
+  const seen: string[] = []
+  const observer = RequestEvidence.create(context(), undefined, { responded: (id) => seen.push(id) })
+  const ids = await Promise.all([1, 2].map(() => RequestEvidence.withRequest(observer, async (id) => {
+    await Promise.resolve()
+    RequestEvidence.observeHeaders()
+    RequestEvidence.observeHeaders()
+    return id
+  })))
+  RequestEvidence.observeHeaders()
+  expect(seen.sort()).toEqual(ids.sort())
+})
+
 const context = (over: Partial<Parameters<typeof RequestEvidence.create>[0]> = {}) => ({
   sessionID: "ses_request_evidence",
   modelKey: "openai/gpt-5-mini",

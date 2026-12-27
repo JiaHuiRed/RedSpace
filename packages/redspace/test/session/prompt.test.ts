@@ -2836,7 +2836,7 @@ it.instance("reserved queued messages stay editable only after release", () =>
     const promote = yield* sessions.deliverQueuedMessage({ sessionID: chat.id, messageID: queued.id }).pipe(Effect.flip)
     expect(promote).toBeInstanceOf(Session.QueuedMessageConflict)
 
-    yield* sessions.releaseQueuedMessage({ sessionID: chat.id, messageID: queued.id })
+    yield* sessions.releaseQueuedMessage(claimed!)
     yield* sessions.editQueuedMessage({ sessionID: chat.id, messageID: queued.id, text: "released" })
   }),
 )
@@ -5351,6 +5351,16 @@ nestedToolIt.instance("run_code owns an independent child lane under a serial li
       })
       .pipe(Effect.timeout("8 seconds"))
     expect(wireToolResults((yield* llm.inputs)[1])[0].content).toContain("nested_sentinel")
+    const parts = (yield* (yield* Session.Service).messages({ sessionID: chat.id })).flatMap((message) => message.parts)
+    const program = parts.find((p) => p.type === "tool" && p.tool === "run_code")
+    if (program?.type !== "tool" || program.state.status !== "completed") throw new Error("missing parent result")
+    expect(program.state.metadata.nestedCalls).toMatchObject({
+      parent: program.callID, children: [{
+        callID: program.callID + ":rc1", tool: "read", started: true, state: "completed", effect: "read",
+      }],
+    })
+    expect(JSON.stringify(program.state.metadata.nestedCalls)).not.toContain("nested_sentinel")
+    expect(JSON.stringify((yield* llm.inputs)[1])).not.toContain("nestedCalls")
   }),
 )
 
@@ -7281,7 +7291,7 @@ unix(
 
       yield* llm.tool("bash", {
         command:
-          'i=0; while [ "$i" -lt 4000 ]; do printf "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx %05d\\n" "$i"; i=$((i + 1)); done; sleep 30',
+          'i=0; while [ "$i" -lt 4000 ]; do printf "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx %05d\\n" "$i"; i=$((i + 1)); done; touch .output-ready; sleep 30',
         description: "Print many lines",
         timeout: 30_000,
         workdir: path.resolve(dir),
@@ -7289,7 +7299,13 @@ unix(
 
       const run = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
       yield* llm.wait(1)
-      yield* Effect.sleep(150)
+      // Request acceptance can precede process startup by hundreds of ms.
+      const files = yield* AppFileSystem.Service
+      yield* pollWithTimeout(
+        files.existsSafe(path.join(dir, ".output-ready")).pipe(Effect.map((ok) => ok ? true : undefined)),
+        "bash never finished the output fixture",
+        "10 seconds",
+      )
       yield* prompt.cancel(chat.id)
 
       const exit = yield* Fiber.await(run)

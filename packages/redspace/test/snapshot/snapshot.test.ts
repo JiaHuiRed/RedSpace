@@ -358,6 +358,29 @@ it.instance(
 )
 
 it.instance(
+  "unchanged steps return an empty patch and new exclude rules take effect on the next scan",
+  Effect.gen(function* () {
+    const tmp = yield* bootstrap()
+    const snapshot = yield* Snapshot.Service
+    const file = fwd(tmp.path, "keep-me.txt")
+    yield* write(file, "before")
+    const before = yield* snapshot.track()
+    if (!before) throw new Error("missing baseline tree")
+    expect(yield* snapshot.finish(before)).toEqual({ hash: before, patch: { hash: before, files: [] } })
+    const exclude = fwd(tmp.path, ".git/info/exclude")
+    yield* write(exclude, "ignored-next.txt\n")
+    yield* write(fwd(tmp.path, "ignored-next.txt"), "ignore")
+    yield* write(file, "after")
+    const result = yield* snapshot.finish(before)
+    expect(result.patch?.files).toEqual([file])
+    yield* snapshot.revert([result.patch!])
+    expect(yield* readText(file)).toBe("before")
+    expect(yield* readText(fwd(tmp.path, "ignored-next.txt"))).toBe("ignore")
+  }),
+  { git: true },
+)
+
+it.instance(
   "finish and revert keep both sides of a renamed empty file",
   Effect.gen(function* () {
     const tmp = yield* bootstrap()

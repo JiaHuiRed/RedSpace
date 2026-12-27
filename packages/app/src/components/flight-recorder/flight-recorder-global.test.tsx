@@ -74,6 +74,10 @@ const templates: Record<string, string> = {
   "flightRecorder.global.detail.jumpFailed": "jump failed {{error}}",
   "flightRecorder.global.detail.kind.main": "main session",
   "flightRecorder.global.detail.kind.sub": "subagent session",
+  "context.flightRecorder.diagnostics.part.dynamicTail": "Dynamic tail",
+  "context.flightRecorder.diagnostics.part.soul": "Soul",
+  "context.flightRecorder.diagnostics.part.handoff": "Handoff in instructions",
+  "context.flightRecorder.diagnostics.firstPart": "First changed section",
   "context.flightRecorder.field.request": "linked request",
   "context.flightRecorder.field.request.open": "open linked request",
   "context.flightRecorder.field.request.missing": "request {{request}} not in loaded rows; eviction unknown",
@@ -464,7 +468,16 @@ test("step detail links to a loaded request, shows unassociated, and never guess
   const linked = { ...row({ id: "linked", requestID: undefined }), requestID: "req_exact" }
   const unlinked = row({ id: "unlinked", requestID: undefined })
   const missing = { ...row({ id: "missing-link", requestID: undefined }), requestID: "req_missing" }
-  const target = row({ id: "req_exact", outcome: "failed", requestID: undefined })
+  const target = row({
+    id: "req_exact", outcome: "failed", requestID: undefined,
+    diagnostics: {
+      version: 1, runtime: "native", responseHeadersMs: 17, firstContentMs: 53,
+      assembly: {
+        resolveMs: 2, prepareMs: 3, beforePluginBytes: 80, afterPluginBytes: 88,
+        soulBytes: 12, instructionBytes: 40, handoffBytes: 23, dynamicTailBytes: 7, firstChangedSection: "soul",
+      },
+    },
+  })
   const harness = mount({
     rows: (input) => ({
       items: input.source === "steps" ? [linked, unlinked, missing] : [target],
@@ -488,6 +501,12 @@ test("step detail links to a loaded request, shows unassociated, and never guess
     // 关联请求在已加载请求行里：切到 requests 并展开它；请求详情不再声称步骤费用。
     detail = harness.container.querySelector('[data-testid="flight-recorder-global-detail"]')!
     expect(detail.getAttribute("data-detail-id")).toBe("req_exact")
+    expect(detail.textContent).toContain("Dynamic tail 7")
+    expect(detail.textContent).toContain("First changed sectionSoul")
+    expect(detail.textContent).toContain("Handoff in instructions23 B")
+    expect(detail.textContent).toContain("80 → 88 B")
+    expect(detail.textContent).toContain("17 ms")
+    expect(detail.textContent).toContain("36 ms")
     expect(detail.textContent).not.toContain("step total only")
     expect(detail.textContent).not.toContain("linked request")
 

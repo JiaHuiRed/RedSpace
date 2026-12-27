@@ -550,6 +550,16 @@ export function definitionOf(tool: Tool) {
   return definitions.get(tool)
 }
 
+// Guarding execution creates a fresh SDK tool. Preserve the out-of-band
+// identities without putting a server name or definition on the wire.
+export function inheritToolBinding(source: Tool, target: Tool) {
+  const owner = toolOwners.get(source)
+  if (owner !== undefined) toolOwners.set(target, owner)
+  const definition = definitions.get(source)
+  if (definition) definitions.set(target, definition)
+  return target
+}
+
 function convertMcpTool(
   mcpTool: MCPToolDef,
   state: State,

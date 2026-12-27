@@ -1849,6 +1849,7 @@ export const layer = Layer.effect(
           if (combined) opts.signal = combined
 
           const res = await dispatch(input, opts)
+          RequestEvidence.observeHeaders()
           if (res.status >= 400) return boundedFailure(res, opts.signal)
           if (!chunkAbortCtl) return res
           return wrapSSE(res, chunkTimeout, chunkAbortCtl)

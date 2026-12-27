@@ -11,6 +11,8 @@
 ---
 
 ### [Unreleased]
+- **[长会话与工具回执](docs/notes/implemented/architecture/2026-12-27-attempts-and-tool-receipts.md)**　修复取消后旧回执误认新任务、工具加上权限检查后沿用旧参数的问题。脚本中断后可展开查看哪些子调用已完成、未启动或仍待核实。
+- **请求诊断与工作树**　飞行记录仪显示提示词首个变化段、各段字节数以及响应头到首字的等待。复用稳定 MCP 声明的诊断结果，合并同一工作树上重叠的 Git 查询，保留编辑前的撤销快照。
 - **[工具连接与隐私](docs/notes/implemented/architecture/2026-12-27-mcp-catalog-identity.md)**　同名 MCP 换源后隔离旧目录和授权，工具声明变化时阻止旧调用。问答和授权日志减少敏感内容，管道关闭会结束排队写入。
 - **[长会话与压缩](docs/notes/implemented/architecture/2026-12-27-request-prefix-usage.md)**　工具列表增减计入压缩预检，续发前复核新插话。大型编辑历史按需读取，长输出截取减少内存分配，技能目录按总字节控制展示。
 - **[同行 V1.5](docs/notes/implemented/architecture/2026-12-26-workspace-partner-v1-5.md)**　分界前的手写开头常驻且受保护，技术交接按问题召回。无分界的旧稿和已开窗口沿用旧读法。

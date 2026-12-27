@@ -1054,6 +1054,23 @@ export type FlightRecorderDiagnostics = {
     mcpBytes?: number
     skillBytes?: number
     soulBytes?: number
+    baselineBytes?: number
+    handoffBytes?: number
+    dynamicTailBytes?: number
+    userSystemBytes?: number
+    firstChangedSection?:
+      | "baseline"
+      | "environment"
+      | "instruction"
+      | "handoff"
+      | "companion"
+      | "mcp"
+      | "skill"
+      | "soul"
+      | "system"
+      | "userSystem"
+      | "pluginOutput"
+      | "dynamicTail"
   }
   responseHeadersMs?: number
   firstContentMs?: number

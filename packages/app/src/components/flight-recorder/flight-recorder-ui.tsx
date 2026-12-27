@@ -469,7 +469,35 @@ function RequestDiagnostics(props: {
       : `${format.number(value)} (${delta > 0 ? "+" : ""}${format.number(delta)})`
   const fields = createMemo(() => {
     const data = props.data
-    const fields = [{ label: label("runtime"), value: data.runtime === "native" ? "Native" : "AI SDK" }]
+    const fields: { label: string; value: JSX.Element }[] = [{ label: label("runtime"), value: data.runtime === "native" ? "Native" : "AI SDK" }]
+    const assembly = data.assembly
+    if (assembly) {
+      const sections: string[] = []
+      for (const key of [
+        "baseline", "environment", "instruction", "companion", "mcp", "skill", "soul", "userSystem", "dynamicTail",
+      ] as const) {
+        const bytes = assembly[`${key}Bytes`]
+        if (bytes) sections.push(label("part." + key) + " " + format.number(bytes))
+      }
+      if (sections.length) fields.push({
+        label: label("parts"),
+        value: <span style={{ "word-break": "normal", "overflow-wrap": "anywhere" }}>{sections.join(" · ")}</span>,
+      })
+      if (assembly.handoffBytes) fields.push({ label: label("part.handoff"), value: format.number(assembly.handoffBytes) + " B" })
+      fields.push({
+        label: label("plugin"),
+        value: format.number(assembly.beforePluginBytes) + " → " + format.number(assembly.afterPluginBytes) + " B",
+      })
+      if (assembly.firstChangedSection) {
+        fields.push({ label: label("firstPart"), value: label("part." + assembly.firstChangedSection) })
+      }
+    }
+    if (data.responseHeadersMs !== undefined) {
+      fields.push({ label: label("headers"), value: format.number(data.responseHeadersMs) + " ms" })
+      if (data.firstContentMs !== undefined && data.firstContentMs >= data.responseHeadersMs) {
+        fields.push({ label: label("textWait"), value: format.number(data.firstContentMs - data.responseHeadersMs) + " ms" })
+      }
+    }
     const capture = data.capture
     if (capture?.status === "unsupported") {
       fields.push({ label: label("captureFailure"), value: label(`reason.${capture.reason}`) })

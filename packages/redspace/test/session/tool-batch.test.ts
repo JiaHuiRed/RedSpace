@@ -1,7 +1,33 @@
 import { expect, test } from "bun:test"
 import { Config } from "@/config/config"
 import { ConfigParse } from "@/config/parse"
+import { NestedReceipts } from "@/session/nested-receipts"
 import { declareTool, ToolBatch } from "@/session/tool-batch"
+
+test("a cancelled program preserves completed, denied and never-dispatched children separately", () => {
+  const group = new NestedReceipts()
+  const [a, b, c, d] = ["read", "edit", "write", "bash"].map((name, i) => group.plan("p", "p:rc" + i, name))
+  a.dispatch(true)
+  b.dispatch(false, () => ({ writeChecked: true, denied: false }))
+  b.settle()
+  a.settle()
+  c.dispatch(false)
+  c.settle({ blocked: true })
+  d.rejected(true)
+  expect(group.metadata("run_code", "p")).toEqual({ nestedCalls: { parent: "p", children: [
+    { callID: "p:rc0", tool: "read", started: true, state: "completed", effect: "read" },
+    { callID: "p:rc1", tool: "edit", started: true, state: "completed", effect: "write-checked" },
+    { callID: "p:rc2", tool: "write", started: true, state: "blocked", effect: "none" },
+    { callID: "p:rc3", tool: "bash", started: false, state: "not-started", effect: "none" },
+  ] } })
+  const child = group.plan("other", "child", "private arg text")
+  child.dispatch(false)
+  const saved = group.metadata("run_code", "other")
+  child.settle()
+  expect(saved.nestedCalls?.children[0]).toMatchObject({ tool: "external", state: "unknown", effect: "unverified" })
+  expect(group.metadata("bash", "p")).toEqual({})
+})
+
 
 test("parallel_tool_limit is opt-in, integral and bounded", () => {
   const parse = (value?: unknown) =>

@@ -19419,6 +19419,35 @@
               },
               "soulBytes": {
                 "type": "number"
+              },
+              "baselineBytes": {
+                "type": "number"
+              },
+              "handoffBytes": {
+                "type": "number"
+              },
+              "dynamicTailBytes": {
+                "type": "number"
+              },
+              "userSystemBytes": {
+                "type": "number"
+              },
+              "firstChangedSection": {
+                "type": "string",
+                "enum": [
+                  "baseline",
+                  "environment",
+                  "instruction",
+                  "handoff",
+                  "companion",
+                  "mcp",
+                  "skill",
+                  "soul",
+                  "system",
+                  "userSystem",
+                  "pluginOutput",
+                  "dynamicTail"
+                ]
               }
             },
             "required": ["resolveMs", "prepareMs", "beforePluginBytes", "afterPluginBytes"],

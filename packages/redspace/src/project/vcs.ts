@@ -4,6 +4,7 @@ import { Bus } from "@/bus"
 import { BusEvent } from "@/bus/bus-event"
 import { InstanceState } from "@/effect/instance-state"
 import { FileWatcher } from "@/file/watcher"
+import { sharedReads } from "./git-reads"
 import { Git } from "@/git"
 import * as Log from "@redcode-ai/core/util/log"
 
@@ -366,9 +367,10 @@ export class Service extends Context.Service<Service, Interface>()("@redcode/Vcs
 export const layer: Layer.Layer<Service, never, Git.Service | Bus.Service> = Layer.effect(
   Service,
   Effect.gen(function* () {
-    const git = yield* Git.Service
+    const source = yield* Git.Service
     const bus = yield* Bus.Service
     const scope = yield* Scope.Scope
+    const { git, invalidate } = sharedReads(source, scope)
 
     const state = yield* InstanceState.make<State>(
       Effect.fn("Vcs.state")(function* (ctx) {
@@ -386,6 +388,7 @@ export const layer: Layer.Layer<Service, never, Git.Service | Bus.Service> = Lay
         log.info("initialized", { branch: value.current, default_branch: value.root?.name })
 
         yield* (yield* bus.subscribe(FileWatcher.Event.Updated)).pipe(
+          Stream.tap(() => Effect.sync(invalidate)),
           Stream.filter((evt) => evt.properties.file.endsWith("HEAD")),
           Stream.runForEach((_evt) =>
             Effect.gen(function* () {
@@ -500,7 +503,8 @@ export const layer: Layer.Layer<Service, never, Git.Service | Bus.Service> = Lay
             reason: "non-git",
           })
         }
-        const applied = yield* git.applyPatch(ctx.directory, input.patch)
+        invalidate()
+        const applied = yield* git.applyPatch(ctx.directory, input.patch).pipe(Effect.ensuring(Effect.sync(invalidate)))
         if (applied.exitCode !== 0) {
           return yield* new PatchApplyError({
             message: "Patch can't be applied",

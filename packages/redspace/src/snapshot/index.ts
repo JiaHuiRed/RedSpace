@@ -214,11 +214,10 @@ export const layer: Layer.Layer<
             return file
           })
 
-          const sync = Effect.fnUntraced(function* (list: string[] = []) {
-            const file = yield* excludes()
+          const sync = Effect.fnUntraced(function* (source: string, list: string[] = []) {
             const target = path.join(state.gitdir, "info", "exclude")
             const text = [
-              file ? (yield* read(file)).trimEnd() : "",
+              source,
               ...list.map((item) => `/${item.replaceAll("\\", "/")}`),
             ]
               .filter(Boolean)
@@ -228,7 +227,11 @@ export const layer: Layer.Layer<
           })
 
           const add = Effect.fnUntraced(function* () {
-            yield* sync()
+            // Read the worktree's exclude file once per locked scan. Never
+            // reuse it on a subsequent scan or in another worktree.
+            const exclude = yield* excludes()
+            const source = exclude ? (yield* read(exclude)).trimEnd() : ""
+            yield* sync(source)
             const [diff, other] = yield* Effect.all(
               [
                 git([...quote, ...args(["diff-files", "--name-only", "-z", "--", "."])], {
@@ -279,7 +282,7 @@ export const layer: Layer.Layer<
               { concurrency: 8 },
             )
             const block = new Set(large.filter((item): item is string => item !== undefined))
-            yield* sync(Array.from(block))
+            if (block.size) yield* sync(source, Array.from(block))
             // Stage only the allowed candidate paths so snapshot updates stay scoped.
             return yield* updateIndex("add", allow.filter((item) => !block.has(item)))
           })
@@ -396,6 +399,7 @@ export const layer: Layer.Layer<
                 const hash = yield* writeTree()
                 if (!hash) return
                 if (from === undefined) return { hash, patch: undefined }
+                if (hash === from) return { hash, patch: { hash, files: [] } }
                 return { hash, patch: yield* diffCached(from) }
               }),
             )

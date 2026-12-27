@@ -163,7 +163,7 @@ function nativeHttp(input: StreamInput, fetch: typeof globalThis.fetch): HttpCli
             duplex: body._tag === "Stream" ? "half" : undefined,
             signal,
           } as RequestInit)
-          if (requestID) input.requestEvidence?.responded?.(requestID, Date.now())
+          if (requestID) RequestEvidence.observeHeaders()
           // 261126 Red 成功响应才登记关联：同一请求对象上的后一次尝试覆盖前一次，
           // transport 只读最终返回的那次响应，因此 503 淘汰的尝试不会抢走账单。
           if (requestID !== undefined) correlateRequest(request, requestID)

@@ -11,6 +11,7 @@ import { OAUTH_DUMMY_KEY } from "@/auth"
 import { Database } from "@/storage/db"
 import { FlightRequestTable } from "@/session/flight-request.sql"
 import * as Writer from "@/session/flight-request-writer"
+import * as PromptSections from "@/session/prompt-sections"
 import { FlightRecording } from "@/session/flight-recording"
 import { RequestEvidence } from "@/session/request-evidence"
 import { ConfigRequestEvidence } from "@/config/request-evidence"
@@ -160,6 +161,37 @@ async function feed(observer: ReturnType<typeof RequestEvidence.create>, stream:
     for (const event of await Effect.runPromise(LLMAISDK.toLLMEvents(state, next.value))) observer.event(event)
   }
 }
+
+test("prompt diagnostics persist only counters and fixed labels of actual attempts", () => {
+  const sessionID = "ses_flight_assembly"
+  const messageID = "msg_flight_assembly"
+  const bucket = {}
+  seed(sessionID, messageID)
+  const create = (value: string, runtime: "ai-sdk" | "native" = "ai-sdk") =>
+    FlightRecording.create({
+      sessionID: SessionID.make(sessionID), messageID: MessageID.make(messageID),
+      providerID: model.providerID, modelID: model.id, runtime,
+      assembly: { resolveMs: 1, prepareMs: 2, beforePluginBytes: 30, afterPluginBytes: 35 },
+      sections: PromptSections.measure(
+        { bucket, labels: ["soul"], tail: ["private-tail"] }, "rules", [value], undefined, ["private-plugin"],
+      ),
+    })
+  const send = (attempt: string, flight: ReturnType<typeof create>) => {
+    flight.started(attempt, Date.now())
+    flight.settle(Exit.succeed(undefined))
+  }
+  send("assembly-a", create("private-a"))
+  create("private-b")
+  send("assembly-b", create("private-b"))
+  send("assembly-c", create("private-c", "native"))
+  const saved = rows(sessionID)
+  expect(saved).toHaveLength(3)
+  expect(saved.find((r) => r.id === "assembly-b")?.data.diagnostics?.assembly).toMatchObject({
+    soulBytes: 9, baselineBytes: 5, dynamicTailBytes: 12, firstChangedSection: "soul",
+  })
+  expect(saved.find((r) => r.id === "assembly-c")?.data.diagnostics?.assembly?.firstChangedSection).toBeUndefined()
+  expect(JSON.stringify(saved)).not.toContain("private-")
+})
 
 test("attempt latency uses a monotonic clock and ends at the provider finish before tool work", () => {
   const sessionID = "ses_flight_duration"

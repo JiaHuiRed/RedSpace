@@ -18,8 +18,18 @@ const transportScope = new AsyncLocalStorage<{
   observer: ScopedObserver
   requestID: string
   actualCapture?: CaptureObservation
+  headersObserved?: boolean
   dispatch?: { init: RequestInit; parsed?: ParsedBody }
 }>()
+
+// HTTP fetch resolves before an SDK consumes an error body. Custom
+// transports may only expose doStream, so keep that fallback idempotent.
+export function observeHeaders() {
+  const scope = transportScope.getStore()
+  if (!scope || scope.headersObserved) return
+  scope.headersObserved = true
+  notify(() => scope.observer.responded?.(scope.requestID, Date.now()))
+}
 
 // Only the exact fetch init dispatched by the provider can claim the parsed JSON.
 // Drop unclaimed bodies synchronously, even if a custom fetch holds the init until streaming ends.
@@ -1039,7 +1049,7 @@ export function middleware(observer: ScopedObserver) {
         const requestID = scoped?.observer === observer ? scoped.requestID : undefined
         // 261129 Red 响应头已经拿到：请求体上传完成，服务端开始应答。之后到首个流块
         // 才是真正的「等上游开口」，两者分开计时。
-        if (requestID) notify(() => observer.responded?.(requestID, Date.now()))
+        if (requestID) observeHeaders()
         try {
           observer.capture((result as { request?: { body?: unknown } }).request?.body)
         } catch {

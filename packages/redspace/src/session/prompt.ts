@@ -42,6 +42,7 @@ import { Bus } from "../bus"
 import { SystemPrompt } from "./system"
 import { Instruction } from "./instruction"
 import { MemoryRecall } from "./memory-recall"
+import type { Label as SectionLabel } from "./prompt-sections"
 import { WorkspacePartner } from "./workspace-partner"
 import { get as getCanary, check as checkCanary } from "./canary"
 import { Plugin } from "../plugin"
@@ -1573,7 +1574,7 @@ export const layer = Layer.effect(
     })
 
     type TurnOwnership = {
-      messageID?: MessageID
+      claim?: Session.QueuedClaim
       recovery?: Recovery.Run
       commitment?: { userID: MessageID; claim: Commitment.Claim }
     }
@@ -1604,10 +1605,9 @@ export const layer = Layer.effect(
         Effect.ensuring(settleCommitment(ownership)),
         Effect.ensuring(
           Effect.suspend(() => {
-            if (!ownership.messageID) return Effect.void
-            const messageID = ownership.messageID
-            ownership.messageID = undefined
-            return sessions.releaseQueuedMessage({ sessionID, messageID })
+            const claim = ownership.claim
+            ownership.claim = undefined
+            return claim ? sessions.releaseQueuedMessage(claim) : Effect.void
           }),
         ),
       )
@@ -1664,9 +1664,9 @@ export const layer = Layer.effect(
       // 上一轮收尾也可能被取消。领取时就登记退出清理，真正切换回合时才重置步数。
       const reserveQueued = (resume?: Recovery.Run) =>
         sessions.claimQueuedMessage(sessionID, resume).pipe(
-          Effect.map((user) => {
-            if (user) ownership.messageID = user.id
-            return user?.id
+          Effect.map((claim) => {
+            if (claim) ownership.claim = claim
+            return claim?.id
           }),
           Effect.uninterruptible,
         )
@@ -1744,7 +1744,7 @@ export const layer = Layer.effect(
         const preparedRevision = incoming.revision
         if (!recovery) yield* sessions.promotePendingSteer(sessionID)
         const nativeSpec = NativeCompaction.resolve(nativeConfig.compaction?.native)
-        const history = yield* readHistory(nativeSpec, { claimedUserID, ownedQueuedMessageID: ownership.messageID })
+        const history = yield* readHistory(nativeSpec, { claimedUserID, ownedQueuedMessageID: ownership.claim?.id })
         const { user: lastUser, blocks: nativeBlocks, revision: nativeRevision, nativeFailed } = history
         const { assistant: lastAssistant, assistantIndex: lastAssistantIndex, finished: lastFinished, tasks } = history.latest
         const nativeAutoAttempted = nativeAttemptRevision === nativeRevision
@@ -1759,7 +1759,7 @@ export const layer = Layer.effect(
 
         // 261007 Red 中断或请求失败会留下未完成的 assistant；下一次显式 loop 优先领取仍 queued 的 turn，
         // 不重放旧用户消息。失败当次不会自动续跑，见 docs/notes/implemented/feature/2026-08-14-busy-enter-steer-or-queue.md。
-        if ((!lastUser || (lastAssistant?.error && !ownership.messageID)) && (yield* startNextTurn())) continue
+        if ((!lastUser || (lastAssistant?.error && !ownership.claim?.id)) && (yield* startNextTurn())) continue
         if (!lastUser) throw new Error("No user message found in stream. This should never happen.")
 
         if (repair && lastUser.id !== repair.userID) {
@@ -2079,7 +2079,7 @@ export const layer = Layer.effect(
         ) {
           turnStart = stepSettings.user
         }
-        const visibility = { busyEnter, ownedQueuedMessageID: ownership.messageID, turnStart }
+        const visibility = { busyEnter, ownedQueuedMessageID: ownership.claim?.id, turnStart }
         if (busyEnter === "queue") msgs = msgs.filter((m) => MessageV2.isVisibleInTurn(m, visibility))
         touchSession(sessionID)
         const modelKey = `${model.providerID}/${model.id}`
@@ -2596,7 +2596,7 @@ export const layer = Layer.effect(
           // freeze its transformed parts after delivery, together with the other pins.
           const dirty = !cachedSystem || definitionsChanged || cachedSystem.mcpGuide !== mcpGuide || refreshSkills || newlyPinned > 0 || evictedChanged || goalChanged
           if (cachedSystem) cachedSystem.mcpGuide = mcpGuide
-          if (!ownership.messageID && dirty) savePin()
+          if (!ownership.claim?.id && dirty) savePin()
           // 261007 Red tool-result 配对净化：steer 场景下单侧缓存拼接曾让同一批 tool-result
           // 复制发出（根因分析见 message-v2.ts 的 sanitizeToolResultPairing 注释）。净化放在
           // 缓存拼接之前，保证缓存里存的与实际发送一致，后续 slice 以净化后下标对齐。
@@ -2622,23 +2622,31 @@ export const layer = Layer.effect(
           }
           // 261128 Red 主 Code 的身份和相处契约放在 skills 后、日期前；Chat 和子任务沿用原顺序。
           // docs/notes/implemented/architecture/2026-11-17-code-prompt-voice-ownership.md
-          const sessionPrompts = [
-            ...(chatMode ? [] : [`# Git\nCommit attribution: ${soul.commitPrefix}.`]),
-            soul.prompt,
-            ...(personalChat || stepSettings.session.parentID ? [] : [CONVERSATION]),
-          ]
-          const system = [
-            ...env,
-            // 261120 Red Chat 只加载伙伴自己的一份 AGENTS：全局/项目工程 AGENTS 在 Chat 不注入。
-            // 决策见 docs/notes/implemented/architecture/2026-11-20-companion-agents.md
-            ...(personalChat ? [companionAgents] : []),
-            ...instructions,
-            ...(mainCode ? [] : sessionPrompts),
-            ...(companion ? [companion] : []),
-            ...(mcpGuide ? [mcpGuide] : []),
-            ...(visible.skill && catalog.skills ? [catalog.skills] : []),
-            ...(mainCode ? sessionPrompts : []),
-          ]
+          const source = partner && path.join(partner.root, partner.handoff === "index" ? WorkspacePartner.legacyIndex : WorkspacePartner.brief)
+          const sectionLabels: SectionLabel[] = []
+          const system: string[] = []
+          const appendSection = (label: SectionLabel, text: string) => {
+            system.push(text)
+            sectionLabels.push(label)
+          }
+          const sessionPrompts = () => {
+            if (!chatMode) appendSection("system", `# Git\nCommit attribution: ${soul.commitPrefix}.`)
+            appendSection("soul", soul.prompt)
+            if (!personalChat && !stepSettings.session.parentID) appendSection("system", CONVERSATION)
+          }
+          for (const text of env) appendSection("environment", text)
+          // Main Chat loads the companion's instructions without the project's engineering rules.
+          if (personalChat) appendSection("companion", companionAgents)
+          for (const text of instructions) {
+            const handoff = source && (text.startsWith(`Instructions from: ${source}\n`) ||
+              text.startsWith(`Engineering memory from: ${source}\n`))
+            appendSection(handoff ? "handoff" : "instruction", text)
+          }
+          if (!mainCode) sessionPrompts()
+          if (companion) appendSection("companion", companion)
+          if (mcpGuide) appendSection("mcp", mcpGuide)
+          if (visible.skill && catalog.skills) appendSection("skill", catalog.skills)
+          if (mainCode) sessionPrompts()
           // system 仍在全部历史之前。日期基准随可见历史确定，跨天变化由 MessageV2 在新轮前报告。
           const firstTurn = modelHistory.find((m) => m.info.role === "user" && m.parts.length > 0)
           const start = firstTurn?.info.time.created ?? stepSettings.user.time.created
@@ -2951,6 +2959,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               }
             }
           }
+          const sentClaim = ownership.claim
           const result = yield* handle.process(
             {
               user: stepSettings.user,
@@ -2960,13 +2969,10 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               parentSessionID: stepSettings.session.parentID,
               lastCompactionAt: nativeBlocks ? nativeBlocks.at(-1)?.committedAt ?? 0 : undefined,
               system,
-              sectionBytes: {
-                environmentBytes: env.reduce((size, text) => size + Buffer.byteLength(text), 0),
-                instructionBytes: instructions.reduce((size, text) => size + Buffer.byteLength(text), 0),
-                companionBytes: Buffer.byteLength(companion ?? ""),
-                mcpBytes: Buffer.byteLength(mcpGuide ?? ""),
-                skillBytes: Buffer.byteLength(visible.skill ? catalog.skills ?? "" : ""),
-                soulBytes: Buffer.byteLength(soul.prompt),
+              sections: {
+                bucket: _caches.system.get(sessionID),
+                labels: sectionLabels,
+                tail: requestTail.flatMap((message) => typeof message.content === "string" ? [message.content] : []),
               },
               messages: outgoing,
               tools: offered,
@@ -2975,6 +2981,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             },
             Effect.gen(function* () {
               // 261104 Red 真实模型响应确认发送后，原子记录同代快照；preflight/准备失败不覆盖。
+              if (activeInputs.get(sessionID) !== incoming || sentClaim !== ownership.claim) return
               // 只存压缩消费的字段，不深拷贝活对象（见 prompt-caches.ts recordRequest 注释）。
               recordRequest({
                 sessionID,
@@ -2988,13 +2995,13 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 system,
                 tools: offered,
               })
-              if (ownership.messageID) {
-                const messageID = ownership.messageID
-                yield* sessions.acknowledgeQueuedMessage({ sessionID, messageID }).pipe(Effect.orDie)
+              if (sentClaim) {
+                const messageID = sentClaim.id
+                yield* sessions.acknowledgeQueuedMessage(sentClaim).pipe(Effect.orDie)
                 const delivered = visibleMsgs.find((msg) => msg.info.id === messageID)
                 if (delivered) pinMessage(delivered)
                 savePin()
-                if (ownership.messageID === messageID) ownership.messageID = undefined
+                if (ownership.claim === sentClaim) ownership.claim = undefined
               }
               for (const msg of visibleMsgs) {
                 if (msg.info.role !== "user" || msg.info.delivery !== "steer") continue

@@ -40,6 +40,7 @@ type PrepareInput = {
 }
 
 export type Prepared = {
+  readonly baseline: string
   readonly beforePluginBytes: number
   readonly system: string[]
   readonly messages: ModelMessage[]
@@ -74,10 +75,14 @@ export function usesDeveloperInstructions(input: {
   )
 }
 
-export function baseInstructions(input: Pick<PrepareInput, "agent" | "model" | "system" | "user">) {
+function baselineFor(input: Pick<PrepareInput, "agent" | "model">) {
   const agentPrompt = input.agent.prompt ?? SystemPrompt.provider(input.model).join("\n\n")
   const agentPrefix = input.agent.mode === "subagent" ? SUBAGENT_ROLE + "\n\n" : ""
-  return [agentPrefix + agentPrompt, ...input.system, ...(input.user.system ? [input.user.system] : [])]
+  return agentPrefix + agentPrompt
+}
+
+export function baseInstructions(input: Pick<PrepareInput, "agent" | "model" | "system" | "user">, baseline = baselineFor(input)) {
+  return [baseline, ...input.system, ...(input.user.system ? [input.user.system] : [])]
     .filter(Boolean)
     .join("\n")
 }
@@ -85,7 +90,8 @@ export function baseInstructions(input: Pick<PrepareInput, "agent" | "model" | "
 export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: PrepareInput) {
   const isOpenaiOauth = input.provider.id === "openai" && input.auth?.type === "oauth"
   const developerInstructions = usesDeveloperInstructions(input)
-  const system = [baseInstructions(input)]
+  const baseline = baselineFor(input)
+  const system = [baseInstructions(input, baseline)]
 
   const header = system[0]
   yield* input.plugin.trigger(
@@ -198,6 +204,7 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
   )
 
   return {
+    baseline,
     beforePluginBytes: Buffer.byteLength(header),
     system,
     messages,

@@ -39,6 +39,7 @@ import * as XmlToolCall from "./xml-tool-call"
 import * as InstructionEcho from "./instruction-echo"
 import * as RepeatToolReminder from "./repeat-tool-reminder"
 import * as ToolFailureGuard from "./tool-failure-guard"
+import { NestedReceipts } from "./nested-receipts"
 import type { ToolBatch } from "./tool-batch"
 import * as ConfigToolFailure from "@/config/tool-failure"
 import { ConfigReasoningStall } from "@/config/reasoning-stall"
@@ -72,6 +73,7 @@ export interface CompactionTiming {
 }
 
 export interface Handle {
+  readonly nested?: NestedReceipts
   readonly message: MessageV2.Assistant
   readonly compactionTiming?: CompactionTiming
   readonly compactionTrigger?: MessageV2.CompactionTrigger
@@ -343,6 +345,7 @@ export const layer = Layer.effect(
         toolsStarted: false,
       }
       let aborted = false
+      const nested = new NestedReceipts()
       const shellExits = new Map<string, Promise<BackgroundShellExit>>()
       // SDK execution may precede the stream declaration. Claim each ID once per
       // entry point and assistant message, even after settleToolCall forgets it.
@@ -512,7 +515,7 @@ export const layer = Layer.effect(
             status: "completed",
             input: match.part.state.input,
             output: output.output,
-            metadata: output.metadata,
+            metadata: { ...output.metadata, ...nested.metadata(match.part.tool, toolCallID) },
             title: output.title,
             time: { start: match.part.state.time.start, end: Date.now() },
             attachments: output.attachments,
@@ -564,6 +567,7 @@ export const layer = Layer.effect(
             input: match.part.state.input,
             error: reminder ? `${text}\n\n${reminder}` : text,
             metadata: {
+              ...nested.metadata(match.part.tool, toolCallID),
               ...(computerNames.has(match.part.tool) && match.part.state.metadata?.computer
                 ? { computer: match.part.state.metadata.computer }
                 : {}),
@@ -1566,6 +1570,7 @@ export const layer = Layer.effect(
                   : `${reason}（第 ${interruptCount}/${interruptLimit} 次中断；达到上限将停止本轮自动续跑）`}${childHint}`,
                 metadata: {
                   ...metadata,
+                  ...nested.metadata(part.tool, toolCallID),
                   interrupted: true,
                   ...(queued ? { notStarted: true } : {}),
                   failureGuard: { coreSignature: interruptSignature, count: interruptCount },
@@ -1975,6 +1980,7 @@ export const layer = Layer.effect(
         get stoppedByRepeatLoop() {
           return ctx.ngramTripped || ctx.reasoningNgramTripped
         },
+        nested,
         guardToolCall,
         get firstTextAt() {
           return ctx.firstTextAt

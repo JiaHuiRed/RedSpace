@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { capture, diagnose, reset } from "../../src/session/prefix-shape"
+import { dynamicTool, jsonSchema } from "ai"
+import { projectedInput, capture, diagnose, reset } from "../../src/session/prefix-shape"
 import { SessionID } from "../../src/session/schema"
 import { Token } from "../../src/util/token"
 
@@ -16,6 +17,24 @@ const tools = {
 }
 
 describe("prefix-shape.capture", () => {
+  test("projected MCP declarations agree with fresh JSON across order, visibility, schema and flag changes", () => {
+    const first = Object.freeze({ type: "object" as const, title: "甲" })
+    const next = Object.freeze({ type: "object" as const, title: "乙" })
+    const tool = (schema: typeof first | typeof next, description = "lookup") =>
+      dynamicTool({ description, inputSchema: projectedInput(schema), execute: async () => ({}) })
+    const a = tool(first)
+    expect(tool(first).inputSchema).toBe(a.inputSchema)
+    for (const table of [
+      { a, b: tool(next) }, { b: tool(next), a: tool(first) }, { a: tool(first, "changed") },
+      { a: { ...a, strict: false } }, { a: { ...a, strict: false } }, { a: { ...a, strict: true } }, { a: tool(next) }, { b: a }, {},
+    ]) {
+      const fresh = Object.fromEntries(Object.entries(table).map(([key, item]) => [
+        key, { ...item, inputSchema: jsonSchema((item.inputSchema as ReturnType<typeof jsonSchema>).jsonSchema) },
+      ]))
+      expect(capture(["same"], table)).toEqual(capture(["same"], fresh))
+    }
+  })
+
   test("空工具表返回空数组", () => {
     expect(capture([], {}).toolCosts).toEqual([])
   })

@@ -30,6 +30,7 @@ import { ComputerPrivacy } from "./computer-privacy"
 import { MessageV2 } from "./message-v2"
 import * as Session from "./session"
 import { SessionProcessor } from "./processor"
+import { PrefixShape } from "./prefix-shape"
 import { PartID, SessionID } from "./schema"
 import * as Log from "@redcode-ai/core/util/log"
 import { EffectBridge } from "@/effect/bridge"
@@ -78,6 +79,7 @@ const exploreCapabilities = Effect.fn("SessionTools.exploreCapabilities")(functi
 
 // 261017 Red run_code 子调用的唯一入口：宿主把程序发来的名字/参数交回这张 AI SDK 工具表，
 // 于是所有闸门（before/pre 钩子、explore capability、ctx.ask 权限、truncate）都不用重写。
+const nestedReceipts = new WeakMap<object, import("./nested-receipts").ChildReceipt>()
 const nestedBatches = new WeakMap<object, ToolBatch>()
 
 export async function dispatchNestedTool(
@@ -87,6 +89,7 @@ export async function dispatchNestedTool(
   parent: ToolExecutionOptions<Record<string, unknown>>,
   toolCallId: string,
   signal = parent.abortSignal,
+  receipt?: import("./nested-receipts").ChildReceipt,
 ): Promise<{ output: string; blocked: boolean }> {
   if (computerNames.has(name)) throw new Error("Desktop actions require direct tool calls")
   if (name === "run_code") throw new Error("run_code cannot call itself")
@@ -111,6 +114,7 @@ export async function dispatchNestedTool(
     nestedBatches.set(options, batch)
     batch.declare(target.execute, toolCallId, args, signal)
   }
+  if (receipt) nestedReceipts.set(options, receipt)
   const result = (await target.execute(args, options)) as { output?: unknown; metadata?: { blocked?: unknown } } | undefined
   return {
     output: typeof result?.output === "string" ? result.output : "",
@@ -120,6 +124,21 @@ export async function dispatchNestedTool(
 
 // Keyed by a single immutable tools/list entry. A rediscovery replaces it.
 // One projection per definition bounds retention across model switches.
+function immutableSchema(schema: JSONSchema7) {
+  // Provider transforms can reuse subtrees of a live MCP definition.
+  // Never freeze the server's object. Only cache a private JSON snapshot.
+  const copy = structuredClone(schema)
+  const pending: object[] = [copy]
+  for (const value of pending) {
+    if (Object.isFrozen(value)) continue
+    Object.freeze(value)
+    for (const child of Object.values(value)) {
+      if (child && typeof child === "object") pending.push(child)
+    }
+  }
+  return copy
+}
+
 const projections = new WeakMap<object, { model: string; schema: JSONSchema7 }>()
 export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   video?: { readers: Map<string, VideoRead>; question: Question.Interface; directory: string }
@@ -132,7 +151,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   session: Session.Info
   processor: Pick<
     SessionProcessor.Handle,
-    "message" | "updateToolCall" | "completeToolCall" | "guardToolCall" | "trackBackgroundShell"
+    "message" | "nested" | "updateToolCall" | "completeToolCall" | "guardToolCall" | "trackBackgroundShell"
   >
   bypassAgentCheck: boolean
   messages: MessageV2.WithParts[]
@@ -193,7 +212,14 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     args: Record<string, unknown>,
     options: ToolExecutionOptions<Record<string, unknown>>,
     signal: AbortSignal,
-  ) => dispatchNestedTool(tools, name, args, options, `${options.toolCallId}:rc${++nestedSeq}`, signal)
+  ) => {
+    const id = `${options.toolCallId}:rc${++nestedSeq}`
+    const receipt = input.processor.nested?.plan(options.toolCallId, id, name)
+    return dispatchNestedTool(tools, name, args, options, id, signal, receipt).catch((error) => {
+      receipt?.rejected(signal.aborted)
+      throw error
+    })
+  }
 
   const context = (
     name: string,
@@ -724,11 +750,13 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     if (!item.execute) continue
     const source = MCP.definitionOf(item)
     const cached = source && projections.get(source)
-    const transformed = cached?.model === projection ? cached.schema : ProviderTransform.schema(
+    let transformed = cached?.model === projection ? cached.schema : ProviderTransform.schema(
       input.model, yield* Effect.promise(() => Promise.resolve(asSchema(item.inputSchema).jsonSchema)),
     )
-    if (source && cached?.schema !== transformed)
-      projections.set(source, { model: projection, schema: Object.freeze(transformed) })
+    if (source && cached?.schema !== transformed) {
+      transformed = immutableSchema(transformed)
+      projections.set(source, { model: projection, schema: transformed })
+    }
     candidates.set(key, transformed)
     catalog.add(
       key,
@@ -748,7 +776,9 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     const execute = item.execute
     if (!execute) continue
     const server = MCP.toolServerName(item) ?? key
-    item.inputSchema = jsonSchema(transformed)
+    item.inputSchema = MCP.definitionOf(item)
+      ? PrefixShape.projectedInput(transformed)
+      : jsonSchema(transformed)
     item.execute = (args, opts) => {
       return run.promise(
         Effect.gen(function* () {
@@ -973,6 +1003,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         if (dispatched || !edits.has(item)) throw new Error("Only one built-in edit is allowed during verification repair")
         dispatched = true
       }
+      const receipt = nestedReceipts.get(original)
       const batch = nestedBatches.get(original) ?? input.batch
       const options = batch ? { ...original } : original
       // A cloud read may write a remote file. Never treat an interrupted upload as retryable.
@@ -988,8 +1019,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           if (children) nestedBatches.set(options, children)
           if (call) records.set(options, call)
           call?.dispatch()
+          receipt?.dispatch(kind === "read", call?.evidence)
           const result = await execute(args, options)
           call?.settle(result)
+          receipt?.settle((result as { metadata?: Record<string, unknown> } | undefined)?.metadata)
           return result
         } catch (error) {
           call?.fail()
@@ -1005,7 +1038,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     }
     const parallel = execution?.kind === "read" && execution.parallel
     input.batch?.bind(wrapped, parallel && name === "read" && input.video ? (args) => !videoFor(args) : parallel)
-    tools[name] = { ...item, execute: wrapped }
+    tools[name] = MCP.inheritToolBinding(item, { ...item, execute: wrapped })
   }
   return tools
 })

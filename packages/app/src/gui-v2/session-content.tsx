@@ -120,6 +120,27 @@ function visible(part: Part, user: boolean) {
   }
 }
 
+const childLabels = {
+  completed: "reader.tool.completed",
+  failed: "reader.tool.error",
+  blocked: "reader.tool.denied",
+  unknown: "reader.tool.unknown",
+  "not-started": "reader.tool.queuedCancel",
+} as const
+
+function programChildren(part: ToolPart) {
+  if (part.tool !== "run_code" || part.state.status === "pending") return []
+  const group = part.state.metadata?.nestedCalls as { parent?: unknown; children?: unknown } | undefined
+  if (group?.parent !== part.callID || !Array.isArray(group.children)) return []
+  return group.children.slice(0, 64).flatMap((row) => {
+    if (!row || typeof row.callID !== "string" || !row.callID.startsWith(part.callID + ":rc") ||
+        typeof row.tool !== "string" || !/^[a-zA-Z0-9_.-]{1,80}$/.test(row.tool) ||
+        typeof row.state !== "string" || !Object.hasOwn(childLabels, row.state)) return []
+    const state = row.state as keyof typeof childLabels
+    return [{ tool: String(row.tool), state, label: t(childLabels[state]), checked: row.effect === "write-checked" }]
+  })
+}
+
 function statusLabel(status: ToolState["status"]) {
   switch (status) {
     case "pending":
@@ -617,6 +638,7 @@ function ToolFold(props: {
   )
 
   const state = () => props.part.state
+  const nested = createMemo(() => programChildren(props.part))
   const receipt = () => {
     const current = state()
     if (current.status !== "completed") return
@@ -712,6 +734,12 @@ function ToolFold(props: {
           <Show when={title()}>
             <span class="session-reader-tool-title">{title()}</span>
           </Show>
+          <Show when={nested().length}>
+            <span class="session-reader-tool-count" data-slot="nested-count"
+              aria-label={t("reader.tool.children") + " · " + t("reader.tool.completed")}>
+              {nested().filter((item) => item.state === "completed").length}/{nested().length}
+            </span>
+          </Show>
           <Show when={attachments().length > 0}>
             <span class="session-reader-tool-count">
               {t("reader.tool.attachments")}: {attachments().length}
@@ -764,6 +792,19 @@ function ToolFold(props: {
       </Show>
       <Show when={open()}>
         <div class="session-reader-fold-body">
+          <Show when={nested().length}>
+            <ol class="gui-v2-program-children" aria-label={t("reader.tool.children")}>
+              <For each={nested()}>
+                {(item, index) => (
+                  <li data-slot="nested-call" data-state={item.state}>
+                    <span>{index() + 1}</span>
+                    <code>{item.tool}</code>
+                    <span>{item.checked ? item.label + " · " + t("reader.tool.checked") : item.label}</span>
+                  </li>
+                )}
+              </For>
+            </ol>
+          </Show>
           <Show when={computer()}>
             {(detail) => (
               <ComputerHistory
