@@ -129,7 +129,11 @@ export interface Options {
   readonly timeout?: Duration.Input
 }
 
-type CommandOptions = Omit<Partial<Options>, "stdin"> & { readonly stdin?: string }
+type CommandOptions = Omit<Partial<Options>, "stdin"> & {
+  readonly stdin?: string
+  /** Automatic worktree checks need checkout's native line endings, but not its external filters. */
+  readonly isolateFilters?: boolean
+}
 
 export interface Interface {
   /** Use the caller's Git options unchanged. Checkout and status must agree on the repository's line endings. */
@@ -220,9 +224,66 @@ export const layer = Layer.effect(
       }),
     )
 
-    const run = (args: string[], opts: Options) => execute([...cfg, ...args], opts)
+    // Git resolves includes, conditional includes and all scopes for this worktree.
+    // Read names only (values can contain secrets). No persistent cache: config
+    // outside the repo can change without a workspace watcher notification.
+    const filters = Effect.fn("Git.filters")(function* (opts: Partial<Pick<Options, "cwd" | "env" | "timeout">>) {
+      const result = yield* execute(["config", "--includes", "--null", "--name-only", "--list"], {
+        cwd: opts.cwd,
+        env: opts.env,
+        timeout: opts.timeout,
+        maxOutputBytes: 1024 * 1024,
+      })
+      // GIT_CONFIG redirects only `git config`, not status/diff.
+      if (
+        result.exitCode !== 0 ||
+        result.truncated ||
+        result.stderr.length ||
+        (opts.env?.GIT_CONFIG ?? process.env.GIT_CONFIG) !== undefined
+      ) {
+        return yield* Effect.fail(new Error("Cannot inspect Git filters; refusing worktree read"))
+      }
+      const drivers = new Set<string>()
+      for (const key of nuls(result.text())) {
+        const name = /^filter\.(.*)\.(?:clean|smudge|process|required)$/s.exec(key)?.[1]
+        if (name === undefined) continue
+        if (!name || /[=\r\n\uFFFD]/.test(name))
+          return yield* Effect.fail(new Error("Cannot override Git filter name safely"))
+        drivers.add(name)
+      }
+      return Array.from(drivers).flatMap((name) =>
+        ["clean=", "smudge=", "process=", "required=false"].flatMap((setting) => ["-c", `filter.${name}.${setting}`]),
+      )
+    })
+
+    const run = Effect.fnUntraced(function* (args: string[], opts: Options) {
+      const index = args[0] === "--literal-pathspecs" ? 1 : 0
+      const op = args[index]
+      const worktree = op === "status" || op === "diff"
+      const history = op === "show" || op === "log"
+      if (!worktree && !history) return yield* execute([...cfg, ...args], opts)
+      // A nested repository has its own configuration, outside this probe.
+      return yield* execute(
+        [
+          ...cfg,
+          ...(history ? ["-c", "log.showSignature=false"] : []),
+          ...(worktree ? yield* filters(opts).pipe(Effect.orDie) : []),
+          ...args.slice(0, index + 1),
+          ...(worktree ? ["--ignore-submodules=dirty"] : []),
+          ...(op === "status" ? [] : ["--no-ext-diff", "--no-textconv"]),
+          ...args.slice(index + 1),
+        ],
+        opts,
+      )
+    })
     const command = Effect.fnUntraced(function* (args: string[], opts: CommandOptions = {}) {
-      const result = yield* execute(args, { ...opts, stdin: opts.stdin === undefined ? undefined : stdin(opts.stdin) })
+      const overrides = opts.isolateFilters ? filters(opts) : Effect.succeed([])
+      const result = yield* overrides.pipe(
+        Effect.flatMap((flags) =>
+          execute([...flags, ...args], { ...opts, stdin: opts.stdin === undefined ? undefined : stdin(opts.stdin) }),
+        ),
+        Effect.catch((err) => Effect.succeed(fail(err))),
+      )
       return {
         code: result.exitCode,
         text: result.text(),
@@ -233,11 +294,13 @@ export const layer = Layer.effect(
     })
 
     const text = Effect.fn("Git.text")(function* (args: string[], opts: Options) {
-      return (yield* run(args, opts)).text()
+      const result = yield* run(args, opts)
+      if (result.exitCode !== 0 || result.truncated) return yield* Effect.die(new Error("Git worktree read failed"))
+      return result.text()
     })
 
     const lines = Effect.fn("Git.lines")(function* (args: string[], opts: Options) {
-      return (yield* text(args, opts))
+      return (yield* run(args, opts)).text()
         .split(/\r?\n/)
         .map((item) => item.trim())
         .filter(Boolean)
@@ -307,7 +370,7 @@ export const layer = Layer.effect(
 
     const show = Effect.fn("Git.show")(function* (cwd: string, ref: string, file: string, prefix = "") {
       const target = prefix ? `${prefix}${file}` : file
-      const result = yield* run(["show", `${ref}:${target}`], { cwd })
+      const result = yield* run(["show", "--end-of-options", `${ref}:${target}`], { cwd })
       if (result.exitCode !== 0) return ""
       if (result.stdout.includes(0)) return ""
       return result.text()
@@ -323,7 +386,7 @@ export const layer = Layer.effect(
       maxBytes?: number,
     ) {
       const target = prefix ? `${prefix}${file}` : file
-      const result = yield* run(["show", `${ref}:${target}`], { cwd, maxOutputBytes: maxBytes })
+      const result = yield* run(["show", "--end-of-options", `${ref}:${target}`], { cwd, maxOutputBytes: maxBytes })
       if (result.exitCode !== 0) return { text: "", truncated: false }
       if (result.stdout.includes(0)) return { text: "", truncated: false }
       return { text: result.text(), truncated: result.truncated }
@@ -360,10 +423,10 @@ export const layer = Layer.effect(
           [
             "--literal-pathspecs",
             "diff",
-            "--no-ext-diff",
             "--no-renames",
             "--name-status",
             "-z",
+            "--end-of-options",
             ref,
             "--",
             file ?? ".",
@@ -386,10 +449,10 @@ export const layer = Layer.effect(
             "--literal-pathspecs",
             "diff",
             ...(options?.staged ? ["--cached"] : []),
-            "--no-ext-diff",
             "--no-renames",
             "--numstat",
             "-z",
+            "--end-of-options",
             ref,
             "--",
             options?.file ?? ".",
@@ -423,9 +486,9 @@ export const layer = Layer.effect(
           "diff",
           ...(options?.staged ? ["--cached"] : []),
           "--patch",
-          "--no-ext-diff",
           "--no-renames",
           `--unified=${options?.context ?? 3}`,
+          "--end-of-options",
           ref,
           "--",
           file,
@@ -441,9 +504,9 @@ export const layer = Layer.effect(
           "diff",
           ...(options?.staged ? ["--cached"] : []),
           "--patch",
-          "--no-ext-diff",
           "--no-renames",
           `--unified=${options?.context ?? 3}`,
+          "--end-of-options",
           ref,
           "--",
           ".",
@@ -463,7 +526,6 @@ export const layer = Layer.effect(
           "diff",
           "--no-index",
           "--patch",
-          "--no-ext-diff",
           "--no-renames",
           `--unified=${options?.context ?? 3}`,
           "--",
@@ -501,18 +563,27 @@ export const layer = Layer.effect(
 
       const result = yield* Effect.gen(function* () {
         // --empty 不依赖 HEAD，空仓也能建立基线；失败说明临时索引不可用，回退。
-        const tree = yield* run(["read-tree", "--empty"], { cwd, env })
+        const safe = [...cfg, "-c", "core.hooksPath=/dev/null", ...(yield* filters({ cwd, env }).pipe(Effect.orDie))]
+        const tree = yield* execute([...safe, "read-tree", "--empty"], { cwd, env })
         if (tree.exitCode !== 0) return
-        const added = yield* run(["--literal-pathspecs", "add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul"], {
-          cwd,
-          env,
-          stdin: stdin(input),
-        })
+        const added = yield* execute(
+          [...safe, "--literal-pathspecs", "add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul"],
+          { cwd, env, stdin: stdin(input) },
+        )
         if (added.exitCode !== 0) return
         // 临时索引里只有 add -N 登记的文件，diff 不再带 pathspec（git diff 不支持
         // --pathspec-from-file，路径多时 argv 又会超 Windows 上限）。
-        return yield* run(
-          ["diff", "--patch", "--no-ext-diff", "--no-renames", `--unified=${options?.context ?? 3}`],
+        return yield* execute(
+          [
+            ...safe,
+            "diff",
+            "--patch",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=dirty",
+            "--no-renames",
+            `--unified=${options?.context ?? 3}`,
+          ],
           { cwd, env, maxOutputBytes: options?.maxOutputBytes },
         )
       }).pipe(Effect.ensuring(cleanup))

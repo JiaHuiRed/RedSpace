@@ -6,6 +6,7 @@
 
 每组沿用第一份清单记录结果，其他链接定位具体机制和反例。版本号表示清单的来源，实测须注明实际提交和环境。
 
+- **ZCode 4.2 对照**　[取舍与验收清单](plans/2026-12-27-zcode-v4.2.md)从 TypeScript 附件、撤销完整性和自动 Git 读取开始。
 - **同行 V1.1**　[用 `--partner` 启用工作区搭档](notes/implemented/architecture/2026-12-25-workspace-partner-v1-1.md#现在怎样试) · [V1.2 沉淀：整理与恢复](notes/implemented/architecture/2026-12-26-workspace-partner-v1-2.md) · [初生实验手册](plans/2026-12-25-soul-birth.md) · [项目交接](../RedSpace.md) · [旧搭档交接](notes/proposed/architecture/2026-12-25-workspace-partner-v1.md#给旧搭档的交接) · [V1 离线原型](previews/workspace-partner-v1.html)。
 - **赤豆桌面版**　[0.5 至 1.0 路线与拆分方案](plans/2026-12-25-chidou-desktop-roadmap.md)说明自主行为、双人互动、小游戏和只读存档的边界。
 - **长会话缓存**　[请求完整性和前缀复用](plans/2026-12-22-long-session-prefix.md)记录读图、桌面授权、目标变化、大附件恢复和未命中统计的对照方法。

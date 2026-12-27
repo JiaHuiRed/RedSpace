@@ -11,6 +11,7 @@ import * as Log from "@redcode-ai/core/util/log"
 import * as Session from "./session"
 import { MessageV2 } from "./message-v2"
 import { markIslandRows } from "./branch"
+import * as FileRewind from "./file-rewind"
 import { SessionChanges } from "./changes"
 import * as ContextCompaction from "./context-compaction"
 import { SessionID, MessageID, PartID } from "./schema"
@@ -27,8 +28,8 @@ export const RevertInput = Schema.Struct({
 export type RevertInput = Schema.Schema.Type<typeof RevertInput>
 
 export interface Interface {
-  readonly revert: (input: RevertInput) => Effect.Effect<Session.Info, Session.BusyError>
-  readonly unrevert: (input: { sessionID: SessionID }) => Effect.Effect<Session.Info, Session.BusyError>
+  readonly revert: (input: RevertInput) => Effect.Effect<Session.Info, Session.BusyError | Snapshot.RestoreError>
+  readonly unrevert: (input: { sessionID: SessionID }) => Effect.Effect<Session.Info, Session.BusyError | Snapshot.RestoreError>
   readonly cleanup: (session: Session.Info) => Effect.Effect<void>
 }
 
@@ -45,6 +46,14 @@ export const layer = Layer.effect(
     const state = yield* SessionRunState.Service
     const sync = yield* SyncEvent.Service
 
+    const replay = Effect.fnUntraced(function* (rows: MessageV2.WithParts[], marker: NonNullable<Session.Info["revert"]>) {
+      const steps = yield* FileRewind.changes(snap, rows, marker)
+      if (!steps.length) return []
+      // A legacy marker may have been saved despite failing to capture the redo tree.
+      if (!marker.snapshot) return yield* Snapshot.incomplete()
+      return FileRewind.forward(steps, marker.snapshot)
+    })
+
     const revert = Effect.fn("SessionRevert.revert")(function* (input: RevertInput) {
       yield* state.assertNotBusy(input.sessionID)
       const all = yield* sessions.messages({ sessionID: input.sessionID }).pipe(Effect.orDie)
@@ -52,34 +61,26 @@ export const layer = Layer.effect(
       const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
 
       let rev: Session.Info["revert"]
-      const patches: Snapshot.Patch[] = []
       for (const msg of all) {
+        if (rev) break
         if (isUserTurn(msg.info, msg.parts)) lastUser = msg.info
         const remaining = []
         for (const part of msg.parts) {
-          if (rev) {
-            if (part.type === "patch") patches.push(part)
-            continue
+          if ((msg.info.id === input.messageID && !input.partID) || part.id === input.partID) {
+            const partID = remaining.some((item) => ["text", "tool"].includes(item.type)) ? input.partID : undefined
+            rev = { messageID: !partID && lastUser ? lastUser.id : msg.info.id, partID }
+            break
           }
-
-          if (!rev) {
-            if ((msg.info.id === input.messageID && !input.partID) || part.id === input.partID) {
-              const partID = remaining.some((item) => ["text", "tool"].includes(item.type)) ? input.partID : undefined
-              rev = {
-                messageID: !partID && lastUser ? lastUser.id : msg.info.id,
-                partID,
-              }
-            }
-            remaining.push(part)
-          }
+          remaining.push(part)
         }
       }
 
       if (!rev) return session
 
-      rev.snapshot = session.revert?.snapshot ?? (yield* snap.track())
-      if (session.revert?.snapshot) yield* snap.restore(session.revert.snapshot)
-      yield* snap.revert(patches)
+      const patches: Snapshot.RewindPatch[] = yield* FileRewind.changes(snap, all, rev)
+      if (session.revert) patches.push(...(yield* replay(all, session.revert)))
+      const current = yield* snap.revert(patches)
+      rev.snapshot = session.revert?.snapshot ?? current
       if (rev.snapshot) rev.diff = yield* snap.diff(rev.snapshot)
       // 260814 Red 范围改按 created 截断（ID 回绕后字典序失真）。all 按 created 升序、
       // revert 点消息必在其中，从它（含）截到末尾。
@@ -113,7 +114,9 @@ export const layer = Layer.effect(
       yield* state.assertNotBusy(input.sessionID)
       const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
       if (!session.revert) return session
-      if (session.revert.snapshot) yield* snap.restore(session.revert.snapshot)
+      const all = yield* sessions.messages({ sessionID: input.sessionID }).pipe(Effect.orDie)
+      const patches = yield* replay(all, session.revert)
+      if (patches.length) yield* snap.revert(patches)
       yield* sessions.clearRevert(input.sessionID)
       return yield* sessions.get(input.sessionID).pipe(Effect.orDie)
     })
@@ -128,7 +131,7 @@ export const layer = Layer.effect(
     // appendMessage 自然落为新分支——edit-resend/regenerate 由此从截断变为落分支。
     // 261114 Red Phase 3：弃岛同时写 islandSnapshot（rev.snapshot = revert 点击时刻
     // 的盘面，即该分支的文件末态）——切换器切回时据此做补丁级文件恢复
-    // （Snapshot.checkoutFiles）；无快照（snapshot 功能禁用）的岛切回时只切消息。
+    // 无快照（snapshot 功能禁用）的岛切回时只切消息。
     const detachBranch = (island: MessageV2.WithParts[], msgs: MessageV2.WithParts[], snapshot?: string) => {
       const root = island[0]!
       // 分叉点 = 岛首的时序前驱（物化会话的 user.parentID 恒等于时序前驱，统一取时序）
@@ -145,9 +148,9 @@ export const layer = Layer.effect(
       }
     }
 
-    const cleanup = Effect.fn("SessionRevert.cleanup")(function* (session: Session.Info) {
+    const cleanup = Effect.fn("SessionRevert.cleanup")(function* (sessionID: SessionID) {
+      const session = yield* sessions.get(sessionID).pipe(Effect.orDie)
       if (!session.revert) return
-      const sessionID = session.id
       const msgs = yield* sessions.messages({ sessionID }).pipe(Effect.orDie)
       const messageID = session.revert.messageID
       // 260814 Red 边界改 created 比较（ID 回绕后字典序失真）；目标不在列表时保守不删。
@@ -199,7 +202,13 @@ export const layer = Layer.effect(
       if (remove.length) SessionChanges.invalidateBranch(sessionID)
     })
 
-    return Service.of({ revert, unrevert, cleanup })
+    return Service.of({
+      revert: (input) => FileRewind.lock.withLock(input.sessionID)(revert(input)),
+      unrevert: (input) => FileRewind.lock.withLock(input.sessionID)(unrevert(input)),
+      cleanup: (session) => !session.revert && !FileRewind.lock.size()
+        ? Effect.void
+        : FileRewind.lock.withLock(session.id)(cleanup(session.id)),
+    })
   }),
 )
 

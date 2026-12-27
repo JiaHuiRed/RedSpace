@@ -266,6 +266,7 @@ export type PatchPart = {
   type: "patch"
   hash: string
   files: Array<string>
+  ignoredHash?: string
 }
 
 export type SnapshotPart = {

@@ -1267,14 +1267,13 @@ export const layer = Layer.effect(
             yield* session.updateMessage(ctx.assistantMessage)
             if (ctx.snapshot) {
               const patch = stepSnapshot?.patch
-              if (patch && patch.files.length) {
+              if (patch && (patch.files.length || patch.ignoredHash)) {
                 yield* session.updatePart({
                   id: PartID.ascending(),
                   messageID: ctx.assistantMessage.id,
                   sessionID: ctx.sessionID,
                   type: "patch",
-                  hash: patch.hash,
-                  files: patch.files,
+                  ...patch,
                 })
               }
               ctx.snapshot = undefined
@@ -1483,21 +1482,6 @@ export const layer = Layer.effect(
 
       const cleanup = Effect.fn("SessionProcessor.cleanup")(function* () {
         const cleanupStartedAt = compactionTiming ? performance.now() : undefined
-        if (ctx.snapshot) {
-          const patch = yield* snapshot.patch(ctx.snapshot)
-          if (patch.files.length) {
-            yield* session.updatePart({
-              id: PartID.ascending(),
-              messageID: ctx.assistantMessage.id,
-              sessionID: ctx.sessionID,
-              type: "patch",
-              hash: patch.hash,
-              files: patch.files,
-            })
-          }
-          ctx.snapshot = undefined
-        }
-
         if (ctx.currentText) {
           if (ctx.leakPending) {
             ctx.currentText.text += ctx.leakPending
@@ -1533,6 +1517,20 @@ export const layer = Layer.effect(
 
         const interruptedText = "Tool execution was interrupted before it settled; the operation may have taken effect"
         const interrupted = Object.keys(ctx.toolcalls).filter((id) => !ctx.toolcalls[id].sealed)
+        // A timeout waiting for a tool is not proof that it stopped writing.
+        // Only settled steps can supply a replayable end tree, without billing a second finish.
+        if (ctx.snapshot) {
+          const { patch, hash } = yield* snapshot.finish(ctx.snapshot)
+          const ids = { messageID: ctx.assistantMessage.id, sessionID: ctx.sessionID }
+          const unsettled = interrupted.some((id) => !input.batch?.notStarted(id))
+          if (hash && !unsettled && (ctx.toolsStarted || hash !== ctx.snapshot)) {
+            yield* session.updatePart({ ...ids, id: PartID.ascending(), type: "snapshot", snapshot: hash })
+          }
+          if (patch && (patch.files.length || patch.ignoredHash)) {
+            yield* session.updatePart({ ...ids, id: PartID.ascending(), type: "patch", ...patch })
+          }
+          ctx.snapshot = undefined
+        }
         if (interrupted.length > 0) {
           // 261108 Red 审计 RC-P2-05：预算单位是「连续中断的 step」，不是工具调用数。
           // 此前每个 part 各查一次库、边写边累加，同一步六个并行中断会一路涨到 6，

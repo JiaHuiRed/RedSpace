@@ -7,11 +7,8 @@
 // 分页/流/压缩扫描零改动继续正确。写序以「崩溃后视图退化不腐化」为准：先 detach
 // 后 undetach，中途崩溃最多看到分叉点截断的短链，不出现双链并现。
 //
-// 文件恢复（note「只恢复消息对应的 patch，不做 git 级工作区回滚」）：切走前
-// snap.track() 当前盘面写进即将弃岛的后缀首行（islandSnapshot，内部簿记同 detached）；
-// 切回时先 snap.revert(当前后缀 patches) 退回分叉点，再把目标岛 patch 涉及的文件
-// checkout 到岛末态 tree（Snapshot.checkoutFiles，补丁级）。存量岛（2d 时代，无
-// islandSnapshot）只切消息不动文件。
+// 文件恢复：把当前后缀的撤销与目标岛的恢复合并预检，切走前的盘面随弃岛保存。
+// 存量岛（2d 时代，无 islandSnapshot）只切消息不动文件。
 
 import { Effect, Layer, Context, Schema } from "effect"
 import { inArray, and, eq, sql } from "drizzle-orm"
@@ -25,6 +22,7 @@ import { SessionChanges } from "./changes"
 import * as ContextCompaction from "./context-compaction"
 import * as SessionOutline from "./outline"
 import { Snapshot } from "../snapshot"
+import * as FileRewind from "./file-rewind"
 import { SessionRunState } from "./run-state"
 import { Bus } from "../bus"
 import { SyncEvent } from "../sync"
@@ -108,7 +106,7 @@ export interface Interface {
   readonly select: (input: {
     sessionID: SessionID
     messageID: MessageID
-  }) => Effect.Effect<Session.Info, Session.BusyError | RevertPending | InvalidBranch | NotFoundError>
+  }) => Effect.Effect<Session.Info, Session.BusyError | RevertPending | InvalidBranch | NotFoundError | Snapshot.RestoreError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@redcode/SessionBranch") {}
@@ -223,26 +221,16 @@ export const layer = Layer.effect(
       // 岛内链（目标版本 + 它身后随岛保留的行）
       const island = islandChain(rows, input.messageID)
 
-      // 文件恢复：先记当前盘面（即将弃岛后缀的末态），再退 suffix patches 回分叉点，
-      // 最后把岛 patch 涉及的文件 checkout 到岛末态。存量岛无 islandSnapshot → 只切
-      // 消息不动文件，log 说明（note 的保守语义）。
-      const snapHash = yield* snap.track()
-      const suffixPatches = suffix.flatMap((row) => row.parts.filter((part) => part.type === "patch"))
-      const islandFiles = [
-        ...new Set(
-          island.flatMap((row) =>
-            row.parts.flatMap((part) => (part.type === "patch" ? part.files : [])),
-          ),
-        ),
-      ]
-      if (target.islandSnapshot !== undefined) {
-        if (suffixPatches.length) yield* snap.revert(suffixPatches)
-        if (islandFiles.length) yield* snap.checkoutFiles(target.islandSnapshot, islandFiles)
-      } else if (suffixPatches.length || islandFiles.length) {
+      const snapHash = target.islandSnapshot !== undefined
+        ? yield* snap.revert([
+            ...FileRewind.forward(yield* FileRewind.changes(snap, island), target.islandSnapshot),
+            ...(yield* FileRewind.changes(snap, suffix)),
+          ])
+        : yield* snap.track()
+      if (target.islandSnapshot === undefined && [...suffix, ...island].some((row) => row.parts.some((p) => p.type === "patch"))) {
         log.info("island has no snapshot, switching messages only", {
           sessionID: input.sessionID,
           messageID: input.messageID,
-          files: islandFiles.length,
         })
       }
 
@@ -291,7 +279,10 @@ export const layer = Layer.effect(
       return yield* sessions.get(input.sessionID).pipe(Effect.orDie)
     })
 
-    return Service.of({ versions, select })
+    return Service.of({
+      versions,
+      select: (input) => FileRewind.lock.withLock(input.sessionID)(select(input)),
+    })
   }),
 )
 

@@ -13,10 +13,14 @@ import { Config } from "@/config/config"
 import { Global } from "@redcode-ai/core/global"
 import * as Log from "@redcode-ai/core/util/log"
 import { batchReader, MAX_DIFF_CHARS } from "./batch"
+import { applyRewind, ignoredHash, RestoreError, type RewindPatch } from "./rewind"
+export { RestoreError, type RewindPatch }
+export { incomplete } from "./rewind"
 
 export const Patch = Schema.Struct({
   hash: Schema.String,
   files: Schema.mutable(Schema.Array(Schema.String)),
+  ignoredHash: Schema.optional(Schema.String),
 })
 export type Patch = typeof Patch.Type
 
@@ -50,24 +54,19 @@ const limit = 2 * 1024 * 1024
 const core = ["-c", "core.longpaths=true", "-c", "core.symlinks=true"]
 const cfg = ["-c", "core.autocrlf=false", ...core]
 const quote = [...cfg, "-c", "core.quotepath=false"]
-const literal = [...core, "--literal-pathspecs"]
 const gitPath = (file: string) => path.sep === "\\" ? file.replaceAll("\\", "/") : file
 
 type State = Omit<Interface, "init">
 
 export interface Interface {
   readonly init: () => Effect.Effect<void>
+  readonly enabled: () => Effect.Effect<boolean>
   readonly cleanup: () => Effect.Effect<void>
   readonly track: () => Effect.Effect<string | undefined>
   readonly patch: (hash: string) => Effect.Effect<Patch>
   /** step-finish 专用：一次 add() 同时出完成快照与相对 from 的补丁。见实现处的说明。 */
   readonly finish: (from: string | undefined) => Effect.Effect<{ hash: string | undefined; patch: Patch | undefined }>
-  readonly restore: (snapshot: string) => Effect.Effect<void>
-  readonly revert: (patches: Patch[]) => Effect.Effect<void>
-  // 261114 Red 消息树分支 Phase 3(切换器):补丁级正向恢复——把指定文件从目标
-  // tree 取回。与 revert(patches,逆向)相对;不做全树 restore,工作区里用户
-  // 改过的其他文件不受影响。
-  readonly checkoutFiles: (hash: string, files: string[]) => Effect.Effect<void>
+  readonly revert: (patches: RewindPatch[]) => Effect.Effect<string | undefined, RestoreError>
   readonly diff: (hash: string) => Effect.Effect<string>
   readonly diffFull: (from: string, to: string) => Effect.Effect<FileDiff[], DiffError>
 }
@@ -84,7 +83,7 @@ export const layer: Layer.Layer<
     Effect.gen(function* () {
       const fs = yield* AppFileSystem.Service
       const appProcess = yield* AppProcess.Service
-      const { command: git } = yield* Git.Service
+      const { command } = yield* Git.Service
       const config = yield* Config.Service
       const { withLock } = createKeyedLock<string>()
 
@@ -99,13 +98,29 @@ export const layer: Layer.Layer<
 
           const args = (cmd: string[]) => ["--git-dir", state.gitdir, "--work-tree", state.worktree, ...cmd]
 
+          // --git-dir alone does not override an inherited GIT_INDEX_FILE.
+          // Use the same private index and filter-free config on capture and restore.
+          const git: Git.Interface["command"] = (args, options) =>
+            command(args, {
+              ...options,
+              env: {
+                ...options?.env,
+                GIT_INDEX_FILE: path.join(state.gitdir, "index"),
+                // Git for Windows accepts /dev/null but rejects Node's \\.\nul.
+                GIT_CONFIG_GLOBAL: "/dev/null",
+                GIT_CONFIG_NOSYSTEM: "1",
+                GIT_CONFIG_COUNT: "0",
+                GIT_CONFIG_PARAMETERS: "",
+              },
+            })
+
           const feed = (list: string[]) => list.join("\0") + "\0"
           // 260624 Red 上游 bugfix: pathspec-from-file 场景加 :(top,literal) 前缀，子目录下路径相对 worktree root 解析
           const feedPathspec = (list: string[]) => list.map((p) => ":(top,literal)" + p).join("\0") + "\0"
 
           const ignore = Effect.fnUntraced(function* (files: string[]) {
             if (!files.length) return new Set<string>()
-            const check = yield* git(
+            const check = yield* command(
               [
                 ...quote,
                 "--git-dir",
@@ -205,7 +220,7 @@ export const layer: Layer.Layer<
           })
 
           const excludes = Effect.fnUntraced(function* () {
-            const result = yield* git(["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], {
+            const result = yield* command(["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], {
               cwd: state.worktree,
             })
             const file = result.text.trim()
@@ -232,6 +247,12 @@ export const layer: Layer.Layer<
             const exclude = yield* excludes()
             const source = exclude ? (yield* read(exclude)).trimEnd() : ""
             yield* sync(source)
+            // .gitattributes can otherwise normalize CRLF or re-encode a file
+            // even with autocrlf disabled. This file belongs to the private index.
+            const attributes = path.join(state.gitdir, "info", "attributes")
+            if (!(yield* exists(attributes))) {
+              yield* fs.writeFileString(attributes, "* -text -filter -ident -working-tree-encoding !eol\n").pipe(Effect.orDie)
+            }
             const [diff, other] = yield* Effect.all(
               [
                 git([...quote, ...args(["diff-files", "--name-only", "-z", "--", "."])], {
@@ -243,7 +264,7 @@ export const layer: Layer.Layer<
               ],
               { concurrency: 2 },
             )
-            if (diff.code !== 0 || other.code !== 0) {
+            if (diff.code !== 0 || other.code !== 0 || diff.truncated || other.truncated) {
               log.warn("failed to list snapshot files", {
                 diffCode: diff.code,
                 diffStderr: diff.stderr,
@@ -337,10 +358,10 @@ export const layer: Layer.Layer<
           const diffCached = Effect.fnUntraced(function* (hash: string) {
             // 按原路径回滚需要同时记录重命名前后的文件，且不能裁掉文件名里的空白。
             const result = yield* git(
-              [...cfg, ...args(["diff", "--cached", "--no-ext-diff", "--no-renames", "--name-only", "-z", hash, "--", "."])],
+              [...cfg, ...args(["diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", hash, "--", "."])],
               { cwd: state.directory },
             )
-            if (result.code !== 0) {
+            if (result.code !== 0 || result.truncated) {
               log.warn("failed to get diff", { hash, exitCode: result.code })
               return { hash, files: [] as string[] }
             }
@@ -351,6 +372,7 @@ export const layer: Layer.Layer<
 
             return {
               hash,
+              ...(ignored.size ? { ignoredHash: ignoredHash([...ignored]) } : {}),
               files: files
                 .filter((item) => !ignored.has(item))
                 .map((x) => gitPath(path.join(state.worktree, x))),
@@ -384,8 +406,7 @@ export const layer: Layer.Layer<
            * 合进同一个 locked 块还顺带堵一个隐患：原先两次调用之间锁是放开的，中间若有别的
            * fiber 动了索引，patch 算的就不是刚 write-tree 出来的那棵树。
            *
-           * ⚠️ `patch()` 保留自己的 `add()` 不能删 —— `cleanup()`（流中断/出错的收尾路径）
-           * 直接调它，前面没有 track。
+           * 中断收尾同样需要结束 tree，以便撤销前核对实际盘面。
            */
           const finish = Effect.fnUntraced(function* (from: string | undefined) {
             if (!(yield* enabled())) return { hash: undefined, patch: undefined }
@@ -419,169 +440,15 @@ export const layer: Layer.Layer<
             return out ?? { hash, files: [] as string[] }
           })
 
-          const restore = Effect.fnUntraced(function* (snapshot: string) {
+          const revert = Effect.fnUntraced(function* (patches: RewindPatch[]) {
+            if (!patches.some((p) => p.files.length || p.expected !== undefined)) return yield* track()
+            if (!(yield* enabled())) return yield* new RestoreError({ message: "File snapshots are disabled." })
             return yield* locked(
               Effect.gen(function* () {
-                log.info("restore", { commit: snapshot })
-                const result = yield* git([...core, ...args(["read-tree", snapshot])], { cwd: state.worktree })
-                if (result.code === 0) {
-                  const checkout = yield* git([...core, ...args(["checkout-index", "-a", "-f"])], {
-                    cwd: state.worktree,
-                  })
-                  if (checkout.code === 0) return
-                  log.error("failed to restore snapshot", {
-                    snapshot,
-                    exitCode: checkout.code,
-                    stderr: checkout.stderr,
-                  })
-                  return
-                }
-                log.error("failed to restore snapshot", {
-                  snapshot,
-                  exitCode: result.code,
-                  stderr: result.stderr,
-                })
-              }),
-            )
-          })
-
-          // 只按工作树内的字面路径恢复。多轮修改同一文件时，最早的快照优先。
-          const restoreOps = (patches: Patch[]) => {
-            const ops = new Map<string, { hash: string; file: string; rel: string }>()
-            for (const { hash, files } of patches) {
-              for (const file of files) {
-                const rel = gitPath(path.relative(state.worktree, file))
-                if (!rel || path.isAbsolute(rel) || rel === ".." || rel.startsWith("../") || ops.has(rel)) continue
-                ops.set(rel, { hash, file, rel })
-              }
-            }
-            return [...ops.values()]
-          }
-
-          // 父目录在快照后可能被换成链接。只核实父目录，末段若是链接仍可安全删除链接本身。
-          const remove = Effect.fnUntraced(
-            function* (rel: string) {
-              const root = yield* fs.realPath(state.worktree)
-              const file = path.join(root, rel)
-              const parent = path.dirname(file)
-              if (parent !== root && path.relative(parent, yield* fs.realPath(parent))) {
-                log.warn("snapshot parent changed, keeping file", { file })
-                return
-              }
-              yield* fs.remove(file)
-            },
-            Effect.catch(() => Effect.void),
-          )
-
-          const single = Effect.fnUntraced(function* (op: ReturnType<typeof restoreOps>[number]) {
-            const result = yield* git([...literal, ...args(["checkout", op.hash, "--", op.rel])], {
-              cwd: state.worktree,
-            })
-            if (result.code === 0) return
-            const tree = yield* git([...literal, ...args(["ls-tree", "--name-only", "-z", op.hash, "--", op.rel])], {
-              cwd: state.worktree,
-            })
-            // 快照已被清理、读取超时和 checkout 出错都不能证明文件原先不存在。
-            if (tree.code !== 0 || tree.text) {
-              log.warn("snapshot checkout failed, keeping file", { file: op.file, hash: op.hash })
-              return
-            }
-            yield* remove(op.rel)
-          })
-
-          const revert = Effect.fnUntraced(function* (patches: Patch[]) {
-            return yield* locked(
-              Effect.gen(function* () {
-                const ops = restoreOps(patches)
-                const clash = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
-
-                for (let i = 0; i < ops.length;) {
-                  const first = ops[i]!
-                  const run = [first]
-                  let j = i + 1
-                  // Only batch adjacent files when their paths cannot affect each other.
-                  while (j < ops.length && run.length < 100) {
-                    const next = ops[j]!
-                    if (next.hash !== first.hash) break
-                    if (run.some((item) => clash(item.rel, next.rel))) break
-                    run.push(next)
-                    j += 1
-                  }
-
-                  if (run.length === 1) {
-                    yield* single(first)
-                    i = j
-                    continue
-                  }
-
-                  const tree = yield* git(
-                    [...literal, ...args(["ls-tree", "--name-only", "-z", first.hash, "--", ...run.map((item) => item.rel)])],
-                    {
-                      cwd: state.worktree,
-                    },
-                  )
-
-                  if (tree.code !== 0) {
-                    log.info("batched ls-tree failed, falling back to single-file revert", {
-                      hash: first.hash,
-                      files: run.length,
-                    })
-                    for (const op of run) {
-                      yield* single(op)
-                    }
-                    i = j
-                    continue
-                  }
-
-                  const have = new Set(tree.text.split("\0").filter(Boolean))
-                  const list = run.filter((item) => have.has(item.rel))
-                  if (list.length) {
-                    log.info("reverting", { hash: first.hash, files: list.length })
-                    const result = yield* git(
-                      [...literal, ...args(["checkout", first.hash, "--", ...list.map((item) => item.rel)])],
-                      {
-                        cwd: state.worktree,
-                      },
-                    )
-                    if (result.code !== 0) {
-                      log.info("batched checkout failed, falling back to single-file revert", {
-                        hash: first.hash,
-                        files: list.length,
-                      })
-                      for (const op of run) {
-                        yield* single(op)
-                      }
-                      i = j
-                      continue
-                    }
-                  }
-
-                  for (const op of run) {
-                    if (have.has(op.rel)) continue
-                    yield* remove(op.rel)
-                  }
-
-                  i = j
-                }
-              }),
-            )
-          })
-
-          // 261114 Red 消息树分支 Phase 3(切换器):补丁级正向恢复。revert(patches)
-          //   是逆向(取「改动前」tree 的版本覆盖回来),这里正向:把指定文件 checkout
-          //   到目标分支的末态 tree。只动给定文件,不做全树 restore——工作区里用户
-          //   改过的其他文件不受影响(note「只恢复消息对应的 patch,不做 git 级回滚」)。
-          const checkoutFiles = Effect.fnUntraced(function* (hash: string, files: string[]) {
-            const ops = restoreOps([{ hash, files }])
-            if (!ops.length) return
-            return yield* locked(
-              Effect.gen(function* () {
-                const result = yield* git([...literal, ...args(["checkout", hash, "--", ...ops.map((op) => op.rel)])], {
-                  cwd: state.worktree,
-                })
-                if (result.code === 0) return
-                // 任一文件不存在会让整次 checkout 失败，逐个核实后再处理。
-                for (const op of ops) yield* single(op)
+                const current = (yield* indexAvailable("revert")) && (yield* add()) && (yield* writeTree())
+                if (!current) return yield* new RestoreError({ message: "Cannot save the current worktree before restoring." })
+                yield* applyRewind(git, state, current, patches)
+                return current
               }),
             )
           })
@@ -590,7 +457,7 @@ export const layer: Layer.Layer<
             return yield* locked(
               Effect.gen(function* () {
                 yield* add()
-                const result = yield* git([...quote, ...args(["diff", "--cached", "--no-ext-diff", hash, "--", "."])], {
+                const result = yield* git([...quote, ...args(["diff", "--cached", "--no-ext-diff", "--no-textconv", hash, "--", "."])], {
                   cwd: state.worktree,
                 })
                 if (result.code !== 0) {
@@ -698,7 +565,7 @@ export const layer: Layer.Layer<
                 const status = new Map<string, "added" | "deleted" | "modified">()
 
                 const statuses = yield* git(
-                  [...cfg, ...args(["diff", "--no-ext-diff", "--name-status", "--no-renames", "-z", from, to, "--", "."])],
+                  [...cfg, ...args(["diff", "--no-ext-diff", "--no-textconv", "--name-status", "--no-renames", "-z", from, to, "--", "."])],
                   { cwd: state.directory },
                 )
                 if (statuses.code !== 0) {
@@ -721,7 +588,7 @@ export const layer: Layer.Layer<
                 }
 
                 const numstat = yield* git(
-                  [...cfg, ...args(["diff", "--no-ext-diff", "--no-renames", "--numstat", "-z", from, to, "--", "."])],
+                  [...cfg, ...args(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", from, to, "--", "."])],
                   {
                     cwd: state.directory,
                   },
@@ -810,13 +677,16 @@ export const layer: Layer.Layer<
             Effect.forkScoped,
           )
 
-          return { cleanup, track, patch, finish, restore, revert, checkoutFiles, diff, diffFull }
+          return { enabled, cleanup, track, patch, finish, revert, diff, diffFull }
         }),
       )
 
       return Service.of({
         init: Effect.fn("Snapshot.init")(function* () {
           yield* InstanceState.get(state)
+        }),
+        enabled: Effect.fn("Snapshot.enabled")(function* () {
+          return yield* InstanceState.useEffect(state, (s) => s.enabled())
         }),
         cleanup: Effect.fn("Snapshot.cleanup")(function* () {
           return yield* InstanceState.useEffect(state, (s) => s.cleanup())
@@ -830,14 +700,8 @@ export const layer: Layer.Layer<
         finish: Effect.fn("Snapshot.finish")(function* (from: string | undefined) {
           return yield* InstanceState.useEffect(state, (s) => s.finish(from))
         }),
-        restore: Effect.fn("Snapshot.restore")(function* (snapshot: string) {
-          return yield* InstanceState.useEffect(state, (s) => s.restore(snapshot))
-        }),
-        revert: Effect.fn("Snapshot.revert")(function* (patches: Patch[]) {
+        revert: Effect.fn("Snapshot.revert")(function* (patches: RewindPatch[]) {
           return yield* InstanceState.useEffect(state, (s) => s.revert(patches))
-        }),
-        checkoutFiles: Effect.fn("Snapshot.checkoutFiles")(function* (hash: string, files: string[]) {
-          return yield* InstanceState.useEffect(state, (s) => s.checkoutFiles(hash, files))
         }),
         diff: Effect.fn("Snapshot.diff")(function* (hash: string) {
           return yield* InstanceState.useEffect(state, (s) => s.diff(hash))

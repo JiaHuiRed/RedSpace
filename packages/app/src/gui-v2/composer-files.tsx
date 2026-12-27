@@ -400,7 +400,9 @@ export function createComposerFiles(options: ComposerFilesOptions) {
     if (!document && isArchiveFile(file)) return "unsupported"
     const media = mediaReferenceKind(file.name)
     if (media && !localMedia()) return "media"
-    if (!media && /^(audio|video)\//i.test(file.type)) return "unsupported"
+    // Windows 可能把 TypeScript 标为 MPEG-TS。仍交给 attachmentMime 验内容，不凭后缀认定是源码。
+    const ambiguousTS = /^video\/mp2t(?:;|$)/i.test(file.type) && /\.[cm]?ts$/i.test(file.name)
+    if (!media && !ambiguousTS && /^(audio|video)\//i.test(file.type)) return "unsupported"
     const reference = document ? DOCUMENT_REFERENCE_MIME : media ? MEDIA_REFERENCE_MIME : undefined
     let selected: string | undefined
     if (media) {

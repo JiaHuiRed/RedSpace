@@ -402,13 +402,7 @@ ContextCompaction.invalidate(suffix) → 标记 suffix detached → 逐行 Remov
 岛链 → 直接 applyUsage +1 补记 → bus.publish(BranchesSwitched)。中途崩溃最多
 看到分叉点截断的短链,不出现双链并现。
 
-**文件恢复 = track → revert → checkoutFiles 三步。** 岛分支末态 tree 在 cleanup
-分岛时写入岛首行 `islandSnapshot`(rev.snapshot 此刻还活着);切走时 snap.track()
-当前盘面写进后缀首行;切回时先 snap.revert(当前后缀 patches)退回分叉点,再把岛
-patch 涉及的文件 checkout 到岛末态 tree——新增 `Snapshot.checkoutFiles(hash,
-files)` 补丁级正向恢复(批量 checkout,失败逐文件、不在末态 tree 的删除),**不做
-全树 restore**,工作区里用户改过的其他文件不受影响。存量岛(2d 时代无快照)只切
-消息不动文件,log 说明。
+**文件恢复**：当前后缀与目标岛合并为一次按路径恢复。`islandSnapshot` 保存切走前的盘面。没有这项记录的存量岛沿用只切消息、不动文件的语义。撤销、恢复与版本切换共用下文的[完整性检查](#文件恢复的完整性)。
 
 **事件:BranchesSwitched 走 BusEvent,不走 SyncEvent。** 先注册成了 SyncEvent,
 随即发现 SyncEvent 的 non-projecting 路径在 process() 直接 return——不落库也不
@@ -421,6 +415,17 @@ NON_PROJECTING 豁免撤回)。payload 只有 sessionID:切换是「一批行可
 语义先回冲旧行用量(previous -1 + next +1),对已回冲过的岛行会把账冲错;补记直接
 在 branch.ts 调 applyUsage(+1)(从 projectors.ts 导出 usage/applyUsage),回冲(-1)
 仍走 Removed 投影器单一路径。用量用例往返验证 1 → 0 → 1 → 0。
+
+#### 文件恢复的完整性
+
+原先撤销 A、B 时，A 已改回、B 的树丢失仍会推进会话边界。逐条恢复还会先把整棵树写回，覆盖用户在无关文件上的修改。现在先验证整段，再写最终需要变化的路径，不在磁盘上逐轮回放中间状态。
+
+- [生成步骤](../../../../packages/redspace/src/session/processor.ts)通过同一次 `finish` 取得末态和路径。流中断时先等工具结算，使用 `snapshot` 部件保存末态，不伪造第二次用量。未结算的调用不能证明写入已结束；明确标记 `notStarted` 的排队取消除外。缺末态的旧补丁不猜测当前内容。
+- [会话层](../../../../packages/redspace/src/session/file-rewind.ts)按消息配对起点、终点和补丁。移动回滚边界时，先在内存推演原后缀正向恢复，再逆向应用新后缀；切版本时顺序相反。同一进程按会话串行处理，锁覆盖读取当前版本、恢复文件和提交消息选择，避免两次选择从同一旧分支出发。
+- [快照层](../../../../packages/redspace/src/snapshot/rewind.ts)在私有索引锁内保存当前树，对比每步树差和登记路径，校验连续版本、对象可读性及工作树实际字节。新忽略项会从私有索引移除，但不进可恢复路径；可选 `ignoredHash` 只记当时省略的路径集合指纹，不用当前忽略规则替缺失的补丁作证。私有索引禁用全局过滤器和换行转换。目录替换遇到未登记子项或父路径链接时拒绝。
+- 写入后复核。中途失败时只补偿仍与本次写入一致的文件，避免覆盖第三种内容。无法确认已恢复则明确提示检查工作区。HTTP 通过 `InvalidRequestError` 区分 `snapshot`、`snapshot-partial` 与会话忙；失败不更新回滚标记、分支或草稿。
+
+**边界**：Git 树证明的是快照范围内的变化，不是每一笔写入的作者。未纳入快照的路径不参与恢复。外部写入者不受本进程锁约束，文件系统与会话库也不是一个事务；不能承诺断电或外部进程同时改写时的原子性。[复现与回归](../../../plans/2026-12-27-zcode-v4.2.md#p0-验收记录)。
 
 **HTTP**:`GET /session/:id/message-versions` + `POST /session/:id/message/:id/
 select`(OpenAPI description 写明拒绝条件与文件恢复语义)。错误映射:InvalidBranch

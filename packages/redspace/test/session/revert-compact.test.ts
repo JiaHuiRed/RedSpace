@@ -10,7 +10,7 @@ import { Snapshot } from "../../src/snapshot"
 import * as Log from "@redcode-ai/core/util/log"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
-import { provideTmpdirInstance } from "../fixture/fixture"
+import { provideInstance, provideTmpdirInstance, reloadTestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
 void Log.init({ print: false })
@@ -97,6 +97,119 @@ const tokens = {
 }
 
 describe("revert + compact workflow", () => {
+  it.live(
+    "an interrupted checkpoint survives reload and a queued tool that never ran",
+    provideTmpdirInstance(
+      (dir) => Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const snapshot = yield* Snapshot.Service
+        const revert = yield* SessionRevert.Service
+        const sessionID = (yield* sessions.create({})).id
+        const turn = yield* user(sessionID)
+        yield* text(sessionID, turn.id, "create a file")
+        const messageID = (yield* assistant(sessionID, turn.id, dir)).id
+        const ids = { sessionID, messageID }
+        const file = path.join(dir, "created.txt")
+        const before = yield* snapshot.track()
+        yield* sessions.updatePart({ ...ids, id: PartID.ascending(), type: "step-start", snapshot: before })
+        yield* write(file, "settled")
+        const { hash, patch } = yield* snapshot.finish(before)
+        if (!patch || !hash) throw new Error("missing end snapshot")
+        yield* sessions.updatePart({ ...ids, id: PartID.ascending(), type: "snapshot", snapshot: hash })
+        yield* sessions.updatePart({ ...ids, id: PartID.ascending(), type: "patch", ...patch })
+        yield* sessions.updatePart({ ...ids, id: PartID.ascending(), type: "step-start", snapshot: hash })
+        yield* sessions.updatePart({
+          ...ids, id: PartID.ascending(), type: "tool", tool: "bash", callID: "queued",
+          state: {
+            status: "error", input: {}, time: { start: 0, end: 1 }, error: "cancelled",
+            metadata: { interrupted: true, notStarted: true },
+          },
+        })
+        yield* Effect.promise(() => reloadTestInstance({ directory: dir }))
+        yield* Effect.gen(function* () {
+          yield* revert.revert({ sessionID, messageID: turn.id })
+          expect(yield* Effect.promise(() => Bun.file(file).exists())).toBe(false)
+          yield* revert.unrevert({ sessionID })
+          expect(yield* read(file)).toBe("settled")
+        }).pipe(provideInstance(dir))
+      }),
+      { git: true },
+    ),
+  )
+
+  it.live(
+    "a rewind checks the whole change before touching files, including after a manual edit or a lost patch",
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const sessions = yield* Session.Service
+          const revert = yield* SessionRevert.Service
+          const snapshot = yield* Snapshot.Service
+          const sessionID = (yield* sessions.create({})).id
+          const question = yield* user(sessionID)
+          yield* text(sessionID, question.id, "change two files")
+          const messageID = (yield* assistant(sessionID, question.id, dir)).id
+          const a = path.join(dir, "a.txt")
+          const b = path.join(dir, "b.txt")
+          const other = path.join(dir, "other.txt")
+          yield* write(a, "original")
+          yield* write(other, "unrelated")
+          const before = yield* snapshot.track()
+          if (!before) throw new Error("missing snapshot")
+          yield* write(a, "updated")
+          yield* write(b, "created")
+          const after = yield* snapshot.track()
+          const part = { sessionID, messageID }
+          yield* sessions.updatePart({ ...part, id: PartID.ascending(), type: "step-start", snapshot: before })
+          yield* tool(sessionID, messageID)
+          const undo = revert.revert({ sessionID, messageID: question.id })
+          // An interruption after the write, before its end tree is persisted.
+          expect((yield* Effect.flip(undo))._tag).toBe("SnapshotRestoreError")
+          expect((yield* sessions.get(sessionID)).revert).toBeUndefined()
+          yield* sessions.updatePart({
+            ...part, id: PartID.ascending(), type: "step-finish", snapshot: after, tokens, cost: 0, reason: "stop",
+          })
+          const patch = { ...part, id: PartID.ascending(), type: "patch" as const, hash: before }
+          yield* sessions.updatePart({ ...patch, files: [a] })
+          expect((yield* Effect.flip(undo))._tag).toBe("SnapshotRestoreError")
+          expect(yield* read(a)).toBe("updated")
+          expect((yield* sessions.get(sessionID)).revert).toBeUndefined()
+
+          yield* sessions.updatePart({ ...patch, files: [a, b] })
+          yield* write(b, "external")
+          expect((yield* Effect.flip(undo))._tag).toBe("SnapshotRestoreError")
+          expect(yield* read(a)).toBe("updated")
+          expect(yield* read(b)).toBe("external")
+          expect((yield* sessions.get(sessionID)).revert).toBeUndefined()
+
+          yield* write(b, "created")
+          yield* undo
+          expect(yield* read(a)).toBe("original")
+          expect(yield* Effect.promise(() => Bun.file(b).exists())).toBe(false)
+          yield* write(other, "new unrelated edit")
+          yield* write(b, "external recreation")
+          expect((yield* Effect.flip(revert.unrevert({ sessionID })))._tag).toBe("SnapshotRestoreError")
+          expect((yield* sessions.get(sessionID)).revert?.messageID).toBe(question.id)
+          expect(yield* read(b)).toBe("external recreation")
+          expect(yield* read(a)).toBe("original")
+          yield* Effect.promise(() => fs.unlink(b))
+          // Older sessions could save the marker even if capturing the redo tree failed.
+          const saved = yield* sessions.get(sessionID)
+          const summary = { additions: 2, deletions: 1, files: 2 }
+          yield* sessions.setRevert({ sessionID, revert: { messageID: question.id }, summary })
+          expect((yield* sessions.get(sessionID)).revert?.snapshot).toBeUndefined()
+          expect((yield* Effect.flip(revert.unrevert({ sessionID })))._tag).toBe("SnapshotRestoreError")
+          expect((yield* sessions.get(sessionID)).revert?.messageID).toBe(question.id)
+          yield* sessions.setRevert({ sessionID, revert: saved.revert, summary })
+          yield* revert.unrevert({ sessionID })
+          expect(yield* read(a)).toBe("updated")
+          expect(yield* read(b)).toBe("created")
+          expect(yield* read(other)).toBe("new unrelated edit")
+        }),
+      { git: true },
+    ),
+  )
+
   it.live(
     "should properly handle compact command after revert",
     provideTmpdirInstance(

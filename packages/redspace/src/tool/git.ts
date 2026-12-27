@@ -118,7 +118,7 @@ export const GitTool = Tool.define(
           const ref = params.ref ?? "HEAD"
           if (!params.path) {
             const result = yield* git.run(
-              ["log", "--max-count=1", "--format=%H%n%ai%n%an <%ae>%n%s%n%b", ref, "--", "."],
+              ["log", "--max-count=1", "--format=%H%n%ai%n%an <%ae>%n%s%n%b", "--end-of-options", ref, "--", "."],
               { cwd },
             )
             return {

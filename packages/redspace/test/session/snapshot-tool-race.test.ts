@@ -180,6 +180,7 @@ function makeHttp() {
   )
   return Layer.mergeAll(
     TestLLMServer.layer,
+    SessionRevert.defaultLayer,
     SessionSummary.defaultLayer,
     SessionPrompt.layer.pipe(
       Layer.provide(SessionRevert.defaultLayer),
@@ -297,6 +298,13 @@ it.live("tool execution produces non-empty session diff (snapshot race)", () =>
         yield* Effect.sleep("100 millis")
       }
       expect(diff.length).toBeGreaterThan(0)
+      const rewind = yield* SessionRevert.Service
+      const turn = allMsgs.find((msg) => msg.info.role === "user")
+      if (!turn) throw new Error("missing initiating turn")
+      yield* rewind.revert({ sessionID: session.id, messageID: turn.info.id })
+      expect(yield* Effect.promise(() => Bun.file(filePath).exists())).toBe(false)
+      yield* rewind.unrevert({ sessionID: session.id })
+      expect(yield* Effect.promise(() => fs.readFile(filePath, "utf8"))).toContain("snapshot race test content")
     }),
     { git: true, config: providerCfg },
   ),

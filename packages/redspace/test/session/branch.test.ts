@@ -77,7 +77,7 @@ const assistant = Effect.fn("test.assistant")(function* (sessionID: SessionID, p
   })
 })
 
-// 人工「编辑文件」：写入内容 + 在消息上记 patch 部件（hash = 改动前的 tree）。
+// 同实际中断收尾：保留这次改动的起点、终点和路径。
 const edit = Effect.fn("test.edit")(function* (
   sessionID: SessionID,
   messageID: MessageID,
@@ -85,8 +85,13 @@ const edit = Effect.fn("test.edit")(function* (
   content: string,
   preHash: string,
 ) {
-  yield* Effect.promise(() => fs.writeFile(file, content))
   const ssn = yield* Session.Service
+  const snapshot = yield* Snapshot.Service
+  yield* ssn.updatePart({ id: PartID.ascending(), messageID, sessionID, type: "step-start", snapshot: preHash })
+  yield* Effect.promise(() => fs.writeFile(file, content))
+  const after = yield* snapshot.track()
+  if (!after) throw new Error("missing end snapshot")
+  yield* ssn.updatePart({ id: PartID.ascending(), messageID, sessionID, type: "snapshot", snapshot: after })
   return yield* ssn.updatePart({
     id: PartID.ascending(),
     messageID,
@@ -214,6 +219,38 @@ describe("session.branch.versions", () => {
 })
 
 describe("session.branch.select", () => {
+  it.live(
+    "concurrent selections leave only one visible branch and its files",
+    provideTmpdirInstance(
+      (dir) => Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const branch = yield* SessionBranch.Service
+        const revert = yield* SessionRevert.Service
+        const snap = yield* Snapshot.Service
+        const sessionID = (yield* sessions.create({})).id
+        const fork = Effect.fnUntraced(function* (name: string) {
+          const root = yield* user(sessionID, name)
+          const reply = yield* assistant(sessionID, root.id, dir)
+          const before = yield* snap.track()
+          if (!before) throw new Error("missing snapshot")
+          yield* edit(sessionID, reply.id, path.join(dir, name), name, before)
+          yield* revertAndIsland(revert, sessionID, root.id)
+          return { sessionID, messageID: root.id }
+        })
+        const a = yield* fork("a.txt")
+        const b = yield* fork("b.txt")
+        const third = yield* user(sessionID, "third version")
+        yield* assistant(sessionID, third.id, dir)
+        yield* Effect.all([branch.select(a), branch.select(b)], { concurrency: 2 })
+        const visible = (yield* sessions.messages({ sessionID })).filter((row) => row.info.role === "user")
+        expect(visible).toHaveLength(1)
+        expect(yield* Effect.promise(() => Bun.file(path.join(dir, "a.txt")).exists())).toBe(visible[0]?.info.id === a.messageID)
+        expect(yield* Effect.promise(() => Bun.file(path.join(dir, "b.txt")).exists())).toBe(visible[0]?.info.id === b.messageID)
+      }),
+      { git: true },
+    ),
+  )
+
   it.live(
     "switches between root versions and keeps the single-visible-chain invariant",
     provideTmpdirInstance(
@@ -373,6 +410,13 @@ describe("session.branch.select", () => {
           const a1b = yield* assistant(sessionID, u1b.id, dir)
           yield* edit(sessionID, a1b.id, file, "v2", h0!)
           expect(yield* Effect.promise(() => fs.readFile(file, "utf-8"))).toBe("v2")
+
+          yield* Effect.promise(() => fs.writeFile(file, "manual"))
+          const blocked = yield* Effect.flip(branch.select({ sessionID, messageID: u1.id }))
+          expect(blocked._tag).toBe("SnapshotRestoreError")
+          expect(yield* Effect.promise(() => fs.readFile(file, "utf-8"))).toBe("manual")
+          expect(ids(yield* ssn.messages({ sessionID }))).toEqual([u1b.id, a1b.id].map(String))
+          yield* Effect.promise(() => fs.writeFile(file, "v2"))
 
           // 切回旧分支：先退新分支 patch（v2 → v0），再取岛末态（v0 → v1）
           yield* branch.select({ sessionID, messageID: u1.id })

@@ -1057,6 +1057,30 @@ describe("session HttpApi", () => {
   )
 
   it.instance(
+    "rewind without a provable file state fails before the session boundary changes",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const session = yield* createSession({ title: "missing checkpoint" })
+        const message = yield* createTextMessage(session.id, "change file")
+        const sessions = yield* Session.Service
+        yield* sessions.updatePart({
+          id: PartID.ascending(), messageID: message.info.id, sessionID: session.id,
+          type: "patch", hash: "0".repeat(40), files: [path.join(test.directory, "missing.txt")],
+        })
+        const response = yield* request(pathFor(SessionPaths.revert, { sessionID: session.id }), {
+          method: "POST",
+          headers: { "x-redcode-directory": test.directory, "content-type": "application/json" },
+          body: JSON.stringify({ messageID: message.info.id }),
+        })
+        expect(response.status).toBe(400)
+        expect(yield* responseJson(response)).toMatchObject({ _tag: "InvalidRequestError", kind: "snapshot" })
+        expect((yield* sessions.get(session.id)).revert).toBeUndefined()
+      }),
+    { git: true, config: { formatter: false, lsp: false } },
+  )
+
+  it.instance(
     "serves remaining non-LLM session mutation routes",
     () =>
       Effect.gen(function* () {

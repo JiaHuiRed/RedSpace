@@ -34,7 +34,7 @@ MCP/LSP 子进程和 worktree。
 [工作树服务](../../../../packages/redspace/src/worktree/index.ts)在自动回收前按以下条件判断。任一项无法确认时，保留工作树。
 
 1. 规范化目录后确认它位于当前项目的受管目录下，仍在 Git 注册列表内。Windows 先统一短路径与长路径。
-2. Git 状态干净，`HEAD` 可读，至少还有一个自身分支以外的引用包含该提交。
+2. Git 状态干净，索引不含 gitlink，`HEAD` 可读，至少还有一个自身分支以外的引用包含该提交。[自动查询](../../../../packages/redspace/src/git/index.ts)按有效配置的键名逐次隔离外部过滤器，不修改用户配置。状态检查不递归读取拥有独立配置的子模块，因此不能据此推断子模块是干净的。即使 gitlink 没有初始化，目录下的本地文件也可能同时被 `status` 和 `ls-files --others` 遗漏。索引模式列表截断或读取失败时同样保留。
 3. 通过 `git ls-files --others -z` 检查普通状态可能遗漏的本地文件。省去标准忽略规则，仅排除 `node_modules/`、`.turbo/`、`.vite/`、`__pycache__/` 和 `*.tsbuildinfo`。输出超过 1 KiB、扫描出错或有警告时保留工作树。
 4. 项目根的 `.redcode/` 中只有与[初始化模板](../../../../packages/redspace/src/project/scaffold.ts)一致的 `.gitignore`、`MEMORY.md` 和 `docs/README.md` 可随副本删除。安装版的 `.redspace/.gitignore` 也比较原文。两种目录均允许仅含默认插件依赖的 `package.json` 和配套 `package-lock.json`。模板或清单超过 4 KiB、无法读取或为符号链接时保留。其他本地文件无论是否被忽略都保留。
 5. 同一运行时内，工作树目录及子目录均没有 `busy` 或 `retry` 会话。只读已加载实例的状态，避免检查本身触发项目初始化。

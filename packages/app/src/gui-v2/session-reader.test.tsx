@@ -3572,9 +3572,11 @@ function rewindClient(options: {
   calls: SessionCall[]
   groups?: () => MessageVersionGroup[]
   conflict?: "revert" | "unrevert" | "select"
+  snapshot?: { kind: string; field?: string }
 }) {
   const respond = (kind: "revert" | "unrevert" | "select", params: Record<string, unknown>, value: Session) => {
     options.calls.push({ kind, params } as SessionCall)
+    if (options.snapshot) return Promise.reject(new Error("restore failed", { cause: { status: 400, body: options.snapshot } }))
     if (options.conflict === kind)
       return Promise.reject(Object.assign(new Error("conflict"), { cause: { status: 409 } }))
     return Promise.resolve({ data: value })
@@ -3724,6 +3726,24 @@ test("a conflicted rewind reports it and leaves the transcript and draft untouch
     )
     // 失败不能把用户正在写的下一稿换掉，也不该凭空出现恢复栏。
     expect(draftField(view.root).value).toBe("next draft")
+    expect(revertDock(view.root)).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a snapshot conflict identifies the local file and keeps the draft", async () => {
+  resetReaderStorage()
+  const client = rewindClient({ calls: [], snapshot: { kind: "snapshot", field: "src/app.ts" } })
+  const view = await mount(fakeFeed({ rows: [row("msg_one", "user", "FIRST_BODY", 1)] }), client)
+  try {
+    typeDraft(view.root, "local draft")
+    revertButtons(view.root)[0]!.click()
+    view.root.querySelector<HTMLButtonElement>('[data-action="confirm-rewind"]')!.click()
+    const notice = () => view.root.querySelector('[data-slot="rewind-error"]')
+    await waitFor(() => !!notice(), "snapshot notice")
+    expect(notice()?.textContent).toContain("src/app.ts")
+    expect(draftField(view.root).value).toBe("local draft")
     expect(revertDock(view.root)).toBeNull()
   } finally {
     view.dispose()

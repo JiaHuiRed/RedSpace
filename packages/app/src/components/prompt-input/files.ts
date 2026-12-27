@@ -108,5 +108,13 @@ export async function attachmentMime(file: File) {
   if (textMime(type)) return "text/plain"
   const bytes = new Uint8Array(await file.slice(0, SAMPLE).arrayBuffer())
   if (!textBytes(bytes)) return
+  if (type === "video/mp2t") {
+    // A transport packet can be mostly 0xff. Allow a split UTF-8 character only at the sample boundary.
+    try {
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: bytes.length < file.size })
+    } catch {
+      return
+    }
+  }
   return "text/plain"
 }

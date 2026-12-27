@@ -200,8 +200,7 @@ export type SnapshotPart = Types.DeepMutable<Schema.Schema.Type<typeof SnapshotP
 export const PatchPart = Schema.Struct({
   ...partBase,
   type: Schema.Literal("patch"),
-  hash: Schema.String,
-  files: Schema.Array(Schema.String),
+  ...Snapshot.Patch.fields,
 }).annotate({ identifier: "PatchPart" })
 export type PatchPart = Types.DeepMutable<Schema.Schema.Type<typeof PatchPart>>
 

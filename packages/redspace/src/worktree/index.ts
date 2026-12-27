@@ -519,7 +519,7 @@ export const layer: Layer.Layer<
     // 不使用 --exclude-standard，避免漏掉用户忽略的本地成果。模板列表很短，截断即保留。
     const onlyGeneratedFiles = Effect.fnUntraced(
       function* (directory: string) {
-        const local = yield* git(["ls-files", "--others", "-z", ...disposable], {
+        const local = yield* git(["-c", "core.fsmonitor=false", "ls-files", "--others", "-z", ...disposable], {
           cwd: directory,
           maxOutputBytes: 1024,
         })
@@ -546,12 +546,31 @@ export const layer: Layer.Layer<
 
     const safeToAutoRemove = Effect.fnUntraced(function* (directory: string, ownRef?: string) {
       const ctx = yield* InstanceState.context
-      const status = yield* git(["-c", "core.fsmonitor=false", "status", "--porcelain=v1", "--untracked-files=all"], {
-        cwd: directory,
-        maxOutputBytes: 1,
-      })
-      if (status.code !== 0 || status.stderr || status.text) {
+      const status = yield* git(
+        [
+          "--no-optional-locks",
+          "-c",
+          "core.fsmonitor=false",
+          "status",
+          "--ignore-submodules=dirty",
+          "--porcelain=v1",
+          "--untracked-files=all",
+        ],
+        { cwd: directory, maxOutputBytes: 1, isolateFilters: true },
+      )
+      if (status.code !== 0 || status.stderr || status.text || status.truncated) {
         log.warn("worktree auto-removal skipped for dirty worktree", { directory })
+        return false
+      }
+
+      // Status deliberately doesn't descend into other repositories. Even an
+      // uninitialized gitlink can contain local work that ls-files --others omits.
+      const modes = yield* git(["-c", "core.fsmonitor=false", "ls-files", "--format=%(objectmode)"], {
+        cwd: directory,
+        maxOutputBytes: 1024 * 1024,
+      })
+      if (modes.code !== 0 || modes.stderr || modes.truncated || modes.text.includes("160000")) {
+        log.warn("worktree auto-removal skipped for unverified nested content", { directory })
         return false
       }
 

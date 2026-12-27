@@ -435,7 +435,9 @@ export const layer = Layer.effect(
     )
 
     const gitText = Effect.fnUntraced(function* (args: string[]) {
-      return (yield* git.run(args, { cwd: (yield* InstanceState.context).directory })).text()
+      const result = yield* git.run(args, { cwd: (yield* InstanceState.context).directory })
+      if (result.exitCode !== 0 || result.truncated) return yield* Effect.die(new Error(`Git ${args[0]} failed or was truncated`))
+      return result.text()
     })
 
     const init = Effect.fn("File.init")(function* () {
@@ -447,29 +449,12 @@ export const layer = Layer.effect(
       const ctx = yield* InstanceState.context
       if (ctx.project.vcs !== "git") return []
 
-      const diffOutput = yield* gitText([
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "core.quotepath=false",
-        "diff",
-        "--numstat",
-        "HEAD",
-      ])
+      const diffOutput = (yield* git.hasHead(ctx.directory)) ? yield* gitText(["diff", "--numstat", "HEAD", "--"]) : ""
 
       const changed: Info[] = []
 
       if (diffOutput.trim()) {
-        const deletedOutput = yield* gitText([
-          "-c",
-          "core.fsmonitor=false",
-          "-c",
-          "core.quotepath=false",
-          "diff",
-          "--name-only",
-          "--diff-filter=D",
-          "HEAD",
-        ])
+        const deletedOutput = yield* gitText(["diff", "--name-only", "--diff-filter=D", "HEAD", "--"])
         const deleted = new Set(deletedOutput.trimEnd().split("\n"))
         for (const line of diffOutput.trim().split("\n")) {
           const [added, removed, file] = line.split("\t")
@@ -482,15 +467,7 @@ export const layer = Layer.effect(
         }
       }
 
-      const untrackedOutput = yield* gitText([
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "core.quotepath=false",
-        "ls-files",
-        "--others",
-        "--exclude-standard",
-      ])
+      const untrackedOutput = yield* gitText(["ls-files", "--others", "--exclude-standard"])
 
       if (untrackedOutput.trim()) {
         for (const file of untrackedOutput.trim().split("\n")) {
@@ -652,9 +629,9 @@ export const layer = Layer.effect(
       if (truncated) return { type: "text" as const, content, truncated: true }
 
       if (ctx.project.vcs === "git") {
-        let diff = yield* gitText(["-c", "core.fsmonitor=false", "diff", "--", file])
+        let diff = yield* gitText(["diff", "--", file])
         if (!diff.trim()) {
-          diff = yield* gitText(["-c", "core.fsmonitor=false", "diff", "--staged", "--", file])
+          diff = yield* gitText(["diff", "--staged", "--", file])
         }
         if (diff.trim()) {
           // 261021 Red 审计 RC21-05：基线（HEAD 版本）以前是无上限读取 —— 工作区正文有 2 MiB

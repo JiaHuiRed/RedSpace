@@ -944,6 +944,7 @@ export const GithubRunCommand = effectCmd({
         }
 
         const ret = await gitStatus(["status", "--porcelain"])
+        if (ret.exitCode !== 0 || ret.truncated) throw new Error("Could not read Git status")
         const status = ret.stdout.toString().trim()
         if (status.length > 0) {
           return { dirty: true, uncommittedChanges: true, switched: false }

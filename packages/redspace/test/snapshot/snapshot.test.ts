@@ -8,11 +8,13 @@ import fs from "fs/promises"
 import path from "path"
 import { Effect, Fiber, Layer } from "effect"
 import { InstanceState } from "../../src/effect/instance-state"
+import { Git } from "../../src/git"
 import { Snapshot } from "../../src/snapshot"
+import { applyRewind } from "../../src/snapshot/rewind"
 import { disposeAllInstances, provideInstance, TestInstance, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
-const it = testEffect(Layer.mergeAll(Snapshot.defaultLayer, AppFileSystem.defaultLayer))
+const it = testEffect(Layer.mergeAll(Snapshot.defaultLayer, AppFileSystem.defaultLayer, Git.defaultLayer))
 
 // Git always outputs /-separated paths internally. Snapshot.patch() joins them
 // with path.join (which produces \ on Windows) then normalizes back to /.
@@ -443,7 +445,7 @@ it.instance(
     expect(yield* readText(file)).toBe("one")
     expect(yield* readText(other)).toBe("unrelated")
     expect(yield* readText(outside)).toBe("outside")
-    yield* snapshot.checkoutFiles(second!, [file, outside])
+    yield* snapshot.revert([{ hash: second!, files: [file, outside] }])
     expect(yield* readText(file)).toBe("two")
     expect(yield* readText(other)).toBe("unrelated")
     expect(yield* readText(outside)).toBe("outside")
@@ -466,14 +468,130 @@ it.instance(
       const patch = yield* snapshot.patch(before)
       yield* rm(dir)
       yield* Effect.promise(() => fs.symlink(outside, dir, process.platform === "win32" ? "junction" : "dir"))
-      yield* snapshot.revert([patch])
-      expect(yield* exists(other)).toBe(false)
+      expect((yield* Effect.flip(snapshot.revert([patch])))._tag).toBe("SnapshotRestoreError")
+      expect(yield* readText(other)).toBe("new")
       expect(yield* readText(target)).toBe("outside")
-      yield* snapshot.checkoutFiles(before, [file])
+      // Git for Windows represents a junction as a tree of the target's
+      // children. A recursive restore here would act on the other worktree.
+      const link = snapshot.revert([{ hash: before, files: [dir] }])
+      if (process.platform === "win32") {
+        expect((yield* Effect.flip(link))._tag).toBe("SnapshotRestoreError")
+        expect(yield* exists(dir)).toBe(true)
+      } else {
+        yield* link
+        expect(yield* exists(dir)).toBe(false)
+      }
       expect(yield* readText(target)).toBe("outside")
-      yield* snapshot.revert([{ hash: before, files: [dir] }])
-      expect(yield* exists(dir)).toBe(false)
-      expect(yield* readText(target)).toBe("outside")
+    }),
+  ),
+  { git: true },
+)
+
+it.instance(
+  "a failed second restore compensates the first group and leaves the index usable",
+  withTrackedSnapshot(({ tmp, snapshot, before }) =>
+    Effect.gen(function* () {
+      const a = fwd(tmp.path, "a.txt")
+      const b = fwd(tmp.path, "b.txt")
+      yield* write(a, "updated a")
+      const middle = yield* snapshot.track()
+      yield* write(b, "updated b")
+      const current = yield* snapshot.track()
+      if (!current || !middle) throw new Error("missing snapshot")
+      const ctx = yield* InstanceState.context
+      const gitdir = path.join(Global.Path.data, "snapshot", ctx.project.id, Hash.fast(ctx.worktree))
+      const git = yield* Git.Service
+      let writes = 0
+      const result = yield* Effect.flip(applyRewind(
+        (args, options) => {
+          if (args.includes("restore") && ++writes === 2)
+            return Effect.succeed({ code: 1, stderr: "write failed", text: "", truncated: false, timedOut: false })
+          return git.command(args, options)
+        },
+        { worktree: ctx.worktree, gitdir },
+        current,
+        [
+          { hash: before, expected: middle, files: [a] },
+          { hash: middle, expected: current, files: [b] },
+        ],
+      ))
+      expect(result._tag).toBe("SnapshotRestoreError")
+      expect(writes).toBe(3)
+      expect(yield* readText(a)).toBe("updated a")
+      expect(yield* readText(b)).toBe("updated b")
+      expect(yield* snapshot.track()).toBe(current)
+    }),
+  ),
+  { git: true },
+)
+
+it.instance(
+  "private snapshot capture ignores global filters and an inherited index",
+  Effect.gen(function* () {
+    const { directory } = yield* TestInstance
+    const config = fwd(directory, ".git", "snapshot-global")
+    const index = fwd(directory, ".git", "foreign-index")
+    const file = fwd(directory, "src.ts")
+    yield* write(config, '[filter "sample"]\n  clean = echo converted >.git/converted && cat\n  required = true\n')
+    yield* write(fwd(directory, ".gitattributes"), "*.ts filter=sample\n")
+    yield* write(file, "before")
+    const snapshot = yield* Snapshot.Service
+    const previous = process.env.GIT_INDEX_FILE
+    yield* Effect.acquireUseRelease(
+      Effect.sync(() => { process.env.GIT_INDEX_FILE = index }),
+      () => withGitConfigGlobal(config, Effect.gen(function* () {
+        const before = yield* snapshot.track()
+        yield* write(file, "after")
+        const { hash, patch } = yield* snapshot.finish(before)
+        if (!hash || !patch) throw new Error("missing snapshot")
+        yield* snapshot.revert([{ ...patch, expected: hash }])
+        expect(yield* readText(file)).toBe("before")
+        expect(yield* exists(fwd(directory, ".git", "converted"))).toBe(false)
+        expect(yield* exists(index)).toBe(false)
+      })),
+      () => Effect.sync(() => {
+        if (previous === undefined) delete process.env.GIT_INDEX_FILE
+        else process.env.GIT_INDEX_FILE = previous
+      }),
+    )
+  }),
+  { git: true },
+)
+
+it.instance(
+  "rewind preserves BOM and CRLF even when repository attributes request LF",
+  Effect.gen(function* () {
+    const { directory } = yield* TestInstance
+    const snapshot = yield* Snapshot.Service
+    const file = fwd(directory, "code.ts")
+    const original = "\uFEFF// 代码\r\nexport const n = 1\r\n"
+    yield* write(fwd(directory, ".gitattributes"), "*.ts text eol=lf\n")
+    yield* write(file, original)
+    const before = yield* snapshot.track()
+    yield* write(file, "export const n = 2\r\n")
+    const { hash, patch } = yield* snapshot.finish(before)
+    if (!hash || !patch) throw new Error("missing snapshot")
+    yield* snapshot.revert([{ ...patch, expected: hash }])
+    expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe(original)
+  }),
+  { git: true },
+)
+
+it.instance(
+  "a later missing tree fails the whole revert before the first file changes",
+  withTrackedSnapshot(({ tmp, snapshot, before }) =>
+    Effect.gen(function* () {
+      const a = fwd(tmp.path, "a.txt")
+      const b = fwd(tmp.path, "b.txt")
+      yield* write(a, "changed a")
+      yield* write(b, "changed b")
+      const result = yield* Effect.exit(snapshot.revert([
+        { hash: before, files: [a] },
+        { hash: "0".repeat(40), files: [b] },
+      ]))
+      expect(yield* readText(a)).toBe("changed a")
+      expect(yield* readText(b)).toBe("changed b")
+      expect(result._tag).toBe("Failure")
     }),
   ),
   { git: true },
@@ -487,9 +605,7 @@ it.instance(
     yield* snapshot.track()
     const file = fwd(tmp.path, "a.txt")
     const hash = "0000000000000000000000000000000000000000"
-    yield* snapshot.revert([{ hash, files: [file] }])
-    expect(yield* readText(file)).toBe(tmp.extra.aContent)
-    yield* snapshot.checkoutFiles(hash, [file])
+    expect((yield* Effect.flip(snapshot.revert([{ hash, files: [file] }])))._tag).toBe("SnapshotRestoreError")
     expect(yield* readText(file)).toBe(tmp.extra.aContent)
   }),
   { git: true },
@@ -642,10 +758,15 @@ it.instance(
     yield* write(`${tmp.path}/later-ignored.txt`, "modified content")
     yield* write(`${tmp.path}/.gitignore`, "later-ignored.txt\n")
     yield* write(`${tmp.path}/still-tracked.txt`, "new tracked file")
-    const patch = yield* snapshot.patch(before!)
+    const { patch, hash } = yield* snapshot.finish(before)
+    if (!patch || !hash) throw new Error("missing snapshot")
     expect(patch.files).not.toContain(fwd(tmp.path, "later-ignored.txt"))
     expect(patch.files).toContain(fwd(tmp.path, ".gitignore"))
     expect(patch.files).toContain(fwd(tmp.path, "still-tracked.txt"))
+    yield* snapshot.revert([{ ...patch, expected: hash }])
+    expect(yield* readText(`${tmp.path}/later-ignored.txt`)).toBe("modified content")
+    expect(yield* exists(`${tmp.path}/still-tracked.txt`)).toBe(false)
+    expect(yield* exists(`${tmp.path}/.gitignore`)).toBe(false)
   }),
   { git: true },
 )
@@ -863,13 +984,13 @@ it.instance(
 )
 
 it.instance(
-  "restore function",
+  "scoped restore brings back deleted and changed files without reverting unrelated additions",
   withTrackedSnapshot(({ tmp, snapshot, before }) =>
     Effect.gen(function* () {
       yield* rm(`${tmp.path}/a.txt`)
       yield* write(`${tmp.path}/new.txt`, "new content")
       yield* write(`${tmp.path}/b.txt`, "modified")
-      yield* snapshot.restore(before)
+      yield* snapshot.revert([{ hash: before, files: [fwd(tmp.path, "a.txt"), fwd(tmp.path, "b.txt")] }])
       expect(yield* exists(`${tmp.path}/a.txt`)).toBe(true)
       expect(yield* readText(`${tmp.path}/a.txt`)).toBe(tmp.extra.aContent)
       expect(yield* exists(`${tmp.path}/new.txt`)).toBe(true)
@@ -1256,6 +1377,35 @@ it.instance(
     expect(patch2.files).toContain(fwd(tmp.path, "shared.txt"))
     yield* snapshot.revert([patch1, patch2])
     expect(yield* readText(`${tmp.path}/shared.txt`)).toBe("v1")
+  }),
+  { git: true },
+)
+
+it.instance(
+  "a file and directory can trade places only if every child is accounted for",
+  Effect.gen(function* () {
+    const tmp = yield* bootstrap()
+    const snapshot = yield* Snapshot.Service
+    const file = fwd(tmp.path, "item")
+    const child = fwd(file, "data.txt")
+    const local = fwd(file, "local.txt")
+    yield* write(fwd(tmp.path, ".gitignore"), "local.txt\n")
+    yield* write(file, "flat")
+    const before = yield* snapshot.track()
+    yield* rm(file)
+    yield* write(child, "nested")
+    const { patch, hash } = yield* snapshot.finish(before)
+    if (!patch || !hash || !before) throw new Error("missing snapshot")
+    const undo = snapshot.revert([{ ...patch, expected: hash }])
+    yield* write(local, "must keep")
+    expect((yield* Effect.flip(undo))._tag).toBe("SnapshotRestoreError")
+    expect(yield* readText(local)).toBe("must keep")
+    expect(yield* readText(child)).toBe("nested")
+    yield* rm(local)
+    yield* undo
+    expect(yield* readText(file)).toBe("flat")
+    yield* snapshot.revert([{ hash, files: patch.files, expected: before }])
+    expect(yield* readText(child)).toBe("nested")
   }),
   { git: true },
 )

@@ -451,6 +451,34 @@ test("web attachments carry a validated data URL and survive a fresh store", asy
   ).toEqual([])
 })
 
+test("TypeScript reported as MPEG-TS still needs text content, not a media reference", async () => {
+  const writer = fakeWriter()
+  const store = createComposerFiles({
+    directory,
+    storageKey,
+    writeAttachment: writer.writeAttachment,
+    code: () => true,
+    localDocumentReferences: () => true,
+  })
+  const source = "export const 名字 = 'RedSpace'"
+  const names = ["app.ts", "module.MTS", "legacy.cts"]
+  await store.add(names.map((name) => new File([source], name, { type: "video/mp2t" })))
+  expect(store.error()).toBeUndefined()
+  expect(store.files().map((entry) => [entry.filename, entry.mime])).toEqual(names.map((name) => [name, "text/plain"]))
+  // MPEG-TS null packet: even though there are no NUL bytes, this isn't text.
+  const packet = new Uint8Array(188).fill(0xff)
+  packet.set([0x47, 0x1f, 0xff, 0x10])
+  await store.add([
+    new File([packet], "stream.ts", { type: "video/mp2t" }),
+    file("recording.ts", "video/mp2t", 188, 0),
+    file("other.ts", "video/mp4"),
+    file("movie.avi", "video/x-msvideo"),
+    file("sound.ts", "audio/mpeg"),
+  ])
+  expect(store.error()).toBeTruthy()
+  expect(writer.calls).toHaveLength(3)
+})
+
 test("web archives stay rejected without a writer", async () => {
   const store = createComposerFiles({ directory, storageKey })
   await store.add([file("bundle.zip", "application/zip")])

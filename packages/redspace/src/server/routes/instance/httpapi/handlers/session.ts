@@ -64,7 +64,7 @@ import {
   UpdatePayload,
   UsageQuery,
 } from "../groups/session"
-import { ConflictError, InvalidRequestError, PermissionNotFoundError, SessionBusyError, notFound } from "../errors"
+import { ConflictError, InvalidRequestError, PermissionNotFoundError, notFound } from "../errors"
 import * as SessionError from "./session-errors"
 import { eventData } from "./sse-encode"
 import { readToolAttachment, referenceToolAttachments } from "./tool-attachment"
@@ -471,6 +471,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     }) {
       yield* requireSession(ctx.params.sessionID)
       return yield* branchSvc.select({ sessionID: ctx.params.sessionID, messageID: ctx.params.messageID }).pipe(
+        Effect.catchTag("SnapshotRestoreError", SessionError.snapshot),
         Effect.catchTag("InvalidBranch", (error) => new InvalidRequestError({ message: error.message })),
         Effect.catchTag(
           "RevertPending",
@@ -481,14 +482,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
             }),
         ),
         Effect.catchTag("NotFoundError", (error) => notFound(error.message)),
-        Effect.catchTag(
-          "SessionBusyError",
-          (error) =>
-            new SessionBusyError({
-              sessionID: error.sessionID,
-              message: `Session is busy: ${error.sessionID}`,
-            }),
-        ),
+        Effect.catchTag("SessionBusyError", SessionError.busy),
       )
     })
 
@@ -805,12 +799,18 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload: typeof RevertPayload.Type
     }) {
       yield* requireSession(ctx.params.sessionID)
-      return yield* SessionError.mapBusy(revertSvc.revert({ sessionID: ctx.params.sessionID, ...ctx.payload }))
+      return yield* revertSvc.revert({ sessionID: ctx.params.sessionID, ...ctx.payload }).pipe(
+        Effect.catchTag("SessionBusyError", SessionError.busy),
+        Effect.catchTag("SnapshotRestoreError", SessionError.snapshot),
+      )
     })
 
     const unrevert = Effect.fn("SessionHttpApi.unrevert")(function* (ctx: { params: { sessionID: SessionID } }) {
       yield* requireSession(ctx.params.sessionID)
-      return yield* SessionError.mapBusy(revertSvc.unrevert({ sessionID: ctx.params.sessionID }))
+      return yield* revertSvc.unrevert({ sessionID: ctx.params.sessionID }).pipe(
+        Effect.catchTag("SessionBusyError", SessionError.busy),
+        Effect.catchTag("SnapshotRestoreError", SessionError.snapshot),
+      )
     })
 
     const permissionRespond = Effect.fn("SessionHttpApi.permissionRespond")(function* (ctx: {

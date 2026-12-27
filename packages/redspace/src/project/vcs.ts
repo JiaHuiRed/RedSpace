@@ -1,5 +1,6 @@
 import { Effect, Layer, Context, Schema, Stream, Scope } from "effect"
 import { formatPatch, structuredPatch } from "diff"
+import path from "node:path"
 import { Bus } from "@/bus"
 import { BusEvent } from "@/bus/bus-event"
 import { InstanceState } from "@/effect/instance-state"
@@ -443,6 +444,11 @@ export const layer: Layer.Layer<Service, never, Git.Service | Bus.Service> = Lay
         )
       }),
       diff: Effect.fn("Vcs.diff")(function* (mode: Mode, options?: DiffOptions) {
+        // An out-of-scope filename is a non-match, not a failed repository read.
+        if (options?.file !== undefined) {
+          const file = path.normalize(options.file)
+          if (!options.file || path.isAbsolute(file) || file === ".." || file.startsWith(`..${path.sep}`)) return []
+        }
         const value = yield* InstanceState.get(state)
         const ctx = yield* InstanceState.context
         if (ctx.project.vcs !== "git") return []

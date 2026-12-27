@@ -295,6 +295,27 @@ describe("Worktree", () => {
     )
 
     it.instance(
+      "does not treat an uninspected submodule as safe for automatic removal",
+      () =>
+        Effect.gen(function* () {
+          const { directory } = yield* TestInstance
+          const svc = yield* Worktree.Service
+          const fs = yield* AppFileSystem.Service
+          yield* ignoreLocalFiles()
+          const head = (yield* git(directory, ["rev-parse", "HEAD"])).trim()
+          yield* git(directory, ["update-index", "--add", "--cacheinfo", `160000,${head},vendor`])
+          yield* git(directory, ["commit", "-m", "gitlink"])
+          const info = yield* checkout("nested-work")
+          const local = path.join(info.directory, "vendor", "local.txt")
+          yield* fs.writeWithDirs(local, "local changes")
+          expect(yield* svc.removeIfSafe(info)).toBe(false)
+          expect(yield* fs.readFileString(local)).toBe("local changes")
+          yield* svc.remove(info)
+        }),
+      { git: true },
+    )
+
+    it.instance(
       "keeps ignored outputs and edited project templates even when Git reports a clean worktree",
       () =>
         Effect.gen(function* () {

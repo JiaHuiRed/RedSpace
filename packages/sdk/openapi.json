@@ -16932,6 +16932,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "ignoredHash": {
+            "type": "string"
           }
         },
         "required": ["id", "sessionID", "messageID", "type", "hash", "files"],

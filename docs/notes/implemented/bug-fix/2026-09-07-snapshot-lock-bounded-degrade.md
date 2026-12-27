@@ -11,9 +11,9 @@ prompt 链路第 0 步（`session/processor.ts` 的 `create()`）与每个 step 
 ## 决策
 
 - 新增 `lockedSkip(op, fx)`：等快照 Flock 最多 `BUSY_WAIT_MS = 10s`（复用 `Flock.tryAcquire` 单次尝试 + 退避 sleep，等待可中断），拿不到就 `log.warn` 并跳过本步快照。
-- `track`/`finish`/`patch`/`cleanup` 切到 `lockedSkip`，降级形态复用既有「快照禁用」路径：`track→undefined`、`finish→{hash:undefined, patch:undefined}`、`patch→空 files`。丢的只是这一步的 diff 统计，会话照常继续。
+- `track`/`finish`/`patch`/`cleanup` 切到 `lockedSkip`，降级形态复用既有「快照禁用」路径：`track→undefined`、`finish→{hash:undefined, patch:undefined}`、`patch→空 files`。会话照常继续；丢失统计的步骤若执行过工具，后续撤销可能因[快照不完整](../feature/2026-11-14-message-tree-branching.md#文件恢复的完整性)被拒绝。
 - `enabled()` 判断移到锁外，禁用时不再碰锁。
-- `restore`/`revert`/`diff`/`diffFull` **保持** `locked()` 原语义：撤销是用户显式操作，宁可等也不能静默跳过；diff/diffFull 不在聊天热路径上。
+- `revert`（含恢复及切换版本的文件写回）、`diff`、`diffFull` 保持 `locked()` 原语义：撤销是用户显式操作，宁可等也不能静默跳过；diff/diffFull 不在聊天热路径上。
 
 ## 备选与否决理由
 

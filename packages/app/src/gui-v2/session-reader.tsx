@@ -1328,6 +1328,15 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   function actionError(error: unknown, conflict: string, fallback: string) {
+    const cause = error instanceof Error ? error.cause : undefined
+    const body = cause && typeof cause === "object" && "body" in cause ? cause.body : undefined
+    if (body && typeof body === "object" && "kind" in body) {
+      if (body.kind === "snapshot-partial") return t("reader.rewind.partial")
+      if (body.kind === "snapshot") {
+        if ("field" in body && typeof body.field === "string") return `${t("reader.rewind.conflict")} ${body.field}`
+        return t("reader.rewind.snapshot")
+      }
+    }
     return responseStatus(error) === 409 ? conflict : fallback
   }
 
