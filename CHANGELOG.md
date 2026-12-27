@@ -11,6 +11,10 @@
 ---
 
 ### [Unreleased]
+- **[工具连接与隐私](docs/notes/implemented/architecture/2026-12-27-mcp-catalog-identity.md)**　同名 MCP 换源后隔离旧目录和授权，工具声明变化时阻止旧调用。问答和授权日志减少敏感内容，管道关闭会结束排队写入。
+- **[长会话与压缩](docs/notes/implemented/architecture/2026-12-27-request-prefix-usage.md)**　工具列表增减计入压缩预检，续发前复核新插话。大型编辑历史按需读取，长输出截取减少内存分配，技能目录按总字节控制展示。
+- **[同行 V1.5](docs/notes/implemented/architecture/2026-12-26-workspace-partner-v1-5.md)**　分界前的手写开头常驻且受保护，技术交接按问题召回。无分界的旧稿和已开窗口沿用旧读法。
+- **[会话重连与桌面反馈](docs/notes/implemented/architecture/2026-12-27-live-session-window.md)**　重连时核对窗口并补齐进行中的正文，工具卡显示数值进度和结果状态。区分极小余量与用尽，休眠保留语音草稿，删除应答不明时只读复核。[完整对照表](docs/audits/2026-12-27-codex-1000-delivery.md)
 - **同行 · 老项目接手**　首次启用时，共享稿还是空的就先沿用旧项目索引；只有本项目记忆库记录时也会提醒搭档整理。写好 `.redcode/RedSpace.md` 后，新窗直接用它。旧资料保留，已打开的会话不换稿。
 - **[同行 V1.3 · 共写](docs/notes/implemented/architecture/2026-12-26-workspace-partner-v1-3.md)**　你和当前搭档可以改项目 Soul 的第一句、在中间插入经历或重写整篇。手动换稿后重读即可继续写，旧 `base` 无需处理。桌面端可从「设置 → 文件 → 本项目同行」打开项目人设。个人稿保留 16 KiB 上限、历史与防覆盖检查。既有会话保持原版，新主会话使用新稿。
 - **同行交接编辑**　修复受同行保护的项目稿在原子替换后误报「File changed during write」：内容已落盘却标成失败，现在写后校验同步新 inode，不再出现假失败。

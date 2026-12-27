@@ -24,7 +24,14 @@ export function anchor(history: MessageV2.WithParts[], model: Provider.Model, co
   const step = receipt?.tokens.context === context
     ? Math.max(context, tokenCount(receipt.tokens))
     : context
-  return { id: last.info.id, context, step, completed: Turn.completed(last.info) }
+  if (receipt && receipt.tokens.context !== context) return
+  return {
+    id: last.info.id, context, step, completed: Turn.completed(last.info),
+    prefixTokens: receipt?.prefixTokens,
+    // Historical local-only records have no paired request. Preserve their
+    // measured usage rather than treating UI history as the previous payload.
+    legacy: !receipt?.requestID && receipt?.prefixTokens === undefined,
+  }
 }
 
 export function check(input: {
@@ -34,22 +41,32 @@ export function check(input: {
   model: Provider.Model
   system: string[]
   tools: object
+  prefixTokens?: number
   limit: number
 }): MessageV2.CompactionTrigger & { count: number } {
   const { anchor, covered, messages, model, limit } = input
-  if (!anchor || covered === undefined) {
-    const count = estimateModelMessages(messages, model) +
-      Token.estimate(input.system.join("\n")) + Token.estimate(JSON.stringify(input.tools))
+  const prefix = input.prefixTokens ??
+    (Token.estimate(input.system.join("\n")) + Token.estimate(JSON.stringify(input.tools)))
+  if (!anchor || covered === undefined || covered < 0 || covered > messages.length) {
+    const count = estimateModelMessages(messages, model) + prefix
     return { source: "preflight", limit, count }
   }
   const result = messages[covered]
   const tool = result?.role === "tool" ? estimateModelMessages([result], model) : 0
   const start = result?.role === "tool" ? covered + 1 : covered
   const tail = messages.length > start ? estimateModelMessages(messages.slice(start), model) : 0
+  // Compare like with like, including on disk resume. On legacy receipts
+  // without the baseline, a lower local estimate cannot erase measured usage.
+  const measured = anchor.step + tool + tail
+  const count = anchor.prefixTokens === undefined
+    ? anchor.legacy ? measured : Math.max(measured, estimateModelMessages(messages, model) + prefix)
+    : Math.max(tool + tail, measured + prefix - anchor.prefixTokens)
   return {
     source: anchor.completed && anchor.step >= limit ? "deferred" : "preflight",
     limit,
-    count: anchor.step + tool + tail,
+    // Reaching the window on a completed reply already scheduled a deferred
+    // compaction. A temporary restricted repair toolset cannot cancel it.
+    count: anchor.completed && anchor.step >= limit ? Math.max(count, measured) : count,
     context: anchor.context,
     step: anchor.step,
     tool_tokens: tool,

@@ -247,8 +247,7 @@ describe("session.llm.ai-sdk adapter", () => {
     expect(state.reasoningBytes).toBe(new TextEncoder().encode(reasoning).length * 2)
   })
 
-  const adapt = (events: ReadonlyArray<AISDKAdapterEvent>) => {
-    const state = LLMAISDK.adapterState()
+  const adapt = (events: ReadonlyArray<AISDKAdapterEvent>, state = LLMAISDK.adapterState()) => {
     return Effect.runPromise(
       Effect.forEach(events, (event) => LLMAISDK.toLLMEvents(state, event)).pipe(Effect.map((items) => items.flat())),
     )
@@ -565,7 +564,10 @@ describe("session.llm.ai-sdk adapter", () => {
     // 261020 Red repair 钩子把无法解析的 tool call 改投哨兵名；适配层必须把原工具名和
     // 截断后的原因还给模型，而不是「unavailable tool 'invalid' + 全部可用工具」。
     const reason = `Invalid input for tool fff_multi_grep: JSON parsing failed: Text: {"constraints": ${"x".repeat(600)}`
-    LLMAISDK.noteUnparsedToolCall("call_bad", "fff_multi_grep", reason)
+    const adapter = LLMAISDK.adapterState()
+    const other = LLMAISDK.adapterState()
+    LLMAISDK.noteUnparsedToolCall(adapter, "call_bad", "fff_multi_grep", reason)
+    LLMAISDK.noteUnparsedToolCall(other, "call_bad", "read", "other request")
     const events = await adapt([
       uncheckedAdapterEvent({ type: "tool-input-start", id: "call_bad", toolName: "fff_multi_grep" }),
       uncheckedAdapterEvent({
@@ -575,7 +577,8 @@ describe("session.llm.ai-sdk adapter", () => {
         input: {},
         error: new Error("Model tried to call unavailable tool 'invalid'. Available tools: bash, read, edit"),
       }),
-    ])
+    ], adapter)
+    expect(other.unparsedCalls.get("call_bad")?.tool).toBe("read")
 
     const failure = events.find((event) => event.type === "tool-error")
     if (failure?.type !== "tool-error") throw new Error("expected a tool-error event")

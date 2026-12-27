@@ -9,7 +9,7 @@ export type QueuedEvent = { directory: string; payload: Event; at: number; epoch
 const deltaKey = (directory: string, messageID: string, partID: string, epoch = 0) =>
   `${epoch}:${directory}:${messageID}:${partID}`
 
-export function createEventBatch() {
+export function createEventBatch(mergeContiguous = false) {
   let active: QueuedEvent[] = []
   let spare: QueuedEvent[] = []
   let arrival = 0
@@ -45,6 +45,21 @@ export function createEventBatch() {
       case "server.instance.disposed":
       case "server.connected":
         epoch++
+    }
+    // Only the focused GUI reader opts in. A shared observer may need each
+    // event id. Merge adjacent offsets only, never crossing any other event.
+    if (mergeContiguous && payload.type === "message.part.delta") {
+      const previous = active.at(-1)
+      const next = payload.properties
+      if (previous?.directory === directory && previous.payload.type === payload.type && next.version) {
+        const last = previous.payload.properties
+        if (last.version === next.version && last.sessionID === next.sessionID && last.messageID === next.messageID &&
+            last.partID === next.partID && last.field === next.field && last.offset !== undefined &&
+            last.offset + last.delta.length === next.offset && last.delta.length + next.delta.length <= 32768) {
+          previous.payload = { ...previous.payload, properties: { ...last, delta: last.delta + next.delta } }
+          return
+        }
+      }
     }
     const k = key(directory, payload)
     const at = arrival++

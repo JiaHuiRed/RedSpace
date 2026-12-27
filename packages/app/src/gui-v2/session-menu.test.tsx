@@ -156,6 +156,29 @@ test("deleting needs a second click before it calls the server", async () => {
   }
 })
 
+test("a lost delete acknowledgement probes only the original session and never deletes again", async () => {
+  const calls: Call[] = []
+  const reads: string[] = []
+  const client = menuClient({ calls, fail: "delete" })
+  client.session.get = async params => {
+    reads.push(params.sessionID)
+    throw Object.assign(new Error("gone"), { status: 404 })
+  }
+  let deleted = 0
+  const view = mount({ client, onDeleted: () => deleted++ })
+  try {
+    view.root.querySelector<HTMLButtonElement>('[data-action="session-menu"]')!.click()
+    await waitFor(() => !!view.root.querySelector('[data-action="session-delete"]'), "open")
+    const remove = view.root.querySelector<HTMLButtonElement>('[data-action="session-delete"]')!
+    remove.click()
+    await waitFor(() => remove.hasAttribute("data-confirm"), "confirm")
+    remove.click()
+    await waitFor(() => deleted === 1, "reconciliation")
+    expect(calls).toEqual([{ kind: "delete" }])
+    expect(reads).toEqual(["ses_menu"])
+  } finally { view.dispose() }
+})
+
 test("a rejected delete keeps the session and shows why", async () => {
   const calls: Call[] = []
   let deleted = 0

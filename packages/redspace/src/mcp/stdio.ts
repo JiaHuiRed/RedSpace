@@ -16,6 +16,7 @@ export class LocalStdioClientTransport implements Transport {
   private readonly stderrStream: PassThrough | null
   private process: ChildProcess | undefined
   private closing: Promise<void> | undefined
+  private readonly writes = new AbortController()
 
   onclose?: () => void
   onerror?: (error: Error) => void
@@ -54,6 +55,7 @@ export class LocalStdioClientTransport implements Transport {
 
     child.on("error", (error) => this.onerror?.(error))
     child.on("close", () => {
+      this.writes.abort()
       this.readBuffer.clear()
       if (this.process === child) this.process = undefined
       this.onclose?.()
@@ -119,6 +121,7 @@ export class LocalStdioClientTransport implements Transport {
 
   async close() {
     if (this.closing) return this.closing
+    this.writes.abort()
     const child = this.process
     if (!child) {
       this.readBuffer.clear()
@@ -142,11 +145,35 @@ export class LocalStdioClientTransport implements Transport {
 
   send(message: JSONRPCMessage, _options?: TransportSendOptions): Promise<void> {
     const stdin = this.process?.stdin
-    if (!stdin) return Promise.reject(new Error("Not connected"))
-    const json = serializeMessage(message)
-    if (stdin.write(json)) return Promise.resolve()
-    return new Promise<void>((resolve) => stdin.once("drain", resolve))
+    if (!stdin || this.closing) return Promise.reject(new Error("Not connected"))
+    return writeFrame(stdin, serializeMessage(message), this.writes.signal)
   }
+}
+
+export async function writeFrame(stream: Writable, frame: string, signal: AbortSignal) {
+  const closed = () => !stream.writable || stream.destroyed || stream.writableEnded || signal.aborted
+  if (closed()) throw new Error("MCP input closed")
+  if (stream.write(frame)) return
+  // A failed write may already have reached the server. Never resend the frame.
+  await new Promise<void>((resolve, reject) => {
+    const finish = (error?: Error) => {
+      stream.off("drain", drain)
+      stream.off("error", finish)
+      stream.off("close", stop)
+      stream.off("finish", stop)
+      signal.removeEventListener("abort", stop)
+      if (error) reject(error)
+      else resolve()
+    }
+    const stop = () => finish(new Error("MCP input closed before drain"))
+    const drain = () => finish()
+    stream.once("drain", drain)
+    stream.once("error", finish)
+    stream.once("close", stop)
+    stream.once("finish", stop)
+    signal.addEventListener("abort", stop, { once: true })
+    if (closed()) stop()
+  })
 }
 
 export function createStdioClientTransport(server: StdioServerParameters) {

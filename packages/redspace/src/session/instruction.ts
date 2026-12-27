@@ -146,7 +146,7 @@ function extract(messages: MessageV2.WithParts[]) {
   return paths
 }
 
-type Options = { memory?: boolean; agents?: boolean; partner?: Pick<WorkspacePartner.Snapshot, "draft" | "handoff"> | false }
+type Options = { memory?: boolean; agents?: boolean; partner?: Pick<WorkspacePartner.Snapshot, "draft" | "handoff" | "split"> | false }
 
 export interface Interface {
   readonly clear: (messageID: MessageID) => Effect.Effect<void>
@@ -405,7 +405,7 @@ export const layer: Layer.Layer<
 
       const files = yield* Effect.forEach(
         discovered.map((item) => item.path),
-        (file) => partner && file === source ? Effect.succeed(partner.draft) : read(file),
+        (file) => partner && file === source ? Effect.succeed(WorkspacePartner.opening(partner)) : read(file),
         { concurrency: 8 },
       )
       const remote = yield* Effect.forEach(urls, fetch, { concurrency: 4 })

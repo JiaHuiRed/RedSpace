@@ -1,3 +1,5 @@
+import { Bus } from "@/bus"
+import type { JSONSchema7 } from "@ai-sdk/provider"
 import { computerNames, computerTools } from "@/computer-use/tools"
 import path from "node:path"
 import type { Question } from "@/question"
@@ -116,6 +118,9 @@ export async function dispatchNestedTool(
   }
 }
 
+// Keyed by a single immutable tools/list entry. A rediscovery replaces it.
+// One projection per definition bounds retention across model switches.
+const projections = new WeakMap<object, { model: string; schema: JSONSchema7 }>()
 export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   video?: { readers: Map<string, VideoRead>; question: Question.Interface; directory: string }
   batch?: ToolBatch
@@ -145,6 +150,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   const permission = yield* Permission.Service
   const registry = yield* ToolRegistry.Service
   const mcp = yield* MCP.Service
+  const progressBus = yield* Effect.serviceOption(Bus.Service)
   const truncate = yield* Truncate.Service
   const childCapabilities = input.agent.name === "explore" ? yield* exploreCapabilities(input.session.id) : undefined
   const lastUser = input.messages.findLast((message) => message.info.role === "user")?.info
@@ -711,20 +717,37 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   }
 
   const mcpTools = yield* mcp.tools()
+  const projection = JSON.stringify([input.model.providerID, input.model.id, input.model.api.id, input.model.api.npm])
+  const candidates = new Map<string, JSONSchema7>()
   for (const [key, item] of Object.entries(mcpTools)) {
     if (computerNames.has(key) || Object.hasOwn(tools, key) || !catalog.allowed(key)) continue
-    const execute = item.execute
-    if (!execute) continue
-
-    const server = MCP.toolServerName(item) ?? key
-    const schema = yield* Effect.promise(() => Promise.resolve(asSchema(item.inputSchema).jsonSchema))
-    const transformed = ProviderTransform.schema(input.model, schema)
+    if (!item.execute) continue
+    const source = MCP.definitionOf(item)
+    const cached = source && projections.get(source)
+    const transformed = cached?.model === projection ? cached.schema : ProviderTransform.schema(
+      input.model, yield* Effect.promise(() => Promise.resolve(asSchema(item.inputSchema).jsonSchema)),
+    )
+    if (source && cached?.schema !== transformed)
+      projections.set(source, { model: projection, schema: Object.freeze(transformed) })
+    candidates.set(key, transformed)
     catalog.add(
       key,
       typeof item.description === "string" ? item.description : "",
       transformed,
       WebQaPreview.isWebQaTool(key) || explicit?.[key] === true,
     )
+  }
+  const directory = catalog.select(
+    input.session.id,
+    input.messages,
+    !!tools.search_tools && catalog.allowed("search_tools"),
+  )
+  for (const [key, transformed] of candidates) {
+    if (directory.hidden.has(key)) continue
+    const item = mcpTools[key]
+    const execute = item.execute
+    if (!execute) continue
+    const server = MCP.toolServerName(item) ?? key
     item.inputSchema = jsonSchema(transformed)
     item.execute = (args, opts) => {
       return run.promise(
@@ -770,9 +793,26 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             } as any
           }
           const result: Awaited<ReturnType<NonNullable<typeof execute>>> = yield* Effect.gen(function* () {
+            // The hook may retain a reference to its result. Capture the exact
+            // arguments before a potentially long approval wait.
+            const approvedArgs = structuredClone(args)
             yield* ctx.ask({ permission: key, metadata: {}, patterns: ["*"], always: ["*"] })
             return yield* Effect.promise(() => {
-              if (!WebQaPreview.isWebQaTool(key)) return execute(args, opts)
+              if (!WebQaPreview.isWebQaTool(key)) {
+                const options = {
+                  ...opts,
+                  reportProgress(completed: number, total?: number) {
+                    if (Option.isNone(progressBus) || opts.abortSignal?.aborted) return
+                    run.fork(progressBus.value.publish(MCP.ToolProgress, {
+                      sessionID: ctx.sessionID,
+                      messageID: input.processor.message.id,
+                      callID: opts.toolCallId,
+                      completed, total, updatedAt: Date.now(), cancellable: !!opts.abortSignal,
+                    }).pipe(Effect.ignore))
+                  },
+                }
+                return execute(approvedArgs, options)
+              }
               return WebQaPreview.withPreview({
                 live: input.session.mode !== "chat",
                 vision: input.model.capabilities.input.image,
@@ -780,7 +820,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
                 sessionID: ctx.sessionID,
                 run: input.processor.message.id,
                 call: opts.toolCallId,
-              }, () => execute(args, opts))
+              }, () => execute(approvedArgs, opts))
             })
           }).pipe(
             Effect.withSpan("Tool.execute", {
@@ -912,12 +952,6 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     tools[key] = item
   }
 
-  const directory = catalog.select(
-    input.session.id,
-    input.messages,
-    !!tools.search_tools && catalog.allowed("search_tools"),
-  )
-  for (const id of directory.hidden) delete tools[id]
   if (directory.bytes)
     log.debug("mcp.catalog", {
       bytes: directory.bytes,

@@ -122,7 +122,7 @@ export function capture(system: string[], tools: Record<string, unknown>) {
     toolCount: toolCosts.length,
   }
   systemSections.set(shape, system)
-  return { shape, toolCosts }
+  return { shape, toolCosts, budgetTokens: Token.estimate(json) }
 }
 
 const TOP_COSTS = 5

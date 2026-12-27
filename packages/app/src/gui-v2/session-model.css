@@ -101,3 +101,11 @@
   font-size: var(--v2-type-meta);
   color: var(--v2-text-text-faint);
 }
+
+@media (max-width: 380px) {
+  .gui-v2-model-quota-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+  }
+}

@@ -153,10 +153,10 @@ export const layer = Layer.effect(
       const maxLines = options.maxLines ?? resolved.maxLines
       const maxBytes = options.maxBytes ?? resolved.maxBytes
       const direction = options.direction ?? "both"
-      const lines = text.split("\n")
+      const lines = countLines(text)
       const totalBytes = Buffer.byteLength(text, "utf-8")
 
-      if (lines.length <= maxLines && totalBytes <= maxBytes) {
+      if (lines <= maxLines && totalBytes <= maxBytes) {
         return { content: text, truncated: false } as const
       }
 
@@ -167,12 +167,12 @@ export const layer = Layer.effect(
       const headMaxBytes = direction === "tail" ? 0 : direction === "both" ? Math.floor(maxBytes * 0.8) : maxBytes
       const tailMaxBytes = direction === "head" ? 0 : maxBytes - headMaxBytes
 
-      const head = collectPreview(lines, headMaxLines, headMaxBytes, false)
-      const tail = collectPreview(lines, tailMaxLines, tailMaxBytes, true, head.count)
+      const head = collectPreview(text, lines, headMaxLines, headMaxBytes, false)
+      const tail = collectPreview(text, lines - head.count, tailMaxLines, tailMaxBytes, true)
 
       const removed = Math.max(
         0,
-        head.hitBytes || tail.hitBytes ? totalBytes - head.bytes - tail.bytes : lines.length - head.count - tail.count,
+        head.hitBytes || tail.hitBytes ? totalBytes - head.bytes - tail.bytes : lines - head.count - tail.count,
       )
       const unit = head.hitBytes || tail.hitBytes ? "bytes" : "lines"
       const headPreview = head.preview.join("\n")
@@ -297,37 +297,39 @@ function outputAudit(original: string, visible: string) {
 
 // 260817 Red 双端预览 helper：单端收集预览行。
 // fromTail=false 从前往后；skip 跳过前 N 行（tail 收集时避免与 head 重叠）。
-function collectPreview(
-  lines: string[],
-  maxLines: number,
-  maxBytes: number,
-  fromTail: boolean,
-  skip = 0,
-): { preview: string[]; bytes: number; hitBytes: boolean; count: number } {
+// Count separators without allocating a substring per line. Only materialize
+// the rows that can appear in the preview, including terminal empty lines.
+function countLines(text: string) {
+  let count = 1
+  for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) count++
+  return count
+}
+
+function collectPreview(text: string, available: number, maxLines: number, maxBytes: number, fromTail: boolean) {
   const preview: string[] = []
   let bytes = 0
   let hitBytes = false
-  if (fromTail) {
-    for (let i = lines.length - 1; i >= skip && preview.length < maxLines; i--) {
-      const size = Buffer.byteLength(lines[i], "utf-8") + (preview.length > 0 ? 1 : 0)
-      if (bytes + size > maxBytes) {
-        hitBytes = true
-        break
-      }
-      preview.unshift(lines[i])
-      bytes += size
+  let cursor = fromTail ? text.length : 0
+  while (preview.length < Math.min(maxLines, available)) {
+    const breakAt = fromTail ? (cursor > 0 ? text.lastIndexOf("\n", cursor - 1) : -1) : text.indexOf("\n", cursor)
+    const start = fromTail ? breakAt + 1 : cursor
+    const end = fromTail ? cursor : breakAt === -1 ? text.length : breakAt
+    const left = maxBytes - bytes - (preview.length ? 1 : 0)
+    if (end - start > left) {
+      hitBytes = true
+      break
     }
-  } else {
-    for (let i = 0; i < lines.length && preview.length < maxLines; i++) {
-      const size = Buffer.byteLength(lines[i], "utf-8") + (preview.length > 0 ? 1 : 0)
-      if (bytes + size > maxBytes) {
-        hitBytes = true
-        break
-      }
-      preview.push(lines[i])
-      bytes += size
+    const line = text.slice(start, end)
+    const size = Buffer.byteLength(line)
+    if (size > left) {
+      hitBytes = true
+      break
     }
+    bytes = maxBytes - left + size
+    preview.push(line)
+    cursor = fromTail ? breakAt : end + 1
   }
+  if (fromTail) preview.reverse()
   return { preview, bytes, hitBytes, count: preview.length }
 }
 

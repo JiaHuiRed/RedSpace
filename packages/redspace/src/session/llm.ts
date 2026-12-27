@@ -60,6 +60,8 @@ export function routedVia(headers: HeadersInit | undefined) {
 }
 
 export type StreamInput = {
+  readonly sectionBytes?: Pick<NonNullable<FlightRecording.CreateInput["assembly"]>,
+    "environmentBytes" | "instructionBytes" | "companionBytes" | "mcpBytes" | "skillBytes" | "soulBytes">
   user: MessageV2.User
   sessionID: string
   parentSessionID?: string
@@ -235,6 +237,13 @@ const live: Layer.Layer<
       // 261122 Red 第二批：桌面默认 WARN 级，上面两条 info 不落盘。本地准备（resolve+prep）
       // 超过慢阈值时用 warn 记一条，默认配置也能区分"本地管线慢"与"上游没响应"。
       const setupMs = Math.round(tPrepEnd - tResolveStart)
+      const assembly = {
+        resolveMs: Math.round(tResolveEnd - tResolveStart),
+        prepareMs: Math.round(tPrepEnd - tResolveEnd),
+        beforePluginBytes: prepared.beforePluginBytes,
+        afterPluginBytes: prepared.system.reduce((size, block) => size + Buffer.byteLength(block), 0),
+        ...input.sectionBytes,
+      }
       if (setupMs >= SLOW_SETUP_MS) {
         l.warn("llm.setup.slow", {
           providerID: input.model.providerID,
@@ -372,6 +381,7 @@ const live: Layer.Layer<
       if (flags.experimentalNativeLlm) {
         const flight = input.messageID
           ? FlightRecording.create({
+              assembly,
               sessionID: SessionID.make(input.sessionID),
               messageID: MessageID.make(input.messageID),
               providerID: input.model.providerID,
@@ -445,6 +455,7 @@ const live: Layer.Layer<
       )
       const flight = input.messageID
         ? FlightRecording.create({
+            assembly,
             sessionID: SessionID.make(input.sessionID),
             messageID: MessageID.make(input.messageID),
             providerID: input.model.providerID,
@@ -492,6 +503,7 @@ const live: Layer.Layer<
           : input.toolChoice
       // 260803 Red DeepSeek 截断续写：max_tokens 撞顶（finish_reason=length）时，
       // withContinuation 会把已生成内容作为 assistant 前缀自动发起续写请求。
+      const adapter = LLMAISDK.adapterState()
       const streamOnce = (msgs: ModelMessage[]) =>
         streamText({
           onToolExecutionStart({ toolCall }) {
@@ -532,6 +544,7 @@ const live: Layer.Layer<
             // 261020 Red 参数解析失败：登记原因后改投哨兵工具名（不执行），由适配层翻译成
             // 「原工具名 + 参数原因 + 该怎么重发」，见 LLMAISDK.unparsedToolCallMessage。
             LLMAISDK.noteUnparsedToolCall(
+              adapter,
               failed.toolCall.toolCallId,
               failed.toolCall.toolName,
               failed.error.message,
@@ -597,6 +610,7 @@ const live: Layer.Layer<
         })
       return {
         type: "ai-sdk" as const,
+        adapter,
         result: withContinuation(streamOnce, messages, input.model),
         evidence: requestEvidence,
         flight,
@@ -625,7 +639,7 @@ const live: Layer.Layer<
 
             // Adapter seam: both runtimes expose the same LLMEvent stream. Native
             // already returns one; AI SDK streams are converted here.
-            const state = LLMAISDK.adapterState()
+            const state = result.adapter
             // 260624 Red AI SDK 的 .response 等整个流完成才 resolve（不是 HTTP 头），
             // 之前 await 它会阻塞流式输出并在网络异常时导致 NoOutputGeneratedError。
             // 改为异步捕获，不阻塞 fullStream 消费；终结事件再等待这个 promise，避免元数据

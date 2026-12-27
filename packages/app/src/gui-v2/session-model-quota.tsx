@@ -11,7 +11,10 @@ function finitePercent(value: QuotaPercent) {
 }
 
 function formatPercent(value: number) {
-  return value.toLocaleString(sessionModelIntl[guiV2Locale], { maximumFractionDigits: 1 })
+  const format = (n: number) => n.toLocaleString(sessionModelIntl[guiV2Locale], { maximumFractionDigits: 1 })
+  if (value > 0 && value < 0.1) return "<" + format(0.1)
+  if (value > 99.9 && value < 100) return ">" + format(99.9)
+  return format(value)
 }
 
 // 设计稿的额度行：窗口名 + 「已用 x% · 剩余 y%」。窗口完全来自 ProviderQuota 的真实

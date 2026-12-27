@@ -1,3 +1,4 @@
+import { boundedFailure } from "./error-response"
 import os from "os"
 import fuzzysort from "fuzzysort"
 import { Config } from "@/config/config"
@@ -1848,6 +1849,7 @@ export const layer = Layer.effect(
           if (combined) opts.signal = combined
 
           const res = await dispatch(input, opts)
+          if (res.status >= 400) return boundedFailure(res, opts.signal)
           if (!chunkAbortCtl) return res
           return wrapSSE(res, chunkTimeout, chunkAbortCtl)
         }

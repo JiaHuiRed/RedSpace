@@ -8702,6 +8702,15 @@
             "required": true
           },
           {
+            "name": "window",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["display-v1"]
+            },
+            "required": false
+          },
+          {
             "name": "after",
             "in": "query",
             "schema": {
@@ -8750,6 +8759,47 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "window": {
+                      "type": "object",
+                      "properties": {
+                        "revision": {
+                          "type": "string"
+                        },
+                        "tails": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "field": {
+                                "type": "string",
+                                "enum": ["text", "raw"]
+                              },
+                              "partID": {
+                                "type": "string"
+                              },
+                              "messageID": {
+                                "type": "string"
+                              },
+                              "version": {
+                                "type": "string"
+                              },
+                              "offset": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["field", "partID", "messageID", "version", "offset", "value"],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": ["tails"],
+                      "additionalProperties": false
                     },
                     "cursor": {
                       "type": "integer",
@@ -16019,6 +16069,9 @@
             "$ref": "#/components/schemas/EventMcpToolsChanged"
           },
           {
+            "$ref": "#/components/schemas/EventMcpToolProgress"
+          },
+          {
             "$ref": "#/components/schemas/EventMcpBrowserOpenFailed"
           },
           {
@@ -16948,6 +17001,11 @@
           "requestID": {
             "type": "string",
             "maxLength": 64
+          },
+          "prefixTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           },
           "preflight": {
             "type": "object",
@@ -19320,6 +19378,57 @@
           "version": {
             "type": "number",
             "enum": [1]
+          },
+          "assembly": {
+            "type": "object",
+            "properties": {
+              "resolveMs": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "prepareMs": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "beforePluginBytes": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "afterPluginBytes": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "environmentBytes": {
+                "type": "number"
+              },
+              "instructionBytes": {
+                "type": "number"
+              },
+              "companionBytes": {
+                "type": "number"
+              },
+              "mcpBytes": {
+                "type": "number"
+              },
+              "skillBytes": {
+                "type": "number"
+              },
+              "soulBytes": {
+                "type": "number"
+              }
+            },
+            "required": ["resolveMs", "prepareMs", "beforePluginBytes", "afterPluginBytes"],
+            "additionalProperties": false
+          },
+          "responseHeadersMs": {
+            "type": "number"
+          },
+          "firstContentMs": {
+            "type": "number"
           },
           "runtime": {
             "type": "string",
@@ -23319,6 +23428,9 @@
               },
               {
                 "$ref": "#/components/schemas/EventMcpToolsChanged"
+              },
+              {
+                "$ref": "#/components/schemas/EventMcpToolProgress"
               },
               {
                 "$ref": "#/components/schemas/EventMcpBrowserOpenFailed"
@@ -31988,6 +32100,48 @@
         "required": ["id", "type", "properties"],
         "additionalProperties": false
       },
+      "EventMcpToolProgress": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["mcp.tool.progress"]
+          },
+          "properties": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "type": "string"
+              },
+              "messageID": {
+                "type": "string"
+              },
+              "callID": {
+                "type": "string"
+              },
+              "completed": {
+                "type": "number"
+              },
+              "total": {
+                "type": "number"
+              },
+              "updatedAt": {
+                "type": "number"
+              },
+              "cancellable": {
+                "type": "boolean"
+              }
+            },
+            "required": ["sessionID", "messageID", "callID", "completed", "updatedAt", "cancellable"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "type", "properties"],
+        "additionalProperties": false
+      },
       "EventMcpToolsChanged": {
         "type": "object",
         "properties": {
@@ -32269,6 +32423,14 @@
               },
               "delta": {
                 "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
               }
             },
             "required": ["sessionID", "messageID", "partID", "field", "delta"],

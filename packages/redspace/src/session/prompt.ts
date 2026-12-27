@@ -120,6 +120,7 @@ import { NativeCompaction } from "@/config/native-compaction"
 import { isCompactionContinuation, withoutMessageReferences } from "./native-context"
 import * as NativeRuntime from "./native-context-runtime"
 import * as NativePreflight from "./native-preflight"
+import { Token } from "@/util/token"
 import { usable as usableContext } from "./overflow"
 import { OutputLoss } from "./output-loss"
 
@@ -1512,12 +1513,17 @@ export const layer = Layer.effect(
       return { info, parts }
     }, Effect.scoped)
 
+    // The durable queue remains authoritative. This hint avoids an additional
+    // history query on every continuation without a concurrent submission.
+    const activeInputs = new Map<SessionID, { revision: number }>()
     const prompt: (input: PromptInput) => Effect.Effect<MessageV2.WithParts, Image.Error> = Effect.fn(
       "SessionPrompt.prompt",
     )(function* (input: PromptInput) {
       const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
       yield* revert.cleanup(session)
       const message = yield* createUserMessage(input)
+      const pending = activeInputs.get(input.sessionID)
+      if (pending && message.info.delivery === "pending_steer") pending.revision++
       yield* sessions.touch(input.sessionID)
       if (!input.noReply && isCompanionChat(session)) yield* noteCompanionActivity(session, message)
 
@@ -1704,6 +1710,17 @@ export const layer = Layer.effect(
       // 边界自然开新轮消费。详见 docs/notes/ 的 busy-enter note。
       const busyEnter = (yield* config.get()).busy_enter ?? "steer"
       const readHistory = yield* TurnHistory.open(sessionID, busyEnter)
+      const incoming = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const entry = { revision: 0 }
+          activeInputs.set(sessionID, entry)
+          return entry
+        }),
+        (entry) => Effect.sync(() => {
+          if (activeInputs.get(sessionID) === entry) activeInputs.delete(sessionID)
+        }),
+      )
+      let rebuilt = false
 
       while (true) {
         yield* status.set(sessionID, { type: "busy" })
@@ -1724,6 +1741,7 @@ export const layer = Layer.effect(
         // 261031 Red 引导领取：每步组装前把全部 pending_steer 转 steer。领取前它们被下方
         // queued 同款过滤排除在模型视野之外；转后 reminder 收集（delivery==="steer"、晚于
         // 轮起点、去重）与组装自然包含。与编辑/撤回在 queueLock 上串行。
+        const preparedRevision = incoming.revision
         if (!recovery) yield* sessions.promotePendingSteer(sessionID)
         const nativeSpec = NativeCompaction.resolve(nativeConfig.compaction?.native)
         const history = yield* readHistory(nativeSpec, { claimedUserID, ownedQueuedMessageID: ownership.messageID })
@@ -2081,7 +2099,7 @@ export const layer = Layer.effect(
             chatMode,
             nativeConfig.instructions,
             nativeConfig.instruction_budget,
-            ...(partner ? ["workspace-partner-v1"] : []),
+            ...(partner ? [partner.split ? "workspace-partner-v1.5" : "workspace-partner-v1"] : []),
           ]),
         )
         const sessionSystem = _caches.system.get(sessionID)
@@ -2246,7 +2264,9 @@ export const layer = Layer.effect(
           // Fix: pin descriptions + schemas from the first step, overlay on subsequent steps.
           // 261017 Red StructuredOutput 除外——它的 schema 跟随本轮 format（见 overlayToolDefs）。
           const cachedTools = _caches.tools.get(sessionID)
-          if (cachedTools) overlayToolDefs(sortedTools, cachedTools.defs)
+          const isLive = (name: string) => MCP.toolServerName(sortedTools[name]) !== undefined
+          let definitionsChanged = false
+          if (cachedTools) definitionsChanged = overlayToolDefs(sortedTools, cachedTools.defs, isLive)
           else {
             // 261029 Red 重启续接：进程内钉住随旧进程丢失时，从磁盘 pin 恢复上一进程首轮的
             // 工具定义并当作钉住初值，本轮立即 overlay 生效——否则 MCP 服务器升级后重建会
@@ -2270,7 +2290,7 @@ export const layer = Layer.effect(
                   }),
                 )
             _caches.tools.set(sessionID, { sessionID, defs })
-            if (pin) overlayToolDefs(sortedTools, defs)
+            if (pin) definitionsChanged = overlayToolDefs(sortedTools, defs, isLive)
           }
 
           if (step === 1)
@@ -2362,12 +2382,13 @@ export const layer = Layer.effect(
               const recalled = yield* MemoryRecall.run({
                 query: memoryQuery,
                 globalOnly: !!partner,
+                partnerDraft: partner?.split ? partner.draft : undefined,
                 worktree: ctx.worktree || ctx.directory,
                 directory: ctx.directory,
                 messageID: lastUser.id,
                 sessionID,
                 config: nativeConfig.memory_recall,
-                priorParts: [...pinnedMessages.messages.values()],
+                priorParts: msgs.map((message) => pinnedMessages.messages.get(message.info.id) ?? []),
               })
               if (recalled.text) {
                 request.parts.unshift({
@@ -2492,9 +2513,10 @@ export const layer = Layer.effect(
             else if (current && item.digest === digest) goalNotices?.set(item.anchor, current)
           }
           const projection = { evictedMedia: mediaOptions && evicted, goalNotices }
-          // 本次预检刚压完的同一轮先取新窗口实报，避免固定前缀粗估触发第二次摘要。
-          // 新插话和其他轮次仍需独立预检。
-          const resumingCheckpoint = lastAssistant?.summary && !userReminderText && (
+          // A late steer can precede the synthetic checkpoint continuation.
+          // With no intervening step, don't compact the same history twice.
+          const resumingCheckpoint = lastAssistant?.summary && (
+            (nativeAttemptRevision !== undefined && !!userReminderText) ||
             (lastAssistant.parentID === preflightMarker && lastUser.id === claimedUserID) ||
             visibleMsgs.some((message) => message.info.id === lastUser.id && isCompactionContinuation(message))
           )
@@ -2505,16 +2527,9 @@ export const layer = Layer.effect(
             : undefined
           const [env, mcpGuide, projected, companion, companionAgents] = yield* Effect.all([
             pinnedSystem ? Effect.succeed(pinnedSystem.env) : sys.environment(model),
-            // 260904 cc MCP 服务器自报的用途说明。跟 env/instructions/skills 一样按会话缓存：
-            // 服务器是后台连接的（STARTUP_GRACE 之后陆续连上），不缓存的话同一会话里这段会
-            // 中途出现，把前缀缓存打掉。代价是会话开始后才连上的服务器要等下一个会话才带上说明。
-            // 261029 Red 重启续接时进程内缓存丢了，mcpGuide 优先用磁盘 pin 里的那份（与本轮
-            // tools 的恢复同源），保证跨进程同值；无 pin 才现算。
-            cachedSystem
-              ? Effect.succeed(cachedSystem.mcpGuide)
-              : coldPin
-                ? Effect.succeed(coldPin.mcpGuide)
-                : mcpGuideText(),
+            // Tool-server instructions are authority-scoped. Revalidate even
+            // after cold resume, since an account or endpoint can change.
+            mcpGuideText(),
             MessageV2.projectModelMessages(modelHistory, model, projection, anchor?.id),
             cachedSystem && !refreshCompanion
               ? Effect.succeed(cachedSystem.companion)
@@ -2579,7 +2594,8 @@ export const layer = Layer.effect(
           }
           // A claimed request may still fail before its first acknowledgement. Only
           // freeze its transformed parts after delivery, together with the other pins.
-          const dirty = !cachedSystem || refreshSkills || newlyPinned > 0 || evictedChanged || goalChanged
+          const dirty = !cachedSystem || definitionsChanged || cachedSystem.mcpGuide !== mcpGuide || refreshSkills || newlyPinned > 0 || evictedChanged || goalChanged
+          if (cachedSystem) cachedSystem.mcpGuide = mcpGuide
           if (!ownership.messageID && dirty) savePin()
           // 261007 Red tool-result 配对净化：steer 场景下单侧缓存拼接曾让同一批 tool-result
           // 复制发出（根因分析见 message-v2.ts 的 sanitizeToolResultPairing 注释）。净化放在
@@ -2699,7 +2715,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           if (partner)
             system.push(
               mainCode
-                ? WorkspacePartner.reminder(soul.info?.id, partner.handoff)
+                ? WorkspacePartner.reminder(soul.info?.id, partner.handoff, partner.split)
                 : "▸ MEMORY: Return findings to the main session; leave workspace handoff and personal notes to it.",
             )
           else if (!chatMode)
@@ -2774,7 +2790,10 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             : attempt.phase === "fix"
               ? Struct.pick(sortedTools, VerificationRepair.tools)
               : {}
-          const prefix = PrefixShape.capture(system, offered)
+          const prefix = PrefixShape.capture(system, LLMRequestPrep.resolveTools(offered, rules, switches))
+          const prefixTokens = nativeSpec.enabled ? prefix.budgetTokens + Token.estimate(
+            LLMRequestPrep.baseInstructions({ agent, user: stepSettings.user, model, system }),
+          ) : undefined
           // 260721 Red prefix shape diagnostic: detect system/tool change mid-session
           {
             const diag = PrefixShape.diagnose(prefix, sessionID, modelKey)
@@ -2874,6 +2893,19 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             })
           recordContext(outgoing)
           let comparison: MessageV2.StepFinishPart["preflight"]
+          if (step > 1 && !rebuilt && !attempt && !ownership.recovery && incoming.revision !== preparedRevision &&
+              (yield* sessions.promotePendingSteer(sessionID))) {
+            // Use the same unsent placeholder as preflight. It is excluded
+            // from model history and cannot acknowledge any queued input.
+            handle.message.finish = "context-preflight"
+            handle.message.time.completed = Date.now()
+            yield* sessions.updateMessage(handle.message)
+            forceContinue = true
+            rebuilt = true
+            step--
+            return Turn.next("steer")
+          }
+          rebuilt = false
           if (preflight) {
             const budget = NativeCompaction.resolve(
               nativeConfig.compaction?.native,
@@ -2887,6 +2919,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               model,
               system,
               tools: offered,
+              prefixTokens,
               limit: budget.triggerTokens,
             })
             if (trigger.count >= budget.triggerTokens) {
@@ -2927,6 +2960,14 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               parentSessionID: stepSettings.session.parentID,
               lastCompactionAt: nativeBlocks ? nativeBlocks.at(-1)?.committedAt ?? 0 : undefined,
               system,
+              sectionBytes: {
+                environmentBytes: env.reduce((size, text) => size + Buffer.byteLength(text), 0),
+                instructionBytes: instructions.reduce((size, text) => size + Buffer.byteLength(text), 0),
+                companionBytes: Buffer.byteLength(companion ?? ""),
+                mcpBytes: Buffer.byteLength(mcpGuide ?? ""),
+                skillBytes: Buffer.byteLength(visible.skill ? catalog.skills ?? "" : ""),
+                soulBytes: Buffer.byteLength(soul.prompt),
+              },
               messages: outgoing,
               tools: offered,
               model: stepSettings.model,
@@ -2976,6 +3017,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 })
               : undefined,
             comparison,
+            prefixTokens,
           )
           if (handle.stoppedByPermission) yield* state.markStopped(sessionID)
           // 260710 Red 注入后清空，下一轮只在 loopTracker 再次触发时才重新设置

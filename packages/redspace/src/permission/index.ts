@@ -344,7 +344,7 @@ export const layer = Layer.effect(
 
       for (const pattern of request.patterns) {
         const rule = evaluate(request.permission, pattern, ruleset, approved)
-        log.info("evaluated", { permission: request.permission, pattern, action: rule })
+        log.info("evaluated", { permission: request.permission, action: rule.action })
         if (rule.action === "deny") {
           const pluginOpt = yield* Effect.serviceOption(Plugin.Service)
           if (Option.isSome(pluginOpt)) {
@@ -381,7 +381,7 @@ export const layer = Layer.effect(
         always: request.always,
         tool: request.tool,
       }
-      log.info("asking", { id, permission: info.permission, patterns: info.patterns })
+      log.info("asking", { id, permission: info.permission, patternCount: info.patterns.length })
 
       const deferred = yield* Deferred.make<void, RejectedError | CorrectedError>()
       const proof = mobileRead(input)

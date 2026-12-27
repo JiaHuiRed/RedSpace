@@ -38,6 +38,7 @@ export interface Interface {
 export class Service extends Context.Service<Service, Interface>()("@redcode/SessionRunState") {}
 
 type RunnerFrame = { runner: Runner.Runner<MessageV2.WithParts>; cancelled: boolean; exit?: Turn.Exit }
+const Owner = Context.Reference<RunnerFrame | undefined>("redspace/RunOwner", { defaultValue: () => undefined })
 type CompactionResult = "continue" | "stop"
 type CompactionWork = { run: Effect.Effect<CompactionResult>; clearAdmission: Effect.Effect<void> }
 type CompactionJob = CompactionWork & { phase: "queued" | "running" | "settling" }
@@ -78,7 +79,8 @@ export const layer = Layer.effect(
     const recordExit = Effect.fn("SessionRunState.recordExit")(function* (exit: Turn.Exit) {
       const data = yield* InstanceState.get(state)
       const frame = data.runners.get(exit.sessionID)
-      if (frame && frame.exit?.reason !== "cancelled") frame.exit = exit
+      const owner = yield* Owner
+      if (frame && (!owner || owner === frame) && frame.exit?.reason !== "cancelled") frame.exit = exit
     })
     const exits = Effect.gen(function* () {
       const data = yield* InstanceState.get(state)
@@ -94,10 +96,10 @@ export const layer = Layer.effect(
       if (existing) return existing
       const next = Runner.make<MessageV2.WithParts>(data.scope, {
         onIdle: Effect.gen(function* () {
-          const frame = data.runners.get(sessionID)
+          if (data.runners.get(sessionID) !== frame) return
           data.runners.delete(sessionID)
           yield* status.set(sessionID, { type: "idle" })
-          if (frame?.exit) yield* PubSub.publish(data.exits, frame.exit)
+          if (frame.exit) yield* PubSub.publish(data.exits, frame.exit)
         }),
         onBusy: status.set(sessionID, { type: "busy" }),
         onInterrupt,
@@ -207,6 +209,7 @@ export const layer = Layer.effect(
     ) {
       const frame = yield* runner(sessionID, onInterrupt)
       const result = yield* frame.runner.ensureRunning(work.pipe(
+        Effect.provideService(Owner, frame),
         Effect.onError((cause) => Effect.sync(() => {
           frame.exit = { sessionID, reason: Cause.hasInterruptsOnly(cause) ? "cancelled" : "runner_error" }
         })),

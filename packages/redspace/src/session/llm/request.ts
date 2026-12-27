@@ -40,6 +40,7 @@ type PrepareInput = {
 }
 
 export type Prepared = {
+  readonly beforePluginBytes: number
   readonly system: string[]
   readonly messages: ModelMessage[]
   readonly tools: Record<string, Tool>
@@ -73,16 +74,18 @@ export function usesDeveloperInstructions(input: {
   )
 }
 
+export function baseInstructions(input: Pick<PrepareInput, "agent" | "model" | "system" | "user">) {
+  const agentPrompt = input.agent.prompt ?? SystemPrompt.provider(input.model).join("\n\n")
+  const agentPrefix = input.agent.mode === "subagent" ? SUBAGENT_ROLE + "\n\n" : ""
+  return [agentPrefix + agentPrompt, ...input.system, ...(input.user.system ? [input.user.system] : [])]
+    .filter(Boolean)
+    .join("\n")
+}
+
 export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: PrepareInput) {
   const isOpenaiOauth = input.provider.id === "openai" && input.auth?.type === "oauth"
   const developerInstructions = usesDeveloperInstructions(input)
-  const agentPrompt = input.agent.prompt ?? SystemPrompt.provider(input.model).join("\n\n")
-  const agentPrefix = input.agent.mode === "subagent" ? SUBAGENT_ROLE + "\n\n" : ""
-  const system = [
-    [agentPrefix + agentPrompt, ...input.system, ...(input.user.system ? [input.user.system] : [])]
-      .filter((x) => x)
-      .join("\n"),
-  ]
+  const system = [baseInstructions(input)]
 
   const header = system[0]
   yield* input.plugin.trigger(
@@ -195,6 +198,7 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
   )
 
   return {
+    beforePluginBytes: Buffer.byteLength(header),
     system,
     messages,
     tools: Object.fromEntries(Object.entries(tools).toSorted(([a], [b]) => a.localeCompare(b))),

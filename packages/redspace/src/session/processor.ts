@@ -101,6 +101,7 @@ export interface Handle {
     onResponse?: Effect.Effect<void>,
     rebuildHistoryAfterReferenceLoop?: Effect.Effect<LLM.StreamInput["messages"]>,
     preflight?: MessageV2.StepFinishPart["preflight"],
+    prefixTokens?: number,
   ) => Effect.Effect<Result>
   /** 261123 Red 真正下发给用户的第一个正文字片时刻（Date.now()）；首字延迟诊断只看这一个口径。 */
   readonly firstTextAt: number | undefined
@@ -169,6 +170,7 @@ interface ProcessorContext extends Input {
   toolFailureStopped: boolean
   compactionTrigger?: MessageV2.CompactionTrigger
   preflight?: MessageV2.StepFinishPart["preflight"]
+  prefixTokens?: number
   currentText: MessageV2.TextPart | undefined
   reasoningMap: Record<string, MessageV2.ReasoningPart>
   // 260710 Red n-gram 文本重复检测（单 step 内）
@@ -285,7 +287,10 @@ export const layer = Layer.effect(
       // may execute tools internally before emitting start-step events,
       // so capturing inside the event handler can be too late.
       const snapshotStartedAt = performance.now()
-      const initialSnapshot = yield* snapshot.track()
+      // Summary streams have no executable tools and reject every tool call.
+      // Ordinary turns still capture before the SDK can run any side effects.
+      const capture = !input.assistantMessage.summary
+      const initialSnapshot = capture ? yield* snapshot.track() : undefined
       const snapshotMs = Math.round(performance.now() - snapshotStartedAt)
       const cfg = yield* config.get()
       const failureLimit = ConfigToolFailure.resolve(cfg.experimental?.repeated_tool_failure_limit)
@@ -1156,7 +1161,7 @@ export const layer = Layer.effect(
             throw new Error(value.message)
 
           case "step-start":
-            if (!ctx.snapshot) ctx.snapshot = yield* snapshot.track()
+            if (capture && !ctx.snapshot) ctx.snapshot = yield* snapshot.track()
             // 260818 Red reasoning stall 检测按 step 重置：每个新 step 重新计数
             ctx.reasoningChars = 0
             ctx.stepProduced = false
@@ -1182,8 +1187,8 @@ export const layer = Layer.effect(
             //   原先是 track() 与后面那句 patch(ctx.snapshot) 两次独立调用，各自跑一遍 add()，
             //   而两者之间工作树没有任何变化（中间只有内存记账和写会话库）。等价性推导与
             //   为什么 patch() 自己那个 add() 不能删，见 snapshot/index.ts 的 finish()。
-            const stepSnapshot = yield* snapshot.finish(ctx.snapshot)
-            const completedSnapshot = stepSnapshot.hash
+            const stepSnapshot = capture ? yield* snapshot.finish(ctx.snapshot) : undefined
+            const completedSnapshot = stepSnapshot?.hash
             yield* Effect.forEach(Object.keys(ctx.reasoningMap), finishReasoning)
             const usage = Session.getUsage({
               model: ctx.model,
@@ -1239,6 +1244,7 @@ export const layer = Layer.effect(
               type: "step-finish",
               tokens: usage.tokens,
               cost: usage.cost,
+              ...(!estimated && ctx.prefixTokens !== undefined && usage.tokens.context ? { prefixTokens: ctx.prefixTokens } : {}),
               ...(!estimated && ctx.preflight && usage.tokens.context ? { preflight: ctx.preflight } : {}),
               // 261126 Red 执行链明确传递的请求关联号与 cost/tokens 同一次写入；账单是
               // 权威记录，flight_request 行之后被容量淘汰也不会影响这里的历史关联。
@@ -1251,11 +1257,12 @@ export const layer = Layer.effect(
               ...(usage.currency ? { currency: usage.currency } : {}),
             })
             ctx.preflight = undefined
+            ctx.prefixTokens = undefined
             if (!estimated && !ctx.assistantMessage.summary)
               input.baby?.step(usage.tokens, ctx.model.limit.context, value.requestID)
             yield* session.updateMessage(ctx.assistantMessage)
             if (ctx.snapshot) {
-              const patch = stepSnapshot.patch
+              const patch = stepSnapshot?.patch
               if (patch && patch.files.length) {
                 yield* session.updatePart({
                   id: PartID.ascending(),
@@ -1629,6 +1636,7 @@ export const layer = Layer.effect(
         onResponse?: Effect.Effect<void>,
         rebuildHistoryAfterReferenceLoop?: Effect.Effect<LLM.StreamInput["messages"]>,
         preflight?: MessageV2.StepFinishPart["preflight"],
+        prefixTokens?: number,
       ) {
         // 261122 Red 第二批：慢轮次摘要按 step 自身计，不把前几个 step 的时间算进来。
         const stepStartedAt = Date.now()
@@ -1716,6 +1724,7 @@ export const layer = Layer.effect(
               ctx.streamedReasoningBytes = 0
               // 重试改变了历史或加了临时指令时，原预检不能拿来对比这次实报。
               ctx.preflight = !smallerWriteRetry && messages === streamInput.messages ? preflight : undefined
+              ctx.prefixTokens = !smallerWriteRetry && messages === streamInput.messages ? prefixTokens : undefined
               ctx.stepFinishBooked = false
               ctx.bookingEstimatedUsage = false
               stepFinishSeen = yield* Deferred.make<void>()

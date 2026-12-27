@@ -1,3 +1,4 @@
+import { displaySuffix, type DisplayWindow, type DisplayDelta } from "./stream-replay"
 import { partForDisplay } from "@redcode-ai/core/util/tool-diagnostics"
 import type { Event, EventSessionError, Message, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
 import { batch, createEffect, createMemo, on, onCleanup } from "solid-js"
@@ -155,6 +156,16 @@ export function createSessionFeed(
   let cacheValid = false
   let deleted = false
   let initialWindow = true
+  let revisionKey: string | undefined
+  let pendingWindow: DisplayWindow | undefined
+  let modified = false
+  let reloadGap = false
+  const replaced = new Set<string>()
+  const pendingDeltas = new Map<string, DisplayDelta>()
+  const streams = new Map<string, string>()
+  // A body beyond the server replay limit can remain incomplete until
+  // the authoritative part arrives. Do not refetch it on every token.
+  const gaps = new Map<string, string>()
   let busySince: number | undefined
   let flushTimer: ReturnType<typeof setTimeout> | undefined
   let olderPromise: Promise<void> | undefined
@@ -185,7 +196,7 @@ export function createSessionFeed(
   const lifetime = new AbortController()
   const windowReads = createReadSlot()
   const olderReads = createReadSlot()
-  const eventBatch = createEventBatch()
+  const eventBatch = createEventBatch(true)
   let staged = new Map<string, { message: Message; parts: Part[] } | undefined>()
   let journalSignal: AbortSignal | undefined
   const subscribers = new Set<(event: Event) => void>()
@@ -342,13 +353,71 @@ export function createSessionFeed(
     setState("rows", state.rows.filter((row) => row.info.id !== messageID))
   }
 
+  // Deltas crossing a reconnect may arrive before the journal response or
+  // after it. A full replacement always supersedes replay for that part.
+  const recoverGap = (delta: DisplayDelta) => {
+    if (gaps.get(delta.partID) === delta.version) return
+    if (gaps.size >= 64) gaps.delete(gaps.keys().next().value!)
+    gaps.set(delta.partID, delta.version)
+    if (reloadGap) return
+    reloadGap = true
+    void requestCatchUp()
+  }
+
+  const mergeDelta = (delta: DisplayDelta, replay = false) => {
+    const rowIndex = rowIndexes().get(delta.messageID)
+    if (rowIndex === undefined || unvalidatedParts.has(delta.partID)) return
+    const row = state.rows[rowIndex]!
+    if (row.info.role !== "assistant" || row.info.time.completed) return
+    const index = partIndex(row.parts, delta.partID)
+    if (index < 0) return
+    const current = streams.get(delta.partID)
+    if (current && current !== delta.version && !replay) return
+    const suffix = displaySuffix(row.parts[index]!, delta)
+    if (suffix === undefined) {
+      if (!replay) recoverGap(delta)
+      return
+    }
+    if (streams.size >= 64) streams.delete(streams.keys().next().value!)
+    streams.set(delta.partID, delta.version)
+    if (suffix) gaps.delete(delta.partID)
+    if (suffix) {
+      touchPart(delta.messageID, delta.partID)
+      setState("rows", rowIndex, "parts", index, appendPartDelta(delta.field, suffix))
+    }
+  }
+
+  const finishWindow = () => {
+    for (const tail of pendingWindow?.tails ?? []) {
+      if (replaced.has(tail.partID) || tail.offset !== tail.value.length) continue
+      mergeDelta({ ...tail, offset: 0, delta: tail.value }, true)
+    }
+    for (const delta of pendingDeltas.values()) mergeDelta(delta)
+  }
+
   const applyPayload = (payload: Event) => {
     // 观察者只拿已进入本 feed 目录流的事件；会话归属仍由观察者自己判断。
     for (const listener of [...subscribers]) listener(payload)
     switch (payload.type) {
+      case "mcp.tool.progress": {
+        const { sessionID: owner, messageID, callID, completed, total, updatedAt, cancellable } = payload.properties
+        if (owner !== sessionID) return
+        const row = rowIndexes().get(messageID)
+        if (row === undefined) return
+        const index = state.rows[row]!.parts.findIndex(part => part.type === "tool" && part.callID === callID)
+        if (index < 0) return
+        const part = state.rows[row]!.parts[index]!
+        if (part.type !== "tool" || part.state.status !== "running" || unvalidatedParts.has(part.id)) return
+        const mcpProgress = { completed, total, updatedAt, cancellable }
+        setState("rows", row, "parts", index, { ...part,
+          state: { ...part.state, metadata: { ...part.state.metadata, mcpProgress } } })
+        return
+      }
       case "message.updated": {
         const { info } = payload.properties
         if (info.sessionID !== sessionID) return
+        modified = true
+        revisionKey = undefined
         // 重连可能漏掉 busy。仅新开且在窗口末尾之后的回复能替代上轮提示，
         // 旧消息收尾、历史补拉和正在流式更新的同一条消息都不能抹掉新错误。
         if (state.lastError && !state.newer && info.role === "assistant" && !info.error && !info.time.completed) {
@@ -362,13 +431,23 @@ export function createSessionFeed(
       }
       case "message.removed": {
         if (payload.properties.sessionID !== sessionID) return
+        modified = true
+        revisionKey = undefined
         removeMessage(payload.properties.messageID)
         return
       }
       case "message.part.updated": {
         const updated = payload.properties.part
         if (updated.sessionID !== sessionID) return
+        modified = true
+        revisionKey = undefined
         removedParts.delete(updated.id)
+        streams.delete(updated.id)
+        gaps.delete(updated.id)
+        if (journalSignal) {
+          replaced.add(updated.id)
+          pendingDeltas.delete(updated.id)
+        }
         if (SKIP_PARTS.has(updated.type)) return
         const rowIndex = rowIndexes().get(updated.messageID)
         if (rowIndex === undefined) return
@@ -380,7 +459,13 @@ export function createSessionFeed(
       }
       case "message.part.removed": {
         if (payload.properties.sessionID !== sessionID) return
+        modified = true
+        revisionKey = undefined
         if (authoritative > 0) removedParts.add(payload.properties.partID)
+        streams.delete(payload.properties.partID)
+        gaps.delete(payload.properties.partID)
+        pendingDeltas.delete(payload.properties.partID)
+        if (journalSignal) replaced.add(payload.properties.partID)
         const rowIndex = rowIndexes().get(payload.properties.messageID)
         if (rowIndex === undefined) return
         const index = partIndex(state.rows[rowIndex]!.parts, payload.properties.partID)
@@ -390,6 +475,19 @@ export function createSessionFeed(
       case "message.part.delta": {
         const props = payload.properties
         if (props.sessionID !== sessionID) return
+        modified = true
+        revisionKey = undefined
+        if (props.version && props.offset !== undefined) {
+          const delta = { ...props, version: props.version, offset: props.offset }
+          if (!journalSignal) return mergeDelta(delta)
+          const prior = pendingDeltas.get(props.partID)
+          if (!prior && pendingDeltas.size < 32 && delta.delta.length <= 32768)
+            pendingDeltas.set(props.partID, delta)
+          else if (prior && prior.version === delta.version && prior.offset + prior.delta.length === delta.offset &&
+            prior.delta.length + delta.delta.length <= 32768) prior.delta += delta.delta
+          else recoverGap(delta)
+          return
+        }
         if (unvalidatedParts.has(props.partID)) return
         const rowIndex = rowIndexes().get(props.messageID)
         if (rowIndex === undefined) return
@@ -636,8 +734,15 @@ export function createSessionFeed(
       const limit = hasSnapshot
         ? Math.min(capLimit(), Math.max(state.rows.length, LATEST_LIMIT))
         : INITIAL_LIMIT
-      // Return to the saved history window directly. Taking the journal watermark first
-      // remains mandatory; a cached preview must never stand in for this display read.
+      // Revalidate only a complete, unmodified latest window against the
+      // same service epoch, workspace, projection and persisted sequence.
+      const latest = !hasSnapshot && initialWindow && following() && !modified && !reloadGap
+      const revision = latest ? pendingWindow?.revision : undefined
+      if (revision && revision === cached?.revisionKey && !cached.newer) {
+        revisionKey = revision
+        ready()
+        return
+      }
       const anchor = initialWindow && !hasSnapshot && !following() ? options?.anchor?.() : undefined
       if (anchor) {
         try {
@@ -666,6 +771,7 @@ export function createSessionFeed(
           retained ? "replace" : mode,
         )
       ready()
+      revisionKey = !modified && !loaded.retained ? revision : undefined
     } finally {
       resetLive()
       endAuthoritative()
@@ -685,11 +791,13 @@ export function createSessionFeed(
         {
           sessionID,
           after: String(query.after),
+          ...(query.until === undefined ? { window: "display-v1" as const } : {}),
           limit: String(query.limit),
           ...(query.until === undefined ? {} : { until: String(query.until) }),
         },
         { signal, throwOnError: true },
       )
+      if (!signal.aborted && query.until === undefined) pendingWindow = result.data.window
       return result.data
     },
     refreshSnapshot: (isCurrent) => snapshotWindow(hasSnapshot ? "merge" : "replace", isCurrent),
@@ -789,9 +897,18 @@ export function createSessionFeed(
         beginAuthoritative()
         journalSignal = controller.signal
         try {
-          const result = await journal.catchup(active)
-          if (result.status !== "cancelled" && active()) cacheValid = true
+          const reload = reloadGap
+          reloadGap = false
+          const result = await journal.catchup(active, reload ? current => snapshotWindow("replace", current) : undefined)
+          if (result.status !== "cancelled" && active()) {
+            flushCurrent(active)
+            batch(finishWindow)
+            cacheValid = true
+          }
         } finally {
+          pendingWindow = undefined
+          pendingDeltas.clear()
+          replaced.clear()
           journalSignal = undefined
           endAuthoritative()
         }
@@ -977,6 +1094,9 @@ export function createSessionFeed(
       const end = Math.min(state.rows.length, start + INITIAL_LIMIT)
       sessionWindowCache.put({ ...cacheScope, generation: options?.networkGeneration?.() }, {
         rows: unwrap(state.rows.slice(start, end)),
+        revisionKey: following() && initialWindow && !state.newer && !modified && !journalSignal &&
+          state.rows.every(row => row.info.role !== "assistant" || !!row.info.time.completed)
+          ? revisionKey : undefined,
         more: state.more || start > 0,
         newer: state.newer || end < state.rows.length,
       })

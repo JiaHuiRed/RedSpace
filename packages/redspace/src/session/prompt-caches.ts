@@ -200,11 +200,27 @@ function hasMediaRange(input: unknown) {
 export function overlayToolDefs(
   tools: Record<string, { type?: unknown; description?: unknown; inputSchema?: unknown }>,
   cached: Map<string, { description: string; inputSchema: unknown }> | undefined,
+  live: (name: string) => boolean = () => false,
 ) {
-  if (!cached) return
+  if (!cached) return false
+  let changed = false
   for (const [name, tool] of Object.entries(tools)) {
     const def = cached.get(name)
-    if (!def || tool.type === "provider") continue
+    if (tool.type === "provider") continue
+    // Live MCP schemas may contain new enum/required fields, or come from
+    // another account. Never overlay a validator or instructions from disk.
+    if (live(name)) {
+      if (typeof tool.description !== "string") continue
+      const previous = PromptPin.extractSchema(def?.inputSchema)
+      const current = PromptPin.extractSchema(tool.inputSchema)
+      if (!def || def.description !== tool.description ||
+          (previous !== current && JSON.stringify(previous) !== JSON.stringify(current))) {
+        cached.set(name, { description: tool.description, inputSchema: tool.inputSchema })
+        changed = true
+      }
+      continue
+    }
+    if (!def) continue
     // A pre-upgrade or different-model pin must neither hide nor advertise unsupported read ranges.
     if (name === "read" && hasMediaRange(tool.inputSchema) !== hasMediaRange(def.inputSchema)) continue
     // run_code and skill describe the currently visible bindings. The skill
@@ -213,4 +229,5 @@ export function overlayToolDefs(
     if (VOLATILE_TOOL_SCHEMAS.has(name)) continue
     tool.inputSchema = def.inputSchema
   }
+  return changed
 }

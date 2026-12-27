@@ -382,6 +382,8 @@ export const StepFinishPart = Schema.Struct({
   //  写入。只由执行链明确传递的 ID 填入；估算、旧消息或无法对应的记录没有此字段。
   //  请求行被容量淘汰后账单上的关联号仍保留，但不参与成本计算。
   requestID: Schema.optional(Schema.String.check(Schema.isMaxLength(REQUEST_ID_MAX_LENGTH))),
+  // Local preflight units, never provider usage. Bound to the same successful step.
+  prefixTokens: Schema.optional(NonNegativeInt),
   // 仅随可比的工具回传实报保存。一次写账，不存正文、调用 ID 或另一份请求。
   preflight: Schema.optional(Schema.Struct({
     context_plus_tail: NonNegativeInt,
@@ -762,6 +764,8 @@ export const Event = {
       partID: PartID,
       field: Schema.String,
       delta: Schema.String,
+      version: Schema.optional(Schema.String),
+      offset: Schema.optional(NonNegativeInt),
     }),
   ),
   PartRemoved: SyncEvent.define({
@@ -876,7 +880,9 @@ const older = (row: Cursor) =>
 const newer = (row: Cursor) =>
   sql`(${MessageTable.time_created}, ${MessageTable.id}) > (${row.time}, ${row.id})`
 
-function hydrate(rows: (typeof MessageTable.$inferSelect)[], reader?: HistoryParts) {
+// Keep full output, partial failures, attachments and provider metadata.
+function hydrate(rows: (typeof MessageTable.$inferSelect)[], reader?: HistoryParts, projection?: "prompt") {
+  reader?.selectProjection(projection)
   const ids: MessageID[] = []
   const partByMessage = new Map<string, Part[]>()
   for (const row of rows) {
@@ -885,16 +891,26 @@ function hydrate(rows: (typeof MessageTable.$inferSelect)[], reader?: HistoryPar
     else ids.push(row.id)
   }
   if (ids.length > 0) {
+    const raw = PartTable.data
+    const data = projection === "prompt"
+      ? sql<string>`CASE WHEN length(CAST(${raw} AS BLOB)) > 8192
+          AND (instr(${raw}, '"diff"') > 0 OR instr(${raw}, '"filediff"') > 0 OR instr(${raw}, '"diagnostics"') > 0)
+          AND json_extract(${raw}, '$.type') = 'tool'
+          AND json_extract(${raw}, '$.tool') IN ('edit', 'write', 'apply_patch')
+          AND json_extract(${raw}, '$.state.status') = 'completed'
+        THEN json_remove(${raw}, '$.state.metadata.diff', '$.state.metadata.filediff', '$.state.metadata.diagnostics')
+        ELSE ${raw} END`
+      : raw
     const partRows = Database.use((db) =>
       db
-        .select()
+        .select({ ...getTableColumns(PartTable), data })
         .from(PartTable)
         .where(inArray(PartTable.message_id, ids))
         .orderBy(PartTable.message_id, PartTable.id)
         .all(),
     )
     for (const row of partRows) {
-      const next = part(row)
+      const next = part({ ...row, data: typeof row.data === "string" ? JSON.parse(row.data) : row.data })
       const list = partByMessage.get(row.message_id)
       if (list) list.push(next)
       else partByMessage.set(row.message_id, [next])
@@ -1672,7 +1688,7 @@ export const page = Effect.fn("MessageV2.page")(function* (input: {
   // 若按过滤后的末行编码，下一页会跳过这些消息。
   const tail = slice.at(-1)
   const selected = input.filter ? slice.filter((row) => input.filter!(info(row))) : slice
-  const items = hydrate(selected, input.history)
+  const items = hydrate(selected, input.history, input.projection)
   if (input.direction !== "newer") items.reverse()
   return {
     items,
@@ -1724,7 +1740,7 @@ export function* streamUncovered(sessionID: SessionID, hidden: ReadonlySet<Messa
   function read() {
     const rows = Database.use((db) => messageRows(db, and(session, inArray(MessageTable.id, ids)), ids.length, "prompt"))
     ids.length = 0
-    return hydrate(rows, history)
+    return hydrate(rows, history, "prompt")
   }
   while (true) {
     const keys: Cursor[] = Database.use((db) => {

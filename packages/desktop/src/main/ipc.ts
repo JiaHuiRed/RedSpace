@@ -145,8 +145,15 @@ export function registerIpcHandlers(deps: Deps) {
   const voice = voiceHost(voiceWorker, process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "RedSpace", "voice") : "")
   if (process.platform === "win32") {
     void app.whenReady().then(() => {
-      powerMonitor.on("lock-screen", () => voice.cancel())
-      powerMonitor.on("suspend", () => voice.cancel())
+      const suspendVoice = () => {
+        voice.cancel()
+        for (const win of getMainWindows()) {
+          if (win.isDestroyed() || win.webContents.isDestroyed()) continue
+          if (initialized.get(win.webContents)?.ready) win.webContents.send("voice:suspend")
+        }
+      }
+      powerMonitor.on("lock-screen", suspendVoice)
+      powerMonitor.on("suspend", suspendVoice)
     })
     app.on("before-quit", () => voice.cancel())
   }

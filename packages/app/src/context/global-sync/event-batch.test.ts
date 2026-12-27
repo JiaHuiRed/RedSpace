@@ -26,6 +26,25 @@ const drain = (batch: ReturnType<typeof createEventBatch>) => {
 }
 
 describe("createEventBatch", () => {
+  test("opt-in merging requires adjacent positions and never crosses another event", () => {
+    const batch = createEventBatch(true)
+    const chunk = (offset: number, text: string) => ({
+      type: "message.part.delta",
+      properties: { field: "text", sessionID: "s", messageID: "m", partID: "p", version: "v", offset, delta: text },
+    }) as Event
+    const first = chunk(0, "🌱")
+    batch.push("d", first)
+    batch.push("d", chunk(2, "B"))
+    batch.push("d", updated("other", "approval"))
+    batch.push("d", chunk(3, "C"))
+    batch.push("d", chunk(5, "E"))
+    const messages = drain(batch)
+    expect(messages).toHaveLength(4)
+    expect(messages[0]?.payload.properties).toMatchObject({ delta: "🌱B" })
+    expect(first.properties).toMatchObject({ delta: "🌱" })
+    expect(messages[2]?.payload.properties).toMatchObject({ delta: "C" })
+  })
+
   test("only deltas preceding their own snapshot are superseded", () => {
     const batch = createEventBatch()
     batch.push("d", updated("x", "A"))

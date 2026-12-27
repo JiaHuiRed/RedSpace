@@ -31,6 +31,26 @@ describe("Database.getChannelPath", () => {
 })
 
 describe("Database context", () => {
+  it("coalesces synchronous maintenance within the outer transaction and rolls back on failure", () => {
+    const events: string[] = []
+    Database.transaction(tx => {
+      Database.beforeCommit(tx, "one", () => events.push("obsolete"))
+      Database.transaction(inner => {
+        Database.beforeCommit(inner, "one", () => events.push("first"))
+        Database.beforeCommit(inner, "other", () => events.push("second"))
+        Database.effect(() => events.push("committed"))
+      })
+      expect(events).toEqual([])
+    })
+    expect(events).toEqual(["first", "second", "committed"])
+    expect(() => Database.transaction(tx => {
+      Database.effect(() => events.push("must not run"))
+      Database.beforeCommit(tx, "rollback", () => { throw new Error("abort") })
+    })).toThrow("abort")
+    expect(events).toHaveLength(3)
+  })
+
+
   it("keeps nested work in the same transaction and releases effects only after commit", () => {
     const events: string[] = []
     Database.transaction((tx) => {

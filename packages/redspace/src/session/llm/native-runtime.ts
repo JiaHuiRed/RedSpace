@@ -1,3 +1,4 @@
+import { boundedFailure } from "@/provider/error-response"
 import { declareTool } from "../tool-batch"
 import type { Auth } from "@/auth"
 import type { Provider } from "@/provider/provider"
@@ -162,6 +163,7 @@ function nativeHttp(input: StreamInput, fetch: typeof globalThis.fetch): HttpCli
             duplex: body._tag === "Stream" ? "half" : undefined,
             signal,
           } as RequestInit)
+          if (requestID) input.requestEvidence?.responded?.(requestID, Date.now())
           // 261126 Red 成功响应才登记关联：同一请求对象上的后一次尝试覆盖前一次，
           // transport 只读最终返回的那次响应，因此 503 淘汰的尝试不会抢走账单。
           if (requestID !== undefined) correlateRequest(request, requestID)
@@ -172,7 +174,7 @@ function nativeHttp(input: StreamInput, fetch: typeof globalThis.fetch): HttpCli
               // 261004 Red Diagnostic failures must never prevent the configured provider fetch from running.
             }
           }
-          return response
+          return response.status >= 400 ? await boundedFailure(response, signal) : response
         } catch (error) {
           // 261126 Red 出站失败按同一关联号留下失败证据；取消（AbortError）交给流退出结算。
           const aborted =

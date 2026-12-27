@@ -357,6 +357,108 @@ describe("createSessionFeed", () => {
     }
   })
 
+  test("only the matching running tool receives progress, and terminal updates supersede it", async () => {
+    const info = message("ses_feed", "m", "assistant", 1)
+    const tool = { id: "p", sessionID: "ses_feed", messageID: "m", type: "tool", callID: "call", tool: "remote",
+      state: { status: "running", input: {}, time: { start: 1 } } } as Part
+    const h = setup({ messages: async () => page([{ info, parts: [tool] }]) })
+    const push = (callID: string, completed: number) => h.stream()!.push("/gui-v2/session-feed",
+      event({ id: "e", type: "mcp.tool.progress", properties: { sessionID: "ses_feed", messageID: "m", callID,
+        completed, total: 10, updatedAt: 2, cancellable: true } }))
+    try {
+      await waitFor(() => h.feed.status === "ready")
+      push("call", 3)
+      push("other", 7)
+      await flushTick()
+      expect(h.feed.rows[0]?.parts[0]).toMatchObject({ state: { metadata: { mcpProgress: { completed: 3, total: 10 } } } })
+      h.stream()!.push("/gui-v2/session-feed", partUpdated({ ...tool, state: { status: "completed",
+        title: "done", output: "ok", metadata: {}, time: { start: 1, end: 3 }, input: {} } } as Part))
+      push("call", 9)
+      await flushTick()
+      expect(JSON.stringify(h.feed.rows[0]?.parts)).not.toContain("mcpProgress")
+    } finally { h.dispose() }
+  })
+
+  test("an unchanged idle latest window needs only a watermark, a new revision refetches", async () => {
+    let revision = "one"
+    const options = { cache: { server: "local", revision: 1 } }
+    const harness = setup({
+      changes: () => ({ latest: 3, oldest: 0, cursor: 3, changes: [], hasMore: false, reset: false,
+        window: { revision, tails: [] } }),
+      messages: async () => page(historyOf(1)),
+    }, options)
+    await waitFor(() => harness.feed.status === "ready")
+    harness.dispose()
+    for (const rev of ["one", "two"]) {
+      revision = rev
+      let feed!: SessionFeed
+      const dispose = createRoot(unmount => {
+        feed = createSessionFeed(harness.client, "/gui-v2/session-feed", "ses_feed", options)
+        return unmount
+      })
+      try {
+        await waitFor(() => feed.status === "ready")
+        expect(harness.calls.messages.length).toBe(rev === "one" ? 1 : 2)
+        expect(feed.rows[0]?.info.id).toBe("msg_001")
+      } finally { dispose() }
+    }
+  })
+
+  test("overlap from the watermark, offline window and live stream is appended exactly once", async () => {
+    const info = message("ses_feed", "m", "assistant", 1)
+    const part = textPart("ses_feed", "m", "p", "A")
+    const target = { messageID: "m", partID: "p", field: "text", version: "v1" }
+    const pending = pendingRead()
+    const harness = setup({
+      changes: () => ({ latest: 2, oldest: 0, cursor: 2, changes: [], hasMore: false, reset: false,
+        window: { tails: [{ ...target, value: "ABC", offset: 3 }] } }),
+      messages: () => pending.read(),
+    })
+    try {
+      await waitFor(() => harness.calls.messages.length === 1)
+      const push = (offset: number, delta: string) => harness.stream()!.push("/gui-v2/session-feed", event({
+        id: "evt_" + offset, type: "message.part.delta", properties: { ...target, sessionID: "ses_feed", offset, delta },
+      }))
+      push(2, "CD")
+      await flushTick()
+      pending.resolve(page([{ info, parts: [part] }]))
+      await waitFor(() => harness.feed.status === "ready")
+      expect(harness.feed.rows[0]?.parts[0]).toMatchObject({ text: "ABCD" })
+      push(2, "CD")
+      push(4, "E")
+      await flushTick()
+      expect(harness.feed.rows[0]?.parts[0]).toMatchObject({ text: "ABCDE" })
+    } finally { harness.dispose() }
+  })
+
+  test("a gap beyond the replay cap triggers one recovery, then waits for an authoritative part", async () => {
+    const info = message("ses_feed", "m", "assistant", 1)
+    const part = textPart("ses_feed", "m", "p", "A")
+    const h = setup({
+      changes: () => ({ latest: 2, oldest: 0, cursor: 2, changes: [], hasMore: false, reset: false,
+        window: { tails: [] } }),
+      messages: async () => page([{ info, parts: [part] }]),
+    })
+    const push = (offset: number) => h.stream()!.push("/gui-v2/session-feed", event({
+      id: "evt_" + offset, type: "message.part.delta", properties: {
+        sessionID: "ses_feed", messageID: "m", partID: "p", field: "text", version: "v", offset, delta: "X",
+      },
+    }))
+    try {
+      await waitFor(() => h.feed.status === "ready")
+      push(33000)
+      await waitFor(() => h.calls.messages.length === 2)
+      await flushTick()
+      push(33001)
+      await flushTick()
+      expect(h.calls.messages.length).toBe(2)
+      expect(h.feed.rows[0]?.parts[0]).toMatchObject({ text: "A" })
+      h.stream()!.push("/gui-v2/session-feed", partUpdated(textPart("ses_feed", "m", "p", "complete")))
+      await flushTick()
+      expect(h.feed.rows[0]?.parts[0]).toMatchObject({ text: "complete" })
+    } finally { h.dispose() }
+  })
+
   test("a warm revisit shows its cached window while taking a new watermark and rejects deltas without a fresh baseline", async () => {
     const diff = { file: "large.ts", additions: 1, deletions: 0, patch: "x".repeat(1024 * 1024) }
     const user: Message = {

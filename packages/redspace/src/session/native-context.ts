@@ -123,8 +123,9 @@ export function blocksCompaction(message: MessageV2.WithParts) {
 }
 
 export function isCompactionContinuation(message: MessageV2.WithParts) {
-  return message.info.role === "user" && message.parts.some((part) =>
-    part.type === "text" && part.synthetic && part.metadata?.compaction_continue === true)
+  return message.info.role === "user" &&
+    message.parts.every(part => part.type === "text" && part.synthetic === true) &&
+    message.parts.some(part => part.type === "text" && part.metadata?.compaction_continue === true)
 }
 
 // 261012 Red 带统计的选段：released < required 时静默降级是压缩风暴的根因之一

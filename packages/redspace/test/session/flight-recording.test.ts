@@ -169,14 +169,22 @@ test("attempt latency uses a monotonic clock and ends at the provider finish bef
   const now = spyOn(performance, "now").mockReturnValue(100)
   try {
     flight.started("attempt", 5000)
+    now.mockReturnValue(102)
+    flight.responded?.("wrong", 5002)
+    now.mockReturnValue(104)
+    flight.responded?.("attempt", 5004)
     now.mockReturnValue(110)
     flight.event(LLMEvent.textStart({ id: "text" }), undefined)
+    flight.event(LLMEvent.textDelta({ id: "text", text: "" }), undefined)
+    now.mockReturnValue(123)
+    flight.event(LLMEvent.textDelta({ id: "text", text: "first" }), undefined)
     now.mockReturnValue(140)
     flight.providerUsage({ requestID: "attempt", cachedTokens: "missing", fields: {} })
     now.mockReturnValue(2040)
     flight.settle(Exit.succeed(undefined))
     expect(rows(sessionID)[0]).toMatchObject({
-      time_created: 5000, data: { outcome: "completed", firstEventMs: 10, durationMs: 40 },
+      time_created: 5000, data: { outcome: "completed", firstEventMs: 10, durationMs: 40,
+        diagnostics: { responseHeadersMs: 4, firstContentMs: 23 } },
     })
   } finally {
     now.mockRestore()

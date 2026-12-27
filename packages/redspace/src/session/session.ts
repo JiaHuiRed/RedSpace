@@ -1,3 +1,4 @@
+import { createLiveWindow } from "./live-window"
 import { profileDirectory } from "@redcode-ai/core/profile"
 import { Slug } from "@redcode-ai/core/util/slug"
 import { serviceUse } from "@/effect/service-use"
@@ -657,6 +658,7 @@ export interface Interface {
     messageID: MessageID
     partID: PartID
   }) => Effect.Effect<MessageV2.Part | undefined>
+  readonly readWindow?: ReturnType<typeof createLiveWindow>["read"]
   readonly updatePart: <T extends MessageV2.Part>(part: T) => Effect.Effect<T>
   readonly updatePartDelta: (input: {
     sessionID: SessionID
@@ -696,6 +698,7 @@ export const layer: Layer.Layer<
     const sync = yield* SyncEvent.Service
     const flags = yield* RuntimeFlags.Service
     // 领取队列消息时需要在 queueLock 内再拿 appendLock，两个作用域必须独立。
+    const liveWindow = createLiveWindow()
     const { withLock: queueLock } = createKeyedLock<SessionID>()
     const queuedReservations = new Map<SessionID, MessageID>()
 
@@ -847,6 +850,7 @@ export const layer: Layer.Layer<
         }
 
         yield* sync.run(Event.Deleted, { sessionID, info: session }, { publish: hasInstance })
+        liveWindow.forget(sessionID)
         const pluginOpt = yield* Effect.serviceOption(Plugin.Service)
         if (Option.isSome(pluginOpt)) {
           yield* pluginOpt.value
@@ -1088,6 +1092,7 @@ export const layer: Layer.Layer<
           part: structuredClone(visible),
           time: Date.now(),
         })
+        liveWindow.reset(visible)
         return visible
       }).pipe(Effect.withSpan("Session.updatePart"))
 
@@ -1174,7 +1179,7 @@ export const layer: Layer.Layer<
           Effect.mapError((error) => new InvalidSoul({ soul: soulInfo?.id ?? "", message: error.message })),
         )
         if (local) {
-          partner = { root, draft: local.draft, handoff: local.handoff, seedHash: soulInfo && saveSoulVersion(soulInfo) }
+          partner = { root, draft: local.draft, split: local.split, handoff: local.handoff, seedHash: soulInfo && saveSoulVersion(soulInfo) }
           soulInfo = local.soul
         }
       } else if (mode === "code") {
@@ -1509,6 +1514,7 @@ export const layer: Layer.Layer<
         sessionID: input.sessionID,
         messageID: input.messageID,
       })
+      liveWindow.forget(input.sessionID, input.messageID)
       return input.messageID
     })
 
@@ -1522,6 +1528,7 @@ export const layer: Layer.Layer<
         messageID: input.messageID,
         partID: input.partID,
       })
+      liveWindow.forget(input.sessionID, input.messageID, input.partID)
       return input.partID
     })
 
@@ -1532,7 +1539,8 @@ export const layer: Layer.Layer<
       field: string
       delta: string
     }) {
-      yield* bus.publish(MessageV2.Event.PartDelta, input)
+      const position = liveWindow.append(input)
+      yield* bus.publish(MessageV2.Event.PartDelta, position ? { ...input, ...position } : input)
     })
 
     /** Finds the first message matching the predicate, searching newest-first. */
@@ -1606,6 +1614,7 @@ export const layer: Layer.Layer<
       updatePart,
       getPart,
       updatePartDelta,
+      readWindow: liveWindow.read,
       findMessage,
       latestCompactionCursor,
     })

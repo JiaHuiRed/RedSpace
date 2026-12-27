@@ -342,6 +342,19 @@ test("reasoning and tool bodies stay collapsed until expanded", async () => {
   }
 })
 
+test("a resolved tool wrapper can still represent a blocked operation or failed command", () => {
+  for (const [metadata, label] of [[{ blocked: true }, /Not run|未执行/], [{ exit: 2 }, /Failed|失败/]] as const) {
+    const tool: ToolPart = {
+      id: "prt_result", sessionID, messageID: "msg_result", type: "tool", callID: "call", tool: "bash",
+      state: { status: "completed", input: {}, output: "", title: "", metadata, time: { start: 1, end: 2 } },
+    }
+    const view = mount(row(base("msg_result", "assistant"), [tool]))
+    try {
+      expect(view.root.querySelector(".session-reader-status")?.textContent).toMatch(label)
+    } finally { view.dispose() }
+  }
+})
+
 test("Markdown tool results distinguish paths, commands and statuses while raw tool output stays literal", async () => {
   const source = "## Result\n\n`src/main.ts` · `bun run dev` · `通过`"
   const tool: ToolPart = {

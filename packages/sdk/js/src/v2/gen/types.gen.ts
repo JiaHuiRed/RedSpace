@@ -23,6 +23,7 @@ export type Event =
   | EventSessionError
   | EventSessionLoopDetected
   | EventMcpToolsChanged
+  | EventMcpToolProgress
   | EventMcpBrowserOpenFailed
   | EventCommandExecuted
   | EventProjectUpdated
@@ -286,6 +287,7 @@ export type StepFinishPart = {
   estimated?: boolean
   currency?: "USD" | "CNY"
   requestID?: string
+  prefixTokens?: number
   preflight?: {
     context_plus_tail: number
     projected: number
@@ -1041,6 +1043,20 @@ export type FlightRecorderGlobalRow = {
 
 export type FlightRecorderDiagnostics = {
   version: 1
+  assembly?: {
+    resolveMs: number
+    prepareMs: number
+    beforePluginBytes: number
+    afterPluginBytes: number
+    environmentBytes?: number
+    instructionBytes?: number
+    companionBytes?: number
+    mcpBytes?: number
+    skillBytes?: number
+    soulBytes?: number
+  }
+  responseHeadersMs?: number
+  firstContentMs?: number
   runtime: "ai-sdk" | "native"
   capture?:
     | {
@@ -2709,6 +2725,7 @@ export type GlobalEvent = {
     | EventSessionError
     | EventSessionLoopDetected
     | EventMcpToolsChanged
+    | EventMcpToolProgress
     | EventMcpBrowserOpenFailed
     | EventCommandExecuted
     | EventProjectUpdated
@@ -5459,6 +5476,20 @@ export type EventMcpBrowserOpenFailed = {
   }
 }
 
+export type EventMcpToolProgress = {
+  id: string
+  type: "mcp.tool.progress"
+  properties: {
+    sessionID: string
+    messageID: string
+    callID: string
+    completed: number
+    total?: number
+    updatedAt: number
+    cancellable: boolean
+  }
+}
+
 export type EventMcpToolsChanged = {
   id: string
   type: "mcp.tools.changed"
@@ -5546,6 +5577,8 @@ export type EventMessagePartDelta = {
     partID: string
     field: string
     delta: string
+    version?: string
+    offset?: number
   }
 }
 
@@ -9236,6 +9269,7 @@ export type SessionChangesData = {
     sessionID: string
   }
   query?: {
+    window?: "display-v1"
     after?: string
     until?: string
     limit?: string
@@ -9263,6 +9297,17 @@ export type SessionChangesResponses = {
   200: {
     latest: number
     oldest: number | null
+    window?: {
+      revision?: string
+      tails: Array<{
+        field: "text" | "raw"
+        partID: string
+        messageID: string
+        version: string
+        offset: number
+        value: string
+      }>
+    }
     cursor: number
     hasMore: boolean
     reset: boolean

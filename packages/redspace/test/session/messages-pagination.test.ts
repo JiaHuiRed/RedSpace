@@ -1,3 +1,4 @@
+import { HistoryParts } from "../../src/session/history-parts"
 import { describe, expect, test } from "bun:test"
 import { Effect, Option } from "effect"
 import { Session as SessionNs } from "@/session/session"
@@ -221,6 +222,47 @@ describe("MessageV2.page", () => {
         expect(c.items.map((item) => item.info.id)).toEqual(ids.slice(0, 2))
         expect(c.more).toBe(false)
         expect(c.cursor).toBeUndefined()
+      }),
+    ),
+  )
+
+  it.instance("prompt trims completed edit previews only and isolates cached full reads", () =>
+    withSession(({ session, sessionID }) =>
+      Effect.gen(function* () {
+        const uid = yield* addUser(sessionID, "hello")
+        const aid = yield* addAssistant(sessionID, uid)
+        const diff = "+内容".repeat(4000)
+        const metadata = { diff, filediff: { file: "a", patch: diff }, diagnostics: { a: [diff] }, output: "partial" }
+        const common = { sessionID, messageID: aid, type: "tool" as const, tool: "edit" }
+        const state = { input: { filePath: "a" }, metadata, time: { start: 1, end: 2 } }
+        yield* session.updatePart({
+          ...common, id: PartID.ascending(), callID: "success",
+          state: { ...state, status: "completed", title: "done", output: "ok" },
+        })
+        yield* session.updatePart({
+          ...common, id: PartID.ascending(), callID: "failure",
+          state: { ...state, status: "error", error: "interrupted" },
+        })
+        yield* session.updatePart({
+          ...common, id: PartID.ascending(), callID: "file-only", tool: "write",
+          state: { ...state, status: "completed", metadata: { filediff: metadata.filediff }, title: "done", output: "ok" },
+        })
+        const history = new HistoryParts(sessionID)
+        const read = Effect.fnUntraced(function* (projection?: "prompt") {
+          return (yield* MessageV2.page({ sessionID, limit: 2, history, projection })).items.at(-1)!.parts
+        })
+        const before = yield* read()
+        const slim = yield* read("prompt")
+        expect(slim[0]).toMatchObject({ callID: "success", state: { output: "ok", metadata: { output: "partial" } } })
+        expect(JSON.stringify(slim[0])).not.toContain(diff)
+        expect(slim[1]).toEqual(before[1])
+        expect(JSON.stringify(before[2])).toContain(diff)
+        expect(slim[2]).toMatchObject({ callID: "file-only", state: { metadata: {}, output: "ok" } })
+        expect(JSON.stringify(slim[2])).not.toContain(diff)
+        expect(JSON.stringify(slim[1])).toContain(diff)
+        expect(JSON.stringify(before[0])).toContain(diff)
+        expect(yield* read()).toEqual(before)
+        history.dispose()
       }),
     ),
   )

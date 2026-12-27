@@ -1,3 +1,4 @@
+import { toolReceipt } from "@redcode-ai/core/util/tool-receipt"
 import { SessionConfirm } from "./session-confirm"
 import { ImageDialog } from "./image-dialog"
 import { errorDetail } from "./session-error"
@@ -616,7 +617,29 @@ function ToolFold(props: {
   )
 
   const state = () => props.part.state
-  const status = () => state().status
+  const receipt = () => {
+    const current = state()
+    if (current.status !== "completed") return
+    const computer = current.metadata?.computer as { outcome?: string } | undefined
+    if (computer && ["uncertain", "changed", "unchanged"].includes(computer.outcome ?? "")) return "unknown"
+    return toolReceipt(current.metadata)
+  }
+  const status = () => {
+    const outcome = receipt()
+    return outcome && outcome !== "completed" ? "error" : state().status
+  }
+  const statusText = () => {
+    const current = state()
+    if (receipt() === "blocked") return t("reader.tool.blocked")
+    if (receipt() === "unknown") return t("reader.tool.unknown")
+    const label = statusLabel(status())
+    if (current.status !== "running") return label
+    const data = current.metadata?.mcpProgress
+    if (!data || typeof data !== "object" || !("completed" in data) ||
+      typeof data.completed !== "number" || !Number.isFinite(data.completed)) return label
+    const total = "total" in data && typeof data.total === "number" && data.total > 0 ? "/" + data.total : ""
+    return label + " " + data.completed + total
+  }
   const computer = createMemo(() => computerDetail(props.part))
   const title = () => {
     const detail = computer()
@@ -695,7 +718,7 @@ function ToolFold(props: {
             </span>
           </Show>
           <Show when={status() !== "completed"}>
-            <span class="session-reader-status" data-status={status()}>{statusLabel(status())}</span>
+            <span class="session-reader-status" data-status={status()}>{statusText()}</span>
           </Show>
           <span class="session-reader-chevron" aria-hidden="true">
             ▸
@@ -940,7 +963,11 @@ function ToolGroup(props: { parts: readonly ToolPart[]; id: string; render: (par
     let edits = 0
     let failures = 0
     for (const part of props.parts) {
-      if (part.state.status === "error") failures++
+      if (part.state.status === "error" ||
+        (part.state.status === "completed" && toolReceipt(part.state.metadata) !== "completed")) {
+        failures++
+        continue
+      }
       if (part.state.status !== "completed") continue
       if (part.tool === "read") reads++
       if (FILE_EDIT_TOOLS.has(part.tool)) edits++

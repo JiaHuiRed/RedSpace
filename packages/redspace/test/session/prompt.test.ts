@@ -8524,6 +8524,42 @@ it.instance(
 )
 
 it.instance(
+  "workspace partner recalls only relevant frozen technical topics once, even after restart without a database",
+  () =>
+    Effect.gen(function* () {
+      const { dir, llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), instructions: [".redcode/*.md"] }))
+      const sessions = yield* Session.Service
+      const prompt = yield* SessionPrompt.Service
+      const draft = path.join(dir, WorkspacePartner.brief)
+      yield* WorkspacePartner.enable(dir)
+      expect(yield* Effect.promise(() => fs.readFile(draft, "utf8"))).toBe("# RedSpace\n\n## 技术交接\n")
+      const head = "开窗寄语\n\n## 技术交接\n"
+      yield* writeText(draft, head + "### 中断\nFROZEN_MARKER\n### 打包流程\nUNRELATED_MARKER\n")
+      const session = yield* sessions.create({ title: "Split handoff" })
+      const ask = Effect.fnUntraced(function* (text: string) {
+        yield* llm.text("OK")
+        yield* prompt.prompt({ sessionID: session.id, model: ref, parts: [{ type: "text", text }] })
+        const messages = (yield* llm.inputs).at(-1)!.messages as { content: string }[]
+        expect(messages[0].content).toContain("开窗寄语")
+        expect(messages[0].content).not.toContain("FROZEN_MARKER")
+        const wire = JSON.stringify(messages)
+        expect(wire).not.toContain("UNRELATED_MARKER")
+        expect(wire).not.toContain("LATER_MARKER")
+        return wire
+      })
+      expect(yield* ask("把侧栏收窄一点")).not.toContain("FROZEN_MARKER")
+      yield* writeText(draft, head + "### 中断\nLATER_MARKER\n")
+      yield* Effect.promise(() => PromptPin.flush())
+      dropSession(session.id)
+      PromptPin.drop(session.id)
+      yield* Effect.promise(() => PromptPin.flush())
+      expect((yield* ask("接着查昨天那个中断")).split("FROZEN_MARKER")).toHaveLength(2)
+      expect((yield* ask("继续排查中断")).split("FROZEN_MARKER")).toHaveLength(2)
+    }),
+  { git: true },
+)
+
+it.instance(
   "workspace partner hands off an old index once and freezes the transition across cold recovery",
   () =>
     Effect.gen(function* () {
@@ -8534,6 +8570,8 @@ it.instance(
       const draft = path.join(dir, WorkspacePartner.brief)
       yield* writeText(path.join(dir, ".redcode/.gitignore"), projectScaffold[".gitignore"])
       yield* writeText(index, "Old project: check the bridge before delivery.")
+      // Pre-V1.5 workspace. Existing templates keep their original transition.
+      yield* writeText(draft, "# RedSpace\n\n## 项目偏好与决策\n\n## 当前进度\n\n## 重点教训\n")
       yield* WorkspacePartner.enable(dir)
       const ask = Effect.fnUntraced(function* (session: Session.Info) {
         yield* llm.text("done")

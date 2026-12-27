@@ -500,6 +500,28 @@ it.instance(
 )
 
 it.instance(
+  "a previously resolved tool cannot execute against a replacement with an identical schema",
+  () =>
+    MCP.Service.use((mcp: MCPNS.Interface) =>
+      Effect.gen(function* () {
+        lastCreatedClientName = "replace-server"
+        const server = getOrCreateClientState("replace-server")
+        yield* mcp.add("replace-server", { type: "local", command: ["echo", "first"] })
+        const tool = (yield* mcp.tools())["replace-server_test_tool"]
+        if (!tool?.execute) throw new Error("missing tool")
+        yield* mcp.add("replace-server", { type: "local", command: ["echo", "second"] })
+        const options = { abortSignal: new AbortController().signal } as Parameters<typeof tool.execute>[1]
+        const failure = yield* Effect.promise(() =>
+          Promise.resolve(tool.execute!({}, options)).then(() => "", (error) => String(error)),
+        )
+        expect(failure).toContain("MCP service changed")
+        expect(server.callToolSignals).toHaveLength(0)
+      }),
+    ),
+  { config: { mcp: {} } },
+)
+
+it.instance(
   "converted MCP tools pass the abort signal to SDK callTool",
   () =>
     MCP.Service.use((mcp: MCPNS.Interface) =>

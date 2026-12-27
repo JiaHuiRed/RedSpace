@@ -4,6 +4,7 @@ import { ModelID, ProviderID } from "../../src/provider/schema"
 import type { MessageV2 } from "../../src/session/message-v2"
 import {
   annotate,
+  isCompactionContinuation,
   assertExclusive,
   summaryPrompt,
   shortenEvidence,
@@ -28,6 +29,14 @@ const message: MessageV2.WithParts = {
 }
 
 describe("native context boundary", () => {
+  test("a continuation marker cannot hide a user correction in the same message", () => {
+    const marker: MessageV2.TextPart = { ...(message.parts[0] as MessageV2.TextPart),
+      synthetic: true, metadata: { compaction_continue: true } }
+    expect(isCompactionContinuation({ ...message, parts: [marker] })).toBe(true)
+    expect(isCompactionContinuation({ ...message, parts: [marker, ...message.parts] })).toBe(false)
+    expect(isCompactionContinuation({ ...message, parts: [{ ...marker, synthetic: false }] })).toBe(false)
+  })
+
   const history: MessageV2.WithParts = {
     ...message,
     info: { ...message.info, id: MessageID.make("msg_history"), time: { created: 0 } },

@@ -236,7 +236,7 @@ export const layer = Layer.effect(
       }
       owners.delete(input.requestID)
       pending.delete(input.requestID)
-      log.info("replied", { requestID: input.requestID, answers: input.answers })
+      log.info("replied", { requestID: input.requestID, answerCount: input.answers.length })
       yield* bus.publish(Event.Replied, {
         sessionID: existing.info.sessionID,
         requestID: existing.info.id,
