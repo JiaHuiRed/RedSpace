@@ -4,7 +4,7 @@
 // 成功后必须让父层重读 config，否则列表会停留在旧快照。
 import { createMemo, createResource, createSignal, For, Show } from "solid-js"
 import type { Config, McpStatus, OpencodeClient } from "@redcode-ai/sdk/v2/client"
-import { t } from "./strings"
+import { guiV2Locale, t } from "./strings"
 import { settingsMcpT, type SettingsMcpKey } from "./workspace-settings-mcp.strings"
 import { SettingsButton, SettingsGroup, SettingsRow } from "./workspace-settings-ui"
 import "./workspace-settings-mcp.css"
@@ -49,6 +49,55 @@ type McpFormState = {
 }
 
 const EMPTY_FORM: McpFormState = { name: "", type: "local", command: "", url: "" }
+
+const zh = guiV2Locale === "zh"
+const pluginState = zh
+  ? { active: "运行中", failed: "加载失败", disabled: "已停用", "timed-out": "加载超时" }
+  : { active: "Active", failed: "Failed", disabled: "Disabled", "timed-out": "Timed out" }
+
+function InstalledPlugins(props: { client: OpencodeClient; directory?: string }) {
+  const [snapshot, { refetch }] = createResource(
+    () => ({ client: props.client, directory: props.directory }),
+    async ({ client, directory }) => {
+      if (typeof client.config?.plugins !== "function") return
+      try {
+        const response = await client.config.plugins({ directory })
+        if (response.response?.status === 404) return
+        if (!Array.isArray(response.data) || response.error) return { failed: true, rows: [] }
+        return { failed: false, rows: response.data }
+      } catch {
+        return { failed: true, rows: [] }
+      }
+    },
+  )
+  return (
+    <Show when={!snapshot.loading && snapshot()}>
+      {(result) => (
+        <SettingsGroup scope="directory" item={{ "data-group": "plugins" }}
+          title={zh ? "服务端插件" : "Server plugins"}
+          description={zh ? "这里显示当前实例加载的外部插件。更改插件代码或版本后需重新加载实例。" :
+            "External plugins loaded by this instance. Reload the instance after changing code or versions."}>
+          <Show when={result().failed}>
+            <p role="alert">{zh ? "未能读取插件状态" : "Could not read plugin status"}</p>
+          </Show>
+          <Show when={!result().failed && !result().rows.length}>
+            <p class="gui-v2-settings-empty">{zh ? "未配置外部插件" : "No external plugins configured"}</p>
+          </Show>
+          <For each={result().rows}>{(plugin) => (
+            <SettingsRow label={[plugin.name, plugin.version].filter(Boolean).join(" · ")}
+              item={{ "data-plugin": plugin.name }}
+              hint={[plugin.scope === "global" ? (zh ? "全局" : "Global") : (zh ? "项目" : "Project"),
+                plugin.source, plugin.target].filter(Boolean).join(" · ")}
+              value={pluginState[plugin.status] + " · " + plugin.loadMs + " ms"} />
+          )}</For>
+          <SettingsButton tone="quiet" action="refresh-plugin-status" onClick={() => void refetch()}>
+            {zh ? "刷新状态" : "Refresh status"}
+          </SettingsButton>
+        </SettingsGroup>
+      )}
+    </Show>
+  )
+}
 
 export function SettingsMcpGroup(props: {
   client: OpencodeClient
@@ -404,6 +453,7 @@ export function SettingsMcpGroup(props: {
           </div>
         </form>
       </Show>
+      <InstalledPlugins client={props.client} directory={props.directory} />
     </>
   )
 }

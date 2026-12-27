@@ -30,6 +30,7 @@ export {
 export type HtmlPreviewPaneProps = {
   client: OpencodeClient
   directory: string
+  workspace?: string
   target?: HtmlPreviewTarget
   pathForSelectedFile?: (file: File) => string
   onTargetChange?: (target: HtmlPreviewTarget | undefined) => void
@@ -87,7 +88,7 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
   const [recentTick, setRecentTick] = createSignal(0)
   const recent = createMemo(() => {
     recentTick()
-    return readRecent(props.client, props.directory)
+    return readRecent(props.client, JSON.stringify([props.workspace, props.directory]))
   })
   let controller = new AbortController()
   let generation = 0
@@ -103,7 +104,7 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
   }
 
   function remember(target: HtmlPreviewTarget) {
-    rememberRecent(props.client, props.directory, target)
+    rememberRecent(props.client, JSON.stringify([props.workspace, props.directory]), target)
     setRecentTick((value) => value + 1)
   }
 
@@ -113,7 +114,7 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
       const path = normalizeHtmlPreviewPath(props.directory, target.path)
       if (!path) return { ok: false, code: "invalidPath" }
       const result = await props.client.file.read(
-        { directory: props.directory, path },
+        { directory: props.directory, workspace: props.workspace, path },
         { signal, throwOnError: true },
       )
       const content = result.data
@@ -230,7 +231,7 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
 
   createEffect(
     on(
-      () => props.directory,
+      () => JSON.stringify([props.workspace, props.directory]),
       () => {
         // 项目一换，旧项目的相对路径全部作废；本地文件不受目录影响。
         // 最近项本身按 client + 精确 directory 分桶保留，回到同目录仍可重开。

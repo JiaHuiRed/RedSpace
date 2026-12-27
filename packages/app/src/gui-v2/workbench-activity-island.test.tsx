@@ -1,3 +1,4 @@
+import { createSessionTrail } from "./session-trail"
 import { afterEach, expect, test } from "bun:test"
 import type { Session } from "@redcode-ai/sdk/v2/client"
 import { createSignal } from "solid-js"
@@ -130,4 +131,43 @@ test("local search shows explicit pagination, keeps focus through loading and re
   expect(document.activeElement).toBe(input)
   expect(button()).toBeNull()
   expect(idle.querySelector("b")?.textContent).toBe("21")
+})
+
+test("local marks move pinned rows above recent titles and clear unread only on open", () => {
+  const [id, setID] = createSignal("ses_0")
+  const rows = [session(0), session(1)]
+  const model: IslandSessions = {
+    projectID: "mark-test", get currentSessionID() { return id() },
+    onBrowse() {}, rowsFor: (group) => group === "idle" ? rows : [], phaseFor: () => "ready",
+    waitingLabel: () => undefined, runningLabel: () => "", loadArchives() {}, retryLive() {},
+    busy: () => false, actionError: false, async onToggle() {},
+  }
+  dispose = render(() => <ActivityIsland serverKey="test" sessions={model} />, document.body)
+  const idle = () => document.querySelector<HTMLButtonElement>('[data-island-tab="idle"]')!.click()
+  idle()
+  const mark = (kind: string) => document.querySelector<HTMLButtonElement>(
+    '[data-session-id="ses_1"] [data-action="island-' + kind + '"]')!
+  mark("pinned").click()
+  expect(document.querySelector<HTMLElement>(".workbench-island-row")!.dataset.sessionId).toBe("ses_1")
+  mark("unread").click()
+  expect(mark("unread").getAttribute("aria-pressed")).toBe("true")
+  setID("ses_1")
+  idle()
+  expect(mark("unread").getAttribute("aria-pressed")).toBe("false")
+  mark("pinned").click()
+})
+
+test("session trail handles back, branching and a different server without retaining live readers", () => {
+  const [key, setKey] = createSignal("one")
+  const trail = createSessionTrail(key)
+  trail.visit("#first")
+  trail.visit("#second")
+  expect(trail.target(-1)).toBe("#first")
+  trail.go(-1)
+  trail.visit("#first")
+  expect(trail.target(1)).toBe("#second")
+  trail.visit("#third")
+  expect(trail.target(1)).toBeUndefined()
+  setKey("two")
+  expect(trail.target(-1)).toBeUndefined()
 })

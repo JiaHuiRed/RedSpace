@@ -49,6 +49,7 @@ type IslandProps = {
 export function WorkbenchSessionIsland(
   props: Partial<SessionScope> &
     IslandProps & {
+      serverKey?: string
       music?: MusicPlayer
       clipboard?: IslandClipboard
       approvals?: readonly IslandApproval[]
@@ -80,6 +81,7 @@ export function WorkbenchSessionIsland(
         )}
       </Show>
       <ActivityIsland
+        serverKey={props.serverKey}
         mode={props.mode}
         music={props.music}
         clipboard={props.clipboard}

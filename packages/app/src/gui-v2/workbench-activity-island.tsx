@@ -1,3 +1,4 @@
+import { sessionMarks } from "./session-trail"
 import { useReaderActions } from "./reader-actions"
 import type { Session } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
@@ -51,6 +52,7 @@ type Notice = { kind: "complete" | "approval"; title: string }
 const noticeDuration = 2800
 
 export function ActivityIsland(props: {
+  serverKey?: string
   sessions?: IslandSessions
   music?: MusicPlayer
   clipboard?: IslandClipboard
@@ -60,6 +62,10 @@ export function ActivityIsland(props: {
   reply?: Pick<Session, "title">
 }) {
   const guests = useCompanionGuests()
+  const marks = sessionMarks(
+    () => JSON.stringify([props.serverKey, props.mode ?? "code", props.sessions?.projectID]),
+    () => props.sessions?.currentSessionID,
+  )
   const reader = useContext(ReaderActivityContext)
   const sessions = () => props.sessions!
   const musicMode = () =>
@@ -130,7 +136,11 @@ export function ActivityIsland(props: {
     for (const group of groups()) {
       if (sessions().phaseFor(group) !== "ready") continue
       const rows = sessions().rowsFor(group)
-      result[group] = rankSessionTitles(rows, text)
+      const ranked = rankSessionTitles(rows, text)
+      result[group] = text || group === "archived" ? ranked : [
+        ...ranked.filter((row) => marks.get(row.id)?.pinned),
+        ...ranked.filter((row) => !marks.get(row.id)?.pinned),
+      ]
     }
     return result
   })
@@ -726,7 +736,8 @@ export function ActivityIsland(props: {
                       <div data-collection="pending">
                         <p class="workbench-island-group">{props.sessions?.pendingError?.() ? labels.listError : pendingLabel}</p>
                         <For each={pendingRows()}>{(session) => (
-                          <div class="workbench-island-row" data-session-id={session.id}>
+                          <div class="workbench-island-row" data-session-id={session.id}
+                                  data-unread={marks.get(session.id)?.unread || undefined}>
                             <a href={workspaceHref(props.mode ?? "code", sessions().projectID, session.id)} onClick={() => close()}>
                               <span class="workbench-island-entry"><strong>{sessionDisplayTitle(session.title)}</strong>
                                 <small data-slot="island-row-status">{props.sessions?.pendingError?.() ? labels.listError : pendingLabel}</small>
@@ -796,6 +807,18 @@ export function ActivityIsland(props: {
                                       </small>
                                     </span>
                                   </a>
+                                  <Show when={!archived}>
+                                    <For each={["pinned", "unread"] as const}>{(kind) => {
+                                      const label = kind === "pinned" ? (guiV2Locale === "zh" ? "置顶" : "Pin") :
+                                        (guiV2Locale === "zh" ? "标为未读" : "Mark unread")
+                                      return <button type="button" class="workbench-island-action island-mark"
+                                        data-action={"island-" + kind} aria-label={label + " · " + sessionDisplayTitle(session.title)}
+                                        aria-pressed={!!marks.get(session.id)?.[kind]} data-v2-tooltip={label}
+                                        onClick={() => marks.toggle(session.id, kind)}>
+                                        <Icon name={kind === "pinned" ? "pin" : "eye"} size="small" />
+                                      </button>
+                                    }}</For>
+                                  </Show>
                                   <button
                                     type="button"
                                     class="workbench-island-action"

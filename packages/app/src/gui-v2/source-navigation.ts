@@ -6,7 +6,7 @@ import type { SourceLocation } from "./workspace-inspector"
 
 export type NavigationOperation = "definition" | "references"
 export type NavigationTarget = SourceLocation & { lineText: string; symbol: string }
-export type NavigationAccess = { client: OpencodeClient; directory: string }
+export type NavigationAccess = { client: OpencodeClient; directory: string; workspace?: string }
 type Status = "ready" | "loading" | "ok" | "unavailable" | "stale" | "unsupported"
 type NavigationState = { target: NavigationTarget; status: Status; locations?: readonly SourceLocation[]; limited?: boolean }
 
@@ -77,7 +77,7 @@ export function createSourceNavigation(options: {
     setState(undefined)
   }
   onCleanup(() => request?.abort())
-  createEffect(on([options.path, options.content, () => options.access()?.directory, () => options.access()?.client], clear, { defer: true }))
+  createEffect(on([options.path, options.content, () => options.access()?.directory, () => options.access()?.workspace, () => options.access()?.client], clear, { defer: true }))
   function select(target: NavigationTarget) {
     clear()
     setState({ target, status: "ready" })
@@ -100,7 +100,7 @@ export function createSourceNavigation(options: {
     const { path, line, column, lineText } = current.target
     try {
       const { data } = await access.client.lsp.navigate(
-        { directory: access.directory, operation, path, line, column, lineText },
+        { directory: access.directory, workspace: access.workspace, operation, path, line, column, lineText },
         { signal: pending.signal, throwOnError: true },
       )
       if (pending.signal.aborted) return

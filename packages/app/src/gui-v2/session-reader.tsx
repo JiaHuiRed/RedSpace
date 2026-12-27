@@ -494,16 +494,17 @@ export function SessionReader(props: SessionReaderProps) {
   const hasNotes = () => !!notes?.items().length
   const initialDraft = readDraft(draftKey)
   const attachments = createComposerFiles({
+    workspace: props.session?.workspaceID,
     directory: props.directory,
     storageKey: attachmentsKey,
-    writeAttachment: props.writeAttachment,
-    localDocumentReferences: useContext(LocalDocumentReferenceContext),
+    writeAttachment: props.session?.workspaceID ? undefined : props.writeAttachment,
+    localDocumentReferences: props.session?.workspaceID ? undefined : useContext(LocalDocumentReferenceContext),
     code: () => props.mode === "code" && !props.session?.parentID,
     codexVideoModel: () => {
       const model = identity().model
       return model?.providerID === "openai" && model.modelID === "gpt-6.3-astra"
     },
-    pathForSelectedFile: useContext(SelectedFilePathContext),
+    pathForSelectedFile: props.session?.workspaceID ? undefined : useContext(SelectedFilePathContext),
     client: props.client,
   })
 
@@ -537,6 +538,7 @@ export function SessionReader(props: SessionReaderProps) {
   createEffect(() => {
     const source = islandClipboard?.state.sourceTarget
     if (!source || source.token === clipboardLocation || source.sessionID !== liveSessionID ||
+      source.workspace !== props.session?.workspaceID ||
       (source.directory && pathKey(source.directory) !== pathKey(props.directory)) || feed.status !== "ready") return
     if (source.path && source.revision && source.revision !== "file" && notes && !archived()) {
       const line = source.line ?? 1
@@ -577,6 +579,11 @@ export function SessionReader(props: SessionReaderProps) {
   )
   let windowFrame: number | undefined
   let rowListWidth = 0
+  if (liveSessionID) onCleanup(feed.subscribe((event) => {
+    const part = event.type === "message.part.updated" ? event.properties.part :
+      event.type === "message.part.delta" || event.type === "message.part.removed" ? event.properties : undefined
+    if (part?.sessionID === liveSessionID) rowWindow.invalidateRow(part.messageID)
+  }))
   // A turn jump owns a row ID, not a provisional scrollTop clamped by estimated spacers.
   let turnAnchor: string | undefined
 
@@ -717,12 +724,13 @@ export function SessionReader(props: SessionReaderProps) {
     readUnconfirmed(unconfirmedKey, props.directory),
   )
   let draftElement: HTMLTextAreaElement | undefined
+  const [composing, setComposing] = createSignal(false)
   let inFlight = false
   let draftVersion = 0
   // Soul 选择是本地同步写入；发送瞬间仍会冻结当次快照，已有 prepared 会话则只读展示服务端事实。
   const hasPayload = () => hasText() || attachments.files().length > 0 || hasNotes()
   const sendable = () =>
-    !archived() && !attachments.busy() && !pendingRoute() && hasPayload() && attachments.canSubmit()
+    !composing() && !archived() && !attachments.busy() && !pendingRoute() && hasPayload() && attachments.canSubmit()
   const primaryStop = () => running() && !sending() && !hasPayload()
   const latestVisible = () => !stuck() && hasRows() && !latestFailed()
 
@@ -1977,6 +1985,7 @@ export function SessionReader(props: SessionReaderProps) {
   })
 
   function refreshCompletion() {
+    if (composing()) return
     if (draftElement) setCompletion(action.literal ? undefined : activeTrigger(draftElement.value, draftElement.selectionStart))
   }
 
@@ -2159,7 +2168,7 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   async function send(intent: "normal" | "interrupt" | "confirmed-shell" = "normal") {
-    if (inFlight || pendingRoute()) return
+    if (inFlight || pendingRoute() || composing()) return
     const interrupt = intent === "interrupt"
     if (interrupt && (!liveSessionID || !running() || stopping())) return
     // 未处理的 A 不能被 B 的 attempt 直接覆盖：先取回或明确放弃。
@@ -2323,6 +2332,13 @@ export function SessionReader(props: SessionReaderProps) {
 
   onMount(() => {
     window.addEventListener("gui-v2:commands-changed", loadCommands)
+    const remeasure = () => {
+      rowWindow.invalidateWidth()
+      if (stick) scheduleFollow()
+      else scheduleWindow()
+    }
+    document.fonts?.addEventListener?.("loadingdone", remeasure)
+    onCleanup(() => document.fonts?.removeEventListener?.("loadingdone", remeasure))
     void loadCommands()
     rowWindow.observe(() => {
       if (stick) scheduleFollow()
@@ -2947,6 +2963,7 @@ export function SessionReader(props: SessionReaderProps) {
             onConstruction={inspector?.construction && (() => inspector.construction?.(props.directory, liveSessionID!))}
             renderReview={(active) => (
               <ProjectPanel
+                workspace={props.session?.workspaceID}
                 kind="changes"
                 embedded
                 open={active()}
@@ -3187,7 +3204,7 @@ export function SessionReader(props: SessionReaderProps) {
             aria-describedby={suggestions.text() ? suggestionHint : undefined}
             placeholder={suggestions.text() ? "" : t("reader.draft.placeholder")}
             onFocus={() => setSuggestionFocused(true)}
-            onBlur={() => { suggestions.dismiss(); setSuggestionFocused(false) }}
+            onBlur={() => { setComposing(false); suggestions.dismiss(); setSuggestionFocused(false) }}
             rows={3}
             value={draft}
             onPaste={(e) => {
@@ -3224,6 +3241,13 @@ export function SessionReader(props: SessionReaderProps) {
               if (event.key.startsWith("Arrow") || event.key === "Home" || event.key === "End") refreshCompletion()
             }}
             onKeyDown={(event) => {
+              // Leave native IME key events to the OS. A plain Enter delivered
+              // between compositionstart and compositionend must not insert a
+              // newline into the candidate or submit the draft.
+              if (composing()) {
+                if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) event.preventDefault()
+                return
+              }
               if (isTypingKey(event)) return
               if (event.key === "Escape" && action.review) {
                 setAction("review", false)
@@ -3241,7 +3265,15 @@ export function SessionReader(props: SessionReaderProps) {
               event.preventDefault()
               void send()
             }}
-            onCompositionStart={() => suggestions.dismiss()}
+            onCompositionStart={() => {
+              setComposing(true)
+              suggestions.dismiss()
+              setCompletion(undefined)
+            }}
+            onCompositionEnd={() => {
+              setComposing(false)
+              refreshCompletion()
+            }}
           />
           <Show when={suggestions.text()}>
             {(value) => (

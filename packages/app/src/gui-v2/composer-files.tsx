@@ -46,6 +46,7 @@ export type WriteAttachment = (directory: string, filename: string, data: Uint8A
 
 export type ComposerFilesOptions = {
   directory: string
+  workspace?: string
   storageKey: string
   writeAttachment?: WriteAttachment
   client?: OpencodeClient
@@ -533,7 +534,7 @@ export function createComposerFiles(options: ComposerFilesOptions) {
     if (!options.client || !file.path || !attachmentPathInside(file.path, options.directory)) return
     const path = `.attachments/${file.path.split(/[\\/]/).at(-1)}`
     const { data } = await options.client.file.read(
-      { directory: options.directory, path },
+      { directory: options.directory, workspace: options.workspace, path },
       { signal, throwOnError: true },
     )
     if (data.encoding !== "base64" || data.mimeType !== file.mime || !data.content) return

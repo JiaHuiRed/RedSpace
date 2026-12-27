@@ -1,3 +1,4 @@
+import { FlightExport } from "./flight-export"
 import { getFilename } from "@redcode-ai/core/util/path"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { createMemo, createSignal, onCleanup, Show } from "solid-js"
@@ -136,6 +137,7 @@ function FlightRecorderPaneBody(props: FlightRecorderPaneProps) {
 
   return (
     <FlightRecorderGlobalPanel
+      exportControl={(read) => <FlightExport read={read} client={props.client} directory={props.directory} />}
       inspectorLabels={{
         filters: flightRecorderPaneT("pane.filters"),
         metrics: flightRecorderPaneT("pane.metrics"),

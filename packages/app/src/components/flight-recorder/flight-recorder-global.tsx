@@ -589,6 +589,12 @@ type RowsState = {
 }
 
 export type FlightRecorderGlobalPanelProps = {
+  exportControl?: (read: () => {
+    rows: readonly FlightRecorderGlobalRow[]
+    selected?: string
+    partial: boolean
+    source: "steps" | "requests"
+  }) => JSX.Element
   inspectorLabels?: { filters: string; metrics: string; notes: string }
   serverName: string
   projectName: string
@@ -1052,6 +1058,12 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
             <Icon name="reset" size="small" />
           </button>
         </div>
+        {props.exportControl?.(() => ({
+          rows: state.rows.items,
+          selected: selected(),
+          source: state.source,
+          partial: !!(state.rows.next || state.rows.capped || state.rows.truncated || state.rows.error || state.rows.loadingMore),
+        }))}
         <Show when={!props.inspectorLabels}>
           <div class="text-text-weaker">{t("flightRecorder.global.scope.note")}</div>
         </Show>

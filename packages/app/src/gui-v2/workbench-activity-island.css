@@ -534,3 +534,10 @@
     font-size: 12px;
   }
 }
+
+.workbench-island-row .island-mark { display: grid; place-items: center; padding: 3px; min-width: 24px; }
+.workbench-island-row .island-mark[aria-pressed="true"] {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+.workbench-island-row[data-unread] strong { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }

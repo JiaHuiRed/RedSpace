@@ -23,6 +23,7 @@ def capture():
     finish = threading.Event()
     failed = threading.Event()
     audio = bytearray()
+    last_frame = time.monotonic()
 
     def control():
         # EOF means the host went away, even if a Windows venv launcher was killed.
@@ -32,6 +33,9 @@ def capture():
         os._exit(1)
 
     def collect(data, frames, timing, status):
+        nonlocal last_frame
+        if frames and len(data):
+            last_frame = time.monotonic()
         if status.input_overflow:
             failed.set()
             raise sd.CallbackAbort
@@ -41,13 +45,14 @@ def capture():
     threading.Thread(target=control, daemon=True).start()
     with sd.RawInputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=320, callback=collect) as stream:
         print("ready", flush=True)
-        deadline = time.monotonic() + LIMIT
+        last_frame = time.monotonic()
+        deadline = last_frame + LIMIT
         while not finish.wait(0.05):
-            if failed.is_set() or not stream.active:
+            if failed.is_set() or not stream.active or time.monotonic() - last_frame > 3:
                 raise RuntimeError("device")
             if time.monotonic() >= deadline:
                 break
-        if failed.is_set() or not stream.active:
+        if failed.is_set() or not stream.active or time.monotonic() - last_frame > 3:
             raise RuntimeError("device")
     return audio
 

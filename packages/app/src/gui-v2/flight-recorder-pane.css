@@ -252,3 +252,34 @@
 .recorder-select [role="listbox"] { max-height: 220px; overflow: auto; padding: 0; margin: 0; list-style: none; }
 .recorder-select [role="option"] { display: flex; align-items: center; gap: 8px; padding: 5px 8px; cursor: pointer; overflow-wrap: anywhere; }
 .recorder-select [role="option"][data-highlighted] { background: var(--v2-surface-inset); border-radius: var(--v2-radius-badge); }
+
+.gui-v2-flight-recorder-body .rec-export {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+.gui-v2-flight-recorder-body .rec-export :is(button, select) {
+  background: var(--rec-card);
+  color: inherit;
+  border: 1px solid var(--rec-line);
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.gui-v2-flight-recorder-body .rec-export label { display: flex; align-items: center; gap: 4px; }
+.gui-v2-flight-recorder-body .rec-export p { flex-basis: 100%; color: var(--rec-muted); margin: 0; }
+.gui-v2-flight-recorder-body .rec-export pre {
+  flex-basis: 100%;
+  min-width: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: min(36vh, 340px);
+  margin: 0;
+  padding: 10px;
+  background: var(--rec-soft);
+  border-radius: 6px;
+}

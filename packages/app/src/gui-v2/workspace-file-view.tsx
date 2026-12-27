@@ -41,7 +41,12 @@ export function FileView(props: {
     <>
       <Show when={props.file.path}>
         <div class="gui-v2-project-subhead" data-slot="file-head">
-          <code data-v2-tooltip={props.file.path}>{props.file.path}</code>
+          <code data-v2-tooltip={props.navigation?.workspace
+            ? props.navigation.workspace + " · " + props.navigation.directory + " · " + props.file.path
+            : props.file.path}>
+            <Show when={props.navigation?.workspace}>{(id) => <span>{id().slice(-8)} · </span>}</Show>
+            {props.file.path}
+          </code>
           <Show when={props.navigation && props.file.path}>
             <ReferenceFile directory={props.navigation!.directory} path={props.file.path!} />
           </Show>
@@ -124,6 +129,7 @@ export function FileView(props: {
 // Render source as text with the same bounded reader as the project drawer;
 // do not run scripts or ask the OS for a file association on read failure.
 export function WorkspaceFilePreview(props: {
+  workspace?: string
   client: OpencodeClient
   directory: string
   path: string
@@ -155,14 +161,14 @@ export function WorkspaceFilePreview(props: {
   })
   const position: ReadingPosition = { top: 0, page: 0 }
   createEffect(
-    on([() => props.client, () => props.directory, () => props.path, attempt], ([client, directory, path]) => {
+    on([() => props.client, () => props.directory, () => props.path, () => props.workspace, attempt], ([client, directory, path, workspace]) => {
       const request = new AbortController()
       onCleanup(() => request.abort())
       setImageError(false)
       setShowSource(false)
       position.top = position.page = 0
       setFile({ status: "loading", path })
-      void client.file.read({ directory, path }, { signal: request.signal, throwOnError: true }).then(
+      void client.file.read({ directory, workspace, path }, { signal: request.signal, throwOnError: true }).then(
         ({ data }) => {
           if (!request.signal.aborted)
             setFile(data ? { status: "ready", path, content: data } : { status: "error", path })
@@ -186,7 +192,7 @@ export function WorkspaceFilePreview(props: {
             file={file()}
             position={position}
             line={targetLine()}
-            navigation={{ client: props.client, directory: props.directory }}
+            navigation={{ client: props.client, directory: props.directory, workspace: props.workspace }}
             onRetry={() => setAttempt((n) => n + 1)}
           />
         }
