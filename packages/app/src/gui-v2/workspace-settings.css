@@ -932,7 +932,7 @@
   border-top: 1px solid var(--v2-border-border-base);
 }
 
-/* 伙伴卡片：头像区换图、主区域开目录、角落进对话。悬停轻微抬起，不做位移动画。 */
+/* 伙伴卡片：头像区换图、主区域开目录。 */
 .gui-v2-companion-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -1038,36 +1038,6 @@
   word-break: break-all;
 }
 
-.gui-v2-companion-card-chat {
-  margin-top: auto;
-  padding: 3px 10px;
-  border: 1px solid transparent;
-  border-radius: var(--v2-radius-pill);
-  background: transparent;
-  color: var(--v2-text-text-muted);
-  font: inherit;
-  font-size: var(--v2-type-meta);
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 180ms ease;
-}
-
-.gui-v2-companion-card:hover .gui-v2-companion-card-chat,
-.gui-v2-companion-card:focus-within .gui-v2-companion-card-chat {
-  opacity: 1;
-}
-
-.gui-v2-companion-card-chat:hover {
-  border-color: var(--v2-border-border-base);
-  color: var(--v2-text-text-base);
-}
-
-@media (hover: none) {
-  .gui-v2-companion-card-chat {
-    opacity: 1;
-  }
-}
-
 .gui-v2-companion-card-error {
   margin: 0;
   color: var(--v2-state-fg-danger);
@@ -1086,8 +1056,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .gui-v2-companion-card,
-  .gui-v2-companion-card-chat {
+  .gui-v2-companion-card {
     transition: none;
   }
 

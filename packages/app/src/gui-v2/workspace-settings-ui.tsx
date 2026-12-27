@@ -52,6 +52,55 @@ export function SettingsGroup(props: {
   )
 }
 
+export function SettingsInventory<T>(props: {
+  slot?: "inventory" | "diagnostics"
+  kind: string
+  title: string
+  resource: { error: unknown; loading: boolean }
+  items: readonly T[] | undefined
+  name: (item: T) => string
+  detail?: (item: T) => string | undefined
+  note?: string
+}) {
+  const state = () => props.resource.error ? "failed" : props.resource.loading ? "loading" : "ready"
+  const count = () => props.items?.length ?? 0
+  return (
+    <details
+      class="gui-v2-settings-inventory"
+      data-settings-search-title={props.title}
+      data-slot={props.slot ?? "inventory"}
+      data-kind={props.kind}
+      data-state={state()}
+    >
+      <summary>
+        <span class="gui-v2-settings-row-label">{props.title}</span>
+        <span class="gui-v2-settings-row-value">
+          {state() === "loading" ? t("loading")
+            : state() === "failed" ? t("settings.inventory.failed")
+            : t(count() === 1 ? "settings.inventory.one" : "settings.inventory.count", { count: count() })}
+        </span>
+      </summary>
+      <Show when={state() === "ready"}>
+        <Show when={props.note}>{(note) => <p class="gui-v2-settings-inventory-total">{note()}</p>}</Show>
+        <Show when={count()} fallback={<p class="gui-v2-settings-inventory-empty">{t("settings.inventory.empty")}</p>}>
+          <ul class="gui-v2-settings-inventory-list">
+            <For each={props.items}>
+              {(item) => (
+                <li>
+                  <span class="gui-v2-settings-inventory-name">{props.name(item)}</span>
+                  <Show when={props.detail?.(item)}>
+                    {(text) => <span class="gui-v2-settings-inventory-note">{text()}</span>}
+                  </Show>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+      </Show>
+    </details>
+  )
+}
+
 export function SettingsRow(props: {
   label: string
   hint?: string

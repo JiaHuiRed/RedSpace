@@ -1,4 +1,5 @@
 import type { AssistantMessage, ContextSnapshot, Message } from "@redcode-ai/sdk/v2"
+import { compactTokens } from "@redcode-ai/core/util/session-format"
 import type { TuiPluginApi } from "@redcode-ai/plugin/tui"
 import { useBindings } from "@tui/keymap"
 import { createMemo, createResource, createSignal, For, Show } from "solid-js"
@@ -23,7 +24,7 @@ export function snapshotGroups(snapshot: ContextSnapshot) {
 }
 
 // 261104 Red 侧栏内容宽 42 - border 2 - padding 2 - paddingRight 1 = 37 列；明细行是
-// 4 空格缩进 + label + 1 空格 + compact(tokens)（最长约 6 字符）。后端 label 上限 48
+// 4 空格缩进 + label + 1 空格 + 紧凑 token 数（最长约 6 字符）。后端 label 上限 48
 // 字符（CJK 双宽可达 96 列），不裁就会换行成 2–3 行、把展开面板撑高。按显示宽度裁到
 // 26 列：37 - 4 - 1 - 6，保证单行放得下。
 const LABEL_COLUMNS = 26
@@ -44,7 +45,6 @@ export function ContextComposition(props: {
   api: TuiPluginApi
   sessionID: string
   messages: readonly Message[]
-  compact: (value: number) => string
   load: (sessionID: string) => Promise<{ data?: ContextSnapshot; response: Response }>
 }) {
   const theme = () => props.api.theme.current
@@ -114,7 +114,7 @@ export function ContextComposition(props: {
         <text fg={theme().textMuted}>
           {open() ? "▾" : "▸"} Composition
           <Show when={open() && !snapshot.loading && current()?.data}>
-            {(value) => <> · estimate {props.compact(value().total)}</>}
+            {(value) => <> · estimate {compactTokens(value().total)}</>}
           </Show>
         </text>
       </box>
@@ -128,13 +128,13 @@ export function ContextComposition(props: {
                     <box flexDirection="column">
                       <box onMouseDown={() => toggleGroup(group.id)}>
                         <text fg={theme().textMuted}>
-                          {"  "}{detail().includes(group.id) ? "▾" : "▸"} {group.label} {props.compact(group.tokens)}
+                          {"  "}{detail().includes(group.id) ? "▾" : "▸"} {group.label} {compactTokens(group.tokens)}
                           {group.percent === undefined ? "" : ` · ${group.percent}%`}
                         </text>
                       </box>
                       <Show when={detail().includes(group.id)}>
                         <For each={group.items}>
-                          {(item) => <text fg={theme().textMuted}>{"    "}{fitLabel(item.label)} {props.compact(item.tokens)}</text>}
+                          {(item) => <text fg={theme().textMuted}>{"    "}{fitLabel(item.label)} {compactTokens(item.tokens)}</text>}
                         </For>
                       </Show>
                     </box>

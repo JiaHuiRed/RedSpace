@@ -31,6 +31,37 @@ const sessionPayload = {
 }
 
 describe("tui bootstrap optional phase", () => {
+  test("a late bootstrap cannot roll a live Pro quota back to Plus", async () => {
+    const previous = Global.Path.state
+    await using tmp = await tmpdir()
+    Global.Path.state = tmp.path
+    await Bun.write(`${tmp.path}/kv.json`, "{}")
+    const pending = Promise.withResolvers<Response>()
+    const { app, sync, emit } = await mount((url) => {
+      if (url.pathname === "/permission" || url.pathname === "/question") return json([])
+      if (url.pathname === "/provider/quota") return pending.promise
+    })
+    try {
+      const week = { usedPercent: 12, windowMinutes: 10080, resetAfterSeconds: 0, resetAt: 0 }
+      const pro = { providerID: "openai", accountID: "same", planType: "pro", primary: week, capturedAt: 3 }
+      const plus = { ...pro, planType: "plus", primary: { ...week, windowMinutes: 300 }, secondary: week, capturedAt: 2 }
+      const update = (properties: typeof pro) =>
+        emit({ directory, project: "proj_test", payload: { id: `quota_${properties.capturedAt}`, type: "provider.quota.updated", properties } })
+      update(plus)
+      await wait(() => sync.data.provider_quota[0]?.planType === "plus")
+      update(pro)
+      await wait(() => sync.data.provider_quota[0]?.planType === "pro")
+      pending.resolve(json([plus, { ...plus, accountID: "other" }]))
+      await wait(() => sync.data.provider_quota.length === 2)
+      expect(sync.data.provider_quota[0]).toEqual(pro)
+      expect(sync.data.provider_quota[0].secondary).toBeUndefined()
+      expect(sync.data.provider_quota[1].planType).toBe("plus")
+    } finally {
+      app.renderer.destroy()
+      Global.Path.state = previous
+    }
+  })
+
   test("rejecting optional endpoints still reach complete and keep defaults", async () => {
     const previous = Global.Path.state
     await using tmp = await tmpdir()

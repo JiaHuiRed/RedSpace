@@ -128,6 +128,15 @@ function fullClient(input: {
   }
 }
 
+test("a failed global config disables writes without hiding the inventory", async () => {
+  const { client } = fullClient({ tools: ["bash"] })
+  client.global.config.get = async () => { throw new Error("offline") }
+  mount(client)
+  await waitFor(() => !!document.querySelector('[data-kind="tools"][data-state="ready"]'))
+  expect(select("edit").disabled).toBe(true)
+  expect(document.querySelector<HTMLSelectElement>('[data-shell="default"] select')!.disabled).toBe(true)
+})
+
 test("an empty catalog preserves saved tiers and allows reverting to inheritance", async () => {
   const updates: unknown[] = []
   const execute = { light: "offline/light", strong: "offline/strong" }

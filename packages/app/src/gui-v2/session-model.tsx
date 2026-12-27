@@ -11,7 +11,7 @@ import {
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
 import { ModelEffortPickerView, type PickerProvider } from "@/components/model-effort-picker-view"
-import { recordRecentModel, type PickerModelKey } from "@/utils/model-picker"
+import { modelWithEffort, recordRecentModel, type PickerModelKey } from "@/utils/model-picker"
 import type { SessionFeed } from "./session-feed"
 import { createModelLabels, type CatalogModel, pickerLabels, readModelCatalog, recentModels, recentModelsKey } from "./model-catalog"
 import { createSessionQuota, type SessionQuota } from "./session-quota"
@@ -284,7 +284,7 @@ export function SessionModelPicker(props: {
         aria-disabled={props.sideChat?.locked}
         onClick={(event) => { if (props.sideChat?.locked) event.preventDefault() }}
         data-v2-tooltip={props.sideChat && state.model ? label() + " · " + quotaProviderName() : undefined}
-        aria-label={`${t("reader.model")}: ${state.model?.modelID ?? (props.restoreRecent ? sessionModelT("title.select") : t("reader.modelDefault"))}${state.variant && state.variant !== "default" ? ` · ${state.variant}` : ""}`}
+        aria-label={`${t("reader.model")}: ${modelWithEffort(label(), state.variant)}`}
         onMouseEnter={() => {
           setQuotaHint(true)
           void quota.load(QUOTA_REFRESH_MS)

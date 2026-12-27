@@ -26,6 +26,8 @@ test("context card uses loaded turns, clears the transcript, and preserves confi
   const input=page.locator('main textarea[data-slot="draft"]')
   await expect(ring).toHaveAttribute("data-window","350000")
   await expect(ring).toHaveAttribute("data-limit","1000000")
+  await expect(ring.locator("[data-slot=reader-context-value]")).toHaveText("350k")
+  await expect(ring.locator(".reader-context-limit")).toHaveText("/ 1M")
   await input.fill("先看看预览，确认后再提交。")
   let extraHistory = 0
   page.on("request", (request) => {
@@ -47,6 +49,11 @@ test("context card uses loaded turns, clears the transcript, and preserves confi
     expect(await popup.locator(".reader-weather-bar span").evaluateAll(nodes => {
       const boxes=nodes.map(node=>node.getBoundingClientRect())
       return boxes.every((box,i)=>i===0 || box.left>=boxes[i-1]!.right)
+    })).toBe(true)
+    expect(await popup.locator("[data-slot=context-window-value]").evaluate((node) => {
+      const area = node.getBoundingClientRect()
+      return area.height <= parseFloat(getComputedStyle(node).lineHeight) + 1 &&
+        area.right <= node.parentElement!.getBoundingClientRect().right + 1
     })).toBe(true)
   }
   if (process.env.WEATHER_CARD_CAPTURE) {

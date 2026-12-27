@@ -505,6 +505,8 @@ test("capsules read cumulative usage from the session ledger, not the loaded row
       "quota",
     )
     expect(view.root.querySelector('[data-slot="quota-peak"]')?.textContent).toBe("72%")
+    expect([...view.root.querySelectorAll(".reader-quota-window span:first-child")].map((label) => label.textContent))
+      .toEqual(["5h quota", "7d quota"])
     const resets = view.root.querySelectorAll(".reader-quota-window time")
     expect(resets).toHaveLength(1)
     expect(resets[0]?.textContent).toMatch(/Resets Jan 2.*00:05/)
@@ -663,6 +665,21 @@ test("capsules report unknown subagents instead of presenting a session-only tot
     expect(total()!.getAttribute("data-empty")).toBe("true")
     expect(view.root.textContent).toContain("Subagent usage is unknown")
     expect(view.root.querySelector('[data-slot="total-cost"]')?.getAttribute("data-empty")).toBe("true")
+  } finally {
+    view.dispose()
+    view.root.remove()
+  }
+})
+
+test("turn stats carry rounded seconds into minutes and hide the default effort marker", () => {
+  const turn = buildReaderTurns([
+    user("u", "go", 1_000),
+    assistant({ id: "a", parentID: "u", completed: 120_600 }),
+  ])[0]!
+  const view = mount(() => <ReaderTurnStats turn={{ ...turn, model: { ...turn.model!, variant: "default" } }} />)
+  try {
+    expect(view.root.querySelector('[data-slot="turn-duration"]')?.textContent).toBe("2m 0s")
+    expect(view.root.querySelector(".reader-turn-stats-model")?.textContent).toBe("model-x")
   } finally {
     view.dispose()
     view.root.remove()

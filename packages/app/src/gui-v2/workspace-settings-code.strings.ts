@@ -1,10 +1,4 @@
-/*
- * 工程页新增部分的独立文案：Shell 选择与只读能力清单。
- * 单独一份是为了支持 {count} 这类参数，全局 strings.ts 的 t() 不接受参数。
- * 语言取自 strings.ts 导出的 guiV2Locale。
- */
-import type { GuiV2Locale } from "./strings"
-import { guiV2Locale } from "./strings"
+import { createTranslator } from "./strings"
 
 const en = {
   "composer.title": "Next-step suggestions",
@@ -56,10 +50,6 @@ const en = {
   "inventory.commands": "Commands",
   "inventory.tools": "Tools",
   "inventory.instructions": "Injected instructions",
-  "inventory.count": "{count} items",
-  "inventory.empty": "Nothing here yet.",
-  "inventory.loading": "Loading…",
-  "inventory.failed": "Couldn't read this list.",
   "inventory.instructions.total": "{bytes} of {budget} used",
 } as const
 
@@ -115,20 +105,10 @@ const zh: Record<SettingsCodeKey, string> = {
   "inventory.commands": "命令",
   "inventory.tools": "工具",
   "inventory.instructions": "注入的指令",
-  "inventory.count": "{count} 项",
-  "inventory.empty": "这里还没有内容。",
-  "inventory.loading": "加载中…",
-  "inventory.failed": "没能读取这份清单。",
   "inventory.instructions.total": "已用 {bytes} / {budget}",
 }
 
-const dictionaries: Record<GuiV2Locale, Record<SettingsCodeKey, string>> = { en, zh }
-
-export function settingsCodeT(key: SettingsCodeKey, params?: Record<string, string | number>) {
-  const template = dictionaries[guiV2Locale][key]
-  if (!params) return template
-  return template.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? `{${name}}`))
-}
+export const settingsCodeT = createTranslator({ en, zh })
 
 // 指令清单的字节数可能是 "Infinity" 等字符串，这里统一成人读得懂的写法。
 export function formatInstructionBytes(value: number | string | undefined) {

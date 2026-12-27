@@ -33,10 +33,10 @@ function quotaSnapshot(providerID: string, usedPercent: number): ProviderQuota {
 }
 
 function fakeFeed() {
-  const listeners = new Set<(event: Event) => void>()
+  const listeners = new Set<(event: SessionEvent) => void>()
   const connected = new Set<() => void>()
   const feed = {
-    subscribe(listener: (event: Event) => void) {
+    subscribe(listener: (event: SessionEvent) => void) {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
@@ -47,7 +47,7 @@ function fakeFeed() {
   } as unknown as SessionFeed
   return {
     feed,
-    push(event: Event) {
+    push(event: SessionEvent) {
       for (const listener of listeners) listener(event)
     },
     reconnect() {
@@ -156,6 +156,7 @@ test("composer button shows the catalog display name for the selected model", as
   const view = mountPicker(client, () => {}, { initialModel: { providerID: "p", modelID: "hy4-flash" } })
   await waitFor(() => view.root.querySelector(".gui-v2-model-name")?.textContent === "Hy4.1 flash", "display name")
   expect(view.root.querySelector(".gui-v2-model-name")?.textContent).toBe("Hy4.1 flash")
+  expect(view.root.querySelector("[data-action=choose-model]")?.getAttribute("aria-label")).toContain("Hy4.1 flash · high")
 })
 
 test("hover reads real quota once, never submits, and the mounted feed keeps it current", async () => {
@@ -206,14 +207,19 @@ test("hover reads real quota once, never submits, and the mounted feed keeps it 
   summary.dispatchEvent(new FocusEvent("focus"))
   await waitFor(() => !!view.root.querySelector('.gui-v2-model-quota-hint [data-slot="model-quota"]'), "focus quota")
 
-  feed.push({
-    type: "provider.quota.updated",
-    properties: quotaSnapshot("p", 40),
-  } as unknown as Event)
-  await waitFor(
-    () => view.root.querySelector('[data-slot="model-quota"]')?.textContent?.includes("40%") === true,
-    "feed quota update",
-  )
+  const labels = () => [...view.root.querySelectorAll(".gui-v2-model-quota-row span")].map((el) => el.textContent)
+  const update = (properties: ProviderQuota) => feed.push({ id: "quota", type: "provider.quota.updated", properties })
+  const plus = { ...quotaSnapshot("p", 40), planType: "plus" }
+  const week = { ...plus.primary!, usedPercent: 2.35, windowMinutes: 10080 }
+  const pro = { ...quotaSnapshot("p", 2), primary: week }
+  update(pro)
+  expect(labels()).toEqual(["7d quota"])
+  expect(view.root.querySelector(".gui-v2-model-quota-row b")?.textContent).toBe("Used 2.4% · 97.6% left")
+  update({ ...plus, secondary: week })
+  expect(labels()).toEqual(["5h quota", "7d quota"])
+  update(pro)
+  expect(labels()).toEqual(["7d quota"])
+  expect(quotaCalls).toBe(1)
   expect(picked).toBeEmpty()
 })
 
@@ -249,8 +255,8 @@ test("an older quota read cannot erase the first live response for the current p
   summary.dispatchEvent(new MouseEvent("mouseenter"))
   const hint = () => view.root.querySelector('[data-slot="model-quota"]')?.textContent
   const send = (capturedAt: number, used: number) => feed.push({
-    type: "provider.quota.updated", properties: { ...quotaSnapshot("p", used), capturedAt },
-  } as unknown as Event)
+    id: "quota", type: "provider.quota.updated", properties: { ...quotaSnapshot("p", used), capturedAt },
+  })
   send(3, 23)
   send(2, 17)
   pending.resolve({ data: [quotaSnapshot("opencode-go", 66)] })

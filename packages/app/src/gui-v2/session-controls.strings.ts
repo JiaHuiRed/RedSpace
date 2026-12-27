@@ -2,8 +2,7 @@
  * SessionControls 的独立文案：V2 外壳按需加载，不与 V1 的整份字典或全局 strings 混用。
  * 语言取自 strings.ts 导出的 guiV2Locale。
  */
-import type { GuiV2Locale } from "./strings"
-import { guiV2Locale } from "./strings"
+import { createTranslator } from "./strings"
 
 const en = {
   "permission.title": "Permission required",
@@ -85,10 +84,4 @@ const zh: Record<SessionControlsKey, string> = {
   subagent: "子代理",
 }
 
-const dictionaries: Record<GuiV2Locale, Record<SessionControlsKey, string>> = { en, zh }
-
-export function sessionControlsT(key: SessionControlsKey, params?: Record<string, string | number>) {
-  const template = dictionaries[guiV2Locale][key]
-  if (!params) return template
-  return template.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? `{${name}}`))
-}
+export const sessionControlsT = createTranslator({ en, zh })

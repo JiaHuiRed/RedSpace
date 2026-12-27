@@ -4,6 +4,7 @@ import { useSettings } from "@/context/settings"
 import { createResource, createSignal, For, Show } from "solid-js"
 import type { Config, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { t } from "./strings"
+import { readConfig, safeRead } from "./workspace-settings-resource"
 import {
   isTypingKey,
   isWorkspaceBinding,
@@ -21,11 +22,6 @@ import {
   SettingsRow,
   SettingsSelect,
 } from "./workspace-settings-ui"
-
-async function readConfig(client: OpencodeClient) {
-  const { data } = await client.global.config.get({ throwOnError: true })
-  return (data ?? {}) as Config
-}
 
 const FIXED_KEYS = [
   { keys: "Esc", label: "settings.keys.escape" },
@@ -70,7 +66,7 @@ function ShortcutsSection() {
   const conflict = (shortcut: (typeof workspaceShortcuts)[number], value: string) => {
     const other = workspaceBindingConflict(shortcut, value)
     if (!other) return false
-    setError(t("settings.keys.conflict").replace("{action}", t(other.label)))
+    setError(t("settings.keys.conflict", { action: t(other.label) }))
     return true
   }
 
@@ -201,7 +197,7 @@ function CommandSettings(props: { client: OpencodeClient; directory?: string }) 
       return []
     }
   })
-  const commands = () => Object.entries((config.error ? undefined : config())?.command ?? {}).filter(([, entry]) => entry.template)
+  const commands = () => Object.entries(safeRead(config)?.command ?? {}).filter(([, entry]) => entry.template)
   const normalized = () => name().replace(/^\//, "")
   function validation() {
     const key = normalized()

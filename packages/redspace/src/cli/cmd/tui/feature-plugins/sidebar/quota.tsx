@@ -1,7 +1,9 @@
 import type { TuiPlugin, TuiPluginApi } from "@redcode-ai/plugin/tui"
 import type { ProviderQuota, UserMessage } from "@redcode-ai/sdk/v2"
+import { quotaWindows } from "@redcode-ai/core/util/quota"
 import { useLocal } from "@tui/context/local"
 import type { InternalTuiPlugin } from "../../plugin/internal"
+import { bar } from "./context"
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 
 const id = "internal:sidebar-quota"
@@ -55,31 +57,9 @@ export function QuotaView(props: { api: TuiPluginApi; session_id: string }) {
     onCleanup(() => clearInterval(timer))
   })
 
-  const color = (pct: number) => {
-    if (pct >= 90) return theme().error
-    if (pct >= 70) return theme().warning
-    return theme().info
-  }
-
-  // 260902 cc 拆成 filled / rest 两段，跟 context.tsx 的 bar() 一个形状——原来整条（含已用
-  // 部分）都上 textMuted，等于画了条没颜色的灰带，3% 的时候完全看不出这是个进度条。
-  // 宽度仍是 10 不复用 context 的 24：这一行还要放 label / 百分比 / 窗口长度 / 重置时刻，
-  // 侧栏只有 ~38 列，24 会把后面的字全挤掉。
-  const bar = (pct: number, width = 10) => {
-    const filled = Math.round((Math.max(0, Math.min(100, pct)) / 100) * width)
-    return { filled: "█".repeat(filled), rest: "░".repeat(Math.max(0, width - filled)) }
-  }
-
   // 侧栏只有 ~38 列，36 字符的账号 ID 一定换行；而套餐名没写 flexShrink 时会被 flex 压缩，
   // 实测 "plus" 被压成 "plu"（末字被账号 ID 顶掉）。取 UUID 第一段足够区分账号。
   const shortAccount = (id: string) => id.split("-")[0] || id
-
-  // 时长：>1440 显示 d，>60 显示 h，否则 m
-  const duration = (minutes: number) => {
-    if (minutes >= 1440 && minutes % 1440 === 0) return `${minutes / 1440}d`
-    if (minutes >= 60 && minutes % 60 === 0) return `${minutes / 60}h`
-    return `${minutes}m`
-  }
 
   // 260903 Red 长窗口补日期，避免 7d 的重置时间看起来像“每天同一时刻”
   const reset = (resetAt: number, includeDate: boolean) => {
@@ -88,38 +68,6 @@ export function QuotaView(props: { api: TuiPluginApi; session_id: string }) {
     const time = date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
     if (!includeDate) return time
     return `${date.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${time}`
-  }
-
-  // 260831 Red hey-api 把数字字段生成成 number | 字符串三元组，统一归一化为 number
-  const WindowRow = (props: {
-    label: string
-    window: { usedPercent?: number | string; windowMinutes?: number | string; resetAt?: number | string }
-    showDuration?: boolean
-    monthly?: boolean
-  }) => {
-    const pct = () => Number(props.window.usedPercent ?? 0)
-    const minutes = () => Number(props.window.windowMinutes ?? 0)
-    const at = () => Number(props.window.resetAt ?? 0)
-    return (
-      <box flexDirection="row" gap={1}>
-        <text flexShrink={0} fg={theme().textMuted}>
-          {props.label}
-        </text>
-        <text flexShrink={0} fg={color(pct())}>
-          {pct()}%
-        </text>
-        <text flexShrink={0}>
-          <span style={{ fg: color(pct()) }}>{bar(pct()).filled}</span>
-          <span style={{ fg: theme().textMuted }}>{bar(pct()).rest}</span>
-        </text>
-        <Show when={props.showDuration !== false && minutes() > 0}>
-          <text fg={theme().textMuted}>{duration(minutes())}</text>
-        </Show>
-        <Show when={at() > 0}>
-          <text fg={theme().textMuted}>→ {reset(at(), props.monthly || minutes() >= 1440)}</text>
-        </Show>
-      </box>
-    )
   }
 
   return (
@@ -163,21 +111,30 @@ export function QuotaView(props: { api: TuiPluginApi; session_id: string }) {
                     {(accountID) => <text fg={theme().textMuted}>{shortAccount(accountID())}</text>}
                   </Show>
                 </box>
-                <Show when={q.primary}>
-                  <WindowRow label="Primary" window={q.primary!} />
-                </Show>
-                <Show when={q.secondary}>
-                  <WindowRow label="Weekly" window={q.secondary!} showDuration={false} />
-                </Show>
-                <Show when={q.monthly}>
-                  <WindowRow label="Monthly" window={q.monthly!} monthly />
-                </Show>
-                <Show when={q.reserve}>
-                  <WindowRow label={q.reserveName ?? "Reserve"} window={q.reserve!} />
-                </Show>
-                <Show when={!q.primary && !q.secondary && !q.reserve && !q.monthly}>
-                  <text fg={theme().textMuted}>—</text>
-                </Show>
+                <For each={quotaWindows(q)} fallback={<text fg={theme().textMuted}>—</text>}>
+                  {(row) => {
+                    const duration = row.period && `${row.period.value}${row.period.unit}`
+                    const label = () => row.key === "reserve"
+                      ? [q.reserveName || "Reserve", duration].filter(Boolean).join(" ")
+                      : duration ?? { primary: "Primary", secondary: "Secondary", monthly: "Monthly" }[row.key]
+                    const color = () => theme()[row.tone === "danger" ? "error" : row.tone]
+                    // 侧栏约 38 列，给长周期的重置日期留出空间。
+                    const progress = bar(row.used, 10)
+                    return (
+                      <box flexDirection="row" gap={1}>
+                        <text flexShrink={0} fg={theme().textMuted}>{label()}</text>
+                        <text flexShrink={0} fg={color()}>{row.used}%</text>
+                        <text flexShrink={0}>
+                          <span style={{ fg: color() }}>{progress.filled}</span>
+                          <span style={{ fg: theme().textMuted }}>{progress.rest}</span>
+                        </text>
+                        <Show when={row.resetAt > 0}>
+                          <text fg={theme().textMuted}>→ {reset(row.resetAt, row.key === "monthly" || row.period?.unit === "d")}</text>
+                        </Show>
+                      </box>
+                    )
+                  }}
+                </For>
               </box>
             )}
           </For>

@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
+import { createRecorderNumbers } from "@redcode-ai/core/util/flight-recorder-format"
 import { CapsuleRow } from "@redcode-ai/ui/capsule"
 import { Icon } from "@redcode-ai/ui/icon"
 import { Meter } from "@redcode-ai/ui/meter"
@@ -72,8 +73,8 @@ export function flightRecorderRatio(rows: FlightRecorderRow[]) {
   return { value: cacheRead / input, covered, total: rows.length }
 }
 
-export function flightRecorderLowest(rows: FlightRecorderRow[]) {
-  let lowest: { row: FlightRecorderRow; ratio: number } | undefined
+export function flightRecorderLowest<T extends FlightRecorderRow>(rows: T[]) {
+  let lowest: { row: T; ratio: number } | undefined
   for (const row of rows) {
     const ratio = flightRecorderCacheRatio(row)
     if (ratio == null) continue
@@ -100,9 +101,7 @@ export function flightRecorderCosts(rows: FlightRecorderRow[]) {
 }
 
 export function createFlightRecorderFormat(locale: string) {
-  const number = new Intl.NumberFormat(locale)
   const percent = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 })
-  const seconds = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 })
   const time = new Intl.DateTimeFormat(locale, {
     month: "numeric",
     day: "numeric",
@@ -110,23 +109,8 @@ export function createFlightRecorderFormat(locale: string) {
     minute: "2-digit",
     second: "2-digit",
   })
-  const currencies = new Map<string, Intl.NumberFormat | null>()
-  const currency = (code: string) => {
-    if (!currencies.has(code)) {
-      try {
-        currencies.set(code, code ? new Intl.NumberFormat(locale, { style: "currency", currency: code }) : null)
-      } catch {
-        // 非法/缺失的 ISO 币种交给 number() 原样显示，不猜汇率也不吞掉金额
-        currencies.set(code, null)
-      }
-    }
-    return currencies.get(code) ?? undefined
-  }
   return {
-    number(value: number | null | undefined) {
-      if (value == null || !Number.isFinite(value)) return "—"
-      return number.format(value)
-    },
+    ...createRecorderNumbers(locale),
     percent(value: number | null | undefined) {
       if (value == null || !Number.isFinite(value)) return "—"
       return `${percent.format(value)}%`
@@ -134,17 +118,6 @@ export function createFlightRecorderFormat(locale: string) {
     time(value: number | null | undefined) {
       if (value == null || !Number.isFinite(value)) return "—"
       return time.format(new Date(value))
-    },
-    duration(value: number | null | undefined) {
-      if (value == null || !Number.isFinite(value)) return "—"
-      if (Math.abs(value) < 1000) return `${number.format(value)} ms`
-      return `${seconds.format(value / 1000)} s`
-    },
-    cost(value: number | null | undefined, code: string | null | undefined, unknown = "?") {
-      if (value == null || !Number.isFinite(value)) return "—"
-      const formatter = code ? currency(code) : undefined
-      if (formatter) return formatter.format(value)
-      return [number.format(value), code || unknown].filter(Boolean).join(" ")
     },
   }
 }
@@ -542,24 +515,31 @@ function RequestDiagnostics(props: {
   )
 }
 
-function FlightRecorderRowItem(props: {
+export function previousRequest<T extends FlightRecorderRow>(rows: T[], row: T) {
+  const capture = row.diagnostics?.capture
+  if (capture?.status === "captured" && capture.previousRequestID)
+    return rows.find((item) => item.id === capture.previousRequestID)
+}
+
+export function FlightRecorderRowItem(props: {
   row: FlightRecorderRow
-  previous?: FlightRecorderRow
-  source: FlightRecorderSource
   t: FlightRecorderTranslate
   format: FlightRecorderFormat
   open: boolean
   onToggle: () => void
-  onOpenRequest?: (requestID: string) => void
+  sessionTags?: () => JSX.Element
+  workspaceName?: string
+  children: JSX.Element
 }) {
-  const ratio = () => flightRecorderCacheRatio(props.row)
+  const ratio = createMemo(() => flightRecorderCacheRatio(props.row))
+  const global = props.sessionTags !== undefined
   const outcome = () =>
     props.row.outcome === "unknown"
       ? "—"
       : props.t(`context.flightRecorder.outcome.${props.row.outcome}`)
   return (
     <div
-      data-testid="flight-recorder-row"
+      data-testid={global ? "flight-recorder-global-row" : "flight-recorder-row"}
       data-row-id={props.row.id}
       class="border border-border-base rounded-md bg-surface-base"
       style={props.open ? { "border-color": "var(--text-weak)" } : undefined}
@@ -573,10 +553,11 @@ function FlightRecorderRowItem(props: {
         <div class="flex items-baseline justify-between gap-2 text-11-regular">
           <span class="text-text-weak truncate">{props.format.time(props.row.time)}</span>
           <span class="flex items-center gap-1.5 shrink-0">
-            <Show when={props.row.summary}>
+            {props.sessionTags?.()}
+            <Show when={!global && props.row.summary}>
               <span class="rounded bg-surface-weak px-1 text-text-weak">{props.t("context.flightRecorder.summaryTag")}</span>
             </Show>
-            <span style={{ color: OUTCOME_COLOR[props.row.outcome] ?? "var(--text-weaker)" }}>{outcome()}</span>
+            <span style={{ color: (!global && OUTCOME_COLOR[props.row.outcome]) || "var(--text-weaker)" }}>{outcome()}</span>
           </span>
         </div>
         <div class="flex items-baseline justify-between gap-2 text-11-regular">
@@ -589,7 +570,10 @@ function FlightRecorderRowItem(props: {
           </span>
         </div>
         <div class="flex items-center justify-between gap-2 text-11-regular text-text-weaker">
-          <span class="truncate">{props.row.providerID || "—"}</span>
+          <span class="truncate">
+            {props.row.providerID || "—"}
+            <Show when={props.workspaceName}>{(name) => <span> · {name()}</span>}</Show>
+          </span>
           <span class="flex items-center gap-2 shrink-0">
             <Show when={props.row.cost != null}>
               <span>{props.format.cost(props.row.cost, props.row.currency, props.t("context.flightRecorder.currencyUnknown"))}</span>
@@ -604,7 +588,7 @@ function FlightRecorderRowItem(props: {
                   <span
                     class="block h-full"
                     style={{
-                      width: `${Math.min(100, Math.max(0, ratio()! * 100))}%`,
+                      width: `${ratio()! * 100}%`,
                       "background-color": "var(--syntax-info)",
                     }}
                   />
@@ -614,16 +598,7 @@ function FlightRecorderRowItem(props: {
           </span>
         </div>
       </button>
-      <Show when={props.open}>
-        <FlightRecorderDetail
-          row={props.row}
-          previous={props.previous}
-          source={props.source}
-          t={props.t}
-          format={props.format}
-          onOpenRequest={props.onOpenRequest}
-        />
-      </Show>
+      <Show when={props.open}>{props.children}</Show>
     </div>
   )
 }
@@ -882,26 +857,24 @@ export function FlightRecorderPanel(props: {
 
         <div class="flex flex-col gap-1">
           <For each={state.state.rows}>
-            {(row) => {
-              const previous = () => {
-                const capture = row.diagnostics?.capture
-                return capture?.status === "captured" && capture.previousRequestID
-                  ? state.state.rows.find((item) => item.id === capture.previousRequestID)
-                  : undefined
-              }
-              return (
-                <FlightRecorderRowItem
+            {(row) => (
+              <FlightRecorderRowItem
+                row={row}
+                t={props.t}
+                format={format()}
+                open={selected() === row.id}
+                onToggle={() => toggleRow(row.id)}
+              >
+                <FlightRecorderDetail
                   row={row}
-                  previous={previous()}
+                  previous={previousRequest(state.state.rows, row)}
                   source={state.state.source}
                   t={props.t}
                   format={format()}
-                  open={selected() === row.id}
-                  onToggle={() => toggleRow(row.id)}
                   onOpenRequest={(requestID) => void openLinkedRequest(requestID)}
                 />
-              )
-            }}
+              </FlightRecorderRowItem>
+            )}
           </For>
         </div>
 

@@ -1,5 +1,5 @@
 // GUI V2 工程面板的本地文案：跟随入口语言，不改 V1 字典，也不覆盖外壳文案。
-import { guiV2Locale, type GuiV2Locale } from "./strings"
+import { createTranslator } from "./strings"
 
 const en = {
   "review.label": "Line comments",
@@ -149,15 +149,4 @@ const zh: Record<ProjectPanelKey, string> = {
   "changes.modified": "修改",
 }
 
-const dictionaries: Record<GuiV2Locale, Record<ProjectPanelKey, string>> = { en, zh }
-
-export function projectT(key: ProjectPanelKey) {
-  return dictionaries[guiV2Locale][key]
-}
-
-export function projectWindow(start: number, end: number, total: number) {
-  return dictionaries[guiV2Locale]["changes.window"]
-    .replace("{start}", String(start))
-    .replace("{end}", String(end))
-    .replace("{total}", String(total))
-}
+export const projectT = createTranslator({ en, zh })

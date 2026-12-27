@@ -1,7 +1,8 @@
 import type { TuiPlugin, TuiPluginApi } from "@redcode-ai/plugin/tui"
 import type { InternalTuiPlugin } from "../../plugin/internal"
 import { createMemo, Show } from "solid-js"
-import { compact } from "./context"
+import { compactTokens } from "@redcode-ai/core/util/session-format"
+import { bar } from "./context"
 
 const id = "internal:sidebar-goal"
 
@@ -31,12 +32,8 @@ const STATUS_LABEL: Record<string, string> = {
   cleared: "已清除",
 }
 
-const BAR_WIDTH = 20
-export function budgetBar(used: number, budget: number): { filled: string; rest: string } {
-  if (budget <= 0) return { filled: "", rest: "░".repeat(BAR_WIDTH) }
-  const ratio = Math.max(0, Math.min(1, used / budget))
-  const filled = Math.min(BAR_WIDTH, Math.round(ratio * BAR_WIDTH))
-  return { filled: "█".repeat(filled), rest: "░".repeat(BAR_WIDTH - filled) }
+export function budgetBar(used: number, budget: number) {
+  return bar(budget > 0 ? (used / budget) * 100 : 0, 20)
 }
 
 function View(props: { api: TuiPluginApi; session_id: string }) {
@@ -72,12 +69,12 @@ function View(props: { api: TuiPluginApi; session_id: string }) {
               when={autoContinue()}
               fallback={
                 <text fg={theme().textMuted}>
-                  已用 <span style={{ fg: theme().text }}>{compact(item().tokens_used)}</span> tokens
+                  已用 <span style={{ fg: theme().text }}>{compactTokens(item().tokens_used)}</span> tokens
                 </text>
               }
             >
               <text fg={theme().textMuted}>
-                <span style={{ fg: theme().text }}>{compact(item().tokens_used)}</span> / {compact(budget())} · 第{" "}
+                <span style={{ fg: theme().text }}>{compactTokens(item().tokens_used)}</span> / {compactTokens(budget())} · 第{" "}
                 {item().turn_count}/{MAX_GOAL_TURNS} 轮
               </text>
               <text>

@@ -34,11 +34,17 @@ test.describe("quota reset times", () => {
     const panel = page.locator('[data-slot="capsules-panel"]')
     await expect(panel.locator('[data-slot="quota-peak"]')).toHaveText("76%")
     await panel.locator("summary").filter({ hasText: "套餐额度" }).click()
+    const periods = ["5 小时额度", "7 天额度", "月额度"]
+    await expect(panel.locator(".reader-quota-window span:first-child")).toHaveText(periods)
     await expect(panel.locator(".reader-quota-window time")).toHaveText([
       "12月17日 00:05 重置", "12月20日 18:30 重置", "1月1日 00:00 重置",
     ])
     if (process.env.REDCODE_E2E_CAPTURE_CONTEXT === "1")
       await panel.screenshot({ path: info.outputPath("quota.png"), animations: "disabled" })
+    await page.locator('[data-action="choose-model"]').hover()
+    await expect(page.locator(".gui-v2-model-quota-hint .gui-v2-model-quota-row span")).toHaveText(periods)
+    await page.locator('[data-action="choose-model"]').click()
+    await expect(page.locator(".gui-v2-mep-popover .gui-v2-model-quota-row span")).toHaveText(periods)
   })
 })
 

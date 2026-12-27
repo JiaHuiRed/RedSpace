@@ -3,7 +3,8 @@ import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { For, Show, createEffect, createSignal, createUniqueId, on, onCleanup } from "solid-js"
 import type { SearchState, SessionSearchHit } from "@/pages/session/search-scope"
 import { pathKey } from "@/utils/path-key"
-import { guiV2Locale, t, type GuiV2Locale } from "./strings"
+import { createTranslator, guiV2Locale, t } from "./strings"
+import { errorDetail } from "./session-error"
 import "./session-search.css"
 
 // 这些文案只服务 V2 搜索面，沿用 reader-insights.strings 的独立入口，不扩通用字典。
@@ -47,15 +48,7 @@ const zh: Record<SearchKey, string> = {
 
 type SearchKey = keyof typeof en
 
-const dictionaries: Record<GuiV2Locale, Record<SearchKey, string>> = { en, zh }
-
-function searchText(key: SearchKey, values?: Record<string, string | number>) {
-  const template = dictionaries[guiV2Locale][key]
-  if (!values) return template
-  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
-    values[name] === undefined ? match : String(values[name]),
-  )
-}
+const searchText = createTranslator({ en, zh })
 
 /** 命中定位回调；true 表示已把命中送进正文，false/抛错表示无法定位。 */
 export type SessionSearchLocate = (hit: SessionSearchHit, query: string, signal: AbortSignal) => Promise<boolean>
@@ -116,16 +109,6 @@ function isAbortError(error: unknown) {
     typeof error === "object" &&
     ((error as { name?: unknown }).name === "AbortError" || (error as { code?: unknown }).code === 20)
   )
-}
-
-function errorDetail(error: unknown) {
-  if (typeof error === "string" && error.trim()) return error.trim()
-  if (error instanceof Error && error.message.trim()) return error.message.trim()
-  if (error && typeof error === "object" && "message" in error) {
-    const message = (error as { message?: unknown }).message
-    if (typeof message === "string" && message.trim()) return message.trim()
-  }
-  return
 }
 
 function hitKey(hit: SessionSearchHit) {

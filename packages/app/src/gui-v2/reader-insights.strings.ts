@@ -1,6 +1,6 @@
 // Reader insights 的本地词条。通用 strings.ts 不扩键：这些文案只服务
 // 输入区上下文圈与右侧会话胶囊，保持 V2 独立入口按需加载。
-import { guiV2Locale, type GuiV2Locale } from "./strings"
+import { createTranslator } from "./strings"
 
 const en = {
   none: "None yet",
@@ -77,10 +77,6 @@ const en = {
   "cost.missing": "The server hasn't returned session cost yet.",
   "quota": "Plan quota",
   "quota.plan": "Plan",
-  "quota.primary": "Primary window",
-  "quota.secondary": "Secondary window",
-  "quota.monthly": "Monthly",
-  "quota.reserve": "Reserve",
   "quota.reset": "Resets {when}",
   "quota.missing": "No plan quota data yet.",
   "raw": "Raw messages",
@@ -210,10 +206,6 @@ const zh: Record<ReaderInsightsKey, string> = {
   "cost.missing": "服务端还没有返回会话成本。",
   quota: "套餐额度",
   "quota.plan": "套餐",
-  "quota.primary": "主窗口",
-  "quota.secondary": "次窗口",
-  "quota.monthly": "月额度",
-  "quota.reserve": "备用额度",
   "quota.reset": "{when} 重置",
   "quota.missing": "暂无套餐额度数据。",
   raw: "原始消息",
@@ -266,12 +258,4 @@ const zh: Record<ReaderInsightsKey, string> = {
   "tool.error": "失败",
 }
 
-const dictionaries: Record<GuiV2Locale, Record<ReaderInsightsKey, string>> = { en, zh }
-
-export function readerText(key: ReaderInsightsKey, values?: Record<string, string | number>) {
-  const template = dictionaries[guiV2Locale][key]
-  if (!values) return template
-  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
-    values[name] === undefined ? match : String(values[name]),
-  )
-}
+export const readerText = createTranslator({ en, zh })

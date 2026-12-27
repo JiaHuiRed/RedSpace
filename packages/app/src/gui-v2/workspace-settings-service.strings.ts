@@ -1,10 +1,4 @@
-/*
- * 服务页的独立文案：服务端状态、升级、实例重启与只读诊断。
- * 单独一份是为了支持 {version} / {error} / {count} 这类参数。
- * 语言取自 strings.ts 导出的 guiV2Locale。
- */
-import type { GuiV2Locale } from "./strings"
-import { guiV2Locale } from "./strings"
+import { createTranslator } from "./strings"
 
 const en = {
   title: "Service",
@@ -35,10 +29,6 @@ const en = {
   "diagnostics.hint": "Read-only view of what this workspace currently has running.",
   "diagnostics.lsp": "Language servers",
   "diagnostics.formatter": "Formatters",
-  "diagnostics.count": "{count} items",
-  "diagnostics.empty": "Nothing running here.",
-  "diagnostics.loading": "Loading…",
-  "diagnostics.failed": "Couldn't read this list.",
   "lsp.connected": "connected",
   "lsp.error": "error",
   "formatter.enabled": "enabled",
@@ -76,20 +66,10 @@ const zh: Record<SettingsServiceKey, string> = {
   "diagnostics.hint": "只读展示当前工作区正在运行的东西。",
   "diagnostics.lsp": "语言服务器",
   "diagnostics.formatter": "格式化器",
-  "diagnostics.count": "{count} 项",
-  "diagnostics.empty": "这里没有在运行的东西。",
-  "diagnostics.loading": "加载中…",
-  "diagnostics.failed": "没能读取这份清单。",
   "lsp.connected": "已连接",
   "lsp.error": "出错",
   "formatter.enabled": "已启用",
   "formatter.disabled": "已停用",
 }
 
-const dictionaries: Record<GuiV2Locale, Record<SettingsServiceKey, string>> = { en, zh }
-
-export function settingsServiceT(key: SettingsServiceKey, params?: Record<string, string | number>) {
-  const template = dictionaries[guiV2Locale][key]
-  if (!params) return template
-  return template.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? `{${name}}`))
-}
+export const settingsServiceT = createTranslator({ en, zh })

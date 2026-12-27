@@ -1,7 +1,8 @@
 import { cacheBuckets, cacheHitPercent } from "@redcode-ai/core/util/cache-rate"
 import type { Message, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Show } from "solid-js"
-import { createModelDisplayName } from "./model-catalog"
+import { modelWithEffort } from "@/utils/model-picker"
+import { createModelLabels } from "./model-catalog"
 import { guiV2Locale, t } from "./strings"
 
 const numbers = new Intl.NumberFormat(guiV2Locale)
@@ -12,27 +13,27 @@ export function TurnUsage(props: { message: Message; client: OpencodeClient; dir
   return (
     <Show when={assistant()}>
       {(message) => {
-        const displayName = createModelDisplayName(
+        const labels = createModelLabels(
           props.client,
           props.directory,
           () => message().providerID,
           () => message().modelID,
         )
+        const model = () => modelWithEffort(labels()?.model || message().modelID, message().variant)
         const buckets = () => cacheBuckets(message().tokens)
         const rate = () => cacheHitPercent(buckets(), 2)
         return (
           <details class="session-reader-usage" data-slot="turn-usage">
             <summary>
               <Show when={!props.compact} fallback={t("compose.details")}>
-                {displayName() ?? message().modelID}
-                {message().variant && message().variant !== "default" ? ` · ${message().variant}` : ""}
+                {model()}
                 <Show when={rate() !== undefined}> · {t("reader.cache")}: {rate()}%</Show>
               </Show>
             </summary>
             <div>
               <Show when={props.compact}>
                 <span data-slot="message-elapsed">{props.elapsed}</span>
-                <span>{displayName() ?? message().modelID} {message().variant}</span>
+                <span>{model()}</span>
                 <Show when={rate() !== undefined}><span>{t("reader.cache")} {rate()}%</span></Show>
               </Show>
               <span>

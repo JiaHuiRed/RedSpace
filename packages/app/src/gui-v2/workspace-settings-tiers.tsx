@@ -45,7 +45,7 @@ export function SettingsModelTiers(props: {
     >
       <Show when={!catalog.loading && !choices()?.models.length}>
         <p class="gui-v2-settings-note" role="status">
-          {catalog.error ? settingsCodeT("inventory.failed") : settingsCodeT("tiers.empty")}
+          {catalog.error ? settingsCodeT("composer.catalogFailed") : settingsCodeT("tiers.empty")}
         </p>
       </Show>
       <For each={["explore", "execute"] as const}>

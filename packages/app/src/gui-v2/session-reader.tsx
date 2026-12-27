@@ -3271,7 +3271,7 @@ export function SessionReader(props: SessionReaderProps) {
               <p class="session-reader-hint">
                 {workspaceSendBinding() === "enter"
                   ? t("reader.draft.hint")
-                  : t("reader.draft.modifiedHint").replace("{key}", shortcutLabel(workspaceSendBinding()))}
+                  : t("reader.draft.modifiedHint", { key: shortcutLabel(workspaceSendBinding()) })}
               </p>
             </Show>
             <Show

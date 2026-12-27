@@ -7,6 +7,7 @@ import { headerRow, modelRow, validateCustomProvider, type FormState } from "@/c
 import { useLanguage } from "@/context/language"
 import { SettingsPanel, SettingsSwitch } from "./workspace-settings-ui"
 import { createModelPreferences } from "./workspace-settings-models"
+import { readConfig } from "./workspace-settings-resource"
 import {
   buildProviderSave,
   initProviderForm,
@@ -47,11 +48,11 @@ function useProviderData(props: { client?: OpencodeClient }) {
     try {
       const [providers, global] = await Promise.all([
         client.config.providers({}, { throwOnError: true }),
-        client.global.config.get({ throwOnError: true }),
+        readConfig(client),
       ])
       if (disposed || current !== generation) return
       setCatalog((providers.data ?? undefined) as ProviderCatalog | undefined)
-      setConfig((global.data ?? {}) as RawConfig)
+      setConfig(global)
       setState("ready")
     } catch {
       if (!disposed && current === generation) setState("error")
@@ -150,9 +151,8 @@ export function ProvidersSection(props: {
       if (mode === "config") {
         // disabled_providers is replaced as a whole by the server; merge into
         // the freshly read list instead of the snapshot this pane loaded.
-        const current = await client.global.config.get({ throwOnError: true })
-        const latest = (current.data ?? undefined) as RawConfig | undefined
-        const next = withDisabledProvider(latest?.disabled_providers, row.id)
+        const latest = await readConfig(client)
+        const next = withDisabledProvider(latest.disabled_providers, row.id)
         await client.global.config.update({ config: { disabled_providers: next } as Config }, { throwOnError: true })
       }
       if (mode === "credentials") {

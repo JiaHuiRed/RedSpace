@@ -11,7 +11,11 @@ export const popularProviders = [
 ]
 
 export const isFreeModel = (providerID: string, cost: { input: number } | undefined) =>
-  providerID === "redcode" && (!cost || cost.input === 0)
+  providerID === "redcode" && cost?.input === 0
+
+export function modelWithEffort(label: string, variant?: string) {
+  return variant && variant !== "default" ? `${label} · ${variant}` : label
+}
 
 /** 全量选择对话框把可见的最近模型排在前面。旧存档可能含重复的最近记录。 */
 export function mergeRecentItems<T>(recents: T[], models: T[], key: (item: T) => string): T[] {

@@ -59,9 +59,13 @@ test("the sidebar shows a recovered task for its turn, including detached backgr
 
 test("quota sidebar follows the live model selection", async () => {
   const [providerID, setProviderID] = createSignal("openai")
+  const week = { usedPercent: 2, windowMinutes: 10080, resetAfterSeconds: 0, resetAt: 0 }
+  const [plan, setPlan] = createSignal<ProviderQuota>({
+    ...quota("openai", "plus"), primary: { ...week, windowMinutes: 300 }, secondary: week,
+  })
   const api = createTuiPluginApi({
     client: { provider: { quota: async () => ({ data: [] }) } } as unknown as TuiPluginApi["client"],
-    state: { provider_quota: () => [quota("zhipuai-coding-plan", "GLM"), quota("zhipuai-coding-plan", "Max"), quota("openai", "plus")] },
+    state: { provider_quota: () => [quota("zhipuai-coding-plan", "GLM"), quota("zhipuai-coding-plan", "Max"), plan()] },
   })
   const app = await testRender(
     () => (
@@ -78,11 +82,19 @@ test("quota sidebar follows the live model selection", async () => {
     const first = app.captureCharFrame()
     expect(first.indexOf("plus")).toBeLessThan(first.indexOf("GLM"))
     expect(first.split("\n").find((line) => line.includes("plus"))).toContain("当前")
+    expect(first).toContain("5h")
+    expect(first).toContain("7d")
+    setPlan({ ...quota("openai", "pro"), primary: week, secondary: { ...week, windowMinutes: 90 } })
+    await app.renderOnce()
+    const changed = app.captureCharFrame()
+    expect(changed).not.toContain("5h")
+    expect(changed).toContain("7d")
+    expect(changed).toContain("90m")
 
     setProviderID("zhipuai-coding-plan")
     await app.renderOnce()
     const next = app.captureCharFrame()
-    expect(next.indexOf("GLM")).toBeLessThan(next.indexOf("plus"))
+    expect(next.indexOf("GLM")).toBeLessThan(next.indexOf("pro"))
     expect(next).toContain("当前供应商 · zhipuai-coding-plan")
     expect(next.split("\n").find((line) => line.includes("GLM"))).not.toContain("当前")
   } finally {

@@ -12,7 +12,9 @@ import type {
   ToolPart,
 } from "@redcode-ai/sdk/v2/client"
 import { createSessionContextFormatter } from "@/components/session/session-context-format"
+import { modelWithEffort } from "@/utils/model-picker"
 import { messageActivityTime } from "@redcode-ai/core/util/message-activity"
+import { compactTokens, formatElapsed, formatMs } from "@redcode-ai/core/util/session-format"
 import { Icon } from "@redcode-ai/ui/icon"
 import { ToolGlyph } from "@redcode-ai/ui/tool-glyph"
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, useContext, type JSX } from "solid-js"
@@ -24,11 +26,7 @@ import {
   readerContextView,
   readerGoalVisible,
   readerPlanProgress,
-  readerQuotaDuration,
   readerQuotaPeak,
-  readerQuotaPercent,
-  readerQuotaTone,
-  readerQuotaWindows,
   readerRows,
   readerTurnCache,
   readerTurnCost,
@@ -38,7 +36,8 @@ import {
 } from "./reader-insights"
 import { readerText, type ReaderInsightsKey } from "./reader-insights.strings"
 import type { SessionFeed, SessionFeedRow } from "./session-feed"
-import { createSessionQuota, type SessionQuota } from "./session-quota"
+import { createSessionQuota, quotaRows, type SessionQuota } from "./session-quota"
+import { errorDetail } from "./session-error"
 import { SessionSearch, type SessionSearchLocate } from "./session-search"
 import { setPartExpanded, type SessionViewState } from "./session-view"
 import { createV2Tooltip } from "./v2-tooltip"
@@ -65,12 +64,7 @@ const quotaResetFormat = new Intl.DateTimeFormat(guiV2Locale, {
  */
 
 const formatter = createSessionContextFormatter(guiV2Locale)
-const numbers = new Intl.NumberFormat(guiV2Locale)
-const tokenDecimals = new Intl.NumberFormat(guiV2Locale, { maximumFractionDigits: 1 })
-const weatherTokens = (tokens: number | undefined) => tokens === undefined ? readerText("none")
-  : tokens >= 1_000_000 ? tokenDecimals.format(tokens / 1_000_000) + "M"
-  : tokens >= 1_000 ? numbers.format(Math.round(tokens / 1_000)) + "k"
-  : numbers.format(tokens)
+const formatTokens = (tokens: number | undefined) => tokens === undefined ? readerText("none") : compactTokens(tokens)
 
 type ReaderFeed = Pick<SessionFeed, "rows" | "subscribe" | "subscribeConnected"> & Partial<Pick<SessionFeed, "newer">>
 
@@ -119,22 +113,6 @@ function wideViewport() {
   return window.matchMedia("(min-width: 1280px)").matches
 }
 
-function formatMs(ms: number) {
-  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`
-}
-
-function formatDuration(ms: number) {
-  const seconds = ms / 1000
-  if (seconds < 60) return seconds < 10 ? `${seconds.toFixed(1)}s` : `${Math.round(seconds)}s`
-  return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`
-}
-
-function errorDetail(error: unknown) {
-  if (typeof error === "string" && error.trim()) return error.trim()
-  if (error instanceof Error && error.message.trim()) return error.message.trim()
-  return
-}
-
 // SDK 拒绝/断网都映射成 undefined：调用方按“未知”渲染，不把失败当空数组或零。
 async function safeRead<T>(call: () => Promise<T>): Promise<T | undefined> {
   try {
@@ -147,11 +125,6 @@ async function safeRead<T>(call: () => Promise<T>): Promise<T | undefined> {
 function contextTone(window: number | undefined) {
   const tier = contextUsageTier(window)
   return tier === 0 ? "normal" : tier === 1 ? "warning" : tier === 2 ? "high" : "critical"
-}
-
-function formatTokens(value: number | undefined, compact: boolean) {
-  if (value === undefined) return readerText("none")
-  return compact ? formatter.compact(value) : formatter.number(value)
 }
 
 function costText(cost: ReaderCost | undefined) {
@@ -347,11 +320,11 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
     }
   }
 
-  const value = () => {
-    const window = context().window
-    return window === undefined ? readerText("none") : formatter.compact(window)
+  const value = () => formatTokens(context().window)
+  const limit = () => {
+    const n = context().limit
+    return n === undefined ? undefined : compactTokens(n)
   }
-  const limit = () => (context().limit === undefined ? undefined : formatter.compact(context().limit))
 
   return (
     <div class="reader-context" data-component="reader-context" ref={root} data-busy={props.busy ? "true" : "false"}>
@@ -433,9 +406,12 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
                 <span>{readerText(props.feed?.newer ? "context.lastKnownUsage" : "context.currentUsage")}</span>
                 <strong data-slot="context-window-value" data-empty={context().window === undefined ? "true" : undefined}
                   data-v2-tooltip={contextValue(context(), catalogState() === "error")}>
-                  {weatherTokens(context().window)}
+                  {value()}
                 </strong>
-                <small>{limit() ? readerText("context.upperLimit", { limit: weatherTokens(context().limit) }) : readerText("context.limitUnavailable")}
+                <small>
+                  <Show when={limit()} fallback={readerText("context.limitUnavailable")}>
+                    {(text) => readerText("context.upperLimit", { limit: text() })}
+                  </Show>
                   <Show when={context().usage !== undefined}> · {context().usage}%</Show>
                 </small>
                 <Show when={context().usage !== undefined}>
@@ -452,10 +428,10 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
                     style={{ "--reader-weather-count": trend().length }}>
                     <For each={trend()}>{(sample) =>
                       <div role="listitem" class="reader-weather-bar" data-compacted={sample.compacted ? "" : undefined}
-                        aria-label={numbers.format(sample.tokens) + (sample.compacted ? " · " + readerText("context.afterCompaction") : "")}
-                        data-v2-tooltip={numbers.format(sample.tokens)}
+                        aria-label={formatter.number(sample.tokens) + (sample.compacted ? " · " + readerText("context.afterCompaction") : "")}
+                        data-v2-tooltip={formatter.number(sample.tokens)}
                         style={{ "--reader-weather-bar": Math.max(2, sample.tokens / trendMax() * 70) + "%" }}>
-                        <span>{weatherTokens(sample.tokens)}</span>
+                        <span>{compactTokens(sample.tokens)}</span>
                       </div>
                     }</For>
                   </div>
@@ -653,7 +629,7 @@ function PlanBody(props: { goal?: Goal; todos: readonly Todo[] }) {
               <span data-status={goal().status}>{readerText(goalKey(goal().status))}</span>
             </div>
             <p>{goal().text}</p>
-            <small>{readerText("plan.tokens", { tokens: numbers.format(goal().tokens_used) })}</small>
+            <small>{readerText("plan.tokens", { tokens: formatter.number(goal().tokens_used) })}</small>
           </div>
         )}
       </Show>
@@ -824,7 +800,7 @@ function ContextComposition(props: Pick<ReaderCapsulesProps, "client" | "directo
                       <div class="reader-insight-detail-line">
                         <span>{readerText(`composition.${group.key}`)}</span>
                         <strong>
-                          {numbers.format(group.tokens)}
+                          {formatter.number(group.tokens)}
                           {value().total > 0 && ` · ${Math.round(group.tokens / value().total * 100)}%`}
                         </strong>
                       </div>
@@ -832,7 +808,7 @@ function ContextComposition(props: Pick<ReaderCapsulesProps, "client" | "directo
                         {(segment) => (
                           <div class="reader-insight-detail-line reader-composition-segment">
                             <span>{segment.label}</span>
-                            <span>{numbers.format(segment.tokens)}</span>
+                            <span>{formatter.number(segment.tokens)}</span>
                           </div>
                         )}
                       </For>
@@ -1137,22 +1113,13 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
                 {(account) => <small>{account()}</small>}
               </Show>
             </div>
-            <For each={readerQuotaWindows(quota)}>
+            <For each={quotaRows(quota)}>
               {(entry) => {
-                const percent = () =>
-                  typeof entry.window.usedPercent === "number" ? entry.window.usedPercent : 0
-                const reset = new Date(Number(entry.window.resetAt) * 1000)
+                const reset = new Date(entry.resetAt * 1000)
                 return (
                   <div class="reader-quota-window">
-                    <span>{readerText(`quota.${entry.key}` as ReaderInsightsKey)}</span>
-                    <span data-tone={readerQuotaTone(percent())}>
-                      {readerQuotaPercent(percent())}%
-                      {entry.key === "monthly"
-                        ? ""
-                        : ` · ${readerQuotaDuration(
-                            typeof entry.window.windowMinutes === "number" ? entry.window.windowMinutes : 0,
-                          )}`}
-                    </span>
+                    <span>{entry.label}</span>
+                    <span data-tone={entry.tone}>{entry.used}%</span>
                     <Show when={reset.getTime() > 0}>
                       <time dateTime={reset.toISOString()}>
                         {readerText("quota.reset", { when: quotaResetFormat.format(reset) })}
@@ -1247,7 +1214,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
     </div>
   )
 
-  const quotaValue = () => (quotaPeak() === undefined ? readerText("none") : `${readerQuotaPercent(quotaPeak()!)}%`)
+  const quotaValue = () => (quotaPeak() === undefined ? readerText("none") : `${quotaPeak()}%`)
 
   const reviewTab = () => (
     <div class="reader-capsule-section reader-capsule-review" data-slot="review-panel">
@@ -1293,7 +1260,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
       <InsightRow
         primary
         label={readerText("usage.cumulative")}
-        value={formatTokens(cumulative().tokens.total, true)}
+        value={formatTokens(cumulative().tokens.total)}
         empty={cumulative().tokens.total === undefined}
         slot="cumulative-total"
         details={contextDetails()}
@@ -1321,7 +1288,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
       />
       <InsightRow
         label={readerText("raw")}
-        value={readerText("raw.loaded", { count: numbers.format(rows().length) })}
+        value={readerText("raw.loaded", { count: formatter.number(rows().length) })}
         empty={rows().length === 0}
         slot="raw-messages"
         details={<RawMessages rows={rows()} />}
@@ -1427,7 +1394,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
         <div class="reader-insight-row">
           <span class="reader-insight-label">{readerText("status.messages")}</span>
           <span class="reader-insight-value" data-slot="status-messages">
-            {numbers.format(rows().length)}
+            {formatter.number(rows().length)}
           </span>
         </div>
         <div class="reader-insight-row" data-slot="status-mcp">
@@ -1601,8 +1568,10 @@ export function ReaderTurnStats(props: {
       <Show when={props.turn.model}>
         {(model) => (
           <strong class="reader-turn-stats-model" data-v2-tooltip={`${model().providerID}/${model().modelID}`}>
-            {props.providers?.find((entry) => entry.id === model().providerID)?.models[model().modelID]?.name || model().modelID}
-            {model().variant && model().variant !== "default" ? ` · ${model().variant}` : ""}
+            {modelWithEffort(
+              props.providers?.find((entry) => entry.id === model().providerID)?.models[model().modelID]?.name || model().modelID,
+              model().variant,
+            )}
           </strong>
         )}
       </Show>
@@ -1611,7 +1580,7 @@ export function ReaderTurnStats(props: {
           {props.turn.finish === "tool-calls" ? readerText("turn.pending") : readerText("turn.running")}
         </span>
       ) : (
-        <span data-slot="turn-duration">{formatDuration(duration()!)}</span>
+        <span data-slot="turn-duration">{formatElapsed(duration()!)}</span>
       )}
       <Show when={cost()}>
         {(buckets) => (

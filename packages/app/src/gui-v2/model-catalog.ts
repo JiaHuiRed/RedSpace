@@ -2,7 +2,7 @@ import { canSuggestWith, suggestionEffort } from "@redcode-ai/core/composer-sugg
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import type { ModelEffortPickerLabels, PickerModel, PickerProvider } from "@/components/model-effort-picker-view"
 import type { PickerModelKey } from "@/utils/model-picker"
-import { createEffect, createSignal, onCleanup, onMount, type Accessor } from "solid-js"
+import { createEffect, createSignal, onCleanup, onMount } from "solid-js"
 import { loadProviderCatalog, loadReaderProviders } from "./reader-insights"
 import { modelHidden, readModelVisibility } from "./session-model-preferences"
 import { sessionModelT } from "./session-model.strings"
@@ -81,11 +81,6 @@ export function createModelLabels(
     })
   })
   return labels
-}
-
-export function createModelDisplayName(...args: Parameters<typeof createModelLabels>): Accessor<string | undefined> {
-  const labels = createModelLabels(...args)
-  return () => labels()?.model
 }
 
 export const recentModelsKey = (serverKey?: string) => serverKey && `RedCode.gui-v2.models.recent:${serverKey}`

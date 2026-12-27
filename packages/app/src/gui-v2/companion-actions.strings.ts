@@ -2,8 +2,7 @@
  * CompanionMenu 的独立文案：V2 外壳按需加载，不与 V1 的整份字典或全局 strings 混用。
  * 语言取自 strings.ts 导出的 guiV2Locale。
  */
-import type { GuiV2Locale } from "./strings"
-import { guiV2Locale } from "./strings"
+import { createTranslator } from "./strings"
 
 const en = {
   "load.failed": "Couldn't load this companion.",
@@ -37,8 +36,4 @@ const zh: Record<CompanionActionsKey, string> = {
   "introduction.failed": "没能更新引导状态，请重试。",
 }
 
-const dictionaries: Record<GuiV2Locale, Record<CompanionActionsKey, string>> = { en, zh }
-
-export function companionActionsT(key: CompanionActionsKey) {
-  return dictionaries[guiV2Locale][key]
-}
+export const companionActionsT = createTranslator({ en, zh })

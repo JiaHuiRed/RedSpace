@@ -2,8 +2,7 @@
  * MCP 设置组的独立文案：运行时状态按目录读取，连接/断开只作用于当前实例。
  * 语言取自 strings.ts 导出的 guiV2Locale。
  */
-import type { GuiV2Locale } from "./strings"
-import { guiV2Locale } from "./strings"
+import { createTranslator } from "./strings"
 
 const en = {
   hint: "Runtime state is read from the current directory. Startup switches are saved to the config; connect and disconnect only affect the running instance.",
@@ -107,10 +106,4 @@ const zh: Record<SettingsMcpKey, string> = {
   "form.urlInvalid": "请填写以 http:// 或 https:// 开头的地址。",
 }
 
-const dictionaries: Record<GuiV2Locale, Record<SettingsMcpKey, string>> = { en, zh }
-
-export function settingsMcpT(key: SettingsMcpKey, params?: Record<string, string | number>) {
-  const template = dictionaries[guiV2Locale][key]
-  if (!params) return template
-  return template.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? `{${name}}`))
-}
+export const settingsMcpT = createTranslator({ en, zh })

@@ -1,8 +1,7 @@
 /*
  * SkillDeck 的独立文案；语言取自 strings.ts 导出的 guiV2Locale。
  */
-import type { GuiV2Locale } from "./strings"
-import { guiV2Locale } from "./strings"
+import { createTranslator } from "./strings"
 
 const en = {
   title: "Quick actions",
@@ -50,10 +49,4 @@ const zh: Record<SkillDeckKey, string> = {
   draft: "请先处理已有命令、附件或评论。",
 }
 
-const dictionaries: Record<GuiV2Locale, Record<SkillDeckKey, string>> = { en, zh }
-
-export function skillDeckT(key: SkillDeckKey, params?: Record<string, string | number>) {
-  const template = dictionaries[guiV2Locale][key]
-  if (!params) return template
-  return template.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? `{${name}}`))
-}
+export const skillDeckT = createTranslator({ en, zh })

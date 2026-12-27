@@ -3,8 +3,7 @@
  * OAuth overlay ships with the V2 shell instead of depending on the V1 dialog
  * dictionary; the locale helper still comes from strings.ts.
  */
-import type { GuiV2Locale } from "./strings"
-import { guiV2Locale } from "./strings"
+import { createTranslator } from "./strings"
 
 const en = {
   "connect.action": "Connect",
@@ -92,10 +91,4 @@ const zh: Record<ProviderAuthKey, string> = {
   "disconnect.environment": "通过环境变量连接。",
 }
 
-const dictionaries: Record<GuiV2Locale, Record<ProviderAuthKey, string>> = { en, zh }
-
-export function oauthT(key: ProviderAuthKey, params?: Record<string, string | number>) {
-  const template = dictionaries[guiV2Locale][key]
-  if (!params) return template
-  return template.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? `{${name}}`))
-}
+export const oauthT = createTranslator({ en, zh })

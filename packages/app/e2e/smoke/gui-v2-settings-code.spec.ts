@@ -2,6 +2,7 @@
 import { expect, test } from "@playwright/test"
 import type { Model } from "@redcode-ai/sdk/v2/client"
 import { json, mockRedCodeServer } from "../utils/mock-server"
+import { captureVisual } from "../utils/capture-visual"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
 test.use({ trace: "off" })
@@ -9,6 +10,28 @@ test.use({ trace: "off" })
 const PORT = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
 
 type Call = { method: string; path: string; body?: unknown }
+
+test("service diagnostics keep formatter details available when language status fails", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "en" })))
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route("**/global/health*", (route) => json(route, { healthy: true, version: "1.2.3" }))
+  await page.route("**/lsp?*", (route) => json(route, { error: "unavailable" }, 503))
+  await page.route("**/formatter?*", (route) => json(route, [{ name: "prettier", enabled: true, extensions: [".ts", ".tsx"] }]))
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  await page.locator('[data-action="open-settings"]').click()
+  await page.locator('.gui-v2-settings [data-section="service"]').click()
+  const pane = page.locator('[data-slot="settings-service"]')
+  await expect(pane.locator('[data-service="version"]')).toContainText("1.2.3")
+  await expect(pane.locator('[data-kind="lsp"]')).toHaveAttribute("data-state", "failed")
+  const formatters = pane.locator('[data-kind="formatter"]')
+  await expect(formatters.locator("summary .gui-v2-settings-row-value")).toHaveText("1 item")
+  await formatters.locator("summary").click()
+  await expect(formatters.locator("li")).toContainText("prettier")
+  await formatters.locator("li").scrollIntoViewIfNeeded()
+  await expect(formatters.locator("li")).toBeInViewport()
+  await captureVisual(page, info, "service.png")
+})
 
 test("the code settings page lists agents, edits permissions and toggles MCP", async ({ page }) => {
   const calls: Call[] = []

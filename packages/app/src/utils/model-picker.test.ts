@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test"
-import { recentModelsFirst, recentProviderIDs, recordRecentModel } from "./model-picker"
+import { isFreeModel, recentModelsFirst, recentProviderIDs, recordRecentModel } from "./model-picker"
 
 const pick = (providerID: string, modelID: string) => ({ providerID, modelID })
+
+test("only explicitly free built-in models get a free badge", () => {
+  expect(isFreeModel("redcode", { input: 0 })).toBe(true)
+  expect(isFreeModel("redcode", undefined)).toBe(false)
+  expect(isFreeModel("openai", { input: 0 })).toBe(false)
+})
 
 test("selecting a sixth model evicts only that provider's oldest pick", () => {
   const a = pick("a", "shared")

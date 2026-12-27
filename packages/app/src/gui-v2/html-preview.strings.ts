@@ -1,5 +1,5 @@
 // GUI V2 HTML 预览的本地文案：跟随入口语言，不改 V1 字典。
-import { guiV2Locale, type GuiV2Locale } from "./strings"
+import { createTranslator } from "./strings"
 
 const en = {
   "pane.title": "HTML preview",
@@ -51,8 +51,4 @@ const zh: Record<HtmlPreviewKey, string> = {
   "pane.error.encoded": "这个文件是编码内容，无法作为 HTML 预览。",
 }
 
-const dictionaries: Record<GuiV2Locale, Record<HtmlPreviewKey, string>> = { en, zh }
-
-export function htmlPreviewT(key: HtmlPreviewKey) {
-  return dictionaries[guiV2Locale][key]
-}
+export const htmlPreviewT = createTranslator({ en, zh })

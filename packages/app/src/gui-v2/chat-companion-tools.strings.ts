@@ -2,8 +2,7 @@
  * ChatCompanionTools 的独立文案：V2 外壳按需加载，不与 gui-v2/strings.ts 的整份字典混用。
  * 微信接力与梦境日记沿用 V1 的中英文措辞，语言取自 strings.ts 导出的 guiV2Locale。
  */
-import type { GuiV2Locale } from "./strings"
-import { guiV2Locale } from "./strings"
+import { createTranslator } from "./strings"
 
 const en = {
   "menu.label": "Companion tools",
@@ -156,10 +155,4 @@ const zh: Record<ChatToolsKey, string> = {
   "dreams.position": "第 {index} / {total} 篇",
 }
 
-const dictionaries: Record<GuiV2Locale, Record<ChatToolsKey, string>> = { en, zh }
-
-export function chatToolsT(key: ChatToolsKey, params?: Record<string, string | number>) {
-  const template = dictionaries[guiV2Locale][key]
-  if (!params) return template
-  return template.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? `{${name}}`))
-}
+export const chatToolsT = createTranslator({ en, zh })

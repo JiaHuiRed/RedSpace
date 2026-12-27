@@ -1,6 +1,7 @@
 import { createComputed, createMemo, createSignal, For, on, onCleanup, onMount, Show, useContext } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import type { BackgroundListResponse, OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
+import { formatElapsed } from "@redcode-ai/core/util/session-format"
 import { pathKey } from "@/utils/path-key"
 import { isAbsoluteServerPath, isServerRoot } from "./server-directory-picker"
 import type { WorkspaceEntry } from "./workspace-sessions"
@@ -67,11 +68,7 @@ function elapsed(start: Job["startedAt"], end: Job["completedAt"]) {
   const from = Number(start)
   const to = end === undefined ? Date.now() : Number(end)
   if (!Number.isFinite(from) || !Number.isFinite(to)) return ""
-  const seconds = Math.max(0, Math.round((to - from) / 1000))
-  if (seconds < 60) return `${seconds}s`
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m ${seconds % 60}s`
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+  return formatElapsed(Math.max(0, to - from))
 }
 
 // Both endpoints belong to one directory instance. Only open the chosen one:

@@ -1,10 +1,5 @@
-/*
- * SessionModelPicker 的独立文案：V2 外壳按需加载，不与 V1 的整份字典或全局 strings 混用。
- * 文案沿用 V1 词典里同名条目的现有译文（对话框标签、额度窗口、多账号提示），语言取自
- * strings.ts 导出的 guiV2Locale。
- */
-import type { GuiV2Locale } from "./strings"
-import { guiV2Locale } from "./strings"
+// 选择器和上下文胶囊共用额度窗口名称。
+import { createTranslator } from "./strings"
 
 const en = {
   "provider.recommended": "Recommended",
@@ -22,6 +17,10 @@ const en = {
   "tag.free": "Free",
   "tag.latest": "Latest",
   "quota.title": "{provider} · Model quota",
+  "quota.window.duration": "{duration} quota",
+  "quota.window.d": "{count}d",
+  "quota.window.h": "{count}h",
+  "quota.window.m": "{count}m",
   "quota.window.primary": "Primary window",
   "quota.window.secondary": "Secondary window",
   "quota.window.monthly": "Monthly",
@@ -49,8 +48,12 @@ const zh: Record<SessionModelKey, string> = {
   "tag.free": "免费",
   "tag.latest": "最新",
   "quota.title": "{provider} · 模型额度",
-  "quota.window.primary": "5小时额度",
-  "quota.window.secondary": "周额度",
+  "quota.window.duration": "{duration}额度",
+  "quota.window.d": "{count} 天",
+  "quota.window.h": "{count} 小时",
+  "quota.window.m": "{count} 分钟",
+  "quota.window.primary": "主窗口",
+  "quota.window.secondary": "次窗口",
   "quota.window.monthly": "月额度",
   "quota.window.reserve": "备用窗口",
   "quota.used": "已用 {percent}% · 剩余 {rest}%",
@@ -58,15 +61,4 @@ const zh: Record<SessionModelKey, string> = {
   "quota.multiAccount": "多账号额度，详见上下文面板",
 }
 
-const dictionaries: Record<GuiV2Locale, Record<SessionModelKey, string>> = { en, zh }
-
-export const sessionModelIntl: Record<GuiV2Locale, string> = {
-  en: "en",
-  zh: "zh-Hans",
-}
-
-export function sessionModelT(key: SessionModelKey, params?: Record<string, string | number>) {
-  const template = dictionaries[guiV2Locale][key]
-  if (!params) return template
-  return template.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? `{${name}}`))
-}
+export const sessionModelT = createTranslator({ en, zh })
