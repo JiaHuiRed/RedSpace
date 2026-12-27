@@ -1,6 +1,7 @@
 import { readCommentPart } from "@/utils/comment-note"
 import { createMemo, mapArray, type Accessor } from "solid-js"
 import { addCache, cacheBuckets, cacheHitPercent, emptyCache } from "@redcode-ai/core/util/cache-rate"
+import { quotaWindows } from "@redcode-ai/core/util/quota"
 import type {
   AssistantMessage,
   Goal,
@@ -286,50 +287,10 @@ export function readerCost(
   }
 }
 
-const quotaNumber = (value: number | "Infinity" | "-Infinity" | "NaN") => (typeof value === "number" ? value : 0)
-
-export type ReaderQuotaWindow = {
-  key: "primary" | "secondary" | "monthly" | "reserve"
-  window: NonNullable<ProviderQuota["primary"]>
-}
-
-export function readerQuotaWindows(quota: ProviderQuota): ReaderQuotaWindow[] {
-  return (
-    [
-      { key: "primary", window: quota.primary },
-      { key: "secondary", window: quota.secondary },
-      { key: "monthly", window: quota.monthly },
-      { key: "reserve", window: quota.reserve },
-    ] as const
-  )
-    .filter((row): row is ReaderQuotaWindow => row.window !== undefined)
-    .map((row) => ({ key: row.key, window: row.window }))
-}
-
 /** 胶囊收起态的单个数字：所有套餐窗口里用得最多的那个。 */
 export function readerQuotaPeak(quotas: readonly ProviderQuota[]): number | undefined {
-  let peak: number | undefined
-  for (const quota of quotas) {
-    for (const row of readerQuotaWindows(quota)) {
-      const percent = quotaNumber(row.window.usedPercent)
-      peak = peak === undefined ? percent : Math.max(peak, percent)
-    }
-  }
-  return peak
-}
-
-export function readerQuotaPercent(percent: number) {
-  return percent.toLocaleString(undefined, { maximumFractionDigits: 1 })
-}
-
-export function readerQuotaDuration(minutes: number) {
-  if (minutes >= 1440 && minutes % 1440 === 0) return `${minutes / 1440}d`
-  if (minutes % 60 === 0) return `${minutes / 60}h`
-  return `${minutes}m`
-}
-
-export function readerQuotaTone(percent: number) {
-  return percent >= 90 ? "danger" : percent >= 70 ? "warning" : "info"
+  const windows = quotas.flatMap(quotaWindows)
+  return windows.length ? Math.max(...windows.map((row) => row.used)) : undefined
 }
 
 function readerTool(part: ToolPart): ReaderTurnTool | undefined {

@@ -2,6 +2,7 @@ import type { AssistantMessage, Message } from "@redcode-ai/sdk/v2"
 import { USD_TO_CNY } from "@redcode-ai/core/currency"
 import { cacheBuckets, cacheHitPercent } from "@redcode-ai/core/util/cache-rate"
 import { messageActivityTime } from "@redcode-ai/core/util/message-activity"
+import { compactTokens, formatMs } from "@redcode-ai/core/util/session-format"
 import type { TuiPlugin, TuiPluginApi } from "@redcode-ai/plugin/tui"
 import type { InternalTuiPlugin } from "../../plugin/internal"
 import { createEffect, createMemo, createResource, createSignal, onCleanup, Show } from "solid-js"
@@ -76,29 +77,10 @@ export function SidebarActivity(props: { api: TuiPluginApi; sessionID: string })
   )
 }
 
-// 260819 cc 上下文窗口用紧凑记法，侧边栏只有 42 列，185,925 / 1,000,000 这种写法一行放不下
-export function compact(n: number): string {
-  if (n >= 1_000_000) {
-    const m = n / 1_000_000
-    return `${m >= 10 ? Math.round(m) : Math.round(m * 10) / 10}M`
-  }
-  if (n >= 1_000) {
-    const k = n / 1_000
-    return `${k >= 100 ? Math.round(k) : Math.round(k * 10) / 10}k`
-  }
-  return String(n)
-}
-
-// 260819 cc 首字延迟：秒级用 s，否则 ms —— 侧边栏只有 42 列，2423ms 比 2.4s 长且没更有用
-export function formatMs(ms: number): string {
-  return ms >= 1000 ? `${Math.round(ms / 100) / 10}s` : `${ms}ms`
-}
-
-const BAR_WIDTH = 24
-export function bar(percent: number): { filled: string; rest: string } {
+export function bar(percent: number, width = 24) {
   const clamped = Math.max(0, Math.min(100, percent))
-  const filled = Math.min(BAR_WIDTH, Math.round((clamped / 100) * BAR_WIDTH))
-  return { filled: "█".repeat(filled), rest: "░".repeat(BAR_WIDTH - filled) }
+  const filled = Math.round((clamped / 100) * width)
+  return { filled: "█".repeat(filled), rest: "░".repeat(width - filled) }
 }
 
 // 261012 Red 颜色档位与 400k 兜底对齐：<320k 绿、320-360k 黄、360-400k 橙、≥400k 红。
@@ -356,7 +338,7 @@ function View(props: { api: TuiPluginApi; session_id: string }) {
       >
         <text fg={theme()?.textMuted}>
           {"  "}
-          <span style={{ fg: contextLevelColor(state().level, theme().textMuted) }}>{compact(state().context!)}</span> / {compact(state().limit!)} ·{" "}
+          <span style={{ fg: contextLevelColor(state().level, theme().textMuted) }}>{compactTokens(state().context!)}</span> / {compactTokens(state().limit!)} ·{" "}
           <span style={{ fg: contextLevelColor(state().level, theme().textMuted) }}>{percentLabel()}</span>
         </text>
         <text>
@@ -370,7 +352,7 @@ function View(props: { api: TuiPluginApi; session_id: string }) {
           Engine · {state().level?.toUpperCase()}
         </text>
       </Show>
-      <ContextComposition api={props.api} sessionID={props.session_id} messages={msg()} compact={compact}
+      <ContextComposition api={props.api} sessionID={props.session_id} messages={msg()}
         load={(sessionID) => sdk.client.session.contextInspect({ sessionID })} />
       {/* 261126 Red Flight Recorder V1：默认不拉取，点开或 <leader>o 才请求；只读取当前会话记录。 */}
       <SidebarFlightRecorder

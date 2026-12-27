@@ -357,7 +357,6 @@ const en = {
   "companion.avatar.failed": "Couldn't save this image.",
   "companion.avatar.unavailable": "Avatar changes live in settings, which isn't mounted on this page yet.",
   "companion.openFolder": "Open folder",
-  "companion.openChat": "Open chat",
   "settings.tab.general": "General",
   "settings.group.account": "Account",
   "settings.group.models": "Models",
@@ -398,6 +397,10 @@ const en = {
   "settings.mobileGateway.title": "LAN relay",
   "settings.mobileGateway.qrTitle": "Pair Android by QR",
   "settings.service.title": "Service",
+  "settings.inventory.one": "1 item",
+  "settings.inventory.count": "{count} items",
+  "settings.inventory.empty": "No entries.",
+  "settings.inventory.failed": "Couldn't read this list.",
   "settings.keys.tab": "Shortcuts",
   "settings.souls.hint": "Click a portrait to change it; click the card to open the folder and edit the soul file.",
   "settings.souls.empty": "No companions yet.",
@@ -471,7 +474,6 @@ const en = {
   "auth.reconnect": "Reconnect",
   loading: "Loading…",
   retry: "Retry",
-  return: "Back to V1",
 }
 
 export type GuiV2Key = keyof typeof en
@@ -825,7 +827,6 @@ const zh: Record<GuiV2Key, string> = {
   "companion.avatar.failed": "没能保存这张图片。",
   "companion.avatar.unavailable": "换头像要用设置里的上下文，这个页面还没有接。",
   "companion.openFolder": "打开目录",
-  "companion.openChat": "进入对话",
   "settings.tab.general": "通用",
   "settings.group.account": "账户",
   "settings.group.models": "模型",
@@ -866,6 +867,10 @@ const zh: Record<GuiV2Key, string> = {
   "settings.mobileGateway.title": "局域网互联",
   "settings.mobileGateway.qrTitle": "扫描二维码配对 Android",
   "settings.service.title": "服务",
+  "settings.inventory.one": "1 项",
+  "settings.inventory.count": "{count} 项",
+  "settings.inventory.empty": "暂无条目。",
+  "settings.inventory.failed": "没能读取这份清单。",
   "settings.keys.tab": "快捷键",
   "settings.souls.hint": "点头像换图，点卡片打开目录改人设文件。",
   "settings.souls.empty": "还没有伙伴。",
@@ -938,13 +943,16 @@ const zh: Record<GuiV2Key, string> = {
   "auth.reconnect": "重新连接",
   loading: "加载中…",
   retry: "重试",
-  return: "返回 V1",
 }
 
-const dictionaries: Record<GuiV2Locale, Record<GuiV2Key, string>> = { en, zh }
-
 export const guiV2Locale = detectLocale()
+export const t = createTranslator({ en, zh })
 
-export function t(key: GuiV2Key) {
-  return dictionaries[guiV2Locale][key]
+export function createTranslator<Key extends string>(dictionaries: Record<GuiV2Locale, Record<Key, string>>) {
+  const dictionary = dictionaries[guiV2Locale]
+  return (key: Key, params?: Record<string, string | number>) => {
+    const template = dictionary[key]
+    if (!params) return template
+    return template.replace(/\{(\w+)\}/g, (match, name: string) => String(params[name] ?? match))
+  }
 }

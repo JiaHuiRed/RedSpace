@@ -74,8 +74,8 @@ import { DialogModel } from "@tui/component/dialog-model"
 import { DialogVariant } from "@tui/component/dialog-variant"
 import { DialogAlert } from "../../ui/dialog-alert"
 import { DialogSelect } from "../../ui/dialog-select"
-// 261011 Red 主动压缩键复用侧栏 context 的口径（compact 数字格式 / 档位色 / 最后一条主请求）。
-import { barColor, compact, contextSource } from "../../feature-plugins/sidebar/context"
+import { compactTokens } from "@redcode-ai/core/util/session-format"
+import { barColor, contextSource } from "../../feature-plugins/sidebar/context"
 import { useToast } from "../../ui/toast"
 import { useKV } from "../../context/kv"
 import { createFadeIn } from "../../util/signal"
@@ -141,14 +141,7 @@ function fadeColor(color: RGBA, alpha: number) {
   return RGBA.fromValues(color.r, color.g, color.b, color.a * alpha)
 }
 
-// 260802 Red: 五档缓存色阶（与侧边栏 tokenColor 同款 Material 色板），miss 用 100-pct 对称映射
-/** 260804 Red 状态栏用的紧凑 token 计数：715k / 1.2M，一格放得下 */
-function compactTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`
-  if (n >= 1_000) return `${Math.round(n / 1_000)}k`
-  return String(n)
-}
-
+// 五档缓存色阶，miss 用 100-pct 对称映射。
 // 260804 Red 累计 miss token 格的颜色直接复用 cacheTierColor 的命中率五档
 // （与相邻的 hit 格同色）：颜色反映**会话累计命中率**的健康度，数值仍是
 // 累计 miss 的 token 数。
@@ -561,7 +554,7 @@ export function Prompt(props: PromptProps) {
     if (!context) return undefined
     return {
       context,
-      label: compact(context),
+      label: compactTokens(context),
       detail: context.toLocaleString(),
       color: RGBA.fromHex(barColor(context)),
     }

@@ -45,7 +45,6 @@ test("composition loads on demand, expands details, and reuses the same snapshot
         api={api}
         sessionID={session()}
         messages={[]}
-        compact={String}
         load={async (sessionID) => {
           calls++
           return {
@@ -93,7 +92,7 @@ test("late responses cannot display a previous session's snapshot", async () => 
   const pending = new Map<string, (result: { response: Response; data: ContextSnapshot }) => void>()
   const app = await testRender(() => (
     <Harness>
-      {(api) => <ContextComposition api={api} sessionID={session()} messages={[]} compact={String}
+      {(api) => <ContextComposition api={api} sessionID={session()} messages={[]}
         load={(id) => {
           calls++
           return new Promise((resolve) => pending.set(id, resolve))
@@ -140,7 +139,7 @@ test("404 and network failures show distinct states and can be retried", async (
   let calls = 0
   const app = await testRender(() => (
     <Harness>
-      {(api) => <ContextComposition api={api} sessionID="test" messages={[]} compact={String}
+      {(api) => <ContextComposition api={api} sessionID="test" messages={[]}
         load={async () => {
           calls++
           if (calls === 1) return { response: new Response(null, { status: 404 }) }
@@ -171,7 +170,7 @@ test("404 and network failures show distinct states and can be retried", async (
 test("long labels stay on one line at sidebar width", async () => {
   const app = await testRender(() => (
     <Harness>
-      {(api) => <ContextComposition api={api} sessionID="test" messages={[]} compact={String}
+      {(api) => <ContextComposition api={api} sessionID="test" messages={[]}
         load={async () => ({
           response: new Response(),
           data: {
@@ -212,7 +211,7 @@ test("keyboard command toggles composition and reveals all groups", async () => 
   let keymap: ReturnType<typeof createDefaultOpenTuiKeymap> | undefined
   const app = await testRender(() => (
     <Harness onKeymap={(value) => { keymap = value }}>
-      {(api) => <ContextComposition api={api} sessionID="test" messages={[]} compact={String}
+      {(api) => <ContextComposition api={api} sessionID="test" messages={[]}
         load={async () => ({
           response: new Response(),
           data: {

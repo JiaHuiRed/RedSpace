@@ -1,14 +1,12 @@
 import { isImeKey } from "@redcode-ai/ui/hooks"
-import { formatKeybind, matchKeybind, parseKeybind, type Keybind } from "@/context/command"
+import { formatKeybind, IS_MAC, matchKeybind, parseKeybind, sameKey } from "@/context/command"
 import type { useSettings } from "@/context/settings"
 import { createSignal, onCleanup } from "solid-js"
-
-const mac = typeof navigator === "object" && /(Mac|iPod|iPhone|iPad)/.test(navigator.platform)
 
 export const searchShortcut = {
   id: "v2.session.search",
   label: "settings.keys.search",
-  defaultKey: mac ? "mod+k,ctrl+k" : "mod+k,meta+k",
+  defaultKey: IS_MAC ? "mod+k,ctrl+k" : "mod+k,meta+k",
 } as const
 export const terminalShortcut = {
   id: "terminal.toggle",
@@ -40,10 +38,6 @@ const reserved = parseKeybind(
     "mod+shift+i,mod+shift+j,mod+shift+c",
   ].join(","),
 )
-
-function sameKey(a: Keybind, b: Keybind) {
-  return a.key === b.key && a.ctrl === b.ctrl && a.meta === b.meta && a.shift === b.shift && a.alt === b.alt
-}
 
 export function isWorkspaceBinding(value: string) {
   if (value === "none") return true

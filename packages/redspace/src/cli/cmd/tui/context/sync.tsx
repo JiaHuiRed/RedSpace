@@ -26,6 +26,7 @@ import { useProject } from "@tui/context/project"
 import { useEvent } from "@tui/context/event"
 import { useSDK } from "@tui/context/sdk"
 import { Binary } from "@redcode-ai/core/util/binary"
+import { mergeQuota, startQuotaRead } from "@redcode-ai/core/util/quota"
 import { createSimpleContext } from "./helper"
 
 // 260814 Red 消息数组按 (time.created, id) 升序维护。MessageID 48 位编码 795 天回绕
@@ -481,20 +482,8 @@ export const {
           break
         }
 
-        // 260831 Red 额度是账号级事实，走 GlobalBus 全局事件（同 GUI 合并策略：
-        // 同 providerID+accountID 替换，否则追加）
         case "provider.quota.updated": {
-          const quota = event.properties
-          setStore(
-            "provider_quota",
-            produce((draft) => {
-              const idx = draft.findIndex(
-                (q) => q.providerID === quota.providerID && (q.accountID ?? "") === (quota.accountID ?? ""),
-              )
-              if (idx === -1) draft.push(quota)
-              else draft[idx] = quota
-            }),
-          )
+          setStore("provider_quota", (items) => mergeQuota(items, event.properties))
           break
         }
 
@@ -916,8 +905,9 @@ export const {
       void settle(attempt, "provider.auth", () => sdk.client.provider.auth({ workspace }), (data) =>
         setStore("provider_auth", reconcile(data)),
       )
+      const finishQuota = startQuotaRead(store.provider_quota)
       void settle(attempt, "provider.quota", () => sdk.client.provider.quota({ workspace }), (data) =>
-        setStore("provider_quota", reconcile(data)),
+        setStore("provider_quota", finishQuota(data, store.provider_quota)),
       )
       void settle(attempt, "vcs.get", () => sdk.client.vcs.get({ workspace }), (data) => setStore("vcs", reconcile(data)))
       void current(attempt, "project.workspace.sync", project.workspace.sync(), () => {})

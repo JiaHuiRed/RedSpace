@@ -307,7 +307,7 @@ export const EditTool = Tool.define(
           let output = "Edit applied successfully."
           // 261119 Red REDCODE_DISABLE_LSP_DIAGNOSTICS：假阳性噪音开关——只同步文档状态，
           // 不等诊断回包（省每刀最多 5s）也不注入工具输出；report 对空集返回 ""，注入自然短路
-          yield* lsp.touchFile(filePath, flags.disableLspDiagnostics ? undefined : "document")
+          yield* lsp.touchFile(filePath, flags.disableLspDiagnostics ? "sync" : "document")
           const diagnostics = flags.disableLspDiagnostics ? {} : yield* lsp.diagnostics()
           const normalizedFilePath = AppFileSystem.normalizePath(filePath)
           const block = LSP.Diagnostic.report(filePath, diagnostics[normalizedFilePath] ?? [])
@@ -691,7 +691,7 @@ const executeHashline = (
     })
 
     let output = "Edit applied successfully."
-    yield* lsp.touchFile(resolvedPath, diagnosticsEnabled ? "document" : undefined)
+    yield* lsp.touchFile(resolvedPath, diagnosticsEnabled ? "document" : "sync")
     const diagnostics = diagnosticsEnabled ? yield* lsp.diagnostics() : {}
     const normalizedFilePath = AppFileSystem.normalizePath(resolvedPath)
     const block = LSP.Diagnostic.report(resolvedPath, diagnostics[normalizedFilePath] ?? [])

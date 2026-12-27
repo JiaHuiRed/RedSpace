@@ -38,7 +38,6 @@ import type {
   Part,
   Provider,
   ToolPart,
-  CompactionPart,
   UserMessage as UserMessageInfo,
   TextPart,
   ReasoningPart,
@@ -78,6 +77,7 @@ import { DialogSessionRename } from "../../component/dialog-session-rename"
 import { Sidebar } from "./sidebar"
 import { SubagentFooter } from "./subagent-footer.tsx"
 import { contextSource } from "../../feature-plugins/sidebar/context"
+import { compactTokens, formatElapsed } from "@redcode-ai/core/util/session-format"
 import parsers from "../../../../../../parsers-config.ts"
 import * as Clipboard from "../../util/clipboard"
 import { errorMessage } from "@/util/error"
@@ -2059,7 +2059,7 @@ export function UserMessage(props: {
     const start = sync.session.get(props.message.sessionID)?.time.compacting
     if (start === undefined || compactionError()) return false
     const part = compaction()
-    if (!part || (part as CompactionPart & { tokens_after?: number }).tokens_after !== undefined) return false
+    if (!part || part.tokens_after !== undefined) return false
     const newer = (sync.data.message[props.message.sessionID] ?? []).some(
       (message) =>
         message.role === "user" &&
@@ -2109,9 +2109,7 @@ export function UserMessage(props: {
   const compactionStats = createMemo(() => {
     const part = compaction()
     if (!part || part.type !== "compaction") return undefined
-    const duration = (part as CompactionPart & { duration_ms?: number }).duration_ms
-    const dur =
-      duration !== undefined ? ` · 耗时 ${duration >= 1000 ? `${(duration / 1000).toFixed(1)}s` : `${duration}ms`}` : ""
+    const dur = part.duration_ms !== undefined ? ` · 耗时 ${formatElapsed(part.duration_ms)}` : ""
     const context = compactionContext()
     const failed = compactionError()
     // 261026 Red 摘要写库失败后，后续主请求不代表本次压缩已提交。
@@ -2135,12 +2133,9 @@ export function UserMessage(props: {
   const compactionTitle = createMemo(() => {
     const part = compaction()
     if (!part || part.type !== "compaction") return " Compaction "
-    const withTokens = part as CompactionPart & { duration_ms?: number }
-    const fmtDuration = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`)
-    const fmt = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`)
     const caret = compactionOpen() ? " ▾ " : " ▸ "
     const context = compactionContext()
-    const dur = withTokens.duration_ms !== undefined ? ` · ${fmtDuration(withTokens.duration_ms)}` : ""
+    const dur = part.duration_ms !== undefined ? ` · ${formatElapsed(part.duration_ms)}` : ""
     if (compactionError())
       return ` Compaction ${compactionError()!.name === "MessageAbortedError" ? "已取消" : "失败"}${caret}`
     if (compacting()) return ` Compaction 压缩中…${caret}`
@@ -2148,9 +2143,9 @@ export function UserMessage(props: {
     if (!summary) return ` Compaction ${caret}`
     if (summary.time.completed === undefined) return ` Compaction 未完成${caret}`
     if (context?.before !== undefined && context.after !== undefined)
-      return ` Compaction ${fmt(context.before)} → ${fmt(context.after)}${dur}${caret}`
+      return ` Compaction ${compactTokens(context.before)} → ${compactTokens(context.after)}${dur}${caret}`
     if (context?.superseded) return ` Compaction 已被后续压缩取代${caret}`
-    if (context?.before !== undefined) return ` Compaction ${fmt(context.before)} → 待实报${dur}${caret}`
+    if (context?.before !== undefined) return ` Compaction ${compactTokens(context.before)} → 待实报${dur}${caret}`
     return ` Compaction ${caret}`
   })
 

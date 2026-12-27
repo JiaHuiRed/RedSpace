@@ -542,13 +542,13 @@ describe("Skill.fmt description budget", () => {
   it.effect("caps UTF-8 names and descriptions while retaining the project entry", () =>
     Effect.sync(() => {
       const list: Skill.Info[] = Array.from({ length: 500 }, (_, i) => ({
-        ...shortSkill, name: "工具".repeat(10) + i, description: "🌱".repeat(500),
+        ...shortSkill, name: "a-" + "工具".repeat(10) + i, description: "🌱".repeat(500),
       }))
       list.push({ ...shortSkill, name: "project-example", location: "/local/project/SKILL.md" })
       for (const namesOnly of [false, true]) {
         const out = Skill.fmt(list, { verbose: !namesOnly, namesOnly, projectRoot: "/local" })
         expect(Buffer.byteLength(out)).toBeLessThanOrEqual(namesOnly ? Skill.MAX_NAMES_BYTES : Skill.MAX_CATALOG_BYTES)
-        expect(out).toContain("project-example")
+        expect(out).toContain(namesOnly ? "- project-example" : "<name>project-example</name>")
         expect(out).not.toContain("\uFFFD")
       }
     }),

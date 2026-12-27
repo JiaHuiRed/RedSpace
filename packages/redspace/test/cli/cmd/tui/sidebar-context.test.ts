@@ -2,7 +2,8 @@ import { describe, expect, spyOn, test } from "bun:test"
 import { testRender } from "@opentui/solid"
 import type { TuiPluginApi } from "@redcode-ai/plugin/tui"
 import { createComponent, createSignal } from "solid-js"
-import { bar, barColor, compact, contextLevelColor, contextSource, formatMs, sessionCostBuckets, sessionUsage, SidebarActivity, subagentCost } from "../../../../src/cli/cmd/tui/feature-plugins/sidebar/context"
+import { compactTokens as compact, formatMs } from "@redcode-ai/core/util/session-format"
+import { bar, barColor, contextLevelColor, contextSource, sessionCostBuckets, sessionUsage, SidebarActivity, subagentCost } from "../../../../src/cli/cmd/tui/feature-plugins/sidebar/context"
 import { snapshotGroups, snapshotRequestKey } from "../../../../src/cli/cmd/tui/feature-plugins/sidebar/context-composition"
 import type { AssistantMessage, Message } from "@redcode-ai/sdk/v2"
 
@@ -55,6 +56,7 @@ describe("sidebar context window 显示", () => {
     expect(compact(1_000)).toBe("1k")
     expect(compact(185_925)).toBe("186k") // >=100k 取整，避免 185.9k 多占一列
     expect(compact(12_500)).toBe("12.5k")
+    expect(compact(999_500)).toBe("1M")
     expect(compact(1_000_000)).toBe("1M")
     expect(compact(15_416_562)).toBe("15M")
     expect(compact(1_250_000)).toBe("1.3M")

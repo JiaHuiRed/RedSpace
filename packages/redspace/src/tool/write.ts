@@ -115,7 +115,7 @@ export const WriteTool = Tool.define(
 
           let output = "Wrote file successfully."
           // 261119 Red REDCODE_DISABLE_LSP_DIAGNOSTICS：只同步文档状态，不等诊断也不注入（同 edit.ts）
-          yield* lsp.touchFile(filepath, flags.disableLspDiagnostics ? undefined : "document")
+          yield* lsp.touchFile(filepath, flags.disableLspDiagnostics ? "sync" : "document")
           const diagnostics = flags.disableLspDiagnostics ? {} : yield* lsp.diagnostics()
           const normalizedFilepath = AppFileSystem.normalizePath(filepath)
           let projectDiagnosticsCount = 0

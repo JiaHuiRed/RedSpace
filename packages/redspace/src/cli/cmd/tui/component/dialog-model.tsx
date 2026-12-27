@@ -18,45 +18,11 @@ export function DialogModel(props: { providerID?: string }) {
   const connected = useConnected()
   const providers = createDialogProviderOptions()
 
-  const showExtra = createMemo(() => connected() && !props.providerID)
-
   const options = createMemo(() => {
     const needle = query().trim()
-    const showSections = showExtra() && needle.length === 0
+    const showSections = connected() && !props.providerID && !needle
     const favorites = connected() ? local.model.favorite() : []
-    const recents = local.model.recent()
-
-    function toOptions(items: typeof favorites, category: string) {
-      if (!showSections) return []
-      return items.flatMap((item) => {
-        const provider = sync.data.provider.find((x) => x.id === item.providerID)
-        if (!provider) return []
-        const model = provider.models[item.modelID]
-        if (!model) return []
-        return [
-          {
-            key: item,
-            value: { providerID: provider.id, modelID: model.id },
-            title: model.name ?? item.modelID,
-            description: provider.name,
-            category,
-            disabled: provider.id === "redcode" && model.id.includes("-nano"),
-            footer: model.cost?.input === 0 && provider.id === "redcode" ? "Free" : undefined,
-            onSelect: () => {
-              onSelect(provider.id, model.id)
-            },
-          },
-        ]
-      })
-    }
-
-    const favoriteOptions = toOptions(favorites, "收藏")
-    const recentOptions = toOptions(
-      recents.filter(
-        (item) => !favorites.some((fav) => fav.providerID === item.providerID && fav.modelID === item.modelID),
-      ),
-      "最近",
-    )
+    const pinned = showSections ? [...favorites, ...local.model.recent()] : favorites
 
     const providerOptions = pipe(
       sync.data.provider,
@@ -68,28 +34,23 @@ export function DialogModel(props: { providerID?: string }) {
         pipe(
           provider.models,
           entries(),
-          filter(([_, info]) => info.status !== "deprecated"),
-          filter(([_, info]) => (props.providerID ? info.providerID === props.providerID : true)),
-          map(([model, info]) => ({
-            value: { providerID: provider.id, modelID: model },
-            title: info.name ?? model,
-            description: favorites.some((item) => item.providerID === provider.id && item.modelID === model)
-              ? "(收藏)"
-              : undefined,
-            category: connected() ? provider.name : undefined,
-            disabled: provider.id === "redcode" && model.includes("-nano"),
-            footer: info.cost?.input === 0 && provider.id === "redcode" ? "Free" : undefined,
-            onSelect() {
-              onSelect(provider.id, model)
-            },
-          })),
-          filter((x) => {
-            if (!showSections) return true
-            if (favorites.some((item) => item.providerID === x.value.providerID && item.modelID === x.value.modelID))
-              return false
-            if (recents.some((item) => item.providerID === x.value.providerID && item.modelID === x.value.modelID))
-              return false
-            return true
+          filter(
+            ([, info]) => info.status !== "deprecated" && (!props.providerID || info.providerID === props.providerID),
+          ),
+          map(([modelID, info]) => {
+            const index = pinned.findIndex((item) => item.providerID === provider.id && item.modelID === modelID)
+            const favorite = index >= 0 && index < favorites.length
+            const section = showSections && index >= 0 && (favorite ? "收藏" : "最近")
+            return {
+              value: { providerID: provider.id, modelID },
+              title: info.name ?? modelID,
+              description: section ? provider.name : favorite ? "(收藏)" : undefined,
+              category: section || (connected() ? provider.name : undefined),
+              rank: section ? index : Infinity,
+              disabled: provider.id === "redcode" && modelID.includes("-nano"),
+              footer: info.cost?.input === 0 && provider.id === "redcode" ? "Free" : undefined,
+              onSelect: () => onSelect(provider.id, modelID),
+            }
           }),
           sortBy(
             (x) => x.footer !== "Free",
@@ -117,17 +78,13 @@ export function DialogModel(props: { providerID?: string }) {
       ]
     }
 
-    return [...favoriteOptions, ...recentOptions, ...providerOptions, ...popularProviders]
+    if (showSections && pinned.length) return sortBy(providerOptions, (x) => x.rank)
+    return [...providerOptions, ...popularProviders]
   })
 
-  const provider = createMemo(() =>
-    props.providerID ? sync.data.provider.find((x) => x.id === props.providerID) : null,
-  )
-
   const title = createMemo(() => {
-    const value = provider()
-    if (!value) return "选择模型"
-    return value.name
+    const provider = props.providerID && sync.data.provider.find((x) => x.id === props.providerID)
+    return provider ? provider.name : "选择模型"
   })
 
   function onSelect(providerID: string, modelID: string) {

@@ -4,6 +4,7 @@ import { setSuggestionMode, type Mode } from "./composer-next-step"
 import { readModelCatalog, recentModels, recentModelsKey } from "./model-catalog"
 import { settingsCodeT } from "./workspace-settings-code.strings"
 import { SettingsModelPicker } from "./workspace-settings-tiers"
+import { readConfig } from "./workspace-settings-resource"
 import { SettingsButton, SettingsRow, SettingsSelect } from "./workspace-settings-ui"
 
 type Preference = NonNullable<Config["composer_suggestions"]>
@@ -11,7 +12,7 @@ const defaults: Preference = { mode: "rules" }
 
 export function SettingsComposer(props: { client: OpencodeClient; directory?: string; serverKey?: string }) {
   const [saved, { refetch }] = createResource(async () => {
-    const { data } = await props.client.global.config.get({ throwOnError: true })
+    const data = await readConfig(props.client)
     const result = data.composer_suggestions ?? defaults
     setSuggestionMode(props.client, result.mode)
     return result

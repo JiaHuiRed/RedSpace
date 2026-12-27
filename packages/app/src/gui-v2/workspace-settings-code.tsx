@@ -1,31 +1,14 @@
 // V2 设置里的工程项：agents、permissions、Shell、MCP，以及只读的能力清单。
 // 读取有效配置供展示；写回只发送用户修改的字段。
-import { createResource, createSignal, For, Show, type JSX } from "solid-js"
+import { createResource, createSignal, For, Show } from "solid-js"
 import { EffortSliderV2 } from "@redcode-ai/ui/v2/components/effort-slider-v2.jsx"
 import type { Agent, Config, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { t } from "./strings"
 import { formatInstructionBytes, settingsCodeT } from "./workspace-settings-code.strings"
 import { SettingsMcpGroup } from "./workspace-settings-mcp"
+import { readConfig, readList, safeRead } from "./workspace-settings-resource"
 import { SettingsModelTiers } from "./workspace-settings-tiers"
-import { SettingsButton, SettingsGroup, SettingsPanel, SettingsRow, SettingsSelect } from "./workspace-settings-ui"
-
-async function readConfig(client: OpencodeClient) {
-  const { data } = await client.global.config.get({ throwOnError: true })
-  return (data ?? {}) as Config
-}
-
-// 清单类端点在旧服务端上可能不存在：包成 async，缺端点的同步抛错会变成资源错误，
-// 只让那一行显示「读取失败」，而不是把整页渲染打断。
-async function readList<T>(run: () => Promise<{ data?: T }>, valid: (value: T) => boolean = Array.isArray) {
-  const { data } = await run()
-  if (!data || !valid(data)) throw new Error("Unexpected inventory response")
-  return data
-}
-
-// Solid 读取出错的资源会直接抛（没有 ErrorBoundary 就炸掉整页），所以先看 error 再读。
-function safeRead<T>(resource: { (): T | undefined; error: unknown }): T | undefined {
-  return resource.error ? undefined : resource()
-}
+import { SettingsButton, SettingsGroup, SettingsInventory, SettingsPanel, SettingsRow, SettingsSelect } from "./workspace-settings-ui"
 
 // 只在 Windows 上有意义：双 shell 路由决定 agent 的 bash 工具跑在哪个 shell。
 function windowsHost() {
@@ -34,7 +17,8 @@ function windowsHost() {
 }
 
 export function SettingsCode(props: { client: OpencodeClient; directory?: string; serverKey?: string }) {
-  const [config, { refetch }] = createResource(() => readConfig(props.client))
+  const [saved, { refetch }] = createResource(() => readConfig(props.client))
+  const config = () => safeRead(saved)
   const [agents] = createResource(() => props.client.app.agents({}, { throwOnError: true }))
   const [shells] = createResource(() => readList(() => props.client.pty.shells({}, { throwOnError: true })))
   const [skills] = createResource(() => props.directory ?? "", (directory) => readList(() => props.client.app.skills({ directory: directory || undefined }, { throwOnError: true })))
@@ -44,7 +28,16 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
     () => props.client.app.instructions({ directory: directory || undefined }, { throwOnError: true }),
     (value) => Array.isArray(value.sources) && typeof value.budget?.maxTotalBytes === "number",
   ))
+  const instructionTotal = () => {
+    const value = safeRead(instructions)
+    if (!value) return
+    return settingsCodeT("inventory.instructions.total", {
+      bytes: formatInstructionBytes(value.totalBytes),
+      budget: formatInstructionBytes(value.budget.maxTotalBytes),
+    })
+  }
   const [busy, setBusy] = createSignal<string>()
+  const disabled = () => !!busy() || !config()
   const [error, setError] = createSignal<string>()
 
   async function save(key: string, update: () => Promise<unknown>) {
@@ -70,15 +63,15 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
   const removePermission = (key: "edit" | "bash" | "webfetch") =>
     save("permission", () => props.client.global.config.permissionRemove({ key }, { throwOnError: true }))
 
-  const defaultAgent = () => (config() as Config | undefined)?.default_agent ?? ""
+  const defaultAgent = () => config()?.default_agent ?? ""
   const permission = (key: "edit" | "bash" | "webfetch") => {
-    const value = (config() as Config | undefined)?.permission
+    const value = config()?.permission
     // 单键未写时回退 "*" 兜底规则；"*" 也没有才是真正的继承默认。
     const entry = typeof value === "object" ? (value[key] ?? value["*"]) : value
     if (entry && typeof entry === "object") return "custom"
     return entry ?? "inherit"
   }
-  const mcpEntries = () => Object.entries((config() as Config | undefined)?.mcp ?? {})
+  const mcpEntries = () => Object.entries(config()?.mcp ?? {})
   const actions = [
     { value: "inherit", label: t("settings.code.permissions.inherit") },
     { value: "custom", label: t("settings.code.permissions.custom"), disabled: true },
@@ -96,12 +89,12 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
       known.add(shell.path)
       options.push({ value: shell.path, label: shell.name })
     }
-    const current = (config() as Config | undefined)?.shell
+    const current = config()?.shell
     if (current && !known.has(current)) options.push({ value: current, label: current })
     return options
   }
-  const shellValue = () => (config() as Config | undefined)?.shell ?? ""
-  const routingValue = () => (config() as Config | undefined)?.shellRouting?.agentDefault ?? "legacy"
+  const shellValue = () => config()?.shell ?? ""
+  const routingValue = () => config()?.shellRouting?.agentDefault ?? "legacy"
   const routingOptions = [
     { value: "legacy", label: settingsCodeT("shell.routing.legacy") },
     { value: "git-bash", label: settingsCodeT("shell.routing.git-bash") },
@@ -134,7 +127,7 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
               <Show when={defaultAgent() !== agent.name && agent.mode !== "subagent" && !agent.hidden}>
                 <SettingsButton
                   action="set-default-agent"
-                  disabled={!!busy()}
+                  disabled={disabled()}
                   onClick={() => void write("agent", { default_agent: agent.name })}
                 >
                   {t("settings.code.agents.makeDefault")}
@@ -146,8 +139,8 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
       </SettingsGroup>
 
       <ToolConcurrency
-        saved={safeRead(config)?.experimental?.parallel_tool_limit}
-        disabled={!!busy() || !safeRead(config)}
+        saved={config()?.experimental?.parallel_tool_limit}
+        disabled={disabled()}
         onSave={(value) => write("parallel", { experimental: { parallel_tool_limit: value } })}
       />
 
@@ -155,8 +148,8 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
         client={props.client}
         serverKey={props.serverKey}
         directory={props.directory}
-        saved={safeRead(config)?.subagent_models}
-        disabled={!!busy() || !safeRead(config)}
+        saved={config()?.subagent_models}
+        disabled={disabled()}
         onSave={(role, pair) => write(role, { subagent_models: { [role]: pair } })}
       />
 
@@ -170,7 +163,7 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
               <SettingsSelect
                 value={permission(key)}
                 options={actions}
-                disabled={!!busy()}
+                disabled={disabled()}
                 onChange={(action) => {
                   if (action === "inherit") return void removePermission(key)
                   void write("permission", { permission: { [key]: action } as Config["permission"] })
@@ -187,7 +180,7 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
             label={settingsCodeT("shell.title")}
             value={shellValue()}
             options={shellOptions()}
-            disabled={!!busy() || !safeRead(shells)}
+            disabled={disabled() || !safeRead(shells)}
             onChange={(value) => void write("shell", { shell: value })}
           />
         </SettingsRow>
@@ -201,7 +194,7 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
               label={settingsCodeT("shell.routing")}
               value={routingValue()}
               options={routingOptions}
-              disabled={!!busy()}
+              disabled={disabled()}
               onChange={(value) =>
                 void write("shellRouting", {
                   shellRouting: { agentDefault: value as "git-bash" | "powershell" | "legacy" },
@@ -216,125 +209,46 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
         client={props.client}
         directory={props.directory}
         entries={mcpEntries()}
-        busy={!!busy()}
+        busy={disabled()}
         onToggleConfig={(name, enabled) => void write("mcp", { mcp: { [name]: { enabled } } })}
         onConfigChanged={() => void refetch()}
       />
 
       <SettingsGroup scope="directory" title={settingsCodeT("inventory.title")} description={settingsCodeT("inventory.hint")}>
-        <Inventory
+        <SettingsInventory
           kind="skills"
           title={settingsCodeT("inventory.skills")}
-          state={skills.error ? "failed" : skills.loading ? "loading" : "ready"}
-          count={safeRead(skills)?.length ?? 0}
-        >
-          <For each={safeRead(skills) ?? []}>
-            {(skill) => (
-              <li>
-                <span class="gui-v2-settings-inventory-name">{skill.name}</span>
-                <Show when={skill.description}>
-                  <span class="gui-v2-settings-inventory-note">{skill.description}</span>
-                </Show>
-              </li>
-            )}
-          </For>
-        </Inventory>
-        <Inventory
+          resource={skills}
+          items={safeRead(skills)}
+          name={(skill) => skill.name}
+          detail={(skill) => skill.description}
+        />
+        <SettingsInventory
           kind="commands"
           title={settingsCodeT("inventory.commands")}
-          state={commands.error ? "failed" : commands.loading ? "loading" : "ready"}
-          count={safeRead(commands)?.length ?? 0}
-        >
-          <For each={safeRead(commands) ?? []}>
-            {(command) => (
-              <li>
-                <span class="gui-v2-settings-inventory-name">{command.name}</span>
-                <Show when={command.description}>
-                  <span class="gui-v2-settings-inventory-note">{command.description}</span>
-                </Show>
-              </li>
-            )}
-          </For>
-        </Inventory>
-        <Inventory
+          resource={commands}
+          items={safeRead(commands)}
+          name={(command) => command.name}
+          detail={(command) => command.description}
+        />
+        <SettingsInventory
           kind="tools"
           title={settingsCodeT("inventory.tools")}
-          state={toolIDs.error ? "failed" : toolIDs.loading ? "loading" : "ready"}
-          count={safeRead(toolIDs)?.length ?? 0}
-        >
-          <For each={safeRead(toolIDs) ?? []}>
-            {(id) => (
-              <li>
-                <span class="gui-v2-settings-inventory-name">{id}</span>
-              </li>
-            )}
-          </For>
-        </Inventory>
-        <Inventory
+          resource={toolIDs}
+          items={safeRead(toolIDs)}
+          name={(id) => id}
+        />
+        <SettingsInventory
           kind="instructions"
           title={settingsCodeT("inventory.instructions")}
-          state={instructions.error ? "failed" : instructions.loading ? "loading" : "ready"}
-          count={safeRead(instructions)?.sources.length ?? 0}
-          note={
-            safeRead(instructions)
-              ? settingsCodeT("inventory.instructions.total", {
-                  bytes: formatInstructionBytes(safeRead(instructions)!.totalBytes),
-                  budget: formatInstructionBytes(safeRead(instructions)!.budget.maxTotalBytes),
-                })
-              : undefined
-          }
-        >
-          <For each={safeRead(instructions)?.sources ?? []}>
-            {(source) => (
-              <li>
-                <span class="gui-v2-settings-inventory-name">{source.path}</span>
-                <span class="gui-v2-settings-inventory-note">
-                  {source.kind} · {source.status} · {formatInstructionBytes(source.effectiveBytes ?? source.bytes)}
-                </span>
-              </li>
-            )}
-          </For>
-        </Inventory>
+          resource={instructions}
+          items={safeRead(instructions)?.sources}
+          name={(source) => source.path}
+          detail={(source) => `${source.kind} · ${source.status} · ${formatInstructionBytes(source.effectiveBytes ?? source.bytes)}`}
+          note={instructionTotal()}
+        />
       </SettingsGroup>
     </SettingsPanel>
-  )
-}
-
-// 只读清单：默认收起，摘要行给数量，避免把设置页堆成一面墙。
-function Inventory(props: {
-  kind: string
-  title: string
-  state: "loading" | "failed" | "ready"
-  count: number
-  note?: string
-  children: JSX.Element
-}) {
-  return (
-    <details data-settings-search-title={props.title} class="gui-v2-settings-inventory" data-slot="inventory" data-kind={props.kind} data-state={props.state}>
-      <summary>
-        <span class="gui-v2-settings-row-label">{props.title}</span>
-        <span class="gui-v2-settings-row-value">
-          {props.state === "loading"
-            ? settingsCodeT("inventory.loading")
-            : props.state === "failed"
-              ? settingsCodeT("inventory.failed")
-              : settingsCodeT("inventory.count", { count: props.count })}
-        </span>
-      </summary>
-      <Show when={props.note}>
-        <p class="gui-v2-settings-inventory-total">{props.note}</p>
-      </Show>
-      <Show
-        when={props.state === "ready" && props.count > 0}
-        fallback={
-          <Show when={props.state === "ready"}>
-            <p class="gui-v2-settings-inventory-empty">{settingsCodeT("inventory.empty")}</p>
-          </Show>
-        }
-      >
-        <ul class="gui-v2-settings-inventory-list">{props.children}</ul>
-      </Show>
-    </details>
   )
 }
 

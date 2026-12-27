@@ -1,5 +1,5 @@
 // GUI V2 右栏飞行记录仪的外壳文案：只覆盖本面板自己的按钮，正文沿用 V1 的 flightRecorder.global 字典。
-import { guiV2Locale, type GuiV2Locale } from "./strings"
+import { createTranslator } from "./strings"
 
 const en = {
   "pane.empty": "Select a project to view its execution history.",
@@ -17,8 +17,4 @@ const zh: Record<FlightRecorderPaneKey, string> = {
   "pane.notes": "统计口径",
 }
 
-const dictionaries: Record<GuiV2Locale, Record<FlightRecorderPaneKey, string>> = { en, zh }
-
-export function flightRecorderPaneT(key: FlightRecorderPaneKey) {
-  return dictionaries[guiV2Locale][key]
-}
+export const flightRecorderPaneT = createTranslator({ en, zh })

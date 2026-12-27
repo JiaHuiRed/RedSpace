@@ -6,7 +6,6 @@ import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Global } from "@redcode-ai/core/global"
 import { RuntimeFlags } from "@/effect/runtime-flags"
-import { LSP } from "@/lsp/lsp"
 import { mobileRead, prepareMobileRead, readMobileSnippet } from "@/permission/mobile-read"
 import { symlink, writeFile } from "node:fs/promises"
 import { InstanceState } from "@/effect/instance-state"
@@ -44,7 +43,6 @@ const readLayer = (flags: Partial<RuntimeFlags.Info> = {}) =>
     AppFileSystem.defaultLayer,
     CrossSpawnSpawner.defaultLayer,
     Instruction.defaultLayer,
-    LSP.defaultLayer,
     Snippet.defaultLayer,
     referenceLayer(flags),
     Truncate.defaultLayer,

@@ -417,29 +417,29 @@ function capDescription(text: string): string {
 }
 
 export function fmt(list: Info[], opts: { verbose: boolean; namesOnly?: boolean; projectRoot?: string }) {
-  const described = list.filter((skill): skill is Info & { description: string } => skill.description !== undefined)
+  const described = list
+    .filter((skill): skill is Info & { description: string } => skill.description !== undefined)
+    .sort((a, b) => a.name.localeCompare(b.name))
   if (described.length === 0) return "No skills are currently available."
-  if (opts.verbose) {
-    const sorted = described
-      .toSorted((a, b) => a.name.localeCompare(b.name))
-      .map((skill) => ({ ...skill, description: capDescription(skill.description) }))
-    const projectRoot = opts.projectRoot
-    const priority = (skill: Info) => {
-      if (projectRoot && path.isAbsolute(skill.location)) {
-        const relative = path.relative(projectRoot, skill.location)
-        if (relative && !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
-          return 2
-      }
-      return skill.paths?.length ? 1 : 0
+  const priority = (skill: Info) => {
+    if (opts.projectRoot && path.isAbsolute(skill.location)) {
+      const relative = path.relative(opts.projectRoot, skill.location)
+      if (relative && !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
+        return 2
     }
+    return skill.paths?.length ? 1 : 0
+  }
+  const byPriority = (a: Info, b: Info) => priority(b) - priority(a)
+  if (opts.verbose) {
+    const sorted = described.map((skill) => ({ ...skill, description: capDescription(skill.description) }))
+    let left = MAX_CATALOG_BYTES - 192
     const candidates =
       sorted.reduce((total, skill) => total + skill.description.length, 0) > MAX_TOTAL_DESCRIPTION_CHARS ||
-      sorted.reduce((total, skill) => total + Buffer.byteLength(skill.name + skill.description) + 84, 0) > MAX_CATALOG_BYTES
-        ? sorted.toSorted((a, b) => priority(b) - priority(a))
+      sorted.reduce((total, skill) => total + Buffer.byteLength(skill.name + skill.description) + 84, 0) > left
+        ? sorted.toSorted(byPriority)
         : sorted
     const selected = new Set<string>()
     let budget = MAX_TOTAL_DESCRIPTION_CHARS
-    let left = MAX_CATALOG_BYTES - 192
     for (const skill of candidates) {
       const bytes = Buffer.byteLength(skill.name + skill.description) + 84
       if (skill.description.length > budget || bytes > left) continue
@@ -477,15 +477,16 @@ export function fmt(list: Info[], opts: { verbose: boolean; namesOnly?: boolean;
   // 重复一份是每请求都付的开销（实测 4,849 token，其中目录占 ~4,600）。
   // 路由决策看系统提示词那份，工具这里够拼出合法 name 即可。
   if (opts.namesOnly) {
-    const names = described.toSorted((a, b) => a.name.localeCompare(b.name)).map((skill) => `- ${skill.name}`)
-    return "## Available Skills\n" + boundedNames(names, "\n", MAX_NAMES_BYTES - 20)
+    const header = "## Available Skills\n"
+    const limit = MAX_NAMES_BYTES - Buffer.byteLength(header)
+    const bytes = described.reduce((sum, skill) => sum + Buffer.byteLength(`- ${skill.name}\n`), -1)
+    if (bytes > limit) described.sort(byPriority)
+    return header + boundedNames(described.map((skill) => `- ${skill.name}`), "\n", limit)
   }
 
   return [
     "## Available Skills",
-    ...described
-      .toSorted((a, b) => a.name.localeCompare(b.name))
-      .map((skill) => `- **${skill.name}**: ${capDescription(skill.description)}`),
+    ...described.map((skill) => `- **${skill.name}**: ${capDescription(skill.description)}`),
   ].join("\n")
 }
 

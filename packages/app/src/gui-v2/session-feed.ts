@@ -3,7 +3,7 @@ import { partForDisplay } from "@redcode-ai/core/util/tool-diagnostics"
 import type { Event, EventSessionError, Message, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
 import { batch, createEffect, createMemo, on, onCleanup } from "solid-js"
 import { createStore, produce, reconcile, unwrap } from "solid-js/store"
-import { createEventBatch, processBatch } from "@/context/global-sync/event-batch"
+import { createEventBatch } from "@/context/global-sync/event-batch"
 import {
   INACTIVE_MESSAGES_PER_SESSION,
   capMessageWindow,
@@ -231,7 +231,9 @@ export function createSessionFeed(
     const pulled = eventBatch.pull()
     if (!pulled) return
     try {
-      batch(() => processBatch(pulled, (queued) => applyPayload(queued.payload), false))
+      batch(() => {
+        for (const event of pulled) applyPayload(event.payload)
+      })
     } finally {
       eventBatch.done()
     }

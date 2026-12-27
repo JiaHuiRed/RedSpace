@@ -2,7 +2,7 @@ import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { batch, onCleanup } from "solid-js"
 import { createStore, unwrap } from "solid-js/store"
 import { pathKey } from "@/utils/path-key"
-import { SSE_MAX_RETRY_ATTEMPTS } from "@/utils/sse-log"
+import { SSE_MAX_RETRY_ATTEMPTS } from "./session-event-source"
 import { readDraftValue, writeDraftValue } from "./draft-storage"
 import type { ModelSelection } from "./session-model"
 

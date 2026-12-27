@@ -1,4 +1,4 @@
-import { guiV2Locale, type GuiV2Locale } from "./strings"
+import { createTranslator } from "./strings"
 
 const en = {
   title: "Side Chat",
@@ -124,11 +124,7 @@ const zh: Record<Key, string> = {
   "error.failed": "未能完成回复。",
 }
 
-const dictionaries: Record<GuiV2Locale, Record<Key, string>> = { en, zh }
-
-export function sideChatT(key: Key) {
-  return dictionaries[guiV2Locale][key]
-}
+export const sideChatT = createTranslator({ en, zh })
 
 export function sideChatError(code?: string) {
   const key = `error.${code}`

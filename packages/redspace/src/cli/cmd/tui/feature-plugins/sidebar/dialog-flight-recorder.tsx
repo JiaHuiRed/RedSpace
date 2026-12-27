@@ -1,5 +1,6 @@
 import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
+import { createRecorderNumbers } from "@redcode-ai/core/util/flight-recorder-format"
 import type { FlightRecorderDiagnostics, FlightRecorderPage, FlightRecorderRow } from "@redcode-ai/sdk/v2"
 import type { TuiPluginApi } from "@redcode-ai/plugin/tui"
 import { useBindings } from "@tui/keymap"
@@ -48,9 +49,6 @@ const PREFIX_LABEL: Record<NonNullable<FlightRecorderRow["prefix"]>["system"], s
   rewrite: "重写",
 }
 
-const moneyCny = new Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY" })
-const moneyUsd = new Intl.NumberFormat("zh-CN", { style: "currency", currency: "USD" })
-
 export function flightRecorderSourceLabel(source: FlightRecorderSource): string {
   return source === "steps" ? "账单步骤（旧历史）" : "请求尝试（新记录）"
 }
@@ -79,21 +77,13 @@ export function prefixTransitionLabel(value: NonNullable<FlightRecorderRow["pref
 }
 
 // 未采集与 0 是两件事：缺失的字段显示「未采集」，明确的 0 就显示 0。
-export function formatRecordedNumber(value: number | undefined): string {
-  return value === undefined ? "未采集" : value.toLocaleString("zh-CN")
-}
+const recorded = createRecorderNumbers("zh-CN", "未采集", "")
+export const formatRecordedNumber = recorded.number
+export const formatRecordedDuration = recorded.duration
 
 export function formatRecordedCost(cost: number | undefined, currency: string | undefined): string {
-  if (cost === undefined) return "未采集"
-  if (currency === "CNY") return moneyCny.format(cost)
-  if (currency === "USD") return moneyUsd.format(cost)
-  const amount = cost.toLocaleString("zh-CN")
-  return currency ? `${amount} ${currency}` : `${amount}（币种未采集）`
-}
-
-export function formatRecordedDuration(ms: number | undefined): string {
-  if (ms === undefined) return "未采集"
-  return ms >= 1000 ? `${Math.round(ms / 100) / 10}s` : `${ms}ms`
+  if (currency === "CNY" || currency === "USD") return recorded.cost(cost, currency)
+  return recorded.cost(cost, undefined, currency ? ` ${currency}` : "（币种未采集）")
 }
 
 export function formatRecordedTime(time: number): string {

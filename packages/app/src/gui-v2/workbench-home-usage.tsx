@@ -2,6 +2,7 @@ import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
 import { cacheHitRate, projectCache } from "@redcode-ai/core/util/cache-rate"
 import { createSessionContextFormatter } from "@/components/session/session-context-format"
+import { compactTokens } from "@redcode-ai/core/util/session-format"
 import {
   calendarDays,
   heatLevel,
@@ -208,7 +209,7 @@ export function WorkbenchUsage(props: {
   }
 
   const number = (value: number | undefined) => formatter().number(value ?? 0)
-  const compact = (value: number | undefined) => formatter().compact(value ?? 0)
+  const compact = (value: number | undefined) => compactTokens(value ?? 0)
 
   const heat = createMemo(() => {
     const data = view()

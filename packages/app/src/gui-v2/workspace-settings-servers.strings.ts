@@ -2,8 +2,7 @@
  * SettingsServers 的独立文案：V2 外壳按需加载，不与 V1 的整份字典或全局 strings 混用。
  * 语言取自 strings.ts 导出的 guiV2Locale。
  */
-import type { GuiV2Locale } from "./strings"
-import { guiV2Locale } from "./strings"
+import { createTranslator } from "./strings"
 
 const en = {
   title: "Servers",
@@ -89,10 +88,4 @@ const zh: Record<SettingsServersKey, string> = {
   "error.unhealthy": "{server} 无法连接，已取消切换。",
 }
 
-const dictionaries: Record<GuiV2Locale, Record<SettingsServersKey, string>> = { en, zh }
-
-export function settingsServersT(key: SettingsServersKey, params?: Record<string, string | number>) {
-  const template = dictionaries[guiV2Locale][key]
-  if (!params) return template
-  return template.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? `{${name}}`))
-}
+export const settingsServersT = createTranslator({ en, zh })

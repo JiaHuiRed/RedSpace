@@ -3,6 +3,7 @@ import { toolReceipt } from "@redcode-ai/core/util/tool-receipt"
 import { SessionConfirm } from "./session-confirm"
 import { ImageDialog } from "./image-dialog"
 import { errorDetail } from "./session-error"
+import { formatElapsed } from "@redcode-ai/core/util/session-format"
 import { DOCUMENT_REFERENCE_MIME, documentReferenceKind } from "@redcode-ai/core/util/document-reference"
 import { CODEX_VIDEO_REFERENCE_MIME, isCodexVideoFile, isMediaReferenceMime, mediaReferenceKind } from "@redcode-ai/core/util/media-reference"
 import { readCommentPart } from "@/utils/comment-note"
@@ -311,11 +312,7 @@ function elapsed(start: number | undefined, end: number | undefined) {
   if (start === undefined || end === undefined) return
   const ms = end - start
   if (!Number.isFinite(ms) || ms < 0) return
-  if (ms < 1_000) return `${ms}ms`
-  if (ms < 60_000) return `${(ms / 1_000).toFixed(1)}s`
-  const minutes = Math.floor(ms / 60_000)
-  if (minutes < 60) return `${minutes}m ${Math.floor(ms / 1_000) % 60}s`
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+  return formatElapsed(ms)
 }
 
 function ReasoningFold(props: { part: ReasoningPart; streaming: boolean; timingNow?: () => number; view?: SessionViewState }) {

@@ -7,6 +7,7 @@ import { Hash } from "@redcode-ai/core/util/hash"
 import fs from "fs/promises"
 import path from "path"
 import { Effect, Fiber, Layer } from "effect"
+import { InstanceState } from "../../src/effect/instance-state"
 import { Snapshot } from "../../src/snapshot"
 import { disposeAllInstances, provideInstance, TestInstance, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
@@ -99,15 +100,14 @@ const withGitConfigGlobal = <A, E, R>(config: string, self: Effect.Effect<A, E, 
 it.instance(
   "skips tracking while the snapshot index is locked",
   Effect.gen(function* () {
-    const tmp = yield* bootstrap()
+    yield* bootstrap()
     const snapshot = yield* Snapshot.Service
     const before = yield* snapshot.track()
     expect(before).toBeTruthy()
-    const snapshotRoot = path.join(Global.Path.data, "snapshot")
-    const projects = yield* Effect.promise(() => fs.readdir(snapshotRoot))
-    const gitdir = path.join(snapshotRoot, projects[0]!, Hash.fast(tmp.path))
+    const ctx = yield* InstanceState.context
+    const gitdir = path.join(Global.Path.data, "snapshot", ctx.project.id, Hash.fast(ctx.worktree))
     const indexLock = path.join(gitdir, "index.lock")
-    yield* write(indexLock, "")
+    yield* Effect.promise(() => fs.writeFile(indexLock, "", { flag: "wx" }))
 
     const started = performance.now()
     expect(yield* snapshot.track()).toBeUndefined()

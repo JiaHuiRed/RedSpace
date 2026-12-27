@@ -5,6 +5,7 @@ let readBuffer = Buffer.alloc(0)
 let lastChange = null
 let initializeParams = null
 let diagnosticRequestCount = 0
+let pendingHover
 let registeredCapability = false
 const pendingClientRequests = new Map()
 let pullConfig = {
@@ -141,6 +142,18 @@ function handle(raw) {
 
   if (data.method === "textDocument/didOpen") {
     maybeRegister("didOpen")
+    return
+  }
+
+  if (data.method === "textDocument/hover" && process.argv.includes("--hold-hover")) {
+    pendingHover = data.id
+    process.stderr.write("hover")
+    return
+  }
+  if (data.method === "workspace/symbol" && pendingHover !== undefined) {
+    sendResponse(pendingHover, { contents: "still connected" })
+    pendingHover = undefined
+    sendResponse(data.id, [])
     return
   }
 

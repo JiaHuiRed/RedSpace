@@ -1,8 +1,7 @@
 /*
  * 首页「最近图片」条的独立文案，语言取自 strings.ts 的 guiV2Locale。
  */
-import type { GuiV2Locale } from "./strings"
-import { guiV2Locale } from "./strings"
+import { createTranslator } from "./strings"
 
 const en = {
   title: "Recent images",
@@ -28,8 +27,4 @@ const zh: Record<WorkbenchHomeImagesKey, string> = {
   retry: "重试",
 }
 
-const dictionaries: Record<GuiV2Locale, Record<WorkbenchHomeImagesKey, string>> = { en, zh }
-
-export function workbenchHomeImagesT(key: WorkbenchHomeImagesKey) {
-  return dictionaries[guiV2Locale][key]
-}
+export const workbenchHomeImagesT = createTranslator({ en, zh })

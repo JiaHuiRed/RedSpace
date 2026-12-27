@@ -102,6 +102,13 @@ test("the flight recorder opens in the side pane from the rail and closes again"
   await expect(side.getByTestId("flight-recorder-global-model-input")).toBeVisible()
   await side.locator(".recorder-filters > summary").click()
   expect(errors).toEqual([])
+  // 右栏拿走近半宽度，首页不能继续按整个窗口的宽度排两栏。
+  const home = page.locator(".workbench-home")
+  const compose = home.locator(".workbench-home-compose")
+  const usage = home.locator(".workbench-home-usage")
+  await expect(compose.locator('[data-action="send-message"]')).toBeInViewport()
+  const area = (await compose.boundingBox())!
+  expect((await usage.boundingBox())!.y).toBeGreaterThanOrEqual(area.y + area.height)
   await captureVisual(page, info, "flight-pane.png")
 
   await page.locator('[data-action="close-side-pane"]').click()

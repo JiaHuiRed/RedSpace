@@ -9,7 +9,6 @@ import {
   readerCumulativeUsage,
   readerContextView,
   readerQuotaPeak,
-  readerQuotaWindows,
   readerTurnCache,
   readerTurnCacheHit,
   readerTurnCost,
@@ -289,7 +288,7 @@ test("cumulative usage comes from the session ledger and reports unknown subagen
   expect(missing.cache).toBeUndefined()
 })
 
-test("quota helpers pick the peak window and expose real window rows", () => {
+test("quota peak ignores missing usage without losing a reported zero", () => {
   const quota = {
     providerID: "provider-x",
     planType: "Plus",
@@ -297,8 +296,10 @@ test("quota helpers pick the peak window and expose real window rows", () => {
     primary: { usedPercent: 10, windowMinutes: 300, resetAfterSeconds: 0, resetAt: 0 },
     secondary: { usedPercent: 72, windowMinutes: 10080, resetAfterSeconds: 0, resetAt: 0 },
   }
-  expect(readerQuotaPeak([quota as never])).toBe(72)
-  expect(readerQuotaWindows(quota as never).map((row) => row.key)).toEqual(["primary", "secondary"])
+  expect(readerQuotaPeak([quota])).toBe(72)
+  const missing = { ...quota, primary: { ...quota.primary, usedPercent: "NaN" as const }, secondary: undefined }
+  expect(readerQuotaPeak([missing])).toBeUndefined()
+  expect(readerQuotaPeak([{ ...missing, monthly: { ...quota.primary, windowMinutes: 0, usedPercent: 0 } }])).toBe(0)
 })
 
 test("cache reads distinguish missing, explicit zero, legacy, write-only and uneven partial input", () => {

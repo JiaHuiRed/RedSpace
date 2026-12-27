@@ -22,7 +22,7 @@
   box-shadow: none;
 }
 
-@container gui-v2-split (min-width: 901px) {
+@container code-home (width > 820px) {
   .workbench-home-usage-panel:not([data-collapsed]) {
     /* Keep the desktop card's own proportions when other home content grows. */
     min-block-size: 360px;

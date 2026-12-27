@@ -1,7 +1,7 @@
 import { copyText } from "@redcode-ai/ui/clipboard"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from "solid-js"
 import { Identifier } from "@/utils/id"
-import { projectT, projectWindow } from "./project-panel.strings"
+import { projectT } from "./project-panel.strings"
 import { ReviewCommentEditor, ReviewCommentList, reviewLocation } from "./review-comment-list"
 import type { ReviewAnchor, ReviewComment, ReviewDraft, ReviewSource } from "./review-comments"
 import { indexReviewLines, PAGE_LINES, type CodeLine, type ReviewSide } from "./review-lines"
@@ -199,7 +199,7 @@ export function ReviewCode(props: {
     const line = row[side]
     if (line === undefined) return <span class="gui-v2-review-gutter" aria-hidden="true" />
     const label =
-      projectT("review.line").replace("{line}", String(line)) +
+      projectT("review.line", { line }) +
       (diff() ? ` · ${projectT(side === "deletions" ? "review.before" : "review.after")}` : "")
     return (
       <button
@@ -228,7 +228,11 @@ export function ReviewCode(props: {
       <Show when={shape().pages > 1}>
         <div class="gui-v2-project-diffnav" data-slot="diff-window">
           <span class="gui-v2-project-diffrange">
-            {projectWindow(page() * PAGE_LINES + 1, page() * PAGE_LINES + rows().length, shape().lines)}
+            {projectT("changes.window", {
+              start: page() * PAGE_LINES + 1,
+              end: page() * PAGE_LINES + rows().length,
+              total: shape().lines,
+            })}
           </span>
           <span class="gui-v2-project-diffpager">
             <button type="button" data-action="project-panel-diff-first" disabled={!page()} onClick={() => goToPage(0)}>

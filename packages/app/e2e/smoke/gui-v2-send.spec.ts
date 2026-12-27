@@ -5,9 +5,9 @@ import { fixture, pageMessages } from "./session-timeline.fixture"
 
 test.use({ trace: "off" })
 
-test("the actual sparkle slider is mounted only while open and commits the model's real effort on send", async ({
-  page,
-}) => {
+test("the actual sparkle slider is mounted only while open and commits the model's real effort on send", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1486, height: 900 })
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
   const id = fixture.sourceID
   const api = (path: string) => (url: URL) =>
     url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") && url.pathname === path
@@ -40,7 +40,7 @@ test("the actual sparkle slider is mounted only while open and commits the model
           providerID: "local",
           capturedAt: 1,
           planType: "pro",
-          primary: { usedPercent: 12, windowMinutes: 300, resetAfterSeconds: 0, resetAt: 0 },
+          primary: { usedPercent: 12, windowMinutes: 10080, resetAfterSeconds: 0, resetAt: 0 },
         },
       ],
     }),
@@ -54,12 +54,17 @@ test("the actual sparkle slider is mounted only while open and commits the model
   const slider = page.locator('[data-slot="effort-slider-v2"]')
   const thumb = page.locator('[data-slot="effort-slider-v2-thumb"]')
   await expect(slider).toHaveCount(0)
+  const panel = page.locator('[data-slot="capsules-panel"]')
+  await panel.locator("summary").filter({ hasText: "套餐额度" }).click()
+  await expect(panel.locator(".reader-quota-window span:first-child")).toHaveText(["7 天额度"])
   // 悬停即读真实供应商额度；点开同一弹层仍能看到这份快照（触屏路径）。
   await page.locator('[data-action="choose-model"]').hover()
   await expect(page.locator(".gui-v2-model-quota-hint [data-slot=model-quota]")).toBeVisible()
-  await expect(page.locator(".gui-v2-model-quota-hint [data-slot=model-quota]")).toContainText("12%")
+  await expect(page.locator(".gui-v2-model-quota-hint .gui-v2-model-quota-row")).toHaveText(["7 天额度已用 12% · 剩余 88%"])
+  if (process.env.REDCODE_E2E_CAPTURE_CONTEXT === "1")
+    await page.screenshot({ path: info.outputPath("weekly-quota.png"), animations: "disabled" })
   await page.locator('[data-action="choose-model"]').click()
-  await expect(page.locator(".gui-v2-mep-popover [data-slot=model-quota]")).toContainText("12%")
+  await expect(page.locator(".gui-v2-mep-popover .gui-v2-model-quota-row")).toHaveText(["7 天额度已用 12% · 剩余 88%"])
   await expect(thumb).toBeVisible()
   await thumb.focus()
   await page.keyboard.press("End")

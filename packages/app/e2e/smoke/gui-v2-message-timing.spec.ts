@@ -95,7 +95,7 @@ test("message and thinking clocks tick independently and retain recorded duratio
   current = { ...assistant, finish: "stop", time: { ...assistant.time, completed: now + 6_200 } }
   await emit("message.updated", { info: current })
   await expect(message).toHaveText("耗时 21.2s")
-  await expect(page.locator('[data-slot="turn-duration"]')).toHaveText("23s")
+  await expect(page.locator('[data-slot="turn-duration"]')).toHaveText("23.2s")
   busy = false
   await emit("session.status", { sessionID, status: { type: "idle" } })
   await expect(page.getByText("正在运行", { exact: true })).toHaveCount(0)

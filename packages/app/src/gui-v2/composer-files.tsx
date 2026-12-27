@@ -769,7 +769,7 @@ export function ComposerFileTray(props: { files: ReturnType<typeof createCompose
         <Show when={more() > 0}>
           <button type="button" class="gui-v2-button" data-action="toggle-attachments" aria-expanded={expanded()}
             onClick={() => setExpanded(!expanded())}>
-            {expanded() ? t("compose.hide") : t("compose.moreFiles").replace("{count}", String(more()))}
+            {expanded() ? t("compose.hide") : t("compose.moreFiles", { count: more() })}
           </button>
         </Show>
       </Show>

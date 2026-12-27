@@ -167,6 +167,7 @@ export const layer = Layer.effect(
 
         const ctx = yield* InstanceState.context
         const list = yield* skill.available(agent, ctx.directory)
+        const projectRoot = ctx.project.vcs === "git" ? ctx.worktree : ctx.directory
         // The tool and the system section must describe the same snapshot, even
         // if the first tool call creates or removes files matching a skill's paths.
         const skills = [
@@ -174,9 +175,9 @@ export const layer = Layer.effect(
           "Load a skill the user requests or whose workflow the task requires. A keyword match alone is insufficient.",
           // the agents seem to ingest the information about skills a bit better if we present a more verbose
           // version of them here and a less verbose version in tool description, rather than vice versa.
-          Skill.fmt(list, { verbose: true, projectRoot: ctx.project.vcs === "git" ? ctx.worktree : ctx.directory }),
+          Skill.fmt(list, { verbose: true, projectRoot }),
         ].join("\n")
-        return { skills, skillNames: Skill.fmt(list, { verbose: false, namesOnly: true }) }
+        return { skills, skillNames: Skill.fmt(list, { verbose: false, namesOnly: true, projectRoot }) }
       }),
     })
   }),

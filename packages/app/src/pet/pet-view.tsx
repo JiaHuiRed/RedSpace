@@ -83,7 +83,7 @@ export type PetViewProps = {
 }
 
 /**
- * 261118 Red 纯表现层：赤的姿态/台词/交互，不读 settings 或 server-sync。
+ * 纯表现层：赤的姿态/台词/交互，不读设置或会话数据。
  * 内联兜底由 PetLayer 喂会话快照，桌面原生窗由主进程快照重建 display。
  */
 export function PetView(props: PetViewProps) {

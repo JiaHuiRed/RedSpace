@@ -1,5 +1,6 @@
 .gui-v2-main[data-home][data-workspace="code"] .gui-v2-content {
   max-width: 1440px;
+  container: code-home / inline-size;
 }
 .gui-v2-main[data-home][data-workspace="code"]:not([data-wallpaper]) {
   background: var(--v2-home-base);
@@ -16,6 +17,7 @@
 .workbench-home-compose {
   grid-area: compose;
   min-width: 0;
+  container-type: inline-size;
 }
 .workbench-home-hero {
   isolation: isolate;
@@ -26,7 +28,7 @@
   justify-content: center;
   align-items: flex-start;
   min-height: clamp(196px, 21vh, 240px);
-  padding: clamp(24px, 3vw, 52px);
+  padding: clamp(24px, 5.5cqi, 52px);
   border: 1px solid #47313b;
   border-radius: var(--v2-radius-panel);
   background:
@@ -54,7 +56,7 @@
 }
 .workbench-home-hero .workbench-wordmark {
   --wordmark-tracking: 0.09em;
-  font-size: calc(clamp(30px, 3.6vw, 69px) * var(--gui-v2-font-scale, 1));
+  font-size: calc(clamp(24px, 6.8cqi, 69px) * var(--gui-v2-font-scale, 1));
   line-height: 1;
 }
 .workbench-home-hero h1 {
@@ -63,7 +65,7 @@
   text-wrap: pretty;
   color: #f4dedc;
   font-family: Georgia, "Songti SC", "Noto Serif CJK SC", "Yu Mincho", serif;
-  font-size: calc(clamp(17px, 1.45vw, 23px) * var(--gui-v2-font-scale, 1));
+  font-size: calc(clamp(17px, 2.5cqi, 23px) * var(--gui-v2-font-scale, 1));
   font-weight: 500;
   letter-spacing: 0.02em;
 }
@@ -508,21 +510,18 @@
     padding-block: clamp(24px, 4dvh, 42px) clamp(32px, 11dvh, 100px);
   }
 }
-@container gui-v2-split (max-width: 900px) {
+@container code-home (max-width: 820px) {
   .workbench-home {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "compose" "usage";
     gap: 22px;
   }
 }
-@container gui-v2-split (max-width: 630px) {
+@container code-home (max-width: 560px) {
   .workbench-home-hero {
     min-height: 155px;
     padding: 19px;
     border-radius: var(--v2-radius-panel);
-  }
-  .workbench-home-hero .workbench-wordmark {
-    font-size: calc(clamp(24px, 6cqi, 34px) * var(--gui-v2-font-scale, 1));
   }
   .workbench-home-hero::after {
     inset-inline: 69% 3%;

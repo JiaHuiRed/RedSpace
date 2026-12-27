@@ -1,16 +1,22 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import path from "path"
 import { Effect, Fiber, Layer } from "effect"
+import * as TestClock from "effect/testing/TestClock"
 import { disposeInstance } from "@/effect/instance-registry"
 import { spawn } from "@/lsp/launch"
 import { LSP } from "@/lsp/lsp"
 import * as LSPServer from "@/lsp/server"
 import { Process } from "@/util/process"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
-import { provideTmpdirInstance } from "../fixture/fixture"
-import { awaitWithTimeout, testEffect } from "../lib/effect"
+import { provideTmpdirInstance, TestInstance } from "../fixture/fixture"
+import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
 
 const it = testEffect(Layer.mergeAll(LSP.defaultLayer, CrossSpawnSpawner.defaultLayer))
+const fakeServer = path.join(__dirname, "../fixture/lsp/fake-lsp-server.js")
+const typescriptProject = {
+  config: { lsp: { eslint: { disabled: true }, oxlint: { disabled: true }, biome: { disabled: true } } },
+  files: { "index.ts": "export const x = 1" },
+} as const
 
 describe("LSP service lifecycle", () => {
   let spawnSpy: ReturnType<typeof spyOn>
@@ -36,7 +42,7 @@ describe("LSP service lifecycle", () => {
               process.execPath,
               phase === "initialize"
                 ? ["-e", 'process.stdin.once("data", () => process.stderr.write("init")); setInterval(() => {}, 1000)']
-                : [path.join(__dirname, "../fixture/lsp/fake-lsp-server.js")],
+                : [fakeServer],
             )
             yield* Effect.addFinalizer(() => Effect.promise(() => Process.stop(child)))
             const started = Promise.withResolvers<void>()
@@ -78,6 +84,74 @@ describe("LSP service lifecycle", () => {
       ),
     )
   }
+
+  it.instance(
+    "TypeScript borrows span active RPCs; observations and sync-only edits never start an idle server",
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        const file = path.join(directory, "index.ts")
+        const lsp = yield* LSP.Service
+        const children: ReturnType<typeof spawn>[] = []
+        const pending = Promise.withResolvers<void>()
+        spawnSpy.mockImplementation(async () => {
+          const child = spawn(process.execPath, [fakeServer, "--hold-hover"])
+          child.stderr.once("data", () => pending.resolve())
+          children.push(child)
+          return { process: child }
+        })
+        yield* lsp.touchFile(file, "sync")
+        expect(yield* lsp.hasClients(file)).toBe(true)
+        expect(children).toHaveLength(0)
+        yield* Effect.all([lsp.touchFile(file), lsp.touchFile(file)], { concurrency: "unbounded" })
+        expect(children).toHaveLength(1)
+        yield* TestClock.adjust("119 seconds")
+        const hover = yield* Effect.forkScoped(lsp.hover({ file, line: 0, character: 0 }))
+        yield* Effect.promise(() => pending.promise)
+        yield* TestClock.adjust("3 minutes")
+        expect(yield* lsp.status()).toHaveLength(1)
+        yield* lsp.workspaceSymbol("release hover")
+        expect(yield* Fiber.join(hover)).toEqual([{ contents: "still connected" }])
+        yield* TestClock.adjust("119 seconds")
+        expect(yield* lsp.runtimeStats).toMatchObject({ connected: 1 })
+        expect(yield* lsp.status()).toHaveLength(1)
+        expect(yield* lsp.diagnostics()).toEqual({})
+        yield* TestClock.adjust("1 second")
+        yield* Effect.promise(() => children[0].exited)
+        expect(yield* lsp.status()).toEqual([])
+        expect(yield* lsp.runtimeStats).toEqual({ connected: 0, starting: 0, broken: 0 })
+        yield* lsp.touchFile(file, "sync")
+        yield* lsp.workspaceSymbol("no cold start")
+        expect(children).toHaveLength(1)
+        yield* lsp.references({ file, line: 0, character: 0 })
+        expect(children).toHaveLength(2)
+        expect(yield* lsp.status()).toHaveLength(1)
+      }).pipe(Effect.provide(TestClock.layer()), (check) => awaitWithTimeout(check, "idle lifecycle stalled", "10 seconds")),
+    typescriptProject,
+  )
+
+  it.instance(
+    "a crashed TypeScript process leaves no stale connection and the next request restarts it",
+    () =>
+      Effect.gen(function* () {
+        const file = path.join((yield* TestInstance).directory, "index.ts")
+        const lsp = yield* LSP.Service
+        const first = spawn(process.execPath, [fakeServer])
+        spawnSpy.mockResolvedValueOnce({ process: first })
+        spawnSpy.mockImplementation(async () => ({ process: spawn(process.execPath, [fakeServer]) }))
+        yield* lsp.touchFile(file)
+        expect(yield* lsp.status()).toHaveLength(1)
+        yield* Effect.promise(() => Process.stop(first))
+        yield* pollWithTimeout(
+          lsp.status().pipe(Effect.map((rows) => rows.length === 0 ? true : undefined)),
+          "disconnected server is still listed",
+        )
+        yield* lsp.touchFile(file)
+        expect(spawnSpy).toHaveBeenCalledTimes(2)
+        expect(yield* lsp.status()).toHaveLength(1)
+      }),
+    typescriptProject,
+  )
 
   it.live("runtimeStats observes broken servers without retrying the launch", () =>
     provideTmpdirInstance(

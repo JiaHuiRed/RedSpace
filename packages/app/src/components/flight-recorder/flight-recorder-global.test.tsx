@@ -4,7 +4,6 @@ import type { FlightRecorderRow } from "@redcode-ai/sdk/v2/client"
 import {
   FlightRecorderGlobalPanel,
   flightRecorderGlobalHitRate,
-  flightRecorderGlobalLowest,
   flightRecorderGlobalWindow,
   type FlightRecorderGlobalFilters,
   type FlightRecorderGlobalLoadRows,
@@ -18,7 +17,7 @@ import {
   type FlightRecorderGlobalRequestSummary,
   type FlightRecorderGlobalRowsInput,
 } from "./flight-recorder-global"
-import type { FlightRecorderTranslate } from "@/components/flight-recorder/flight-recorder-ui"
+import { createFlightRecorderFormat, flightRecorderLowest, FlightRecorderPanel, type FlightRecorderTranslate } from "./flight-recorder-ui"
 import { dict as en } from "@/i18n/en"
 import { dict as zh } from "@/i18n/zh"
 import * as flightRecorderGlobalModule from "./flight-recorder-global"
@@ -255,6 +254,63 @@ function mount(options: {
     },
   }
 }
+
+test("recorder distinguishes small original costs, zero and missing samples", async () => {
+  const format = createFlightRecorderFormat("en-US")
+  expect(format.cost(undefined, "USD")).toBe("—")
+  expect(format.cost(0, "USD")).toBe("$0.00")
+  expect(format.cost(0.0000001, "USD")).toBe("$0.0000001")
+  expect(format.cost(0.00001, "credits")).toBe("0.00001 credits")
+  expect(format.cost(0.001, undefined, "unknown")).toBe("0.001 unknown")
+  const harness = mount({
+    summary: () => summary({
+      steps: steps({ cost: [{ currency: "USD", booked: 0, estimated: 0, samples: 0, missing: 2 }] }),
+    }),
+    rows: () => ({
+      items: [row({ cost: 0.001, currency: "USD", durationMs: 1236, cacheRead: 0 })],
+      scanned: 1,
+      truncated: false,
+    }),
+  })
+  try {
+    await flush()
+    const text = harness.container.querySelector('[data-testid="flight-recorder-global-row"]')?.textContent
+    expect(text).toContain("$0.001")
+    expect(text).toContain("1.24 s")
+    expect(text).toContain("0%")
+    expect(harness.container.querySelector('[data-testid="flight-recorder-global-steps-cost"]')?.textContent)
+      .toBe("USD booked — estimated — missing 2")
+  } finally {
+    harness.dispose()
+  }
+})
+
+test("session rows retain their summary tag and reveal the same original cost in details", async () => {
+  const container = document.createElement("div")
+  document.body.append(container)
+  const item = row({ outcome: "booked", summary: true, cost: 0.001, currency: "USD", durationMs: 1236 })
+  const dispose = render(() => (
+    <FlightRecorderPanel
+      sessionID={() => item.sessionID}
+      loadPage={async () => ({ items: [item] })}
+      locale={() => "en-US"}
+      t={translate(en)}
+    />
+  ), container)
+  try {
+    await flush()
+    const selector = '[data-testid="flight-recorder-row"] button'
+    const text = container.querySelector(selector)?.textContent
+    expect(text).toContain(en["context.flightRecorder.summaryTag"])
+    expect(text).toContain("$0.001")
+    expect(text).toContain("1.24 s")
+    click(container, selector)
+    expect(container.querySelector('[data-testid="flight-recorder-detail"]')?.textContent).toContain("$0.001")
+  } finally {
+    dispose()
+    container.remove()
+  }
+})
 
 test("global panel loads once when mounted and never polls", async () => {
   const harness = mount()
@@ -790,8 +846,8 @@ test("lowest ignores rows without a usable ratio", () => {
   const bad = row({ id: "bad", cacheRead: 200, input: 100 })
   const zero = row({ id: "zero", cacheRead: 0, input: 100 })
   const high = row({ id: "high", cacheRead: 90, input: 100 })
-  expect(flightRecorderGlobalLowest([bad, high, zero])?.row.id).toBe("zero")
-  expect(flightRecorderGlobalLowest([bad])).toBeUndefined()
+  expect(flightRecorderLowest([bad, high, zero])?.row.id).toBe("zero")
+  expect(flightRecorderLowest([bad])).toBeUndefined()
 })
 
 test("empty first page with next still offers continue scanning", async () => {

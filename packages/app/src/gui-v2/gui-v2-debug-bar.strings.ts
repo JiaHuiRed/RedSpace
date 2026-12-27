@@ -2,8 +2,7 @@
  * GuiV2DebugBar 的独立文案：V2 外壳按需加载，不与 V1 的整份字典或全局 strings 混用。
  * 语言取自 strings.ts 导出的 guiV2Locale。
  */
-import type { GuiV2Locale } from "./strings"
-import { guiV2Locale } from "./strings"
+import { createTranslator } from "./strings"
 
 const en = {
   ariaLabel: "Development performance diagnostics",
@@ -66,10 +65,4 @@ const zh: Record<DebugBarKey, string> = {
   "area.settings": "设置",
 }
 
-const dictionaries: Record<GuiV2Locale, Record<DebugBarKey, string>> = { en, zh }
-
-export function debugBarT(key: DebugBarKey, params?: Record<string, string | number>) {
-  const template = dictionaries[guiV2Locale][key]
-  if (!params) return template
-  return template.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? `{${name}}`))
-}
+export const debugBarT = createTranslator({ en, zh })

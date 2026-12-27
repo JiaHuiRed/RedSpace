@@ -83,15 +83,19 @@
 
 .gui-v2-model-quota-row {
   display: flex;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
+  gap: 0 10px;
   margin: 0;
   font-size: var(--v2-type-secondary);
   color: var(--v2-text-text-muted);
 }
 
 .gui-v2-model-quota-row b {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
   color: var(--v2-text-text-base);
   font-weight: 600;
 }

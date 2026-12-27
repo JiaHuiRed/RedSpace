@@ -12,7 +12,7 @@
 
 ## 现状：能复用什么，缺什么
 
-1. GUI 的 `PetLayer` 按当前会话/目录组合事件与状态快照，再经桌面桥发送展示快照；GUI 的 `pet-store` 是 renderer 内存单例，不是跨进程共享状态（`packages/app/src/pet/pet-layer.tsx`、`packages/app/src/pet/pet-store.ts`、`packages/app/src/context/server-sync.tsx`）。目前快照是 `{ kind, outfit, behavior }`：`outfit` 可能由 provider ID 推导，`behavior` 是偏好对象，并不都是单个标量；不传 session ID、工具详情和聊天正文（`packages/app/src/pet/desktop-pet.ts`）。
+1. GUI 的 `PetLayer` 按当前会话/目录组合事件与状态快照，再经桌面桥发送展示快照。V2 使用阅读器快照和工作台共享事件流（`packages/app/src/pet/pet-layer.tsx`、`packages/app/src/gui-v2/workspace-pet.ts`），不依赖 V1 的全局同步层。渲染进程内存不是跨进程共享状态，桌面桥不传工具详情和聊天正文。
 2. 工作树中的 `packages/desktop/src/main/pet-window.ts` 创建透明、置顶、不占任务栏的 Windows 窗，位置与多屏几何在 `pet-geometry.ts`。但当前 `updateDesktopPet` 要求 GUI `BrowserWindow` 作为 owner；owner 真正销毁时赤也会销毁。主窗隐藏或最小化不等于进程已经退出。
 3. **默认本地 TUI 没有对外监听的 HTTP 端口。** `packages/redspace/src/cli/cmd/tui/thread.ts` 默认使用 `redcode.internal` 加 Worker fetch 和事件桥；`worker.ts` 内部调用 `Server.Default().app.fetch()`。显式网络选项才会启动监听。另一路 `attach.ts` 连接已有服务，可能是远端。不能假设桌宠宿主能直接连一个本地 SSE，也不能将 attach 的认证凭据交给桌宠。
 4. TUI 当前会话是客户端路由，不是服务端自动知道的“活跃窗口”：`packages/redspace/src/cli/cmd/tui/context/route.tsx` 中路由可能为 home、session 或 plugin；项目/目录随 TUI 切换。会话 ID 单独使用不足以区分不同连接、目录和客户端。

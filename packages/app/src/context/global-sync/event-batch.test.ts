@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { Event } from "@redcode-ai/sdk/v2/client"
-import { createEventBatch, processBatch, type QueuedEvent } from "./event-batch"
+import { createEventBatch } from "./event-batch"
 
 // 261011 Red B1-b: 审计文档 §3.2 的合并矩阵。payload 用最小字段构造，只覆盖
 // 文本 Part 的快照/增量语义。
@@ -17,10 +17,7 @@ const delta = (partID: string, text: string) =>
   }) as unknown as Event
 
 const drain = (batch: ReturnType<typeof createEventBatch>) => {
-  const pulled = batch.pull()
-  const emitted: QueuedEvent[] = []
-  if (!pulled) return emitted
-  processBatch(pulled, (event) => emitted.push(event), false)
+  const emitted = batch.pull()?.slice() ?? []
   batch.done()
   return emitted
 }

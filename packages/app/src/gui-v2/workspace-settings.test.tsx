@@ -8,6 +8,7 @@ import { workspaceSettingsActions } from "./workspace-settings-state"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
 import { ModelsSection, ProvidersSection } from "./workspace-settings-providers"
 import { WorkspaceSettings } from "./workspace-settings"
+import { t } from "./strings"
 
 // Focused headless tests for the settings island: the foot is always rendered,
 // the dialog opens on demand, the V1 preference keys are read (not replaced),
@@ -190,6 +191,19 @@ async function openSection(section: string) {
   window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: { section } }))
   await Promise.resolve()
 }
+
+test("a failed global config disables command creation but not local shortcuts", async () => {
+  const client = fakeClient()
+  client.global.config.get = async () => {
+    throw new Error("offline")
+  }
+  mountIsland(client)
+  await openSection("appearance")
+  document.querySelector<HTMLButtonElement>('[data-section="keys"]')!.click()
+  await waitFor(() => document.body.textContent.includes(t("settings.keys.commands.unavailable")))
+  expect(document.querySelector<HTMLButtonElement>('[data-action="command-add"]')!.disabled).toBe(true)
+  expect(document.querySelector<HTMLButtonElement>('[data-action="shortcut-record"]')!.disabled).toBe(false)
+})
 
 test("appearance font controls read the store and write the font settings", async () => {
   mountIsland()

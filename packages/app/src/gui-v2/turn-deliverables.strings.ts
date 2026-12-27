@@ -1,8 +1,7 @@
 /*
  * 轮次工件卡片的独立文案；语言取自 strings.ts 导出的 guiV2Locale。
  */
-import type { GuiV2Locale } from "./strings"
-import { guiV2Locale } from "./strings"
+import { createTranslator } from "./strings"
 
 const en = {
   title: "Made this turn",
@@ -50,10 +49,4 @@ const zh: Record<TurnDeliverablesKey, string> = {
   "kind.file": "文件",
 }
 
-const dictionaries: Record<GuiV2Locale, Record<TurnDeliverablesKey, string>> = { en, zh }
-
-export function turnDeliverablesT(key: TurnDeliverablesKey, params?: Record<string, string | number>) {
-  const template = dictionaries[guiV2Locale][key]
-  if (!params) return template
-  return template.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? `{${name}}`))
-}
+export const turnDeliverablesT = createTranslator({ en, zh })

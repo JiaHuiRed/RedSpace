@@ -718,6 +718,7 @@
 
 .reader-quota-window {
   flex-wrap: wrap;
+  overflow-wrap: anywhere;
   row-gap: 0;
   font-variant-numeric: tabular-nums;
 }

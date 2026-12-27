@@ -27,7 +27,7 @@ async function openFolder(directory: string) {
   await navigator.clipboard.writeText(directory)
 }
 
-export function CompanionCard(props: { client: OpencodeClient; entry: WorkspaceEntry; onOpenChat?: () => void }) {
+export function CompanionCard(props: { client: OpencodeClient; entry: WorkspaceEntry }) {
   const [details, { refetch }] = createResource(
     () => props.client,
     async (client) => {
@@ -77,7 +77,6 @@ export function CompanionCard(props: { client: OpencodeClient; entry: WorkspaceE
           ready() ?? (await props.client.companion.get({ id: props.entry.id }, { throwOnError: true })).data
         await openFolder(getDirectory(detail?.paths.soul))
       }}
-      onOpenChat={props.onOpenChat}
     />
   )
 }
@@ -108,7 +107,6 @@ function SoulCard(props: {
   loadFailed?: boolean
   onRetry?: () => void
   onOpen: () => Promise<void>
-  onOpenChat?: () => void
 }) {
   const settings = useSettings()
   let avatarInput: HTMLInputElement | undefined
@@ -228,21 +226,6 @@ function SoulCard(props: {
         <span class="gui-v2-companion-card-intro">{props.intro}</span>
       </button>
 
-      <Show when={props.onOpenChat}>
-        {(open) => (
-          <button
-            type="button"
-            class="gui-v2-companion-card-chat"
-            data-action="open-companion-chat"
-            aria-label={t("companion.openChat")}
-            data-v2-tooltip={t("companion.openChat")}
-            onClick={() => open()()}
-          >
-            {t("companion.openChat")}
-          </button>
-        )}
-      </Show>
-
       <Show when={props.loadFailed}>
         <p class="gui-v2-companion-card-error" role="alert">
           {t("settings.soulCard.detailsFailed")}
@@ -265,21 +248,5 @@ function SoulCard(props: {
         )}
       </Show>
     </article>
-  )
-}
-
-export function CompanionGrid(props: {
-  client: OpencodeClient
-  items: WorkspaceEntry[]
-  onOpen: (entry: WorkspaceEntry) => void
-}) {
-  return (
-    <ul class="gui-v2-companion-grid" data-slot="companion-grid">
-      {props.items.map((entry) => (
-        <li data-entry-id={entry.id}>
-          <CompanionCard client={props.client} entry={entry} onOpenChat={() => props.onOpen(entry)} />
-        </li>
-      ))}
-    </ul>
   )
 }

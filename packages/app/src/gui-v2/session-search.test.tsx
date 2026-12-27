@@ -312,7 +312,7 @@ test("a failed new search drops stale hits; a failed page keeps hits and can ret
 
     more(view.root)!.click()
     expect(hitButtons(view.root)[0]!.disabled).toBe(true)
-    calls[3]!.reject(new Error("page failed"))
+    calls[3]!.reject({ name: "APIError", data: { message: "page failed" } })
     await waitFor(
       () => view.root.querySelector('[data-slot="search-error"]')?.textContent?.includes("page failed") ?? false,
       "page error",

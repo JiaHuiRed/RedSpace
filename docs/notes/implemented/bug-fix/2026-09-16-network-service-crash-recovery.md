@@ -23,8 +23,7 @@ GUI 反复出现「会话跑着跑着白屏」「从别的会话切回来白屏�
 - `main/index.ts` 的 `child-process-gone` 里识别 `serviceName === "network.mojom.NetworkService"`，向所有窗口 `send("network-service-restart")`（该监听此前只写一行日志）。
 - `main/ipc.ts` 新增 `sendNetworkServiceRestart()`，与既有 `sendDeepLinks`/`sendMenuCommand` 同形。
 - preload 新增 `onNetworkServiceRestart(cb)`，与既有 `onMenuCommand` 同形（`types.ts` 同步声明）。
-- desktop renderer 把通知计成递增计数，以 `networkServiceRestart` 暴露到 `Platform`，与既有 `webviewZoom: Accessor<number>` 同形。
-- app 的 `global-sdk.tsx` 监听该计数变化后 `attempt?.abort()` 立刻拆掉旧事件流——abort 走既有重连路径（与 `visibilitychange` 那条超时兜底同一机制），重连成功后的 `server.connected` 再触发既有会话补拉。
+- desktop renderer 在 `renderer/v2.tsx` 把通知计成 `networkGeneration` 传给工作台。V2 的 `gui-v2/session-event-source.ts` 负责替换旧连接，`gui-v2/session-feed.ts` 依代次作废在途旧读并补拉。
 
 不动桌面端启动/生命周期，不新增面板或 UI。
 
