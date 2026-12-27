@@ -65,9 +65,8 @@ Goal 是这次清点里「后端整套在跑、前端一个字都没有」最极
 - 新端点 `GET /session/:sessionID/goal` → `Goal`。
 - TUI：新增 `feature-plugins/sidebar/goal.tsx`；sync store 增 `goal` 字段、接 `goal.updated`
   事件、会话全量同步时一并拉取；插件 API 增 `state.session.goal(sessionID)`。
-- GUI：Plan 面板顶部新增目标块；global-sync 的 State 增 `goal`、event-reducer 接
-  `goal.updated`、directory-sync 增 `session.goal()` 拉取（蹭 todo 的同一个触发点）。
-  `dropSessionCaches` 一并清理 `goal`，不留一处会随会话淘汰泄漏的键。
+- GUI：计划面板顶部展示目标。V2 的 `gui-v2/reader-insights-view.tsx` 随待办读取
+  `session.goal()`，从当前会话订阅接收 `goal.updated`，不再维护 V1 的目录级目标缓存。
 - 测试：`sidebar-goal.test.ts` 5 例（预算条定宽、端点、超预算钳制、预算为 0/负数不抛
   RangeError、负用量）；httpapi-exercise 新增 `session.goal` 场景（Goal 不在 AppLayer 里，
   种子路径单独补一层，不为测试改动生产接线）；`session-cache.test.ts` 补 goal 淘汰断言。

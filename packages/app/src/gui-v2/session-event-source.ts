@@ -1,12 +1,13 @@
 import type { Event, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { createEffect, on, onCleanup } from "solid-js"
 import { pathKey } from "@/utils/path-key"
-import { SSE_MAX_RETRY_ATTEMPTS } from "@/utils/sse-log"
 
+// SDK 默认无限重试，会挡住上层的断线提示、退避和补读。失败一次就交还给调用方。
+export const SSE_MAX_RETRY_ATTEMPTS = 1
 const STREAM_YIELD_MS = 8
 const RECONNECT_BASE_MS = 256
 const RECONNECT_MAX_MS = 2000
-// /global/event sends a frame every 10s. Match global-sdk's allowance for long sidecar stalls.
+// /global/event sends a frame every 10s. Allow for long sidecar stalls.
 const HEARTBEAT_TIMEOUT_MS = 90_000
 
 export type SessionEventSource = {

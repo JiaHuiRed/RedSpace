@@ -2,6 +2,12 @@
 
 状态: implemented
 
+## V2 现行入口（2026-12-27）
+
+V1 工作台退役后，旧布局、全局与目录同步、预取和缓存账本只在彼此之间互相引用。以 Web、移动端和 `packages/app` 的源码导出为入口，TypeScript 导入图和 Vite 实际装入的模块均不经过这条链。组外仅剩一份旧 reducer 测试，随旧实现一同退役。保留旧链不能恢复旧界面，也不能替 V2 验证重连。
+
+现在由 `gui-v2/session-event-source.ts` 管连接，`gui-v2/session-feed.ts` 管阅读窗口、补读和提交，`gui-v2/session-window-cache.ts` 管切页复用。`context/global-sync/event-batch.ts` 仍在处理实时事件，和 `context/session-changes.ts`、`context/message-window.ts` 一样由 V2 直接使用。旧链接解析和草稿导入各自独立，不依赖旧布局。下文记录 V1 当时的取舍，缓存上限不作为 V2 配置。
+
 ## 问题
 
 GUI 预取、前台同步和实际消息 Store 的生命周期不同：

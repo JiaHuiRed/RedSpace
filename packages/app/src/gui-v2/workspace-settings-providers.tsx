@@ -28,9 +28,7 @@ const ProviderConnectOverlay = lazy(() =>
 
 type LoadState = "idle" | "loading" | "ready" | "error"
 
-// Shared by the providers and models panes. Reads the same endpoints the V1
-// settings pages read through server-sync, but straight from the SDK client the
-// V2 shell already owns (no second event stream, no global store).
+// Both settings panes use the shell's SDK client, without a second event stream.
 function useProviderData(props: { client?: OpencodeClient }) {
   const [catalog, setCatalog] = createSignal<ProviderCatalog>()
   const [config, setConfig] = createSignal<RawConfig>()
