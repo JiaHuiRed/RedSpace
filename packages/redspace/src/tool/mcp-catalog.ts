@@ -3,6 +3,7 @@ import type { MessageV2 } from "@/session/message-v2"
 
 // Request-local. No client, cached permission or dispatch handle survives a request.
 type Entry = { id: string; fields: string; description: string; bytes: number; fixed: boolean }
+const costs = new WeakMap<JSONSchema7, Pick<Entry, "id" | "fields" | "bytes"> & { text: string }>()
 export class McpCatalog {
   private entries = new Map<string, Entry>()
   private hidden = new Set<string>()
@@ -12,16 +13,15 @@ export class McpCatalog {
   }
   add(id: string, description: string, schema: JSONSchema7, fixed = false) {
     if (!this.allowed(id)) return
-    const fields = Object.keys(schema.properties ?? {})
-      .join(" ")
-      .slice(0, 1024)
-    this.entries.set(id, {
+    const previous = Object.isFrozen(schema) ? costs.get(schema) : undefined
+    const metric = previous?.id === id && previous.text === description ? previous : {
       id,
-      description: description.slice(0, 2048),
-      fields,
-      fixed,
+      text: description,
+      fields: Object.keys(schema.properties ?? {}).join(" ").slice(0, 1024),
       bytes: Buffer.byteLength(JSON.stringify({ id, description, schema })),
-    })
+    }
+    if (Object.isFrozen(schema) && metric !== previous) costs.set(schema, metric)
+    this.entries.set(id, { id, description: description.slice(0, 2048), fields: metric.fields, fixed, bytes: metric.bytes })
   }
 
   // A small catalog already fits. Retain previously called tools plus stable browsing
@@ -87,11 +87,13 @@ export class McpCatalog {
       .sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1))
     const rows: string[] = []
     let left = 4096
-    for (const entry of found.slice(0, 12)) {
+    for (const entry of found) {
+      if (rows.length >= 12) break
       const gate = this.hidden.has(entry.id) ? " [enable by exact id]" : ""
       const row = `MCP ${entry.id}${gate} (${entry.fields.slice(0, 160)}): ${entry.description.replace(/\s+/g, " ").slice(0, 120)}`
-      left -= Buffer.byteLength(row) + 1
-      if (left < 0) break
+      const cost = Buffer.byteLength(row) + 1
+      if (cost > left) continue
+      left -= cost
       rows.push(row)
     }
     return rows

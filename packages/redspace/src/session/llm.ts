@@ -42,6 +42,7 @@ import { LLMAISDK } from "./llm/ai-sdk"
 import { LLMNativeRuntime } from "./llm/native-runtime"
 import { LLMRequestPrep } from "./llm/request"
 import { RequestEvidence } from "./request-evidence"
+import * as PromptSections from "./prompt-sections"
 import { FlightRecording } from "./flight-recording"
 import { ComputerPrivacy } from "./computer-privacy"
 
@@ -60,6 +61,7 @@ export function routedVia(headers: HeadersInit | undefined) {
 }
 
 export type StreamInput = {
+  readonly sections?: PromptSections.Sections
   user: MessageV2.User
   sessionID: string
   parentSessionID?: string
@@ -81,6 +83,39 @@ export type StreamInput = {
   // 响应头已到（上传完成、服务端开始应答）。processor 用它把 session_status 的 phase
   // 推给界面，让一分钟的「等待响应」能分辨卡在上传还是卡在等模型。
   onRequestPhase?: (phase: "uploading" | "awaiting") => void
+}
+
+// One per stream, restarted by actual outbound attempts (including retries).
+// Control events such as step-start do not prove that the provider sent data.
+export class AttemptClock {
+  private current?: { id: string; since: number; phase: "headers" | "first" | "stream" }
+  constructor(private readonly notify?: StreamInput["onRequestPhase"]) {}
+
+  hooks(flight?: RequestEvidence.ObserverHooks): RequestEvidence.ObserverHooks {
+    return {
+      ...flight,
+      started: (id, at) => {
+        this.current = { id, since: at, phase: "headers" }
+        flight?.started?.(id, at)
+        this.notify?.("uploading")
+      },
+      responded: (id, at) => {
+        if (this.current?.id !== id || this.current.phase !== "headers") return
+        this.current = { id, since: at, phase: "first" }
+        flight?.responded?.(id, at)
+        this.notify?.("awaiting")
+      },
+    }
+  }
+
+  content() {
+    if (this.current) this.current.phase = "stream"
+  }
+
+  waiting() {
+    if (!this.current || this.current.phase === "stream") return
+    return this.current
+  }
 }
 
 export type StreamRequest = StreamInput & {
@@ -170,7 +205,7 @@ const live: Layer.Layer<
     const llmClient = yield* LLMClient.Service
     const flags = yield* RuntimeFlags.Service
 
-    const run = Effect.fn("LLM.run")(function* (input: StreamRequest) {
+    const run = Effect.fn("LLM.run")(function* (input: StreamRequest & { clock: AttemptClock }) {
       const base = log
         .clone()
         .tag("providerID", input.model.providerID)
@@ -235,6 +270,16 @@ const live: Layer.Layer<
       // 261122 Red 第二批：桌面默认 WARN 级，上面两条 info 不落盘。本地准备（resolve+prep）
       // 超过慢阈值时用 warn 记一条，默认配置也能区分"本地管线慢"与"上游没响应"。
       const setupMs = Math.round(tPrepEnd - tResolveStart)
+      const assembly = {
+        resolveMs: Math.round(tResolveEnd - tResolveStart),
+        prepareMs: Math.round(tPrepEnd - tResolveEnd),
+        beforePluginBytes: prepared.beforePluginBytes,
+        afterPluginBytes: prepared.system.reduce((size, block) => size + Buffer.byteLength(block), 0),
+        baselineBytes: Buffer.byteLength(prepared.baseline),
+      }
+      const sections = input.messageID && input.sections
+        ? PromptSections.measure(input.sections, prepared.baseline, input.system, input.user.system, prepared.system)
+        : undefined
       if (setupMs >= SLOW_SETUP_MS) {
         l.warn("llm.setup.slow", {
           providerID: input.model.providerID,
@@ -372,6 +417,8 @@ const live: Layer.Layer<
       if (flags.experimentalNativeLlm) {
         const flight = input.messageID
           ? FlightRecording.create({
+              assembly,
+              sections,
               sessionID: SessionID.make(input.sessionID),
               messageID: MessageID.make(input.messageID),
               providerID: input.model.providerID,
@@ -389,7 +436,7 @@ const live: Layer.Layer<
             lastCompactionAt: input.lastCompactionAt,
           },
           evidenceLimits,
-          flight,
+          input.clock.hooks(flight),
         )
         const native = LLMNativeRuntime.stream({
           model: input.model,
@@ -445,6 +492,8 @@ const live: Layer.Layer<
       )
       const flight = input.messageID
         ? FlightRecording.create({
+            assembly,
+            sections,
             sessionID: SessionID.make(input.sessionID),
             messageID: MessageID.make(input.messageID),
             providerID: input.model.providerID,
@@ -462,19 +511,7 @@ const live: Layer.Layer<
           lastCompactionAt: input.lastCompactionAt,
         },
         evidenceLimits,
-        input.onRequestPhase
-          ? {
-              ...flight,
-              started(requestID: string, startedAt: number) {
-                flight?.started?.(requestID, startedAt)
-                input.onRequestPhase?.("uploading")
-              },
-              responded(requestID: string, respondedAt: number) {
-                flight?.responded?.(requestID, respondedAt)
-                input.onRequestPhase?.("awaiting")
-              },
-            }
-          : flight,
+        input.clock.hooks(flight),
       )
       // Default runtime path: AI SDK owns provider execution and tool dispatch;
       // LLMAISDK.toLLMEvents below normalizes fullStream parts for the processor.
@@ -492,6 +529,7 @@ const live: Layer.Layer<
           : input.toolChoice
       // 260803 Red DeepSeek 截断续写：max_tokens 撞顶（finish_reason=length）时，
       // withContinuation 会把已生成内容作为 assistant 前缀自动发起续写请求。
+      const adapter = LLMAISDK.adapterState()
       const streamOnce = (msgs: ModelMessage[]) =>
         streamText({
           onToolExecutionStart({ toolCall }) {
@@ -532,6 +570,7 @@ const live: Layer.Layer<
             // 261020 Red 参数解析失败：登记原因后改投哨兵工具名（不执行），由适配层翻译成
             // 「原工具名 + 参数原因 + 该怎么重发」，见 LLMAISDK.unparsedToolCallMessage。
             LLMAISDK.noteUnparsedToolCall(
+              adapter,
               failed.toolCall.toolCallId,
               failed.toolCall.toolName,
               failed.error.message,
@@ -597,6 +636,7 @@ const live: Layer.Layer<
         })
       return {
         type: "ai-sdk" as const,
+        adapter,
         result: withContinuation(streamOnce, messages, input.model),
         evidence: requestEvidence,
         flight,
@@ -617,15 +657,16 @@ const live: Layer.Layer<
               (ctrl) => Effect.sync(() => ctrl.abort()),
             )
 
-            const result = yield* run({ ...input, abort: ctrl.signal })
+            const clock = new AttemptClock(input.onRequestPhase)
+            const result = yield* run({ ...input, abort: ctrl.signal, clock })
 
-            const guardLimits = { toolInput: result.toolInputGuard }
+            const guardLimits = { toolInput: result.toolInputGuard, clock }
             if (result.type === "native")
               return conclude(guardFirstEvent(result.stream, ctrl, undefined, guardLimits), result.flight)
 
             // Adapter seam: both runtimes expose the same LLMEvent stream. Native
             // already returns one; AI SDK streams are converted here.
-            const state = LLMAISDK.adapterState()
+            const state = result.adapter
             // 260624 Red AI SDK 的 .response 等整个流完成才 resolve（不是 HTTP 头），
             // 之前 await 它会阻塞流式输出并在网络异常时导致 NoOutputGeneratedError。
             // 改为异步捕获，不阻塞 fullStream 消费；终结事件再等待这个 promise，避免元数据
@@ -719,8 +760,8 @@ const WATCHDOG_TICK = Duration.seconds(5)
 
 export class FirstEventTimeoutError extends Error {
   readonly _tag = "FirstEventTimeoutError"
-  constructor() {
-    super(`LLM 请求 ${FIRST_EVENT_TIMEOUT_MS / 1000} 秒内未收到首个响应事件（网络挂起或网关无响应），已中断`)
+  constructor(readonly phase: "headers" | "first" = "first", ms = FIRST_EVENT_TIMEOUT_MS) {
+    super(`LLM 请求 ${ms / 1000} 秒内未收到${phase === "headers" ? "响应头" : "首个响应事件"}，已中断`)
     this.name = "FirstEventTimeoutError"
   }
 }
@@ -764,7 +805,7 @@ export function guardFirstEvent<S, E>(
     idle: IDLE_EVENT_TIMEOUT,
     tick: WATCHDOG_TICK,
   },
-  options: { toolInput?: { idleMs: number; maxPendingCalls: number } } = {},
+  options: { clock?: AttemptClock; toolInput?: { idleMs: number; maxPendingCalls: number } } = {},
 ): Stream.Stream<S, E | FirstEventTimeoutError | StreamIdleTimeoutError | ToolInputGuardError> {
   return Stream.unwrap(
     Effect.gen(function* () {
@@ -894,9 +935,11 @@ export function guardFirstEvent<S, E>(
             // 重发、思考全丢——processor 外层的 reasoningStall.idleMs（timeoutOrElse →
             // promoteReasoning 收尾）永远轮不到，261020 的静默兜底成了死配置。让位后该
             // 场景由外层唯一裁决；本层保留 first 档与非思考 idle 档。
-            if (state.reasoningSeen && !state.produced) continue
-            const idle = Date.now() - state.last
-            const limit = Duration.toMillis(state.seen ? limits.idle : limits.first)
+            const wait = options.clock?.waiting()
+            if (!wait && state.reasoningSeen && !state.produced) continue
+            const streaming = !wait && state.seen
+            const idle = Date.now() - (wait?.since ?? state.last)
+            const limit = Duration.toMillis(streaming ? limits.idle : limits.first)
             if (idle < limit) continue
             ctrl.abort()
             // 260916 Red 诊断埋点：把"这个看门狗实例自己活了多久"与"最后事件距今多久"分开记。
@@ -910,12 +953,13 @@ export function guardFirstEvent<S, E>(
                 idleMs: idle,
                 streamAgeMs: Date.now() - state.start,
                 seen: state.seen,
+                phase: wait?.phase ?? (streaming ? "stream" : "first"),
                 pendingTools: state.pending.size,
               }),
             )
             yield* Deferred.fail(
               timeoutSignal,
-              state.seen ? new StreamIdleTimeoutError(idle) : new FirstEventTimeoutError(),
+              streaming ? new StreamIdleTimeoutError(idle) : new FirstEventTimeoutError(wait?.phase === "headers" ? "headers" : "first", limit),
             )
             return
           }
@@ -938,6 +982,9 @@ export function guardFirstEvent<S, E>(
               //   在说话，不能证明本地工具已经跑完——并行工具场景下正是它把慢工具的豁免放跑了。
               const e = event as { type?: string; id?: string; name?: string; text?: string }
               const type = e?.type ?? ""
+              if (type === "tool-call" || type === "tool-input-start" || type === "tool-input-delta" ||
+                  type === "reasoning-start" || type === "reasoning-delta" || type === "text-delta" ||
+                  type === "provider-error" || type === "finish") options.clock?.content()
               // 261021 Red 纯思考阶段标记：reasoning 见过、产出（正文/工具）未见过。
               if (type === "reasoning-start" || type === "reasoning-delta" || type === "reasoning-end")
                 state.reasoningSeen = true

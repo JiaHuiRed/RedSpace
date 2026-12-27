@@ -1,3 +1,4 @@
+import { jsonSchema, type JSONSchema7 } from "ai"
 import crypto from "crypto"
 import type { SessionID } from "./schema"
 import { Token } from "@/util/token"
@@ -103,18 +104,43 @@ function hash(json: string): string {
   return crypto.createHash("sha256").update(json).digest("hex").slice(0, 16)
 }
 
+// Only the private, immutable projection is eligible. Never cache Tool
+// objects, execution closures or the set of tools visible to a caller.
+const inputs = new WeakMap<JSONSchema7, ReturnType<typeof jsonSchema>>()
+type Row = { name: string; strict?: false; description: string; json: string; tokens: number }
+const rows = new WeakMap<object, { last?: Row }>()
+
+export function projectedInput(schema: JSONSchema7) {
+  const existing = inputs.get(schema)
+  if (existing) return existing
+  const input = Object.freeze(jsonSchema(schema))
+  inputs.set(schema, input)
+  rows.set(input, {})
+  return input
+}
+
+function declaration(name: string, def: unknown) {
+  const tool = def as { type?: string; strict?: boolean; inputSchema?: object; description?: unknown; execute?: unknown } | null
+  const entry = tool?.inputSchema && rows.get(tool.inputSchema)
+  // Preserve exact SDK property order. Any new field, flag, or custom
+  // serialization falls back to measuring the actual full declaration.
+  const order = entry && Object.keys(tool!).join(",")
+  const reusable = entry && tool?.type === "dynamic" && typeof tool.description === "string" &&
+    typeof tool.execute === "function" && !("toJSON" in tool.execute) && !("toJSON" in tool) &&
+    (order === "description,inputSchema,execute,type" || (order === "description,inputSchema,execute,type,strict" && tool.strict === false))
+  if (reusable && entry.last?.name === name && entry.last.description === tool.description && entry.last.strict === tool.strict) return entry.last
+  const json = JSON.stringify({ name, def })
+  const row = { name, json, tokens: Token.estimateReporting(json) }
+  if (reusable) entry.last = { ...row, strict: tool.strict as false | undefined, description: tool.description as string }
+  return row
+}
+
 export function capture(system: string[], tools: Record<string, unknown>) {
-  const definitions = Object.fromEntries(
-    Object.entries(tools).map(([name, def]) => [name, JSON.stringify({ name, def })]),
-  )
+  const definitions = Object.keys(tools).map((name) => declaration(name, tools[name]))
   // The prefix counts the full JSON array; the snapshot sums the separately rounded entries.
-  const json = `[${Object.keys(definitions)
-    .sort()
-    .map((name) => definitions[name])
-    .join(",")}]`
-  const toolCosts = Object.entries(definitions)
-    .map(([name, definition]) => ({ name, tokens: Token.estimateReporting(definition) }))
-    .sort((a, b) => b.tokens - a.tokens)
+  const toolCosts = definitions.map(({ name, tokens }) => ({ name, tokens })).sort((a, b) => b.tokens - a.tokens)
+  const json = "[" + definitions.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+    .map((row) => row.json).join(",") + "]"
   const shape: PrefixShape = {
     systemHash: hash(JSON.stringify(system)),
     toolsHash: hash(json),
@@ -122,7 +148,7 @@ export function capture(system: string[], tools: Record<string, unknown>) {
     toolCount: toolCosts.length,
   }
   systemSections.set(shape, system)
-  return { shape, toolCosts }
+  return { shape, toolCosts, budgetTokens: Token.estimate(json) }
 }
 
 const TOP_COSTS = 5

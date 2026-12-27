@@ -146,6 +146,7 @@ export type TxOrDb = Transaction | Client
 const ctx = LocalContext.create<{
   tx: TxOrDb
   effects: (() => void | Promise<void>)[]
+  beforeCommit?: Map<string, () => void>
 }>("database")
 
 export function use<T>(callback: (trx: TxOrDb) => T): T {
@@ -165,6 +166,17 @@ export function effect(fn: () => any | Promise<any>) {
   else bound()
 }
 
+// Synchronous maintenance is scoped to the actual outer transaction. A
+// failed task rolls it back together with its writes. Standalone uses execute
+// immediately. This is intentionally separate from post-commit notifications.
+export function beforeCommit(tx: TxOrDb, key: string, task: () => void) {
+  const current = ctx.get()
+  if (!current?.beforeCommit || current.tx !== tx) return task()
+  // Last registration runs last (global retention after all per-session trims).
+  current.beforeCommit.delete(key)
+  current.beforeCommit.set(key, task)
+}
+
 type NotPromise<T> = T extends Promise<any> ? never : T
 
 export function transaction<T>(
@@ -176,7 +188,12 @@ export function transaction<T>(
   const current = ctx.get()
   if (current) return callback(current.tx)
   const effects: (() => void | Promise<void>)[] = []
-  const txCallback = EffectBridge.bind((tx: TxOrDb) => ctx.provide({ tx, effects }, () => callback(tx)))
+  const beforeCommit = new Map<string, () => void>()
+  const txCallback = EffectBridge.bind((tx: TxOrDb) => ctx.provide({ tx, effects, beforeCommit }, () => {
+    const result = callback(tx)
+    for (const task of beforeCommit.values()) task()
+    return result
+  }))
   const result = Client().transaction(txCallback, { behavior: options?.behavior })
   for (const effect of effects) effect()
   return result as NotPromise<T>

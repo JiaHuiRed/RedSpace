@@ -80,3 +80,10 @@ test("projected JSON keeps pagination and full report, leaves errors and unknown
   expect(pagePreview("not JSON", "/a")).toBeUndefined()
   expect(pagePreview(JSON.stringify({ rows, nextCursor: 9e17 }), "/a")).toBeUndefined()
 })
+
+test("oversized top matches cannot hide the next usable result", () => {
+  const m = new McpCatalog(() => true)
+  for (let i = 0; i < 15; i++) m.add("needle_" + i + "_".repeat(4100), "", {})
+  m.add("usable", "needle", {})
+  expect(m.search("needle")).toEqual(["MCP usable (): needle"])
+})

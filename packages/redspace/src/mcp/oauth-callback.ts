@@ -105,10 +105,10 @@ function handleRequest(req: import("http").IncomingMessage, res: import("http").
   const error = url.searchParams.get("error")
   const errorDescription = url.searchParams.get("error_description")
 
-  log.info("received oauth callback", { hasCode: !!code, state, error })
+  log.info("received oauth callback", { hasCode: !!code, hasState: !!state, hasError: !!error })
 
   if (!state) {
-    log.error("oauth callback missing state parameter", { url: url.toString() })
+    log.error("oauth callback missing state parameter")
     respond(res, 400, HTML_ERROR("Missing required state parameter - potential CSRF attack"), ERROR_CSP)
     return
   }
@@ -117,7 +117,7 @@ function handleRequest(req: import("http").IncomingMessage, res: import("http").
   // 任意 state 拿到 200 并渲染页面——等于给外部可控的错误文本开了一个不需要授权流程
   // 在途的入口。现在无效 state 一律 400，错误文本只在真正 pending 时展示。
   if (!pendingAuths.has(state)) {
-    log.error("oauth callback with invalid state", { state, pendingStates: Array.from(pendingAuths.keys()) })
+    log.error("oauth callback with invalid state")
     respond(res, 400, HTML_ERROR("Invalid or expired state parameter - potential CSRF attack"), ERROR_CSP)
     return
   }

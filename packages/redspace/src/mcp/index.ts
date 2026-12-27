@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { bundledResources, profileName } from "@redcode-ai/core/profile"
 import * as WebQaPreview from "@/session/webqa-preview"
 import { dynamicTool, type Tool, jsonSchema, type JSONSchema7 } from "ai"
@@ -22,7 +23,6 @@ import { NamedError } from "@redcode-ai/core/util/error"
 import { InstallationVersion } from "@redcode-ai/core/installation/version"
 import { withTimeout } from "@/util/timeout"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
-import { Global } from "@redcode-ai/core/global"
 import * as path from "path"
 import * as fs from "fs"
 import { setTimeout as delay } from "node:timers/promises"
@@ -42,7 +42,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { createStdioClientTransport, LocalStdioClientTransport } from "./stdio"
-import { localCatalog } from "./catalog"
+import { localCatalog, remoteCatalog } from "./catalog"
 import { McpRetry } from "./retry"
 import { McpReconnectPolicy } from "./reconnect-policy"
 import { malformedMcpResponse, redactedMcpErrorMessage } from "./response-error"
@@ -54,12 +54,13 @@ const DEFAULT_TIMEOUT = 30_000
 type Catalog = { tools: MCPToolDef[]; instructions?: string }
 type CatalogLocation = { file: string; revision?: string }
 
-function catalogLocation(name: string, cfg: ConfigMCP.Info, directory: string): CatalogLocation {
+function catalogLocation(name: string, cfg: ConfigMCP.Info, directory: string): CatalogLocation | undefined {
   if (cfg.type === "local") return localCatalog(name, cfg, resolveMcpCwd(cfg.cwd, directory))
-  return { file: path.join(Global.Path.cache, "mcp-tools", `${sanitize(name)}.json`) }
+  return remoteCatalog(name, cfg, directory)
 }
 
-function writeMcpToolsCache(location: CatalogLocation, tools: MCPToolDef[], instructions?: string) {
+function writeMcpToolsCache(location: CatalogLocation | undefined, tools: MCPToolDef[], instructions?: string) {
+  if (!location) return
   try {
     fs.mkdirSync(path.dirname(location.file), { recursive: true })
     fs.writeFileSync(
@@ -81,7 +82,8 @@ function writeMcpToolsCache(location: CatalogLocation, tools: MCPToolDef[], inst
  * 随连接状态抖动，整个前缀缓存会被打掉——与 convertMcpToolCached 那句「description 必须
  * 字节级一致」是同一条约束。
  */
-function readCatalog(location: CatalogLocation): Catalog | undefined {
+function readCatalog(location: CatalogLocation | undefined): Catalog | undefined {
+  if (!location) return
   try {
     const raw = JSON.parse(fs.readFileSync(location.file, "utf-8"))
     if (location.revision === "missing" || raw?.revision !== location.revision) return
@@ -238,6 +240,22 @@ export const ToolsChanged = BusEvent.define(
   }),
 )
 
+// Transient numeric progress only. Never forward server-supplied prose.
+export const ToolProgress = BusEvent.define(
+  "mcp.tool.progress",
+  Schema.Struct({
+    sessionID: Schema.String,
+    messageID: Schema.String,
+    callID: Schema.String,
+    completed: Schema.Finite,
+    total: Schema.optional(Schema.Finite),
+    updatedAt: Schema.Finite,
+    cancellable: Schema.Boolean,
+  }),
+)
+
+type ProgressOptions = { abortSignal?: AbortSignal; reportProgress?: (completed: number, total?: number) => void }
+
 export const BrowserOpenFailed = BusEvent.define(
   "mcp.browser.open.failed",
   Schema.Struct({
@@ -294,7 +312,7 @@ export type Status = Schema.Schema.Type<typeof Status>
 
 // Store transports for OAuth servers to allow finishing auth
 type TransportWithAuth = StreamableHTTPClientTransport | SSEClientTransport
-const pendingOAuthTransports = new Map<string, TransportWithAuth>()
+const pendingOAuthTransports = new Map<string, { transport: TransportWithAuth; url: string; owner: string; attempt?: string }>()
 
 // Prompt cache types
 type PromptInfo = Awaited<ReturnType<MCPClient["listPrompts"]>>["prompts"][number]
@@ -379,7 +397,7 @@ function listTools(key: string, client: MCPClient, timeout: number) {
 
       log.warn("failed to validate MCP tool output schemas, retrying without output schema validation", {
         key,
-        error: malformedMcpResponse(key, error) ?? error,
+        kind: "schema",
       })
       return Effect.tryPromise({
         try: () =>
@@ -410,6 +428,15 @@ function listTools(key: string, client: MCPClient, timeout: number) {
 // docs/notes/implemented/bug-fix/2026-11-28-mcp-replay.md
 const localPreviewTransports = new WeakSet<object>()
 
+// This digest stays in memory. Manually enabling an otherwise identical
+// service may keep its binding, a changed origin/allowlist must not.
+function sourceKey(cfg: ConfigMCP.Info) {
+  const binding = cfg.type === "local"
+    ? [cfg.command, cfg.cwd, cfg.environment, cfg.disabledTools]
+    : [cfg.url, cfg.headers, cfg.oauth]
+  return createHash("sha256").update(JSON.stringify([cfg.type, cfg.tools, ...binding])).digest("hex")
+}
+
 function mcpToolExecute(
   mcpTool: MCPToolDef,
   serverName: string,
@@ -418,7 +445,9 @@ function mcpToolExecute(
   timeout: number | undefined,
   retryMode: McpRetry.Mode | undefined,
 ) {
-  return (args: unknown, toolOptions?: { abortSignal?: AbortSignal }) => {
+  const source = state.sources.get(serverName)
+  const authClient = state.oauthServers.has(serverName) ? state.clients[serverName] : undefined
+  return (args: unknown, toolOptions?: ProgressOptions) => {
     let replaySafe = false
     return McpRetry.run({
       mode: retryMode,
@@ -431,12 +460,19 @@ function mcpToolExecute(
         if (!client?.transport || state.invalid.get(serverName) === client) {
           throw new McpRetry.NotSentError(`MCP server "${serverName}" is not connected`)
         }
-        const hints = state.defs[serverName]?.find((tool) => tool.name === mcpTool.name)?.annotations
+        if (state.sources.get(serverName) !== source || (authClient && authClient !== client))
+          throw new Error("MCP service changed. Refresh the catalog before calling this tool.")
+        const current = state.defs[serverName]?.find((tool) => tool.name === mcpTool.name)
+        if (!current || (current !== mcpTool && JSON.stringify(current.inputSchema) !== JSON.stringify(mcpTool.inputSchema)))
+          throw new Error("MCP tool definition changed. Refresh the catalog before calling this tool.")
+        const hints = current.annotations
         const wasRetry = replaySafe
         replaySafe = hints?.readOnlyHint === true || hints?.idempotentHint === true
         if (wasRetry && !replaySafe) throw new Error("MCP tool no longer declares replay safety; call was not retried.")
         // 260603 Red 进度推送：实时记录 MCP 工具调用进度
-        let progressLog = ""
+        let lastProgress = -Infinity
+        let lastCount: number | undefined
+        let lastTotal: number | undefined
         const owner = serverName === "webqa" && localPreviewTransports.has(client.transport) &&
           (mcpTool.name === "webqa_interact" || mcpTool.name === "webqa_screenshot") ? WebQaPreview.current() : undefined
         const preview = owner?.live === false ? undefined : owner
@@ -460,12 +496,18 @@ function mcpToolExecute(
                 if (preview) WebQaPreview.accept(preview, progress.message)
                 return
               }
-              const msg =
-                progress.message ?? `progress ${progress.progress}${progress.total ? "/" + progress.total : ""}`
-              if (msg !== progressLog) {
-                progressLog = msg
-                log.info("MCP tool progress", { server: serverName, tool: mcpTool.name, ...progress })
-              }
+              if (state.clients[serverName] !== client || toolOptions?.abortSignal?.aborted) return
+              const completed = progress.progress
+              if (!Number.isFinite(completed) || completed < 0) return
+              const total = progress.total !== undefined && progress.total > 0 && Number.isFinite(progress.total)
+                ? progress.total : undefined
+              if (completed === lastCount && total === lastTotal) return
+              const now = performance.now()
+              if (now - lastProgress < 250 && (total === undefined || completed < total)) return
+              lastCount = completed
+              lastTotal = total
+              lastProgress = now
+              toolOptions?.reportProgress?.(completed, total)
             },
             resetTimeoutOnProgress: !preview,
             timeout,
@@ -495,11 +537,27 @@ function mcpToolExecute(
           attempt,
           phase: "tool_call",
           timeout,
-          error: error instanceof Error ? error.message : String(error),
+          kind: error instanceof McpError ? "protocol" : "transport",
         })
       },
     })
   }
+}
+
+const definitions = new WeakMap<Tool, MCPToolDef>()
+
+export function definitionOf(tool: Tool) {
+  return definitions.get(tool)
+}
+
+// Guarding execution creates a fresh SDK tool. Preserve the out-of-band
+// identities without putting a server name or definition on the wire.
+export function inheritToolBinding(source: Tool, target: Tool) {
+  const owner = toolOwners.get(source)
+  if (owner !== undefined) toolOwners.set(target, owner)
+  const definition = definitions.get(source)
+  if (definition) definitions.set(target, definition)
+  return target
 }
 
 function convertMcpTool(
@@ -520,11 +578,13 @@ function convertMcpTool(
     additionalProperties: false,
   }
 
-  return dynamicTool({
+  const result = dynamicTool({
     description: mcpTool.description ?? "",
     inputSchema: jsonSchema(schema),
     execute: mcpToolExecute(mcpTool, serverName, state, reconnectFn, timeout, retryMode),
   })
+  definitions.set(result, mcpTool)
+  return result
 }
 
 function abortReason(signal: AbortSignal) {
@@ -621,10 +681,10 @@ function convertMcpToolCached(
     additionalProperties: false,
   }
   const call = mcpToolExecute(mcpTool, serverName, state, reconnectFn, timeout, retryMode)
-  return dynamicTool({
+  const result = dynamicTool({
     description: mcpTool.description ?? "",
     inputSchema: jsonSchema(schema),
-    execute: async (args: unknown, toolOptions?: { abortSignal?: AbortSignal }) => {
+    execute: async (args: unknown, toolOptions?: ProgressOptions) => {
       const connected = await waitUntilConnected(toolOptions?.abortSignal)
       if (!connected && !(state.status[serverName]?.status === "failed" && state.invalid.has(serverName))) {
         throw new McpRetry.NotSentError(
@@ -634,12 +694,14 @@ function convertMcpToolCached(
       return call(args, toolOptions)
     },
   })
+  definitions.set(result, mcpTool)
+  return result
 }
 
 function defs(key: string, client: MCPClient, timeout?: number) {
   return listTools(key, client, timeout ?? DEFAULT_TIMEOUT).pipe(
     Effect.catch((err) => {
-      log.error("failed to get tools from client", { key, phase: "startup", error: malformedMcpResponse(key, err) ?? err })
+      log.error("failed to get tools from client", { key, phase: "startup", kind: err instanceof McpError ? "protocol" : "transport" })
       return Effect.succeed(undefined)
     }),
   )
@@ -661,7 +723,7 @@ function fetchFromClient<T extends { name: string }>(
       } else {
         log.error(`failed to get ${label}`, {
           clientName,
-          error: malformedMcpResponse(clientName, e)?.message ?? e.message,
+          kind: e instanceof McpError ? "protocol" : "transport",
         })
       }
       return e
@@ -695,7 +757,9 @@ interface AuthResult {
 // --- Effect Service ---
 
 interface State {
+  sources: Map<string, string>
   directory: string
+  oauthServers: Set<string>
   deferred: Map<string, Catalog>
   status: Record<string, Status>
   clients: Record<string, MCPClient>
@@ -798,6 +862,7 @@ export const layer = Layer.effect(
       mcp: ConfigMCP.Info & { type: "remote" },
     ) {
       const oauthDisabled = mcp.oauth === false
+      const owner = yield* InstanceState.directory
       const oauthConfig = typeof mcp.oauth === "object" ? mcp.oauth : undefined
       const url = remoteURL(key, mcp.url)
       if (!url) {
@@ -820,8 +885,8 @@ export const layer = Layer.effect(
             redirectUri: oauthConfig?.redirectUri,
           },
           {
-            onRedirect: async (url) => {
-              log.info("oauth redirect requested", { key, url: url.toString() })
+            onRedirect: async () => {
+              log.info("oauth redirect requested", { key })
             },
           },
           auth,
@@ -873,7 +938,8 @@ export const layer = Layer.effect(
                   })
                   .pipe(Effect.ignore, Effect.as(undefined))
               } else {
-                pendingOAuthTransports.set(key, transport)
+                if (!pendingOAuthTransports.get(key)?.attempt)
+                  pendingOAuthTransports.set(key, { transport, url: mcp.url, owner })
                 lastStatus = { status: "needs_auth" as const }
                 return bus
                   .publish(TuiEvent.ToastShow, {
@@ -889,7 +955,7 @@ export const layer = Layer.effect(
             log.debug("transport connection failed", {
               key,
               transport: name,
-              error: lastError.message,
+              kind: "transport",
             })
             lastStatus = { status: "failed" as const, error: lastError.message }
             return Effect.succeed(undefined)
@@ -977,13 +1043,10 @@ export const layer = Layer.effect(
         }
         transport.close = () => (closing ??= stop())
       }
-      // 261105 Red 证据链：stderr 逐 chunk 进日志的同时留有界缓冲，连接失败时脱敏截断
-      // 后拼进 status.error——此前用户只能看到 "Connection closed"，真正的报错只落在日志里。
-      // 261105 Red 审计 RC-015-02：普通日志不再落原始 stderr；按行补齐后拿到的已是脱敏
-      // 文本（跨 chunk 拆开的赋值会被整段遮住），原文只留在内存缓冲里。
+      // Keep bounded, redacted failure evidence for the status view only.
       const evidence = McpEvidence.createStderrEvidence()
       transport.stderr?.on("data", (chunk: Buffer) => {
-        for (const line of evidence.push(chunk.toString())) log.info(`mcp stderr: ${line}`, { key })
+        evidence.push(chunk.toString())
       })
 
       const connectTimeout = mcp.timeout ?? DEFAULT_TIMEOUT
@@ -998,11 +1061,10 @@ export const layer = Layer.effect(
           log.error("local mcp startup failed", {
             key,
             // 261105 Red 命令行参数可能带 --api-key/-H Authorization 凭据，日志里不能出现原值。
-            command: McpEvidence.redactCommand(mcp.command),
-            cwd,
+            argumentCount: Math.max(0, mcp.command.length - 1),
             phase: "startup",
             timeout: connectTimeout,
-            error: detailed,
+            kind: "local",
           })
           const status: Status = { status: "failed" as const, error: detailed }
           return Effect.succeed({ client: undefined, status })
@@ -1111,17 +1173,28 @@ export const layer = Layer.effect(
     function watch(s: State, name: string, client: MCPClient, bridge: EffectBridge.Shape, cfg: ConfigMCP.Info) {
       const location = catalogLocation(name, cfg, s.directory)
       writeMcpToolsCache(location, s.defs[name], s.instructions[name])
+      // One outstanding list per connection. A notification during the scan
+      // supersedes that result and schedules a single trailing read.
+      const live = () => !s.disposed && s.clients[name] === client && s.status[name]?.status === "connected"
+      let scanning = false
+      let dirty = false
       client.setNotificationHandler(ToolListChangedNotificationSchema, async () => {
-        log.info("tools list changed notification received", { server: name })
-        if (s.disposed || s.clients[name] !== client || s.status[name]?.status !== "connected") return
-
-        const listed = await bridge.promise(defs(name, client, cfg.timeout))
-        if (!listed) return
-        if (s.disposed || s.clients[name] !== client || s.status[name]?.status !== "connected") return
-
-        s.defs[name] = listed
-        writeMcpToolsCache(location, listed, s.instructions[name])
-        await bridge.promise(bus.publish(ToolsChanged, { server: name }).pipe(Effect.ignore))
+        if (!live()) return
+        dirty = true
+        if (scanning) return
+        scanning = true
+        try {
+          while (dirty && live()) {
+            dirty = false
+            const listed = await bridge.promise(defs(name, client, cfg.timeout))
+            if (!listed || dirty || !live()) continue
+            s.defs[name] = listed
+            writeMcpToolsCache(location, listed, s.instructions[name])
+            await bridge.promise(bus.publish(ToolsChanged, { server: name }).pipe(Effect.ignore))
+          }
+        } finally {
+          scanning = false
+        }
       })
     }
 
@@ -1131,7 +1204,9 @@ export const layer = Layer.effect(
         const bridge = yield* EffectBridge.make()
         const config = cfg.mcp ?? {}
         const s: State = {
+          sources: new Map(),
           directory: yield* InstanceState.directory,
+          oauthServers: new Set(),
           deferred: new Map(),
           status: {},
           clients: {},
@@ -1201,7 +1276,11 @@ export const layer = Layer.effect(
             s.disposed = true
             yield* Fiber.interrupt(connecting)
             yield* Effect.forEach(Object.keys(s.clients), (name) => closeClient(s, name), { concurrency: "unbounded" })
-            pendingOAuthTransports.clear()
+            for (const [name, flow] of pendingOAuthTransports) {
+              const server = config[name]
+              if (flow.owner === s.directory && server && isMcpConfigured(server) && server.type === "remote" && server.url === flow.url)
+                pendingOAuthTransports.delete(name)
+            }
           }),
         )
         yield* Fiber.join(connecting).pipe(
@@ -1234,9 +1313,9 @@ export const layer = Layer.effect(
                     timeout: 10_000,
                   }),
                 warn: (name, failures, error) =>
-                  log.warn("MCP health check failed", { name, failures, phase: "health", error }),
+                  log.warn("MCP health check failed", { name, failures, phase: "health" }),
                 unhealthy: (name, _client, error) => {
-                  log.error("MCP server unhealthy, marking disconnected", { name, phase: "health", error })
+                  log.error("MCP server unhealthy, marking disconnected", { name, phase: "health" })
                   s.status[name] = { status: "failed", error: `MCP health check failed: ${error}` }
                   return closeClient(s, name)
                 },
@@ -1268,6 +1347,10 @@ export const layer = Layer.effect(
             for (const [name, mcp] of Object.entries(newMcps)) {
               if (s.disposed) return
               if (!isMcpConfigured(mcp) || mcp.enabled === false) continue
+              if (s.clients[name] && s.sources.get(name) !== sourceKey(mcp)) {
+                s.status[name] = { status: "disabled" }
+                yield* closeClient(s, name)
+              }
               if (!s.clients[name]) {
                 // 261111 Red 热重载不能绕过懒启动：此前只查 clients 不存在就 spawn，而 deferred 的
                 // 服务器本来就没有 client，改一次配置会把所有「首次调用才连」的服务一起拉起。
@@ -1294,7 +1377,7 @@ export const layer = Layer.effect(
               } catch (error) {
                 // 261015 Red 配置变更没落地必须响：静默吞掉会让「改了 MCP 配置却毫无反应」变成查不出来的
                 // 问题（AGENTS.md：误配置要响）。watch 经 1s 防抖，一次变更只报一条。
-                log.warn("MCP config change failed to reconcile", { path: cfgPath, error })
+                log.warn("MCP config change failed to reconcile", { phase: "config" })
               }
             }, 1000)
           }
@@ -1320,6 +1403,7 @@ export const layer = Layer.effect(
       // Detach before waiting. A later reconnect owns its own client and status.
       const client = s.clients[name]
       delete s.clients[name]
+      s.sources.delete(name)
       s.deferred.delete(name)
       delete s.defs[name]
       delete s.instructions[name]
@@ -1350,9 +1434,12 @@ export const layer = Layer.effect(
       }
       s.status[name] = { status: "connected" }
       if (previous?.status === "failed") {
-        log.info("mcp reconnected after failure", { key: name, previousError: previous.error, phase: "startup" })
+        log.info("mcp reconnected after failure", { key: name, phase: "startup" })
       }
       s.clients[name] = client
+      s.sources.set(name, sourceKey(cfg))
+      if (cfg.type === "remote" && (cfg.oauth !== false || Object.keys(cfg.headers ?? {}).length)) s.oauthServers.add(name)
+      else s.oauthServers.delete(name)
       s.invalid.delete(name)
       s.defs[name] = listed
       const rawReconnect = client.getInstructions()?.trim()
@@ -1421,6 +1508,8 @@ export const layer = Layer.effect(
       }
       const pending = Deferred.makeUnsafe<void>()
       s.creating.set(name, pending)
+      if (mcp.type === "remote" && mcp.oauth !== false) s.oauthServers.add(name)
+      else s.oauthServers.delete(name)
       s.cancelled.delete(name)
       // 261203 Karina 逐服务器计时：connectAll 的 1.5s 宽限超时后只打 pending 名单，
       // 分不清「差 100ms 就好」和「卡到预算上限」。见 docs/notes 里 MCP 启动宽限的取证。
@@ -1568,6 +1657,7 @@ export const layer = Layer.effect(
             const mcpConfig = config[clientName]
             const entry = mcpConfig && isMcpConfigured(mcpConfig) ? mcpConfig : undefined
 
+            if (entry && sourceKey(entry) !== s.sources.get(clientName)) return
             const listed = s.defs[clientName]
             if (!listed) {
               log.warn("missing cached tools for connected server", { clientName })
@@ -1610,6 +1700,7 @@ export const layer = Layer.effect(
         const snapshot = s.deferred.get(serverName) ?? readCatalog(catalogLocation(serverName, cfgEntry, s.directory))
         const cached = snapshot?.tools
         if (!cached || cached.length === 0) continue
+        s.sources.set(serverName, sourceKey(cfgEntry))
 
         log.info("using cached tools for MCP server", { serverName, toolCount: cached.length })
         const entry = cfgEntry
@@ -1667,6 +1758,7 @@ export const layer = Layer.effect(
       for (const [serverName, cfgEntry] of Object.entries(config)) {
         if (!isMcpConfigured(cfgEntry) || cfgEntry.enabled === false) continue
         if (s.status[serverName]?.status === "disabled") continue
+        if (s.clients[serverName] && s.sources.get(serverName) !== sourceKey(cfgEntry)) continue
         const text = s.instructions[serverName] ??
           (s.deferred.get(serverName) ?? readCatalog(catalogLocation(serverName, cfgEntry, s.directory)))?.instructions
         if (text) out.push({ server: serverName, text })
@@ -1756,7 +1848,6 @@ export const layer = Layer.effect(
       clientName: string,
       fn: (client: MCPClient, timeout?: number) => Promise<A>,
       label: string,
-      meta?: Record<string, unknown>,
     ) {
       const s = yield* InstanceState.get(state)
       const client = s.clients[clientName]
@@ -1777,8 +1868,7 @@ export const layer = Layer.effect(
           const cause = malformedMcpResponse(clientName, error) ?? error
           log.error(`failed to ${label}`, {
             clientName,
-            ...meta,
-            error: cause instanceof Error ? cause.message : String(cause),
+            kind: cause instanceof McpError ? "protocol" : "transport",
           })
           return cause
         },
@@ -1794,7 +1884,6 @@ export const layer = Layer.effect(
         clientName,
         (client, timeout) => client.getPrompt({ name, arguments: args }, { timeout }),
         "getPrompt",
-        { promptName: name },
       )
     })
 
@@ -1803,7 +1892,6 @@ export const layer = Layer.effect(
         clientName,
         (client, timeout) => client.readResource({ uri: resourceUri }, { timeout }),
         "readResource",
-        { resourceUri },
       )
     })
 
@@ -1813,6 +1901,8 @@ export const layer = Layer.effect(
       if (!mcpConfig || !isMcpConfigured(mcpConfig)) return undefined
       return mcpConfig
     })
+
+    const immediateLogins = new WeakMap<MCPClient, { source: string; provider: McpOAuthProvider }>()
 
     const startAuth = Effect.fn("MCP.startAuth")(function* (mcpName: string) {
       const mcpConfig = yield* getMcpConfig(mcpName)
@@ -1836,7 +1926,8 @@ export const layer = Layer.effect(
       const oauthState = Array.from(crypto.getRandomValues(new Uint8Array(32)))
         .map((b) => b.toString(16).padStart(2, "0"))
         .join("")
-      yield* auth.updateOAuthState(mcpName, oauthState)
+      const owner = yield* InstanceState.directory
+      yield* auth.updateOAuthState(mcpName, oauthState, mcpConfig.url)
       let capturedUrl: URL | undefined
       const authProvider = new McpOAuthProvider(
         mcpName,
@@ -1853,6 +1944,7 @@ export const layer = Layer.effect(
           },
         },
         auth,
+        oauthState,
       )
 
       const transport = new StreamableHTTPClientTransport(url, { authProvider })
@@ -1862,14 +1954,21 @@ export const layer = Layer.effect(
           const client = new Client({ name: "redcode", version: InstallationVersion })
           return client
             .connect(transport, { timeout: mcpConfig.timeout ?? DEFAULT_TIMEOUT })
-            .then(() => ({ authorizationUrl: "", oauthState, client }) satisfies AuthResult)
+            .then(() => {
+              immediateLogins.set(client, { source: sourceKey(mcpConfig), provider: authProvider })
+              return { authorizationUrl: "", oauthState, client } satisfies AuthResult
+            })
         },
         catch: (error) => error,
       }).pipe(
         Effect.catch((error) => {
           if (error instanceof UnauthorizedError && capturedUrl) {
-            pendingOAuthTransports.set(mcpName, transport)
-            return Effect.succeed({ authorizationUrl: capturedUrl.toString(), oauthState } satisfies AuthResult)
+            const authorizationUrl = capturedUrl.toString()
+            return Effect.gen(function* () {
+              if ((yield* auth.getOAuthState(mcpName)) !== oauthState) throw new Error("OAuth attempt expired")
+              pendingOAuthTransports.set(mcpName, { transport, url: mcpConfig.url, owner, attempt: oauthState })
+              return { authorizationUrl, oauthState } satisfies AuthResult
+            })
           }
           return Effect.die(malformedMcpResponse(mcpName, error) ?? error)
         }),
@@ -1893,11 +1992,19 @@ export const layer = Layer.effect(
         }
 
         const s = yield* InstanceState.get(state)
-        yield* auth.clearOAuthState(mcpName)
-        return yield* storeClient(s, mcpName, client, listed, mcpConfig)
+        const login = immediateLogins.get(client)
+        immediateLogins.delete(client)
+        const current = yield* getMcpConfig(mcpName)
+        if (!login || current?.type !== "remote" || login.source !== sourceKey(current) ||
+            !(yield* auth.finishAttempt(mcpName, current.url, result.oauthState))) {
+          yield* releaseClient(client)
+          return { status: "failed", error: "MCP login changed" } as Status
+        }
+        login.provider.completeAttempt(result.oauthState)
+        return yield* storeClient(s, mcpName, client, listed, current)
       }
 
-      log.info("opening browser for oauth", { mcpName, url: result.authorizationUrl, state: result.oauthState })
+      log.info("opening browser for oauth", { mcpName })
 
       const callbackPromise = McpOAuthCallback.waitForCallback(result.oauthState, mcpName)
 
@@ -1927,41 +2034,54 @@ export const layer = Layer.effect(
 
       const storedState = yield* auth.getOAuthState(mcpName)
       if (storedState !== result.oauthState) {
-        yield* auth.clearOAuthState(mcpName)
+        // A newer login owns the current state and verifier.
         throw new Error("OAuth state mismatch - potential CSRF attack")
       }
-      yield* auth.clearOAuthState(mcpName)
-      return yield* finishAuth(mcpName, code)
+      return yield* finishAuth(mcpName, code, result.oauthState)
     })
 
-    const finishAuth = Effect.fn("MCP.finishAuth")(function* (mcpName: string, authorizationCode: string) {
-      const transport = pendingOAuthTransports.get(mcpName)
-      if (!transport) throw new Error(`No pending OAuth flow for MCP server: ${mcpName}`)
+    const finishAuth = Effect.fn("MCP.finishAuth")(function* (mcpName: string, authorizationCode: string, attempt?: string) {
+      const target = yield* getMcpConfig(mcpName)
+      const flow = pendingOAuthTransports.get(mcpName)
+      const owner = yield* InstanceState.directory
+      if (!flow || owner !== flow.owner || (attempt && attempt !== flow.attempt) || target?.type !== "remote" || target.oauth === false || target.url !== flow.url) throw new Error(`No pending OAuth flow for MCP server: ${mcpName}`)
 
       const result = yield* Effect.tryPromise({
-        try: () => transport.finishAuth(authorizationCode).then(() => true as const),
+        try: () => flow.transport.finishAuth(authorizationCode).then(() => true as const),
         catch: (error) => {
           const cause = malformedMcpResponse(mcpName, error) ?? error
-          log.error("failed to finish oauth", { mcpName, error: cause })
+          log.error("failed to finish oauth", { mcpName })
           return cause
         },
       }).pipe(Effect.option)
 
-      if (Option.isNone(result)) {
+      if (Option.isNone(result) || pendingOAuthTransports.get(mcpName) !== flow) {
         return { status: "failed", error: "OAuth completion failed" } as Status
       }
 
-      yield* auth.clearCodeVerifier(mcpName)
       pendingOAuthTransports.delete(mcpName)
+      if (flow.attempt && !(yield* auth.finishAttempt(mcpName, flow.url, flow.attempt)))
+        return { status: "failed", error: "MCP login changed" } as Status
 
       const mcpConfig = yield* getMcpConfig(mcpName)
-      if (!mcpConfig) return { status: "failed", error: "MCP config not found after auth" } as Status
+      if (mcpConfig?.type !== "remote" || mcpConfig.url !== flow.url || mcpConfig.oauth === false) return { status: "failed", error: "MCP target changed during auth" } as Status
 
       return yield* createAndStore(mcpName, mcpConfig)
     })
 
     const removeAuth = Effect.fn("MCP.removeAuth")(function* (mcpName: string) {
       yield* auth.remove(mcpName)
+      // Credentials are shared across instances. Dropping them must also
+      // release live bindings without bootstrapping any new MCP processes.
+      for (const active of yield* ScopedCache.values(state.cache)) {
+        if (!active.oauthServers.has(mcpName)) continue
+        if (!active.clients[mcpName] && !active.creating.has(mcpName)) continue
+        if (active.creating.has(mcpName)) active.cancelled.add(mcpName)
+        active.requests.delete(mcpName)
+        active.invalid.delete(mcpName)
+        active.status[mcpName] = { status: "needs_auth" }
+        yield* closeClient(active, mcpName)
+      }
       McpOAuthCallback.cancelPending(mcpName)
       pendingOAuthTransports.delete(mcpName)
       log.info("removed oauth credentials", { mcpName })
@@ -1974,14 +2094,20 @@ export const layer = Layer.effect(
     })
 
     const hasStoredTokens = Effect.fn("MCP.hasStoredTokens")(function* (mcpName: string) {
-      const entry = yield* auth.get(mcpName)
+      const target = yield* getMcpConfig(mcpName)
+      const entry = target?.type === "remote" && target.oauth !== false
+        ? yield* auth.getForUrl(mcpName, target.url)
+        : undefined
       return !!entry?.tokens
     })
 
     const getAuthStatus = Effect.fn("MCP.getAuthStatus")(function* (mcpName: string) {
-      const entry = yield* auth.get(mcpName)
+      const target = yield* getMcpConfig(mcpName)
+      const entry = target?.type === "remote" && target.oauth !== false
+        ? yield* auth.getForUrl(mcpName, target.url)
+        : undefined
       if (!entry?.tokens) return "not_authenticated" as AuthStatus
-      const expired = yield* auth.isTokenExpired(mcpName)
+      const expired = entry.tokens.expiresAt !== undefined && entry.tokens.expiresAt < Date.now() / 1000
       return (expired ? "expired" : "authenticated") as AuthStatus
     })
 

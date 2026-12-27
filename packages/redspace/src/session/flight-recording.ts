@@ -1,3 +1,4 @@
+import * as PromptSections from "./prompt-sections"
 import { Cause, Exit, Schema } from "effect"
 import type { LLMEvent } from "@redcode-ai/llm"
 import type { ModelID, ProviderID } from "@/provider/schema"
@@ -57,8 +58,28 @@ const Capture = Schema.Union([
   Schema.Struct({ status: Schema.Literal("unsupported"), reason: Schema.Literals(CaptureFailureReasons) }),
 ])
 
+const Assembly = Schema.Struct({
+  resolveMs: Schema.Int,
+  prepareMs: Schema.Int,
+  beforePluginBytes: Schema.Int,
+  afterPluginBytes: Schema.Int,
+  environmentBytes: metric,
+  instructionBytes: metric,
+  companionBytes: metric,
+  mcpBytes: metric,
+  skillBytes: metric,
+  soulBytes: metric,
+  baselineBytes: metric,
+  handoffBytes: metric,
+  dynamicTailBytes: metric,
+  userSystemBytes: metric,
+  firstChangedSection: Schema.optional(Schema.Literals(PromptSections.labels)),
+})
 export const Diagnostics = Schema.Struct({
   version: Schema.Literal(1),
+  assembly: Schema.optional(Assembly),
+  responseHeadersMs: metric,
+  firstContentMs: metric,
   runtime: Schema.Literals(["ai-sdk", "native"]),
   capture: Schema.optional(Capture),
   instructions: Schema.optional(
@@ -105,6 +126,7 @@ type SectionObservation = Extract<CaptureObservation, { status: "captured" }>["s
 type UsageEvent = Extract<EventObservation, { type: "usage" }>
 
 type Attempt = {
+  readonly firstChangedSection?: PromptSections.Label
   readonly requestID: string
   readonly started: number
   readonly writer: ReturnType<typeof Writer.insert>
@@ -113,6 +135,7 @@ type Attempt = {
   // firstEventAt - responded 才是「等上游首 token」。不参与结算，只为把慢拆开。
   respondedAt?: number
   firstEventAt?: number
+  firstContentAt?: number
   // 261126 Red AI SDK 只认同 ID 的原始 vendor usage；native 用共享 LLMEvent 的归一化值。
   raw?: ProviderUsageObservation
   usage?: UsageEvent
@@ -128,6 +151,8 @@ export type Recorder = Required<ObserverHooks> & {
 }
 
 export type CreateInput = {
+  readonly sections?: ReturnType<typeof PromptSections.measure>
+  readonly assembly?: typeof Assembly.Type
   readonly sessionID: SessionID
   readonly messageID: MessageID
   readonly providerID: ProviderID
@@ -284,6 +309,15 @@ export function create(input: CreateInput): Recorder {
         : {}),
       diagnostics: {
         ...baseDiagnostics,
+        ...(input.assembly && { assembly: {
+          ...input.assembly,
+          ...input.sections?.bytes,
+          ...(attempt.firstChangedSection && { firstChangedSection: attempt.firstChangedSection }),
+        } }),
+        ...(attempt.respondedAt !== undefined && (end === undefined || attempt.respondedAt <= end)
+          ? { responseHeadersMs: Math.round(attempt.respondedAt - attempt.started) } : {}),
+        ...(attempt.firstContentAt !== undefined && (end === undefined || attempt.firstContentAt <= end)
+          ? { firstContentMs: Math.round(attempt.firstContentAt - attempt.started) } : {}),
         capture,
         instructions: attribution?.instructions && { source: "provider", ...attribution.instructions },
         unattributedInputTokens: attribution?.unattributedInputTokens,
@@ -314,6 +348,7 @@ export function create(input: CreateInput): Recorder {
       if (current && !current.settled) settle(current, supersededOutcome(current))
       current = {
         requestID,
+        firstChangedSection: input.sections?.sent(JSON.stringify([input.providerID, input.modelID, input.runtime])),
         started,
         writer: enqueue(requestID, startedAt),
         error: false,
@@ -337,6 +372,7 @@ export function create(input: CreateInput): Recorder {
       const attempt = current
       if (!attempt || attempt.settled) return
       attempt.firstEventAt ??= performance.now()
+      if (event.type === "text-delta" && event.text.length) attempt.firstContentAt ??= performance.now()
       if (event.type === "provider-error") {
         attempt.error = true
         return

@@ -24,7 +24,7 @@ export const ModelQuotaPanel: Component<{
         {(row) => (
           <p class="gui-v2-model-quota-row">
             <span>{row.label}</span>
-            <b>{sessionModelT("quota.used", { percent: row.used, rest: row.remaining })}</b>
+            <b>{sessionModelT("quota.used", { percent: row.usedText, rest: row.remainingText })}</b>
           </p>
         )}
       </For>

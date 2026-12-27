@@ -22,3 +22,14 @@ export function localCatalog(name: string, cfg: ConfigMCP.Local, cwd: string) {
     return { file, revision: "missing" }
   }
 }
+
+// The remote config has no authenticated account identifier. Never reuse
+// another principal's tool schemas or server instructions while offline.
+export function remoteCatalog(name: string, cfg: ConfigMCP.Remote, directory: string) {
+  if (cfg.oauth !== false || Object.keys(cfg.headers ?? {}).length) return
+  const url = URL.parse(cfg.url)
+  if (!url || !["http:", "https:"].includes(url.protocol) || url.search || url.username || url.password) return
+  const identity = JSON.stringify([name, url.href, path.resolve(directory), cfg.tools ?? null])
+  const key = createHash("sha256").update(identity).digest("hex")
+  return { file: path.join(Global.Path.cache, "mcp-tools", "remote", key + ".json"), revision: "anonymous-v1" }
+}

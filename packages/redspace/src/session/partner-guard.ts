@@ -1,3 +1,4 @@
+import { splitDraft } from "./partner-handoff"
 import { EffectFlock } from "@redcode-ai/core/util/effect-flock"
 import { eq } from "drizzle-orm"
 import { Effect } from "effect"
@@ -127,6 +128,14 @@ function validate(entry: File, old: string, text: string, limit: number, restore
   const bytes = Buffer.byteLength(text)
   const size = Buffer.byteLength(old)
   const name = entry.target.soul ? "self" : "project"
+  if (!entry.target.soul) {
+    const current = splitDraft(old)
+    const next = splitDraft(text)
+    if (current && current.protectedText !== next?.protectedText)
+      throw fail("Preserve the user's opening and the ## 技术交接 boundary")
+    if (!current && next && old.trim() && !restore)
+      throw fail("Ask the user to mark the boundary in the existing project draft")
+  }
   if (bytes > limit) throw fail(`${name} ${size}→${bytes}/${limit} B. Shorten this draft before saving.`)
   if (!entry.target.soul && !restore && bytes > size && bytes * 10 >= limit * 9)
     throw fail(`project ${size}→${bytes}/${limit} B. No growth at 90%. Use memory to consolidate before saving.`)

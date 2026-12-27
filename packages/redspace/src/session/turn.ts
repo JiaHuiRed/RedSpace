@@ -25,7 +25,7 @@ export type Exit =
   | { sessionID: SessionID; messageID: MessageID; reason: StopReason }
   | { sessionID: SessionID; reason: "cancelled" | "runner_error" }
 
-type NextReason = "tools" | "response" | "compaction" | "recovery" | "verification_repair" | "verification_summary"
+type NextReason = "steer" | "tools" | "response" | "compaction" | "recovery" | "verification_repair" | "verification_summary"
 export const stop = (reason: StopReason) => ({ kind: "stop", reason }) as const
 export const next = (reason: NextReason) => ({ kind: "continue", reason }) as const
 export type Decision = ReturnType<typeof stop | typeof next>

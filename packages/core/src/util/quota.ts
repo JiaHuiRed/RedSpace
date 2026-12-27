@@ -36,17 +36,25 @@ function period(minutes: number | string) {
   return { value: minutes, unit: "m" } as const
 }
 
+// 先用实报值判断边界，再按同一个十分位拆出两边，避免把微量余量显示成用尽。
+export function formatQuotaPercent(used: number, part: "used" | "remaining" = "used") {
+  if (used > 0 && used < 0.1) return part === "used" ? "<0.1" : ">99.9"
+  if (used > 99.9 && used < 100) return part === "used" ? ">99.9" : "<0.1"
+  const tenths = Math.round(used * 10)
+  return String((part === "used" ? tenths : Math.max(0, 1000 - tenths)) / 10)
+}
+
 export function quotaWindows(quota: Partial<Record<(typeof slots)[number], Window>>) {
   return slots.flatMap((key) => {
     const window = quota[key]
     const used = window?.usedPercent
     if (!window || typeof used !== "number" || !Number.isFinite(used)) return []
-    const tenths = Math.round(used * 10)
     return [
       {
         key,
-        used: tenths / 10,
-        remaining: Math.max(0, 1000 - tenths) / 10,
+        used,
+        usedText: formatQuotaPercent(used),
+        remainingText: formatQuotaPercent(used, "remaining"),
         period: key === "monthly" ? undefined : period(window.windowMinutes),
         resetAt: Number(window.resetAt),
         tone: used >= 90 ? "danger" : used >= 70 ? "warning" : "info",

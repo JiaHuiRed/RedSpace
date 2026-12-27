@@ -4377,6 +4377,7 @@ export class Session2 extends HeyApiClient {
   public changes<ThrowOnError extends boolean = false>(
     parameters: {
       sessionID: string
+      window?: "display-v1"
       after?: string
       until?: string
       limit?: string
@@ -4389,6 +4390,7 @@ export class Session2 extends HeyApiClient {
         {
           args: [
             { in: "path", key: "sessionID" },
+            { in: "query", key: "window" },
             { in: "query", key: "after" },
             { in: "query", key: "until" },
             { in: "query", key: "limit" },

@@ -2836,7 +2836,7 @@ it.instance("reserved queued messages stay editable only after release", () =>
     const promote = yield* sessions.deliverQueuedMessage({ sessionID: chat.id, messageID: queued.id }).pipe(Effect.flip)
     expect(promote).toBeInstanceOf(Session.QueuedMessageConflict)
 
-    yield* sessions.releaseQueuedMessage({ sessionID: chat.id, messageID: queued.id })
+    yield* sessions.releaseQueuedMessage(claimed!)
     yield* sessions.editQueuedMessage({ sessionID: chat.id, messageID: queued.id, text: "released" })
   }),
 )
@@ -5351,6 +5351,16 @@ nestedToolIt.instance("run_code owns an independent child lane under a serial li
       })
       .pipe(Effect.timeout("8 seconds"))
     expect(wireToolResults((yield* llm.inputs)[1])[0].content).toContain("nested_sentinel")
+    const parts = (yield* (yield* Session.Service).messages({ sessionID: chat.id })).flatMap((message) => message.parts)
+    const program = parts.find((p) => p.type === "tool" && p.tool === "run_code")
+    if (program?.type !== "tool" || program.state.status !== "completed") throw new Error("missing parent result")
+    expect(program.state.metadata.nestedCalls).toMatchObject({
+      parent: program.callID, children: [{
+        callID: program.callID + ":rc1", tool: "read", started: true, state: "completed", effect: "read",
+      }],
+    })
+    expect(JSON.stringify(program.state.metadata.nestedCalls)).not.toContain("nested_sentinel")
+    expect(JSON.stringify((yield* llm.inputs)[1])).not.toContain("nestedCalls")
   }),
 )
 
@@ -7281,7 +7291,7 @@ unix(
 
       yield* llm.tool("bash", {
         command:
-          'i=0; while [ "$i" -lt 4000 ]; do printf "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx %05d\\n" "$i"; i=$((i + 1)); done; sleep 30',
+          'i=0; while [ "$i" -lt 4000 ]; do printf "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx %05d\\n" "$i"; i=$((i + 1)); done; touch .output-ready; sleep 30',
         description: "Print many lines",
         timeout: 30_000,
         workdir: path.resolve(dir),
@@ -7289,7 +7299,13 @@ unix(
 
       const run = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
       yield* llm.wait(1)
-      yield* Effect.sleep(150)
+      // Request acceptance can precede process startup by hundreds of ms.
+      const files = yield* AppFileSystem.Service
+      yield* pollWithTimeout(
+        files.existsSafe(path.join(dir, ".output-ready")).pipe(Effect.map((ok) => ok ? true : undefined)),
+        "bash never finished the output fixture",
+        "10 seconds",
+      )
       yield* prompt.cancel(chat.id)
 
       const exit = yield* Fiber.await(run)
@@ -8524,6 +8540,42 @@ it.instance(
 )
 
 it.instance(
+  "workspace partner recalls only relevant frozen technical topics once, even after restart without a database",
+  () =>
+    Effect.gen(function* () {
+      const { dir, llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), instructions: [".redcode/*.md"] }))
+      const sessions = yield* Session.Service
+      const prompt = yield* SessionPrompt.Service
+      const draft = path.join(dir, WorkspacePartner.brief)
+      yield* WorkspacePartner.enable(dir)
+      expect(yield* Effect.promise(() => fs.readFile(draft, "utf8"))).toBe("# RedSpace\n\n## 技术交接\n")
+      const head = "开窗寄语\n\n## 技术交接\n"
+      yield* writeText(draft, head + "### 中断\nFROZEN_MARKER\n### 打包流程\nUNRELATED_MARKER\n")
+      const session = yield* sessions.create({ title: "Split handoff" })
+      const ask = Effect.fnUntraced(function* (text: string) {
+        yield* llm.text("OK")
+        yield* prompt.prompt({ sessionID: session.id, model: ref, parts: [{ type: "text", text }] })
+        const messages = (yield* llm.inputs).at(-1)!.messages as { content: string }[]
+        expect(messages[0].content).toContain("开窗寄语")
+        expect(messages[0].content).not.toContain("FROZEN_MARKER")
+        const wire = JSON.stringify(messages)
+        expect(wire).not.toContain("UNRELATED_MARKER")
+        expect(wire).not.toContain("LATER_MARKER")
+        return wire
+      })
+      expect(yield* ask("把侧栏收窄一点")).not.toContain("FROZEN_MARKER")
+      yield* writeText(draft, head + "### 中断\nLATER_MARKER\n")
+      yield* Effect.promise(() => PromptPin.flush())
+      dropSession(session.id)
+      PromptPin.drop(session.id)
+      yield* Effect.promise(() => PromptPin.flush())
+      expect((yield* ask("接着查昨天那个中断")).split("FROZEN_MARKER")).toHaveLength(2)
+      expect((yield* ask("继续排查中断")).split("FROZEN_MARKER")).toHaveLength(2)
+    }),
+  { git: true },
+)
+
+it.instance(
   "workspace partner hands off an old index once and freezes the transition across cold recovery",
   () =>
     Effect.gen(function* () {
@@ -8534,6 +8586,8 @@ it.instance(
       const draft = path.join(dir, WorkspacePartner.brief)
       yield* writeText(path.join(dir, ".redcode/.gitignore"), projectScaffold[".gitignore"])
       yield* writeText(index, "Old project: check the bridge before delivery.")
+      // Pre-V1.5 workspace. Existing templates keep their original transition.
+      yield* writeText(draft, "# RedSpace\n\n## 项目偏好与决策\n\n## 当前进度\n\n## 重点教训\n")
       yield* WorkspacePartner.enable(dir)
       const ask = Effect.fnUntraced(function* (session: Session.Info) {
         yield* llm.text("done")

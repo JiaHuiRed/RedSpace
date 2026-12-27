@@ -12,6 +12,7 @@ export type SessionWindowScope = {
 }
 
 export type SessionWindowSnapshot = {
+  revisionKey?: string
   rows: SessionFeedRow[]
   more: boolean
   newer: boolean
@@ -26,7 +27,7 @@ function previewRow(row: SessionFeedRow): SessionFeedRow {
   return { ...row, info: { ...info, summary } }
 }
 
-// This is a disposable display preview, never a journal cursor or an authoritative baseline.
+// This preview is never a journal cursor. Lossy entries cannot be revalidated.
 // Bound retained object/string size before cloning, so a large tool result is not duplicated
 // just to find out that it exceeds the cache budget.
 function retainedBytes(value: unknown, limit: number) {
@@ -76,7 +77,9 @@ export function createSessionWindowCache(limits = { entries: 8, bytes: 8 * 1024 
     put(scope: SessionWindowScope, value: SessionWindowSnapshot) {
       forget(scope)
       if (!value.rows.length) return
-      const preview = { ...value, rows: value.rows.map(previewRow) }
+      const rows = value.rows.map(previewRow)
+      const lossy = rows.some((row, index) => row !== value.rows[index])
+      const preview = { ...value, rows, ...(lossy ? { revisionKey: undefined } : {}) }
       const size = retainedBytes(preview, Math.min(limits.bytes, limits.entryBytes))
       if (size === undefined) return
       let copy: SessionWindowSnapshot

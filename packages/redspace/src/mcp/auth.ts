@@ -1,3 +1,4 @@
+import { createKeyedLock } from "@/util/keyed-lock"
 import path from "path"
 import { serviceUse } from "@/effect/service-use"
 import { Global } from "@redcode-ai/core/global"
@@ -34,19 +35,25 @@ type AuthData = Record<string, Entry>
 
 const filepath = path.join(Global.Path.data, "mcp-auth.json")
 
+// Every server shares this one file. Serialize its read-modify-write section,
+// never the browser wait, discovery or token exchange.
+const mutate = createKeyedLock<string>().withLock(filepath)
+
 export interface Interface {
   readonly all: () => Effect.Effect<Record<string, Entry>>
   readonly get: (mcpName: string) => Effect.Effect<Entry | undefined>
   readonly getForUrl: (mcpName: string, serverUrl: string) => Effect.Effect<Entry | undefined>
   readonly set: (mcpName: string, entry: Entry, serverUrl?: string) => Effect.Effect<void>
   readonly remove: (mcpName: string) => Effect.Effect<void>
-  readonly updateTokens: (mcpName: string, tokens: Tokens, serverUrl?: string) => Effect.Effect<void>
-  readonly updateClientInfo: (mcpName: string, clientInfo: ClientInfo, serverUrl?: string) => Effect.Effect<void>
-  readonly updateCodeVerifier: (mcpName: string, codeVerifier: string) => Effect.Effect<void>
-  readonly clearCodeVerifier: (mcpName: string) => Effect.Effect<void>
-  readonly updateOAuthState: (mcpName: string, oauthState: string) => Effect.Effect<void>
+  readonly finishAttempt: (name: string, url: string, state: string) => Effect.Effect<boolean>
+  readonly invalidate: (name: string, url: string, type: "all" | "client" | "tokens", state?: string) => Effect.Effect<void>
+  readonly updateTokens: (mcpName: string, tokens: Tokens, serverUrl?: string, expectedState?: string) => Effect.Effect<void>
+  readonly updateClientInfo: (mcpName: string, clientInfo: ClientInfo, serverUrl?: string, expectedState?: string) => Effect.Effect<void>
+  readonly updateCodeVerifier: (mcpName: string, codeVerifier: string, serverUrl?: string, expectedState?: string) => Effect.Effect<void>
+  readonly clearCodeVerifier: (mcpName: string, expectedState?: string) => Effect.Effect<void>
+  readonly updateOAuthState: (mcpName: string, oauthState: string, serverUrl?: string) => Effect.Effect<void>
   readonly getOAuthState: (mcpName: string) => Effect.Effect<string | undefined>
-  readonly clearOAuthState: (mcpName: string) => Effect.Effect<void>
+  readonly clearOAuthState: (mcpName: string, expectedState?: string) => Effect.Effect<void>
   readonly isTokenExpired: (mcpName: string) => Effect.Effect<boolean | null>
 }
 
@@ -91,21 +98,45 @@ export const layer = Layer.effect(
       yield* fs.writeJson(filepath, data, 0o600).pipe(Effect.orDie)
     })
 
+    const finishAttempt = Effect.fn("McpAuth.finishAttempt")(function* (name: string, url: string, state: string) {
+      const entry = yield* getForUrl(name, url)
+      if (!entry || entry.oauthState !== state) return false
+      delete entry.oauthState
+      delete entry.codeVerifier
+      yield* set(name, entry)
+      return true
+    }, mutate)
+
+    // A failed exchange can complete after another login. Check ownership in
+    // the same critical section as deletion, including for a full reset.
+    const invalidate = Effect.fn("McpAuth.invalidate")(function* (
+      name: string, url: string, type: "all" | "client" | "tokens", state?: string,
+    ) {
+      const entry = yield* getForUrl(name, url)
+      if (!entry || entry.oauthState !== state) return
+      if (type === "all" && !state) return yield* remove(name)
+      if (type !== "client") delete entry.tokens
+      if (type !== "tokens") delete entry.clientInfo
+      yield* set(name, entry)
+    }, mutate)
+
     const updateField = <K extends keyof Entry>(field: K, spanName: string) =>
-      Effect.fn(`McpAuth.${spanName}`)(function* (mcpName: string, value: NonNullable<Entry[K]>, serverUrl?: string) {
-        const entry = (yield* get(mcpName)) ?? {}
+      Effect.fn(`McpAuth.${spanName}`)(function* (mcpName: string, value: NonNullable<Entry[K]>, serverUrl?: string, expectedState?: string) {
+        const previous = yield* get(mcpName)
+        const entry = (serverUrl && previous?.serverUrl !== serverUrl ? undefined : previous) ?? {}
+        if (expectedState && entry.oauthState !== expectedState) return yield* Effect.die(new Error("OAuth attempt expired"))
         entry[field] = value
         yield* set(mcpName, entry, serverUrl)
-      })
+      }, mutate)
 
     const clearField = (field: keyof Entry, spanName: string) =>
-      Effect.fn(`McpAuth.${spanName}`)(function* (mcpName: string) {
+      Effect.fn(`McpAuth.${spanName}`)(function* (mcpName: string, expectedState?: string) {
         const entry = yield* get(mcpName)
-        if (entry) {
+        if (entry && (!expectedState || entry.oauthState === expectedState)) {
           delete entry[field]
           yield* set(mcpName, entry)
         }
-      })
+      }, mutate)
 
     const updateTokens = updateField("tokens", "updateTokens")
     const updateClientInfo = updateField("clientInfo", "updateClientInfo")
@@ -130,8 +161,10 @@ export const layer = Layer.effect(
       all,
       get,
       getForUrl,
-      set,
-      remove,
+      finishAttempt,
+      invalidate,
+      set: (...args) => mutate(set(...args)),
+      remove: name => mutate(remove(name)),
       updateTokens,
       updateClientInfo,
       updateCodeVerifier,

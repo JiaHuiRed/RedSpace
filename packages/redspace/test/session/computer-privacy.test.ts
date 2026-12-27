@@ -51,9 +51,10 @@ const record: ComputerRecord = {
 test("malformed typing JSON never appears in a repair diagnostic", async () => {
   const id = "call_truncated_typing"
   const reason = `Invalid input: ${JSON.stringify(input)}`
-  LLMAISDK.noteUnparsedToolCall(id, "computer_type", reason)
+  const state = LLMAISDK.adapterState()
+  LLMAISDK.noteUnparsedToolCall(state, id, "computer_type", reason)
   const events = await Effect.runPromise(
-    LLMAISDK.toLLMEvents(LLMAISDK.adapterState(), {
+    LLMAISDK.toLLMEvents(state, {
       type: "tool-error",
       toolName: LLMAISDK.INVALID_TOOL_CALL,
       toolCallId: id,

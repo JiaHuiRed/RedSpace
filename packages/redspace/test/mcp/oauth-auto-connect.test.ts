@@ -207,7 +207,7 @@ mcpTest.instance("state() returns existing state when one is saved", () =>
 
     // Pre-save a state
     const existingState = "pre-saved-state-value"
-    yield* McpAuth.use.updateOAuthState("test-state-existing", existingState)
+    yield* McpAuth.use.updateOAuthState("test-state-existing", existingState, "https://example.com/mcp")
 
     // state() should return the existing state
     const state = yield* Effect.promise(() => provider.state())
@@ -238,4 +238,55 @@ mcpTest.instance(
       }),
     ),
   { config: config("test-oauth-connect") },
+)
+
+mcpTest.instance("changing the target never relabels old credentials, late completions lose ownership", () =>
+  Effect.gen(function* () {
+    const auth = yield* McpAuth.Service
+    const id = "changing-origin"
+    const origin = "https://one.invalid"
+    const target = "https://two.invalid"
+    yield* auth.updateTokens(id, { accessToken: "synthetic" }, origin)
+    yield* auth.updateOAuthState(id, "first", target)
+    expect((yield* auth.getForUrl(id, target))?.tokens).toBeUndefined()
+    yield* auth.updateOAuthState(id, "second", target)
+    yield* auth.clearOAuthState(id, "first")
+    expect(yield* auth.getOAuthState(id)).toBe("second")
+    const exit = yield* auth.updateTokens(id, { accessToken: "late" }, target, "first").pipe(Effect.exit)
+    expect(exit._tag).toBe("Failure")
+    yield* Effect.all([
+      auth.updateTokens(id, { accessToken: "current" }, target, "second"),
+      auth.updateClientInfo(id, { clientId: "current-id" }, target, "second"),
+    ], { concurrency: 2 })
+    const row = yield* auth.getForUrl(id, target)
+    expect(row?.tokens?.accessToken).toBe("current")
+    expect(row?.clientInfo?.clientId).toBe("current-id")
+  }),
+)
+
+mcpTest.instance("late OAuth resets and login completion cannot remove a newer attempt", () =>
+  Effect.gen(function* () {
+    const auth = yield* McpAuth.Service
+    const id = "late-invalidation"
+    const url = "https://two.invalid"
+    const provider = (attempt: string) => new McpOAuthProvider(id, url, {}, { onRedirect() {} }, auth, attempt)
+    const old = provider("old")
+    const active = provider("new")
+    yield* auth.updateOAuthState(id, "new", url)
+    yield* auth.updateTokens(id, { accessToken: "current" }, url, "new")
+    yield* auth.updateCodeVerifier(id, "current-verifier", url, "new")
+    yield* Effect.promise(() => old.invalidateCredentials("all"))
+    expect(yield* auth.finishAttempt(id, url, "old")).toBe(false)
+    expect(yield* auth.finishAttempt(id, "https://one.invalid", "new")).toBe(false)
+    expect((yield* auth.getForUrl(id, url))?.tokens?.accessToken).toBe("current")
+    expect(yield* auth.finishAttempt(id, url, "new")).toBe(true)
+    expect(yield* auth.finishAttempt(id, url, "new")).toBe(false)
+    expect((yield* auth.getForUrl(id, url))?.codeVerifier).toBeUndefined()
+    active.completeAttempt("new")
+    yield* Effect.promise(() => active.saveTokens({ access_token: "refresh", token_type: "Bearer" }))
+    yield* Effect.promise(() => old.invalidateCredentials("tokens"))
+    expect((yield* auth.getForUrl(id, url))?.tokens?.accessToken).toBe("refresh")
+    yield* Effect.promise(() => active.invalidateCredentials("all"))
+    expect(yield* auth.get(id)).toBeUndefined()
+  }),
 )

@@ -1,3 +1,5 @@
+import { expired, RunOwner } from "./run-owner"
+import { createLiveWindow } from "./live-window"
 import { profileDirectory } from "@redcode-ai/core/profile"
 import { Slug } from "@redcode-ai/core/util/slug"
 import { serviceUse } from "@/effect/service-use"
@@ -586,6 +588,10 @@ export class QueuedMessageConflict extends Schema.TaggedError<QueuedMessageConfl
   messageID: MessageID,
 }) {}
 
+// The object itself is the receipt. Comparing message IDs alone cannot
+// distinguish an interrupted attempt from a second claim of the same row.
+export type QueuedClaim = Readonly<{ sessionID: SessionID; id: MessageID }>
+
 export interface Interface {
   readonly list: (input?: ListInput) => Effect.Effect<Info[]>
   readonly create: (input?: {
@@ -629,12 +635,9 @@ export interface Interface {
   readonly children: (parentID: SessionID) => Effect.Effect<Info[]>
   readonly remove: (sessionID: SessionID) => Effect.Effect<void, NotFound>
   readonly updateMessage: <T extends MessageV2.Info>(msg: T) => Effect.Effect<T>
-  readonly claimQueuedMessage: (sessionID: SessionID, recovery?: Recovery.Run) => Effect.Effect<MessageV2.User | undefined>
-  readonly acknowledgeQueuedMessage: (input: {
-    sessionID: SessionID
-    messageID: MessageID
-  }) => Effect.Effect<void, QueuedMessageConflict | NotFoundError>
-  readonly releaseQueuedMessage: (input: { sessionID: SessionID; messageID: MessageID }) => Effect.Effect<void>
+  readonly claimQueuedMessage: (sessionID: SessionID, recovery?: Recovery.Run) => Effect.Effect<QueuedClaim | undefined>
+  readonly acknowledgeQueuedMessage: (claim: QueuedClaim) => Effect.Effect<void, QueuedMessageConflict | NotFoundError>
+  readonly releaseQueuedMessage: (claim: QueuedClaim) => Effect.Effect<void>
   readonly deliverQueuedMessage: (input: {
     sessionID: SessionID
     messageID: MessageID
@@ -657,6 +660,7 @@ export interface Interface {
     messageID: MessageID
     partID: PartID
   }) => Effect.Effect<MessageV2.Part | undefined>
+  readonly readWindow?: ReturnType<typeof createLiveWindow>["read"]
   readonly updatePart: <T extends MessageV2.Part>(part: T) => Effect.Effect<T>
   readonly updatePartDelta: (input: {
     sessionID: SessionID
@@ -696,8 +700,14 @@ export const layer: Layer.Layer<
     const sync = yield* SyncEvent.Service
     const flags = yield* RuntimeFlags.Service
     // 领取队列消息时需要在 queueLock 内再拿 appendLock，两个作用域必须独立。
+    const liveWindow = createLiveWindow()
     const { withLock: queueLock } = createKeyedLock<SessionID>()
-    const queuedReservations = new Map<SessionID, MessageID>()
+    const queuedReservations = new Map<SessionID, { claim: QueuedClaim; owner?: RunOwner }>()
+    const reserve = (sessionID: SessionID, id: MessageID, owner?: RunOwner) => {
+      const claim = Object.freeze({ sessionID, id })
+      queuedReservations.set(sessionID, { claim, owner })
+      return claim
+    }
 
     const createNext = Effect.fn("Session.createNext")(function* (input: {
       id?: SessionID
@@ -847,6 +857,7 @@ export const layer: Layer.Layer<
         }
 
         yield* sync.run(Event.Deleted, { sessionID, info: session }, { publish: hasInstance })
+        liveWindow.forget(sessionID)
         const pluginOpt = yield* Effect.serviceOption(Plugin.Service)
         if (Option.isSome(pluginOpt)) {
           yield* pluginOpt.value
@@ -908,7 +919,9 @@ export const layer: Layer.Layer<
       sessionID: SessionID
       messageID: MessageID
     }) {
-      if (queuedReservations.get(input.sessionID) === input.messageID)
+      const held = queuedReservations.get(input.sessionID)
+      if (expired(held?.owner, input.sessionID)) queuedReservations.delete(input.sessionID)
+      else if (held?.claim.id === input.messageID)
         return yield* new QueuedMessageConflict({ messageID: input.messageID })
       const message = yield* MessageV2.get(input)
       if (message.info.role !== "user" || !MessageV2.isPendingDelivery(message.info.delivery))
@@ -922,14 +935,19 @@ export const layer: Layer.Layer<
       function* (sessionID, recovery) {
         return yield* queueLock(sessionID)(
           Effect.gen(function* () {
+            const owner = yield* RunOwner
+            if (expired(owner, sessionID)) {
+              log.debug("queue.expired", { phase: "claim" })
+              return
+            }
+            if (expired(queuedReservations.get(sessionID)?.owner, sessionID)) queuedReservations.delete(sessionID)
             if (recovery) {
               const user = Recovery.resumeTarget(recovery)
               if (sessionID !== recovery.session_id || queuedReservations.has(sessionID) || !user)
                 throw new Error("Recovery ticket is no longer current")
               // The interrupted turn is already linked. Never rewire it or take a different FIFO item.
               if (user.delivery !== "queued") return
-              queuedReservations.set(sessionID, recovery.user_id)
-              return { ...user, id: recovery.user_id, sessionID }
+              return reserve(sessionID, recovery.user_id, owner)
             }
             if (queuedReservations.has(sessionID)) return
             const row = Database.use((db) =>
@@ -953,11 +971,13 @@ export const layer: Layer.Layer<
             // 回合边界接到当时的链尾——此刻没有流式写者，接线位置即逻辑位置。
             yield* appendLock(sessionID)(
               // Database.use 抛错按缺陷炸（die）：接线失败响得越早越好
-              Effect.sync(() => wireToChainTail(sessionID, messageID, message)),
+              Effect.sync(() => {
+                if (!expired(owner, sessionID)) wireToChainTail(sessionID, messageID, message)
+              }),
             )
-            queuedReservations.set(sessionID, messageID)
+            if (expired(owner, sessionID)) return
             log.info("queue.claimed", { sessionID, messageID })
-            return { ...message, id: messageID, sessionID }
+            return reserve(sessionID, messageID, owner)
           }),
         )
       },
@@ -965,30 +985,34 @@ export const layer: Layer.Layer<
 
     const acknowledgeQueuedMessage: Interface["acknowledgeQueuedMessage"] = Effect.fn(
       "Session.acknowledgeQueuedMessage",
-    )(function* (input) {
-      yield* queueLock(input.sessionID)(
+    )(function* (claim) {
+      const { sessionID, id: messageID } = claim
+      yield* queueLock(sessionID)(
         Effect.uninterruptible(
           Effect.gen(function* () {
-            if (queuedReservations.get(input.sessionID) !== input.messageID)
-              return yield* new QueuedMessageConflict({ messageID: input.messageID })
-            const message = yield* MessageV2.get(input)
-            if (message.info.role !== "user" || message.info.delivery !== "queued")
-              return yield* new QueuedMessageConflict({ messageID: input.messageID })
+            const held = queuedReservations.get(sessionID)
+            if (held?.claim !== claim || expired(held.owner, sessionID)) {
+              log.debug("queue.expired", { phase: "acknowledge" })
+              return yield* new QueuedMessageConflict({ messageID })
+            }
+            const message = yield* MessageV2.get({ sessionID, messageID })
+            if (message.info.role !== "user" || message.info.delivery !== "queued" || expired(held.owner, sessionID))
+              return yield* new QueuedMessageConflict({ messageID })
             yield* updateMessage({ ...message.info, delivery: "delivered" })
-            queuedReservations.delete(input.sessionID)
-            log.info("queue.delivered", { sessionID: input.sessionID, messageID: input.messageID })
+            queuedReservations.delete(sessionID)
+            log.info("queue.delivered", { sessionID, messageID })
           }),
         ),
       )
     })
 
     const releaseQueuedMessage: Interface["releaseQueuedMessage"] = Effect.fn("Session.releaseQueuedMessage")(
-      function* (input) {
-        yield* queueLock(input.sessionID)(
+      function* (claim) {
+        yield* queueLock(claim.sessionID)(
           Effect.sync(() => {
-            if (queuedReservations.get(input.sessionID) !== input.messageID) return
-            queuedReservations.delete(input.sessionID)
-            log.info("queue.released", { sessionID: input.sessionID, messageID: input.messageID })
+            if (queuedReservations.get(claim.sessionID)?.claim !== claim) return
+            queuedReservations.delete(claim.sessionID)
+            log.info("queue.released", { sessionID: claim.sessionID, messageID: claim.id })
           }),
         )
       },
@@ -1044,6 +1068,7 @@ export const layer: Layer.Layer<
       function* (sessionID) {
         return yield* queueLock(sessionID)(
           Effect.gen(function* () {
+            if (expired(yield* RunOwner, sessionID)) return
             const rows = Database.use((db) =>
               db
                 .select()
@@ -1088,6 +1113,7 @@ export const layer: Layer.Layer<
           part: structuredClone(visible),
           time: Date.now(),
         })
+        liveWindow.reset(visible)
         return visible
       }).pipe(Effect.withSpan("Session.updatePart"))
 
@@ -1174,7 +1200,7 @@ export const layer: Layer.Layer<
           Effect.mapError((error) => new InvalidSoul({ soul: soulInfo?.id ?? "", message: error.message })),
         )
         if (local) {
-          partner = { root, draft: local.draft, handoff: local.handoff, seedHash: soulInfo && saveSoulVersion(soulInfo) }
+          partner = { root, draft: local.draft, split: local.split, handoff: local.handoff, seedHash: soulInfo && saveSoulVersion(soulInfo) }
           soulInfo = local.soul
         }
       } else if (mode === "code") {
@@ -1509,6 +1535,7 @@ export const layer: Layer.Layer<
         sessionID: input.sessionID,
         messageID: input.messageID,
       })
+      liveWindow.forget(input.sessionID, input.messageID)
       return input.messageID
     })
 
@@ -1522,6 +1549,7 @@ export const layer: Layer.Layer<
         messageID: input.messageID,
         partID: input.partID,
       })
+      liveWindow.forget(input.sessionID, input.messageID, input.partID)
       return input.partID
     })
 
@@ -1532,7 +1560,8 @@ export const layer: Layer.Layer<
       field: string
       delta: string
     }) {
-      yield* bus.publish(MessageV2.Event.PartDelta, input)
+      const position = liveWindow.append(input)
+      yield* bus.publish(MessageV2.Event.PartDelta, position ? { ...input, ...position } : input)
     })
 
     /** Finds the first message matching the predicate, searching newest-first. */
@@ -1606,6 +1635,7 @@ export const layer: Layer.Layer<
       updatePart,
       getPart,
       updatePartDelta,
+      readWindow: liveWindow.read,
       findMessage,
       latestCompactionCursor,
     })

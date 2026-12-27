@@ -7,6 +7,7 @@ import { Hash } from "@redcode-ai/core/util/hash"
 import fs from "fs/promises"
 import path from "path"
 import { Effect, Fiber, Layer } from "effect"
+import { InstanceState } from "../../src/effect/instance-state"
 import { Snapshot } from "../../src/snapshot"
 import { disposeAllInstances, provideInstance, TestInstance, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
@@ -99,15 +100,14 @@ const withGitConfigGlobal = <A, E, R>(config: string, self: Effect.Effect<A, E, 
 it.instance(
   "skips tracking while the snapshot index is locked",
   Effect.gen(function* () {
-    const tmp = yield* bootstrap()
+    yield* bootstrap()
     const snapshot = yield* Snapshot.Service
     const before = yield* snapshot.track()
     expect(before).toBeTruthy()
-    const snapshotRoot = path.join(Global.Path.data, "snapshot")
-    const projects = yield* Effect.promise(() => fs.readdir(snapshotRoot))
-    const gitdir = path.join(snapshotRoot, projects[0]!, Hash.fast(tmp.path))
+    const ctx = yield* InstanceState.context
+    const gitdir = path.join(Global.Path.data, "snapshot", ctx.project.id, Hash.fast(ctx.worktree))
     const indexLock = path.join(gitdir, "index.lock")
-    yield* write(indexLock, "")
+    yield* Effect.promise(() => fs.writeFile(indexLock, "", { flag: "wx" }))
 
     const started = performance.now()
     expect(yield* snapshot.track()).toBeUndefined()
@@ -353,6 +353,29 @@ it.instance(
     yield* snapshot.revert([patch])
     expect(yield* readText(chineseFile)).toBe("original chinese")
     expect(yield* readText(cyrillicFile)).toBe("original cyrillic")
+  }),
+  { git: true },
+)
+
+it.instance(
+  "unchanged steps return an empty patch and new exclude rules take effect on the next scan",
+  Effect.gen(function* () {
+    const tmp = yield* bootstrap()
+    const snapshot = yield* Snapshot.Service
+    const file = fwd(tmp.path, "keep-me.txt")
+    yield* write(file, "before")
+    const before = yield* snapshot.track()
+    if (!before) throw new Error("missing baseline tree")
+    expect(yield* snapshot.finish(before)).toEqual({ hash: before, patch: { hash: before, files: [] } })
+    const exclude = fwd(tmp.path, ".git/info/exclude")
+    yield* write(exclude, "ignored-next.txt\n")
+    yield* write(fwd(tmp.path, "ignored-next.txt"), "ignore")
+    yield* write(file, "after")
+    const result = yield* snapshot.finish(before)
+    expect(result.patch?.files).toEqual([file])
+    yield* snapshot.revert([result.patch!])
+    expect(yield* readText(file)).toBe("before")
+    expect(yield* readText(fwd(tmp.path, "ignored-next.txt"))).toBe("ignore")
   }),
   { git: true },
 )

@@ -247,8 +247,9 @@ const discoverSkills = Effect.fnUntraced(function* (
 })
 
 const loadSkills = Effect.fnUntraced(function* (state: State, discovered: DiscoveryState, bus: Bus.Interface) {
+  const started = performance.now()
   const parsed = yield* Effect.forEach(discovered.matches, (match) => read(match, bus), {
-    concurrency: "unbounded",
+    concurrency: 8,
   })
 
   // 顺序应用：matches 是发现顺序，同名的后一份覆盖前一份并与 IO 完成顺序无关。
@@ -266,7 +267,7 @@ const loadSkills = Effect.fnUntraced(function* (state: State, discovered: Discov
     state.skills[item.info.name] = item.info
   }
 
-  log.info("init", { count: Object.keys(state.skills).length })
+  log.info("init", { count: Object.keys(state.skills).length, readMs: Math.round(performance.now() - started) })
 })
 
 export class Service extends Context.Service<Service, Interface>()("@redcode/Skill") {}
@@ -282,7 +283,8 @@ export const layer = Layer.effect(
     const flags = yield* RuntimeFlags.Service
     const discovered = yield* InstanceState.make(
       Effect.fn("Skill.discovery")(function* (ctx) {
-        return yield* discoverSkills(
+        const started = performance.now()
+        const result = yield* discoverSkills(
           config,
           discovery,
           fsys,
@@ -292,6 +294,8 @@ export const layer = Layer.effect(
           ctx.directory,
           ctx.worktree,
         )
+        log.info("discovery", { count: result.matches.length, discoveryMs: Math.round(performance.now() - started) })
+        return result
       }),
     )
     const state = yield* InstanceState.make(
@@ -388,35 +392,58 @@ export const MAX_DESCRIPTION_CHARS = 1024
 // 预算为描述文本合计；超出的条目整条移出列表、名字收进末尾一行 marker（路由不丢，token 可控）。
 export const MAX_TOTAL_DESCRIPTION_CHARS = 16_384
 
+// The description character limit alone excludes XML, names and omitted
+// entries. Keep both model-visible sections bounded even for CJK catalogs.
+export const MAX_CATALOG_BYTES = 48 * 1024
+export const MAX_NAMES_BYTES = 12 * 1024
+
+function boundedNames(list: string[], joiner: string, limit: number) {
+  const all = list.join(joiner)
+  if (Buffer.byteLength(all) <= limit) return all
+  const kept: string[] = []
+  let left = limit - 64
+  for (const name of list) {
+    const cost = Buffer.byteLength(name) + Buffer.byteLength(joiner)
+    if (cost > left) continue
+    kept.push(name)
+    left -= cost
+  }
+  return [...kept, `… (${list.length - kept.length} more)`].join(joiner)
+}
+
 function capDescription(text: string): string {
   if (text.length <= MAX_DESCRIPTION_CHARS) return text
   return text.slice(0, MAX_DESCRIPTION_CHARS) + `\n[...truncated ${text.length - MAX_DESCRIPTION_CHARS} chars]`
 }
 
 export function fmt(list: Info[], opts: { verbose: boolean; namesOnly?: boolean; projectRoot?: string }) {
-  const described = list.filter((skill): skill is Info & { description: string } => skill.description !== undefined)
+  const described = list
+    .filter((skill): skill is Info & { description: string } => skill.description !== undefined)
+    .sort((a, b) => a.name.localeCompare(b.name))
   if (described.length === 0) return "No skills are currently available."
-  if (opts.verbose) {
-    const sorted = described
-      .toSorted((a, b) => a.name.localeCompare(b.name))
-      .map((skill) => ({ ...skill, description: capDescription(skill.description) }))
-    const projectRoot = opts.projectRoot
-    const priority = (skill: Info) => {
-      if (projectRoot && path.isAbsolute(skill.location)) {
-        const relative = path.relative(projectRoot, skill.location)
-        if (relative && !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
-          return 2
-      }
-      return skill.paths?.length ? 1 : 0
+  const priority = (skill: Info) => {
+    if (opts.projectRoot && path.isAbsolute(skill.location)) {
+      const relative = path.relative(opts.projectRoot, skill.location)
+      if (relative && !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
+        return 2
     }
+    return skill.paths?.length ? 1 : 0
+  }
+  const byPriority = (a: Info, b: Info) => priority(b) - priority(a)
+  if (opts.verbose) {
+    const sorted = described.map((skill) => ({ ...skill, description: capDescription(skill.description) }))
+    let left = MAX_CATALOG_BYTES - 192
     const candidates =
-      sorted.reduce((total, skill) => total + skill.description.length, 0) > MAX_TOTAL_DESCRIPTION_CHARS
-        ? sorted.toSorted((a, b) => priority(b) - priority(a))
+      sorted.reduce((total, skill) => total + skill.description.length, 0) > MAX_TOTAL_DESCRIPTION_CHARS ||
+      sorted.reduce((total, skill) => total + Buffer.byteLength(skill.name + skill.description) + 84, 0) > left
+        ? sorted.toSorted(byPriority)
         : sorted
     const selected = new Set<string>()
     let budget = MAX_TOTAL_DESCRIPTION_CHARS
     for (const skill of candidates) {
-      if (skill.description.length > budget) continue
+      const bytes = Buffer.byteLength(skill.name + skill.description) + 84
+      if (skill.description.length > budget || bytes > left) continue
+      left -= bytes
       selected.add(skill.name)
       budget -= skill.description.length
     }
@@ -440,7 +467,7 @@ export function fmt(list: Info[], opts: { verbose: boolean; namesOnly?: boolean;
       "<available_skills>",
       ...entries,
       ...(omitted.length
-        ? [`  <!-- ${omitted.length} skill(s) omitted by description budget: ${omitted.join(", ")} -->`]
+        ? [`  <!-- ${omitted.length} skill(s) omitted by description budget: ${boundedNames(omitted, ", ", left)} -->`]
         : []),
       "</available_skills>",
     ].join("\n")
@@ -450,17 +477,16 @@ export function fmt(list: Info[], opts: { verbose: boolean; namesOnly?: boolean;
   // 重复一份是每请求都付的开销（实测 4,849 token，其中目录占 ~4,600）。
   // 路由决策看系统提示词那份，工具这里够拼出合法 name 即可。
   if (opts.namesOnly) {
-    return [
-      "## Available Skills",
-      ...described.toSorted((a, b) => a.name.localeCompare(b.name)).map((skill) => `- ${skill.name}`),
-    ].join("\n")
+    const header = "## Available Skills\n"
+    const limit = MAX_NAMES_BYTES - Buffer.byteLength(header)
+    const bytes = described.reduce((sum, skill) => sum + Buffer.byteLength(`- ${skill.name}\n`), -1)
+    if (bytes > limit) described.sort(byPriority)
+    return header + boundedNames(described.map((skill) => `- ${skill.name}`), "\n", limit)
   }
 
   return [
     "## Available Skills",
-    ...described
-      .toSorted((a, b) => a.name.localeCompare(b.name))
-      .map((skill) => `- **${skill.name}**: ${capDescription(skill.description)}`),
+    ...described.map((skill) => `- **${skill.name}**: ${capDescription(skill.description)}`),
   ].join("\n")
 }
 

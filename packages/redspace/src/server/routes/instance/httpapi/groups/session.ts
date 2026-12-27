@@ -127,6 +127,7 @@ export const FlightRecorderRowsQuery = Schema.Struct({
   ),
 })
 export const ChangesQuery = Schema.Struct({
+  window: Schema.optional(Schema.Literal("display-v1")),
   after: Schema.optional(
     Schema.NumberFromString.check(
       Schema.isInt(),
@@ -490,6 +491,17 @@ export const SessionApi = HttpApi.make("session")
             Schema.Struct({
               latest: Schema.Int,
               oldest: Schema.NullOr(Schema.Int),
+              window: Schema.optional(Schema.Struct({
+                revision: Schema.optional(Schema.String),
+                tails: Schema.Array(Schema.Struct({
+                  field: Schema.Literals(["text", "raw"]),
+                  partID: Schema.String,
+                  messageID: Schema.String,
+                  version: Schema.String,
+                  offset: Schema.Int,
+                  value: Schema.String,
+                })),
+              })),
               cursor: Schema.Int,
               hasMore: Schema.Boolean,
               reset: Schema.Boolean,

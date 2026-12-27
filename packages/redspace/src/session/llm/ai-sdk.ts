@@ -14,10 +14,10 @@ import { ComputerPrivacy } from "../computer-privacy"
 // 适配层把哨兵调用翻译成一句话：原工具名 + 截断后的原因 + 该怎么重发。
 export const INVALID_TOOL_CALL = "invalid"
 const MAX_UNPARSED_REASON = 300
-const unparsedCalls = new Map<string, { tool: string; reason: string; invalidArguments: boolean }>()
 
-export function noteUnparsedToolCall(id: string, tool: string, reason: string, invalidArguments = false) {
+export function noteUnparsedToolCall(state: ReturnType<typeof adapterState>, id: string, tool: string, reason: string, invalidArguments = false) {
   // 只留最近 32 条未消费的记录：tool-error 缺席时不能无限攒。
+  const unparsedCalls = state.unparsedCalls
   const oldest = unparsedCalls.keys().next()
   if (unparsedCalls.size >= 32 && !oldest.done) unparsedCalls.delete(oldest.value)
   unparsedCalls.set(id, { tool, reason: ComputerPrivacy.isTyping(tool) ? "" : reason, invalidArguments })
@@ -43,6 +43,7 @@ export class MissingFinishReasonError extends Error {
 
 export function adapterState() {
   return {
+    unparsedCalls: new Map<string, { tool: string; reason: string; invalidArguments: boolean }>(),
     step: 0,
     text: 0,
     reasoning: 0,
@@ -394,7 +395,7 @@ export function toLLMEvents(
         }
         // The repair sentinel never executes. Retain the original typing
         // identity so malformed input and its error stay private as well.
-        const failed = event.toolName === INVALID_TOOL_CALL && unparsedCalls.get(event.toolCallId)
+        const failed = event.toolName === INVALID_TOOL_CALL && state.unparsedCalls.get(event.toolCallId)
         const name = failed && ComputerPrivacy.isTyping(failed.tool) ? failed.tool : event.toolName
         state.toolNames[event.toolCallId] = name
         return [
@@ -429,8 +430,8 @@ export function toLLMEvents(
         if ("providerExecuted" in event && event.providerExecuted) state.sawRunnableToolCall = true
         // 261020 Red 哨兵调用（repair 钩子登记的未解析参数）换成可操作错误；原工具名优先取
         // tool-input-start 记下的名字（repair 不覆盖它），其余错误保持原样。
-        const unparsed = unparsedCalls.get(event.toolCallId)
-        unparsedCalls.delete(event.toolCallId)
+        const unparsed = state.unparsedCalls.get(event.toolCallId)
+        state.unparsedCalls.delete(event.toolCallId)
         const name =
           state.toolNames[event.toolCallId] ?? unparsed?.tool ?? ("toolName" in event ? event.toolName : "unknown")
         delete state.toolNames[event.toolCallId]

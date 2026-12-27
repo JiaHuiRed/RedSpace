@@ -1,3 +1,4 @@
+import { startupFailure, type Stage, type StageEvent } from "./sidecar-startup"
 import { useEnvProxy, useSystemCertificates } from "./network-env"
 import { computerSupported, installComputerChannel, type ComputerEvent, type ComputerRequest } from "./computer-channel"
 import { profileName, setBundledResources } from "@redcode-ai/core/profile"
@@ -78,6 +79,7 @@ type DreamPowerCommand = { type: "dream-power"; suspended: boolean }
 type SidecarCommand = StartCommand | StopCommand | DreamPowerCommand
 
 type SidecarMessage =
+  | StageEvent
   | ComputerEvent
   | { type: "model-system-proxy"; id: number; origin: string }
   | { type: "sqlite"; progress: { type: "InProgress"; value: number } | { type: "Done" } }
@@ -196,22 +198,27 @@ parentPort.on("message", (event) => {
 })
 
 async function start(command: StartCommand) {
+  const enter = (stage: Stage) => parentPort.postMessage({ type: "startup-stage", stage })
   // 260608 Red 启动计时：定位首页"加载中"卡在 sidecar 哪段（import/migration/listen），测完即删
   const t0 = performance.now()
   const mark = (label: string) => console.error(`[sidecar-timing] ${label}: ${Math.round(performance.now() - t0)}ms`)
   try {
+    enter("environment")
     prepareSidecarEnv(command.password, command.userDataPath)
     useSystemCertificates(console)
     useEnvProxy(console)
     enableCompileCache(command.userDataPath)
+    enter("core")
     const { Database, JsonMigration, Log, Server, installDesktopProxy, startDesktopDreams, installComputerUse } = await import("virtual:redcode-server")
     if (process.platform === "win32" && !["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"]
       .some((key) => /^https?:\/\//.test(process.env[key]?.trim() ?? ""))) installDesktopProxy(resolveModelSystemProxy)
     if (computerSupported) computer = installComputerChannel(installComputerUse, (event) => parentPort.postMessage(event))
     mark("import virtual:redcode-server")
+    enter("storage")
     await Log.init({ level: "WARN" })
 
     if (command.needsMigration) {
+      enter("migration")
       await JsonMigration.run(drizzle({ client: Database.Client().$client }), {
         progress: (event: { current: number; total: number }) => {
           parentPort.postMessage({
@@ -227,6 +234,7 @@ async function start(command: StartCommand) {
       mark("migration")
     }
 
+    enter("services")
     // 261203 Red 在 Server.listen 之前启动梦境整理：listen 之后出现的前台状态才算“有活动”，
     //   晚启动会漏掉第一批。构造是同步注册，不阻塞启动；构造失败只记日志，不挡服务。
     try {
@@ -236,6 +244,7 @@ async function start(command: StartCommand) {
       console.warn("failed to start desktop dreams", error)
     }
 
+    enter("listen")
     listener = await Server.listen({
       port: command.port,
       hostname: command.hostname,
@@ -257,9 +266,8 @@ async function start(command: StartCommand) {
     // Keep the process alive until told otherwise
     await new Promise<void>(() => {})
   } catch (error) {
-    const msg = `[sidecar-caught] ${error instanceof Error ? error.stack : String(error)}\n`
-    fs.appendFileSync(path.join(os.tmpdir(), `${profileName()}-sidecar-crash.log`), msg)
-    parentPort.postMessage({ type: "error", error: serializeError(error) })
+    const reason = startupFailure(error)
+    parentPort.postMessage({ type: "error", error: { message: reason } })
     setImmediate(() => process.exit(1))
   }
 }

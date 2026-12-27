@@ -123,7 +123,7 @@ export function QuotaView(props: { api: TuiPluginApi; session_id: string }) {
                     return (
                       <box flexDirection="row" gap={1}>
                         <text flexShrink={0} fg={theme().textMuted}>{label()}</text>
-                        <text flexShrink={0} fg={color()}>{row.used}%</text>
+                        <text flexShrink={0} fg={color()}>{row.usedText}%</text>
                         <text flexShrink={0}>
                           <span style={{ fg: color() }}>{progress.filled}</span>
                           <span style={{ fg: theme().textMuted }}>{progress.rest}</span>

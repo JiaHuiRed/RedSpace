@@ -33,6 +33,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
     private config: McpOAuthConfig,
     private callbacks: McpOAuthCallbacks,
     private auth: McpAuth.Interface,
+    private attempt?: string,
   ) {}
 
   get redirectUrl(): string {
@@ -94,11 +95,11 @@ export class McpOAuthProvider implements OAuthClientProvider {
           clientSecretExpiresAt: info.client_secret_expires_at,
         },
         this.serverUrl,
+        this.attempt,
       ),
     )
     log.info("saved dynamically registered client", {
       mcpName: this.mcpName,
-      clientId: info.client_id,
     })
   }
 
@@ -129,34 +130,36 @@ export class McpOAuthProvider implements OAuthClientProvider {
           scope: tokens.scope,
         },
         this.serverUrl,
+        this.attempt,
       ),
     )
     log.info("saved oauth tokens", { mcpName: this.mcpName })
   }
 
   async redirectToAuthorization(authorizationUrl: URL): Promise<void> {
-    log.info("redirecting to authorization", { mcpName: this.mcpName, url: authorizationUrl.toString() })
+    log.info("redirecting to authorization", { mcpName: this.mcpName })
     await this.callbacks.onRedirect(authorizationUrl)
   }
 
   async saveCodeVerifier(codeVerifier: string): Promise<void> {
-    await Effect.runPromise(this.auth.updateCodeVerifier(this.mcpName, codeVerifier))
+    await Effect.runPromise(this.auth.updateCodeVerifier(this.mcpName, codeVerifier, this.serverUrl, this.attempt))
   }
 
   async codeVerifier(): Promise<string> {
-    const entry = await Effect.runPromise(this.auth.get(this.mcpName))
-    if (!entry?.codeVerifier) {
+    const entry = await Effect.runPromise(this.auth.getForUrl(this.mcpName, this.serverUrl))
+    if (!entry?.codeVerifier || (this.attempt && entry.oauthState !== this.attempt)) {
       throw new Error(`No code verifier saved for MCP server: ${this.mcpName}`)
     }
     return entry.codeVerifier
   }
 
   async saveState(state: string): Promise<void> {
-    await Effect.runPromise(this.auth.updateOAuthState(this.mcpName, state))
+    await Effect.runPromise(this.auth.updateOAuthState(this.mcpName, state, this.serverUrl))
   }
 
   async state(): Promise<string> {
-    const entry = await Effect.runPromise(this.auth.get(this.mcpName))
+    const entry = await Effect.runPromise(this.auth.getForUrl(this.mcpName, this.serverUrl))
+    if (this.attempt && entry?.oauthState !== this.attempt) throw new Error("OAuth attempt expired")
     if (entry?.oauthState) {
       return entry.oauthState
     }
@@ -168,30 +171,19 @@ export class McpOAuthProvider implements OAuthClientProvider {
     const newState = Array.from(crypto.getRandomValues(new Uint8Array(32)))
       .map((b) => b.toString(16).padStart(2, "0"))
       .join("")
-    await Effect.runPromise(this.auth.updateOAuthState(this.mcpName, newState))
+    await Effect.runPromise(this.auth.updateOAuthState(this.mcpName, newState, this.serverUrl))
     return newState
   }
 
   async invalidateCredentials(type: "all" | "client" | "tokens"): Promise<void> {
     log.info("invalidating credentials", { mcpName: this.mcpName, type })
-    const entry = await Effect.runPromise(this.auth.get(this.mcpName))
-    if (!entry) {
-      return
-    }
+    await Effect.runPromise(this.auth.invalidate(this.mcpName, this.serverUrl, type, this.attempt))
+  }
 
-    switch (type) {
-      case "all":
-        await Effect.runPromise(this.auth.remove(this.mcpName))
-        break
-      case "client":
-        delete entry.clientInfo
-        await Effect.runPromise(this.auth.set(this.mcpName, entry))
-        break
-      case "tokens":
-        delete entry.tokens
-        await Effect.runPromise(this.auth.set(this.mcpName, entry))
-        break
-    }
+  // A connection obtained without a redirect keeps this provider for
+  // refreshes after the one-shot login state has been consumed.
+  completeAttempt(state: string) {
+    if (this.attempt === state) this.attempt = undefined
   }
 }
 

@@ -107,6 +107,26 @@ function rejected<A, E, R>(operation: Effect.Effect<A, E, R>) {
 
 describe("workspace partner built-in file tools", () => {
   it.instance(
+    "technical edits preserve the exact user opening, boundary and inline examples",
+    () =>
+      Effect.gen(function* () {
+        const head = "寄语 🌱\n\n## 技术交接\n"
+        const w = yield* workspace(head + "### 中断\n旧记录\n")
+        const filePath = w.filePath
+        yield* w.read.execute({ filePath }, w.ctx)
+        yield* rejected(w.write.execute({ filePath, content: "擅改\n## 技术交接\n" }, w.ctx))
+        yield* rejected(w.write.execute({ filePath, content: "去掉分界\n" }, w.ctx))
+        yield* rejected(w.write.execute({ filePath, content: head + "## 技术交接\n" }, w.ctx))
+        const next = yield* turn(w.ctx.sessionID)
+        yield* w.read.execute({ filePath }, next)
+        const content = head + "### 中断\n已修复\n"
+        yield* w.write.execute({ filePath, content }, next)
+        expect(fs.readFileSync(filePath, "utf8")).toBe(content)
+      }),
+    { git: true },
+  )
+
+  it.instance(
     "editing a guarded draft with a recovery checkpoint commits after atomic rename",
     () =>
       Effect.gen(function* () {

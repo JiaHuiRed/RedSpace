@@ -342,6 +342,46 @@ test("reasoning and tool bodies stay collapsed until expanded", async () => {
   }
 })
 
+test("interrupted run_code shows each child receipt, never another program's results or raw metadata", async () => {
+  const children = ["completed", "completed", "blocked", "not-started", "unknown"].map((state, i) => ({
+    callID: "call:rc" + (i + 1), tool: ["read", "edit", "bash", "write", "docs_lookup"][i], state,
+    effect: i === 1 ? "write-checked" : "none", output: "private-body",
+  }))
+  children.push({ ...children[0], callID: "other:rc1", tool: "private-wrong-owner" })
+  const tool: ToolPart = {
+    id: "prt_nested", sessionID, messageID: "msg_nested", type: "tool", callID: "call", tool: "run_code",
+    state: {
+      status: "error", input: {}, error: "Interrupted", time: { start: 1, end: 2 },
+      metadata: { interrupted: true, nestedCalls: { parent: "call", children } },
+    },
+  }
+  const view = mount(row(base("msg_nested", "assistant"), [tool]))
+  try {
+    if (!view.root.querySelector('[data-slot="nested-call"]')) expandTool(view.root)
+    await Promise.resolve()
+    expect(view.root.querySelector('[data-slot="nested-count"]')?.textContent).toBe("2/5")
+    const rows = Array.from(view.root.querySelectorAll('[data-slot="nested-call"]'))
+    expect(rows.map((item) => item.getAttribute("data-state"))).toEqual(children.slice(0, 5).map((item) => item.state))
+    expect(rows[1].textContent).toMatch(/Write checked|写入已核实/)
+    expect(view.root.innerHTML).not.toContain("private-")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a resolved tool wrapper can still represent a blocked operation or failed command", () => {
+  for (const [metadata, label] of [[{ blocked: true }, /Not run|未执行/], [{ exit: 2 }, /Failed|失败/]] as const) {
+    const tool: ToolPart = {
+      id: "prt_result", sessionID, messageID: "msg_result", type: "tool", callID: "call", tool: "bash",
+      state: { status: "completed", input: {}, output: "", title: "", metadata, time: { start: 1, end: 2 } },
+    }
+    const view = mount(row(base("msg_result", "assistant"), [tool]))
+    try {
+      expect(view.root.querySelector(".session-reader-status")?.textContent).toMatch(label)
+    } finally { view.dispose() }
+  }
+})
+
 test("Markdown tool results distinguish paths, commands and statuses while raw tool output stays literal", async () => {
   const source = "## Result\n\n`src/main.ts` · `bun run dev` · `通过`"
   const tool: ToolPart = {

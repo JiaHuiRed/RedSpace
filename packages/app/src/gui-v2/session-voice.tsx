@@ -75,10 +75,25 @@ export function createSessionVoice(input: {
     set("phase", "idle")
   }
 
+  const detachPower = input.bridge.onSuspend?.(() => {
+    if (["starting", "recording", "processing"].includes(ui.phase)) {
+      close()
+      set("phase", "cancelled")
+    } else if (ui.phase === "speaking" || ui.phase === "waiting") {
+      close()
+      set("phase", "delivered")
+    } else if (ui.phase === "sending") {
+      // A pending acknowledgement must still resolve, with no automatic speech.
+      set("read", false)
+    }
+    // An editable transcript remains a local draft and is never sent on wake.
+  })
+
   // Losing OS focus (e.g. to Blender) is fine. A different RedSpace route invalidates even a late A → B → A result.
   window.addEventListener("hashchange", close)
   onCleanup(() => {
     window.removeEventListener("hashchange", close)
+    detachPower?.()
     close()
   })
   createEffect(() => {

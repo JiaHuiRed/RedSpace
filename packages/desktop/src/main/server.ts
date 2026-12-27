@@ -1,3 +1,4 @@
+import { trackStartup, type StageEvent } from "./sidecar-startup"
 import { bindComputerUse } from "./computer-use"
 import { bundledResources } from "@redcode-ai/core/profile"
 import type { ChildEvent } from "@redcode-ai/core/sidecar-child"
@@ -22,6 +23,7 @@ export type HealthCheck = {
 }
 
 type SidecarMessage =
+  | StageEvent
   | ChildEvent
   | { type: "sqlite"; progress: SqliteMigrationProgress }
   | { type: "model-system-proxy"; id: number; origin: string }
@@ -162,6 +164,7 @@ export async function spawnLocalServer(
 
   await new Promise<void>((resolve, reject) => {
     let done = false
+    const startup = trackStartup()
     let timeout: NodeJS.Timeout
 
     const fail = (error: Error) => {
@@ -174,11 +177,12 @@ export async function spawnLocalServer(
     const refreshTimeout = () => {
       clearTimeout(timeout)
       timeout = setTimeout(() => {
-        fail(new Error(`Sidecar did not become ready within ${SIDECAR_START_STALL_TIMEOUT}ms: ${sidecar}`))
+        fail(startup.failure("timeout"))
       }, SIDECAR_START_STALL_TIMEOUT)
     }
 
     const onMessage = (message: SidecarMessage) => {
+      if (message.type === "startup-stage") return startup.enter(message.stage)
       if (message.type === "sqlite") {
         refreshTimeout()
         options.onSqliteProgress?.(message.progress)
@@ -192,11 +196,13 @@ export async function spawnLocalServer(
         return
       }
       if (message.type === "error") {
-        fail(Object.assign(new Error(message.error.message), { stack: message.error.stack }))
+        const reason = /^(permission|port-in-use|storage-full|missing-file|database-busy)$/.test(message.error.message)
+          ? message.error.message : "startup-error"
+        fail(startup.failure(reason))
       }
     }
     const onExit = (code: number) => {
-      fail(new Error(`Sidecar exited before ready with code ${code}`))
+      fail(startup.failure("exit " + code))
     }
     // ready 之前还没有 listener 可停。主动取消时沿用启动失败的进程树清理路径。
     const onAbort = () => fail(options.signal.reason)

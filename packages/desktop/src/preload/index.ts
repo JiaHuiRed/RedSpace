@@ -42,6 +42,11 @@ const api: ElectronAPI = {
   initialLocale: preloadLocale(process.argv),
   getRuntimeSnapshot: local ? (mode) => ipcRenderer.invoke("get-runtime-snapshot", mode) : undefined,
   voice: local && process.platform === "win32" ? {
+    onSuspend(listener) {
+      const suspend = () => listener()
+      ipcRenderer.on("voice:suspend", suspend)
+      return () => { ipcRenderer.removeListener("voice:suspend", suspend) }
+    },
     async record(id, sessionID, onPhase) {
       const update = (_event: unknown, token: string, phase: unknown) => {
         if (token === id && (phase === "recording" || phase === "processing")) onPhase(phase)

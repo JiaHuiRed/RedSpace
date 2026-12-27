@@ -1,3 +1,4 @@
+import { isSessionChangeNotFound } from "@/context/session-changes"
 import { useReaderActions } from "./reader-actions"
 import { imeComposing, isImeKey } from "@redcode-ai/ui/hooks"
 // 会话级动作：重命名、分享、删除。全部以服务端返回为准，失败留在菜单里说明。
@@ -137,15 +138,25 @@ export function SessionMenu(props: {
       return
     }
     const route = location.hash
+    const client = props.client
+    const target = { directory: props.directory, sessionID: props.session.id }
+    const current = () => mounted && route === location.hash && props.client === client &&
+      target.sessionID === props.session.id && target.directory === props.directory
     setBusy("delete")
     setError(undefined)
     try {
-      await props.client.session.delete(
-        { directory: props.directory, sessionID: props.session.id },
-        { throwOnError: true },
-      )
-      if (mounted && route === location.hash) props.onDeleted()
+      await client.session.delete(target, { throwOnError: true })
+      if (current()) props.onDeleted()
     } catch {
+      // The connection can drop after commit. Reconcile the original id once,
+      // never repeat the destructive operation or redirect another reader.
+      if (!current()) return
+      try {
+        await client.session.get(target, { throwOnError: true, signal: AbortSignal.timeout(5000) })
+      } catch (failure) {
+        if (current() && isSessionChangeNotFound(failure)) return props.onDeleted()
+      }
+      if (!current()) return
       setError(t("session.delete.failed"))
       setConfirmDelete(false)
     } finally {

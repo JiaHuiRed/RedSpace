@@ -10,6 +10,7 @@
 import { describe, expect, test } from "bun:test"
 import { Effect, Duration, Logger, Stream } from "effect"
 import {
+  AttemptClock,
   FirstEventTimeoutError,
   StreamIdleTimeoutError,
   ToolInputGuardError,
@@ -25,6 +26,43 @@ const collect = <S, E>(s: Stream.Stream<S, E>, ctrl: AbortController) =>
 type Ev = { type: string; id: string; output?: string }
 
 describe("LLM 流看门狗", () => {
+  test("a retry owns its header timer and stale responses cannot move the UI", async () => {
+    const phases: string[] = []
+    const clock = new AttemptClock((phase) => phases.push(phase))
+    const hooks = clock.hooks()
+    hooks.started!("old", Date.now())
+    hooks.started!("current", Date.now() - 2000)
+    hooks.responded!("old", Date.now())
+    expect(phases).toEqual(["uploading", "uploading"])
+    const ctrl = new AbortController()
+    const src = Stream.concat(Stream.make({ type: "step-start" }), Stream.never)
+    const out = await Stream.runCollect(guardFirstEvent(src, ctrl, OPTS, { clock })).pipe(
+      Effect.scoped, Effect.result, Effect.runPromise,
+    )
+    expect(out._tag).toBe("Failure")
+    if (out._tag === "Failure") expect(out.failure).toMatchObject({ phase: "headers" })
+    expect(ctrl.signal.aborted).toBe(true)
+  })
+
+  test("headers start one fresh first-content window even after a slow upload", async () => {
+    const phases: string[] = []
+    const clock = new AttemptClock((phase) => phases.push(phase))
+    const hooks = clock.hooks()
+    hooks.started!("one", Date.now() - 2000)
+    const now = Date.now()
+    hooks.responded!("one", now)
+    hooks.responded!("one", now + 5000)
+    expect(phases).toEqual(["uploading", "awaiting"])
+    const ctrl = new AbortController()
+    const out = await Stream.runCollect(guardFirstEvent(Stream.never, ctrl, OPTS, { clock })).pipe(
+      Effect.scoped, Effect.result, Effect.runPromise,
+    )
+    expect(out._tag).toBe("Failure")
+    if (out._tag === "Failure") expect(out.failure).toMatchObject({ phase: "first" })
+    expect(Date.now() - now).toBeGreaterThanOrEqual(300)
+    expect(ctrl.signal.aborted).toBe(true)
+  })
+
   test("长时间生成工具参数时记录计数进度，不记录参数正文", async () => {
     const ctrl = new AbortController()
     const logs: string[] = []

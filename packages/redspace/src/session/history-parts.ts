@@ -58,6 +58,7 @@ export class HistoryParts {
   private db?: ReturnType<typeof Database.Client>
   private version?: number
   private enabled = false
+  private projection?: "prompt"
   private closed = false
 
   constructor(readonly sessionID: SessionID) {}
@@ -84,6 +85,12 @@ export class HistoryParts {
       return false
     }
     return true
+  }
+
+  selectProjection(projection?: "prompt") {
+    if (this.projection === projection) return
+    this.invalidate()
+    this.projection = projection
   }
 
   read(id: MessageID) {

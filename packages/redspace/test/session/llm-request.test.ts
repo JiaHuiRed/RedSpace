@@ -6,6 +6,7 @@ import type { Auth } from "@/auth"
 import type { Agent } from "../../src/agent/agent"
 import type { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
+import * as PromptSections from "@/session/prompt-sections"
 import { LLMRequestPrep } from "@/session/llm/request"
 import { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, SessionID } from "../../src/session/schema"
@@ -86,9 +87,33 @@ function input(options: {
 const run = (value: ReturnType<typeof input>) => Effect.runPromise(LLMRequestPrep.prepare(value))
 
 describe("session.llm.request developer instructions", () => {
+  test("section measurements compare sent requests only and never disclose text", () => {
+    const bucket = {}
+    const measure = (soul: string, tail: string[], plugin = "plugin", handoff = true) =>
+      PromptSections.measure({
+        bucket, labels: handoff ? ["handoff", "soul"] : ["soul"], tail,
+      }, "base", [...(handoff ? ["稿"] : []), soul], undefined, [plugin])
+    const first = measure("甲", ["abc秘密"])
+    expect(first.bytes).toMatchObject({ baselineBytes: 4, soulBytes: 3, handoffBytes: 3, instructionBytes: 3, dynamicTailBytes: 9 })
+    expect(JSON.stringify(first)).not.toContain("秘密")
+    expect(first.sent("gpt")).toBeUndefined()
+    measure("乙", ["never sent"])
+    expect(measure("甲", ["a"]).sent("gpt")).toBe("dynamicTail")
+    expect(measure("乙", ["a"]).sent("gpt")).toBe("soul")
+    expect(measure("乙", ["a"], "new").sent("gpt")).toBe("pluginOutput")
+    expect(measure("乙", ["a"], "new", false).sent("gpt")).toBe("handoff")
+    const duplicate = PromptSections.measure({ bucket, labels: ["environment", "skill"], tail: [] },
+      "base", ["same", "same"], undefined, ["same"])
+    expect(duplicate.bytes).toMatchObject({ environmentBytes: 4, skillBytes: 4 })
+    expect(first.sent("hy")).toBeUndefined()
+    expect(first.sent("deepseek")).toBeUndefined()
+  })
+
   test("keeps top-level instructions when the flag is off", async () => {
     const prepared = await run(input({}))
 
+    expect(prepared.baseline.length).toBeGreaterThan(0)
+    expect(prepared.beforePluginBytes).toBe(Buffer.byteLength([prepared.baseline, ...input({}).system].join("\n")))
     expect(prepared.params.options.instructions).toContain("BASE INSTRUCTIONS\nEXTRA INSTRUCTIONS")
     expect(prepared.params.options.systemMessageMode).toBeUndefined()
     expect(prepared.messages).toEqual([{ role: "user", content: "Hello" }])

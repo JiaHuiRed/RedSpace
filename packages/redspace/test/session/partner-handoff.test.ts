@@ -1,0 +1,19 @@
+import { expect, test } from "bun:test"
+import { splitDraft, topicKey } from "@/session/partner-handoff"
+import { WorkspacePartner } from "@/session/workspace-partner"
+
+test("draft boundaries ignore fenced and indented code, preserve CRLF and distinguish legacy bindings", () => {
+  const head = "寄语\r\n````md\r\n## 技术交接\r\n```\r\n````\r\n    ## 技术交接\r\n"
+  const draft = head + "## 技术交接\r\n### 甲\r\n~~~\r\n### 乙\r\n~~~\r\n### 丙"
+  const parts = splitDraft(draft)!
+  expect(parts.opening).toBe(head)
+  expect(parts.topics).toHaveLength(2)
+  expect(parts.topics[0]).toContain("### 乙")
+  expect(WorkspacePartner.opening({ draft })).toBe(draft)
+  expect(WorkspacePartner.opening({ draft, split: true })).toBe(head)
+  expect(splitDraft("旧稿无标题")).toBeUndefined()
+  expect(splitDraft("# RedSpace\n\n## 技术交接\n")?.opening).toBe("")
+  expect(() => splitDraft(draft + "\n## 技术交接\n")).toThrow("多个")
+  expect(topicKey("A", draft)).not.toBe(topicKey("B", draft))
+  expect(topicKey("A", draft)).not.toBe(topicKey("A", draft + "x"))
+})

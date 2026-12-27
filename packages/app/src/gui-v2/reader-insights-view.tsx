@@ -14,6 +14,7 @@ import type {
 import { createSessionContextFormatter } from "@/components/session/session-context-format"
 import { modelWithEffort } from "@/utils/model-picker"
 import { messageActivityTime } from "@redcode-ai/core/util/message-activity"
+import { formatQuotaPercent } from "@redcode-ai/core/util/quota"
 import { compactTokens, formatElapsed, formatMs } from "@redcode-ai/core/util/session-format"
 import { Icon } from "@redcode-ai/ui/icon"
 import { ToolGlyph } from "@redcode-ai/ui/tool-glyph"
@@ -1119,7 +1120,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
                 return (
                   <div class="reader-quota-window">
                     <span>{entry.label}</span>
-                    <span data-tone={entry.tone}>{entry.used}%</span>
+                    <span data-tone={entry.tone}>{entry.usedText}%</span>
                     <Show when={reset.getTime() > 0}>
                       <time dateTime={reset.toISOString()}>
                         {readerText("quota.reset", { when: quotaResetFormat.format(reset) })}
@@ -1214,7 +1215,10 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
     </div>
   )
 
-  const quotaValue = () => (quotaPeak() === undefined ? readerText("none") : `${quotaPeak()}%`)
+  const quotaValue = () => {
+    const peak = quotaPeak()
+    return peak === undefined ? readerText("none") : `${formatQuotaPercent(peak)}%`
+  }
 
   const reviewTab = () => (
     <div class="reader-capsule-section reader-capsule-review" data-slot="review-panel">

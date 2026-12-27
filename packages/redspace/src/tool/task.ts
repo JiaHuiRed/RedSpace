@@ -873,11 +873,23 @@ export const TaskTool = Tool.define(
       const selected = choice ?? previous
       const model = selected?.model ?? next.model ?? { modelID: msg.info.modelID, providerID: msg.info.providerID }
       let effectiveModel = model
+      let effectiveVariant = selected?.variant
       let switched = false
       const metadata = {
         parentSessionId: ctx.sessionID,
         sessionId: nextSession.id,
         model,
+        dispatch: {
+          parentMessageID: ctx.messageID,
+          parentTurnID: msg.info.parentID,
+          projectID: parent.projectID,
+          workspaceID: parent.workspaceID,
+          isolation: isolated ? "worktree" : "shared",
+          reason: previous ? "resume" : choice ? (params.model_tier ? "explicit_tier" : "default_tier")
+            : next.model ? "agent" : "inherit",
+          tier: choice?.tier,
+          variant: effectiveVariant,
+        },
         ...(runInBackground ? { background: true } : {}),
       }
 
@@ -889,6 +901,7 @@ export const TaskTool = Tool.define(
       const finalMetadata = () => ({
         ...metadata,
         model: effectiveModel,
+        dispatch: { ...metadata.dispatch, variant: effectiveVariant, tier: switched ? choice?.fallback?.tier : choice?.tier },
         ...(switched ? { modelFallback: "quota_exhausted", requestedModel: model } : {}),
       })
       const ops = ctx.extra?.promptOps as TaskPromptOps
@@ -938,6 +951,7 @@ export const TaskTool = Tool.define(
             item.info.id !== promptID && item.info.id !== result.info.id)
           if (Option.isNone(otherMessage) && !signal.aborted) {
             effectiveModel = alternative.model
+            effectiveVariant = alternative.variant
             switched = true
             // The next model sees one assignment, not a duplicate left by the failed request.
             yield* sessions.removeMessage({ sessionID: nextSession.id, messageID: result.info.id })

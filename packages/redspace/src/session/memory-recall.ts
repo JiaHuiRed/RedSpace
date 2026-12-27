@@ -1,3 +1,4 @@
+import { splitDraft, topicKey } from "./partner-handoff"
 import { createHash } from "node:crypto"
 import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs"
 import fs from "node:fs"
@@ -46,6 +47,7 @@ export interface RecallInput {
   query: string
   /** Workspace partner sessions share a short project brief instead of automatic project DB hits. */
   globalOnly?: boolean
+  partnerDraft?: string
   worktree: string
   directory: string
   messageID: string
@@ -233,7 +235,7 @@ export function workspaceScope(root: string) {
 }
 
 export function priorRecallUsage(priorParts: RecallInput["priorParts"]) {
-  const seenIds = new Set<number>()
+  const seenIds = new Set<number | string>()
   let usedBytes = 0
   for (const parts of priorParts) {
     for (const part of parts) {
@@ -242,6 +244,7 @@ export function priorRecallUsage(priorParts: RecallInput["priorParts"]) {
       if (p.type !== "text" || typeof p.text !== "string" || !p.text.startsWith(MEMORY_BLOCK_MARKER)) continue
       usedBytes += Buffer.byteLength(p.text, "utf8")
       for (const match of p.text.matchAll(ID_TAG_RE)) seenIds.add(Number(match[1]))
+      for (const match of p.text.matchAll(/^\d+\. \[(project-[a-f0-9]{16}) · /gm)) seenIds.add(match[1])
     }
   }
   return { seenIds, usedBytes }
@@ -251,9 +254,9 @@ function escapeReminderTags(content: string) {
   return content.replace(/<\/?system-reminder\b[^>]*>/gi, (tag) => tag.replace("<", "&lt;").replace(">", "&gt;"))
 }
 
-export function excerptContent(content: string, maxBytes: number, rowId: number) {
+export function excerptContent(content: string, maxBytes: number, rowId: number | string) {
   if (Buffer.byteLength(content, "utf8") <= maxBytes) return content
-  const notice = `\n…（本条过长已截断，完整原文见 supermemory.db 中 id=${rowId}）`
+  const notice = typeof rowId === "string" ? "\n…（省略部分内容，原文见 .redcode/RedSpace.md 的同名主题）" : `\n…（本条过长已截断，完整原文见 supermemory.db 中 id=${rowId}）`
   const budget = Math.max(0, maxBytes - Buffer.byteLength(notice, "utf8"))
   let lo = 0
   let hi = content.length
@@ -272,10 +275,37 @@ export function excerptContent(content: string, maxBytes: number, rowId: number)
   return head + notice
 }
 
+type Candidate = Omit<RankedRow, "id"> & { id: number | string }
+
+// Rank the frozen draft in memory. A unique title match can recover a short
+// symptom even when generic DB ranking would require a second term.
+function rankTopics(root: string, draft: string, query: string, parsed: string[]): Candidate[] {
+  // The DB tokenizer strides two characters. A trailing noun in an odd-length
+  // Chinese phrase can straddle that stride. Keep these extra matches local.
+  const suffixes = (query.match(CJK_RUN) ?? []).slice(0, 8)
+    .map(run => run.slice(-2)).filter(term => term.length === 2 && !CJK_STOP.has(term))
+  const terms = [...new Set([...parsed, ...suffixes])]
+  const topics = splitDraft(draft)?.topics ?? []
+  const df = new Map(terms.map(term => [term.toLowerCase(),
+    topics.filter(text => text.toLowerCase().includes(term.toLowerCase())).length]))
+  return [...new Set(topics)].flatMap((content, index) => {
+    const row = { id: index, content, project: "partner" }
+    const ranked = rankRows([row], terms, df)[0]
+    const title = content.split("\n", 1)[0].toLowerCase()
+    const hit = terms.find(term => df.get(term.toLowerCase()) === 1 && title.includes(term.toLowerCase()) &&
+      !CJK_STOP.has(term) && !["昨天", "继续", "接着", "需要", "修改", "之前"].includes(term))
+    if (!ranked && !hit) return []
+    return [{
+      ...row, id: topicKey(root, content), score: (ranked?.score ?? 4.5) + (hit ? 1.5 : 0),
+      terms: ranked?.terms ?? [hit!],
+    }]
+  })
+}
+
 export interface PackInput {
-  ranked: readonly RankedRow[]
+  ranked: readonly Candidate[]
   scopeLabel: string
-  seenIds: ReadonlySet<number>
+  seenIds: ReadonlySet<number | string>
   turnBudgetBytes: number
   sessionRemainingBytes: number
   maxHits: number
@@ -283,18 +313,21 @@ export interface PackInput {
 }
 
 export function packRecallBlock(input: PackInput) {
-  const opening = BLOCK_OPENING
+  const opening = input.ranked.some(row => typeof row.id === "string")
+    ? BLOCK_OPENING.replace("本机记忆库", "本机记忆库或项目技术交接")
+    : BLOCK_OPENING
   const budget = Math.max(0, Math.min(input.turnBudgetBytes, input.sessionRemainingBytes))
   const entries: string[] = []
-  const selected: RankedRow[] = []
-  const skippedBudgetIds: number[] = []
+  const selected: Candidate[] = []
+  const skippedBudgetIds: (number | string)[] = []
 
   for (const row of input.ranked) {
     if (input.seenIds.has(row.id)) continue
     if (selected.length >= input.maxHits) break
     const label = row.project.toLowerCase() === "global" ? "全局" : input.scopeLabel
     const body = excerptContent(escapeReminderTags(row.content), input.maxEntryBytes, row.id)
-    const candidate = `${entries.length + 1}. [DB#${row.id} · ${label}]\n${body}`
+    const source = typeof row.id === "string" ? `${row.id} · .redcode/RedSpace.md · 技术交接` : `DB#${row.id} · ${label}`
+    const candidate = `${entries.length + 1}. [${source}]\n${body}`
     const block = `${opening}${[...entries, candidate].join("\n\n")}${BLOCK_CLOSING}`
     if (Buffer.byteLength(block, "utf8") > budget) {
       skippedBudgetIds.push(row.id)
@@ -425,7 +458,8 @@ export const run = (input: RecallInput): Effect.Effect<RecallResult> => {
 
     const dbPath = databasePath(cfg)
     const dbExists = yield* Effect.sync(() => fs.existsSync(dbPath)).pipe(Effect.orElseSucceed(() => false))
-    if (!dbExists) return {}
+    const topics = input.partnerDraft && input.globalOnly ? rankTopics(input.worktree || input.directory, input.partnerDraft, query, terms) : []
+    if (!dbExists && !topics.length) return {}
 
     const scope = input.globalOnly
       ? undefined
@@ -437,13 +471,13 @@ export const run = (input: RecallInput): Effect.Effect<RecallResult> => {
 
     const t0 = Date.now()
     return yield* Effect.acquireUseRelease(
-      openDb(dbPath),
+      dbExists ? openDb(dbPath).pipe(Effect.orElseSucceed(() => undefined)) : Effect.succeed(undefined),
       (db) =>
         Effect.forEach(
           terms,
           (term) =>
             Effect.try({
-              try: () => queryTermRows(db, term, scopeKey),
+              try: () => db ? queryTermRows(db, term, scopeKey) : { rows: [] as MemoryRow[], df: 1 },
               catch: () => ({ rows: [] as MemoryRow[], df: 1 }),
             }).pipe(Effect.orElseSucceed(() => ({ rows: [] as MemoryRow[], df: 1 }))),
           { concurrency: 1 },
@@ -456,7 +490,9 @@ export const run = (input: RecallInput): Effect.Effect<RecallResult> => {
               dfByTerm.set(term.toLowerCase(), res.df)
               for (const row of res.rows) if (!byId.has(row.id)) byId.set(row.id, row)
             })
-            return { ranked: rankRows([...byId.values()], terms, dfByTerm), queried: terms.length }
+            const ranked: Candidate[] = [...rankRows([...byId.values()], terms, dfByTerm), ...topics]
+            if (topics.length) ranked.sort((a, b) => b.score - a.score || b.terms.length - a.terms.length)
+            return { ranked, queried: db ? terms.length : 0 }
           }),
           Effect.flatMap(({ ranked, queried }) => {
             const common = {
@@ -494,7 +530,7 @@ export const run = (input: RecallInput): Effect.Effect<RecallResult> => {
             const block = packed.block
             return writeAudit(auditPath, {
               ...common,
-              candidates: ranked.slice(0, 10).map((row) => ({ id: row.id, project: row.project, score: row.score, terms: row.terms })),
+              candidates: ranked.slice(0, 10).map((row) => ({ id: row.id, project: row.project, score: row.score, matches: row.terms.length })),
               injected_ids: packed.selected.map((row) => row.id),
               skipped_budget_ids: packed.skippedBudgetIds,
               bytes: Buffer.byteLength(block, "utf8"),
@@ -506,16 +542,9 @@ export const run = (input: RecallInput): Effect.Effect<RecallResult> => {
             )
           }),
         ),
-      (db) => Effect.sync(() => db.close()).pipe(Effect.ignore),
+      (db) => Effect.sync(() => db?.close()).pipe(Effect.ignore),
     )
-  }).pipe(
-    Effect.catch((cause) =>
-      Effect.sync(() => {
-        log.warn("memory recall skipped after error", { error: cause instanceof Error ? cause.message : String(cause) })
-        return {}
-      }),
-    ),
-  )
+  })
 }
 
 export * as MemoryRecall from "./memory-recall"

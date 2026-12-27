@@ -334,3 +334,25 @@ describe("overlayToolDefs", () => {
     expect(tools.read.inputSchema).toEqual({ a: 1 })
   })
 })
+
+test("a changed live contract replaces the pin without touching the execution binding", () => {
+  const old = jsonSchema({ type: "object", required: ["query"] })
+  const now = jsonSchema({ type: "object", required: ["path"] })
+  const cached = new Map([["docs_lookup", { description: "old", inputSchema: old }]])
+  const execute = (arg: { path: string }) => arg.path
+  const current = { docs_lookup: { description: "live", inputSchema: now, execute } }
+  expect(overlayToolDefs(current, cached, () => true)).toBe(true)
+  expect(cached.get("docs_lookup")?.inputSchema).toBe(now)
+  expect(current.docs_lookup.inputSchema).toBe(now)
+  expect(current.docs_lookup.execute({ path: "a" })).toBe("a")
+  expect(overlayToolDefs(current, cached, () => true)).toBe(false)
+})
+
+test("projection wrappers around a shared schema do not reserialize it on each continuation", () => {
+  let reads = 0
+  const schema = Object.freeze({ toJSON() { reads++; return { type: "object" } } })
+  const tool = () => ({ description: "live", inputSchema: { jsonSchema: schema } })
+  const cached = new Map([["docs", tool()]])
+  expect(overlayToolDefs({ docs: tool() }, cached, () => true)).toBe(false)
+  expect(reads).toBe(0)
+})

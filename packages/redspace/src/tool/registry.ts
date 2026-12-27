@@ -573,13 +573,15 @@ export const layer = Layer.effect(
     })
 
     const describeSkill = Effect.fn("ToolRegistry.describeSkill")(function* (agent: Agent.Info, skillNames?: string) {
-      const names = skillNames ?? Skill.fmt(yield* skill.available(agent, (yield* InstanceState.context).directory), {
+      const ctx = yield* InstanceState.context
+      const names = skillNames ?? Skill.fmt(yield* skill.available(agent, ctx.directory), {
         verbose: false,
         namesOnly: true,
+        projectRoot: ctx.project.vcs === "git" ? ctx.worktree : ctx.directory,
       })
       if (!names || names === "No skills are currently available.") return names
       // 261128 Red 去掉与 skill.md 重复的分段介绍：完整描述已在 <available_skills>，这里只留
-      // 名字来源与名字表（表尾截断时仍能给出全部合法值）。
+      // 名字来源与有界的名字表。
       return ["Valid skill names (see <available_skills> for descriptions)", names].join("\n")
     })
 

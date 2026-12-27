@@ -1,12 +1,14 @@
 import { describe, expect } from "bun:test"
 import { Effect, Exit, Layer, Schema } from "effect"
 import type { Client as MCPClient } from "@modelcontextprotocol/sdk/client/index.js"
-import { generateText, jsonSchema, type ToolExecutionOptions } from "ai"
+import { dynamicTool, generateText, jsonSchema, type Tool, type ToolExecutionOptions } from "ai"
 import { createOpenAI } from "@ai-sdk/openai"
 import { MCP } from "@/mcp"
 import { MessageV2 } from "@/session/message-v2"
 import { Permission } from "@/permission"
 import { Plugin } from "@/plugin"
+import { overlayToolDefs } from "@/session/prompt-caches"
+import { PromptPin } from "@/session/prompt-pin"
 import { SessionTools } from "@/session/tools"
 import { Truncate } from "@/tool/truncate"
 import { ToolRegistry } from "@/tool/registry"
@@ -30,6 +32,7 @@ type Recorder = {
 }
 
 type Fixture = {
+  live?: Record<string, Tool>
   catalog?: boolean
   /** tool.execute.before 的改写；返回 undefined 表示不改写 */
   rewrite?: (name: string) => Record<string, unknown> | undefined
@@ -50,7 +53,7 @@ function layers(rec: Recorder, fixture: Fixture) {
     Layer.mock(MCP.Service)({
       tools: () =>
         Effect.succeed(
-          fixture.catalog
+          fixture.live ?? (fixture.catalog
             ? Object.fromEntries(
                 Array.from({ length: 24 }, (_, i) => [
                   "docs_page_" + String(i).padStart(2, "0"),
@@ -71,7 +74,7 @@ function layers(rec: Recorder, fixture: Fixture) {
                   },
                 ]),
               )
-            : {},
+            : {}),
         ),
       clients: () => Effect.succeed({ A: client, B: client }),
       resources: (server?: string) => {
@@ -161,6 +164,27 @@ function callTool(tools: Record<string, unknown>, name: string, args: unknown) {
 const recorder = (): Recorder => ({ reads: [], asks: [], afterArgs: [], resourceScopes: [] })
 
 describe("session.tools mcp resource tools", () => {
+  it.live("a guarded live tool keeps its owner and cannot inherit an obsolete pinned schema", () =>
+    Effect.gen(function* () {
+      const live: Record<string, Tool> = {}
+      MCP.registerTool(live, "docs_src", "lookup", dynamicTool({
+        description: "live",
+        inputSchema: jsonSchema({ type: "object", properties: { path: { type: "string" } }, required: ["path"] }),
+        execute: async () => ({ content: [] }),
+      }))
+      const input = resolveInput()
+      const tools = yield* SessionTools.resolve({
+        ...input, processor: { ...input.processor, guardToolCall: () => Effect.void },
+      }).pipe(Effect.provide(layers(recorder(), { live })))
+      const name = "docs_src_lookup"
+      expect(MCP.toolServerName(tools[name])).toBe("docs_src")
+      const pins = new Map([[name, { description: "old", inputSchema: jsonSchema({ type: "object", required: ["query"] }) }]])
+      expect(overlayToolDefs(tools, pins, (key) => MCP.toolServerName(tools[key]) !== undefined)).toBe(true)
+      expect(tools[name].description).toBe("live")
+      expect(PromptPin.extractSchema(tools[name].inputSchema)).toMatchObject({ required: ["path"] })
+    }),
+  )
+
   it.live("resource tools preserve optional fields and share the failure execution guard", () =>
     Effect.gen(function* () {
       const rec = recorder()

@@ -174,9 +174,11 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       params: { sessionID: SessionID }
       query: typeof ChangesQuery.Type
     }) {
-      yield* requireSession(ctx.params.sessionID)
+      const info = yield* requireSession(ctx.params.sessionID)
       const resolved = SessionChanges.resolve((yield* config.get()).session_changes)
-      return SessionChanges.page({
+      const display = ctx.query.window === "display-v1" && ctx.query.until === undefined
+      const idle = display && resolved.enabled && (yield* statusSvc.get(ctx.params.sessionID)).type === "idle"
+      const page = SessionChanges.page({
         sessionID: ctx.params.sessionID,
         after: ctx.query.after ?? -1,
         until: ctx.query.until,
@@ -184,6 +186,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         now: Date.now(),
         config: resolved,
       })
+      if (!display || !session.readWindow) return page
+      return { ...page, window: session.readWindow(info, page.latest, idle && page.oldest !== null) }
     })
 
     const children = Effect.fn("SessionHttpApi.children")(function* (ctx: { params: { sessionID: SessionID } }) {
