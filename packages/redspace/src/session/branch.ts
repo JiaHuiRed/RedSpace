@@ -68,7 +68,7 @@ export const markIslandRows = (rows: readonly RowRef[], islandSnapshot?: string)
       db.run(
         islandSnapshot !== undefined
           ? sql`UPDATE ${MessageTable} SET data = json_set(${MessageTable.data}, '$.detached', 1, '$.islandSnapshot', ${islandSnapshot}) WHERE ${MessageTable.id} = ${row.info.id}`
-          : sql`UPDATE ${MessageTable} SET data = json_set(${MessageTable.data}, '$.detached', 1) WHERE ${MessageTable.id} = ${row.info.id}`,
+          : sql`UPDATE ${MessageTable} SET data = json_remove(json_set(${MessageTable.data}, '$.detached', 1), '$.islandSnapshot') WHERE ${MessageTable.id} = ${row.info.id}`,
       )
     }
     for (const id of new Set(rows.map((row) => row.info.sessionID))) SessionOutline.changed(id)
@@ -226,7 +226,9 @@ export const layer = Layer.effect(
             ...FileRewind.forward(yield* FileRewind.changes(snap, island), target.islandSnapshot),
             ...(yield* FileRewind.changes(snap, suffix)),
           ])
-        : yield* snap.track()
+        // A text-only edit shares the working tree. Switching back must not
+        // create a one-way file restore on the next selection.
+        : undefined
       if (target.islandSnapshot === undefined && [...suffix, ...island].some((row) => row.parts.some((p) => p.type === "patch"))) {
         log.info("island has no snapshot, switching messages only", {
           sessionID: input.sessionID,

@@ -50,7 +50,7 @@ import type { RegisterHandoff } from "./session-draft"
 import type { SessionEventSource } from "./session-event-source"
 import { createSessionFeed, type SessionFeed, type SessionFeedRow } from "./session-feed"
 import { rewindSuccessor } from "./rewind-window"
-import { RewindConfirm } from "./rewind-confirm"
+import { RewindConfirm, RevisionConfirm, type Revision } from "./rewind-confirm"
 import { SessionControls } from "./session-controls"
 import { ProjectPanel, WorkspaceFileReview } from "./project-panel"
 import { CLIPBOARD_MIME, clipboardText, useIslandClipboard, type ClipboardItem } from "./island-clipboard"
@@ -540,7 +540,7 @@ export function SessionReader(props: SessionReaderProps) {
       (source.directory && pathKey(source.directory) !== pathKey(props.directory)) || feed.status !== "ready") return
     if (source.path && source.revision && source.revision !== "file" && notes && !archived()) {
       const line = source.line ?? 1
-      setReviewFocus({ path: source.path, source: source.revision, side: source.side ?? "additions", start: line, end: line, preview: source.preview ?? "" })
+      setReviewFocus({ path: source.path, source: source.revision, side: source.side ?? "additions", start: line, end: line, preview: source.preview ?? "", patchRow: source.patchRow })
       islandClipboard?.located(source.token)
       return
     }
@@ -1216,6 +1216,9 @@ export function SessionReader(props: SessionReaderProps) {
     switching?: string
     forking?: boolean
     error?: string
+    revision?: { messageID: string; value: Revision }
+    revising?: boolean
+    revisionError?: string
   }>({})
   const [rewindTarget, setRewindTarget] = createSignal<string>()
   const [versionGroups, setVersionGroups] = createSignal<MessageVersionGroup[]>([])
@@ -1353,7 +1356,58 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   function locked() {
-    return !!rewind.reverting || !!rewind.restoring || !!rewind.switching
+    return !!rewind.reverting || !!rewind.restoring || !!rewind.switching || !!rewind.revising
+  }
+
+  const canRevise = () => liveSessionID && !archived() && !revertPoint() && !running() && !sending() &&
+    !stopping() && !unconfirmed() && !locked() && feed.status === "ready"
+  const editable = createMemo(() => {
+    if (feed.newer) return
+    const row = feed.rows.findLast((item) => item.info.role === "user")
+    if (!row || !rewindable(row) || row.parts.some((p) => p.type !== "text" && p.type !== "file" && p.type !== "agent")) return
+    const text = row.parts.filter((p) => p.type === "text" && !p.synthetic && !p.ignored)
+    if (text.length === 1) return row.info.id
+  })
+  const fileTurns = createMemo(() => {
+    const ids = new Set<string>()
+    // The display feed intentionally omits raw patch parts. Only completed
+    // writes are candidates; the server checks the actual snapshots on use.
+    for (const { info, parts } of feed.rows) {
+      if (info.role !== "assistant") continue
+      if (parts.some((p) => p.type === "tool" && p.state.status === "completed" &&
+        ["edit", "write", "apply_patch"].includes(p.tool) && !p.state.metadata?.blocked && p.state.metadata?.changed !== false))
+        ids.add(info.parentID)
+    }
+    return ids
+  })
+
+  function openRevision(messageID: string, value: Revision) {
+    if (canRevise()) setRewind({ revision: { messageID, value }, revisionError: undefined, error: undefined })
+  }
+
+  async function revise(messageID: string, body: Revision) {
+    const sessionID = liveSessionID
+    if (!sessionID || rewind.revising) return
+    if (!canRevise() || (body.action === "edit" && editable() !== messageID)) {
+      setRewind("revisionError", t("reader.revise.stale"))
+      return
+    }
+    setRewind({ revising: true, revisionError: undefined })
+    try {
+      await props.client.session.revise({ directory: props.directory, sessionID, messageID, body }, { throwOnError: true })
+      if (disposed || liveSessionID !== sessionID) return
+      setRewind("revision", undefined)
+      if (body.action === "edit") {
+        keepFollowingOnSend()
+        await refreshBranch()
+        void loadVersions()
+      }
+    } catch (error) {
+      if (!disposed && liveSessionID === sessionID)
+        setRewind("revisionError", actionError(error, t("reader.revise.stale"), t("reader.revise.failed")))
+    } finally {
+      if (!disposed) setRewind("revising", false)
+    }
   }
 
   // 回滚：边界消息起的内容移出当前分支（库里仍保留），正文回到编辑框等待重发。
@@ -1516,6 +1570,15 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   const messageActions: SessionMessageActions = {
+    edit: (row) => {
+      if (canRevise() && editable() === row.info.id)
+        return () => openRevision(row.info.id, { action: "edit", text: messageText(row) })
+    },
+    files: (row) => {
+      const info = row.info
+      if (canRevise() && info.role === "user" && (info.filesUndone || fileTurns().has(info.id)))
+        return () => openRevision(info.id, { action: info.filesUndone ? "restore-files" : "undo-files" })
+    },
     revert: (id) => { if (!locked() && !archived()) setRewindTarget(id) },
     reverting: () => rewind.reverting,
     rewindable,
@@ -2971,6 +3034,17 @@ export function SessionReader(props: SessionReaderProps) {
           />
         </Show>
       </div>
+      <Show when={rewind.revision} keyed>
+        {(target) => (
+          <RevisionConfirm
+            revision={target.value}
+            busy={!!rewind.revising}
+            error={rewind.revisionError}
+            onCancel={() => setRewind("revision", undefined)}
+            onConfirm={(body) => void revise(target.messageID, body)}
+          />
+        )}
+      </Show>
       <Show when={rewindTarget()} keyed>
         {(id) => (
           <RewindConfirm

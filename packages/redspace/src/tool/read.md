@@ -4,5 +4,5 @@ Read a local file or directory by absolute path.
 - Directories list one entry per line, subdirectories end in `/`.
 - Use grep for specific text or long lines, glob for unknown paths.
 - Batch parallel reads and prefer larger windows to tiny slices.
-- Images and PDFs return as attachments.
+- Images and PDFs return as attachments. Use `pages` for `pdf:` references and large PDFs (up to 32 MiB). Other PDFs default to the first 10 pages when the count is known.
 - When present, `<snippets>` lists symbols detected in the returned lines. A partial read can cut off a function.

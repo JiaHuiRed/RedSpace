@@ -114,6 +114,38 @@ test("a failed launch releases the registry and exit hook", async () => {
   expect(process.listenerCount("exit")).toBe(before)
 })
 
+test("task cancellation stops only that generation's managed shell", async () => {
+  await using workspace = await tmpdir()
+  const directory = workspace.path
+  const owner = { directory, sessionID: "reused" }
+  const previous = Symbol()
+  const current = Symbol()
+  const start = (name: string, taskOwner: symbol, keep: boolean) =>
+    ShellJobs.start({ ...owner, dir: path.join(directory, name), taskOwner, keep }, (managed) =>
+      launch({
+        managed,
+        file: process.execPath,
+        args: ["-e", probe],
+        cwd: directory,
+        env: process.env,
+        logPath: path.join(directory, name + ".log"),
+        statusPath: path.join(directory, name + ".txt"),
+      }),
+    )
+  const old = await start("old", previous, false)
+  const service = await start("service", previous, true)
+  const replacement = await start("replacement", current, false)
+  try {
+    await ShellJobs.endTask(previous)
+    expect(old.alive()).toBe(false)
+    expect(service.alive()).toBe(true)
+    expect(replacement.alive()).toBe(true)
+  } finally {
+    writeFileSync(path.join(directory, "release"), "")
+    await Promise.all([old.exited, service.exited, replacement.exited])
+  }
+})
+
 test("a managed child outliving its shell is stopped without overwriting the shell receipt", async () => {
   await using workspace = await tmpdir()
   const directory = workspace.path
@@ -128,7 +160,11 @@ test("a managed child outliving its shell is stopped without overwriting the she
         "-e",
         `
       import { spawn } from "node:child_process"
-      const child = spawn(process.execPath, ["-e", ${JSON.stringify(probe)}], { stdio: "ignore" })
+      // Bun on Windows can stop non-detached children as it exits. The
+      // probe must outlive Bun but stay in the managed Windows Job Object.
+      const child = spawn(process.execPath, ["-e", ${JSON.stringify(probe)}], {
+        stdio: "ignore", detached: process.platform === "win32", windowsHide: true,
+      })
       child.unref()
       process.exit(7)
     `,

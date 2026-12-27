@@ -37,7 +37,7 @@ export function parameterSchema(description: string) {
     }),
     keep_alive_on_exit: Schema.optional(Schema.Boolean).annotate({
       description:
-        "Background only. Defaults to true. Set false to stop on session archive/deletion, workspace disposal or host exit.",
+        "Background only. In a background subagent, omit for one-shot work (waits for exit; stops on cancellation), set true for a persistent service. Otherwise defaults to true. False stops on session archive/deletion, workspace disposal or host exit.",
     }),
     description: Schema.String.annotate({ description }),
   })

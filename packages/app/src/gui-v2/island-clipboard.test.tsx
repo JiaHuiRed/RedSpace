@@ -73,6 +73,16 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
+test("latest edit clipboard entries keep the exact hunk after reload", async () => {
+  const latest = { ...source, revision: "latest" as const, patchRow: 18 }
+  const { value, memory } = clipboard()
+  expect(await value.add({ text: "changed twice", source: latest })).toBe(1)
+  await value.settled()
+  const { value: restored } = clipboard([...memory.rows.values()])
+  await restored.load()
+  expect(restored.state.items[0]?.source).toEqual(latest)
+})
+
 test("a text and file batch keeps its order and sources until explicitly inserted into a draft", async () => {
   const { value: c, memory } = clipboard()
   const image = new File(["image"], "shot.png", { type: "image/png" })

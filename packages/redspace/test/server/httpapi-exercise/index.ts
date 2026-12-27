@@ -2416,6 +2416,35 @@ const scenarios: Scenario[] = [
       "status",
     ),
   http.protected
+    .post("/session/{sessionID}/message/{messageID}/revise", "session.revise")
+    .preserveDatabase()
+    .withLlm()
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const session = yield* ctx.session({ title: "Edit latest message" })
+        const message = yield* ctx.message(session.id, { text: "before" })
+        yield* ctx.llmText("after editing")
+        return { session, message }
+      }),
+    )
+    .at((ctx) => ({
+      path: route("/session/{sessionID}/message/{messageID}/revise", {
+        sessionID: ctx.state.session.id,
+        messageID: ctx.state.message.info.id,
+      }),
+      headers: ctx.headers(),
+      body: { action: "edit", text: "after" },
+    }))
+    .json(200, (body, ctx) =>
+      Effect.gen(function* () {
+        yield* ctx.llmWait(1)
+        const messages = yield* ctx.messages(ctx.state.session.id)
+        check(messages[0]?.info.id !== ctx.state.message.info.id, "edit creates a new version")
+        check(stable(body) === stable({ messageID: messages[0]?.info.id }), "acknowledge the revised user message")
+        check(messages[0]?.parts.some((p) => p.type === "text" && p.text === "after"), "edit is visible")
+      }),
+    ),
+  http.protected
     .post("/session/{sessionID}/revert", "session.revert")
     .mutating()
     .seeded((ctx) =>
@@ -2635,6 +2664,7 @@ const llmScenarios = new Set([
   "session.sideChat",
   "session.prompt",
   "session.prompt_async",
+  "session.revise",
   "session.interrupt_prompt",
   "session.command",
   "session.summarize",

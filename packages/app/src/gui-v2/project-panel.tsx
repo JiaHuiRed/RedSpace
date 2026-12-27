@@ -56,7 +56,14 @@ export type ProjectPanelProps = {
   restoreFocus?: () => void
 }
 
-type ChangeScope = "worktree" | "session" | "branch"
+type ChangeScope = Exclude<ReviewAnchor["source"], "file">
+const scopeIcon = { worktree: "folder", branch: "branch", session: "speech-bubble", latest: "edit" } as const
+
+function sessionDiff(scope: ChangeScope) {
+  if (scope === "latest") return { scope } as const
+  if (scope === "session") return {}
+}
+
 type FolderState = { status: "loading" | "ready" | "error"; entries: FileNode[] }
 type ChangesState = { status: "idle" | "loading" | "ready" | "error"; items: VcsFileDiff[]; selected?: string }
 type PanelState = {
@@ -227,7 +234,8 @@ function SelectedPatch(
     const file = props.path
     const source = props.source
     const version = props.cache.version
-    if (props.source !== "session" && props.inline !== undefined) {
+    const snapshot = sessionDiff(source)
+    if (!snapshot && props.inline !== undefined) {
       setPatch(props.inline)
       return
     }
@@ -239,19 +247,19 @@ function SelectedPatch(
     setPatch((value) => value ?? undefined)
 
     const options = { signal: controller.signal, throwOnError: true } as const
-    const request =
-      props.source === "session"
-        ? props.client.session.diff({ directory: props.directory, sessionID: props.sessionID, file }, options)
-        : props.client.vcs.diff({ directory: props.directory, mode: props.source === "branch" ? "branch" : "git", file }, options)
+    const request = snapshot
+      ? props.client.session.diff({ directory: props.directory, sessionID: props.sessionID, ...snapshot, file }, options)
+      : props.client.vcs.diff({ directory: props.directory, mode: source === "branch" ? "branch" : "git", file }, options)
     void request.then(
       (result) => {
         if (controller.signal.aborted || props.cache.version !== version) return
         const content = result.data.find((item) => item.file === file)?.patch ?? ""
-        props.cache.savePatch(source, file, content)
+        // 最近一次写入可能换轮而路径、增删数都不变，重新打开时不能仅凭路径复用。
+        if (source !== "latest") props.cache.savePatch(source, file, content)
         setPatch(content)
       },
       () => {
-        if (!controller.signal.aborted) setPatch(null)
+        if (!controller.signal.aborted && props.cache.version === version) setPatch(null)
       },
     )
   })
@@ -309,7 +317,8 @@ function ChangesView(
   },
 ) {
   const scopeName = `project-change-scope-${createUniqueId()}`
-  const scopes = (): ChangeScope[] => props.hasBranch ? ["worktree", "branch", "session"] : ["worktree", "session"]
+  const scopes = (): ChangeScope[] =>
+    props.hasBranch ? ["worktree", "branch", "session", "latest"] : ["worktree", "session", "latest"]
   const activeScope = () => props.scope === "branch" && !props.hasBranch ? "worktree" : props.scope
   const selected = createMemo(() => props.changes.items.find((item) => item.file === props.changes.selected))
   // 首次加载才显示加载态；刷新与刷新失败时旧列表留在原处，状态提示在它上方。
@@ -332,8 +341,8 @@ function ChangesView(
                   }}
                 />
                 <span>
-                  <Icon name={scope === "session" ? "speech-bubble" : scope === "branch" ? "branch" : "folder"} />
-                  {projectT(scope === "session" ? "changes.session" : scope === "branch" ? "changes.branch" : "changes.label")}
+                  <Icon name={scopeIcon[scope]} />
+                  {projectT(`changes.${scope}`)}
                 </span>
               </label>
             )}
@@ -349,15 +358,7 @@ function ChangesView(
           {projectT("changes.refresh")}
         </button>
       </div>
-      <p class="gui-v2-project-hint">
-        {projectT(
-          props.scope === "session"
-            ? "changes.sessionHint"
-            : props.scope === "branch"
-              ? "changes.branchHint"
-              : "changes.hint",
-        )}
-      </p>
+      <p class="gui-v2-project-hint">{projectT(`changes.${activeScope()}Hint`)}</p>
       <Switch>
         <Match when={initialLoad()}>
           <p class="gui-v2-project-state" role="status">
@@ -379,15 +380,7 @@ function ChangesView(
         </Match>
         <Match when={props.changes.status === "ready" && props.changes.items.length === 0}>
           <p class="gui-v2-project-state" data-slot="changes-empty" data-state="empty">
-            {projectT(
-              props.focus?.source === props.scope
-                ? "review.missing"
-                : props.scope === "session"
-                  ? "changes.sessionEmpty"
-                  : props.scope === "branch"
-                    ? "changes.branchEmpty"
-                    : "changes.empty",
-            )}
+            {projectT(props.focus?.source === props.scope ? "review.missing" : `changes.${props.scope}Empty`)}
           </p>
         </Match>
       </Switch>
@@ -559,14 +552,14 @@ export function ProjectPanel(props: ProjectPanelProps) {
     setState("changes", "status", "loading")
     const options = { signal, throwOnError: true } as const
     // Fetch counts for the list, then load only the selected file in SelectedPatch.
-    const result =
-      state.scope === "session"
-        ? props.client.session
-            .diff({ directory: props.directory, sessionID: props.sessionID, patch: false }, options)
-            .then((r) => r.data.flatMap((item) => (item.file ? [{ ...item, file: item.file }] : [])))
-        : props.client.vcs
-            .diff({ directory: props.directory, mode: state.scope === "branch" ? "branch" : "git", patch: false }, options)
-            .then((r) => r.data)
+    const snapshot = sessionDiff(state.scope)
+    const result = snapshot
+      ? props.client.session
+          .diff({ directory: props.directory, sessionID: props.sessionID, ...snapshot, patch: false }, options)
+          .then((r) => r.data.flatMap((item) => (item.file ? [{ ...item, file: item.file }] : [])))
+      : props.client.vcs
+          .diff({ directory: props.directory, mode: state.scope === "branch" ? "branch" : "git", patch: false }, options)
+          .then((r) => r.data)
     void result.then(
       (items) => {
         if (!owns(signal) || seq !== changesSeq) return
@@ -737,6 +730,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
 
   function invalidate() {
     cache.invalidate()
+    changesSeq++
     clearTimeout(refreshTimer)
     // Coalesce a tool's burst of file events. Closed panels only drop content;
     // they keep lightweight positions and never start background file reads.
@@ -752,6 +746,22 @@ export function ProjectPanel(props: ProjectPanelProps) {
     if (!source) return
     const receive = (event: WorkspaceEvent, scope?: string) => {
       if (scope && pathKey(scope) !== pathKey(directory)) return
+      if (event.type === "message.updated" && state.scope === "latest") {
+        const info = event.properties.info
+        if (info.sessionID === sessionID && info.role === "user" && "filesUndone" in info) invalidate()
+        return
+      }
+      // 文件事件可能早于工具完成，且快照未变时不会收到新的 session.diff。
+      if (event.type === "message.part.updated" && state.scope === "latest") {
+        const part = event.properties.part
+        if (
+          part.sessionID === sessionID &&
+          part.type === "tool" &&
+          part.state.status === "completed" &&
+          ["edit", "write", "apply_patch"].includes(part.tool)
+        ) invalidate()
+        return
+      }
       if (event.type === "file.edited" || event.type === "file.watcher.updated" || event.type === "vcs.branch.updated" ||
         event.type === "server.instance.disposed" || event.type === "global.disposed" ||
         (event.type === "session.diff" && event.properties.sessionID === sessionID) ||

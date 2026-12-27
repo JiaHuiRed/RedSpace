@@ -1,8 +1,10 @@
 import { Effect } from "effect"
+import path from "node:path"
 import type { MessageV2 } from "./message-v2"
 import { Snapshot } from "../snapshot"
 import { createKeyedLock } from "@/util/keyed-lock"
 import type { SessionID } from "./schema"
+import { writes } from "./latest-edits"
 
 // A snapshot lock ends before the selected branch and the revert point are
 // saved. Two windows selecting different branches must not plan from the same suffix.
@@ -18,8 +20,13 @@ export const changes = Effect.fnUntraced(function* (
   point?: { messageID: string; partID?: string },
 ) {
   const steps: Step[] = []
+  const undone = new Set(rows.flatMap(({ info }) => info.role === "user" && info.filesUndone ? [info.id] : []))
   let active = !point
   for (const row of rows) {
+    if (row.info.role === "assistant" && undone.has(row.info.parentID)) {
+      if (row.info.id === point?.messageID) active = true
+      continue
+    }
     let start: MessageV2.StepStartPart | undefined
     let step: Step | undefined
     let ranTool = false
@@ -62,11 +69,34 @@ export const changes = Effect.fnUntraced(function* (
   return steps
 })
 
+// A standalone file action must not claim a change made by another window
+// between step-start and step-finish. Check each assistant step separately.
+export const turnChanges = Effect.fnUntraced(function* (snapshot: Snapshot.Interface, rows: MessageV2.WithParts[]) {
+  const steps: Step[] = []
+  for (const row of rows) {
+    const captured = yield* changes(snapshot, [row])
+    const recorded = new Set<string>()
+    for (const part of row.parts) {
+      if (part.type !== "tool" || part.state.status !== "completed") continue
+      for (const { name, moved } of writes(part.tool, part.state.metadata)) {
+        recorded.add(path.normalize(name))
+        if (moved) recorded.add(path.normalize(moved))
+      }
+    }
+    for (const step of captured) {
+      if (step.files.some((file) => !recorded.has(path.normalize(file)))) return yield* Snapshot.incomplete()
+      steps.push(step)
+    }
+  }
+  if (!steps.some((step) => step.files.length)) return yield* Snapshot.incomplete()
+  return steps
+})
+
 // Snapshot.revert uses the first destination and checks the last source for
 // each path. Replay in the opposite direction, scoped to the recorded paths.
-export function forward(steps: Step[], tip: string): Snapshot.RewindPatch[] {
+export function forward(steps: Step[], tip?: string): Snapshot.RewindPatch[] {
   return [
-    { hash: tip, files: steps.flatMap((step) => step.files), checkpoint: true },
+    ...(tip === undefined ? [] : [{ hash: tip, files: steps.flatMap((step) => step.files), checkpoint: true }]),
     ...steps.toReversed().map((step) => ({ ...step, hash: step.expected, expected: step.hash })),
   ]
 }

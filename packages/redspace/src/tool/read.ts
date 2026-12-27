@@ -14,6 +14,7 @@ import { assertExternalDirectoryEffect } from "./external-directory"
 import { Instruction } from "../session/instruction"
 import { onRead } from "@/session/partner-guard"
 import { isPdfAttachment, sniffAttachmentMime } from "@/util/media"
+import { PDF_SOURCE_BYTES, pdfRange, pdfUpload, readPdf } from "@/util/pdf"
 import { Reference } from "@/reference/reference"
 import { Hash } from "@redcode-ai/core/util/hash"
 import * as Bom from "@/util/bom"
@@ -40,9 +41,8 @@ const SUPPORTED_IMAGE_MIMES = new Set(["image/jpeg", "image/png", "image/gif", "
 //     那里有 5MB base64 硬上限 + 总像素预算 + JPEG 质量阶梯自动降质，缩不下去就丢掉附件并
 //     告诉模型「omitted」。**进模型上下文这条路本来就有上限**，这里这道纯粹是内存闸门：
 //     photon 解码要吃 宽×高×4 字节，一张 32MB 的 PNG 解出来就是几百 MB。超过它连读都不读。
-//   · PDF：`processor.ts` 那个 `startsWith("image/")` 的条件把 PDF 排除在外，**它原样透传、
-//     不过任何缩减**。所以 PDF 的线必须画在这里，且没有理由比图片的字节预算宽松——用同一条
-//     5MB base64 线，反推回磁盘字节就是 5MB×3/4。图片能被缩放器救，PDF 只能直接拒。
+//   · PDF：下游不缩放，整份和按页提取后的结果都要守住 5MB base64 线。只有明确选页时
+//     可以在单独的源文件上限内打开更大的文档。
 //
 // 两者超限都不是报错：文件仍在那里，只是不内联。output 说明情况，模型可以换别的方式取。
 const MAX_IMAGE_FILE_BYTES = 32 * 1024 * 1024
@@ -103,7 +103,10 @@ function extractSymbols(lines: string[], ext: string): ExtractedSymbol[] {
 }
 
 const WireParameters = Schema.Struct({
-  filePath: Schema.String.annotate({ description: "The absolute path to the file or directory to read" }),
+  filePath: Schema.String.annotate({ description: "Absolute path or supplied pdf: attachment reference" }),
+  pages: Schema.optional(Schema.String.check(Schema.isMaxLength(19))).annotate({
+    description: 'PDF only: "3" or "3-7" (1-based, inclusive, max 10 pages). Do not combine with line or media ranges.',
+  }),
   expand: Schema.optional(Schema.Boolean).annotate({ description: "Show unchanged lines on reread" }),
   offset: Schema.optional(NonNegativeInt).annotate({
     description: "The line number to start reading from (1-indexed)",
@@ -357,7 +360,36 @@ export const ReadTool = Tool.define(
       ctx: Tool.Context,
     ) {
       const instance = yield* InstanceState.context
+      const range = params.pages === undefined ? undefined : pdfRange(params.pages)
+      if (params.pages !== undefined && (!range || params.offset !== undefined || params.limit !== undefined || params.media))
+        return yield* Effect.fail(new Error('Use PDF pages such as "3" or "3-7" (max 10), without offset, limit or media.'))
       let filepath = params.filePath
+      if (filepath.startsWith("pdf:")) {
+        // A reference only selects bytes already present in this session's visible user messages.
+        const part = ctx.messages
+          .filter((m) => m.info.role === "user" && m.info.sessionID === ctx.sessionID)
+          .flatMap((m) => m.parts)
+          .find((p) => p.sessionID === ctx.sessionID && `pdf:${p.id}` === filepath)
+        if (ctx.extra?.bypassCwdCheck || part?.type !== "file" || !isPdfAttachment(part.mime) ||
+            !/^pdf:prt[\w-]{1,96}$/.test(filepath))
+          return yield* Effect.fail(new Error("PDF reference unavailable in this session."))
+        if (!range) return yield* Effect.fail(new Error("Specify pages for a PDF reference."))
+        yield* ctx.ask({ permission: "read", patterns: [filepath], always: [filepath], metadata: {} })
+        ctx.abort.throwIfAborted()
+        const bytes = pdfUpload(part.url)
+        if (!bytes) return yield* Effect.fail(new Error("PDF upload unavailable."))
+        const pdf = yield* Effect.tryPromise({ try: () => readPdf(bytes, range), catch: (e) => e })
+        return {
+          title: filepath,
+          output: pdf.message,
+          metadata: { preview: pdf.message, truncated: false, loaded: [] as string[] },
+          attachments: [{
+            type: "file" as const,
+            mime: "application/pdf",
+            url: `data:application/pdf;base64,${Buffer.from(pdf.bytes).toString("base64")}`,
+          }],
+        }
+      }
       if (!path.isAbsolute(filepath)) {
         filepath = path.resolve(instance.directory, filepath)
       } else if (process.platform === "win32" && !/^[A-Za-z]:/.test(filepath) && !filepath.startsWith("\\\\")) {
@@ -370,6 +402,7 @@ export const ReadTool = Tool.define(
       const source = filepath
       // A prompt expansion may use a no-op permission callback. Only a normal tool call can decode media.
       const recording = !ctx.extra?.bypassCwdCheck && !!mediaReferenceKind(source) && supportsMediaClips(ctx.extra?.model)
+      const physical = recording || !!range || /\.pdf$/i.test(source)
       if (ctx.codexVideo && !recording) return yield* Effect.fail(new Error("Codex video requires OpenAI GPT-6.3 Astra."))
       if (recording && /^[\\/]{2}/.test(source)) return yield* Effect.fail(new Error("Media requires a local file."))
       if (process.platform === "win32") {
@@ -385,21 +418,21 @@ export const ReadTool = Tool.define(
         ),
       )
 
-      if (recording && stat?.type === "File") filepath = yield* fs.realPath(filepath)
+      if (physical && stat?.type === "File") filepath = yield* fs.realPath(filepath)
       yield* assertExternalDirectoryEffect(ctx, filepath, {
         bypass: Boolean(ctx.extra?.["bypassCwdCheck"]) || (yield* reference.contains(filepath)),
         kind: stat?.type === "Directory" ? "directory" : "file",
       })
 
       const mobile: MobileReadIntent | undefined =
-        !recording && stat?.type === "File"
+        !physical && stat?.type === "File"
           ? { directory: instance.directory, file: filepath, offset: params.offset || 1, limit: params.limit }
           : undefined
       yield* ctx.ask(
         markMobileRead(
           {
             permission: "read",
-            patterns: recording
+            patterns: physical
               ? [...new Set([source, filepath].map((file) => path.relative(instance.worktree, file)))]
               : [path.relative(instance.worktree, filepath)],
             always: ["*"],
@@ -427,6 +460,10 @@ export const ReadTool = Tool.define(
       }
 
       if (!stat) return yield* miss(filepath)
+      if (range && (stat.type !== "File" || recording))
+        return yield* Effect.fail(new Error("pages requires a PDF file."))
+      if (!recording && physical && stat.type === "File" && (yield* fs.realPath(filepath)) !== filepath)
+        return yield* Effect.fail(new Error("PDF path changed during approval. Retry the read."))
 
       if (stat.type === "Directory") {
         const items = yield* list(filepath)
@@ -495,16 +532,19 @@ export const ReadTool = Tool.define(
 
       const mime = sniffAttachmentMime(sample, AppFileSystem.mimeType(filepath))
       const isImage = SUPPORTED_IMAGE_MIMES.has(mime)
+      if (range && !isPdfAttachment(mime)) return yield* Effect.fail(new Error("pages requires a PDF file."))
 
       if (isImage || isPdfAttachment(mime)) {
         const isPdf = isPdfAttachment(mime)
         const size = Number(stat.size)
-        const cap = isPdf ? MAX_PDF_FILE_BYTES : MAX_IMAGE_FILE_BYTES
+        const cap = isPdf ? (range ? PDF_SOURCE_BYTES : MAX_PDF_FILE_BYTES) : MAX_IMAGE_FILE_BYTES
         if (size > cap) {
           const kind = isPdf ? "PDF" : "Image"
           // 在 readFile 之前返回：超限的文件一个字节都不读进内存。
           const why = isPdf
-            ? `the ${mb(MAX_PDF_BASE64_BYTES)} attachment budget (PDFs are sent as-is, they cannot be downscaled)`
+            ? range || size > PDF_SOURCE_BYTES
+              ? `the ${mb(PDF_SOURCE_BYTES)} PDF source limit`
+              : `the ${mb(MAX_PDF_BASE64_BYTES)} attachment budget (PDFs cannot be downscaled; use pages to extract a range)`
             : `the ${mb(cap)} limit for inlining an image`
           const output = `${kind} not attached: ${filepath} is ${mb(size)}, over ${why}. The file is unchanged on disk.`
           yield* FileTime.record(ctx.sessionID, filepath)
@@ -519,8 +559,10 @@ export const ReadTool = Tool.define(
           }
         }
         const bytes = yield* fs.readFile(filepath)
+        if (bytes.byteLength > cap) return yield* Effect.fail(new Error("File grew beyond the read budget."))
+        const pdf = isPdf ? yield* Effect.tryPromise({ try: () => readPdf(bytes, range), catch: (e) => e }) : undefined
         const readPath = yield* FileTime.record(ctx.sessionID, filepath)
-        const msg = isPdfAttachment(mime) ? "PDF read successfully" : "Image read successfully"
+        const msg = pdf?.message ?? "Image read successfully"
         const result = yield* withInstructions(msg)
         return {
           title,
@@ -535,7 +577,7 @@ export const ReadTool = Tool.define(
             {
               type: "file" as const,
               mime,
-              url: `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`,
+              url: `data:${mime};base64,${Buffer.from(pdf?.bytes ?? bytes).toString("base64")}`,
             },
           ],
         }

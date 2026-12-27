@@ -13,15 +13,18 @@ test("a comment note names which diff the user was looking at", () => {
   expect(formatCommentNote({ ...base, revision: { source: "branch", side: "additions" } })).toContain(
     "[Diff against the default branch, after the change]",
   )
+  expect(formatCommentNote({ ...base, revision: { source: "latest", side: "additions" } })).toContain(
+    "[Latest turn with file edits in this session, after the change]",
+  )
   expect(formatCommentNote(base)).not.toContain("[")
 })
 
-test("a branch revision survives the round trip through part metadata", () => {
-  const note: PromptComment = { ...base, revision: { source: "branch", side: "deletions" } }
+test.each(["branch", "latest"] as const)("a %s revision survives the round trip through part metadata", (source) => {
+  const note: PromptComment = { ...base, revision: { source, side: "deletions" } }
   expect(readCommentMetadata(createCommentMetadata(note))).toMatchObject({
     path: "src/app.ts",
     comment: "keep this",
-    revision: { source: "branch", side: "deletions" },
+    revision: { source, side: "deletions" },
   })
 })
 

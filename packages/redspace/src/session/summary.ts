@@ -4,6 +4,7 @@ import { Snapshot } from "@/snapshot"
 import { Storage } from "@/storage/storage"
 import * as Session from "./session"
 import { MessageV2 } from "./message-v2"
+import { latestEdits } from "./latest-edits"
 import { SessionID, MessageID } from "./schema"
 import * as Log from "@redcode-ai/core/util/log"
 
@@ -169,6 +170,7 @@ export interface Interface {
   readonly diff: (input: {
     sessionID: SessionID
     messageID?: MessageID
+    scope?: "latest"
     patch?: boolean
     file?: string
   }) => Effect.Effect<Snapshot.FileDiff[]>
@@ -258,9 +260,15 @@ export const layer = Layer.effect(
     const diff = Effect.fn("SessionSummary.diff")(function* (input: {
       sessionID: SessionID
       messageID?: MessageID
+      scope?: "latest"
       patch?: boolean
       file?: string
     }) {
+      if (input.scope === "latest") {
+        const edits = latestEdits(input.sessionID).filter((item) => !input.file || input.file === item.file)
+        if (input.patch === false) return edits.map(({ patch: _, ...rest }) => rest)
+        return capPatches(edits, MAX_TURN_PATCH_BYTES)
+      }
       const diffs = yield* storage
         .read<Snapshot.FileDiff[]>(["session_diff", input.sessionID])
         .pipe(Effect.catch(() => Effect.succeed([] as Snapshot.FileDiff[])))
@@ -293,6 +301,9 @@ export const defaultLayer = Layer.suspend(() =>
 export const DiffInput = Schema.Struct({
   sessionID: SessionID,
   messageID: Schema.optional(MessageID),
+  scope: Schema.optional(Schema.Literal("latest")).annotate({
+    description: "Show the last visible turn with completed file edits, instead of the cumulative session snapshot.",
+  }),
 })
 export type DiffInput = Schema.Schema.Type<typeof DiffInput>
 

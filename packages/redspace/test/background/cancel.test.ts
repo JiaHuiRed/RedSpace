@@ -2,7 +2,7 @@ import { afterAll, describe, expect } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { Deferred, Effect, Layer } from "effect"
+import { Deferred, Effect, Fiber, Layer } from "effect"
 import { BackgroundCancel } from "@/background/cancel"
 import { BackgroundJob } from "@/background/job"
 import { BackgroundStore } from "@/background/store"
@@ -29,6 +29,73 @@ const it = testEffect(
 )
 
 describe("background.cancel", () => {
+  it.instance("a direct session stop cannot cancel the replacement runner during old cleanup", () =>
+    Effect.gen(function* () {
+      const jobs = yield* BackgroundJob.Service
+      const runs = yield* SessionRunState.Service
+      const id = SessionID.make("ses_cancel_then_restart")
+      const started = yield* Deferred.make<void>()
+      const draining = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const restarted = yield* Deferred.make<void>()
+      const run = (ready: Deferred.Deferred<void>, cleanup: Effect.Effect<void>) =>
+        runs.ensureRunning(id, Effect.die("interrupted"), Deferred.succeed(ready, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.ensuring(cleanup),
+        )).pipe(Effect.as(""))
+      yield* jobs.start({
+        id, type: "task",
+        run: run(started, Deferred.succeed(draining, undefined).pipe(Effect.andThen(Deferred.await(release)))),
+      })
+      yield* Deferred.await(started)
+      const stopping = yield* Effect.forkChild(runs.cancel(id))
+      yield* Deferred.await(draining)
+      yield* jobs.start({ id, type: "task", run: run(restarted, Effect.void) })
+      yield* Deferred.await(restarted)
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(stopping)
+      expect(yield* runs.isBusy(id)).toBe(true)
+      yield* (yield* BackgroundCancel.Service).cancelTree(id)
+    }),
+  )
+
+  it.instance("cancels non-session jobs without creating a session runner", () =>
+    Effect.gen(function* () {
+      const jobs = yield* BackgroundJob.Service
+      const job = yield* jobs.start({ type: "shell", run: Effect.never })
+      expect(yield* (yield* BackgroundCancel.Service).cancelTree(job.id)).toEqual([job.id])
+      expect((yield* jobs.get(job.id))?.status).toBe("cancelled")
+    }),
+  )
+
+  it.instance("a delayed cancel never stops a replacement child with the same ID", () =>
+    Effect.gen(function* () {
+      const jobs = yield* BackgroundJob.Service
+      const cancel = yield* BackgroundCancel.Service
+      const parent = SessionID.make("ses_cancel_old_tree")
+      const child = SessionID.make("ses_cancel_reused")
+      const draining = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      yield* jobs.start({
+        id: parent, type: "task",
+        run: Effect.never.pipe(Effect.ensuring(
+          Deferred.succeed(draining, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        )),
+      })
+      const input = { id: child, type: "task", metadata: { parentSessionId: parent }, run: Effect.never }
+      yield* jobs.start(input)
+      const old = yield* Effect.forkChild(cancel.cancelTree(parent))
+      yield* Deferred.await(draining)
+      const first = yield* jobs.wait({ id: child, timeout: 3000 })
+      yield* jobs.start(input)
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(old)
+      expect(first.info?.status).toBe("cancelled")
+      expect((yield* jobs.get(child))?.status).toBe("running")
+      yield* jobs.cancel(child)
+    }),
+  )
+
   // 261105 Red 审计 RC-015-01：job.ts 的 cancelTree 只结束 job，fiber 中断跑不到 processor
   // 收尾的 status.set(idle)。共用取消操作必须把被中断会话的 busy/retry 一起归位，
   // 否则 HTTP 后台面板取消后 TUI/GUI 的等待指示器会永久旋转（261023 实证）。

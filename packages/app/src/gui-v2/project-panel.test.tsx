@@ -4,7 +4,8 @@ import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import type { HtmlPreviewTarget } from "./html-preview-path"
 import { ProjectPanel, type ProjectPanelProps } from "./project-panel"
-import { createReviewDraft } from "./review-comments"
+import { createReviewDraft, readReviewComments } from "./review-comments"
+import { reviewLocation } from "./review-comment-list"
 import type { WorkspaceEventSource } from "./session-event-source"
 import { ReaderCapsules } from "./reader-insights-view"
 
@@ -361,6 +362,108 @@ test("switching to the session requests only its snapshot summary; a late worktr
   row("project-panel-change", "from-this-session.txt")!.click()
   await waitFor(() => !!document.querySelector('[data-slot="diff"]')?.textContent?.includes("new snapshot"))
   expect(document.querySelector('[data-slot="changes-list"]')?.textContent).toContain("+2")
+})
+
+test("latest edits load their own summary and patch, ignore a late session list and refresh on tool completion", async () => {
+  const watched = watchedWorkspace()
+  const stale = Promise.withResolvers<Response>()
+  const requests: URL[] = []
+  let version = 1
+  const client = clientFor((r) => {
+    const url = new URL(r.url)
+    if (url.pathname === "/vcs/diff") return Response.json([{ file: "unrelated.ts", additions: 1, deletions: 0 }])
+    if (url.pathname !== "/session/ses_one/diff") return Response.json([])
+    requests.push(url)
+    if (!url.searchParams.has("scope")) return stale.promise
+    const item = { file: "shared.ts", additions: 1, deletions: 1 }
+    return Response.json([url.searchParams.has("file") ? { ...item, patch: `@@ -1 +1 @@\n-old\n+turn ${version}` } : item])
+  })
+  cleanups.push(render(() => (
+    <TestPanel kind="changes" client={client} directory={directory} sessionID="ses_one" eventSource={watched.source} />
+  ), document.body))
+  toggle().click()
+  await waitFor(() => !!row("project-panel-change", "unrelated.ts"))
+  switchScope("session")
+  await waitFor(() => requests.length === 1)
+  switchScope("latest")
+  await waitFor(() => !!row("project-panel-change", "shared.ts"))
+  stale.resolve(Response.json([{ file: "older.ts", additions: 1, deletions: 0 }]))
+  await Bun.sleep(0)
+  expect(row("project-panel-change", "older.ts")).toBeUndefined()
+  expect(row("project-panel-change", "unrelated.ts")).toBeUndefined()
+  row("project-panel-change", "shared.ts")!.click()
+  const patch = () => document.querySelector('[data-slot="diff"]')?.textContent ?? ""
+  await waitFor(() => patch().includes("turn 1"))
+  expect(requests.map((url) => Object.fromEntries(url.searchParams))).toEqual([
+    { directory, patch: "false" },
+    { directory, scope: "latest", patch: "false" },
+    { directory, scope: "latest", file: "shared.ts" },
+  ])
+  version++
+  watched.push({
+    id: "edit", type: "message.part.updated",
+    properties: { part: { type: "tool", sessionID: "ses_one", tool: "edit", state: { status: "completed" } } },
+  } as WorkspaceEvent)
+  await waitFor(() => patch().includes("turn 2"))
+  toggle().click()
+  version++
+  toggle().click()
+  await waitFor(() => patch().includes("turn 3"))
+  version = 2
+  watched.push({
+    id: "undo", type: "message.updated",
+    properties: { sessionID: "ses_one", info: { role: "user", sessionID: "ses_one", filesUndone: true } },
+  } as WorkspaceEvent)
+  await waitFor(() => patch().includes("turn 2"))
+})
+
+test("a latest draft highlights and annotates just one occurrence of a repeated line", async () => {
+  const client = clientFor((r) => {
+    const url = new URL(r.url)
+    if (url.searchParams.get("scope") !== "latest") return Response.json([])
+    const patch = "@@ -1 +1 @@\n-old\n+same\n@@ -1 +1 @@\n-other\n+same"
+    return Response.json([{ file: "same.ts", additions: 2, deletions: 2, patch }])
+  })
+  const draft = createReviewDraft("project-panel-latest-review", async () => [])
+  draft.replace(readReviewComments([{
+    id: "repeat", source: "latest", path: "same.ts", start: 1, end: 1, side: "additions",
+    patchRow: 5, preview: "same", comment: "second edit",
+  }]))
+  cleanups.push(render(() => (
+    <ProjectPanel kind="changes" client={client} directory={directory} sessionID="ses_one"
+      review={draft} focusChange={draft.items()[0]} />
+  ), document.body))
+  await waitFor(() => !!document.querySelector('[data-slot="review-comments"]'))
+  expect(document.querySelectorAll('[data-slot="review-comments"]')).toHaveLength(1)
+  expect(document.querySelectorAll("[data-review-target]")).toHaveLength(1)
+  expect(document.querySelector("[data-review-target]")?.getAttribute("data-review-row")).toBe("5")
+})
+
+test("latest review anchors survive drafts and a session switch discards an old patch", async () => {
+  const [session, setSession] = createSignal("ses_a")
+  const stale = Promise.withResolvers<Response>()
+  let requested = false
+  const client = clientFor((r) => {
+    const url = new URL(r.url)
+    if (url.pathname !== "/session/ses_a/diff" || url.searchParams.get("scope") !== "latest") return Response.json([])
+    if (!url.searchParams.has("file")) return Response.json([{ file: "a.ts", additions: 1, deletions: 0 }])
+    requested = true
+    return stale.promise
+  })
+  const [note] = readReviewComments([{
+    id: "n", source: "latest", path: "a.ts", start: 1, end: 1, side: "additions", preview: "old", comment: "why?",
+  }])
+  expect(reviewLocation(note!)).toBe("a.ts:1 · Latest edits · After")
+  cleanups.push(render(() => (
+    <ProjectPanel kind="changes" client={client} directory={directory} sessionID={session()} focusChange={note} />
+  ), document.body))
+  await waitFor(() => requested)
+  setSession("ses_b")
+  await waitFor(() => !!document.querySelector('[data-slot="changes-empty"]'))
+  stale.resolve(Response.json([{ file: "a.ts", patch: "@@ -0,0 +1 @@\n+old" }]))
+  await Bun.sleep(0)
+  expect(document.querySelector('[data-slot="diff"]')).toBeNull()
+  expect(document.querySelector('[data-slot="changes-empty"]')?.textContent).toBe("No agent edits recorded in this session yet.")
 })
 
 test("surfaces list and read failures with retries that stay on the same folder and file", async () => {

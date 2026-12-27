@@ -273,6 +273,8 @@ import type {
   SessionRecoveryResponses,
   SessionRevertErrors,
   SessionRevertResponses,
+  SessionReviseErrors,
+  SessionReviseResponses,
   SessionSelectVersionErrors,
   SessionSelectVersionResponses,
   SessionShareErrors,
@@ -4238,6 +4240,7 @@ export class Session2 extends HeyApiClient {
       directory?: string
       workspace?: string
       messageID?: string
+      scope?: "latest"
       patch?: boolean | "true" | "false"
       file?: string
     },
@@ -4252,6 +4255,7 @@ export class Session2 extends HeyApiClient {
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
             { in: "query", key: "messageID" },
+            { in: "query", key: "scope" },
             { in: "query", key: "patch" },
             { in: "query", key: "file" },
           ],
@@ -5267,6 +5271,54 @@ export class Session2 extends HeyApiClient {
       url: "/session/{sessionID}/query",
       ...options,
       ...params,
+    })
+  }
+
+  /**
+   * Edit the latest user message or change only one turn's files
+   *
+   * Edit starts a new version and keeps files. Undo-files and restore-files check snapshots and keep the conversation.
+   */
+  public revise<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      messageID: string
+      directory?: string
+      workspace?: string
+      body?:
+        | {
+            action: "edit"
+            text: string
+          }
+        | {
+            action: "undo-files" | "restore-files"
+          }
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "path", key: "messageID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { key: "body", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<SessionReviseResponses, SessionReviseErrors, ThrowOnError>({
+      url: "/session/{sessionID}/message/{messageID}/revise",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 

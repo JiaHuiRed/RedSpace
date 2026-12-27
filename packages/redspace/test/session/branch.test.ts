@@ -8,6 +8,7 @@ import { build as outline } from "@/session/outline"
 import { SessionChanges } from "../../src/session/changes"
 import { SessionBranch, markIslandRows } from "../../src/session/branch"
 import { SessionRevert } from "../../src/session/revert"
+import { SessionSummary } from "../../src/session/summary"
 import { SessionRunState } from "../../src/session/run-state"
 import { MessageV2 } from "../../src/session/message-v2"
 import { Snapshot } from "../../src/snapshot"
@@ -25,6 +26,7 @@ const env = Layer.mergeAll(
   Session.defaultLayer,
   SessionBranch.defaultLayer,
   SessionRevert.defaultLayer,
+  SessionSummary.defaultLayer,
   SessionRunState.defaultLayer,
   Snapshot.defaultLayer,
   CrossSpawnSpawner.defaultLayer,
@@ -216,6 +218,137 @@ describe("session.branch.versions", () => {
       { git: false },
     ),
   )
+})
+
+describe("session.revise", () => {
+  it.live("editing the last user creates a sibling without touching local edits, even on switch-back", provideTmpdirInstance(
+    (dir) => Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const branches = yield* SessionBranch.Service
+      const service = yield* SessionRevert.Service
+      const sessionID = (yield* sessions.create({})).id
+      const old = yield* user(sessionID, "original")
+      const reply = yield* assistant(sessionID, old.id, dir)
+      const file = path.join(dir, "keep.txt")
+      const base = yield* Snapshot.Service.use((s) => s.track())
+      if (!base) throw new Error("missing snapshot")
+      yield* edit(sessionID, reply.id, file, "first", base)
+      yield* Effect.promise(() => fs.writeFile(file, "external"))
+      const request = { sessionID, messageID: old.id, action: "edit" as const, text: "revised" }
+      const next = yield* service.revise(request)
+      yield* assistant(sessionID, next.messageID, dir)
+      expect((yield* sessions.messages({ sessionID }))[0]?.parts[0]).toMatchObject({ text: "revised" })
+      expect((yield* sessions.get(sessionID)).revert).toBeUndefined()
+      expect((yield* Effect.flip(service.revise(request)))._tag).toBe("RevisionConflict")
+      yield* branches.select({ sessionID, messageID: old.id })
+      expect((yield* sessions.messages({ sessionID }))[0]?.parts[0]).toMatchObject({ text: "original" })
+      yield* branches.select({ sessionID, messageID: next.messageID })
+      expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe("external")
+    }), { git: true },
+  ))
+
+  it.live("file-only undo and redo keep the dialogue and reject new local changes", provideTmpdirInstance(
+    (dir) => Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const service = yield* SessionRevert.Service
+      const sessionID = (yield* sessions.create({})).id
+      const root = yield* user(sessionID, "make a file")
+      const reply = yield* assistant(sessionID, root.id, dir)
+      const file = path.join(dir, "made.txt")
+      const base = yield* Snapshot.Service.use((s) => s.track())
+      if (!base) throw new Error("missing snapshot")
+      yield* edit(sessionID, reply.id, file, "agent", base)
+      yield* sessions.updatePart({
+        sessionID, messageID: reply.id, id: PartID.ascending(), type: "tool", tool: "write", callID: "write",
+        state: { status: "completed", title: "made.txt", input: {}, metadata: { filepath: file }, output: "ok", time: { start: 0, end: 1 } },
+      })
+      const next = yield* user(sessionID, "thanks")
+      const target = { sessionID, messageID: root.id }
+      const undo = service.revise({ ...target, action: "undo-files" })
+      const redo = service.revise({ ...target, action: "restore-files" })
+      yield* undo
+      expect(yield* Effect.promise(() => Bun.file(file).exists())).toBe(false)
+      expect(ids(yield* sessions.messages({ sessionID }))).toEqual([root.id, reply.id, next.id])
+      expect((yield* sessions.get(sessionID)).revert).toBeUndefined()
+      expect((yield* Effect.flip(undo))._tag).toBe("RevisionConflict")
+      yield* Effect.promise(() => fs.writeFile(file, "mine"))
+      expect((yield* Effect.flip(redo))._tag).toBe("SnapshotRestoreError")
+      expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe("mine")
+      yield* Effect.promise(() => fs.unlink(file))
+      yield* redo
+      expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe("agent")
+      yield* undo
+      yield* service.revert(target)
+      yield* service.unrevert({ sessionID })
+      expect(yield* Effect.promise(() => Bun.file(file).exists())).toBe(false)
+    }), { git: true },
+  ))
+
+  it.live("a foreign edit during the same step cannot be undone as an agent file", provideTmpdirInstance(
+    (dir) => Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const snap = yield* Snapshot.Service
+      const service = yield* SessionRevert.Service
+      const sessionID = (yield* sessions.create({})).id
+      const root = yield* user(sessionID, "write one")
+      const reply = yield* assistant(sessionID, root.id, dir)
+      const one = path.join(dir, "one")
+      const other = path.join(dir, "other")
+      const ids = { sessionID, messageID: reply.id }
+      const before = yield* snap.track()
+      yield* sessions.updatePart({ ...ids, id: PartID.ascending(), type: "step-start", snapshot: before })
+      yield* Effect.promise(() => fs.writeFile(one, "agent"))
+      yield* sessions.updatePart({
+        ...ids, id: PartID.ascending(), type: "tool", tool: "write", callID: "write",
+        state: { status: "completed", title: "one", input: {}, metadata: { filepath: one }, output: "ok", time: { start: 0, end: 1 } },
+      })
+      yield* Effect.promise(() => fs.writeFile(other, "another window"))
+      const { hash, patch } = yield* snap.finish(before)
+      if (!hash || !patch) throw new Error("missing snapshot")
+      yield* sessions.updatePart({ ...ids, id: PartID.ascending(), type: "snapshot", snapshot: hash })
+      yield* sessions.updatePart({ ...ids, id: PartID.ascending(), type: "patch", ...patch })
+      const action = service.revise({ sessionID, messageID: root.id, action: "undo-files" })
+      expect((yield* Effect.flip(action))._tag).toBe("SnapshotRestoreError")
+      expect(yield* Effect.promise(() => fs.readFile(other, "utf8"))).toBe("another window")
+      expect(yield* Effect.promise(() => fs.readFile(one, "utf8"))).toBe("agent")
+    }), { git: true },
+  ))
+
+  it.live("latest edits come from settled tool receipts, not snapshots or the last chat turn", provideTmpdirInstance(
+    (dir) => Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const summary = yield* SessionSummary.Service
+      const sessionID = (yield* sessions.create({})).id
+      const receipt = Effect.fnUntraced(function* (messageID: MessageID, tool: string, metadata: Record<string, unknown>) {
+        yield* sessions.updatePart({
+          sessionID, messageID, id: PartID.ascending(), type: "tool", tool, callID: "call",
+          state: { status: "completed", title: "", input: {}, metadata, output: "ok", time: { start: 0, end: 1 } },
+        })
+      })
+      const old = yield* user(sessionID, "first")
+      yield* receipt((yield* assistant(sessionID, old.id, dir)).id, "write", { filepath: path.join(dir, "old"), exists: false })
+      const root = yield* user(sessionID, "change")
+      const reply = yield* assistant(sessionID, root.id, dir)
+      const a = path.join(dir, "a.ts")
+      const patch = "@@ -1 +1 @@\n-old\n+agent\n"
+      yield* receipt(reply.id, "edit", { diff: patch, filediff: { file: a, patch, additions: 1, deletions: 1 } })
+      yield* receipt((yield* assistant(sessionID, root.id, dir)).id, "apply_patch", {
+        files: [{ filePath: path.join(dir, "b.ts"), type: "add", patch: "@@ -0,0 +1 @@\n+b\n", additions: 1, deletions: 0 }],
+      })
+      yield* Effect.promise(() => fs.writeFile(a, "external"))
+      const chat = yield* user(sessionID, "no changes")
+      const last = yield* assistant(sessionID, chat.id, dir)
+      yield* receipt(last.id, "write", { blocked: true, filepath: path.join(dir, "blocked") })
+      yield* sessions.updatePart({ sessionID, messageID: last.id, id: PartID.ascending(), type: "patch", hash: "x", files: [path.join(dir, "foreign")] })
+      const input = { sessionID, scope: "latest" as const }
+      expect((yield* summary.diff({ ...input, patch: false })).map((item) => [item.file, item.patch])).toEqual([
+        ["a.ts", undefined], ["b.ts", undefined],
+      ])
+      expect(yield* summary.diff({ ...input, file: "a.ts" })).toMatchObject([{ patch, additions: 1, deletions: 1 }])
+      markIslandRows((yield* sessions.messages({ sessionID })).slice(2))
+      expect((yield* summary.diff(input)).map((item) => item.file)).toEqual(["old"])
+    }), { git: true },
+  ))
 })
 
 describe("session.branch.select", () => {

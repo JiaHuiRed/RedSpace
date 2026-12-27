@@ -41,6 +41,7 @@ export type StartInput = {
   title?: string
   metadata?: Record<string, unknown>
   run: Effect.Effect<string, unknown>
+  onStart?: (done: Effect.Effect<Info>) => void
 }
 
 export type WaitInput = {
@@ -61,7 +62,10 @@ export interface Interface {
   readonly start: (input: StartInput) => Effect.Effect<Info>
   readonly wait: (input: WaitInput) => Effect.Effect<WaitResult>
   readonly cancel: (id: string) => Effect.Effect<Info | undefined>
-  readonly cancelTree: (id: string) => Effect.Effect<string[]>
+  readonly cancelTree: (
+    id: string,
+    stop?: (id: string, current: () => boolean) => Effect.Effect<void>,
+  ) => Effect.Effect<string[]>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@redcode/BackgroundJob") {}
@@ -84,6 +88,13 @@ function errorText(error: unknown) {
 // waiter 不受回收影响（对象按引用存活）。
 const FINISHED_TTL_MS = 30 * 60 * 1000
 const FINISHED_MAX = 50
+
+// SessionRunState.cancel also cancels jobs for direct session stops. When
+// invoked to stop a runner from a captured tree it must not start a second
+// traversal, which could select a newer generation.
+const StoppingRunner = Context.Reference<string | undefined>("redspace/StoppingRunner", {
+  defaultValue: () => undefined,
+})
 
 function prune(jobs: Map<string, Active>, now: number): Map<string, Active> {
   const next = new Map(jobs)
@@ -138,6 +149,7 @@ export const layer = Layer.effect(
 
     const finish = Effect.fn("BackgroundJob.finish")(function* (
       id: string,
+      generation: Active["done"],
       status: Exclude<Status, "running">,
       data?: { output?: string; error?: string },
     ) {
@@ -146,7 +158,7 @@ export const layer = Layer.effect(
         (yield* InstanceState.get(state)).jobs,
         (jobs): readonly [FinishResult, Map<string, Active>] => {
           const job = jobs.get(id)
-          if (!job) return [{}, jobs]
+          if (job?.done !== generation) return [{}, jobs]
           if (job.info.status !== "running") return [{ info: snapshot(job) }, jobs]
           const next = {
             ...job,
@@ -209,9 +221,9 @@ export const layer = Layer.effect(
               if (existing?.info.status === "running") return [snapshot(existing), jobs] as const
               const fiber = yield* restore(input.run).pipe(
                 Effect.matchCauseEffect({
-                  onSuccess: (output) => finish(id, "completed", { output }),
+                  onSuccess: (output) => finish(id, done, "completed", { output }),
                   onFailure: (cause) =>
-                    finish(id, Cause.hasInterruptsOnly(cause) ? "cancelled" : "error", {
+                    finish(id, done, Cause.hasInterruptsOnly(cause) ? "cancelled" : "error", {
                       error: errorText(Cause.squash(cause)),
                     }),
                 }),
@@ -230,6 +242,7 @@ export const layer = Layer.effect(
                 done,
                 fiber,
               }
+              input.onStart?.(Deferred.await(done))
               return [snapshot(job), prune(jobs, started_at).set(id, job)] as const
             }),
           )
@@ -262,21 +275,28 @@ export const layer = Layer.effect(
       return { info: snapshot(job), timedOut: true }
     })
 
-    const cancel: Interface["cancel"] = Effect.fn("BackgroundJob.cancel")(function* (id) {
-      const job = (yield* SynchronizedRef.get((yield* InstanceState.get(state)).jobs)).get(id)
+    const cancelJob = Effect.fnUntraced(function* (job: Active | undefined) {
       if (!job) return
       if (job.info.status !== "running") return snapshot(job)
       if (job.fiber) {
         yield* Fiber.interrupt(job.fiber).pipe(Effect.ignore)
         yield* Fiber.await(job.fiber).pipe(Effect.ignore)
       }
-      const info = yield* finish(id, "cancelled")
-      return info
+      return yield* finish(job.info.id, job.done, "cancelled")
     })
 
-    const cancelTree: Interface["cancelTree"] = Effect.fn("BackgroundJob.cancelTree")(function* (id) {
+    const cancel: Interface["cancel"] = Effect.fn("BackgroundJob.cancel")(function* (id) {
+      return yield* cancelJob((yield* SynchronizedRef.get((yield* InstanceState.get(state)).jobs)).get(id))
+    })
+
+    const cancelTree: Interface["cancelTree"] = Effect.fn("BackgroundJob.cancelTree")(function* (id, stop) {
+      if ((yield* StoppingRunner) === id) return []
+      const { jobs } = yield* InstanceState.get(state)
+      // Capture generations, not IDs or wall-clock times. A sibling may be
+      // cleaning up after another job has already restarted under the same ID.
+      const snapshot = yield* SynchronizedRef.get(jobs)
       const pending = new Set([id])
-      const cancelled = new Set<string>()
+      const cancelled = new Map<string, Active>()
       const matches = (job: Info) => {
         if (job.status !== "running") return false
         if (cancelled.has(job.id)) return false
@@ -284,28 +304,24 @@ export const layer = Layer.effect(
         if (typeof job.metadata?.sessionId === "string" && pending.has(job.metadata.sessionId)) return true
         return typeof job.metadata?.parentSessionId === "string" && pending.has(job.metadata.parentSessionId)
       }
-      let batch = (yield* list()).filter(matches)
+      let batch = Array.from(snapshot.values()).filter((job) => matches(job.info))
       while (batch.length > 0) {
-        yield* Effect.forEach(
-          batch,
-          (job) =>
-            cancel(job.id).pipe(
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  cancelled.add(job.id)
-                  pending.add(job.id)
-                  if (typeof job.metadata?.sessionId === "string") pending.add(job.metadata.sessionId)
-                }),
-              ),
-            ),
-          { concurrency: "unbounded", discard: true },
-        )
-        batch = (yield* list()).filter(matches)
+        for (const job of batch) {
+          cancelled.set(job.info.id, job)
+          pending.add(job.info.id)
+          if (typeof job.info.metadata?.sessionId === "string") pending.add(job.info.metadata.sessionId)
+        }
+        batch = Array.from(snapshot.values()).filter((job) => matches(job.info))
       }
-      // 261023 Red 返回被取消的任务 id（即 session id），让调用方（task_status 的 cancel）
-      // 能把对应 session 遗留的 busy/retry 状态归位——fiber 中断不会跑 processor 收尾的
-      // status.set(idle)，状态表残留会让 TUI 的等待指示器永久旋转。
-      return [...cancelled]
+      yield* Effect.forEach(cancelled.values(), cancelJob, { concurrency: "unbounded", discard: true })
+      const ids: string[] = []
+      for (const [id, job] of cancelled) {
+        const current = () => SynchronizedRef.getUnsafe(jobs).get(id)?.done === job.done
+        if (!current()) continue
+        ids.push(id)
+        if (stop) yield* stop(id, current).pipe(Effect.provideService(StoppingRunner, id))
+      }
+      return ids
     })
 
     return Service.of({ runtimeStats, list, get, start, updateMetadata, wait, cancel, cancelTree })

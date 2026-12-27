@@ -17,6 +17,7 @@ type Child = {
   tree?: { alive(): boolean; close(): void }
 }
 type Job = Owner & {
+  taskOwner?: symbol
   dir: string
   keep: boolean
   description?: string
@@ -97,7 +98,7 @@ function rootExited(job: Job, child: Child) {
 }
 
 export async function start(
-  input: Owner & { dir: string; keep: boolean; description?: string },
+  input: Owner & { dir: string; keep: boolean; description?: string; taskOwner?: symbol },
   launch: (managed: boolean) => Promise<Child>,
 ) {
   if (jobs.has(input.dir)) throw new Error("Background directory already in use")
@@ -190,6 +191,10 @@ async function drain(matches: (job: Job) => boolean) {
 
 export function endSession(sessionID: string) {
   return drain((entry) => entry.sessionID === sessionID)
+}
+
+export function endTask(owner: symbol) {
+  return drain((entry) => entry.taskOwner === owner)
 }
 
 export * as ShellJobs from "./jobs"

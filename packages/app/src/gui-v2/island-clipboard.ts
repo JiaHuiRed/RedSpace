@@ -1,6 +1,7 @@
 import { batch, createContext, createSignal, getOwner, onCleanup, useContext } from "solid-js"
 import { createStore, unwrap } from "solid-js/store"
 import { MAX_ATTACHMENT_BYTES } from "@/components/prompt-input/attachment-budget"
+import { isReviewSource, type ReviewRevision } from "@/utils/comment-note"
 import { clipboardStorage, type ClipboardStorage } from "./island-clipboard-storage"
 
 export const CLIPBOARD_LIMIT = 32
@@ -18,7 +19,8 @@ export type ClipboardSource = {
   line?: number
   side?: "additions" | "deletions"
   preview?: string
-  revision?: "file" | "session" | "worktree" | "branch"
+  revision?: "file" | ReviewRevision["source"]
+  patchRow?: number
 }
 export type ClipboardItem = {
   id: string
@@ -80,7 +82,8 @@ function valid(item: ClipboardItem): boolean {
       (source.preview !== undefined && (typeof source.preview !== "string" || source.preview.length > 4096)) ||
       (source.line !== undefined && (!Number.isSafeInteger(source.line) || source.line < 1)) ||
       (source.side !== undefined && source.side !== "additions" && source.side !== "deletions") ||
-      (source.revision !== undefined && !["file", "worktree", "session", "branch"].includes(source.revision)))
+      (source.patchRow !== undefined && (source.revision !== "latest" || !Number.isSafeInteger(source.patchRow) || source.patchRow < 0)) ||
+      (source.revision !== undefined && source.revision !== "file" && !isReviewSource(source.revision)))
   )
     return false
   return true

@@ -353,6 +353,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       return yield* summary.diff({
         sessionID: ctx.params.sessionID,
         messageID: ctx.query.messageID,
+        scope: ctx.query.scope,
         patch: ctx.query.patch,
         file: ctx.query.file,
       })
@@ -794,6 +795,28 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       return yield* SessionError.mapBusy(promptSvc.shell({ ...ctx.payload, sessionID: ctx.params.sessionID }))
     })
 
+    const revise = Effect.fn("SessionHttpApi.revise")(function* (ctx: {
+      params: { sessionID: SessionID; messageID: MessageID }
+      payload: typeof SessionRevert.Revision.Type
+    }) {
+      const sessionID = ctx.params.sessionID
+      yield* requireSession(sessionID)
+      const result = yield* revertSvc.revise({ ...ctx.payload, ...ctx.params }).pipe(
+        Effect.catchTag("SessionBusyError", SessionError.busy),
+        Effect.catchTag("SnapshotRestoreError", SessionError.snapshot),
+        Effect.catchTag("RevisionConflict", (error) => Effect.fail(new ConflictError({ message: error.message }))),
+      )
+      if (ctx.payload.action === "edit") {
+        yield* promptSvc.loop({ sessionID }).pipe(
+          Effect.catchCause((cause) => bus.publish(Session.Event.Error, {
+            sessionID, error: new NamedError.Unknown({ message: Cause.pretty(cause) }).toObject(),
+          })),
+          Effect.forkIn(scope, { startImmediately: true }),
+        )
+      }
+      return result
+    })
+
     const revert = Effect.fn("SessionHttpApi.revert")(function* (ctx: {
       params: { sessionID: SessionID }
       payload: typeof RevertPayload.Type
@@ -1004,6 +1027,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       .handle("command", command)
       .handle("shell", shell)
       .handle("revert", revert)
+      .handle("revise", revise)
       .handle("unrevert", unrevert)
       .handle("permissionRespond", permissionRespond)
       .handle("deleteMessage", deleteMessage)

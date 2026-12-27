@@ -8318,6 +8318,16 @@
             "required": false
           },
           {
+            "name": "scope",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["latest"],
+              "description": "Show the last visible turn with completed file edits, instead of the cumulative session snapshot."
+            },
+            "required": false
+          },
+          {
             "name": "patch",
             "in": "query",
             "schema": {
@@ -11119,6 +11129,156 @@
           {
             "lang": "js",
             "source": "import { createOpencodeClient } from \"@redcode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.session.query({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/session/{sessionID}/message/{messageID}/revise": {
+      "post": {
+        "tags": ["session"],
+        "operationId": "session.revise",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": true
+          },
+          {
+            "name": "messageID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^msg"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Accepted message ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "messageID": {
+                      "type": "string",
+                      "pattern": "^msg"
+                    }
+                  },
+                  "required": ["messageID"],
+                  "additionalProperties": false,
+                  "description": "Accepted message ID"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/effect_HttpApiError_BadRequest"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "SessionBusyError | ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionBusyError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConflictError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Edit starts a new version and keeps files. Undo-files and restore-files check snapshots and keep the conversation.",
+        "summary": "Edit the latest user message or change only one turn's files",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["edit"]
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["action", "text"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["undo-files", "restore-files"]
+                      }
+                    },
+                    "required": ["action"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@redcode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.session.revise({\n  ...\n})"
           }
         ]
       }
@@ -18066,6 +18226,9 @@
           "role": {
             "type": "string",
             "enum": ["user"]
+          },
+          "filesUndone": {
+            "type": "boolean"
           },
           "time": {
             "type": "object",

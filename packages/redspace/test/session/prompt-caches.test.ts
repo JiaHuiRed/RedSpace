@@ -270,10 +270,12 @@ describe("overlayToolDefs", () => {
     expect(current.apply_patch).toEqual({ type: "provider", inputSchema: { type: "string" } })
   })
 
-  test("read ranges follow media support on cold resume and model switches without unpinning compatible definitions", () => {
+  test("read ranges follow PDF and media support on cold resume without unpinning compatible definitions", () => {
     const base = jsonSchema({ type: "object", properties: { filePath: { type: "string" } } })
     const media = jsonSchema({ type: "object", properties: { filePath: { type: "string" }, media: { type: "object" } } })
-    for (const [before, now] of [[base, media], [media, base], [base, base], [media, media]] as const) {
+    const pages = jsonSchema({ type: "object", properties: { filePath: { type: "string" }, pages: { type: "string" } } })
+    const both = jsonSchema({ type: "object", properties: { media: { type: "object" }, pages: { type: "string" } } })
+    for (const [before, now] of [[base, media], [media, base], [base, base], [media, media], [base, pages], [media, both], [both, pages], [pages, pages]] as const) {
       const current = { read: { description: "live", inputSchema: now } }
       overlayToolDefs(current, new Map([["read", { description: "pinned", inputSchema: before }]]))
       expect(current.read.inputSchema).toBe(now)

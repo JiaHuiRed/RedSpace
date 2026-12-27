@@ -33,7 +33,7 @@ exports[`tool parameters JSON Schema (wire shape) bash 1`] = `
       "type": "string",
     },
     "keep_alive_on_exit": {
-      "description": "Background only. Defaults to true. Set false to stop on session archive/deletion, workspace disposal or host exit.",
+      "description": "Background only. In a background subagent, omit for one-shot work (waits for exit; stops on cancellation), set true for a persistent service. Otherwise defaults to true. False stops on session archive/deletion, workspace disposal or host exit.",
       "type": "boolean",
     },
     "shell": {
@@ -358,7 +358,7 @@ exports[`tool parameters JSON Schema (wire shape) read 1`] = `
       "type": "boolean",
     },
     "filePath": {
-      "description": "The absolute path to the file or directory to read",
+      "description": "Absolute path or supplied pdf: attachment reference",
       "type": "string",
     },
     "limit": {
@@ -372,6 +372,11 @@ exports[`tool parameters JSON Schema (wire shape) read 1`] = `
       "maximum": 9007199254740991,
       "minimum": 0,
       "type": "integer",
+    },
+    "pages": {
+      "description": "PDF only: "3" or "3-7" (1-based, inclusive, max 10 pages). Do not combine with line or media ranges.",
+      "maxLength": 19,
+      "type": "string",
     },
   },
   "required": [

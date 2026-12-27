@@ -3,6 +3,7 @@ import { realpath } from "node:fs/promises"
 import { CODEX_VIDEO_REFERENCE_MIME, MEDIA_REFERENCE_MIME, isMediaReferenceMime, mediaReferenceKind } from "@redcode-ai/core/util/media-reference"
 import { codexVideoTransport } from "@/plugin/codex"
 import { supportsMediaClips } from "@/provider/astra-media"
+import { PDF_PAGE_LIMIT, pdfCount } from "@/util/pdf"
 import { Question } from "@/question"
 import { VideoSelections } from "./codex-video"
 import {
@@ -269,7 +270,7 @@ export const layer = Layer.effect(
     const references = yield* Reference.Service
     const events = yield* EventV2Bridge.Service
 
-    const readBoundedImage = Effect.fnUntraced(function* (filepath: string, maxBytes: number) {
+    const readBoundedAttachment = Effect.fnUntraced(function* (filepath: string, maxBytes: number) {
       return yield* Effect.scoped(
         Effect.gen(function* () {
           const file = yield* fsys.open(filepath, { flag: "r" })
@@ -1120,7 +1121,11 @@ export const layer = Layer.effect(
               // 3.75 MiB 读盘闸门拒绝，或把整包 base64 化——两条都与落盘设计相反。
               if (ARCHIVE_MIMES.has(part.mime)) return [{ ...part, messageID: info.id, sessionID: input.sessionID }]
               const referenceContext = yield* referenceContextFromFilePart(part, filepath)
-              const mime = (yield* fsys.isDir(filepath)) ? "application/x-directory" : part.mime
+              const mime = (yield* fsys.isDir(filepath))
+                ? "application/x-directory"
+                : part.mime === "text/plain" && /\.pdf$/i.test(filepath)
+                  ? "application/pdf"
+                  : part.mime
 
               const { read } = yield* registry.named()
               const execRead = (args: Parameters<typeof read.execute>[0], extra?: Tool.Context["extra"]) => {
@@ -1244,6 +1249,26 @@ export const layer = Layer.effect(
               const stat = mime.startsWith("image/")
                 ? undefined
                 : yield* fsys.stat(filepath).pipe(Effect.orElseSucceed(() => undefined))
+              if (mime === "application/pdf") {
+                // External paths and links must be opened by read under its current permission checks.
+                const ctx = yield* InstanceState.context
+                const physical = yield* fsys.realPath(filepath).pipe(Effect.orElseSucceed(() => undefined))
+                const local = physical && [ctx.directory, ctx.worktree].some((root) =>
+                  root !== path.parse(root).root && AppFileSystem.contains(root, physical))
+                const bytes = local && physical && stat?.type === "File" && !ImageTokens.attachmentInlineBytesExceeded(stat.size)
+                  ? yield* readBoundedAttachment(physical, Number(stat.size) + 1)
+                  : undefined
+                const pages = bytes ? yield* Effect.promise(() => pdfCount(bytes)) : undefined
+                const inline = bytes && bytes.length === Number(stat?.size) && (pages ?? 0) <= PDF_PAGE_LIMIT
+                return [
+                  ...(referenceContext ? [{ ...referenceContext, messageID: info.id, sessionID: input.sessionID }] : []),
+                  {
+                    ...part, mime, messageID: info.id, sessionID: input.sessionID,
+                    metadata: pages ? { pdfPages: pages } : undefined,
+                    url: inline && bytes ? `data:${mime};base64,${Buffer.from(bytes).toString("base64")}` : part.url,
+                  },
+                ]
+              }
               if (stat && ImageTokens.attachmentInlineBytesExceeded(stat.size) && !mime.startsWith("image/")) {
                 log.warn("attachment over inline byte budget", { mime, bytes: stat.size })
                 return [
@@ -1269,7 +1294,7 @@ export const layer = Layer.effect(
               const bytes =
                 imageSourceSize === undefined
                   ? yield* fsys.readFile(filepath).pipe(Effect.catch(Effect.die))
-                  : yield* readBoundedImage(filepath, Math.min(imageSourceSize, ImageTokens.MAX_IMAGE_SOURCE_BYTES) + 1)
+                  : yield* readBoundedAttachment(filepath, Math.min(imageSourceSize, ImageTokens.MAX_IMAGE_SOURCE_BYTES) + 1)
               if (imageSourceSize !== undefined && bytes.byteLength > imageSourceSize) {
                 log.warn("image attachment changed after preflight", {
                   mime,

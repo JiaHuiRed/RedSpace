@@ -1,4 +1,5 @@
 import { afterEach, describe, expect } from "bun:test"
+import path from "node:path"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
 import * as Stream from "effect/Stream"
 import { Agent } from "../../src/agent/agent"
@@ -28,13 +29,15 @@ import { Permission } from "@/permission"
 import { SessionPrompt } from "../../src/session/prompt"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { SessionRunState } from "@/session/run-state"
+import { ShellJobs } from "@/shell/jobs"
 import { SessionStatus } from "@/session/status"
 import { Skill } from "@/skill"
 import { Snippet } from "@/session/snippet"
 import { Todo } from "@/session/todo"
 import { ModelID, ProviderID } from "../../src/provider/schema"
 import { Provider } from "@/provider/provider"
-import { TaskTool, type TaskPromptOps } from "../../src/tool/task"
+import { TaskTool, waitingForBackground, type TaskPromptOps } from "../../src/tool/task"
+import { TaskDependencies } from "@/tool/task-dependencies"
 import { ToolJsonSchema } from "@/tool/json-schema"
 import { TaskStatusTool } from "../../src/tool/task_status"
 import { TuiEvent } from "@/cli/cmd/tui/event"
@@ -44,7 +47,7 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Storage } from "@/storage/storage"
 import type { ChildTaskRecord } from "@/tool/task-runtime"
 import { disposeAllInstances, provideTmpdirServer } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { pollWithTimeout, testEffect } from "../lib/effect"
 import { TestLLMServer } from "../lib/llm-server"
 
 afterEach(async () => {
@@ -1224,6 +1227,239 @@ describe("tool.task", () => {
       },
     },
   )
+
+  background.effect("background wake-ups bound each batch and require an independently confirmed poll result", () =>
+    Effect.gen(function* () {
+      const task = new TaskDependencies(SessionID.make("ses_receipt_budget"))
+      task.pending.set("polled", Effect.succeed("exit 0"))
+      task.polled.set("polled", "exit 0")
+      task.pending.set("unconfirmed", Effect.succeed("exit unknown"))
+      task.polled.set("unconfirmed", "exit 0")
+      for (let i = 0; i < 16; i++) task.pending.set(String(i), Effect.succeed("x".repeat(1000)))
+      const first = yield* task.collect
+      expect(first).toContain("exit unknown")
+      expect(first).not.toContain("exit 0")
+      expect(Buffer.byteLength(first ?? "")).toBeLessThan(1800)
+      expect(task.pending.size).toBe(1)
+      expect(yield* task.collect).toContain("x".repeat(96))
+      expect(yield* task.collect).toBeUndefined()
+    }),
+  )
+
+  background.instance(
+    "a nested job wakes its parked parent once, after delivering the nested result",
+    () =>
+      Effect.gen(function* () {
+        const jobs = yield* BackgroundJob.Service
+        const sessions = yield* Session.Service
+        const { chat, assistant } = yield* seed()
+        const def = yield* (yield* TaskTool).init()
+        const release = yield* Deferred.make<void>()
+        const delivered: string[] = []
+        const params = { description: "check", prompt: "report results", subagent_type: "execute", background: true }
+        const context = {
+          sessionID: chat.id,
+          messageID: assistant.id,
+          agent: "build",
+          abort: new AbortController().signal,
+          messages: [],
+          metadata: () => Effect.void,
+          ask: () => Effect.void,
+        }
+        const ops: TaskPromptOps = {
+          ...stubOps(),
+          prompt: (input) =>
+            Effect.gen(function* () {
+              if (input.noReply) {
+                delivered.push(JSON.stringify(input.parts))
+                return reply(input, "received")
+              }
+              if (input.parts.some((p) => p.type === "text" && p.metadata?.task_background)) {
+                expect(delivered).toHaveLength(1)
+                expect(delivered[0]).toContain("nested result")
+                return reply(input, "reviewed")
+              }
+              const child = { ...assistant, sessionID: input.sessionID, id: MessageID.ascending() }
+              yield* sessions.updateMessage(child)
+              const nested: TaskPromptOps = {
+                ...ops,
+                prompt: (prompt) =>
+                  prompt.noReply
+                    ? ops.prompt(prompt)
+                    : Deferred.await(release).pipe(Effect.as(reply(prompt, "nested result"))),
+              }
+              yield* def
+                .execute(params, {
+                  ...context,
+                  sessionID: input.sessionID,
+                  messageID: child.id,
+                  extra: { promptOps: nested },
+                })
+                .pipe(Effect.orDie)
+              return reply(input, "not done")
+            }).pipe(Effect.orDie),
+        }
+        const task = yield* def.execute(params, { ...context, extra: { promptOps: ops } })
+        const id = task.metadata.sessionId
+        yield* pollWithTimeout(
+          Effect.sync(() => (waitingForBackground(id) ? true : undefined)),
+          "parent never parked",
+        )
+        expect(delivered).toEqual([])
+        yield* Deferred.succeed(release, undefined)
+        expect((yield* jobs.wait({ id, timeout: 3000 })).info?.output).toBe("reviewed")
+        expect(delivered).toHaveLength(2)
+        expect(delivered[1]).toContain("reviewed")
+      }),
+    { config: { subagent_depth: 2 } },
+  )
+
+  for (const scenario of ["steer and resume", "cancel", "persistent service"] as const) {
+    background.live(`background task with real bash: ${scenario}`, () =>
+      provideTmpdirServer(
+        ({ dir, llm }) =>
+          Effect.gen(function* () {
+            const jobs = yield* BackgroundJob.Service
+            const prompt = yield* SessionPrompt.Service
+            const { chat, assistant } = yield* seed()
+            const def = yield* (yield* TaskTool).init()
+            const replies: string[] = []
+            const ops: TaskPromptOps = {
+              ...stubOps(),
+              prompt: (input) =>
+                input.noReply
+                  ? Effect.sync(() => {
+                      replies.push(JSON.stringify(input.parts))
+                      return reply(input, "received")
+                    })
+                  : prompt.prompt(input).pipe(Effect.orDie),
+            }
+            const context = {
+              sessionID: chat.id,
+              messageID: assistant.id,
+              agent: "build",
+              abort: new AbortController().signal,
+              extra: { promptOps: ops },
+              messages: [],
+              metadata: () => Effect.void,
+              ask: () => Effect.void,
+            }
+            yield* Effect.promise(() =>
+              Bun.write(
+                path.join(dir, "wait.mjs"),
+                `
+          const deadline = Date.now() + 15000
+          while (!await Bun.file("release").exists() && Date.now() < deadline) await Bun.sleep(25)
+          process.exit(await Bun.file("release").exists() ? 7 : 1)
+        `,
+              ),
+            )
+            yield* llm.tool("bash", {
+              command: process.platform === "win32" ? "bun wait.mjs; exit $LASTEXITCODE" : "bun wait.mjs",
+              shell: process.platform === "win32" ? "powershell" : "bash",
+              background: true,
+              description: "Launch background check",
+              ...(scenario === "persistent service" ? { keep_alive_on_exit: true } : {}),
+            })
+            yield* llm.text("Started.")
+            yield* llm.text("Still waiting.")
+            yield* llm.text("The build failed with exit 7.")
+            const result = yield* def.execute(
+              { description: "Run build", prompt: "Report build results", subagent_type: "execute", background: true },
+              context,
+            )
+            const task_id = result.metadata.sessionId
+            const sessions = yield* Session.Service
+            const waitFor = (text: string) =>
+              pollWithTimeout(
+                sessions
+                  .messages({ sessionID: task_id })
+                  .pipe(
+                    Effect.map((history) =>
+                      history.some(
+                        (m) =>
+                          m.info.role === "assistant" &&
+                          m.info.finish &&
+                          m.parts.some((p) => p.type === "text" && p.text === text),
+                      )
+                        ? true
+                        : undefined,
+                    ),
+                  ),
+                `Missing child reply: ${text}`,
+                "10 seconds",
+              )
+            yield* waitFor("Started.")
+            const owner = { sessionID: task_id, directory: dir }
+            if (scenario === "persistent service") {
+              const done = yield* jobs.wait({ id: task_id, timeout: 3000 })
+              const active = ShellJobs.list(owner)
+              yield* Effect.promise(() => Bun.write(path.join(dir, "release"), ""))
+              yield* pollWithTimeout(
+                Effect.sync(() => (ShellJobs.list(owner).includes("No active") ? true : undefined)),
+                "service did not see its release file",
+                "10 seconds",
+              )
+              expect(active).toContain("keep_alive_on_exit=true")
+              expect(done.info?.output).toBe("Started.")
+              expect(replies).toHaveLength(1)
+              return
+            }
+            yield* pollWithTimeout(
+              Effect.sync(() => (waitingForBackground(task_id) ? true : undefined)),
+              "child did not park",
+            )
+            expect((yield* jobs.get(task_id))?.status).toBe("running")
+            const status = yield* (yield* TaskStatusTool).init()
+            expect((yield* status.execute({ task_id }, context)).output).toContain("Waiting for background work")
+            if (scenario === "cancel") {
+              expect(ShellJobs.list(owner)).toContain("keep_alive_on_exit=false")
+              const cancelled = yield* status.execute({ task_id, cancel: true }, context)
+              expect(cancelled.output).toContain("state: cancelled")
+              expect(ShellJobs.list(owner)).toContain("No active")
+              expect(replies).toEqual([])
+              expect(yield* llm.inputs).toHaveLength(2)
+              return
+            }
+            yield* status.execute({ task_id, message: "Include exit code" }, context)
+            yield* waitFor("Still waiting.")
+            expect(replies).toEqual([])
+            yield* Effect.promise(() => Bun.write(path.join(dir, "release"), ""))
+            const waited = yield* jobs.wait({ id: task_id, timeout: 10_000 })
+            expect(waited.info?.output).toBe("The build failed with exit 7.")
+            expect(replies).toHaveLength(1)
+            const requests = yield* llm.inputs
+            expect(requests).toHaveLength(4)
+            expect(JSON.stringify(requests.at(-1)?.messages)).toContain("exit 7")
+            const receipt = (yield* sessions.messages({ sessionID: task_id }))
+              .flatMap((m) => m.parts)
+              .find((p) => p.type === "text" && p.metadata?.task_background)
+            if (receipt?.type !== "text") return yield* Effect.die("Missing wake-up")
+            expect(receipt.metadata?.task_background).toEqual({
+              version: 1,
+              source: "background-exit",
+              bytes: Buffer.byteLength(receipt.text),
+            })
+            expect(receipt.text).not.toContain("wait.mjs")
+            expect(receipt.text).toContain("exit 7")
+          }).pipe(Effect.provide(SessionPrompt.defaultLayer)),
+        {
+          config: (url) => ({
+            permission: { bash: "allow" },
+            compaction: { auto: false },
+            agent: { execute: { model: "test/test-model" } },
+            provider: {
+              test: {
+                npm: "@ai-sdk/openai-compatible",
+                options: { apiKey: "test-key", baseURL: url },
+                models: { "test-model": { name: "Test", limit: { context: 100_000, output: 10_000 } } },
+              },
+            },
+          }),
+        },
+      ).pipe(Effect.provide(TestLLMServer.layer)),
+    )
+  }
 
   background.instance("background tasks complete through the background job service", () =>
     Effect.gen(function* () {

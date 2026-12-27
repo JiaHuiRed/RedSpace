@@ -27,7 +27,17 @@ export const RevertInput = Schema.Struct({
 })
 export type RevertInput = Schema.Schema.Type<typeof RevertInput>
 
+export const Revision = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("edit"), text: Schema.String }),
+  Schema.Struct({ action: Schema.Literals(["undo-files", "restore-files"]) }),
+])
+type RevisionInput = typeof Revision.Type & { sessionID: SessionID; messageID: MessageID }
+export class RevisionConflict extends Schema.TaggedError<RevisionConflict>()("RevisionConflict", {
+  message: Schema.String,
+}) {}
+
 export interface Interface {
+  readonly revise: (input: RevisionInput) => Effect.Effect<{ messageID: MessageID }, Session.BusyError | Snapshot.RestoreError | RevisionConflict>
   readonly revert: (input: RevertInput) => Effect.Effect<Session.Info, Session.BusyError | Snapshot.RestoreError>
   readonly unrevert: (input: { sessionID: SessionID }) => Effect.Effect<Session.Info, Session.BusyError | Snapshot.RestoreError>
   readonly cleanup: (session: Session.Info) => Effect.Effect<void>
@@ -148,6 +158,60 @@ export const layer = Layer.effect(
       }
     }
 
+    const detach = Effect.fnUntraced(function* (remove: MessageV2.WithParts[], msgs: MessageV2.WithParts[], snapshot?: string) {
+      const first = remove[0]
+      if (!first) return
+      const sessionID = first.info.sessionID
+      ContextCompaction.invalidate(sessionID, remove.map((msg) => msg.info.id))
+      detachBranch(remove, msgs, snapshot)
+      for (const msg of remove) {
+        yield* sync.run(MessageV2.Event.Removed, { sessionID, messageID: msg.info.id })
+      }
+      SessionChanges.invalidateBranch(sessionID)
+    })
+
+    const revise = Effect.fn("SessionRevert.revise")(function* (input: RevisionInput) {
+      const { sessionID, messageID } = input
+      yield* state.assertNotBusy(sessionID)
+      const session = yield* sessions.get(sessionID).pipe(Effect.orDie)
+      if (session.revert || session.time.archived)
+        return yield* new RevisionConflict({ message: "Restore the active conversation before revising it." })
+      const rows = yield* sessions.messages({ sessionID }).pipe(Effect.orDie)
+      const target = rows.find((row) => row.info.id === messageID)
+      if (!target || !isUserTurn(target.info, target.parts) || MessageV2.isPendingDelivery(target.info.delivery))
+        return yield* new RevisionConflict({ message: "The selected message is no longer available." })
+      const user = target.info
+      if (input.action !== "edit") {
+        const restore = input.action === "restore-files"
+        if (restore !== !!user.filesUndone) return yield* new RevisionConflict({ message: "File state has changed." })
+        const turn = rows.filter(({ info }) => info.role === "assistant" && info.parentID === messageID)
+        const steps = yield* FileRewind.turnChanges(snap, turn)
+        yield* snap.revert(restore ? FileRewind.forward(steps) : steps)
+        yield* sessions.updateMessage({ ...user, filesUndone: !restore })
+        yield* sessions.touch(sessionID)
+        return { messageID }
+      }
+      // Revise the submitted text, not the current draft. Never re-resolve
+      // attachments from disk, run a slash command, or re-use an old part ID.
+      const suffix = rows.slice(rows.indexOf(target))
+      const original = target.parts.filter((part) => part.type === "text" && !part.synthetic && !part.ignored)
+      if (!input.text.trim() || original.length !== 1 || suffix.slice(1).some((row) => row.info.role === "user") ||
+        target.parts.some((part) => part.type !== "text" && part.type !== "file" && part.type !== "agent"))
+        return yield* new RevisionConflict({ message: "Only the latest submitted text can be edited." })
+      const id = MessageID.ascending()
+      yield* detach(suffix, rows)
+      yield* sessions.appendMessage({
+        id, sessionID, role: "user", agent: user.agent, model: user.model, time: { created: Date.now() },
+        format: user.format, system: user.system, tools: user.tools,
+      })
+      for (const part of target.parts) {
+        const next = part === original[0] ? { type: "text" as const, text: input.text } : part
+        yield* sessions.updatePart({ ...next, id: PartID.ascending(), sessionID, messageID: id })
+      }
+      yield* sessions.touch(sessionID)
+      return { messageID: id }
+    })
+
     const cleanup = Effect.fn("SessionRevert.cleanup")(function* (sessionID: SessionID) {
       const session = yield* sessions.get(sessionID).pipe(Effect.orDie)
       if (!session.revert) return
@@ -173,16 +237,9 @@ export const layer = Layer.effect(
       }
       // 261010 Red 原生压缩账本先于分离失效：引用弃岛消息的活跃块直接停用，
       // 避免投影再引用已不在可见路径上的原文。被消费的子块保持停用（父已失效）。
-      if (remove.length) ContextCompaction.invalidate(sessionID, remove.map((msg) => msg.info.id))
       // 261114 Red 2d 分岛不删行；Removed 事件语义变为「移出可见路径」，客户端
       //   视图与删除时代一致（重载后由读侧排除兜底）。
-      if (remove.length) detachBranch(remove, msgs, session.revert.snapshot)
-      for (const msg of remove) {
-        yield* sync.run(MessageV2.Event.Removed, {
-          sessionID,
-          messageID: msg.info.id,
-        })
-      }
+      yield* detach(remove, msgs, session.revert.snapshot)
       if (session.revert.partID && target) {
         const partID = session.revert.partID
         const idx = target.parts.findIndex((part) => part.id === partID)
@@ -199,10 +256,10 @@ export const layer = Layer.effect(
         }
       }
       yield* sessions.clearRevert(sessionID)
-      if (remove.length) SessionChanges.invalidateBranch(sessionID)
     })
 
     return Service.of({
+      revise: (input) => FileRewind.lock.withLock(input.sessionID)(revise(input).pipe(Effect.uninterruptible)),
       revert: (input) => FileRewind.lock.withLock(input.sessionID)(revert(input)),
       unrevert: (input) => FileRewind.lock.withLock(input.sessionID)(unrevert(input)),
       cleanup: (session) => !session.revert && !FileRewind.lock.size()

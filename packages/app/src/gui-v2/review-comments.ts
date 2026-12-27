@@ -1,6 +1,6 @@
 import { createSignal } from "solid-js"
 import { selectionFromLines } from "@/context/file/types"
-import type { ReviewRevision } from "@/utils/comment-note"
+import { isReviewSource, type ReviewRevision } from "@/utils/comment-note"
 import { readDraftValue, readPersistedDraftValue, writeDraftValue } from "./draft-storage"
 
 export type ReviewSource = "file" | ReviewRevision["source"]
@@ -11,11 +11,12 @@ export type ReviewComment = {
   side: ReviewRevision["side"]
   start: number
   end: number
+  patchRow?: number
   preview: string
   comment: string
 }
 
-export type ReviewAnchor = Pick<ReviewComment, "path" | "source" | "side" | "start" | "end" | "preview">
+export type ReviewAnchor = Pick<ReviewComment, "path" | "source" | "side" | "start" | "end" | "preview" | "patchRow">
 
 export const PREVIEW_LIMIT = 4096
 
@@ -35,12 +36,13 @@ export function readReviewComments(value: unknown): ReviewComment[] {
       c.id.length > 0 &&
       typeof c.path === "string" &&
       c.path.length > 0 &&
-      (c.source === "file" || c.source === "worktree" || c.source === "session" || c.source === "branch") &&
+      (c.source === "file" || isReviewSource(c.source)) &&
       (c.side === "deletions" || c.side === "additions") &&
       Number.isSafeInteger(c.start) &&
       c.start > 0 &&
       Number.isSafeInteger(c.end) &&
       c.end >= c.start &&
+      (c.patchRow === undefined || (c.source === "latest" && Number.isSafeInteger(c.patchRow) && c.patchRow >= 0)) &&
       typeof c.comment === "string" &&
       !!c.comment.trim() &&
       typeof c.preview === "string" &&

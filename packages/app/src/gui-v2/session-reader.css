@@ -1543,6 +1543,32 @@
   color: var(--v2-state-fg-danger);
 }
 
+.session-reader-confirm:has([data-slot="revision-text"]) {
+  width: min(540px, calc(100vw - 32px));
+}
+
+.session-reader-confirm [data-slot="revision-text"] {
+  display: block;
+  box-sizing: border-box;
+  margin-top: 12px;
+  padding: 10px 12px;
+  min-height: min(144px, 28dvh);
+  max-height: 46dvh;
+  font-size: var(--v2-type-reading);
+}
+
+.session-reader-confirm [role="alert"] {
+  display: block;
+  margin-top: 8px;
+  color: var(--v2-state-fg-danger);
+}
+
+.session-reader-confirm .gui-v2-button[data-tone="primary"]:not(:disabled) {
+  background: var(--v2-text-text-base);
+  color: var(--v2-surface-panel);
+  font-weight: 600;
+}
+
 .side-chat-host {
   display: contents;
 }

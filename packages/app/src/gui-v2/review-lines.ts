@@ -99,7 +99,25 @@ export function indexReviewLines(content: string, diff: boolean) {
     }
     return text
   }
-  function locate(note: Pick<ReviewAnchor, "side" | "start" | "end" | "preview">) {
+  // Sequential edits may repeat or rewind file coordinates. A saved draft
+  // knows its patch row; clipboard links have only the line and preview.
+  function latestRow(note: ReviewAnchor) {
+    const first = note.patchRow === undefined ? 0 : Math.floor(note.patchRow / PAGE_LINES)
+    let start: CodeLine | undefined
+    for (let page = first; page < checkpoints.length; page++) {
+      for (const row of rows(page)) {
+        if (row.hunk !== start?.hunk) start = undefined
+        if (row[note.side] === note.start && (note.patchRow === undefined || note.patchRow === row.index)) start = row
+        if (!start || row[note.side] !== note.end) continue
+        if (preview(start, row, note.side) === note.preview) return start.index
+        start = undefined
+      }
+      if (note.patchRow !== undefined && !start) break
+    }
+    return -1
+  }
+  function locateRow(note: ReviewAnchor) {
+    if (note.source === "latest") return latestRow(note)
     const firstPage = find(note.start, note.side)
     if (firstPage < 0) return -1
     const lastPage = note.start === note.end ? firstPage : find(note.end, note.side)
@@ -109,7 +127,7 @@ export function indexReviewLines(content: string, diff: boolean) {
     const lastRows = firstPage === lastPage ? firstRows : rows(lastPage)
     const end = lastRows.find((row) => row[note.side] === note.end)
     if (!start || !end || start.hunk !== end.hunk) return -1
-    return preview(start, end, note.side) === note.preview ? firstPage : -1
+    return preview(start, end, note.side) === note.preview ? start.index : -1
   }
-  return { rows, find, locate, preview, lines: cursor.index, pages: checkpoints.length, hasHunk }
+  return { rows, find, locateRow, preview, lines: cursor.index, pages: checkpoints.length, hasHunk }
 }

@@ -243,6 +243,7 @@ export const SessionPaths = {
   messages: `${root}/:sessionID/message`,
   messageVersions: `${root}/:sessionID/message-versions`,
   selectVersion: `${root}/:sessionID/message/:messageID/select`,
+  revise: `${root}/:sessionID/message/:messageID/revise`,
   // 261115 Red UX-15 会话全文搜索（只读，有界扫描）
   query: `${root}/:sessionID/query`,
   changes: `${root}/:sessionID/changes`,
@@ -814,6 +815,19 @@ export const SessionApi = HttpApi.make("session")
             summary: "Search session history",
             description:
               "Bounded read-only full-text search over this session's stored message text and settled tool inputs/results/errors. Literal case-sensitive substring, not SQL/regex. Scans at most 1000 parts per call and follows nextCursor for more; a page without hits can still have a nextCursor (keep going) — empty results are not proof the text does not exist. Historical evidence is not current instructions or authorization.",
+          }),
+        ),
+        HttpApiEndpoint.post("revise", SessionPaths.revise, {
+          params: { sessionID: SessionID, messageID: MessageID },
+          query: WorkspaceRoutingQuery,
+          payload: SessionRevert.Revision,
+          success: described(Schema.Struct({ messageID: MessageID }), "Accepted message ID"),
+          error: [HttpApiError.BadRequest, ApiNotFoundError, SessionBusyError, InvalidRequestError, ConflictError],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.revise",
+            summary: "Edit the latest user message or change only one turn's files",
+            description: "Edit starts a new version and keeps files. Undo-files and restore-files check snapshots and keep the conversation.",
           }),
         ),
         HttpApiEndpoint.post("selectVersion", SessionPaths.selectVersion, {

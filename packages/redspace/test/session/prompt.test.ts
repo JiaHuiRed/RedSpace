@@ -17,6 +17,8 @@ import path from "path"
 import os from "node:os"
 import fs from "node:fs/promises"
 import { fileURLToPath, pathToFileURL } from "url"
+import { PDFDocument } from "pdf-lib"
+import { toolContext } from "../fixture/tool-context"
 import { NamedError } from "@redcode-ai/core/util/error"
 import { Agent as AgentSvc } from "../../src/agent/agent"
 import { BackgroundCancel } from "@/background/cancel"
@@ -1915,6 +1917,72 @@ itColdResume.instance("cold replay keeps transformed text beside an oversized in
     recallSeen.clear()
     recallBlock = "[RECALL:1]"
   }))),
+)
+
+it.instance("long PDF paths and steered uploads survive cold replay without sending the original", () =>
+  Effect.gen(function* () {
+    const { dir, llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), busy_enter: "steer" }))
+    const { prompt, chat } = yield* boot()
+    const input = { sessionID: chat.id, model: ref, agent: "build" }
+    const doc = yield* Effect.promise(() => PDFDocument.create())
+    for (let i = 1; i <= 11; i++) doc.addPage([i * 100, 700])
+    const bytes = yield* Effect.promise(() => doc.save())
+    const data = Buffer.from(bytes).toString("base64")
+    const filePath = path.join(dir, "local #1.pdf")
+    yield* Effect.promise(() => fs.writeFile(filePath, bytes))
+    const file = { type: "file" as const, mime: "application/pdf", filename: "local #1.pdf", url: pathToFileURL(filePath).href }
+    const held = Promise.withResolvers<void>()
+    yield* Effect.addFinalizer(() => Effect.sync(() => held.resolve()))
+    yield* llm.push(reply().wait(held.promise).tool("todoread", {}).item())
+    yield* llm.text("received")
+    const run = yield* prompt.prompt({ ...input, parts: [{ type: "text", text: "check PDF" }, file] }).pipe(Effect.forkChild)
+    yield* llm.wait(1)
+    const id = PartID.ascending()
+    const messageID = MessageID.ascending()
+    const steer = yield* prompt.prompt({
+      ...input, messageID, delivery: "steer",
+      parts: [{ ...file, id, filename: "upload.pdf", url: `data:application/pdf;base64,${data}` }],
+    }).pipe(Effect.forkChild)
+    yield* pollWithTimeout(
+      MessageV2.get({ sessionID: chat.id, messageID }).pipe(
+        Effect.option,
+        Effect.map((m) => Option.isSome(m) && m.value.parts.some((p) => p.id === id) ? true : undefined),
+      ),
+      "PDF steer was not persisted",
+    )
+    held.resolve()
+    yield* Fiber.join(run)
+    yield* Fiber.join(steer)
+    const hits = yield* llm.hits
+    expect(JSON.stringify(wireBody(hits[0]).messages)).toContain("local #1.pdf")
+    expect(JSON.stringify(wireBody(hits[0]).messages)).not.toContain(`pdf:${id}`)
+    expect(JSON.stringify(wireBody(hits[1]).messages)).toContain(`pdf:${id}`)
+    expect(JSON.stringify(hits)).not.toContain(data)
+    yield* Effect.promise(() => PromptPin.flush())
+    dropSession(chat.id)
+    yield* llm.tool("read", { filePath: `pdf:${id}`, pages: "11" })
+    yield* llm.text("done")
+    yield* prompt.prompt({ ...input, parts: [{ type: "text", text: "inspect page 11" }] })
+    const replay = yield* llm.hits
+    expect(JSON.stringify(wireBody(replay.at(-1)!).messages)).toContain("PDF pages 11-11 of 11")
+    expect(JSON.stringify(replay)).not.toContain(data)
+    const stored = yield* MessageV2.get({ sessionID: chat.id, messageID })
+    const { read } = yield* (yield* ToolRegistry.Service).named()
+    const args = { filePath: `pdf:${id}`, pages: "11" }
+    const denied = yield* read.execute(args, toolContext({ messages: [stored] })).pipe(Effect.exit)
+    expect(Exit.isFailure(denied)).toBe(true)
+    const asks: string[] = []
+    const blocked = yield* read.execute(args, toolContext({
+      sessionID: chat.id,
+      messages: [stored],
+      ask: (request) => {
+        asks.push(request.permission)
+        return Effect.die(new Error("declined"))
+      },
+    })).pipe(Effect.exit)
+    expect(Exit.isFailure(blocked)).toBe(true)
+    expect(asks).toEqual(["read"])
+  }),
 )
 
 it.instance("image eviction keeps every read pair and replays the same images after cache eviction", () =>
@@ -7648,6 +7716,39 @@ noLLMServer.instance(
         ),
       ).toBe(false)
       yield* sessions.remove(session.id)
+    }),
+  { config: cfg },
+)
+
+noLLMServer.instance(
+  "keeps ten-page and unknown-count PDFs inline but never exposes signed file URLs",
+  () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const pathPDF = path.join(directory, "ten.pdf")
+      const doc = yield* Effect.promise(() => PDFDocument.create())
+      for (let i = 0; i < 10; i++) doc.addPage()
+      const bytes = yield* Effect.promise(() => doc.save())
+      yield* Effect.promise(() => fs.writeFile(pathPDF, bytes))
+      const session = yield* (yield* Session.Service).create({})
+      const file = { type: "file" as const, mime: "application/pdf", filename: "ten.pdf" }
+      const unknown = `data:application/pdf;base64,${Buffer.from("%PDF-1.7 unreadable").toString("base64")}`
+      const saved = yield* (yield* SessionPrompt.Service).prompt({
+        sessionID: session.id, noReply: true, agent: "build", model: ref,
+        parts: [
+          { ...file, url: pathToFileURL(pathPDF).href },
+          { ...file, url: unknown },
+          { ...file, url: pathToFileURL(path.join(directory, "missing.pdf")).href + "?token=private-value" },
+        ],
+      })
+      const stored = yield* MessageV2.get({ sessionID: session.id, messageID: saved.info.id })
+      const model = yield* (yield* ProviderSvc.Service).getModel(ref.providerID, ref.modelID)
+      const result = yield* MessageV2.toUIMessages([stored], model)
+      const text = JSON.stringify(result.messages)
+      expect(text).toContain(Buffer.from(bytes).toString("base64"))
+      expect(text).toContain(unknown)
+      expect(text).not.toContain("private-value")
+      expect(text).not.toContain("pdf:prt")
     }),
   { config: cfg },
 )

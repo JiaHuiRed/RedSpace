@@ -57,6 +57,7 @@ export function ReviewCode(props: {
       const selected: ReviewSelection = {
         target,
         anchor: { path: target.path, source: props.source, side: "additions", start: target.line, end: target.line,
+          ...(props.source === "latest" && { patchRow: row.index }),
           preview: shape().preview(row, row, "additions") },
       }
       if (jump) openReviewSource(selected)
@@ -101,11 +102,11 @@ export function ReviewCode(props: {
   onCleanup(() => clearTimeout(copyTimer))
 
   const annotations = createMemo(() => {
-    const map = new Map<string, ReviewComment[]>()
+    const map = new Map<number, ReviewComment[]>()
     for (const note of props.review?.items() ?? []) {
       if (note.path !== props.path || note.source !== props.source) continue
-      if (shape().locate(note) < 0) continue
-      const key = `${note.side}:${note.start}`
+      const key = shape().locateRow(note)
+      if (key < 0) continue
       if (!map.has(key)) map.set(key, [])
       map.get(key)!.push(note)
     }
@@ -145,6 +146,7 @@ export function ReviewCode(props: {
     if (save && body().trim())
       props.review?.put({
         ...place,
+        ...(props.source === "latest" && { patchRow: Math.min(range.anchor.index, range.last.index) }),
         id: Identifier.ascending("part"),
         comment: body().trim(),
         preview: shape().preview(range.anchor, range.last, range.side),
@@ -152,22 +154,27 @@ export function ReviewCode(props: {
     setSelection(undefined)
     setBody("")
     surface
-      ?.querySelector<HTMLButtonElement>(`[data-side="${range.side}"][data-line="${range.last[range.side]}"]`)
+      ?.querySelector<HTMLButtonElement>(`[data-review-row="${range.last.index}"] [data-side="${range.side}"]`)
       ?.focus({ preventScroll: true })
   }
 
+  const focusRow = createMemo(() => {
+    const note = props.focus
+    if (note && note.path === props.path && note.source === props.source) return shape().locateRow(note)
+  })
   createEffect(
     on(
       () => props.focus,
       (note) => {
         if (!note || note.path !== props.path || note.source !== props.source) return
-        const next = shape().locate(note)
-        setMissing(next < 0)
-        if (next < 0) return
-        goToPage(next)
+        const target = focusRow()
+        if (target === undefined) return
+        setMissing(target < 0)
+        if (target < 0) return
+        goToPage(Math.floor(target / PAGE_LINES))
         queueMicrotask(() => {
           const button = surface?.querySelector<HTMLButtonElement>(
-            `[data-side="${note.side}"][data-line="${note.start}"]`,
+            `[data-review-row="${target}"] [data-side="${note.side}"]`,
           )
           button?.focus({ preventScroll: true })
           button?.scrollIntoView({ block: "nearest" })
@@ -343,10 +350,7 @@ export function ReviewCode(props: {
       >
         <For each={rows()}>
           {(row) => {
-            const notes = createMemo(() => [
-              ...(annotations().get(`deletions:${row.deletions}`) ?? []),
-              ...(annotations().get(`additions:${row.additions}`) ?? []),
-            ])
+            const notes = createMemo(() => annotations().get(row.index) ?? [])
             const selected = () => {
               const target = location()
               const line = target && row[target.side]
@@ -363,9 +367,9 @@ export function ReviewCode(props: {
                 <div
                   class="gui-v2-project-diff-line"
                   data-kind={row.kind}
+                  data-review-row={row.index}
                   data-selected={selected() || undefined}
-                  data-review-target={diff() && props.focus?.start !== undefined && !missing() &&
-                    row[props.focus.side] === props.focus.start || undefined}
+                  data-review-target={diff() && focusRow() === row.index || undefined}
                   data-source-line={diff() ? undefined : row.additions}
                   data-source-target={!diff() && props.line === row.additions || undefined}
                 >

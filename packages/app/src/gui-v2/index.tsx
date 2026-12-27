@@ -53,7 +53,8 @@ import { subscribeTaskNotifications } from "./workspace-task-notifications"
 import { workspaceAppearance, workspaceSettingsActions } from "./workspace-settings-state"
 import { matchesWorkspaceShortcut, terminalShortcut } from "./workspace-shortcuts"
 import { createMusicPlayer } from "./music-player"
-import { createIslandClipboard, IslandClipboardContext, type ClipboardSource } from "./island-clipboard"
+import { createIslandClipboard, IslandClipboardContext } from "./island-clipboard"
+import { isReviewSource } from "@/utils/comment-note"
 import { IslandClipboardCapture } from "./island-clipboard-panel"
 import type { MusicLibrary } from "./music-files"
 import { WorkbenchSessionIsland } from "./workbench-session-island"
@@ -588,7 +589,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         path: file?.dataset.clipboardFile,
         ...(line && Number(line) > 0 ? { line: Number(line) } : {}),
         ...(preview !== undefined ? { side, preview: preview.length > 4096 ? preview.slice(0, 4095) + "…" : preview } : {}),
-        ...(["file", "session", "worktree", "branch"].includes(revision ?? "") ? { revision: revision as ClipboardSource["revision"] } : {}),
+        revision: revision === "file" || isReviewSource(revision) ? revision : undefined,
+        ...(revision === "latest" && codeLine?.dataset.reviewRow && { patchRow: Number(codeLine.dataset.reviewRow) }),
       }
     },
   })))

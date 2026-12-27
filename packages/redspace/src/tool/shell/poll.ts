@@ -94,7 +94,7 @@ async function poll(root: string, dir: string, key: string, limits: Limits) {
     cursors.delete(key)
     cursors.set(key, { identity, offset: start + end, size: stat.size, modified: stat.mtimeMs })
     if (cursors.size > 256) cursors.delete(cursors.keys().next().value!)
-    return { output, truncated: clipped, ...(clipped ? { outputPath: log } : {}) }
+    return { output, exit, truncated: clipped, ...(clipped ? { outputPath: log } : {}) }
   } finally {
     await file.close()
   }

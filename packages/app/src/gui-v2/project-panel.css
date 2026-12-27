@@ -137,6 +137,7 @@
 }
 
 .gui-v2-project-pane {
+  container: project-changes / inline-size;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -294,6 +295,10 @@
   white-space: nowrap;
 }
 
+[data-slot="changes-head"].gui-v2-project-subhead {
+  align-items: center;
+}
+
 .gui-v2-project-scope {
   display: flex;
   flex-wrap: wrap;
@@ -355,6 +360,31 @@
   width: 13px;
   height: 13px;
   flex: none;
+}
+
+@container project-changes (max-width: 460px) {
+  .gui-v2-project-scope {
+    flex: 1;
+  }
+
+  .gui-v2-project-scope label {
+    flex: 1 0 auto;
+  }
+
+  .gui-v2-project-scope:has([data-change-scope="branch"]) label {
+    flex-basis: 45%;
+  }
+
+  .gui-v2-project-scope label > span {
+    display: flex;
+    justify-content: center;
+    padding-inline: 4px;
+  }
+
+  .gui-v2-project-refresh {
+    flex: none;
+    white-space: nowrap;
+  }
 }
 
 .gui-v2-project-refresh {

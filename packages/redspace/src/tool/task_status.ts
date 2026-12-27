@@ -12,7 +12,7 @@ import { Config } from "@/config/config"
 import { PositiveInt } from "@redcode-ai/core/schema"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Clock, Effect, Exit, Option, Schema } from "effect"
-import { isSteeringMessageValid, steerTask } from "./task"
+import { isSteeringMessageValid, steerTask, waitingForBackground } from "./task"
 import { cancelledSubagentSummary, partialSubagentFindings } from "./task-runtime"
 
 const DEFAULT_TIMEOUT = 60_000
@@ -108,7 +108,10 @@ export const TaskStatusTool = Tool.define(
       }
       if (job.output) return job.output
       if (job.error) return job.error
-      if (job.status === "running") return "Task is still running."
+      if (job.status === "running")
+        return waitingForBackground(taskID)
+          ? "Waiting for background work. The task will resume automatically."
+          : "Task is still running."
       if (job.status !== "completed") return ""
       const latest = yield* sessions
         .findMessage(taskID, (item) => item.info.role === "assistant")

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { Cause, Effect, Exit, Layer, Stream } from "effect"
 import path from "path"
+import { PDFDocument } from "pdf-lib"
 import { Agent } from "../../src/agent/agent"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
@@ -620,6 +621,33 @@ describe("tool.read truncation", () => {
     }),
   )
 
+  it.live("reads actual PDF pages, not the original document, and rejects ambiguous ranges", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const filePath = path.join(dir, "pages.pdf")
+      const doc = yield* Effect.promise(() => PDFDocument.create())
+      for (let i = 1; i <= 12; i++) doc.addPage([i * 100, 700])
+      yield* put(filePath, yield* Effect.promise(() => doc.save()))
+      for (const pages of [undefined, "3-12", "11"]) {
+        const result = yield* exec(dir, { filePath, pages })
+        const url = result.attachments?.[0]?.url ?? ""
+        const selected = yield* Effect.promise(() => PDFDocument.load(Buffer.from(url.split(",")[1], "base64")))
+        const expected = pages === "11" ? [11] : Array.from({ length: 10 }, (_, i) => i + (pages ? 3 : 1))
+        expect(selected.getPages().map((p) => p.getWidth() / 100)).toEqual(expected)
+        expect(result.output).toContain("of 12")
+      }
+      for (const pages of ["1-11", "0", "2-1", "1-", "1,2", "13"]) {
+        expect((yield* fail(dir, { filePath, pages })).message).toContain("pages")
+      }
+      expect((yield* fail(dir, { filePath, pages: "2", offset: 1 })).message).toContain("offset")
+      // A large source can still produce a small, valid page attachment.
+      yield* put(filePath, Buffer.concat([yield* Effect.promise(() => doc.save()), Buffer.alloc(4 * 1024 * 1024, 32)]))
+      const selected = yield* exec(dir, { filePath, pages: "12" })
+      expect(selected.output).toContain("PDF pages 12-12 of 12")
+      expect(selected.attachments?.[0]?.url.length).toBeLessThan(5 * 1024 * 1024)
+    }),
+  )
+
   it.live("PDFs under the budget are still inlined", () =>
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped()
@@ -630,6 +658,7 @@ describe("tool.read truncation", () => {
       const result = yield* exec(dir, { filePath: file })
       expect(result.output).toBe("PDF read successfully")
       expect(result.attachments?.[0].mime).toBe("application/pdf")
+      expect((yield* fail(dir, { filePath: file, pages: "1" })).message).toContain("Cannot extract")
     }),
   )
 

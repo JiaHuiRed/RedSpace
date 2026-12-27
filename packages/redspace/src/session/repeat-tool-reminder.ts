@@ -25,6 +25,11 @@ export const THRESHOLDS = [3, 5, 8] as const
 /** 对链透明的记账工具：既不计数也不断链。 */
 export const EXCLUDED_TOOLS: ReadonlySet<string> = new Set(["todowrite", "todoread"])
 
+// Result-aware advice is independent of the consecutive 3/5/8 thresholds.
+// Never echo arguments, errors or tool-provided strings in this notice.
+export const SAME_RESULT =
+  "[System notice] This call returned the same result as an earlier call with identical arguments. Use that result or change your approach unless something has changed."
+
 /** 详细文案里参数预览的字符上限（头部截断，防 write/edit 大载荷灌进下一请求）。 */
 const PREVIEW_CHARS = 500
 

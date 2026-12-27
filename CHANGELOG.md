@@ -11,6 +11,10 @@
 ---
 
 ### [Unreleased]
+- **[编辑与最近修改](docs/notes/implemented/feature/2026-11-14-message-tree-branching.md#编辑重发仅撤销文件和回滚对话)**　编辑最后一条消息会保留文件和草稿。可以只撤销或恢复一轮的文件，也可以连同对话回滚。变更面板增加「最近修改」，再聊几轮也能找回助手上次写了哪些文件。
+- **[后台子代理](docs/notes/implemented/bug-fix/2026-09-18-background-task-cancellation-and-worktree-cleanup.md#后台子代理在等什么2026-12-27)**　启动构建不再等于完成。等待时可以补充或停止任务，退出后子代理继续核对结果。长期服务可明确保留。修复旧任务取消时可能误停新执行的问题。
+- **[PDF 分页](docs/notes/implemented/feature/2026-10-24-media-eviction.md#2026-12-27-pdf-页数与字节预算)**　已知超过 10 页的附件改发引用，助手可按页读取，单次最多 10 页。旧会话续聊也能使用分页参数。
+- **[重复调用保护](docs/notes/implemented/feature/2026-08-14-repeat-tool-reminder-soft-layer.md#非连续重复与参数流2026-12-27)**　相同工具隔几步又拿到相同结果时提醒助手。工具参数本身陷入持续重复时停止本轮，不自动重放已派发的写入。
 - **[撤销与版本切换](docs/notes/implemented/feature/2026-11-14-message-tree-branching.md#文件恢复的完整性)**　先核对整段文件变化，再只恢复涉及的路径。快照不全或文件已被另改时保留草稿和会话位置；写入失败会尝试恢复原状，无法确认时提示检查工作区。修复两个窗口同时切换版本会混入另一分支文件的问题。
 - **[Git 预览与工作树](docs/plans/2026-12-27-zcode-v4.2.md#p0-验收记录)**　自动查看状态和差异不再运行外部文件转换，手动 Git 操作沿用原配置。含子模块的工作树不再自动回收。
 - **TypeScript 附件**　修复 Windows 把 `.ts`、`.mts`、`.cts` 源码标成 MPEG 视频后无法添加的问题，二进制传输流仍会被拒绝。

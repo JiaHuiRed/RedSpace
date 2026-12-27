@@ -27,6 +27,7 @@ import * as ProviderError from "@/provider/error"
 import { iife } from "@/util/iife"
 import { errorMessage } from "@/util/error"
 import { isMedia } from "@/util/media"
+import { pdfReference } from "@/util/pdf"
 import { isCompleteSummary } from "./summary-complete"
 import { visiblePath } from "./message-tree"
 import { withHistoryReader, type HistoryParts } from "./history-parts"
@@ -498,6 +499,7 @@ const messageBase = {
 export const User = Schema.Struct({
   ...messageBase,
   role: Schema.Literal("user"),
+  filesUndone: Schema.optional(Schema.Boolean),
   time: Schema.Struct({
     created: NonNegativeInt,
   }),
@@ -1095,7 +1097,10 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
         // text/plain and directory files are converted into text parts, ignore them
         if (part.type === "file" && part.mime !== "text/plain" && part.mime !== "application/x-directory") {
           // Provider-facing output is a short path hint, never a fetchable file part.
-          if (isMediaReferenceMime(part.mime)) {
+          const pdf = part.mime === "application/pdf" ? yield* Effect.promise(() => pdfReference(part)) : undefined
+          if (pdf) {
+            userMessage.parts.push({ type: "text", text: pdf })
+          } else if (isMediaReferenceMime(part.mime)) {
             const ref = mediaReference(part)
             if (!ref) continue
             if (part.mime === CODEX_VIDEO_REFERENCE_MIME) {

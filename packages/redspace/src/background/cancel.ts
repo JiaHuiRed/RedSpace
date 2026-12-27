@@ -1,7 +1,8 @@
 import { BackgroundJob } from "@/background/job"
 import { SessionID } from "@/session/schema"
 import { SessionRunState } from "@/session/run-state"
-import { Context, Effect, Layer } from "effect"
+import { RunOwner } from "@/session/run-owner"
+import { Context, Effect, Layer, Schema } from "effect"
 
 export interface Interface {
   readonly cancelTree: (id: string) => Effect.Effect<string[]>
@@ -22,11 +23,12 @@ export const layer = Layer.effect(
     // 261107 Red 归位不能只写状态表：job.cancelTree 中断的是等 Deferred 的外壳 fiber，
     // 真正的模型循环 fork 在 SessionRunState 的 runner scope 里。只归位会让面板显示
     // 「已取消」而子会话继续发请求、写文件（261107 实测）。按被取消的 job id（= 会话 id）
-    // 走 SessionRunState.cancel，由它停 runner 并归位状态，同时级联嵌套子任务。
+    // 走 SessionRunState.cancel 停 runner 并归位状态；嵌套子任务只按本次快照级联一次。
     const cancelTree: Interface["cancelTree"] = Effect.fn("BackgroundCancel.cancelTree")(function* (id: string) {
-      const cancelled = yield* jobs.cancelTree(id)
-      yield* Effect.forEach(cancelled, (jobID) => runState.cancel(jobID as SessionID), { discard: true })
-      return cancelled
+      return yield* jobs.cancelTree(id, (sessionID, current) => {
+        if (!Schema.is(SessionID)(sessionID)) return Effect.void
+        return runState.cancel(sessionID).pipe(Effect.provideService(RunOwner, { sessionID, current }))
+      })
     })
 
     return Service.of({ cancelTree })

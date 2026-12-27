@@ -2,7 +2,7 @@ import { expired, RunOwner } from "./run-owner"
 import { InstanceState } from "@/effect/instance-state"
 import { Runner } from "@/effect/runner"
 import { BackgroundJob } from "@/background/job"
-import { Cause, Effect, Latch, Layer, Scope, Context, Semaphore, PubSub, Stream } from "effect"
+import { Cause, Effect, Latch, Layer, Scope, Context, Schema, Semaphore, PubSub, Stream } from "effect"
 import * as Session from "./session"
 import { MessageV2 } from "./message-v2"
 import { SessionID } from "./schema"
@@ -198,15 +198,19 @@ export const layer = Layer.effect(
       const owner = yield* RunOwner
       if (expired(owner, sessionID)) return
       const data = yield* InstanceState.get(state)
-      const stop = Effect.fnUntraced(function* (id: SessionID) {
+      const root = data.runners.get(sessionID)
+      const stop = Effect.fnUntraced(function* (id: SessionID, current: () => boolean) {
+        if (!current()) return
         const job = data.compactions.get(id)
         if (job?.phase === "queued") yield* finishCompaction(data.compactions, id, job).pipe(Effect.uninterruptible)
-        yield* stopRunner(data.runners, id)
+        if (current()) yield* stopRunner(data.runners, id)
       })
-      const cancelled = yield* background.cancelTree(sessionID)
-      if (expired(owner, sessionID)) return
-      yield* Effect.forEach(cancelled, (jobID) => stop(jobID as SessionID), { discard: true })
-      if (!expired(owner, sessionID)) yield* stop(sessionID)
+      // Keep the captured generation through runner cleanup. The root can also
+      // occur in its own job tree; stopping it twice can kill its replacement.
+      yield* background.cancelTree(sessionID, (id, current) =>
+        id !== sessionID && Schema.is(SessionID)(id) ? stop(id, current) : Effect.void,
+      )
+      yield* stop(sessionID, () => data.runners.get(sessionID) === root && !expired(owner, sessionID))
     })
 
     const ensureRunning = Effect.fn("SessionRunState.ensureRunning")(function* (

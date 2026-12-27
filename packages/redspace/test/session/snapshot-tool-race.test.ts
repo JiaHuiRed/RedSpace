@@ -233,6 +233,43 @@ const providerCfg = (url: string) => ({
   },
 })
 
+it.live("a real write stays attributable after a chat-only turn, undo and redo", () =>
+  provideTmpdirServer(
+    Effect.fnUntraced(function* ({ dir, llm }) {
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const summary = yield* SessionSummary.Service
+      const rewind = yield* SessionRevert.Service
+      const { id: sessionID } = yield* sessions.create({
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      const target = path.join(dir, "answer.txt")
+      const unrelated = path.join(dir, "local.txt")
+      yield* Effect.promise(() => fs.writeFile(unrelated, "my changes"))
+      yield* llm.tool("write", { filePath: target, content: "written\n" })
+      yield* llm.text("done")
+      yield* llm.text("hello")
+      const send = (text: string) => prompt.prompt({ sessionID, agent: "build", parts: [{ type: "text", text }] })
+      yield* send("write answer.txt")
+      const first = (yield* sessions.messages({ sessionID }))[0]
+      if (!first) throw new Error("missing initiating turn")
+      yield* send("hello")
+      const latest = summary.diff({ sessionID, scope: "latest" })
+      expect(yield* latest).toMatchObject([{ file: "answer.txt", status: "added", additions: 1, deletions: 0 }])
+      expect((yield* latest)[0]?.patch).toContain("+written")
+      const input = { sessionID, messageID: first.info.id }
+      yield* rewind.revise({ ...input, action: "undo-files" })
+      expect(yield* Effect.promise(() => Bun.file(target).exists())).toBe(false)
+      expect(yield* latest).toEqual([])
+      yield* rewind.revise({ ...input, action: "restore-files" })
+      expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("written\n")
+      expect(yield* Effect.promise(() => fs.readFile(unrelated, "utf8"))).toBe("my changes")
+      expect((yield* latest).map((item) => item.file)).toEqual(["answer.txt"])
+    }),
+    { git: true, config: providerCfg },
+  ),
+)
+
 it.live("tool execution produces non-empty session diff (snapshot race)", () =>
   provideTmpdirServer(
     Effect.fnUntraced(function* ({ dir, llm }) {

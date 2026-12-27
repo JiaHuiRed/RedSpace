@@ -4,6 +4,8 @@ import DESCRIPTION from "./task.md" with { type: "text" }
 import { ToolJsonSchema } from "./json-schema"
 import { isInitialQuotaRefusal, modelTiers, resumedTaskModel, selectTaskModel } from "./task-models"
 import { BackgroundJob } from "@/background/job"
+import { ShellJobs } from "@/shell/jobs"
+import { TaskDependencies, TaskOwner } from "./task-dependencies"
 import { Bus } from "@/bus"
 import { Plugin } from "@/plugin"
 import { Session } from "@/session/session"
@@ -89,11 +91,16 @@ type SteeringMessage = {
 
 type Steering = {
   parentSessionID: SessionID
+  task?: TaskDependencies
   requests: Map<string, SteeringMessage>
   send: (message: string, options?: { callID?: string; requestID?: string; source?: "agent" | "user" }) => SteeringSend
 }
 
 const steering = new Map<SessionID, Steering>()
+
+export function waitingForBackground(taskID: SessionID) {
+  return steering.get(taskID)?.task?.waiting === true
+}
 
 // 261116 Red 用户引导的硬预算：正文 16,384 UTF-8 bytes，requestID 只做内存幂等键。
 export const STEERING_MESSAGE_MAX_BYTES = 16_384
@@ -145,20 +152,28 @@ export const runSteerableTask = (
     ops: TaskPromptOps
     sessions: Session.Interface
     parentInstance?: InstanceContext
+    resume?: (text: string) => Effect.Effect<MessageV2.WithParts>
   },
   run: Effect.Effect<MessageV2.WithParts, unknown>,
 ) => Effect.gen(function* () {
   const bridge = yield* EffectBridge.make()
+  const owner = yield* TaskOwner
+  const task = owner?.sessionID === input.sessionID ? owner : undefined
   const pending: Array<Fiber.Fiber<MessageV2.WithParts, unknown>> = []
+  const requests = new Map<string, SteeringMessage>()
+  const close = () => {
+    if (steering.get(input.sessionID)?.requests === requests) steering.delete(input.sessionID)
+  }
   return yield* Effect.acquireUseRelease(
     Effect.sync(() => {
       steering.set(input.sessionID, {
         parentSessionID: input.parentSessionID,
-        requests: new Map(),
+        task,
+        requests,
         send(message, options) {
           const requestID = options?.requestID
           const source = options?.source ?? "agent"
-          const existing = requestID ? steering.get(input.sessionID)?.requests.get(requestID) : undefined
+          const existing = requestID ? requests.get(requestID) : undefined
           if (existing) {
             if (existing.message !== message)
               throw new Error(`Steering requestID "${requestID}" was already used for different guidance to this task`)
@@ -423,17 +438,16 @@ export const runSteerableTask = (
             Effect.onError((cause) => {
               const squashed = Cause.squash(cause)
               const error = squashed instanceof Error ? squashed : new Error(String(squashed))
-              const requests = steering.get(input.sessionID)?.requests
               // 261116 Red 只在子消息未落库时撤销幂等登记；已落库的投递保留同一条记录，
               // 重试不会重复写子消息（父记录失败也不制造第二条）。
-              if (!record.persisted && requestID && requests?.get(requestID)?.messageID === messageID)
+              if (!record.persisted && requestID && requests.get(requestID)?.messageID === messageID)
                 requests.delete(requestID)
               record.traceFailed = !record.traceSucceeded
               return Deferred.fail(trace, error).pipe(Effect.ignore)
             }),
           ))
           record.fiber = fiber
-          if (requestID) steering.get(input.sessionID)?.requests.set(requestID, record)
+          if (requestID) requests.set(requestID, record)
           pending.push(fiber)
           return { messageID, fiber, trace, replayed: false }
         },
@@ -441,21 +455,30 @@ export const runSteerableTask = (
     }),
     () => Effect.gen(function* () {
       let result = yield* run
-      // 261014 Red 收尾先关闭准入；已接受的投递等待原 runner 并复用既有收尾重试，不能丢回执。
-      steering.delete(input.sessionID)
-      for (const fiber of pending) {
-        // 261116 Red 单条引导（含父记录 trace）失败不应把子任务本身判失败；失败已通过
-        // task_status / HTTP 回执返回给发起方。
-        const outcome = yield* Effect.exit(Fiber.join(fiber))
-        if (!Exit.isSuccess(outcome)) continue
-        const delivered = outcome.value
-        if (MessageV2.compareTime(delivered.info, result.info) > 0) result = delivered
+      // Keep steering open while parked. A steer may launch more work or
+      // still be running when the exit arrives; join it before resuming.
+      let joined = 0
+      while (true) {
+        const failed = result.info.role === "assistant" && result.info.error
+        const text = task && input.resume && !failed ? yield* task.collect : undefined
+        while (joined < pending.length) {
+          const outcome = yield* Effect.exit(Fiber.join(pending[joined++]))
+          if (!Exit.isSuccess(outcome)) continue
+          const delivered = outcome.value
+          if (MessageV2.compareTime(delivered.info, result.info) > 0) result = delivered
+        }
+        if (result.info.role === "assistant" && result.info.error) break
+        if (text && input.resume) result = yield* input.resume(text)
+        else if (!task?.pending.size || !input.resume) break
       }
+      close()
       return result
     }),
     () => Effect.gen(function* () {
-      steering.delete(input.sessionID)
+      close()
+      if (task) task.closed = true
       for (const fiber of pending) yield* Fiber.interrupt(fiber)
+      if (task) yield* Effect.promise(() => ShellJobs.endTask(task.owner))
     }),
   )
 })
@@ -908,6 +931,9 @@ export const TaskTool = Tool.define(
       if (!ops) return yield* Effect.fail(new Error("TaskTool requires promptOps in ctx.extra"))
       // 261116 Red 父记录要写回父真实实例/目录；在 runIsolated 包住 runTask 之前捕获。
       const parentInstance = yield* InstanceRef
+      const owner = yield* TaskOwner
+      const parentTask = owner?.sessionID === ctx.sessionID ? owner : undefined
+      if (parentTask?.closed) return yield* Effect.interrupt
       const runCancel = yield* EffectBridge.make()
 
       const runTask = Effect.fn("TaskTool.runTask")(function* () {
@@ -919,23 +945,43 @@ export const TaskTool = Tool.define(
           useModel: { modelID: ModelID; providerID: ProviderID },
           variant: string | undefined,
           promptID: MessageID,
-        ) =>
-          runSteerableTask(
-            { sessionID: nextSession.id, parentSessionID: ctx.sessionID, ops, sessions, parentInstance },
-            ops.prompt({
-              messageID: promptID,
+        ) => {
+          const prompt = {
+            messageID: promptID,
+            sessionID: nextSession.id,
+            model: useModel,
+            variant,
+            agent: next.name,
+            tools: {
+              ...(next.permission.some((rule) => rule.permission === "todowrite") ? {} : { todowrite: false }),
+              ...(next.permission.some((rule) => rule.permission === id) ? {} : { task: false }),
+              ...Object.fromEntries((cfg.experimental?.primary_tools ?? []).map((item) => [item, false])),
+            },
+            parts,
+          }
+          return runSteerableTask(
+            {
               sessionID: nextSession.id,
-              model: useModel,
-              variant,
-              agent: next.name,
-              tools: {
-                ...(next.permission.some((rule) => rule.permission === "todowrite") ? {} : { todowrite: false }),
-                ...(next.permission.some((rule) => rule.permission === id) ? {} : { task: false }),
-                ...Object.fromEntries((cfg.experimental?.primary_tools ?? []).map((item) => [item, false])),
-              },
-              parts,
-            }),
-          )
+              parentSessionID: ctx.sessionID,
+              ops,
+              sessions,
+              parentInstance,
+              resume: (text) => ops.prompt({
+                ...prompt,
+                messageID: MessageID.ascending(),
+                parts: [{
+                  type: "text",
+                  synthetic: true,
+                  text,
+                  metadata: {
+                    task_background: { version: 1, source: "background-exit", bytes: Buffer.byteLength(text) },
+                  },
+                }],
+              }),
+            },
+            ops.prompt(prompt),
+          ).pipe(Effect.provideService(TaskOwner, runInBackground ? new TaskDependencies(nextSession.id) : undefined))
+        }
 
         const promptID = MessageID.ascending()
         const alternative = choice?.fallback
@@ -1081,7 +1127,8 @@ export const TaskTool = Tool.define(
             },
           ],
         })
-        yield* continueIfIdle({ userID: message.info.id, state })
+        // A background parent owns its own wake-up, after this job settles.
+        if (!parentTask) yield* continueIfIdle({ userID: message.info.id, state })
       })
 
       // 261017 Red 子任务执行状态与回传状态分开；回传失败保留原结果供 task_status 恢复，不重跑。
@@ -1132,6 +1179,9 @@ export const TaskTool = Tool.define(
           type: id,
           title: params.description,
           metadata,
+          onStart: (done) => {
+            parentTask?.pending.set(nextSession.id, done.pipe(Effect.map((job) => `task ${job.id}: ${job.status}`)))
+          },
           run: backgroundRun.pipe(
             Effect.tap((text) => deliverResult("completed", text)),
             // External Fiber.interrupt (job cancel) is not caught by catchCause; finalizers still run.
@@ -1219,12 +1269,16 @@ export const TaskTool = Tool.define(
       )
     })
 
+    type Result = Effect.Success<ReturnType<typeof run>>
+    const execute = (
+      params: Schema.Schema.Type<typeof Parameters>,
+      ctx: Tool.Context,
+    ): Effect.Effect<Tool.ExecuteResult<Result["metadata"]>> => run(params, ctx).pipe(Effect.orDie)
     return {
       description: flags.experimentalBackgroundSubagents ? DESCRIPTION + BACKGROUND_DESCRIPTION : DESCRIPTION,
       parameters: Parameters,
       jsonSchema: flags.experimentalBackgroundSubagents ? undefined : ToolJsonSchema.fromSchema(BaseParameters),
-      execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>
-        run(params, ctx).pipe(Effect.orDie),
+      execute,
     }
   }),
 )

@@ -631,6 +631,7 @@ export type UserMessage = {
   id: string
   sessionID: string
   role: "user"
+  filesUndone?: boolean
   time: {
     created: number
   }
@@ -9150,6 +9151,10 @@ export type SessionDiffData = {
     directory?: string
     workspace?: string
     messageID?: string
+    /**
+     * Show the last visible turn with completed file edits, instead of the cumulative session snapshot.
+     */
+    scope?: "latest"
     patch?: boolean | "true" | "false"
     /**
      * Only return the named file from this snapshot.
@@ -10164,6 +10169,54 @@ export type SessionQueryResponses = {
 }
 
 export type SessionQueryResponse = SessionQueryResponses[keyof SessionQueryResponses]
+
+export type SessionReviseData = {
+  body?:
+    | {
+        action: "edit"
+        text: string
+      }
+    | {
+        action: "undo-files" | "restore-files"
+      }
+  path: {
+    sessionID: string
+    messageID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/session/{sessionID}/message/{messageID}/revise"
+}
+
+export type SessionReviseErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+  /**
+   * SessionBusyError | ConflictError
+   */
+  409: SessionBusyError | ConflictError
+}
+
+export type SessionReviseError = SessionReviseErrors[keyof SessionReviseErrors]
+
+export type SessionReviseResponses = {
+  /**
+   * Accepted message ID
+   */
+  200: {
+    messageID: string
+  }
+}
+
+export type SessionReviseResponse = SessionReviseResponses[keyof SessionReviseResponses]
 
 export type SessionSelectVersionData = {
   body?: never

@@ -45,9 +45,22 @@ test("source selection preserves blank lines and bounds long excerpts", () => {
 })
 
 test("a saved comment does not attach to different code at the same line", () => {
-  const note = { side: "deletions" as const, start: 12, end: 12, preview: "previous value" }
+  const note = { source: "session", path: "a.ts", side: "deletions", start: 12, end: 12, preview: "previous value" } as const
   const snapshot = indexReviewLines("@@ -12 +29 @@\n-previous value\n+replacement", true)
   const changed = indexReviewLines("@@ -12 +29 @@\n-unrelated value\n+replacement", true)
-  expect(snapshot.locate(note)).toBe(0)
-  expect(changed.locate(note)).toBe(-1)
+  expect(snapshot.locateRow(note)).toBe(1)
+  expect(changed.locateRow(note)).toBe(-1)
+})
+
+test("successive edits of the same line locate the intended hunk, even across pages", () => {
+  const doc = indexReviewLines([
+    "@@ -1 +1 @@", "-old", "+first",
+    "@@ -20,395 +20,395 @@", ...Array(395).fill(" unchanged"),
+    "@@ -1 +1,2 @@", "-first", "+second", "+third",
+  ].join("\n"), true)
+  const note = { path: "a.ts", source: "latest", side: "additions", start: 1, end: 2, preview: "second\nthird" } as const
+  expect(doc.locateRow(note)).toBe(401)
+  expect(doc.locateRow({ ...note, patchRow: 401 })).toBe(401)
+  expect(doc.locateRow({ ...note, patchRow: 2 })).toBe(-1)
+  expect(doc.locateRow({ ...note, end: 1, preview: "first" })).toBe(2)
 })

@@ -1081,6 +1081,8 @@ export type SessionVersionNav = { index: number; count: number; prev: () => void
 // 行级会话动作由阅读器提供：回滚会改工作树，切版本会换分支，组件只发意图。
 // 在途标记用取值函数，让每行读取当前状态，而不依赖外层每次重建的 props 对象。
 export type SessionMessageActions = {
+  edit?: (row: SessionFeedRow) => (() => void) | undefined
+  files?: (row: SessionFeedRow) => (() => void) | undefined
   revert?: (messageID: string) => void
   reverting?: () => string | undefined
   rewindable?: (row: SessionFeedRow) => boolean
@@ -1171,6 +1173,7 @@ function ReplyActions(props: {
 export function SessionMessageContent(props: SessionMessageContentProps) {
   let body!: HTMLDivElement
   const user = () => props.row.info.role === "user"
+  const undone = () => props.row.info.role === "user" && props.row.info.filesUndone
   const duration = createMemo(() => {
     const message = props.row.info
     if (message.role !== "assistant") return
@@ -1313,6 +1316,25 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
                     ›
                   </button>
                 </span>
+              )}
+            </Show>
+            <Show when={canRewind() && props.actions?.edit?.(props.row)}>
+              {(edit) => (
+                <button type="button" class="session-reader-row-action" data-action="edit-message" onClick={() => edit()()}>
+                  {t("reader.revise.edit")}
+                </button>
+              )}
+            </Show>
+            <Show when={canRewind() && props.actions?.files?.(props.row)}>
+              {(files) => (
+                <button
+                  type="button"
+                  class="session-reader-row-action"
+                  data-action={undone() ? "restore-files" : "undo-files"}
+                  onClick={() => files()()}
+                >
+                  {undone() ? t("reader.revise.restore") : t("reader.revise.undo")}
+                </button>
               )}
             </Show>
             <Show when={props.actions?.revert && canRewind()}>

@@ -2,10 +2,13 @@ import { createUniqueId, onMount, type JSX } from "solid-js"
 import { guiV2Locale } from "./strings"
 
 export function SessionConfirm(props: {
-  action: "rewind" | "run-file"
+  action: "rewind" | "run-file" | "revise"
   title: string
   children: JSX.Element
   confirm: string
+  busy?: boolean
+  disabled?: boolean
+  primary?: boolean
   onCancel: () => void
   onConfirm: () => void
 }) {
@@ -13,6 +16,7 @@ export function SessionConfirm(props: {
   let dialog!: HTMLDialogElement
   onMount(() => dialog.showModal())
   const cancel = () => {
+    if (props.busy) return
     dialog.close()
     props.onCancel()
   }
@@ -36,7 +40,8 @@ export function SessionConfirm(props: {
           type="button"
           data-action={`cancel-${props.action}`}
           class="gui-v2-button"
-          autofocus
+          disabled={props.busy}
+          autofocus={!props.primary}
           onClick={cancel}
         >
           {guiV2Locale === "zh" ? "取消" : "Cancel"}
@@ -44,9 +49,12 @@ export function SessionConfirm(props: {
         <button
           type="button"
           data-action={`confirm-${props.action}`}
-          class="gui-v2-button session-reader-confirm-action"
+          class="gui-v2-button"
+          classList={{ "session-reader-confirm-action": !props.primary }}
+          data-tone={props.primary ? "primary" : undefined}
+          disabled={props.busy || props.disabled}
           onClick={() => {
-            dialog.close()
+            if (props.action !== "revise") dialog.close()
             props.onConfirm()
           }}
         >

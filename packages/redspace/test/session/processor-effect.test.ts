@@ -23,7 +23,8 @@ import { provideTmpdirServer, TestInstance } from "../fixture/fixture"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
 import { httpError, raw, reply, TestLLMServer } from "../lib/llm-server"
 import * as Stream from "effect/Stream"
-import { reminderFor } from "@/session/repeat-tool-reminder"
+import { SAME_RESULT, reminderFor } from "@/session/repeat-tool-reminder"
+import { polling, tracker } from "@/session/repeat-tool-results"
 import * as ToolFailureGuard from "@/session/tool-failure-guard"
 import { agent, assistant, providerCfg, ref, user } from "../fixture/session"
 import { processorLayer, processorServices, processorTurn } from "../fixture/processor"
@@ -40,6 +41,129 @@ const it = testEffect(Layer.mergeAll(TestLLMServer.layer, processorLayer.pipe(La
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+it.live("session.prompt adds one result notice to the next request for grep, glob, grep", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const prompt = yield* SessionPrompt.Service
+        const chat = yield* sessions.create({ title: "Repeat lookup" })
+        yield* Effect.promise(() => Bun.write(path.join(dir, "probe.txt"), "target"))
+        yield* llm.tool("grep", { pattern: "target", include: "probe.txt" })
+        yield* llm.tool("glob", { pattern: "*.txt" })
+        yield* llm.tool("grep", { include: "probe.txt", pattern: "target" })
+        yield* llm.text("done")
+        const result = yield* prompt.prompt({
+          sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "find target" }],
+        })
+        expect(result.info.role === "assistant" && result.info.error).toBeUndefined()
+        const requests = yield* llm.inputs
+        expect(requests).toHaveLength(4)
+        expect(JSON.stringify(requests[2]?.messages)).not.toContain(SAME_RESULT)
+        expect(JSON.stringify(requests[3]?.messages).split(SAME_RESULT)).toHaveLength(2)
+      }).pipe(Effect.provide(SessionPrompt.defaultLayer)),
+    { config: providerCfg },
+  ),
+)
+
+it.live("result history counts ten settled batches, not calls, and isolates turns and outcomes", () =>
+  provideTmpdirServer(
+    ({ dir }) =>
+      Effect.gen(function* () {
+        const { session } = yield* processorServices
+        const chat = yield* session.create({})
+        const parent = yield* user(chat.id, "search")
+        const batch = () => assistant(chat.id, parent.id, dir)
+        const first = yield* batch()
+        const add = (msg: MessageV2.Assistant, query: string, pending = false) =>
+          session.updatePart({
+            id: PartID.ascending(), messageID: msg.id, sessionID: chat.id,
+            type: "tool", tool: "lookup", callID: crypto.randomUUID(),
+            state: pending
+              ? { status: "pending", input: { query }, raw: "" }
+              : { status: "completed", input: { query }, output: "same", title: "", metadata: {}, time: { start: 0, end: 1 } },
+          })
+        yield* add(first, "a")
+        yield* add(first, "a")
+        const busy = yield* batch()
+        yield* add(busy, "a")
+        yield* add(busy, "pending", true)
+        for (let i = 0; i < 9; i++) {
+          const msg = yield* batch()
+          for (let n = 0; n < 3; n++) yield* add(msg, `other-${n}`)
+        }
+        const now = yield* batch()
+        const check = tracker(chat.id, parent.id, now.id)
+        expect(check("lookup", { query: "a" }, "completed", "changed")).toBeUndefined()
+        expect(check("lookup", { query: "a" }, "error", "same")).toBeUndefined()
+        expect(check("lookup", { query: "a" }, "completed", "same")).toBe(SAME_RESULT)
+        expect(check("lookup", { query: "a" }, "completed", "same")).toBeUndefined()
+        expect(check("lookup", { query: "other-0" }, "completed", "same")).toBeUndefined()
+        const next = yield* user(chat.id, "try again")
+        expect(tracker(chat.id, next.id, now.id)("lookup", { query: "a" }, "completed", "same")).toBeUndefined()
+        yield* add(now, "different")
+        const later = yield* batch()
+        expect(tracker(chat.id, parent.id, later.id)("lookup", { query: "a" }, "completed", "same")).toBeUndefined()
+      }),
+    { config: providerCfg },
+  ),
+)
+
+test("only status reads and actual background job polling are exempt", () => {
+  expect(polling("task_status", { task_id: "a", wait: true })).toBe(true)
+  expect(polling("task_status", { task_id: "a", message: "resume" })).toBe(false)
+  expect(polling("bash", { command: "redspace-poll output.log status.txt" })).toBe(true)
+  expect(polling("bash", { command: "redspace-jobs" })).toBe(true)
+  expect(polling("bash", { command: "bun test" })).toBe(false)
+})
+
+it.live("session.prompt stops a looping write before dispatch and never replays an earlier write", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const prompt = yield* SessionPrompt.Service
+        const chat = yield* sessions.create({ title: "Repeat write" })
+        const saved = path.join(dir, "saved.txt")
+        const repeated = path.join(dir, "repeated.txt")
+        yield* llm.tool("write", { filePath: saved, content: "saved" })
+        yield* llm.tool("write", { filePath: repeated, content: "bad loop ".repeat(2000) })
+        yield* llm.text("unexpected continuation")
+        const result = yield* prompt.prompt({
+          sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "write files" }],
+        })
+        expect(result.info.role === "assistant" && result.info.error?.name).toBe("TextLoopStoppedError")
+        expect(yield* llm.calls).toBe(2)
+        expect(yield* Effect.promise(() => Bun.file(saved).text())).toBe("saved")
+        expect(yield* Effect.promise(() => Bun.file(repeated).exists())).toBe(false)
+      }).pipe(Effect.provide(SessionPrompt.defaultLayer)),
+    { config: (url) => ({ ...providerCfg(url), permission: { edit: "allow" } }) },
+  ),
+)
+
+it.live("session.processor cuts off an unfinished looping argument stream without waiting for EOF", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) =>
+      Effect.gen(function* () {
+        const { handle, input, msg } = yield* processorTurn(dir, "write")
+        yield* llm.push(reply().pendingTool("write", { content: "abc".repeat(12000) }).hang())
+        const result = yield* handle.process({
+          ...input,
+          tools: { write: tool({ inputSchema: z.object({ content: z.string() }) }) },
+        })
+        expect(result).toBe("stop")
+        expect(handle.stoppedByRepeatLoop).toBe(true)
+        expect(yield* llm.calls).toBe(1)
+        const parts = MessageV2.parts(msg.id)
+        const part = parts.find((item) => item.type === "tool")
+        expect(part?.state.status).toBe("error")
+        if (part?.state.status === "error") expect(part.state.error).toContain("工具参数重复循环")
+        expect(parts.find((item) => item.type === "step-finish")?.tokens.output).toBeGreaterThan(0)
+      }),
+    { config: providerCfg },
+  ),
+)
 
 for (const scenario of [
   { name: "identical completed outputs", sameTurn: true, sameOutput: true, asked: 1 },
@@ -203,6 +327,75 @@ const readSteps = Effect.fn("test.readSteps")(function* () {
 })
 
 withToolEvents(
+  readCall("a", "A.md"),
+  readCall("b", "A.md"),
+  readResult("a", "A.md"),
+  readResult("b", "A.md"),
+).instance(
+  "same-batch duplicates emit one notice, and the third batch keeps only the consecutive notice",
+  Effect.gen(function* () {
+    const { step } = yield* readSteps()
+    const consecutive = reminderFor("read", JSON.stringify({ filePath: "A.md" }), 3)
+    for (const expected of [[], [SAME_RESULT], [consecutive]]) {
+      const { handle, request, calls } = yield* step()
+      expect(yield* handle.process(request)).toBe("continue")
+      const notices = calls().flatMap(({ state }) =>
+        state.status === "completed" && state.metadata.repeatReminder ? [state.metadata.repeatReminder] : [],
+      )
+      expect(notices).toEqual(expected)
+    }
+  }),
+  { config: cfg },
+)
+
+withToolEvents(
+  readCall("a", "A.md"),
+  LLMEvent.toolError({ id: "a", name: "read", message: "not found" }),
+  readCall("b", "B.md"),
+  readResult("b", "B.md"),
+).instance(
+  "a repeated error gets advice without changing the failure budget signature",
+  Effect.gen(function* () {
+    const { step } = yield* readSteps()
+    for (const expected of ["not found", `not found\n\n${SAME_RESULT}`]) {
+      const { handle, request, calls } = yield* step()
+      expect(yield* handle.process(request)).toBe("continue")
+      expect(calls()[0]?.state).toMatchObject({
+        status: "error", error: expected,
+        metadata: { failureGuard: { errorSignature: ToolFailureGuard.signature("not found") } },
+      })
+    }
+  }),
+  { config: { ...cfg, experimental: { repeated_tool_failure_limit: 4 } } },
+)
+
+withToolEvents(
+  LLMEvent.toolCall({ id: "saved", name: "write", input: { content: "saved" } }),
+  LLMEvent.toolResult({ id: "saved", name: "write", result: { type: "text", value: "written" } }),
+  LLMEvent.toolInputStart({ id: "a", name: "write" }),
+  LLMEvent.toolInputStart({ id: "b", name: "write" }),
+  LLMEvent.toolInputDelta({ id: "a", name: "write", text: "abc".repeat(2000) }),
+  LLMEvent.toolInputDelta({ id: "b", name: "write", text: "abc".repeat(2000) }),
+  LLMEvent.toolInputEnd({ id: "b", name: "write" }),
+  LLMEvent.toolCall({ id: "b", name: "write", input: { content: "abc".repeat(2000) } }),
+  LLMEvent.toolResult({ id: "b", name: "write", result: { type: "text", value: "ok" } }),
+  LLMEvent.toolInputDelta({ id: "a", name: "write", text: "abc".repeat(2000) }),
+  LLMEvent.toolCall({ id: "late", name: "write", input: {} }),
+).instance(
+  "only one interleaved call loops; preceding writes remain settled and later declarations never run",
+  Effect.gen(function* () {
+    const { step } = yield* readSteps()
+    const { handle, request, calls } = yield* step()
+    expect(yield* handle.process(request)).toBe("stop")
+    expect(handle.stoppedByRepeatLoop).toBe(true)
+    expect(calls().map((part) => [part.callID, part.state.status])).toEqual([
+      ["saved", "completed"], ["a", "error"], ["b", "completed"],
+    ])
+  }),
+  { config: cfg },
+)
+
+withToolEvents(
   readCall("same", "A.md"),
   readCall("same", "B.md"),
   readResult("same", "A.md"),
@@ -240,9 +433,10 @@ withToolEvents(readCall("a", "A.md"), readCall("b", "B.md"), readResult("b", "B.
       yield* guard("parent:rc1", "read", { filePath: "A.md" })
       yield* guard("parent:rc2", "read", { filePath: "B.md" })
       expect(yield* handle.process(request)).toBe("continue")
+      const suffix = i === 0 ? "" : `\n\n${SAME_RESULT}`
       expect(calls().map((part) => part.state)).toMatchObject([
-        { status: "completed", input: { filePath: "A.md" }, output: "bytes of A.md" },
-        { status: "completed", input: { filePath: "B.md" }, output: "bytes of B.md" },
+        { status: "completed", input: { filePath: "A.md" }, output: `bytes of A.md${suffix}` },
+        { status: "completed", input: { filePath: "B.md" }, output: `bytes of B.md${suffix}` },
       ])
     }
   }),

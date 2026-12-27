@@ -18,6 +18,7 @@ import { Config } from "@/config/config"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Shell } from "@/shell/shell"
 import { ShellJobs } from "@/shell/jobs"
+import { TaskOwner } from "./task-dependencies"
 import { launch } from "./shell/launch"
 import { ShellID } from "./shell/id"
 import { ShellOutput } from "./shell/output"
@@ -843,10 +844,14 @@ export const ShellTool = Tool.define(
           env: NodeJS.ProcessEnv
           description: string
           sessionID: string
-          keep: boolean
+          keep?: boolean
           trackExit: Tool.Context["trackBackgroundShell"]
         }) =>
           Effect.gen(function* () {
+            const owner = yield* TaskOwner
+            const task = owner?.sessionID === input.sessionID ? owner : undefined
+            if (task?.closed) return yield* Effect.interrupt
+            const keep = input.keep ?? !task
             const jobDir = mkdtempSync(path.join(tmpDir, "background-"))
             const logPath = path.join(jobDir, ShellPoll.LOG)
             const statusPath = path.join(jobDir, ShellPoll.STATUS)
@@ -857,19 +862,31 @@ export const ShellTool = Tool.define(
                   directory: instanceCtx.directory,
                   sessionID: input.sessionID,
                   dir: jobDir,
-                  keep: input.keep,
+                  keep,
+                  taskOwner: task?.owner,
                   description: input.description,
                 },
                 (managed) => launch({ ...argv, cwd: input.cwd, env: input.env, logPath, statusPath, managed }),
               ),
             )
             input.trackExit?.(exited)
+            if (task && !keep) {
+              task.pending.set(
+                jobDir,
+                Effect.promise(() => exited.catch(() => null)).pipe(
+                  Effect.map((code) => {
+                    const status = typeof code === "string" ? `signal ${code}` : `exit ${code ?? "unknown"}`
+                    return `bash ${path.basename(jobDir)}: ${status}`
+                  }),
+                ),
+              )
+            }
             const result: ShellResult = {
               title: input.description,
               metadata: {
                 output: `Started in background (pid=${pid}). Log: ${logPath}`,
                 exit: null,
-                backgroundJob: { dir: jobDir, pid, keep_alive_on_exit: input.keep },
+                backgroundJob: { dir: jobDir, pid, keep_alive_on_exit: keep },
                 shell: Shell.name(input.shell),
                 description: input.description,
                 truncated: false,
@@ -880,7 +897,7 @@ export const ShellTool = Tool.define(
                 `job dir: ${jobDir}`,
                 `log: ${logPath}`,
                 `status: ${statusPath}`,
-                `keep_alive_on_exit: ${input.keep}`,
+                `keep_alive_on_exit: ${keep}`,
                 `Use ${ShellJobs.LIST} to list jobs. To stop this job, use ${ShellJobs.STOP} with the same workdir below.`,
                 "",
                 `Missing ${ShellPoll.STATUS} means no exit was recorded, not success.`,
@@ -971,7 +988,10 @@ export const ShellTool = Tool.define(
                 } satisfies ShellResult
               }
               if (params.command === ShellPoll.COMMAND) {
-                const result = yield* ShellPoll.read(tmpDir, cwd, ctx.sessionID, limits)
+                const { exit, ...result } = yield* ShellPoll.read(tmpDir, cwd, ctx.sessionID, limits)
+                const task = yield* TaskOwner
+                if (exit && task?.sessionID === ctx.sessionID && task.pending.has(cwd))
+                  task.polled.set(cwd, `bash ${path.basename(cwd)}: ${exit}`)
                 return {
                   title: params.description,
                   output: result.output,
@@ -989,7 +1009,7 @@ export const ShellTool = Tool.define(
                   shell: resolved,
                   selector: params.shell,
                   sessionID: ctx.sessionID,
-                  keep: params.keep_alive_on_exit ?? true,
+                  keep: params.keep_alive_on_exit,
                   trackExit: ctx.trackBackgroundShell,
                   command: params.command,
                   cwd,

@@ -3554,6 +3554,7 @@ test("focus moves to the next waiting message when the focused entry is withdraw
 // ── 回滚、恢复与兄弟版本 ────────────────────────────────────────────────
 
 type SessionCall =
+  | { kind: "revise"; params: { sessionID: string; messageID: string; directory: string; body: unknown } }
   | { kind: "revert"; params: { sessionID: string; messageID: string; directory: string } }
   | { kind: "unrevert"; params: { sessionID: string; directory: string } }
   | { kind: "select"; params: { sessionID: string; messageID: string; directory: string } }
@@ -3574,7 +3575,7 @@ function rewindClient(options: {
   conflict?: "revert" | "unrevert" | "select"
   snapshot?: { kind: string; field?: string }
 }) {
-  const respond = (kind: "revert" | "unrevert" | "select", params: Record<string, unknown>, value: Session) => {
+  const respond = (kind: SessionCall["kind"], params: Record<string, unknown>, value: Session) => {
     options.calls.push({ kind, params } as SessionCall)
     if (options.snapshot) return Promise.reject(new Error("restore failed", { cause: { status: 400, body: options.snapshot } }))
     if (options.conflict === kind)
@@ -3583,6 +3584,7 @@ function rewindClient(options: {
   }
   return {
     session: {
+      revise: (params: Record<string, unknown>) => respond("revise", params, rewindSession()),
       revert: (params: { messageID: string }) =>
         respond("revert", params as never, rewindSession({ messageID: params.messageID })),
       unrevert: (params: Record<string, unknown>) => respond("unrevert", params, rewindSession()),
@@ -3605,6 +3607,68 @@ const openDock = async (root: HTMLElement) => {
   if (toggle?.getAttribute("aria-expanded") !== "true") toggle?.click()
   await waitFor(() => restoreButtons(root).length > 0, "restore buttons")
 }
+
+test("editing is scoped to the latest submitted user; cancelling and resending preserve the draft", async () => {
+  resetReaderStorage()
+  const calls: SessionCall[] = []
+  const view = await mount(fakeFeed({ rows: [
+    row("msg_one", "user", "First", 1), row("msg_a", "assistant", "Reply", 2),
+    row("msg_two", "user", "Last", 3), row("msg_b", "assistant", "Reply", 4),
+  ] }), rewindClient({ calls }))
+  try {
+    const button = (action: string) => view.root.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!
+    typeDraft(view.root, "my draft")
+    expect(view.root.querySelectorAll('[data-action="edit-message"]')).toHaveLength(1)
+    button("edit-message").click()
+    const edit = () => view.root.querySelector<HTMLTextAreaElement>('[data-slot="revision-text"]')!
+    expect(edit().value).toBe("Last")
+    button("cancel-revise").click()
+    expect(calls).toHaveLength(0)
+    expect(draftField(view.root).value).toBe("my draft")
+    button("edit-message").click()
+    edit().value = "try again"
+    edit().dispatchEvent(new InputEvent("input", { bubbles: true }))
+    button("confirm-revise").click()
+    await waitFor(() => !edit(), "revision accepted")
+    expect(calls).toEqual([{ kind: "revise", params: {
+      sessionID, directory, messageID: "msg_two", body: { action: "edit", text: "try again" },
+    } }])
+    expect(draftField(view.root).value).toBe("my draft")
+    expect(revertDock(view.root)).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("file-only undo reports a conflict without rewinding messages or overwriting the draft", async () => {
+  resetReaderStorage()
+  const calls: SessionCall[] = []
+  const reply = row("msg_a", "assistant", "Reply", 2)
+  if (reply.info.role === "assistant") reply.info.parentID = "msg_one"
+  reply.parts.push({
+    type: "tool", tool: "write", callID: "write", messageID: "msg_a", sessionID, id: "prt_write",
+    state: {
+      status: "completed", title: "one.ts", input: {}, output: "ok", time: { start: 0, end: 1 },
+      metadata: { filepath: "one.ts" },
+    },
+  })
+  const view = await mount(fakeFeed({ rows: [row("msg_one", "user", "First", 1), reply] }),
+    rewindClient({ calls, snapshot: { kind: "snapshot", field: "one.ts" } }))
+  try {
+    typeDraft(view.root, "mine")
+    view.root.querySelector<HTMLButtonElement>('[data-action="undo-files"]')!.click()
+    view.root.querySelector<HTMLButtonElement>('[data-action="confirm-revise"]')!.click()
+    await waitFor(() => !!view.root.querySelector('dialog [role="alert"]'), "file conflict")
+    expect(view.root.querySelector("dialog")?.textContent).toContain("one.ts")
+    expect(calls).toEqual([{ kind: "revise", params: {
+      sessionID, directory, messageID: "msg_one", body: { action: "undo-files" },
+    } }])
+    expect(draftField(view.root).value).toBe("mine")
+    expect(revertDock(view.root)).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
 
 test("rewinding a turn returns its text to the editor and lists every rolled user turn", async () => {
   resetReaderStorage()

@@ -10,13 +10,7 @@ export function reviewLocation(note: Pick<ReviewComment, "path" | "source" | "si
   const range = note.start === note.end ? note.start : `${note.start}–${note.end}`
   const location = `${note.path}:${range}`
   if (note.source === "file") return location
-  const scope =
-    note.source === "session"
-      ? "changes.session"
-      : note.source === "branch"
-        ? "changes.branch"
-        : "changes.label"
-  const revision = projectT(scope)
+  const revision = projectT(`changes.${note.source}`)
   return `${location} · ${revision} · ${projectT(note.side === "deletions" ? "review.before" : "review.after")}`
 }
 

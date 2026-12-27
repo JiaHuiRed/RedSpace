@@ -38,6 +38,8 @@ import { NgramDetector } from "./text-loop-detection"
 import * as XmlToolCall from "./xml-tool-call"
 import * as InstructionEcho from "./instruction-echo"
 import * as RepeatToolReminder from "./repeat-tool-reminder"
+import * as RepeatToolResults from "./repeat-tool-results"
+import { ToolInputLoop } from "./tool-input-loop"
 import * as ToolFailureGuard from "./tool-failure-guard"
 import { NestedReceipts } from "./nested-receipts"
 import type { ToolBatch } from "./tool-batch"
@@ -79,7 +81,7 @@ export interface Handle {
   readonly compactionTrigger?: MessageV2.CompactionTrigger
   readonly stoppedByPermission?: boolean
   readonly stoppedByToolFailure?: boolean
-  // 261113 Red 流内 n-gram 重复检测命中并停止本轮（正文或 reasoning 任一通道）：prompt.ts 据此把
+  // 流内重复检测命中并停止本轮（正文、reasoning 或工具参数）：prompt.ts 据此把
   // 停止原因落成消息 error（task 子代理回执与通知靠它判失败），processor 自己不写 error。
   readonly stoppedByRepeatLoop?: boolean
   readonly guardToolCall?: (callID: string, name: string, input: unknown) => Effect.Effect<void>
@@ -138,6 +140,7 @@ type ToolCall = {
   // raw 按节流间隔推给客户端做渐进预览（纯 bus 推送不落库，完成时 state 切 running 自然丢弃 raw）。
   rawBuffer?: string
   rawFlushedAt?: number
+  inputLoop?: ToolInputLoop
 }
 
 // 261028 Red 同一 text part 内连续闭合的引用标记达到该数即判复述循环（对齐 NgramDetector 的 3 次阈值）。
@@ -360,6 +363,14 @@ export const layer = Layer.effect(
         }))
       const warned = new Set<string>()
       const reminded = new Set<string>()
+      const resultReminder = RepeatToolResults.tracker(ctx.sessionID, ctx.assistantMessage.parentID, ctx.assistantMessage.id)
+      let inputLoop: { id: string; length: number } | undefined
+      const stopInputLoop = (id: string, length: number) => {
+        if (inputLoop) return
+        inputLoop = { id, length }
+        input.batch?.abort()
+        slog.warn("ngram.repeat", { sessionID: ctx.sessionID, channel: "tool-input", textLen: length })
+      }
       // 同一响应中的调用看不到彼此的结果。硬拦截和软提醒只看此前步骤，
       // 同一步同一调用取最后一条；每个模型步骤只投影一次最近的 24 条记录。
       let priorCalls: MessageV2.ToolCallSummary[] | undefined
@@ -559,7 +570,11 @@ export const layer = Layer.effect(
         if (count > failureLimit) ctx.toolFailureStopped = true
         const remind = !typing && !blocked && count === failureLimit && !warned.has(coreSignature)
         if (remind) warned.add(coreSignature)
-        const reminder = remind ? ToolFailureGuard.reminder(failureLimit) : undefined
+        const reminder = remind
+          ? ToolFailureGuard.reminder(failureLimit)
+          : !blocked && count < failureLimit
+            ? resultReminder(match.part.tool, match.part.state.input, "error", text)
+            : undefined
         yield* session.updatePart({
           ...match.part,
           state: {
@@ -618,6 +633,13 @@ export const layer = Layer.effect(
       const guardToolCall = Effect.fn("SessionProcessor.guardToolCall")(function* (callID: string, name: string, input: unknown) {
         if (dispatched.has(callID)) return yield* Effect.die(new Error(DUPLICATE_TOOL_CALL))
         dispatched.add(callID)
+        // The SDK can dispatch before the processor receives even the first
+        // delta. Check the complete local input independently before writing.
+        if (!ComputerPrivacy.isTyping(name)) {
+          const check = new ToolInputLoop()
+          if (check.feed(JSON.stringify(input) ?? "")) stopInputLoop(callID, check.length)
+        }
+        if (inputLoop) return yield* Effect.die(new Error("Stopped repetitive tool input"))
         if (ctx.assistantMessage.summary || !(yield* exceedsToolFailureBudget(callID, name, input))) return
         ctx.toolFailureStopped = true
         slog.warn("tool.failure.budget", { tool: name, limit: failureLimit })
@@ -899,10 +921,16 @@ export const layer = Layer.effect(
             // TUI 全程只有一行 "Preparing..."，和卡死分不开）。纯 bus 推送不落库，
             // 完成时 state 切 running 不带 raw，自然清场。
             const call = ctx.toolcalls[value.id]
-            if (!call || call.sealed || declared.has(value.id) || call.privateInput || ComputerPrivacy.isTyping(value.name))
+            if (!call || call.inputEnded || call.sealed || declared.has(value.id) || call.privateInput || ComputerPrivacy.isTyping(value.name))
               return
             const text = value.text ?? ""
             if (!text) return
+            ctx.streamedTextBytes += byteLength(text)
+            const check = (call.inputLoop ??= new ToolInputLoop())
+            if (check.feed(text)) {
+              stopInputLoop(value.id, check.length)
+              return
+            }
             call.rawBuffer = (call.rawBuffer ?? "") + text
             const now = Date.now()
             if (
@@ -938,7 +966,7 @@ export const layer = Layer.effect(
               })
               toolCall.call.rawBuffer = ""
             }
-            ctx.toolcalls[value.id] = { ...toolCall.call, inputEnded: true }
+            ctx.toolcalls[value.id] = { ...toolCall.call, inputEnded: true, inputLoop: undefined }
             return
           }
 
@@ -1137,13 +1165,18 @@ export const layer = Layer.effect(
             if (!ComputerPrivacy.isTyping(toolCall.part.tool) && !RepeatToolReminder.EXCLUDED_TOOLS.has(toolCall.part.tool)) {
               const inputJSON = RepeatToolReminder.inputKey(toolCall.part.state.input)
               const priorParts = previousCalls()
-              const reminder = RepeatToolReminder.reminderFor(
+              const consecutive = RepeatToolReminder.reminderFor(
                 toolCall.part.tool,
                 inputJSON,
                 RepeatToolReminder.chainLength(priorParts, toolCall.part.tool, inputJSON) + 1,
               )
+              const reminder =
+                consecutive ??
+                (!rawOutput.attachments?.length && !output.metadata.blocked
+                  ? resultReminder(toolCall.part.tool, toolCall.part.state.input, "completed", output.output)
+                  : undefined)
               if (reminder && !reminded.has(reminder)) {
-                reminded.add(reminder)
+                if (consecutive) reminded.add(consecutive)
                 slog.info("repeat.reminder", { sessionID: ctx.sessionID, tool: toolCall.part.tool })
                 output.output = `${output.output}\n\n${reminder}`
                 output.metadata = { ...output.metadata, repeatReminder: reminder }
@@ -1557,7 +1590,9 @@ export const layer = Layer.effect(
             // 261120 Red task 工具同步模式被中断时拼上子会话句柄，避免盲目重派。
             const childHint = interruptedChildHint(metadata)
             const queued = input.batch?.notStarted(toolCallID)
-            const reason = queued ? "Tool cancelled while queued. It did not run." : interruptedText
+            const reason = inputLoop?.id === toolCallID
+              ? "检测到工具参数重复循环，已停止本轮生成。请先核对已有操作结果。"
+              : queued ? "Tool cancelled while queued. It did not run." : interruptedText
             yield* session.updatePart({
               ...part,
               state: {
@@ -1722,6 +1757,7 @@ export const layer = Layer.effect(
               ctx.reasoningNgramDetector.reset()
               ctx.reasoningNgramTripped = false
               ctx.reasoningNgramTextLen = 0
+              inputLoop = undefined
               // 261113 Red 估算用量也按 attempt 归属：上一 attempt 的字节/实报标志不能带过来
               ctx.streamedTextBytes = 0
               ctx.streamedReasoningBytes = 0
@@ -1795,6 +1831,7 @@ export const layer = Layer.effect(
                   !!ctx.compactionTrigger ||
                   ctx.reasoningStallTripped ||
                   ctx.referenceLoop ||
+                  !!inputLoop ||
                   ctx.ngramTripped ||
                   ctx.reasoningNgramTripped,
               ),
@@ -1855,7 +1892,7 @@ export const layer = Layer.effect(
                 provider: input.model.providerID,
                 parse,
                 toolsStarted: (error) => {
-                  if (input.batch?.dispatched) return true
+                  if (inputLoop || input.batch?.dispatched) return true
                   if (!(error instanceof MissingFinishReasonError)) return ctx.toolsStarted
                   const unexecuted = error.unexecutedCalls
                   if (!unexecuted) return true
@@ -1912,7 +1949,7 @@ export const layer = Layer.effect(
           // 261113 Red n-gram 命中：不返回 stop 时 runLoop 会拿着已写好的说明再发一次请求，
           // 重复内容继续烧额度。通知放在这里而不是 text-delta 里——此时 takeUntil 已掐流、
           // cleanup 已跑完，且没有别的停止原因抢先收口，流以错误收口时不会误报「已停止」。
-          if (ctx.ngramTripped || ctx.reasoningNgramTripped) {
+          if (ctx.ngramTripped || ctx.reasoningNgramTripped || inputLoop) {
             // 261113 Red 自动中止收不到供应商 usage（takeUntil 是正常收尾，llm.ts 的 catchCause
             // 估算只覆盖失败路径），整段已消耗输出会被记成零费用。按既有估算口径
             // （LLM.estimatedCompletionUsage，4 字节/token）补记一次 step-finish：只估
@@ -1928,7 +1965,7 @@ export const layer = Layer.effect(
                 slog.warn("usage.estimated", {
                   sessionID: ctx.sessionID,
                   reason: "repeat-loop",
-                  channel: ctx.ngramTripped ? "text" : "reasoning",
+                  channel: inputLoop ? "tool-input" : ctx.ngramTripped ? "text" : "reasoning",
                   ...estimated,
                 })
                 ctx.bookingEstimatedUsage = true
@@ -1953,7 +1990,7 @@ export const layer = Layer.effect(
             yield* bus.publish(Session.Event.LoopDetected, {
               sessionID: ctx.sessionID,
               type: "ngram" as const,
-              textLen: ctx.ngramTripped ? ctx.ngramTextLen : ctx.reasoningNgramTextLen,
+              textLen: inputLoop?.length ?? (ctx.ngramTripped ? ctx.ngramTextLen : ctx.reasoningNgramTextLen),
             })
             return "stop"
           }
@@ -1976,7 +2013,7 @@ export const layer = Layer.effect(
           return ctx.toolFailureStopped
         },
         get stoppedByRepeatLoop() {
-          return ctx.ngramTripped || ctx.reasoningNgramTripped
+          return ctx.ngramTripped || ctx.reasoningNgramTripped || !!inputLoop
         },
         nested,
         guardToolCall,
