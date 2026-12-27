@@ -98,6 +98,43 @@ const expectFailure = <A, E, R>(effect: Effect.Effect<A, E, R>, message?: string
 const expectReadFailure = (filepath: string) => expectFailure(readText(filepath))
 
 describe("tool.apply_patch freeform", () => {
+  it.instance("a move to the original file cannot delete the source", () => Effect.gen(function* () {
+    const { directory } = yield* TestInstance
+    const source = path.join(directory, "origin")
+    yield* writeText(source, "old\n")
+    const input = ["*** Begin Patch", "*** Update File: origin", "*** Move to: ./origin", "@@", "-old", "+new",
+      "*** End Patch"].join("\n")
+    yield* expectFailure(execute({ input }, makeCtx().ctx), "same file")
+    expect(yield* readText(source)).toBe("old\n")
+  }))
+
+
+  for (const scenario of ["changed", "replaced", "move"] as const) {
+    it.instance("rechecks the entire patch after approval: " + scenario, () => Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const source = path.join(directory, "origin")
+      const dest = path.join(directory, "dest")
+      yield* writeText(source, "old\n")
+      const { ctx } = makeCtx()
+      ctx.ask = (request) => Effect.promise(async () => {
+        if (request.permission !== "edit") return
+        if (scenario === "move") {
+          expect(request.patterns).toContain("dest")
+          await fs.writeFile(dest, "newcomer")
+        } else if (scenario === "replaced") {
+          await fs.rename(source, source + ".saved")
+          await fs.writeFile(source, "old\n")
+        } else await fs.writeFile(source, "external")
+      })
+      const input = ["*** Begin Patch", "*** Add File: untouched", "+first", "*** Update File: origin",
+        ...(scenario === "move" ? ["*** Move to: dest"] : []), "@@", "-old", "+patched", "*** End Patch"].join("\n")
+      yield* expectFailure(execute({ input }, ctx), "while awaiting permission")
+      yield* expectReadFailure(path.join(directory, "untouched"))
+      expect(yield* readText(source)).toBe(scenario === "changed" ? "external" : "old\n")
+      if (scenario === "move") expect(yield* readText(dest)).toBe("newcomer")
+    }), { git: true })
+  }
+
   it.live("requires input", () =>
     Effect.gen(function* () {
       const { ctx } = makeCtx()

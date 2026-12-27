@@ -38,6 +38,7 @@ export const WorkspaceFileReview = createContext<{
 }>()
 
 export type ProjectPanelProps = {
+  workspace?: string
   kind: "files" | "changes"
   client: OpencodeClient
   directory: string
@@ -211,7 +212,7 @@ function Folder(props: FolderProps) {
 }
 
 function SelectedPatch(
-  props: Pick<ProjectPanelProps, "client" | "directory" | "sessionID" | "review"> & {
+  props: Pick<ProjectPanelProps, "client" | "directory" | "workspace" | "sessionID" | "review"> & {
     path: string
     source: ChangeScope
     inline?: string
@@ -247,9 +248,10 @@ function SelectedPatch(
     setPatch((value) => value ?? undefined)
 
     const options = { signal: controller.signal, throwOnError: true } as const
+    const location = { directory: props.directory, workspace: props.workspace }
     const request = snapshot
-      ? props.client.session.diff({ directory: props.directory, sessionID: props.sessionID, ...snapshot, file }, options)
-      : props.client.vcs.diff({ directory: props.directory, mode: source === "branch" ? "branch" : "git", file }, options)
+      ? props.client.session.diff({ ...location, sessionID: props.sessionID, ...snapshot, file }, options)
+      : props.client.vcs.diff({ ...location, mode: source === "branch" ? "branch" : "git", file }, options)
     void request.then(
       (result) => {
         if (controller.signal.aborted || props.cache.version !== version) return
@@ -289,7 +291,7 @@ function SelectedPatch(
             content={data.content}
             path={props.path}
             source={props.source}
-            navigation={{ client: props.client, directory: props.directory }}
+            navigation={{ client: props.client, directory: props.directory, workspace: props.workspace }}
             position={props.position}
             review={props.review}
             focus={props.focus}
@@ -302,7 +304,7 @@ function SelectedPatch(
 }
 
 function ChangesView(
-  props: Pick<ProjectPanelProps, "client" | "directory" | "sessionID" | "review"> & {
+  props: Pick<ProjectPanelProps, "client" | "directory" | "workspace" | "sessionID" | "review"> & {
     focus?: ReviewAnchor
     restoreReview?: (anchor: ReviewAnchor) => void
     changes: ChangesState
@@ -437,6 +439,7 @@ function ChangesView(
                     </span>
                   </div>
                   <SelectedPatch
+                    workspace={props.workspace}
                     client={props.client}
                     directory={props.directory}
                     sessionID={props.sessionID}
@@ -494,7 +497,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
     const request = Symbol()
     dirRequests.set(path, request)
     setState("tree", path, { status: "loading", entries: state.tree[path]?.entries ?? [] })
-    void props.client.file.list({ directory: props.directory, path }, { signal, throwOnError: true }).then(
+    void props.client.file.list({ directory: props.directory, workspace: props.workspace, path }, { signal, throwOnError: true }).then(
       (result) => {
         if (!owns(signal) || dirRequests.get(path) !== request) return
         const entries = result.data ?? []
@@ -522,7 +525,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
     // 焦点恢复、重连或无关文件变动也会触发重读。正文未变时保留编辑器和行范围。
     const previous = force && state.file.path === path && state.file.status === "ready" ? state.file.content : undefined
     if (!previous) setState("file", { status: "loading", path, content: undefined })
-    void props.client.file.read({ directory: props.directory, path }, { signal, throwOnError: true }).then(
+    void props.client.file.read({ directory: props.directory, workspace: props.workspace, path }, { signal, throwOnError: true }).then(
       (result) => {
         if (!owns(signal) || seq !== fileSeq || cache.version !== version) return
         const next = result.data
@@ -552,13 +555,14 @@ export function ProjectPanel(props: ProjectPanelProps) {
     setState("changes", "status", "loading")
     const options = { signal, throwOnError: true } as const
     // Fetch counts for the list, then load only the selected file in SelectedPatch.
+    const location = { directory: props.directory, workspace: props.workspace }
     const snapshot = sessionDiff(state.scope)
     const result = snapshot
       ? props.client.session
-          .diff({ directory: props.directory, sessionID: props.sessionID, ...snapshot, patch: false }, options)
+          .diff({ ...location, sessionID: props.sessionID, ...snapshot, patch: false }, options)
           .then((r) => r.data.flatMap((item) => (item.file ? [{ ...item, file: item.file }] : [])))
       : props.client.vcs
-          .diff({ directory: props.directory, mode: state.scope === "branch" ? "branch" : "git", patch: false }, options)
+          .diff({ ...location, mode: state.scope === "branch" ? "branch" : "git", patch: false }, options)
           .then((r) => r.data)
     void result.then(
       (items) => {
@@ -618,7 +622,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
   function loadVcs() {
     const signal = controller.signal
     const seq = ++vcsSeq
-    void props.client.vcs.get({ directory: props.directory }, { signal }).then(
+    void props.client.vcs.get({ directory: props.directory, workspace: props.workspace }, { signal }).then(
       (result) => {
         if (!owns(signal) || seq !== vcsSeq) return
         // SDK 失败以 { error } 返回：按没有 Git 信息处理，面板其余请求不受影响。
@@ -791,7 +795,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
 
   createEffect(
     on(
-      [() => props.client, () => props.directory, () => props.sessionID],
+      [() => props.client, () => props.directory, () => props.workspace, () => props.sessionID],
       () => {
         // 目标一换就撤销上一目标的所有在途请求与缓存；仍打开时按当前视图重新取。
         controller.abort()
@@ -838,8 +842,9 @@ export function ProjectPanel(props: ProjectPanelProps) {
           <Show when={!props.embedded}>
             <header class="gui-v2-project-head">
               <h2 class="gui-v2-project-title">{panelLabel()}</h2>
-              <span class="gui-v2-project-dir" data-v2-tooltip={props.directory}>
-                {props.directory}
+              <span class="gui-v2-project-dir" data-v2-tooltip={props.workspace
+                ? props.workspace + " · " + props.directory : props.directory}>
+                {props.workspace ? props.workspace.slice(-8) + " · " + props.directory : props.directory}
               </span>
               <button
                 type="button"
@@ -902,7 +907,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
                   </button>
                   <FileView
                     file={state.file}
-                    navigation={{ client: props.client, directory: props.directory }}
+                    navigation={{ client: props.client, directory: props.directory, workspace: props.workspace }}
                     position={cache.position("file", state.file.path!)}
                     onRetry={(path) => readFile(path, true)}
                     review={props.review}
@@ -915,6 +920,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
           <Show when={!files()}>
             <div class="gui-v2-project-pane">
               <ChangesView
+                workspace={props.workspace}
                 client={props.client}
                 directory={props.directory}
                 sessionID={props.sessionID}

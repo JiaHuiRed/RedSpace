@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto"
+import { stat } from "node:fs/promises"
+import { credentialLock } from "./lock"
 import path from "path"
 import { Effect, Layer, Option, Record, Result, Schema, Context, Semaphore } from "effect"
 import { advanceAuth } from "./revision"
@@ -90,6 +93,28 @@ export class AuthError extends Schema.TaggedError<AuthError>()("AuthError", {
 // All workspaces and service layers in this process share one auth.json.
 // Serialize the read/check/replace, never the upstream OAuth request.
 const writes = Semaphore.makeUnsafe(1)
+const disk = credentialLock(file)
+let stamp: string | undefined
+let known: Map<string, string> | undefined
+
+// Compare only in process. Never persist, log or export credential fingerprints.
+function observe(data: Record<string, unknown>, ownWrite?: string) {
+  const next = new Map(Object.entries(data).map(([key, value]) =>
+    [key, createHash("sha256").update(JSON.stringify(value)).digest("hex")] as const))
+  if (known) {
+    for (const id of new Set([...known.keys(), ...next.keys()])) {
+      if (id !== ownWrite && known.get(id) !== next.get(id)) advanceAuth(id)
+    }
+  }
+  known = next
+}
+
+async function diskStamp() {
+  const info = await stat(file, { bigint: true }).catch((error) => {
+    if (error.code !== "ENOENT") throw error
+  })
+  return info ? [info.dev, info.ino, info.mtimeNs, info.ctimeNs, info.size].join("/") : "missing"
+}
 
 // Workspace workers receive an environment snapshot. Rotate in memory for the
 // life of that exact override, without mutating inherited env or local auth.json.
@@ -115,6 +140,7 @@ export type WriteCondition = {
 }
 
 export interface Interface {
+  readonly sync?: () => Effect.Effect<void, AuthError>
   readonly get: (providerID: string) => Effect.Effect<Info | undefined, AuthError>
   readonly all: () => Effect.Effect<Record<string, Info>, AuthError>
   readonly set: (key: string, info: Info, condition?: WriteCondition) => Effect.Effect<void, AuthError>
@@ -129,13 +155,26 @@ export const layer = Layer.effect(
     const fsys = yield* AppFileSystem.Service
     const decode = Schema.decodeUnknownOption(Info)
 
+    const read = Effect.fn("Auth.read")(function* (current: string) {
+      const data = current === "missing" ? {} : yield* fsys.readJson(file).pipe(Effect.orElseSucceed(() => undefined))
+      const valid = data && typeof data === "object" && !Array.isArray(data)
+      const records = valid ? data as Record<string, unknown> : {}
+      observe(records)
+      // A transient read failure is not a durable credential change. Retry on the next lookup.
+      stamp = valid ? current : undefined
+      return Record.filterMap(records, (value) => Result.fromOption(decode(value), () => undefined))
+    })
+    const version = Effect.tryPromise({ try: diskStamp, catch: fail("Cannot inspect auth data") })
+    const sync = Effect.fn("Auth.sync")(function* () {
+      if (!known || injectedCredentials()) return
+      const current = yield* version
+      if (stamp !== current) yield* read(current)
+    }, writes.withPermits(1))
     const all = Effect.fn("Auth.all")(function* () {
       const fromEnv = injectedCredentials()
       if (fromEnv) return fromEnv
-
-      const data = (yield* fsys.readJson(file).pipe(Effect.orElseSucceed(() => ({})))) as Record<string, unknown>
-      return Record.filterMap(data, (value) => Result.fromOption(decode(value), () => undefined))
-    })
+      return yield* read(yield* version)
+    }, writes.withPermits(1))
 
     const get = Effect.fn("Auth.get")(function* (providerID: string) {
       return (yield* all())[providerID]
@@ -156,30 +195,35 @@ export const layer = Layer.effect(
             return
           }
         }
-        // Never merge a process-only environment override into the on-disk file.
-        const raw = yield* fsys.readFileStringSafe(file).pipe(Effect.mapError(fail("Failed to read auth data")))
-        const data = raw === undefined ? {} : yield* Effect.try({
-          try: () => {
-            const value = JSON.parse(raw)
-            if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid auth data")
-            return value as Record<string, unknown>
-          },
-          catch: () => new AuthError({ message: "Failed to parse auth data" }),
-        })
-        if (condition && !condition.current(Option.getOrUndefined(decode(data[norm])))) {
-          return yield* new AuthError({ message: "Authentication changed during this request" })
-        }
-        delete data[key]
-        delete data[norm]
-        delete data[norm + "/"]
-        const next = info ? { ...data, [norm]: info } : data
-        yield* fsys.writeFileStringAtomic(file, JSON.stringify(next, null, 2), 0o600).pipe(
-          Effect.mapError(fail("Failed to write auth data")),
-          Effect.tap(() => Effect.sync(() => {
-            advanceAuth(norm, condition?.rotation)
-          })),
-          Effect.uninterruptible,
-        )
+        return yield* disk(Effect.gen(function* () {
+          // Never merge a process-only environment override into the on-disk file.
+          const raw = yield* fsys.readFileStringSafe(file).pipe(Effect.mapError(fail("Failed to read auth data")))
+          const data = raw === undefined ? {} : yield* Effect.try({
+            try: () => {
+              const value = JSON.parse(raw)
+              if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid auth data")
+              return value as Record<string, unknown>
+            },
+            catch: () => new AuthError({ message: "Failed to parse auth data" }),
+          })
+          observe(data)
+          if (condition && !condition.current(Option.getOrUndefined(decode(data[norm])))) {
+            return yield* new AuthError({ message: "Authentication changed during this request" })
+          }
+          delete data[key]
+          delete data[norm]
+          delete data[norm + "/"]
+          const next = info ? { ...data, [norm]: info } : data
+          yield* fsys.writeFileStringAtomic(file, JSON.stringify(next, null, 2), 0o600).pipe(
+            Effect.mapError(fail("Failed to write auth data")),
+            Effect.tap(() => Effect.sync(() => {
+              observe(next, norm)
+              stamp = undefined
+              advanceAuth(norm, condition?.rotation)
+            })),
+            Effect.uninterruptible,
+          )
+        }))
       }))
 
     const set = Effect.fn("Auth.set")(function* (key: string, info: Info, condition?: WriteCondition) {
@@ -189,7 +233,7 @@ export const layer = Layer.effect(
       yield* update(key)
     })
 
-    return Service.of({ get, all, set, remove })
+    return Service.of({ get, all, set, remove, sync })
   }),
 )
 

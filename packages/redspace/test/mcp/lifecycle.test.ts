@@ -45,7 +45,6 @@ const clientStates = new Map<string, MockClientState>()
 let lastCreatedClientName: string | undefined
 let connectShouldFail = false
 let connectShouldHang = false
-let connectDelayMs = 0
 let connectGate: Promise<void> | undefined
 let closeGate: Promise<void> | undefined
 let connectError = new Error("Mock transport cannot connect")
@@ -96,7 +95,6 @@ class MockStdioTransport {
   constructor(_opts: any) {}
   async start() {
     if (connectGate) await connectGate
-    if (connectDelayMs > 0) await Bun.sleep(connectDelayMs)
     if (connectShouldHang) return new Promise<void>(() => {}) // never resolves
     if (connectShouldFail) throw connectError
   }
@@ -237,7 +235,6 @@ beforeEach(() => {
   lastCreatedClientName = undefined
   connectShouldFail = false
   connectShouldHang = false
-  connectDelayMs = 0
   connectGate = undefined
   closeGate = undefined
   connectError = new Error("Mock transport cannot connect")
@@ -269,12 +266,13 @@ it.instance(
   () =>
     MCP.Service.use((mcp: MCPNS.Interface) =>
       Effect.gen(function* () {
-        connectDelayMs = 3_000
+        const gate = Promise.withResolvers<void>()
+        connectGate = gate.promise
         yield* mcp.status()
         expect(clientCreateCount).toBe(1)
-        connectDelayMs = 0
         yield* mcp.connect("pending-server")
         expect(clientCreateCount).toBe(1)
+        gate.resolve()
         yield* pollWithTimeout(
           mcp.status().pipe(Effect.map((status) => status["pending-server"]?.status === "connected" ? true : undefined)),
           "initial connection did not finish",
@@ -293,16 +291,17 @@ it.instance(
   () =>
     MCP.Service.use((mcp: MCPNS.Interface) =>
       Effect.gen(function* () {
-        connectDelayMs = 2000
+        const gate = Promise.withResolvers<void>()
+        connectGate = gate.promise
         connectShouldFail = true
         yield* mcp.status()
+        gate.resolve()
         yield* pollWithTimeout(
           mcp.status().pipe(Effect.map((status) => status["retry-pending"]?.status === "failed" ? true : undefined)),
           "initial connection did not fail",
         )
         expect(transportCloseCount).toBe(1)
         connectShouldFail = false
-        connectDelayMs = 0
         yield* mcp.connect("retry-pending")
         expect(clientCreateCount).toBe(2)
         expect((yield* mcp.status())["retry-pending"]?.status).toBe("connected")
@@ -316,9 +315,11 @@ it.instance(
   () =>
     MCP.Service.use((mcp: MCPNS.Interface) =>
       Effect.gen(function* () {
-        connectDelayMs = 2000
+        const gate = Promise.withResolvers<void>()
+        connectGate = gate.promise
         yield* mcp.status()
         yield* mcp.disconnect("closing-pending")
+        gate.resolve()
         expect((yield* mcp.status())["closing-pending"]?.status).toBe("disabled")
         yield* pollWithTimeout(
           Effect.sync(() => getOrCreateClientState().closed ? true : undefined),
@@ -326,7 +327,6 @@ it.instance(
         )
         expect((yield* mcp.status())["closing-pending"]?.status).toBe("disabled")
         expect((yield* mcp.clients())["closing-pending"]).toBeUndefined()
-        connectDelayMs = 0
         yield* mcp.connect("closing-pending")
         expect(clientCreateCount).toBe(2)
         expect((yield* mcp.status())["closing-pending"]?.status).toBe("connected")
@@ -340,10 +340,11 @@ it.instance(
   () =>
     MCP.Service.use((mcp: MCPNS.Interface) =>
       Effect.gen(function* () {
-        connectDelayMs = 2000
+        const gate = Promise.withResolvers<void>()
+        connectGate = gate.promise
         yield* mcp.status()
         yield* mcp.disconnect("reconnect-pending")
-        connectDelayMs = 0
+        gate.resolve()
         yield* mcp.connect("reconnect-pending")
         expect(clientCreateCount).toBe(2)
         expect(clientEvents).toEqual(["create", "close", "create"])
@@ -721,8 +722,9 @@ it.instance(
     MCP.Service.use((mcp: MCPNS.Interface) =>
       Effect.gen(function* () {
         seedToolsCache("slow-server", yield* InstanceState.directory)
-        // 连接耗时 2000ms > 启动宽限 1500ms：tools() 必然拿到缓存 stub 而非已连接工具
-        connectDelayMs = 2000
+        // 首次发现保持挂起，直到缓存工具已开始执行。
+        const gate = Promise.withResolvers<void>()
+        connectGate = gate.promise
 
         const tool = (yield* mcp.tools())["slow-server_test_tool"]
         expect(MCP.toolServerName(tool)).toBe("slow-server")
@@ -732,7 +734,9 @@ it.instance(
         // config 驱动的 init 在测试体之前触发，mock client 绑定在 default 状态上
         const serverState = getOrCreateClientState()
         const options = {} as Parameters<typeof tool.execute>[1]
-        const result = yield* Effect.promise(() => tool.execute!({}, options))
+        const request = tool.execute!({}, options)
+        gate.resolve()
+        const result = yield* Effect.promise(async () => request)
         expect(serverState.callToolCalls).toBe(1)
         expect(result).toBeDefined()
       }),

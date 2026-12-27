@@ -72,6 +72,24 @@ function load(
 }
 
 describe("plugin.loader.shared", () => {
+  it.live("reports active and failed plugin origins without options or partial factory registration", () =>
+    withTmp(async (dir) => {
+      const first = path.join(dir, "ready.ts")
+      const last = path.join(dir, "failed.ts")
+      await Bun.write(first, "export default async () => ({})")
+      await Bun.write(last, "export default async () => { throw new Error('private error') }")
+      await Bun.write(path.join(dir, "redcode.json"), JSON.stringify({
+        plugin: [[pathToFileURL(first).href, { secret: "private option" }], pathToFileURL(last).href],
+      }))
+    }, (tmp) => load(tmp.path, {}, (plugin) => Effect.gen(function* () {
+      const rows = yield* plugin.status!()
+      expect(rows.map(({ name, status }) => [name, status])).toEqual([["ready.ts", "active"], ["failed.ts", "failed"]])
+      expect(rows[0]?.scope).toBe("local")
+      expect(rows[0]?.target).toContain("ready.ts")
+      expect(JSON.stringify(rows)).not.toContain("private")
+    }))),
+  )
+
   it.live("loads a file:// plugin function export", () =>
     withTmp(
       async (dir) => {

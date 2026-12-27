@@ -391,3 +391,21 @@ test("quoted arguments stay one token and empty quotes are dropped", () => {
   expect(parseMcpCommand('npx -y "my server" \'a b\' ""')).toEqual(["npx", "-y", "my server", "a b"])
   expect(parseMcpCommand("   ")).toEqual([])
 })
+
+test("same-name external plugins expose their resolved version, location and state only", async () => {
+  const { client } = fakeClient({ status: () => ({}) })
+  const queries: string[] = []
+  Object.assign(client, { config: { plugins: async ({ directory }: { directory: string }) => {
+    queries.push(directory)
+    return { data: [
+      { name: "demo", version: "1.2", source: "/project/settings", target: "/demo.js", scope: "local", status: "active", loadMs: 3, options: "PRIVATE" },
+      { name: "demo", version: "1.0", source: "/other", scope: "global", status: "failed", loadMs: 9 },
+    ] }
+  } } })
+  mount({ client, directory: "/project" })
+  await waitFor(() => document.querySelectorAll('[data-plugin="demo"]').length === 2)
+  const text = document.querySelector('[data-group="plugins"]')!.textContent!
+  for (const label of ["/project/settings", "/demo.js", "1.2", "1.0", "9 ms"]) expect(text).toContain(label)
+  expect(text).not.toContain("PRIVATE")
+  expect(queries).toEqual(["/project"])
+})

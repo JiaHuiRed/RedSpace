@@ -355,7 +355,7 @@ test("hover browses all loaded history and reuses the archive for inline actions
   hoverTab("archived")
   await waitFor(() => !!document.querySelector(".workbench-island-row[data-session-id=ses_old]"))
   hoverTab("idle")
-  document.querySelector<HTMLButtonElement>(".workbench-island-row[data-session-id=ses_0] button")!.click()
+  document.querySelector<HTMLButtonElement>(".workbench-island-row[data-session-id=ses_0] [data-action=island-archive]")!.click()
   await waitFor(() => islandTab("idle").querySelector("b")?.textContent === "11")
   hoverTab("archived")
   expect(document.querySelector(".workbench-island-row[data-session-id=ses_0] a")?.getAttribute("href")).toBe(

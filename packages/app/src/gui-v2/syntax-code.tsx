@@ -54,8 +54,8 @@ export function createSyntax(read: () => SyntaxRequest | undefined, filePreview 
       setResult({ page, lines: next })
     }
     let current = true
-    // Keep the pane and its scroll geometry, but don't paint an uncolored frame
-    // during a normal highlight request. Slow or failed requests remain readable.
+    // Show the verified plain text immediately. Bound the accessible busy
+    // indicator separately from the asynchronous syntax worker.
     const timer = hold ? setTimeout(() => publish(), PREVIEW_HIGHLIGHT_WAIT_MS) : undefined
     onCleanup(() => {
       current = false

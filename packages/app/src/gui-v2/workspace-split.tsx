@@ -94,6 +94,7 @@ export function WorkspaceSplit(props: {
   client?: OpencodeClient
   serverKey: string
   directory?: string
+  workspace?: string
   projects?: readonly WorkspaceEntry[]
   revealPath?: (path: string) => Promise<void>
   openPath?: (path: string) => Promise<void>
@@ -253,8 +254,8 @@ export function WorkspaceSplit(props: {
     <WorkspaceInspector.Provider
       value={{
         backgroundJobs,
-        get openPath() { return props.openPath },
-        get revealPath() { return props.revealPath },
+        get openPath() { return props.workspace ? undefined : props.openPath },
+        get revealPath() { return props.workspace ? undefined : props.revealPath },
         html: (directory, target) => show({ kind: "html", directory, target }),
         visualHtml: (directory, target) => {
           if (!pane() || activeWebQa() || (activePage() && !activePage()?.target)) show({ kind: "html", directory, target })
@@ -272,7 +273,7 @@ export function WorkspaceSplit(props: {
             show(target)
             return true
           }
-          if (!props.revealPath) return false
+          if (props.workspace || !props.revealPath) return false
           await props.revealPath(target.absolute)
           return true
         },
@@ -371,7 +372,7 @@ export function WorkspaceSplit(props: {
                     <Show when={target.column}>
                       <small class="gui-v2-source-coordinate">{target.line}:{target.column}</small>
                     </Show>
-                    <Show when={props.revealPath && target.absolute} keyed>
+                    <Show when={!props.workspace && props.revealPath && target.absolute} keyed>
                       {(path) => {
                         const [failed, setFailed] = createSignal(false)
                         return (
@@ -409,7 +410,7 @@ export function WorkspaceSplit(props: {
                       <Icon name="close-small" />
                     </button>
                   </header>
-                  <WorkspaceFilePreview client={props.client!} directory={target.directory} path={target.path} line={target.line} expectedLine={target.expectedLine} />
+                  <WorkspaceFilePreview workspace={props.workspace} client={props.client!} directory={target.directory} path={target.path} line={target.line} expectedLine={target.expectedLine} />
                 </>
               )}
             </Show>
@@ -472,6 +473,7 @@ export function WorkspaceSplit(props: {
               <Show when={activePage()}>
                 {(target) => (
                   <HtmlPreview
+                    workspace={props.workspace}
                     pathForSelectedFile={props.pathForSelectedFile}
                     client={props.client!}
                     directory={target().directory}

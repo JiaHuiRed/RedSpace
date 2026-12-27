@@ -1,6 +1,7 @@
 import { createEffect, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { VoiceBridge, VoicePhase, VoiceResult } from "./desktop-bridge"
+import { onIdentityChanged } from "./account-change"
 import { guiV2Locale } from "./strings"
 import { bindAccessoryShortcut, shortcutAria, shortcutTooltip, voiceShortcut, workspaceBinding } from "./workspace-shortcuts"
 import "./session-voice.css"
@@ -75,7 +76,7 @@ export function createSessionVoice(input: {
     set("phase", "idle")
   }
 
-  const detachPower = input.bridge.onSuspend?.(() => {
+  const pause = () => {
     if (["starting", "recording", "processing"].includes(ui.phase)) {
       close()
       set("phase", "cancelled")
@@ -87,12 +88,17 @@ export function createSessionVoice(input: {
       set("read", false)
     }
     // An editable transcript remains a local draft and is never sent on wake.
-  })
+  }
+  const detachPower = input.bridge.onSuspend?.(pause)
+  window.addEventListener("offline", pause)
+  const detachIdentity = onIdentityChanged(close)
 
   // Losing OS focus (e.g. to Blender) is fine. A different RedSpace route invalidates even a late A → B → A result.
   window.addEventListener("hashchange", close)
   onCleanup(() => {
     window.removeEventListener("hashchange", close)
+    window.removeEventListener("offline", pause)
+    detachIdentity()
     detachPower?.()
     close()
   })

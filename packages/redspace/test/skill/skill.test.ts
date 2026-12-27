@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import { Effect, Layer } from "effect"
-import { Skill } from "../../src/skill"
+import { Skill, boundedScan } from "../../src/skill"
 import { Discovery } from "../../src/skill/discovery"
 import { RuntimeFlags } from "../../src/effect/runtime-flags"
 import { Bus } from "../../src/bus"
@@ -16,6 +16,16 @@ import fs from "fs/promises"
 const node = CrossSpawnSpawner.defaultLayer
 
 const it = testEffect(Layer.mergeAll(Skill.defaultLayer, node))
+it.live("a stalled optional root does not discard a successful sibling", () =>
+  Effect.gen(function* () {
+    const found = yield* Effect.all([
+      boundedScan(Effect.never, "stalled", 1),
+      boundedScan(Effect.succeed(["/ok/SKILL.md"]), "ok"),
+    ], { concurrency: 2 })
+    expect(found).toEqual([[], ["/ok/SKILL.md"]])
+  }),
+)
+
 const itWithoutClaudeCodeSkills = testEffect(
   Layer.mergeAll(
     Skill.layer.pipe(

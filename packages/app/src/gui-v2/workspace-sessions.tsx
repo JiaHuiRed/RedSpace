@@ -123,7 +123,7 @@ export function WorkspaceSessions(props: {
   // 首页选了「新建工作树」：首发时先建目录，草稿桶仍按 draftDirectory 分桶。
   createWorktree?: boolean
   homeContext?: () => JSX.Element
-  onDirectory?: (directory: string | undefined) => void
+  onDirectory?: (directory: string | undefined, workspace?: string) => void
   writeAttachment?: AttachmentWriter
   onUnauthorized: () => void
   onSessionMissing?: (sessionID: string) => void
@@ -417,7 +417,11 @@ export function WorkspaceSessions(props: {
     const title = titleValue()
     if (row && title && row.id === props.sessionID) untrack(() => props.onSessionOpened?.(row, title))
   })
-  createEffect(() => props.onDirectory?.(props.sessionID && !draftMode() ? session()?.directory : draftDirectory()))
+  createEffect(() => {
+    const row = props.sessionID && !draftMode() ? session() : undefined
+    if (props.sessionID && !draftMode()) props.onDirectory?.(row?.directory, row?.workspaceID)
+    else props.onDirectory?.(draftDirectory())
+  })
   onCleanup(() => props.onDirectory?.(undefined))
   return (
     <>

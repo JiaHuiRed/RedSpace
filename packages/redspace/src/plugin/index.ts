@@ -27,10 +27,11 @@ import { AzureAuthPlugin } from "./azure"
 import { DigitalOceanAuthPlugin } from "./digitalocean"
 import { XaiAuthPlugin } from "./xai"
 import { SafeShellPlugin } from "./safe-shell"
-import { Effect, Exit, Layer, Context, Stream } from "effect"
+import { Cause, Effect, Exit, Layer, Context, Stream } from "effect"
 import { EffectBridge } from "@/effect/bridge"
 import { InstanceState } from "@/effect/instance-state"
 import { errorMessage } from "@/util/error"
+import { describePlugin, type PluginStatus } from "./status"
 import { PluginLoader } from "./loader"
 import { parsePluginSpecifier, readPluginId, readV1Plugin, resolvePluginId } from "./shared"
 import { registerAdapter } from "@/control-plane/adapters"
@@ -45,6 +46,7 @@ const SLOW_HOOK_MS = 2_000
 
 type State = {
   hooks: Hooks[]
+  statuses: PluginStatus[]
 }
 
 // Hook names that follow the (input, output) => Promise<void> trigger pattern
@@ -63,6 +65,7 @@ export interface Interface {
     output: Output,
   ) => Effect.Effect<Output>
   readonly list: () => Effect.Effect<Hooks[]>
+  readonly status?: () => Effect.Effect<PluginStatus[]>
   readonly init: () => Effect.Effect<void>
 }
 
@@ -206,7 +209,10 @@ export const layer = Layer.effect(
           }
         }
 
-        const plugins = flags.pure ? [] : (cfg.plugin_origins ?? [])
+        const origins = cfg.plugin_origins ?? []
+        const statuses = origins.map((origin) => describePlugin(origin))
+        if (flags.pure) for (const row of statuses) row.status = "disabled"
+        const plugins = flags.pure ? [] : origins
         if (flags.pure && cfg.plugin_origins?.length) {
           log.info("skipping external plugins in pure mode", { count: cfg.plugin_origins.length })
         }
@@ -235,78 +241,86 @@ export const layer = Layer.effect(
           }
         }
 
-        const loaded = yield* Effect.promise(() =>
-          PluginLoader.loadExternal({
-            items: plugins,
-            kind: "server",
-            report: {
-              start(candidate) {
-                log.info("loading plugin", { path: candidate.plan.spec })
-              },
-              missing(candidate, _retry, message) {
-                // 260831 cc: 此前只写日志——插件解析到了却没有 server 入口时界面完全无提示。
-                // RedCode-dcp 就因为导出条件不匹配「从未被宿主加载」而长期无人察觉（31f7361）。
-                log.warn("plugin has no server entrypoint", { path: candidate.plan.spec, message })
-                publishPluginError(`Plugin ${candidate.plan.spec} was not loaded: ${message}`)
-              },
-              error(candidate, _retry, stage, error, resolved) {
-                const spec = candidate.plan.spec
-                const cause = error instanceof Error ? (error.cause ?? error) : error
-                const message = stage === "load" ? errorMessage(error) : errorMessage(cause)
+        // Each external import has its own deadline. Preserve declaration order
+        // and retain successful siblings when one package never resolves.
+        const loaded = yield* Effect.forEach(plugins, (origin, i) => Effect.gen(function* () {
+          const started = performance.now()
+          const row = statuses[i]!
+          const list = yield* Effect.promise(() =>
+            PluginLoader.loadExternal({
+              items: [origin],
+              kind: "server",
+              report: {
+                start(candidate) {
+                  log.info("loading plugin", { path: candidate.plan.spec })
+                },
+                missing(candidate, _retry, message) {
+                  // 260831 cc: 此前只写日志——插件解析到了却没有 server 入口时界面完全无提示。
+                  // RedCode-dcp 就因为导出条件不匹配「从未被宿主加载」而长期无人察觉（31f7361）。
+                  log.warn("plugin has no server entrypoint", { path: candidate.plan.spec, message })
+                  publishPluginError(`Plugin ${candidate.plan.spec} was not loaded: ${message}`)
+                },
+                error(candidate, _retry, stage, error, resolved) {
+                  const spec = candidate.plan.spec
+                  const cause = error instanceof Error ? (error.cause ?? error) : error
+                  const message = stage === "load" ? errorMessage(error) : errorMessage(cause)
 
-                if (stage === "install") {
-                  const parsed = parsePluginSpecifier(spec)
-                  log.error("failed to install plugin", { pkg: parsed.pkg, version: parsed.version, error: message })
-                  publishPluginError(`Failed to install plugin ${parsed.pkg}@${parsed.version}: ${message}`)
-                  return
-                }
+                  if (stage === "install") {
+                    const parsed = parsePluginSpecifier(spec)
+                    log.error("failed to install plugin", { pkg: parsed.pkg, version: parsed.version, error: message })
+                    publishPluginError(`Failed to install plugin ${parsed.pkg}@${parsed.version}: ${message}`)
+                    return
+                  }
 
-                if (stage === "compatibility") {
-                  log.warn("plugin incompatible", { path: spec, error: message })
-                  publishPluginError(`Plugin ${spec} skipped: ${message}`)
-                  return
-                }
+                  if (stage === "compatibility") {
+                    log.warn("plugin incompatible", { path: spec, error: message })
+                    publishPluginError(`Plugin ${spec} skipped: ${message}`)
+                    return
+                  }
 
-                if (stage === "entry") {
-                  log.error("failed to resolve plugin server entry", { path: spec, error: message })
+                  if (stage === "entry") {
+                    log.error("failed to resolve plugin server entry", { path: spec, error: message })
+                    publishPluginError(`Failed to load plugin ${spec}: ${message}`)
+                    return
+                  }
+
+                  log.error("failed to load plugin", { path: spec, target: resolved?.entry, error: message })
                   publishPluginError(`Failed to load plugin ${spec}: ${message}`)
-                  return
-                }
-
-                log.error("failed to load plugin", { path: spec, target: resolved?.entry, error: message })
-                publishPluginError(`Failed to load plugin ${spec}: ${message}`)
+                },
               },
-            },
-          }),
-        ).pipe(
-          Effect.timeout("30 seconds"),
-          // 260831 cc: 超时/失败此前直接吞成空数组——所有外置插件一起静默消失，日志里也不留痕。
-          Effect.catch((error) => {
-            const message = errorMessage(error) || "timed out after 30s"
-            log.error("external plugin loading aborted", { count: plugins.length, error: message })
-            publishPluginError(`Plugin loading aborted, ${plugins.length} external plugin(s) skipped: ${message}`)
-            return Effect.succeed([] as PluginLoader.Loaded[])
-          }),
-        )
-        for (const load of loaded) {
-          if (!load) continue
-
-          // Keep plugin execution sequential so hook registration and execution
-          // order remains deterministic across plugin runs.
-          yield* Effect.tryPromise({
-            try: () => applyPlugin(load, input, hooks),
-            catch: (err) => {
-              const message = errorMessage(err)
-              log.error("failed to load plugin", { path: load.spec, error: message })
-              return message
-            },
-          }).pipe(
-            Effect.catch((message) => {
-              // 260831 cc: 补上原 TODO 空着的事件——插件工厂抛错此前只有日志，界面无感。
-              publishPluginError(`Failed to load plugin ${load.spec}: ${message}`)
-              return Effect.void
+            }),
+          ).pipe(
+            Effect.timeout("30 seconds"),
+            Effect.catch(() => {
+              row.status = "timed-out"
+              publishPluginError("Plugin import timed out: " + row.name)
+              return Effect.succeed([] as PluginLoader.Loaded[])
             }),
           )
+          row.loadMs = Math.round(performance.now() - started)
+          return list[0]
+        }), { concurrency: 8 })
+
+        const startedBy = new WeakMap<Hooks, PluginStatus>()
+        for (const [i, load] of loaded.entries()) {
+          if (!load) continue
+          const row = statuses[i]!
+          Object.assign(row, describePlugin(plugins[i]!, load), { loadMs: row.loadMs })
+          const started = performance.now()
+          // A late factory can only mutate this private staging array.
+          const staged: Hooks[] = []
+          const outcome = yield* Effect.tryPromise(() => applyPlugin(load, input, staged)).pipe(
+            Effect.timeout("30 seconds"), Effect.exit,
+          )
+          row.loadMs += Math.round(performance.now() - started)
+          if (Exit.isFailure(outcome)) {
+            row.status = Cause.isTimeoutError(Cause.squash(outcome.cause)) ? "timed-out" : "failed"
+            publishPluginError("Plugin startup " + row.status + ": " + row.name)
+            continue
+          }
+          for (const hook of staged) startedBy.set(hook, row)
+          hooks.push(...staged)
+          row.status = "active"
         }
 
         // Notify plugins of current config
@@ -315,12 +329,27 @@ export const layer = Layer.effect(
         // 所以钩子跑完要把它新加的 key 补进名单，否则插件注册的 agent 会被静默丢掉。
         const agentKeysBefore = new Set(Object.keys(cfg.agent ?? {}))
         for (const hook of hooks) {
-          yield* Effect.tryPromise({
-            try: () => Promise.resolve((hook as any).config?.(cfg)),
-            catch: (err) => {
-              log.error("plugin config hook failed", { error: err })
-            },
-          }).pipe(Effect.ignore)
+          if (!hook.config) continue
+          const row = startedBy.get(hook)
+          // External configuration runs on a private copy. A timed-out hook
+          // cannot grant a new permission or mutate the live configuration later.
+          const outcome = yield* Effect.tryPromise(async () => {
+            const next = row ? structuredClone(cfg) : cfg
+            await hook.config!(next as Parameters<NonNullable<Hooks["config"]>>[0])
+            return next
+          }).pipe(Effect.timeout("30 seconds"), Effect.exit)
+          if (Exit.isFailure(outcome)) {
+            if (row) row.status = Cause.isTimeoutError(Cause.squash(outcome.cause)) ? "timed-out" : "failed"
+            log.error("plugin config hook failed", { plugin: row?.name ?? "internal" })
+            publishPluginError("Plugin configuration failed: " + (row?.name ?? "internal"))
+          } else if (row) {
+            for (const key of Object.keys(cfg)) if (!(key in outcome.value)) Reflect.deleteProperty(cfg, key)
+            Object.assign(cfg, outcome.value)
+          }
+        }
+        for (let i = hooks.length - 1; i >= 0; i--) {
+          const row = startedBy.get(hooks[i]!)
+          if (row && row.status !== "active") hooks.splice(i, 1)
         }
         const addedByPlugins = Object.keys(cfg.agent ?? {}).filter((name) => !agentKeysBefore.has(name))
         if (addedByPlugins.length > 0)
@@ -355,7 +384,7 @@ export const layer = Layer.effect(
           Effect.forkScoped,
         )
 
-        return { hooks }
+        return { hooks, statuses }
       }),
     )
 
@@ -444,7 +473,8 @@ export const layer = Layer.effect(
       yield* InstanceState.get(state)
     })
 
-    return Service.of({ trigger, list, init })
+    const status = () => InstanceState.use(state, (s) => s.statuses.map((row) => ({ ...row })))
+    return Service.of({ trigger, list, init, status })
   }),
 )
 

@@ -1,3 +1,4 @@
+import { PluginStatus } from "@/plugin/status"
 import { Config } from "@/config/config"
 import { Provider } from "@/provider/provider"
 import { Schema } from "effect"
@@ -35,6 +36,14 @@ export const ConfigApi = HttpApi.make("config")
             description: "Update RedCode configuration settings and preferences.",
           }),
         ),
+        HttpApiEndpoint.get("plugins", `${root}/plugins`, {
+          query: WorkspaceRoutingQuery,
+          success: described(Schema.Array(PluginStatus), "Effective external plugins"),
+        }).annotateMerge(OpenApi.annotations({
+          identifier: "config.plugins",
+          summary: "Inspect effective plugins",
+          description: "List resolved external server plugins, their origin, version and startup status without options.",
+        })),
         HttpApiEndpoint.get("providers", `${root}/providers`, {
           query: Schema.Struct({
             ...WorkspaceRoutingQuery.fields,

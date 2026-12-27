@@ -21,6 +21,7 @@ export function readerWindow<T>(rows: Accessor<readonly T[]>, id: (row: T) => st
   const size = () => preview() ? PREVIEW : NORMAL
   const heights = new Map<string, number>()
   const elements = new Map<HTMLElement, string>()
+  const mounted = new Set<string>()
   const [revision, revise] = createSignal(0)
   const [range, setRange] = createSignal<[number, number]>([0, 0], {
     equals: (a, b) => a[0] === b[0] && a[1] === b[1],
@@ -99,9 +100,11 @@ export function readerWindow<T>(rows: Accessor<readonly T[]>, id: (row: T) => st
   }
   function bind(el: HTMLElement, key: string) {
     elements.set(el, key)
+    mounted.add(key)
     observer?.observe(el)
     onCleanup(() => {
       elements.delete(el)
+      mounted.delete(key)
       observer?.unobserve(el)
     })
   }
@@ -129,6 +132,13 @@ export function readerWindow<T>(rows: Accessor<readonly T[]>, id: (row: T) => st
     observe,
     bind,
     measure,
+    // A mounted row is measured by ResizeObserver. For an off-screen row
+    // there is no observer to correct a cached height after a text/tool edit.
+    invalidateRow(key: string) {
+      if (mounted.has(key) || !heights.delete(key)) return
+      revise((v) => v + 1)
+      changed?.()
+    },
     invalidateWidth: () => measure(true),
     prune,
   }

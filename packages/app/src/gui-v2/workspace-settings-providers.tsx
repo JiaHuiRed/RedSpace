@@ -1,3 +1,4 @@
+import { identityChanged } from "./account-change"
 import type { Config, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { ProviderIcon } from "@redcode-ai/ui/provider-icon"
@@ -160,6 +161,7 @@ export function ProvidersSection(props: {
         // dispose is what makes the running instance rebuild without them.
         const removed = await client.auth.remove({ providerID: row.id })
         if (removed.error) throw removed.error
+        identityChanged()
         const disposed = await client.global.dispose()
         if (disposed.error) throw disposed.error
       }
@@ -408,7 +410,8 @@ function ProviderEditor(props: {
       // Secret handling follows V1: the key goes to auth.set only and is never
       // written to config, localStorage or a log line.
       if (result.key) {
-        await props.client.auth.set({ providerID: result.providerID, auth: { type: "api", key: result.key } })
+        await props.client.auth.set({ providerID: result.providerID, auth: { type: "api", key: result.key } }, { throwOnError: true })
+        identityChanged()
       }
       const payload = buildProviderSave({
         providerID: result.providerID,
@@ -418,7 +421,7 @@ function ProviderEditor(props: {
         replacingKey: !!result.key,
         omitBaseURL: prepared.omitBaseURL,
       })
-      await props.client.global.config.update({ config: payload as Config })
+      await props.client.global.config.update({ config: payload as Config }, { throwOnError: true })
       // Same-window signal for the model picker: it re-reads the provider
       // catalog instead of guessing when a save has settled.
       window.dispatchEvent(new Event("gui-v2:catalog-changed"))

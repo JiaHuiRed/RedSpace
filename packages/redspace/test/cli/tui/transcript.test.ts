@@ -1,5 +1,7 @@
+import { ellipsize } from "../../../src/cli/cmd/tui/util/columns"
 import { describe, expect, test } from "bun:test"
 import {
+  completeMessages,
   copyAssistantText,
   formatAssistantHeader,
   formatMessage,
@@ -511,4 +513,23 @@ describe("transcript", () => {
       expect(result).not.toContain("claude-sonnet-4-20250514")
     })
   })
+})
+
+test("terminal labels fit their columns and keep grapheme boundaries", () => {
+  expect(ellipsize("中文标点，", 5)).toBe("中文…")
+  expect(ellipsize("abcde\u0301", 2, "suffix")).toBe("…e\u0301")
+  expect(ellipsize("👩🏽‍💻更多", 3)).toBe("👩🏽‍💻…")
+  expect(ellipsize("中", 0)).toBe("")
+  for (let i = 0; i < 25; i++) {
+    expect(Bun.stringWidth(ellipsize("🪐／长路径/开发/文件.ts", i, "suffix"))).toBeLessThanOrEqual(i)
+  }
+})
+
+test("full export rejects paginated and mismatched responses and states its scope", () => {
+  expect(() => completeMessages("a", [], new Headers({ "X-Next-Cursor": "before" }))).toThrow()
+  expect(() => completeMessages("a", undefined)).toThrow()
+  expect(() => completeMessages("a", [{ info: { sessionID: "b" } as UserMessage, parts: [] }])).toThrow()
+  const md = formatTranscript({ id: "a", title: "title", time: { created: 0, updated: 1 } }, completeMessages("a", []),
+    { includeScope: true, thinking: false, toolDetails: false, assistantMetadata: false })
+  expect(md).toContain("全部 0 条消息，已到末页")
 })

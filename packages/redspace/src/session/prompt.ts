@@ -114,6 +114,7 @@ import { SessionReminders } from "./reminders"
 import * as Recovery from "./recovery"
 import { SessionTools } from "./tools"
 import { ToolBatch } from "./tool-batch"
+import * as TaskOrigin from "./task-origin"
 import { Goal } from "./goal"
 import { LLMEvent } from "@redcode-ai/llm"
 import { LoopRecoveryTracker, RECOVERY_PROMPTS } from "./text-loop-detection"
@@ -1661,6 +1662,9 @@ export const layer = Layer.effect(
       let step = recovery?.step ?? 0
       // 260801 Red Goal token 记账：runLoop 全程累计，收尾写回 goal.tokens_used
       let usageTokens = recovery?.tokens ?? 0
+      const dispatch = yield* TaskOrigin.Active
+      const taskOrigin = dispatch?.child === sessionID ? dispatch : undefined
+      const goalCreated = taskOrigin?.budget ? undefined : TaskOrigin.activeGoal(sessionID)
       let baby: BabyObserver
       const resumedUser = recovery?.user_id
       // 260710 Red 跨 step 文本重复检测（loop recovery）
@@ -2199,6 +2203,15 @@ export const layer = Layer.effect(
         // 语义「触发的 user」，接线只接 selectedChildID 链）
         yield* sessions.appendMessage(msg)
         Recovery.advance(ownership.recovery, msg.id, step, usageTokens)
+
+        const stopped = taskOrigin && TaskOrigin.blocked(taskOrigin)
+        if (stopped) {
+          msg.error = MessageV2.fromError(new Error(stopped), { providerID: msg.providerID })
+          msg.time.completed = Date.now()
+          yield* sessions.updateMessage(msg)
+          end = "model_error"
+          break
+        }
 
         const finalizeInterruptedAssistant = Effect.gen(function* () {
           if (msg.time.completed) return
@@ -3056,6 +3069,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           loopRecoveryPrompt = undefined
           // 260801 Red Goal token 记账：累计本步 tokens（无 goal 时无开销）
           usageTokens += handle.message.tokens?.total ?? 0
+          if (taskOrigin) TaskOrigin.charge(taskOrigin, handle.message.tokens?.total ?? 0)
           Recovery.advance(ownership.recovery, msg.id, step, usageTokens)
 
           if (handle.stoppedByToolFailure) {
@@ -3342,8 +3356,9 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
 
       if (!(yield* config.get()).compaction?.native?.enabled)
         yield* compaction.prune({ sessionID }).pipe(Effect.ignore, Effect.forkIn(scope))
-      // 260801 Red Goal token 记账：无 active goal 时 UPDATE no-op，零成本
-      yield* goal.addUsage({ sessionID, tokens: usageTokens }).pipe(Effect.ignore)
+      // The dispatch already charged each step to its original goal.
+      if (!taskOrigin?.budget && goalCreated !== undefined)
+        yield* goal.addUsage({ sessionID, tokens: usageTokens, created: goalCreated }).pipe(Effect.ignore)
       if (repair) yield* flushRepair((yield* lastAssistant(sessionID)).info.id)
       const final = yield* lastAssistant(sessionID)
       yield* slog.info("turn.exit", { reason: end, step })

@@ -10,6 +10,7 @@ export const CLIPBOARD_TEXT_BYTES = 64 * 1024
 export const CLIPBOARD_MIME = "application/x-redspace-clipboard"
 
 export type ClipboardSource = {
+  workspace?: string
   href: string
   title: string
   directory?: string

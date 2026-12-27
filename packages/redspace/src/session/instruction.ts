@@ -206,8 +206,15 @@ export const layer: Layer.Layer<
         .pipe(Effect.catch(() => Effect.succeed([] as string[])))
     })
 
-    const read = Effect.fnUntraced(function* (filepath: string) {
-      return yield* fs.readFileString(filepath).pipe(Effect.catch(() => Effect.succeed("")))
+    const read = Effect.fnUntraced(function* (filepath: string, required = false) {
+      return yield* fs.readFileString(filepath).pipe(
+        Effect.timeout("30 seconds"),
+        Effect.catch((error) => {
+          if (required) return Effect.die(new Error("Cannot read project instructions: " + filepath, { cause: error }))
+          Log.Default.warn("Instruction source unavailable", { filepath })
+          return Effect.succeed("")
+        }),
+      )
     })
 
     // 261109 Karina RC-01 远程指令改成流式读取。原实现 res.arrayBuffer 先把整个响应体
@@ -290,7 +297,7 @@ export const layer: Layer.Layer<
     // 260929 Red 唯一的发现实现，两个投影：systemPaths() 只要路径集合（给 resolve 判重），
     // system() 要路径 + 保留优先级（超预算时决定丢谁）。原来是同一个函数只返回 Set，
     // 优先级无处安放；按路径字符串反推类别又脆又容易和发现逻辑漂移。
-    const discover = Effect.fnUntraced(function* (partner?: string) {
+    const discoverSources = Effect.fnUntraced(function* (partner?: string) {
       const config = yield* cfg.get()
       const ctx = yield* InstanceState.context
       const root = projectRoot(ctx)
@@ -324,7 +331,7 @@ export const layer: Layer.Layer<
         for (const file of instructionFiles) {
           const matches = yield* fs
             .findUp(file, ctx.directory, ctx.worktree)
-            .pipe(Effect.catch(() => Effect.succeed([])))
+            .pipe(Effect.orDie)
           if (matches.length > 0) {
             matches.forEach((item) => add(item, "agents"))
             break
@@ -376,6 +383,11 @@ export const layer: Layer.Layer<
       return found
     })
 
+    const discover = (partner?: string) => discoverSources(partner).pipe(
+      Effect.timeout("30 seconds"),
+      Effect.catch(() => Effect.die(new Error("Instruction discovery timed out"))),
+    )
+
     const systemPaths = Effect.fn("Instruction.systemPaths")(function* () {
       const root = projectRoot(yield* InstanceState.context)
       const found = yield* discover(WorkspacePartner.marked(root) ? path.join(root, WorkspacePartner.brief) : undefined)
@@ -404,8 +416,10 @@ export const layer: Layer.Layer<
       )
 
       const files = yield* Effect.forEach(
-        discovered.map((item) => item.path),
-        (file) => partner && file === source ? Effect.succeed(WorkspacePartner.opening(partner)) : read(file),
+        discovered,
+        (item) => partner && item.path === source
+          ? Effect.succeed(WorkspacePartner.opening(partner))
+          : read(item.path, item.kind === "agents"),
         { concurrency: 8 },
       )
       const remote = yield* Effect.forEach(urls, fetch, { concurrency: 4 })
@@ -608,7 +622,7 @@ export const layer: Layer.Layer<
           continue
         }
 
-        const content = yield* read(found)
+        const content = yield* read(found, true)
         if (content && bytes(content) > maxSourceBytes) {
           Log.Default.warn(
             `Nearby instruction skipped, over instruction_budget.max_source_bytes (${maxSourceBytes}): ${bytes(content)} bytes: ${found}`,

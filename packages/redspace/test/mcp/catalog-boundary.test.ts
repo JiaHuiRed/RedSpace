@@ -37,3 +37,20 @@ for (const action of ["drain", "close", "abort", "error"]) {
     input.destroy()
   })
 }
+
+test("a blocked pipe gates its own frames and abort drops queued writes", async () => {
+  const signal = new AbortController()
+  const frames: string[] = []
+  const input = new Writable({ highWaterMark: 1, write(data) { frames.push(String(data)) } })
+  const other = new Writable({ write(data, _, done) { frames.push(String(data)); done() } })
+  const both = Promise.allSettled(["A", "B"].map((s) => writeFrame(input, s, signal.signal)))
+  await writeFrame(other, "C", signal.signal)
+  expect(frames).toEqual(["A", "C"])
+  expect(input.writableLength).toBe(1)
+  expect(input.listenerCount("drain")).toBe(1)
+  signal.abort()
+  expect((await both).map((x) => x.status)).toEqual(["rejected", "rejected"])
+  expect(input.listenerCount("drain")).toBe(0)
+  input.destroy()
+  other.destroy()
+})

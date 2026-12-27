@@ -1,3 +1,4 @@
+import { credentialLock } from "@/auth/lock"
 import { createKeyedLock } from "@/util/keyed-lock"
 import path from "path"
 import { serviceUse } from "@/effect/service-use"
@@ -37,7 +38,9 @@ const filepath = path.join(Global.Path.data, "mcp-auth.json")
 
 // Every server shares this one file. Serialize its read-modify-write section,
 // never the browser wait, discovery or token exchange.
-const mutate = createKeyedLock<string>().withLock(filepath)
+const local = createKeyedLock<string>().withLock(filepath)
+const disk = credentialLock(filepath)
+const mutate = <A, E, R>(effect: Effect.Effect<A, E, R>) => local(disk(effect))
 
 export interface Interface {
   readonly all: () => Effect.Effect<Record<string, Entry>>
@@ -86,16 +89,26 @@ export const layer = Layer.effect(
       return entry
     })
 
+    const stored = Effect.fn("McpAuth.stored")(function* () {
+      const raw = yield* fs.readFileStringSafe(filepath).pipe(Effect.orDie)
+      if (raw === undefined) return {} as AuthData
+      const data = yield* Effect.try(() => decodeAuthData(JSON.parse(raw))).pipe(Effect.orDie)
+      if (Option.isNone(data)) return yield* Effect.die(new Error("Invalid MCP credential file"))
+      return data.value as AuthData
+    })
+
     const set = Effect.fn("McpAuth.set")(function* (mcpName: string, entry: Entry, serverUrl?: string) {
-      const data = yield* all()
-      if (serverUrl) entry.serverUrl = serverUrl
-      yield* fs.writeJson(filepath, { ...data, [mcpName]: entry }, 0o600).pipe(Effect.orDie)
+      const data = yield* stored()
+      const next = serverUrl ? { ...entry, serverUrl } : entry
+      yield* fs.writeFileStringAtomic(filepath, JSON.stringify({ ...data, [mcpName]: next }, null, 2), 0o600)
+        .pipe(Effect.orDie, Effect.uninterruptible)
     })
 
     const remove = Effect.fn("McpAuth.remove")(function* (mcpName: string) {
-      const data = yield* all()
+      const data = yield* stored()
       delete data[mcpName]
-      yield* fs.writeJson(filepath, data, 0o600).pipe(Effect.orDie)
+      yield* fs.writeFileStringAtomic(filepath, JSON.stringify(data, null, 2), 0o600)
+        .pipe(Effect.orDie, Effect.uninterruptible)
     })
 
     const finishAttempt = Effect.fn("McpAuth.finishAttempt")(function* (name: string, url: string, state: string) {

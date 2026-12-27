@@ -150,7 +150,21 @@ export class LocalStdioClientTransport implements Transport {
   }
 }
 
-export async function writeFrame(stream: Writable, frame: string, signal: AbortSignal) {
+// Waiting for drain must gate subsequent writes to the *same* pipe only.
+const pending = new WeakMap<Writable, Promise<void>>()
+export function writeFrame(stream: Writable, frame: string, signal: AbortSignal) {
+  const previous = pending.get(stream)
+  const send = () => sendFrame(stream, frame, signal)
+  const current = previous ? previous.then(send) : send()
+  pending.set(stream, current)
+  const clear = () => {
+    if (pending.get(stream) === current) pending.delete(stream)
+  }
+  current.then(clear, clear)
+  return current
+}
+
+async function sendFrame(stream: Writable, frame: string, signal: AbortSignal) {
   const closed = () => !stream.writable || stream.destroyed || stream.writableEnded || signal.aborted
   if (closed()) throw new Error("MCP input closed")
   if (stream.write(frame)) return

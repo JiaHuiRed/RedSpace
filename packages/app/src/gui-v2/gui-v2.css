@@ -1015,3 +1015,21 @@ body {
     opacity: 0;
   }
 }
+
+.gui-v2-trail { display: flex; flex-shrink: 0; -webkit-app-region: no-drag; }
+.gui-v2-trail button {
+  display: grid;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 28px;
+  border: none;
+  border-radius: var(--v2-radius-control);
+  background: transparent;
+  color: inherit;
+}
+.gui-v2-trail button:disabled { opacity: .36; }
+.gui-v2-trail button:enabled:is(:hover, :focus-visible) { background: var(--v2-overlay-simple-overlay-hover); }
+@media (max-width: 700px) {
+  .gui-v2-header-start:has(.gui-v2-trail) :is(.gui-v2-brand span, .gui-v2-header-context) { display: none; }
+  .gui-v2-trail button:disabled { display: none; }
+}

@@ -1,3 +1,4 @@
+import { ellipsize } from "../../util/columns"
 import { isUserTurn } from "@redcode-ai/core/util/message-turn"
 import {
   BoxRenderable,
@@ -182,25 +183,6 @@ function formatEditorContext(selection: EditorSelection) {
   })
 
   return `<system-reminder>${ranges.join("\n")} This may or may not be relevant to the current task.</system-reminder>\n`
-}
-
-// 261104 Red 标题行按**显示宽度**截断：Bun.stringWidth 认双宽 CJK/emoji，
-// String.length 会把双宽中文当成一列，低估路径占宽后就会撑爆一行。
-// prefix = 保留开头（项目名），suffix = 保留结尾（工作区路径的末段信息量更大）。
-function ellipsize(text: string, width: number, keep: "prefix" | "suffix") {
-  if (width <= 0) return ""
-  if (Bun.stringWidth(text) <= width) return text
-  const chars = Array.from(text)
-  const ordered = keep === "suffix" ? chars.reverse() : chars
-  const kept: string[] = []
-  let used = 0
-  for (const char of ordered) {
-    const next = Bun.stringWidth(char)
-    if (used + next > width - 1) break // 省略号占 1 列
-    used += next
-    kept.push(char)
-  }
-  return keep === "suffix" ? `…${kept.reverse().join("")}` : `${kept.join("")}…`
 }
 
 // 261104 Red 标题行排版：竖线 1 列 + 间隙 1 列 + 项目名 + 间隙 1 列 + 路径，右侧分支前留 2 列。

@@ -8,6 +8,8 @@ import { ShellJobs } from "@/shell/jobs"
 import { TaskDependencies, TaskOwner } from "./task-dependencies"
 import { Bus } from "@/bus"
 import { Plugin } from "@/plugin"
+import * as TaskOrigin from "@/session/task-origin"
+import { Goal } from "@/session/goal"
 import { Session } from "@/session/session"
 import { SessionID, MessageID } from "../session/schema"
 import { ModelID, ProviderID } from "../provider/schema"
@@ -710,6 +712,10 @@ export const TaskTool = Tool.define(
         return yield* Effect.fail(new Error("Explore task packet is invalid and was not started"))
       }
 
+      const msg = yield* MessageV2.get({ sessionID: ctx.sessionID, messageID: ctx.messageID }).pipe(Effect.orDie)
+      if (msg.info.role !== "assistant") return yield* Effect.fail(new Error("Not an assistant message"))
+      const origin = TaskOrigin.capture(parent.id, msg.info.parentID,
+        cfg.experimental?.goal_token_budget ?? Goal.DEFAULT_TOKEN_BUDGET, yield* TaskOrigin.Active)
       if (!ctx.extra?.bypassAgentCheck) {
         yield* ctx.ask({
           permission: id,
@@ -723,6 +729,11 @@ export const TaskTool = Tool.define(
       }
 
       const currentParent = yield* sessions.get(ctx.sessionID)
+      if (currentParent.projectID !== parent.projectID || currentParent.workspaceID !== parent.workspaceID ||
+          currentParent.directory !== parent.directory)
+        return yield* Effect.fail(new Error("Task workspace changed while awaiting permission"))
+      const blocked = TaskOrigin.blocked(origin)
+      if (blocked) return yield* Effect.fail(new Error(blocked))
       const permission = [
         ...deriveSubagentSessionPermission({
           parentSessionPermission: currentParent.permission ?? [],
@@ -758,7 +769,8 @@ export const TaskTool = Tool.define(
         const child = yield* sessions
           .get(SessionID.make(params.task_id))
           .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(undefined)))
-        if (child?.parentID !== ctx.sessionID || child.projectID !== currentParent.projectID)
+        if (child?.parentID !== ctx.sessionID || child.projectID !== currentParent.projectID ||
+          child.workspaceID !== currentParent.workspaceID)
           return yield* Effect.fail(new Error("task_id does not identify a task owned by this session"))
 
         // 261120 Red 会话 agent 会随引导消息切换。优先用原派发消息的 agent，
@@ -888,9 +900,6 @@ export const TaskTool = Tool.define(
         )
         .pipe(Effect.catch(() => Effect.void))
 
-      const msg = yield* MessageV2.get({ sessionID: ctx.sessionID, messageID: ctx.messageID }).pipe(Effect.orDie)
-      if (msg.info.role !== "assistant") return yield* Effect.fail(new Error("Not an assistant message"))
-
       const previous =
         params.task_id && next.name === "execute" ? yield* resumedTaskModel(nextSession, sessions) : undefined
       const selected = choice ?? previous
@@ -905,6 +914,7 @@ export const TaskTool = Tool.define(
         dispatch: {
           parentMessageID: ctx.messageID,
           parentTurnID: msg.info.parentID,
+          ...origin,
           projectID: parent.projectID,
           workspaceID: parent.workspaceID,
           isolation: isolated ? "worktree" : "shared",
@@ -940,6 +950,8 @@ export const TaskTool = Tool.define(
         // 260909 Red 请求级 stall guard 已在 session/llm.ts：它区分首响应、流静默与本地工具执行。
         // task 层不能再按整个子代理寿命计时，否则长任务会在正常推进时被误杀。
         // 决策：docs/notes/implemented/bug-fix/2026-09-09-subagent-request-watchdog.md
+        const reason = TaskOrigin.blocked(origin)
+        if (reason) return yield* Effect.fail(new Error(reason))
         const parts = yield* ops.resolvePromptParts(params.prompt)
         const runWithModel = (
           useModel: { modelID: ModelID; providerID: ProviderID },
@@ -980,7 +992,10 @@ export const TaskTool = Tool.define(
               }),
             },
             ops.prompt(prompt),
-          ).pipe(Effect.provideService(TaskOwner, runInBackground ? new TaskDependencies(nextSession.id) : undefined))
+          ).pipe(
+            Effect.provideService(TaskOwner, runInBackground ? new TaskDependencies(nextSession.id) : undefined),
+            Effect.provideService(TaskOrigin.Active, { ...origin, child: nextSession.id }),
+          )
         }
 
         const promptID = MessageID.ascending()

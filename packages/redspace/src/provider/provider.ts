@@ -1747,6 +1747,7 @@ export const layer = Layer.effect(
     // lazily after a login change, even if it happened during initialization.
     // Invalidate by identity so concurrent readers share the replacement.
     const currentState = Effect.gen(function* () {
+      if (auth.sync) yield* auth.sync().pipe(Effect.orDie)
       for (let attempt = 0; attempt < 3; attempt++) {
         const cached = yield* InstanceState.get(state)
         if (cached.login === loginVersion()) return cached

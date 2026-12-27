@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs"
+import { lstatSync, realpathSync } from "node:fs"
 import path from "node:path"
 import { Effect } from "effect"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
@@ -22,19 +22,32 @@ function canonical(file: string): string {
   }
 }
 
+function lockKeys<A, E, R>(keys: string[], effect: Effect.Effect<A, E, R>) {
+  let result = effect
+  for (const key of [...new Set(keys)].sort().reverse()) result = locks.withLock(key)(result)
+  return result
+}
+
+// Take every pathname first, then every hard-link identity, in a stable order.
+// Opposite-order patches must never wait on each other's second file.
+export function withFileLocks<A, E, R>(files: string[], effect: Effect.Effect<A, E, R>) {
+  const paths = files.map((file) => canonical(AppFileSystem.resolve(file)))
+  const keys = process.platform === "win32" ? paths.map((key) => key.toLowerCase()) : paths
+  return lockKeys(keys, Effect.suspend(() => {
+    const ids = paths.map(identity).filter((id) => id !== undefined)
+    return lockKeys(ids.map((id) => "file:" + id), effect)
+  }))
+}
+
 export function withFileLock<A, E, R>(filePath: string, effect: Effect.Effect<A, E, R>) {
-  const key = canonical(AppFileSystem.resolve(filePath))
-  // Path protects creation/replacement; the second namespace also serializes hard-link aliases.
-  return locks.withLock(process.platform === "win32" ? key.toLowerCase() : key)(
-    Effect.suspend(() => {
-      const id = identity(key)
-      return id ? locks.withLock("file:" + id)(effect) : effect
-    }),
-  )
+  return withFileLocks([filePath], effect)
 }
 
 export function fileVersion(file: string) {
-  return JSON.stringify([canonical(file), identity(path.dirname(file)), identity(file)])
+  const link = lstatSync(file, { bigint: true, throwIfNoEntry: false })
+  const target = identity(file)
+  if (link?.isSymbolicLink() && !target) throw new Error("Cannot write through an unresolved symbolic link.")
+  return JSON.stringify([canonical(file), identity(path.dirname(file)), target, link?.ino.toString()])
 }
 
 export const verifyFile = Effect.fn("FileLock.verifyFile")(function* (

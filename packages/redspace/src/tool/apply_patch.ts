@@ -16,6 +16,8 @@ import { File } from "../file"
 import { Format } from "../format"
 import * as Bom from "@/util/bom"
 import { FileTime } from "@/file/time"
+import { identity } from "@/session/recovery-proof"
+import { fileVersion, verifyFile, withFileLocks } from "./file-lock"
 import { save } from "@/session/partner-guard"
 
 export const Parameters = Schema.Struct({
@@ -74,9 +76,12 @@ export const ApplyPatchTool = Tool.define(
       }> = []
 
       let totalDiff = ""
+      const inputs = new Map<string, { version: string; source?: Bom.Decoded }>()
+
 
       for (const hunk of hunks) {
         const filePath = path.resolve(instance.directory, hunk.path)
+        const version = fileVersion(filePath)
         yield* assertExternalDirectoryEffect(ctx, filePath, { write: true })
 
         switch (hunk.type) {
@@ -88,6 +93,7 @@ export const ApplyPatchTool = Tool.define(
             const exists = yield* afs.existsSafe(filePath)
             if (exists) yield* FileTime.assert(ctx.sessionID, filePath)
             const source = exists ? yield* Bom.readFile(afs, filePath) : undefined
+            inputs.set(filePath, { version, source })
             const changed = source && Bom.detectEncodingChange(source.encoding)
             if (changed) return yield* Effect.fail(new Error(`apply_patch verification failed: ${filePath} ${changed}`))
             const oldContent = source?.text ?? ""
@@ -133,6 +139,7 @@ export const ApplyPatchTool = Tool.define(
             // 时这类拒绝占 apply_patch 失败的 29–41%。delete 分支保留断言——整文件移除
             // 没有上下文可校验，删错版本不可逆。
             const source = yield* Bom.readFile(afs, filePath)
+            inputs.set(filePath, { version, source })
             // 260730 Karina 非 UTF-8 的原文不写回：下面只会写 UTF-8，写了就等于悄悄转编码
             const changed = Bom.detectEncodingChange(source.encoding)
             if (changed) return yield* Effect.fail(new Error(`apply_patch verification failed: ${filePath} ${changed}`))
@@ -163,7 +170,15 @@ export const ApplyPatchTool = Tool.define(
             }
 
             const movePath = hunk.move_path ? path.resolve(instance.directory, hunk.move_path) : undefined
-            yield* assertExternalDirectoryEffect(ctx, movePath, { write: true })
+            if (movePath) {
+              const destination = fileVersion(movePath)
+              const original = identity(filePath)
+              if (original !== undefined && original === identity(movePath))
+                return yield* Effect.fail(new Error("Move source and destination refer to the same file."))
+              yield* assertExternalDirectoryEffect(ctx, movePath, { write: true })
+              const target = (yield* afs.existsSafe(movePath)) ? yield* Bom.readFile(afs, movePath) : undefined
+              inputs.set(movePath, { version: destination, source: target })
+            }
 
             fileChanges.push({
               filePath,
@@ -193,6 +208,7 @@ export const ApplyPatchTool = Tool.define(
                 ),
               ),
             )
+            inputs.set(filePath, { version, source })
             const contentToDelete = source.text
             const deleteDiff = trimDiff(createTwoFilesPatch(filePath, filePath, contentToDelete, ""))
 
@@ -227,7 +243,7 @@ export const ApplyPatchTool = Tool.define(
       }))
 
       // Check permissions if needed
-      const relativePaths = fileChanges.map((c) => path.relative(instance.worktree, c.filePath).replaceAll("\\", "/"))
+      const relativePaths = [...inputs.keys()].map((file) => path.relative(instance.worktree, file).replaceAll("\\", "/"))
       yield* ctx.ask({
         permission: "edit",
         patterns: relativePaths,
@@ -253,45 +269,52 @@ export const ApplyPatchTool = Tool.define(
         })
       }
 
-      // Preflight the whole patch before writing even unrelated files.
-      const { saved, notice } = yield* save(ctx, fileChanges)
-      const updates: Array<{ file: string; event: "add" | "change" | "unlink" }> = []
+      // Recheck every source and destination before the first side effect,
+      // including writes managed by the partner guard. Never hold locks over a prompt.
+      const { updates, notice } = yield* withFileLocks([...inputs.keys()], Effect.gen(function* () {
+        for (const [file, input] of inputs) {
+          yield* verifyFile(afs, file, input.version, input.source, ctx.abort)
+        }
+        const { saved, notice } = yield* save(ctx, fileChanges)
+        const updates: Array<{ file: string; event: "add" | "change" | "unlink" }> = []
 
-      for (const change of fileChanges) {
-        const edited = change.type === "delete" ? undefined : (change.movePath ?? change.filePath)
-        const managed = saved.has(change.filePath) || (!!change.movePath && saved.has(change.movePath))
-        switch (change.type) {
-          case "add":
-          case "update":
-            if (!managed) yield* afs.writeWithDirs(change.filePath, change.newContent)
-            updates.push({ file: change.filePath, event: change.type === "add" ? "add" : "change" })
-            break
+        for (const change of fileChanges) {
+          const edited = change.type === "delete" ? undefined : (change.movePath ?? change.filePath)
+          const managed = saved.has(change.filePath) || (!!change.movePath && saved.has(change.movePath))
+          switch (change.type) {
+            case "add":
+            case "update":
+              if (!managed) yield* afs.writeWithDirs(change.filePath, change.newContent)
+              updates.push({ file: change.filePath, event: change.type === "add" ? "add" : "change" })
+              break
 
-          case "move":
-            if (change.movePath) {
-              if (!managed) {
-                yield* afs.writeWithDirs(change.movePath, change.newContent)
-                yield* afs.remove(change.filePath)
+            case "move":
+              if (change.movePath) {
+                if (!managed) {
+                  yield* afs.writeWithDirs(change.movePath, change.newContent)
+                  yield* afs.remove(change.filePath)
+                }
+                updates.push({ file: change.filePath, event: "unlink" })
+                updates.push({ file: change.movePath, event: "add" })
               }
+              break
+
+            case "delete":
+              if (!managed) yield* afs.remove(change.filePath)
               updates.push({ file: change.filePath, event: "unlink" })
-              updates.push({ file: change.movePath, event: "add" })
-            }
-            break
-
-          case "delete":
-            if (!managed) yield* afs.remove(change.filePath)
-            updates.push({ file: change.filePath, event: "unlink" })
-            break
-        }
-
-        if (edited) {
-          if (!managed && (yield* format.file(edited))) {
-            yield* Bom.syncFile(afs, edited, change.bom)
+              break
           }
-          yield* FileTime.record(ctx.sessionID, edited)
-          yield* bus.publish(File.Event.Edited, { file: edited })
+
+          if (edited) {
+            if (!managed && (yield* format.file(edited))) {
+              yield* Bom.syncFile(afs, edited, change.bom)
+            }
+            yield* FileTime.record(ctx.sessionID, edited)
+            yield* bus.publish(File.Event.Edited, { file: edited })
+          }
         }
-      }
+        return { updates, notice }
+      }))
 
       // Publish file change events
       for (const update of updates) {

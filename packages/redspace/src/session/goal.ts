@@ -3,7 +3,7 @@ import { Bus } from "@/bus"
 import { SessionID } from "./schema"
 import { Effect, Layer, Context, Schema } from "effect"
 import { NonNegativeInt } from "@redcode-ai/core/schema"
-import { eq, sql } from "drizzle-orm"
+import { and, eq, sql } from "drizzle-orm"
 import { Database } from "@/storage/db"
 import { GoalTable } from "./session.sql"
 
@@ -45,7 +45,7 @@ export interface Interface {
   readonly clear: (sessionID: SessionID) => Effect.Effect<void>
   readonly done: (sessionID: SessionID) => Effect.Effect<void>
   readonly mark: (sessionID: SessionID, status: Exclude<Status, "active" | "done" | "cleared">) => Effect.Effect<void>
-  readonly addUsage: (input: { sessionID: SessionID; tokens: number }) => Effect.Effect<void>
+  readonly addUsage: (input: { sessionID: SessionID; tokens: number; created?: number }) => Effect.Effect<void>
   readonly tick: (sessionID: SessionID) => Effect.Effect<void>
 }
 
@@ -79,10 +79,13 @@ export const layer = Layer.effect(
       if (!text) return
       yield* Effect.sync(() =>
         Database.transaction((db) => {
+          const previous = db.select({ created: GoalTable.time_created }).from(GoalTable)
+            .where(eq(GoalTable.session_id, input.sessionID)).get()
           db.delete(GoalTable).where(eq(GoalTable.session_id, input.sessionID)).run()
           db.insert(GoalTable)
             .values({
               session_id: input.sessionID,
+              time_created: Math.max(Date.now(), (previous?.created ?? 0) + 1),
               text,
               status: "active",
               tokens_used: 0,
@@ -124,14 +127,15 @@ export const layer = Layer.effect(
       yield* publish(sessionID)
     })
 
-    const addUsage = Effect.fn("Goal.addUsage")(function* (input: { sessionID: SessionID; tokens: number }) {
+    const addUsage = Effect.fn("Goal.addUsage")(function* (input: { sessionID: SessionID; tokens: number; created?: number }) {
       if (!Number.isFinite(input.tokens) || input.tokens <= 0) return
       yield* Effect.sync(() =>
         Database.use((db) =>
           db
             .update(GoalTable)
             .set({ tokens_used: sql`${GoalTable.tokens_used} + ${Math.round(input.tokens)}` })
-            .where(eq(GoalTable.session_id, input.sessionID))
+            .where(and(eq(GoalTable.session_id, input.sessionID),
+              input.created === undefined ? undefined : eq(GoalTable.time_created, input.created)))
             .run(),
         ),
       )

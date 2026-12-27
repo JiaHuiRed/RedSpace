@@ -1,3 +1,4 @@
+import { identityChanged } from "./account-change"
 import type { OpencodeClient, ProviderAuthAuthorization, ProviderAuthMethod } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { ProviderIcon } from "@redcode-ai/ui/provider-icon"
@@ -269,6 +270,7 @@ export function ProviderConnectOverlay(props: {
     try {
       const result = await props.client.provider.oauth.callback(input)
       if (result.error) return { ok: false, error: result.error }
+      identityChanged()
       return { ok: true }
     } catch (error) {
       return { ok: false, error }
@@ -377,6 +379,7 @@ export function ProviderConnectOverlay(props: {
         },
         { throwOnError: true },
       )
+      identityChanged()
       if (!alive || current !== flow) return
       await complete()
     } catch (cause) {

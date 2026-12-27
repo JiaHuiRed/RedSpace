@@ -366,6 +366,7 @@ test("switching to the session requests only its snapshot summary; a late worktr
 
 test("latest edits load their own summary and patch, ignore a late session list and refresh on tool completion", async () => {
   const watched = watchedWorkspace()
+  const workspace = "wrk_review"
   const stale = Promise.withResolvers<Response>()
   const requests: URL[] = []
   let version = 1
@@ -379,7 +380,7 @@ test("latest edits load their own summary and patch, ignore a late session list 
     return Response.json([url.searchParams.has("file") ? { ...item, patch: `@@ -1 +1 @@\n-old\n+turn ${version}` } : item])
   })
   cleanups.push(render(() => (
-    <TestPanel kind="changes" client={client} directory={directory} sessionID="ses_one" eventSource={watched.source} />
+    <TestPanel kind="changes" client={client} directory={directory} workspace={workspace} sessionID="ses_one" eventSource={watched.source} />
   ), document.body))
   toggle().click()
   await waitFor(() => !!row("project-panel-change", "unrelated.ts"))
@@ -395,9 +396,9 @@ test("latest edits load their own summary and patch, ignore a late session list 
   const patch = () => document.querySelector('[data-slot="diff"]')?.textContent ?? ""
   await waitFor(() => patch().includes("turn 1"))
   expect(requests.map((url) => Object.fromEntries(url.searchParams))).toEqual([
-    { directory, patch: "false" },
-    { directory, scope: "latest", patch: "false" },
-    { directory, scope: "latest", file: "shared.ts" },
+    { directory, workspace, patch: "false" },
+    { directory, workspace, scope: "latest", patch: "false" },
+    { directory, workspace, scope: "latest", file: "shared.ts" },
   ])
   version++
   watched.push({
@@ -1345,4 +1346,33 @@ test("an identical reread preserves the source comment range but a changed file 
   watched.push({ id: "edited", type: "file.edited", properties: { file: "a.ts" } })
   await waitFor(() => document.querySelector('[data-slot="file-text"]')?.textContent?.includes("changed") === true)
   expect(editor()).toBeNull()
+})
+
+test("switching environments at one directory aborts old file reads and never retries locally", async () => {
+  const [workspace, setWorkspace] = createSignal("wrk_a")
+  const seen: string[] = []
+  const old = Promise.withResolvers<Response>()
+  const client = clientFor((request) => {
+    const url = new URL(request.url)
+    const scope = url.searchParams.get("workspace")
+    seen.push(scope + url.pathname)
+    if (url.pathname === "/file") return Response.json([node("README.md", "README.md", "file")])
+    if (scope === "wrk_a") return old.promise
+    return Response.json({ type: "text", content: "B contents" })
+  })
+  cleanups.push(render(() => <TestPanel kind="files" client={client} directory={directory}
+    sessionID="ses_one" workspace={workspace()} />, document.body))
+  toggle().click()
+  const file = () => document.querySelector<HTMLButtonElement>('[data-action="project-panel-file"]')
+  await waitFor(() => !!file())
+  file()!.click()
+  await waitFor(() => seen.includes("wrk_a/file/content"))
+  setWorkspace("wrk_b")
+  await waitFor(() => seen.includes("wrk_b/file") && !!file())
+  file()!.click()
+  await waitFor(() => !!document.body.textContent?.includes("B contents"))
+  old.resolve(Response.json({ type: "text", content: "A contents" }))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(document.body.textContent).not.toContain("A contents")
+  expect(seen.some((request) => request.startsWith("null"))).toBe(false)
 })

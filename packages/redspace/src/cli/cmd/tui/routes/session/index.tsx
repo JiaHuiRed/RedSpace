@@ -1,3 +1,4 @@
+import { ellipsize } from "../../util/columns"
 import { subagentLabel } from "@redcode-ai/core/util/subagent-label"
 import { isUserTurn } from "@redcode-ai/core/util/message-turn"
 import { filetype } from "@tui/util/filetype"
@@ -94,7 +95,7 @@ import { PermissionPrompt } from "./permission"
 import { QuestionPrompt } from "./question"
 import { DialogExportOptions } from "../../ui/dialog-export-options"
 import * as Model from "../../util/model"
-import { copyAssistantText, formatTranscript, isVisibleTextPart } from "../../util/transcript"
+import { copyAssistantText, completeMessages, formatTranscript, isVisibleTextPart } from "../../util/transcript"
 import { quoteMessageText, quoteSnippet } from "../../util/quote"
 import { canCollapseProcess, canHideCompletedTool, collapseProcessRows, processSummary } from "../../util/result-view"
 import { UI } from "@/cli/ui.ts"
@@ -438,7 +439,7 @@ export function Session() {
 
   const pendingActions = (sessionID: string, messageID: string, text = queuedText(messageID)) => (
     <DialogSelect
-      title={`待发送：${Locale.truncate(text, 28)}`}
+      title={`待发送：${ellipsize(text, 28)}`}
       options={[
         {
           title: "继续等待",
@@ -499,7 +500,7 @@ export function Session() {
       <DialogSelect
         title="待发送消息"
         options={pending.map((message) => ({
-          title: Locale.truncate(queuedText(message.id) || "待发送消息", 28),
+          title: ellipsize(queuedText(message.id) || "待发送消息", 28),
           value: message.id,
           description: `#${message.id.slice(-8)} · 可送达、编辑或撤销`,
           onSelect: (ctx) => ctx.replace(() => pendingActions(sessionID, message.id)),
@@ -583,7 +584,7 @@ export function Session() {
   const exit = useExit()
 
   createEffect(() => {
-    const title = Locale.truncate(session()?.title ?? "", 50)
+    const title = ellipsize(session()?.title ?? "", 50)
     const pad = (text: string) => text.padEnd(10, " ")
     const weak = (text: string) => UI.Style.TEXT_DIM + pad(text) + UI.Style.TEXT_NORMAL
     const logo = UI.logo("  ").split(/\r?\n/)
@@ -1496,11 +1497,11 @@ export function Session() {
           // 静默截断（150 条只导 100 条）。服务端 limit:0 表示全量（handlers/session.ts
           // messages），失败则抛错走 catch，不给用户一份看起来完整的残缺记录。
           const full = await sdk.client.session.messages(
-            { sessionID: sessionData.id, limit: 0 },
+            { sessionID: sessionData.id, limit: 0, attachments: "reference" },
             { throwOnError: true },
           )
-          const sessionMessages = full.data ?? []
-          const transcript = formatTranscript(sessionData, sessionMessages as Parameters<typeof formatTranscript>[1], {
+          const sessionMessages = completeMessages(sessionData.id, full.data, full.response?.headers)
+          const transcript = formatTranscript(sessionData, sessionMessages, {
             thinking: show思考中(),
             toolDetails: showDetails(),
             assistantMetadata: showAssistantMetadata(),
@@ -1528,10 +1529,10 @@ export function Session() {
           if (!sessionData) return
           // 261108 Red 审计 RC-P2-01：同 /copy，导出必须取全量而不是 100 条窗口。
           const full = await sdk.client.session.messages(
-            { sessionID: sessionData.id, limit: 0 },
+            { sessionID: sessionData.id, limit: 0, attachments: "reference" },
             { throwOnError: true },
           )
-          const sessionMessages = full.data ?? []
+          const sessionMessages = completeMessages(sessionData.id, full.data, full.response?.headers)
 
           const defaultFilename = `session-${sessionData.id}.md`
 
@@ -1546,7 +1547,8 @@ export function Session() {
 
           if (options === null) return
 
-          const transcript = formatTranscript(sessionData, sessionMessages as Parameters<typeof formatTranscript>[1], {
+          const transcript = formatTranscript(sessionData, sessionMessages, {
+            includeScope: true,
             thinking: options.thinking,
             toolDetails: options.toolDetails,
             assistantMetadata: options.assistantMetadata,
@@ -1570,7 +1572,7 @@ export function Session() {
               await Filesystem.write(filepath, result)
             }
 
-            toast.show({ message: `Session exported to ${filename}`, variant: "success" })
+            toast.show({ message: `已导出 ${sessionMessages.length} 条消息到 ${filename}`, variant: "success" })
           }
         } catch {
           toast.show({ message: "导出会话失败", variant: "error" })
