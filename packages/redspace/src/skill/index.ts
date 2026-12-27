@@ -133,6 +133,16 @@ const read = Effect.fnUntraced(function* (match: string, bus: Bus.Interface) {
   }
 })
 
+export function boundedScan<E>(scan: Effect.Effect<string[], E>, root: string, timeoutMs = 30_000) {
+  return scan.pipe(Effect.timeoutOrElse({
+    duration: timeoutMs,
+    orElse: () => {
+      log.warn("skill directory scan timed out", { dir: root })
+      return Effect.succeed([] as string[])
+    },
+  }))
+}
+
 const scan = Effect.fnUntraced(function* (
   state: ScanState,
   root: string,
@@ -150,6 +160,7 @@ const scan = Effect.fnUntraced(function* (
       }),
     catch: (error) => error,
   }).pipe(
+    (search) => boundedScan(search, root),
     Effect.catch((error) => {
       if (!opts?.scope) return Effect.die(error)
       log.error(`failed to scan ${opts.scope} skills`, { dir: root, error })
@@ -216,7 +227,13 @@ const discoverSkills = Effect.fnUntraced(function* (
   }
 
   for (const url of cfg.skills?.urls ?? []) {
-    const pulledDirs = yield* discovery.pull(url)
+    const pulledDirs = yield* discovery.pull(url).pipe(
+      Effect.timeout("30 seconds"),
+      Effect.catch(() => {
+        log.warn("skill download timed out")
+        return Effect.succeed([] as string[])
+      }),
+    )
     for (const dir of pulledDirs) {
       yield* scan(state, dir, SKILL_PATTERN)
     }
@@ -248,7 +265,13 @@ const discoverSkills = Effect.fnUntraced(function* (
 
 const loadSkills = Effect.fnUntraced(function* (state: State, discovered: DiscoveryState, bus: Bus.Interface) {
   const started = performance.now()
-  const parsed = yield* Effect.forEach(discovered.matches, (match) => read(match, bus), {
+  const parsed = yield* Effect.forEach(discovered.matches, (match) => read(match, bus).pipe(
+    Effect.timeout("30 seconds"),
+    Effect.catch(() => {
+      log.warn("skill read timed out", { match })
+      return Effect.succeed(undefined)
+    }),
+  ), {
     concurrency: 8,
   })
 

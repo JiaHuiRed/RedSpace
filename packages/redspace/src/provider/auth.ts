@@ -185,6 +185,7 @@ export const layer: Layer.Layer<Service, never, Auth.Service | Plugin.Service> =
         }
       }
 
+      yield* auth.get(input.providerID).pipe(Effect.orDie)
       // Reserve the slot before opening the browser. An older authorize()
       // may finish after a newer one, even for the same method.
       const attempt: Attempt = { method: input.method, revision: authRevision(input.providerID) }

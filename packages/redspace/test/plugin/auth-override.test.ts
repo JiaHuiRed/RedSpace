@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect } from "bun:test"
 import path from "path"
 import { pathToFileURL } from "url"
 import { Effect, Fiber, Layer } from "effect"
@@ -108,6 +108,7 @@ describe("plugin.auth-override", () => {
             "export default {",
             '  id: "demo.custom-copilot-auth",',
             "  server: async () => ({",
+            '    config: async (cfg) => { if (cfg.username === "leaked") throw new Error("shared") },',
             "    auth: {",
             '      provider: "github-copilot",',
             "      methods: [",
@@ -123,7 +124,15 @@ describe("plugin.auth-override", () => {
 
         const plain = yield* tmpdirScoped({ git: true })
         const plugin = pathToFileURL(path.join(pluginDir, "custom-copilot-auth.ts")).href
-        const methods = yield* ProviderAuth.use.methods().pipe(Effect.provide(layer(tmp.directory, [plugin])))
+        const broken = path.join(pluginDir, "failed.ts")
+        yield* fs.writeWithDirs(broken, `export default async () => ({
+          config: async (cfg) => { cfg.username = "leaked"; throw new Error("failed config") },
+          auth: { provider: "broken", methods: [{ type: "api", label: "unavailable" }] }
+        })`)
+        const methods = yield* ProviderAuth.use.methods().pipe(
+          Effect.provide(layer(tmp.directory, [pathToFileURL(broken).href, plugin])),
+        )
+        expect(methods[ProviderID.make("broken")]).toBeUndefined()
         const plainMethods = yield* ProviderAuth.use
           .methods()
           .pipe(Effect.provide(layer(plain, [])), provideInstance(plain))
@@ -137,19 +146,4 @@ describe("plugin.auth-override", () => {
     { git: true },
     30000,
   )
-})
-
-const file = path.join(import.meta.dir, "../../src/plugin/index.ts")
-
-describe("plugin.config-hook-error-isolation", () => {
-  test("config hooks are individually error-isolated in the layer factory", async () => {
-    const src = await Bun.file(file).text()
-
-    // Each hook's config call is wrapped in Effect.tryPromise with error logging + Effect.ignore
-    expect(src).toContain("plugin config hook failed")
-
-    const pattern =
-      /for\s*\(const hook of hooks\)\s*\{[\s\S]*?Effect\.tryPromise[\s\S]*?\.config\?\.\([\s\S]*?plugin config hook failed[\s\S]*?Effect\.ignore/
-    expect(pattern.test(src)).toBe(true)
-  })
 })

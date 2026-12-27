@@ -1,4 +1,5 @@
 import { Auth } from "@/auth"
+import { Plugin } from "@/plugin"
 import { Config } from "@/config/config"
 import { Provider } from "@/provider/provider"
 import { sameSuggestionProvider } from "@/session/composer-suggestion"
@@ -12,6 +13,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
   Effect.gen(function* () {
     const providerSvc = yield* Provider.Service
     const configSvc = yield* Config.Service
+    const plugins = yield* Plugin.Service
     const auth = yield* Auth.Service
 
     const get = Effect.fn("ConfigHttpApi.get")(function* () {
@@ -43,5 +45,6 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
     })
 
     return handlers.handle("get", get).handle("update", update).handle("providers", providers)
+      .handle("plugins", () => plugins.status?.() ?? Effect.succeed([]))
   }),
 )

@@ -1353,6 +1353,64 @@
         ]
       }
     },
+    "/config/plugins": {
+      "get": {
+        "tags": ["config"],
+        "operationId": "config.plugins",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Effective external plugins",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PluginStatus"
+                  },
+                  "description": "Effective external plugins"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          }
+        },
+        "description": "List resolved external server plugins, their origin, version and startup status without options.",
+        "summary": "Inspect effective plugins",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@redcode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.config.plugins({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/config/providers": {
       "get": {
         "tags": ["config"],
@@ -16225,6 +16283,9 @@
             "$ref": "#/components/schemas/EventSessionCompacted"
           },
           {
+            "$ref": "#/components/schemas/EventGoalUpdated"
+          },
+          {
             "$ref": "#/components/schemas/EventTodoUpdated"
           },
           {
@@ -16232,9 +16293,6 @@
           },
           {
             "$ref": "#/components/schemas/EventWorktreeFailed"
-          },
-          {
-            "$ref": "#/components/schemas/EventGoalUpdated"
           },
           {
             "$ref": "#/components/schemas/EventVcsBranchUpdated"
@@ -18155,31 +18213,6 @@
       "JSONSchema": {
         "type": "object"
       },
-      "Goal": {
-        "type": "object",
-        "properties": {
-          "text": {
-            "type": "string",
-            "description": "The pinned session goal"
-          },
-          "status": {
-            "type": "string",
-            "enum": ["active", "done", "cleared", "blocked", "budget_limited"]
-          },
-          "tokens_used": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "turn_count": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          }
-        },
-        "required": ["text", "status", "tokens_used", "turn_count"],
-        "additionalProperties": false
-      },
       "Todo": {
         "type": "object",
         "properties": {
@@ -18205,6 +18238,31 @@
           }
         },
         "required": ["content", "status", "priority"],
+        "additionalProperties": false
+      },
+      "Goal": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "The pinned session goal"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["active", "done", "cleared", "blocked", "budget_limited"]
+          },
+          "tokens_used": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "turn_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["text", "status", "tokens_used", "turn_count"],
         "additionalProperties": false
       },
       "QuestionRejected": {
@@ -21887,6 +21945,44 @@
         "required": ["consoleManagedProviders", "switchableOrgCount"],
         "additionalProperties": false
       },
+      "PluginStatus": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["global", "local"]
+          },
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["active", "failed", "disabled", "timed-out"]
+          },
+          "loadMs": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          }
+        },
+        "required": ["name", "scope", "status", "loadMs"],
+        "additionalProperties": false
+      },
       "FlightRecorderConfig": {
         "type": "object",
         "properties": {
@@ -23615,6 +23711,9 @@
                 "$ref": "#/components/schemas/EventSessionCompacted"
               },
               {
+                "$ref": "#/components/schemas/EventGoalUpdated"
+              },
+              {
                 "$ref": "#/components/schemas/EventTodoUpdated"
               },
               {
@@ -23622,9 +23721,6 @@
               },
               {
                 "$ref": "#/components/schemas/EventWorktreeFailed"
-              },
-              {
-                "$ref": "#/components/schemas/EventGoalUpdated"
               },
               {
                 "$ref": "#/components/schemas/EventVcsBranchUpdated"
@@ -30406,34 +30502,6 @@
         "required": ["id", "type", "properties"],
         "additionalProperties": false
       },
-      "EventGoalUpdated": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string",
-            "enum": ["goal.updated"]
-          },
-          "properties": {
-            "type": "object",
-            "properties": {
-              "sessionID": {
-                "type": "string",
-                "pattern": "^ses"
-              },
-              "goal": {
-                "$ref": "#/components/schemas/Goal"
-              }
-            },
-            "required": ["sessionID"],
-            "additionalProperties": false
-          }
-        },
-        "required": ["id", "type", "properties"],
-        "additionalProperties": false
-      },
       "EventWorktreeFailed": {
         "type": "object",
         "properties": {
@@ -30510,6 +30578,34 @@
               }
             },
             "required": ["sessionID", "todos"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "type", "properties"],
+        "additionalProperties": false
+      },
+      "EventGoalUpdated": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["goal.updated"]
+          },
+          "properties": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "type": "string",
+                "pattern": "^ses"
+              },
+              "goal": {
+                "$ref": "#/components/schemas/Goal"
+              }
+            },
+            "required": ["sessionID"],
             "additionalProperties": false
           }
         },

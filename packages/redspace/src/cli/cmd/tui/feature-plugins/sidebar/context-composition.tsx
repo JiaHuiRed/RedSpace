@@ -1,3 +1,4 @@
+import { ellipsize } from "../../util/columns"
 import type { AssistantMessage, ContextSnapshot, Message } from "@redcode-ai/sdk/v2"
 import { compactTokens } from "@redcode-ai/core/util/session-format"
 import type { TuiPluginApi } from "@redcode-ai/plugin/tui"
@@ -29,16 +30,7 @@ export function snapshotGroups(snapshot: ContextSnapshot) {
 // 26 列：37 - 4 - 1 - 6，保证单行放得下。
 const LABEL_COLUMNS = 26
 export function fitLabel(label: string): string {
-  if (Bun.stringWidth(label) <= LABEL_COLUMNS) return label
-  let text = ""
-  let width = 0
-  for (const char of label) {
-    const next = Bun.stringWidth(char)
-    if (width + next > LABEL_COLUMNS - 1) break
-    text += char
-    width += next
-  }
-  return text + "…"
+  return ellipsize(label, LABEL_COLUMNS)
 }
 
 export function ContextComposition(props: {

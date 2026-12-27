@@ -75,10 +75,10 @@ export type Event =
   | EventQuestionReplied
   | EventQuestionRejected
   | EventSessionCompacted
+  | EventGoalUpdated
   | EventTodoUpdated
   | EventWorktreeReady
   | EventWorktreeFailed
-  | EventGoalUpdated
   | EventVcsBranchUpdated
   | EventWorkspaceReady
   | EventWorkspaceFailed
@@ -660,16 +660,6 @@ export type JsonSchema = {
   [key: string]: unknown
 }
 
-export type Goal = {
-  /**
-   * The pinned session goal
-   */
-  text: string
-  status: "active" | "done" | "cleared" | "blocked" | "budget_limited"
-  tokens_used: number
-  turn_count: number
-}
-
 export type Todo = {
   /**
    * Stable id for this item, e.g. '1' or '2.1'. Needed to nest sub-tasks under it via parent_id.
@@ -691,6 +681,16 @@ export type Todo = {
    * Priority level of the task: high, medium, low
    */
   priority: string
+}
+
+export type Goal = {
+  /**
+   * The pinned session goal
+   */
+  text: string
+  status: "active" | "done" | "cleared" | "blocked" | "budget_limited"
+  tokens_used: number
+  turn_count: number
 }
 
 export type QuestionRejected = {
@@ -1882,6 +1882,16 @@ export type ConsoleState = {
   switchableOrgCount: number
 }
 
+export type PluginStatus = {
+  name: string
+  scope: "global" | "local"
+  source?: string
+  target?: string
+  version?: string
+  status: "active" | "failed" | "disabled" | "timed-out"
+  loadMs: number | "Infinity" | "-Infinity" | "NaN"
+}
+
 export type FlightRecorderConfig = {
   /**
    * Maximum flight-recorder request rows kept per session (default: 128; maximum: 1000000). Older rows are removed in small batches.
@@ -2794,10 +2804,10 @@ export type GlobalEvent = {
     | EventQuestionReplied
     | EventQuestionRejected
     | EventSessionCompacted
+    | EventGoalUpdated
     | EventTodoUpdated
     | EventWorktreeReady
     | EventWorktreeFailed
-    | EventGoalUpdated
     | EventVcsBranchUpdated
     | EventWorkspaceReady
     | EventWorkspaceFailed
@@ -4932,15 +4942,6 @@ export type EventVcsBranchUpdated = {
   }
 }
 
-export type EventGoalUpdated = {
-  id: string
-  type: "goal.updated"
-  properties: {
-    sessionID: string
-    goal?: Goal
-  }
-}
-
 export type EventWorktreeFailed = {
   id: string
   type: "worktree.failed"
@@ -4964,6 +4965,15 @@ export type EventTodoUpdated = {
   properties: {
     sessionID: string
     todos: Array<Todo>
+  }
+}
+
+export type EventGoalUpdated = {
+  id: string
+  type: "goal.updated"
+  properties: {
+    sessionID: string
+    goal?: Goal
   }
 }
 
@@ -6332,6 +6342,34 @@ export type ConfigUpdateResponses = {
 }
 
 export type ConfigUpdateResponse = ConfigUpdateResponses[keyof ConfigUpdateResponses]
+
+export type ConfigPluginsData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/config/plugins"
+}
+
+export type ConfigPluginsErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type ConfigPluginsError = ConfigPluginsErrors[keyof ConfigPluginsErrors]
+
+export type ConfigPluginsResponses = {
+  /**
+   * Effective external plugins
+   */
+  200: Array<PluginStatus>
+}
+
+export type ConfigPluginsResponse = ConfigPluginsResponses[keyof ConfigPluginsResponses]
 
 export type ConfigProvidersData = {
   body?: never

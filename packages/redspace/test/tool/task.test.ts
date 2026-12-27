@@ -22,7 +22,8 @@ import { Ripgrep } from "@/file/ripgrep"
 import { Session } from "@/session/session"
 import { MessageV2 } from "../../src/session/message-v2"
 import { SessionTools } from "@/session/tools"
-import type { Goal } from "@/session/goal"
+import * as TaskOrigin from "@/session/task-origin"
+import { Goal } from "@/session/goal"
 import { MCP } from "@/mcp"
 import { Permission } from "@/permission"
 import { SessionPrompt } from "../../src/session/prompt"
@@ -164,6 +165,26 @@ const seed = Effect.fn("TaskToolTest.seed")(function* (title = "Pinned") {
   yield* session.updateMessage(assistant)
   return { chat, assistant }
 })
+
+it.instance("nested tasks keep the original goal and cannot debit a replacement goal", () =>
+  Effect.gen(function* () {
+    const { chat, assistant } = yield* seed()
+    const service = yield* Effect.provide(Goal.Service, Goal.defaultLayer)
+    yield* service.set({ sessionID: chat.id, text: "first" })
+    const first = TaskOrigin.capture(chat.id, assistant.parentID, 10)
+    const child = SessionID.make("ses_nested")
+    const nested = TaskOrigin.capture(child, MessageID.ascending(), 999, { ...first, child })
+    expect(nested).toEqual(first)
+    TaskOrigin.charge(nested, 6)
+    expect(TaskOrigin.blocked(first)).toBeUndefined()
+    TaskOrigin.charge(first, 4)
+    expect(TaskOrigin.blocked(nested)).toContain("exhausted")
+    yield* service.set({ sessionID: chat.id, text: "replacement" })
+    TaskOrigin.charge(nested, 4)
+    expect(TaskOrigin.blocked(nested)).toContain("no longer active")
+    expect((yield* service.get(chat.id))?.tokens_used).toBe(0)
+  }),
+)
 
 function stubOps(opts?: { onPrompt?: (input: SessionPrompt.PromptInput) => void; text?: string }): TaskPromptOps {
   return {
@@ -329,7 +350,9 @@ describe("tool.task", () => {
         const def = yield* (yield* TaskTool).init()
         const calls: Array<[string, string | undefined]> = []
         const ops = stubOps()
-        ops.prompt = (input) => Effect.sync(() => {
+        ops.prompt = (input) => Effect.gen(function* () {
+          const dispatch = yield* TaskOrigin.Active
+          expect(dispatch).toMatchObject({ rootSessionID: chat.id, child: input.sessionID, rootTurnID: assistant.parentID })
           calls.push([`${input.model?.providerID}/${input.model?.modelID}`, input.variant])
           const response = reply(input, "done")
           if (calls.length > 1 || scenario === "light" || scenario === "strong") return response
@@ -375,6 +398,7 @@ describe("tool.task", () => {
         if (scenario === "quota" && Exit.isSuccess(exit)) {
           expect(exit.value.output).toContain("initial model quota exhausted")
           expect(exit.value.metadata.model.modelID).toBe(ModelID.make("terra"))
+          expect(exit.value.metadata.dispatch).toMatchObject({ rootSessionID: chat.id, rootTurnID: assistant.parentID })
         }
         expect(Exit.isSuccess(exit)).toBe(scenario === "light" || scenario === "strong" || scenario === "quota")
       }),

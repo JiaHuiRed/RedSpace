@@ -4,6 +4,7 @@ import * as Model from "./model"
 import { filterCannedAgreement } from "@redcode-ai/core/util/canned-agreement"
 
 export type TranscriptOptions = {
+  includeScope?: boolean
   thinking: boolean
   toolDetails: boolean
   assistantMetadata: boolean
@@ -36,6 +37,17 @@ export function copyAssistantText(parts: Part[]): string | undefined {
   return filterCannedAgreement(textParts.map((part) => part.text).join("\n")).trim()
 }
 
+export function completeMessages(sessionID: string, data: MessageWithParts[] | undefined, headers?: Headers) {
+  if (!Array.isArray(data) || headers?.has("x-next-cursor")) throw new Error("Incomplete session response")
+  for (const row of data) {
+    if (row.info.sessionID !== sessionID || !Array.isArray(row.parts) ||
+      row.parts.some((part) => part.sessionID !== sessionID || part.messageID !== row.info.id)) {
+      throw new Error("Session response does not match requested transcript")
+    }
+  }
+  return data
+}
+
 export function formatTranscript(
   session: SessionInfo,
   messages: MessageWithParts[],
@@ -46,6 +58,13 @@ export function formatTranscript(
   transcript += `**Session ID:** ${session.id}\n`
   transcript += `**Created:** ${new Date(session.time.created).toLocaleString()}\n`
   transcript += `**Updated:** ${new Date(session.time.updated).toLocaleString()}\n\n`
+  if (options.includeScope) {
+    const files = messages.reduce((sum, msg) => sum + msg.parts.reduce((n, part) =>
+      n + (part.type === "file" ? 1 : part.type === "tool" && part.state.status === "completed"
+        ? part.state.attachments?.length ?? 0 : 0), 0), 0)
+    transcript += `**导出范围** 全部 ${messages.length} 条消息，已到末页。附件 ${files} 个，不含二进制原件。\n`
+    transcript += `思考过程${options.thinking ? "显示" : "隐藏"}，工具详情${options.toolDetails ? "显示" : "隐藏"}。\n\n`
+  }
   transcript += `---\n\n`
 
   for (const msg of messages) {
