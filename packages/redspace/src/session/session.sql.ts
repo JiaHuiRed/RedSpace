@@ -131,6 +131,13 @@ export const MessageTable = sqliteTable(
   ],
 )
 
+// Filled on demand, never by scanning history during migration. A NULL fact
+// records a non-assistant message so we need not reopen its prompt to check.
+export const MessageUsageTable = sqliteTable("message_usage", {
+  message_id: text().$type<MessageID>().primaryKey().references(() => MessageTable.id, { onDelete: "cascade" }),
+  data: text(),
+})
+
 export const PartTable = sqliteTable(
   "part",
   {

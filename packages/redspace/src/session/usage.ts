@@ -15,8 +15,9 @@ import { cacheBuckets } from "@redcode-ai/core/util/cache-rate"
  * 查询模型目录。cost 仍为未换算的原始总数，保留旧客户端口径。
  */
 import { Database } from "@/storage/db"
-import { and, eq, gte, sql } from "drizzle-orm"
-import { Schema } from "effect"
+import { eq, sql } from "drizzle-orm"
+import { Effect, Schema } from "effect"
+import { setImmediate } from "node:timers/promises"
 import { MessageTable, SessionTable } from "./session.sql"
 import { addCost, emptyCostBucket, type CostBucket } from "./cost-bucket"
 import type { ProjectID } from "../project/schema"
@@ -89,16 +90,6 @@ function since(range: Range, now: number) {
   if (range === "7d") return now - 7 * DAY_MS
   if (range === "30d") return now - 30 * DAY_MS
   return undefined
-}
-
-/** assistant 消息才带 cost/tokens，其余角色不进任何统计。 */
-const ASSISTANT = sql`json_extract(${MessageTable.data}, '$.role') = 'assistant'`
-
-function scope(projectID: ProjectID, range: Range, now: number) {
-  const start = since(range, now)
-  const conditions = [ASSISTANT, eq(SessionTable.project_id, projectID)]
-  if (start !== undefined) conditions.push(gte(MessageTable.time_created, start))
-  return and(...conditions)
 }
 
 function localDay(timestamp: number) {
@@ -185,7 +176,13 @@ function fingerprint(projectID: ProjectID) {
 //   invalidateSession，后者靠 today 进缓存键。
 // 取舍见 docs/notes/archived/bug-fix/2026-10-21-audit-rc21-batch.md。
 const CACHE_LIMIT = 16
-const cache = new Map<ProjectID, { rows: number; latest: number; today: string; value: ReturnType<typeof compute> }>()
+const cache = new Map<ProjectID, {
+  rows: number
+  latest: number
+  today: string
+  version: number
+  value: ReturnType<typeof compute>
+}>()
 
 /** 供测试与 revert 之类的写入路径手动作废；正常路径靠指纹自己失效。 */
 export function invalidate(projectID?: ProjectID) {
@@ -206,74 +203,108 @@ export function invalidateSession(sessionID: SessionID) {
   if (projectID) cache.delete(projectID as ProjectID)
 }
 
-export function aggregate(input: { projectID: ProjectID; range: Range; now: number }) {
-  if (input.range !== "all") return compute(input)
+type Query = { projectID: ProjectID; range: Range; now: number }
 
-  const print = fingerprint(input.projectID)
-  const rows = Number(print?.rows ?? 0)
-  const latest = Number(print?.latest ?? 0)
-  const today = localDay(input.now)
-  const hit = cache.get(input.projectID)
-  if (hit && hit.rows === rows && hit.latest === latest && hit.today === today) {
-    // 命中顺带刷新 LRU 位置
-    cache.delete(input.projectID)
-    cache.set(input.projectID, hit)
-    return hit.value
+// The timeline and project come from the covering indexes, not a copied
+// timestamp or project ID. The fact contains no prompt, path or tool output.
+function scope(input: Query) {
+  const start = since(input.range, input.now)
+  return sql`FROM session s JOIN message m ON m.session_id = s.id
+    LEFT JOIN message_usage u ON u.message_id = m.id
+    WHERE s.project_id = ${input.projectID} ${start === undefined ? sql`` : sql`AND m.time_created >= ${start}`}`
+}
+
+type Fact = [[string, string, Assistant["tokens"], number], ["CNY" | "USD" | null, number][] | null]
+const fact = sql`CASE WHEN json_extract(src.data, '$.role') = 'assistant' THEN json_array(
+  json_extract(src.data, '$.providerID', '$.modelID', '$.tokens', '$.cost'),
+  json(CASE WHEN json_extract(src.data, '$.cost') THEN (
+    SELECT json_group_array(json_extract(p.data, '$.currency', '$.cost'))
+    FROM flight_scope sc INDEXED BY flight_scope_message_idx JOIN part p ON p.id = sc.id
+    WHERE sc.kind = 'step' AND sc.message_id = src.id
+  ) END)
+) END`
+
+const fill = Effect.fn("SessionUsage.fill")(function* (input: Query) {
+  const missing = Database.use((db) =>
+    db.all<{ id: MessageID }>(sql`SELECT m.id ${scope(input)} AND u.message_id IS NULL`),
+  )
+  // A cancelled request leaves only complete batches. Never hold a transaction
+  // over a yield, or let a second reader write back a stale copy of a charge.
+  const batch = 256
+  for (let i = 0; i < missing.length; i += batch) {
+    yield* Effect.promise(() => setImmediate())
+    const ids = missing.slice(i, i + batch).map((row) => row.id)
+    Database.use((db) =>
+      db.run(sql`
+        INSERT INTO message_usage (message_id, data)
+        SELECT src.id, ${fact} FROM message src
+        WHERE src.id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
+          AND NOT EXISTS (SELECT 1 FROM message_usage WHERE message_id = src.id)
+      `),
+    )
   }
+})
 
-  const value = compute(input)
-  cache.delete(input.projectID)
-  cache.set(input.projectID, { rows, latest, today, value })
-  while (cache.size > CACHE_LIMIT) {
-    for (const oldest of cache.keys()) {
-      cache.delete(oldest)
-      break
+function version() {
+  return Database.use((db) => db.get<{ data_version: number }>(sql`PRAGMA data_version`)!.data_version)
+}
+
+export const aggregate = Effect.fn("SessionUsage.aggregate")(function* (input: Query) {
+  const project = input.projectID
+  const today = localDay(input.now)
+  const hit = input.range === "all" && cache.get(project)
+  if (hit && hit.today === today && hit.version === version()) {
+    const print = fingerprint(project)
+    if (print && hit.rows === print.rows && hit.latest === print.latest) {
+      cache.delete(project)
+      cache.set(project, hit)
+      return hit.value
     }
   }
-  return value
-}
 
-// 仅在缓存未命中时，用已有的 flight_scope 消息索引批量定位有费用的 step-finish。
-// 消息创建日决定窗口和归日，不能按分片日期过滤。避免扫描工具正文，也不逐条发 SQL。
-function stepCosts(ids: MessageID[]) {
-  const byMessage = new Map<MessageID, CostBucket>()
-  if (!ids.length) return byMessage
-  const steps = Database.use((db) =>
-    db.all<{ id: MessageID; currency: "CNY" | "USD" | null; cost: number }>(sql`
-      SELECT sc.message_id AS id, json_extract(p.data, '$.currency') AS currency,
-             json_extract(p.data, '$.cost') AS cost
-      FROM flight_scope sc INDEXED BY flight_scope_message_idx
-      JOIN part p ON p.id = sc.id
-      WHERE sc.kind = 'step' AND sc.message_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
+  const started = performance.now()
+  yield* fill(input)
+  const filled = performance.now()
+  const revision = version()
+  const value = compute(input)
+  const print = input.range === "all" && fingerprint(project)
+  if (print && revision === version()) {
+    cache.delete(project)
+    cache.set(project, { ...print, today, version: revision, value })
+    while (cache.size > CACHE_LIMIT) {
+      for (const oldest of cache.keys()) {
+        cache.delete(oldest)
+        break
+      }
+    }
+  }
+  const elapsed = performance.now() - started
+  if (elapsed >= 3000) {
+    yield* Effect.logWarning("slow project usage").pipe(
+      Effect.annotateLogs({
+        project,
+        range: input.range,
+        fillMs: Math.round(filled - started),
+        totalMs: Math.round(elapsed),
+        messages: value.messages,
+      }),
+    )
+  }
+  return value
+})
+
+function compute(input: Query) {
+  const { range, now } = input
+  // Another writer may have inserted or invalidated a row between batches.
+  // Resolve just those rows in the same SQLite snapshot as the cached ones.
+  const rows = Database.use((db) =>
+    db.all<{ sessionID: SessionID; timeCreated: number; data: string | null }>(sql`
+      SELECT m.session_id AS sessionID, m.time_created AS timeCreated,
+        CASE WHEN u.message_id IS NULL THEN (SELECT ${fact} FROM message src WHERE src.id = m.id)
+             ELSE u.data END AS data
+      ${scope(input)} AND (u.data IS NOT NULL OR u.message_id IS NULL)
     `),
   )
-  for (const step of steps) {
-    if (!step.cost || (step.currency !== "CNY" && step.currency !== "USD")) continue
-    const bucket = byMessage.get(step.id) ?? emptyCostBucket()
-    addCost(bucket, step.currency, step.cost)
-    byMessage.set(step.id, bucket)
-  }
-  return byMessage
-}
-
-function compute(input: { projectID: ProjectID; range: Range; now: number }) {
-  const { projectID, range, now } = input
-  // 260920 Red 五个 SQL 聚合原本各自读取同一批 message.data；冷缓存时 blob 重读占掉
-  //   绝大部分时间。一次只取必要列，再在内存里复用同一份已解码消息，保持原有统计口径。
-  const rows = Database.use((db) =>
-    db
-      .select({
-        messageID: MessageTable.id,
-        sessionID: MessageTable.session_id,
-        timeCreated: MessageTable.time_created,
-        data: MessageTable.data,
-      })
-      .from(MessageTable)
-      .innerJoin(SessionTable, eq(MessageTable.session_id, SessionTable.id))
-      .where(scope(projectID, range, now))
-      .all(),
-  )
-  const costs = stepCosts(rows.flatMap((r) => (r.data.role === "assistant" && r.data.cost ? [r.messageID] : [])))
   const sessions = new Set<string>()
   const totals = {
     input: 0,
@@ -292,33 +323,33 @@ function compute(input: { projectID: ProjectID; range: Range; now: number }) {
   const hours = new Map<number, number>()
 
   for (const row of rows) {
-    if (row.data.role !== "assistant") continue
-    const message = row.data as Omit<Assistant, "id" | "sessionID">
+    if (!row.data) continue
+    const [[providerID, modelID, tokens, cost], steps] = JSON.parse(row.data) as Fact
     const day = localDay(row.timeCreated)
-    const output = message.tokens.output + message.tokens.reasoning
-    const input = message.tokens.input + message.tokens.cache.read + message.tokens.cache.write
-    const modelKey = `${message.providerID}\u0000${message.modelID}`
+    const output = tokens.output + tokens.reasoning
+    const input = tokens.input + tokens.cache.read + tokens.cache.write
+    const modelKey = `${providerID}\u0000${modelID}`
     const dailyModelKey = `${day}\u0000${modelKey}`
 
     sessions.add(row.sessionID)
     totals.messages += 1
-    totals.input += message.tokens.input
-    totals.output += message.tokens.output
-    totals.reasoning += message.tokens.reasoning
-    totals.cacheRead += message.tokens.cache.read
-    totals.cacheWrite += message.tokens.cache.write
-    totals.cacheCovered += cacheBuckets(message.tokens).covered
-    totals.cost += message.cost
+    totals.input += tokens.input
+    totals.output += tokens.output
+    totals.reasoning += tokens.reasoning
+    totals.cacheRead += tokens.cache.read
+    totals.cacheWrite += tokens.cache.write
+    totals.cacheCovered += cacheBuckets(tokens).covered
+    totals.cost += cost
 
     const dayValue = daily.get(day) ?? { messages: 0, output: 0, cost: 0 }
     dayValue.messages += 1
     dayValue.output += output
-    dayValue.cost += message.cost
+    dayValue.cost += cost
     daily.set(day, dayValue)
 
     const modelValue = models.get(modelKey) ?? {
-      providerID: message.providerID,
-      modelID: message.modelID,
+      providerID,
+      modelID,
       messages: 0,
       input: 0,
       output: 0,
@@ -327,26 +358,24 @@ function compute(input: { projectID: ProjectID; range: Range; now: number }) {
     modelValue.messages += 1
     modelValue.input += input
     modelValue.output += output
-    modelValue.cost += message.cost
+    modelValue.cost += cost
     models.set(modelKey, modelValue)
 
     const dailyModelValue = dailyByModel.get(dailyModelKey) ?? {
       day,
-      providerID: message.providerID,
-      modelID: message.modelID,
+      providerID,
+      modelID,
       output: 0,
       cost: 0,
     }
     dailyModelValue.output += output
-    dailyModelValue.cost += message.cost
+    dailyModelValue.cost += cost
     dailyByModel.set(dailyModelKey, dailyModelValue)
 
-    const bucket = costs.get(row.messageID)
-    if (bucket) {
+    for (const [currency, amount] of steps ?? []) {
+      if (!amount || (currency !== "CNY" && currency !== "USD")) continue
       for (const item of [modelValue, dailyModelValue]) {
-        const sum = (item.costBuckets ??= emptyCostBucket())
-        sum.cny += bucket.cny
-        sum.usd += bucket.usd
+        addCost((item.costBuckets ??= emptyCostBucket()), currency, amount)
       }
     }
 

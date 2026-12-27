@@ -1,7 +1,7 @@
 import { describe, expect } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Fiber } from "effect"
 import { applyUsage } from "@/session/projectors"
-import { Database } from "@/storage/db"
+import { Database, sql } from "@/storage/db"
 import { Session as SessionNs } from "@/session/session"
 import * as SessionUsage from "@/session/usage"
 import { InstanceState } from "@/effect/instance-state"
@@ -91,6 +91,40 @@ const projectID = Effect.gen(function* () {
 })
 
 describe("SessionUsage.aggregate 指纹短路", () => {
+  it.instance("旧库分批补账时让出执行权，回读包含让出期间的修改，不复制用户正文", () =>
+    withSession((sessionID) =>
+      Effect.gen(function* () {
+        const project = yield* projectID
+        const now = Date.now()
+        const first = yield* assistant(sessionID, now, 2)
+        const usage = () => SessionUsage.aggregate({ projectID: project, range: "all", now })
+        const cached = () => Database.use((db) => db.all<{ data: string | null }>(sql`
+          SELECT u.data FROM message_usage u JOIN message m ON m.id = u.message_id
+          WHERE m.session_id = ${sessionID}
+        `))
+        yield* usage()
+        expect(cached()).toHaveLength(1)
+        Database.use((db) => db.run(sql`
+          INSERT INTO message (id, session_id, time_created, time_updated, data)
+          VALUES (${MessageID.ascending()}, ${sessionID}, ${now}, ${now}, '{"role":"user","prompt":"not for billing"}')
+        `))
+        const loading = yield* usage().pipe(Effect.forkChild({ startImmediately: true }))
+        expect(cached()).toHaveLength(1)
+        Database.use((db) => db.run(sql`
+          UPDATE message SET data = json_set(data, '$.tokens.output', 17) WHERE id = ${first}
+        `))
+        expect(cached()).toHaveLength(0)
+        const result = yield* Fiber.join(loading)
+        expect(result.tokens.output).toBe(17)
+        expect(result.messages).toBe(1)
+        expect(cached()).toEqual([{ data: null }])
+        SessionUsage.invalidate(project)
+        expect(yield* usage()).toEqual(result)
+        expect(cached()).toHaveLength(2)
+      }),
+    ),
+  )
+
   it.instance("persists weighted coverage, reverses it with step costs and keeps old zero rows unknown", () =>
     withSession((sessionID) =>
       Effect.gen(function* () {
@@ -99,7 +133,7 @@ describe("SessionUsage.aggregate 指纹短路", () => {
         const now = Date.now()
         yield* assistant(sessionID, now, 1, 0, 10)
         yield* assistant(sessionID, now + 10, 1, 0)
-        const totals = SessionUsage.aggregate({ projectID: project, range: "all", now })
+        const totals = yield* SessionUsage.aggregate({ projectID: project, range: "all", now })
         expect(totals.tokens).toMatchObject({ cacheCovered: 10, input: 20, cacheRead: 0 })
         const recorded = { cost: 1, tokens: { input: 100, output: 1, reasoning: 0, cache: { read: 900, write: 0, covered: 1000 } } }
         const missing = { cost: 2, tokens: { input: 1000, output: 1, reasoning: 0, cache: { read: 0, write: 0, covered: 0 } } }
@@ -130,8 +164,8 @@ describe("SessionUsage.aggregate 指纹短路", () => {
         SessionUsage.invalidate()
         yield* assistant(sessionID, Date.now(), 100)
 
-        const first = SessionUsage.aggregate({ projectID: project, range: "all", now: Date.now() })
-        const second = SessionUsage.aggregate({ projectID: project, range: "all", now: Date.now() })
+        const first = yield* SessionUsage.aggregate({ projectID: project, range: "all", now: Date.now() })
+        const second = yield* SessionUsage.aggregate({ projectID: project, range: "all", now: Date.now() })
 
         // 同一个对象引用 = 没有重算
         expect(second).toBe(first)
@@ -146,10 +180,10 @@ describe("SessionUsage.aggregate 指纹短路", () => {
         const project = yield* projectID
         SessionUsage.invalidate()
         yield* assistant(sessionID, Date.now(), 100)
-        const before = SessionUsage.aggregate({ projectID: project, range: "all", now: Date.now() })
+        const before = yield* SessionUsage.aggregate({ projectID: project, range: "all", now: Date.now() })
 
         yield* assistant(sessionID, Date.now() + 1, 40)
-        const after = SessionUsage.aggregate({ projectID: project, range: "all", now: Date.now() })
+        const after = yield* SessionUsage.aggregate({ projectID: project, range: "all", now: Date.now() })
 
         expect(after).not.toBe(before)
         expect(before.tokens.output).toBe(100)
@@ -167,8 +201,8 @@ describe("SessionUsage.aggregate 指纹短路", () => {
         SessionUsage.invalidate()
         yield* assistant(sessionID, Date.now(), 100)
 
-        const first = SessionUsage.aggregate({ projectID: project, range: "7d", now: Date.now() })
-        const second = SessionUsage.aggregate({ projectID: project, range: "7d", now: Date.now() })
+        const first = yield* SessionUsage.aggregate({ projectID: project, range: "7d", now: Date.now() })
+        const second = yield* SessionUsage.aggregate({ projectID: project, range: "7d", now: Date.now() })
 
         expect(second).not.toBe(first)
         expect(second).toEqual(first)
@@ -183,9 +217,9 @@ describe("SessionUsage.aggregate 指纹短路", () => {
         SessionUsage.invalidate()
         yield* assistant(sessionID, Date.now(), 100)
 
-        const first = SessionUsage.aggregate({ projectID: project, range: "all", now: Date.now() })
+        const first = yield* SessionUsage.aggregate({ projectID: project, range: "all", now: Date.now() })
         SessionUsage.invalidate(project)
-        const second = SessionUsage.aggregate({ projectID: project, range: "all", now: Date.now() })
+        const second = yield* SessionUsage.aggregate({ projectID: project, range: "all", now: Date.now() })
 
         expect(second).not.toBe(first)
         expect(second).toEqual(first)
@@ -201,7 +235,7 @@ describe("SessionUsage.aggregate 指纹短路", () => {
         const now = Date.now()
         yield* assistant(sessionID, now, 100)
 
-        const result = SessionUsage.aggregate({ projectID: project, range: "all", now })
+        const result = yield* SessionUsage.aggregate({ projectID: project, range: "all", now })
         const date = new Date(now)
         const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()]
           .map((value, index) => (index === 0 ? String(value) : String(value).padStart(2, "0")))
@@ -225,7 +259,7 @@ describe("SessionUsage.aggregate 指纹短路", () => {
         SessionUsage.invalidate()
         const now = Date.now()
         yield* assistant(sessionID, now, 0, 0.5)
-        const result = SessionUsage.aggregate({ projectID: project, range: "all", now })
+        const result = yield* SessionUsage.aggregate({ projectID: project, range: "all", now })
         expect(result.dailyByModel).toEqual([
           { day: result.today, providerID: "test-provider", modelID: "test-model", output: 0, cost: 0.5 },
         ])
@@ -242,11 +276,11 @@ describe("SessionUsage.aggregate 指纹短路", () => {
         SessionUsage.invalidate()
         const now = Date.now()
         const id = yield* assistant(sessionID, now, 100)
-        const before = SessionUsage.aggregate({ projectID: project, range: "all", now })
+        const before = yield* SessionUsage.aggregate({ projectID: project, range: "all", now })
         expect(before.tokens.output).toBe(100)
 
         yield* updateAssistant(id, sessionID, now, 500, 5)
-        const after = SessionUsage.aggregate({ projectID: project, range: "all", now })
+        const after = yield* SessionUsage.aggregate({ projectID: project, range: "all", now })
 
         expect(after).not.toBe(before)
         expect(after.tokens.output).toBe(500)
@@ -263,12 +297,12 @@ describe("SessionUsage.aggregate 指纹短路", () => {
         SessionUsage.invalidate()
         const now = Date.now()
         const id = yield* assistant(sessionID, now, 100)
-        const before = SessionUsage.aggregate({ projectID: project, range: "all", now })
+        const before = yield* SessionUsage.aggregate({ projectID: project, range: "all", now })
         expect(before.tokens.output).toBe(100)
 
         const session = yield* SessionNs.Service
         yield* session.removeMessage({ sessionID, messageID: id })
-        const after = SessionUsage.aggregate({ projectID: project, range: "all", now })
+        const after = yield* SessionUsage.aggregate({ projectID: project, range: "all", now })
 
         expect(after).not.toBe(before)
         expect(after.tokens.output).toBe(0)
@@ -287,10 +321,10 @@ describe("SessionUsage.aggregate 指纹短路", () => {
         const now = Date.now()
         yield* assistant(sessionID, now, 100)
 
-        const first = SessionUsage.aggregate({ projectID: project, range: "all", now })
+        const first = yield* SessionUsage.aggregate({ projectID: project, range: "all", now })
         expect(first.currentStreak).toBe(1)
 
-        const later = SessionUsage.aggregate({ projectID: project, range: "all", now: now + 3 * 86_400_000 })
+        const later = yield* SessionUsage.aggregate({ projectID: project, range: "all", now: now + 3 * 86_400_000 })
         expect(later).not.toBe(first)
         expect(later.currentStreak).toBe(0)
         expect(later.tokens.output).toBe(100)
@@ -330,7 +364,7 @@ describe("SessionUsage.aggregate 历史费用", () => {
         yield* step(today, "USD", 1.5)
 
         const usage = (range: SessionUsage.Range = "all") => SessionUsage.aggregate({ projectID: project, range, now })
-        const all = usage()
+        const all = yield* usage()
         expect(yield* session.get(sessionID)).toMatchObject({ costCny: 3.5, costUsd: 1.5 })
         expect(all.models[0]).toMatchObject({ cost: 5, costBuckets: { cny: 3.5, usd: 1.5 } })
         expect(all.dailyByModel.find((row) => row.day === all.today)).toMatchObject({
@@ -338,14 +372,19 @@ describe("SessionUsage.aggregate 历史费用", () => {
           cost: 2,
           costBuckets: { cny: 0.5, usd: 1.5 },
         })
-        expect(usage("7d").models[0]?.costBuckets).toEqual({ cny: 0.5, usd: 1.5 })
-        expect(usage()).toBe(all)
+        expect((yield* usage("7d")).models[0]?.costBuckets).toEqual({ cny: 0.5, usd: 1.5 })
+        expect(yield* usage()).toBe(all)
 
         yield* step(before, "USD", 3, original)
-        expect(usage().models[0]?.costBuckets).toEqual({ cny: 0.5, usd: 4.5 })
+        expect((yield* usage()).models[0]?.costBuckets).toEqual({ cny: 0.5, usd: 4.5 })
 
         yield* step(before, undefined, 3, original)
-        expect(usage().models[0]).toMatchObject({ cost: 5, costBuckets: { cny: 0.5, usd: 1.5 } })
+        expect((yield* usage()).models[0]).toMatchObject({ cost: 5, costBuckets: { cny: 0.5, usd: 1.5 } })
+        const late = PartID.ascending()
+        yield* step(before, "CNY", 3, late)
+        expect((yield* usage()).models[0]?.costBuckets).toEqual({ cny: 3.5, usd: 1.5 })
+        yield* session.removePart({ sessionID, messageID: before, partID: late })
+        expect((yield* usage()).models[0]?.costBuckets).toEqual({ cny: 0.5, usd: 1.5 })
       }),
     ),
   )

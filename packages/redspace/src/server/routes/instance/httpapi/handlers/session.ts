@@ -137,7 +137,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     //   跟侧边栏选中一个项目时的语义一致。
     const usage = Effect.fn("SessionHttpApi.usage")(function* (ctx: { query: typeof UsageQuery.Type }) {
       const instance = yield* InstanceState.context
-      return SessionUsage.aggregate({
+      return yield* SessionUsage.aggregate({
         projectID: instance.project.id,
         range: ctx.query.range ?? "all",
         now: Date.now(),

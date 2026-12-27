@@ -56,6 +56,7 @@ export const layer: Layer.Layer<Service, never, Project.Service | InstanceBootst
 
     const boot = (input: LoadInput & { directory: string }) =>
       Effect.gen(function* () {
+        const started = performance.now()
         const ctx: InstanceContext =
           input.project && input.worktree
             ? {
@@ -70,11 +71,22 @@ export const layer: Layer.Layer<Service, never, Project.Service | InstanceBootst
                   project: result.project,
                 })),
               )
+        const discovered = performance.now()
         booting.add(ctx)
         yield* bootstrap.run.pipe(
           Effect.provideService(InstanceRef, ctx),
           Effect.ensuring(Effect.sync(() => booting.delete(ctx))),
         )
+        const elapsed = performance.now() - started
+        if (elapsed >= 3000) {
+          yield* Effect.logWarning("slow project startup").pipe(
+            Effect.annotateLogs({
+              project: ctx.project.id,
+              discoveryMs: Math.round(discovered - started),
+              bootstrapMs: Math.round(elapsed - (discovered - started)),
+            }),
+          )
+        }
         return ctx
       }).pipe(Effect.withSpan("InstanceStore.boot"))
 
