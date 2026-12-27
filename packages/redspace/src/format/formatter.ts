@@ -15,131 +15,80 @@ export interface Info {
   enabled(context: Context): Promise<string[] | false>
 }
 
-export const gofmt: Info = {
-  name: "gofmt",
-  extensions: [".go"],
-  async enabled() {
-    const match = which("gofmt")
-    if (!match) return false
-    return [match, "-w", "$FILE"]
-  },
+function pathFormatter(name: string, extensions: string[], ...args: string[]): Info {
+  return {
+    name,
+    extensions,
+    async enabled() {
+      const match = which(name)
+      return match ? [match, ...args, "$FILE"] : false
+    },
+  }
 }
 
-export const mix: Info = {
-  name: "mix",
-  extensions: [".ex", ".exs", ".eex", ".heex", ".leex", ".neex", ".sface"],
-  async enabled() {
-    const match = which("mix")
-    if (!match) return false
-    return [match, "format", "$FILE"]
-  },
+export const gofmt = pathFormatter("gofmt", [".go"], "-w")
+export const mix = pathFormatter("mix", [".ex", ".exs", ".eex", ".heex", ".leex", ".neex", ".sface"], "format")
+
+async function dependencyCommand(context: Context, name: string, ...args: string[]): Promise<string[] | false> {
+  const items = await Filesystem.findUp("package.json", context.directory, context.worktree)
+  for (const item of items) {
+    const json = await Filesystem.readJson<{
+      dependencies?: Record<string, string>
+      devDependencies?: Record<string, string>
+    }>(item)
+    if (!json.dependencies?.[name] && !json.devDependencies?.[name]) continue
+    const bin = await Npm.which(name)
+    if (bin) return [bin, ...args, "$FILE"]
+  }
+  return false
 }
+
+const scriptExtensions = [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"]
+const webExtensions = [
+  ...scriptExtensions,
+  ".html",
+  ".htm",
+  ".css",
+  ".scss",
+  ".sass",
+  ".less",
+  ".vue",
+  ".svelte",
+  ".json",
+  ".jsonc",
+  ".yaml",
+  ".yml",
+  ".toml",
+  ".xml",
+  ".md",
+  ".mdx",
+  ".graphql",
+  ".gql",
+]
 
 export const prettier: Info = {
   name: "prettier",
-  environment: {
-    BUN_BE_BUN: "1",
-  },
-  extensions: [
-    ".js",
-    ".jsx",
-    ".mjs",
-    ".cjs",
-    ".ts",
-    ".tsx",
-    ".mts",
-    ".cts",
-    ".html",
-    ".htm",
-    ".css",
-    ".scss",
-    ".sass",
-    ".less",
-    ".vue",
-    ".svelte",
-    ".json",
-    ".jsonc",
-    ".yaml",
-    ".yml",
-    ".toml",
-    ".xml",
-    ".md",
-    ".mdx",
-    ".graphql",
-    ".gql",
-  ],
-  async enabled(context) {
-    const items = await Filesystem.findUp("package.json", context.directory, context.worktree)
-    for (const item of items) {
-      const json = await Filesystem.readJson<{
-        dependencies?: Record<string, string>
-        devDependencies?: Record<string, string>
-      }>(item)
-      if (json.dependencies?.prettier || json.devDependencies?.prettier) {
-        const bin = await Npm.which("prettier")
-        if (bin) return [bin, "--write", "$FILE"]
-      }
-    }
-    return false
+  environment: { BUN_BE_BUN: "1" },
+  extensions: [...webExtensions],
+  enabled(context) {
+    return dependencyCommand(context, "prettier", "--write")
   },
 }
 
 export const oxfmt: Info = {
   name: "oxfmt",
-  environment: {
-    BUN_BE_BUN: "1",
-  },
-  extensions: [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"],
+  environment: { BUN_BE_BUN: "1" },
+  extensions: scriptExtensions,
   async enabled(context) {
     if (!context.experimentalOxfmt) return false
-    const items = await Filesystem.findUp("package.json", context.directory, context.worktree)
-    for (const item of items) {
-      const json = await Filesystem.readJson<{
-        dependencies?: Record<string, string>
-        devDependencies?: Record<string, string>
-      }>(item)
-      if (json.dependencies?.oxfmt || json.devDependencies?.oxfmt) {
-        const bin = await Npm.which("oxfmt")
-        if (bin) return [bin, "$FILE"]
-      }
-    }
-    return false
+    return dependencyCommand(context, "oxfmt")
   },
 }
 
 export const biome: Info = {
   name: "biome",
-  environment: {
-    BUN_BE_BUN: "1",
-  },
-  extensions: [
-    ".js",
-    ".jsx",
-    ".mjs",
-    ".cjs",
-    ".ts",
-    ".tsx",
-    ".mts",
-    ".cts",
-    ".html",
-    ".htm",
-    ".css",
-    ".scss",
-    ".sass",
-    ".less",
-    ".vue",
-    ".svelte",
-    ".json",
-    ".jsonc",
-    ".yaml",
-    ".yml",
-    ".toml",
-    ".xml",
-    ".md",
-    ".mdx",
-    ".graphql",
-    ".gql",
-  ],
+  environment: { BUN_BE_BUN: "1" },
+  extensions: [...webExtensions],
   async enabled(context) {
     const configs = ["biome.json", "biome.jsonc"]
     for (const config of configs) {
@@ -153,15 +102,7 @@ export const biome: Info = {
   },
 }
 
-export const zig: Info = {
-  name: "zig",
-  extensions: [".zig", ".zon"],
-  async enabled() {
-    const match = which("zig")
-    if (!match) return false
-    return [match, "fmt", "$FILE"]
-  },
-}
+export const zig = pathFormatter("zig", [".zig", ".zon"], "fmt")
 
 export const clang: Info = {
   name: "clang-format",
@@ -176,15 +117,7 @@ export const clang: Info = {
   },
 }
 
-export const ktlint: Info = {
-  name: "ktlint",
-  extensions: [".kt", ".kts"],
-  async enabled() {
-    const match = which("ktlint")
-    if (!match) return false
-    return [match, "-F", "$FILE"]
-  },
-}
+export const ktlint = pathFormatter("ktlint", [".kt", ".kts"], "-F")
 
 export const ruff: Info = {
   name: "ruff",
@@ -246,45 +179,10 @@ export const uvformat: Info = {
   },
 }
 
-export const rubocop: Info = {
-  name: "rubocop",
-  extensions: [".rb", ".rake", ".gemspec", ".ru"],
-  async enabled() {
-    const match = which("rubocop")
-    if (!match) return false
-    return [match, "--autocorrect", "$FILE"]
-  },
-}
-
-export const standardrb: Info = {
-  name: "standardrb",
-  extensions: [".rb", ".rake", ".gemspec", ".ru"],
-  async enabled() {
-    const match = which("standardrb")
-    if (!match) return false
-    return [match, "--fix", "$FILE"]
-  },
-}
-
-export const htmlbeautifier: Info = {
-  name: "htmlbeautifier",
-  extensions: [".erb", ".html.erb"],
-  async enabled() {
-    const match = which("htmlbeautifier")
-    if (!match) return false
-    return [match, "$FILE"]
-  },
-}
-
-export const dart: Info = {
-  name: "dart",
-  extensions: [".dart"],
-  async enabled() {
-    const match = which("dart")
-    if (!match) return false
-    return [match, "format", "$FILE"]
-  },
-}
+export const rubocop = pathFormatter("rubocop", [".rb", ".rake", ".gemspec", ".ru"], "--autocorrect")
+export const standardrb = pathFormatter("standardrb", [".rb", ".rake", ".gemspec", ".ru"], "--fix")
+export const htmlbeautifier = pathFormatter("htmlbeautifier", [".erb", ".html.erb"])
+export const dart = pathFormatter("dart", [".dart"], "format")
 
 export const ocamlformat: Info = {
   name: "ocamlformat",
@@ -297,65 +195,12 @@ export const ocamlformat: Info = {
   },
 }
 
-export const terraform: Info = {
-  name: "terraform",
-  extensions: [".tf", ".tfvars"],
-  async enabled() {
-    const match = which("terraform")
-    if (!match) return false
-    return [match, "fmt", "$FILE"]
-  },
-}
-
-export const latexindent: Info = {
-  name: "latexindent",
-  extensions: [".tex"],
-  async enabled() {
-    const match = which("latexindent")
-    if (!match) return false
-    return [match, "-w", "-s", "$FILE"]
-  },
-}
-
-export const gleam: Info = {
-  name: "gleam",
-  extensions: [".gleam"],
-  async enabled() {
-    const match = which("gleam")
-    if (!match) return false
-    return [match, "format", "$FILE"]
-  },
-}
-
-export const shfmt: Info = {
-  name: "shfmt",
-  extensions: [".sh", ".bash"],
-  async enabled() {
-    const match = which("shfmt")
-    if (!match) return false
-    return [match, "-w", "$FILE"]
-  },
-}
-
-export const nixfmt: Info = {
-  name: "nixfmt",
-  extensions: [".nix"],
-  async enabled() {
-    const match = which("nixfmt")
-    if (!match) return false
-    return [match, "$FILE"]
-  },
-}
-
-export const rustfmt: Info = {
-  name: "rustfmt",
-  extensions: [".rs"],
-  async enabled() {
-    const match = which("rustfmt")
-    if (!match) return false
-    return [match, "$FILE"]
-  },
-}
+export const terraform = pathFormatter("terraform", [".tf", ".tfvars"], "fmt")
+export const latexindent = pathFormatter("latexindent", [".tex"], "-w", "-s")
+export const gleam = pathFormatter("gleam", [".gleam"], "format")
+export const shfmt = pathFormatter("shfmt", [".sh", ".bash"], "-w")
+export const nixfmt = pathFormatter("nixfmt", [".nix"])
+export const rustfmt = pathFormatter("rustfmt", [".rs"])
 
 export const pint: Info = {
   name: "pint",
@@ -373,32 +218,6 @@ export const pint: Info = {
   },
 }
 
-export const ormolu: Info = {
-  name: "ormolu",
-  extensions: [".hs"],
-  async enabled() {
-    const match = which("ormolu")
-    if (!match) return false
-    return [match, "-i", "$FILE"]
-  },
-}
-
-export const cljfmt: Info = {
-  name: "cljfmt",
-  extensions: [".clj", ".cljs", ".cljc", ".edn"],
-  async enabled() {
-    const match = which("cljfmt")
-    if (!match) return false
-    return [match, "fix", "--quiet", "$FILE"]
-  },
-}
-
-export const dfmt: Info = {
-  name: "dfmt",
-  extensions: [".d"],
-  async enabled() {
-    const match = which("dfmt")
-    if (!match) return false
-    return [match, "-i", "$FILE"]
-  },
-}
+export const ormolu = pathFormatter("ormolu", [".hs"], "-i")
+export const cljfmt = pathFormatter("cljfmt", [".clj", ".cljs", ".cljc", ".edn"], "fix", "--quiet")
+export const dfmt = pathFormatter("dfmt", [".d"], "-i")

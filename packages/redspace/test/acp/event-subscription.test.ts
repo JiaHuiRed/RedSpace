@@ -849,7 +849,7 @@ describe("acp.agent event subscription", () => {
     })
   })
 
-  test("does not emit duplicate synthetic pending after replayed running tool", async () => {
+  test("replay shares synthetic pending but not shell snapshot deduplication with live updates", async () => {
     await using tmp = await tmpdir()
     await provideTestInstance({
       directory: tmp.path,
@@ -890,7 +890,7 @@ describe("acp.agent event subscription", () => {
             tool: "bash",
             status: "running",
             input,
-            metadata: { output: "hi\nthere\n" },
+            metadata: { output: "hi\n" },
           }),
         )
         await pollUntil(
@@ -912,6 +912,8 @@ describe("acp.agent event subscription", () => {
           .filter((u) => u === "tool_call" || u === "tool_call_update")
 
         expect(types).toEqual(["tool_call", "tool_call_update", "tool_call_update"])
+        const snapshots = sessionUpdates.filter((u) => isToolCallUpdate(u.update)).map((u) => inProgressText(u.update))
+        expect(snapshots).toEqual(["hi\n", "hi\n"])
         stop()
       },
     })

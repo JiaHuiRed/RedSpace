@@ -225,145 +225,10 @@ export class Agent implements ACPAgent {
         if (!session) return
         const sessionId = session.id
 
-        if (part.type === "tool") {
-          await this.toolStart(sessionId, part)
-
-          switch (part.state.status) {
-            case "pending":
-              this.shellSnapshots.delete(part.callID)
-              return
-
-            case "running":
-              const output = this.shellOutput(part)
-              const content: ToolCallContent[] = []
-              if (output) {
-                const hash = Hash.fast(output)
-                if (part.tool === ShellID.ToolID) {
-                  if (this.shellSnapshots.get(part.callID) === hash) {
-                    await this.sendUpdate(
-                      sessionId,
-                      {
-                        sessionUpdate: "tool_call_update",
-                        toolCallId: part.callID,
-                        status: "in_progress",
-                        kind: toToolKind(part.tool),
-                        title: part.tool,
-                        locations: toLocations(part.tool, part.state.input),
-                        rawInput: part.state.input,
-                      },
-                      "failed to send tool in_progress to ACP",
-                    )
-                    return
-                  }
-                  this.shellSnapshots.set(part.callID, hash)
-                }
-                content.push({
-                  type: "content",
-                  content: {
-                    type: "text",
-                    text: output,
-                  },
-                })
-              }
-              await this.sendUpdate(
-                sessionId,
-                {
-                  sessionUpdate: "tool_call_update",
-                  toolCallId: part.callID,
-                  status: "in_progress",
-                  kind: toToolKind(part.tool),
-                  title: part.tool,
-                  locations: toLocations(part.tool, part.state.input),
-                  rawInput: part.state.input,
-                  ...(content.length > 0 && { content }),
-                },
-                "failed to send tool in_progress to ACP",
-              )
-              return
-
-            case "completed": {
-              this.toolStarts.delete(part.callID)
-              this.shellSnapshots.delete(part.callID)
-              const kind = toToolKind(part.tool)
-              const content = completedToolContent(part, kind)
-
-              if (part.tool === "todowrite") {
-                const parsedTodos = decodeTodos(part.state.output)
-                if (Result.isSuccess(parsedTodos)) {
-                  await this.sendUpdate(
-                    sessionId,
-                    {
-                      sessionUpdate: "plan",
-                      entries: parsedTodos.success.map((todo) => {
-                        const status: PlanEntry["status"] =
-                          todo.status === "cancelled" ? "completed" : (todo.status as PlanEntry["status"])
-                        return {
-                          priority: "medium",
-                          status,
-                          content: todo.content,
-                        }
-                      }),
-                    },
-                    "failed to send session update for todo",
-                  )
-                } else {
-                  log.error("failed to parse todo output", { error: parsedTodos.failure })
-                }
-              }
-
-              await this.sendUpdate(
-                sessionId,
-                {
-                  sessionUpdate: "tool_call_update",
-                  toolCallId: part.callID,
-                  status: "completed",
-                  kind,
-                  content,
-                  title: part.state.title,
-                  rawInput: part.state.input,
-                  rawOutput: completedToolRawOutput(part),
-                },
-                "failed to send tool completed to ACP",
-              )
-              return
-            }
-            case "error":
-              this.toolStarts.delete(part.callID)
-              this.shellSnapshots.delete(part.callID)
-              await this.sendUpdate(
-                sessionId,
-                {
-                  sessionUpdate: "tool_call_update",
-                  toolCallId: part.callID,
-                  status: "failed",
-                  kind: toToolKind(part.tool),
-                  title: part.tool,
-                  rawInput: part.state.input,
-                  content: [
-                    {
-                      type: "content",
-                      content: {
-                        type: "text",
-                        text: part.state.error,
-                      },
-                    },
-                  ],
-                  rawOutput: {
-                    error: part.state.error,
-                    metadata: part.state.metadata,
-                  },
-                },
-                "failed to send tool error to ACP",
-              )
-              return
-          }
-        }
-
         // ACP clients already know the prompt they just submitted, so replaying
         // live user parts duplicates the message. We still replay user history in
         // loadSession() and forkSession() via processMessage().
-        if (part.type !== "text" && part.type !== "file") return
-
+        if (part.type === "tool") await this.processTool(sessionId, part, "live")
         return
       }
 
@@ -714,6 +579,101 @@ export class Agent implements ACPAgent {
     return {}
   }
 
+  private async processTool(sessionId: string, part: ToolPart, source: "live" | "replay") {
+    await this.toolStart(sessionId, part)
+    switch (part.state.status) {
+      case "pending":
+        this.shellSnapshots.delete(part.callID)
+        break
+      case "running":
+        const output = this.shellOutput(part, source)
+        const runningContent: ToolCallContent[] | undefined = output
+          ? [{ type: "content", content: { type: "text", text: output } }]
+          : undefined
+        await this.sendUpdate(
+          sessionId,
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: part.callID,
+            status: "in_progress",
+            kind: toToolKind(part.tool),
+            title: part.tool,
+            locations: toLocations(part.tool, part.state.input),
+            rawInput: part.state.input,
+            ...(runningContent && { content: runningContent }),
+          },
+          "failed to send tool in_progress to ACP",
+        )
+        break
+      case "completed":
+        this.toolStarts.delete(part.callID)
+        this.shellSnapshots.delete(part.callID)
+        const kind = toToolKind(part.tool)
+        const content = completedToolContent(part, kind)
+
+        if (part.tool === "todowrite") {
+          const parsedTodos = decodeTodos(part.state.output)
+          if (Result.isSuccess(parsedTodos)) {
+            await this.sendUpdate(
+              sessionId,
+              {
+                sessionUpdate: "plan",
+                entries: parsedTodos.success.map((todo) => {
+                  const status: PlanEntry["status"] =
+                    todo.status === "cancelled" ? "completed" : (todo.status as PlanEntry["status"])
+                  return {
+                    priority: "medium",
+                    status,
+                    content: todo.content,
+                  }
+                }),
+              },
+              "failed to send session update for todo",
+            )
+          } else {
+            log.error("failed to parse todo output", { error: parsedTodos.failure })
+          }
+        }
+
+        await this.sendUpdate(
+          sessionId,
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: part.callID,
+            status: "completed",
+            kind,
+            content,
+            title: part.state.title,
+            rawInput: part.state.input,
+            rawOutput: completedToolRawOutput(part),
+          },
+          "failed to send tool completed to ACP",
+        )
+        break
+      case "error":
+        this.toolStarts.delete(part.callID)
+        this.shellSnapshots.delete(part.callID)
+        await this.sendUpdate(
+          sessionId,
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: part.callID,
+            status: "failed",
+            kind: toToolKind(part.tool),
+            title: part.tool,
+            rawInput: part.state.input,
+            content: [{ type: "content", content: { type: "text", text: part.state.error } }],
+            rawOutput: {
+              error: part.state.error,
+              metadata: part.state.metadata,
+            },
+          },
+          "failed to send tool error to ACP",
+        )
+        break
+    }
+  }
+
   private async processMessage(message: SessionMessageResponse) {
     log.debug("process message", message)
     if (message.info.role !== "assistant" && message.info.role !== "user") return
@@ -721,113 +681,7 @@ export class Agent implements ACPAgent {
 
     for (const part of message.parts) {
       if (part.type === "tool") {
-        await this.toolStart(sessionId, part)
-        switch (part.state.status) {
-          case "pending":
-            this.shellSnapshots.delete(part.callID)
-            break
-          case "running":
-            const output = this.shellOutput(part)
-            const runningContent: ToolCallContent[] = []
-            if (output) {
-              runningContent.push({
-                type: "content",
-                content: {
-                  type: "text",
-                  text: output,
-                },
-              })
-            }
-            await this.sendUpdate(
-              sessionId,
-              {
-                sessionUpdate: "tool_call_update",
-                toolCallId: part.callID,
-                status: "in_progress",
-                kind: toToolKind(part.tool),
-                title: part.tool,
-                locations: toLocations(part.tool, part.state.input),
-                rawInput: part.state.input,
-                ...(runningContent.length > 0 && { content: runningContent }),
-              },
-              "failed to send tool in_progress to ACP",
-            )
-            break
-          case "completed":
-            this.toolStarts.delete(part.callID)
-            this.shellSnapshots.delete(part.callID)
-            const kind = toToolKind(part.tool)
-            const content = completedToolContent(part, kind)
-
-            if (part.tool === "todowrite") {
-              const parsedTodos = decodeTodos(part.state.output)
-              if (Result.isSuccess(parsedTodos)) {
-                await this.sendUpdate(
-                  sessionId,
-                  {
-                    sessionUpdate: "plan",
-                    entries: parsedTodos.success.map((todo) => {
-                      const status: PlanEntry["status"] =
-                        todo.status === "cancelled" ? "completed" : (todo.status as PlanEntry["status"])
-                      return {
-                        priority: "medium",
-                        status,
-                        content: todo.content,
-                      }
-                    }),
-                  },
-                  "failed to send session update for todo",
-                )
-              } else {
-                log.error("failed to parse todo output", { error: parsedTodos.failure })
-              }
-            }
-
-            await this.sendUpdate(
-              sessionId,
-              {
-                sessionUpdate: "tool_call_update",
-                toolCallId: part.callID,
-                status: "completed",
-                kind,
-                content,
-                title: part.state.title,
-                rawInput: part.state.input,
-                rawOutput: completedToolRawOutput(part),
-              },
-              "failed to send tool completed to ACP",
-            )
-            break
-          case "error":
-            this.toolStarts.delete(part.callID)
-            this.shellSnapshots.delete(part.callID)
-            await this.sendUpdate(
-              sessionId,
-              {
-                sessionUpdate: "tool_call_update",
-                toolCallId: part.callID,
-                status: "failed",
-                kind: toToolKind(part.tool),
-                title: part.tool,
-                rawInput: part.state.input,
-                content: [
-                  {
-                    type: "content",
-                    content: {
-                      type: "text",
-                      text: part.state.error,
-                    },
-                  },
-                ],
-                rawOutput: {
-                  error: part.state.error,
-                  metadata: part.state.metadata,
-                },
-              },
-              "failed to send tool error to ACP",
-            )
-            break
-        }
+        await this.processTool(sessionId, part, "replay")
       } else if (part.type === "text") {
         if (part.text) {
           const audience: Role[] | undefined = part.synthetic ? ["assistant"] : part.ignored ? ["user"] : undefined
@@ -945,11 +799,16 @@ export class Agent implements ACPAgent {
     })
   }
 
-  private shellOutput(part: ToolPart) {
+  private shellOutput(part: ToolPart, source: "live" | "replay") {
     if (part.tool !== ShellID.ToolID) return
     if (!("metadata" in part.state) || !part.state.metadata || typeof part.state.metadata !== "object") return
     const output = part.state.metadata["output"]
-    if (typeof output !== "string") return
+    if (typeof output !== "string" || !output) return
+    if (source === "live") {
+      const hash = Hash.fast(output)
+      if (this.shellSnapshots.get(part.callID) === hash) return
+      this.shellSnapshots.set(part.callID, hash)
+    }
     return output
   }
 
