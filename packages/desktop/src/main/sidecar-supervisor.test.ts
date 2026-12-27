@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { createSidecarSupervisor } from "./sidecar-supervisor"
+import { trackStartup } from "./sidecar-startup"
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
@@ -273,4 +274,58 @@ describe("sidecar supervisor", () => {
     expect(h.supervisor.state().reason).toContain("within")
     expect(h.spawned).toHaveLength(3)
   })
+})
+
+test("stopping while in backoff cancels the timer without starting another generation", async () => {
+  let exit!: (code: number) => void
+  let starts = 0
+  const supervisor = createSidecarSupervisor({
+    spawn: async (onExit) => {
+      exit = onExit
+      return { pid: ++starts, waitHealthy: async () => {} }
+    },
+    delay: (_, signal) => new Promise<void>((done) => signal.addEventListener("abort", () => done(), { once: true })),
+    now: Date.now,
+    quitting: () => false,
+    kill: async () => {},
+    log: () => {},
+  })
+  await supervisor.start()
+  exit(1)
+  expect(supervisor.recovering()).toBe(true)
+  supervisor.stop()
+  await until("cancelled recovery", () => !supervisor.recovering())
+  expect(starts).toBe(1)
+})
+
+test("retry exhaustion preserves a finite diagnosis without emitting raw exceptions", async () => {
+  let exit!: (code: number) => void
+  let attempt = 0
+  const startup = trackStartup()
+  startup.enter("listen")
+  startup.enter("health")
+  const states: string[] = []
+  const supervisor = createSidecarSupervisor({
+    spawn: async (onExit) => {
+      exit = onExit
+      if (++attempt === 2) throw new Error("sensitive connection details")
+      return { pid: attempt, waitHealthy: async () => {
+        if (attempt === 3) throw startup.failure("timeout")
+      } }
+    },
+    delays: [1, 1],
+    delay: async () => {},
+    now: Date.now,
+    quitting: () => false,
+    kill: async () => {},
+    log: () => {},
+    onState: (state) => states.push(JSON.stringify(state)),
+  })
+  await supervisor.start()
+  exit(1)
+  await until("failed", () => supervisor.state().phase === "failed" && !supervisor.recovering())
+  expect(supervisor.state().failure).toEqual({ stage: "health", completed: "listen", reason: "timeout" })
+  expect(states.join("")).not.toContain("sensitive")
+  await supervisor.retry()
+  expect(supervisor.state()).toEqual({ phase: "running", pid: 4, attempt: 0 })
 })

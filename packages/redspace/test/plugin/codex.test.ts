@@ -363,6 +363,73 @@ describe("plugin.codex", () => {
     await Promise.all([dispatch("codex_a", false), dispatch("codex_b", true)])
   })
 
+  test("a late refresh cannot supply the next account, persist credentials or send the old request", async () => {
+    const expired = (accountId: string) => ({ type: "oauth" as const, accountId, refresh: accountId, access: "", expires: 0 })
+    let auth = expired("A")
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const sends: string[] = []
+    const writes: string[] = []
+    using server = Bun.serve({
+      hostname: "127.0.0.1", port: 0,
+      async fetch(req) {
+        if (new URL(req.url).pathname === "/oauth/token") {
+          const id = new URLSearchParams(await req.text()).get("refresh_token")!
+          if (id === "A") {
+            started.resolve()
+            await release.promise
+          }
+          return Response.json({ access_token: "access-" + id, refresh_token: "next-" + id, expires_in: 600 })
+        }
+        sends.push(req.headers.get("chatgpt-account-id") + "/" + req.headers.get("authorization"))
+        return new Response("{}")
+      },
+    })
+    const hooks = await CodexAuthPlugin({
+      client: { auth: { async set({ body }: { body: typeof auth }) {
+        writes.push(body.accountId)
+        auth = body
+      } } },
+    } as never, { issuer: server.url.origin, codexApiEndpoint: server.url.href })
+    const loaded = await hooks.auth!.loader!(async () => auth, {} as never)
+    const first = Promise.resolve(loaded.fetch!("https://api.openai.com/v1/responses")).then(() => "sent", () => "stopped")
+    await started.promise
+    auth = expired("B")
+    const second = loaded.fetch!("https://api.openai.com/v1/responses")
+    await Promise.resolve()
+    release.resolve()
+    await second
+    expect(await first).toBe("stopped")
+    expect(writes).toEqual(["B"])
+    expect(sends).toEqual(["B/Bearer access-B"])
+    expect(auth.refresh).toBe("next-B")
+  })
+
+  test("the same turn after switching accounts never reuses the previous routing header", async () => {
+    let id = "a"
+    const seen: (string | null)[] = []
+    using server = Bun.serve({
+      hostname: "127.0.0.1", port: 0,
+      fetch(req) {
+        seen.push(req.headers.get("x-codex-turn-state"))
+        return new Response("{}", { headers: { "x-codex-turn-state": "route-" + id } })
+      },
+    })
+    const hooks = await CodexAuthPlugin({} as never, { codexApiEndpoint: server.url.href })
+    const loaded = await hooks.auth!.loader!(async () => ({
+      type: "oauth", accountId: id, access: "access-" + id, refresh: id, expires: Date.now() + 600_000,
+    }), {} as never)
+    const send = () => loaded.fetch!("https://api.openai.com/v1/responses", {
+      headers: { "x-redcode-turn": "account-test", "x-codex-turn-state": "stale" },
+    })
+    await send()
+    await send()
+    id = "b"
+    await send()
+    await send()
+    expect(seen).toEqual([null, "route-a", null, "route-b"])
+  })
+
   test("deduplicates concurrent Codex token refreshes", async () => {
     let auth = {
       type: "oauth" as const,

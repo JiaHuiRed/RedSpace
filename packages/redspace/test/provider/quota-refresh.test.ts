@@ -1,17 +1,20 @@
 import { expect, mock, test } from "bun:test"
 // 261018 Red 静态展开真模块：mock 是进程级替换，只提供 fetchWithProxy 会让同进程后加载的
 // 文件（如 proxy-dispatcher）拿到 undefined 的 shouldProxy。
+import { advanceAuth } from "@/auth/revision"
 import * as proxyModule from "@/util/proxy"
 
 const pending = new Map<string, Array<(response: Response) => void>>()
 let calls = 0
 let lastURL = ""
+const signals = new Map<string, AbortSignal>()
 
 void mock.module("@/util/proxy", () => ({
   ...proxyModule,
-  fetchWithProxy: (url: string, options: { headers?: HeadersInit }) => {
+  fetchWithProxy: (url: string, options: { headers?: HeadersInit; signal?: AbortSignal }) => {
     lastURL = url
     const authorization = new Headers(options.headers).get("authorization") ?? ""
+    if (options.signal) signals.set(authorization, options.signal)
     calls += 1
     return new Promise<Response>((resolve) => {
       pending.set(authorization, [...(pending.get(authorization) ?? []), resolve])
@@ -44,6 +47,46 @@ async function waitForRequest(authorization: string) {
 function resolvePending(authorization: string, level: string, status = 200) {
   pending.get(authorization)?.shift()?.(response(level, status))
 }
+
+test("independent usage endpoints start together, prefer configured keys, and isolate failures", async () => {
+  ProviderQuota.clear()
+  pending.clear()
+  signals.clear()
+  const refresh = ProviderQuota.refreshConfigured({
+    "zhipuai-coding-plan": { options: { apiKey: "configured" }, key: "unused" },
+    "zai-coding-plan": { options: {}, key: "zai" },
+    "opencode-go": { options: {}, key: "go" },
+  })
+  expect([...pending.keys()].sort()).toEqual(["Bearer go", "configured", "zai"])
+  advanceAuth("zai-coding-plan")
+  expect(signals.get("zai")?.aborted).toBe(true)
+  expect(signals.get("configured")?.aborted).toBe(false)
+  resolvePending("zai", "stale")
+  resolvePending("Bearer go", "unavailable", 503)
+  resolvePending("configured", "NEW")
+  await refresh
+  expect(ProviderQuota.list().map((item) => item.planType)).toEqual(["NEW"])
+})
+
+test("a login change retires old snapshots and rejects an in-flight quota after logout", async () => {
+  ProviderQuota.clear()
+  pending.clear()
+  const id = "zhipuai-coding-plan"
+  const start = ProviderQuota.refreshCodingPlan(id, "old-key")
+  await waitForRequest("old-key")
+  resolvePending("old-key", "OLD")
+  await start
+  expect(ProviderQuota.list()).toHaveLength(1)
+  const pendingRefresh = ProviderQuota.refreshCodingPlan(id, "old-key")
+  await waitForRequest("old-key")
+  advanceAuth("openai")
+  expect(ProviderQuota.list()).toHaveLength(1)
+  advanceAuth(id)
+  expect(ProviderQuota.list()).toEqual([])
+  resolvePending("old-key", "OLD")
+  await pendingRefresh
+  expect(ProviderQuota.list()).toEqual([])
+})
 
 test("does not let an older credential refresh overwrite the latest snapshot", async () => {
   ProviderQuota.clear()

@@ -2,6 +2,8 @@ import type { Hooks, PluginInput } from "@redcode-ai/plugin"
 import type { Auth } from "@redcode-ai/sdk/v2"
 import * as Log from "@redcode-ai/core/util/log"
 import { InstallationVersion } from "@redcode-ai/core/installation/version"
+import { authRevision } from "../auth/revision"
+import { tokenRefresher, type SaveRefresh } from "./token-refresh"
 import { OAUTH_DUMMY_KEY } from "../auth"
 import * as ProviderQuota from "../provider/quota"
 import { gptAtLeast } from "../provider/gpt-version"
@@ -115,6 +117,7 @@ interface TokenResponse {
 }
 
 interface CodexAuthPluginOptions {
+  saveRefresh?: SaveRefresh
   issuer?: string
   codexApiEndpoint?: string
   /** Test-only injection; production always uses the official codex images base URL. */
@@ -162,35 +165,19 @@ async function refreshAccessToken(refreshToken: string, issuer = ISSUER): Promis
   return response.json()
 }
 
-type RefreshedToken = { access: string; accountId: string | undefined }
-
-// 261127 Red 文本与生图共用同一个刷新协调器：并发请求只发一次 refresh；账号头沿用最新结果。
-function createTokenRefresher(input: PluginInput, issuer: string) {
-  let pending: Promise<RefreshedToken> | undefined
-  return async (currentAuth: { refresh: string; accountId?: string }): Promise<RefreshedToken> => {
-    if (!pending) {
-      log.info("refreshing codex access token")
-      pending = refreshAccessToken(currentAuth.refresh, issuer)
-        .then(async (tokens) => {
-          const accountId = extractAccountId(tokens) || currentAuth.accountId
-          await input.client.auth.set({
-            path: { id: "openai" },
-            body: {
-              type: "oauth",
-              refresh: tokens.refresh_token,
-              access: tokens.access_token,
-              expires: Date.now() + (tokens.expires_in ?? 3600) * 1000,
-              ...(accountId && { accountId }),
-            },
-          })
-          return { access: tokens.access_token, accountId }
-        })
-        .finally(() => {
-          pending = undefined
-        })
+function createTokenRefresher(input: PluginInput, issuer: string, save?: SaveRefresh) {
+  return tokenRefresher("openai", input, save, async (previous) => {
+    log.info("refreshing codex access token")
+    const tokens = await refreshAccessToken(previous.refresh, issuer)
+    const accountId = extractAccountId(tokens) || previous.accountId
+    return {
+      type: "oauth",
+      refresh: tokens.refresh_token || previous.refresh,
+      access: tokens.access_token,
+      expires: Date.now() + (tokens.expires_in ?? 3600) * 1000,
+      ...(accountId && { accountId }),
     }
-    return pending
-  }
+  })
 }
 
 function copyHeadersWithoutAuthorization(input: HeadersInit | undefined) {
@@ -219,12 +206,16 @@ function copyHeadersWithoutAuthorization(input: HeadersInit | undefined) {
 // 官方 images 目标，因此不会把图片正文或 x-redcode-turn 带进文本证据链。
 async function prepareOAuthRequest(
   getAuth: () => Promise<Auth>,
-  refresh: (auth: { refresh: string; accountId?: string }) => Promise<RefreshedToken>,
+  refresh: ReturnType<typeof createTokenRefresher>,
   init: RequestInit | undefined,
   options: { requireOAuth?: boolean } = {},
 ) {
   const headers = copyHeadersWithoutAuthorization(init?.headers)
+  const revision = authRevision("openai")
   const currentAuth = await getAuth()
+  if (!currentAuth || revision !== authRevision("openai")) throw new Error("Codex login changed, retry the request")
+  headers.delete("ChatGPT-Account-Id")
+  headers.delete("x-codex-turn-state")
   if (currentAuth.type !== "oauth") {
     if (options.requireOAuth)
       throw new Error(
@@ -233,16 +224,13 @@ async function prepareOAuthRequest(
     return { headers, accountId: undefined, oauth: false as const }
   }
 
-  const authWithAccount = currentAuth as typeof currentAuth & { accountId?: string }
-  if (!currentAuth.access || currentAuth.expires < Date.now()) {
-    const refreshed = await refresh(currentAuth)
-    currentAuth.access = refreshed.access
-    authWithAccount.accountId = refreshed.accountId
-  }
-
-  headers.set("authorization", `Bearer ${currentAuth.access}`)
-  if (authWithAccount.accountId) headers.set("ChatGPT-Account-Id", authWithAccount.accountId)
-  return { headers, accountId: authWithAccount.accountId, oauth: true as const }
+  const account = !currentAuth.access || currentAuth.expires < Date.now()
+    ? await refresh(getAuth, currentAuth, revision)
+    : currentAuth
+  if (revision !== authRevision("openai")) throw new Error("Codex login changed, retry the request")
+  headers.set("authorization", `Bearer ${account.access}`)
+  if (account.accountId) headers.set("ChatGPT-Account-Id", account.accountId)
+  return { headers, accountId: account.accountId, revision, oauth: true as const }
 }
 
 const waitForOAuthCallback = createCodeCallback<Awaited<ReturnType<typeof exchangeCodeForTokens>>>("Codex", REDIRECT_URI)
@@ -288,7 +276,7 @@ export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPlug
   const issuer = options.issuer ?? ISSUER
   const codexApiEndpoint = options.codexApiEndpoint ?? CODEX_API_ENDPOINT
   const codexImageBaseURL = options.codexImageBaseURL ?? CODEX_IMAGE_BASE_URL
-  const refresh = createTokenRefresher(input, issuer)
+  const refresh = createTokenRefresher(input, issuer, options.saveRefresh)
 
   return {
     provider: {
@@ -349,7 +337,9 @@ export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPlug
             }
 
             // 261012 Red 同 turn 粘性路由：有令牌则回传（契约见顶部 TURN_STATE_MAX 注释）。
-            const turnKey = headers.get("x-redcode-turn")
+            if (prepared.revision !== authRevision("openai")) throw new Error("Codex login changed, retry the request")
+            const turn = headers.get("x-redcode-turn")
+            const turnKey = turn && JSON.stringify([prepared.revision, prepared.accountId, turn])
             if (turnKey) {
               const token = turnStates.get(turnKey)
               if (token) headers.set("x-codex-turn-state", token)
@@ -367,7 +357,8 @@ export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPlug
               headers,
             })
             const turnToken = response.headers.get("x-codex-turn-state")
-            if (turnKey && turnToken && !turnStates.has(turnKey)) {
+            const current = prepared.revision === authRevision("openai")
+            if (current && turnKey && turnToken && !turnStates.has(turnKey)) {
               if (turnStates.size >= TURN_STATE_MAX) {
                 const oldest = turnStates.keys().next().value
                 if (oldest !== undefined) turnStates.delete(oldest)
@@ -378,7 +369,7 @@ export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPlug
             // （x-codex-primary-* / -secondary-* / x-base-model-inference-*），此前原样丢弃。
             // 只读头，绝不碰 response.body —— 那是要交给 AI SDK / 原生运行时消费的 SSE 流。
             // record 内部吞掉所有异常，不会把模型请求带走。见 provider/quota.ts。
-            const quota5h = ProviderQuota.record("openai", prepared.accountId, response.headers)
+            const quota5h = current ? ProviderQuota.record("openai", prepared.accountId, response.headers) : undefined
 
             RequestEvidence.observeTransport({
               accountID: prepared.accountId,
@@ -411,6 +402,7 @@ export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPlug
                   throw new Error("Invalid Codex video endpoint.")
                 await check()
                 const prepared = await prepareOAuthRequest(getAuth, refresh, init, { requireOAuth: true })
+                if (prepared.revision !== authRevision("openai")) throw new Error("Codex video login changed.")
                 if (prepared.accountId !== account) throw new Error("Codex video account changed.")
                 prepared.headers.set("originator", "redcode")
                 prepared.headers.set("User-Agent", userAgent())
@@ -431,6 +423,7 @@ export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPlug
             protocol: "codex",
             fetch: async (url, init) => {
               const prepared = await prepareOAuthRequest(getAuth, refresh, init, { requireOAuth: true })
+              if (prepared.revision !== authRevision("openai")) throw new Error("Codex image login changed.")
               return fetchWithProxy(url, { ...(init ?? {}), headers: prepared.headers })
             },
             model: imageInput.model,

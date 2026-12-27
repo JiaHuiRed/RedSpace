@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import path from "path"
 import { pathToFileURL } from "url"
-import { Effect, Layer } from "effect"
+import { Effect, Fiber, Layer } from "effect"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { provideInstance, TestInstance, tmpdirScoped } from "../fixture/fixture"
 import { ProviderAuth } from "@/provider/auth"
@@ -43,6 +43,57 @@ function layer(directory: string, plugins: string[]) {
 }
 
 describe("plugin.auth-override", () => {
+  it.instance("a second login owns the callback even if the old one returns last", () =>
+    Effect.gen(function* () {
+      const started = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const id = ProviderID.make("login-race")
+      let index = 0
+      const hooks = Plugin.Service.of({
+        trigger: (_, __, output) => Effect.succeed(output),
+        init: () => Effect.void,
+        list: () => Effect.succeed([{
+          auth: {
+            provider: id,
+            methods: [{
+              type: "oauth", label: "login", authorize: async () => {
+                const attempt = ++index
+                return {
+                  method: "auto" as const, url: "https://example.invalid", instructions: "",
+                  callback: async () => {
+                    if (attempt === 1) {
+                      started.resolve()
+                      await release.promise
+                    }
+                    return { type: "success" as const, key: "login-" + attempt }
+                  },
+                }
+              },
+            }],
+          },
+        }]),
+      })
+      const layer = ProviderAuth.layer.pipe(Layer.provide(Layer.succeed(Plugin.Service, hooks)))
+      yield* Effect.gen(function* () {
+        const auth = yield* Auth.Service
+        const service = yield* ProviderAuth.Service
+        const input = { providerID: id, method: 0 }
+        yield* service.authorize(input)
+        const first = yield* Effect.forkChild(Effect.exit(service.callback(input)))
+        yield* Effect.promise(() => started.promise)
+        expect((yield* Effect.exit(service.callback(input)))._tag).toBe("Failure")
+        yield* service.authorize(input)
+        expect((yield* Effect.exit(service.callback({ ...input, method: 1 })))._tag).toBe("Failure")
+        yield* service.callback(input)
+        release.resolve()
+        expect((yield* Fiber.join(first))._tag).toBe("Failure")
+        expect((yield* Effect.exit(service.callback(input)))._tag).toBe("Failure")
+        expect(yield* auth.get(id)).toMatchObject({ type: "api", key: "login-2" })
+        yield* auth.remove(id)
+      }).pipe(Effect.provide(layer), Effect.provide(Auth.defaultLayer))
+    }),
+  )
+
   it.instance(
     "user plugin overrides built-in github-copilot auth",
     () =>

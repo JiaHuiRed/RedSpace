@@ -1,4 +1,4 @@
-import { displaySuffix, type DisplayWindow, type DisplayDelta } from "./stream-replay"
+import { displaySuffix, replayDelta, retainStreamPrefix, type DisplayWindow, type DisplayDelta } from "./stream-replay"
 import { partForDisplay } from "@redcode-ai/core/util/tool-diagnostics"
 import type { Event, EventSessionError, Message, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
 import { batch, createEffect, createMemo, on, onCleanup } from "solid-js"
@@ -287,9 +287,19 @@ export function createSessionFeed(
   // 快照/补拉在途时，活动 part 以本地版本为准；其他 part 用权威版本，但都按 ID reconcile，
   // 让工具展开状态、DOM 身份跨快照复用。无在途事件时直接采用权威数组。
   const mergeSnapshotParts = (existing: readonly Part[], fetched: readonly Part[]): Part[] => {
-    if (liveParts.size === 0) return [...fetched]
+    const tails = pendingWindow?.tails
+    if (liveParts.size === 0 && !tails?.length) return [...fetched]
     const existingByID = new Map(existing.map((part) => [part.id, part]))
-    const next = fetched.map((part) => (liveParts.has(part.id) ? (existingByID.get(part.id) ?? part) : part))
+    const next = fetched.map((part) => {
+      const live = existingByID.get(part.id)
+      if (!live) return part
+      if (liveParts.has(part.id)) return live
+      const version = streams.get(part.id)
+      if (!version || replaced.has(part.id)) return part
+      const tail = tails?.find((item) => item.partID === part.id && item.messageID === part.messageID)
+      const delta = tail && replayDelta(tail, version)
+      return delta && delta.offset > 0 ? retainStreamPrefix(part, live, delta) : part
+    })
     const present = new Set(next.map((part) => part.id))
     for (const part of existing) {
       if (present.has(part.id) || !liveParts.has(part.id)) continue
@@ -375,7 +385,7 @@ export function createSessionFeed(
       if (!replay) recoverGap(delta)
       return
     }
-    if (streams.size >= 64) streams.delete(streams.keys().next().value!)
+    if (!current && streams.size >= 64) streams.delete(streams.keys().next().value!)
     streams.set(delta.partID, delta.version)
     if (suffix) gaps.delete(delta.partID)
     if (suffix) {
@@ -386,8 +396,9 @@ export function createSessionFeed(
 
   const finishWindow = () => {
     for (const tail of pendingWindow?.tails ?? []) {
-      if (replaced.has(tail.partID) || tail.offset !== tail.value.length) continue
-      mergeDelta({ ...tail, offset: 0, delta: tail.value }, true)
+      if (replaced.has(tail.partID)) continue
+      const delta = replayDelta(tail, streams.get(tail.partID))
+      if (delta) mergeDelta(delta, true)
     }
     for (const delta of pendingDeltas.values()) mergeDelta(delta)
   }

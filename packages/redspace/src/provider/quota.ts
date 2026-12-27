@@ -2,6 +2,7 @@ import { Schema } from "effect"
 import { createHash } from "node:crypto"
 import * as Log from "@redcode-ai/core/util/log"
 import { BusEvent } from "@/bus/bus-event"
+import { onAuthChange } from "@/auth/revision"
 import { GlobalBus } from "@/bus/global"
 import { fetchWithProxy } from "@/util/proxy"
 import type { ProviderID } from "./schema"
@@ -236,9 +237,17 @@ export function parse(
 }
 
 const store = new Map<string, Info>()
-const refreshState = new Map<string, { credentialID: string; generation: number }>()
+const refreshState = new Map<string, { credentialID: string; generation: number; controller: AbortController }>()
 const inFlight = new Map<string, Promise<void>>()
 let nextGeneration = 0
+
+// An explicit login or logout retires both stored and outstanding snapshots.
+// Do not wait for a replacement account to produce its first usage headers.
+onAuthChange((id) => {
+  refreshState.get(id)?.controller.abort()
+  refreshState.delete(id)
+  for (const [key, item] of store) if (item.providerID === id) store.delete(key)
+})
 
 function key(providerID: string, accountID: string | undefined) {
   return `${providerID}:${accountID ?? ""}`
@@ -246,6 +255,23 @@ function key(providerID: string, accountID: string | undefined) {
 
 function credentialID(apiKey: string) {
   return createHash("sha256").update(apiKey).digest("hex")
+}
+
+// Only the three configured, read-only usage endpoints. One slow provider
+// should not make the others wait through another full HTTP timeout.
+export async function refreshConfigured(providers: Record<string, { options: Record<string, unknown>; key?: string }>) {
+  const apiKey = (id: string) => {
+    const configured = providers[id]
+    return typeof configured?.options.apiKey === "string" ? configured.options.apiKey : configured?.key
+  }
+  const requests: Promise<void>[] = []
+  for (const id of CODING_PLAN_PROVIDER_IDS) {
+    const key = apiKey(id) ?? process.env.ZHIPU_API_KEY
+    if (key) requests.push(refreshCodingPlan(id, key))
+  }
+  const go = apiKey("opencode-go")
+  if (go) requests.push(refreshOpenCodeGo(go))
+  await Promise.all(requests)
 }
 
 /**
@@ -268,9 +294,11 @@ function refresh(providerID: (typeof CODING_PLAN_PROVIDER_IDS)[number] | "openco
 
   const generation = ++nextGeneration
   if (previous && previous.credentialID !== credential) store.delete(key(providerID, undefined))
-  refreshState.set(providerID, { credentialID: credential, generation })
+  previous?.controller.abort()
+  const controller = new AbortController()
+  refreshState.set(providerID, { credentialID: credential, generation, controller })
 
-  const refresh = refreshRequest(providerID, apiKey, generation)
+  const refresh = refreshRequest(providerID, apiKey, generation, controller.signal)
   let request: Promise<void>
   request = refresh.finally(() => {
     if (inFlight.get(flightKey) === request) inFlight.delete(flightKey)
@@ -283,6 +311,7 @@ async function refreshRequest(
   providerID: (typeof CODING_PLAN_PROVIDER_IDS)[number] | "opencode-go",
   apiKey: string,
   generation: number,
+  signal: AbortSignal,
 ) {
   const go = providerID === "opencode-go"
   const baseURL = go ? "https://opencode.ai/zen/go/v1/usage" : `${providerID === "zai-coding-plan" ? "https://api.z.ai" : "https://open.bigmodel.cn"}/api/monitor/usage/quota/limit`
@@ -294,9 +323,10 @@ async function refreshRequest(
         "accept-language": "zh-CN,zh",
         "content-type": "application/json",
       },
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
     })
     if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined)
       log.debug("coding plan quota request failed", { provider: providerID, status: response.status })
       return
     }
@@ -316,8 +346,8 @@ async function refreshRequest(
       primary: quota.primary ? `${quota.primary.usedPercent}% / ${quota.primary.windowMinutes}min` : undefined,
       secondary: quota.secondary ? `${quota.secondary.usedPercent}% / ${quota.secondary.windowMinutes}min` : undefined,
     })
-  } catch (error) {
-    log.debug("coding plan quota refresh failed", { provider: providerID, error })
+  } catch {
+    if (!signal.aborted) log.debug("coding plan quota refresh failed", { provider: providerID })
   }
 }
 
@@ -370,6 +400,7 @@ export function list(): Info[] {
 /** 仅供测试：模块级存储跨用例会串。 */
 export function clear(): void {
   store.clear()
+  for (const request of refreshState.values()) request.controller.abort()
   refreshState.clear()
   inFlight.clear()
 }

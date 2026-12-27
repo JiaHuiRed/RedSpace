@@ -1,3 +1,4 @@
+import { describeStartup } from "../main/sidecar-startup"
 import type { ElectronAPI, SidecarState, WindowDisplayState } from "../preload/types"
 
 // 旧 preload 可能只有配对接口。设置页和会话清理都需要完整的审批接口。
@@ -47,9 +48,23 @@ export function safeSidecarReason(reason: string | undefined): string {
   return FAILED_REASON_PATTERNS.some((pattern) => pattern.test(reason)) ? reason : UNKNOWN_FAILURE_REASON
 }
 
-export function sidecarFailure(state: SidecarState, retry: () => Promise<void>): SidecarFailure | undefined {
-  if (state.phase !== "failed") return undefined
-  return { reason: safeSidecarReason(state.reason), retry }
+export function sidecarFailure(
+  state: SidecarState,
+  retry: () => Promise<void>,
+  locale: "zh" | "en" = "en",
+): SidecarFailure | undefined {
+  if (state.phase !== "failed") return
+  const detail = state.failure && describeStartup(state.failure, locale)
+  let reason = safeSidecarReason(state.reason)
+  const count = reason.match(/\d+/)?.[0]
+  if (locale === "zh") {
+    reason = !count ? "已停止自动重启。" : reason.startsWith("gave up")
+      ? "已尝试重启 " + count + " 次。"
+      : "短时间内已重启 " + count + " 次，已暂停自动重启。"
+  } else if (detail) {
+    reason = count ? "Automatic restarts stopped after " + count + " attempts." : "Automatic restarts stopped."
+  }
+  return { reason: detail ? detail + (locale === "en" ? " " : "") + reason : reason, retry }
 }
 
 type HostSignalSource<T> = {

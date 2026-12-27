@@ -5,6 +5,8 @@ import type {
   PluginModule,
   WorkspaceAdapter as PluginWorkspaceAdapter,
 } from "@redcode-ai/plugin"
+import { Auth } from "@/auth"
+import type { SaveRefresh } from "./token-refresh"
 import { Config } from "@/config/config"
 import { Bus } from "../bus"
 import * as Log from "@redcode-ai/core/util/log"
@@ -184,10 +186,16 @@ export const layer = Layer.effect(
           $: typeof Bun === "undefined" ? undefined : Bun.$,
         }
 
+        const auth = yield* Effect.provide(Auth.Service, Auth.defaultLayer)
+        const saveRefresh: SaveRefresh = (id, next, condition) => bridge.promise(auth.set(id, next, condition))
         for (const plugin of flags.disableDefaultPlugins ? [] : INTERNAL_PLUGINS) {
           log.info("loading internal plugin", { name: plugin.name })
           const init = yield* Effect.tryPromise({
-            try: () => plugin(input),
+            try: () => {
+              if (plugin === CodexAuthPlugin) return CodexAuthPlugin(input, { saveRefresh })
+              if (plugin === XaiAuthPlugin) return XaiAuthPlugin(input, { saveRefresh })
+              return plugin(input)
+            },
             catch: (err) => {
               log.error("failed to load internal plugin", { name: plugin.name, error: err })
             },

@@ -476,6 +476,86 @@ describe("createSessionFeed", () => {
     } finally { harness.dispose() }
   })
 
+  test("a gap on a long versioned stream recovers across a stale persisted page and overlapping live events", async () => {
+    const info = message("ses_feed", "m", "assistant", 1)
+    const part = textPart("ses_feed", "m", "p", "")
+    const prefix = "界".repeat(35_000)
+    const target = { messageID: "m", partID: "p", field: "text", version: "long" }
+    let tails: Array<typeof target & { value: string; offset: number }> = []
+    const h = setup({
+      changes: () => ({ latest: 1, oldest: 0, cursor: 1, changes: [], hasMore: false, reset: false, window: { tails } }),
+      messages: async () => page([{ info, parts: [{ ...part }] }]),
+    })
+    const push = (offset: number, delta: string) => h.stream()!.push("/gui-v2/session-feed", event({
+      id: "evt_" + offset, type: "message.part.delta", properties: { ...target, sessionID: "ses_feed", offset, delta },
+    }))
+    const body = () => (h.feed.rows[0]?.parts[0] as { text?: string })?.text
+    try {
+      await waitFor(() => h.feed.status === "ready" && !!h.stream())
+      push(0, prefix)
+      await waitFor(() => body() === prefix)
+      tails = [{ ...target, value: "界界🌱C", offset: prefix.length + 3 }]
+      push(prefix.length + 2, "C")
+      await waitFor(() => h.calls.messages.length === 2 && body() === prefix + "🌱C")
+      push(prefix.length + 2, "CD")
+      await waitFor(() => body() === prefix + "🌱CD")
+      expect(h.calls.messages).toHaveLength(2)
+    } finally { h.dispose() }
+  })
+
+  test("a long pending tool input recovers once and a terminal update wins over delayed raw bytes", async () => {
+    const info = message("ses_feed", "m", "assistant", 1)
+    const part = {
+      id: "p", messageID: "m", sessionID: "ses_feed", type: "tool", tool: "edit", callID: "one",
+      state: { status: "pending", input: {}, raw: "" },
+    } as const
+    const prefix = "{" + " ".repeat(35_000)
+    const target = { messageID: "m", partID: "p", field: "raw", version: "tool" }
+    let tails: Array<typeof target & { value: string; offset: number }> = []
+    const h = setup({
+      changes: () => ({ latest: 1, oldest: 0, cursor: 1, changes: [], hasMore: false, reset: false, window: { tails } }),
+      messages: async () => page([{ info, parts: [{ ...part, state: { ...part.state } }] }]),
+    })
+    const push = (offset: number, delta: string) => h.stream()!.push("/gui-v2/session-feed", event({
+      id: "evt_" + offset, type: "message.part.delta", properties: { ...target, sessionID: "ses_feed", offset, delta },
+    }))
+    const input = () => {
+      const tool = h.feed.rows[0]?.parts[0]
+      if (tool?.type === "tool" && tool.state.status === "pending") return tool.state.raw
+    }
+    try {
+      await waitFor(() => h.feed.status === "ready" && !!h.stream())
+      push(0, prefix)
+      await waitFor(() => input() === prefix)
+      tails = [{ ...target, value: '  "a":1}', offset: prefix.length + 6 }]
+      push(prefix.length + 5, "}")
+      await waitFor(() => input() === prefix + '"a":1}')
+      expect(h.calls.messages).toHaveLength(2)
+      h.stream()!.push("/gui-v2/session-feed", partUpdated({
+        ...part, state: { status: "completed", input: { a: 1 }, title: "done", output: "ok",
+          metadata: {}, time: { start: 1, end: 2 } },
+      }))
+      push(prefix.length + 6, "late")
+      await flushTick()
+      expect(h.feed.rows[0]?.parts[0]).toMatchObject({ state: { status: "completed", output: "ok" } })
+      expect(input()).toBeUndefined()
+      expect(h.calls.messages).toHaveLength(2)
+    } finally { h.dispose() }
+  })
+
+  test("a partial replay cannot initialize a cold reader even with matching text and offset", async () => {
+    const info = message("ses_feed", "m", "assistant", 1)
+    const h = setup({
+      changes: () => ({ latest: 1, oldest: 0, cursor: 1, changes: [], hasMore: false, reset: false,
+        window: { tails: [{ messageID: "m", partID: "p", field: "text", version: "other", value: "BC", offset: 3 }] } }),
+      messages: async () => page([{ info, parts: [textPart("ses_feed", "m", "p", "AB")] }]),
+    })
+    try {
+      await waitFor(() => h.feed.status === "ready")
+      expect(h.feed.rows[0]?.parts[0]).toMatchObject({ text: "AB" })
+    } finally { h.dispose() }
+  })
+
   test("a gap beyond the replay cap triggers one recovery, then waits for an authoritative part", async () => {
     const info = message("ses_feed", "m", "assistant", 1)
     const part = textPart("ses_feed", "m", "p", "A")
@@ -1067,7 +1147,9 @@ describe("createSessionFeed", () => {
       push(partDelta("msg_401", "p3", "2"))
       push(partRemoved(last.info.id, "p1"))
       push(partDelta(last.info.id, "p2", "3"))
-      await waitFor(() => feed.rows.at(-1)?.info.id === "msg_401")
+      // Removal commits urgently. The following delta can arrive a frame later.
+      await waitFor(() => feed.rows.at(-1)?.info.id === "msg_401" &&
+        retained.type === "text" && retained.text.length >= 3)
       expect(feed.rows).toHaveLength(400)
       expect(feed.rows[0]?.info.id).toBe("msg_002")
       expect(feed.more).toBe(true)

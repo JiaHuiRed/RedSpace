@@ -8,6 +8,7 @@ export const stages = {
   migration: "迁移数据库",
   services: "启动后台服务",
   listen: "监听端口",
+  health: "检查服务健康状态",
 } as const
 export type Stage = keyof typeof stages
 export type StageEvent = { type: "startup-stage"; stage: Stage }
@@ -23,18 +24,78 @@ export function startupFailure(error: unknown) {
   }
 }
 
+const order = Object.keys(stages)
+const steps: Record<Stage, string> = {
+  spawn: "starting the service process",
+  environment: "preparing the environment",
+  core: "loading the core",
+  storage: "opening storage",
+  migration: "migrating the database",
+  services: "starting background services",
+  listen: "opening the server port",
+  health: "checking service health",
+}
+const reasons = {
+  permission: ["权限不足", "Permission denied"],
+  "port-in-use": ["端口被占用", "Port already in use"],
+  "storage-full": ["存储空间不足", "Storage full"],
+  "missing-file": ["缺少所需文件", "Required file missing"],
+  "database-busy": ["数据库正忙", "Database busy"],
+  "startup-error": ["启动出错", "Startup failed"],
+  timeout: ["等待超时", "Timed out"],
+  exit: ["进程提前退出", "Process exited"],
+} as const
+type FailureCode = keyof typeof reasons
+const codes = Object.keys(reasons) as FailureCode[]
+export type StartupDetails = { stage: Stage; completed?: Stage; reason: FailureCode }
+
+export function describeStartup(details: StartupDetails, locale?: "zh" | "en") {
+  const { stage, completed, reason } = details
+  if (!order.includes(stage) || !codes.includes(reason)) return
+  if (completed !== undefined && !order.includes(completed)) return
+  if (locale === "en") {
+    const previous = completed ? " The last completed step was " + steps[completed] + "." : ""
+    return reasons[reason][1] + " while " + steps[stage] + "." + previous
+  }
+  if (locale === "zh") {
+    const previous = completed ? "上一步已完成“" + stages[completed] + "”。" : ""
+    return "“" + stages[stage] + "”失败，" + reasons[reason][0] + "。" + previous
+  }
+  const previous = completed ? "，上一步完成了“" + stages[completed] + "”" : ""
+  return "“" + stages[stage] + "”失败（" + reason + "）" + previous
+}
+
+export class SidecarStartupError extends Error {
+  constructor(readonly details: StartupDetails) {
+    super(describeStartup(details))
+  }
+}
+
 export function trackStartup() {
   let current: Stage = "spawn"
   let completed: Stage | undefined
+  let percent = -1
   return {
     enter(stage: Stage) {
-      if (!Object.hasOwn(stages, stage) || current === stage) return
+      if (order.indexOf(stage) <= order.indexOf(current)) return false
       completed = current
       current = stage
+      return true
+    },
+    migration(progress: { type: "InProgress"; value: number } | { type: "Done" }) {
+      if (current !== "migration") return false
+      if (progress.type === "Done") {
+        if (percent > 100) return false
+        percent = 101
+        return true
+      }
+      if (!Number.isInteger(progress.value) || progress.value <= percent || progress.value > 100) return false
+      percent = progress.value
+      return true
     },
     failure(reason: string) {
-      const previous = completed ? "，上一步完成了“" + stages[completed] + "”" : ""
-      return new Error("“" + stages[current] + "”失败（" + reason + "）" + previous)
+      const code = codes.find((item) => item === reason) ?? "startup-error"
+      return new SidecarStartupError({ stage: current, completed, reason: code })
     },
   }
 }

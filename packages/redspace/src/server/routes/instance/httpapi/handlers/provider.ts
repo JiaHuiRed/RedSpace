@@ -1,3 +1,4 @@
+import { loginVersion } from "@/auth/revision"
 import { ProviderAuth } from "@/provider/auth"
 import { Config } from "@/config/config"
 import { ModelsDev } from "@redcode-ai/core/models-dev"
@@ -88,19 +89,9 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
     })
 
     const quota = Effect.fn("ProviderHttpApi.quota")(function* () {
-      for (const providerID of ProviderQuota.CODING_PLAN_PROVIDER_IDS) {
-        const configured = yield* provider.getProvider(ProviderID.make(providerID))
-        // 260920 Red provider.options.apiKey 与 provider.key 是模型请求的真实取值来源；
-        // 只读环境变量/auth 会漏掉写在 redcode.jsonc 里的 Coding Plan key。
-        const apiKey =
-          typeof configured?.options.apiKey === "string"
-            ? configured.options.apiKey
-            : (configured?.key ?? process.env.ZHIPU_API_KEY)
-        if (apiKey) yield* Effect.promise(() => ProviderQuota.refreshCodingPlan(providerID, apiKey))
-      }
-      const go = yield* provider.getProvider(ProviderID.make("opencode-go"))
-      const goKey = typeof go?.options.apiKey === "string" ? go.options.apiKey : go?.key
-      if (goKey) yield* Effect.promise(() => ProviderQuota.refreshOpenCodeGo(goKey))
+      const login = loginVersion()
+      const configured = yield* provider.list()
+      if (login === loginVersion()) yield* Effect.promise(() => ProviderQuota.refreshConfigured(configured))
       return ProviderQuota.list()
     })
 

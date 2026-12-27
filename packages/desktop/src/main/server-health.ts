@@ -1,6 +1,9 @@
+import { setTimeout as delay } from "node:timers/promises"
+
 type SidecarHealthWaitInput = {
   timeoutMs: number
-  check: () => Promise<boolean>
+  check: (signal: AbortSignal) => Promise<boolean>
+  signal?: AbortSignal
   getFailure?: () => Error | undefined
   now?: () => number
   sleep?: (ms: number) => Promise<void>
@@ -10,23 +13,40 @@ type SidecarHealthWaitInput = {
 // See docs/notes/implemented/bug-fix/2026-09-16-sidecar-health-contract.md.
 export async function waitForSidecarHealth(input: SidecarHealthWaitInput) {
   const now = input.now ?? Date.now
-  const sleep = input.sleep ?? delay
   const deadline = now() + input.timeoutMs
-
-  while (now() < deadline) {
+  const timeout = new Error("Sidecar health check timed out after " + input.timeoutMs + "ms")
+  const timer = new AbortController()
+  const signal = input.signal ? AbortSignal.any([input.signal, timer.signal]) : timer.signal
+  const sleep = input.sleep ?? ((ms: number) => delay(ms, undefined, { signal }))
+  const assertActive = () => {
+    signal.throwIfAborted()
     const failure = input.getFailure?.()
     if (failure) throw failure
-    if (await input.check()) return
-    const nextFailure = input.getFailure?.()
-    if (nextFailure) throw nextFailure
-    const remaining = deadline - now()
-    if (remaining <= 0) break
-    await sleep(Math.min(100, remaining))
+    if (now() >= deadline) throw timeout
   }
 
-  throw new Error(`Sidecar health check timed out after ${input.timeoutMs}ms`)
-}
+  async function poll() {
+    while (true) {
+      assertActive()
+      const healthy = await input.check(signal)
+      // A successful HTTP reply may already be queued when this process exits.
+      assertActive()
+      if (healthy) return
+      await sleep(Math.min(100, deadline - now()))
+    }
+  }
 
-function delay(ms: number) {
-  return new Promise<void>((resolve) => setTimeout(resolve, ms))
+  // Bound even a probe that ignores cancellation. Only one timer/listener per wait.
+  signal.throwIfAborted()
+  const stopped = Promise.withResolvers<never>()
+  const cancel = () => stopped.reject(signal.reason)
+  signal.addEventListener("abort", cancel, { once: true })
+  const watchdog = setTimeout(() => timer.abort(timeout), input.timeoutMs)
+  try {
+    await Promise.race([stopped.promise, poll()])
+    assertActive()
+  } finally {
+    clearTimeout(watchdog)
+    signal.removeEventListener("abort", cancel)
+  }
 }

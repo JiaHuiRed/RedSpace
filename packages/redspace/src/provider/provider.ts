@@ -12,6 +12,7 @@ import { Plugin } from "../plugin"
 import { serviceUse } from "@/effect/service-use"
 import { type LanguageModelV3, type LanguageModelV4 } from "@ai-sdk/provider"
 import * as ModelsDev from "@redcode-ai/core/models-dev"
+import { authVersion, loginVersion } from "@/auth/revision"
 import { Auth } from "../auth"
 import { Env } from "../env"
 import { InstallationVersion } from "@redcode-ai/core/installation/version"
@@ -19,7 +20,7 @@ import { iife } from "@/util/iife"
 import { Global } from "@redcode-ai/core/global"
 import path from "path"
 import { pathToFileURL } from "url"
-import { Cause, Effect, Layer, Context, Schema, Types } from "effect"
+import { Cause, Effect, Layer, Context, Schema, ScopedCache, Types } from "effect"
 import { EffectBridge } from "@/effect/bridge"
 import { InstanceState } from "@/effect/instance-state"
 import { EffectPromise } from "@/effect/promise"
@@ -113,6 +114,31 @@ function selectAzureLanguageModel(sdk: any, modelID: string, useChat: boolean) {
   if (sdk.messages) return sdk.messages(modelID)
   if (sdk.chat) return sdk.chat(modelID)
   return sdk.languageModel(modelID)
+}
+
+// A provider catalog checks every built-in, including those with no credentials.
+// Release the snapshot even on a failed build. Deferred loaders and actual model
+// requests always go back to the live service.
+function catalogCredentials(auth: Auth.Interface) {
+  let snapshot: Record<string, Auth.Info> | undefined
+  let version = authVersion()
+  const all = Effect.gen(function* () {
+    if (snapshot && version === authVersion()) return snapshot
+    version = authVersion()
+    snapshot = yield* auth.all().pipe(Effect.orDie)
+    return snapshot
+  })
+  let closed = false
+  return {
+    all,
+    get: (id: string) => Effect.suspend(() => closed
+      ? auth.get(id).pipe(Effect.orDie)
+      : all.pipe(Effect.map((records) => structuredClone(records[id])))),
+    [Symbol.dispose]() {
+      closed = true
+      snapshot = undefined
+    },
+  }
 }
 
 function custom(dep: CustomDep): Record<string, CustomLoader> {
@@ -1022,6 +1048,7 @@ export interface Interface {
 }
 
 interface State {
+  login: number
   models: Map<string, BundledLanguageModel>
   providers: Record<ProviderID, Info>
   catalog: Record<ProviderID, Info>
@@ -1223,6 +1250,7 @@ export const layer = Layer.effect(
     const state = yield* InstanceState.make<State>(() =>
       Effect.gen(function* () {
         using _ = log.time("state")
+        const login = loginVersion()
         const bridge = yield* EffectBridge.make()
         const cfg = yield* config.get()
         const modelsDev = yield* modelsDevSvc.get()
@@ -1369,8 +1397,9 @@ export const layer = Layer.effect(
         const discoveryLoaders: {
           [providerID: string]: CustomDiscoverModels
         } = {}
+        using credentials = catalogCredentials(auth)
         const dep = {
-          auth: (id: string) => auth.get(id).pipe(Effect.orDie),
+          auth: credentials.get,
           config: () => config.get(),
           env: () => env.all(),
           get: (key: string) => env.get(key),
@@ -1425,7 +1454,7 @@ export const layer = Layer.effect(
 
           const provider = database[providerID]
           if (!provider) continue
-          const pluginAuth = yield* auth.get(providerID).pipe(Effect.orDie)
+          const pluginAuth = yield* credentials.get(providerID)
 
           const hooked = yield* Effect.promise(async () => {
             const next = await models(toPublicInfo(provider), { auth: pluginAuth })
@@ -1573,7 +1602,7 @@ export const layer = Layer.effect(
         }
 
         // load apikeys
-        const auths = yield* auth.all().pipe(Effect.orDie)
+        const auths = yield* credentials.all
         for (const [id, provider] of Object.entries(auths)) {
           const providerID = ProviderID.make(id)
           if (disabled.has(providerID)) continue
@@ -1591,7 +1620,7 @@ export const layer = Layer.effect(
           const providerID = ProviderID.make(plugin.auth.provider)
           if (disabled.has(providerID)) continue
 
-          const stored = yield* auth.get(providerID).pipe(Effect.orDie)
+          const stored = yield* credentials.get(providerID)
           if (!stored) continue
           if (!plugin.auth.loader) continue
 
@@ -1704,6 +1733,7 @@ export const layer = Layer.effect(
 
         return {
           models: languages,
+          login,
           providers,
           catalog,
           sdk,
@@ -1713,11 +1743,23 @@ export const layer = Layer.effect(
       }),
     )
 
+    // A cached SDK can close over a key. Retire the whole directory catalog
+    // lazily after a login change, even if it happened during initialization.
+    // Invalidate by identity so concurrent readers share the replacement.
+    const currentState = Effect.gen(function* () {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const cached = yield* InstanceState.get(state)
+        if (cached.login === loginVersion()) return cached
+        yield* ScopedCache.invalidateWhen(state.cache, yield* InstanceState.directory, (s) => s === cached)
+      }
+      return yield* Effect.die(new Error("Provider login changed during catalog initialization. Retry the request."))
+    })
+
     // 261011 Red: 整体兜底死线——初始化里若有没数到的挂点（或未来新增），也必须在客户端
     // 60s deadline 内给出结果。超时后必须作废该目录的 ScopedCache 条目：失败/中断条目会被
     // 永久缓存，不清掉后续请求只会继续拿到同一个失败，直到淘汰或重启。
     const list = Effect.fn("Provider.list")(() =>
-      InstanceState.use(state, (s) => s.providers).pipe(
+      Effect.map(currentState, (s) => s.providers).pipe(
         Effect.timeout("30 seconds"),
         Effect.catchIf(Cause.isTimeoutError, (error) =>
           Effect.gen(function* () {
@@ -1898,11 +1940,11 @@ export const layer = Layer.effect(
     }
 
     const getProvider = Effect.fn("Provider.getProvider")((providerID: ProviderID) =>
-      InstanceState.use(state, (s) => s.providers[providerID]),
+      Effect.map(currentState, (s) => s.providers[providerID]),
     )
 
     const getModel = Effect.fn("Provider.getModel")(function* (providerID: ProviderID, modelID: ModelID) {
-      const s = yield* InstanceState.get(state)
+      const s = yield* currentState
       const provider = s.providers[providerID]
       if (!provider) {
         const catalogProvider = s.catalog[providerID]
@@ -1926,12 +1968,13 @@ export const layer = Layer.effect(
     })
 
     const getLanguage = Effect.fn("Provider.getLanguage")(function* (model: Model) {
-      const s = yield* InstanceState.get(state)
+      const s = yield* currentState
       const envs = yield* env.all()
       const key = `${model.providerID}/${model.id}`
       if (s.models.has(key)) return s.models.get(key)!
 
       const provider = s.providers[model.providerID]
+      if (!provider) return yield* new ModelNotFoundError({ modelID: model.id, providerID: model.providerID })
       return yield* EffectPromise.refineRejection(
         async () => {
           const sdk = await resolveSDK(model, s, envs)
@@ -1941,6 +1984,7 @@ export const layer = Layer.effect(
                 ...model.options,
               })
             : sdk.languageModel(model.api.id)
+          if (s.login !== loginVersion()) throw new Error("Provider login changed. Retry the request.")
           s.models.set(key, language)
           return language
         },
@@ -1952,7 +1996,7 @@ export const layer = Layer.effect(
     })
 
     const closest = Effect.fn("Provider.closest")(function* (providerID: ProviderID, query: string[]) {
-      const s = yield* InstanceState.get(state)
+      const s = yield* currentState
       const provider = s.providers[providerID]
       if (!provider) return undefined
       for (const item of query) {
@@ -1973,7 +2017,7 @@ export const layer = Layer.effect(
         )
       }
 
-      const s = yield* InstanceState.get(state)
+      const s = yield* currentState
       const provider = s.providers[providerID]
       if (!provider) return undefined
 
@@ -2025,7 +2069,7 @@ export const layer = Layer.effect(
       const cfg = yield* config.get()
       if (cfg.model) return parseModel(cfg.model)
 
-      const s = yield* InstanceState.get(state)
+      const s = yield* currentState
       const recent = yield* fs.readJson(path.join(Global.Path.state, "model.json")).pipe(
         Effect.map((x): { providerID: ProviderID; modelID: ModelID }[] => {
           if (!isRecord(x) || !Array.isArray(x.recent)) return []

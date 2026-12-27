@@ -1,5 +1,6 @@
 import path from "path"
-import { Effect, Layer, Option, Record, Result, Schema, Context } from "effect"
+import { Effect, Layer, Option, Record, Result, Schema, Context, Semaphore } from "effect"
+import { advanceAuth } from "./revision"
 import { NonNegativeInt } from "@redcode-ai/core/schema"
 import { Global } from "@redcode-ai/core/global"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
@@ -86,10 +87,37 @@ export class AuthError extends Schema.TaggedError<AuthError>()("AuthError", {
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
+// All workspaces and service layers in this process share one auth.json.
+// Serialize the read/check/replace, never the upstream OAuth request.
+const writes = Semaphore.makeUnsafe(1)
+
+// Workspace workers receive an environment snapshot. Rotate in memory for the
+// life of that exact override, without mutating inherited env or local auth.json.
+let injectedSource: string | undefined
+const rotations = new Map<string, Info>()
+
+function injectedCredentials() {
+  const content = process.env.REDCODE_AUTH_CONTENT
+  if (content !== injectedSource) {
+    rotations.clear()
+    injectedSource = undefined
+  }
+  if (!content) return
+  const records = parseEnvAuthContent(content)
+  if (!records) return
+  for (const [id, info] of rotations) records[id] = structuredClone(info)
+  return records
+}
+
+export type WriteCondition = {
+  current: (stored: Info | undefined) => boolean
+  rotation?: boolean
+}
+
 export interface Interface {
   readonly get: (providerID: string) => Effect.Effect<Info | undefined, AuthError>
   readonly all: () => Effect.Effect<Record<string, Info>, AuthError>
-  readonly set: (key: string, info: Info) => Effect.Effect<void, AuthError>
+  readonly set: (key: string, info: Info, condition?: WriteCondition) => Effect.Effect<void, AuthError>
   readonly remove: (key: string) => Effect.Effect<void, AuthError>
 }
 
@@ -102,11 +130,8 @@ export const layer = Layer.effect(
     const decode = Schema.decodeUnknownOption(Info)
 
     const all = Effect.fn("Auth.all")(function* () {
-      const content = process.env.REDCODE_AUTH_CONTENT
-      if (content) {
-        const fromEnv = parseEnvAuthContent(content)
-        if (fromEnv !== undefined) return fromEnv
-      }
+      const fromEnv = injectedCredentials()
+      if (fromEnv) return fromEnv
 
       const data = (yield* fsys.readJson(file).pipe(Effect.orElseSucceed(() => ({})))) as Record<string, unknown>
       return Record.filterMap(data, (value) => Result.fromOption(decode(value), () => undefined))
@@ -116,22 +141,52 @@ export const layer = Layer.effect(
       return (yield* all())[providerID]
     })
 
-    const set = Effect.fn("Auth.set")(function* (key: string, info: Info) {
-      const norm = key.replace(/\/+$/, "")
-      const data = yield* all()
-      if (norm !== key) delete data[key]
-      delete data[norm + "/"]
-      yield* fsys
-        .writeJson(file, { ...data, [norm]: info }, 0o600)
-        .pipe(Effect.mapError(fail("Failed to write auth data")))
-    })
+    const update = (key: string, info?: Info, condition?: WriteCondition) =>
+      writes.withPermits(1)(Effect.gen(function* () {
+        const norm = key.replace(/\/+$/, "")
+        if (condition?.rotation && info) {
+          const injected = injectedCredentials()
+          if (injected) {
+            if (!condition.current(injected[norm])) {
+              return yield* new AuthError({ message: "Authentication changed during this request" })
+            }
+            injectedSource = process.env.REDCODE_AUTH_CONTENT
+            rotations.set(norm, structuredClone(info))
+            advanceAuth(norm, true)
+            return
+          }
+        }
+        // Never merge a process-only environment override into the on-disk file.
+        const raw = yield* fsys.readFileStringSafe(file).pipe(Effect.mapError(fail("Failed to read auth data")))
+        const data = raw === undefined ? {} : yield* Effect.try({
+          try: () => {
+            const value = JSON.parse(raw)
+            if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid auth data")
+            return value as Record<string, unknown>
+          },
+          catch: () => new AuthError({ message: "Failed to parse auth data" }),
+        })
+        if (condition && !condition.current(Option.getOrUndefined(decode(data[norm])))) {
+          return yield* new AuthError({ message: "Authentication changed during this request" })
+        }
+        delete data[key]
+        delete data[norm]
+        delete data[norm + "/"]
+        const next = info ? { ...data, [norm]: info } : data
+        yield* fsys.writeFileStringAtomic(file, JSON.stringify(next, null, 2), 0o600).pipe(
+          Effect.mapError(fail("Failed to write auth data")),
+          Effect.tap(() => Effect.sync(() => {
+            advanceAuth(norm, condition?.rotation)
+          })),
+          Effect.uninterruptible,
+        )
+      }))
 
+    const set = Effect.fn("Auth.set")(function* (key: string, info: Info, condition?: WriteCondition) {
+      yield* update(key, info, condition)
+    })
     const remove = Effect.fn("Auth.remove")(function* (key: string) {
-      const norm = key.replace(/\/+$/, "")
-      const data = yield* all()
-      delete data[key]
-      delete data[norm]
-      yield* fsys.writeJson(file, data, 0o600).pipe(Effect.mapError(fail("Failed to write auth data")))
+      yield* update(key)
     })
 
     return Service.of({ get, all, set, remove })

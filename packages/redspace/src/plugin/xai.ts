@@ -1,5 +1,7 @@
 import type { Hooks, PluginInput } from "@redcode-ai/plugin"
 import * as Log from "@redcode-ai/core/util/log"
+import { authRevision } from "../auth/revision"
+import { tokenRefresher, type SaveRefresh } from "./token-refresh"
 import { OAUTH_DUMMY_KEY } from "../auth"
 import { InstallationVersion } from "@redcode-ai/core/installation/version"
 import { createCodeCallback, generatePKCE, generateState, type PkceCodes } from "./oauth-callback"
@@ -42,6 +44,7 @@ const REDIRECT_URI = "http://127.0.0.1:56121/callback"
 const ACCESS_TOKEN_REFRESH_SKEW_MS = 120_000
 
 interface XaiAuthPluginOptions {
+  saveRefresh?: SaveRefresh
   authorizeUrl?: string
   tokenUrl?: string
   deviceAuthorizationUrl?: string
@@ -266,12 +269,6 @@ const waitForOAuthCallback = createCodeCallback<TokenResponse>(
   new Set(["https://accounts.x.ai", "https://auth.x.ai"]),
 )
 
-interface RefreshResult {
-  access: string
-  refresh: string
-  expires: number
-}
-
 export async function XaiAuthPlugin(input: PluginInput, options: XaiAuthPluginOptions = {}): Promise<Hooks> {
   return {
     auth: {
@@ -282,7 +279,14 @@ export async function XaiAuthPlugin(input: PluginInput, options: XaiAuthPluginOp
 
         // Single-flight refresh: collapse concurrent fetches from this loaded
         // provider onto one HTTP call so we don't replay a rotating refresh_token.
-        let refreshPromise: Promise<RefreshResult> | undefined
+        const refresh = tokenRefresher("xai", input, options.saveRefresh, async (previous) => {
+          log.info("refreshing xai access token")
+          const tokens = await refreshAccessToken(previous.refresh, options)
+          return {
+            type: "oauth", access: tokens.access_token, refresh: tokens.refresh_token || previous.refresh,
+            expires: Date.now() + (tokens.expires_in ?? 3600) * 1000,
+          }
+        })
 
         return {
           // Dummy bearer keeps the AI SDK from bailing on "missing apiKey"; the
@@ -292,7 +296,9 @@ export async function XaiAuthPlugin(input: PluginInput, options: XaiAuthPluginOp
           // around a user-configured gateway.
           apiKey: OAUTH_DUMMY_KEY,
           async fetch(requestInput: RequestInfo | URL, init?: RequestInit) {
+            const revision = authRevision("xai")
             let currentAuth = await getAuth()
+            if (!currentAuth || authRevision("xai") !== revision) throw new Error("xAI login changed, retry the request")
             // Auth can flip from oauth to api mid-session (user re-runs
             // /connect with a pasted key). When that happens, pass the
             // request through untouched so the AI SDK's own apiKey-based
@@ -308,39 +314,8 @@ export async function XaiAuthPlugin(input: PluginInput, options: XaiAuthPluginOp
               !currentAuth.expires ||
               currentAuth.expires - Date.now() <= ACCESS_TOKEN_REFRESH_SKEW_MS ||
               accessTokenIsExpiring(currentAuth.access)
-            if (expiresSoon) {
-              if (!refreshPromise) {
-                const refreshToken = currentAuth.refresh
-                log.info("refreshing xai access token")
-                refreshPromise = refreshAccessToken(refreshToken, options)
-                  .then(async (tokens) => {
-                    const refreshedExpires = Date.now() + (tokens.expires_in ?? 3600) * 1000
-                    const refreshedRefresh = tokens.refresh_token || refreshToken
-                    // Persist the rotated pair as best-effort. xAI has already consumed the
-                    // old refresh_token by the time we get here; an auth.set failure leaves
-                    // the on-disk state stale but the in-memory result is still valid for
-                    // this turn. The next live refresh against the stale disk state will
-                    // 4xx and force re-login — a known cross-process limitation.
-                    await input.client.auth
-                      .set({
-                        path: { id: "xai" },
-                        body: {
-                          type: "oauth",
-                          access: tokens.access_token,
-                          refresh: refreshedRefresh,
-                          expires: refreshedExpires,
-                        },
-                      })
-                      .catch((err) => log.warn("failed to persist refreshed xai tokens", { error: err }))
-                    return { access: tokens.access_token, refresh: refreshedRefresh, expires: refreshedExpires }
-                  })
-                  .finally(() => {
-                    refreshPromise = undefined
-                  })
-              }
-              const refreshed = await refreshPromise
-              currentAuth = { ...currentAuth, ...refreshed }
-            }
+            if (expiresSoon) currentAuth = await refresh(getAuth, currentAuth, revision)
+            if (authRevision("xai") !== revision) throw new Error("xAI login changed, retry the request")
 
             // Copy the caller's headers into a fresh Headers (case-insensitive)
             // so we never mutate the RequestInit the AI SDK may reuse on retry.

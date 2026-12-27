@@ -231,7 +231,9 @@ export function SessionModelPicker(props: {
   // 编辑器不重挂；下一次打开也会重新拉目录。
   function invalidateCatalog() {
     catalogGeneration += 1
-    setState("status", "idle")
+    // Keep the draft's explicit model and effort. The previous catalog's
+    // options must not be selectable while the new account is loading.
+    setState({ status: "idle", providers: [], models: [] })
     if (picker.open()) void load()
   }
 

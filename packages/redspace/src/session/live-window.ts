@@ -11,7 +11,7 @@ type Entry = {
   field: "raw" | "text"
   version: string
   offset: number
-  value?: string
+  value: string
   active: boolean
   at: number
 }
@@ -24,6 +24,16 @@ export function createLiveWindow() {
   const entries = new Map<string, Entry>()
   const cap = 32 * 1024
   const maxAge = 120_000
+
+  // Amortize trimming across 4096 UTF-16 units. Copy only the retained
+  // suffix so a substring cannot pin an arbitrarily large source buffer.
+  function retain(value: string) {
+    if (value.length <= cap) return value
+    const start = value.length - (cap - 4096)
+    const low = value.charCodeAt(start) >= 0xdc00 && value.charCodeAt(start) <= 0xdfff
+    return Buffer.from(value.slice(start + Number(low)), "utf16le").toString("utf16le")
+  }
+
   function reset(part: MessageV2.Part) {
     entries.delete(part.id)
     const field = part.type === "text" && part.time && !part.time.end && !part.ignored && !part.synthetic
@@ -35,18 +45,17 @@ export function createLiveWindow() {
       part.type === "tool" && part.state.status === "pending" ? part.state.raw : ""
     if (entries.size >= 32) entries.delete(entries.keys().next().value!)
     entries.set(part.id, { sessionID: part.sessionID, messageID: part.messageID, partID: part.id,
-      field, version: randomUUID(), offset: value.length, value: value.length <= cap ? value : undefined,
+      field, version: randomUUID(), offset: value.length, value: retain(value),
       active: false, at: Date.now() })
   }
 
   function append(input: { partID: string; messageID: string; sessionID: string; field: string; delta: string }) {
     const row = entries.get(input.partID)
     if (!row || row.sessionID !== input.sessionID || row.messageID !== input.messageID || row.field !== input.field) return
-    // Keep sending positions after dropping an oversized body. Otherwise a
-    // reconnect across the limit could append a suffix to an unrelated prefix.
     const offset = row.offset
     row.offset += input.delta.length
-    row.value = row.value !== undefined && row.offset <= cap ? row.value + input.delta : undefined
+    const fresh = Date.now() - row.at <= maxAge
+    row.value = retain(fresh && input.delta.length < cap ? row.value + input.delta : input.delta)
     row.active = true
     row.at = Date.now()
     return { offset, version: row.version }
@@ -61,15 +70,18 @@ export function createLiveWindow() {
   function read(session: Session.Info, latest: number, idle: boolean) {
     const tails = []
     let left = cap * 2
-    for (const entry of entries.values()) {
-      if (Date.now() - entry.at > maxAge) {
-        entries.delete(entry.partID)
+    const now = Date.now()
+    for (const entry of [...entries.values()].sort((a, b) => b.at - a.at)) {
+      if (now - entry.at > maxAge) {
+        // Drop old bytes, not the cursor. A later append must remain versioned.
+        entry.value = ""
+        entry.active = false
         continue
       }
       if (entry.sessionID !== session.id || !entry.active || !entry.value || entry.value.length > left) continue
       const { field, messageID, partID, version, value } = entry
       left -= value.length
-      tails.push({ field, messageID, partID, version, value, offset: value.length })
+      tails.push({ field, messageID, partID, version, value, offset: entry.offset })
     }
     // Revisions are only issued for idle, journalled latest windows.
     const revision = idle && latest >= 0 && !tails.length

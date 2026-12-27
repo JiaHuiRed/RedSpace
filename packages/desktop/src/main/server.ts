@@ -1,4 +1,4 @@
-import { trackStartup, type StageEvent } from "./sidecar-startup"
+import { startupFailure, trackStartup, type StageEvent } from "./sidecar-startup"
 import { bindComputerUse } from "./computer-use"
 import { bundledResources } from "@redcode-ai/core/profile"
 import type { ChildEvent } from "@redcode-ai/core/sidecar-child"
@@ -111,7 +111,7 @@ export async function spawnLocalServer(
   const forceStop = () => stopSidecarRoot(child)
   process.once("exit", forceStop)
   let exited = false
-  let exitCode: number | undefined
+  const lifetime = new AbortController()
   const exit = defer<number>()
   // 261203 Red 桌面端梦境整理只跟随系统挂起/恢复，不读输入空闲、焦点或窗口状态。
   //   fork 后立刻注册：子进程在 worker 就绪前也要记住初始挂起状态，等 startDesktopDreams
@@ -137,7 +137,7 @@ export async function spawnLocalServer(
   child.once("exit", (code) => {
     stopDreamPower()
     exited = true
-    exitCode = code
+    lifetime.abort(new Error("Sidecar exited with code " + code))
     app.off("child-process-gone", onProcessGone)
     process.off("exit", forceStop)
     options.onExit?.(code, tree)
@@ -162,9 +162,9 @@ export async function spawnLocalServer(
   child.stdout?.on("data", (chunk: Buffer) => options.onStdout?.(chunk.toString("utf8").trimEnd()))
   child.stderr?.on("data", (chunk: Buffer) => options.onStderr?.(chunk.toString("utf8").trimEnd()))
 
+  const startup = trackStartup()
   await new Promise<void>((resolve, reject) => {
     let done = false
-    const startup = trackStartup()
     let timeout: NodeJS.Timeout
 
     const fail = (error: Error) => {
@@ -182,8 +182,12 @@ export async function spawnLocalServer(
     }
 
     const onMessage = (message: SidecarMessage) => {
-      if (message.type === "startup-stage") return startup.enter(message.stage)
+      if (message.type === "startup-stage") {
+        if (startup.enter(message.stage)) refreshTimeout()
+        return
+      }
       if (message.type === "sqlite") {
+        if (!startup.migration(message.progress)) return
         refreshTimeout()
         options.onSqliteProgress?.(message.progress)
         return
@@ -191,19 +195,17 @@ export async function spawnLocalServer(
       if (message.type === "ready") {
         if (done) return
         done = true
+        startup.enter("health")
         cleanup()
         resolve()
         return
       }
       if (message.type === "error") {
-        const reason = /^(permission|port-in-use|storage-full|missing-file|database-busy)$/.test(message.error.message)
-          ? message.error.message : "startup-error"
-        fail(startup.failure(reason))
+        fail(startup.failure(message.error.message))
       }
     }
-    const onExit = (code: number) => {
-      fail(startup.failure("exit " + code))
-    }
+    const onExit = () => fail(startup.failure("exit"))
+    const onError = (error: unknown) => fail(startup.failure(startupFailure(error)))
     // ready 之前还没有 listener 可停。主动取消时沿用启动失败的进程树清理路径。
     const onAbort = () => fail(options.signal.reason)
     const cleanup = () => {
@@ -211,10 +213,12 @@ export async function spawnLocalServer(
       options.signal.removeEventListener("abort", onAbort)
       child.off("message", onMessage)
       child.off("exit", onExit)
+      child.off("error", onError)
     }
 
     child.on("message", onMessage)
     child.on("exit", onExit)
+    child.on("error", onError)
     options.signal.addEventListener("abort", onAbort, { once: true })
     refreshTimeout()
     child.postMessage({
@@ -246,13 +250,18 @@ export async function spawnLocalServer(
 
   const detachComputer = exited ? undefined : bindComputerUse(child)
   const url = `http://${hostname}:${port}`
-  const waitUntilHealthy = (options: { timeoutMs?: number } = {}) =>
-    waitForSidecarHealth({
-      timeoutMs: options.timeoutMs ?? SIDECAR_HEALTH_TIMEOUT_MS,
-      check: () => checkHealth(url, password),
-      getFailure: () =>
-        exited ? new Error(`Sidecar exited before health check passed with code ${exitCode}`) : undefined,
-    })
+  const waitUntilHealthy = async (settings: { timeoutMs?: number } = {}) => {
+    try {
+      await waitForSidecarHealth({
+        timeoutMs: settings.timeoutMs ?? SIDECAR_HEALTH_TIMEOUT_MS,
+        signal: AbortSignal.any([options.signal, lifetime.signal]),
+        check: (signal) => checkHealth(url, password, signal),
+      })
+    } catch {
+      options.signal.throwIfAborted()
+      throw startup.failure(lifetime.signal.aborted ? "exit" : "timeout")
+    }
+  }
 
   let stopping: Promise<void> | undefined
 
@@ -260,6 +269,7 @@ export async function spawnLocalServer(
     listener: {
       stop: () => {
         if (stopping) return stopping
+        lifetime.abort(new Error("Sidecar stopped"))
         stopDreamPower()
         detachComputer?.()
         if (exited) return Promise.resolve()
@@ -278,7 +288,7 @@ export async function spawnLocalServer(
   }
 }
 
-export async function checkHealth(url: string, password?: string | null): Promise<boolean> {
+export async function checkHealth(url: string, password?: string | null, signal?: AbortSignal): Promise<boolean> {
   let healthUrl: URL
   try {
     healthUrl = new URL("/global/health", url)
@@ -296,8 +306,9 @@ export async function checkHealth(url: string, password?: string | null): Promis
     const res = await fetch(healthUrl, {
       method: "GET",
       headers,
-      signal: AbortSignal.timeout(3000),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(3000)]) : AbortSignal.timeout(3000),
     })
+    void res.body?.cancel().catch(() => undefined)
     return res.ok
   } catch {
     return false

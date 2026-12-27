@@ -235,7 +235,7 @@ function App() {
     let recoveryStarted = false
     const applySidecarState = (state: SidecarState) => {
       if (state.phase === "recovering" || state.phase === "failed") recoveryStarted = true
-      setFailure(sidecarFailure(state, () => api.restartSidecar()))
+      setFailure(sidecarFailure(state, () => api.restartSidecar(), detectLocale()))
       // sidecar 在同端口同密码上重新 ready 时旧连接全部失效；从恢复流程转回
       // running 也要让 shell 重建读取与事件流（首次启动不算恢复）。
       if (state.phase === "running" && recoveryStarted) {

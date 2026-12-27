@@ -5,6 +5,7 @@ import { EventEmitter } from "node:events"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { homedir, tmpdir } from "node:os"
+import { setTimeout as pause } from "node:timers/promises"
 import { isAbsolute, join, resolve } from "node:path"
 import type { Event, ProcessMetric } from "electron"
 import { computerUse } from "./computer-use"
@@ -336,7 +337,9 @@ const supervisor = createSidecarSupervisor({
     return { pid: listener.pid, waitHealthy: () => health.waitUntilHealthy() }
   },
   kill: () => stopCurrentSidecar(),
-  delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  delay: (ms, signal) => pause(ms, undefined, { signal }).catch((error) => {
+    if (!signal.aborted) throw error
+  }),
   now: Date.now,
   quitting: () => quitting,
   log: (event, data, level) => writeLog("utility", event, data, level),

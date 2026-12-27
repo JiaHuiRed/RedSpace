@@ -389,12 +389,13 @@ describe("plugin.xai", () => {
       await fresh.fetch!(new URL("/chat/completions", server.url), { headers: {} })
       expect(tokenRequests).toBe(0)
 
+      const expiringAccess = makeJwt({ exp: Math.floor((Date.now() + 30_000) / 1000) })
       const jwtExpiring = await (
         await XaiAuthPlugin(input, serverOptions(server))
       ).auth!.loader!(
         async () => ({
           type: "oauth",
-          access: makeJwt({ exp: Math.floor((Date.now() + 30_000) / 1000) }),
+          access: expiringAccess,
           refresh: "rt-old",
           expires: Date.now() + 24 * 3600 * 1000,
         }),

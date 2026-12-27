@@ -62,6 +62,23 @@ describe("renderer host bridge", () => {
     expect(failure).toEqual({ reason: "gave up after 3 restart attempts", retry })
   })
 
+  test("shows the last failed stage and discards unexpected diagnostics from IPC", () => {
+    const retry = async () => {}
+    const phase = "failed" as const
+    const state = { phase, attempt: 3, reason: "gave up after 3 restart attempts" }
+    const failure = { stage: "health", completed: "listen", reason: "timeout" } as const
+    const message = sidecarFailure({ ...state, failure }, retry, "zh")?.reason
+    expect(message).toContain("检查服务健康状态")
+    expect(message).toContain("监听端口")
+    expect(message).toContain("已尝试重启 3 次")
+    expect(sidecarFailure({ ...state, failure }, retry, "en")?.reason).toContain("Timed out while checking service health")
+    expect(sidecarFailure({ ...state, reason: "private 123" }, retry, "zh")?.reason).toBe("已停止自动重启。")
+    for (const key of ["stage", "completed", "reason"]) {
+      const invalid = { ...failure, [key]: "secret full URL" }
+      expect(sidecarFailure({ ...state, failure: invalid }, retry)?.reason).toBe(state.reason)
+    }
+  })
+
   test("passes through only supervisor failure templates", () => {
     expect(safeSidecarReason("gave up after 3 restart attempts")).toBe("gave up after 3 restart attempts")
     expect(safeSidecarReason("restarted 5 times within 600000ms")).toBe("restarted 5 times within 600000ms")

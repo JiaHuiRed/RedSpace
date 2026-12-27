@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import type { Event as SessionEvent, OpencodeClient, ProviderQuota } from "@redcode-ai/sdk/v2/client"
+import { createRoot } from "solid-js"
+import { createSessionQuota } from "./session-quota"
 import { render } from "solid-js/web"
 import type { SessionFeed } from "./session-feed"
 import { SessionModelPicker, type ModelSelection } from "./session-model"
@@ -140,6 +142,29 @@ test("settings catalog changes and model preferences reappear on the same picker
   expect(picked).toBeEmpty()
 })
 
+test("a catalog switch retires old options immediately and preserves the chosen message model", async () => {
+  const catalog = (id: string) => ({ data: { providers: [
+    { id: "p", name: "P", models: { [id]: { id, name: id } } },
+  ] } })
+  const next = Promise.withResolvers<ReturnType<typeof catalog>>()
+  let reads = 0
+  const client = {
+    config: { providers: () => ++reads === 1 ? Promise.resolve(catalog("a")) : next.promise },
+    provider: { quota: async () => ({ data: [] }) },
+  } as unknown as OpencodeClient
+  const picked: Array<ModelSelection | undefined> = []
+  const view = mountPicker(client, (model) => picked.push(model))
+  openPicker(view.root)
+  const option = (id: string) => view.root.querySelector('[data-model-id="' + id + '"]')
+  await waitFor(() => !!option("a"), "first account")
+  window.dispatchEvent(new Event("gui-v2:catalog-changed"))
+  expect(option("a")).toBeNull()
+  next.resolve(catalog("b"))
+  await waitFor(() => !!option("b"), "second account")
+  expect(picked).toBeEmpty()
+  expect(view.root.querySelector("[data-action=choose-model]")?.getAttribute("aria-label")).toContain("a · high")
+})
+
 test("composer button shows the catalog display name for the selected model", async () => {
   const client = {
     config: {
@@ -157,6 +182,32 @@ test("composer button shows the catalog display name for the selected model", as
   await waitFor(() => view.root.querySelector(".gui-v2-model-name")?.textContent === "Hy4.1 flash", "display name")
   expect(view.root.querySelector(".gui-v2-model-name")?.textContent).toBe("Hy4.1 flash")
   expect(view.root.querySelector("[data-action=choose-model]")?.getAttribute("aria-label")).toContain("Hy4.1 flash · high")
+})
+
+test("a catalog change aborts the old quota read and its late response cannot replace a new login", async () => {
+  const requests: Array<ReturnType<typeof Promise.withResolvers<{ data: ProviderQuota[] }>>> = []
+  const signals: AbortSignal[] = []
+  const client = { provider: { quota: (_: unknown, options: { signal: AbortSignal }) => {
+    const read = Promise.withResolvers<{ data: ProviderQuota[] }>()
+    requests.push(read)
+    signals.push(options.signal)
+    return read.promise
+  } } } as unknown as OpencodeClient
+  const quota = createRoot((dispose) => {
+    cleanups.push(dispose)
+    return createSessionQuota(client, directory)
+  })
+  window.dispatchEvent(new Event("gui-v2:catalog-changed"))
+  expect(requests).toHaveLength(0)
+  const first = quota.load(0)
+  window.dispatchEvent(new Event("gui-v2:catalog-changed"))
+  expect(signals[0]?.aborted).toBe(true)
+  expect(requests).toHaveLength(2)
+  requests[1]!.resolve({ data: [{ ...quotaSnapshot("openai", 22), accountID: "B" }] })
+  await requests[1]!.promise
+  requests[0]!.resolve({ data: [{ ...quotaSnapshot("openai", 90), accountID: "A" }] })
+  await first
+  expect(quota.forProvider("openai").map((q) => q.accountID)).toEqual(["B"])
 })
 
 test("hover reads real quota once, never submits, and the mounted feed keeps it current", async () => {

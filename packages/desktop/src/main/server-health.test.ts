@@ -51,3 +51,44 @@ describe("sidecar health contract", () => {
     ).rejects.toThrow("sidecar exited")
   })
 })
+
+test("rechecks process exit and deadline even if a late probe reports success", async () => {
+  for (const mode of ["exit", "timeout"]) {
+    let now = 0
+    let failure: Error | undefined
+    await expect(waitForSidecarHealth({
+      timeoutMs: 250,
+      now: () => now,
+      getFailure: () => failure,
+      check: async () => {
+        if (mode === "exit") failure = new Error("sidecar exited")
+        else now = 250
+        return true
+      },
+    })).rejects.toThrow(mode === "exit" ? "sidecar exited" : "timed out")
+  }
+})
+
+test("stop cancels the in-flight probe and ignores its late success", async () => {
+  const lifetime = new AbortController()
+  const probe = Promise.withResolvers<boolean>()
+  let active: AbortSignal | undefined
+  const waiting = waitForSidecarHealth({
+    timeoutMs: 30_000,
+    signal: lifetime.signal,
+    check: (signal) => {
+      active = signal
+      return probe.promise
+    },
+  })
+  lifetime.abort(new Error("stopped"))
+  probe.resolve(true)
+  await expect(waiting).rejects.toThrow("stopped")
+  expect(active?.aborted).toBe(true)
+})
+
+test("a probe that ignores cancellation cannot hold readiness past the deadline", async () => {
+  const hung = Promise.withResolvers<boolean>()
+  await expect(waitForSidecarHealth({ timeoutMs: 20, check: () => hung.promise })).rejects.toThrow("timed out")
+  hung.resolve(true)
+}, 1_000)

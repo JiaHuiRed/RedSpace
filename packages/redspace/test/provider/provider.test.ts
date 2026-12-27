@@ -54,12 +54,12 @@ afterEach(async () => {
   await disposeAllInstances()
 })
 
-const providerLayer = (flags: Partial<RuntimeFlags.Info> = {}) =>
+const providerLayer = (flags: Partial<RuntimeFlags.Info> = {}, credentials = Auth.defaultLayer) =>
   Provider.layer.pipe(
     Layer.provide(AppFileSystem.defaultLayer),
     Layer.provide(Env.defaultLayer),
     Layer.provide(Config.defaultLayer),
-    Layer.provide(Auth.defaultLayer),
+    Layer.provide(credentials),
     Layer.provide(Plugin.defaultLayer),
     Layer.provide(ModelsDev.defaultLayer),
     Layer.provide(RuntimeFlags.layer(flags)),
@@ -77,6 +77,34 @@ const languageBaseURL = (language: unknown) => (language as { config: { baseURL:
 
 const it = testEffect(Layer.mergeAll(Provider.defaultLayer, Env.defaultLayer, Plugin.defaultLayer))
 const experimentalModels = testEffect(providerLayer({ enableExperimentalModels: true }))
+
+testEffect(Layer.empty).instance("one credential snapshot supplies built-in catalog discovery", Effect.gen(function* () {
+  let reads = 0
+  const credentials = Layer.succeed(Auth.Service, Auth.Service.of({
+    all: () => Effect.sync(() => { reads++; return {} }),
+    get: () => Effect.sync(() => { reads++; return undefined }),
+    set: () => Effect.void,
+    remove: () => Effect.void,
+  }))
+  yield* list.pipe(Effect.provide(providerLayer({}, credentials)))
+  expect(reads).toBe(1)
+}))
+
+testEffect(Layer.empty).instance("the same workspace rebuilds a stale provider catalog exactly once per login", Effect.gen(function* () {
+  const id = ProviderID.make("groq")
+  const auth = yield* Auth.Service
+  const before = yield* auth.get(id)
+  yield* Effect.addFinalizer(() => (before ? auth.set(id, before) : auth.remove(id)).pipe(Effect.orDie))
+  yield* auth.set(id, { type: "api", key: "fixture-a" })
+  const first = yield* list
+  expect(first[id]?.key).toBe("fixture-a")
+  yield* auth.set(id, { type: "api", key: "fixture-b" })
+  const [second, concurrent] = yield* Effect.all([list, list], { concurrency: 2 })
+  expect(second[id]?.key).toBe("fixture-b")
+  expect(concurrent).toBe(second)
+  yield* auth.remove(id)
+  expect((yield* Provider.use.getProvider(id))?.key).not.toBe("fixture-b")
+}).pipe(Effect.provide(Layer.mergeAll(providerLayer(), Auth.defaultLayer))))
 
 const alphaProviderConfig = {
   provider: {

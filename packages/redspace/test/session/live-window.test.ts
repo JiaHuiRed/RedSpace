@@ -38,7 +38,28 @@ test("live offsets are bounded, scoped, superseded by corrections and released a
   const large = cache.append({ ...delta, delta: "x".repeat(32769) })!
   expect(large.offset).toBe(0)
   expect(cache.append(delta)).toEqual({ ...large, offset: 32769 })
-  expect(cache.read(info, 3, false).tails).toEqual([])
+  const tail = cache.read(info, 3, false).tails[0]!
+  expect(tail.value.length).toBeLessThanOrEqual(32768)
+  expect(tail.value.endsWith(delta.delta)).toBe(true)
+  expect(tail.offset).toBe(32771)
+  expect(tail.version).toBe(large.version)
+})
+
+test("a long stream retains a bounded, correctly positioned suffix and never splits a surrogate pair", () => {
+  const cache = createLiveWindow()
+  cache.reset(text)
+  const body = "before" + "🌱".repeat(120_000) + "!"
+  cache.append({ ...delta, delta: body })
+  const tail = cache.read(info, 3, false).tails[0]!
+  expect(tail.offset).toBe(body.length)
+  expect(tail.value.length).toBeLessThanOrEqual(32768)
+  expect(tail.value.startsWith("🌱")).toBe(true)
+  expect(tail.value).toBe(body.slice(tail.offset - tail.value.length))
+  for (let i = 0; i < 3000; i++) cache.append(delta)
+  const updated = cache.read(info, 3, false).tails[0]!
+  expect(updated.version).toBe(tail.version)
+  expect(updated.offset).toBe(body.length + 6000)
+  expect(updated.value).toBe((body + delta.delta.repeat(3000)).slice(-updated.value.length))
 })
 
 test("pending raw arguments never survive execution or include private typing", () => {

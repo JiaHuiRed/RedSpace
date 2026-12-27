@@ -15,6 +15,8 @@
  * 取舍与验收见 docs/notes/implemented/bug-fix/2026-10-21-sidecar-supervisor.md。
  */
 
+import { SidecarStartupError, type StartupDetails } from "./sidecar-startup"
+
 export type SidecarPhase = "starting" | "running" | "recovering" | "failed"
 
 export type SidecarState = {
@@ -25,6 +27,7 @@ export type SidecarState = {
   delayMs?: number
   /** failed 时的原因（给界面与诊断看）。 */
   reason?: string
+  failure?: StartupDetails
   pid?: number
 }
 
@@ -39,7 +42,7 @@ export type SupervisorDeps = {
   spawn: (onExit: (code: number) => void, signal: AbortSignal) => Promise<SupervisorSpawn>
   /** 停掉当前进程。实现方不要在内部触发恢复。 */
   kill: () => Promise<void>
-  delay: (ms: number) => Promise<void>
+  delay: (ms: number, signal: AbortSignal) => Promise<void>
   now: () => number
   quitting: () => boolean
   log: (event: string, data: Record<string, unknown>, level: "warn" | "error") => void
@@ -100,7 +103,11 @@ export function createSidecarSupervisor(deps: SupervisorDeps) {
     try {
       await info.waitHealthy()
     } catch (error) {
-      if (gen !== current) return "stale"
+      if (gen !== current) {
+        // Exit already claimed the recovery. Preserve only the typed diagnosis.
+        if (!stopped() && error instanceof SidecarStartupError) throw error
+        return "stale"
+      }
       current = 0
       throw error
     }
@@ -126,8 +133,8 @@ export function createSidecarSupervisor(deps: SupervisorDeps) {
     return true
   }
 
-  const fail = (reason: string) => {
-    emit({ phase: "failed", attempt: attempts, reason })
+  const fail = (reason: string, failure?: StartupDetails) => {
+    emit({ phase: "failed", attempt: attempts, reason, failure })
     deps.log("sidecar recovery stopped", { reason, attempts }, "error")
   }
 
@@ -135,28 +142,31 @@ export function createSidecarSupervisor(deps: SupervisorDeps) {
     if (stopped()) return Promise.resolve()
     if (recovering) return recovering
     let why = reason
+    let failure: StartupDetails | undefined
     recovering = (async () => {
       while (!stopped()) {
         const now = deps.now()
         times = times.filter((time) => now - time < windowMs)
-        if (times.length >= maxInWindow) return fail(`restarted ${times.length} times within ${windowMs}ms`)
+        if (times.length >= maxInWindow) return fail(`restarted ${times.length} times within ${windowMs}ms`, failure)
         times.push(now)
-        if (attempts >= delays.length) return fail(`gave up after ${attempts} restart attempts`)
+        if (attempts >= delays.length) return fail(`gave up after ${attempts} restart attempts`, failure)
 
         const delayMs = delays[attempts]
         emit({ phase: "recovering", attempt: attempts + 1, delayMs, reason: why })
         deps.log("sidecar recovering", { attempt: attempts + 1, delayMs, reason: why }, "warn")
-        await deps.delay(delayMs)
+        await deps.delay(delayMs, lifetime.signal)
         if (stopped()) return
 
         attempts += 1
+        failure = undefined
         try {
           const result = await startOnce()
           if (result === "healthy") return
           why = "exited before the health check passed"
         } catch (error) {
           if (stopped()) return
-          why = error instanceof Error ? error.message : String(error)
+          if (error instanceof SidecarStartupError) failure = error.details
+          why = error instanceof SidecarStartupError ? error.message : "sidecar restart failed"
           deps.log("sidecar restart failed", { error: why, attempt: attempts }, "error")
           await deps.kill().catch(() => undefined)
         }

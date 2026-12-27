@@ -27,7 +27,9 @@ GPT-6.1 Sol/high 在无压缩、无模型切换的连续请求中仍出现暖缓
 - 跨 turn、线程、agent 或模型得到新键，不回传另一请求链的令牌。
 - `session-id`、`thread-id` 和 `prompt_cache_key` 的既有语义不变；插件仍只存同链首个响应令牌，沿用 512 项上限。
 
-实现位于 `packages/opencode/src/session/llm/request.ts`，测试直调生产 helper，并通过真实 `CodexAuthPlugin` 与本地 HTTP 服务验证令牌回传，不复刻存储逻辑。
+2026-12-27 补充。插件存取首响应令牌时再按登录版本和账号区分同一个 turn，发送前移除入站的旧账号头与旧路由令牌。切号前已经发出的请求即使迟到，也不能给新登录写入令牌或额度。见[登录版本与刷新](../architecture/2026-12-27-provider-credentials.md)。
+
+实现位于 `packages/redspace/src/session/llm/request.ts`，测试直调生产 helper，并通过真实 `CodexAuthPlugin` 与本地 HTTP 服务验证令牌回传，不复刻存储逻辑。
 
 ### 模型路由提示
 
