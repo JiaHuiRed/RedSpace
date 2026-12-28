@@ -16,7 +16,7 @@ import { createSessionContextFormatter } from "@/components/session/session-cont
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-insights-view"
-import { buildReaderTurns } from "./reader-insights"
+import { createReaderTurns } from "./reader-insights"
 import type { SessionFeedRow } from "./session-feed"
 import { guiV2Locale } from "./strings"
 
@@ -676,11 +676,14 @@ test("capsules report unknown subagents instead of presenting a session-only tot
 })
 
 test("turn stats carry rounded seconds into minutes and hide the default effort marker", () => {
-  const turn = buildReaderTurns([
+  const rows = [
     user("u", "go", 1_000),
     assistant({ id: "a", parentID: "u", completed: 120_600 }),
-  ])[0]!
-  const view = mount(() => <ReaderTurnStats turn={{ ...turn, model: { ...turn.model!, variant: "default" } }} />)
+  ]
+  const view = mount(() => {
+    const turn = createReaderTurns(() => rows)()[0]!
+    return <ReaderTurnStats turn={{ ...turn, model: { ...turn.model!, variant: "default" } }} />
+  })
   try {
     expect(view.root.querySelector('[data-slot="turn-duration"]')?.textContent).toBe("2m 0s")
     expect(view.root.querySelector(".reader-turn-stats-model")?.textContent).toBe("model-x")
@@ -710,11 +713,11 @@ test("turn stats use the whole turn duration and let a tool jump to its original
       tools: [{ id: "tool_two", tool: "bash", title: "run tests" }],
     }),
   ]
-  const turn = buildReaderTurns(rows)[0]!
   const jumps: Array<[string, string]> = []
-  const view = mount(() => (
-    <ReaderTurnStats turn={turn} onTool={(messageID, partID) => jumps.push([messageID, partID])} />
-  ))
+  const view = mount(() => {
+    const turns = createReaderTurns(() => rows)
+    return <ReaderTurnStats turn={turns()[0]!} onTool={(messageID, partID) => jumps.push([messageID, partID])} />
+  })
   try {
     expect(view.root.textContent).toContain("3.5s")
     expect(view.root.textContent).toContain("2 tool calls")

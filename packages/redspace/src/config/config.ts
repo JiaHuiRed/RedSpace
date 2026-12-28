@@ -488,11 +488,6 @@ export const Info = Schema.Struct({
     description:
       "Capacity limits for the flight-recorder request history. Per-session retention defaults to 128 rows and the global cap defaults to 100000; beyond the cap the oldest requests are removed in batches. Steps, messages and sessions are never deleted. Age retention is disabled unless configured.",
   }),
-  // 260910 Red 原 `reasoning_language`（"auto" | "zh" | "en"）已删。它自 260731 起就没有消费者——
-  // 唯一读它的「每步注入 <reasoning-language> 块」已撤除（原因见 session/prompt.ts:1408-1422），
-  // 此后一直悬空。思考链语言改为由 per-model 提示词约束（prompt/deepseek.md），不再做成会话
-  // 可切换配置：写进稳定前缀既不占用户回合，也不引入 prefix cache 抖动。
-  // 历史会话里已存的 <reasoning-language> 块仍由 instruction-echo.ts 的剥离逻辑处理，不受影响。
   experimental: Schema.optional(
     Schema.Struct({
       disable_paste_summary: Schema.optional(Schema.Boolean),

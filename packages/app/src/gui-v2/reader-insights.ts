@@ -96,19 +96,10 @@ export type ReaderTurn = {
    * tool-calls 之后引擎还会再跑一步，不能提前叫完成。
    */
   complete: boolean
-  /** 未到真实终态（运行中、等待下一步或被中止）。 */
-  running: boolean
   /** 最后一步的 finish；tool-calls/undefined/length/error 等原样保留。 */
   finish?: string
   model?: { providerID: string; modelID: string; variant?: string }
   text: string
-}
-
-export type ReaderTurnStats = {
-  durationMs?: number
-  running: boolean
-  tools: number
-  model?: string
 }
 
 const EMPTY_ROWS: readonly SessionFeedRow[] = []
@@ -323,53 +314,36 @@ function readerUserText(row: SessionFeedRow): string {
   return files.join(", ")
 }
 
-/**
- * 以 user 消息切轮：归属以 assistant.parentID 为准，不能假设 A 的续步一定排在 B
- * 之后就算给 B；user 行被分页裁掉时宁可不出这一轮，也不拿 assistant 拼整轮。
- * 一个 user 后面可能跟着多个 assistant step（工具、再思考、最终回复都各是一条
- * assistant），轮末耗时与工具次数必须跨全部 step 计算。
- */
+// Group by parentID because assistant steps from different turns can interleave.
 type ReaderTurnBucket = { user: SessionFeedRow; assistants: SessionFeedRow[] }
 
 function groupReaderTurns(rows: readonly SessionFeedRow[]) {
   const bucketByUser = new Map<string, ReaderTurnBucket>()
-  const order: string[] = []
   for (const row of rows) {
     if (row.info.role !== "user") continue
     bucketByUser.set(row.info.id, { user: row, assistants: [] })
-    order.push(row.info.id)
   }
   for (const row of rows) {
     if (row.info.role !== "assistant") continue
     bucketByUser.get(row.info.parentID)?.assistants.push(row)
   }
 
-  return { order, bucketByUser }
+  return bucketByUser
 }
 
 function summarizeReaderTurn(bucket: ReaderTurnBucket): ReaderTurn {
   const { user, assistants } = bucket
   const info = user.info as UserMessage
-  const steps = assistants.map((row) => row.info as AssistantMessage)
+  const steps: AssistantMessage[] = []
   const tools: ReaderTurnTool[] = []
-  for (const row of assistants) {
-    for (const part of row.parts) {
-      if (part.type !== "tool") continue
-      const tool = readerTool(part)
-      if (tool) tools.push(tool)
-    }
-  }
-  const completed = steps
-    .map((step) => step.time.completed)
-    .filter((value): value is number => typeof value === "number")
-  const finish = steps.at(-1)?.finish
-  // tool-calls 之后引擎还会再跑一步；这不是终态，不能提前给整轮耗时。
-  const complete =
-    steps.length > 0 && steps.every((step) => typeof step.time.completed === "number") && finish !== "tool-calls"
-  const running = !complete
-  const durationMs = complete ? Math.max(0, Math.max(...completed) - info.time.created) : undefined
   let model: ReaderTurn["model"]
-  for (const step of steps) {
+  let end = info.time.created
+  let settled = assistants.length > 0
+  for (const row of assistants) {
+    const step = row.info as AssistantMessage
+    steps.push(step)
+    if (typeof step.time.completed === "number") end = Math.max(end, step.time.completed)
+    else settled = false
     if (step.modelID && step.providerID) {
       model = {
         providerID: step.providerID,
@@ -377,32 +351,34 @@ function summarizeReaderTurn(bucket: ReaderTurnBucket): ReaderTurn {
         ...(step.variant ? { variant: step.variant } : {}),
       }
     }
+    for (const part of row.parts) {
+      if (part.type !== "tool") continue
+      const tool = readerTool(part)
+      if (tool) tools.push(tool)
+    }
   }
+  // A settled tool-calls step still awaits the model's next step.
+  const finish = steps.at(-1)?.finish
+  const complete = settled && finish !== "tool-calls"
   return {
     user: info,
     assistants: steps,
     tools,
-    durationMs,
+    durationMs: complete ? end - info.time.created : undefined,
     complete,
-    running,
     finish,
     model,
     text: readerUserText(user),
   }
 }
 
-export function buildReaderTurns(rows: readonly SessionFeedRow[]): ReaderTurn[] {
-  const { order, bucketByUser } = groupReaderTurns(rows)
-  return order.map((id) => summarizeReaderTurn(bucketByUser.get(id)!))
-}
-
 /** Keep completed turn summaries stable when a different turn's tool state changes. */
 export function createReaderTurns(rows: Accessor<readonly SessionFeedRow[]>) {
   const groups = createMemo(() => groupReaderTurns(rows()))
   const summaries = mapArray(
-    () => groups().order,
+    () => [...groups().keys()],
     (id) => {
-      const bucket = createMemo(() => groups().bucketByUser.get(id), undefined, {
+      const bucket = createMemo(() => groups().get(id), undefined, {
         equals: (a, b) =>
           a === b ||
           (!!a &&
@@ -420,18 +396,12 @@ export function createReaderTurns(rows: Accessor<readonly SessionFeedRow[]>) {
   return createMemo(() => summaries().flatMap((summary) => summary() ?? []))
 }
 
-/** 父组件给 TurnUsage/轮末统计定位：只有该轮最后一条 assistant 才挂整轮统计。 */
-export function readerTurnEndingAt(turns: readonly ReaderTurn[], messageID: string): ReaderTurn | undefined {
-  return turns.find((turn) => turn.assistants.at(-1)?.id === messageID)
-}
-
-export function readerTurnStats(turn: ReaderTurn): ReaderTurnStats {
-  return {
-    durationMs: turn.durationMs,
-    running: turn.running,
-    tools: turn.tools.length,
-    model: turn.model?.modelID,
+export function readerTurnEndings(turns: readonly ReaderTurn[]) {
+  const endings = new Map<string, ReaderTurn>()
+  for (const turn of turns) {
+    if (turn.complete) endings.set(turn.assistants.at(-1)!.id, turn)
   }
+  return endings
 }
 
 /** Keep the full rate unknown for a partial sample. The detail view may
@@ -455,14 +425,10 @@ export function readerTurnCache(turn: ReaderTurn | undefined) {
   return cacheSummary(totals)
 }
 
-export function readerTurnCacheHit(turn: ReaderTurn | undefined) {
-  return readerTurnCache(turn)?.percent
-}
-
 /** Only show a turn subtotal when every nonzero recorded step has a known currency.
  * Do not add child-session charges or convert/mix currencies. */
 export function readerTurnCost(turn: ReaderTurn, providers: readonly Provider[] | undefined) {
-  if (!turn.complete || !providers || !turn.assistants.length) return
+  if (!turn.complete || !providers) return
   const buckets = { cny: 0, usd: 0 }
   for (const step of turn.assistants) {
     if (!Number.isFinite(step.cost) || step.cost < 0) return

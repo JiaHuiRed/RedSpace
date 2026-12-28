@@ -1,28 +1,9 @@
-// 260814 Red 重复调用递进提醒（参考 DeepSeek Harness 的 repeat-tool-reminder 包）
-// 决策与备选取舍见 docs/notes/implemented/feature/2026-08-14-repeat-tool-reminder-soft-layer.md
-// 软层：同工具 + 同参连续调用达到阈值 → 把提醒贴在该次 tool output 尾部，纯建议不拦截。
-// 与 processor 里的 doom-loop 硬层（要求报错或同输出、触发即弹权限）互补：
-// 轮询类调用每次输出都在变，硬层永不触发，这里仍会数到 3 提醒模型别空转；
-// 真空转则两层都在——软层先劝，硬层弹窗兜底。
-//
-// 注入通道选 tool output 尾部而非独立 user 消息——DCP user 角色注入的教训（260810
-// 根治）：提醒语义上是「关于这次调用的系统注记」，贴 result 尾部不伪装角色，
-// append-only 不破前缀缓存。
-//
-// 链口径：
-// - 参数键与硬层 exactLoop 同口径（深层 key-sort），对象键重排不洗掉计数，数组顺序保留。
-// - todowrite/todoread 对链透明——记账工具插在循环中间不该洗掉计数（grep→todowrite→grep
-//   仍算连续两次 grep）。
-// - pending/running 分片跳过不断链（并行同参调用会双计，保守略过）。
-// - 调用方按 assistant.parentID 取当前用户轮次，用户新消息重置链。
-// - 超过最高阈值后沉默（DSH 同款取舍）：持续轮询是合法行为，真空转有硬层弹窗。
+import { ComputerPrivacy } from "./computer-privacy"
+import type { ToolCallSummary } from "./message-v2"
+import type { PartID } from "./schema"
 
-import type { Part, ToolCallSummary } from "./message-v2"
-
-/** 递进阈值：3 轻提醒，5/8 详细版。升序，触发点为「含本次的总连续次数」恰等于阈值。 */
-export const THRESHOLDS = [3, 5, 8] as const
-
-/** 对链透明的记账工具：既不计数也不断链。 */
+// See docs/notes/implemented/feature/2026-08-14-repeat-tool-reminder-soft-layer.md
+export const THRESHOLDS: readonly number[] = [3, 5, 8]
 export const EXCLUDED_TOOLS: ReadonlySet<string> = new Set(["todowrite", "todoread"])
 
 // Result-aware advice is independent of the consecutive 3/5/8 thresholds.
@@ -33,25 +14,72 @@ export const SAME_RESULT =
 /** 详细文案里参数预览的字符上限（头部截断，防 write/edit 大载荷灌进下一请求）。 */
 const PREVIEW_CHARS = 500
 
-/**
- * 数「本次之前」连续同 (tool, inputJSON) 的已完成调用次数。
- * @param parts 时间正序的最近 tool 分片，调用方已排除当前调用自身。
- */
-export function chainLength(parts: readonly (Part | ToolCallSummary)[], tool: string, inputJSON: string): number {
+type Call = Pick<ToolCallSummary, "id" | "messageID" | "tool" | "failure"> & {
+  status: ToolCallSummary["state"]["status"]
+  args: string
+}
+
+// Parallel calls cannot react to each other. Keep the latest per step and
+// normalize each input once for both the reminder and the permission check.
+export function history(parts: readonly ToolCallSummary[]) {
+  const seen = new Set<string>()
+  const calls: Call[] = []
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const { id, messageID, tool, state, failure } = parts[i]
+    const args = inputKey(state.input)
+    const key = `${messageID}\0${tool}\0${args}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    calls.push({ id, messageID, tool, status: state.status, args, failure })
+  }
+  return calls.reverse()
+}
+
+export function chainLength(parts: readonly Call[], tool: string, args: string) {
   let count = 0
   for (let i = parts.length - 1; i >= 0; i--) {
     const part = parts[i]
-    if (part.type !== "tool") continue
-    if (EXCLUDED_TOOLS.has(part.tool)) continue
-    if (part.state.status === "pending" || part.state.status === "running") continue
-    if (part.tool !== tool) break
-    if (inputKey(part.state.input) !== inputJSON) break
+    if (EXCLUDED_TOOLS.has(part.tool) || part.status === "pending" || part.status === "running") continue
+    if (part.tool !== tool || part.args !== args) break
     count++
   }
   return count
 }
 
-// 260930 Red 软层、exactLoop、cycleLoop 共用参数键，避免只改一处造成判据漂移。
+export function loopTools(
+  parts: readonly Call[],
+  tool: string,
+  args: string,
+  outputs: (ids: PartID[]) => ReadonlyMap<PartID, string>,
+) {
+  const same = (part: Call) => part.tool === tool && part.args === args
+  const completed = parts.slice(-3)
+  if (completed.length === 3 && completed.every((part) => part.status === "completed" && same(part))) {
+    const keys = outputs(completed.map((part) => part.id))
+    const first = keys.get(completed[0].id)
+    if (first !== undefined && completed.every((part) => keys.get(part.id) === first)) return [tool]
+  }
+
+  // Two identical failures already count toward the step-based failure budget.
+  const previous = parts.slice(-2)
+  if (previous.length < 2) return
+  if (previous.some((part) => part.status === "error") && previous.every((part) => part.status !== "pending" && same(part))) {
+    const failure = previous[0].failure
+    if (!failure || !previous.every((part) => part.status === "error" && part.failure === failure)) return [tool]
+  }
+
+  // ABABAB and ABCABC require six separate steps, including the current call.
+  const prior = parts.slice(-5)
+  if (!prior.some((part) => part.status === "error") || new Set(prior.map((part) => part.messageID)).size !== 5) return
+  if (prior.some((part) => part.status === "pending" || ComputerPrivacy.isTyping(part.tool))) return
+  const cycle = [...prior, { tool, args }]
+  const keys = cycle.map((part) => `${part.tool}\0${part.args}`)
+  if (new Set(keys).size === 1) return
+  if ([2, 3].some((period) => keys.every((key, i) => key === keys[i % period])))
+    return [...new Set(cycle.map((part) => part.tool))]
+}
+
+// Sort object keys recursively, preserving array order.
 export function inputKey(input: unknown): string {
   return JSON.stringify(input, (_key: string, value: unknown) =>
     value !== null && typeof value === "object" && !Array.isArray(value)
@@ -65,15 +93,11 @@ export function inputKey(input: unknown): string {
  * 文案体例对齐 text-loop-detection 的 RECOVERY_PROMPTS（[System notice] 前缀、英文）。
  */
 export function reminderFor(tool: string, inputJSON: string, count: number): string | null {
-  if (!(THRESHOLDS as readonly number[]).includes(count)) return null
+  if (!THRESHOLDS.includes(count)) return null
   // 260930 Red 工具名也来自外部定义，和参数预览一起限长，整条注记保持在 4KiB 内。
   const toolPreview = tool.length > PREVIEW_CHARS ? `${tool.slice(0, PREVIEW_CHARS)}…` : tool
   if (count === THRESHOLDS[0]) {
-    return (
-      `[System notice] You have called "${toolPreview}" with identical arguments ${count} times in a row. ` +
-      `Carefully analyze the previous result before calling again: if the task is not complete, ` +
-      `try a different approach or different arguments instead of repeating the call.`
-    )
+    return `[System notice] Called "${toolPreview}" ${count} times with identical arguments. Check what changed in the latest result.`
   }
   const preview =
     inputJSON.length > PREVIEW_CHARS
@@ -84,8 +108,6 @@ export function reminderFor(tool: string, inputJSON: string, count: number): str
     `- tool: ${toolPreview}\n` +
     `- consecutive_calls: ${count}\n` +
     `- arguments: ${preview}\n` +
-    `The repeated calls are not making progress. Do not call this tool with these exact arguments again. ` +
-    `Inspect this result and choose a different action, different arguments, or finish the task if enough ` +
-    `evidence has been gathered.`
+    `Compare the results. If unchanged, reuse the result or adjust the request.`
   )
 }

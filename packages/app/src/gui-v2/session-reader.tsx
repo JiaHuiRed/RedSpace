@@ -73,7 +73,7 @@ import { SessionTurnRail } from "./session-turn-rail"
 import { markSearchPart } from "./reader-search-mark"
 import { createReadSlot } from "./reader-requests"
 import { readerWindow } from "./reader-window"
-import { createReaderTurns, loadReaderProviders } from "./reader-insights"
+import { createReaderTurns, loadReaderProviders, readerTurnEndings } from "./reader-insights"
 import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-insights-view"
 import { SessionAgentPicker, SessionModelPicker, type ModelSelection } from "./session-model"
 import { createSessionQuota } from "./session-quota"
@@ -414,15 +414,7 @@ export function SessionReader(props: SessionReaderProps) {
   const [railFits, setRailFits] = createSignal(false)
   // 版本与目录都可能遍历整段历史。先拿到首屏和尾部消息 ID，避免用空版本先查一次目录。
   const navigationReady = () => feed.status === "ready"
-  const endings = createMemo(
-    () =>
-      new Map(
-        turns().flatMap((turn) => {
-          const end = turn.assistants.at(-1)
-          return end && !turn.running ? [[end.id, turn] as const] : []
-        }),
-      ),
-  )
+  const endings = createMemo(() => readerTurnEndings(turns()))
   const compactSteps = createMemo(() => {
     const ids = new Set<string>()
     if (workspaceAppearance().detailedUsage) return ids

@@ -629,10 +629,6 @@ describe("Instruction.system max_total_bytes", () => {
     }),
   )
 
-  // 260929 Red 声明行自己也要有硬上限。dropped 的来源名来自 config.instructions，
-  // 那是 Schema.Array(String)、没有长度上限——12 条 150 字符的路径直接 join 会得到
-  // 2.8KB 的声明行，把「输出 ≤ maxTotalBytes + 有界标记」这个承诺变成假话。
-  // 上一轮我正是这么写的，那句是过度乐观。
   it.live("caps the dropped-source notice so the marker itself cannot blow the budget", () =>
     Effect.gen(function* () {
       const long = "z".repeat(150)
@@ -645,17 +641,11 @@ describe("Instruction.system max_total_bytes", () => {
         const svc = yield* Instruction.Service
         const rules = yield* svc.system()
         const notice = rules.find((r) => r.includes("instruction source(s) dropped"))!
-        expect(notice).toBeDefined()
-        // 12 条来源，每条路径 200+ 字节：无上限时声明行约 2.8KB
-        expect(new TextEncoder().encode(notice).byteLength).toBeLessThanOrEqual(2048)
-        // 必须真的折叠了——12 条全列出来才是原缺陷（dropped.join(", ")）
+        expect(Buffer.byteLength(notice)).toBeLessThanOrEqual(2048)
         const names = Array.from({ length: 12 }, (_, i) => `${long}${i}.md`)
         const listed = names.filter((name) => notice.includes(name)).length
-        expect(listed).toBeLessThan(12)
-        expect(notice).toMatch(/and \d+ more/)
-        // 上界由列举阶段保证，所以不该走到兜底截断：结尾必须是完整句子，
-        // 而不是被切成看似合法路径前缀的省略形态
-        expect(notice.endsWith("if one of them matters.")).toBe(true)
+        expect(listed).toBeLessThanOrEqual(8)
+        expect(notice).toEndWith(`and ${12 - listed} more.`)
       }).pipe(
         provideInstance(projectTmp),
         provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
@@ -666,24 +656,24 @@ describe("Instruction.system max_total_bytes", () => {
     }),
   )
 
-  // 260929 Red CJK 截断必须按字节而不是字符数：一个汉字 3 字节，按字符切会把
-  // 多字节序列切成乱码，模型看到替换字符而不是指令。
-  it.live("truncates CJK content on a character boundary", () =>
+  it.live("truncates at a UTF-8 character boundary and reports the delivered bytes", () =>
     Effect.gen(function* () {
-      const globalTmp = yield* tmpWithFiles({ "AGENTS.md": "敏".repeat(2000) })
+      const globalTmp = yield* tmpWithFiles({ "AGENTS.md": "敏🌊更多内容" })
       const projectTmp = yield* tmpdirScoped()
+      const prefix = `Instructions from: ${path.join(globalTmp, "AGENTS.md")}\n敏`
 
       yield* Effect.gen(function* () {
         const svc = yield* Instruction.Service
-        const rules = yield* svc.system()
-        const kept = rules.find((r) => r.includes(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}`))!
-        // 6000 字节的中文被截到 3000：不能出现 U+FFFD 替换字符
-        expect(kept).not.toContain("\uFFFD")
-        expect(new TextEncoder().encode(kept).byteLength).toBeLessThan(3000 + 400)
+        const parts = yield* svc.system()
+        const kept = parts.find((part) => part.startsWith(prefix))!
+        expect(kept.split("\n[instruction budget]")[0]).toBe(prefix)
+        const inventory = yield* svc.describe()
+        expect(inventory.sources).toMatchObject([{ status: "truncated", effectiveBytes: Buffer.byteLength(kept) }])
+        expect(inventory.totalBytes).toBe(Buffer.byteLength(kept))
       }).pipe(
         provideInstance(projectTmp),
         provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
-          instruction_budget: { max_total_bytes: 3000 },
+          instruction_budget: { max_total_bytes: Buffer.byteLength(prefix) + 3 },
         }),
       )
     }),

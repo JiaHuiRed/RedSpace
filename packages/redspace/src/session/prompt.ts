@@ -2368,24 +2368,6 @@ export const layer = Layer.effect(
             }
           }
 
-          // 260731 Red 可见思考的语言/称呼约束注入已撤除。它是 07-29/07-30 为了修 step-3.7-flash 的通道纪律加的，
-          // 结果造出了比原问题严重得多的三个新毛病，实测于 ses_04916ea36ffe（step-3.7-flash）：
-          //
-          // 1) **每一步都以 role:"user" 注入**（下面 messages 数组里，无 step 门槛）。对模型来说
-          //    对话永远停在"用户刚说完话"，于是它每一步都重新推导用户意图而不是继续干活 ——
-          //    9 分钟无人发话的窗口里跑了 154 次工具调用，其中只有 62 个不同：同一个
-          //    redcode.jsonc 读了 16 次、改了 8 次，同样 4 个 md 各读 4 次。
-          // 2) 称呼约束原文是「与正文保持一致…从第一句思考开始就这么称呼」——
-          //    等于明确要求模型把思考写成正文。一个本就分不清通道的模型照做了：
-          //    93 轮里只有 5 轮有正文，却有 46 段思考在直接对用户说话。
-          // 3) 开关挂错了地方。语言约束看 config.reasoning_language，称呼约束却只看
-          //    config.username —— 而 username 是 TUI 标签的显示设置。用户撤掉
-          //    reasoning_language 之后注入照常，根本关不掉。
-          //
-          // reasoning-language.ts 与 instruction-echo.ts 的 STRIP 都保留：历史会话里已经
-          // 存了大量被复述的 <reasoning-language> 块，剥离逻辑还得继续管它们。
-          // 要重新启用得先解决两件事：不占用 role:"user"，且每回合最多注一次。
-
           // 261117 Red 插件改写与 pin 交互的诊断：memory-recall 每轮把检索块追加到最后一条
           // user 消息的 text part，queued 消息又跳过 pin，首次 pin 时内容可能已变 → 历史中段
           // 改写 = 该轮整段 miss（15:02 两个会话同时复现）。有界且不落正文：
@@ -2919,9 +2901,6 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             // 260710 Red loop recovery prompt 注入（跨 step 重复检测触发）
             ...(loopRecoveryPrompt ? [{ role: "user" as const, content: loopRecoveryPrompt }] : []),
             ...(feedback ? [{ role: "user" as const, content: feedback }] : []),
-            // 260814 Red stall nudge 注入已退役——repeat-tool-reminder 软层接管（见 runLoop 顶部注释）
-            // 260731 Red 原本这里还有第三条注入：每步一条 <reasoning-language> 的 user turn。
-            // 已撤除，原因见本文件上方「可见思考的语言/称呼约束注入已撤除」那段注释。
             ...(isLastStep && !attempt ? [{ role: "assistant" as const, content: MAX_STEPS }] : []),
           ]
           const outgoing: ModelMessage[] = [...stabilizedMsgs, ...requestTail]
