@@ -1,29 +1,11 @@
-import { sentryVitePlugin } from "@sentry/vite-plugin"
 import { fileURLToPath } from "node:url"
 import { defineConfig, type UserConfig } from "vite"
-import desktopPlugin from "./vite.js"
-
-const sentry =
-  process.env.SENTRY_AUTH_TOKEN && process.env.SENTRY_ORG && process.env.SENTRY_PROJECT
-    ? sentryVitePlugin({
-        authToken: process.env.SENTRY_AUTH_TOKEN,
-        org: process.env.SENTRY_ORG,
-        project: process.env.SENTRY_PROJECT,
-        telemetry: false,
-        release: {
-          name: process.env.SENTRY_RELEASE ?? process.env.VITE_SENTRY_RELEASE,
-        },
-        sourcemaps: {
-          assets: "./dist/**",
-          filesToDeleteAfterUpload: "./dist/**/*.map",
-        },
-      })
-    : false
+import desktopPlugin, { sourceMapPlugin } from "./vite.js"
 
 export default defineConfig(({ mode }): UserConfig => {
   const mobile = mode === "mobile"
   return {
-    plugins: [desktopPlugin, mobile ? false : sentry],
+    plugins: [desktopPlugin, !mobile && sourceMapPlugin("./dist")],
     publicDir: mobile ? false : undefined,
     server: { host: "0.0.0.0", allowedHosts: true, port: 3000 },
     build: {

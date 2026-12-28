@@ -3,7 +3,8 @@
   "extends": "@tsconfig/bun/tsconfig.json",
   // 260830 Red 生成物（script/build.ts createEmbeddedWebUIBundle 输出，gitignore）
   //   类型不是 TS，tsc 无法解析其 `with { type: "file" }` 资源 import → 142 个 TS2307
-  "exclude": ["redcode-web-ui.gen.ts"],
+  // allowJs 会让类型检查重复解析桌面端打包后的整份 sidecar 及其依赖。
+  "exclude": ["redcode-web-ui.gen.ts", "dist"],
   "compilerOptions": {
     "jsx": "preserve",
     "jsxImportSource": "@opentui/solid",

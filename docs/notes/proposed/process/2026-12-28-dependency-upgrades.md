@@ -51,6 +51,11 @@ Linux x64 构建和目录打包通过。测试环境限制 Unix 套接字，启�
 - 智能体生成使用 `Output.object` 和 Effect 两种 Standard Schema 适配器的组合。OAuth 走流式，普通接口走 `generateText`。保留真实传输层的 SSE 读超时、供应商用量校正、压缩账本和跨模型纯文本回退。
 - 核心包负责本地追踪和导出。AI SDK 的 `telemetry` 只配置已注册的集成，本次没有自动启用上报。
 
+### 桌面构建
+
+- Node 后端直接打包 `@parcel/watcher/wrapper`，由桌面清单提供对应平台的原生模块。移除两份手写替身，保留 glob 忽略规则和 `unsubscribe()`。终端原生依赖由后端加载，删除此前作用不到后端的前端解析插件。
+- Vite 使用 HTML 变量注入版本、按模块 ID 过滤解析钩子，桌面和 Web 复用发布渠道与 sourcemap 配置。预加载仅提供白名单订阅，取消监听不返回 IPC 对象。类型检查排除 `packages/redspace/dist`，避免把生成的 JavaScript 当成源文件重复分析。
+
 ## 后续建议
 
 | 顺序 | 依赖 | 仓库版本 → 稳定目标 | 理由和验收范围 |

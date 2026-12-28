@@ -1,7 +1,7 @@
 import type { ComputerPrompt, ComputerState } from "@redcode-ai/core/computer-use"
 import { contextBridge, ipcRenderer, webUtils } from "electron"
 import { preloadLocale } from "../window-locale"
-import type { ElectronAPI, InitStep, SqliteMigrationProgress, WindowDisplayState } from "./types"
+import type { ElectronAPI } from "./types"
 
 // Keep the clicked element in its own frame, not a second copy of a multi-MB
 // data URL in the main process. The native download dialog still owns the path.
@@ -37,25 +37,29 @@ function localWorkbench() {
   }
 }
 
+// Only payloads cross the bridge. Neither the IPC event nor the emitter is part of the renderer API.
+function subscribe<T extends unknown[]>(channel: string, listener: (...payload: T) => void) {
+  const handler = (_event: Electron.IpcRendererEvent, ...payload: T) => listener(...payload)
+  ipcRenderer.on(channel, handler)
+  return () => {
+    ipcRenderer.off(channel, handler)
+  }
+}
+
 const local = localWorkbench()
 const api: ElectronAPI = {
   initialLocale: preloadLocale(process.argv),
   getRuntimeSnapshot: local ? (mode) => ipcRenderer.invoke("get-runtime-snapshot", mode) : undefined,
   voice: local && process.platform === "win32" ? {
-    onSuspend(listener) {
-      const suspend = () => listener()
-      ipcRenderer.on("voice:suspend", suspend)
-      return () => { ipcRenderer.removeListener("voice:suspend", suspend) }
-    },
+    onSuspend: (listener) => subscribe("voice:suspend", listener),
     async record(id, sessionID, onPhase) {
-      const update = (_event: unknown, token: string, phase: unknown) => {
+      const stop = subscribe("voice:phase", (token: string, phase: unknown) => {
         if (token === id && (phase === "recording" || phase === "processing")) onPhase(phase)
-      }
-      ipcRenderer.on("voice:phase", update)
+      })
       try {
         return await ipcRenderer.invoke("voice:record", id, sessionID)
       } finally {
-        ipcRenderer.removeListener("voice:phase", update)
+        stop()
       }
     },
     finish: (id) => ipcRenderer.send("voice:finish", id),
@@ -65,7 +69,7 @@ const api: ElectronAPI = {
     command: (command) => ipcRenderer.invoke("computer:command", command),
     subscribe: (listener) => {
       let pulse: ReturnType<typeof setInterval> | undefined
-      const update = (_event: unknown, state: ComputerState) => {
+      const stop = subscribe("computer:state", (state: ComputerState) => {
         if (state.phase === "off") {
           clearInterval(pulse)
           pulse = undefined
@@ -73,31 +77,28 @@ const api: ElectronAPI = {
           pulse ??= setInterval(() => ipcRenderer.send("computer:heartbeat"), 3000)
         }
         listener(state)
-      }
-      ipcRenderer.on("computer:state", update)
+      })
       ipcRenderer.send("computer:subscribe")
       return () => {
         clearInterval(pulse)
-        ipcRenderer.removeListener("computer:state", update)
+        stop()
       }
     },
     subscribePrompt: (listener) => {
       let active: number | undefined
-      const show = (_event: unknown, prompt: ComputerPrompt) => {
+      const stopShow = subscribe("computer:prompt", (prompt: ComputerPrompt) => {
         if (!prompt || typeof prompt.id !== "number" || !Array.isArray(prompt.options)) return
         active = prompt.id
         listener(prompt)
-      }
-      const dismiss = (_event: unknown, id: number) => {
+      })
+      const stopDismiss = subscribe("computer:prompt-dismiss", (id: number) => {
         if (active !== id) return
         active = undefined
         listener(undefined)
-      }
-      ipcRenderer.on("computer:prompt", show)
-      ipcRenderer.on("computer:prompt-dismiss", dismiss)
+      })
       return () => {
-        ipcRenderer.removeListener("computer:prompt", show)
-        ipcRenderer.removeListener("computer:prompt-dismiss", dismiss)
+        stopShow()
+        stopDismiss()
       }
     },
     answerPrompt: (id, answer) => ipcRenderer.send("computer:prompt-answer", id, answer),
@@ -107,26 +108,16 @@ const api: ElectronAPI = {
     baby: local && process.argv.includes("--redspace-token-baby") ? {
       read: () => ipcRenderer.invoke("desktop-pet:baby"),
       change: (action) => ipcRenderer.invoke("desktop-pet:baby", action),
-      onChange: (refresh) => {
-        const handler = () => refresh()
-        ipcRenderer.on("desktop-pet:baby-changed", handler)
-        return () => ipcRenderer.removeListener("desktop-pet:baby-changed", handler)
-      },
+      onChange: (refresh) => subscribe("desktop-pet:baby-changed", refresh),
     } : undefined,
     update: (snapshot) => ipcRenderer.invoke("desktop-pet:update", snapshot),
     activate: () => ipcRenderer.send("desktop-pet:activate"),
-    onClosed: (listener) => {
-      ipcRenderer.on("desktop-pet:closed", listener)
-      return () => ipcRenderer.removeListener("desktop-pet:closed", listener)
-    },
+    onClosed: (listener) => subscribe("desktop-pet:closed", listener),
   },
   killSidecar: () => ipcRenderer.invoke("kill-sidecar"),
   awaitInitialization: (onStep) => {
-    const handler = (_: unknown, step: InitStep) => onStep(step)
-    ipcRenderer.on("init-step", handler)
-    return ipcRenderer.invoke("await-initialization").finally(() => {
-      ipcRenderer.removeListener("init-step", handler)
-    })
+    const stop = subscribe("init-step", onStep)
+    return ipcRenderer.invoke("await-initialization").finally(stop)
   },
   getWindowConfig: () => ipcRenderer.invoke("get-window-config"),
   consumeInitialDeepLinks: () => ipcRenderer.invoke("consume-initial-deep-links"),
@@ -149,31 +140,11 @@ const api: ElectronAPI = {
   storeLength: (name) => ipcRenderer.invoke("store-length", name),
 
   getWindowCount: () => ipcRenderer.invoke("get-window-count"),
-  onSqliteMigrationProgress: (cb) => {
-    const handler = (_: unknown, progress: SqliteMigrationProgress) => cb(progress)
-    ipcRenderer.on("sqlite-migration-progress", handler)
-    return () => ipcRenderer.removeListener("sqlite-migration-progress", handler)
-  },
-  onMenuCommand: (cb) => {
-    const handler = (_: unknown, id: string) => cb(id)
-    ipcRenderer.on("menu-command", handler)
-    return () => ipcRenderer.removeListener("menu-command", handler)
-  },
-  onDeepLink: (cb) => {
-    const handler = (_: unknown, urls: string[]) => cb(urls)
-    ipcRenderer.on("deep-link", handler)
-    return () => ipcRenderer.removeListener("deep-link", handler)
-  },
-  onNetworkServiceRestart: (cb) => {
-    const handler = () => cb()
-    ipcRenderer.on("network-service-restart", handler)
-    return () => ipcRenderer.removeListener("network-service-restart", handler)
-  },
-  onSidecarState: (cb) => {
-    const handler = (_: unknown, state: Parameters<typeof cb>[0]) => cb(state)
-    ipcRenderer.on("sidecar-state", handler)
-    return () => ipcRenderer.removeListener("sidecar-state", handler)
-  },
+  onSqliteMigrationProgress: (cb) => subscribe("sqlite-migration-progress", cb),
+  onMenuCommand: (cb) => subscribe("menu-command", cb),
+  onDeepLink: (cb) => subscribe("deep-link", cb),
+  onNetworkServiceRestart: (cb) => subscribe("network-service-restart", cb),
+  onSidecarState: (cb) => subscribe("sidecar-state", cb),
   getSidecarState: () => ipcRenderer.invoke("get-sidecar-state"),
   restartSidecar: () => ipcRenderer.invoke("restart-sidecar"),
 
@@ -198,26 +169,14 @@ const api: ElectronAPI = {
   setWindowFocus: () => ipcRenderer.invoke("set-window-focus"),
   showWindow: () => ipcRenderer.invoke("show-window"),
   getWindowDisplayState: () => ipcRenderer.invoke("get-window-display-state"),
-  onWindowDisplayState: (cb) => {
-    const handler = (_: unknown, state: WindowDisplayState) => cb(state)
-    ipcRenderer.on("window-display-state", handler)
-    return () => ipcRenderer.removeListener("window-display-state", handler)
-  },
+  onWindowDisplayState: (cb) => subscribe("window-display-state", cb),
   relaunch: () => ipcRenderer.send("relaunch"),
   getZoomFactor: () => ipcRenderer.invoke("get-zoom-factor"),
   setZoomFactor: (factor) => ipcRenderer.invoke("set-zoom-factor", factor),
   getPinchZoomEnabled: () => ipcRenderer.invoke("get-pinch-zoom-enabled"),
   setPinchZoomEnabled: (enabled) => ipcRenderer.invoke("set-pinch-zoom-enabled", enabled),
-  onPinchZoomEnabledChanged: (cb) => {
-    const handler = (_: unknown, enabled: boolean) => cb(enabled)
-    ipcRenderer.on("pinch-zoom-enabled-changed", handler)
-    return () => ipcRenderer.removeListener("pinch-zoom-enabled-changed", handler)
-  },
-  onZoomFactorChanged: (cb) => {
-    const handler = (_: unknown, factor: number) => cb(factor)
-    ipcRenderer.on("zoom-factor-changed", handler)
-    return () => ipcRenderer.removeListener("zoom-factor-changed", handler)
-  },
+  onPinchZoomEnabledChanged: (cb) => subscribe("pinch-zoom-enabled-changed", cb),
+  onZoomFactorChanged: (cb) => subscribe("zoom-factor-changed", cb),
   setTitlebar: (theme) => ipcRenderer.invoke("set-titlebar", theme),
   runDesktopMenuAction: (action) => ipcRenderer.invoke("run-desktop-menu-action", action),
   runUpdater: (alertOnFail) => ipcRenderer.invoke("run-updater", alertOnFail),

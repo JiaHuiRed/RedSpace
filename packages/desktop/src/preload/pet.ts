@@ -6,7 +6,9 @@ const pet: PetWindowAPI = {
   onScene: (listener) => {
     const handler = (_: unknown, scene: PetScene) => listener(scene)
     ipcRenderer.on("desktop-pet:scene", handler)
-    return () => ipcRenderer.removeListener("desktop-pet:scene", handler)
+    return () => {
+      ipcRenderer.off("desktop-pet:scene", handler)
+    }
   },
   hit: (interactive) => ipcRenderer.send("desktop-pet:hit", interactive),
   drag: (phase) => ipcRenderer.send("desktop-pet:drag", phase),
