@@ -83,6 +83,7 @@ import { RunCodeTool } from "./run-code"
 import { RunCodeSdk } from "./run-code-sdk"
 import { ToolJsonSchema } from "./json-schema"
 import { SessionQueryTool } from "./session-query"
+import { WorkspaceVisitTool } from "./workspace-visit"
 import { CompanionMemoryTool } from "./companion-memory"
 import { CompanionProfileTool } from "./companion-profile"
 import { Companion } from "@/companion/companion"
@@ -114,20 +115,19 @@ const SearchToolsWithSignature = Schema.Struct({
 // 配置缺省时兜底，权限 deny 过滤先于本集合，激活不越权。
 // 261026 Red 激活按 sessionID 隔离，并从 search_tools 成功 part 懒恢复；决策见 docs/notes/implemented/feature/2026-10-26-search-tools-gated-activation.md。
 const GATED_TOOLS = new Set(["repo_clone", "lsp", "repo_overview", "ast_grep", "external-directory"])
-const COMPANION_TOOLS = new Set<string>([CompanionMemoryTool.id, CompanionProfileTool.id])
+const COMPANION_TOOLS = new Set<string>([CompanionMemoryTool.id, CompanionProfileTool.id, WorkspaceVisitTool.id])
 
 // 261026 Red 插件声明式 view 的序列化上限（字节）。超过就整块丢弃，客户端退回 output 文本。
 const PluginViewLimit = 8 * 1024
 
 const PartnerHistoryTool = Tool.build({
   id: "partner_history",
-  description: "Search local handoff history for this project or your own Code Soul. Optional local date YYYY-MM-DD. Historical evidence only.",
+  description: "Search earlier versions of this workspace’s RedSpace.md by text or local date YYYY-MM-DD.",
   parameters: Schema.Struct({
-    target: Schema.Literals(["project", "self"]),
     query: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
     date: Schema.optional(Schema.String),
   }),
-  execute: (params, ctx) => history(ctx, params.target, params).pipe(
+  execute: (params, ctx) => history(ctx, params).pipe(
     Effect.map((output) => ({ title: "Partner history", metadata: {}, output })),
     Effect.orDie,
   ),
@@ -143,7 +143,7 @@ function memoryTools(sessionID: SessionID | undefined) {
       .get(),
   )
   const chat = session?.mode === "chat" && !!session.companionID && !session.parentID
-  const partner = session?.mode === "code" && !session.parentID && !!PromptCaches.souls.get(sessionID)?.partner
+  const partner = session?.mode === "code" && !session.parentID && !!PromptCaches.souls.get(sessionID)?.partner?.file
   return (id: string) => id === "partner_history" ? partner : !COMPANION_TOOLS.has(id) || chat
 }
 
@@ -239,6 +239,7 @@ export const layer = Layer.effect(
     const contextRestore = yield* ContextRestoreTool
     const sessionQuery = yield* SessionQueryTool
     const partnerHistory = yield* PartnerHistoryTool
+    const workspaceVisit = yield* WorkspaceVisitTool
     const companionMemory = yield* CompanionMemoryTool
     const companionProfile = yield* CompanionProfileTool
     const agent = yield* Agent.Service
@@ -422,6 +423,7 @@ export const layer = Layer.effect(
           context_restore: Tool.init(contextRestore),
           session_query: Tool.init(sessionQuery),
           partner_history: Tool.init(partnerHistory),
+          workspace_visit: Tool.init(workspaceVisit),
           companion_memory: Tool.init(companionMemory),
           companion_profile: Tool.init(companionProfile),
         })
@@ -552,6 +554,7 @@ export const layer = Layer.effect(
             ...(nativeEnabled ? [tool.context_read, tool.context_search, tool.context_restore] : []),
             tool.session_query,
             tool.partner_history,
+            tool.workspace_visit,
             tool.companion_memory,
             tool.companion_profile,
             tool.image,

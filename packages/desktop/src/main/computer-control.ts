@@ -41,7 +41,7 @@ export function validComputerCommand(value: ComputerCommand, url: string) {
     // update may lower the ceiling, but only a separate approval can raise it.
     if (value.type === "mode") return true
   }
-  if (new URL(url).hash.match(/^#code\/[^/]+\/([^/?#]+)(?:\?.*)?$/)?.[1] !== value.sessionID) return false
+  if (new URL(url).hash.match(/^#(?:code|chat|home)\/[^/]+\/([^/?#]+)(?:\?.*)?$/)?.[1] !== value.sessionID) return false
   const valid = (id: string) => typeof id === "string" && id.length > 0 && id.length <= 1024
   if (value.type === "start") return valid(value.windowID)
   if (value.type === "elevate" || value.type === "preview") return true

@@ -1,0 +1,71 @@
+.daily-history {
+  display: grid;
+  gap: 14px;
+  margin-block: 4px 14px;
+  font-size: var(--v2-type-ui);
+}
+.daily-history:empty { display: none; }
+.daily-history > button, .daily-today { justify-self: center; }
+.daily-history article {
+  justify-self: start;
+  max-width: min(88%, 70ch);
+  padding: 10px 14px;
+  background: var(--v2-surface-panel);
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 4px 14px 14px;
+}
+.daily-history article[data-role="user"] {
+  justify-self: end;
+  background: var(--v2-user-bubble);
+  border-color: var(--v2-user-bubble-border);
+  border-radius: 14px 4px 14px 14px;
+}
+.daily-today {
+  background: var(--v2-surface-inset);
+  font-size: var(--v2-type-meta);
+  padding: 3px 10px;
+  border-radius: 12px;
+}
+.daily-history:has(article) ~ .session-reader-welcome { display: none; }
+.daily-history a {
+  font-size: var(--v2-type-meta);
+  color: var(--v2-text-text-muted);
+}
+.daily-history p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 5px 0 0; }
+
+.daily-dock {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: clamp(380px, 34vw, 560px);
+  min-height: 0;
+  min-width: 0;
+  padding: 12px;
+  gap: 6px;
+  overflow: hidden;
+  background: var(--v2-surface-panel);
+  border-inline-start: 1px solid var(--v2-border-border-base);
+  box-shadow: var(--v2-elevation-raised);
+}
+.daily-dock .gui-v2-title { font-size: var(--v2-type-ui); }
+.daily-dock .session-reader { min-width: 0; }
+.daily-dock .session-reader-stream { padding-inline: 4px; }
+.daily-dock .session-reader-hint { display: none; }
+.daily-actions { display: flex; align-items: center; gap: 8px; }
+.daily-actions > :last-child { margin-inline-start: auto; }
+.daily-actions a { color: inherit; text-decoration: none; }
+.daily-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.daily-toggle[aria-pressed="true"] { background: var(--v2-surface-active); }
+@media (max-width: 1020px) {
+  .daily-dock {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    width: min(100%, 480px);
+    z-index: 18;
+  }
+}
+@media (max-width: 700px) {
+  .daily-toggle span { display: none; }
+}

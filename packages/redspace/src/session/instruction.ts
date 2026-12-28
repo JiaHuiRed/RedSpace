@@ -105,7 +105,7 @@ function extract(messages: MessageV2.WithParts[]) {
   return paths
 }
 
-type Options = { memory?: boolean; agents?: boolean; partner?: Pick<WorkspacePartner.Snapshot, "draft" | "handoff" | "split"> | false }
+type Options = { memory?: boolean; agents?: boolean; partner?: WorkspacePartner.Snapshot | false }
 
 export interface Interface {
   readonly clear: (messageID: MessageID) => Effect.Effect<void>
@@ -228,21 +228,22 @@ export const layer: Layer.Layer<
       s.claims.delete(messageID)
     })
 
-    const discoverSources = Effect.fnUntraced(function* (config: Config.Info, partner?: string) {
+    const discoverSources = Effect.fnUntraced(function* (config: Config.Info, partner?: string, workspaceOnly = false) {
       const ctx = yield* InstanceState.context
       const root = projectRoot(ctx)
       const local = path.join(root, profileDirectory())
-      const protect = partner || WorkspacePartner.marked(root)
+      const protect = workspaceOnly || partner || WorkspacePartner.marked(root)
       const found = new Map<string, SourceKind>()
       const add = (file: string, kind: SourceKind) => {
         const resolved = path.resolve(file)
-        // Private copies can outlive opt-in. A broad glob must never turn one into a rule.
+        // Explicit instruction globs share the active workspace’s memory selection.
         if (
           kind === "config" &&
           (AppFileSystem.contains(path.join(local, "souls"), resolved) ||
             (protect && AppFileSystem.contains(path.join(global.config, "souls"), resolved)) ||
-            (protect && !path.relative(path.join(root, WorkspacePartner.brief), resolved)) ||
-            (partner && !path.relative(path.join(local, "MEMORY.md"), resolved)))
+            (protect && !path.relative(path.join(root, WorkspacePartner.relative()), resolved)) ||
+            ((partner || workspaceOnly) && !path.relative(path.join(local, "MEMORY.md"), resolved)) ||
+            (workspaceOnly && !path.relative(path.join(global.config, "MEMORY.md"), resolved)))
         ) return
         if (!found.has(resolved)) found.set(resolved, kind)
       }
@@ -269,10 +270,10 @@ export const layer: Layer.Layer<
 
       // Global memory precedes project-specific context to keep the shared prefix stable.
       const globalMemory = path.join(global.config, "MEMORY.md")
-      if (yield* fs.existsSafe(globalMemory)) add(globalMemory, "memory")
+      if (!workspaceOnly && (yield* fs.existsSafe(globalMemory))) add(globalMemory, "memory")
       if (!Flag.REDCODE_DISABLE_PROJECT_CONFIG) {
         const projectMemory = partner ?? path.join(local, "MEMORY.md")
-        if (partner || (yield* fs.existsSafe(projectMemory))) add(projectMemory, "memory")
+        if (partner || (!workspaceOnly && (yield* fs.existsSafe(projectMemory)))) add(projectMemory, "memory")
       }
 
       if (config.instructions) {
@@ -295,7 +296,7 @@ export const layer: Layer.Layer<
       return found
     })
 
-    const discover = (config: Config.Info, partner?: string) => discoverSources(config, partner).pipe(
+    const discover = (config: Config.Info, partner?: string, workspaceOnly = false) => discoverSources(config, partner, workspaceOnly).pipe(
       Effect.timeout("30 seconds"),
       Effect.catch(() => Effect.die(new Error("Instruction discovery timed out"))),
     )
@@ -304,7 +305,8 @@ export const layer: Layer.Layer<
       const root = projectRoot(yield* InstanceState.context)
       const found = yield* discover(
         config ?? (yield* cfg.get()),
-        WorkspacePartner.marked(root) ? path.join(root, WorkspacePartner.brief) : undefined,
+        WorkspacePartner.marked(root) ? path.join(root, WorkspacePartner.relative()) : undefined,
+        true,
       )
       return new Set(found.keys())
     })
@@ -317,8 +319,8 @@ export const layer: Layer.Layer<
       const partner = options?.memory === false
         ? false
         : options?.partner ?? (yield* WorkspacePartner.open(root).pipe(Effect.orDie))
-      const source = partner ? path.join(root, partner.handoff === "index" ? WorkspacePartner.legacyIndex : WorkspacePartner.brief) : undefined
-      const discovered = [...(yield* discover(config, source))].filter(
+      const source = partner ? WorkspacePartner.source(partner) : undefined
+      const discovered = [...(yield* discover(config, source, !!partner && partner.version === 2))].filter(
         ([, kind]) =>
           (options?.memory !== false || kind !== "memory") &&
           (options?.agents !== false || kind !== "agents"),
@@ -388,7 +390,7 @@ export const layer: Layer.Layer<
       const parts = sources.map((item) => item.text)
       if (parts.length) {
         parts.unshift(
-          "Follow applicable project and global instructions over default engineering workflow. Engineering memories are prior context: apply relevant facts and lessons, checking conflicts against current instructions. The bound Soul owns conversational identity and voice.",
+          "Follow applicable project and global instructions over default engineering workflow. Engineering memories are prior context: apply relevant facts and lessons, checking conflicts against current instructions.",
         )
       }
       if (dropped.length) {

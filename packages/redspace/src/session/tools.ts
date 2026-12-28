@@ -326,8 +326,6 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   })
   const desktop =
     !input.session.parentID &&
-    (!input.session.mode || input.session.mode === "code") &&
-    !input.session.companionID &&
     input.agent.mode !== "subagent" &&
     !input.agent.hidden
       ? computerTools(
@@ -749,7 +747,6 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
                 return execute(approvedArgs, options)
               }
               return WebQaPreview.withPreview({
-                live: input.session.mode !== "chat",
                 vision: input.model.capabilities.input.image,
                 directory: input.session.directory,
                 sessionID: ctx.sessionID,

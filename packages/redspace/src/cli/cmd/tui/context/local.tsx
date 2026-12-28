@@ -18,9 +18,6 @@ import { RGBA } from "@opentui/core"
 import { Filesystem } from "@/util/filesystem"
 import { Locale } from "@/util/locale"
 import { errorMessage } from "@/util/error"
-import { useKV } from "./kv"
-import { resolveNewSessionSoul, soulPreference } from "../soul"
-import { projectDirectoryKey, useProjectNavigation } from "./project-navigation"
 import { companionLabel, sessionsForMode } from "../companion"
 
 export function parseModel(model: string) {
@@ -42,8 +39,6 @@ export const {
     const sync = useSync()
     const sdk = useSDK()
     const toast = useToast()
-    const kv = useKV()
-    const navigation = useProjectNavigation()
 
     function isModelValid(model: { providerID: string; modelID: string }) {
       const provider = sync.data.provider.find((x) => x.id === model.providerID)
@@ -130,80 +125,6 @@ export const {
       agent: "Assistant",
     })
     createEffect(() => setDisplayName("user", sync.data.config.username || "User"))
-
-    const [souls, setSouls] = createStore<{ id: string; name: string; displayName?: string; description?: string }[]>(
-      [],
-    )
-    const [serverDefault, setServerDefault] = createStore<{ id?: string }>({})
-    const [soulState, setSoulState] = createStore({ ready: false })
-    const preference = soulPreference(
-      kv,
-      projectDirectoryKey(sdk.directory),
-      navigation?.enabled ? "" : URL.parse(sdk.url)?.origin,
-    )
-    function refreshSouls() {
-      if (navigation?.enabled && !sdk.directory) return Promise.resolve(false)
-      return Promise.all([
-        sdk.client.soul.list({ throwOnError: true }),
-        sdk.client.soul.default({ client: "tui" }, { throwOnError: true }),
-        sdk.client.soul.issues({ throwOnError: true }),
-      ])
-        .then(([list, fallback, issues]) => {
-          setSouls(list.data)
-          setServerDefault({ id: list.data.find((item) => item.id === fallback.data.id)?.id ?? list.data[0]?.id })
-          setSoulState("ready", true)
-          const saved = preference.saved()
-          if (typeof saved === "string" && !list.data.some((item) => item.id === saved)) {
-            toast.show({
-              variant: "warning",
-              message: `Saved Soul not found: ${saved}. Choose /soul to select one.`,
-              duration: 6000,
-            })
-          }
-          if (issues.data.length) {
-            toast.show({
-              variant: "warning",
-              message: `Soul registry: ${issues.data[0].message} (${issues.data.length} issue(s))`,
-              duration: 6000,
-            })
-          }
-          return true
-        })
-        .catch((error: unknown) => {
-          toast.show({
-            variant: "warning",
-            message: `Unable to load Souls: ${errorMessage(error)}. Use /soul to retry.`,
-            duration: 4000,
-          })
-          return false
-        })
-    }
-    void refreshSouls()
-    const soul = {
-      list: () => souls,
-      ready: () => soulState.ready,
-      refresh: refreshSouls,
-      default: () => serverDefault.id,
-      saved: preference.saved,
-      current: () => {
-        const saved = soul.saved()
-        if (saved) return souls.find((item) => item.id === saved)
-        return souls.find((item) => item.id === serverDefault.id)
-      },
-      select(id: string) {
-        if (!souls.some((item) => item.id === id)) return false
-        preference.remember(id)
-        return true
-      },
-      creationId() {
-        return resolveNewSessionSoul(soul.saved(), serverDefault.id)
-      },
-      label(id: string | undefined) {
-        if (!id) return undefined
-        const item = souls.find((entry) => entry.id === id)
-        return item?.displayName ?? item?.name ?? id
-      },
-    }
 
     const companion = iife(() => {
       const route = useRoute()
@@ -692,7 +613,6 @@ export const {
       mcp,
       session,
       displayName,
-      soul,
       companion,
     }
     return result

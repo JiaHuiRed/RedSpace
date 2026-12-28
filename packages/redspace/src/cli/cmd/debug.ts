@@ -17,7 +17,6 @@ const PartnerCommand = cmd({
   describe: "Inspect or recover a local workspace handoff without starting a session",
   builder: (yargs) => yargs
     .positional("directory", { type: "string", describe: "Workspace root (default: current directory)" })
-    .option("soul", { type: "string", describe: "Code Soul ID; omit for project handoff" })
     .option("query", { type: "string", describe: "Search archived text" })
     .option("date", { type: "string", describe: "Local archive date YYYY-MM-DD" })
     .option("backup", { type: "boolean", describe: "Preserve the current draft before manual repair" })

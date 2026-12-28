@@ -23,13 +23,12 @@ export function bindAccess(lookup: Lookup, availability: Desktop["availability"]
 
 // Only fixed text enters the prompt. Looking up availability must not call access(), change mode or start a driver.
 const guidance = {
-  chat: "Unavailable in Chat. Use a main Code session on the local Windows desktop.",
   unsupported: "Unsupported host. Requires the local Windows x64 desktop app (Windows 10 22H2 build 19045 or later).",
   disconnected: "No desktop channel here. Use the Windows desktop app with its built-in local service.",
-  agent: "Unavailable for this agent. Use Plan, RedMind or Auto in a main Code session.",
+  agent: "Unavailable for this agent. Use Plan, RedMind or Auto in a main session.",
   model: "Unavailable for this model. Choose a model with image input and tool calling.",
   denied: "Window observation is disabled by tool permissions for this request.",
-  off: "Not authorized. Access is exclusive. Ask the user to end any other session's grant first. No external harness needed. Code monitor by composer (电脑操作) → app → window → 授权此窗口. Tools next request.",
+  off: "Not authorized. Access is exclusive. Ask the user to end any other session's grant first. Use the monitor by the composer (电脑操作) → app → window → 授权此窗口. Tools next request.",
   setup: "Not authorized. The user must finish choosing a window and confirm in the open Computer use dialog.",
   paused: "Paused. Only the user can resume from the monitor by the composer (恢复操作). Observe again after resuming.",
   changed: "Access changed. No usable observation tool in this request. Wait for the next request.",
@@ -40,13 +39,11 @@ const guidance = {
 
 export function computerGuidance(input: {
   sessionID: string
-  chat: boolean
   agent: string
   modelReady: boolean
   observeAllowed: boolean
   visible: Record<string, unknown>
 }) {
-  if (input.chat) return guidance.chat
   if (!desktop)
     return supportsComputerUse(process.platform, process.arch, release()) ? guidance.disconnected : guidance.unsupported
   // Other sessions acquiring or releasing a window do not change this session's permissions.

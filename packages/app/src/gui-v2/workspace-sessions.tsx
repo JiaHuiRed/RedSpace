@@ -49,6 +49,7 @@ export function workspaceHref(mode: ProductMode, ...ids: string[]) {
 
 export function workspaceLocation(hash: string): Location {
   const [name, ...ids] = hash.slice(1).split("/")
+  if (!name || name === "home") return { mode: "chat" }
   const mode = name === "chat" ? "chat" : "code"
   if (name !== mode || ids.length > 2 || ids.some((id) => !id)) return { mode }
   try {
@@ -123,6 +124,9 @@ export function WorkspaceSessions(props: {
   // 首页选了「新建工作树」：首发时先建目录，草稿桶仍按 draftDirectory 分桶。
   createWorktree?: boolean
   homeContext?: () => JSX.Element
+  dailyHistory?: () => JSX.Element
+  onDailySession?: (id: string) => void
+  compact?: boolean
   onDirectory?: (directory: string | undefined, workspace?: string) => void
   writeAttachment?: AttachmentWriter
   onUnauthorized: () => void
@@ -176,6 +180,7 @@ export function WorkspaceSessions(props: {
     | undefined
   // 仍停在这份草稿上才允许把确认结果转成真实会话路由；目录切换也算离开旧草稿。
   const stillOnDraft = (directory: string) => {
+    if (props.onDailySession) return mounted && draftMode() && props.owner.directory === directory
     const current = workspaceLocation(location.hash)
     return (
       mounted &&
@@ -203,6 +208,7 @@ export function WorkspaceSessions(props: {
     // 真实会话路由用创建结果里的实际项目/伙伴，不用草稿占位。
     recent = undefined
     const owner = props.mode === "chat" ? (session.companionID ?? props.owner.id) : session.projectID
+    if (props.onDailySession) return props.onDailySession(session.id)
     location.hash = workspaceHref(props.mode, owner, session.id)
   }
 
@@ -426,16 +432,16 @@ export function WorkspaceSessions(props: {
   return (
     <>
       <Show when={!props.homeContext}>
-        <nav class="gui-v2-crumbs" aria-label={t("sessions.location")}>
+        <Show when={!props.onDailySession}><nav class="gui-v2-crumbs" aria-label={t("sessions.location")}>
           <a href={workspaceHref(props.mode)}>{t(props.mode === "code" ? "mode.code" : "mode.chat")}</a>
           <span aria-hidden="true">/</span>
           <Show when={props.sessionID} fallback={<span aria-current="page">{props.owner.title}</span>}>
             <a href={workspaceHref(props.mode, props.owner.id)}>{props.owner.title}</a>
           </Show>
-        </nav>
+        </nav></Show>
         <div class="gui-v2-title-row" ref={titleRow}>
           <h1 class="gui-v2-title">
-            {titleValue() ||
+            {(props.onDailySession && props.owner.title) || titleValue() ||
               (draftMode() ? t("sessions.new") : props.sessionID ? t("sessions.session") : t("sessions.recent"))}
           </h1>
           <Show when={session()} keyed>
@@ -449,6 +455,7 @@ export function WorkspaceSessions(props: {
                   onRenamed={(title) => applyTitle(row.id, title)}
                   onDeleted={() => {
                     recent = undefined
+                    if (mounted && props.onDailySession) return props.onDailySession("new")
                     if (!mounted || location.hash !== workspaceHref(props.mode, props.owner.id, row.id)) return
                     props.onSessionMissing?.(row.id)
                     location.hash = workspaceHref(props.mode, props.owner.id)
@@ -644,12 +651,15 @@ export function WorkspaceSessions(props: {
                 }
               >
                 <SessionReader
+                  compact={props.compact}
+                  dailyHistory={props.dailyHistory}
                   client={props.client}
                   serverKey={props.serverKey}
                   mode={props.mode}
                   // 草稿目录来自 index 归一后的精确目录；`new` 不能当 sessionID 传给 reader。
                   directory={directory}
                   homeContext={props.homeContext}
+                  companionName={props.mode === "chat" ? props.owner.title : undefined}
                   registerHandoff={props.registerHandoff}
                   writeAttachment={props.writeAttachment}
                   draft={{
@@ -675,6 +685,8 @@ export function WorkspaceSessions(props: {
               }
             >
               <SessionReader
+                compact={props.compact}
+                dailyHistory={props.dailyHistory}
                 client={props.client}
                 serverKey={props.serverKey}
                 mode={props.mode}
@@ -689,6 +701,7 @@ export function WorkspaceSessions(props: {
                   recent = undefined
                   if (!mounted) return
                   const owner = props.mode === "chat" ? (session.companionID ?? props.owner.id) : session.projectID
+                  if (props.onDailySession) return props.onDailySession(session.id)
                   location.hash = workspaceHref(props.mode, owner, session.id)
                 }}
                 companionName={props.mode === "chat" ? props.owner.title : undefined}

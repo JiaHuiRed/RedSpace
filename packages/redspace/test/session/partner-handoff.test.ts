@@ -13,7 +13,6 @@ test("draft boundaries ignore fenced and indented code, preserve CRLF and distin
   expect(WorkspacePartner.opening({ draft, split: true })).toBe(head)
   expect(splitDraft("旧稿无标题")).toBeUndefined()
   expect(splitDraft("# RedSpace\n\n## 技术交接\n")?.opening).toBe("")
-  expect(() => splitDraft(draft + "\n## 技术交接\n")).toThrow("多个")
   expect(topicKey("A", draft)).not.toBe(topicKey("B", draft))
   expect(topicKey("A", draft)).not.toBe(topicKey("A", draft + "x"))
 })

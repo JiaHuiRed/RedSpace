@@ -234,7 +234,7 @@ export const ReadTool = Tool.define(
       let snapshot =
         opts.encoding === "utf-8" &&
         opts.size <= MAX_BYTES &&
-        /[\\/]\.redcode[\\/](?:RedSpace|souls[\\/][^\\/]+)\.md$/i.test(filepath)
+        /[\\/]\.red(?:code|space)[\\/]RedSpace\.md$/i.test(filepath)
           ? Buffer.alloc(opts.size)
           : undefined
       let received = 0

@@ -55,30 +55,6 @@ function withCompanion<A, E, R>(body: (profile: Companion.Info, directory: strin
 }
 
 describe("session companion binding", () => {
-  it.live("does not expose Chat Souls in Code, but allows an independent Code Soul using the same id", () =>
-    withCompanion((profile, directory) =>
-      Effect.gen(function* () {
-        const session = yield* Session.Service
-        const code = yield* session.create()
-        expect(code.soul).toBe("coder")
-        yield* Effect.promise(() => fs.unlink(path.join(directory, "souls", "coder.md")))
-        const neutral = yield* session.create()
-        expect(neutral.mode).toBe("code")
-        expect(neutral.soul).toBeUndefined()
-        expect(neutral.soulBodyHash).toBeUndefined()
-        const explicit = yield* session.create({ soul: profile.soulID }).pipe(Effect.flip)
-        expect(explicit._tag).toBe("InvalidSoul")
-        const souls = yield* Soul.Service
-        yield* souls.create({ id: profile.soulID, name: "Code Mira", content: "The Code identity." })
-        const codeMira = yield* session.create({ soul: profile.soulID })
-        const snapshot = yield* sessionSoul(codeMira.id, codeMira.soul, souls)
-        expect(snapshot.info?.content).toBe("The Code identity.")
-        for (const item of [code, neutral, codeMira]) yield* session.remove(item.id)
-        PromptCaches.souls.delete(codeMira.id)
-      }).pipe(provideInstance(directory)),
-    ),
-  )
-
   it.live("persists Chat's companion and Soul through reads, child sessions and forks", () =>
     withCompanion((profile) =>
       Effect.gen(function* () {
@@ -161,13 +137,13 @@ describe("session companion binding", () => {
     ),
   )
 
-  it.live("keeps Code's selected Soul and stores no companion binding", () =>
+  it.live("opens Code with its own workspace memory even with a legacy client preference", () =>
     withCompanion((_profile, directory) =>
       Effect.gen(function* () {
         const session = yield* Session.Service
         const code = yield* session.create({ soul: "coder" })
         expect(code.mode).toBe("code")
-        expect(code.soul).toBe("coder")
+        expect(code.soul).toBeUndefined()
         expect(code.companionID).toBeUndefined()
         const fork = yield* session.fork({ sessionID: code.id })
         expect(fork.mode).toBe("code")

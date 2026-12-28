@@ -2423,7 +2423,7 @@ export function AssistantMessage(props: {
               const session = sync.session.get(props.message.sessionID)
               return session?.mode === "chat"
                 ? local.companion.label(session.companionID, session.soul)
-                : local.soul.label(session?.soul)
+                : session?.soul
             })() ?? local.displayName.agent) + ": "}
           </text>
         </box>

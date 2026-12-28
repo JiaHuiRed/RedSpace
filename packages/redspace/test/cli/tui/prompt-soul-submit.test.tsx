@@ -24,10 +24,6 @@ import { DialogProvider } from "../../../src/cli/cmd/tui/ui/dialog"
 import { ToastProvider } from "../../../src/cli/cmd/tui/ui/toast"
 import { createTuiResolvedConfig } from "../../fixture/tui-runtime"
 
-const souls = [
-  { id: "karina", name: "柳智敏", displayName: "敏敏", description: "冷静、专注的编码搭档" },
-  { id: "yuqi", name: "宋雨琦", displayName: "雨琦", description: "直率、活泼的编码搭档" },
-]
 const background = RGBA.fromHex("#16161e")
 const theme = {
   text: RGBA.fromHex("#e6e6e6"),
@@ -48,27 +44,15 @@ const theme = {
 }
 
 async function mountPrompt(companionID?: string) {
-  const selected: string[] = []
   const requests: { pathname: string; body: Record<string, unknown> }[] = []
   const saved: { key: string; value: unknown }[] = []
   let ref: PromptRef | undefined
-  let dispatchCommand!: (command: string) => void
   const local = {
     agent: {
       list: () => [{ name: "redmind", displayName: "RedMind", mode: "primary" }],
       current: () => ({ name: "redmind", displayName: "RedMind", mode: "primary" }),
       label: () => "RedMind",
       color: () => theme.primary,
-    },
-    soul: {
-      list: () => souls,
-      saved: () => undefined,
-      default: () => "karina",
-      current: () => souls[0],
-      refresh: async () => true,
-      select: (id: string) => (selected.push(id), true),
-      label: (id: string | undefined) => souls.find((item) => item.id === id)?.displayName,
-      creationId: () => "karina",
     },
     model: {
       current: () => ({ providerID: "test", modelID: "model" }),
@@ -105,7 +89,7 @@ async function mountPrompt(companionID?: string) {
       if (pathname === "/session")
         return Response.json({
           id: "ses_companion_prompt",
-          soul: companionID ?? "karina",
+          soul: companionID,
           mode: companionID ? "chat" : "code",
           companionID,
         })
@@ -122,7 +106,6 @@ async function mountPrompt(companionID?: string) {
     const renderer = useRenderer()
     const syntax = SyntaxStyle.fromTheme([], renderer.nativeScene)
     const keymap = createDefaultOpenTuiKeymap(renderer)
-    dispatchCommand = (command) => keymap.dispatchCommand(command)
     onCleanup(registerOpencodeKeymap(keymap, renderer, config))
     return (
       <OpencodeKeymapProvider keymap={keymap}>
@@ -169,101 +152,16 @@ async function mountPrompt(companionID?: string) {
   }
   await paint()
   if (!ref) throw new Error("Prompt ref was not mounted")
-  const waitForFrame = async (text: string, visible: boolean) => {
-    const deadline = Date.now() + 2000
-    let frame = await paint()
-    while (frame.includes(text) !== visible) {
-      if (Date.now() >= deadline) throw new Error(`timed out waiting for "${text}" visibility=${visible}`)
-      await Bun.sleep(10)
-      frame = await paint()
-    }
-    return frame
-  }
-  const waitForSelection = async (id: string) => {
-    const deadline = Date.now() + 2000
-    while (!selected.includes(id)) {
-      if (Date.now() >= deadline) throw new Error(`timed out waiting for Soul ${id}`)
-      await Bun.sleep(10)
-      await paint()
-    }
-  }
-  return {
-    app,
-    ref,
-    selected,
-    requests,
-    saved,
-    paint,
-    waitForFrame,
-    waitForSelection,
-    dispatchCommand: (command: string) => dispatchCommand(command),
-  }
+  return { app, ref, requests, saved }
 }
 
-test("prompt.submit keeps the Soul selector open and supports selection or cancellation", async () => {
+test("Code sends the chosen model and lets the workspace supply the identity", async () => {
   const prompt = await mountPrompt()
   try {
-    prompt.ref.set({ input: "/soul", parts: [] })
-    prompt.ref.focus()
-    prompt.dispatchCommand("prompt.submit")
-    expect(await prompt.waitForFrame("选择灵魂", true)).toContain("直率、活泼")
-    prompt.app.mockInput.pressArrow("down")
-    await prompt.paint()
-    prompt.app.mockInput.pressEnter()
-    await prompt.waitForFrame("选择灵魂", false)
-    expect(prompt.selected).toContain("yuqi")
-
-    const selectedBeforeCancel = [...prompt.selected]
-    prompt.ref.set({ input: "/soul", parts: [] })
-    prompt.ref.focus()
-    prompt.dispatchCommand("prompt.submit")
-    await prompt.waitForFrame("选择灵魂", true)
-    prompt.app.mockInput.pressEscape()
-    await prompt.waitForFrame("选择灵魂", false)
-    expect(prompt.selected).toEqual(selectedBeforeCancel)
-  } finally {
-    prompt.app.renderer.destroy()
-  }
-})
-
-test("prompt.submit selects an explicit Soul without opening the selector", async () => {
-  const prompt = await mountPrompt()
-  try {
-    prompt.ref.set({ input: "/soul yuqi", parts: [] })
-    prompt.ref.focus()
-    prompt.dispatchCommand("prompt.submit")
-    await prompt.waitForSelection("yuqi")
-    expect(prompt.selected).toContain("yuqi")
-    await prompt.waitForFrame("选择灵魂", false)
-  } finally {
-    prompt.app.renderer.destroy()
-  }
-})
-
-// 261008 Red /soul 升级为注册 slash 命令后，补全行回车（dispatchCommand）直开弹窗，无需输入文本
-test("prompt.soul command opens the selector directly like registered slashes", async () => {
-  const prompt = await mountPrompt()
-  try {
-    prompt.dispatchCommand("prompt.soul")
-    expect(await prompt.waitForFrame("选择灵魂", true)).toContain("直率、活泼")
-    prompt.app.mockInput.pressEnter()
-    await prompt.waitForFrame("选择灵魂", false)
-    expect(prompt.selected).toContain("karina")
-  } finally {
-    prompt.app.renderer.destroy()
-  }
-})
-
-test("Chat keeps its companion and does not change Code's Soul preference", async () => {
-  const prompt = await mountPrompt("mira")
-  try {
-    prompt.ref.set({ input: "/soul yuqi", parts: [] })
+    prompt.ref.set({ input: "Hello", parts: [] })
     expect(await prompt.ref.submit()).toBe(true)
-    expect(prompt.selected).toEqual([])
-    expect(await prompt.paint()).not.toContain("选择灵魂")
-    prompt.dispatchCommand("prompt.soul")
-    expect(await prompt.paint()).not.toContain("选择灵魂")
-    expect(prompt.selected).toEqual([])
+    expect(prompt.requests[0]?.body).toEqual({ agent: "redmind", model: { providerID: "test", id: "model" } })
+    expect(prompt.requests[1]?.pathname).toContain("/prompt_async")
   } finally {
     prompt.app.renderer.destroy()
   }

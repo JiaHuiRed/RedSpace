@@ -2113,9 +2113,12 @@ export const layer = Layer.effect(
         touchSession(sessionID)
         const modelKey = `${model.providerID}/${model.id}`
         const soul = yield* sessionSoul(sessionID, stepSettings.session.soul, souls, companions, storage)
-        const partner = soul.partner
-        if (partner && path.relative(partner.root, projectRoot(ctx)))
-          return yield* Effect.die(new Error("Open this workspace partner session in its original project"))
+        let partner = soul.partner
+        if (partner && path.relative(partner.root, projectRoot(ctx))) {
+          // An isolated task can acquire its worktree after the child session was created.
+          if (stepSettings.session.parentID && partner.version === 2) partner = WorkspacePartner.blank(projectRoot(ctx))
+          else return yield* Effect.die(new Error("Open this workspace partner session in its original project"))
+        }
         // 261122 Red 重启沿用当前会话的系统段。新会话、升级、目录/模式或显式指令配置变化会重新组装。
         // 决策：docs/notes/implemented/feature/2026-11-17-prompt-pin-messages.md
         const systemScope = hashText(
@@ -2128,7 +2131,7 @@ export const layer = Layer.effect(
             chatMode,
             nativeConfig.instructions,
             nativeConfig.instruction_budget,
-            ...(partner ? [partner.split ? "workspace-partner-v1.5" : "workspace-partner-v1"] : []),
+            ...(partner ? [partner.version === 2 ? "workspace-partner-v2" : partner.split ? "workspace-partner-v1.5" : "workspace-partner-v1"] : []),
           ]),
         )
         const sessionSystem = _caches.system.get(sessionID)
@@ -2401,9 +2404,9 @@ export const layer = Layer.effect(
             if (request && isUserTurn(request.info, request.parts)) {
               const recalled = yield* MemoryRecall.run({
                 query: memoryQuery,
-                globalOnly: !!partner,
+                source: partner?.version === 2 ? "workspace" : partner ? "global-and-draft" : undefined,
                 partnerDraft: partner?.split ? partner.draft : undefined,
-                worktree: ctx.worktree || ctx.directory,
+                worktree: partner?.root ?? (ctx.worktree || ctx.directory),
                 directory: ctx.directory,
                 messageID: lastUser.id,
                 sessionID,
@@ -2642,7 +2645,7 @@ export const layer = Layer.effect(
           }
           // 261128 Red 主 Code 的身份和相处契约放在 skills 后、日期前；Chat 和子任务沿用原顺序。
           // docs/notes/implemented/architecture/2026-11-17-code-prompt-voice-ownership.md
-          const source = partner && path.join(partner.root, partner.handoff === "index" ? WorkspacePartner.legacyIndex : WorkspacePartner.brief)
+          const source = partner && WorkspacePartner.source(partner)
           const sectionLabels: SectionLabel[] = []
           const system: string[] = []
           const appendSection = (label: SectionLabel, text: string) => {
@@ -2651,7 +2654,7 @@ export const layer = Layer.effect(
           }
           const sessionPrompts = () => {
             if (!chatMode) appendSection("system", `# Git\nCommit attribution: ${soul.commitPrefix}.`)
-            appendSection("soul", soul.prompt)
+            if (soul.prompt) appendSection("soul", soul.prompt)
             if (!personalChat && !stepSettings.session.parentID) appendSection("system", CONVERSATION)
           }
           for (const text of env) appendSection("environment", text)
@@ -2739,14 +2742,10 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
   3. Carry decisions through to the requested result. For action tasks, complete the work and relevant verification; explain a blocker when further authorized progress requires user input or an external change.`,
             )
           }
-          // The selected handoff replaces the legacy destination, never append both.
-          if (partner)
-            system.push(
-              mainCode
-                ? WorkspacePartner.reminder(soul.info?.id, partner.handoff, partner.split)
-                : "▸ MEMORY: Return findings to the main session; leave workspace handoff and personal notes to it.",
-            )
-          else if (!chatMode)
+          if (partner) {
+            const memory = mainCode ? WorkspacePartner.reminder(partner) : "Return lessons to the parent session."
+            if (memory) system.push(memory)
+          } else if (!chatMode)
             system.push(
               `▸ MEMORY: Persistent project (\`.redcode/MEMORY.md\`) and global (\`~/.redcode/MEMORY.md\`) memory is available. Follow the injected memory policy when a durable lesson or decision needs recording.`,
             )
@@ -2772,7 +2771,6 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           if (!stepSettings.session.parentID && agent.mode !== "subagent" && !agent.hidden) {
             const cua = computerGuidance({
               sessionID,
-              chat: chatMode || !!stepSettings.session.companionID,
               agent: agent.name,
               modelReady: supportsImage && model.capabilities.toolcall,
               observeAllowed:

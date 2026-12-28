@@ -371,7 +371,6 @@ describe("Instruction.system", () => {
         const rules = yield* svc.system()
         // Source ownership is explicit; old memories do not override the current conversation.
         expect(rules[0]).toContain("Follow applicable project and global instructions")
-        expect(rules[0]).toContain("The bound Soul owns conversational identity and voice")
         expect(rules[0]).not.toContain("OVERRIDE any default behavior")
         expect(rules[1]).toBe(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}\n# Global Instructions`)
         expect(rules[2]).toBe(`Instructions from: ${path.join(projectTmp, "AGENTS.md")}\n# Project Instructions`)
@@ -398,68 +397,19 @@ describe("Instruction.system", () => {
   )
 })
 
-// 260729 Red MEMORY.md 此前零覆盖 —— 正因如此，"项目级存在就完全不加载全局那份"这个
-// 静默缺陷从 260611 加进去起一直没被发现。两者语义正交（全局=跨项目通用坑，项目=本项目
-// 特有问题+进度），必须共存。
-describe("Instruction.system MEMORY.md", () => {
-  // 断言"该在的在、顺序对"，不断言总条数 —— 环境里可能还有别的指令文件被带进来，
-  // 数总数会让测试因无关原因假失败（既有的两条 Instruction.system 测试正是这么挂的）。
-  it.live("全局与项目 MEMORY.md 同时存在时两份都加载，全局在前", () =>
+describe("Workspace instruction inventory", () => {
+  it.live("shows a fresh Code session before first use and preserves explicit legacy reads", () =>
     Effect.gen(function* () {
       const globalTmp = yield* tmpWithFiles({ "MEMORY.md": "# Global Memory" })
       const projectTmp = yield* tmpWithFiles({ ".redcode/MEMORY.md": "# Project Memory" })
-
       yield* Effect.gen(function* () {
         const svc = yield* Instruction.Service
-        const paths = yield* svc.systemPaths()
-        expect(paths.has(path.join(globalTmp, "MEMORY.md"))).toBe(true)
-        expect(paths.has(path.join(projectTmp, ".redcode", "MEMORY.md"))).toBe(true)
-
-        const rules = yield* svc.system()
-        const globalAt = rules.findIndex((r) => r.includes("# Global Memory"))
-        const projectAt = rules.findIndex((r) => r.includes("# Project Memory"))
-        expect(globalAt).toBeGreaterThanOrEqual(0)
-        expect(projectAt).toBeGreaterThanOrEqual(0)
-        expect(globalAt).toBeLessThan(projectAt)
-        expect(rules[globalAt]).toBe(`Engineering memory from: ${path.join(globalTmp, "MEMORY.md")}\n# Global Memory`)
-        expect(rules[projectAt]).toBe(
+        expect((yield* svc.describe()).sources.filter((r) => r.kind === "memory")).toEqual([])
+        const legacy = yield* svc.system({ partner: false })
+        expect(legacy.filter((r) => r.startsWith("Engineering memory from:"))).toEqual([
+          `Engineering memory from: ${path.join(globalTmp, "MEMORY.md")}\n# Global Memory`,
           `Engineering memory from: ${path.join(projectTmp, ".redcode", "MEMORY.md")}\n# Project Memory`,
-        )
-        expect(rules[0]).toContain("Engineering memories are prior context")
-        const inv = yield* svc.describe()
-        expect(inv.sources.filter((source) => source.status === "injected").map((source) => source.kind)).toEqual([
-          "memory",
-          "memory",
         ])
-        expect(inv.totalBytes).toBe(Buffer.byteLength(rules[globalAt]) + Buffer.byteLength(rules[projectAt]))
-      }).pipe(provideInstance(projectTmp), provideInstruction({ home: globalTmp, config: globalTmp }))
-    }),
-  )
-
-  it.live("只有全局 MEMORY.md 时照常加载", () =>
-    Effect.gen(function* () {
-      const globalTmp = yield* tmpWithFiles({ "MEMORY.md": "# Global Memory" })
-      const projectTmp = yield* tmpdirScoped()
-
-      yield* Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const paths = yield* svc.systemPaths()
-        expect(paths.has(path.join(globalTmp, "MEMORY.md"))).toBe(true)
-        expect((yield* svc.system()).some((r) => r.includes("# Global Memory"))).toBe(true)
-      }).pipe(provideInstance(projectTmp), provideInstruction({ home: globalTmp, config: globalTmp }))
-    }),
-  )
-
-  it.live("只有项目 MEMORY.md 时照常加载", () =>
-    Effect.gen(function* () {
-      const globalTmp = yield* tmpdirScoped()
-      const projectTmp = yield* tmpWithFiles({ ".redcode/MEMORY.md": "# Project Memory" })
-
-      yield* Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const paths = yield* svc.systemPaths()
-        expect(paths.has(path.join(projectTmp, ".redcode", "MEMORY.md"))).toBe(true)
-        expect((yield* svc.system()).some((r) => r.includes("# Project Memory"))).toBe(true)
       }).pipe(provideInstance(projectTmp), provideInstruction({ home: globalTmp, config: globalTmp }))
     }),
   )
@@ -610,7 +560,7 @@ describe("Instruction.system max_total_bytes", () => {
 
       yield* Effect.gen(function* () {
         const svc = yield* Instruction.Service
-        const rules = yield* svc.system()
+        const rules = yield* svc.system({ partner: false })
         // 必须只看来源本体：声明行里也含被丢来源的路径，混在一起会让断言因错误的原因通过
         const kept = rules.filter((r) => /^(Instructions|Engineering memory) from:/.test(r))
         // 预算 1500 < 两个来源正文合计 1800：MEMORY 先丢，AGENTS 完整保留。
@@ -734,7 +684,7 @@ describe("Instruction.describe", () => {
       (dir) =>
         Effect.gen(function* () {
           const svc = yield* Instruction.Service
-          const inv = yield* svc.describe()
+          const inv = yield* svc.describe({ partner: false })
           const byPath = new Map(inv.sources.map((s) => [s.path, s]))
           // RETENTION：memory(1) 比 agents(0) 先被丢；独苗超总预算时截断（marker 追加在
           // 预算之后，最终字节允许超 maxTotalBytes——system() 的既有行为，清单如实反映）。
@@ -764,8 +714,8 @@ describe("Instruction.describe 与 system 逐项一致（RC-04）", () => {
       try {
         yield* Effect.gen(function* () {
           const svc = yield* Instruction.Service
-          const parts = yield* svc.system()
-          const inv = yield* svc.describe()
+          const parts = yield* svc.system({ partner: false })
+          const inv = yield* svc.describe({ partner: false })
           const prefix = /^(?:Instructions|Engineering memory) from: /
           const injectedFromParts = parts
             .filter((p) => prefix.test(p))

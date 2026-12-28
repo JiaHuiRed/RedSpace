@@ -1,6 +1,5 @@
 import { Prompt, type PromptRef } from "@tui/component/prompt"
 import { usePromptMaxWidth } from "@tui/component/prompt/width"
-import { DialogSoul } from "@tui/component/dialog-soul"
 import { createEffect, createSignal, onMount } from "solid-js"
 import { logoLarge } from "@/cli/logo"
 import { Logo } from "../component/logo"
@@ -8,7 +7,6 @@ import { Seal } from "../component/seal"
 import { Starfield } from "../component/starfield"
 import { useSync } from "../context/sync"
 import { Toast } from "../ui/toast"
-import { useDialog } from "../ui/dialog"
 import { useArgs } from "../context/args"
 import { useRouteData } from "@tui/context/route"
 import { usePromptRef } from "../context/prompt"
@@ -41,7 +39,6 @@ export function Home() {
   const [ref, setRef] = createSignal<PromptRef | undefined>()
   const args = useArgs()
   const local = useLocal()
-  const dialog = useDialog()
   const editor = useEditorContext()
   const promptMaxWidth = usePromptMaxWidth()
   // 261110 Red 启动动作（--prompt）属于一次性消费：跨项目切换后 Home 会重挂，
@@ -51,12 +48,6 @@ export function Home() {
   const startupDirectory = navigation?.startup.directory
   let sent = false
   let attempting = false
-
-  const openSoul = async () => {
-    if (route.companionID) return
-    if (!(await local.soul.refresh())) return
-    dialog.replace(() => <DialogSoul />)
-  }
 
   onMount(() => {
     editor.clearSelection()
@@ -132,19 +123,11 @@ export function Home() {
           </box>
         </box>
         <box height={1} minHeight={0} flexShrink={1} />
-        <box onMouseUp={openSoul}>
+        <box>
           <text>
-            {route.companionID ? "Chat · " : "Code · Soul: "}
             {route.companionID
-              ? local.companion.label(route.companionID, undefined, route.companionName)
-              : (local.soul.label(local.soul.saved() ?? local.soul.default()) ??
-                local.soul.saved() ??
-                local.soul.default() ??
-                "server default")}
-            {route.companionID ? " · /code 开发" : local.soul.saved() ? " · last selected" : " · server default"}
-            {!route.companionID && local.soul.ready() && local.soul.saved() && !local.soul.current()
-              ? " · unavailable; choose /soul"
-              : ""}
+              ? `RedSpace · ${local.companion.label(route.companionID, undefined, route.companionName)} · /code 开发`
+              : "工作区 · RedSpace.md"}
           </text>
         </box>
         <CompanionIntroduction id={route.companionID} />

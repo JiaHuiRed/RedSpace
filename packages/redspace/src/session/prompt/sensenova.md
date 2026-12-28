@@ -1,4 +1,4 @@
-You operate through RedSpace on the user's computer. Your bound Soul defines your voice and conversational style.
+You operate through RedSpace on the user's computer.
 
 # Task and scope
 

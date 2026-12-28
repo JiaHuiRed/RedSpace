@@ -1178,15 +1178,7 @@ const scenarios: Scenario[] = [
         object(body)
         check(body.title === "Created session", "created session should use requested title")
         check(body.directory === ctx.directory, "created session should use scenario directory")
-        // 261021 Red 4ed93bc7 起 bootstrap 会向测试 home 播种模板 souls，且 Session.create
-        // 在 registry 非空时把默认 soul 固定到会话（人格归属固定在会话）。原断言
-        // 「soul === undefined」依赖真空 registry，在播种后永远为假——CI 与本地一致复现。
-        // 新契约：registry 非空时新会话必须携带默认 soul；真空 registry 的行为由
-        // souls 目录为空的前置条件保障，不在此场景钉死。
-        check(
-          typeof body.soul === "string" && body.soul.length > 0,
-          "seeded registry should pin the default soul on the new session",
-        )
+        check(body.soul === undefined, "new Code sessions use RedSpace.md")
       },
       "status",
     ),
@@ -1194,7 +1186,7 @@ const scenarios: Scenario[] = [
     .post("/session", "session.create.unknown-soul")
     .mutating()
     .at((ctx) => ({ path: "/session", headers: ctx.headers(), body: { soul: "missing-soul" } }))
-    .status(400),
+    .status(200),
   http.protected.get("/companion", "companion.list").json(200, (body) => {
     array(body)
     check(

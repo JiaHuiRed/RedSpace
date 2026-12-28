@@ -83,7 +83,7 @@ test("bounds every client-controlled text field in UTF-16 code units", () => {
     expect(valid({ ...input, ...fields })).toBeFalse()
 })
 
-it.live("Code streams only visible text using the pinned or chosen Soul, leaving the busy source intact", () =>
+it.live("Code streams only visible text using the workspace or an explicitly chosen voice, leaving the busy source intact", () =>
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
@@ -137,7 +137,7 @@ it.live("Code streams only visible text using the pinned or chosen Soul, leaving
         expect(bound.tools).toBeUndefined()
         expect(bound.previous_response_id).toBeUndefined()
         expect(bound.messages).toEqual([
-          { role: "system", content: expect.stringContaining("Original pinned voice") },
+          { role: "system", content: expect.stringContaining("text-only side chat") },
           { role: "user", content: expect.stringContaining("Visible excerpt") },
           { role: "user", content: expect.stringContaining("Selected [REDACTED]") },
           { role: "user", content: "recent" },

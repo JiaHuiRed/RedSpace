@@ -111,56 +111,22 @@ describe("session.created event", () => {
   )
 })
 
-describe("session soul", () => {
-  it.instance("falls back to the first valid soul when the client preference is unavailable", () =>
+describe("workspace identity", () => {
+  it.instance("keeps a fresh Code workspace across child and fork sessions", () =>
     Effect.gen(function* () {
-      const test = yield* TestInstance
-      const directory = test.directory
-      yield* Effect.promise(async () => {
-        await Bun.write(path.join(directory, "chi.md"), "---\nid: chi\nname: 赤\n---\n\n# 赤\n\nA valid soul.\n")
-      })
-      const session = yield* SessionNs.Service
-      const created = yield* session.create({}).pipe(Effect.provideService(Soul.directory, directory))
-      expect(created.soul).toBe("chi")
-      yield* session.remove(created.id)
+      const sessions = yield* SessionNs.Service
+      const root = (yield* TestInstance).directory
+      const parent = yield* sessions.create({ soul: "old-client-default" })
+      const file = path.join(root, ".redcode", "RedSpace.md")
+      expect(yield* Effect.promise(() => Bun.file(file).text())).toBe("# RedSpace\n\n## 技术交接\n")
+      const child = yield* sessions.create({ parentID: parent.id })
+      const fork = yield* sessions.fork({ sessionID: parent.id })
+      for (const row of [parent, child, fork]) {
+        expect(row.soul).toBeUndefined()
+        expect(row.soulBodyHash).toBeUndefined()
+      }
     }),
-  )
-
-  it.instance("pins an explicit soul and inherits it for child and fork sessions", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const file = path.join(test.directory, "chi.md")
-      yield* Effect.promise(() => Bun.write(file, "---\nid: chi\nname: 赤\n---\n\n# 赤\n\nThird Soul.\n"))
-      const session = yield* SessionNs.Service
-      const parent = yield* session.create({ soul: "chi" }).pipe(Effect.provideService(Soul.directory, test.directory))
-      yield* Effect.sync(() => fs.unlinkSync(file))
-      const child = yield* session.create({ parentID: parent.id, soul: "yuqi" })
-      const fork = yield* session.fork({ sessionID: parent.id })
-
-      expect(parent.soul).toBe("chi")
-      expect(child.soul).toBe("chi")
-      expect(fork.soul).toBe("chi")
-
-      expect((yield* session.get(parent.id)).soul).toBe("chi")
-      expect((yield* session.get(child.id)).soul).toBe("chi")
-      expect((yield* session.get(fork.id)).soul).toBe("chi")
-
-      yield* session.remove(parent.id)
-      yield* session.remove(child.id)
-      yield* session.remove(fork.id)
-    }),
-  )
-
-  it.instance("rejects an unknown root Soul before creating a session", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const session = yield* SessionNs.Service
-      const result = yield* Effect.exit(
-        session.create({ soul: "missing" }).pipe(Effect.provideService(Soul.directory, test.directory)),
-      )
-      expect(result._tag).toBe("Failure")
-      expect(yield* session.list()).toEqual([])
-    }),
+    { git: true },
   )
 })
 

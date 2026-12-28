@@ -39,24 +39,11 @@ async function projectFiles(client: OpencodeClient, directory: string) {
   const { data } = await client.path.get({ directory }, { throwOnError: true })
   const root = data.worktree && !isServerRoot(data.worktree) ? data.worktree : data.directory
   if (!root || !isAbsoluteServerPath(root) || isServerRoot(root)) return []
-  const list = async (path: string) => (await client.file.list({ directory: root, path }, { throwOnError: true })).data
-  const entries = await list(".redcode")
-  const file = (name: string) => entries.some((item) => item.type === "file" && item.name === name)
-  if (!file(".partner")) return []
-  const dir = childDirectory(root, ".redcode")
-  const rows: { label: string; id: string; path: string }[] = []
-  if (file("RedSpace.md"))
-    rows.push({ label: t("settings.files.brief"), id: "project-brief", path: childDirectory(dir, "RedSpace.md") })
-  if (entries.some((e) => e.type === "directory" && e.name === "souls")) {
-    const souls = childDirectory(dir, "souls")
-    for (const item of await list(".redcode/souls")) {
-      if (item.type !== "file" || !/^[a-z0-9][a-z0-9_-]{0,239}\.md$/.test(item.name)) continue
-      const id = item.name.slice(0, -3)
-      if (/^(con|prn|aux|nul|com\d|lpt\d)$/.test(id)) continue
-      rows.push({ label: `${t("settings.files.soul")} · ${id}`, id: `project-soul-${id}`, path: childDirectory(souls, item.name) })
-    }
-  }
-  return rows
+  const profile = /(?:^|[\\/])\.redspace[\\/]?$/i.test(data.config) ? ".redspace" : ".redcode"
+  const entries = await client.file.list({ directory: root, path: profile }, { throwOnError: true })
+  if (!entries.data.some((item) => item.type === "file" && item.name === "RedSpace.md")) return []
+  const path = childDirectory(childDirectory(root, profile), "RedSpace.md")
+  return [{ label: t("settings.files.brief"), id: "project-brief", path }]
 }
 
 function ProjectFiles(props: { client: OpencodeClient; directory: string }) {

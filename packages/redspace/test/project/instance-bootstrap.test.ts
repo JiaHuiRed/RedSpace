@@ -11,6 +11,7 @@ import { InstanceStore } from "../../src/project/instance-store"
 import { disposeAllInstances, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 import { waitGlobalBusEvent } from "../server/global-bus"
+import { WorkspacePartner } from "../../src/session/workspace-partner"
 import { projectRoot } from "../../src/project/root"
 import { Companion } from "../../src/companion/companion"
 import { Soul } from "../../src/soul"
@@ -124,30 +125,16 @@ it.live("InstanceStore.reload runs InstanceBootstrap", () =>
   }),
 )
 
-it.live("InstanceBootstrap uses project directory for non-git worktree", () =>
-  Effect.gen(function* () {
-    const dir = yield* tmpdirScoped({ bare: true })
-    const store = yield* InstanceStore.Service
-
-    yield* store.load({ directory: dir })
-
-    // 260913 Red 非 Git 项目 worktree 是 "/"，bootstrap 应该用 projectRoot 回退到
-    // ctx.directory，而不是在盘符根创建 .redcode/。
-    const projectRedcode = path.join(dir, ".redcode", "MEMORY.md")
-    expect(existsSync(projectRedcode)).toBe(true)
-    expect(projectRoot({ worktree: "/", directory: dir })).toBe(dir)
-  }),
-)
-
-it.live("scaffolded project MEMORY states document-first ownership, not the retired dual-write rule", () =>
+it.live("ordinary directories seed workspace notes on the first Code session", () =>
   Effect.gen(function* () {
     const dir = yield* tmpdirScoped({ bare: true })
     yield* (yield* InstanceStore.Service).load({ directory: dir })
-
-    // 模板曾落后于 261026 的正文归属口径；锁住新项目播种产物不再带回「全文入库」旧规则。
-    const memory = yield* Effect.promise(() => Bun.file(path.join(dir, ".redcode", "MEMORY.md")).text())
-    expect(memory).toContain("`.redcode/docs/`")
-    expect(memory).not.toContain("缺一不可")
+    const file = path.join(dir, ".redcode", "RedSpace.md")
+    expect(existsSync(file)).toBe(false)
+    const root = projectRoot({ worktree: "/", directory: dir })
+    const first = yield* WorkspacePartner.create(root)
+    expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(first.draft)
+    expect(existsSync(path.join(dir, ".redcode", "MEMORY.md"))).toBe(false)
   }),
 )
 
@@ -159,8 +146,7 @@ it.live("a registered companion workspace shares config without scaffolding engi
       const { profile } = yield* companions.create()
       const store = yield* InstanceStore.Service
       yield* store.load({ directory: profile.directory })
-      expect(existsSync(path.join(profile.directory, ".redcode/MEMORY.md"))).toBe(false)
-      expect(existsSync(path.join(profile.directory, ".redcode/docs/README.md"))).toBe(false)
+      expect(existsSync(path.join(profile.directory, ".redcode/RedSpace.md"))).toBe(false)
       const entry = yield* companions.remember({ id: profile.id, text: "Our personal diary." })
       expect(existsSync(path.join(profile.directory, entry.path))).toBe(true)
       yield* store.reload({ directory: profile.directory })

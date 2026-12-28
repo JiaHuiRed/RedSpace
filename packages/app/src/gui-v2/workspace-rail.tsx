@@ -40,6 +40,8 @@ type RailProps = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUp
   workspaceHistory?: WorkspaceHistory
   places: Readonly<Record<ProductMode, string>>
   items: WorkspaceEntry[]
+  projects?: WorkspaceEntry[]
+  daily?: boolean
   owner?: WorkspaceEntry
   sessionID?: string
   client?: OpencodeClient
@@ -311,7 +313,7 @@ function RailBody(props: RailProps) {
           data-action="rail-terminal"
           aria-label={t("rail.terminal")}
           aria-pressed={!!props.terminalOpen}
-          aria-keyshortcuts={props.mode === "code" ? shortcutAria(workspaceBinding(terminalShortcut)) : undefined}
+          aria-keyshortcuts={shortcutAria(workspaceBinding(terminalShortcut))}
           {...terminalTip.trigger}
           onClick={() => {
             if (narrow() && props.expanded) close()
@@ -454,6 +456,14 @@ function RailBody(props: RailProps) {
         </button>
         {toggleTip.tooltip()}
         <nav class="gui-v2-rail-actions" aria-label={t("rail.label")}>
+          <a class="gui-v2-rail-control" href="#home" data-action="rail-home" aria-current={props.daily ? "page" : undefined}
+            aria-label={t("nav.home")} data-v2-tooltip={t("nav.home")}>
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"
+              stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.8 8.3 10 2.5l7.2 5.8v8.5H12v-5.5H8v5.5H2.8z" />
+            </svg>
+            <span class="gui-v2-rail-label">{t("nav.home")}</span>
+          </a>
           <For each={["code", "chat"] as const}>
             {(mode) => {
               const modeTip = hiddenTip(() => t(mode === "code" ? "catalog.workbench" : "catalog.people"))
@@ -465,7 +475,7 @@ function RailBody(props: RailProps) {
                     data-mode={mode}
                     aria-label={`${t(mode === "code" ? "catalog.workbench" : "catalog.people")} (${t(mode === "code" ? "mode.code" : "mode.chat")})`}
                     {...modeTip.trigger}
-                    aria-current={mode === props.mode ? "page" : undefined}
+                    aria-current={!props.daily && mode === props.mode ? "page" : undefined}
                   >
                     <Icon name={mode === "code" ? "console" : "speech-bubble"} />
                     <span class="gui-v2-rail-label">{t(mode === "code" ? "catalog.workbench" : "catalog.people")}</span>
@@ -545,6 +555,21 @@ function RailBody(props: RailProps) {
                 <ToolControls />
               </section>
               <Show when={props.mode === "chat"}>
+              <section class="gui-v2-rail-section">
+                <div class="gui-v2-rail-section-head">
+                  <h2>{t("catalog.projects")}</h2>
+                  <a href="#code">{t("rail.all")}</a>
+                </div>
+                <For each={props.projects?.filter((project) => project.id !== "global").slice(0, RECENT_PROJECTS)}>
+                  {(item) => (
+                    <div class="gui-v2-rail-owner-line">
+                      <a class="gui-v2-rail-owner" href={workspaceHref("code", item.id)} data-v2-tooltip={item.directory}>
+                        <Icon name="folder" /><span><b>{item.title}</b><small>{item.detail}</small></span>
+                      </a>
+                    </div>
+                  )}
+                </For>
+              </section>
               <div class="gui-v2-rail-section" id="gui-v2-rail-history">
                 <h2 tabindex="-1" ref={historyHeading}>
                   {props.owner?.title || t("sessions.recent")}

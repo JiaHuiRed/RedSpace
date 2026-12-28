@@ -70,7 +70,6 @@ import { formatDuration } from "@/util/format"
 import { useDialog } from "@tui/ui/dialog"
 import { DialogProvider as DialogProviderConnect } from "../dialog-provider"
 import { DialogAgent } from "@tui/component/dialog-agent"
-import { DialogSoul } from "@tui/component/dialog-soul"
 import { DialogModel } from "@tui/component/dialog-model"
 import { DialogVariant } from "@tui/component/dialog-variant"
 import { DialogAlert } from "../../ui/dialog-alert"
@@ -94,7 +93,6 @@ import { type WorkspaceStatus } from "../workspace-label"
 import { OPENCODE_BASE_MODE, useBindings, useCommandShortcut, useLeaderActive, useOpencodeKeymap } from "../../keymap"
 import { useTuiConfig } from "../../context/tui-config"
 import * as Log from "@redcode-ai/core/util/log"
-import { parseSoulChoice, unknownSoulMessage } from "../../soul"
 
 const log = Log.create({ service: "tui.prompt" })
 
@@ -233,7 +231,7 @@ export function Prompt(props: PromptProps) {
   const explainChatIdentity = () =>
     toast.show({
       variant: "info",
-      message: "Chat 保持当前伙伴的身份。用 /code 返回开发空间后选择 Soul。",
+      message: "日常聊天使用当前伙伴的身份。",
       duration: 4000,
     })
   const status = createMemo(() => sync.data.session_status?.[props.sessionID ?? ""] ?? { type: "idle" })
@@ -835,18 +833,6 @@ export function Prompt(props: PromptProps) {
         },
       },
       {
-        // 261008 Red /soul 升级为注册命令：补全行回车与 /mcps 同款直开弹窗，不再只插文本
-        title: "选择新会话默认 Soul",
-        name: "prompt.soul",
-        category: "Prompt",
-        slashName: "soul",
-        run: async () => {
-          if (companionID()) return explainChatIdentity()
-          if (!(await local.soul.refresh())) return
-          dialog.replace(() => <DialogSoul onSelect={(id) => selectSoul(id)} />)
-        },
-      },
-      {
         title: "切换工作目录",
         desc: "将会话切换到其他工作区",
         name: "workspace.set",
@@ -1292,18 +1278,6 @@ export function Prompt(props: PromptProps) {
     }
   }
 
-  function selectSoul(id: string) {
-    const currentSoulID = props.sessionID ? sync.session.get(props.sessionID)?.soul : undefined
-    const currentSoulName = local.soul.label(currentSoulID)
-    toast.show({
-      variant: "info",
-      message: currentSoulID
-        ? `New-session Soul set to ${local.soul.label(id)}; this session remains ${currentSoulName ?? currentSoulID}.`
-        : `New-session Soul set to ${local.soul.label(id) ?? id}.`,
-      duration: 5000,
-    })
-  }
-
   async function submitInner() {
     setWarpNotice(undefined)
 
@@ -1344,32 +1318,14 @@ export function Prompt(props: PromptProps) {
       void exit()
       return true
     }
-    const soulCommand = parseSoulChoice(trimmed)
-    if (soulCommand) {
+    if (/^\/soul(?:\s|$)/.test(trimmed)) {
       input.clear()
       setPrompt({ input: "", parts: [] })
       if (companionID()) {
         explainChatIdentity()
         return true
       }
-      if (!(await local.soul.refresh())) return true
-      if (soulCommand.selector) {
-        dialog.replace(() => <DialogSoul onSelect={(id) => selectSoul(id)} />)
-        return false
-      }
-      const id = soulCommand.id
-      if (!local.soul.select(id)) {
-        toast.show({
-          variant: "warning",
-          message: unknownSoulMessage(
-            id,
-            local.soul.list().map((item) => item.id),
-          ),
-          duration: 6000,
-        })
-        return true
-      }
-      selectSoul(id)
+      toast.show({ variant: "info", message: "工作区的称呼、偏好和技术经验保存在 RedSpace.md。" })
       return true
     }
     const selectedModel = local.model.current()
@@ -1497,11 +1453,10 @@ export function Prompt(props: PromptProps) {
 
     let sessionID = props.sessionID
     if (isNewSession) {
-      if (!companionID() && !(await local.soul.refresh())) return false
       const res = await sdk.client.session.create({
         workspace: newSessionWorkspaceID,
         agent: submission.payload.agentName,
-        ...(companionID() ? { mode: "chat" as const, companionID: companionID() } : { soul: local.soul.creationId() }),
+        ...(companionID() ? { mode: "chat" as const, companionID: companionID() } : {}),
         model: {
           providerID: submission.payload.model.providerID,
           id: submission.payload.model.modelID,
@@ -1515,7 +1470,6 @@ export function Prompt(props: PromptProps) {
       }
 
       sessionID = res.data.id
-      if (res.data.soul && res.data.mode !== "chat" && !local.soul.saved()) local.soul.select(res.data.soul)
     }
     if (!sessionID) return false
 
