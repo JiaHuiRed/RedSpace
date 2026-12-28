@@ -12,6 +12,7 @@
 
 ### [Unreleased]
 
+- **会话与工具执行**　升级到 Effect 4.2.2。工具进程能区分正常退出和信号中断，保留 Windows 下的进程树清理。性能追踪迁移到 OpenTelemetry 3，继续支持本地日志与 OTLP 同时导出。
 - **AI SDK 7.1**　模型重放当前步骤时，撤回草稿、未完成的工具参数和对应的用量估算。保留已完成的步骤，避免重复输出或重复执行工具。
 - **[长会话压缩与缓存复用](docs/notes/implemented/feature/2026-10-10-native-compaction.md#codex-v2)**　修正历史编号和上一窗口摘要导致的两处缓存分叉。使用 OpenAI OAuth 的会话可走 Codex V2 原生压缩，切模型或账号时保留可读摘录、受保护记录及原文检索能力。
 

@@ -1,6 +1,6 @@
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Effect, Stream } from "effect"
-import { HttpBody, HttpClient, HttpClientRequest, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { HttpBody, HttpClient, HttpClientRequest, HttpMethod, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
@@ -141,6 +141,8 @@ export function serveUIEffect(
     const embeddedWebUI = yield* Effect.promise(() => embeddedUI(services.disableEmbeddedWebUi))
 
     if (embeddedWebUI) return yield* serveEmbeddedUIEffect(reqPath, services.fs, embeddedWebUI)
+
+    if (!HttpMethod.isHttpMethod(request.method)) return HttpServerResponse.empty({ status: 405 })
 
     // The hosted shell sees the original local URL in the browser. Fetch it without a redirect
     // so the upstream doesn't need SPA path rewrites or the local query parameters.

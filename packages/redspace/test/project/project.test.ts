@@ -48,6 +48,7 @@ function mockGitFailure(failArg: string) {
             return ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(0),
               exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(128)),
+              exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(128) }),
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
               stdin: { [Symbol.for("effect/Sink/TypeId")]: Symbol.for("effect/Sink/TypeId") } as any,

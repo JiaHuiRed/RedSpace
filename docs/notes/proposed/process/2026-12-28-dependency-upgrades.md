@@ -4,7 +4,7 @@
 
 ## 范围
 
-2026-12-28 对照根目录和 `packages/{redspace,core,llm,app,ui,desktop,sdk/js,plugin}` 的清单及 `bun.lock`，按包名核对 202 个外部直接依赖和开发依赖。排除工作区引用和 `@types/*`，版本来自 [npm registry](https://registry.npmjs.org/) 的 `latest` 标签，表中只列稳定目标。一个工作区里的多版本按实际引用区分。Git 固定提交和预发布版单独看。第一批已在 dev 落地，其余按 1.4.0 的版本列出。
+2026-12-28 对照根目录和 `packages/{redspace,core,llm,app,ui,desktop,sdk/js,plugin}` 的清单及 `bun.lock`，按包名核对 202 个外部直接依赖和开发依赖。排除工作区引用和 `@types/*`，版本来自 [npm registry](https://registry.npmjs.org/) 的 `latest` 标签，表中只列稳定目标。一个工作区里的多版本按实际引用区分。Git 固定提交和预发布版单独看。前两批已在 dev 落地，其余按 1.4.0 的版本列出。
 
 ## 第一批已完成
 
@@ -24,11 +24,18 @@
 
 `ping` 和 `steering-message` 不计入模型回复。`reset-step` 撤回当前步骤的正文、推理、待补全的工具参数和估算用量。已结算的步骤保留，已派发工具时停止重放。Codex 压缩只接收重放后完整结束的检查点。
 
+## 第二批已完成
+
+Effect、`@effect/platform-node`、`@effect/platform-node-shared`、`@effect/opentelemetry` 和 `@effect/sql-sqlite-bun` 从 4.0.5 同步到 4.2.2。根目录的 overrides 同步锁定，Node 环境沿用项目 CI 的 24 系列。
+
+- 子进程适配器保留 Windows 进程树清理，支持数字文件描述符、脱敏参数和信号退出状态。RedSpace 的目录项类型仍使用小写名称。
+- 追踪适配器要求 OpenTelemetry 3。统一 API 1.10.0，追踪 SDK 3.2.0，HTTP 导出器 0.303.0。用本地接收器验证了日志和追踪导出，同时检查文件探针脱敏。
+- 复核会话中断、工具并发、重试、压缩和 SQLite 事务。OpenAPI 生成物无变化。
+
 ## 后续建议
 
 | 顺序 | 依赖 | 仓库版本 → 稳定目标 | 理由和验收范围 |
 | --- | --- | --- | --- |
-| 2 | [Effect](https://www.npmjs.com/package/effect) | 4.0.5 → 4.2.2 | `effect`、`@effect/platform-node`、`platform-node-shared`、`opentelemetry`、`sql-sqlite-bun` 同批处理，包括 overrides。检查会话取消、流收尾、SQLite 事务和 Bun 运行。 |
 | 3 | [Electron](https://releases.electronjs.org/release/v45.8.2) 与构建工具 | Electron 44.12.1 → 45.8.2，electron-vite 5.0.0 → 6.0.0，Vite 根目录 8.3.6、GUI 7.3.7 → 8.4.6 | 分别验证运行时和构建链。先测桌面启动、代理、预加载与打包，然后统一 Vite。electron-builder 26.18.0 已对齐。 |
 | 4 | 同主版本的供应商包 | `@ai-sdk/google` 4.0.64 → 4.0.149，`@ai-sdk/openai-compatible` 3.0.44 → 3.0.112 | 对齐共享类型后，按使用频率升级。保留多轮工具调用、缓存读和用量映射的请求样本。 |
 

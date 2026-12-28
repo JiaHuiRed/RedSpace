@@ -2,7 +2,7 @@ import { describe, expect } from "bun:test"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { Effect, Exit, Stream } from "effect"
+import { Effect, Exit, Redacted, Stream } from "effect"
 import type * as PlatformError from "effect/PlatformError"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
@@ -94,6 +94,7 @@ describe("cross-spawn spawner", () => {
         const handle = yield* js("process.exit(42)")
         const code = yield* handle.exitCode
         expect(code).toBe(ChildProcessSpawner.ExitCode(42))
+        expect(yield* handle.exitStatus).toEqual({ _tag: "Exited", code })
       }),
     )
   })
@@ -133,7 +134,7 @@ describe("cross-spawn spawner", () => {
       "passes environment variables with extendEnv",
       Effect.gen(function* () {
         const handle = yield* js('process.stdout.write(process.env.TEST_VAR ?? "")', {
-          env: { TEST_VAR: "test_value" },
+          env: { TEST_VAR: Redacted.make("test_value") },
           extendEnv: true,
         })
         const out = yield* decodeByteStream(handle.stdout)
