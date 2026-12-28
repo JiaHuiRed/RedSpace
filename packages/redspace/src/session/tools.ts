@@ -10,6 +10,7 @@ import { recordMcpCall } from "./flight-mcp"
 import * as Recovery from "./recovery"
 import { pauseToolTiming, ToolBatch } from "./tool-batch"
 import { isCompanionChat } from "./companion"
+import { ToolDiscovery } from "./tool-discovery"
 import * as WebQaPreview from "./webqa-preview"
 import { Agent } from "@/agent/agent"
 import { supportsMediaClips } from "@/provider/astra-media"
@@ -363,6 +364,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     )
       continue
     const schema = ProviderTransform.schema(input.model, ToolJsonSchema.fromTool(item))
+    if (catalog.deferred.has(item.id)) catalog.definitions.set(item.id, { description: item.description, parameters: schema })
     const validTypingArgs = ComputerPrivacy.isTyping(item.id) ? Schema.is(item.parameters) : undefined
     // 260902 cc GPT-5 系走 Responses custom tool：入参是裸字符串而不是对象，见 tool/freeform.ts。
     const freeform = Freeform.spec(input.model, item.id)
@@ -696,18 +698,21 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       browser: WebQaPreview.isWebQaTool(key),
     })
   }
-  const directory = catalog.select(
-    input.session.id,
-    input.messages,
-    !!tools.search_tools && catalog.allowed("search_tools"),
-  )
+  const discovery = !!tools.search_tools && catalog.allowed("search_tools") && catalog.allowed("call_tool")
+    && catalog.modelTools?.call_tool !== false && !tools.call_tool && !candidates.has("call_tool")
+  const directory = catalog.select(input.session.id, input.messages, discovery)
+  if (!discovery) catalog.deferred.clear()
   if (tools.search_tools) {
-    tools.search_tools.description += catalog.hint()
+    if (discovery) tools.search_tools.description += catalog.hint()
+    else tools.search_tools.description = "Find available tools by name, description or parameter."
     if (input.onDemand) for (const id of catalog.deferred) input.onDemand.add(id)
   }
   for (const [key, transformed] of candidates) {
-    if (directory.hidden.has(key)) continue
     const item = mcpTools[key]
+    if (directory.hidden.has(key)) catalog.definitions.set(key, {
+      description: typeof item.description === "string" ? item.description : "",
+      parameters: transformed,
+    })
     const execute = item.execute
     if (!execute) continue
     const server = MCP.toolServerName(item) ?? key
@@ -874,6 +879,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       omittedBytes: directory.omitted,
     })
 
+  const bridge = discovery ? ToolDiscovery.install(tools, catalog) : undefined
+
   // 261015 Red Responses 默认会尝试 strict 归一化（可选参数可能被改成必填）；显式保留可选语义，
   // 并统一覆盖内置/MCP/resource 三类执行入口。两条 runtime 与请求次数止损见
   // docs/notes/implemented/bug-fix/2026-10-15-tool-failure-budget.md
@@ -892,14 +899,17 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       const batch = nestedBatches.get(original) ?? input.batch
       const options = batch ? { ...original } : original
       // A cloud read may write a remote file. Never treat an interrupted upload as retryable.
+      const delegated = name === "call_tool" ? bridge?.resolve(args) : undefined
+      const target = delegated?.name ?? name
+      const params = delegated?.arguments ?? args
       const kind = name === "read" && videoFor(args) ? undefined : execution?.kind
-      const call = input.recovery && Recovery.plan(input.recovery, input.processor.message.id, name, kind)
+      const call = input.recovery && Recovery.plan(input.recovery, input.processor.message.id, target, kind)
       const dispatch = async (signal?: AbortSignal) => {
         if (batch) options.abortSignal = signal
         const children = batch && name === "run_code" ? new ToolBatch(batch.limit) : undefined
         try {
           signal?.throwIfAborted()
-          if (guard) await run.promise(guard(options.toolCallId, name, Freeform.normalizeInput(name, args) ?? args))
+          if (guard) await run.promise(guard(options.toolCallId, target, Freeform.normalizeInput(target, params) ?? params))
           signal?.throwIfAborted()
           if (children) nestedBatches.set(options, children)
           if (call) records.set(options, call)
@@ -925,6 +935,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     input.batch?.bind(wrapped, parallel && name === "read" && input.video ? (args) => !videoFor(args) : parallel)
     tools[name] = MCP.inheritToolBinding(item, { ...item, execute: wrapped })
   }
+  bridge?.finish()
   return tools
 })
 

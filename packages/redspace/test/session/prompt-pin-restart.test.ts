@@ -73,14 +73,17 @@ cliIt.live(
         return (yield* llm.hits).at(-1)!.body
       })
 
-      yield* llm.tool("search_tools", { enable: "env" })
-      const enabled = yield* send(warm, sessionID, earlyPrompt)
-      const initial = (yield* llm.hits)[0].body.tools as unknown[]
-      expect(enabled.tools).toEqual([...initial, expect.objectContaining({ function: expect.objectContaining({ name: "env" }) })])
+      yield* send(warm, sessionID, earlyPrompt)
       yield* Effect.promise(() => Bun.write(memory, memoryAfter))
       for (const label of ["first bulk", "second bulk"])
         yield* send(warm, sessionID, label + "x".repeat(200 * 1024))
+      yield* llm.tool("search_tools", { enable: "env" })
       const before = yield* send(warm, sessionID, "last bulk" + "x".repeat(200 * 1024))
+      const previous = (yield* llm.hits).at(-2)!.body
+      const prefix = previous.messages as unknown[]
+      expect(before.tools).toEqual(previous.tools)
+      expect(JSON.stringify((before.messages as unknown[]).slice(0, prefix.length)) === JSON.stringify(prefix)).toBe(true)
+      expect(JSON.stringify((before.messages as unknown[]).slice(prefix.length))).toContain("call_tool")
       expect(JSON.stringify(before.messages)).toContain(memoryBefore)
       expect(JSON.stringify(before.messages)).toContain(earlyPrompt + rewrite)
 
@@ -98,7 +101,9 @@ cliIt.live(
       first.kill()
       yield* Effect.promise(() => first.exited)
       const cold = client((yield* start()).url)
+      yield* llm.tool("call_tool", { name: "env", arguments: { category: "platform" } })
       const after = yield* send(cold, sessionID, "Continue after process exit")
+      expect(JSON.stringify((after.messages as unknown[]).slice(-2))).toContain("Platform")
       const oldMessages = before.messages as unknown[]
       const resumed = after.messages as unknown[]
       expect(after.tools).toEqual(before.tools)

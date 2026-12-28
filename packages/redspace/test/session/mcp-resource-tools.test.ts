@@ -422,8 +422,8 @@ it.live("deferred MCP tools require discovery, keep permission and hook paths, a
       },
     ] as unknown as MessageV2.WithParts[]
     const after = yield* again()
-    expect(after[name]).toBeDefined()
-    const value = yield* invoke(after, name, { param23: "a" })
+    expect(Object.keys(after)).toEqual(Object.keys(first))
+    const value = yield* invoke(after, "call_tool", { name, arguments: { param23: "a" } })
     expect(value.output).toContain("nextCursor")
     expect(value.output).toContain("/full.json")
     expect(Buffer.byteLength(value.output)).toBeLessThan(4096)

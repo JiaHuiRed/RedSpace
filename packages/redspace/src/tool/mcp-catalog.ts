@@ -7,7 +7,10 @@ type Entry = { id: string; fields: string; description: string; bytes: number; p
 const costs = new WeakMap<JSONSchema7, Pick<Entry, "id" | "fields" | "bytes"> & { text: string }>()
 export class McpCatalog {
   private entries = new Map<string, Entry>()
-  private hidden = new Set<string>()
+  // Definitions are local to this request. Only the requested family travels
+  // in the discovery result, never in the compatibility endpoint's tool list.
+  readonly definitions = new Map<string, { description: string; parameters: JSONSchema7 }>()
+  private families = new Map<string, string[]>()
   // The same eligible IDs drive discovery and the request's tool list.
   builtins?: Set<string>
   readonly deferred = new Set<string>()
@@ -18,6 +21,16 @@ export class McpCatalog {
     readonly home = false,
     readonly requested: (id: string) => boolean = () => false,
   ) {}
+
+  defer(ids: string[]) {
+    const family = ids.filter((id) => !this.requested(id) && !this.modelTools?.[id])
+    const loaded = family.some((id) => this.activated.has(id))
+    for (const id of family) {
+      this.deferred.add(id)
+      this.families.set(id, family)
+      if (loaded) this.activated.add(id)
+    }
+  }
 
   // Include eligible names even after activation. A different question or a
   // completed call must not rewrite the discovery tool's description.
@@ -72,63 +85,71 @@ export class McpCatalog {
     })
   }
 
-  // Preserve browsing entry points and already used tools in this session.
   select(session: string, messages: MessageV2.WithParts[], searchable: boolean) {
-    this.hidden.clear()
-    for (const id of this.entries.keys()) this.deferred.delete(id)
+    const hidden = new Set<string>()
     const entries = [...this.entries.values()]
     const bytes = entries.reduce((n, e) => n + e.bytes, 0)
+    for (const id of this.entries.keys()) {
+      this.deferred.delete(id)
+      this.families.delete(id)
+    }
     if (searchable) {
       const priority = (id: string) => (/(?:^|_)(?:list|search|read|get)(?:_|$)/i.test(id) ? 1 : 0)
-      const ordered = entries
+      const overflow = entries
         .filter((e) => e.placement === "auto")
         .sort((a, b) => priority(b.id) - priority(a.id) || (a.id < b.id ? -1 : 1))
-      // Pick the stable core before applying session activations. Enabling
-      // one tool never removes another or changes the threshold.
-      const overflow = ordered.slice(8)
+        .slice(8)
       const cold = entries.filter((e) => e.placement !== "resident" && e.placement !== "auto")
       if (overflow.reduce((n, e) => n + e.bytes, 0) >= 2048) cold.push(...overflow)
-      if (!cold.length) return { hidden: this.hidden, bytes, omitted: 0 }
+      if (!cold.length) return { hidden, bytes, omitted: 0 }
 
-      const keep = new Set(this.activated)
+      // Recover older sessions, including calls made before the bridge existed.
       for (const message of messages)
         for (const part of message.parts) {
           if (part.type !== "tool" || part.sessionID !== session || part.state.status !== "completed") continue
-          if (this.entries.has(part.tool)) keep.add(part.tool)
+          if (this.entries.has(part.tool)) this.activated.add(part.tool)
           const meta = part.state.metadata
-          if (
-            part.tool === "search_tools" &&
-            meta?.mcp === true &&
-            meta.activated === true &&
-            typeof meta.enable === "string"
-          )
-            keep.add(meta.enable)
+          if (part.tool === "search_tools" && meta?.mcp === true && meta.activated === true && typeof meta.enable === "string")
+            this.activated.add(meta.enable)
         }
-      // Pair browser actions and the two process lifecycles independently.
-      const groups = new Set<Placement>()
+      const groups = new Map<Placement, string[]>()
       for (const { id, placement } of cold) {
-        this.deferred.add(id)
-        if (this.requested(id)) keep.add(id)
-        if (keep.has(id) && placement !== "auto" && placement !== "deferred") groups.add(placement)
+        if (placement === "auto" || placement === "deferred") this.defer([id])
+        else {
+          const group = groups.get(placement) ?? []
+          group.push(id)
+          groups.set(placement, group)
+        }
       }
-      for (const { id, placement } of cold) {
-        if (!keep.has(id) && !groups.has(placement)) this.hidden.add(id)
-      }
+      for (const group of groups.values()) this.defer(group.sort())
+      for (const { id } of cold) if (this.deferred.has(id)) hidden.add(id)
     }
     return {
-      hidden: this.hidden,
+      hidden,
       bytes,
-      omitted: entries.reduce((n, e) => n + (this.hidden.has(e.id) ? e.bytes : 0), 0),
+      omitted: entries.reduce((n, e) => n + (hidden.has(e.id) ? e.bytes : 0), 0),
     }
   }
 
-  activation(id: string) {
-    if (!this.entries.has(id) || !this.allowed(id)) return
-    const activated = this.hidden.has(id)
+  activation(id: string, offset = 0) {
+    const mcp = this.entries.has(id)
+    const family = this.deferred.has(id) ? this.families.get(id) : undefined
+    if ((!mcp && !family) || !this.allowed(id)) return
+    const metadata = { enable: id, activated: !!family, ...(mcp && { mcp: true }) }
+    if (!family) return { title: "Tool discovery", metadata, output: `${id} is already visible.` }
+    const entries = [id, ...family.filter((name) => name !== id)].flatMap((name) => {
+      const definition = this.definitions.get(name)
+      return definition && this.allowed(name) ? [{ name, ...definition }] : []
+    })
+    const body = JSON.stringify(entries)
+    // Use the supplied offset verbatim. Leave surrogate pairs intact at the page boundary.
+    let end = Math.min(body.length, offset + 8192)
+    if (end < body.length && /[\uD800-\uDBFF]/.test(body[end - 1])) end--
+    const more = end < body.length ? `\nContinue with search_tools(${JSON.stringify({ enable: id, offset: end })}).` : ""
     return {
-      title: "MCP discovery",
-      metadata: { enable: id, activated, mcp: true },
-      output: activated ? `${id} enabled for the next request in this session.` : `${id} is already visible.`,
+      title: `Loaded ${id}`,
+      metadata,
+      output: `Use call_tool with name and arguments.\n${body.slice(offset, end)}${more}`,
     }
   }
 
@@ -138,7 +159,7 @@ export class McpCatalog {
     const found = [...this.entries.values()]
       .flatMap((e) => {
         if (!this.allowed(e.id)) return []
-        if (browse) return this.hidden.has(e.id) ? [{ ...e, score: 0 }] : []
+        if (browse) return this.deferred.has(e.id) ? [{ ...e, score: 0 }] : []
         const key = e.id.toLowerCase(),
           fields = e.fields.toLowerCase(),
           description = e.description.toLowerCase()
@@ -153,7 +174,7 @@ export class McpCatalog {
     let left = 4096
     for (const entry of found) {
       if (rows.length >= 12) break
-      const gate = this.hidden.has(entry.id) ? " [enable by exact id]" : ""
+      const gate = this.deferred.has(entry.id) ? " [enable by exact id]" : ""
       const row = `MCP ${entry.id}${gate} (${entry.fields.slice(0, 160)}): ${entry.description.replace(/\s+/g, " ").slice(0, 120)}`
       const cost = Buffer.byteLength(row) + 1
       if (cost > left) continue

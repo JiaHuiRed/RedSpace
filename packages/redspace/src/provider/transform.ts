@@ -289,12 +289,14 @@ function normalizeMessages(
       if (msg.role !== "assistant" || !Array.isArray(msg.content)) return [msg]
 
       const parts = msg.content
-      const first = parts.findIndex((part) => part.type === "tool-call")
-      if (first === -1) return [msg]
-      if (!parts.slice(first).some((part) => part.type !== "tool-call")) return [msg]
+      // Hosted calls and their inline results belong together in the
+      // assistant turn. Only client calls need an adjacent user tool_result.
+      const local = (part: (typeof parts)[number]) => part.type === "tool-call" && !part.providerExecuted
+      const first = parts.findIndex(local)
+      if (first === -1 || parts.slice(first).every(local)) return [msg]
       return [
-        { ...msg, content: parts.filter((part) => part.type !== "tool-call") },
-        { ...msg, content: parts.filter((part) => part.type === "tool-call") },
+        { ...msg, content: parts.filter((part) => !local(part)) },
+        { ...msg, content: parts.filter(local) },
       ]
     })
   }

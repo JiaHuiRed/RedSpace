@@ -93,7 +93,8 @@ const log = Log.create({ service: "tool.registry" })
 
 const SearchToolsParameters = Schema.Struct({
   query: Schema.optional(Schema.String.annotate({ description: "Name, purpose or parameter. Omit to list on-demand tools." })),
-  enable: Schema.optional(Schema.String.annotate({ description: "Exact tool ID to load for this session." })),
+  enable: Schema.optional(Schema.String.annotate({ description: "Exact ID. Returns parameters for call_tool." })),
+  offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))).annotate({ description: "Resume a long definition." }),
 })
 const SearchToolsWithSignature = Schema.Struct({
   ...SearchToolsParameters.fields,
@@ -441,9 +442,9 @@ export const layer = Layer.effect(
         const searchToolsDef: Tool.Def = {
           id: "search_tools",
           description:
-            'Find built-in or MCP tools. Known ID? Call {"enable":"id"} directly, then use its schema on the next request. Otherwise search with query.',
+            'Find tools by query, or pass {"enable":"id"} for the exact schema. Use call_tool for loaded tools.',
           parameters: SearchToolsParameters,
-          execute: (params: { query?: string; enable?: string }, ctx) =>
+          execute: (params: typeof SearchToolsParameters.Type, ctx) =>
             Effect.gen(function* () {
               const s = yield* InstanceState.get(state)
               const catalog = ctx.extra?.mcpCatalog instanceof McpCatalog ? ctx.extra.mcpCatalog : undefined
@@ -456,9 +457,9 @@ export const layer = Layer.effect(
                 s.activated.set(ctx.sessionID, activation)
               }
               const deferred = catalog?.builtins ? catalog.deferred : GATED_TOOLS
-              const gated = (id: string) => deferred.has(id) && !catalog?.activated.has(id) && !activation.tools.has(id)
+              const gated = (id: string) => deferred.has(id) && (!!catalog || !activation.tools.has(id))
               if (params.enable !== undefined) {
-                const activationResult = catalog?.activation(params.enable)
+                const activationResult = catalog?.activation(params.enable, params.offset)
                 if (activationResult) {
                   if (activationResult.metadata.activated) remember(params.enable)
                   return activationResult
@@ -482,7 +483,7 @@ export const layer = Layer.effect(
                 return {
                   title: `Activated ${target.id}`,
                   metadata: { enable: target.id, activated: true },
-                  output: `Tool "${target.id}" activated for this session. Its full schema joins your tool list on the next request.`,
+                  output: `Tool "${target.id}" activated for this session.`,
                 }
               }
               const query = params.query?.trim() ?? ""
@@ -714,24 +715,14 @@ export const layer = Layer.effect(
         const ids = new Set(eligible.filter((t) => catalog.allowed(t.id)).map((t) => t.id))
         catalog.builtins = ids
         for (const id of enabled ?? []) catalog.activated.add(id)
-        if (ids.has("search_tools")) {
-          for (const group of [...(catalog.home ? HOME_GROUPS : CODE_GROUPS), ["snippet"]]) {
-            const available = group.filter((id) => ids.has(id))
-            const active = available.some((id) => enabled?.has(id) || modelTools?.[id] || catalog.requested(id))
-            for (const id of available) {
-              catalog.deferred.add(id)
-              if (active) catalog.activated.add(id)
-            }
-          }
-          for (const id of GATED_TOOLS) {
-            if (!ids.has(id)) continue
-            catalog.deferred.add(id)
-            if (modelTools?.[id] || catalog.requested(id)) catalog.activated.add(id)
-          }
+        if (ids.has("search_tools") && catalog.allowed("call_tool") && modelTools?.call_tool !== false && !ids.has("call_tool")) {
+          for (const group of [...(catalog.home ? HOME_GROUPS : CODE_GROUPS), ["snippet"]])
+            catalog.defer(group.filter((id) => ids.has(id)))
+          for (const id of GATED_TOOLS) if (ids.has(id)) catalog.defer([id])
         }
       }
       const filtered = eligible.filter(({ id }) => {
-        if (catalog?.deferred.has(id)) return catalog.activated.has(id)
+        if (catalog?.deferred.has(id)) return true
         return !GATED_TOOLS.has(id) || modelTools?.[id] || enabled?.has(id)
       })
 
@@ -740,7 +731,7 @@ export const layer = Layer.effect(
       const runCodeSdk = filtered.some((entry) => entry.id === RunCodeTool.id)
         ? RunCodeSdk.declaration(
             filtered
-              .filter((entry) => entry.id !== RunCodeTool.id)
+              .filter((entry) => entry.id !== RunCodeTool.id && !catalog?.deferred.has(entry.id))
               .map((entry) => ({
                 id: entry.id,
                 description: entry.description,
@@ -802,7 +793,7 @@ export const layer = Layer.effect(
               if (!args.signature) return entry.execute(args, ctx)
               const target =
                 args.enable === undefined
-                  ? result.find((tool) => tool.id === args.query && tool.id !== RunCodeTool.id)
+                  ? result.find((tool) => tool.id === args.query && tool.id !== RunCodeTool.id && !catalog?.deferred.has(tool.id))
                   : undefined
               return Effect.succeed({
                 title: "Program tool signature",

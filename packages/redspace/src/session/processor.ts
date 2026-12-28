@@ -12,6 +12,7 @@ import { Plugin } from "@/plugin"
 import { Snapshot } from "@/snapshot"
 import * as Session from "./session"
 import { LLM } from "./llm"
+import { ToolDiscovery } from "./tool-discovery"
 import { MissingFinishReasonError } from "./llm/ai-sdk"
 import { MessageV2 } from "./message-v2"
 import { assess } from "./overflow"
@@ -1700,7 +1701,19 @@ export const layer = Layer.effect(
                     yield* onResponse
                   }
                   const handlingStartedAt = compactionTiming ? performance.now() : undefined
-                  yield* handleEvent(event)
+                  // Keep real tool names and arguments in the UI, receipts and
+                  // task lifecycle. Replay reconstructs the wire envelope.
+                  const forwarded = event.type === "tool-call" && event.name === "call_tool"
+                    ? ToolDiscovery.invocation(streamInput.tools?.call_tool, event.input)
+                    : undefined
+                  if (event.type === "tool-call" && forwarded) {
+                    yield* handleEvent({
+                      ...event,
+                      name: forwarded.name,
+                      input: forwarded.arguments,
+                      providerMetadata: { ...event.providerMetadata, viaCallTool: { name: forwarded.name } },
+                    })
+                  } else yield* handleEvent(event)
                   if (compactionTiming && handlingStartedAt !== undefined) {
                     compactionTiming.eventHandlingMs += performance.now() - handlingStartedAt
                   }

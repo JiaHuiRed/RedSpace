@@ -927,7 +927,7 @@ function hydrate(rows: (typeof MessageTable.$inferSelect)[], reader?: HistoryPar
 
 function providerMeta(metadata: Record<string, any> | undefined) {
   if (!metadata) return undefined
-  const { providerExecuted: _, ...rest } = metadata
+  const { providerExecuted: _, viaCallTool: _bridge, ...rest } = metadata
   return Object.keys(rest).length > 0 ? rest : undefined
 }
 
@@ -1020,8 +1020,10 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
     return false
   }
 
+  const hostedResults = new Map<string, unknown>()
   const toModelOutput = (opts: { toolCallId: string; input: unknown; output: unknown }) => {
     const output = opts.output
+    if (hostedResults.has(opts.toolCallId)) return { type: "json", value: hostedResults.get(opts.toolCallId) }
     if (typeof output === "string") {
       return { type: "text", value: output }
     }
@@ -1264,10 +1266,14 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
             type: "step-start",
           })
         if (part.type === "tool") {
-          toolNames.add(part.tool)
+          if (differentModel && part.tool === "redspace_tool_search" && part.metadata?.providerExecuted) continue
+          const wireName = part.metadata?.viaCallTool?.name === part.tool ? "call_tool" : part.tool
+          toolNames.add(wireName)
           // Keep the protocol's tool-call/result pair, not a substitute set of executable arguments.
           const typing = ComputerPrivacy.isTyping(part.tool)
-          const input = typing ? {} : part.state.input
+          const input = typing ? {} : wireName !== part.tool
+            ? { name: part.tool, arguments: part.state.input }
+            : part.state.input
           const explain = (text: string) => (typing ? `${ComputerPrivacy.hiddenArguments}\n${text}` : text)
           if (part.state.status === "completed") {
             // 260923 Red 模型侧硬预算：工具结果在**落地那一刻**已经过 tool/truncate.ts
@@ -1300,6 +1306,16 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
               model,
               { notice: BUDGET_NOTICE },
             )
+            if (part.tool === "redspace_tool_search" && part.metadata?.providerExecuted) {
+              // The SDK replays search results as tool_search_output or
+              // tool_reference blocks. The persisted tool output is JSON text.
+              const empty = model.api.npm === "@ai-sdk/anthropic" ? [] : { tools: [] }
+              try {
+                hostedResults.set(part.callID, part.state.time.compacted || fitted.truncated ? empty : JSON.parse(fitted.text))
+              } catch {
+                hostedResults.set(part.callID, empty)
+              }
+            }
             const outputText = explain(fitted.truncated ? `${fitted.text}${BUDGET_NOTICE}` : fitted.text)
             const attachments = fitted.attachments
 
@@ -1328,7 +1344,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
                 : outputText
 
             assistantMessage.parts.push({
-              type: ("tool-" + part.tool) as `tool-${string}`,
+              type: ("tool-" + wireName) as `tool-${string}`,
               state: "output-available",
               toolCallId: part.callID,
               input,
@@ -1341,7 +1357,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
             const output = part.state.metadata?.interrupted === true ? part.state.metadata.output : undefined
             if (typeof output === "string" && /\S/.test(output)) {
               assistantMessage.parts.push({
-                type: ("tool-" + part.tool) as `tool-${string}`,
+                type: ("tool-" + wireName) as `tool-${string}`,
                 state: "output-available",
                 toolCallId: part.callID,
                 input,
@@ -1351,7 +1367,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
               })
             } else {
               assistantMessage.parts.push({
-                type: ("tool-" + part.tool) as `tool-${string}`,
+                type: ("tool-" + wireName) as `tool-${string}`,
                 state: "output-error",
                 toolCallId: part.callID,
                 input,
@@ -1365,7 +1381,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
           // Anthropic/Claude APIs require every tool_use to have a corresponding tool_result
           if (part.state.status === "pending" || part.state.status === "running")
             assistantMessage.parts.push({
-              type: ("tool-" + part.tool) as `tool-${string}`,
+              type: ("tool-" + wireName) as `tool-${string}`,
               state: "output-error",
               toolCallId: part.callID,
               input,

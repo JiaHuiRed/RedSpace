@@ -2301,20 +2301,16 @@ export const layer = Layer.effect(
             })
           }
 
-          // Keep the resident list stable. Append newly enabled tools after
-          // earlier activations, in the same order after a cold restart.
+          // Discovery results belong to the conversation tail. The public
+          // declarations keep one order across searches and cold restarts.
           const sortedTools: typeof tools = {}
-          const names = Object.keys(tools).sort((a, b) => a.localeCompare(b))
-          for (const k of names) if (!onDemand.has(k)) sortedTools[k] = tools[k]
-          for (const k of pinned) if (onDemand.has(k) && tools[k]) sortedTools[k] = tools[k]
-          for (const k of names) if (onDemand.has(k) && !pinned.has(k)) sortedTools[k] = tools[k]
+          for (const name of Object.keys(tools).sort((a, b) => a.localeCompare(b))) sortedTools[name] = tools[name]
 
           // 260706 Red cache tool definitions for prefix stability.
           // The skill description follows the permission-scoped catalog above.
           // Fix: pin descriptions + schemas from the first step, overlay on subsequent steps.
           // 261017 Red StructuredOutput 除外——它的 schema 跟随本轮 format（见 overlayToolDefs）。
-          const isLive = (name: string) =>
-            MCP.toolServerName(sortedTools[name]) !== undefined || (onDemand.has(name) && !pinned.has(name))
+          const isLive = (name: string) => MCP.toolServerName(sortedTools[name]) !== undefined
           let definitionsChanged = false
           if (cachedTools) definitionsChanged = overlayToolDefs(sortedTools, cachedTools.defs, isLive)
           else {
@@ -2773,7 +2769,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             ? "Read attached images directly."
             : explore && explore.mode !== "primary"
               ? "If needed and available, dispatch a multimodal subagent (task tool, `explore` agent) with the image's absolute path." +
-                (onDemand.has("task") ? " If task is absent, enable it with search_tools." : "")
+                (onDemand.has("task") ? " Discover task first if needed." : "")
               : "If image details are needed, ask for a description or suggest a model with image input."
           system.push(
             `▸ VISION CAPABILITY (authoritative): current model image input support = ${supportsImage}. ${guidance} There is no vision MCP tool.`,
