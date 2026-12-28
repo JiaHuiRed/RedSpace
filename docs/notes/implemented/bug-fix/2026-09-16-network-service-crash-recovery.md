@@ -25,7 +25,7 @@ GUI 反复出现「会话跑着跑着白屏」「从别的会话切回来白屏�
 - preload 新增 `onNetworkServiceRestart(cb)`，与既有 `onMenuCommand` 同形（`types.ts` 同步声明）。
 - desktop renderer 在 `renderer/v2.tsx` 把通知计成 `networkGeneration` 传给工作台。V2 的 `gui-v2/session-event-source.ts` 负责替换旧连接，`gui-v2/session-feed.ts` 依代次作废在途旧读并补拉。
 
-不动桌面端启动/生命周期，不新增面板或 UI。
+桌面端启动与生命周期逻辑保持原样，复用现有界面入口。
 
 ## 备选与否决理由
 

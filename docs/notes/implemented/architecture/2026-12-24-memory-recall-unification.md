@@ -25,7 +25,7 @@ GitHub `dev` 上只看主仓源码看不到完整召回链：真正给 Code 每�
 | 字段 | 默认值 | 含义 |
 | --- | --- | --- |
 | `enabled` | `true` | 主 Code 每轮统一召回开关；`false` 时内核不查库不注入。普通窗允许插件接管，同行窗不接管 |
-| `db_path` | `<Global.Path.config>/supermemory.db` | 只读打开的库路径；文件不存在直接返回零字节，绝不创建空库文件 |
+| `db_path` | `<Global.Path.config>/supermemory.db` | 以只读模式打开的库路径；文件不存在时直接返回零字节 |
 | `max_hits` | `3` | 每轮最多注入条数 |
 | `max_query_terms` | `20` | 单条用户消息最多检索词数，跨分句轮询分配 |
 | `turn_budget_bytes` | `3072` | 单轮含包装整块 UTF-8 字节硬上限 |

@@ -38,7 +38,7 @@ GPT-6.1 Sol/high 在无压缩、无模型切换的连续请求中仍出现暖缓
 - `codex-rs/core/src/client.rs` 的 `build_routing_hint_header()` 构造 `model=<wire model>`，仅有 service tier 时追加 `;tier=<tier>`。
 - HTTP 请求在正文构造完成后，取实际 `request.model` 和 `request.service_tier` 填入 `x-codex-routing-hint`。
 
-RedCode OAuth fetch 在最终 URL 重写后，从实际字符串或 Uint8Array JSON 正文取相同字段并覆盖旧 hint。缺失 tier 不猜默认档位；正文保持原样。错误 JSON 或缺失 model 只记不含正文的原因 WARN，仍将原请求交给后端处理，不增加重试。
+RedCode OAuth fetch 在最终 URL 重写后，从实际字符串或 Uint8Array JSON 正文取相同字段并覆盖旧 hint。缺失 tier 时不注入默认档位；正文保持原样。错误 JSON 或缺失 model 只记不含正文的原因 WARN，仍将原请求交给后端处理，不增加重试。
 
 取证在既有路由头白名单中新增 `x-codex-routing-hint`：只记录进程内 HMAC，单值仍限 1024 UTF-8 字节，超限跳过。请求头最多五项，响应 turn-state 一项；不记录提示词、认证、账号或令牌原文。
 
@@ -55,12 +55,12 @@ RedCode OAuth fetch 在最终 URL 重写后，从实际字符串或 Uint8Array J
 
 - 新键与 routing hint 只改变传输层路由信息；实际缓存及套餐额度收益需要重编重启后的真机会话验证，不能从本地协议测试推断。
 - 两个定向文件先出现预期失败，实现后 43 pass / 0 fail；覆盖辅助请求隔离、同链令牌不覆盖、跨轮/线程/模型隔离、可选 tier、错误 JSON 与字节正文透传、有界指纹及真实 WARN 日志脱敏。
-- `bun run typecheck` 通过；tsgo 崩溃后仓库既定脚本回退 TypeScript 成功。不运行全量测试，不调用真实供应商，不覆盖运行中的 exe。
-- 生效后看同一请求链的 `headerHashes` 是否稳定，routing hint 是否在场，以及 `request.provider-usage` 的显式零事件；继续排除冷启动、切模型与压缩边界。令牌稳定仍归零时，不把本批修复当作根治。
+- `bun run typecheck` 通过；tsgo 崩溃后仓库既定脚本回退 TypeScript 成功。本次验证范围为本地 typecheck 与隔离用例，全量套件、真实供应商调用与运行中 exe 替换未执行。
+- 生效后看同一请求链的 `headerHashes` 是否稳定，routing hint 是否在场，以及 `request.provider-usage` 的显式零事件；继续排除冷启动、切模型与压缩边界。若令牌稳定后仍归零，说明存在其他诱因需继续排查，本批修复仅覆盖 routing 前缀这一环节。
 
 ## 模型可见四问
 
 1. **模型看到什么变了**：提示词、工具表、正文、模型与推理参数均未改；只更新路由头及脱敏日志。
 2. **token 影响**：固定前缀零增量，原始请求正文逐字节透传。
-3. **KV cache 影响**：不移动或改写模型前缀；路由目标可能变化，实际命中效果待观察，不承诺服务器缓存必然保留。
+3. **KV cache 影响**：模型前缀内容保持不变；路由目标变化可能改变服务端分桶，实际缓存命中情况以后续 usage 观测为准。
 4. **硬上限**：无新增模型上下文注入；新增指纹仍是固定长度 HMAC，沿用每值 1024 字节输入上限，turn-state map 沿用 512 项上限。

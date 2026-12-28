@@ -74,4 +74,4 @@
 - `packages/opencode/src/permission/index.ts`、`question/index.ts`（`owners` 登记）
 - `packages/opencode/src/cli/cmd/tui/component/prompt/index.tsx`（`mustYieldFocus()`）
 - `packages/opencode/src/server/routes/instance/httpapi/middleware/workspace-routing.ts`
-- 冻结类 bug 那一族是**另一回事**（整个输入通道都死，不是只有弹窗死），别混诊。
+- 冻结类 bug 那一族是**另一回事**（整个输入通道失效，而非仅弹窗失效），排查时需先区分这两类故障面。

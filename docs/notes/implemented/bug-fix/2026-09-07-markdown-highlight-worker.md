@@ -31,7 +31,7 @@
 ## 2026-10-25 更新：收紧启动依赖与主题注册边界
 
 - `MarkedProvider` 是首屏静态依赖，但 `@pierre/diffs` 只在 Worker 不可用/失败的主线程兜底路径被消费。
-  将这一个运行时 import 移入异步兜底，不改解析、高亮、流式跳过或块缓存语义，不新增 loader 层。
+  将该运行时 import 移入既有异步兜底分支，解析、高亮、流式跳过与块缓存语义保持原样。
   语言目录直接取 `shiki/langs`，不经完整高亮入口；全仓无消费者的 `getWorkerPools()` 包装一并删除，
   保留实际被文件与 diff 使用的按需 `getWorkerPool(style)`。
 - diff 池的主线程初始化也需要 RedCode 主题。注册移到 `pierre/worker.ts` 同步执行，

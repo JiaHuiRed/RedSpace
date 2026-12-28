@@ -228,15 +228,30 @@ patches:
 
   - id: memory-handoff
     file: seed/skill/memory/SKILL.md
-    anchor: '想象明天换一个完全没看过这段对话的同事'
-    intent: 需求交付时主动交接；区分全局教训、项目事实与当前搭档的经历，普通项目不误切同行
+    anchor: '什么改变了今后的我？'
+    intent: 让搭档按需记录，把长期变化融进原段，故事按月保存，技术经验按题交接
     review_after: 2027-03-01
     status: >-
-      261225 同行 V1.1：保留纠正、认可与完成需求时的轻触发，按需写、原处修订，移出前核对正文。
-      --partner 启用后，内核在 MEMORY 段给出项目稿与当前工作区 Soul；手工试点沿用指定交接。
-      仅空白共享稿且有旧资料时给主窗 First handoff 提示（最多增加 276 B），旧索引临时占用
-      同一个 12 KiB 项目槽。技能正文按需加载。复核新窗切换、冷恢复、误写、串身份与重复记忆；
-      先观察，不增加后台请求。见 2026-12-25-memory-active-write-encouragement.md。
+      261228 同行 V2：技能正文按需加载。复核真实任务是否保留用户手写的口吻，能否按关键词翻回故事，
+      是否把一次性细节或每日日记目录又写进常驻开头。见 2026-12-28-workspace-partner-v2.md。
+
+  - id: workspace-commit-attribution
+    file: packages/redspace/src/session/prompt.ts
+    anchor: 'Use your own name from the workspace RedSpace.md opening'
+    intent: Code 用当前工作区搭档的自称署名，不从界面昵称、用户名或其他人的名字推断
+    review_after: 2027-03-01
+    status: >-
+      261228 仅在 V2 开头实际进入请求时使用，Git 段含标题 231 B，空稿或自称不明时回退 Red。
+      复核中英文别名、多人同段、空稿和同根子任务。Chat 不装配 Git 段。
+
+  - id: workspace-diary
+    file: packages/redspace/src/session/workspace-partner.ts
+    anchor: 'Put personal stories worth keeping'
+    intent: 让主 Code 即使没加载技能也知道具体经历写在哪里、何时再读
+    review_after: 2027-03-01
+    status: >-
+      261228 工作区 MEMORY 提醒用绑定路径和固定月份模板，源码版从 299 B 到 431 B。
+      复核跨月开窗、重启与宽泛指令匹配时的实际请求；技术交接仍从笔记快照按题召回。
 
   - id: memory-flush-verbatim
     file: packages/redspace/src/agent/prompt/memory-flush.md

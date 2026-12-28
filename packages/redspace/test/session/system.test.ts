@@ -1,5 +1,6 @@
-import { describe, expect } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { Effect, Layer } from "effect"
+import os from "node:os"
 import type { Agent } from "../../src/agent/agent"
 import { Config } from "../../src/config/config"
 import { NamedError } from "@redcode-ai/core/util/error"
@@ -107,31 +108,26 @@ describe("session.system", () => {
     }),
   )
 
+  test("address preferences exclude defaults and survive an unavailable OS account", () => {
+    const broken = () => {
+      throw new Error("os.userInfo unavailable")
+    }
+    for (const name of [undefined, "", "  ", os.hostname()]) expect(SystemPrompt.addressFrom(name, broken)).toBeUndefined()
+    expect(SystemPrompt.addressFrom("account", () => "account")).toBeUndefined()
+    expect(SystemPrompt.addressFrom("  Red  ", broken)).toBe("Red")
+  })
+
+  const address = "🌊".repeat(128)
   it.instance(
-    "environment exposes configured address as a preference fact",
+    "environment includes one preferred address capped at 128 Unicode code points",
     () =>
       Effect.gen(function* () {
         const prompt = yield* SystemPrompt.Service
-        const output = (yield* prompt.environment(model)).join("\n")
-
-        expect(output).toContain("Preferred form of address: 哥哥")
-        expect(output).not.toContain("尽量用这个称呼")
-        expect(output).not.toContain("可见思考文本")
+        const lines = (yield* prompt.environment(model)).join("\n").split("\n")
+        expect(lines.filter((line) => line.startsWith("Preferred form of address:"))).toEqual([
+          `Preferred form of address: ${address}`,
+        ])
       }),
-    { config: { username: "哥哥" } },
-  )
-
-  it.instance(
-    "environment caps the configured address fact",
-    () =>
-      Effect.gen(function* () {
-        const prompt = yield* SystemPrompt.Service
-        const name = "哥".repeat(129)
-        const output = (yield* prompt.environment(model)).join("\n")
-
-        expect(output).toContain(`Preferred form of address: ${name.slice(0, 128)}`)
-        expect(output).not.toContain(name)
-      }),
-    { config: { username: "哥".repeat(129) } },
+    { config: { username: `  ${address}末  ` } },
   )
 })

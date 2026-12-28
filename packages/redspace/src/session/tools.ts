@@ -1,4 +1,5 @@
 import { Bus } from "@/bus"
+import type { ReadResourceResult } from "@modelcontextprotocol/sdk/types.js"
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import { computerNames, computerTools } from "@/computer-use/tools"
 import path from "node:path"
@@ -8,6 +9,8 @@ import { markMobileRead, mobileRead } from "@/permission/mobile-read"
 import { recordMcpCall } from "./flight-mcp"
 import * as Recovery from "./recovery"
 import { pauseToolTiming, ToolBatch } from "./tool-batch"
+import { isCompanionChat } from "./companion"
+import { ToolDiscovery } from "./tool-discovery"
 import * as WebQaPreview from "./webqa-preview"
 import { Agent } from "@/agent/agent"
 import { supportsMediaClips } from "@/provider/astra-media"
@@ -15,6 +18,7 @@ import { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
 import { MCP } from "@/mcp"
 import { Permission } from "@/permission"
+import { FileReadRequiredError } from "@/file/time"
 import { Tool } from "@/tool/tool"
 import { ToolJsonSchema } from "@/tool/json-schema"
 import { ToolRegistry } from "@/tool/registry"
@@ -35,16 +39,13 @@ import { PartID, SessionID } from "./schema"
 import * as Log from "@redcode-ai/core/util/log"
 import { EffectBridge } from "@/effect/bridge"
 import { Goal } from "./goal"
-import { capabilityDeniedForSet, capabilitySet, profileCapabilitySet } from "@/tool/capability"
+import { capabilityDeniedForSet, profileCapabilitySet } from "@/tool/capability"
 import type { ChildTaskRecord } from "@/tool/task-runtime"
 import { Storage } from "@/storage/storage"
 import { ImageTokens } from "./image-tokens"
 
 const log = Log.create({ service: "session.tools" })
 
-// 261006 Red MCP resource tools 常量（移植上游）。MIME 白名单 = 模型可消费的附件类型
-// （processor 的 tool-result 分支只对 image/* 缩放，PDF 原样透传）；大小/条数限额不走
-// 上游的 10MB 常量，统一用 ImageTokens（5MB/32 条，与 MCP 工具循环、tool/read 同源）。
 const MCP_RESOURCE_TOOLS = {
   list: "list_mcp_resources",
   listTemplates: "list_mcp_resource_templates",
@@ -52,27 +53,31 @@ const MCP_RESOURCE_TOOLS = {
 } as const
 const MCP_RESOURCE_ATTACHMENT_MIMES = new Set(["application/pdf", "image/gif", "image/jpeg", "image/png", "image/webp"])
 
-// 260918 Red MCP 入口闸门，避免构造 data: URL 前就把无界内容放进内存；
-// ImageTokens.fitToolResult 还会在所有工具的共同出口再次执行同样的限制。
-//
-// 两条线对齐 tool/read.ts 的既有语义（260904 那批立的闸门）：
-//   · 单条 5MB base64 —— 与 read.ts 的 MAX_PDF_BASE64_BYTES 同源。processor.ts 的
-//     tool-result 分支只对 `image/*` 跑 Image.normalize（内部同一条 5MB 输入线 + 像素
-//     预算 + 质量阶梯），**非图片 mime 原样透传给模型**，所以这条线画在这里才盖得住
-//     PDF / octet-stream 这类绕开缩放器的附件。
-//   · 条数 32 —— 上游没有可比对象，取宽松值：单条 5MB 已属极大，32 条远超任何模型的
-//     上下文预算，先挡「一次带回几百个附件」的突发。
-//
-// 超限不报错（与 read.ts 同）：附件不内联，output 说明情况，模型可以换别的方式取。
-// 260920 Red Explore capability 的权威来源是 TaskTool 写下的 canonical record。
-// Storage 不可见或 record 缺失时退回 profile 白名单（explore read/search/shell，261011 起
-// 含 shell 以放行 bash 工具）——上限相同、不扩大权限，也不会因为一次读盘失败把子代理整个锁死。
+// Enforce the payload limits before building a data URL. The final token budget can omit more files.
+function addMcpAttachment(files: Truncate.Attachment[], mime: string, data: string, filename?: string) {
+  if (data.length > ImageTokens.MAX_ATTACHMENT_BASE64_BYTES || files.length >= ImageTokens.MAX_ATTACHMENTS) return false
+  files.push({ mime, url: `data:${mime};base64,${data}`, ...(filename !== undefined && { filename }) })
+  return true
+}
+
+function mcpFiles(files: Truncate.Attachment[], ctx: Tool.Context): MessageV2.FilePart[] {
+  return files.map((file) => ({
+    ...file,
+    type: "file",
+    metadata: { trust: "untrusted" },
+    id: PartID.ascending(),
+    sessionID: ctx.sessionID,
+    messageID: ctx.messageID,
+  }))
+}
+
+// TaskTool 保存了实际授权范围。缺少任务记录时使用 explore 默认值。
 const exploreCapabilities = Effect.fn("SessionTools.exploreCapabilities")(function* (sessionID: SessionID) {
-  const fallback = capabilitySet(profileCapabilitySet("explore"))
+  const fallback = profileCapabilitySet("explore")
   const storage = yield* Effect.serviceOption(Storage.Service)
   if (Option.isNone(storage)) return fallback
   return yield* storage.value.read<ChildTaskRecord>(["task-runtime", String(sessionID)]).pipe(
-    Effect.map((record) => capabilitySet(record.capabilities)),
+    Effect.map((record) => new Set(record.capabilities)),
     Effect.catch(() => Effect.succeed(fallback)),
   )
 })
@@ -145,6 +150,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   batch?: ToolBatch
   repairPath?: string
   skillNames?: string
+  pinned?: ReadonlySet<string>
+  onDemand?: Set<string>
   recovery?: Recovery.Run
   agent: Agent.Info
   model: Provider.Model
@@ -180,6 +187,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       explicit?.[id] !== false &&
       !Permission.disabled([id], rules).has(id) &&
       !(childCapabilities && capabilityDeniedForSet(childCapabilities, id)),
+    isCompanionChat(input.session),
+    (id) => explicit?.[id] === true || !!input.pinned?.has(id),
   )
 
   const videoFor = (args: unknown) => {
@@ -225,6 +234,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     name: string,
     args: Record<string, unknown>,
     options: ToolExecutionOptions<Record<string, unknown>>,
+    editTarget?: string,
   ): Tool.Context => ({
     sessionID: input.session.id,
     abort: options.abortSignal!,
@@ -236,6 +246,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       bypassAgentCheck: input.bypassAgentCheck,
       promptOps: input.promptOps,
       goal: input.goal,
+      ...(editTarget !== undefined && { editTarget }),
       ...(options.context?.programmaticRead === true && { programmaticRead: true }),
       ...(name === "search_tools" && { mcpCatalog: catalog }),
       ...((name === "code_refs" || name === "code_symbol") && {
@@ -273,6 +284,12 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       Effect.suspend(() => {
         const signal = options.abortSignal
         signal?.throwIfAborted()
+        // An optional preview must never start a second permission dialog or use a mobile grant.
+        if (
+          editTarget !== undefined &&
+          (req.permission !== "read" || req.patterns.some((pattern) => Permission.evaluate("read", pattern, rules).action !== "allow"))
+        )
+          return Effect.die(new Error("Edit preview requires an already permitted read"))
         // Check the effective paths after hooks and patch expansion. Still require normal approval below.
         if (input.repairPath) {
           const files = req.metadata.files
@@ -295,18 +312,36 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       }),
   })
 
+  // Check the arguments returned by tool.execute.before, prior to asking for permission.
+  const checkToolUse = Effect.fnUntraced(function* (tool: string, args: unknown, ctx: Tool.Context) {
+    const hook = yield* plugin.trigger(
+      "tool.use.pre",
+      { tool, sessionID: ctx.sessionID, callID: ctx.callID, args },
+      { denied: false as boolean, reason: undefined as string | undefined },
+    )
+    if (hook.denied) {
+      return {
+        title: "Blocked",
+        output: `Tool "${tool}" was blocked by hook.${hook.reason ? ` Reason: ${hook.reason}` : ""}`,
+        metadata: { blocked: true },
+      }
+    }
+    if (!childCapabilities) return
+    const output = capabilityDeniedForSet(childCapabilities, tool)
+    if (output) return { title: "Blocked", output, metadata: { blocked: true, capability: "child-record" } }
+  })
+
   const registered = yield* registry.tools({
     modelID: ModelID.make(input.model.api.id),
     providerID: input.model.providerID,
     mediaClips: supportsMediaClips(input.model),
     agent: input.agent,
     skillNames: input.skillNames,
+    catalog,
     sessionID: input.session.id,
   })
   const desktop =
     !input.session.parentID &&
-    (!input.session.mode || input.session.mode === "code") &&
-    !input.session.companionID &&
     input.agent.mode !== "subagent" &&
     !input.agent.hidden
       ? computerTools(
@@ -325,6 +360,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               .pipe(Effect.map((result) => !result.denied), Effect.orDie),
         )
       : []
+  type Options = ToolExecutionOptions<Record<string, unknown>>
+  let previewRead: ((filePath: string, oldString: string, options: Options) => Effect.Effect<string | undefined>) | undefined
   for (const item of [...registered.filter((item) => !computerNames.has(item.id)), ...desktop]) {
     // Raw programs cannot be constrained by the normal file/shell dispatch.
     // Keep session-level read-only and no-shell restrictions effective, too.
@@ -338,14 +375,15 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     )
       continue
     const schema = ProviderTransform.schema(input.model, ToolJsonSchema.fromTool(item))
+    if (catalog.deferred.has(item.id)) catalog.definitions.set(item.id, { description: item.description, parameters: schema })
     const validTypingArgs = ComputerPrivacy.isTyping(item.id) ? Schema.is(item.parameters) : undefined
     // 260902 cc GPT-5 系走 Responses custom tool：入参是裸字符串而不是对象，见 tool/freeform.ts。
     const freeform = Freeform.spec(input.model, item.id)
-    const execute = (rawArgs: any, options: ToolExecutionOptions<Record<string, unknown>>) => {
-      let args = Freeform.normalizeInput(item.id, rawArgs) ?? (rawArgs as Record<string, unknown>)
-      const selected = item.id === "read" ? videoFor(args) : undefined
-      return run.promise(
-        Effect.gen(function* () {
+    const invoke =
+      (rawArgs: unknown, options: Options, preview?: { filePath: string; oldString: string }) => {
+        let args = Freeform.normalizeInput(item.id, rawArgs) ?? (rawArgs as Record<string, unknown>)
+        const selected = item.id === "read" ? videoFor(args) : undefined
+        return Effect.gen(function* () {
           // 260811 cc audit Y5：返回值此前被丢弃，插件 SDK 承诺的 output.args 改写
           // （整体赋值写法）完全无效，只有原地 mutate 碰巧生效。接住返回值让两种写法都成立。
           const beforeHook = yield* plugin.trigger(
@@ -374,29 +412,12 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
                 "Remove the unknown arguments and call the tool again with only its documented parameters.",
             )
           }
-          // 260920 Red policy must inspect the final arguments after plugin rewriting.
-          const ctx = context(item.id, args, options)
-          const preToolUse = yield* plugin.trigger(
-            "tool.use.pre",
-            { tool: item.id, sessionID: ctx.sessionID, callID: ctx.callID, args },
-            { denied: false as boolean, reason: undefined as string | undefined },
-          )
-          if (preToolUse.denied) {
-            return {
-              title: "Blocked",
-              output: `Tool "${item.id}" was blocked by hook.${preToolUse.reason ? ` Reason: ${preToolUse.reason}` : ""}`,
-              metadata: { blocked: true },
-            } as any
-          }
-          const capabilityReason = childCapabilities ? capabilityDeniedForSet(childCapabilities, item.id) : undefined
-          if (capabilityReason) {
-            return {
-              title: "Blocked",
-              output: capabilityReason,
-              metadata: { blocked: true, capability: "child-record" },
-            } as any
-          }
+          const ctx = context(item.id, args, options, preview?.oldString)
+          const blocked = yield* checkToolUse(item.id, args, ctx)
+          if (blocked) return blocked
           options.abortSignal?.throwIfAborted()
+          if (preview && (args.filePath !== preview.filePath || Object.keys(args).length !== 1))
+            throw new Error("A hook changed the edit preview read")
           if (input.video && item.id === "read" && "builtinExecution" in item && item.builtinExecution?.kind === "read") {
             if (selected !== videoFor(args)) throw new Error("A hook cannot change the selected video channel.")
             const question = input.video.question
@@ -431,6 +452,16 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             }
           }
           const result = yield* item.execute(args, ctx).pipe(
+            Effect.tapDefect((error) => {
+              if (!(error instanceof FileReadRequiredError) || !previewRead) return Effect.void
+              if (item.id !== "edit" || !("builtinEdit" in item && item.builtinEdit)) return Effect.void
+              if (input.repairPath || options.context?.programmatic || args.replaceAll || args.input) return Effect.void
+              if (typeof args.filePath !== "string" || typeof args.oldString !== "string" || !args.oldString.trim()) return Effect.void
+              return previewRead(args.filePath, args.oldString, options).pipe(
+                Effect.map((excerpt) => { error.editPreview = excerpt }),
+                Effect.catchDefect(() => Effect.void),
+              )
+            }),
             Effect.tapError((error) =>
               plugin
                 .trigger(
@@ -461,12 +492,27 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             { tool: item.id, sessionID: ctx.sessionID, callID: ctx.callID, args },
             output,
           )
+          if (preview && (options.abortSignal?.aborted || output.output !== result.output)) return
           if (options.abortSignal?.aborted) {
             yield* input.processor.completeToolCall(options.toolCallId, output)
           }
           return output
-        }),
-      )
+        })
+      }
+    const execute = (rawArgs: unknown, options: Options) => run.promise(invoke(rawArgs, options))
+    if (
+      item.id === "read" && "builtinExecution" in item && item.builtinExecution?.kind === "read" &&
+      explicit?.read !== false && !Permission.disabled(["read"], rules).has("read")
+    ) {
+      // Use the same dispatch hooks and capability checks, but do not queue behind the edit holding the batch.
+      previewRead = (filePath, oldString, options) =>
+        invoke({ filePath }, { ...options, toolCallId: `${options.toolCallId}:target` }, { filePath, oldString }).pipe(
+          Effect.map((result) => {
+            if (!result?.metadata || !("editPreview" in result.metadata)) return
+            const meta = result.metadata
+            return meta.editPreview && !meta.truncated && !meta.blocked ? result.output : undefined
+          }),
+        )
     }
     tools[item.id] = freeform
       ? // AI SDK 里 provider 工具就是这个形状：type/id/args 原样交给 @ai-sdk/openai 的
@@ -493,79 +539,36 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     if ("builtinExecution" in item && item.builtinExecution) builtins.set(tools[item.id], item.builtinExecution)
   }
 
-  // 261006 Red 移植上游 MCP resource tools：resources 是 MCP 协议里 tool calling 之外的
-  // 另一半数据通道（文件/schema/应用信息）。底层 clients/resources/resourceTemplates/
-  // readResource 早已在 mcp/index.ts（260610 #31612 超时、260624 listing），这里只补
-  // 工具装配。执行闸门与下方 MCP 工具循环一致（before/pre 钩子 + explore capability）。
   const mcpClients = yield* mcp.clients()
-  if (Object.values(mcpClients).some((client) => !!client.getServerCapabilities()?.resources)) {
-    const resourceServers = Object.entries(mcpClients)
-      .filter(([, client]) => !!client.getServerCapabilities()?.resources)
-      .map(([name]) => name)
-      .sort((a, b) => a.localeCompare(b))
+  const resourceServers = Object.entries(mcpClients)
+    .filter(([, client]) => client.getServerCapabilities()?.resources)
+    .map(([name]) => name)
+    .sort((a, b) => a.localeCompare(b))
 
-    // 公共闸门：args 改写 → pre 钩子 → explore capability → read permission。
-    // blocked 时 output 已是最终工具结果，调用方直接 return。
-    // 261006 Red permission pattern 经 authorize 回调基于**改写后**的 args 计算：
-    // 此前调用方在闸门外用原始 args 解析 server/uri，before hook 的改写只流进事件流，
-    // client 查找、permission pattern 与 readResource 仍按改写前的值执行——
-    // observability 显示改写成功而执行行为没变。现在闸门先产出最终 args，
-    // 调用方一律从 gate.args 重新解析，parsed 与 permission pattern 同源。
+  if (resourceServers.length) {
     const resourceGate = Effect.fn("SessionTools.mcpResourceGate")(function* (
       name: string,
-      rawArgs: Record<string, unknown>,
+      rawArgs: unknown,
       opts: ToolExecutionOptions<Record<string, unknown>>,
-      authorize: (rewritten: Record<string, unknown>) => {
-        metadata: Record<string, unknown>
-        patterns: string[]
-        always: string[]
-      },
     ) {
       const beforeHook = yield* plugin.trigger(
         "tool.execute.before",
         { tool: name, sessionID: input.session.id, callID: opts.toolCallId },
-        { args: rawArgs },
+        { args: toMcpRecord(rawArgs) },
       )
       const args = beforeHook.args
       const ctx = context(name, args, opts)
-      const preToolUse = yield* plugin.trigger(
-        "tool.use.pre",
-        { tool: name, sessionID: ctx.sessionID, callID: ctx.callID, args },
-        { denied: false as boolean, reason: undefined as string | undefined },
-      )
-      if (preToolUse.denied) {
-        return {
-          blocked: true as const,
-          output: {
-            title: "Blocked",
-            output: `Tool "${name}" was blocked by hook.${preToolUse.reason ? ` Reason: ${preToolUse.reason}` : ""}`,
-            metadata: { blocked: true },
-          },
-        }
-      }
-      const capabilityReason = childCapabilities ? capabilityDeniedForSet(childCapabilities, name) : undefined
-      if (capabilityReason) {
-        return {
-          blocked: true as const,
-          output: {
-            title: "Blocked",
-            output: capabilityReason,
-            metadata: { blocked: true, capability: "child-record" },
-          },
-        }
-      }
-      yield* ctx.ask({ permission: "read", ...authorize(args) })
-      return { blocked: false as const, ctx, args }
+      const blocked = yield* checkToolUse(name, args, ctx)
+      if (blocked) return { blocked: true as const, output: blocked }
+      // Snapshot the flat resource arguments after both hooks, before waiting for approval.
+      return { blocked: false as const, ctx, args: { ...toMcpRecord(args) } }
     })
 
-    // list / listTemplates 同形状：列出（指定 server 时 mcp 层只访问该 server，否则
-    // 并发收集全部 connected server，条目带 client 字段）→ 过滤兜底 → 排序 → JSON 输出。
     const listTool = <T extends { client: string; name: string }>(
       name: string,
       description: string,
       label: string,
       list: (server?: string) => Effect.Effect<Record<string, T>>,
-      format: (item: T) => Record<string, unknown>,
     ) =>
       tool({
         description,
@@ -584,40 +587,31 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         execute(args: unknown, opts: ToolExecutionOptions<Record<string, unknown>>) {
           return run.promise(
             Effect.gen(function* () {
-              const gate = yield* resourceGate(name, toMcpRecord(args), opts, (rewritten) => {
-                const parsed = parseMcpResourceListArgs(rewritten)
-                const patterns = parsed.server
-                  ? [`mcp:${parsed.server}:*`]
-                  : resourceServers.map((server) => `mcp:${server}:*`)
-                return { metadata: parsed.server ? { server: parsed.server } : {}, patterns, always: patterns }
-              })
+              const gate = yield* resourceGate(name, args, opts)
               if (gate.blocked) return gate.output
-              // 261006 Red unknown server 校验同样基于改写后的最终 args
-              const parsed = parseMcpResourceListArgs(gate.args)
-              if (parsed.server && !resourceServers.includes(parsed.server))
+              const server = optionalMcpString(gate.args, "server")
+              if (server && !resourceServers.includes(server))
                 throw new Error(
-                  resourceServers.length === 0
-                    ? `MCP server "${parsed.server}" does not support resources`
-                    : `MCP server "${parsed.server}" does not support resources. Available resource servers: ${resourceServers.join(", ")}`,
+                  `MCP server "${server}" does not support resources. Available resource servers: ${resourceServers.join(", ")}`,
                 )
-              // 261006 Red server-scoped：指定 server 时只访问该 server，不再全量
-              // 扇出后过滤；不过滤是兜底（防异常 server 把别家条目塞进响应）。
-              const entries = Object.values(yield* list(parsed.server)).filter(
-                (item) => !parsed.server || item.client === parsed.server,
-              )
-              entries.sort((a, b) => (a.client + "\u0000" + a.name).localeCompare(b.client + "\u0000" + b.name))
-              const formatted = entries.map((item) => format(item))
+              const patterns = (server ? [server] : resourceServers).map((name) => `mcp:${name}:*`)
+              yield* gate.ctx.ask({ permission: "read", metadata: server ? { server } : {}, patterns, always: patterns })
+
+              // MCP scopes the request to the selected client and stamps each result with its owner.
+              const formatted = Object.values(yield* list(server))
+                .sort((a, b) => (a.client + "\u0000" + a.name).localeCompare(b.client + "\u0000" + b.name))
+                .map(({ client, ...item }) => ({ ...item, server: client }))
               const fitted = yield* truncate.result(
                 { output: JSON.stringify({ [label]: formatted }, null, 2) },
-                { model: gate.ctx.extra?.model as { providerID: string } | undefined },
+                { model: input.model },
                 input.agent,
               )
               const output = {
-                title: parsed.server ? `MCP ${label}: ${parsed.server}` : `MCP ${label}`,
+                title: server ? `MCP ${label}: ${server}` : `MCP ${label}`,
                 metadata: {
-                  count: entries.length,
+                  count: formatted.length,
                   servers: resourceServers,
-                  ...(parsed.server ? { server: parsed.server } : {}),
+                  ...(server ? { server } : {}),
                   truncated: fitted.metadata.truncated,
                   ...(fitted.metadata.outputPath && { outputPath: fitted.metadata.outputPath }),
                 },
@@ -640,14 +634,12 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       "Lists resources provided by connected MCP servers. Resources provide context such as files, database schemas, or application-specific information.",
       "resources",
       (server?: string) => mcp.resources(server),
-      formatMcpResource,
     )
     tools[MCP_RESOURCE_TOOLS.listTemplates] = listTool(
       MCP_RESOURCE_TOOLS.listTemplates,
       "Lists resource templates provided by connected MCP servers. Resource templates are parameterized resources that can be read after filling in their URI template.",
       "resourceTemplates",
       (server?: string) => mcp.resourceTemplates(server),
-      formatMcpResourceTemplate,
     )
 
     tools[MCP_RESOURCE_TOOLS.read] = tool({
@@ -670,53 +662,31 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       execute(args: unknown, opts: ToolExecutionOptions<Record<string, unknown>>) {
         return run.promise(
           Effect.gen(function* () {
-            // 261006 Red parsed 永远基于 before hook 改写后的最终 args：client 查找、
-            // capability 校验与 readResource 必须和 permission pattern 同源。
-            const gate = yield* resourceGate(MCP_RESOURCE_TOOLS.read, toMcpRecord(args), opts, (rewritten) => {
-              const parsed = parseMcpResourceReadArgs(rewritten)
-              return {
-                metadata: { server: parsed.server, uri: parsed.uri },
-                patterns: [`mcp:${parsed.server}:${parsed.uri}`],
-                always: [`mcp:${parsed.server}:*`],
-              }
-            })
+            const gate = yield* resourceGate(MCP_RESOURCE_TOOLS.read, args, opts)
             if (gate.blocked) return gate.output
-            const parsed = parseMcpResourceReadArgs(gate.args)
-            const client = mcpClients[parsed.server]
-            if (!client) throw new Error(`MCP server "${parsed.server}" is not connected`)
+            const server = requiredMcpString(gate.args, "server")
+            const uri = requiredMcpString(gate.args, "uri")
+            yield* gate.ctx.ask({
+              permission: "read",
+              metadata: { server, uri },
+              patterns: [`mcp:${server}:${uri}`],
+              always: [`mcp:${server}:*`],
+            })
+            const client = mcpClients[server]
+            if (!client) throw new Error(`MCP server "${server}" is not connected`)
             if (!client.getServerCapabilities()?.resources)
-              throw new Error(`MCP server "${parsed.server}" does not support resources`)
-            const content = yield* mcp.readResource(parsed.server, parsed.uri)
-            if (!content) throw new Error(`Failed to read MCP resource: ${parsed.server}/${parsed.uri}`)
-            const attachments: Omit<MessageV2.FilePart, "id" | "sessionID" | "messageID">[] = []
-            const formatted = formatMcpResourceContent(
-              parsed.server,
-              parsed.uri,
-              content,
-              (_mime, size) =>
-                size <= ImageTokens.MAX_ATTACHMENT_BASE64_BYTES && attachments.length < ImageTokens.MAX_ATTACHMENTS,
-              attachments,
-            )
-            const fitted = yield* truncate.result(
-              { output: formatted.text, attachments },
-              { model: gate.ctx.extra?.model as { providerID: string } | undefined },
-              input.agent,
-            )
-            // 261006 Red metadata 的附件数以 fit 后实际发送的为准：此前用
-            // formatted.attachments（fit 前候选数），fitToolResult 按 token 预算
-            // 丢附件时观测计数与真实模型输入不一致。
-            const outputAttachments = ((fitted.attachments ?? attachments) as typeof attachments).map((attachment) => ({
-              ...attachment,
-              id: PartID.ascending(),
-              sessionID: gate.ctx.sessionID,
-              messageID: input.processor.message.id,
-            }))
+              throw new Error(`MCP server "${server}" does not support resources`)
+            const content = yield* mcp.readResource(server, uri)
+            if (!content) throw new Error(`Failed to read MCP resource: ${server}/${uri}`)
+            const formatted = formatMcpResourceContent(server, uri, content)
+            const fitted = yield* truncate.result(formatted, { model: input.model }, input.agent)
+            const outputAttachments = mcpFiles(fitted.attachments ?? formatted.attachments, gate.ctx)
             const output = {
-              title: `MCP resource: ${parsed.uri}`,
+              title: `MCP resource: ${uri}`,
               metadata: {
-                server: parsed.server,
-                uri: parsed.uri,
-                contents: formatted.contents,
+                server,
+                uri,
+                contents: content.contents.length,
                 attachments: outputAttachments.length,
                 truncated: fitted.metadata.truncated,
                 ...(fitted.metadata.outputPath && { outputPath: fitted.metadata.outputPath }),
@@ -746,7 +716,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   const projection = JSON.stringify([input.model.providerID, input.model.id, input.model.api.id, input.model.api.npm])
   const candidates = new Map<string, JSONSchema7>()
   for (const [key, item] of Object.entries(mcpTools)) {
-    if (computerNames.has(key) || Object.hasOwn(tools, key) || !catalog.allowed(key)) continue
+    if (
+      computerNames.has(key) || Object.hasOwn(tools, key) || !catalog.allowed(key) ||
+      catalog.builtins?.has(key) || catalog.modelTools?.[key] === false
+    ) continue
     if (!item.execute) continue
     const source = MCP.definitionOf(item)
     const cached = source && projections.get(source)
@@ -758,21 +731,26 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       projections.set(source, { model: projection, schema: transformed })
     }
     candidates.set(key, transformed)
-    catalog.add(
-      key,
-      typeof item.description === "string" ? item.description : "",
-      transformed,
-      WebQaPreview.isWebQaTool(key) || explicit?.[key] === true,
-    )
+    catalog.add(key, typeof item.description === "string" ? item.description : "", transformed, {
+      server: MCP.toolServerName(item),
+      browser: WebQaPreview.isWebQaTool(key),
+    })
   }
-  const directory = catalog.select(
-    input.session.id,
-    input.messages,
-    !!tools.search_tools && catalog.allowed("search_tools"),
-  )
+  const discovery = !!tools.search_tools && catalog.allowed("search_tools") && catalog.allowed("call_tool")
+    && catalog.modelTools?.call_tool !== false && !tools.call_tool && !candidates.has("call_tool")
+  const directory = catalog.select(input.session.id, input.messages, discovery)
+  if (!discovery) catalog.deferred.clear()
+  if (tools.search_tools) {
+    if (discovery) tools.search_tools.description += catalog.hint()
+    else tools.search_tools.description = "Find available tools by name, description or parameter."
+    if (input.onDemand) for (const id of catalog.deferred) input.onDemand.add(id)
+  }
   for (const [key, transformed] of candidates) {
-    if (directory.hidden.has(key)) continue
     const item = mcpTools[key]
+    if (directory.hidden.has(key)) catalog.definitions.set(key, {
+      description: typeof item.description === "string" ? item.description : "",
+      parameters: transformed,
+    })
     const execute = item.execute
     if (!execute) continue
     const server = MCP.toolServerName(item) ?? key
@@ -798,30 +776,9 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             { args },
           )
           args = beforeHook.args
-          // 260920 Red policy must inspect the final arguments after plugin rewriting.
           const ctx = context(key, args, opts)
-          const preToolUse = yield* plugin.trigger(
-            "tool.use.pre",
-            { tool: key, sessionID: ctx.sessionID, callID: opts.toolCallId, args },
-            { denied: false as boolean, reason: undefined as string | undefined },
-          )
-          if (preToolUse.denied) {
-            return {
-              title: "Blocked",
-              output: `Tool "${key}" was blocked by hook.${preToolUse.reason ? ` Reason: ${preToolUse.reason}` : ""}`,
-              metadata: { blocked: true },
-              content: [],
-            } as any
-          }
-          const capabilityReason = childCapabilities ? capabilityDeniedForSet(childCapabilities, key) : undefined
-          if (capabilityReason) {
-            return {
-              title: "Blocked",
-              output: capabilityReason,
-              metadata: { blocked: true, capability: "child-record" },
-              content: [],
-            } as any
-          }
+          const blocked = yield* checkToolUse(key, args, ctx)
+          if (blocked) return { ...blocked, content: [] }
           const result: Awaited<ReturnType<NonNullable<typeof execute>>> = yield* Effect.gen(function* () {
             // The hook may retain a reference to its result. Capture the exact
             // arguments before a potentially long approval wait.
@@ -844,7 +801,6 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
                 return execute(approvedArgs, options)
               }
               return WebQaPreview.withPreview({
-                live: input.session.mode !== "chat",
                 vision: input.model.capabilities.input.image,
                 directory: input.session.directory,
                 sessionID: ctx.sessionID,
@@ -884,46 +840,24 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           )
 
           const textParts: string[] = []
-          const attachments: Omit<MessageV2.FilePart, "id" | "sessionID" | "messageID">[] = []
+          const attachments: Truncate.Attachment[] = []
           let droppedAttachments = 0
-          const acceptAttachment = (base64Bytes: number) =>
-            base64Bytes <= ImageTokens.MAX_ATTACHMENT_BASE64_BYTES && attachments.length < ImageTokens.MAX_ATTACHMENTS
-          for (const contentItem of result.content) {
-            if (contentItem.type === "text") textParts.push(contentItem.text)
-            else if (contentItem.type === "image") {
-              if (!acceptAttachment(contentItem.data.length)) {
+          for (const item of result.content) {
+            if (item.type === "text") textParts.push(item.text)
+            else if (item.type === "image") {
+              if (!addMcpAttachment(attachments, item.mimeType, item.data)) droppedAttachments++
+            } else if (item.type === "resource") {
+              const { text, blob, mimeType, uri } = item.resource
+              if (text) textParts.push(text)
+              if (blob && !addMcpAttachment(attachments, mimeType ?? "application/octet-stream", blob, uri))
                 droppedAttachments++
-                continue
-              }
-              attachments.push({
-                type: "file",
-                mime: contentItem.mimeType,
-                url: `data:${contentItem.mimeType};base64,${contentItem.data}`,
-                metadata: { trust: "untrusted" },
-              })
-            } else if (contentItem.type === "resource") {
-              const { resource } = contentItem
-              if (resource.text) textParts.push(resource.text)
-              if (resource.blob) {
-                if (!acceptAttachment(resource.blob.length)) {
-                  droppedAttachments++
-                  continue
-                }
-                attachments.push({
-                  type: "file",
-                  mime: resource.mimeType ?? "application/octet-stream",
-                  url: `data:${resource.mimeType ?? "application/octet-stream"};base64,${resource.blob}`,
-                  filename: resource.uri,
-                  metadata: { trust: "untrusted" },
-                })
-              }
             }
           }
 
           const rawText = textParts.join("\n\n")
           const fitted = yield* truncate.result(
             { output: rawText, attachments },
-            { model: ctx.extra?.model as { providerID: string } | undefined },
+            { model: input.model },
             input.agent,
           )
           const preview =
@@ -959,15 +893,9 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             title: "",
             metadata,
             output: droppedAttachments
-              ? `${fitted.output}\n\n[${droppedAttachments} attachment${droppedAttachments === 1 ? "" : "s"} dropped: over the ${ImageTokens.MAX_ATTACHMENTS}-attachment limit or the ${ImageTokens.MAX_ATTACHMENT_BASE64_BYTES / (1024 * 1024)} MB single-attachment budget. The tool result was left unchanged.]`
+              ? `${fitted.output}\n\n[${droppedAttachments} attachment${droppedAttachments === 1 ? "" : "s"} dropped: over the ${ImageTokens.MAX_ATTACHMENTS}-attachment limit or the ${ImageTokens.MAX_ATTACHMENT_BASE64_BYTES / (1024 * 1024)} MB single-attachment budget.]`
               : visible,
-            // fitToolResult 原样保留附件对象引用（只筛掉一部分），type: "file" 还在
-            attachments: ((fitted.attachments ?? attachments) as typeof attachments).map((attachment) => ({
-              ...attachment,
-              id: PartID.ascending(),
-              sessionID: ctx.sessionID,
-              messageID: input.processor.message.id,
-            })),
+            attachments: mcpFiles(fitted.attachments ?? attachments, ctx),
             content: result.content,
           }
           if (opts.abortSignal?.aborted) {
@@ -989,6 +917,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       omittedBytes: directory.omitted,
     })
 
+  const bridge = discovery ? ToolDiscovery.install(tools, catalog) : undefined
+
   // 261015 Red Responses 默认会尝试 strict 归一化（可选参数可能被改成必填）；显式保留可选语义，
   // 并统一覆盖内置/MCP/resource 三类执行入口。两条 runtime 与请求次数止损见
   // docs/notes/implemented/bug-fix/2026-10-15-tool-failure-budget.md
@@ -1007,14 +937,17 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       const batch = nestedBatches.get(original) ?? input.batch
       const options = batch ? { ...original } : original
       // A cloud read may write a remote file. Never treat an interrupted upload as retryable.
+      const delegated = name === "call_tool" ? bridge?.resolve(args) : undefined
+      const target = delegated?.name ?? name
+      const params = delegated?.arguments ?? args
       const kind = name === "read" && videoFor(args) ? undefined : execution?.kind
-      const call = input.recovery && Recovery.plan(input.recovery, input.processor.message.id, name, kind)
+      const call = input.recovery && Recovery.plan(input.recovery, input.processor.message.id, target, kind)
       const dispatch = async (signal?: AbortSignal) => {
         if (batch) options.abortSignal = signal
         const children = batch && name === "run_code" ? new ToolBatch(batch.limit) : undefined
         try {
           signal?.throwIfAborted()
-          if (guard) await run.promise(guard(options.toolCallId, name, Freeform.normalizeInput(name, args) ?? args))
+          if (guard) await run.promise(guard(options.toolCallId, target, Freeform.normalizeInput(target, params) ?? params))
           signal?.throwIfAborted()
           if (children) nestedBatches.set(options, children)
           if (call) records.set(options, call)
@@ -1040,6 +973,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     input.batch?.bind(wrapped, parallel && name === "read" && input.video ? (args) => !videoFor(args) : parallel)
     tools[name] = MCP.inheritToolBinding(item, { ...item, execute: wrapped })
   }
+  bridge?.finish()
   return tools
 })
 
@@ -1061,90 +995,29 @@ function requiredMcpString(args: Record<string, unknown>, key: string) {
   throw new Error(`${key} is required`)
 }
 
-function parseMcpResourceListArgs(value: unknown) {
-  return { server: optionalMcpString(toMcpRecord(value), "server") }
-}
-
-function parseMcpResourceReadArgs(value: unknown) {
-  const args = toMcpRecord(value)
-  return { server: requiredMcpString(args, "server"), uri: requiredMcpString(args, "uri") }
-}
-
-// 261006 Red client 字段对模型暴露时改名 server（与上游一致：模型 schema 里只有 server 概念）。
-function formatMcpResource(item: Record<string, unknown> & { client: string }) {
-  const result = Object.fromEntries(Object.entries(item).filter((entry) => entry[0] !== "client"))
-  return { ...result, server: item.client }
-}
-
-function formatMcpResourceTemplate(item: Record<string, unknown> & { client: string }) {
-  const result = Object.fromEntries(Object.entries(item).filter((entry) => entry[0] !== "client"))
-  return { ...result, server: item.client }
-}
-
-/**
- * 261006 Red 把 readResource 结果格式化成模型可读文本 + 附件。blob 附件的类型看
- * MCP_RESOURCE_ATTACHMENT_MIMES，大小/条数由 accept 回调判定（ImageTokens 闸门），
- * 拒收不报错：文本里说明情况，模型可以换方式取（与 tool/read、MCP 工具循环同语义）。
- */
-function formatMcpResourceContent(
-  server: string,
-  uri: string,
-  content: { contents: unknown },
-  accept: (mime: string, base64Bytes: number) => boolean,
-  attachments: {
-    type: "file"
-    mime: string
-    url: string
-    filename?: string
-    metadata?: Record<string, unknown>
-  }[],
-) {
-  const items = (Array.isArray(content.contents) ? content.contents : [content.contents]).filter(
-    (item): item is Record<string, unknown> => typeof item === "object" && item !== null,
-  )
+// MCP validates the text/blob union when it decodes the server response.
+function formatMcpResourceContent(server: string, uri: string, content: ReadResourceResult) {
   const text: string[] = []
-  let attached = 0
-  for (const item of items) {
-    const itemUri = typeof item.uri === "string" ? item.uri : uri
-    const mime = typeof item.mimeType === "string" ? item.mimeType : "application/octet-stream"
-    if (typeof item.text === "string") {
-      text.push(`Resource: ${itemUri}\nMIME: ${mime}\n${item.text}`)
-      continue
+  const attachments: Truncate.Attachment[] = []
+  for (const item of content.contents) {
+    const mime = item.mimeType ?? "application/octet-stream"
+    if ("text" in item) {
+      text.push(`Resource: ${item.uri}\nMIME: ${mime}\n${item.text}`)
+    } else if (!MCP_RESOURCE_ATTACHMENT_MIMES.has(mime)) {
+      text.push(
+        `[Binary MCP resource omitted: ${item.uri} (${mime}, ${mcpFormatBytes(item.blob.length)}) is not a supported attachment type]`,
+      )
+    } else if (!addMcpAttachment(attachments, mime, item.blob, item.uri)) {
+      text.push(
+        `[Binary MCP resource omitted: ${item.uri} (${mime}, ${mcpFormatBytes(item.blob.length)}) exceeds the attachment size/count budget]`,
+      )
+    } else {
+      text.push(`[Binary MCP resource attached: ${item.uri} (${mime})]`)
     }
-    if (typeof item.blob === "string") {
-      // 261006 Red 数 base64 串自身字节（与 data URL payload 同口径），不再按
-      // 解码后大小判定：常量名叫 MAX_ATTACHMENT_BASE64_BYTES，read.ts 与 MCP
-      // 工具循环量的都是 base64 串，这里曾是全仓唯一的解码口径。
-      const size = item.blob.length
-      if (!MCP_RESOURCE_ATTACHMENT_MIMES.has(mime)) {
-        text.push(
-          `[Binary MCP resource omitted: ${itemUri} (${mime}, ${mcpFormatBytes(size)}) is not a supported attachment type]`,
-        )
-        continue
-      }
-      if (!accept(mime, size)) {
-        text.push(
-          `[Binary MCP resource omitted: ${itemUri} (${mime}, ${mcpFormatBytes(size)}) exceeds the attachment size/count budget]`,
-        )
-        continue
-      }
-      text.push(`[Binary MCP resource attached: ${itemUri} (${mime})]`)
-      attached++
-      attachments.push({
-        type: "file",
-        mime,
-        url: `data:${mime};base64,${item.blob}`,
-        filename: itemUri,
-        metadata: { trust: "untrusted" },
-      })
-      continue
-    }
-    text.push(`[MCP resource content without text or blob: ${itemUri}]`)
   }
   return {
-    contents: items.length,
-    attachments: attached,
-    text: text.join("\n\n") || `MCP resource ${uri} from ${server} returned no contents.`,
+    attachments,
+    output: text.join("\n\n") || `MCP resource ${uri} from ${server} returned no contents.`,
   }
 }
 

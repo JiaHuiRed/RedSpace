@@ -18,17 +18,18 @@ const transportScope = new AsyncLocalStorage<{
   observer: ScopedObserver
   requestID: string
   actualCapture?: CaptureObservation
+  route?: RouteFingerprint
   headersObserved?: boolean
   dispatch?: { init: RequestInit; parsed?: ParsedBody }
 }>()
 
 // HTTP fetch resolves before an SDK consumes an error body. Custom
 // transports may only expose doStream, so keep that fallback idempotent.
-export function observeHeaders() {
+export function observeHeaders(status?: number) {
   const scope = transportScope.getStore()
   if (!scope || scope.headersObserved) return
   scope.headersObserved = true
-  notify(() => scope.observer.responded?.(scope.requestID, Date.now()))
+  notify(() => scope.observer.responded?.(scope.requestID, Date.now(), status))
 }
 
 // Only the exact fetch init dispatched by the provider can claim the parsed JSON.
@@ -131,6 +132,7 @@ type Compression = {
 type Fingerprint = {
   readonly requestID: string
   readonly affinity: Readonly<Record<string, string>>
+  readonly route?: RouteFingerprint
   readonly system: Sequence
   readonly tools: Sequence
   readonly history: Sequence
@@ -177,6 +179,7 @@ export type CaptureObservation =
       readonly serialized: Entry & { readonly change: "baseline" | "unchanged" | "changed" }
       readonly affinity: Readonly<Record<string, string>>
       readonly affinityChange: "baseline" | "unchanged" | "changed" | "unknown"
+      readonly route?: ReturnType<typeof compareRoute>
       readonly wire: {
         readonly sha256: string
         readonly length: number
@@ -230,7 +233,7 @@ export type Observer = {
   started?(requestID: string, startedAt: number): void
   // 261129 Red 响应头到达（doStream resolve，上传必然已完成）。started→responded 是
   // 上传+服务端排队，responded→首块是等上游开口；两者混在一起时界面只能显示一个转圈。
-  responded?(requestID: string, respondedAt: number): void
+  responded?(requestID: string, respondedAt: number, status?: number): void
   // 261126 Red 出站被拒绝（HTTP/网络失败）且 SDK 可能自行重试：按同一关联号留给调用方结算，
   // 不能等整流退出——那时 current 可能已经换成重试后的尝试。
   rejected?(requestID: string): void
@@ -240,7 +243,7 @@ export type Observer = {
 // 请求体。回调内任何失败都必须被吞掉：采集失败不能改变请求、流或计费。
 export type ObserverHooks = {
   readonly started?: (requestID: string, startedAt: number) => void
-  readonly responded?: (requestID: string, respondedAt: number) => void
+  readonly responded?: (requestID: string, respondedAt: number, status?: number) => void
   readonly capture?: (observation: CaptureObservation) => void
   readonly event?: (event: LLMEvent, observation: EventObservation | undefined) => void
   readonly providerUsage?: (observation: ProviderUsageObservation) => void
@@ -586,6 +589,54 @@ function usageFields(usage: Usage | undefined): Readonly<Record<string, number>>
 const ROUTE_HEADERS = ["session-id", "thread-id", "x-redcode-turn", "x-codex-turn-state", "x-codex-routing-hint"] as const
 const ROUTE_VALUE_MAX_BYTES = 1024
 
+// Session routing is distinct from the body's cache options and from per-turn Codex headers.
+// Only keep salted fingerprints until the next capture; no URL, header or digest goes in the ledger.
+const SESSION_HEADERS = ["x-opencode-session", "x-session-affinity", "session-id", "x-redcode-session"] as const
+type RouteFingerprint = { endpoint: string; sessions?: Affinity; opencode: boolean }
+
+// Capture in dispatch order, not when the SDK receives headers. The adapter reuses
+// actualCapture, so a slow response cannot rewind the baseline set by a later request.
+export function observeDispatch(input: RequestInfo | URL, headers: HeadersInit | undefined, body: unknown, parsed?: ParsedBody) {
+  const scope = transportScope.getStore()
+  if (!scope || scope.actualCapture || !(typeof body === "string" || body instanceof Uint8Array)) return
+  notify(() => {
+    const url = input instanceof URL ? input : new URL(typeof input === "string" ? input : input.url)
+    const endpoint = url.origin + url.pathname
+    if (Buffer.byteLength(endpoint) > 8192) return
+    const actual = headers ?? (input instanceof Request ? input.headers : undefined)
+    const fields = actual instanceof Headers ? actual : new Headers(actual)
+    const sessions: Record<string, string> = {}
+    let complete = true
+    for (const name of SESSION_HEADERS) {
+      const value = fields.get(name)
+      if (value === null) continue
+      if (Buffer.byteLength(value) > ROUTE_VALUE_MAX_BYTES) complete = false
+      else sessions[name] = identity(value)
+    }
+    scope.route = {
+      endpoint: identity(endpoint),
+      sessions: complete ? sessions : undefined,
+      opencode: url.hostname === "opencode.ai" || fields.has("x-opencode-session"),
+    }
+  })
+  notify(() => {
+    scope.actualCapture = scope.observer.capture(body, "transport", parsed)
+  })
+}
+
+function compareRoute(previous: RouteFingerprint | undefined, current: RouteFingerprint, sessionID: string) {
+  const gateway = current.sessions?.["x-opencode-session"]
+  return {
+    endpoint: !previous ? "baseline" : previous.endpoint === current.endpoint ? "unchanged" : "changed",
+    sessionHeaders: !current.sessions || (previous && !previous.sessions)
+      ? "unknown" : compareAffinity(previous?.sessions, current.sessions),
+    opencodeSession: !current.opencode ? undefined
+      : !current.sessions ? "unknown"
+      : gateway === undefined ? "missing"
+      : gateway === identity(sessionID) ? "matched" : "different",
+  } as const
+}
+
 function headerEntries(headers: TransportInput["headers"]): ReadonlyArray<readonly [string, unknown]> {
   if (headers instanceof Headers) return [...headers.entries()]
   if (isRecord(headers)) return Object.entries(headers)
@@ -867,6 +918,7 @@ export function create(
       const current: Fingerprint = {
         requestID,
         affinity,
+        route: scoped?.observer === observer ? scoped.route : undefined,
         system,
         tools,
         history,
@@ -908,6 +960,7 @@ export function create(
         },
         affinity,
         affinityChange: compareAffinity(previous?.affinity, affinity),
+        ...(current.route && { route: compareRoute(previous?.route, current.route, sessionID) }),
         wire: {
           sha256: current.wire.sha256,
           length: current.wire.length,
@@ -962,8 +1015,8 @@ export function create(
     started(requestID, startedAt) {
       notify(() => hooks?.started?.(requestID, startedAt))
     },
-    responded(requestID, respondedAt) {
-      notify(() => hooks?.responded?.(requestID, respondedAt))
+    responded(requestID, respondedAt, status) {
+      notify(() => hooks?.responded?.(requestID, respondedAt, status))
     },
     rejected(requestID) {
       notify(() => hooks?.rejected?.(requestID))
@@ -998,10 +1051,8 @@ export function observeTransport(input: TransportInput, parsed?: ParsedBody): Tr
   const scoped = transportScope.getStore()
   if (!scoped?.observer.transport) return
   try {
-    const body = typeof input.body === "string" || input.body instanceof Uint8Array ? input.body : undefined
-    if (body !== undefined && !scoped.actualCapture) {
-      scoped.actualCapture = scoped.observer.capture(body, "transport", parsed)
-    }
+    // OAuth rewrites both the SDK URL and headers. Only this final dispatch is authoritative.
+    observeDispatch(input.endpoint, input.headers instanceof Headers ? input.headers : undefined, input.body, parsed)
     return scoped.observer.transport(input, scoped.requestID)
   } catch {
     // 261007 Red 诊断 sink 失败不影响认证、路由及 fetch；账号/端点原文从不落日志。

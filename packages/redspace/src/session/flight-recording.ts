@@ -33,6 +33,8 @@ const Section = Schema.Struct({
   firstDifference: Schema.optional(Schema.Int),
 })
 const Comparison = Schema.Literals(["baseline", "unchanged", "changed"])
+const Affinity = Schema.Literals(["baseline", "unchanged", "changed", "unknown"])
+const AttemptKind = Schema.Literals(["initial", "session-retry", "transport-retry", "continuation", "unknown"])
 const Capture = Schema.Union([
   Schema.Struct({
     status: Schema.Literal("captured"),
@@ -43,7 +45,12 @@ const Capture = Schema.Union([
     parameters: PrefixChange,
     wire: Comparison,
     serialized: Comparison,
-    affinity: Schema.Literals(["baseline", "unchanged", "changed", "unknown"]),
+    affinity: Affinity,
+    route: Schema.optional(Schema.Struct({
+      endpoint: Comparison,
+      sessionHeaders: Affinity,
+      opencodeSession: Schema.optional(Schema.Literals(["matched", "different", "missing", "unknown"])),
+    })),
     compacted: Schema.optional(Schema.Literal(true)),
     compression: Schema.optional(
       Schema.Struct({
@@ -81,6 +88,8 @@ export const Diagnostics = Schema.Struct({
   responseHeadersMs: metric,
   firstContentMs: metric,
   runtime: Schema.Literals(["ai-sdk", "native"]),
+  attempt: Schema.optional(AttemptKind),
+  httpStatus: Schema.optional(Schema.Int),
   capture: Schema.optional(Capture),
   instructions: Schema.optional(
     Schema.Struct({
@@ -126,6 +135,7 @@ type SectionObservation = Extract<CaptureObservation, { status: "captured" }>["s
 type UsageEvent = Extract<EventObservation, { type: "usage" }>
 
 type Attempt = {
+  readonly kind: typeof AttemptKind.Type
   readonly firstChangedSection?: PromptSections.Label
   readonly requestID: string
   readonly started: number
@@ -134,6 +144,7 @@ type Attempt = {
   // 261129 Red 响应头到达时刻：responded - started 是「上传请求体 + 服务端排队」，
   // firstEventAt - responded 才是「等上游首 token」。不参与结算，只为把慢拆开。
   respondedAt?: number
+  httpStatus?: number
   firstEventAt?: number
   firstContentAt?: number
   // 261126 Red AI SDK 只认同 ID 的原始 vendor usage；native 用共享 LLMEvent 的归一化值。
@@ -147,6 +158,7 @@ type Attempt = {
 }
 
 export type Recorder = Required<ObserverHooks> & {
+  readonly continuation: () => void
   readonly settle: (exit: Exit.Exit<unknown, unknown>) => void
 }
 
@@ -158,6 +170,7 @@ export type CreateInput = {
   readonly providerID: ProviderID
   readonly modelID: ModelID
   readonly runtime: Runtime
+  readonly sessionRetry?: boolean
   readonly anthropic?: boolean
 }
 
@@ -246,6 +259,7 @@ function diagnosticsCapture(observation: CaptureObservation): typeof Capture.Typ
     wire: observation.wire.change,
     serialized: observation.serialized.change,
     affinity: observation.affinityChange,
+    route: observation.route,
     compacted: observation.compacted === true ? true : undefined,
     compression:
       receipts.length === 0
@@ -273,6 +287,8 @@ function supersededOutcome(attempt: Attempt): RequestData["outcome"] {
 
 export function create(input: CreateInput): Recorder {
   let current: Attempt | undefined
+  // Same-message requests are not necessarily retries: a length continuation also starts a new stream.
+  let next: typeof AttemptKind.Type = input.sessionRetry ? "session-retry" : "initial"
   const baseDiagnostics = { version: 1 as const, runtime: input.runtime }
 
   const settle = (attempt: Attempt, outcome: RequestData["outcome"]) => {
@@ -309,6 +325,8 @@ export function create(input: CreateInput): Recorder {
         : {}),
       diagnostics: {
         ...baseDiagnostics,
+        attempt: attempt.kind,
+        httpStatus: attempt.httpStatus,
         ...(input.assembly && { assembly: {
           ...input.assembly,
           ...input.sections?.bytes,
@@ -336,17 +354,21 @@ export function create(input: CreateInput): Recorder {
       time_created: startedAt,
       provider_id: input.providerID,
       model_id: input.modelID,
-      data: { outcome: "unknown", diagnostics: baseDiagnostics },
+      data: { outcome: "unknown", diagnostics: { ...baseDiagnostics, attempt: next } },
     })
   }
 
   return {
+    continuation() {
+      next = "continuation"
+    },
     started(requestID, startedAt) {
       const started = performance.now()
       // 261126 Red 出站是唯一插入点。同一路流里新的出站（SDK 重试/续写）先收尾上一个
       // 未结算的尝试，后续事件与原始 usage 只归新尝试，绝不把多次尝试汇总成一行。
       if (current && !current.settled) settle(current, supersededOutcome(current))
       current = {
+        kind: next,
         requestID,
         firstChangedSection: input.sections?.sent(JSON.stringify([input.providerID, input.modelID, input.runtime])),
         started,
@@ -354,13 +376,18 @@ export function create(input: CreateInput): Recorder {
         error: false,
         settled: false,
       }
+      next = "unknown"
     },
-    responded(requestID, respondedAt) {
+    responded(requestID, respondedAt, status) {
       // 261129 Red 只认当前出站的响应头时刻；已结算/不符 ID 的尝试不写，避免把重试的
       // 响应头算到新一轮上。
       const attempt = current
-      if (!attempt || attempt.settled || attempt.requestID !== requestID) return
-      attempt.respondedAt ??= performance.now()
+      if (!attempt || attempt.settled || attempt.requestID !== requestID || attempt.respondedAt !== undefined) return
+      attempt.respondedAt = performance.now()
+      if (status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599) {
+        attempt.httpStatus = status
+        if (status >= 400) next = "transport-retry"
+      }
     },
     capture(observation: CaptureObservation) {
       // 261126 Red 只认与当前出站同 ID 的观察；迟到/不符 ID 的 capture 直接忽略，
@@ -401,6 +428,7 @@ export function create(input: CreateInput): Recorder {
       attempt.error = true
       settle(attempt, "failed")
       current = undefined
+      next = "transport-retry"
     },
     settle(exit) {
       const attempt = current

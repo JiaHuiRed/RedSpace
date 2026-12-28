@@ -3,7 +3,7 @@ import { createEffect, createMemo, untrack } from "solid-js"
 import { createSimpleContext } from "@redcode-ai/ui/context"
 import { Persist, persisted } from "@/utils/persist"
 import { resolvePetBehavior, resolvePetPosition, type PetBehavior } from "@redcode-ai/ui/pet-lines"
-import { isSoulAvatarKey } from "@/utils/soul-avatar"
+import { CHAT_AVATAR_PREFIX, defaultAssistantName, isSoulAvatarKey, resolveSoulAvatar } from "@/utils/soul-avatar"
 
 export interface NotificationSettings {
   agent: boolean
@@ -67,7 +67,7 @@ export interface Settings {
   sounds: SoundSettings
   tts: TtsSettings
   userProfile: UserProfile
-  assistantProfile: UserProfile
+  assistantProfile: UserProfile & { workspaceNames?: Partial<Record<string, string>> }
   personalization: {
     lastSoul: string
     workspaceSouls?: Record<string, string>
@@ -85,6 +85,7 @@ export interface SettingsMedia {
   homeBackground: string
   userAvatar: string
   assistantAvatar: string
+  workspaceAvatars?: Partial<Record<string, string>>
   // 261008 Red Soul 头像独立按稳定 ID 保存；不把旧全局助手图猜配给任何人格。
   soulAvatars?: Record<string, string>
 }
@@ -230,7 +231,7 @@ const defaultSettings: Settings = {
   },
   assistantProfile: {
     avatar: "",
-    displayName: "RedCode",
+    displayName: defaultAssistantName,
   },
   personalization: {
     lastSoul: "",
@@ -252,6 +253,12 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
       Persist.media("settings.media.v1"),
       createStore<SettingsMedia>({ ...defaultMedia }),
     )
+    const assistantName = (workspace?: string) => workspace
+      ? store.assistantProfile.workspaceNames?.[workspace] ?? ""
+      : store.assistantProfile.displayName ?? defaultAssistantName
+    const assistantAvatar = (workspace?: string) => workspace
+      ? media.workspaceAvatars?.[workspace] ?? ""
+      : media.assistantAvatar
 
     // 存量搬家，两个 store 都就绪后跑一次。决策在 planMediaMigration 里（有单测）。
     const clearLegacy: Record<LegacyMediaKey, () => void> = {
@@ -479,16 +486,21 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         },
       },
       assistantProfile: {
-        avatar: withFallback(() => media.assistantAvatar, defaultMedia.assistantAvatar),
-        setAvatar(value: string) {
-          setMedia("assistantAvatar", value)
+        avatar: assistantAvatar,
+        setAvatar(value: string, workspace?: string) {
+          if (workspace) setMedia("workspaceAvatars", { [workspace]: value || undefined })
+          else setMedia("assistantAvatar", value)
         },
-        displayName: withFallback(
-          () => store.assistantProfile?.displayName,
-          defaultSettings.assistantProfile.displayName,
-        ),
-        setDisplayName(value: string) {
-          setStore("assistantProfile", "displayName", value)
+        displayName: assistantName,
+        setDisplayName(value: string, workspace?: string) {
+          if (workspace) setStore("assistantProfile", "workspaceNames", { [workspace]: value || undefined })
+          else setStore("assistantProfile", "displayName", value)
+        },
+        resolve(workspace?: string) {
+          return {
+            name: (workspace && assistantName(workspace).trim()) || assistantName().trim() || defaultAssistantName,
+            src: (workspace && assistantAvatar(workspace)) || assistantAvatar() || undefined,
+          }
         },
       },
       personalization: {
@@ -500,6 +512,13 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         },
         soulAvatar(id: string | undefined) {
           return readSoulAvatar(media, id)
+        },
+        savedCodeAvatars() {
+          return Object.keys(media.soulAvatars ?? {}).flatMap((id) => {
+            if (!isSoulAvatarKey(id) || id.startsWith(CHAT_AVATAR_PREFIX)) return []
+            const { src } = resolveSoulAvatar(id, undefined, (key) => readSoulAvatar(media, key))
+            return src ? [{ id, src }] : []
+          })
         },
         // Distinguishes "never set" (an imported avatar may still be adopted) from an explicit
         // removal, which soulAvatar's empty-string return cannot express on its own.

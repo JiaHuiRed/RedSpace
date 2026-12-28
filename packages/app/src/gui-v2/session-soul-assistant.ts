@@ -1,11 +1,12 @@
 import type { OpencodeClient, SoulListResponse } from "@redcode-ai/sdk/v2/client"
 import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from "solid-js"
 import { soulRoster } from "./soul-roster"
-import { workspaceAssistant } from "./workspace-settings-profile"
+import { assistantWorkspace, workspaceAssistant } from "./workspace-settings-profile"
 
 export function createSoulAssistant(
   client: Accessor<OpencodeClient>,
   soulID: Accessor<string | undefined>,
+  workspace: Accessor<{ serverKey: string; directory: string }>,
   readRoster: Accessor<boolean> = () => true,
 ) {
   const [boundSoul, setBoundSoul] = createSignal<SoulListResponse[number]>()
@@ -28,5 +29,10 @@ export function createSoulAssistant(
       },
     )
   })
-  return createMemo(() => workspaceAssistant(soulID(), boundSoul()))
+  return createMemo(() => {
+    const id = soulID()
+    if (id) return workspaceAssistant(id, boundSoul())
+    const { serverKey, directory } = workspace()
+    return workspaceAssistant(undefined, undefined, assistantWorkspace(serverKey, directory))
+  })
 }

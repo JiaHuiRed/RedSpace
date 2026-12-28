@@ -147,6 +147,34 @@ export const MediaReadJsonSchema = ToolJsonSchema.fromSchema(MediaParameters)
 
 type ReadMetadata = { preview: string; truncated: boolean; loaded: string[]; readPath?: string }
 
+// A failed classic edit may return complete target lines, never a truncated patch base.
+// A versioned hashline retry is a new decision; no FileTime receipt unlocks sibling calls.
+const EDIT_SOURCE_BYTES = 2 * 1024 * 1024
+const EDIT_PREVIEW_BYTES = 4096
+
+function editExcerpt(filepath: string, source: string, oldString: string) {
+  const text = source.replaceAll("\r\n", "\n")
+  const target = oldString.replaceAll("\r\n", "\n")
+  const at = text.indexOf(target)
+  if (at < 0 || text.indexOf(target, at + 1) !== -1) return
+  const first = at === 0 ? 0 : text.lastIndexOf("\n", at - 1) + 1
+  const end = text.indexOf("\n", at + target.length - 1)
+  const block = text.slice(first, end < 0 ? undefined : end)
+  if (block.length > EDIT_PREVIEW_BYTES || block.includes("\r")) return
+  const lines = block.split("\n")
+  if (lines.length > 40) return
+  let start = 1
+  for (let i = 0; i < first; i++) if (text[i] === "\n") start++
+  const output = [
+    "No edit applied. Review these current file lines. To retry without a separate read, use edit.input with this header and replace the complete lines. Classic edits still require read.",
+    `[${filepath}#${Hash.fileTag(source)}]`,
+    "<content>",
+    ...lines.map((line, i) => `${start + i}: ${line}`),
+    "</content>",
+  ].join("\n")
+  if (Buffer.byteLength(output) <= EDIT_PREVIEW_BYTES) return output
+}
+
 export const ReadTool = Tool.define(
   "read",
   Effect.gen(function* () {
@@ -234,7 +262,7 @@ export const ReadTool = Tool.define(
       let snapshot =
         opts.encoding === "utf-8" &&
         opts.size <= MAX_BYTES &&
-        /[\\/]\.redcode[\\/](?:RedSpace|souls[\\/][^\\/]+)\.md$/i.test(filepath)
+        /[\\/]\.red(?:code|space)[\\/]RedSpace\.md$/i.test(filepath)
           ? Buffer.alloc(opts.size)
           : undefined
       let received = 0
@@ -360,6 +388,7 @@ export const ReadTool = Tool.define(
       ctx: Tool.Context,
     ) {
       const instance = yield* InstanceState.context
+      const editTarget = ctx.extra?.editTarget
       const range = params.pages === undefined ? undefined : pdfRange(params.pages)
       if (params.pages !== undefined && (!range || params.offset !== undefined || params.limit !== undefined || params.media))
         return yield* Effect.fail(new Error('Use PDF pages such as "3" or "3-7" (max 10), without offset, limit or media.'))
@@ -425,7 +454,7 @@ export const ReadTool = Tool.define(
       })
 
       const mobile: MobileReadIntent | undefined =
-        !physical && stat?.type === "File"
+        !physical && !editTarget && stat?.type === "File"
           ? { directory: instance.directory, file: filepath, offset: params.offset || 1, limit: params.limit }
           : undefined
       yield* ctx.ask(
@@ -460,6 +489,24 @@ export const ReadTool = Tool.define(
       }
 
       if (!stat) return yield* miss(filepath)
+      if (typeof editTarget === "string") {
+        const skip = { title, output: "", metadata: { preview: "", truncated: false, loaded: [] as string[] } }
+        if (
+          physical || stat.type !== "File" || Number(stat.size) > EDIT_SOURCE_BYTES ||
+          editTarget.length > EDIT_PREVIEW_BYTES || /[\r\n]/.test(filepath) ||
+          /[\\/]\.red(?:code|space)[\\/]/i.test(filepath) || path.relative(filepath, yield* fs.realPath(filepath))
+        ) return skip
+        ctx.abort.throwIfAborted()
+        const chunks = yield* fs.stream(filepath, { bytesToRead: EDIT_SOURCE_BYTES + 1 }).pipe(Stream.runCollect)
+        const bytes = Buffer.concat(chunks)
+        if (
+          bytes.length !== Number(stat.size) || bytes.includes(0) || !isUtf8(bytes) ||
+          isBinaryFile(filepath, bytes.subarray(0, SAMPLE_BYTES)) || path.relative(filepath, yield* fs.realPath(filepath))
+        ) return skip
+        const output = editExcerpt(filepath, Bom.decode(bytes).text, editTarget)
+        if (!output) return skip
+        return { title, output, metadata: { ...skip.metadata, editPreview: true } }
+      }
       if (range && (stat.type !== "File" || recording))
         return yield* Effect.fail(new Error("pages requires a PDF file."))
       if (!recording && physical && stat.type === "File" && (yield* fs.realPath(filepath)) !== filepath)

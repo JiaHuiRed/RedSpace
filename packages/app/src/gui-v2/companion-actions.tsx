@@ -62,35 +62,46 @@ export function CompanionCreate(props: {
   )
 }
 
-export function CompanionAvatar(props: {
-  client?: OpencodeClient
-  companionID: string
-  soulID?: string
-  name: string
-}) {
-  // Chat 头像只认 chat:<companionID>，不再按拆分后可能与 Code Soul 撞车的 soulID 读覆盖。
-  const local = () => workspaceAssistant(chatAvatarKey(props.companionID)).src
-  // 旧版本按 soulID 存 Chat 头像；建 Chat 键时快照一次，之后不再读旧键。
+type PortraitOwner = { client?: OpencodeClient; companionID: string; soulID?: string }
+
+export function createCompanionAvatar(owner: () => PortraitOwner | undefined) {
+  const local = () => {
+    const profile = owner()
+    return profile && workspaceAssistant(chatAvatarKey(profile.companionID)).src
+  }
   createEffect(() => {
-    // 与显示同源读一次解析器：设置桥挂载后重新尝试建键。
-    workspaceAssistant(chatAvatarKey(props.companionID))
-    workspaceSettingsActions.claimChatAvatar(props.companionID, props.soulID)
+    const profile = owner()
+    if (!profile) return
+    // SettingsBridge 挂载后认领一次旧头像，后续只跟随这位伙伴的本机设置。
+    local()
+    workspaceSettingsActions.claimChatAvatar(profile.companionID, profile.soulID)
   })
   const [imported] = createResource(
-    () => !local() && props.client && { client: props.client, id: props.companionID },
+    () => {
+      const profile = owner()
+      return !local() && profile?.client && { client: profile.client, id: profile.companionID }
+    },
     async ({ client, id }) => {
       const result = await client.companion.get({ id }, { throwOnError: true }).catch(() => undefined)
-      return result?.data?.avatar
+      return { id, src: result?.data?.avatar }
     },
   )
-  const source = () => local() || imported()
+  return () => local() || (imported()?.id === owner()?.companionID ? imported()?.src : undefined)
+}
+
+export function CompanionPortrait(props: { name: string; src?: string }) {
   return (
     <span class="gui-v2-companion-avatar" aria-hidden="true">
-      <Show when={source()} fallback={Array.from(props.name.trim())[0]}>
+      <Show when={props.src} fallback={Array.from(props.name.trim())[0]}>
         {(src) => <img src={src()} alt="" decoding="async" />}
       </Show>
     </span>
   )
+}
+
+export function CompanionAvatar(props: PortraitOwner & { name: string }) {
+  const source = createCompanionAvatar(() => props)
+  return <CompanionPortrait name={props.name} src={source()} />
 }
 
 type MenuProfile = {

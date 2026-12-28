@@ -10,7 +10,10 @@ import { Bus } from "@/bus"
 import { Companion } from "@/companion/companion"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Permission } from "@/permission"
-import { MessageID, type SessionID } from "@/session/schema"
+import { ModelID, ProviderID } from "@/provider/schema"
+import { SessionStatus } from "@/session/status"
+import { WorkspaceVisitTool } from "@/tool/workspace-visit"
+import { MessageID, PartID, type SessionID } from "@/session/schema"
 import { Session } from "@/session/session"
 import { Soul } from "@/soul"
 import { Storage } from "@/storage/storage"
@@ -24,6 +27,7 @@ import { testEffect } from "../lib/effect"
 
 const it = testEffect(
   Layer.mergeAll(
+    SessionStatus.defaultLayer,
     Companion.defaultLayer,
     Soul.defaultLayer,
     CrossSpawnSpawner.defaultLayer,
@@ -104,6 +108,38 @@ function failure<A, E>(exit: Exit.Exit<A, E>) {
   if (Exit.isSuccess(exit)) throw new Error("Expected the memory tool to reject the operation")
   return Cause.squash(exit.cause)
 }
+
+it.live("visits a running workspace from home and follows its session to the local notes", () =>
+  withCompanion((_, chat) => Effect.gen(function* () {
+    const workspace = yield* tmpdirScoped({ git: true })
+    const sessions = yield* Session.Service
+    const status = yield* SessionStatus.Service
+    const code = yield* Effect.gen(function* () {
+      const row = yield* sessions.create({})
+      const messageID = MessageID.ascending()
+      yield* sessions.updateMessage({
+        role: "user", sessionID: row.id, id: messageID, summary: { diffs: [] }, time: { created: Date.now() }, agent: "build",
+        model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
+      })
+      yield* sessions.updatePart({
+        type: "text", sessionID: row.id, messageID, id: PartID.ascending(), text: "Measure orchard load time",
+      })
+      yield* status.set(row.id, { type: "busy" })
+      return row
+    }).pipe(provideInstance(workspace))
+    const visit = yield* (yield* WorkspaceVisitTool).init()
+    const { context } = permissions(chat.id)
+    const page = yield* visit.execute({ directory: code.directory }, context)
+    expect(JSON.parse(page.output).sessions).toMatchObject([{ sessionID: code.id, activity: "busy" }])
+    yield* status.set(code.id, { type: "idle" }).pipe(provideInstance(workspace))
+    const detail = yield* visit.execute({ sessionID: code.id }, context)
+    expect(JSON.parse(detail.output)).toMatchObject({
+      activity: "idle", directory: code.directory, notes: path.join(code.directory, ".redcode", "RedSpace.md"),
+      recent: [{ role: "user", text: "Measure orchard load time" }],
+    })
+    yield* sessions.remove(code.id).pipe(provideInstance(workspace))
+  })),
+)
 
 describe("companion_memory binding and permissions", () => {
   it.live("reads the memories selected by a persisted Chat binding", () =>

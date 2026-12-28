@@ -1,4 +1,4 @@
-> 本包 = **RedSpace Chat/Code 共享执行核心（含 TUI）**（`packages/redspace`）。客户端类型不决定人格；当前身份与署名由会话绑定的 Soul 决定。
+> 本包 = **RedSpace Chat/Code 共享执行核心（含 TUI）**（`packages/redspace`）。Chat 继承伙伴档案，新 Code 会话从当前工作区的 `RedSpace.md` 起步。
 
 # RedSpace database guide
 

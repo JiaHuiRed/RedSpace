@@ -230,6 +230,7 @@ function screenshots(extra) {
 
 server.tool(
   "webqa_screenshot",
+  "Capture a URL in a fresh browser context. For the current tab use webqa_interact with action screenshot.",
   {
     url: z.string().describe("page URL (http/https/file)"),
     width: z.number().int().positive().optional().describe("viewport width, default 1280"),
@@ -286,48 +287,28 @@ const stepSchema = z.object({
     "close",
   ]),
   url: z.string().optional(),
-  selector: z
-    .string()
-    .optional()
-    .describe("click/fill/type/hover/observe/screenshot 用 CSS 或 aria-ref=eN（取自最近一次 observe）"),
-  value: z
-    .string()
-    .optional()
-    .describe("press 时为键名（Enter/Tab/Escape/ArrowDown...），type/fill 时为文本，waitFor loadState 时为状态名"),
+  selector: z.string().optional().describe("CSS 或最近 observe 的 aria-ref=eN，可限定观察或截图范围"),
+  value: z.string().optional().describe("press 键名，type/fill 文本，loadState 状态名"),
   path: z.string().optional(),
   fullPage: z.boolean().optional(),
   width: z.number().int().positive().optional(),
   height: z.number().int().positive().optional(),
-  x: z
-    .number()
-    .optional()
-    .describe("clickAt/scroll/drag 的视口内 CSS 像素横坐标（截图左上角为原点，1 截图像素 = 1 CSS 像素）"),
-  y: z.number().optional().describe("clickAt/scroll/drag 的视口内 CSS 像素纵坐标"),
-  x2: z.number().optional().describe("drag 的终点横坐标"),
-  y2: z.number().optional().describe("drag 的终点纵坐标"),
-  steps: z.number().int().positive().optional().describe("drag 的 move 插值步数（默认 12），模拟真实拖拽速度"),
-  deltaX: z.number().optional().describe("scroll 横向滚轮量，正=右"),
-  deltaY: z.number().optional().describe("scroll 纵向滚轮量，正=下"),
-  button: z.enum(["left", "right", "middle"]).optional().describe("clickAt 的鼠标键，默认 left"),
-  index: z.number().int().nonnegative().optional().describe("tab switch/close 的目标页下标（tab list 里给的）"),
-  ms: z.number().int().positive().optional().describe("waitFor 的超时上限；wait 时为等待时长"),
-  maxChars: z
-    .number()
-    .int()
-    .positive()
-    .optional()
-    .describe("observe 输出上限字符（默认 120000）；超出截断并提示用 selector 缩小范围"),
-  diagnostics: z.boolean().optional().describe("observe 附最近 12 条页面、控制台和网络错误"),
-  incremental: z
-    .boolean()
-    .optional()
-    .describe("observe 仅返回同页同范围差异（+ 行可操作，空 diff 无变化），否则完整快照"),
-  expr: z.string().optional(),
-  mode: z
-    .enum(["selector", "loadState", "url"])
-    .optional()
-    .describe("waitFor 模式：selector 需 selector 字段，loadState 需 value（networkidle 等），url 需 url（支持 glob）"),
-  tabMode: z.enum(["list", "new", "switch", "close"]).optional().describe("tab 动作的模式"),
+  x: z.number().optional().describe("clickAt/scroll/drag 用视口 CSS 像素 x,y，左上为原点"),
+  y: z.number().optional(),
+  x2: z.number().optional().describe("drag 终点 x2,y2"),
+  y2: z.number().optional(),
+  steps: z.number().int().positive().optional().describe("drag 插值步数，默认 12"),
+  deltaX: z.number().optional().describe("scroll 正值向右"),
+  deltaY: z.number().optional().describe("scroll 正值向下"),
+  button: z.enum(["left", "right", "middle"]).optional().describe("clickAt 默认 left"),
+  index: z.number().int().nonnegative().optional().describe("tab switch/close 用 list 返回的下标"),
+  ms: z.number().int().positive().optional().describe("wait 时长或 waitFor/hover 超时"),
+  maxChars: z.number().int().positive().optional().describe("observe 字符上限，默认 120000"),
+  diagnostics: z.boolean().optional().describe("observe 附最近 12 条页面、控制台、网络错误"),
+  incremental: z.boolean().optional().describe("observe 同页同范围差异，+ 行可操作，空表示无变化，否则回全量"),
+  expr: z.string().optional().describe("eval 的 JavaScript 表达式"),
+  mode: z.enum(["selector", "loadState", "url"]).optional().describe("waitFor 分别传 selector、value 或 url（支持 glob）"),
+  tabMode: z.enum(["list", "new", "switch", "close"]).optional(),
   waitUntil: z.enum(["load", "domcontentloaded", "networkidle", "commit"]).optional(),
 })
 
@@ -336,16 +317,11 @@ const MAX_TABS = 10
 
 server.tool(
   "webqa_interact",
+  "Control a browser across calls. Start with goto or newpage. Use observe after navigation and major DOM changes to refresh refs.",
   {
-    steps: z
-      .array(stepSchema)
-      .min(1)
-      .describe(
-        "有序步骤，页面跨调用保留，首次请先 goto 或 newpage。纪律：先 observe 拿文本快照（便宜、带 [ref=eN]），" +
-          "click/fill 用 aria-ref=eN 定位；动作后用 waitFor 或再 observe 验证效果，别只看 URL；" +
-          "只有需要视觉判断（布局/样式/图表）才 screenshot。canvas、终端等自绘控件在 aria 里不可见，" +
-          "用 clickAt 坐标点（坐标从截图上量，1 截图像素=1 CSS 像素）。大 DOM 变更后 ref 失效，重新 observe",
-      ),
+    steps: z.array(stepSchema).min(1).describe(
+      "按序执行。先 observe 取 [ref=eN]，用 aria-ref=eN 操作，再用 waitFor 或 observe 验证。看布局或画布时 screenshot，自绘控件用视口截图坐标 clickAt。"
+    ),
   },
   async ({ steps }, extra) => serialize(() => runSteps(steps, extra)),
 )

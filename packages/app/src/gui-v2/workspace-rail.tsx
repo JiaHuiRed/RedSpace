@@ -15,7 +15,9 @@ import type { DesktopLifecycle } from "./desktop-lifecycle"
 import { MusicIcon, musicLabels } from "./music-panel"
 import { createV2Tooltip } from "./v2-tooltip"
 import { WorkspacePetContext } from "./workspace-pet"
+import { CompanionAvatar } from "./companion-actions"
 import { WorkspaceSettings } from "./workspace-settings"
+import { assistantWorkspace } from "./workspace-settings-profile"
 import type { SettingsServersProps } from "./workspace-settings-servers"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
 import { projectT } from "./project-panel.strings"
@@ -40,6 +42,8 @@ type RailProps = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUp
   workspaceHistory?: WorkspaceHistory
   places: Readonly<Record<ProductMode, string>>
   items: WorkspaceEntry[]
+  projects?: WorkspaceEntry[]
+  daily?: boolean
   owner?: WorkspaceEntry
   sessionID?: string
   client?: OpencodeClient
@@ -261,7 +265,8 @@ function RailBody(props: RailProps) {
   let aside!: HTMLElement
   let toggle!: HTMLButtonElement
   let historyHeading: HTMLHeadingElement | undefined
-  const narrow = () => window.matchMedia("(max-width: 820px)").matches
+  const drawer = window.matchMedia("(max-width: 820px)")
+  const narrow = () => drawer.matches
   const canStart = () =>
     props.owner && (props.mode === "chat" || (props.owner.id !== "global" && props.owner.directory !== "/"))
   const close = () => {
@@ -284,9 +289,15 @@ function RailBody(props: RailProps) {
     const leave = (event: FocusEvent) => {
       if (narrow() && event.target instanceof Node && !aside.contains(event.target)) close()
     }
+    // When the persistent rail becomes a drawer, keep the current reader in front.
+    const onWidthChange = (event: MediaQueryListEvent) => {
+      if (event.matches) close()
+    }
+    drawer.addEventListener("change", onWidthChange)
     document.addEventListener("keydown", escape)
     document.addEventListener("focusin", leave)
     onCleanup(() => {
+      drawer.removeEventListener("change", onWidthChange)
       document.removeEventListener("keydown", escape)
       document.removeEventListener("focusin", leave)
     })
@@ -294,6 +305,23 @@ function RailBody(props: RailProps) {
   const preserveEditor = (event: PointerEvent) => {
     if (event.button === 0 && document.activeElement instanceof HTMLTextAreaElement) event.preventDefault()
   }
+  const ProjectLinks = () => (
+    <section class="gui-v2-rail-section">
+      <div class="gui-v2-rail-section-head">
+        <h2>{t(props.daily ? "catalog.workbench" : "catalog.projects")}</h2>
+        <a href="#code" data-mode={props.daily ? "code" : undefined}>{t("rail.all")}</a>
+      </div>
+      <For each={recentWorkspaceEntries(props.projects?.filter((project) => project.id !== "global") ?? [], history.ids())}>
+        {(item) => (
+          <div class="gui-v2-rail-owner-line">
+            <a class="gui-v2-rail-owner" href={workspaceHref("code", item.id)} data-v2-tooltip={item.directory}>
+              <Icon name="folder" /><span><b>{item.title}</b><Show when={!props.daily}><small>{item.detail}</small></Show></span>
+            </a>
+          </div>
+        )}
+      </For>
+    </section>
+  )
   const ToolControls = () => {
     // 折叠侧栏只剩图标，用 V2 气泡承接原 title；展开时标签就在按钮里，不再重复。
     const tip = (label: () => string) =>
@@ -311,7 +339,7 @@ function RailBody(props: RailProps) {
           data-action="rail-terminal"
           aria-label={t("rail.terminal")}
           aria-pressed={!!props.terminalOpen}
-          aria-keyshortcuts={props.mode === "code" ? shortcutAria(workspaceBinding(terminalShortcut)) : undefined}
+          aria-keyshortcuts={shortcutAria(workspaceBinding(terminalShortcut))}
           {...terminalTip.trigger}
           onClick={() => {
             if (narrow() && props.expanded) close()
@@ -407,6 +435,7 @@ function RailBody(props: RailProps) {
   })
   const projectTip = hiddenTip(() => projectT("panel.title"))
   const newTip = hiddenTip(() => t("sessions.new"))
+  const home = () => props.daily && props.expanded && props.owner
   return (
     <>
       <aside
@@ -454,42 +483,59 @@ function RailBody(props: RailProps) {
         </button>
         {toggleTip.tooltip()}
         <nav class="gui-v2-rail-actions" aria-label={t("rail.label")}>
-          <For each={["code", "chat"] as const}>
-            {(mode) => {
-              const modeTip = hiddenTip(() => t(mode === "code" ? "catalog.workbench" : "catalog.people"))
-              return (
-                <>
-                  <a
-                    class="gui-v2-rail-control"
-                    href={props.mode === mode ? workspaceHref(mode) : props.places[mode]}
-                    data-mode={mode}
-                    aria-label={`${t(mode === "code" ? "catalog.workbench" : "catalog.people")} (${t(mode === "code" ? "mode.code" : "mode.chat")})`}
-                    {...modeTip.trigger}
-                    aria-current={mode === props.mode ? "page" : undefined}
-                  >
-                    <Icon name={mode === "code" ? "console" : "speech-bubble"} />
-                    <span class="gui-v2-rail-label">{t(mode === "code" ? "catalog.workbench" : "catalog.people")}</span>
-                  </a>
-                  {modeTip.tooltip()}
-                </>
-              )
-            }}
-          </For>
-          <Show when={props.mode === "chat" && props.expanded && !choosing()}>
-            <button
-              type="button"
-              class="gui-v2-rail-control"
-              data-action="rail-recent"
-              aria-label={t("sessions.recent")}
-              aria-controls="gui-v2-rail-history"
-              onClick={() => {
-                historyHeading?.focus({ preventScroll: true })
-                historyHeading?.scrollIntoView({ block: "nearest" })
+          <a class="gui-v2-rail-control" href="#home" data-action="rail-home" aria-current={props.daily ? "page" : undefined}
+            aria-label={t("nav.home")} data-v2-tooltip={t("nav.home")}>
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"
+              stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.8 8.3 10 2.5l7.2 5.8v8.5H12v-5.5H8v5.5H2.8z" />
+            </svg>
+            <span class="gui-v2-rail-label">{t("nav.home")}</span>
+          </a>
+          <Show when={!home()}>
+            <For each={["code", "chat"] as const}>
+              {(mode) => {
+                const modeTip = hiddenTip(() => t(mode === "code" ? "catalog.workbench" : "catalog.people"))
+                return (
+                  <>
+                    <a
+                      class="gui-v2-rail-control"
+                      href={props.mode === mode ? workspaceHref(mode) : props.places[mode]}
+                      data-mode={mode}
+                      aria-label={`${t(mode === "code" ? "catalog.workbench" : "catalog.people")} (${t(mode === "code" ? "mode.code" : "mode.chat")})`}
+                      {...modeTip.trigger}
+                      aria-current={!props.daily && mode === props.mode ? "page" : undefined}
+                    >
+                      <Icon name={mode === "code" ? "console" : "speech-bubble"} />
+                      <span class="gui-v2-rail-label">{t(mode === "code" ? "catalog.workbench" : "catalog.people")}</span>
+                    </a>
+                    {modeTip.tooltip()}
+                  </>
+                )
               }}
-            >
-              <Icon name="bullet-list" />
-              <span class="gui-v2-rail-label">{t("sessions.recent")}</span>
-            </button>
+            </For>
+            <Show when={props.mode === "chat" && props.expanded && !choosing()}>
+              <button
+                type="button"
+                class="gui-v2-rail-control"
+                data-action="rail-recent"
+                aria-label={t("sessions.recent")}
+                aria-controls="gui-v2-rail-history"
+                onClick={() => {
+                  historyHeading?.focus({ preventScroll: true })
+                  historyHeading?.scrollIntoView({ block: "nearest" })
+                }}
+              >
+                <Icon name="bullet-list" />
+                <span class="gui-v2-rail-label">{t("sessions.recent")}</span>
+              </button>
+            </Show>
+          </Show>
+          <Show when={home()}>
+            {(owner) => (
+              <a class="gui-v2-rail-control" data-action="rail-recent" href={workspaceHref("chat", owner().id)}>
+                <Icon name="bullet-list" /><span class="gui-v2-rail-label">{t("sessions.recent")}</span>
+              </a>
+            )}
           </Show>
         </nav>
         <div class="gui-v2-rail-actions gui-v2-rail-new-group" role="group" aria-label={t("rail.actions")}>
@@ -511,40 +557,64 @@ function RailBody(props: RailProps) {
             </button>
           </Show>
           {projectTip.tooltip()}
-          <button
-            type="button"
-            class="gui-v2-rail-control"
-            data-action="rail-new"
-            aria-label={t("sessions.new")}
-            {...newTip.trigger}
-            onClick={() => {
-              if (
-                props.owner &&
-                isNewSessionRoute(props.sessionID) &&
-                (canStart() || props.sessionID?.startsWith("new:"))
-              ) {
+          <Show when={!props.daily}>
+            <button
+              type="button"
+              class="gui-v2-rail-control"
+              data-action="rail-new"
+              aria-label={t("sessions.new")}
+              {...newTip.trigger}
+              onClick={() => {
+                if (
+                  props.owner &&
+                  isNewSessionRoute(props.sessionID) &&
+                  (canStart() || props.sessionID?.startsWith("new:"))
+                ) {
+                  if (narrow() && props.expanded) close()
+                  return
+                }
+                if (!canStart()) return expand(true)
+                setChoosing(false)
                 if (narrow() && props.expanded) close()
-                return
-              }
-              if (!canStart()) return expand(true)
-              setChoosing(false)
-              if (narrow() && props.expanded) close()
-              location.hash = workspaceHref(props.mode, props.owner!.id, "new")
-            }}
-          >
-            <Icon name="new-session" />
-            <span class="gui-v2-rail-label">{t("sessions.new")}</span>
-          </button>
-          {newTip.tooltip()}
+                location.hash = workspaceHref(props.mode, props.owner!.id, "new")
+              }}
+            >
+              <Icon name="new-session" />
+              <span class="gui-v2-rail-label">{t("sessions.new")}</span>
+            </button>
+            {newTip.tooltip()}
+          </Show>
         </div>
         <div class="gui-v2-rail-details" id="gui-v2-rail-details" hidden={!props.expanded}>
-          <Show when={props.expanded}>
+          <Show when={home()}>
+            {(owner) => (
+              <>
+                <section class="gui-v2-rail-section">
+                  <div class="gui-v2-rail-section-head">
+                    <h2>{t("catalog.companions")}</h2>
+                    <a href="#chat" data-mode="chat">{t("catalog.people")}</a>
+                  </div>
+                  <a class="gui-v2-rail-owner daily-contact" href="#home" data-rail-owner={owner().id}>
+                    <CompanionAvatar client={props.client} companionID={owner().id} soulID={owner().detail} name={owner().title} />
+                    <b>{owner().title}</b>
+                  </a>
+                </section>
+                <ProjectLinks />
+                <details class="daily-tools">
+                  <summary>{t("rail.tools")}</summary>
+                  <ToolControls />
+                </details>
+              </>
+            )}
+          </Show>
+          <Show when={props.expanded && !home()}>
             <Show when={!choosing()}>
               <section class="gui-v2-rail-tools gui-v2-rail-section" aria-labelledby="gui-v2-rail-tools-title">
                 <h2 id="gui-v2-rail-tools-title">{t("rail.tools")}</h2>
                 <ToolControls />
               </section>
               <Show when={props.mode === "chat"}>
+              <ProjectLinks />
               <div class="gui-v2-rail-section" id="gui-v2-rail-history">
                 <h2 tabindex="-1" ref={historyHeading}>
                   {props.owner?.title || t("sessions.recent")}
@@ -638,6 +708,7 @@ function RailBody(props: RailProps) {
           directory={props.directory}
           appVersion={props.appVersion}
           servers={props.servers}
+          workspace={props.mode === "code" && props.directory ? assistantWorkspace(props.serverKey, props.directory) : undefined}
           localCode={props.mode === "code" && (props.serverKey === "desktop:local" || props.serverKey === "sidecar")}
           sessionID={props.sessionID}
           mobileGateway={props.mobileGateway}

@@ -13,7 +13,7 @@
 - **准入**：仅任务的直接父会话可发（`session.parentID === ctx.sessionID`）；目标必须是 `running` 的 background task；文本非空白且 ≤16,384 UTF-8 bytes；与 `wait`/`timeout_ms`/`cancel` 互斥。
 - **投递**：复用既有 `TaskPromptOps.prompt(delivery: "steer")` 通道，继承目标最后一轮的 agent/model/variant，消息落库后由下一 step 的 reminder 注入消费；父会话取消或任务收尾时投递 fiber 随任务实例 scope 中断。
 - **控制通道**：`task.ts` 的 `runSteerableTask` 包裹任务运行体——执行期在进程内 Map 注册 `{parentSessionID, send}`（`EffectBridge.fork` 捕获任务实例的 InstanceRef/隔离边界），收尾先关准入再 `Fiber.join` 等待已接受的投递，复用既有收尾重试，收尾竞态不丢回执；任务结束/取消即摘除，不新增常驻状态。
-- **回执**：以持久化消息的 `delivery` 为准（`queued`=已保存待下一 step、`delivered`=已随请求发出），输出 `task_id`/`message_id`/`delivery` 三行；轮询语义不变。投递 fiber 失败或任务在消费前结束则显式报错，不把排队谎报为已消费。
+- **回执**：以持久化消息的 `delivery` 为准（`queued`=已保存待下一 step、`delivered`=已随请求发出），输出 `task_id`/`message_id`/`delivery` 三行；轮询语义不变。投递 fiber 失败或任务在消费前结束时返回明确错误状态，回执状态严格对应实际消费阶段。
 
 ## 备选与否决理由
 

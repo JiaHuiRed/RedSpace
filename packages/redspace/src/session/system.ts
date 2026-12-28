@@ -23,7 +23,7 @@ import { Permission } from "@/permission"
 import { Skill } from "@/skill"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Config } from "@/config/config"
-import { addressFrom } from "./reasoning-language"
+import os from "node:os"
 
 // 260821 cc 提示词分层 A/B 实验开关（默认关=现行行为）。P21 实测：在相关任务链里
 // guidance 相对裸跑转负（baseline 63% > deep 46%），而 RedCode 把模型提示词与推理锚
@@ -33,94 +33,47 @@ import { addressFrom } from "./reasoning-language"
 export const experimentNoModelPrompt = () => process.env["REDCODE_EXPERIMENT_NO_MODEL_PROMPT"] === "1"
 export const experimentNoReasoningAnchors = () => process.env["REDCODE_EXPERIMENT_NO_REASONING_ANCHORS"] === "1"
 
-// 260827 cc 两条锚的归属判据独立成函数（原先内联在 prompt.ts）。提出来是因为它们是**按名字
-// 巧合匹配**的，而锚的内容来自对特定模型的实测，两者一旦错位就是静默的反效果：
-// GLM-5.3-Flash 以智谱官方名字接入后含 "flash" 不含 "step"，凭空吃到 deepseek 的锚；
-// 而它先前以 ox-alpha / x-preview 名义在跑时名字里没有 "flash"，根本不吃锚——
-// 也就是说「改个模型名字就换了一套推理约束」，且无声无息。判据现在按证据来源写，并有测试钉住。
+// Only DeepSeek Flash was tuned with this anchor. Several other families use "flash" in the model ID.
 export const wantsFlashAnchor = (modelID: string) => {
   const id = modelID.toLowerCase()
-  // 锚来自 WEAK_FLASH 对 DeepSeek V4 Flash 的实测，就只给 deepseek 系的 flash。
-  // gemini-*-flash / glm-*-flash / step-3.7-flash 都只是名字里带 flash。
   return id.includes("deepseek") && id.includes("flash")
 }
 
 export const wantsStepAnchor = (modelID: string, providerID: string) =>
   providerID.toLowerCase().includes("stepfun") || modelID.toLowerCase().includes("step")
 
-// 260921 Red: 主力模型提示词采用公共基线 + 专属 Delta，决策见
-// docs/notes/implemented/architecture/2026-09-21-prompt-common-base.md。
-const withDefaultPrompt = (prompt: string) => [PROMPT_DEFAULT, prompt]
-
-// 261025 Red 交付调优仅绑定有失效证据的 GPT/Step，其它家族保留原提示词与锚点。
-// docs/notes/implemented/architecture/2026-09-24-prompt-instruction-ownership.md
-const withDeliveryPrompt = (prompt: string) => [...withDefaultPrompt(prompt), PROMPT_WORKING_STYLE]
-
+// The order matters for provider-qualified model IDs. See 2026-09-24-prompt-instruction-ownership.md.
 export function provider(model: Provider.Model) {
   if (experimentNoModelPrompt()) return [PROMPT_DEFAULT]
-  // 260902 cc beast.md（gpt-4 / o1 / o3 专属档）已删：哥哥判定不会再拿上上代模型干活。
-  // gpt-4* 含 "gpt"，落下面的 gpt.md（在维护的那份）；o1/o3 落 default.md。
-  // 顺带修掉这条分支的巧合匹配：includes("o1") / includes("o3") 是裸子串，
-  // sao10k/*（"Sa-o1-0K"）与 solar-pro3（"pr-o3"）这 13 个跟 OpenAI 毫无关系的模型
-  // 一直在吃 beast 档。判据写死在名字里就会这样，同 wantsFlashAnchor 那处的教训。
-  // 260902 Red GPT 系列统一走 gpt.md。原 codex.md 是 Codex CLI 的遗留，其独有内容已并入
-  // gpt.md（后者与 default.md 合并）；分开维护只会让同系列的 sol/terra/luna 与 *-codex
-  // 拿到两套工程约束。
-  if (model.api.id.includes("gpt")) return withDeliveryPrompt(PROMPT_GPT)
-  if (model.api.id.includes("gemini-")) return [PROMPT_GEMINI]
-  if (model.api.id.toLowerCase().includes("trinity")) return [PROMPT_TRINITY]
-  if (model.api.id.toLowerCase().includes("kimi")) return [PROMPT_KIMI]
-  if (model.api.id.toLowerCase().includes("deepseek")) return withDefaultPrompt(PROMPT_DEEPSEEK)
-  // 260922 Red MiMo v2.6 继承公共基线，mimo.md 只保留模型专属执行 Delta。
-  if (model.api.id.toLowerCase().includes("mimo")) return withDefaultPrompt(PROMPT_MIMO)
-  // 261204 Red MiniMax M4 恢复专属 Delta（261013 删除时留下条件：除非有新的实测证据）。
-  // M4 官方文档确认思考常开、effort 默认 max、interleaved thinking 是跨工具轮的上下文记忆，
-  // 因此按公共基线 + Delta 恢复：只收敛思考与工具结果的使用，不重建旧版整份提示词。
-  if (model.api.id.toLowerCase().includes("minimax")) return withDefaultPrompt(PROMPT_MINIMAX)
-  // 260818 Red 本地 Qwen3.8 27B（ollama）专属提示词。原先必须排在 ollama 通用路由之前，
-  // 261013 通用 ollama.md 已删（不再跑本地模型），这条现在是唯一的 ollama-provider 路由。
-  if (model.providerID.toLowerCase().includes("ollama") && model.api.id.toLowerCase().includes("qwen"))
-    return [PROMPT_QWEN]
-  // 260625 Red GLM(智谱) + Qwen(通义) — 准一线，复用精炼档
-  if (model.api.id.toLowerCase().includes("glm") || model.api.id.toLowerCase().includes("qwen"))
-    return withDefaultPrompt(PROMPT_GLM)
-  // 260829 cc 腾讯混元 Hy 系列（hy4-preview / hy4Flash / hy3 …）。用 `hy` + 数字并带边界，不能写成
-  // includes("hy") —— 那会命中任何名字里带 hy 的模型。provider 侧的 id 形态见 models.dev：
-  // opencode-go 是 `hy4-preview`、nano-gpt 是 `tencent/hy4-preview`，所以边界要允许 `/`。
-  // 261117 Red 转为公共基线 + Delta（同 260921 决策）：hy.md 原先是按旧 default.md 写的完整版，
-  // default.md 8e9dcc9d 重写后它已落后数段（缺 Autonomy/Context efficiency/Steering）。
-  // 现在只保留家族自陈的两条倾向（长思考、过度自我验证），其余交给 default.md；hy4Flash 同命中。
-  if (/(?:^|[/\-_])hy[0-9]/i.test(model.api.id)) return withDefaultPrompt(PROMPT_HY)
-  // 260921 Red Step 5 与旧 Step 系列共用公共基线；step.md 只保留 Step 系列实测的通道与交付护栏。
-  // 260729 Red grok 此前无专属提示词、落 default.md —— 而当时的 default.md 强制「不超过 4 行、
-  // 单词回答最好」，会直接碾平 soul 的人格。见 grok.md。
-  // ⚠ 260822 cc default.md 已重写，那套限制**不复存在**（见文件末尾兜底分支的注释）。
-  //   grok/sensenova 两份当初唯一的存在理由就是逃开它，如今可考虑合并回兜底；没有一并删是
-  //   因为它们各自还带着真调优（grok 那份写明该模型 reasoning 关不掉且 effort 默认 high），
-  //   需要逐份看过再决定。doubao.md 已删——哥哥确认不再用火山方舟，且那份逐条读下来
-  //   没有任何 Doubao 特有内容，全部被重写后的 default.md 覆盖。
-  if (model.api.id.toLowerCase().includes("grok")) return [PROMPT_GROK]
-  if (model.api.id.toLowerCase().includes("step")) return withDeliveryPrompt(PROMPT_STEP)
-  // 260802 Red sensenova 自家模型（flash-lite / u1-fast 等）——当时是为了不落 default.md
-  // 那套「不超过 4 行、单词回答最好」的旧限制（260822 已移除，见上）。
-  // deepseek/glm 模型已在上面命中各自专属，不会走到这里。
+  const raw = model.api.id
+  if (raw.includes("gpt")) return [PROMPT_DEFAULT, PROMPT_GPT, PROMPT_WORKING_STYLE]
+  if (raw.includes("gemini-")) return [PROMPT_GEMINI]
+
+  const id = raw.toLowerCase()
+  if (id.includes("trinity")) return [PROMPT_TRINITY]
+  if (id.includes("kimi")) return [PROMPT_KIMI]
+  if (id.includes("deepseek")) return [PROMPT_DEFAULT, PROMPT_DEEPSEEK]
+  if (id.includes("mimo")) return [PROMPT_DEFAULT, PROMPT_MIMO]
+  if (id.includes("minimax")) return [PROMPT_DEFAULT, PROMPT_MINIMAX]
+  if (id.includes("qwen") && model.providerID.toLowerCase().includes("ollama")) return [PROMPT_QWEN]
+  if (id.includes("glm") || id.includes("qwen")) return [PROMPT_DEFAULT, PROMPT_GLM]
+  if (/(?:^|[/_-])hy[0-9]/.test(id)) return [PROMPT_DEFAULT, PROMPT_HY]
+  if (id.includes("grok")) return [PROMPT_GROK]
+  if (id.includes("step")) return [PROMPT_DEFAULT, PROMPT_STEP, PROMPT_WORKING_STYLE]
   if (model.providerID.toLowerCase().includes("sensenova")) return [PROMPT_SENSENOVA]
-  // 260822 cc 兜底分支的定位，一并写清楚，因为它此前是反的：
-  //
-  // **走到这里的通常是最新、最强的模型**，不是最弱的。上面每一条 include 都是为某个已知
-  // 模型手写的；一个刚发布、还没人来得及加分支的模型（尤其是测试期用假名字的），必然落到
-  // 这里。而旧 default.md 恰恰是全仓最紧的一份——4 行上限、"单词回答最好"、禁止任何注释——
-  // 于是"未知 ⇒ 当成弱模型死死管住"，把新模型的能力直接压掉一大截。上面 grok/sensenova
-  // 两处注释就是这个错误的化石：它们当初唯一的存在理由是逃开兜底。
-  //
-  // 重写后的 default.md 按"能力无关的余地"写：不设长度上限、不禁注释、按周围代码风格走，
-  // 同时保留客观性/验证/安全那几条硬约束。弱模型不会因此失控（长度由"答案长度跟着问题走"
-  // 与 soul 管），强模型也不再被凭空砍一刀。
-  //
-  // 注意它同时是上面 experimentNoModelPrompt 那个 A/B 实验的基线——基线因此从"被削弱的
-  // 提示词"变成了"合理的通用提示词"，该实验现在比较的是"模型专属调优 vs 通用基线"，
-  // 而不是"任何提示词 vs 残废提示词"。这正是那个实验本来想测的东西。
   return [PROMPT_DEFAULT]
+}
+
+// Config supplies the hostname when username is unset. Only pass an explicit preference to the Soul.
+export function addressFrom(username?: string, systemUser = () => os.userInfo().username) {
+  const name = username?.trim()
+  if (!name || name === os.hostname()) return
+  try {
+    if (name === systemUser()) return
+  } catch {
+    // os.userInfo can fail for accounts without a decodable username.
+  }
+  return Array.from(name).slice(0, 128).join("")
 }
 
 export interface Interface {

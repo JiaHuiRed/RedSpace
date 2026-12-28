@@ -9,6 +9,8 @@ type Details = { text?: string[]; attachments?: string[] }
 
 const zh = guiV2Locale === "zh"
 const changes = ["baseline", "unchanged", "append", "rewind", "rewrite"]
+const compared = ["baseline", "unchanged", "changed"]
+const optionalComparison = [...compared, "unknown"]
 const label = (value: string | undefined, allowed: string[]) => value && allowed.includes(value) ? value : undefined
 const count = (value?: number) => Number.isFinite(value) ? value : undefined
 
@@ -18,14 +20,32 @@ export function diagnosticPreview(source: Available, scope: Scope, details?: Det
   const subset = scope === "selected" ? source.rows.filter((row) => row.id === source.selected).slice(0, 1)
     : scope === "recent" ? source.rows.slice(0, 20) : source.rows
   const models = new Map<string, string>()
+  const requests = new Map<string, number>()
+  if (source.source === "requests") subset.forEach((row, index) => requests.set(row.id, index))
   const rows = subset.map((row) => {
     const key = JSON.stringify([row.providerID, row.modelID])
     if (!models.has(key)) models.set(key, "model-" + (models.size + 1))
     const d = row.diagnostics
     const a = d?.assembly
+    const capture = d?.capture?.status === "captured" ? d.capture : undefined
+    const route = capture?.route
+    const index = capture?.previousRequestID ? requests.get(capture.previousRequestID) : undefined
+    const previous = index === undefined ? undefined : subset[index]
+    const runtime = label(d?.runtime, ["native", "ai-sdk"])
     return {
       model: models.get(key),
-      runtime: label(d?.runtime, ["native", "ai-sdk"]),
+      runtime,
+      previousRow: index !== undefined && previous && previous !== row && previous.sessionID === row.sessionID &&
+        previous.modelID === row.modelID && previous.providerID === row.providerID &&
+        runtime && previous.diagnostics?.runtime === runtime ? index + 1 : undefined,
+      attempt: label(d?.attempt, ["initial", "session-retry", "transport-retry", "continuation", "unknown"]),
+      httpStatus: count(d?.httpStatus),
+      endpoint: label(route?.endpoint, compared),
+      sessionHeaders: label(route?.sessionHeaders, optionalComparison),
+      opencodeSession: label(route?.opencodeSession, ["matched", "different", "missing", "unknown"]),
+      parameters: label(capture?.parameters, changes),
+      affinity: label(capture?.affinity, optionalComparison),
+      historyBytesDelta: count(capture?.history.bytesDelta),
       outcome: label(row.outcome, ["booked", "estimated", "completed", "failed", "cancelled", "unknown"]),
       durationMs: count(row.durationMs), firstEventMs: count(row.firstEventMs),
       headersMs: count(d?.responseHeadersMs), firstContentMs: count(d?.firstContentMs),

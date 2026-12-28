@@ -1077,6 +1077,8 @@ export type FlightRecorderDiagnostics = {
   responseHeadersMs?: number
   firstContentMs?: number
   runtime: "ai-sdk" | "native"
+  attempt?: "initial" | "session-retry" | "transport-retry" | "continuation" | "unknown"
+  httpStatus?: number
   capture?:
     | {
         status: "captured"
@@ -1109,6 +1111,11 @@ export type FlightRecorderDiagnostics = {
         wire: "baseline" | "unchanged" | "changed"
         serialized: "baseline" | "unchanged" | "changed"
         affinity: "baseline" | "unchanged" | "changed" | "unknown"
+        route?: {
+          endpoint: "baseline" | "unchanged" | "changed"
+          sessionHeaders: "baseline" | "unchanged" | "changed" | "unknown"
+          opencodeSession?: "matched" | "different" | "missing" | "unknown"
+        }
         compacted?: true
         compression?: {
           receipts: number

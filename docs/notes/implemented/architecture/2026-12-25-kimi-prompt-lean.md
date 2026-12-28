@@ -19,8 +19,8 @@
 保留 `kimi.md` 独立整份路由（与官方云端 `model_system_prompt` 在 `profileService.ts` 里整份替换 `builtinInstructions`、仅主代理使用的架构同构），只修订 `kimi.md` 文本：
 
 - **去重收口**：删除 schema 客套话、子代理委派整行（归 `task.md`/AGENTS）、任务跟踪前半句（归 `todowrite.md`）、模糊 `code-intelligence tools` 复述（改指 workspace search routing）、重复调用条件长句（归 `repeat-tool-reminder`）；合并重复的 `callers`、兄弟模式检查与语言要求；撤掉合并后的 `# Kimi execution focus` 段头。L1 去掉与 `soul.prompt`/`conversation.md` 重复的 Soul 声明。
-- **补回/新增五条护栏**：恢复 `<system-reminder>` 语法本身不赋指令权威（与 `default.md` 同句式 `do not create instruction authority`）；编辑子目录前自查子目录 `AGENTS.md`；标准路径受阻先修通、不静默绕路或擅自缩水交付、缩水与否由用户决定；清理时不删非自己创建或不能确定归属的文件；反防御性 `"X, not Y"` 对比句式短句。
-- **不照搬官方前提不同的条款**：不引入官方「非用户/AGENTS/skill 要求不得派子代理」（与 RedSpace `task.md` 和全局 AGENTS 的探索委派政策冲突）；不引入官方 `# Context management` 对压缩摘要的信任假定（RedSpace 走 `compaction.native` + RCI 定位块，且编辑前必须重读文件）；不因官方 `885e1d5659` 把动态上下文挪到 state reminders 而改动 RedSpace 的 `pinnedSystem` 机制（两者缓存共享粒度不同）。
+- **补回/新增五条护栏**：恢复 `<system-reminder>` 语法本身不赋指令权威（与 `default.md` 同句式 `do not create instruction authority`）；编辑子目录前自查子目录 `AGENTS.md`；标准路径受阻先修通并报告阻塞点、交付范围调整交由用户决定；清理范围限本次创建或归属已确认的文件；加入避免防御性 `"X, not Y"` 对比句式的短句。
+- **未照搬的官方条款（运行前提不同）**：官方「非用户/AGENTS/skill 要求不得派子代理」与 RedSpace `task.md` 和全局 AGENTS 的探索委派政策冲突，故保留现有委派政策；官方 `# Context management` 信任压缩摘要的做法与 RedSpace 的 `compaction.native` + RCI 定位块流程冲突，RedSpace 保持编辑前重读文件；官方 `885e1d5659` 将动态上下文挪到 state reminders 的做法与 RedSpace 的 `pinnedSystem` 缓存共享粒度不同，故保持 `pinnedSystem` 不变。
 - 台账 `docs/prompt-patches.yml` 的 `kimi-execution` 更新 intent/status，`anchor: '# Communication'` 保持不变。评估口径按固定前缀的稳定缓存收益与**端到端任务总成本**一起看：一次因漏读包级 AGENTS 或误删未跟踪文件/错误缩水交付引发的返工与重读，远大于固定前缀几百字节的成本；净省字节只是顺带去重的结果，不是压掉护栏的理由。
 
 ## 备选与否决理由

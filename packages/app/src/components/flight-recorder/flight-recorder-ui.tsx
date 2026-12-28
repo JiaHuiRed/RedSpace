@@ -443,6 +443,8 @@ function RequestDiagnostics(props: {
   const fields = createMemo(() => {
     const data = props.data
     const fields: { label: string; value: JSX.Element }[] = [{ label: label("runtime"), value: data.runtime === "native" ? "Native" : "AI SDK" }]
+    if (data.attempt) fields.push({ label: label("attempt"), value: label(`attempt.${data.attempt}`) })
+    if (data.httpStatus !== undefined) fields.push({ label: label("httpStatus"), value: data.httpStatus })
     const assembly = data.assembly
     if (assembly) {
       const sections: string[] = []
@@ -480,6 +482,14 @@ function RequestDiagnostics(props: {
       if (capture.previousRequestID) {
         const rate = props.previous && flightRecorderCacheRatio(props.previous)
         fields.push({ label: label("previousRate"), value: rate === undefined ? "—" : format.percent(rate * 100) })
+      }
+      const route = capture.route
+      if (route) {
+        fields.push({ label: label("endpoint"), value: transition(route.endpoint) })
+        fields.push({ label: label("sessionHeaders"), value: transition(route.sessionHeaders) })
+        if (route.opencodeSession) {
+          fields.push({ label: label("opencodeSession"), value: label(`opencodeSession.${route.opencodeSession}`) })
+        }
       }
       for (const name of ["system", "tools", "history"] as const) {
         const section = capture[name]

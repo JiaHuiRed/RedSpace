@@ -18,7 +18,7 @@
 - `SessionStatus` 的 busy/retry 增加 `since`（状态段起点毫秒）。打点收在 `set()` 内部：同类型重写保留段起点（retry 每个 attempt 重写一次，段起点即重试循环开始），类型切换开新段，新段尊重调用方显式 `since`（生产写入方不传）。四个写入点（processor/prompt/run-state）零改动。
 - `task_status` 输出在运行态追加两类信息：retry 段带 `attempt N/10` 与原因；同一状态段超过 `experimental.childStall.warnMs`（默认 360000，范围 30s–1h）追加警告段，明写"长工具/长推理也会这样，疑似额度或限流卡死可 `cancel: true`"。等待中（wait=true）超时返回与主动轮询两条路都自然携带，不加定时器、不加新事件通道。
 - `BackgroundJob.cancelTree` 返回被取消的任务 id 列表；`task_status` 的 cancel 分支据此把遗留的 busy/retry 归位 idle，TUI spinner 随之停止。
-- 阈值进配置（`config/child-stall.ts`，与 reasoningStall/toolInputGuard 同惯例），不硬编码。
+- 阈值进配置（`config/child-stall.ts`，与 reasoningStall/toolInputGuard 同惯例），统一走配置入口读取。
 
 ## 备选与否决理由
 

@@ -10,7 +10,8 @@ function large(allowed = (id: string) => id !== "fake_disabled") {
       properties: { ["needle" + i]: { type: "string" } },
     })
   index.add("fake_disabled", "locate document hidden", { type: "object" })
-  index.add("fixed", "always visible", { type: "object" }, true)
+  index.modelTools = { fixed: true }
+  index.add("fixed", "always visible", { type: "object" })
   return index
 }
 
@@ -47,7 +48,9 @@ test("schema savings include only actually hidden definitions and preserve stabl
       ],
     },
   ] as unknown as MessageV2.WithParts[]
-  expect(large().select("a", messages, true).hidden.size).toBe(20)
+  const same = large()
+  expect(same.select("a", messages, true).hidden.size).toBe(22)
+  expect([...same.activated].sort()).toEqual(["fake_tool_23", "fake_tool_24"])
   expect(large().select("b", messages, true).hidden.size).toBe(22)
   const next = large((id) => id !== "fake_tool_24")
   next.select("a", messages, true)

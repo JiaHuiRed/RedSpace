@@ -28,6 +28,7 @@ import { SettingsService } from "./workspace-settings-service"
 import { settingsServiceT } from "./workspace-settings-service.strings"
 import { SettingsKeys } from "./workspace-settings-keys"
 import { SettingsCodePartners, SettingsSouls } from "./workspace-settings-souls"
+import { SettingsProfiles } from "./workspace-settings-profiles"
 import { SettingsFiles } from "./workspace-settings-files"
 import { setWorkspaceKeybinds, workspaceShortcuts } from "./workspace-shortcuts"
 import { findSettings, type SettingSearchEntry } from "./workspace-settings-search"
@@ -133,6 +134,7 @@ export function WorkspaceSettings(
     appVersion?: string
     // 服务器切换：列表、真实切换与健康检查由宿主提供；不传时该页只显示说明。
     servers?: SettingsServersProps
+    workspace?: string
     localCode?: boolean
     sessionID?: string
     mobileGateway?: MobileGatewayBridge
@@ -192,6 +194,7 @@ export function WorkspaceSettings(
                 client={props.client}
                 serverKey={props.serverKey}
                 directory={props.directory}
+                workspace={props.workspace}
                 servers={props.servers}
                 localCode={props.localCode}
                 sessionID={props.sessionID}
@@ -257,7 +260,7 @@ function SettingsBridge() {
 
   createEffect(() => {
     setWorkspaceProfile({
-      displayName: settings.userProfile.displayName(),
+      displayName: settings.userProfile.displayName().trim(),
       avatar: settings.userProfile.avatar(),
     })
   })
@@ -301,8 +304,6 @@ function SettingsBridge() {
     workspaceSettingsActions.playSound = (id) => {
       void playSoundById(id)
     }
-    workspaceSettingsActions.setDisplayName = (value) => settings.userProfile.setDisplayName(value.trim())
-    workspaceSettingsActions.setAvatar = (value) => settings.userProfile.setAvatar(value)
     workspaceSettingsActions.setSoulAvatar = (id, value) => {
       settings.personalization.setSoulAvatar(id, value)
       return true
@@ -318,13 +319,8 @@ function SettingsBridge() {
     workspaceSettingsActions.setChatBackground = (value) => settings.appearance.setChatBackground(value)
     workspaceSettingsActions.setHomeBackground = (value) => settings.appearance.setHomeBackground(value)
     workspaceSettingsActions.setWallpaperDim = (value) => settings.appearance.setWallpaperDim(value)
-    setWorkspaceAssistantResolver((id, soul) => {
-      if (!id && !soul?.id) {
-        return {
-          name: settings.assistantProfile.displayName() || "AI",
-          src: settings.assistantProfile.avatar() || undefined,
-        }
-      }
+    setWorkspaceAssistantResolver((id, soul, workspace) => {
+      if (!id && !soul?.id) return settings.assistantProfile.resolve(workspace)
       return resolveSoulAvatar(id ?? soul?.id, soul, settings.personalization.soulAvatar)
     })
   })
@@ -334,8 +330,6 @@ function SettingsBridge() {
     workspaceSettingsActions.soundFor = () => undefined
     workspaceSettingsActions.playSound = () => {}
     setWorkspaceAssistantResolver(undefined)
-    workspaceSettingsActions.setDisplayName = () => {}
-    workspaceSettingsActions.setAvatar = () => {}
     workspaceSettingsActions.setSoulAvatar = () => false
     workspaceSettingsActions.soulAvatar = () => ""
     workspaceSettingsActions.claimChatAvatar = () => {}
@@ -356,7 +350,7 @@ function RailSettingsFoot(props: { onOpen: () => void; railExpanded?: boolean })
     label: () => (props.railExpanded ? undefined : language.t("settings.title")),
     placement: "top",
   })
-  const initial = () => workspaceProfile.displayName().trim().slice(0, 1) || "U"
+  const initial = () => Array.from(workspaceProfile.displayName())[0] || "U"
   return (
     <div class="gui-v2-rail-foot">
       <button
@@ -411,6 +405,7 @@ function SettingsDialog(
     client?: OpencodeClient
     serverKey?: string
     directory?: string
+    workspace?: string
     servers?: SettingsServersProps
     localCode?: boolean
     sessionID?: string
@@ -449,8 +444,9 @@ function SettingsDialog(
       const pane = panes.find((entry) => entry.section === section)
       if (pane) panes.push({ section, title, pane: pane.title, aliases, row: true })
     }
-    row("general", language.t("settings.general.row.displayName.title"), "昵称 名字 name nickname")
-    row("general", language.t("settings.general.row.avatar.title"), "头像 avatar")
+    row("general", t("settings.profile.user"), "显示名称 昵称 名字 头像 display name nickname avatar")
+    row("general", t("settings.profile.assistant"), "助手 名字 头像 assistant nickname avatar RedCode")
+    if (props.workspace) row("general", t("settings.profile.workspace"), "工作区 搭档 名字 头像 workspace name avatar")
     if (pet) row("general", language.t("settings.general.row.petEnabled.title"), "赤 赤豆 桌宠 desktop pet token baby")
     row("general", language.t("settings.general.row.releaseNotes.title"), "新功能 发行说明 release notes")
     if (props.client) row("general", settingsCodeT("composer.title"), "输入提示 下一步 Tab 独立模型 suggestion")
@@ -680,6 +676,7 @@ function SettingsDialog(
                   desktop={!!props.checkDesktopUpdate}
                   client={props.client}
                   directory={props.directory}
+                  workspace={props.workspace}
                   serverKey={props.serverKey}
                 />
                 <Show when={props.checkDesktopUpdate}>
@@ -795,87 +792,14 @@ function DesktopUpdateSettings(props: DesktopUpdates) {
   )
 }
 
-function GeneralSection(props: { desktop: boolean; client?: OpencodeClient; directory?: string; serverKey?: string }) {
+function GeneralSection(props: { desktop: boolean; client?: OpencodeClient; directory?: string; workspace?: string; serverKey?: string }) {
   const language = useLanguage()
   const settings = useSettings()
   const pet = useContext(WorkspacePetContext)
   const { notifications } = settings
-  const [error, setError] = createSignal<string>()
-  let fileInput: HTMLInputElement | undefined
-  const readAvatar = (file: File | undefined) => {
-    if (!file) return
-    if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type)) {
-      setError(language.t("common.requestFailed"))
-      return
-    }
-    const reader = new FileReader()
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        workspaceSettingsActions.setAvatar(reader.result)
-        setError(undefined)
-      }
-    }
-    reader.onerror = () => setError(language.t("common.requestFailed"))
-    reader.readAsDataURL(file)
-  }
-  const name = () => workspaceProfile.displayName()
   return (
     <SettingsPanel title={language.t("settings.tab.general")} slot="settings-general">
-      <SettingsGroup scope="local">
-        <SettingsRow
-          label={language.t("settings.general.row.displayName.title")}
-          hint={language.t("settings.general.row.displayName.description")}
-        >
-          <input
-            class="gui-v2-settings-input"
-            type="text"
-            aria-label={language.t("settings.general.row.displayName.title")}
-            maxlength="32"
-            value={name()}
-            placeholder={language.t("settings.general.row.displayName.placeholder")}
-            spellcheck={false}
-            onInput={(event) => workspaceSettingsActions.setDisplayName(event.currentTarget.value)}
-          />
-        </SettingsRow>
-        <SettingsRow
-          label={language.t("settings.general.row.avatar.title")}
-          hint={language.t("settings.general.row.avatar.description")}
-        >
-          <div class="gui-v2-settings-avatar-row">
-            <span class="gui-v2-settings-avatar" aria-hidden="true">
-              <Show when={workspaceProfile.avatar()} fallback={name().slice(0, 1) || "U"}>
-                {(src) => <img src={src()} alt="" />}
-              </Show>
-            </span>
-            <button type="button" class="gui-v2-settings-button" onClick={() => fileInput?.click()}>
-              {language.t("settings.general.action.upload")}
-            </button>
-            <Show when={workspaceProfile.avatar()}>
-              <button type="button" class="gui-v2-settings-link" onClick={() => workspaceSettingsActions.setAvatar("")}>
-                {language.t("settings.general.action.remove")}
-              </button>
-            </Show>
-            <input
-              ref={fileInput}
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
-              hidden
-              aria-label={language.t("settings.general.action.upload")}
-              onChange={(event) => {
-                readAvatar(event.currentTarget.files?.[0])
-                event.currentTarget.value = ""
-              }}
-            />
-          </div>
-        </SettingsRow>
-      </SettingsGroup>
-      <Show when={error()}>
-        {(message) => (
-          <p class="gui-v2-settings-note" data-tone="warn" role="alert">
-            {message()}
-          </p>
-        )}
-      </Show>
+      <SettingsProfiles directory={props.directory} workspace={props.workspace} />
       <Show when={props.desktop}>
         <SettingsGroup scope="local">
           <SettingsRow label={t("desktop.notify.general")}>

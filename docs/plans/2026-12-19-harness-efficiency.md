@@ -190,7 +190,7 @@ RedSpace 的 64 个问题只计目标文件排序。固定 160 个源码文件�
 
 **提示词、技能与记忆**
 
-- [AgentEvals](https://github.com/langchain-ai/agentevals)　扩展已有评测，独立只读查询允许换序。必须“读后写、写后验”的路径检查相对顺序。拒绝后换工具绕开的行为作为独立失败，不把任意一种正确工具轨迹固化。
+- [AgentEvals](https://github.com/langchain-ai/agentevals)　扩展已有评测，独立只读查询允许换序。必须“读后写、写后验”的路径检查相对顺序。拒绝后换工具绕开的行为记为独立失败项；评测接受多条不同的正确工具轨迹。
 - [Anthropic skill-creator](https://github.com/anthropics/skills/blob/main/skills/skill-creator/SKILL.md)　借用有技能与无技能对照、触发边界和耗时统计。先测 diagnose、tdd-flow、ce-code-review、simplify、gui-regression 是否互相误触。
 - [GEPA](https://github.com/gepa-ai/gepa)　有失败样例后，离线生成少量提示词候选，比较任务通过率和输入开销。优先尝试删一句、移到工具说明、移到技能。不开自动改线上提示词的循环。
 - [Hermes Agent Curator](https://github.com/NousResearch/hermes-agent/blob/main/hermes_cli/curator.py)　借用可恢复归档、固定保护和预览。只给自动创建的技能生成整理建议，不自动改内置或用户手写技能。

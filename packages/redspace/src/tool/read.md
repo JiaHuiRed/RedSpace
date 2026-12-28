@@ -1,8 +1,4 @@
-Read a local file or directory by absolute path.
-
-- Default: 2000 lines. Continue with `offset` (1-based). Lines use `<line>: <content>` and truncate at 2000 characters. For lines 80–99, use `offset: 80, limit: 20`. The limit is a count. Use `expand: true` for folded unchanged lines. Follow the reported next offset if output is capped.
-- Directories list one entry per line, subdirectories end in `/`.
-- Use grep for specific text or long lines, glob for unknown paths.
-- Batch parallel reads and prefer larger windows to tiny slices.
-- Images and PDFs return as attachments. Use `pages` for `pdf:` references and large PDFs (up to 32 MiB). Other PDFs default to the first 10 pages when the count is known.
-- When present, `<snippets>` lists symbols detected in the returned lines. A partial read can cut off a function.
+Read an absolute file or directory path. Batch independent reads.
+- Lines are numbered from 1 and clipped at 2000 characters. For 80–99 use offset=80, limit=20. Follow the returned next offset. Use expand=true for folded unchanged lines. A <snippets> range may be partial.
+- Directories end in /. Use glob for unknown paths and grep for text.
+- Images and PDFs return as attachments. For pdf: references and large PDFs (up to 32 MiB) use pages. Known-length PDFs default to the first 10 pages.

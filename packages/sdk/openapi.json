@@ -19687,6 +19687,15 @@
             "type": "string",
             "enum": ["ai-sdk", "native"]
           },
+          "attempt": {
+            "type": "string",
+            "enum": ["initial", "session-retry", "transport-retry", "continuation", "unknown"]
+          },
+          "httpStatus": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
           "capture": {
             "anyOf": [
               {
@@ -19822,6 +19831,25 @@
                   "affinity": {
                     "type": "string",
                     "enum": ["baseline", "unchanged", "changed", "unknown"]
+                  },
+                  "route": {
+                    "type": "object",
+                    "properties": {
+                      "endpoint": {
+                        "type": "string",
+                        "enum": ["baseline", "unchanged", "changed"]
+                      },
+                      "sessionHeaders": {
+                        "type": "string",
+                        "enum": ["baseline", "unchanged", "changed", "unknown"]
+                      },
+                      "opencodeSession": {
+                        "type": "string",
+                        "enum": ["matched", "different", "missing", "unknown"]
+                      }
+                    },
+                    "required": ["endpoint", "sessionHeaders"],
+                    "additionalProperties": false
                   },
                   "compacted": {
                     "type": "boolean",

@@ -1183,29 +1183,11 @@ export const layer: Layer.Layer<
             message: `The companion's Soul is unavailable: ${companion.soulID}`,
           })
       } else if (!parent) {
-        const available = yield* Effect.serviceOption(Soul.Service)
-        const soulSvc = Option.isSome(available)
-          ? available.value
-          : yield* Soul.Service.pipe(Effect.provide(Soul.defaultLayer))
-        const requested = input?.soul ?? (yield* soulSvc.defaultForClient(flags.client))
-        soulInfo = requested ? yield* soulSvc.get(requested) : undefined
-        if (!soulInfo && input?.soul !== undefined)
-          return yield* new InvalidSoul({ soul: input.soul, message: `Unknown or invalid soul: ${input.soul}` })
-        if (!soulInfo) {
-          const [first] = yield* soulSvc.list()
-          soulInfo = first ? yield* soulSvc.get(first.id) : undefined
-        }
-        const root = projectRoot(ctx)
-        const local = yield* WorkspacePartner.open(root, soulInfo).pipe(
-          Effect.mapError((error) => new InvalidSoul({ soul: soulInfo?.id ?? "", message: error.message })),
-        )
-        if (local) {
-          partner = { root, draft: local.draft, split: local.split, handoff: local.handoff, seedHash: soulInfo && saveSoulVersion(soulInfo) }
-          soulInfo = local.soul
-        }
+        partner = yield* WorkspacePartner.create(projectRoot(ctx))
       } else if (mode === "code") {
-        // A subtask may use shared engineering context, not the parent's personal history.
         partner = yield* WorkspacePartner.restore(storage, parent.id)
+        if (partner && path.relative(partner.root, projectRoot(ctx)))
+          partner = partner.version === 2 ? WorkspacePartner.blank(projectRoot(ctx)) : undefined
       }
       const soulBodyHash =
         (parent && partner?.seedHash) ??
@@ -1224,7 +1206,7 @@ export const layer: Layer.Layer<
         workspaceID: input?.workspaceID ?? workspace,
         soul: parent?.soul ?? soulInfo?.id,
         soulBodyHash,
-        partner: partner && !path.relative(partner.root, projectRoot(ctx)) ? partner : undefined,
+        partner,
         mode,
         companionID,
       })

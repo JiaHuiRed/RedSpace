@@ -12,7 +12,7 @@
 
 `prefix-shape.ts` 以 `WeakMap<PrefixShape, string[]>` 保存最终 system 数组的进程内 sidecar。仅当既有整体 system hash 已经变化时，才比较上一轮和本轮的数组，记录第一个不同区块的位置以及安全标签。
 
-标签只保留 `Instructions from: <path>`、环境、skills、日期、规则标题等定位信息；session marker 与 DCP 元数据使用固定泛称，绝不把指令正文或 canary 写进日志。`prompt.ts` 仅把这份归因附在既有 `prefix cache changed` warning。
+标签只保留 `Instructions from: <path>`、环境、skills、日期、规则标题等定位信息；session marker 与 DCP 元数据使用固定泛称，日志仅写入上述标签与长度元数据。`prompt.ts` 仅把这份归因附在既有 `prefix cache changed` warning。
 
 ## 备选与否决理由
 

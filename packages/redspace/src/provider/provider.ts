@@ -1868,14 +1868,15 @@ export const layer = Layer.effect(
               text = JSON.stringify(body)
               opts.body = text
             }
-            if (customFetch && typeof text === "string") parsed = { text, value: body }
+            if (typeof text === "string") parsed = { text, value: body }
           }
 
           // https://github.com/oven-sh/bun/issues/16682
           const request = { ...opts, timeout: false } as const
-          return parsed
-            ? RequestEvidence.withParsedBody(request, parsed, () => fetchFn(input, request))
-            : fetchFn(input, request)
+          if (customFetch && parsed) return RequestEvidence.withParsedBody(request, parsed, () => fetchFn(input, request))
+          const pending = fetchFn(input, request)
+          if (!customFetch) RequestEvidence.observeDispatch(input, request.headers, request.body, parsed)
+          return pending
         }
 
         options["fetch"] = async (input: RequestInfo | URL, init?: BunFetchRequestInit) => {
@@ -1892,7 +1893,7 @@ export const layer = Layer.effect(
           if (combined) opts.signal = combined
 
           const res = await dispatch(input, opts)
-          RequestEvidence.observeHeaders()
+          RequestEvidence.observeHeaders(res.status)
           if (res.status >= 400) return boundedFailure(res, opts.signal)
           if (!chunkAbortCtl) return res
           return wrapSSE(res, chunkTimeout, chunkAbortCtl)

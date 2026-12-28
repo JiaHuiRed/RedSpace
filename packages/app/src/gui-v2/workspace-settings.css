@@ -435,6 +435,65 @@
   height: 100%;
   object-fit: cover;
 }
+.gui-v2-settings-row.gui-v2-profile {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px 14px;
+  padding-block: 14px;
+}
+.gui-v2-profile .gui-v2-settings-avatar {
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border: 1px solid var(--v2-border-border-muted);
+  cursor: pointer;
+  font: 600 var(--v2-type-ui)/1 var(--font-family-sans);
+}
+.gui-v2-profile .gui-v2-settings-avatar:is(:hover, [aria-pressed="true"]) {
+  outline: 2px solid var(--v2-theme-accent);
+  outline-offset: 2px;
+}
+.gui-v2-profile-name {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  max-width: 265px;
+}
+.gui-v2-profile-name .gui-v2-settings-row-label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+.gui-v2-profile-name small {
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gui-v2-profile-name input.gui-v2-settings-input {
+  min-width: 0;
+  width: 100%;
+}
+.gui-v2-profile-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 5px 0;
+}
+.gui-v2-profile-gallery,
+.gui-v2-profile .gui-v2-settings-note {
+  grid-column: 2 / -1;
+}
+@media (max-width: 860px) {
+  .gui-v2-settings-row.gui-v2-profile {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .gui-v2-profile .gui-v2-settings-avatar-row,
+  .gui-v2-profile .gui-v2-profile-gallery {
+    grid-column: 1 / -1;
+  }
+}
 .gui-v2-settings-wall-thumb {
   width: 34px;
   height: 27px;

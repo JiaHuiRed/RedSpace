@@ -107,7 +107,7 @@ import * as Soul from "@/soul"
 import { Companion } from "@/companion/companion"
 import { recordDreamActivity } from "@/companion/dream-state"
 import { Commitment } from "@/companion/commitment"
-import { companionContinuity, MAX_PERSONAL_CONTEXT_BYTES } from "./companion-continuity"
+import { companionContinuity, companionWorkspace, MAX_PERSONAL_CONTEXT_BYTES } from "./companion-continuity"
 import { companionAgent, isCompanionChat } from "./companion"
 import { makeShell } from "./prompt/shell"
 import { SessionReminders } from "./reminders"
@@ -1657,7 +1657,7 @@ export const layer = Layer.effect(
         yield* showVerification(sessionID, messageID ?? repair.messageID, repair.report)
         repair = undefined
       })
-      let personalRecall: { userID: MessageID; text?: string } | undefined
+      let personalRecall: { userID: MessageID; text?: string; workspace?: string } | undefined
       let structured: unknown
       let step = recovery?.step ?? 0
       // 260801 Red Goal token 记账：runLoop 全程累计，收尾写回 goal.tokens_used
@@ -2113,9 +2113,12 @@ export const layer = Layer.effect(
         touchSession(sessionID)
         const modelKey = `${model.providerID}/${model.id}`
         const soul = yield* sessionSoul(sessionID, stepSettings.session.soul, souls, companions, storage)
-        const partner = soul.partner
-        if (partner && path.relative(partner.root, projectRoot(ctx)))
-          return yield* Effect.die(new Error("Open this workspace partner session in its original project"))
+        let partner = soul.partner
+        if (partner && path.relative(partner.root, projectRoot(ctx))) {
+          // An isolated task can acquire its worktree after the child session was created.
+          if (stepSettings.session.parentID && partner.version === 2) partner = WorkspacePartner.blank(projectRoot(ctx))
+          else return yield* Effect.die(new Error("Open this workspace partner session in its original project"))
+        }
         // 261122 Red 重启沿用当前会话的系统段。新会话、升级、目录/模式或显式指令配置变化会重新组装。
         // 决策：docs/notes/implemented/feature/2026-11-17-prompt-pin-messages.md
         const systemScope = hashText(
@@ -2128,7 +2131,7 @@ export const layer = Layer.effect(
             chatMode,
             nativeConfig.instructions,
             nativeConfig.instruction_budget,
-            ...(partner ? [partner.split ? "workspace-partner-v1.5" : "workspace-partner-v1"] : []),
+            ...(partner ? [partner.version === 2 ? "workspace-partner-v2" : partner.split ? "workspace-partner-v1.5" : "workspace-partner-v1"] : []),
           ]),
         )
         const sessionSystem = _caches.system.get(sessionID)
@@ -2258,7 +2261,12 @@ export const layer = Layer.effect(
           const videoLogin = route && (!base || base === "https://api.openai.com/v1" || base === "https://api.openai.com/v1/")
             ? codexVideoTransport(route.options.fetch)
             : undefined
+          const cachedTools = _caches.tools.get(sessionID)
+          const pinned = new Set(cachedTools?.defs.keys() ?? Object.keys(coldPin?.tools ?? {}))
+          const onDemand = new Set<string>()
           const tools = yield* SessionTools.resolve({
+            pinned,
+            onDemand,
             video: cloud ? {
               readers: (yield* InstanceState.get(videos)).readers(sessionID, stepSettings.user.id, msgs, videoLogin),
               question,
@@ -2293,15 +2301,15 @@ export const layer = Layer.effect(
             })
           }
 
-          // 260623 Red sort tool keys for deterministic serialization → stable DeepSeek prefix cache
+          // Discovery results belong to the conversation tail. The public
+          // declarations keep one order across searches and cold restarts.
           const sortedTools: typeof tools = {}
-          for (const k of Object.keys(tools).sort()) sortedTools[k] = tools[k]
+          for (const name of Object.keys(tools).sort((a, b) => a.localeCompare(b))) sortedTools[name] = tools[name]
 
           // 260706 Red cache tool definitions for prefix stability.
           // The skill description follows the permission-scoped catalog above.
           // Fix: pin descriptions + schemas from the first step, overlay on subsequent steps.
           // 261017 Red StructuredOutput 除外——它的 schema 跟随本轮 format（见 overlayToolDefs）。
-          const cachedTools = _caches.tools.get(sessionID)
           const isLive = (name: string) => MCP.toolServerName(sortedTools[name]) !== undefined
           let definitionsChanged = false
           if (cachedTools) definitionsChanged = overlayToolDefs(sortedTools, cachedTools.defs, isLive)
@@ -2368,24 +2376,6 @@ export const layer = Layer.effect(
             }
           }
 
-          // 260731 Red 可见思考的语言/称呼约束注入已撤除。它是 07-29/07-30 为了修 step-3.7-flash 的通道纪律加的，
-          // 结果造出了比原问题严重得多的三个新毛病，实测于 ses_04916ea36ffe（step-3.7-flash）：
-          //
-          // 1) **每一步都以 role:"user" 注入**（下面 messages 数组里，无 step 门槛）。对模型来说
-          //    对话永远停在"用户刚说完话"，于是它每一步都重新推导用户意图而不是继续干活 ——
-          //    9 分钟无人发话的窗口里跑了 154 次工具调用，其中只有 62 个不同：同一个
-          //    redcode.jsonc 读了 16 次、改了 8 次，同样 4 个 md 各读 4 次。
-          // 2) 称呼约束原文是「与正文保持一致…从第一句思考开始就这么称呼」——
-          //    等于明确要求模型把思考写成正文。一个本就分不清通道的模型照做了：
-          //    93 轮里只有 5 轮有正文，却有 46 段思考在直接对用户说话。
-          // 3) 开关挂错了地方。语言约束看 config.reasoning_language，称呼约束却只看
-          //    config.username —— 而 username 是 TUI 标签的显示设置。用户撤掉
-          //    reasoning_language 之后注入照常，根本关不掉。
-          //
-          // reasoning-language.ts 与 instruction-echo.ts 的 STRIP 都保留：历史会话里已经
-          // 存了大量被复述的 <reasoning-language> 块，剥离逻辑还得继续管它们。
-          // 要重新启用得先解决两件事：不占用 role:"user"，且每回合最多注一次。
-
           // 261117 Red 插件改写与 pin 交互的诊断：memory-recall 每轮把检索块追加到最后一条
           // user 消息的 text part，queued 消息又跳过 pin，首次 pin 时内容可能已变 → 历史中段
           // 改写 = 该轮整段 miss（15:02 两个会话同时复现）。有界且不落正文：
@@ -2419,9 +2409,9 @@ export const layer = Layer.effect(
             if (request && isUserTurn(request.info, request.parts)) {
               const recalled = yield* MemoryRecall.run({
                 query: memoryQuery,
-                globalOnly: !!partner,
+                source: partner?.version === 2 ? "workspace" : partner ? "global-and-draft" : undefined,
                 partnerDraft: partner?.split ? partner.draft : undefined,
-                worktree: ctx.worktree || ctx.directory,
+                worktree: partner?.root ?? (ctx.worktree || ctx.directory),
                 directory: ctx.directory,
                 messageID: lastUser.id,
                 sessionID,
@@ -2660,7 +2650,7 @@ export const layer = Layer.effect(
           }
           // 261128 Red 主 Code 的身份和相处契约放在 skills 后、日期前；Chat 和子任务沿用原顺序。
           // docs/notes/implemented/architecture/2026-11-17-code-prompt-voice-ownership.md
-          const source = partner && path.join(partner.root, partner.handoff === "index" ? WorkspacePartner.legacyIndex : WorkspacePartner.brief)
+          const source = partner && WorkspacePartner.source(partner)
           const sectionLabels: SectionLabel[] = []
           const system: string[] = []
           const appendSection = (label: SectionLabel, text: string) => {
@@ -2668,8 +2658,13 @@ export const layer = Layer.effect(
             sectionLabels.push(label)
           }
           const sessionPrompts = () => {
-            if (!chatMode) appendSection("system", `# Git\nCommit attribution: ${soul.commitPrefix}.`)
-            appendSection("soul", soul.prompt)
+            if (!chatMode) {
+              const attribution = partner?.version === 2 && sectionLabels.includes("handoff")
+                ? `Use your own name from the workspace RedSpace.md opening above as the commit subject prefix (prefer your Latin alias, preserve case). If your name is missing or ambiguous, use ${soul.commitPrefix}. Format: \`Name: subject\`.`
+                : `${soul.commitPrefix}.`
+              appendSection("system", `# Git\nCommit attribution: ${attribution}`)
+            }
+            if (soul.prompt) appendSection("soul", soul.prompt)
             if (!personalChat && !stepSettings.session.parentID) appendSection("system", CONVERSATION)
           }
           for (const text of env) appendSection("environment", text)
@@ -2757,14 +2752,10 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
   3. Carry decisions through to the requested result. For action tasks, complete the work and relevant verification; explain a blocker when further authorized progress requires user input or an external change.`,
             )
           }
-          // The selected handoff replaces the legacy destination, never append both.
-          if (partner)
-            system.push(
-              mainCode
-                ? WorkspacePartner.reminder(soul.info?.id, partner.handoff, partner.split)
-                : "▸ MEMORY: Return findings to the main session; leave workspace handoff and personal notes to it.",
-            )
-          else if (!chatMode)
+          if (partner) {
+            const memory = mainCode ? WorkspacePartner.reminder(partner) : "Return lessons to the parent session."
+            if (memory) system.push(memory)
+          } else if (!chatMode)
             system.push(
               `▸ MEMORY: Persistent project (\`.redcode/MEMORY.md\`) and global (\`~/.redcode/MEMORY.md\`) memory is available. Follow the injected memory policy when a durable lesson or decision needs recording.`,
             )
@@ -2772,7 +2763,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           const supportsImage = model.capabilities.input.image
           const explore =
             !supportsImage &&
-            visible.task &&
+            (visible.task || onDemand.has("task")) &&
             Permission.evaluate("task", "explore", rules).action !== "deny" &&
             (yield* canStartSubagent(sessions, stepSettings.session, nativeConfig.subagent_depth).pipe(
               Effect.catch(() => Effect.succeed(false)),
@@ -2782,7 +2773,8 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           const guidance = supportsImage
             ? "Read attached images directly."
             : explore && explore.mode !== "primary"
-              ? "If needed and available, dispatch a multimodal subagent (task tool, `explore` agent) with the image's absolute path."
+              ? "If needed and available, dispatch a multimodal subagent (task tool, `explore` agent) with the image's absolute path." +
+                (onDemand.has("task") ? " Discover task first if needed." : "")
               : "If image details are needed, ask for a description or suggest a model with image input."
           system.push(
             `▸ VISION CAPABILITY (authoritative): current model image input support = ${supportsImage}. ${guidance} There is no vision MCP tool.`,
@@ -2790,7 +2782,6 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           if (!stepSettings.session.parentID && agent.mode !== "subagent" && !agent.hidden) {
             const cua = computerGuidance({
               sessionID,
-              chat: chatMode || !!stepSettings.session.companionID,
               agent: agent.name,
               modelReady: supportsImage && model.capabilities.toolcall,
               observeAllowed:
@@ -2836,7 +2827,8 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             : attempt.phase === "fix"
               ? Struct.pick(sortedTools, VerificationRepair.tools)
               : {}
-          const prefix = PrefixShape.capture(system, LLMRequestPrep.resolveTools(offered, rules, switches))
+          const availableTools = LLMRequestPrep.resolveTools(offered, rules, switches)
+          const prefix = PrefixShape.capture(system, availableTools)
           const prefixTokens = nativeSpec.enabled ? prefix.budgetTokens + Token.estimate(
             LLMRequestPrep.baseInstructions({ agent, user: stepSettings.user, model, system }),
           ) : undefined
@@ -2883,7 +2875,8 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               diary: !!visible.companion_memory,
               historyTool: !!visible.session_query,
             }).pipe(Effect.timeout("400 millis"), Effect.catch(() => Effect.succeed(undefined)))
-            personalRecall = { userID: lastUser.id, text: recalled }
+            const workspace = companionWorkspace(msgs.findLast((message) => message.info.id === lastUser.id))
+            personalRecall = { userID: lastUser.id, text: recalled, workspace }
             const companionID = stepSettings.session.companionID
             const userInput =
               Commitment.enabled() &&
@@ -2900,7 +2893,12 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           const followUp = ownership.commitment?.userID === lastUser.id ? ownership.commitment.claim : undefined
           const claimed = followUp && Commitment.renew(followUp, Date.now())
           if (followUp && !claimed) yield* settleCommitment(ownership)
-          const recall = personalRecall?.userID === lastUser.id ? personalRecall.text : undefined
+          const personal = personalRecall?.userID === lastUser.id ? personalRecall : undefined
+          const recall = personal?.text
+          const focus = availableTools.workspace_visit && personal?.workspace
+          if (focus) log.info("companion.workspace", {
+            sessionID, step, source: "sideDock", version: 1, bytes: Buffer.byteLength(focus), position: "requestTail",
+          })
           const personalContext = claimed
             ? Companion.bounded(Commitment.prompt(followUp) + (recall ? "\n" + recall : ""), MAX_PERSONAL_CONTEXT_BYTES)
             : recall
@@ -2914,14 +2912,12 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           const requestTail: ModelMessage[] = [
             ...(overnight ? [{ role: "user" as const, content: `[System notice] Today's date: ${today}.` }] : []),
             ...(personalContext ? [{ role: "user" as const, content: personalContext }] : []),
+            ...(focus ? [{ role: "user" as const, content: focus }] : []),
             ...(userReminderText ? [{ role: "user" as const, content: userReminderText }] : []),
             ...(ownership.recovery?.summary ? [{ role: "user" as const, content: ownership.recovery.summary }] : []),
             // 260710 Red loop recovery prompt 注入（跨 step 重复检测触发）
             ...(loopRecoveryPrompt ? [{ role: "user" as const, content: loopRecoveryPrompt }] : []),
             ...(feedback ? [{ role: "user" as const, content: feedback }] : []),
-            // 260814 Red stall nudge 注入已退役——repeat-tool-reminder 软层接管（见 runLoop 顶部注释）
-            // 260731 Red 原本这里还有第三条注入：每步一条 <reasoning-language> 的 user turn。
-            // 已撤除，原因见本文件上方「可见思考的语言/称呼约束注入已撤除」那段注释。
             ...(isLastStep && !attempt ? [{ role: "assistant" as const, content: MAX_STEPS }] : []),
           ]
           const outgoing: ModelMessage[] = [...stabilizedMsgs, ...requestTail]

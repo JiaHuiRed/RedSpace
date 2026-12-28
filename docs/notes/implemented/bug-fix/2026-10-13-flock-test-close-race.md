@@ -15,7 +15,7 @@ run `38340578068` 首次在普通 flock 的崩溃恢复用例挂满 20 秒，重
 - 已终止的 worker 直接完成等待；排空 stdout/stderr，避免管道阻止关闭。
 - worker 退出等待和 taskkill 各设 5 秒上限；超时或启动失败明确拒绝，不无界挂起。
 
-不改生产 Flock / EffectFlock，不调整 staleMs，不延长原用例 timeout，不清空断言。
+修复仅调整测试夹具的关闭时序；生产 Flock / EffectFlock 实现、staleMs、用例 timeout 与原断言全部保持原值。
 
 ## 备选与否决理由
 
@@ -29,6 +29,6 @@ run `38340578068` 首次在普通 flock 的崩溃恢复用例挂满 20 秒，重
 
 修复后 `bun test ./test/util/flock.test.ts ./test/util/effect-flock.test.ts --timeout 30000`：27 pass / 0 fail，core typecheck 通过。两个回归直接调用实际 helper，使用已关闭的真实子进程；原崩溃恢复与健康锁等待用例仍在两文件中运行。
 
-本机 Bun 1.3.14 的通过不替代 CI Windows/Bun 环境验收。旧 SHA 的 CI 仍红；修复已随 `916f44b9` 推送，需核对该 SHA 的 CI 结果，不能仅凭本地测试声称全仓已绿。
+本机 Bun 1.3.14 结果仅覆盖本地环境，Windows CI 验收以 `916f44b9` 对应流水线的最终状态为准。
 
 模型可见面不变：本批仅测试脚手架与回归，无提示词、工具或运行时锁行为变更。

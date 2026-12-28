@@ -1,26 +1,30 @@
 import { expect, test } from "bun:test"
-import { extractPartialJsonString, PartialJsonStringReader } from "@/cli/cmd/tui/util/partial-json-string"
+import { PartialJsonStringReader } from "@/cli/cmd/tui/util/partial-json-string"
 
 const json = (value: string) => `{"filePath":"a.md","content":${JSON.stringify(value)}}`
 
-test("reader matches the one-shot extractor on complete input", () => {
-  const text = "line one\nline two\ttabbed \"quoted\" 中文 \\ backslash"
-  const raw = json(text)
-  expect(new PartialJsonStringReader("content").read(raw)).toEqual(extractPartialJsonString(raw, "content"))
-  expect(new PartialJsonStringReader("content").read(raw)).toEqual({ value: text, complete: true })
+test("reader decodes quoted JSON and escaped text in a tool argument", () => {
+  const text = 'line one\nline two\ttabbed {"content":"中文"} \\ backslash'
+  expect(new PartialJsonStringReader("content").read(json(text))).toEqual({ value: text, complete: true })
 })
 
-// 引擎按 delta 累积 raw，可能停在半个转义上（`\` 或 `\u12`）。分片喂入的结果必须
-// 和一次性解析完全一致，否则预览会在中途丢字符或卡住。
+test("reader resumes from a split escape and reports each partial value", () => {
+  const reader = new PartialJsonStringReader("content")
+  let raw = '{"content":"first\\'
+  expect(reader.read(raw)).toEqual({ value: "first", complete: false })
+  raw += "n\\u4f60\\u59"
+  expect(reader.read(raw)).toEqual({ value: "first\n你", complete: false })
+  raw += '7d\\/" }'
+  expect(reader.read(raw)).toEqual({ value: "first\n你好/", complete: true })
+})
+
 test("reader is stable across arbitrary chunk boundaries", () => {
   const text = "第一行\n第二行\u00e9\ttab \"quote\"\n第三行"
   const raw = json(text)
   for (const size of [1, 2, 3, 7, 16, 64]) {
     const reader = new PartialJsonStringReader("content")
-    let last: { value: string; complete: boolean } | undefined
-    for (let end = size; end < raw.length; end += size) last = reader.read(raw.slice(0, end))
-    last = reader.read(raw)
-    expect(last).toEqual({ value: text, complete: true })
+    for (let end = size; end < raw.length; end += size) reader.read(raw.slice(0, end))
+    expect(reader.read(raw)).toEqual({ value: text, complete: true })
   }
 })
 
@@ -32,8 +36,7 @@ test("reader keeps the preview window bounded on long documents", () => {
     raw += line
     reader.read(raw)
   }
-  const value = (reader.read(raw) as { value: string }).value
-  expect(value.length).toBeLessThanOrEqual(256)
+  expect(reader.read(raw)?.value.length).toBeLessThanOrEqual(256)
   // 行数统计不受裁剪影响：200 行 + 结尾换行
   expect(reader.lines).toBe(201)
 })
@@ -47,9 +50,11 @@ test("reader restarts when raw is replaced by a shorter string", () => {
 
 test("reader returns undefined until the value actually starts", () => {
   const reader = new PartialJsonStringReader("content")
+  expect(reader.read("")).toBeUndefined()
   expect(reader.read('{"content"')).toBeUndefined()
   expect(reader.read('{"content":')).toBeUndefined()
   expect(reader.read('{"content": ')).toBeUndefined()
+  expect(new PartialJsonStringReader("content").read('{"content":123}')).toBeUndefined()
   expect(reader.read('{"content": "')).toEqual({ value: "", complete: false })
 })
 

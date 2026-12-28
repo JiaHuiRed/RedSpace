@@ -34,6 +34,6 @@ prompt 链路第 0 步（`session/processor.ts` 的 `create()`）与每个 step 
 
 现有 Flock 与 Git 的 `index.lock` 是两道不同的锁。新增检查位于本模块 Flock 内、昂贵枚举之前：`track`、`finish`、`patch` 遇到 Git 索引锁直接告警并返回既有降级值，不检查锁是否过期、不删除锁、不后台化基线捕获。`drop`、`stage`、`write-tree` 的失败向外传播，不再把失败后的旧索引或空输出记成成功基线。正常快照、显式 restore/revert 的语义不变。
 
-真实 Git 临时 fixture 覆盖锁仍保留、三条热路径快速返回、解除测试锁后正常 track；主线定向回归三条热路径合计约 15ms，8 个断言通过。先前完整文件回归 54 pass、1 skip；主线重跑完整文件被终端进程时限中断，最终扩充后的用例单独重跑通过。这里只消除已知锁冲突下的无效扫描，不承诺无锁的大仓首次快照也能瞬间完成，更不把受控 fixture 耗时冒充真实供应商端到端提速。随后 SDK 契约漂移已修复并重生成，opencode typecheck 最终通过（见 `2026-10-09-sdk-contract-gate.md`）。正式输出 exe 被正在运行的 TUI 占用，另将同一入口、worker、迁移与编译 define 编译到 `.redcode/temp/redcode-verified.exe`，包含最终 SDK 修复，版本冒烟为 0.12.18。
+真实 Git 临时 fixture 覆盖锁仍保留、三条热路径快速返回、解除测试锁后正常 track；主线定向回归三条热路径合计约 15ms，8 个断言通过。先前完整文件回归 54 pass、1 skip；主线重跑完整文件被终端进程时限中断，最终扩充后的用例单独重跑通过。本次优化消除已知锁冲突下的无效扫描；无锁状态下大仓首次快照耗时及真实端到端耗时需在对应真实仓库另行测量。随后 SDK 契约漂移已修复并重生成，opencode typecheck 最终通过（见 `2026-10-09-sdk-contract-gate.md`）。正式输出 exe 被正在运行的 TUI 占用，另将同一入口、worker、迁移与编译 define 编译到 `.redcode/temp/redcode-verified.exe`，包含最终 SDK 修复，版本冒烟为 0.12.18。
 
 模型可见四问：不改提示词、工具定义或输出；固定前缀零变化；system/tools 的 KV cache 不动；无新增注入项。失败时少记本步快照/diff，聊天照常继续，沿用原有降级边界。

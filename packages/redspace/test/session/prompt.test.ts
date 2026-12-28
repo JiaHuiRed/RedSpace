@@ -43,6 +43,7 @@ import { Goal } from "../../src/session/goal"
 import { LLM } from "../../src/session/llm"
 import { MessageV2 } from "../../src/session/message-v2"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
+import { Hash } from "@redcode-ai/core/util/hash"
 import { SessionCompaction } from "../../src/session/compaction"
 import { VerificationRepair } from "../../src/session/verification-repair"
 import { SessionVerification } from "../../src/session/verification"
@@ -650,7 +651,7 @@ it.live("native Chat starts before setup and refreshes saved USER across model c
         })
         const first = (yield* llm.inputs)[0]
         expect(JSON.stringify(first)).toContain("Sort these numbers: 3, 1, 2.")
-        expect(JSON.stringify(first)).toContain("Unavailable in Chat")
+        expect(JSON.stringify(first)).toContain("workspace_visit")
         expect(JSON.stringify(first)).toContain(
           "Respond helpfully to the user's messages. Do not assume personal details or a relationship that the user has not shared.",
         )
@@ -1227,8 +1228,14 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         expect(prefix.content.split(CHAT_PROMPT)).toHaveLength(2)
         expect(prefix.content).not.toContain("Search: query and limit")
         expectSystemOrder(prefix.content, "Mira identity sentinel", "Shared practical capability sentinel")
-        expect((wireBody({ body: requests[0] }).tools ?? []).map((tool) => tool.function?.name)).toContain("image")
+        const resident = wireBody({ body: requests[0] }).tools?.map((tool) => tool.function?.name)
+        expect(resident).toEqual(expect.arrayContaining([
+          "image", "bash", "env", "workspace_visit", "session_query", "companion_memory", "companion_profile",
+        ]))
+        expect(resident).not.toContain("code_context")
+        expect(toolDescription(wireBody({ body: requests[0] }), "search_tools")).toContain("code_context")
         expect(toolDescription(wireBody({ body: requests[0] }), "companion_memory")).toBe(COMPANION_MEMORY_DESCRIPTION)
+        expect(toolDescription(wireBody({ body: requests[0] }), "workspace_visit")).toContain("Visit Code")
         for (const request of requests.slice(1, 4)) {
           expect((request.messages as unknown[])[0]).toEqual(prefix)
           expect(request.tools).toEqual(requests[0].tools)
@@ -1290,10 +1297,9 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         expect(childWire).not.toContain("companion_memory")
       }).pipe(provideInstance(profile.directory))
 
-      const codeDirectory = path.join(directory, "code")
-      yield* ensureDir(path.join(codeDirectory, ".git"))
+      const codeDirectory = yield* tmpdirScoped({ git: true })
       yield* writeConfig(codeDirectory, sharedConfig)
-      yield* writeText(path.join(codeDirectory, ".redcode", "MEMORY.md"), "Engineering memory sentinel.")
+      yield* writeText(path.join(codeDirectory, WorkspacePartner.brief), "Engineering memory sentinel.")
       yield* Effect.gen(function* () {
         const code = yield* sessions.create({ title: "Code stays Code", soul: "coder" })
         yield* Effect.addFinalizer(() => sessions.remove(code.id).pipe(Effect.orDie))
@@ -1305,8 +1311,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
           (request.messages as { content: string }[])[0].content,
           "Engineering memory sentinel",
           "Shared practical capability sentinel",
-          "Commit attribution: Coder.",
-          "Code identity sentinel",
+          "Commit attribution: Use your own name from the workspace RedSpace.md opening",
           CONVERSATION,
           "First turn date: ",
         )
@@ -1332,8 +1337,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         expect(childWire).not.toContain("CUA (built-in Computer Use")
         expectSystemOrder(
           (childRequest.messages as { content: string }[])[0].content,
-          "Commit attribution: Coder.",
-          "Code identity sentinel",
+          "Commit attribution: Use your own name from the workspace RedSpace.md opening",
           "Shared practical capability sentinel",
         )
         expect(childWire).not.toContain("# Conversation")
@@ -1346,7 +1350,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
   }),
 )
 
-it.instance("sends the pinned Soul and scoped engineering memory through each active model route", () =>
+it.instance("sends the pinned workspace opening through each active model route", () =>
   Effect.gen(function* () {
     const models = [
       "test-model",
@@ -1371,32 +1375,20 @@ it.instance("sends the pinned Soul and scoped engineering memory through each ac
         },
       }
     })
-    const soulsDirectory = path.join(dir, "souls")
-    const sourceFile = process.env.REDCODE_SOUL_ACCEPTANCE_FILE
-    const source = sourceFile
-      ? yield* Effect.promise(() => Bun.file(sourceFile).text())
-      : "---\nid: third\nname: Third\ndisplay_name: Partner\ncommit_prefix: ThirdOwner\n---\n\n# Third persona\n\nwire soul sentinel\n"
-    yield* writeText(path.join(soulsDirectory, "third.md"), source)
     const agentsFile = process.env.REDCODE_AGENTS_ACCEPTANCE_FILE
     yield* writeText(
       path.join(dir, "AGENTS.md"),
       agentsFile ? yield* Effect.promise(() => Bun.file(agentsFile).text()) : "Use focused checks for this project.",
     )
     yield* writeText(
-      path.join(dir, ".redcode/MEMORY.md"),
-      "Engineering lesson sentinel: inspect the parser before changing it.",
+      path.join(dir, WorkspacePartner.brief),
+      "我是小麦（Wheat）。Engineering lesson sentinel: inspect the parser before changing it.",
     )
     yield* writeText(path.join(dir, "probe.txt"), "The requested file is available.")
     yield* Effect.gen(function* () {
-      const registry = yield* Effect.gen(function* () {
-        return yield* Soul.Service
-      }).pipe(Effect.provide(Soul.defaultLayer))
-      const id = (yield* registry.list())[0]?.id
-      const info = id ? yield* registry.get(id) : undefined
-      if (!info) return yield* Effect.die("acceptance Soul did not load")
       const sessions = yield* Session.Service
       for (const modelID of models) {
-        const chat = yield* sessions.create({ title: "Pinned", soul: info.id })
+        const chat = yield* sessions.create({ title: "Pinned" })
         yield* Effect.addFinalizer(() => sessions.remove(chat.id).pipe(Effect.orDie))
         yield* llm.tool("read", { filePath: path.join(dir, "probe.txt") })
         yield* llm.text("wire checked")
@@ -1412,20 +1404,19 @@ it.instance("sends the pinned Soul and scoped engineering memory through each ac
         expect(prefix.content.split(DEEPSEEK_PROMPT).length - 1).toBe(modelID.startsWith("deepseek-") ? 1 : 0)
         expect(prefix.content).toContain("You operate through RedSpace")
         expect(prefix.content).toContain("Client: RedSpace Terminal TUI")
-        expect(prefix.content.includes(info.content)).toBe(true)
-        expect(prefix.content.split(`Commit attribution: ${info.commitPrefix}.`)).toHaveLength(2)
+        expect(prefix.content.split("Commit attribution:")).toHaveLength(2)
+        expect(prefix.content).toContain("我是小麦（Wheat）")
+        expect(prefix.content).toContain("prefer your Latin alias, preserve case")
+        expect(prefix.content).toContain("If your name is missing or ambiguous, use Red.")
         expect(prefix.content.split(CONVERSATION)).toHaveLength(2)
         expect(prefix.content).toContain("Engineering memory from:")
         expect(prefix.content).toContain("Engineering lesson sentinel")
-        expect(prefix.content).not.toContain("OVERRIDE any default behavior")
-        expect(prefix.content).not.toContain("the visible reply carries conclusions and actions")
-        expect(prefix.content).not.toContain("lead with the corrected finding")
-        expect(prefix.content).not.toContain("conclusion-shaped")
         expect((requests[1].messages as unknown[])[0]).toEqual(prefix)
         expect(requests[1].tools).toEqual(requests[0].tools)
       }
-    }).pipe(Effect.provideService(Soul.directory, soulsDirectory))
+    })
   }),
+  { git: true },
 )
 
 it.instance(
@@ -1468,7 +1459,7 @@ it.instance(
       const sessions = yield* Session.Service
       const prompt = yield* SessionPrompt.Service
       const chat = yield* sessions.create({ soul: "title-test" }).pipe(Effect.provideService(Soul.directory, soulDir))
-      expect(chat.soul).toBe("title-test")
+      expect(chat.soul).toBeUndefined()
       yield* llm.text("world")
 
       yield* prompt.prompt({
@@ -2088,7 +2079,7 @@ it.instance("deepseek-flash keeps the full prefix across midnight, warm and afte
         },
       },
     }))
-    const memory = path.join(dir, ".redcode", "MEMORY.md")
+    const memory = path.join(dir, WorkspacePartner.brief)
     yield* writeText(memory, "ORIGINAL_MEMORY")
     const prompt = yield* SessionPrompt.Service
     const sessions = yield* Session.Service
@@ -2125,8 +2116,9 @@ it.instance("deepseek-flash keeps the full prefix across midnight, warm and afte
       expect(tail).not.toContain("Today's date:")
     }
     const expired = yield* send(new Date(2026, 10, 20, 12), "Continue after expiry")
-    expect(JSON.stringify(expired.messages)).toContain("UPDATED_MEMORY")
+    expect(JSON.stringify(expired.messages)).toContain("ORIGINAL_MEMORY")
   }),
+  { git: true },
 )
 
 it.instance("a turn continuing past midnight receives the current date after its history", () =>
@@ -2234,8 +2226,6 @@ it.instance(
       yield* Effect.addFinalizer(() => Effect.sync(unbind))
       const idle = yield* send()
       expect(system(idle)).toContain("授权此窗口")
-      expect(system(idle)).toContain("monitor by composer")
-      expect(system(idle)).toContain("No external harness needed")
       expect(system(idle)).toContain("end any other session's grant first")
       expect(idle.tools).toEqual(before.tools)
       phase = "busy"
@@ -5561,6 +5551,113 @@ it.instance("parallel targets do not masquerade as a serial doom loop", () =>
   }),
 )
 
+for (const stale of [false, true]) {
+  it.instance(`edit recovery returns a versioned target for an explicit retry (stale=${stale})`, () =>
+    Effect.gen(function* () {
+      const { llm, dir } = yield* useServerConfig(providerCfg)
+      const chat = yield* (yield* Session.Service).create({ title: "Edit recovery" })
+      const filePath = path.join(dir, "target.txt")
+      if (stale) {
+        yield* writeText(filePath, "before")
+        yield* FileTime.record(chat.id, filePath)
+      }
+      const content = "outside the target\r\n".repeat(4000) + "label = 蓝色\r\nend"
+      yield* writeText(filePath, "\uFEFF" + content)
+      if (stale) {
+        const later = new Date(Date.now() + 60_000)
+        yield* Effect.promise(() => fs.utimes(filePath, later, later))
+      }
+      const header = `[${filePath}#${Hash.fileTag(content)}]`
+      yield* llm.tool("edit", { filePath, oldString: "蓝色", newString: "wrong" })
+      yield* llm.tool("edit", { input: `${header}\nreplace 4001..4001:\n+ label = 白色` })
+      yield* llm.text("Done.")
+      yield* (yield* SessionPrompt.Service).prompt({
+        sessionID: chat.id,
+        agent: "build",
+        model: ref,
+        parts: [{ type: "text", text: "Update the label." }],
+      })
+      const requests = yield* llm.inputs
+      expect(requests).toHaveLength(3)
+      const failure = wireToolResults(requests[1]).at(-1)?.content
+      expect(failure).toContain(stale ? "modified externally" : "You must read file")
+      expect(failure).toContain(header)
+      expect(failure).toContain("4001: label = 蓝色")
+      expect(failure).not.toContain("outside the target")
+      expect(wireToolResults(requests[2]).at(-1)?.content).toContain("Edit applied successfully")
+      expect(yield* Effect.promise(() => fs.readFile(filePath, "utf8"))).toBe("\uFEFF" + content.replace("蓝色", "白色"))
+    }),
+  )
+}
+
+it.instance("edit recovery requires an unambiguous bounded text target and never grants a write receipt", () =>
+  Effect.gen(function* () {
+    const { llm, dir } = yield* useServerConfig(providerCfg)
+    const chat = yield* (yield* Session.Service).create({ title: "Edit preview boundaries" })
+    const cases = [
+      ["one.txt", "first\nlabel: blue\nlast"],
+      ["two.txt", "blue\nblue"],
+      ["none.txt", "no match"],
+      ["long.txt", "blue" + "长".repeat(1800)],
+      ["binary.txt", "blue\u0000hidden"],
+      ["all.txt", "blue"],
+      ["overwrite.txt", "blue"],
+      [".redspace/RedSpace.md", "private draft: blue"],
+    ] as const
+    for (const [name, text] of cases) yield* writeText(path.join(dir, name), text)
+    yield* llm.push(parallelTools("test-model", "edit", cases.map(([name]) => ({
+      filePath: path.join(dir, name),
+      oldString: name === "overwrite.txt" ? "" : "blue",
+      newString: "red",
+      replaceAll: name === "all.txt",
+    }))))
+    yield* llm.text("No change.")
+    yield* (yield* SessionPrompt.Service).prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      parts: [{ type: "text", text: "Update the labels." }],
+    })
+    const failures = wireToolResults((yield* llm.inputs)[1])
+    expect(failures).toHaveLength(cases.length)
+    for (const [i, [name, text]] of cases.entries()) {
+      const filePath = path.join(dir, name)
+      const message = failures.find((item) => item.tool_call_id === `parallel_${i}`)?.content
+      expect(message).toContain("You must read file")
+      if (i === 0) expect(message).toContain("2: label: blue")
+      else expect(message).not.toContain("<content>")
+      expect(yield* Effect.isSuccess(FileTime.assert(chat.id, filePath))).toBe(false)
+      expect(yield* Effect.promise(() => fs.readFile(filePath, "utf8"))).toBe(text)
+    }
+  }),
+)
+
+it.instance("edit recovery never exposes a denied read or grants a write receipt", () =>
+  Effect.gen(function* () {
+    const { llm, dir } = yield* useServerConfig(providerCfg)
+    const chat = yield* (yield* Session.Service).create({
+      title: "Private target",
+      permission: [{ permission: "read", pattern: "private.txt", action: "deny" }],
+    })
+    const filePath = path.join(dir, "private.txt")
+    yield* writeText(filePath, "hidden label = blue")
+    yield* llm.tool("edit", { filePath, oldString: "blue", newString: "red" })
+    yield* llm.text("No change.")
+    yield* (yield* SessionPrompt.Service).prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      parts: [{ type: "text", text: "Update the label." }],
+    })
+    const failure = wireToolResults((yield* llm.inputs)[1]).at(-1)?.content
+    expect(failure).toContain("You must read file")
+    expect(failure).not.toContain("hidden label")
+    expect(failure).not.toContain(`[${filePath}#`)
+    expect(yield* Effect.isSuccess(FileTime.assert(chat.id, filePath))).toBe(false)
+    expect(yield* Effect.promise(() => fs.readFile(filePath, "utf8"))).toBe("hidden label = blue")
+  }),
+)
+
 it.instance("four identical edit failures in one assistant message allow a read and a successful retry", () =>
   Effect.gen(function* () {
     const { llm, dir } = yield* useServerConfig((url) => ({
@@ -8538,7 +8635,7 @@ noLLMServer.instance(
 )
 
 it.instance(
-  "workspace partner pins one local Soul and shared brief, then carries actual edits to the next Code session",
+  "workspace partner starts blank, keeps legacy data in place and carries edits into the next Code session",
   () =>
     Effect.gen(function* () {
       const dir = (yield* TestInstance).directory
@@ -8546,7 +8643,7 @@ it.instance(
       const { llm } = yield* useServerConfig((url) => ({
         ...providerCfg(url),
         memory_recall: { db_path: dbPath },
-        instructions: [".redcode/*.md", ".redcode/souls/*.md"],
+        instructions: [".redcode/*.md", ".redcode/souls/*.md", ".redcode/docs/diary/*.md"],
       }))
       const db = new SqliteDatabase(dbPath)
       db.exec("CREATE TABLE memories (id INTEGER PRIMARY KEY, project TEXT, content TEXT)")
@@ -8574,68 +8671,41 @@ it.instance(
         const requests = yield* llm.inputs
         return (requests[requests.length - 1].messages as { content: string }[])[0].content
       })
-      const previous = yield* create("sky")
-      yield* WorkspacePartner.enable(dir)
-      yield* writeText(draft, "Shared first.")
+      yield* writeText(local, seed)
+      const diary = path.join(dir, ".redcode/docs/diary/2026-12.md")
+      yield* writeText(diary, "河湾村麦穗风向 diary-sentinel")
       const first = yield* create("sky")
-      expect(yield* Effect.promise(() => fs.readFile(local, "utf8"))).toBe(seed)
+      const initial = yield* Effect.promise(() => fs.readFile(draft, "utf8"))
+      expect(initial).toBe(projectScaffold["RedSpace.md"])
+      const revision = "你叫我小麦。\n\n## 技术交接\n### 河湾村麦穗风向\n[风向复盘](../docs/wind.md)"
       yield* llm.tool("read", { filePath: draft })
-      yield* llm.tool("edit", { filePath: draft, oldString: "Shared first.", newString: "Shared updated." })
-      yield* llm.tool("read", { filePath: local })
-      yield* llm.tool("edit", { filePath: local, oldString: "Sky original.", newString: "Sky revised.\n\nA private name." })
-      yield* llm.tool("partner_history", { target: "project", query: "Shared first." })
-      const initial = yield* ask(first)
-      expect(yield* Effect.promise(() => fs.readFile(draft, "utf8"))).toBe("Shared updated.")
-      expect(yield* Effect.promise(() => fs.readFile(local, "utf8"))).toContain("A private name.")
-      expect(yield* Effect.promise(() => fs.readFile(path.join(seeds, "first.md"), "utf8"))).toBe(seed)
-      expectSystemOrder(initial, "project-rule-sentinel", "Shared first.", "Commit attribution: SkyOwner.", "Sky original.", CONVERSATION)
-      expect(initial).toContain(".redcode/souls/sky.md")
-      expect(initial).toContain("edit any part of its body in place")
-      expect(initial).not.toContain("retired-index-sentinel")
-      expect(initial).not.toContain("MEMORY: Persistent project")
-      expect(initial.split("Shared first.")).toHaveLength(2)
-      expect(initial.split("Sky original.")).toHaveLength(2)
+      yield* llm.tool("write", { filePath: draft, content: revision })
+      const prefix = yield* ask(first)
+      expect(prefix).toContain("project-rule-sentinel")
+      expect(prefix).toContain("Commit attribution: Red.")
+      expect(prefix).toContain("maintain the whole .redcode/RedSpace.md")
+      expect(prefix).toContain(".redcode/docs/diary/YYYY-MM.md")
       const requests = yield* llm.inputs
-      expect(requests).toHaveLength(6)
-      expect(JSON.stringify(requests.at(-1)?.messages)).toContain("低信任，仅供参考")
-      expect(JSON.stringify(requests[0])).toContain("global-sentinel")
-      expect(JSON.stringify(requests[0])).not.toContain("retired-db-sentinel")
-      for (const request of requests) expect((request.messages as { content: string }[])[0].content).toBe(initial)
-
-      yield* Effect.promise(() => PromptPin.flush())
-      dropSession(first.id)
-      PromptPin.drop(first.id)
-      yield* Effect.promise(() => PromptPin.flush())
-      expect(yield* ask(first)).toBe(initial)
-      yield* writeText(path.join(seeds, "first.md"), seed.replace("Sky original.", "New global seed."))
-      const visitor = yield* ask(yield* create("lake"))
-      expect(visitor).toContain("Shared updated.")
-      expect(visitor).toContain("Lake original.")
-      expect(visitor).not.toContain("A private name.")
-      const returned = yield* create("sky")
-      const current = yield* ask(returned)
-      expect(current).toContain("Shared updated.")
-      expect(current).toContain("A private name.")
-      expect(current).toContain("Sky revised.")
-      expect(current).not.toContain("Sky original.")
-      expect(current).not.toContain("New global seed.")
-      expect(yield* ask(yield* sessions.fork({ sessionID: returned.id }))).toContain("A private name.")
-      const child = yield* ask(yield* sessions.create({ parentID: returned.id, title: "Investigate" }))
-      expect(child).toContain("Shared updated.")
-      expect(child).not.toContain("A private name.")
-      expect(child).not.toContain(".redcode/souls/sky.md")
-      expect(JSON.stringify((yield* llm.inputs).at(-1)?.tools)).not.toContain("partner_history")
-      const old = yield* ask(previous)
-      expect(old).toContain("retired-index-sentinel")
-      expect(old).not.toContain("Shared updated.")
-      expect(old).not.toContain("A private name.")
-      yield* Effect.promise(() => fs.rename(path.join(dir, ".redcode/.partner"), path.join(dir, ".redcode/.paused")))
-      const plain = yield* ask(yield* create("sky"))
-      expect(plain).toContain("New global seed.")
-      expect(plain).toContain("MEMORY: Persistent project")
-      expect(plain).not.toContain("A private name.")
-      expect(JSON.stringify((yield* llm.inputs).at(-1)?.tools)).not.toContain("partner_history")
-      expect(yield* Effect.promise(() => fs.readFile(local, "utf8"))).toContain("A private name.")
+      expect(requests).toHaveLength(3)
+      for (const request of requests) expect((request.messages as { content: string }[])[0].content).toBe(prefix)
+      expect(JSON.stringify(requests[0])).not.toMatch(/Sky original|global-sentinel|retired-(index|db)-sentinel|diary-sentinel/)
+      expect(yield* Effect.promise(() => fs.readFile(draft, "utf8"))).toBe(revision)
+      expect(yield* Effect.promise(() => fs.readFile(local, "utf8"))).toBe(seed)
+      expect(yield* Effect.promise(() => fs.readFile(path.join(dir, WorkspacePartner.legacyIndex), "utf8"))).toBe("retired-index-sentinel")
+      const fresh = yield* create("lake")
+      const next = yield* ask(fresh)
+      expect(next).toContain("你叫我小麦")
+      expect(next).toContain("Commit attribution: Use your own name from the workspace RedSpace.md opening")
+      expect(next).not.toContain("风向复盘")
+      expect(JSON.stringify((yield* llm.inputs).at(-1)?.messages)).toContain("docs/wind.md")
+      expect(JSON.stringify((yield* llm.inputs).at(-1)?.messages)).not.toContain("diary-sentinel")
+      yield* llm.tool("read", { filePath: diary })
+      expect(yield* ask(fresh)).toBe(next)
+      expect(JSON.stringify((yield* llm.inputs).at(-1)?.messages)).toContain("diary-sentinel")
+      const child = yield* ask(yield* sessions.create({ parentID: first.id }))
+      expect(child).not.toContain("你叫我小麦")
+      expect(child).not.toContain("docs/diary/YYYY-MM.md")
+      expect(yield* ask(yield* sessions.fork({ sessionID: first.id }))).not.toContain("你叫我小麦")
     }),
   { git: true },
 )
@@ -8677,82 +8747,6 @@ it.instance(
 )
 
 it.instance(
-  "workspace partner hands off an old index once and freezes the transition across cold recovery",
-  () =>
-    Effect.gen(function* () {
-      const { dir, llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), instructions: [".redcode/*.md"] }))
-      const sessions = yield* Session.Service
-      const prompt = yield* SessionPrompt.Service
-      const index = path.join(dir, WorkspacePartner.legacyIndex)
-      const draft = path.join(dir, WorkspacePartner.brief)
-      yield* writeText(path.join(dir, ".redcode/.gitignore"), projectScaffold[".gitignore"])
-      yield* writeText(index, "Old project: check the bridge before delivery.")
-      // Pre-V1.5 workspace. Existing templates keep their original transition.
-      yield* writeText(draft, "# RedSpace\n\n## 项目偏好与决策\n\n## 当前进度\n\n## 重点教训\n")
-      yield* WorkspacePartner.enable(dir)
-      const ask = Effect.fnUntraced(function* (session: Session.Info) {
-        yield* llm.text("done")
-        yield* prompt.prompt({ sessionID: session.id, model: ref, parts: [{ type: "text", text: "Check the delivery path." }] })
-        return ((yield* llm.inputs).at(-1)!.messages as { content: string }[])[0].content
-      })
-      const first = yield* sessions.create({ title: "First handoff" })
-      yield* llm.tool("read", { filePath: draft })
-      yield* llm.tool("edit", { filePath: draft, oldString: "## 重点教训", newString: "## 重点教训\n\nVerified bridge." })
-      const initial = yield* ask(first)
-      expect(initial).toContain("First handoff:")
-      expect(initial).toContain(`Engineering memory from: ${index}`)
-      expect(initial.split("Old project:")).toHaveLength(2)
-      expect(initial).not.toContain("Verified bridge.")
-      expect(yield* Effect.promise(() => fs.readFile(index, "utf8"))).toBe("Old project: check the bridge before delivery.")
-      const next = yield* ask(yield* sessions.create({ title: "After handoff" }))
-      expect(next).toContain(`Engineering memory from: ${draft}`)
-      expect(next).toContain("Verified bridge.")
-      expect(next).not.toContain("Old project:")
-      expect(next).not.toContain("First handoff:")
-      yield* writeText(index, "Changed after transition.")
-      yield* Effect.promise(() => PromptPin.flush())
-      dropSession(first.id)
-      PromptPin.drop(first.id)
-      yield* Effect.promise(() => PromptPin.flush())
-      expect(yield* ask(first)).toBe(initial)
-      const child = yield* ask(yield* sessions.create({ parentID: first.id, title: "Child" }))
-      expect(child).toContain("Old project:")
-      expect(child).not.toContain("First handoff:")
-    }),
-  { git: true },
-)
-
-it.instance(
-  "workspace partner distinguishes a scaffold from a DB-only project without injecting DB rows",
-  () =>
-    Effect.gen(function* () {
-      const dir = (yield* TestInstance).directory
-      const dbPath = path.join(dir, "old-project.db")
-      const { llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), memory_recall: { db_path: dbPath } }))
-      const db = new SqliteDatabase(dbPath)
-      db.exec("CREATE TABLE memories (project TEXT, content TEXT)")
-      db.exec("INSERT INTO memories VALUES ('global','global'),('ws:other','other')")
-      db.close(true)
-      yield* writeText(path.join(dir, ".redcode/.gitignore"), projectScaffold[".gitignore"])
-      yield* writeText(path.join(dir, WorkspacePartner.legacyIndex), projectScaffold["MEMORY.md"].replaceAll("\n", "\r\n"))
-      yield* WorkspacePartner.enable(dir)
-      expect((yield* WorkspacePartner.open(dir))?.handoff).toBeUndefined()
-      const project = new SqliteDatabase(dbPath)
-      project.query("INSERT INTO memories VALUES (?, 'private-db-sentinel')").run(MemoryRecall.workspaceScope(dir)!.key)
-      project.close(true)
-      expect(yield* MemoryRecall.hasProjectHistory(dir, { db_path: dbPath, enabled: false })).toBe(false)
-      const session = yield* (yield* Session.Service).create({ title: "DB handoff" })
-      yield* llm.text("done")
-      yield* (yield* SessionPrompt.Service).prompt({ sessionID: session.id, model: ref, parts: [{ type: "text", text: "Hi" }] })
-      const wire = JSON.stringify((yield* llm.inputs).at(-1))
-      expect(wire).toContain("this workspace has project DB records")
-      expect(wire).not.toContain("private-db-sentinel")
-      expect(wire).not.toContain("当前目标、已完成结果")
-    }),
-  { git: true },
-)
-
-it.instance(
   "workspace partner keeps a disabled recall plugin from restoring the old project DB",
   () =>
     Effect.gen(function* () {
@@ -8771,90 +8765,12 @@ it.instance(
       }))
       const sessions = yield* Session.Service
       const prompt = yield* SessionPrompt.Service
-      for (const partner of [false, true]) {
-        if (partner) yield* WorkspacePartner.enable(dir)
-        const session = yield* sessions.create({ title: "No recall" })
-        yield* llm.text("done")
-        yield* prompt.prompt({ sessionID: session.id, model: ref, parts: [{ type: "text", text: "Check status." }] })
-        const wire = JSON.stringify((yield* llm.inputs).at(-1))
-        expect(wire.includes("LEGACY_PLUGIN_INJECTION")).toBe(!partner)
-      }
+      const session = yield* sessions.create({ title: "No recall" })
+      yield* llm.text("done")
+      yield* prompt.prompt({ sessionID: session.id, model: ref, parts: [{ type: "text", text: "Check status." }] })
+      expect(JSON.stringify((yield* llm.inputs).at(-1))).not.toContain("LEGACY_PLUGIN_INJECTION")
     }),
-  // TestInstance skips InstanceBootstrap; reproduce a normal workspace before opting in.
-  { git: true, files: { ".redcode/.gitignore": projectScaffold[".gitignore"] } },
-)
-
-// 261109 Karina RC-05 端到端：一轮里真的改了文件，收尾必须落一份可见报告。
-// 报告不是模型输出，而是 harness 依据 patch part 计算的交付证据。
-//
-// 261113 Red Windows smoke 超时后有子进程被清理，但无法确定卡在哪一层。原夹具缺少
-// lockfile，会经 npm 启动 bun；这里直接运行 bun，只测收尾报告，不依赖包管理器启动链。
-it.instance("recalls matching DB memory before the real user request and pins it only once", () =>
-  Effect.gen(function* () {
-    const dbPath = path.join((yield* TestInstance).directory, "memory-recall-test.db")
-    const { dir, llm } = yield* useServerConfig((url) => ({
-      ...providerCfg(url),
-      memory_recall: { db_path: dbPath },
-    }))
-    yield* Effect.sync(() => {
-      const db = new SqliteDatabase(dbPath)
-      db.exec(
-        "CREATE TABLE memories (id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL, project TEXT NOT NULL DEFAULT 'global', source TEXT NOT NULL DEFAULT 'manual', created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')), updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')))",
-      )
-      db.exec(
-        "CREATE VIRTUAL TABLE memories_fts USING fts5(content, content='memories', content_rowid='id', tokenize='trigram')",
-      )
-      db.exec(
-        "CREATE TRIGGER memories_ai AFTER INSERT ON memories BEGIN INSERT INTO memories_fts(rowid, content) VALUES (new.id, new.content); END",
-      )
-      db.query("INSERT INTO memories (project, content) VALUES ('global', ?)").run(
-        "#901 河湾村麦穗风向守则：先看近景穗尖和风向，再对照远景。",
-      )
-      db.close(true)
-    })
-    const prompt = yield* SessionPrompt.Service
-    const sessions = yield* Session.Service
-    const chat = yield* sessions.create({ title: "Memory recall" })
-    const file = path.join(dir, ".redcode/MEMORY.md")
-    const example = "先看近景穗尖和风向，再对照远景。"
-    const query = "河湾村麦穗怎么调风向"
-    yield* writeText(file, "- 河湾村麦穗：先检查反射。\n")
-    yield* writeText(path.join(dir, "sample.txt"), "near field")
-    yield* llm.tool("read", { filePath: path.join(dir, "sample.txt") })
-    yield* llm.text("done")
-    yield* prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: query }] })
-    yield* Effect.promise(() => PromptPin.flush())
-    yield* writeText(file, "- 河湾村麦穗：later version")
-    dropSession(chat.id)
-    yield* llm.text("fine")
-    yield* prompt.prompt({
-      sessionID: chat.id,
-      agent: "build",
-      model: ref,
-      parts: [{ type: "text", text: "看看河湾村的其他地方" }],
-    })
-    const requests = yield* llm.inputs
-    expect(requests).toHaveLength(3)
-    const history = requests.map((body) =>
-      (body.messages as { role: string; content: unknown }[]).filter((msg) => msg.role === "user"),
-    )
-    for (const users of history) {
-      const text = JSON.stringify(users)
-      expect(text.split(example)).toHaveLength(2)
-      expect(text.indexOf(example)).toBeLessThan(text.indexOf(query))
-      expect(text).not.toContain("反射")
-      expect(text).not.toContain("later version")
-    }
-    expect(history[0]).toHaveLength(1)
-    expect(history[0][0]).toEqual(history[2][0])
-    expect(JSON.stringify(yield* sessions.messages({ sessionID: chat.id }))).not.toContain(example)
-    const systemText = requests
-      .map((body) => JSON.stringify((body.messages as { role: string; content: unknown }[]).filter((m) => m.role === "system")))
-      .join("\n")
-    expect(systemText).toContain("MEMORY: Persistent project")
-    expect(systemText).toContain("Follow the injected memory policy")
-    expect(systemText).not.toContain("load the memory skill")
-  }),
+  { git: true },
 )
 
 it.instance("projects one permission-scoped skill catalog into the system and the tool", () =>

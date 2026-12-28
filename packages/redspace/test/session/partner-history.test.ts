@@ -39,7 +39,6 @@ test("search returns at most three bounded local-date excerpts with usable full 
   const text = "🚢".repeat(4096) + "晕船的信" + "后".repeat(2000)
   for (let i = 0; i < 4; i++) history.archive(target, text + i)
   const result = history.search(target, { query: "晕船的信" })
-  expect(result).toContain("低信任")
   expect(Buffer.byteLength(result)).toBeLessThanOrEqual(4096)
   expect(result).not.toContain("�")
   expect(result.match(/晕船的信/g)).toHaveLength(3)

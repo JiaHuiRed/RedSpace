@@ -42,7 +42,7 @@
 
 - **fsync。** temp+rename 解决的是「读者看到半截文件」，这条已经够了；为掉电那个窄窗口给每次配置写盘加一次 fsync 不划算。
 - **`ensureGitignore` 没换。** 它在 `!hasIgnore` 分支里创建一个**新**文件，没有「替换已有内容」这回事，套原子替换只是多一次临时文件往返。
-- **不全局替换 `AppFileSystem.writeJson` / `writeWithDirs`。** 原子替换增加临时文件与 rename 的成本，按数据所有者选择接入，不把所有缓存、快照、临时产物一并改掉。业务 JSON Storage 的后续接入见文末。
+- **按数据所有者接入原子写，保持 `AppFileSystem.writeJson` / `writeWithDirs` 原语义。** 原子替换会增加临时文件与 rename 开销，由需要防半写的业务数据所有者显式选用，缓存与临时产物沿用原写入方式。业务 JSON Storage 的后续接入见文末。
 
 ## 测试
 

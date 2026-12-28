@@ -34,7 +34,7 @@ plugin / task 全部产图来源」。其中 MCP 与 plugin 是外部输入，�
 - 默认值：没有 metadata 的附件视为可信（内置工具不额外标记）。外部入口只有 MCP 与
   plugin 两处，集中标记，不依赖工具名前缀启发式。
 
-不改 `fitToolResult` 的预算常量，不改 spill 格式，不改 provider 请求结构。
+`fitToolResult` 预算常量、spill 存储格式与 provider 请求结构均沿用现状。
 
 ## 备选与否决理由
 

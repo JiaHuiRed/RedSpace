@@ -1,3 +1,5 @@
+import { Portal } from "solid-js/web"
+import { Icon } from "@redcode-ai/ui/icon"
 import { imeComposing, isImeKey } from "@redcode-ai/ui/hooks"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { For, Show, createEffect, createSignal, createUniqueId, on, onCleanup } from "solid-js"
@@ -62,6 +64,7 @@ export type SessionSearchProps = {
   onClear?: () => void
   /** Chat 阅读器用折叠面板；默认常驻（Code 轮次页）。 */
   collapsible?: boolean
+  toggleHost?: HTMLElement
   request?: { query?: string }
   onCollapse?: () => void
   onTitles?: (query: string) => void
@@ -331,6 +334,7 @@ export function SessionSearch(props: SessionSearchProps) {
   function toggle() {
     const next = !open()
     setOpen(next)
+    if (next && props.toggleHost) queueMicrotask(() => field?.focus({ preventScroll: true }))
     if (!next) {
       stopLocate()
       props.onCollapse?.()
@@ -356,20 +360,32 @@ export function SessionSearch(props: SessionSearchProps) {
       onKeyDown={onKeyDown}
     >
       <Show when={collapsible()}>
-        <button
-          type="button"
-          class="session-search-toggle"
-          data-slot="session-search-toggle"
-          data-action="toggle-session-search"
-          aria-expanded={open()}
-          aria-controls={panelID}
-          onClick={toggle}
-        >
-          <span class="session-search-toggle-label">{searchText("label")}</span>
-          <span class="session-search-toggle-mark" aria-hidden="true">
-            {open() ? "▾" : "▸"}
-          </span>
-        </button>
+        <Show when={props.toggleHost} fallback={
+          <button
+            type="button"
+            class="session-search-toggle"
+            data-slot="session-search-toggle"
+            data-action="toggle-session-search"
+            aria-expanded={open()}
+            aria-controls={panelID}
+            onClick={toggle}
+          >
+            <span class="session-search-toggle-label">{searchText("label")}</span>
+            <span class="session-search-toggle-mark" aria-hidden="true">
+              {open() ? "▾" : "▸"}
+            </span>
+          </button>
+        }>
+          {(host) => (
+            <Portal mount={host()}>
+              <button type="button" class="daily-icon" data-action="toggle-session-search"
+                aria-label={searchText("label")} data-v2-tooltip={searchText("label")}
+                aria-expanded={open()} aria-controls={panelID} onClick={toggle}>
+                <Icon name="magnifying-glass" size="small" />
+              </button>
+            </Portal>
+          )}
+        </Show>
       </Show>
       <Show when={open()}>
         <div class="session-search-body" id={panelID} data-slot="session-search-body">

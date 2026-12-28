@@ -12,7 +12,7 @@ billion-context 调研（2026-10-04）的优先借鉴项是**成本归因**与**
 
 1. **DCP 回执**（`lib/compress/pipeline.ts` finalizeSession 末尾）：压缩完成时通过既有 metadata 回调附加纯数字回执
    `{dcpCompression:{version:1,runId,blockCount,inputTokensEstimated,summaryTokensEstimated,netSavingsEstimated}}`。
-   口径：input = 新块新压源消息 tokens + 被消费旧块的**摘要** tokens（不是它们的原始源，避免双重计费；同批去重）；summary = 新块 summaryTokens 之和；net 有符号不钳负。缺失块引用时 warn 并跳过，不伪造数据。模型可见输出（原始字符串）不变。
+   口径：input = 新块新压源消息 tokens + 被消费旧块的**摘要** tokens（不是它们的原始源，避免双重计费；同批去重）；summary = 新块 summaryTokens 之和；net 有符号不钳负。缺失块引用时输出 warn 并跳过该条统计。模型可见输出（原始字符串）不变。
 2. **宿主桥**（`src/tool/registry.ts` fromPlugin）：插件的 void metadata 回调原先返回未执行的 Effect（数据丢失）。现在同步聚合回调的 title/metadata，execute 结束后经 `toolCtx.metadata` 提交一次；结构化结果的显式 title/metadata 优先于回调值。
 3. **出站观察器**（`src/session/request-evidence.ts`，新文件）：按 `sessionID|modelKey|runtime` 分桶（sessionEvictor 有界），在两条运行时的真实出站边界捕获 wire body——
    - AI SDK：`RequestEvidence.middleware` 挂在既有 wrapLanguageModel 中间件之后，读 `result.request.body`；
@@ -34,7 +34,7 @@ billion-context 调研（2026-10-04）的优先借鉴项是**成本归因**与**
 
 ## 边界与未做
 
-- native 路径的 tool-result value 目前可能不带 metadata（桥接编码差异），观察器记 `metadata-unavailable`，不伪造。
+- native 路径的 tool-result value 目前可能不带 metadata（桥接编码差异），观察器如实记为 `metadata-unavailable`。
 - 本批**未**运行真实付费模型验证；Step 5 Preview 隔离冒烟另行执行。
 - TTL/提供商侧缓存缺失不做因果断言：观察器只回答"前缀变没变、变了哪段、压缩回执是多少"，不直接归因 cache miss 原因。
 

@@ -155,7 +155,7 @@ function nativeHttp(input: StreamInput, fetch: typeof globalThis.fetch): HttpCli
             : undefined
       const attempt = async (requestID: string | undefined) => {
         try {
-          const response = await fetch(url, {
+          const pending = fetch(url, {
             ...options,
             method: request.method,
             headers,
@@ -163,7 +163,9 @@ function nativeHttp(input: StreamInput, fetch: typeof globalThis.fetch): HttpCli
             duplex: body._tag === "Stream" ? "half" : undefined,
             signal,
           } as RequestInit)
-          if (requestID) RequestEvidence.observeHeaders()
+          if (requestID && fetch === globalThis.fetch) RequestEvidence.observeDispatch(url, headers, observed)
+          const response = await pending
+          if (requestID) RequestEvidence.observeHeaders(response.status)
           // 261126 Red 成功响应才登记关联：同一请求对象上的后一次尝试覆盖前一次，
           // transport 只读最终返回的那次响应，因此 503 淘汰的尝试不会抢走账单。
           if (requestID !== undefined) correlateRequest(request, requestID)

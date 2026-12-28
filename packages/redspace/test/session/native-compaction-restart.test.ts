@@ -1,6 +1,7 @@
 import { expect } from "bun:test"
 import { createOpencodeClient } from "@redcode-ai/sdk/v2"
 import { Effect, Fiber, Schedule } from "effect"
+import { realpath } from "node:fs/promises"
 import path from "node:path"
 import { cliIt } from "../lib/cli-process"
 import { reply } from "../lib/llm-server"
@@ -36,8 +37,10 @@ function checkReplay(body: Record<string, unknown>) {
 
 cliIt.live(
   "an interrupted write and corrected task survive two native windows, process restart, a smaller model and fork",
-  ({ redcode, llm, home }) =>
+  ({ redcode, llm, home: temp }) =>
     Effect.gen(function* () {
+      // Windows TEMP may use an 8.3 alias; tools check the resolved path against the SDK workspace.
+      const home = yield* Effect.promise(() => realpath(temp))
       const config = testProviderConfig(llm.url)
       const models = config.provider.test.models
       const large = models["test-model"]

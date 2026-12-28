@@ -3,22 +3,27 @@ import { createRoot, createSignal } from "solid-js"
 import type { AssistantMessage, Part, Provider, Session, ToolPart, UserMessage } from "@redcode-ai/sdk/v2/client"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import {
-  buildReaderTurns,
   createReaderTurns,
   loadReaderProviders,
   readerCumulativeUsage,
   readerContextView,
   readerQuotaPeak,
   readerTurnCache,
-  readerTurnCacheHit,
   readerTurnCost,
-  readerTurnEndingAt,
-  readerTurnStats,
+  readerTurnEndings,
 } from "./reader-insights"
 import type { SessionFeedRow } from "./session-feed"
 
 const directory = "D:/gui-v2-insights-test"
 const sessionID = "ses_insights_test"
+
+function turnsFor(rows: readonly SessionFeedRow[]) {
+  return createRoot((dispose) => {
+    const turns = createReaderTurns(() => rows)()
+    dispose()
+    return turns
+  })
+}
 
 function user(id: string, created: number, text = ""): SessionFeedRow {
   return {
@@ -124,7 +129,7 @@ test("turns group steps by assistant.parentID even when another user arrives fir
     assistant({ id: "asst_a2", parentID: "msg_a", created: 3_000, completed: 3_500, finish: "stop" }),
     assistant({ id: "asst_b2", parentID: "msg_b", created: 4_000, completed: 4_800, finish: "stop" }),
   ]
-  const turns = buildReaderTurns(rows)
+  const turns = turnsFor(rows)
   expect(turns.map((turn) => turn.user.id)).toEqual(["msg_a", "msg_b"])
   expect(turns[0]!.assistants.map((step) => step.id)).toEqual(["asst_a1", "asst_a2"])
   expect(turns[1]!.assistants.map((step) => step.id)).toEqual(["asst_b1", "asst_b2"])
@@ -155,7 +160,7 @@ test("updates the active turn without rebuilding a completed turn on the same pa
 })
 
 test("a paged-out user row never becomes a fabricated turn", () => {
-  const turns = buildReaderTurns([
+  const turns = turnsFor([
     assistant({ id: "asst_orphan", parentID: "msg_missing", created: 1_000, completed: 1_800, finish: "stop" }),
   ])
   expect(turns).toEqual([])
@@ -166,13 +171,9 @@ test("tool-calls is not treated as a finished turn even after every loaded step 
     user("msg_turn", 1_000),
     assistant({ id: "asst_1", parentID: "msg_turn", created: 1_100, completed: 1_300, finish: "tool-calls" }),
   ]
-  const [turn] = buildReaderTurns(rows)
-  expect(turn).toBeDefined()
-  expect(turn!.complete).toBe(false)
-  expect(turn!.running).toBe(true)
-  expect(turn!.durationMs).toBeUndefined()
-  expect(turn!.finish).toBe("tool-calls")
-  expect(readerTurnStats(turn!).durationMs).toBeUndefined()
+  const turns = turnsFor(rows)
+  expect(turns[0]).toMatchObject({ complete: false, finish: "tool-calls", durationMs: undefined })
+  expect(readerTurnEndings(turns).size).toBe(0)
 })
 
 test("turn duration and tools span all assistant steps, not only the last step", () => {
@@ -198,14 +199,12 @@ test("turn duration and tools span all assistant steps, not only the last step",
       tools: [{ id: "tool_bash", tool: "bash", title: "run tests" }],
     }),
   ]
-  const turns = buildReaderTurns(rows)
+  const turns = turnsFor(rows)
   const turn = turns[0]!
   expect(turn.durationMs).toBe(3_500)
   expect(turn.complete).toBe(true)
   expect(turn.tools.map((tool) => tool.id)).toEqual(["tool_read", "tool_bash"])
-  expect(readerTurnStats(turn).tools).toBe(2)
-  expect(readerTurnEndingAt(turns, "asst_tools_2")?.user.id).toBe("msg_tools")
-  expect(readerTurnEndingAt(turns, "asst_tools_1")).toBeUndefined()
+  expect([...readerTurnEndings(turns)]).toEqual([["asst_tools_2", turn]])
 })
 
 test("the context ring uses the last recorded window/limit, not the cumulative total", () => {
@@ -308,21 +307,20 @@ test("cache reads distinguish missing, explicit zero, legacy, write-only and une
   const unknown = assistant({ id: "missing", parentID: "u", created: 5, input: 1000, covered: 0 })
   const write = assistant({ id: "write", parentID: "u", created: 6, input: 2800, write: 200, covered: 0 })
   const legacy = assistant({ id: "old", parentID: "u", created: 7, input: 1000 })
-  const turn = (...rows: SessionFeedRow[]) => buildReaderTurns([user("u", 1), ...rows])[0]
-  expect(readerTurnCacheHit(turn(unknown))).toBeUndefined()
-  expect(readerTurnCacheHit(turn(legacy))).toBeUndefined()
-  expect(readerTurnCacheHit(turn(write))).toBeUndefined()
-  expect(readerTurnCacheHit(turn(zero))).toBe(0)
-  expect(readerTurnCacheHit(turn(known, zero))).toBe(45)
-  expect(readerTurnCacheHit(turn(known, unknown))).toBeUndefined()
-  expect(readerTurnCache(turn(known, unknown))).toMatchObject({ reportedPercent: 90, coverage: 50 })
-  expect(readerTurnCache(turn(known, write))).toMatchObject({ reportedPercent: 90, coverage: 25 })
+  const cache = (...rows: SessionFeedRow[]) => readerTurnCache(turnsFor([user("u", 1), ...rows])[0])
+  expect(cache(unknown)).toBeUndefined()
+  expect(cache(legacy)).toBeUndefined()
+  expect(cache(write)).toBeUndefined()
+  expect(cache(zero)?.percent).toBe(0)
+  expect(cache(known, zero)?.percent).toBe(45)
+  expect(cache(known, unknown)).toEqual({ percent: undefined, reportedPercent: 90, coverage: 50 })
+  expect(cache(known, write)).toEqual({ percent: undefined, reportedPercent: 90, coverage: 25 })
   const ledger = { tokens: { input: 1100, output: 1, reasoning: 0, cache: { read: 900, write: 0, covered: 1000 } } }
   expect(readerCumulativeUsage(ledger as Session, []).cache).toMatchObject({ reportedPercent: 90, coverage: 50 })
 })
 
 test("Conn weights this turn's steps by token count and excludes interleaved steps of other turns", () => {
-  const turns = buildReaderTurns([
+  const turns = turnsFor([
     user("first", 1),
     user("second", 2),
     assistant({ id: "a", parentID: "second", created: 3, read: 50, input: 40, write: 10 }),
@@ -330,9 +328,9 @@ test("Conn weights this turn's steps by token count and excludes interleaved ste
     assistant({ id: "c", parentID: "second", created: 5, read: 810, miss: 90 }),
     assistant({ id: "pending", parentID: "second", created: 6 }),
   ])
-  expect(readerTurnCacheHit(turns.at(-1))).toBe(86)
-  expect(readerTurnCacheHit(buildReaderTurns([user("empty", 7)])[0])).toBeUndefined()
-  expect(readerTurnCacheHit(undefined)).toBeUndefined()
+  expect(readerTurnCache(turns.at(-1))?.percent).toBe(86)
+  expect(readerTurnCache(turnsFor([user("empty", 7)])[0])).toBeUndefined()
+  expect(readerTurnCache(undefined)).toBeUndefined()
 })
 
 test("provider catalog is reused inside its TTL and failures are retried", async () => {
@@ -403,7 +401,7 @@ test("catalog cleanup keeps a slow read shared and a forced refresh supersedes i
 })
 
 test("turn cost keeps the recorded currencies separate and never guesses a missing model", () => {
-  const [turn] = buildReaderTurns([
+  const [turn] = turnsFor([
     user("request", 1, "run"),
     assistant({ id: "a", parentID: "request", created: 2, completed: 3, modelID: "cny" }),
     assistant({ id: "b", parentID: "request", created: 4, completed: 5, modelID: "usd", finish: "stop" }),

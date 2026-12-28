@@ -159,6 +159,43 @@ const stepFinish = (events: ReadonlyArray<LLMEvent>) => {
 }
 
 describe("native request correlation", () => {
+  it.live("records the real native dispatch once before reading response headers", () =>
+    Effect.gen(function* () {
+      const captures: RequestEvidence.CaptureObservation[] = []
+      const incoming: { session: string | null; captured: number }[] = []
+      using server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(request) {
+          incoming.push({ session: request.headers.get("x-opencode-session"), captured: captures.length })
+          return responsesStream("ok")
+        },
+      })
+      const evidence = RequestEvidence.create(
+        { sessionID: "ses_native_dispatch", modelKey: "openai/native", runtime: "native" },
+        undefined,
+        { capture: (item) => captures.push(item) },
+      )
+      const native = LLMNativeRuntime.stream({
+        model: baseModel,
+        provider: { ...providerInfo, options: { apiKey: "test-key", baseURL: new URL("/v1", server.url).href } },
+        auth: undefined,
+        llmClient: yield* LLMClient.Service,
+        messages: [{ role: "user", content: "hello" }],
+        tools: {},
+        headers: { "x-opencode-session": "ses_native_dispatch" },
+        abort: new AbortController().signal,
+        requestEvidence: evidence,
+        observeRequest: evidence.capture,
+      })
+      if (native.type !== "supported") return yield* Effect.die(new Error(native.reason))
+      yield* native.stream.pipe(Stream.runDrain)
+      expect(incoming).toEqual([{ session: "ses_native_dispatch", captured: 1 }])
+      expect(captures).toHaveLength(1)
+      expect(captures[0]).toMatchObject({ status: "captured", route: { endpoint: "baseline", opencodeSession: "matched" } })
+    }),
+  )
+
   it.live("keeps the wire request byte-identical with and without evidence", () =>
     Effect.gen(function* () {
       const captures: Capture[] = []

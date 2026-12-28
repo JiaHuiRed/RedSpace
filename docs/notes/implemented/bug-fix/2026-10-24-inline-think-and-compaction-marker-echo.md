@@ -88,10 +88,10 @@
 - 点号长标题 `[Historical context summary.`、`[block:` 以及现场三种
   `Original …; source:` 头均属于摘要正文回声；从首次命中处丢到当前 text part 结束。
   一次性 `detect` 同样剥掉整段尾部，保留之前的正常回答。
-- 流式丢弃态仅保存一个常量锚点；后续 delta 直接跳过，不把整段摘要积进暂扣缓冲。
+- 流式丢弃态仅保存一个常量锚点；后续 delta 直接跳过，暂扣缓冲长度保持常量。
   下一个 text-start 按原逻辑复位，不中断流，也不吞紧随的工具调用。
 - 短标记 `[History reference: …]` 和冒号短模仿形仍按 `]` 放行后续正文。
-  不以普通 Goal/Relevant Files 标题判泄露，不改真实摘要的渲染或 provenance 格式。
+  泄露判定仅匹配压缩标记的专有特征，普通 Goal/Relevant Files 标题视为正常正文；真实摘要的渲染与 provenance 格式保持不变。
 - 全空的普通回复由既有 `prompt.ts` 空回复分支重试一次，不新增重试计数或压缩机制。
   同一 text part 在整块摘要后另附的正文也会被丢弃：没有可靠结束边界，不能再次靠
   第一个方括号猜结束；新的 text part 则正常保留。

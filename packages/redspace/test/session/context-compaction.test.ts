@@ -52,6 +52,45 @@ function fixture() {
 }
 
 describe("native compression ledger", () => {
+  it.instance("commits projected edit results against raw evidence but rejects changed tool output", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture()
+      const sessionID = f.chat.id
+      const part = {
+        id: PartID.ascending(), sessionID, messageID: f.assistant.id, type: "tool", tool: "apply_patch", callID: "edit",
+        state: {
+          status: "completed", input: { filePath: "test.ts" }, output: "Edited.", title: "Edit", time: { start: 1, end: 2 },
+          metadata: { diff: "+".repeat(9000), filediff: { additions: 1 }, diagnostics: {}, retained: true },
+        },
+      } satisfies MessageV2.ToolPart
+      yield* f.session.updatePart(part)
+      const spec = NativeCompaction.resolve({ enabled: true })
+      const messages = NativeRuntime.project(sessionID, NativeRuntime.history(sessionID, spec), spec)
+      const projected = messages[1]!.parts.find((p) => p.id === part.id)
+      if (projected?.type !== "tool" || projected.state.status !== "completed") throw new Error("missing edit result")
+      expect(projected.state.metadata).toEqual({ retained: true })
+      const input = {
+        sessionID, messages, limits, mode: "auto" as const, requestID: "projected",
+        ranges: [{ startId: f.user.id, endId: f.assistant.id, summary: "Edited." }],
+      }
+      yield* f.session.updatePart({ ...part, state: { ...part.state, output: "Changed." } })
+      expect(() => ContextCompaction.commit(input)).toThrow("Compression source content is stale")
+      yield* f.session.updatePart({ ...part, state: { ...part.state, metadata: { ...part.state.metadata, retained: false } } })
+      expect(() => ContextCompaction.commit(input)).toThrow("Compression source content is stale")
+      // A small diff remains visible to the model; never strip it just to make the hash match.
+      yield* f.session.updatePart({ ...part, state: { ...part.state, metadata: { ...part.state.metadata, diff: "+" } } })
+      expect(() => ContextCompaction.commit(input)).toThrow("Compression source content is stale")
+      expect(ContextCompaction.list(sessionID)).toEqual([])
+      yield* f.session.updatePart(part)
+      const [block] = ContextCompaction.commit(input)
+      expect(ContextCompaction.getRaw(sessionID, f.assistant.id).parts).toContainEqual(part)
+      ContextCompaction.deactivate(sessionID, block!.id)
+      const raw = yield* f.session.messages({ sessionID })
+      const [control] = ContextCompaction.commit({ ...input, messages: raw, requestID: "raw" })
+      expect(block!.sourceHashes).toEqual(control!.sourceHashes)
+    }),
+  )
+
   it.instance("projects only missing symbol locations, keeps originals and never displaces user evidence", () =>
     Effect.gen(function* () {
       const f = yield* fixture()
@@ -232,7 +271,7 @@ describe("native compression ledger", () => {
     Effect.gen(function* () {
       const f = yield* fixture()
       const contract = "Preserve every return type. ".repeat(100)
-      yield* f.session.updatePart({
+      const opening = yield* f.session.updatePart({
         id: PartID.ascending(), messageID: f.user.id, sessionID: f.chat.id, type: "text", text: contract,
       })
       const messages = yield* f.session.messages({ sessionID: f.chat.id })
@@ -257,8 +296,11 @@ describe("native compression ledger", () => {
       expect(view.at(-1)).toEqual(messages.at(-1))
       expect(ContextCompaction.windowBoundary(view, [block!])).toBe(2)
       expect(ContextCompaction.commit(input)).toEqual([block!])
-      ContextCompaction.invalidate(f.chat.id, [f.user.id])
-      expect(ContextCompaction.project(messages, ContextCompaction.list(f.chat.id))).toEqual(messages)
+      yield* f.session.updatePart(opening)
+      expect(ContextCompaction.listIDs(f.chat.id)).toEqual([block!.id])
+      yield* f.session.updatePart({ ...opening, text: "Only preserve public return types." })
+      const edited = yield* f.session.messages({ sessionID: f.chat.id })
+      expect(ContextCompaction.project(edited, ContextCompaction.list(f.chat.id))).toEqual(edited)
     }))
 
   it.instance("collapses covered todo snapshots only and retains a shell exit without the command or output", () =>

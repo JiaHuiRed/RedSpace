@@ -347,7 +347,11 @@ function readDraft(key: string): StoredDraft {
  */
 function VerifiedChildSession(props: VerifiedChildSessionProps) {
   const [following, setFollowing] = createSignal(true)
-  const assistant = createSoulAssistant(() => props.client, () => props.child.soul)
+  const assistant = createSoulAssistant(
+    () => props.client,
+    () => props.child.soul,
+    () => ({ serverKey: props.serverKey, directory: props.child.directory }),
+  )
   const feed = createSessionFeed(props.client, props.child.directory, props.child.id, {
     following,
     source: props.source,
@@ -794,7 +798,7 @@ function VerifiedChildSession(props: VerifiedChildSessionProps) {
                       client={props.client}
                       directory={props.child.directory}
                       sessionID={props.child.id}
-                      assistant={props.child.soul ? assistant() : undefined}
+                      assistant={props.child.mode === "chat" && !props.child.soul ? undefined : assistant()}
                     />
                   )}
                 </For>

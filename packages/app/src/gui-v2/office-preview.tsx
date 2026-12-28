@@ -7,6 +7,7 @@ import {
   deskFor,
   officeDesks,
   officeState,
+  workspaceDesk,
   stateOrder,
   type OfficeActivity,
   type OfficeDesk,
@@ -432,19 +433,38 @@ export default function OfficePreview(props: Props) {
     })
   })
 
-  const desks = () => data().desks
-  const codeIDs = createMemo(() => new Set(desks().map((desk) => desk.id)))
+  const [byWorkspace, setByWorkspace] = createSignal(false)
+  const roster = () => byWorkspace() ? [] : data().desks
+  const codeIDs = createMemo(() => new Set(roster().map((desk) => desk.id)))
+  // 初生会话按项目和工作树入座。同名目录、不同项目或不同工作树各有自己的工位。
+  const scopes = createMemo(() => data().scopes)
+  const projects = createMemo(() => {
+    const desks = new Map<string, OfficeDesk>()
+    for (const scope of scopes()) {
+      if (scope.chat) continue
+      const key = scopeKey(scope)
+      desks.set(key, workspaceDesk(key, scope.id, scope.directory, taskLabel(scope)))
+    }
+    return desks
+  })
+  const desks = createMemo(() => {
+    const workspaces = [...projects().values()]
+    if (!roster().length) return workspaces
+    return [...workspaces.filter((desk) => data().slices.get(desk.id)?.rows.some((row) => !row.soul)), ...roster()]
+  })
+  const hasDesk = (id: string) => desks().some((desk) => desk.id === id)
   const selectedDesk = () => desks().find((desk) => desk.id === selected())
   createEffect(() => {
     const id = selected()
-    if (typeof id === "string" && data().rosterOK && !codeIDs().has(id)) select(null)
+    if (typeof id === "string" && !loading() && !hasDesk(id)) select(null)
   })
   const entries = createMemo(() => {
     const { scopes, slices } = data()
     const ids = codeIDs()
     return scopes
       .flatMap((owner): Entry[] => {
-        const slice = slices.get(scopeKey(owner))
+        const key = scopeKey(owner)
+        const slice = slices.get(key)
         if (!slice) return []
         const statuses: OfficeActivity["statuses"] = {}
         for (const [id, status] of Object.entries(slice.statuses)) {
@@ -463,7 +483,7 @@ export default function OfficePreview(props: Props) {
           return {
             row, owner, running,
             active: running || pending.has(row.id),
-            desk: deskFor(row, ids),
+            desk: deskFor(row, ids, (!ids.size || !row.soul) && !owner.chat ? key : undefined),
             state: officeState(row.id, statuses, attention, slice.ready),
           }
         })
@@ -512,10 +532,12 @@ export default function OfficePreview(props: Props) {
     refresh()?.()
   }
   const deskState = (id: string | null): OfficeState => {
-    if (id !== null && !data().rosterOK) return "unknown"
+    const workspace = id !== null && projects().has(id)
+    if (workspace && (!data().catalogOK || !scopeReady(data().slices.get(id)))) return "unknown"
+    if (!workspace && id !== null && !data().rosterOK) return "unknown"
     const active = forDesk(id).find((entry) => stateOrder[entry.state] < stateOrder.idle)
     if (active) return active.state
-    return (id === null ? ready() : codeReady()) ? "idle" : "unknown"
+    return (workspace || (id === null ? ready() : codeReady())) ? "idle" : "unknown"
   }
 
   const [breakTime, setBreakTime] = createSignal<{ desk: OfficeDesk; snack: "coffee" | "chicken" }>()
@@ -543,7 +565,7 @@ export default function OfficePreview(props: Props) {
   }
   createEffect(() => {
     const current = breakTime()
-    if (!current || codeIDs().has(current.desk.id) && deskState(current.desk.id) === "idle") return
+    if (!current || hasDesk(current.desk.id) && deskState(current.desk.id) === "idle") return
     finishBreak()
     setBreakNotice(`${current.desk.name}回工位了。`)
   })
@@ -598,7 +620,7 @@ export default function OfficePreview(props: Props) {
           <div class="office-desks">
             <For each={desks()} fallback={
               <p class="office-roster-empty">
-                {loading() ? "正在同步 Code 工位" : data().rosterOK ? "没有可用于 Code 的 Soul" : "未能同步 Code 工位"}
+                {loading() ? "正在同步工位" : data().catalogOK ? "打开工作区后，这里就会有它的工位。" : "未能同步工作区"}
               </p>
             }>
               {(desk) => (
@@ -606,7 +628,9 @@ export default function OfficePreview(props: Props) {
                   type="button"
                   aria-pressed={selected() === desk.id}
                   class="office-desk"
-                  data-soul-id={desk.id}
+                  data-soul-id={desk.workspace ? undefined : desk.id}
+                  data-workspace-id={desk.workspace?.projectID}
+                  data-v2-tooltip={desk.workspace?.directory}
                   data-state={deskState(desk.id)}
                   style={{ "--desk-color": desk.color }}
                   onClick={() => select(desk.id)}
@@ -657,6 +681,18 @@ export default function OfficePreview(props: Props) {
       </div>
       <div class="office-sessions">
         <div class="office-session-controls">
+          <Show when={data().desks.length}>
+            <button type="button" class="office-control" aria-pressed={byWorkspace()} onClick={() => setByWorkspace(!byWorkspace())}>
+              按工作区
+            </button>
+          </Show>
+          <Show when={selectedDesk()?.workspace} keyed>
+            {(workspace) => (
+              <a class="office-control" href={workspaceHref("code", workspace.projectID)} onClick={props.onClose}>
+                打开 {selectedDesk()?.name}
+              </a>
+            )}
+          </Show>
           <button
             type="button"
             class="office-control"
@@ -696,7 +732,7 @@ export default function OfficePreview(props: Props) {
             </For>
           </div>
         </Show>
-        <small>覆盖当前连接的已知 Code 项目和工作树，默认只看活跃会话。Chat 伙伴在「其他会话」。</small>
+        <small>初生伙伴按工作区和工作树入座。点工位看任务，日常聊天在「其他会话」。</small>
       </div>
     </dialog>
   )

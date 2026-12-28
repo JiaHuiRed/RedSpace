@@ -17,7 +17,7 @@ const FUZZY_PATH_BYTES = 16 * 1024
 export const Parameters = Schema.Struct({
   pattern: Schema.String.annotate({ description: "A glob pattern, or a filename query when fuzzy is true" }),
   path: Schema.optional(Schema.String).annotate({
-    description: `The directory to search in. If not specified, the current working directory will be used. IMPORTANT: Omit this field to use the default directory. DO NOT enter "undefined" or "null" - simply omit it for the default behavior. Must be a valid directory path if provided.`,
+    description: `Directory. Omit for cwd.`,
   }),
   fuzzy: Schema.optional(Schema.Boolean).annotate({
     description: "Set to true for approximate filename matching instead of glob syntax",

@@ -19,7 +19,7 @@ OpenAI Responses 的 `response.incomplete`（截断/过滤/中断）在两条 ru
 - **native**：`onResponseFinish` 在 `response.incomplete` 时照常发 `step-finish` + `finish`（实报 usage 只在此记账一次），随后追加 `provider-error`（有界 reason 文案）。`interrupted` 与已完成工具调用的轮次不追加，保持可续接。
 - **AI SDK**：`finish-step` 记录 `rawFinishReason ∈ {max_output_tokens, content_filter}`（value-scoped），`finish` 事件（实报 usage）之后追加同样的 `provider-error`。分类与文案从 `@redcode-ai/llm/protocols/openai-responses` 子路径导出共用，两条 runtime 语义一致。
 - **估算守卫**：adapter state 增加 `sawStepFinish`（start-step 清零、finish-step 置位），`estimatedFinishEvents` 见到即返回空——已有实报就不再估算。
-- 会话层 `provider-error` 沿既有路径抛错收尾（`processor.ts` case `provider-error`），usage 已由 step-finish 落账；不加自动重试，不改 DeepSeek 长度续写，不动其他 provider。
+- 会话层 `provider-error` 沿既有路径抛错收尾（`processor.ts` case `provider-error`），usage 已由 step-finish 落账；重试与续写沿用各 provider 既有配置，本改动仅补齐 `provider-error` 收尾路径的异常传播。
 
 ## 备选与否决理由
 

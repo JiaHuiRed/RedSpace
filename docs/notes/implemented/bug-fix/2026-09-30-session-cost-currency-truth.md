@@ -16,8 +16,8 @@
 
 方案 A：币种随金额一起在服务端分桶记账，前端只读桶。
 
-1. `StepFinishPart` 增可选 `currency` 字段（`message-v2.ts`）。processor 写 part 时填（币种与 cost 同时刻定格，语义同 260816 的取价定格）；未声明币种却产生费用的模型按 USD 入桶并 `log.warn("step_finish.missing_currency")`（每模型一次，不静默）。唯一权威是 `model.cost.currency`——`CNY_PRICING` 覆盖与 config 声明都汇在 provider.ts:1529-1548 这一处，峰谷旁路表（tiered-pricing）不带币种。
-2. `SessionTable` 增 `cost_cny` / `cost_usd` 两个可空 real 列（NULL = 未归属的旧行）。`applyUsage`（`projectors.ts`）按币种增量只动归属那一桶（`coalesce(...,0)+delta`），`sign = -1` 的 revert 天然覆盖；另一桶保持原值不动，不把旧行的 NULL 提前烫成 0。
+1. `StepFinishPart` 增可选 `currency` 字段（`message-v2.ts`）。processor 写 part 时填（币种与 cost 同时刻定格，语义同 260816 的取价定格）；未声明币种却产生费用的模型按 USD 入桶并 `log.warn("step_finish.missing_currency")`（每模型一次，显式告警）。唯一权威是 `model.cost.currency`——`CNY_PRICING` 覆盖与 config 声明都汇在 provider.ts:1529-1548 这一处，峰谷旁路表（tiered-pricing）不带币种。
+2. `SessionTable` 增 `cost_cny` / `cost_usd` 两个可空 real 列（NULL = 未归属的旧行）。`applyUsage`（`projectors.ts`）按币种增量只动归属那一桶（`coalesce(...,0)+delta`），`sign = -1` 的 revert 天然覆盖；另一桶保持原值不动，旧行的 NULL 在产生实际增量前一直保持 NULL。
    - 取舍：用两列而非 `Record<string, number>`——全仓币种就是 `"USD" | "CNY"` 联合，两列走增量 SQL 零 JSON 解析；真出现第三种币种时加列 + 迁移，代价可接受。
 3. 旧行回填 = 新迁移 `session_cost_currency_from_messages`（`data-migration.ts`）：分页扫两桶皆 NULL 的行，按 session × provider × model 聚合消息级 cost（消息级 cost 是该消息所有 step 之和，与 part 级增量等价），目录定桶。迁移依赖 Provider 目录，`defaultLayer` 按本仓惯例自供（`layer.pipe(Layer.provide(Provider.defaultLayer))`，mergeAll 不做兄弟层消解）。
 4. 聚合字段经 `Session.Info` / sync 行下发，SDK 与 openapi 按仓库规矩两条命令都重生成。

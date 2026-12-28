@@ -153,7 +153,7 @@ test("the shared host check admits Windows 10 22H2 x64 and newer builds, failing
 test("availability is a bounded projection, without window data, capture, or mode changes", async () => {
   const r = rig()
   cleanup.push(bindAccess(r.c.access, r.c.availability))
-  const base = { sessionID, chat: false, agent: "redmind", modelReady: true, observeAllowed: true, visible: {} }
+  const base = { sessionID, agent: "redmind", modelReady: true, observeAllowed: true, visible: {} }
   const view = (diff: Partial<typeof base> = {}) => {
     const text = computerGuidance({ ...base, ...diff })
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(224)
@@ -161,7 +161,6 @@ test("availability is a bounded projection, without window data, capture, or mod
     return text
   }
   expect(view()).toContain("授权此窗口")
-  expect(view({ chat: true })).toContain("Chat")
   expect(view({ agent: "custom" })).toContain("Plan, RedMind or Auto")
   expect(view({ modelReady: false })).toContain("image input")
   expect(view({ observeAllowed: false })).toContain("permissions")

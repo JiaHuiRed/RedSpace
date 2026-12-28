@@ -94,15 +94,12 @@ export function V2Terminal(props: {
       .connectToken({ ptyID: id, directory: directory }, { throwOnError: false, headers: { "x-redcode-ticket": "1" } })
       .catch(() => undefined)
     if (disposed) return
-    const ticket = token?.data?.ticket
-    const origin = props.serverUrl || location.origin
     const url = terminalWebSocketURL({
-      url: origin,
+      url: props.serverUrl || location.origin,
       id,
-      directory: directory,
+      directory,
       cursor,
-      ticket,
-      sameOrigin: origin === location.origin,
+      ticket: token?.data?.ticket,
     })
     const ws = new WebSocket(url)
     ws.binaryType = "arraybuffer"

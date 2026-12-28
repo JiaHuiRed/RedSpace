@@ -542,6 +542,51 @@ test("reads DeepSeek usage through the SDK and ties high, low and recovered hits
   expect(new Set(sent).size).toBe(1)
 })
 
+test("compares only the dispatch paired with each captured prefix, without persisting route identities", () => {
+  const sessionID = "ses_flight_gateway"
+  const messageID = "msg_flight_gateway"
+  seed(sessionID, messageID)
+  const body = JSON.stringify({ ...chatBody(), model: "test" })
+  const send = (path: string, session: string | undefined, affinity = "private-affinity", payload = body) => {
+    const flight = flightFor(sessionID, messageID)
+    const observer = RequestEvidence.create(context(sessionID), undefined, flight)
+    const headers = new Headers({ "X-Session-Affinity": affinity, Authorization: "private-credential" })
+    if (session !== undefined) headers.set("X-Opencode-Session", session)
+    const result = RequestEvidence.withRequest(observer, () => {
+      RequestEvidence.observeDispatch(`https://opencode.ai/${path}`, headers, payload)
+      return observer.capture(undefined)
+    })
+    flight.settle(Exit.succeed(undefined))
+    return result.requestID
+  }
+  const first = send("private-route?key=private-key", sessionID)
+  send("other", "private-override", "other", "{bad json")
+  const stable = send("private-route?key=other", sessionID)
+  const moved = send("other", sessionID)
+  const changed = send("other", "private-override")
+  const missing = send("other", undefined)
+  const oversized = send("other", "x".repeat(1025))
+  const restored = send("other", sessionID)
+  const data = rows(sessionID).map((row) => ({ id: row.id, diagnostics: row.data.diagnostics }))
+  const capture = (id: string) => data.find((row) => row.id === id)?.diagnostics?.capture
+  expect(capture(first)).toMatchObject({
+    route: { endpoint: "baseline", sessionHeaders: "baseline", opencodeSession: "matched" },
+  })
+  expect(capture(stable)).toMatchObject({
+    previousRequestID: first,
+    route: { endpoint: "unchanged", sessionHeaders: "unchanged", opencodeSession: "matched" },
+  })
+  expect(capture(moved)).toMatchObject({ route: { endpoint: "changed", sessionHeaders: "unchanged" } })
+  expect(capture(changed)).toMatchObject({
+    affinity: "unchanged",
+    route: { endpoint: "unchanged", sessionHeaders: "changed", opencodeSession: "different" },
+  })
+  expect(capture(missing)).toMatchObject({ route: { sessionHeaders: "changed", opencodeSession: "missing" } })
+  expect(capture(oversized)).toMatchObject({ route: { sessionHeaders: "unknown", opencodeSession: "unknown" } })
+  expect(capture(restored)).toMatchObject({ route: { sessionHeaders: "unknown", opencodeSession: "matched" } })
+  expect(JSON.stringify(data)).not.toMatch(/private-|ses_flight|opencode\.ai|[a-f0-9]{64}/)
+})
+
 test("does not turn missing Anthropic cache components into zero or a total", () => {
   const sessionID = "ses_flight_anthropic_missing"
   const messageID = "msg_flight_anthropic_missing"
@@ -910,10 +955,14 @@ it.effect("records a native attempt from the actual wire body and protocol event
       prefix: { system: "baseline", tools: "baseline", history: "baseline", compressed: false },
       diagnostics: {
         runtime: "native",
+        attempt: "initial",
+        httpStatus: 200,
         instructions: { source: "provider", inputTokens: 10, cachedTokens: 0, cacheWriteTokens: 0, missTokens: 10 },
         unattributedInputTokens: 10,
       },
     })
+    // This OAuth fixture owns its transport and does not report a final endpoint.
+    expect(row?.data.diagnostics?.capture).not.toHaveProperty("route")
     expect(row?.data.durationMs).toBeGreaterThanOrEqual(0)
     expect(row?.data.firstEventMs).toBeGreaterThanOrEqual(0)
     expect(JSON.stringify(row)).not.toContain("private native system")

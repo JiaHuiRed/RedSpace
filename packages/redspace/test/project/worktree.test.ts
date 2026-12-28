@@ -330,6 +330,8 @@ describe("Worktree", () => {
             ".redspace/temp/result.png",
             ".redspace/plans/plan.md",
             ".redcode/temp/a.png",
+            ".redcode/RedSpace.md",
+            ".redspace/RedSpace.md",
             ".redcode/MEMORY.md",
             ".redcode/docs/README.md",
             ".redcode/package.json",

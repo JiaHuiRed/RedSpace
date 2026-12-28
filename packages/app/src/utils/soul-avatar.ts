@@ -1,3 +1,5 @@
+export const defaultAssistantName = "RedCode"
+
 export type AvatarSoul = {
   id: string
   name: string

@@ -222,41 +222,45 @@ test("an explicit workspace link wins over the last place and becomes the new me
   expect(stored(serverKey)).toEqual({ mode: "code", ownerID: "proj_nav" })
 })
 
-test("a bare launch keeps Code home and offers the last place explicitly", async () => {
-  localStorage.setItem(placeKey(serverKey), JSON.stringify({ mode: "chat", ownerID: companion.id }))
+test("home and the workspace dock continue the same companion, with separate project drafts", async () => {
+  const today = { id: "ses_today", mode: "chat", companionID: companion.id, directory: companion.directory,
+    title: "Today", time: { created: Date.now(), updated: Date.now() } }
+  const older = { ...today, id: "ses_yesterday", time: createdAt }
   const client = clientFor((url) => {
     if (url.pathname === "/project") return Response.json([project])
     if (url.pathname === "/companion") return Response.json([companion])
-    if (url.pathname === "/experimental/session") return emptyFallback(url)
+    if (url.pathname === "/experimental/session") return Response.json([today, older])
+    if (url.pathname === "/session/ses_today") return Response.json(today)
+    if (url.pathname === "/session/ses_yesterday/message") return Response.json([
+      { info: { role: "user", time: createdAt }, parts: [{ type: "text", text: "Yesterday's lantern" }] },
+    ])
     return emptyFallback(url)
   })
   resetHash("")
-  renderShell(client)
-  await waitFor(() => !!document.querySelector('[data-action="continue-last"]'))
-  expect(mainMode()).toBe("code")
-  expect(text()).toContain("Continue last")
-  expect(text()).toContain("Chat")
-
-  document.querySelector<HTMLButtonElement>('[data-action="continue-last"]')!.click()
-  window.dispatchEvent(new HashChangeEvent("hashchange"))
-  await waitFor(() => location.hash === "#chat/comp_nav")
-  await waitFor(() => text().includes("Nav companion"))
+  cleanups.push(render(() => (
+    <GuiV2Shell connect={async () => client} serverKey={serverKey} computerUse={{
+      subscribe: () => () => {},
+      command: async () => { throw Error("No window selected") },
+    }} />
+  ), document.body))
+  await waitFor(() => !!document.querySelector(".daily-history button"))
+  expect(location.hash).toBe(`#home/${companion.id}/ses_today`)
   expect(mainMode()).toBe("chat")
-  expect(document.querySelector('[data-slot="resume"]') === null).toBe(true)
-  expect(stored(serverKey)).toEqual({ mode: "chat", ownerID: companion.id })
+  document.querySelector<HTMLButtonElement>(".daily-history button")!.click()
+  await waitFor(() => text().includes("Yesterday's lantern"))
+  go("#code/proj_nav")
+  await waitFor(() => !!document.querySelector('[data-action="daily-toggle"]'))
+  document.querySelector<HTMLButtonElement>('[data-action="daily-toggle"]')!.click()
+  await waitFor(() => !!document.querySelector("#daily-dock .daily-history button"))
+  expect(location.hash).toBe("#code/proj_nav")
+  await waitFor(() => document.querySelectorAll('textarea[data-slot="draft"]').length === 2)
 })
 
-test("a first bare launch keeps Code default with no resume offer", async () => {
-  const client = clientFor((url) => {
-    if (url.pathname === "/project") return emptyFallback(url)
-    return emptyFallback(url)
-  })
+test("a first launch without a companion offers the cottage and workspaces", async () => {
   resetHash("")
-  renderShell(client)
-  await waitFor(() => !!document.querySelector('[data-state="empty"]'))
-  expect(mainMode()).toBe("code")
-  expect(document.querySelector('[data-action="continue-last"]') === null).toBe(true)
-  expect(localStorage.length).toBe(0)
+  renderShell(clientFor(emptyFallback))
+  await waitFor(() => !!document.querySelector('nav [data-mode="code"]') && mainMode() === "chat")
+  expect(document.querySelector('[data-action="continue-last"]')).toBeNull()
 })
 
 test("a last place from another server is neither read nor overwritten", async () => {
@@ -265,7 +269,7 @@ test("a last place from another server is neither read nor overwritten", async (
     if (url.pathname === "/project") return Response.json([project])
     return emptyFallback(url)
   })
-  resetHash("")
+  resetHash("#code")
   renderShell(client)
   await waitFor(() => (homeProject()?.textContent ?? "").includes("Nav project"))
   expect(homeProject() !== null).toBe(true)
@@ -300,7 +304,7 @@ test("mode switching keeps each target and the home control clears the current o
   await waitFor(() => location.hash === "#code/proj_nav" && text().includes("Nav project"))
 
   const home = document.querySelector<HTMLAnchorElement>('[data-nav="home"]')!
-  expect(home.getAttribute("href")).toBe("#code")
+  expect(home.getAttribute("href")).toBe("#home")
   go("#code")
   await waitFor(() => mainMode() === "code" && (homeProject()?.textContent ?? "").includes("Nav project"))
   // 项目选择器收起时只剩首页触发按钮；搜索与前缀只在展开后出现。
@@ -373,7 +377,7 @@ test("continuing into a deleted session downgrades the memory to its project", a
     if (url.pathname === "/session/ses_gone") return Response.json({}, { status: 404 })
     return emptyFallback(url)
   })
-  resetHash("")
+  resetHash("#code")
   renderShell(client)
   await waitFor(() => !!document.querySelector('[data-action="continue-last"]'))
   expect(text()).toContain("Nav project")

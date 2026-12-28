@@ -51,7 +51,7 @@ afterEach(async () => {
 })
 
 describe("POST /soul", () => {
-  it.live("updates the registered file, preserves metadata and keeps existing session snapshots", () =>
+  it.live("updates the registered file, preserves metadata and leaves workspace identity independent", () =>
     Effect.gen(function* () {
       const dir = yield* tmp()
       const soulID = id()
@@ -85,11 +85,11 @@ describe("POST /soul", () => {
       expect(fs.existsSync(path.join(soulDirectory(), `${soulID}.md`))).toBe(false)
       if (process.platform !== "win32") expect(fs.statSync(alias).mode & 0o777).toBe(0o600)
       const newSession = yield* createSession()
-      expect(newSession.soulBodyHash).not.toBe(oldSession.soulBodyHash)
+      expect(newSession.soulBodyHash).toBeUndefined()
       const oldResponse = yield* Effect.promise(async () =>
         app().request(`/session/${oldSession.id}`, { headers: { "x-redcode-directory": dir.path } }),
       )
-      expect(yield* json(oldResponse)).toMatchObject({ soulBodyHash: oldSession.soulBodyHash })
+      expect(yield* json(oldResponse)).not.toHaveProperty("soulBodyHash")
       const before = yield* Effect.promise(() => Bun.file(alias).text())
       expect(
         (yield* put(soulID, { markdown: "---\nid: changed\nname: Changed\n---\n\nWrong identity\n" }, dir.path)).status,

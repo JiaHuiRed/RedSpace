@@ -1,14 +1,11 @@
-import { splitDraft } from "./partner-handoff"
 import { EffectFlock } from "@redcode-ai/core/util/effect-flock"
 import { eq } from "drizzle-orm"
 import { Effect } from "effect"
 import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { Config } from "@/config/config"
 import { InstanceState } from "@/effect/instance-state"
 import { projectRoot } from "@/project/root"
-import { Soul } from "@/soul"
 import { Database } from "@/storage/db"
 import { Storage } from "@/storage/storage"
 import type { Tool } from "@/tool/tool"
@@ -27,96 +24,81 @@ type Change = {
 }
 
 const rescueLimit = 1024 * 1024
-const fail = (msg: string) => new Error(`partner/v1.3: ${msg}`)
+const fail = (msg: string) => new Error(`RedSpace.md: ${msg}`)
 const attempt = <A>(fn: () => A) => Effect.try({ try: fn, catch: (e) => fail(errorMessage(e)) })
-const marker = ".redcode/.partner"
-const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
-// Unlike the prompt snapshot, the edit base is the last actual read in this
-// session. Eviction or process restart requires a fresh read, never a blind write.
-const seen = new Map<string, { version: string; warned?: string }>()
+// A prompt pin can be much older than the last read by the editor.
+const seen = new Map<string, string>()
+function remember(session: string, file: string, text: string) {
+  const id = `${session}/${file}`
+  seen.delete(id)
+  seen.set(id, History.fingerprint(text))
+  if (seen.size > MAX_SESSIONS) seen.delete(seen.keys().next().value ?? "")
+}
 
-function remember(ctx: Tool.Context, target: History.Target, text: string, limit: number, old = text) {
-  const key = `${ctx.sessionID}/${target.key}/${target.soul ?? ""}`
-  const turn = ctx.messages.findLast((m) => m.info.role === "user")?.info.id ?? ctx.messageID
-  const bytes = Buffer.byteLength(text)
-  const version = History.fingerprint(text)
-  const warned = seen.get(key)?.warned
-  const notify = bytes * 10 >= limit * 6 && warned !== turn
-  seen.delete(key)
-  seen.set(key, { version, warned: notify ? turn : warned })
-  if (seen.size > MAX_SESSIONS * 2) seen.delete(seen.keys().next().value ?? "")
-  if (!notify) return ""
-  const action = bytes * 10 >= limit * 8
-    ? "Use memory to consolidate this draft toward 60% after the task."
-    : "Merge related notes in place."
-  return `\npartner/v1.3 ${target.soul ? "self" : "project"} ${Buffer.byteLength(old)}→${bytes}/${limit} B ${version}. ${action}`
+function matches(file: string) {
+  return /[\\/]\.red(?:code|space)[\\/]RedSpace\.md$/i.test(file)
+}
+
+export const onRead = Effect.fnUntraced(function* (ctx: Tool.Context, file: string, text: string) {
+  if (matches(file)) remember(ctx.sessionID, file, text)
+  return ""
+})
+
+function entry(root: string) {
+  const relative = Partner.relative()
+  return { root, relative, file: path.join(root, relative), target: { key: Partner.key(root) } }
 }
 
 const binding = Effect.fnUntraced(function* (ctx: Tool.Context) {
   const root = projectRoot(yield* InstanceState.context)
-  const row = Database.use((db) => db.select({
-    mode: SessionTable.mode, parent: SessionTable.parent_id, soul: SessionTable.soul,
-  }).from(SessionTable).where(eq(SessionTable.id, ctx.sessionID)).get())
-  if (row?.mode !== "code" || row.parent) return yield* Effect.fail(fail("Only the bound main Code session can maintain a handoff"))
-  const storage = yield* Storage.Service
-  const snapshot = yield* Partner.restore(storage, ctx.sessionID)
-  if (!snapshot || path.relative(root, snapshot.root) || !Partner.marked(root))
-    return yield* Effect.fail(fail("No active binding in this workspace"))
-  return { root, soul: row.soul ?? undefined }
+  const row = Database.use((db) => db.select({ mode: SessionTable.mode, parent: SessionTable.parent_id })
+    .from(SessionTable).where(eq(SessionTable.id, ctx.sessionID)).get())
+  const snapshot = yield* Partner.restore(yield* Storage.Service, ctx.sessionID)
+  if (row?.mode !== "code" || row.parent || !snapshot?.file ||
+      snapshot.file !== Partner.relative() || path.relative(root, snapshot.root))
+    return yield* Effect.fail(fail("Use a main Code session in this workspace"))
+  return yield* attempt(() => entry(root))
 }, Effect.provide(Storage.defaultLayer))
 
-const projectLimit = Config.Service.use((config) => config.get()).pipe(
-  Effect.provide(Config.defaultLayer),
-  Effect.map((cfg) => Math.min(cfg.instruction_budget?.max_source_bytes ?? Partner.maxBytes, Partner.maxBytes)),
-)
-
-function targetFile(root: string, soul?: string) {
-  const relative = soul === undefined ? Partner.brief : Partner.soulPath(soul)
-  const target = { key: Partner.verifyRoot(root, !!soul), soul }
-  return { root, target, relative, file: path.join(root, relative) }
-}
-
-type File = ReturnType<typeof targetFile>
-
-function locate(file: string) {
-  const relative = /[\\/]\.redcode[\\/](?:RedSpace|souls[\\/]([^\\/]+))\.md$/i.exec(file)
-  if (!relative) return
-  const root = path.dirname(relative[1] ? path.dirname(path.dirname(file)) : path.dirname(file))
-  if (!fs.existsSync(path.join(root, marker))) return
-  return { root, soul: relative[1] }
-}
-
-function resolveFile(owner: { root: string; soul?: string }, file: string) {
-  const personal = path.relative(path.join(owner.root, Partner.brief), file) !== ""
-  if (personal && !owner.soul) throw fail("No personal file is bound")
-  const entry = targetFile(owner.root, personal ? owner.soul : undefined)
-  if (path.relative(entry.file, file)) throw fail("Handoff belongs to another workspace or Soul")
-  return entry
-}
-
-export const onRead = Effect.fnUntraced(function* (ctx: Tool.Context, file: string, text: string) {
-  if (!locate(file)) return ""
-  const owner = yield* binding(ctx)
-  const entry = yield* attempt(() => resolveFile(owner, file))
-  yield* Partner.checkPrivate(owner.root, [marker, entry.relative])
-  const limit = entry.target.soul ? Soul.MAX_SOUL_BYTES : yield* projectLimit
-  return remember(ctx, entry.target, text, limit)
+// Diaries use normal file edits, not the draft's snapshot or version archive.
+export const checkDiary = Effect.fnUntraced(function* (ctx: Tool.Context, changes: readonly Pick<Change, "filePath" | "movePath">[]) {
+  const files: string[] = []
+  for (const { filePath, movePath } of changes) {
+    if (Partner.isDiary(filePath)) {
+      if (movePath && !Partner.isDiary(movePath)) return yield* Effect.fail(fail("Keep diary entries in the private diary directory"))
+      files.push(filePath)
+    }
+    if (movePath && Partner.isDiary(movePath)) files.push(movePath)
+  }
+  if (!files.length) return
+  const current = yield* binding(ctx)
+  const docs = path.join(path.dirname(current.file), "docs")
+  const dir = path.join(docs, "diary")
+  if (files.some((file) => path.relative(dir, path.dirname(file))))
+    return yield* Effect.fail(fail("Use this workspace's diary directory"))
+  const relative = files.map((file) => path.relative(current.root, file).replaceAll("\\", "/"))
+  yield* Partner.checkPrivate(current.root, relative).pipe(
+    Effect.mapError((error) => fail(`${error.message}. Check /docs/diary/ in ${path.posix.dirname(current.relative)}/.gitignore and confirm the file is untracked.`)),
+  )
+  yield* attempt(() => {
+    for (const folder of [docs, dir]) {
+      const stat = fs.lstatSync(folder, { throwIfNoEntry: false })
+      if (stat && !stat.isDirectory()) throw new Error("Use a local diary directory without links")
+    }
+    for (const file of files) {
+      const stat = fs.lstatSync(file, { throwIfNoEntry: false })
+      if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error("Use a private diary file without links")
+    }
+  })
 })
 
-export const history = Effect.fnUntraced(function* (ctx: Tool.Context, scope: "project" | "self", options: {
-  query?: string
-  date?: string
-}) {
-  const owner = yield* binding(ctx)
-  if (scope === "self" && !owner.soul) return yield* Effect.fail(fail("No personal file is bound"))
-  const entry = yield* attempt(() => targetFile(owner.root, scope === "self" ? owner.soul : undefined))
-  yield* Partner.checkPrivate(owner.root, [marker, entry.relative])
-  yield* ctx.ask({ permission: "read", patterns: [entry.file], always: [], metadata: { filepath: entry.file } })
-  return yield* attempt(() => History.search(entry.target, options))
+export const history = Effect.fnUntraced(function* (ctx: Tool.Context, options: { query?: string; date?: string }) {
+  const current = yield* binding(ctx)
+  yield* ctx.ask({ permission: "read", patterns: [current.file], always: [], metadata: { filepath: current.file } })
+  return yield* attempt(() => History.search(current.target, options))
 })
 
-// One workspace lock covers a patch touching both drafts, in either order.
 function locked<A>(key: string, operation: Effect.Effect<A, Error>) {
   return EffectFlock.Service.use((lock) => lock.withLock(operation, `partner:${key}`)).pipe(
     Effect.provide(EffectFlock.defaultLayer),
@@ -124,113 +106,48 @@ function locked<A>(key: string, operation: Effect.Effect<A, Error>) {
   )
 }
 
-function validate(entry: File, old: string, text: string, limit: number, restore = false) {
-  const bytes = Buffer.byteLength(text)
-  const size = Buffer.byteLength(old)
-  const name = entry.target.soul ? "self" : "project"
-  if (!entry.target.soul) {
-    const current = splitDraft(old)
-    const next = splitDraft(text)
-    if (current && current.protectedText !== next?.protectedText)
-      throw fail("Preserve the user's opening and the ## 技术交接 boundary")
-    if (!current && next && old.trim() && !restore)
-      throw fail("Ask the user to mark the boundary in the existing project draft")
-  }
-  if (bytes > limit) throw fail(`${name} ${size}→${bytes}/${limit} B. Shorten this draft before saving.`)
-  if (!entry.target.soul && !restore && bytes > size && bytes * 10 >= limit * 9)
-    throw fail(`project ${size}→${bytes}/${limit} B. No growth at 90%. Use memory to consolidate before saving.`)
-  if (decoder.decode(Buffer.from(text)) !== text) throw fail("Invalid UTF-8")
-  // The active Soul is a shared editable document. Only the session snapshot is frozen.
-  if (entry.target.soul && !Soul.parseWorkspaceSoul(entry.file, text, entry.target.soul))
-    throw fail("Invalid or mismatched Soul")
-}
-
-type Plan = File & { old: string; text: string; limit: number; temp: string }
-
-const plan = Effect.fnUntraced(function* (entry: File, old: string, text: string, limit: number, restore = false) {
-  yield* attempt(() => validate(entry, old, text, limit, restore))
-  const temp = `.redcode/.partner-${randomUUID()}.tmp`
-  const relative = yield* Partner.checkPrivate(entry.root, [marker, entry.relative, temp]).pipe(
-    Effect.as(temp),
-    // Some existing projects ignore just the two files and souls/, not .redcode/.
-    Effect.catch(() => {
-      const nested = temp.replace(".redcode/", ".redcode/souls/")
-      return Partner.checkPrivate(entry.root, [marker, entry.relative, nested]).pipe(Effect.as(nested))
-    }),
-  )
-  return { ...entry, old, text, limit, temp: path.join(entry.root, relative) }
-})
-
-function unchanged(item: Plan) {
-  if (Partner.verifyRoot(item.root, !!item.target.soul) !== item.target.key ||
-      Partner.readLocal(item.file, rescueLimit) !== item.old)
-    throw fail("Draft changed; read the current version and merge")
-}
-
-function commit(plans: Plan[], before?: () => void, signal?: AbortSignal) {
-  const staged: Plan[] = []
-  try {
-    for (const item of plans) {
+const commit = Effect.fnUntraced(function* (current: ReturnType<typeof entry>, old: string, text: string,
+  before?: () => void, signal?: AbortSignal) {
+  const { root, relative, file, target } = current
+  if (Buffer.byteLength(text) > Partner.maxBytes)
+    return yield* Effect.fail(fail("Over 48 KiB. Move longer material into linked docs."))
+  const temp = `${path.posix.dirname(relative)}/.partner-${randomUUID()}.tmp`
+  yield* Partner.checkPrivate(root, [relative, temp])
+  yield* attempt(() => {
+    const pending = path.join(root, temp)
+    fs.writeFileSync(pending, text, { flag: "wx", mode: 0o600, flush: true })
+    try {
       signal?.throwIfAborted()
-      unchanged(item)
-      if (!item.text.startsWith(item.old)) History.archive(item.target, item.old)
-      const dir = path.dirname(item.temp)
-      fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-      if (!fs.lstatSync(dir).isDirectory() || path.relative(dir, fs.realpathSync.native(dir)))
-        throw fail("Unsafe staging directory")
-      const fd = fs.openSync(item.temp, "wx", 0o600)
-      staged.push(item)
-      try {
-        fs.writeFileSync(fd, item.text, "utf8")
-        fs.fsyncSync(fd)
-      } finally {
-        fs.closeSync(fd)
-      }
-      if (Partner.readLocal(item.temp, item.limit) !== item.text) throw fail("Failed to stage draft")
+      if (Partner.key(root) !== target.key || Partner.readLocal(file, rescueLimit) !== old)
+        throw fail("Read the latest draft and merge the changes")
+      History.archive(target, old)
+      before?.()
+      fs.renameSync(pending, file)
+    } finally {
+      fs.rmSync(pending, { force: true })
     }
-    signal?.throwIfAborted()
-    for (const item of plans) unchanged(item)
-    before?.()
-    for (const item of plans) {
-      fs.renameSync(item.temp, item.file)
-      staged.shift()
-      if (Partner.readLocal(item.file, item.limit) !== item.text) throw fail("Verify saved draft before retrying")
-    }
-  } finally {
-    for (const item of staged) fs.rmSync(item.temp, { force: true })
-  }
-}
+  })
+})
 
 export const save = Effect.fnUntraced(function* (ctx: Tool.Context, changes: readonly Change[], before?: () => void) {
   const saved = new Set<string>()
-  const managed = changes.filter((change) => locate(change.filePath) || (change.movePath && locate(change.movePath)))
+  const managed = changes.filter((change) => matches(change.filePath) || (change.movePath && matches(change.movePath)))
   if (!managed.length) return { saved, notice: "" }
-  const owner = yield* binding(ctx)
-  const key = yield* attempt(() => Partner.verifyRoot(owner.root, false))
-  const max = yield* projectLimit
-  return yield* locked(key, Effect.gen(function* () {
-    const plans: Plan[] = []
-    for (const change of managed) {
-      if (change.type === "delete" || change.movePath || change.oldContent === undefined)
-        return yield* Effect.fail(fail("Handoffs must be updated in place"))
-      const entry = yield* attempt(() => resolveFile(owner, change.filePath))
-      if (plans.some((p) => p.relative === entry.relative)) return yield* Effect.fail(fail("Duplicate handoff in patch"))
-      const prior = seen.get(`${ctx.sessionID}/${key}/${entry.target.soul ?? ""}`)
-      if (prior?.version !== History.fingerprint(change.oldContent))
-        return yield* Effect.fail(fail("Read the latest draft before editing and merge any changes"))
-      const limit = entry.target.soul ? Soul.MAX_SOUL_BYTES : max
-      plans.push(yield* plan(entry, change.oldContent, change.newContent, limit))
-      saved.add(change.filePath)
-    }
-    yield* attempt(() => commit(plans, before, ctx.abort))
-    const notice = plans.map((p) => remember(ctx, p.target, p.text, p.limit, p.old)).join("")
-    return { saved, notice }
-  }))
+  const current = yield* binding(ctx)
+  const change = managed[0]
+  const old = change.oldContent
+  if (managed.length !== 1 || path.relative(current.file, change.filePath) || change.type === "delete" ||
+      change.movePath || old === undefined)
+    return yield* Effect.fail(fail("Update the workspace file in place"))
+  if (seen.get(`${ctx.sessionID}/${change.filePath}`) !== History.fingerprint(old))
+    return yield* Effect.fail(fail("Read the latest draft before editing and merge any changes"))
+  yield* locked(current.target.key, commit(current, old, change.newContent, before, ctx.abort))
+  remember(ctx.sessionID, change.filePath, change.newContent)
+  saved.add(change.filePath)
+  return { saved, notice: "" }
 })
 
-// Out-of-session repair must still work when Partner.open cannot create a new session.
 export const maintenance = Effect.fn("WorkspacePartner.maintenance")(function* (options: {
-  soul?: string
   query?: string
   date?: string
   backup?: boolean
@@ -238,29 +155,24 @@ export const maintenance = Effect.fn("WorkspacePartner.maintenance")(function* (
   expect?: string
 }) {
   const root = projectRoot(yield* InstanceState.context)
-  const entry = yield* attempt(() => targetFile(root, options.soul))
-  const limit = options.soul ? Soul.MAX_SOUL_BYTES : yield* projectLimit
-  const target = entry.target
+  const current = yield* attempt(() => entry(root))
+  const { relative, file, target } = current
   return yield* locked(target.key, Effect.gen(function* () {
-    yield* Partner.checkPrivate(root, [marker, entry.relative])
-    const old = yield* attempt(() => Partner.readLocal(entry.file, rescueLimit))
+    yield* Partner.checkPrivate(root, [relative])
+    const old = yield* attempt(() => Partner.readLocal(file, rescueLimit))
     const version = History.fingerprint(old)
-    const status = `${entry.relative}: ${Buffer.byteLength(old)}/${limit} B current=${version}`
-    if (options.expect !== undefined && version !== options.expect)
-      return yield* Effect.fail(fail("Draft changed; inspect the current version again"))
+    const status = `${relative}: ${Buffer.byteLength(old)}/${Partner.maxBytes} B current=${version}`
     const restore = options.restore
     if (restore !== undefined) {
-      if (!options.expect) return yield* Effect.fail(fail("Inspect first, then pass --expect <current>"))
+      if (options.expect !== version) return yield* Effect.fail(fail("Inspect first, then pass --expect <current>"))
       const text = yield* attempt(() => History.load(target, restore))
-      const item = yield* plan(entry, old, text, limit, true)
-      yield* attempt(() => commit([item]))
-      return `${entry.relative}: restored ${restore}; previous=${version}`
+      yield* commit(current, old, text)
+      return `${relative}: restored ${restore}, previous=${version}`
     }
     if (options.backup) {
       yield* attempt(() => History.archive(target, old))
       return `${status}\nArchived ${version}`
     }
-    const hits = yield* attempt(() => History.search(target, options))
-    return `${status}\n${hits}`
+    return `${status}\n${yield* attempt(() => History.search(target, options))}`
   }))
 })

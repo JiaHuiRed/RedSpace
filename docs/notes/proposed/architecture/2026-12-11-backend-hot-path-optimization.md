@@ -77,7 +77,7 @@ SessionChanges.record 在默认一万条已满时，每次事务五条 SQL，插
 `MessageV2.getVisibleInfo()`：
 
 - 读取会话内所有消息的 `role/parentID/selectedChildID`。
-- 不把完整 `data` 返回 JS，但 SQLite 仍需逐行读取大 JSON 并执行 `json_extract`。
+- SQL 仅 SELECT 所需字段以减小返回 JS 的行体积，但 SQLite 引擎侧仍需逐行解析大 JSON 执行 `json_extract`。
 - 最后才读取目标消息完整行。
 
 `MessageV2.snapshotSpans()`：
@@ -184,7 +184,7 @@ SessionChanges.record 在默认一万条已满时，每次事务五条 SQL，插
 
 选择按 message 归并端点分片 ID，再从物化结果中取会话与本轮首末消息，最多四次 part 主键回查得到哈希。底表关联一次，单条语句维持一致视图；同组 message 时间和 parent 恒定，组内 min/max part ID 保留第三层排序语义。
 
-比较后未采用两种候选：窗口排名加条件聚合在 10,000 消息的 SQL 微基准中没有中位耗时收益；保留每个 step 的窄 CTE 虽在 Node 裸 SQL 测量中较快，但真实 Bun/Drizzle/Effect 路径中位数基本持平。最终以真实调用栈的分组方案对照作为依据，不把返回行数减少直接当作耗时收益。
+比较后未采用两种候选：窗口排名加条件聚合在 10,000 消息的 SQL 微基准中没有中位耗时收益；保留每个 step 的窄 CTE 虽在 Node 裸 SQL 测量中较快，但真实 Bun/Drizzle/Effect 路径中位数基本持平。最终以真实调用栈的分组方案对照作为依据，收益判定以真实调用链耗时为准，返回行数减少仅作辅助指标。
 
 端点选择与原 `spanOf()`、内存路径 `endpoints()` 保持一致；memo、diff 计算与写前分支复核沿用原逻辑。
 
@@ -228,7 +228,7 @@ SessionChanges.record 在默认一万条已满时，每次事务五条 SQL，插
 - `plan_exit`：定向查询当前可见历史中最后一条带 model 的 user。
 - task trace：按 `request_id + task_session_id` 定位 text part，保持原有可见历史范围和选择顺序。
 
-主要风险：不能把原先可见历史上的查找替换成任意持久化行查找；单独核对分支范围，不与缓存改造绑在一起。
+主要风险：替换后必须严格保持原有可见历史分支范围（扩大到任意持久化行会改变语义），需单独核对分支范围，与缓存改造解耦提交。
 
 ### P2：确认瓶颈后做缓存与微优化
 

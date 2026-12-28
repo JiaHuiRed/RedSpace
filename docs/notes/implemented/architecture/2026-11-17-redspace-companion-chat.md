@@ -16,7 +16,7 @@ Soul 定义会话身份，工程记忆维护开发经验，个人档案保存伙
 | --- | --- | --- | --- |
 | Code | 所选 Soul 的冻结正文 | 全局与项目工程记忆 | Plan / RedMind / Auto |
 | Chat 主会话 | 显式绑定伙伴与固定 Soul | 该伙伴的个人档案 | Plan / RedMind / Auto |
-| Chat 派生子任务 | 继承父会话身份 | 不自动携带个人档案或个人记忆工具 | 子代理规则 |
+| Chat 派生子任务 | 继承父会话身份 | 任务输入与父会话指定的上下文 | 子代理规则 |
 
 Chat 根会话只允许在绑定档案目录创建；缺失档案、错误目录、混用 Code 与 companion、冲突 Soul 均明确失败。fork 保留归属。切换顶栏或 TUI 命令只改变导航，不改变既有会话身份。
 
@@ -40,7 +40,7 @@ Chat 根会话只允许在绑定档案目录创建；缺失档案、错误目录
 
 伙伴目录下的 `workspace/` 放可续写的资料，`souls/` 放身份正文，`profile.json` 记录档案信息。旧的全局引用按[档案 Soul 迁移](2026-11-20-companion-soulid-binding.md)收回档案。
 
-2026-12-15 已[移除 OpenClaw 导入和追加导入](../feature/2026-12-15-client-scope.md)，已有档案仍可用。旧档案的 `source/` 只供追溯，不自动注册指令、技能、渠道、任务或权限，凭据和机器配置不进入活动档案。[历史转录](../../archived/feature/2026-11-17-companion-transcript-import.md)中的系统事件、梦境或 `role:user` 标记本身不证明用户说过某句话。
+2026-12-15 已[移除 OpenClaw 导入和追加导入](../feature/2026-12-15-client-scope.md)，已有档案仍可用。旧档案的 `source/` 仅作追溯留存；指令、技能、渠道、任务和权限从活动配置目录注册，凭据和机器配置走系统级配置入口。[历史转录](../../archived/feature/2026-11-17-companion-transcript-import.md)中的系统事件、梦境或 `role:user` 标记本身不证明用户说过某句话。
 
 ### 4. 启动快照与选择性记忆
 
@@ -53,9 +53,9 @@ Chat 主会话在 Soul 后加载[有界资料快照](../../../../packages/redspa
 - `remember` 把至多 8 KiB 的精选内容追加到档案时区的日期日记，记录会话、消息来源和幂等键。等待权限期间跨午夜也沿用已批准的目标。进程内串行与跨进程文件锁保护并发追加，重放不重复记录。
 - `retain` 用于明确的长期偏好或纠正，只接受当前用户消息中的原话。
 
-没有把每轮对话自动复制到日记：这样会绕过用户不保存的意愿或对写入权限的拒绝，也会把过程片段当成长期经验。普通消息由 Session 保存，核对原话见[同一伙伴的会话检索](../feature/2026-11-17-companion-session-recall.md)。
+日记写入由搭档按需调用 `remember`：这样既尊重用户不保存的意愿与写入权限审批，也避免把过程片段直接固化成长期经验。普通消息由 Session 保存，核对原话见[同一伙伴的会话检索](../feature/2026-11-17-companion-session-recall.md)。
 
-Chat 主会话和子任务都排除工程 AGENTS 和 MEMORY；只有主会话加载[伙伴家规](2026-11-20-companion-agents.md)。注册伙伴目录不播种工程记忆模板。第三方插件须自行声明适用模式，见[工程记忆边界](../bug-fix/2026-11-17-chat-engineering-memory-boundary.md)。Chat 不继承 Code 的自动公开分享行为。
+Chat 主会话和子任务的工程上下文来源按白名单装配（`chat.md` 基线、Soul、个人档案与伙伴家规；工程 AGENTS 和工程 MEMORY 仅 Code 加载），其中[伙伴家规](2026-11-20-companion-agents.md)仅主会话加载。伙伴目录只播种个人档案结构。第三方插件须显式声明适用的产品模式，见[工程记忆边界](../bug-fix/2026-11-17-chat-engineering-memory-boundary.md)。Chat 会话默认私有，分享需显式触发。
 
 ## 模型可见四问（0.19.0 首批实现）
 
