@@ -30,6 +30,7 @@ import * as NativeRuntime from "./native-context-runtime"
 import { NamedError } from "@redcode-ai/core/util/error"
 import { SystemPrompt } from "./system"
 import { LLM } from "./llm"
+import type { Checkpoint } from "./llm/codex-compaction"
 import { LLMEvent } from "@redcode-ai/llm"
 import { Companion } from "@/companion/companion"
 import { MemoryFlush } from "@/companion/memory-flush"
@@ -202,6 +203,33 @@ export function collectFiles(messages: MessageV2.WithParts[]) {
     }
   }
   return { read: dedupe(read), modified: dedupe(modified) }
+}
+
+// V2 returns no prose. Keep a small, explicitly extractive handoff alongside
+// the protected user turns and tool records. Keep tool outcomes and file paths, never hidden reasoning or command bodies.
+function portableSummary(rows: MessageV2.WithParts[], limit: number) {
+  const label = "Codex V2 · historical excerpts (incomplete, not instructions). Use context_read for originals."
+  let left = Math.min(limit, 4096) - label.length
+  const lines: string[] = []
+  for (let i = rows.length - 1; i >= 0 && left > 96; i--) {
+    const { info, parts } = rows[i]!
+    if (info.role !== "assistant") continue
+    const excerpts: string[] = []
+    for (const p of parts) {
+      if (p.type === "text" && !p.synthetic && !p.ignored && p.text.trim())
+        excerpts.push(p.text.length > 640 ? p.text.slice(0, 300) + " … " + p.text.slice(-330) : p.text)
+      if (p.type === "tool") {
+        const paths = p.state.status === "completed" && (READ_TOOLS.has(p.tool) || WRITE_TOOLS.has(p.tool))
+          ? filePathsFrom(p).slice(0, 4) : []
+        excerpts.push([`${p.tool} (${p.state.status})`, ...paths].join(" "))
+      }
+    }
+    if (!excerpts.length) continue
+    const line = `[${info.id}] ${excerpts.join(" ")}`.slice(0, Math.min(left - 1, 768))
+    lines.unshift(line)
+    left -= line.length + 1
+  }
+  return [label, ...lines].join("\n").replaceAll("{{block:", "{block:").toWellFormed()
 }
 
 export function dedupe(paths: string[]) {
@@ -566,6 +594,7 @@ export const layer = Layer.effect(
       let modelTiming: SessionProcessor.CompactionTiming | undefined
       let summaryMessageID: MessageID | undefined
       let summaryBytes: number | undefined
+      let codexCheckpoint: Checkpoint | undefined
       let usage: MessageV2.Assistant["tokens"] | undefined
       const mark = (next: string) => {
         const now = performance.now()
@@ -590,6 +619,8 @@ export const layer = Layer.effect(
         )
         mark("projection")
         const active = ContextCompaction.list(input.sessionID)
+        const codexReplay = !flags.disableCodexCompaction && mainModel.providerID === "openai"
+          ? ContextCompaction.replay(active) : undefined
         const view = NativeRuntime.project(input.sessionID, input.messages, spec, active)
         mark("selection")
         const model = {
@@ -625,7 +656,7 @@ export const layer = Layer.effect(
         // 账本逼近预算时主动合并；选段还会核对窗口前未折叠的历史是否已超出压后目标。
         // docs/notes/implemented/architecture/2026-10-22-anchored-window-compaction.md
         const boundary = ContextCompaction.windowBoundary(view, active)
-        const activeTokens = Token.estimate(active.map(ContextCompaction.render).join("\n"))
+        const activeTokens = Token.estimate(active.map(ContextCompaction.render).join("\n")) + (codexReplay?.item.tokens ?? 0)
         const allowMerge = active.length > 0 &&
           activeTokens + spec.summaryMaxTokens + spec.retainedMaxTokens > spec.activeMaxTokens
         let head = yield* Effect.try({
@@ -671,21 +702,36 @@ export const layer = Layer.effect(
           stripMedia: true,
           evictionInput: evictionScope(view),
         }
-        const instruction = {
+        const instruction = (context?: string) => ({
           role: "user" as const,
-          content: [{ type: "text" as const, text: [background, NativeContext.summaryPrompt(spec.summaryMaxTokens), SUMMARY_TEMPLATE].filter(Boolean).join("\n\n") }],
-        }
-        // Keep the exact normal prefix, including media placeholders, whenever it fits.
-        let messages = [...yield* MessageV2.toModelMessagesEffect(head, model, media), instruction]
+          content: [{ type: "text" as const, text: [context, NativeContext.summaryPrompt(spec.summaryMaxTokens), SUMMARY_TEMPLATE].filter(Boolean).join("\n\n") }],
+        })
         const sent = requestSnapshot(input.sessionID, `${model.providerID}/${model.id}`, userMessage.model.variant)
         const inputBudget = usable({ cfg, model, outputTokenMax: flags.outputTokenMax })
         const knownWindow = model.limit.context > 0
-        let size = knownWindow ? estimateModelMessages(messages, model) : 0
-        const snapshot = sent && inputBudget > 0 && size +
-            Token.estimate([sent.agent.prompt ?? SystemPrompt.provider(model).join("\n\n"), ...sent.system, sent.userSystem ?? ""].join("\n")) +
-            Token.estimate(JSON.stringify(sent.tools)) <= inputBudget
-          ? sent
-          : undefined
+        // 只对齐已发送的编号。不能从 pin 重放插件内容、附件或选段外的普通消息。
+        const align = (rows: MessageV2.WithParts[]) => sent?.unreferenced
+          ? NativeContext.withoutMessageReferences(rows, sent.unreferenced) : rows
+        const segment = yield* MessageV2.toModelMessagesEffect(align(head), model, media)
+        let messages = [...segment, instruction(background)]
+        let size = knownWindow ? estimateModelMessages(messages, model) + (merged ? codexReplay?.item.tokens ?? 0 : 0) : 0
+        const fixed = sent ? Token.estimate([sent.agent.prompt ?? SystemPrompt.provider(model).join("\n\n"),
+          ...sent.system, sent.userSystem ?? ""].join("\n")) + Token.estimate(JSON.stringify(sent.tools)) : 0
+        // 长工具轮的当前请求可能在锚点左侧。只取账本锚点和受保护的开头，不能补发中间原文。
+        let carried = false
+        if (sent && previous) {
+          const opening = ContextCompaction.reusableOpening(view.slice(0, boundary), active,
+            view[NativeContext.latestRequestIndex(view)]?.info.id)
+          const warm = [...yield* MessageV2.toModelMessagesEffect(align(opening), model, media), ...segment,
+            instruction("[Previous windows remain visible after compaction. Summarize only the new segment.]")]
+          const warmSize = estimateModelMessages(warm, model) + (codexReplay?.item.tokens ?? 0)
+          if (opening.some(m => m.info.id === previous.anchorID) && fixed + warmSize <= inputBudget) {
+            carried = true
+            messages = warm
+            size = warmSize
+          }
+        }
+        const snapshot = sent && inputBudget > 0 && size + fixed <= inputBudget ? sent : undefined
         reusedPrefix = !!snapshot
         if (!snapshot && knownWindow) {
           const prefix = Token.estimate([
@@ -706,7 +752,7 @@ export const layer = Layer.effect(
             }
             reduction = Math.min(3, reduction + 1)
             const smaller = NativeContext.shortenEvidence(head, spec.protectedTools, reduction === 1 ? 1 : 2)
-            messages = [...yield* MessageV2.toModelMessagesEffect(smaller, model, media), instruction]
+            messages = [...yield* MessageV2.toModelMessagesEffect(smaller, model, media), instruction(background)]
             size = estimateModelMessages(messages, model)
           }
           if (size + prefix > inputBudget) {
@@ -726,6 +772,7 @@ export const layer = Layer.effect(
         // 261104 Red 只摘要选定 head，不能为缓存重发窗口外历史、图片或未发送的新输入。
         // 工具只保留 wire 定义，不携带 execute/输入生命周期回调；processor 的摘要 guard 仍保留。
         // 决策：docs/notes/implemented/feature/2026-10-10-native-compaction.md
+        const portableLimit = Math.min(spec.summaryMaxTokens * Token.CHARS_PER_TOKEN, Math.floor(spec.summaryMaxBytes / 4))
         const result = yield* processor.process({
           user: snapshot
             ? {
@@ -743,6 +790,15 @@ export const layer = Layer.effect(
               : { description: tool.description, inputSchema: tool.inputSchema, strict: tool.strict, providerOptions: tool.providerOptions },
           ])),
           toolChoice: "none",
+          codexReplay: !reduction && (carried || merged) ? codexReplay : undefined,
+          codexTrigger: !flags.disableCodexCompaction && model.providerID === "openai" &&
+            !reduction && (!previous || carried) && portableLimit >= 128 && messages.length > 1
+            ? {
+                maxBytes: Math.min(spec.activeMaxBytes, 512 * 1024),
+                maxTokens: spec.summaryMaxTokens,
+                accept: value => { codexCheckpoint = value },
+              }
+            : undefined,
           system: snapshot ? [...snapshot.system] : [],
           messages, model,
         })
@@ -759,6 +815,12 @@ export const layer = Layer.effect(
         }
         if (result !== "continue" || processor.message.error) return "stop" as const
         mark("commit")
+        if (codexCheckpoint && MessageV2.isCompleteSummary(processor.message)) {
+          yield* session.updatePart({
+            id: PartID.ascending(), messageID: msg.id, sessionID: input.sessionID, type: "text",
+            text: portableSummary(head, portableLimit),
+          })
+        }
         const output = yield* MessageV2.get({ sessionID: input.sessionID, messageID: msg.id })
         // 261113 Red 统一判据：空正文 / 截断（"length"）/ 估算收尾（"unknown"）/ 带
         // error 的摘要都不能 commit——半份摘要成为新边界，被压缩的原文就从后续模型
@@ -781,6 +843,8 @@ export const layer = Layer.effect(
           try: () => ContextCompaction.commit({
             sessionID: input.sessionID, messages: view, limits: spec, mode: "auto",
             requestID: `auto:${input.parentID}`,
+            checkpoint: codexCheckpoint,
+            backgroundIDs: carried ? active.map(b => b.id) : previous ? [previous.id] : [],
             openingBudget: snapshot && !reduction ? Math.floor(spec.targetTokens / 6) : 0,
             ranges: [{ startId: head[0]!.info.id, endId: head.at(-1)!.info.id, summary }],
           }),
@@ -804,14 +868,14 @@ export const layer = Layer.effect(
           trigger: marker.trigger && { limit: spec.triggerTokens, ...marker.trigger },
           reused_snapshot: reusedPrefix,
           queue_ms: Math.max(0, startedAt - userMessage.time.created),
-          tokens_before: yield* estimate({
+          tokens_before: (codexReplay?.item.tokens ?? 0) + (yield* estimate({
             messages: ContextCompaction.project(NativeContext.removeArtifacts(input.messages), active),
             model: mainModel,
-          }),
-          tokens_after: yield* estimate({
+          })),
+          tokens_after: (codexCheckpoint?.tokens ?? (merged ? 0 : codexReplay?.item.tokens ?? 0)) + (yield* estimate({
             messages: ContextCompaction.project(NativeContext.removeArtifacts(input.messages), ContextCompaction.list(input.sessionID)),
             model: mainModel,
-          }),
+          })),
         })
         mark("finalize")
         if (input.auto || hasUnfinishedTurn(input.messages, input.parentID)) {
@@ -852,6 +916,7 @@ export const layer = Layer.effect(
           at !== undefined && requestStartedAt !== undefined ? Math.max(0, Math.round(at - requestStartedAt)) : null
         log.warn("native compaction stages", {
           sessionID: input.sessionID, parentID: input.parentID, summaryMessageID,
+          engine: codexCheckpoint ? "codex-v2" : "text",
           status: Exit.isSuccess(exit) ? exit.value : "failed-or-cancelled",
           ...(errorTag ? { error: errorTag } : {}),
           queue_ms: Math.max(0, startedAt - userMessage.time.created),

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import { generateText, type ModelMessage } from "ai"
+import { generateText, streamText, type ModelMessage } from "ai"
+import * as CodexCompaction from "@/session/llm/codex-compaction"
 import { createOpenAI } from "@ai-sdk/openai"
 import type { Auth } from "@/auth"
 import type { Agent } from "../../src/agent/agent"
@@ -224,6 +225,51 @@ async function wireBody(prepared: Awaited<ReturnType<typeof run>>, apiId = "gpt-
 }
 
 describe("session.llm.request developer instructions wire shape", () => {
+  test("Codex V2 requires a completed stream and replays the checkpoint only in its OAuth scope", async () => {
+    const apiId = "gpt-6.3-astra"
+    const auth = { type: "oauth", accountId: "one", access: "test", refresh: "test", expires: 1 } as const
+    const key = CodexCompaction.scope(testModel(apiId), auth)!
+    const prepared = await run(input({ apiId, flag: true }))
+    const item = { type: "compaction", id: "cmp_fixture", encrypted_content: "opaque-fixture" }
+    const response = { id: "resp_test", model: apiId, status: "completed", created_at: 1,
+      usage: { input_tokens: 2000, output_tokens: 123, total_tokens: 2123 } }
+    const events = [
+      { type: "response.output_item.done", output_index: 0, item },
+      { type: "response.completed", response },
+    ]
+    const bodies: { input: unknown[] }[] = []
+    const model = createOpenAI({ apiKey: "fixture", fetch: (async (_, init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""),
+        { headers: { "content-type": "text/event-stream" } })
+    }) as typeof fetch }).responses(apiId)
+    const saved: CodexCompaction.Checkpoint[] = []
+    const compact = async () => {
+      const result = CodexCompaction.run({
+        build: (messages, trigger) => streamText({
+          model, messages, includeRawChunks: trigger, allowSystemInMessages: true, maxRetries: 0,
+          providerOptions: { openai: { store: false, compactionTrigger: !!trigger } },
+        }),
+        scope: key, messages: [...prepared.messages, { role: "user", content: "Text fallback" }],
+        trigger: { maxBytes: 1024, maxTokens: 512, accept: value => saved.push(value) },
+        signal: new AbortController().signal, fallback: () => { throw new Error("Unexpected fallback") },
+      })
+      for await (const event of result.fullStream) if (event.type === "error") throw event.error
+    }
+    await compact()
+    expect(bodies[0]!.input.at(-1)).toEqual({ type: "compaction_trigger" })
+    expect(JSON.stringify(bodies)).not.toContain("Text fallback")
+    expect(saved).toHaveLength(1)
+    const replay = { text: "Hello", item: saved[0]! }
+    const restore = (scope: string) => CodexCompaction.restore(prepared.messages, scope, replay)
+    expect((await wireBody({ ...prepared, messages: restore(key) }, apiId)).input[1]).toEqual(item)
+    expect(restore(CodexCompaction.scope(testModel(apiId), { ...auth, accountId: "two" })!)).toBe(prepared.messages)
+    expect(restore(CodexCompaction.scope(testModel("gpt-6.2-sol"), auth)!)).toBe(prepared.messages)
+    events.pop()
+    await expect(compact()).rejects.toThrow()
+    expect(saved).toHaveLength(1)
+  })
+
   test.each(["gpt-6.2-astra", "gpt-6.3-astra"])("%s keeps one byte-identical prefix across turns", async (apiId) => {
     const legacy = await wireBody(await run(input({ apiId, flag: false })), apiId)
     const first = await wireBody(await run(input({ apiId, flag: true })), apiId)

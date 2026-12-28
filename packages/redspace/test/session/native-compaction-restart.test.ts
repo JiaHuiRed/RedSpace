@@ -132,7 +132,12 @@ cliIt.live(
       const windows = requests.filter((b) => JSON.stringify(b.messages).includes("Summarize the supplied"))
       expect(windows).toHaveLength(2)
       expect(JSON.stringify(windows[0]!.messages)).toContain("OLD_EVIDENCE_985")
-      expect(JSON.stringify(windows[1]!.messages)).toContain(summaries[0]!)
+      for (const window of windows) {
+        const main = requests[requests.indexOf(window) - 1]!
+        const first = (body: typeof main) => (body.messages as Wire[]).find(m => m.role !== "system")
+        expect(first(window)).toEqual(first(main))
+      }
+      expect(JSON.stringify(windows[1]!.messages).split(summaries[0]!)).toHaveLength(2)
       expect(JSON.stringify(windows)).not.toContain(correction)
       checkReplay(requests.at(-1)!)
 

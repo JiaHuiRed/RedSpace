@@ -12,6 +12,8 @@
 
 ### [Unreleased]
 
+- **[长会话压缩与缓存复用](docs/notes/implemented/feature/2026-10-10-native-compaction.md#codex-v2)**　修正历史编号和上一窗口摘要导致的两处缓存分叉。使用 OpenAI OAuth 的会话可走 Codex V2 原生压缩，切模型或账号时保留可读摘录、受保护记录及原文检索能力。
+
 ### [1.4.0] - 2026-12-28
 - **[同行 V2 · 日常与工作区](docs/notes/implemented/architecture/2026-12-28-workspace-partner-v2.md)**　打开首页接着和秋秋聊，选项目继续工作。新一天从问候和快捷话题开始，当天回家接着聊。首页与侧聊同步头像、消息和草稿。查看项目进展后，点卡片就能回到原会话。[复验记录](docs/plans/2026-12-28-workspace-partner-v2-handoff.md#复验记录)
 - **[工作区初生](MANUAL.md#47-自定义-code-搭档)**　新 Code 会话从本项目的 `RedSpace.md` 起步。称呼与习惯写在开头，项目经验分题召回，你和搭档都能改整篇。工具修改保存历史，已有会话沿用原快照。终端 `--partner` 可提前初始化。[升级时接续旧搭档](docs/plans/2026-12-28-workspace-partner-v2-handoff.md#2-本地档案和旧项目)

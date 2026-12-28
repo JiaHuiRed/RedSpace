@@ -39,6 +39,8 @@ export type RequestSnapshot = {
   sessionID: string
   modelKey: string
   variant?: string
+  /** Only the reference layout, never the original text, plugin additions or attachments. */
+  unreferenced?: ReadonlySet<string>
   /** 主请求实际使用的 agent：压缩沿用它，最终 system 的第一段才与主请求一致。 */
   agent: StreamInput["agent"]
   permission?: StreamInput["permission"]

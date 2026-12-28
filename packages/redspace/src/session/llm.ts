@@ -34,6 +34,7 @@ import { Bus } from "@/bus"
 import { Wildcard } from "@/util/wildcard"
 import { SessionID, MessageID } from "@/session/schema"
 import { Auth } from "@/auth"
+import { authRevision } from "@/auth/revision"
 import { EffectBridge } from "@/effect/bridge"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import * as Option from "effect/Option"
@@ -41,6 +42,7 @@ import * as OtelTracer from "@effect/opentelemetry/OtelTracer"
 import { LLMAISDK } from "./llm/ai-sdk"
 import { LLMNativeRuntime } from "./llm/native-runtime"
 import { LLMRequestPrep } from "./llm/request"
+import * as CodexCompaction from "./llm/codex-compaction"
 import { RequestEvidence } from "./request-evidence"
 import * as PromptSections from "./prompt-sections"
 import { FlightRecording } from "./flight-recording"
@@ -70,6 +72,8 @@ export type StreamInput = {
   // 261126 Red Flight Recorder 的本地压缩标记（最近 native compaction committedAt）。
   // 只用于同桶前后比较，不进入 wire、不改变模型可见输入。
   lastCompactionAt?: number
+  codexTrigger?: CodexCompaction.Trigger
+  codexReplay?: CodexCompaction.Replay
   model: Provider.Model
   agent: Agent.Info
   permission?: Permission.Ruleset
@@ -224,6 +228,7 @@ const live: Layer.Layer<
       })
 
       const tResolveStart = performance.now()
+      const login = authRevision("openai")
 
       const [language, cfg, item, credentials, providers] = yield* Effect.all(
         [
@@ -236,6 +241,8 @@ const live: Layer.Layer<
         { concurrency: "unbounded" },
       )
       const info = credentials[input.model.providerID]
+      const codex = !flags.disableCodexCompaction && (input.codexTrigger || input.codexReplay)
+        ? CodexCompaction.scope(input.model, info) : undefined
       const toolInputGuard = ConfigToolInputGuard.resolve(cfg.experimental?.toolInputGuard)
 
       const tResolveEnd = performance.now()
@@ -534,9 +541,11 @@ const live: Layer.Layer<
       // 260803 Red DeepSeek 截断续写：max_tokens 撞顶（finish_reason=length）时，
       // withContinuation 会把已生成内容作为 assistant 前缀自动发起续写请求。
       const adapter = LLMAISDK.adapterState()
-      const streamOnce = (msgs: ModelMessage[]) => {
-        if (msgs !== messages) flight?.continuation()
+      const streamOnce = (msgs: ModelMessage[], trigger = false) => {
+        // Codex assembles a new array even on the initial request. Only a length continuation changes this tag.
+        if (!codex && msgs !== messages) flight?.continuation()
         return streamText({
+          includeRawChunks: trigger,
           onToolExecutionStart({ toolCall }) {
             declareTool(prepared.tools[toolCall.toolName]?.execute, toolCall.toolCallId, toolCall.input, input.abort)
           },
@@ -592,21 +601,25 @@ const live: Layer.Layer<
           topK: prepared.params.topK,
           providerOptions: ProviderTransform.providerOptions(
             input.model,
-            hasAstraAudio(input.model, msgs) ? { ...providerOptions, passThroughUnsupportedFiles: true } : providerOptions,
+            {
+              ...providerOptions,
+              ...(hasAstraAudio(input.model, msgs) ? { passThroughUnsupportedFiles: true } : {}),
+              ...(codex ? { store: false, compactionTrigger: trigger } : {}),
+            },
           ),
           activeTools: Object.keys(prepared.tools).filter((x) => x !== LLMAISDK.INVALID_TOOL_CALL),
           tools: prepared.tools,
-          toolChoice,
+          toolChoice: trigger ? undefined : toolChoice,
           maxOutputTokens: prepared.params.maxOutputTokens,
           abortSignal: input.abort,
-          headers: prepared.headers,
+          headers: codex ? { ...prepared.headers, "x-redcode-compaction-login": String(login) } : prepared.headers,
           maxRetries: input.retries ?? 0,
           // 260705 Red system 在 messages 里使用 {role: "system"} 是为了保持
           // HTTP 请求体结构稳定 → 云端 prefix cache key 不变 → 缓存命中率稳定。
           // AI SDK 6.x 检测到 system role 会 console.warn，显式置 true 关掉告警。
           // 260711 Red 全局共用的 {role: "system"} 模式，保持 HTTP 请求体结构稳定
           allowSystemInMessages: true,
-          messages: msgs === messages ? msgs : redact(msgs),
+          messages: codex || msgs === messages ? msgs : redact(msgs),
           model: wrapLanguageModel({
             model: language,
             middleware: [
@@ -643,7 +656,11 @@ const live: Layer.Layer<
       return {
         type: "ai-sdk" as const,
         adapter,
-        result: withContinuation(streamOnce, messages, input.model),
+        result: codex ? CodexCompaction.run({
+          build: streamOnce, messages, scope: codex, signal: input.abort,
+          trigger: input.codexTrigger, replay: input.codexReplay,
+          fallback: () => l.warn("Codex compaction rejected, retrying with portable history"),
+        }) : withContinuation(streamOnce, messages, input.model),
         evidence: requestEvidence,
         flight,
         toolInputGuard,

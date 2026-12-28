@@ -122,6 +122,7 @@ import * as XmlToolCall from "./xml-tool-call"
 import { NativeCompaction } from "@/config/native-compaction"
 import { isCompactionContinuation, withoutMessageReferences } from "./native-context"
 import * as NativeRuntime from "./native-context-runtime"
+import * as ContextCompaction from "./context-compaction"
 import * as NativePreflight from "./native-preflight"
 import { Token } from "@/util/token"
 import { usable as usableContext } from "./overflow"
@@ -2824,7 +2825,9 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               : {}
           const availableTools = LLMRequestPrep.resolveTools(offered, rules, switches)
           const prefix = PrefixShape.capture(system, availableTools)
-          const prefixTokens = nativeSpec.enabled ? prefix.budgetTokens + Token.estimate(
+          const codexReplay = !flags.disableCodexCompaction && model.providerID === "openai"
+            ? ContextCompaction.replay(nativeBlocks) : undefined
+          const prefixTokens = nativeSpec.enabled ? prefix.budgetTokens + (codexReplay?.item.tokens ?? 0) + Token.estimate(
             LLMRequestPrep.baseInstructions({ agent, user: stepSettings.user, model, system }),
           ) : undefined
           // 260721 Red prefix shape diagnostic: detect system/tool change mid-session
@@ -2997,6 +3000,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               sessionID,
               parentSessionID: stepSettings.session.parentID,
               lastCompactionAt: nativeBlocks ? nativeBlocks.at(-1)?.committedAt ?? 0 : undefined,
+              codexReplay,
               system,
               sections: {
                 bucket: _caches.system.get(sessionID),
@@ -3016,6 +3020,9 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 sessionID,
                 modelKey: `${stepSettings.model.providerID}/${stepSettings.model.id}`,
                 variant: stepSettings.user.model.variant,
+                unreferenced: nativeSpec.enabled ? new Set(modelHistory
+                  .filter(m => !m.parts.some(p => p.id === `prt_context_${m.info.id}`))
+                  .map(m => m.info.id)) : undefined,
                 agent,
                 permission: stepSettings.session.permission,
                 parentSessionID: stepSettings.session.parentID,

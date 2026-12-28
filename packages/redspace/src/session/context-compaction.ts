@@ -10,6 +10,7 @@ import { ContextCompactionTable as Table } from "./context-compaction.sql"
 import * as Log from "@redcode-ai/core/util/log"
 import { codeLocations } from "./compaction-locations"
 import { blocksCompaction, cleanReferenceEchoes, latestRequestIndex } from "./native-context"
+import type { Checkpoint, Replay } from "./llm/codex-compaction"
 
 const log = Log.create({ service: "session.context-compaction" })
 
@@ -47,6 +48,8 @@ export interface ProtectedRecord {
 }
 
 export interface Block {
+  checkpoint?: Checkpoint
+  openingIDs?: MessageID[]
   id: string
   sessionID: SessionID
   sourceMessageIDs: MessageID[]
@@ -67,6 +70,8 @@ export interface Block {
 }
 
 export interface CommitInput {
+  checkpoint?: Checkpoint
+  backgroundIDs?: string[]
   openingBudget?: number
   sessionID: SessionID
   messages: MessageV2.WithParts[]
@@ -109,6 +114,18 @@ export function sourceIDs(sessionID: SessionID): ReadonlySet<string> | undefined
     lastSources = { revision, ids }
   }
   return lastSources.ids
+}
+
+export function replay(blocks: Block[] | undefined): Replay | undefined {
+  const latest = blocks?.findLast(b => b.active && b.checkpoint)
+  if (latest?.checkpoint) return { text: render(latest), item: latest.checkpoint }
+}
+
+// Only anchors and the explicitly preserved opening may precede a new window.
+// A dependency hash is not permission to resend a restored block's raw messages.
+export function reusableOpening(rows: MessageV2.WithParts[], active: Block[], latest?: MessageID) {
+  const known = new Set(active.flatMap(b => [b.anchorID, ...(b.openingIDs ?? [])]))
+  return rows.filter(m => known.has(m.info.id) && m.info.id !== latest && !blocksCompaction(m))
 }
 
 export function render(block: Block) {
@@ -199,6 +216,11 @@ export function commit(input: CommitInput): Block[] {
       const sources: MessageID[] = []
       const protectedRecords: ProtectedRecord[] = []
       const sourceHashes: Record<string, string> = {}
+      for (const id of input.backgroundIDs ?? []) {
+        const background = active.find(b => b.id === id)
+        if (!background) throw new Error("Compaction background changed during the request")
+        Object.assign(sourceHashes, background.sourceHashes)
+      }
       let summary = range.summary
       for (const message of selected) {
         const old = anchors.get(message.info.id)
@@ -240,6 +262,7 @@ export function commit(input: CommitInput): Block[] {
       const inherited = consumed.flatMap(old => old.protectedRecords)
       const stale = input.mode === "auto" ? supersededTodos([...inherited, ...protectedRecords], sources) : new Set()
       const block: Block = {
+        checkpoint: input.checkpoint,
         id: randomUUID(), sessionID: input.sessionID,
         sourceMessageIDs: [...new Set(sources)], consumedBlockIDs: consumed.map((old) => old.id),
         anchorID: selected[0]!.info.id, summary,
@@ -262,7 +285,14 @@ export function commit(input: CommitInput): Block[] {
     const consumed = new Set(newBlocks.flatMap((block) => block.consumedBlockIDs))
     const untouched = active.filter((block) => !consumed.has(block.id))
     let protectedCount = newBlocks.reduce((total, block) => total + block.protectedRecords.length, 0)
-    if (input.mode === "auto") fitActive(newBlocks, untouched, input.messages, input.limits)
+    const next = [...untouched, ...newBlocks]
+    const checkpoint = next.findLast(b => b.checkpoint)?.checkpoint
+    const budget = checkpoint ? {
+      ...input.limits,
+      activeMaxTokens: input.limits.activeMaxTokens - checkpoint.tokens,
+      activeMaxBytes: input.limits.activeMaxBytes - Buffer.byteLength(checkpoint.encryptedContent),
+    } : input.limits
+    if (input.mode === "auto") fitActive(newBlocks, untouched, input.messages, budget)
     if (input.mode === "auto" && input.openingBudget && !active.length && newBlocks.length === 1) {
       const block = newBlocks[0]!
       const count = block.protectedRecords.length
@@ -271,19 +301,18 @@ export function commit(input: CommitInput): Block[] {
       protectedCount -= count - block.protectedRecords.length
     }
     for (const [index, block] of newBlocks.entries()) {
-      if (Token.estimate(render(block)) >= beforeTokens[index]!)
+      if (Token.estimate(render(block)) + (block.checkpoint?.tokens ?? 0) >= beforeTokens[index]!)
         throw new Error("Compression has no positive savings after protection")
     }
-    const next = [...untouched, ...newBlocks]
-    checkActive(next, input.limits)
+    checkActive(next, budget)
     // Add optional navigation last. It must never evict evidence or turn a valid commit into a failure.
     let remaining = 2048 - untouched.reduce((n, block) => n + Buffer.byteLength(block.locations ?? ""), 0)
     for (const [index, { locations, shellExit }] of hints.entries()) {
       const block = newBlocks[index]!
       const fits = () => {
         const projected = next.map(render).join("\n")
-        return Token.estimate(render(block)) < beforeTokens[index]! &&
-          Token.estimate(projected) <= input.limits.activeMaxTokens && Buffer.byteLength(projected) <= input.limits.activeMaxBytes
+        return Token.estimate(render(block)) + (block.checkpoint?.tokens ?? 0) < beforeTokens[index]! &&
+          Token.estimate(projected) <= budget.activeMaxTokens && Buffer.byteLength(projected) <= budget.activeMaxBytes
       }
       if (shellExit && !block.summary.includes(shellExit.messageID)) {
         block.shellExit = shellExit
@@ -356,6 +385,8 @@ export function clone(sourceSessionID: SessionID, targetSessionID: SessionID, id
       const covered = new Set<string>(block.sourceMessageIDs)
       const copied: Block = {
         ...block, id: blockIDs.get(block.id)!, sessionID: targetSessionID,
+        checkpoint: undefined,
+        openingIDs: block.openingIDs?.map(id => idMap.get(id)!),
         sourceMessageIDs: block.sourceMessageIDs.map((id) => idMap.get(id)!),
         anchorID: idMap.get(block.anchorID)!,
         consumedBlockIDs: block.consumedBlockIDs.flatMap((id) => blockIDs.has(id) ? [blockIDs.get(id)!] : []),
@@ -491,12 +522,13 @@ function preserveOpening(block: Block, messages: MessageV2.WithParts[], budget: 
   const rest = messages.slice(prefix.size, block.sourceMessageIDs.length)
   const candidate = {
     ...block,
+    openingIDs: [...prefix],
     anchorID: rest[0]!.info.id,
     sourceMessageIDs: block.sourceMessageIDs.slice(prefix.size),
     protectedRecords: block.protectedRecords.filter(record => !prefix.has(record.messageID)),
   }
   const before = Token.estimate(rest.map(content).join("\n"))
-  if (Token.estimate(render(candidate)) >= before) return 0
+  if (Token.estimate(render(candidate)) + (block.checkpoint?.tokens ?? 0) >= before) return 0
   Object.assign(block, candidate)
   return before
 }

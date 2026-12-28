@@ -50,8 +50,9 @@ export function annotate(messages: MessageV2.WithParts[], maxMessages: number): 
   })
 }
 
-export function withoutMessageReferences(messages: MessageV2.WithParts[]): MessageV2.WithParts[] {
+export function withoutMessageReferences(messages: MessageV2.WithParts[], only?: ReadonlySet<string>): MessageV2.WithParts[] {
   return messages.map((message) => {
+    if (only && !only.has(message.info.id)) return message
     const referenceID = `prt_context_${message.info.id}`
     const parts = message.parts.filter((part) => part.id !== referenceID || part.type !== "text" || !part.synthetic)
     return parts.length === message.parts.length ? message : { ...message, parts }

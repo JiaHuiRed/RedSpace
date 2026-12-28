@@ -71,6 +71,7 @@ export class Service extends ConfigService.Service<Service>()("@redcode/RuntimeF
   // 就真等一天。默认钳到 10 分钟，特殊场景用该变量放宽。
   bashMaxTimeoutMs: positiveInteger("REDCODE_EXPERIMENTAL_BASH_MAX_TIMEOUT_MS"),
   experimentalNativeLlm: enabledByExperimental("REDCODE_EXPERIMENTAL_NATIVE_LLM"),
+  disableCodexCompaction: bool("REDCODE_DISABLE_CODEX_COMPACTION"),
   // GPT-6.2 起，ChatGPT OAuth 默认将原指令置于首条 developer 消息。
   // 6.2 Sol 成对实测暖轮未命中 22,775 → 253；其他型号的收益需单独测量。
   // 设 REDCODE_EXPERIMENTAL_INSTRUCTIONS_DEVELOPER=false 退回顶层 instructions。

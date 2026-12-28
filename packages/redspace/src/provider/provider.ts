@@ -1859,7 +1859,7 @@ export const layer = Layer.effect(
             const audio = model.providerID === "openai" && model.api.npm === "@ai-sdk/openai" && lowerAstraAudio(body)
             if (!keepIds && Array.isArray(body.input)) {
               for (const item of body.input) {
-                if ("id" in item) {
+                if ("id" in item && item.type !== "compaction") {
                   delete item.id
                 }
               }

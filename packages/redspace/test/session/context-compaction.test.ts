@@ -287,7 +287,10 @@ describe("native compression ledger", () => {
       })
       expect(plain!.anchorID).toBe(f.user.id)
       ContextCompaction.deactivate(f.chat.id, plain!.id)
-      const [block] = ContextCompaction.commit(input)
+      const checkpoint = { scope: "fixture", itemId: "cmp_test", encryptedContent: "private-checkpoint", tokens: 200 }
+      const [block] = ContextCompaction.commit({ ...input, checkpoint })
+      expect(ContextCompaction.replay(ContextCompaction.list(f.chat.id))?.item).toEqual(checkpoint)
+      expect(ContextCompaction.render(block!)).not.toContain(checkpoint.encryptedContent)
       expect(block!.anchorID).toBe(f.assistant.id)
       expect(block!.sourceMessageIDs).toEqual([f.assistant.id])
       expect(ContextCompaction.render(block!)).not.toContain(contract)
