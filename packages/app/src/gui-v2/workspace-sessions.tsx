@@ -26,6 +26,7 @@ import type { DesktopLifecycle } from "./desktop-lifecycle"
 
 import { SessionTabDock } from "./session-tab-dock"
 import { SessionMenu } from "./session-menu"
+import { CompanionPortrait, createCompanionAvatar } from "./companion-actions"
 import { ChatCompanionTools } from "./chat-companion-tools"
 import "./workspace-sessions.css"
 const SessionReader = lazy(() => import("./session-reader").then(({ SessionReader: view }) => ({ default: view })))
@@ -124,7 +125,8 @@ export function WorkspaceSessions(props: {
   // 首页选了「新建工作树」：首发时先建目录，草稿桶仍按 draftDirectory 分桶。
   createWorktree?: boolean
   homeContext?: () => JSX.Element
-  dailyHistory?: () => JSX.Element
+  dailyHistory?: (avatar?: string) => JSX.Element
+  dailyActions?: JSX.Element
   onDailySession?: (id: string) => void
   compact?: boolean
   onDirectory?: (directory: string | undefined, workspace?: string) => void
@@ -139,6 +141,9 @@ export function WorkspaceSessions(props: {
   onSessionTitle?: (id: string, title: string) => void
 }) {
   const sessionTabDock = useContext(SessionTabDock)
+  const avatar = createCompanionAvatar(() => props.mode === "chat" && props.sessionID
+    ? { client: props.client, companionID: props.owner.id, soulID: props.owner.detail }
+    : undefined)
   const [view, setView] = createSignal<View>({ kind: "loading" })
   const [attempt, setAttempt] = createSignal(0)
   const [recentNext, setRecentNext] = createSignal<string>()
@@ -440,10 +445,20 @@ export function WorkspaceSessions(props: {
           </Show>
         </nav></Show>
         <div class="gui-v2-title-row" ref={titleRow}>
-          <h1 class="gui-v2-title">
-            {(props.onDailySession && props.owner.title) || titleValue() ||
-              (draftMode() ? t("sessions.new") : props.sessionID ? t("sessions.session") : t("sessions.recent"))}
-          </h1>
+          <Show when={props.onDailySession} fallback={
+            <h1 class="gui-v2-title">
+              {titleValue() || (draftMode() ? t("sessions.new") : props.sessionID ? t("sessions.session") : t("sessions.recent"))}
+            </h1>
+          }>
+            <a class="daily-person" href="#chat" data-v2-tooltip={t("catalog.people")}>
+              <CompanionPortrait name={props.owner.title} src={avatar()} />
+              <span>
+                <strong>{props.owner.title}</strong>
+                <small><Show when={props.compact && guiV2Locale === "zh"}><span>侧聊 · </span></Show>{guiV2Locale === "zh" ? "日常聊天" : "Daily chat"}</small>
+              </span>
+              <Icon name="chevron-down" size="small" />
+            </a>
+          </Show>
           <Show when={session()} keyed>
             {(row) => (
               <>
@@ -478,6 +493,7 @@ export function WorkspaceSessions(props: {
               </>
             )}
           </Show>
+          {props.dailyActions}
         </div>
         <Show when={props.mode === "code" ? (session()?.directory ?? draftDirectory()) : undefined} keyed>
           {(directory) => (
@@ -659,6 +675,7 @@ export function WorkspaceSessions(props: {
                   // 草稿目录来自 index 归一后的精确目录；`new` 不能当 sessionID 传给 reader。
                   directory={directory}
                   homeContext={props.homeContext}
+                  companionAvatar={avatar()}
                   companionName={props.mode === "chat" ? props.owner.title : undefined}
                   registerHandoff={props.registerHandoff}
                   writeAttachment={props.writeAttachment}
@@ -704,6 +721,7 @@ export function WorkspaceSessions(props: {
                   if (props.onDailySession) return props.onDailySession(session.id)
                   location.hash = workspaceHref(props.mode, owner, session.id)
                 }}
+                companionAvatar={avatar()}
                 companionName={props.mode === "chat" ? props.owner.title : undefined}
                 desktop={props.desktop}
                 registerHandoff={props.registerHandoff}

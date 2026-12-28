@@ -90,7 +90,8 @@ bun dev debug partner "<项目绝对路径>" --date 2026-12-28
 
 **本地验收记录建议**　记录提交、客户端版本、源码或安装版、服务器归属、模型与档位、工作树代号、两侧会话 ID 的短尾、预期、观察、失败复现和修复后的复验。要回传仓库的材料只放去除私人文字的结果。按问题定位下列入口。
 
-- 首页、日常分段、侧栏与草稿在 `packages/app/src/gui-v2/{index,daily-conversation,workspace-sessions,session-reader}.tsx`。
+- 首页、日常分段、侧栏与草稿在 `packages/app/src/gui-v2/{index,daily-conversation,daily-controls,workspace-sessions,session-reader}.tsx`。
+- 分栏与胶囊看 `workspace-split.tsx` 和 `reader-insights-view.tsx`。从首页和侧聊分别点「进入会话」，核对 `workspace-visit.tsx` 返回的项目与会话。工位聚合看 `office-preview.tsx` 和 `office-data.ts`。
 - 创建、快照、写入依次看 `packages/redspace/src/session/{session,workspace-partner,partner-guard,partner-history}.ts`。检查 `session_partner` 持久快照和实际打开的工作树。
 - 提示词和旧内容来源看 `session/{soul,instruction,prompt,memory-recall}.ts` 与 `session/prompt/`。查新会话首个实际请求、第二轮、重启后的同一会话和另一个全新会话。
 - 巡视看 `tool/workspace-visit.ts`、`session/status.ts` 和 `tool/registry.ts`。只读到历史时先对照目标执行是否在同一服务器。

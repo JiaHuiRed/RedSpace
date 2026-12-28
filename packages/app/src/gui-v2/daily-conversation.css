@@ -1,71 +1,377 @@
+/* 首页与工作区的常驻侧聊共用同一个阅读器。尺寸取各自所在的栏。 */
+.gui-v2-main[data-reader]:has(.daily-conversation) {
+  --session-reader-content-max: 1500px;
+  padding: clamp(10px, 1.5cqw, 22px);
+}
+
+.daily-dock {
+  display: flex;
+  flex: 0 0 clamp(328px, 32cqw, 508px);
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 12px 12px 0;
+}
+
+.daily-conversation {
+  --daily-line: light-dark(#271f501a, #e6e4ff26);
+  --daily-tint: light-dark(#ffffff94, #e8eaff0c);
+  --daily-inset: clamp(10px, 2.5cqi, 24px);
+  --daily-width: 840px;
+  --daily-face: clamp(28px, 6cqi, 36px);
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  container: daily / inline-size;
+  position: relative;
+}
+
+.daily-conversation:not([data-welcome]) {
+  background: var(--v2-surface-panel);
+  border: 1px solid var(--daily-line);
+  border-radius: 20px;
+  box-shadow: 0 10px 38px #0e102321;
+}
+.daily-conversation > .gui-v2-title-row {
+  padding: 13px var(--daily-inset);
+  border-block-end: 1px solid var(--daily-line);
+  flex-wrap: wrap;
+  position: relative;
+}
+
+.daily-toggle, .daily-person, .daily-actions, .daily-icon, .daily-target, .daily-workspace,
+.daily-starters button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: inherit;
+  text-decoration: none;
+}
+.daily-person { min-width: 0; gap: 10px; }
+.daily-person > span:has(strong) { display: grid; gap: 2px; min-width: 0; }
+.daily-person strong { font-size: var(--v2-type-reading); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.daily-person small { font-size: var(--v2-type-meta); color: var(--v2-text-text-muted); }
+.daily-actions { margin-inline-start: auto; gap: 4px; order: 1; }
+.daily-conversation .gui-v2-title-row > :has(> [data-action="toggle-session-search"]) { margin-inline-start: auto; }
+.daily-conversation .gui-v2-title-row:has([data-action="toggle-session-search"]) .daily-actions { margin-inline-start: 0; }
+.daily-conversation .gui-v2-chat-tools-trigger { display: grid; place-items: center; }
+.daily-conversation .session-search-body { padding-inline: var(--daily-inset); }
+.daily-conversation .daily-icon[aria-expanded="true"] { color: var(--v2-workbench-brand); }
+.daily-icon {
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+}
+.daily-icon:hover { background: var(--v2-surface-active); }
+.daily-toggle[aria-pressed="true"], [data-daily] .gui-v2-rail [data-action="rail-home"] {
+  background: light-dark(#ee756a26, #fb937e21);
+  color: light-dark(#a83a39, #ffafa1);
+}
+.daily-person .gui-v2-companion-avatar,
+.daily-history .gui-v2-companion-avatar,
+.daily-conversation .gui-v2-byline-avatar,
+.daily-conversation .gui-v2-byline-avatar:has(> [data-has-image]),
+.daily-contact .gui-v2-companion-avatar {
+  width: var(--daily-face, 36px);
+  height: var(--daily-face, 36px);
+  font-size: var(--v2-type-reading);
+}
+.daily-toggle .gui-v2-companion-avatar, .daily-target .gui-v2-companion-avatar {
+  width: 22px;
+  height: 22px;
+  font-size: var(--v2-type-meta);
+}
+.gui-v2-rail .daily-contact {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  background: var(--v2-overlay-simple-overlay-hover);
+  border-radius: 10px;
+}
+[data-daily] .gui-v2-rail .gui-v2-rail-owner-line { padding-block: 4px; }
+[data-daily] .gui-v2-rail .gui-v2-rail-owner-line b { font-weight: 500; }
+.daily-tools > summary { cursor: pointer; padding: 12px 10px; color: var(--v2-text-text-muted); }
+
+/* 日常记录。旧分段和当前分段沿用相同的头像、气泡与阅读宽度。 */
+.daily-conversation [data-component="session-reader"] {
+  --session-reader-inline-padding: var(--daily-inset);
+  padding-block: 8px var(--daily-inset);
+  min-width: 0;
+}
+.daily-conversation .session-reader-stream {
+  width: min(100%, var(--daily-width));
+  margin-inline: auto;
+}
 .daily-history {
   display: grid;
-  gap: 14px;
-  margin-block: 4px 14px;
-  font-size: var(--v2-type-ui);
+  gap: 18px;
+  margin-block: 6px 14px;
+  font-size: var(--v2-type-reading);
 }
 .daily-history:empty { display: none; }
 .daily-history > button, .daily-today { justify-self: center; }
-.daily-history article {
-  justify-self: start;
-  max-width: min(88%, 70ch);
-  padding: 10px 14px;
-  background: var(--v2-surface-panel);
-  border: 1px solid var(--v2-border-border-base);
-  border-radius: 4px 14px 14px;
-}
-.daily-history article[data-role="user"] {
-  justify-self: end;
-  background: var(--v2-user-bubble);
-  border-color: var(--v2-user-bubble-border);
-  border-radius: 14px 4px 14px 14px;
-}
-.daily-today {
-  background: var(--v2-surface-inset);
-  font-size: var(--v2-type-meta);
-  padding: 3px 10px;
-  border-radius: 12px;
-}
-.daily-history:has(article) ~ .session-reader-welcome { display: none; }
-.daily-history a {
+.daily-history > button.gui-v2-button, .daily-today, .daily-stats > summary {
   font-size: var(--v2-type-meta);
   color: var(--v2-text-text-muted);
 }
-.daily-history p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 5px 0 0; }
-
-.daily-dock {
-  position: relative;
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  width: clamp(380px, 34vw, 560px);
-  min-height: 0;
-  min-width: 0;
-  padding: 12px;
-  gap: 6px;
-  overflow: hidden;
-  background: var(--v2-surface-panel);
-  border-inline-start: 1px solid var(--v2-border-border-base);
-  box-shadow: var(--v2-elevation-raised);
+.daily-history > button.gui-v2-button, .daily-today {
+  background: var(--daily-tint);
+  border: 1px solid var(--daily-line);
+  border-radius: 20px;
+  padding: 5px 14px;
 }
-.daily-dock .gui-v2-title { font-size: var(--v2-type-ui); }
-.daily-dock .session-reader { min-width: 0; }
-.daily-dock .session-reader-stream { padding-inline: 4px; }
-.daily-dock .session-reader-hint { display: none; }
-.daily-actions { display: flex; align-items: center; gap: 8px; }
-.daily-actions > :last-child { margin-inline-start: auto; }
-.daily-actions a { color: inherit; text-decoration: none; }
-.daily-toggle { display: inline-flex; align-items: center; gap: 6px; }
-.daily-toggle[aria-pressed="true"] { background: var(--v2-surface-active); }
-@media (max-width: 1020px) {
-  .daily-dock {
-    position: absolute;
-    inset-block: 0;
-    inset-inline-end: 0;
-    width: min(100%, 480px);
-    z-index: 18;
+.daily-history article {
+  display: flex;
+  gap: 10px;
+  justify-self: start;
+  max-width: 88%;
+  min-width: 0;
+}
+.daily-history article[data-role="user"] { justify-self: end; }
+.daily-history article > div,
+.daily-conversation .session-reader-window-item > .session-reader-row[data-role] > .session-reader-row-body {
+  padding: 11px 15px;
+  background: light-dark(#ffffffbf, #e1e1ff10);
+  border: 1px solid var(--daily-line);
+  border-radius: 5px 16px 16px;
+  min-width: 0;
+  width: fit-content;
+  max-width: 100%;
+}
+.daily-conversation .session-reader-window-item > .session-reader-row[data-role="assistant"] {
+  align-self: flex-start;
+  max-width: 88%;
+}
+.daily-history article[data-role="user"] > div,
+.daily-conversation .session-reader-window-item > .session-reader-row[data-role="user"] > .session-reader-row-body {
+  background: light-dark(#fbd9d9, #ff927f40);
+  border-color: light-dark(#e9bcbc, #ffc4b82e);
+  border-radius: 16px 5px 16px 16px;
+}
+.daily-history a { font-size: var(--v2-type-meta); color: var(--v2-text-text-muted); text-decoration: none; }
+.daily-history a:hover { text-decoration: underline; }
+.daily-history p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 5px 0 0; line-height: 1.65; }
+.daily-stats > summary { cursor: pointer; }
+.daily-conversation .session-reader-window-item {
+  gap: 2px;
+  padding-bottom: 7px;
+}
+.daily-conversation .session-reader-window-item > .session-reader-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "body body" "tools meta";
+  position: relative;
+  gap: 2px;
+}
+.daily-conversation .session-reader-row[data-role="assistant"] { padding-inline-start: calc(var(--daily-face) + 10px); }
+.daily-conversation .session-reader-row[data-role="user"] { padding-inline-end: calc(var(--daily-face) + 10px); justify-items: end; }
+.daily-conversation .session-reader-row-body { grid-area: body; }
+.daily-conversation .session-reader-fold::before,
+.daily-conversation .session-reader-tool-group::before { display: none; }
+.daily-conversation .session-reader-row-head { grid-area: meta; min-width: 0; }
+.daily-conversation .session-reader-row-head:has([open]) { grid-column: 1/-1; grid-row: 3; }
+.daily-conversation .session-reader-row-actions { grid-area: tools; }
+.daily-conversation .session-reader-row[data-role="assistant"]:has(.workspace-visits) { width: min(100%, 420px); }
+.daily-conversation .session-reader-row[data-role="assistant"]:has(.workspace-visits) .session-reader-row-body { width: 100%; }
+.daily-conversation .session-reader-row-body:has(.workspace-visits) :is(.session-reader-tool-group, .session-reader-fold) { width: 100%; }
+.daily-conversation .workspace-visits [data-component="icon"] { color: light-dark(#b05144, #ffb39a); }
+.daily-conversation .session-reader-row-head > .gui-v2-byline-avatar { position: absolute; top: 0; }
+.daily-conversation [data-role="assistant"] .gui-v2-byline-avatar { inset-inline-start: 0; }
+.daily-conversation [data-role="user"] .gui-v2-byline-avatar { inset-inline-end: 0; }
+.daily-conversation .session-reader-role {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.daily-conversation .session-reader-usage { font-size: var(--v2-type-meta); }
+.daily-stats { margin-inline-start: calc(var(--daily-face) + 10px); }
+@media (hover: hover) {
+  .daily-conversation .session-reader-window-item:not(:hover, :focus-within) :is(.session-reader-usage, .daily-stats):not([open]) {
+    opacity: 0;
   }
 }
+.daily-history:has(article) ~ .session-reader-welcome { display: none; }
+.daily-conversation:has(.daily-history article) [data-component="session-reader"][data-draft] {
+  width: 100%;
+  padding-block-end: var(--daily-inset);
+}
+.daily-conversation:has(.daily-history article) [data-draft] .session-reader-stage { flex: 1; }
+
+/* 新一天的首页，选择工作区和发消息都从同一行开始。 */
+.daily-conversation[data-welcome] > .gui-v2-title-row {
+  padding: 2px 0;
+  border: 0;
+}
+.daily-conversation[data-welcome] .daily-person,
+.daily-conversation[data-welcome] .daily-icon { display: none; }
+.daily-conversation[data-welcome] .daily-actions > .gui-v2-button {
+  border-radius: 24px;
+  background: light-dark(#ffffffe0, #15183390);
+  border: 1px solid var(--daily-line);
+  font-size: var(--v2-type-secondary);
+  padding: 6px 14px;
+}
+.daily-conversation[data-welcome] [data-component="session-reader"][data-draft] {
+  width: min(100%, 850px);
+  padding-block-end: 7vh;
+}
+.daily-conversation[data-welcome] .session-reader-welcome { padding-block-end: 36px; }
+.daily-conversation .session-reader-welcome { justify-items: center; padding-block-end: 27px; }
+.daily-conversation .daily-greeting {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: clamp(28px, 5.2cqw, 46px);
+  font-weight: 650;
+  text-align: center;
+  text-wrap: balance;
+}
+.daily-greeting svg { color: light-dark(#de6744, #ffd299); flex: none; }
+.daily-conversation .session-reader-compose-shell {
+  align-self: center;
+  max-width: calc(var(--daily-width) + 2 * var(--daily-inset));
+  grid-template-areas: "tools" "starters" "composer";
+}
+.daily-conversation[data-welcome] .session-reader-compose-shell {
+  grid-template-areas: "tools" "composer" "starters";
+}
+.daily-conversation .session-reader-composer {
+  padding: clamp(10px, 2cqw, 18px);
+  background: var(--daily-tint);
+  border: 1px solid var(--daily-line);
+  border-radius: 20px;
+  box-shadow: 0 8px 24px #0e102314;
+}
+.daily-conversation .session-reader-compose-actions { border-block-start: 0; gap: 8px; }
+.daily-conversation .gui-v2-model-anchor { margin-inline-start: auto; }
+.daily-conversation .session-reader-compose-actions :is(.gui-v2-model-anchor, .gui-v2-model-picker) {
+  position: static;
+}
+.daily-conversation .session-reader-compose-actions :is(.gui-v2-model-popover, .gui-v2-model-quota-hint) {
+  inset-inline: auto 0;
+  max-width: 100%;
+}
+.daily-conversation .session-reader-compose-actions :is(.gui-v2-model-picker > summary, .reader-accessory-button):hover,
+.daily-conversation .session-reader-accessories .reader-accessory-button:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+.daily-conversation .gui-v2-model-anchor ~ .compose-dispatch { margin-inline-start: 0; }
+.daily-workspace, .daily-target, .daily-starters button {
+  background: var(--daily-tint);
+  border: 1px solid var(--daily-line);
+  min-height: 33px;
+  padding: 4px 10px;
+  border-radius: 10px;
+  font-size: var(--v2-type-ui);
+}
+.daily-target { padding-inline-start: 6px; }
+.daily-target span:not(.gui-v2-companion-avatar) { max-width: 10ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.daily-starters { display: flex; flex-wrap: wrap; gap: 8px; grid-area: starters; padding-block: 4px 10px; }
+.daily-starters button { border-radius: 22px; font-size: var(--v2-type-secondary); padding-inline: 13px; }
+.daily-starters button:nth-child(1) svg { color: light-dark(#ac4536, #ffb79e); }
+.daily-starters button:nth-child(2) svg { color: light-dark(#17696a, #8de3d9); }
+.daily-starters button:nth-child(3) svg { color: light-dark(#7752a8, #d8bdff); }
+.daily-workspace:hover, .daily-target:hover, .daily-starters button:hover { background: var(--v2-surface-active); }
+.daily-conversation[data-welcome] .daily-starters {
+  justify-content: center;
+  padding-block: 20px 4px;
+  gap: 12px;
+}
+.daily-conversation .session-reader-compose-tools > .daily-starters { padding: 0; }
+.daily-conversation .session-reader-compose-tools:not(:empty) { margin-block-end: 10px; }
+.daily-conversation .session-reader-jump[aria-hidden="true"] { position: absolute; }
+.daily-conversation .session-reader-compose-actions .reader-accessory-button,
+.daily-conversation .session-reader-accessories :is(.reader-accessory-button, .reader-context-trigger),
+.daily-conversation .session-reader-compose-actions .gui-v2-model-picker > summary {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.daily-conversation .session-reader-composer .session-reader-send:has(> svg) {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #ff9c8b, #f86362);
+  color: white;
+  opacity: 1;
+  box-shadow: 0 3px 14px #f8636240;
+}
+.daily-conversation .session-reader-send:has(> svg):enabled:hover { filter: brightness(1.1); }
+
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    [data-component="gui-v2"][data-wallpaper][data-daily] > .gui-v2-rail::before {
+      background-color: light-dark(#faf8ffdb, #10132bde);
+    }
+    [data-wallpaper] .daily-conversation:not([data-welcome]) {
+      background: light-dark(#f4f5ffda, #12142cce);
+      backdrop-filter: blur(22px) saturate(115%);
+    }
+    [data-component="gui-v2"][data-wallpaper] .daily-conversation .session-reader-compose-shell .session-reader-composer {
+      background: var(--daily-tint);
+      backdrop-filter: none;
+    }
+    [data-component="gui-v2"][data-wallpaper] .daily-conversation[data-welcome] {
+      & .daily-greeting {
+        color: white;
+        text-shadow: 0 2px 18px #17143278;
+      }
+      & :is(.session-reader-composer, .daily-starters button, .daily-history > button) {
+        background: light-dark(#fffafbeb, #1d1d39cb);
+        color: var(--v2-text-text-base);
+        box-shadow: 0 8px 26px #17143225;
+        backdrop-filter: blur(20px);
+      }
+      & .daily-starters button:hover { background: var(--v2-surface-active); }
+    }
+  }
+}
+
+@container daily (width < 650px) {
+  .daily-conversation > .gui-v2-title-row { gap: 4px; padding: 10px; }
+  .daily-actions { gap: 1px; }
+  .daily-conversation .gui-v2-title-row > :is(.gui-v2-session-menu, .gui-v2-chat-tools) { position: static; }
+  .daily-conversation .gui-v2-title-row :is(.gui-v2-session-menu-panel, .gui-v2-chat-tools-menu) {
+    inset-inline: auto 8px;
+    max-width: calc(100% - 16px);
+  }
+  .daily-person { gap: 6px; }
+  .daily-icon { width: 27px; height: 28px; }
+  .daily-conversation .session-reader-compose-actions { gap: 5px; }
+  .daily-conversation .session-reader-draft { min-height: 54px; }
+  .daily-conversation .session-reader-composer { border-radius: 15px; }
+  .daily-conversation .daily-greeting { font-size: 24px; }
+  .daily-conversation .daily-workspace span, .daily-conversation .daily-workspace > :last-child { display: none; }
+  .daily-starters { gap: 5px; }
+  .daily-starters button { padding-inline: 8px; min-height: 28px; }
+  .daily-conversation .session-reader-window-item > .session-reader-row[data-role] { max-width: 96%; }
+  .daily-conversation .session-reader-window-item > .session-reader-row[data-role] > .session-reader-row-body { padding: 8px 11px; }
+}
+@container daily (width < 400px) {
+  .daily-person small span, .daily-person > :last-child { display: none; }
+  .daily-conversation .workspace-visits a { padding: 9px; column-gap: 6px; }
+  .daily-conversation .session-reader-compose-tools .daily-starters button { padding-inline: 5px; gap: 4px; }
+}
+@container daily (width < 330px) {
+  .daily-conversation .session-reader-compose-tools .daily-starters button > [data-component="icon"] { display: none; }
+}
+@container gui-v2-split (width < 960px) {
+  .gui-v2-split:has(+ .daily-dock) .gui-v2-main[data-reader] { padding-inline: 10px; }
+}
+@container workspace-panes (width < 740px) {
+  .gui-v2-split:has(+ .daily-dock) { display: none; }
+  .daily-dock { flex: 1; padding: 8px; }
+}
 @media (max-width: 700px) {
-  .daily-toggle span { display: none; }
+  .daily-toggle span:not(.gui-v2-companion-avatar) { display: none; }
 }

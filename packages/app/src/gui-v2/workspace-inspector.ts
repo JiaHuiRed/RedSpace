@@ -15,6 +15,7 @@ export type BackgroundView = {
 
 export const WorkspaceInspector = createContext<{
   backgroundJobs?: Signal<BackgroundView | undefined>
+  sessionLink?(directory: string, sessionID: string): { title: string; href: string } | undefined
   html(directory: string, target: HtmlPreviewTarget): void
   visualHtml?(directory: string, target: HtmlPreviewTarget): void
   registerVisualDraft?(target: { directory: string; sessionID: string }, add: (note: WebQaNote) => boolean): () => void

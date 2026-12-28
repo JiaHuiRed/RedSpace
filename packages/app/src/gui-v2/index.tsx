@@ -68,6 +68,7 @@ import { createWorkspaceHistory } from "./workspace-history"
 import { desktopV1Store, importV1Drafts, webV1Store } from "./v1-draft-import"
 import { CompanionHome } from "./companion-home"
 import { SidecarNotice, type DesktopLifecycle } from "./desktop-lifecycle"
+import { CompanionAvatar } from "./companion-actions"
 import { DailyConversation, homeCompanion } from "./daily-conversation"
 import {
   WorkspaceSessions,
@@ -568,7 +569,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   // 每个作用域一份；不跨 server 复用，也不写进浏览器存储。
   const catalogs = new Map<string, WorkspaceEntry[]>()
   const catalogKey = (target: ProductMode) => `${props.serverKey}\n${target}`
-  const [railOpen, setRailOpen] = createSignal(false)
+  const [railOpen, setRailOpen] = createSignal(atHome() && window.matchMedia("(min-width: 1080px)").matches)
   const [railInspector, setRailInspector] = createSignal<RailInspector>()
   // 文件树不是常驻栏：侧栏一个按钮快捷展开，与面板自己的开关共用这份状态。
   const [projectOpen, setProjectOpen] = createSignal(false)
@@ -1258,6 +1259,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       <div
         data-component="gui-v2"
         data-sidebar={railOpen() ? "open" : "closed"}
+        data-daily={!!daily() || undefined}
         data-wallpaper={wallpaperURL() ? "" : undefined}
         data-reader-contrast={workspaceAppearance().readerContrast !== false ? "" : undefined}
         style={
@@ -1317,7 +1319,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                 <button class="gui-v2-button daily-toggle" data-action="daily-toggle" type="button"
                   aria-label={person.title} aria-pressed={dockOpen()} aria-controls="daily-dock"
                   onClick={() => preserveReader(() => setDockOpen(!dockOpen()))}>
-                  <Icon name="speech-bubble" /><span>{person.title}</span>
+                  <CompanionAvatar client={client()} companionID={person.id} soulID={person.detail} name={person.title} />
+                  <span>{person.title}</span>
                 </button>
               )}
             </Show>
@@ -1406,7 +1409,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           setExpanded={resizeRail}
           mode={mode()}
           places={places}
-          daily={atHome()}
+          daily={!!daily()}
           projects={projects()}
           items={daily() ? [daily()!] : items()}
           owner={daily() ?? owner()}
@@ -1430,7 +1433,19 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         <SessionTabDock.Provider value={sessionTabDock}>
         <VoiceContext.Provider value={props.voice}>
         <SelectedFilePathContext.Provider value={props.pathForSelectedFile}>
+        <div class="gui-v2-panes">
         <WorkspaceSplit
+          dailyDock={
+            <Show when={mode() === "code" && dockOpen() && client() && dailyOwner()} keyed>
+              {(person) => (
+                <aside id="daily-dock" class="daily-dock" aria-label={person.title}>
+                  <DailyConversation compact onClose={() => preserveReader(() => setDockOpen(false))} client={client()!} owner={person} serverKey={props.serverKey}
+                    serverUrl={props.serverUrl} eventSource={eventSource()} writeAttachment={props.writeAttachment}
+                    onUnauthorized={() => setList({ status: "unauthorized" })} />
+                </aside>
+              )}
+            </Show>
+          }
           workspace={readerWorkspace()}
           desktopSampler={props.desktopSampler}
           pathForSelectedFile={props.pathForSelectedFile}
@@ -1500,20 +1515,12 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
               <Show when={!daily() || !client()} fallback={
                 <Show when={daily()} keyed>
                   {(person) => (
-                    <>
-                      <div class="daily-actions">
-                        <a class="gui-v2-button" href="#chat">{t("catalog.people")}</a>
-                        <a class="gui-v2-button" href={workspaceHref("chat", person.id)}>{t("sessions.recent")}</a>
-                        {resumeControl()}
-                        <a class="gui-v2-button" data-action="choose-workspace" href="#code">
-                          <Icon name="folder" /> {guiV2Locale === "zh" ? "选择工作区" : "Choose workspace"}
-                        </a>
-                      </div>
-                      <DailyConversation client={client()!} owner={person} serverKey={props.serverKey}
-                        eventSource={eventSource()} serverUrl={props.serverUrl} desktop={props}
-                        writeAttachment={props.writeAttachment} onChange={setDailyID}
-                        onUnauthorized={() => setList({ status: "unauthorized" })} />
-                    </>
+                    <DailyConversation
+                      resume={resumeControl()} client={client()!} owner={person} serverKey={props.serverKey}
+                      eventSource={eventSource()} serverUrl={props.serverUrl} desktop={props}
+                      writeAttachment={props.writeAttachment} onChange={setDailyID}
+                      onUnauthorized={() => setList({ status: "unauthorized" })}
+                    />
                   )}
                 </Show>
               }>
@@ -1690,22 +1697,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
               </Show>
             </div>
           </main>
-          <Show when={mode() === "code" && dockOpen() && client() && dailyOwner()} keyed>
-            {(person) => (
-              <aside id="daily-dock" class="daily-dock" aria-label={person.title}>
-                <div class="daily-actions">
-                  <a class="gui-v2-button" href="#home">{t("nav.home")}</a>
-                  <a class="gui-v2-button" href={workspaceHref("chat", person.id)}>{t("sessions.recent")}</a>
-                  <button class="gui-v2-button" type="button" aria-label={t("terminal.close")}
-                    onClick={() => preserveReader(() => setDockOpen(false))}><Icon name="close-small" /></button>
-                </div>
-                <DailyConversation compact client={client()!} owner={person} serverKey={props.serverKey}
-                  serverUrl={props.serverUrl} eventSource={eventSource()} writeAttachment={props.writeAttachment}
-                  onUnauthorized={() => setList({ status: "unauthorized" })} />
-              </aside>
-            )}
-          </Show>
         </WorkspaceSplit>
+        </div>
         </SelectedFilePathContext.Provider>
         </VoiceContext.Provider>
         </SessionTabDock.Provider>

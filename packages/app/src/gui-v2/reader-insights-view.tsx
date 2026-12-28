@@ -83,6 +83,7 @@ export type ReaderContextUsageProps = {
 export type ReaderCapsulesProps = {
   titleRow?: HTMLElement
   sideChatOpen?: boolean
+  dockFits?: boolean
   client: OpencodeClient
   directory: string
   sessionID: string
@@ -831,16 +832,16 @@ type LspStatusLike = { id: string; name: string; status: string }
 /** 会话和计划共用一个面板。桌面并排；窄窗和辅助栏打开时从入口唤出。 */
 export function ReaderCapsules(props: ReaderCapsulesProps) {
   const inspector = useContext(WorkspaceInspector)
-  const wide = () => wideViewport() && !inspector?.isOpen?.() && !props.sideChatOpen
+  const wide = () => (props.dockFits ?? wideViewport()) && !inspector?.isOpen?.() && !props.sideChatOpen
   const entryTip = createV2Tooltip({ label: () => readerText("capsules.open") })
   const collapseTip = createV2Tooltip({ label: () => readerText("capsules.close") })
   const [tab, setTab] = createSignal<CapsuleTab>("context")
-  // A compact overlay has its own toggle. Restore the user's dock when leaving side chat.
-  const [docked, setDocked] = createSignal(wide())
+  // The compact overlay has its own toggle. Resizing the reading area preserves the wide layout preference.
+  const [docked, setDocked] = createSignal(true)
   const [overlay, setOverlay] = createSignal(false)
-  const open = () => props.sideChatOpen ? overlay() : docked()
-  const setOpen = (value: boolean) => props.sideChatOpen ? setOverlay(value) : setDocked(value)
-  createEffect(on(() => props.sideChatOpen, () => setOverlay(false), { defer: true }))
+  const open = () => wide() ? docked() : overlay()
+  const setOpen = (value: boolean) => wide() ? setDocked(value) : setOverlay(value)
+  createEffect(on([wide, () => props.sideChatOpen, () => inspector?.isOpen?.()], () => setOverlay(false), { defer: true }))
   const [reviewVisited, setReviewVisited] = createSignal(false)
   const reviewActive = () => open() && tab() === "review"
   createEffect(() => { if (reviewActive()) setReviewVisited(true) })
@@ -853,11 +854,6 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
     setTab("review")
     setOpen(true)
   }))
-  createEffect(on(() => inspector?.isOpen?.(), (active) => {
-    if (!active) return
-    setOverlay(false)
-    setDocked(false)
-  }, { defer: true }))
   const [providers, setProviders] = createSignal<Provider[]>()
   const [sessionInfo, setSessionInfo] = createSignal<Session | undefined>(props.session)
   const [ledgerDirty, setLedgerDirty] = createSignal(false, { equals: false })

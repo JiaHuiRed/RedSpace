@@ -1,4 +1,5 @@
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { pathKey } from "@/utils/path-key"
 import type { DesktopSampler } from "./flight-runtime"
 import { Icon } from "@redcode-ai/ui/icon"
 import { ResizeHandle } from "@redcode-ai/ui/resize-handle"
@@ -89,6 +90,7 @@ const labels = {
 }[guiV2Locale]
 
 export function WorkspaceSplit(props: {
+  dailyDock?: JSX.Element
   children: JSX.Element
   desktopSampler?: DesktopSampler
   client?: OpencodeClient
@@ -254,6 +256,12 @@ export function WorkspaceSplit(props: {
     <WorkspaceInspector.Provider
       value={{
         backgroundJobs,
+        sessionLink(directory, sessionID) {
+          const key = pathKey(directory)
+          const project = props.projects?.find((item) => pathKey(item.directory) === key) ??
+            props.projects?.find((item) => item.sandboxes?.some((path) => pathKey(path) === key))
+          if (project) return { title: project.title, href: workspaceHref("code", project.id, sessionID) }
+        },
         get openPath() { return props.workspace ? undefined : props.openPath },
         get revealPath() { return props.workspace ? undefined : props.revealPath },
         html: (directory, target) => show({ kind: "html", directory, target }),
@@ -511,6 +519,7 @@ export function WorkspaceSplit(props: {
           </aside>
         </Show>
       </div>
+      {props.dailyDock}
     </WorkspaceInspector.Provider>
   )
 }

@@ -120,6 +120,7 @@ import {
   workspaceSendBinding,
 } from "./workspace-shortcuts"
 import { guiV2Locale, t } from "./strings"
+import { DailyGreeting, DailyStarters, DailyTarget } from "./daily-controls"
 import { sessionStarters } from "./session-starters"
 import { deferSuggestion } from "@redcode-ai/core/composer-suggestion-policy"
 import { acceptHint, createComposerNextStep, failureSuggestion, suggestionMode } from "./composer-next-step"
@@ -135,7 +136,8 @@ export type SessionReaderProps = {
   sessionID?: string
   session?: Session
   companionName?: string
-  dailyHistory?: () => JSX.Element
+  companionAvatar?: string
+  dailyHistory?: (avatar?: string) => JSX.Element
   compact?: boolean
   homeContext?: () => JSX.Element
   titleRow?: HTMLElement
@@ -381,8 +383,8 @@ export function SessionReader(props: SessionReaderProps) {
   const [reviewFocus, setReviewFocus] = createSignal<ReviewAnchor>()
   const soulAssistant = createSoulAssistant(() => props.client, () => props.soul, () => props.mode === "code" && !props.draft)
   const assistant = createMemo(() => {
-    const identity = soulAssistant()
-    return props.companionName ? { ...identity, name: props.companionName } : identity
+    if (props.companionName) return { name: props.companionName, src: props.companionAvatar }
+    return soulAssistant()
   })
   // 新建草稿在首条消息确认前没有会话：不建 feed、不读历史，只沿用一个空的 ready 投影。
   const liveSessionID = props.draft ? undefined : props.sessionID
@@ -409,6 +411,7 @@ export function SessionReader(props: SessionReaderProps) {
   )
   const [outlineBranch, setOutlineBranch] = createSignal(0)
   const [railFits, setRailFits] = createSignal(false)
+  const [dockFits, setDockFits] = createSignal<boolean>()
   // 版本与目录都可能遍历整段历史。先拿到首屏和尾部消息 ID，避免用空版本先查一次目录。
   const navigationReady = () => feed.status === "ready"
   const endings = createMemo(() => readerTurnEndings(turns()))
@@ -2480,15 +2483,18 @@ export function SessionReader(props: SessionReaderProps) {
       onCleanup(() => main.removeEventListener("wheel", scrollGutter))
     }
     const split = liveSessionID ? reader?.closest<HTMLElement>(".gui-v2-split") : undefined
+    // Both the project tree and the daily conversation take width from the reader.
+    const measureRail = () => {
+      if (!split || !reader) return
+      setRailFits(split.clientWidth >= TURN_RAIL_MIN_WIDTH && reader.clientWidth >= 1000)
+      setDockFits(split.clientWidth >= 1200 && reader.clientWidth >= 860)
+    }
+    measureRail()
     const observer =
       typeof ResizeObserver === "undefined"
         ? undefined
         : new ResizeObserver((entries) => {
-            // The rail uses the full split container, not the capped transcript width.
-            if (split) {
-              const box = entries.find((entry) => entry.target === split)
-              if (box) setRailFits(box.contentRect.width >= TURN_RAIL_MIN_WIDTH)
-            }
+            if (split && entries.some((entry) => entry.target === split || entry.target === reader)) measureRail()
             // Use the transcript's usable width even when the inspector or a native scrollbar takes space.
             if (reader && main && entries.some((entry) => entry.target === element)) {
               reader.style.setProperty("--session-reader-compose-width", element.clientWidth + "px")
@@ -2519,8 +2525,10 @@ export function SessionReader(props: SessionReaderProps) {
             lastTop = element.scrollTop
           })
     observer?.observe(element)
-    if (split && observer) observer.observe(split)
-    else if (liveSessionID) setRailFits(!split || split.clientWidth >= TURN_RAIL_MIN_WIDTH)
+    if (split && reader) {
+      observer?.observe(split)
+      observer?.observe(reader)
+    } else if (liveSessionID) setRailFits(true)
     if (content) observer?.observe(content)
     const onPageHide = () => {
       rememberAnchor()
@@ -2709,6 +2717,19 @@ export function SessionReader(props: SessionReaderProps) {
   // but never recreate it for main-stream tokens, title updates or model changes.
   const sideMode = props.mode ?? (props.session?.mode === "chat" ? "chat" : "code")
   const showSkills = () => !props.session?.parentID
+  const skills = () => (
+    <SkillDeck
+      commands={skillCommands()}
+      loaded={loadedSkills()}
+      canInsert={canInsertSkill()}
+      withDraft={hasText()}
+      showLabel={!!props.homeContext}
+      onFile={() => beginFileSearch()}
+      onRetry={action.failed ? loadCommands : undefined}
+      onInsert={insertSkill}
+    />
+  )
+  const inlineSkills = () => !!props.dailyHistory && !liveSessionID
   const showSessionTools = () => !!props.session && !!liveSessionID
   const sideEligible = createMemo(() => !!props.session && !props.session.parentID && !archived())
   const sideChat = createMemo(() => {
@@ -2751,6 +2772,7 @@ export function SessionReader(props: SessionReaderProps) {
         {(id) => (
           <SessionSearch
             request={searchRequest()}
+            toggleHost={props.dailyHistory ? props.titleRow : undefined}
             onTitles={readerActions?.titles()}
             onCollapse={props.mode === "code" ? () => setSearchRequest(undefined) : undefined}
             client={props.client}
@@ -2764,7 +2786,7 @@ export function SessionReader(props: SessionReaderProps) {
       </Show>
       <div class="session-reader-stage">
         <Show when={props.mode === "code" && !props.homeContext}>{sessionTabDock?.()}</Show>
-        <Show when={liveSessionID}>
+        <Show when={!props.dailyHistory && liveSessionID}>
           {(sessionID) => (
             <SessionTurnRail
               client={props.client}
@@ -2795,7 +2817,7 @@ export function SessionReader(props: SessionReaderProps) {
             onCleanup(() => el.removeEventListener("click", openBodyFile, true))
           }}>
             <Show when={props.dailyHistory && !feed.more && !feed.newer && !feed.loadingOlder}>
-              {props.dailyHistory?.()}
+              {props.dailyHistory?.(props.companionAvatar)}
             </Show>
             <Show when={!hasRows() && feed.status === "loading"}>
               <p class="session-reader-state" role="status">
@@ -2812,18 +2834,24 @@ export function SessionReader(props: SessionReaderProps) {
             </Show>
             <Show when={!hasRows() && (props.draft || feed.status === "ready")}>
               <div class="session-reader-welcome" data-state="empty">
-                <h2>{t(props.mode === "chat" ? "reader.startChat" : "reader.startCode")}</h2>
-                <p>{t("reader.draftHint")}</p>
-                <Show when={starterReady()}>
-                  <div class="session-reader-starters">
-                    <For each={sessionStarters[guiV2Locale][props.mode ?? "code"]}>
-                      {(starter) => (
-                        <button type="button" data-action="seed-session-starter" onClick={() => pickStarter(starter.prompt)}>
-                          {starter.label}
-                        </button>
-                      )}
-                    </For>
-                  </div>
+                <Show when={props.dailyHistory} fallback={
+                  <>
+                    <h2>{t(props.mode === "chat" ? "reader.startChat" : "reader.startCode")}</h2>
+                    <p>{t("reader.draftHint")}</p>
+                    <Show when={starterReady()}>
+                      <div class="session-reader-starters">
+                        <For each={sessionStarters[guiV2Locale][props.mode ?? "code"]}>
+                          {(starter) => (
+                            <button type="button" data-action="seed-session-starter" onClick={() => pickStarter(starter.prompt)}>
+                              {starter.label}
+                            </button>
+                          )}
+                        </For>
+                      </div>
+                    </Show>
+                  </>
+                }>
+                  <DailyGreeting compact={props.compact} name={props.companionName} />
                 </Show>
               </div>
             </Show>
@@ -2893,7 +2921,7 @@ export function SessionReader(props: SessionReaderProps) {
                               assistant={assistant()}
                               source={feed.source}
                               actions={messageActions}
-                              compactUsage={compactSteps().has(row.info.id)}
+                              compactUsage={!!props.dailyHistory || compactSteps().has(row.info.id)}
                               onQuote={!archived() && canQuote() && !direct() ? (text) => {
                                 const before = draftElement?.value ?? ""
                                 replaceDraft(appendSideChatQuote(before, text), before)
@@ -2903,7 +2931,16 @@ export function SessionReader(props: SessionReaderProps) {
                               timingNow={liveTimedMessage() === row.info.id ? timingNow : undefined}
                             />
                             <Show when={ending()}>
-                              {(turn) => <ReaderTurnStats turn={turn()} providers={turnProviders()} primary={latestEnding() === row.info.id} view={view} onTool={jumpToRow} />}
+                              {(turn) => {
+                                const stats = () => <ReaderTurnStats turn={turn()} providers={turnProviders()}
+                                  primary={latestEnding() === row.info.id} view={view} onTool={jumpToRow} />
+                                return <Show when={props.dailyHistory} fallback={stats()}>
+                                  <details class="daily-stats">
+                                    <summary>{guiV2Locale === "zh" ? "本轮详情" : "Turn details"}</summary>
+                                    {stats()}
+                                  </details>
+                                </Show>
+                              }}
                             </Show>
                             <Show when={images().length}>
                               <VisualDeliveries client={props.client} directory={props.directory}
@@ -2969,9 +3006,10 @@ export function SessionReader(props: SessionReaderProps) {
             </button>
           </div>
         </Show>
-        <Show when={!props.compact && props.session && liveSessionID && !archived()}>
+        <Show when={!props.dailyHistory && !props.compact && props.session && liveSessionID && !archived()}>
           <ReaderCapsules
             titleRow={props.titleRow}
+            dockFits={dockFits()}
             sideChatOpen={sideChat()?.visible()}
             client={props.client}
             directory={props.directory}
@@ -3047,20 +3085,14 @@ export function SessionReader(props: SessionReaderProps) {
         <SessionRecovery client={props.client} directory={props.directory} sessionID={liveSessionID!} onJump={jumpToRow} />
       </Show>
       <div class="session-reader-compose-shell">
+        <Show when={props.dailyHistory && !liveSessionID && starterReady()}>
+          <DailyStarters onPick={pickStarter} />
+        </Show>
         <div class="session-reader-compose-tools" data-slot="session-delivery">
-          <Show when={!archived() && (showSkills() || showSessionTools())}>
+          <Show when={!archived() && ((showSkills() && !inlineSkills()) || showSessionTools())}>
             <aside class="session-reader-accessories" data-slot="composer-accessories">
               <Show when={showSkills()}>
-                <SkillDeck
-                  commands={skillCommands()}
-                  loaded={loadedSkills()}
-                  canInsert={canInsertSkill()}
-                  withDraft={hasText()}
-                  showLabel={!!props.homeContext}
-                  onFile={() => beginFileSearch()}
-                  onRetry={action.failed ? loadCommands : undefined}
-                  onInsert={insertSkill}
-                />
+                {skills()}
               </Show>
               <Show when={showSessionTools()}>
                 <Show when={canRecord()}>{voice && voice.trigger()}</Show>
@@ -3094,6 +3126,9 @@ export function SessionReader(props: SessionReaderProps) {
                 </Show>
               </Show>
             </aside>
+          </Show>
+          <Show when={props.dailyHistory && liveSessionID && !archived() && !running() && starterReady()}>
+            <DailyStarters onPick={pickStarter} />
           </Show>
           {voice && voice.panel()}
           <Show when={!archived() && liveSessionID && (running() || interrupting())}>
@@ -3238,7 +3273,11 @@ export function SessionReader(props: SessionReaderProps) {
             ref={draftElement}
             aria-label={t("reader.draft.label")}
             aria-describedby={suggestions.text() ? suggestionHint : undefined}
-            placeholder={suggestions.text() ? "" : t("reader.draft.placeholder")}
+            placeholder={suggestions.text() ? "" : props.dailyHistory
+              ? guiV2Locale === "zh"
+                ? props.draft ? `想和${props.companionName}聊点什么？` : `给${props.companionName}发消息…`
+                : `Message ${props.companionName}…`
+              : t("reader.draft.placeholder")}
             onFocus={() => setSuggestionFocused(true)}
             onBlur={() => { setComposing(false); suggestions.dismiss(); setSuggestionFocused(false) }}
             rows={3}
@@ -3332,7 +3371,11 @@ export function SessionReader(props: SessionReaderProps) {
           </Show>
           <div class="session-reader-compose-actions">
             {/* 桌面走落盘 .attachments，Web 走内存 data URL；两种通道都由 composer-files 自己判断。 */}
+            <Show when={props.dailyHistory && props.companionName}>
+              {(name) => <DailyTarget name={name()} avatar={props.companionAvatar} choose={!!props.draft && !props.compact} />}
+            </Show>
             <ComposerFilesButton files={attachments} separateTray />
+            <Show when={showSkills() && inlineSkills()}>{skills()}</Show>
             <SessionModelPicker
               client={props.client}
               quota={quota}
@@ -3351,7 +3394,7 @@ export function SessionReader(props: SessionReaderProps) {
                 onSelect={chooseAgent}
               />
             </Show>
-            <Show when={!liveSessionID}>
+            <Show when={!liveSessionID && !props.dailyHistory}>
               <p class="session-reader-hint">
                 {workspaceSendBinding() === "enter"
                   ? t("reader.draft.hint")
@@ -3375,12 +3418,18 @@ export function SessionReader(props: SessionReaderProps) {
                   onPointerDown={keepFollowingOnSend}
                   onClick={() => void send()}
                 >
-                  {sending()
+                  <Show when={props.dailyHistory && !sending() && !running() && !direct() && !completionItems()?.length} fallback={
+                    sending()
                     ? t("reader.sending")
                     : completionItems()?.length ? t("compose.complete")
                     : direct()?.kind === "shell" ? t("compose.shell")
                     : direct() ? t("compose.run")
-                    : action.queued ? t("compose.later") : t(running() ? "reader.sendFollowup" : "reader.send")}
+                    : action.queued ? t("compose.later") : t(running() ? "reader.sendFollowup" : "reader.send")
+                  }>
+                    <svg width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24" stroke-linejoin="round">
+                      <title>{t("reader.send")}</title><path d="M3 10 21 3 14 21 11 13 3 10ZM11 13 21 3" />
+                    </svg>
+                  </Show>
                 </button>
                 <Show when={running() && !props.session?.parentID && !direct() && !completion()}>
                   <select aria-label={t("compose.timing")} data-action="send-timing" title={t("compose.timingHint")}

@@ -1,5 +1,9 @@
 import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js"
+import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js"
+import { WorkspaceLink } from "./daily-controls"
+import { CompanionPortrait } from "./companion-actions"
+import { Icon } from "@redcode-ai/ui/icon"
+import { workspaceProfile } from "./workspace-settings-profile"
 import type { DesktopLifecycle } from "./desktop-lifecycle"
 import type { SessionEventSource } from "./session-event-source"
 import { guiV2Locale, t } from "./strings"
@@ -23,6 +27,8 @@ export function DailyConversation(props: {
   serverKey: string
   serverUrl?: string
   compact?: boolean
+  onClose?: () => void
+  resume?: JSX.Element
   eventSource?: SessionEventSource
   desktop?: DesktopLifecycle
   writeAttachment?: AttachmentWriter
@@ -101,19 +107,26 @@ export function DailyConversation(props: {
   }
   onMount(() => void load())
   onCleanup(() => controller.abort())
-  const history = () => (
-    <div class="daily-history">
-      <Show when={more() || failed()}>
+  const welcome = () => current() === "new" && !props.compact && !lines().length
+  const earlier = () => (
+    <Show when={more() || failed()}>
         <button type="button" class="gui-v2-button" disabled={busy()} onClick={() => void load()}>
           {failed() ? t("retry") : busy() ? t("loading") : zh ? "更早的聊天" : "Earlier messages"}
         </button>
       </Show>
+  )
+  const history = (avatar?: string) => (
+    <div class="daily-history">
+      <Show when={!welcome()}>{earlier()}</Show>
       <For each={lines()}>{(line) => (
         <article data-role={line.user ? "user" : "assistant"}>
-          <a href={workspaceHref("chat", owner.id, line.session)}>
-            {line.user ? (zh ? "我" : "Me") : owner.title} · {format.format(line.time)}
-          </a>
-          <p>{line.text}</p>
+          <Show when={!line.user}><CompanionPortrait name={owner.title} src={avatar} /></Show>
+          <div>
+            <a href={workspaceHref("chat", owner.id, line.session)}>
+              {line.user ? (workspaceProfile.displayName() || (zh ? "我" : "Me")) : owner.title} · {format.format(line.time)}
+            </a>
+            <p>{line.text}</p>
+          </div>
         </article>
       )}</For>
       <Show when={lines().length && current() === "new"}>
@@ -125,13 +138,35 @@ export function DailyConversation(props: {
     <Show when={current()} fallback={<Show when={failed()} fallback={<p role="status">{t("loading")}</p>}>
       <button type="button" class="gui-v2-button" onClick={() => void load()}>{t("retry")}</button>
     </Show>}>
-      <WorkspaceSessions
-        {...props}
-        mode="chat"
-        sessionID={current()}
-        onDailySession={change}
-        dailyHistory={history}
-      />
+      <section class="daily-conversation" data-welcome={welcome() || undefined} data-new={current() === "new" || undefined} aria-label={owner.title}>
+        <WorkspaceSessions
+          {...props}
+          mode="chat"
+          sessionID={current()}
+          onDailySession={change}
+          dailyHistory={history}
+          dailyActions={
+            <div class="daily-actions">
+              {props.resume}
+              <Show when={welcome()}>{earlier()}</Show>
+              <a class="daily-icon" href={workspaceHref("chat", owner.id)} aria-label={t("sessions.recent")}
+                data-v2-tooltip={t("sessions.recent")}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 5v5h5M3.3 10a9 9 0 1 1 1.5 7M12 7v5l3 2" />
+                </svg>
+              </a>
+              <Show when={props.compact} fallback={<Show when={current() !== "new"}><WorkspaceLink /></Show>}>
+                <a class="daily-icon" href="#home" aria-label={t("nav.home")} data-v2-tooltip={t("nav.home")}>
+                  <Icon name="expand" />
+                </a>
+                <button class="daily-icon" type="button" aria-label={t("terminal.close")} onClick={props.onClose}>
+                  <Icon name="close-small" />
+                </button>
+              </Show>
+            </div>
+          }
+        />
+      </section>
     </Show>
   )
 }

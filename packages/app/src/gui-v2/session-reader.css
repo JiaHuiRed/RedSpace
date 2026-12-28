@@ -223,7 +223,7 @@
 }
 
 /* Only Chat gives the assistant a bubble. Code keeps the full-width text flow. */
-.gui-v2-main[data-workspace="chat"] .session-reader-window-item > .session-reader-row[data-role="assistant"] {
+.gui-v2-main[data-workspace="chat"]:where(:not([data-daily] *)) .session-reader-window-item > .session-reader-row[data-role="assistant"] {
   align-self: flex-start;
   max-width: 88%;
 }
@@ -232,7 +232,7 @@
  * Chat 气泡宽度跟随内容：短句缩到文字宽度，长段落仍撑到上限。
  * max-width 保证 fit-content 不会让多行段落塌成极窄的一列。
  */
-.gui-v2-main[data-workspace="chat"] .session-reader-row[data-role="assistant"] > .session-reader-row-body {
+.gui-v2-main[data-workspace="chat"]:where(:not([data-daily] *)) .session-reader-row[data-role="assistant"] > .session-reader-row-body {
   width: fit-content;
   max-width: 100%;
   padding: 11px 15px;

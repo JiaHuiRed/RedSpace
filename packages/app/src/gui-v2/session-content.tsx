@@ -24,6 +24,7 @@ import { ToolGlyph } from "@redcode-ai/ui/tool-glyph"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { SessionEventSource, SessionFeedRow } from "./session-feed"
+import { WorkspaceVisitLinks } from "./workspace-visit"
 import { WorkspaceInspector } from "./workspace-split"
 import { computerDetail, computerFrame, previousComputerPart, screenLabels } from "./computer-record"
 import { childSessionID } from "./child-session-id"
@@ -747,8 +748,10 @@ function ToolFold(props: {
       <div class="gui-v2-tool-head">
         <button type="button" class="session-reader-toggle" aria-expanded={open()} onClick={toggle}>
           <ToolGlyph tool={props.part.tool} />
-          <span class="session-reader-tool-name">{props.part.tool}</span>
-          <Show when={title()}>
+          <span class="session-reader-tool-name">
+            {props.part.tool === "workspace_visit" ? (guiV2Locale === "zh" ? "查看工作区" : "Visit workspace") : props.part.tool}
+          </span>
+          <Show when={props.part.tool !== "workspace_visit" && title()}>
             <span class="session-reader-tool-title">{title()}</span>
           </Show>
           <Show when={nested().length}>
@@ -790,6 +793,9 @@ function ToolFold(props: {
           )}
         </Show>
       </div>
+      <Show when={props.part.tool === "workspace_visit" && status() === "completed" && output()}>
+        {(json) => <WorkspaceVisitLinks output={json()} />}
+      </Show>
       <Show when={pages().length}>
         <div class="gui-v2-tool-pages">
           <For each={pages()}>
