@@ -1,18 +1,24 @@
 import { defineMain } from "storybook-solidjs-vite"
 import path from "node:path"
-import { fileURLToPath } from "node:url"
+import { mergeConfig, normalizePath, searchForWorkspaceRoot } from "vite"
 import tailwindcss from "@tailwindcss/vite"
-import { playgroundCss } from "./playground-css-plugin"
+import { playgroundCss } from "./playground-css-plugin.ts"
 
-const here = path.dirname(fileURLToPath(import.meta.url))
+const here = import.meta.dirname
 const ui = path.resolve(here, "../../ui")
 const app = path.resolve(here, "../../app/src")
 const mocks = path.resolve(here, "./mocks")
 
+// Storybook lives outside the UI package. Match the same sources as the TypeScript project.
+const docgen = {
+  include: [normalizePath(path.join(ui, "src/**/*.tsx"))],
+  shouldExtractLiteralValuesFromEnum: true,
+}
+
 export default defineMain({
   framework: {
     name: "storybook-solidjs-vite",
-    options: {},
+    options: { docgen },
   },
   addons: [
     "@storybook/addon-onboarding",
@@ -21,12 +27,8 @@ export default defineMain({
     "@storybook/addon-a11y",
     "@storybook/addon-vitest",
   ],
-  stories: [
-    "../../ui/src/**/*.stories.@(js|jsx|mjs|ts|tsx)",
-    "../../app/src/**/*.stories.@(js|jsx|mjs|ts|tsx)",
-  ],
+  stories: ["../../ui/src/**/*.stories.@(js|jsx|mjs|ts|tsx)"],
   async viteFinal(config) {
-    const { mergeConfig, searchForWorkspaceRoot } = await import("vite")
     return mergeConfig(config, {
       plugins: [tailwindcss(), playgroundCss()],
       resolve: {

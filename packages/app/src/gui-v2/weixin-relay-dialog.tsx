@@ -1,7 +1,6 @@
 // 微信接力弹层：配对状态由桌面主进程持有，这里只轮询展示并转交操作。
 // 打开期间每 1500ms 读一次，关闭即停；已经绑在别的会话上的连接只暴露标识与断开入口。
 import { Show, createMemo, createResource, createSignal, onCleanup, onMount, useContext } from "solid-js"
-import * as QRCode from "qrcode"
 import type { WeixinChatStatus, WeixinChatTarget } from "@/weixin-chat"
 import { WeixinChatContext } from "./desktop-bridge"
 import { chatToolsT as t, type ChatToolsKey } from "./chat-companion-tools.strings"
@@ -91,7 +90,8 @@ export function WeixinRelayDialog(props: {
 
   const [qr] = createResource(qrPayload, async (payload) => {
     try {
-      return await QRCode.toDataURL(payload, {
+      const { toDataURL } = await import("qrcode")
+      return await toDataURL(payload, {
         errorCorrectionLevel: "M",
         margin: 2,
         width: 256,
