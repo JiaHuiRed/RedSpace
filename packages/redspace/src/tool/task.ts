@@ -533,16 +533,8 @@ export function steeringTargetRejection(input: {
 }
 
 const id = "task"
-const BACKGROUND_DESCRIPTION = [
-  "",
-  "",
-  [
-    "Background mode: background=true returns immediately and keeps the session responsive.",
-    "Otherwise the session waits for the full subagent run and cannot accept new messages.",
-    "Prefer background mode; block only when your very next action requires the result.",
-    "Use task_status(task_id=..., wait=false) to poll, or wait=true when ready to join.",
-  ].join(" "),
-].join("\n")
+const BACKGROUND_DESCRIPTION =
+  "\nPrefer background=true to stay responsive. Otherwise the session blocks until completion. Join with task_status(task_id, wait=true)."
 
 const Isolation = Schema.optional(Schema.Literal("worktree")).annotate({
   description:
@@ -550,7 +542,7 @@ const Isolation = Schema.optional(Schema.Literal("worktree")).annotate({
 })
 
 const ModelTier = Schema.optional(Schema.Literals(["light", "strong"])).annotate({
-  description: "For new tasks with tiers listed for the role, follow its guidance. Omit to use the default (light).",
+  description: "New tasks with listed tiers only. Default light.",
 })
 
 const ResumeID = Schema.optional(Schema.String).annotate({
@@ -558,9 +550,9 @@ const ResumeID = Schema.optional(Schema.String).annotate({
 })
 
 const BaseParameters = Schema.Struct({
-  description: Schema.String.annotate({ description: "A short (3-5 words) description of the task" }),
-  prompt: Schema.String.annotate({ description: "The task for the agent to perform" }),
-  subagent_type: Schema.String.annotate({ description: "The type of specialized agent to use for this task" }),
+  description: Schema.String.annotate({ description: "Task label (3–5 words)." }),
+  prompt: Schema.String.annotate({ description: "Assignment and acceptance criteria." }),
+  subagent_type: Schema.String.annotate({ description: "Exact role listed above." }),
   task_id: ResumeID,
   command: Schema.optional(Schema.String).annotate({ description: "The command that triggered this task" }),
   isolation: Isolation,
@@ -568,16 +560,8 @@ const BaseParameters = Schema.Struct({
 })
 
 export const Parameters = Schema.Struct({
-  description: Schema.String.annotate({ description: "A short (3-5 words) description of the task" }),
-  prompt: Schema.String.annotate({ description: "The task for the agent to perform" }),
-  subagent_type: Schema.String.annotate({ description: "The type of specialized agent to use for this task" }),
-  task_id: ResumeID,
-  command: Schema.optional(Schema.String).annotate({ description: "The command that triggered this task" }),
-  background: Schema.optional(Schema.Boolean).annotate({
-    description: "When true, launch the subagent in the background and return immediately",
-  }),
-  isolation: Isolation,
-  model_tier: ModelTier,
+  ...BaseParameters.fields,
+  background: Schema.optional(Schema.Boolean).annotate({ description: "Return a task ID immediately." }),
 })
 
 function output(sessionID: SessionID, text: string, resumable = true) {

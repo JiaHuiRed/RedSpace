@@ -11,7 +11,8 @@ cliIt.live(
   "restarting the backend preserves the system and historical request prefix after the pin budget fills",
   ({ redcode, llm, home }) =>
     Effect.gen(function* () {
-      const memory = path.join(home, ".redcode", "MEMORY.md")
+      const workspace = path.join(home, "orchard")
+      const memory = path.join(workspace, ".redcode", "RedSpace.md")
       const plugin = path.join(home, "fixture-plugin.mjs")
       const pins = path.join(home, "pins")
       const memoryBefore = "RESTART_MEMORY_BEFORE"
@@ -36,6 +37,7 @@ cliIt.live(
         REDCODE_DB: path.join(home, "restart.db"),
         REDCODE_PROMPT_PIN_DIR: pins,
         REDCODE_PURE: "0",
+        REDCODE_DISABLE_PROJECT_CONFIG: "0",
         REDCODE_DISABLE_PLUGIN_DEP_INSTALL: "1",
         REDCODE_CONFIG_CONTENT: JSON.stringify({
           ...testProviderConfig(llm.url),
@@ -45,7 +47,7 @@ cliIt.live(
       }
       const start = () => redcode.serve({ env, hostname: "127.0.0.1" })
       const first = yield* start()
-      const client = (url: string) => createOpencodeClient({ baseUrl: url, directory: home })
+      const client = (url: string) => createOpencodeClient({ baseUrl: url, directory: workspace })
       const warm = client(first.url)
       const create = (sdk: ReturnType<typeof client>) =>
         Effect.promise(async () => {
@@ -71,7 +73,10 @@ cliIt.live(
         return (yield* llm.hits).at(-1)!.body
       })
 
-      yield* send(warm, sessionID, earlyPrompt)
+      yield* llm.tool("search_tools", { enable: "env" })
+      const enabled = yield* send(warm, sessionID, earlyPrompt)
+      const initial = (yield* llm.hits)[0].body.tools as unknown[]
+      expect(enabled.tools).toEqual([...initial, expect.objectContaining({ function: expect.objectContaining({ name: "env" }) })])
       yield* Effect.promise(() => Bun.write(memory, memoryAfter))
       for (const label of ["first bulk", "second bulk"])
         yield* send(warm, sessionID, label + "x".repeat(200 * 1024))

@@ -10,7 +10,8 @@ function large(allowed = (id: string) => id !== "fake_disabled") {
       properties: { ["needle" + i]: { type: "string" } },
     })
   index.add("fake_disabled", "locate document hidden", { type: "object" })
-  index.add("fixed", "always visible", { type: "object" }, true)
+  index.modelTools = { fixed: true }
+  index.add("fixed", "always visible", { type: "object" })
   return index
 }
 

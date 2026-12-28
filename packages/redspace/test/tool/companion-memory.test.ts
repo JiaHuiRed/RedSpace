@@ -118,7 +118,7 @@ it.live("visits a running workspace from home and follows its session to the loc
       const row = yield* sessions.create({})
       const messageID = MessageID.ascending()
       yield* sessions.updateMessage({
-        role: "user", sessionID: row.id, id: messageID, time: { created: Date.now() }, agent: "build",
+        role: "user", sessionID: row.id, id: messageID, summary: { diffs: [] }, time: { created: Date.now() }, agent: "build",
         model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
       })
       yield* sessions.updatePart({

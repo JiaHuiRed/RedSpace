@@ -208,7 +208,8 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
     beforePluginBytes: Buffer.byteLength(header),
     system,
     messages,
-    tools: Object.fromEntries(Object.entries(tools).toSorted(([a], [b]) => a.localeCompare(b))),
+    // Session assembly orders the resident tools and appends activations.
+    tools,
     params,
     messageTransformOptions: options,
     headers: {

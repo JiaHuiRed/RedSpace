@@ -1227,7 +1227,12 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         expect(prefix.content.split(CHAT_PROMPT)).toHaveLength(2)
         expect(prefix.content).not.toContain("Search: query and limit")
         expectSystemOrder(prefix.content, "Mira identity sentinel", "Shared practical capability sentinel")
-        expect((wireBody({ body: requests[0] }).tools ?? []).map((tool) => tool.function?.name)).toContain("image")
+        const resident = wireBody({ body: requests[0] }).tools?.map((tool) => tool.function?.name)
+        expect(resident).toEqual(expect.arrayContaining([
+          "image", "bash", "env", "workspace_visit", "session_query", "companion_memory", "companion_profile",
+        ]))
+        expect(resident).not.toContain("code_context")
+        expect(toolDescription(wireBody({ body: requests[0] }), "search_tools")).toContain("code_context")
         expect(toolDescription(wireBody({ body: requests[0] }), "companion_memory")).toBe(COMPANION_MEMORY_DESCRIPTION)
         expect(toolDescription(wireBody({ body: requests[0] }), "workspace_visit")).toContain("Visit Code")
         for (const request of requests.slice(1, 4)) {

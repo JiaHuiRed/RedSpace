@@ -19,7 +19,7 @@ export const WorkspaceVisitTool = Tool.define(
     })
     return {
       parameters,
-      description: "Visit Code from home. List recent work with live activity, optionally by directory or cursor. Pass a sessionID for recent public messages, tool status and the path to its RedSpace.md. Read that file separately for local experience.",
+      description: "Visit Code from home. List recent activity by directory or cursor. Pass sessionID for recent messages, tool status and the RedSpace.md path. Read notes separately.",
       execute: (args: typeof parameters.Type, ctx: Tool.Context) => Effect.gen(function* () {
         const home = yield* sessions.get(ctx.sessionID)
         if (home.mode !== "chat" || !home.companionID || home.parentID) throw new Error("Open the home conversation")
@@ -48,7 +48,7 @@ export const WorkspaceVisitTool = Tool.define(
         return result({
           ...summary(selected),
           notes: partner?.file && WorkspacePartner.source(partner),
-          recent: recent.filter(({ info }) => !info.summary).map(({ info, parts }) => ({
+          recent: recent.filter(({ info }) => info.role === "user" || !info.summary).map(({ info, parts }) => ({
             role: info.role, time: info.time.created,
             text: parts.flatMap((p) => p.type === "text" && !p.synthetic && !p.ignored ? [p.text] : []).join("\n").slice(-900),
             tools: parts.flatMap((p) => p.type === "tool" ? [{ name: p.tool, status: p.state.status }] : []).slice(-6),

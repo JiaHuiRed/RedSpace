@@ -1,3 +1,1 @@
-Prefer this read-only Git tool for repository inspection. Check status before editing to protect existing work. A diff compares the working tree to a ref and may omit or truncate the patch. Use the shell for path-specific diffs, unsupported queries and authorized writes, including commits and pushes.
-
-To read the committed file use `{"operation":"show","ref":"HEAD","path":"src/view.ts"}`. For just that tracked file's changes against HEAD use `git diff HEAD -- "src/view.ts"` in the shell. Passing `path` to this tool's diff still returns the wider comparison.
+Inspect Git state. Check status before editing. To read a committed file use {"operation":"show","ref":"HEAD","path":"src/view.ts"}. Diff covers the working tree against a ref, ignores path and may truncate. Use the shell for `git diff HEAD -- "src/view.ts"`, other queries or authorized writes.

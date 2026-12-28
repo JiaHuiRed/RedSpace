@@ -33,7 +33,7 @@ const Parameters = Schema.Struct({
   }),
   // 261014 Red 单条控制输入的安全上限，不裁剪用户原文。
   message: Schema.optional(Schema.String).annotate({
-    description: "Send plain-text guidance to your running child task without interrupting it. Cannot combine with wait, timeout_ms, or cancel. Maximum 16384 UTF-8 bytes.",
+    description: "Steer with plain text (≤16384 UTF-8 bytes). Omit wait, timeout_ms and cancel.",
   }),
 })
 

@@ -1,5 +1,1 @@
-Write a file to the local filesystem, overwriting any existing file at the path.
-
-- Reading an existing file first is required; the write fails otherwise.
-- Prefer editing existing files; never create new files unless required.
-- Only use emojis if the user explicitly requests it.
+Write a complete file. Read an existing file first as this overwrites it. Prefer edit for partial changes. Create files only as needed. Include emoji only on request.

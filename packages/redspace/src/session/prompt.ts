@@ -2261,7 +2261,12 @@ export const layer = Layer.effect(
           const videoLogin = route && (!base || base === "https://api.openai.com/v1" || base === "https://api.openai.com/v1/")
             ? codexVideoTransport(route.options.fetch)
             : undefined
+          const cachedTools = _caches.tools.get(sessionID)
+          const pinned = new Set(cachedTools?.defs.keys() ?? Object.keys(coldPin?.tools ?? {}))
+          const onDemand = new Set<string>()
           const tools = yield* SessionTools.resolve({
+            pinned,
+            onDemand,
             video: cloud ? {
               readers: (yield* InstanceState.get(videos)).readers(sessionID, stepSettings.user.id, msgs, videoLogin),
               question,
@@ -2296,16 +2301,20 @@ export const layer = Layer.effect(
             })
           }
 
-          // 260623 Red sort tool keys for deterministic serialization → stable DeepSeek prefix cache
+          // Keep the resident list stable. Append newly enabled tools after
+          // earlier activations, in the same order after a cold restart.
           const sortedTools: typeof tools = {}
-          for (const k of Object.keys(tools).sort()) sortedTools[k] = tools[k]
+          const names = Object.keys(tools).sort((a, b) => a.localeCompare(b))
+          for (const k of names) if (!onDemand.has(k)) sortedTools[k] = tools[k]
+          for (const k of pinned) if (onDemand.has(k) && tools[k]) sortedTools[k] = tools[k]
+          for (const k of names) if (onDemand.has(k) && !pinned.has(k)) sortedTools[k] = tools[k]
 
           // 260706 Red cache tool definitions for prefix stability.
           // The skill description follows the permission-scoped catalog above.
           // Fix: pin descriptions + schemas from the first step, overlay on subsequent steps.
           // 261017 Red StructuredOutput 除外——它的 schema 跟随本轮 format（见 overlayToolDefs）。
-          const cachedTools = _caches.tools.get(sessionID)
-          const isLive = (name: string) => MCP.toolServerName(sortedTools[name]) !== undefined
+          const isLive = (name: string) =>
+            MCP.toolServerName(sortedTools[name]) !== undefined || (onDemand.has(name) && !pinned.has(name))
           let definitionsChanged = false
           if (cachedTools) definitionsChanged = overlayToolDefs(sortedTools, cachedTools.defs, isLive)
           else {
@@ -2753,7 +2762,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           const supportsImage = model.capabilities.input.image
           const explore =
             !supportsImage &&
-            visible.task &&
+            (visible.task || onDemand.has("task")) &&
             Permission.evaluate("task", "explore", rules).action !== "deny" &&
             (yield* canStartSubagent(sessions, stepSettings.session, nativeConfig.subagent_depth).pipe(
               Effect.catch(() => Effect.succeed(false)),
@@ -2763,7 +2772,8 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           const guidance = supportsImage
             ? "Read attached images directly."
             : explore && explore.mode !== "primary"
-              ? "If needed and available, dispatch a multimodal subagent (task tool, `explore` agent) with the image's absolute path."
+              ? "If needed and available, dispatch a multimodal subagent (task tool, `explore` agent) with the image's absolute path." +
+                (onDemand.has("task") ? " If task is absent, enable it with search_tools." : "")
               : "If image details are needed, ask for a description or suggest a model with image input."
           system.push(
             `▸ VISION CAPABILITY (authoritative): current model image input support = ${supportsImage}. ${guidance} There is no vision MCP tool.`,

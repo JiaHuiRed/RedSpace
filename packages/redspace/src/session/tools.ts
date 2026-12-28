@@ -9,6 +9,7 @@ import { markMobileRead, mobileRead } from "@/permission/mobile-read"
 import { recordMcpCall } from "./flight-mcp"
 import * as Recovery from "./recovery"
 import { pauseToolTiming, ToolBatch } from "./tool-batch"
+import { isCompanionChat } from "./companion"
 import * as WebQaPreview from "./webqa-preview"
 import { Agent } from "@/agent/agent"
 import { supportsMediaClips } from "@/provider/astra-media"
@@ -147,6 +148,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   batch?: ToolBatch
   repairPath?: string
   skillNames?: string
+  pinned?: ReadonlySet<string>
+  onDemand?: Set<string>
   recovery?: Recovery.Run
   agent: Agent.Info
   model: Provider.Model
@@ -182,6 +185,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       explicit?.[id] !== false &&
       !Permission.disabled([id], rules).has(id) &&
       !(childCapabilities && capabilityDeniedForSet(childCapabilities, id)),
+    isCompanionChat(input.session),
+    (id) => explicit?.[id] === true || !!input.pinned?.has(id),
   )
 
   const videoFor = (args: unknown) => {
@@ -322,6 +327,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     mediaClips: supportsMediaClips(input.model),
     agent: input.agent,
     skillNames: input.skillNames,
+    catalog,
     sessionID: input.session.id,
   })
   const desktop =
@@ -670,7 +676,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   const projection = JSON.stringify([input.model.providerID, input.model.id, input.model.api.id, input.model.api.npm])
   const candidates = new Map<string, JSONSchema7>()
   for (const [key, item] of Object.entries(mcpTools)) {
-    if (computerNames.has(key) || Object.hasOwn(tools, key) || !catalog.allowed(key)) continue
+    if (
+      computerNames.has(key) || Object.hasOwn(tools, key) || !catalog.allowed(key) ||
+      catalog.builtins?.has(key) || catalog.modelTools?.[key] === false
+    ) continue
     if (!item.execute) continue
     const source = MCP.definitionOf(item)
     const cached = source && projections.get(source)
@@ -682,18 +691,20 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       projections.set(source, { model: projection, schema: transformed })
     }
     candidates.set(key, transformed)
-    catalog.add(
-      key,
-      typeof item.description === "string" ? item.description : "",
-      transformed,
-      WebQaPreview.isWebQaTool(key) || explicit?.[key] === true,
-    )
+    catalog.add(key, typeof item.description === "string" ? item.description : "", transformed, {
+      server: MCP.toolServerName(item),
+      browser: WebQaPreview.isWebQaTool(key),
+    })
   }
   const directory = catalog.select(
     input.session.id,
     input.messages,
     !!tools.search_tools && catalog.allowed("search_tools"),
   )
+  if (tools.search_tools) {
+    tools.search_tools.description += catalog.hint()
+    if (input.onDemand) for (const id of catalog.deferred) input.onDemand.add(id)
+  }
   for (const [key, transformed] of candidates) {
     if (directory.hidden.has(key)) continue
     const item = mcpTools[key]

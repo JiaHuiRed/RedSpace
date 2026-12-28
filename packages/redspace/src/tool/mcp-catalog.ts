@@ -2,16 +2,58 @@ import type { JSONSchema7 } from "@ai-sdk/provider"
 import type { MessageV2 } from "@/session/message-v2"
 
 // Request-local. No client, cached permission or dispatch handle survives a request.
-type Entry = { id: string; fields: string; description: string; bytes: number; fixed: boolean }
+type Placement = "resident" | "auto" | "deferred" | "webqa" | "pipe" | "pty"
+type Entry = { id: string; fields: string; description: string; bytes: number; placement: Placement }
 const costs = new WeakMap<JSONSchema7, Pick<Entry, "id" | "fields" | "bytes"> & { text: string }>()
 export class McpCatalog {
   private entries = new Map<string, Entry>()
   private hidden = new Set<string>()
-  constructor(readonly allowed: (id: string) => boolean) {}
+  // The same eligible IDs drive discovery and the request's tool list.
+  builtins?: Set<string>
+  readonly deferred = new Set<string>()
+  readonly activated = new Set<string>()
+  modelTools?: Record<string, boolean>
+  constructor(
+    readonly allowed: (id: string) => boolean,
+    readonly home = false,
+    readonly requested: (id: string) => boolean = () => false,
+  ) {}
+
+  // Include eligible names even after activation. A different question or a
+  // completed call must not rewrite the discovery tool's description.
+  hint() {
+    // List built-ins first. The process entry points load the rest of their family.
+    const ids = [...this.deferred].sort((a, b) =>
+      Number(this.entries.has(a)) - Number(this.entries.has(b)) || (a < b ? -1 : a > b ? 1 : 0),
+    )
+    const names: string[] = []
+    let left = 512
+    for (const id of ids) {
+      const placement = this.entries.get(id)?.placement
+      if (placement === "pipe" && !id.endsWith("_start_process")) continue
+      if (placement === "pty" && !id.endsWith("_pty_spawn")) continue
+      const size = Buffer.byteLength(id) + 2
+      if (size > left) continue
+      left -= size
+      names.push(id)
+    }
+    const more = names.length < ids.length ? " Search for more by keyword." : ""
+    return names.length ? " On demand: " + names.join(", ") + "." + more : more
+  }
+
   get size() {
     return this.entries.size
   }
-  add(id: string, description: string, schema: JSONSchema7, fixed = false) {
+
+  private placement(id: string, server?: string, browser?: boolean): Placement {
+    if (this.modelTools?.[id] || server === "web-search") return "resident"
+    if (browser) return this.home ? "webqa" : "resident"
+    if (server === "mcp-process-mgmt") return /(?:^|_)pty_/.test(id) ? "pty" : "pipe"
+    if (server === "su-prememory" || server === "markitdown" || (this.home && server === "fff")) return "deferred"
+    return "auto"
+  }
+
+  add(id: string, description: string, schema: JSONSchema7, source?: { server?: string; browser?: boolean }) {
     if (!this.allowed(id)) return
     const previous = Object.isFrozen(schema) ? costs.get(schema) : undefined
     const metric = previous?.id === id && previous.text === description ? previous : {
@@ -21,17 +63,34 @@ export class McpCatalog {
       bytes: Buffer.byteLength(JSON.stringify({ id, description, schema })),
     }
     if (Object.isFrozen(schema) && metric !== previous) costs.set(schema, metric)
-    this.entries.set(id, { id, description: description.slice(0, 2048), fields: metric.fields, fixed, bytes: metric.bytes })
+    this.entries.set(id, {
+      id,
+      description: description.slice(0, 2048),
+      fields: metric.fields,
+      bytes: metric.bytes,
+      placement: this.placement(id, source?.server, source?.browser),
+    })
   }
 
-  // A small catalog already fits. Retain previously called tools plus stable browsing
-  // entry points, only deferring schemas when the saved bytes justify discovery.
+  // Preserve browsing entry points and already used tools in this session.
   select(session: string, messages: MessageV2.WithParts[], searchable: boolean) {
     this.hidden.clear()
+    for (const id of this.entries.keys()) this.deferred.delete(id)
     const entries = [...this.entries.values()]
     const bytes = entries.reduce((n, e) => n + e.bytes, 0)
-    if (searchable && entries.length > 12 && bytes > 24576) {
-      const keep = new Set<string>()
+    if (searchable) {
+      const priority = (id: string) => (/(?:^|_)(?:list|search|read|get)(?:_|$)/i.test(id) ? 1 : 0)
+      const ordered = entries
+        .filter((e) => e.placement === "auto")
+        .sort((a, b) => priority(b.id) - priority(a.id) || (a.id < b.id ? -1 : 1))
+      // Pick the stable core before applying session activations. Enabling
+      // one tool never removes another or changes the threshold.
+      const overflow = ordered.slice(8)
+      const cold = entries.filter((e) => e.placement !== "resident" && e.placement !== "auto")
+      if (overflow.reduce((n, e) => n + e.bytes, 0) >= 2048) cold.push(...overflow)
+      if (!cold.length) return { hidden: this.hidden, bytes, omitted: 0 }
+
+      const keep = new Set(this.activated)
       for (const message of messages)
         for (const part of message.parts) {
           if (part.type !== "tool" || part.sessionID !== session || part.state.status !== "completed") continue
@@ -45,12 +104,16 @@ export class McpCatalog {
           )
             keep.add(meta.enable)
         }
-      const priority = (id: string) => (/(?:^|_)(?:list|search|read|get)(?:_|$)/i.test(id) ? 1 : 0)
-      const ordered = entries
-        .filter((e) => !e.fixed)
-        .sort((a, b) => priority(b.id) - priority(a.id) || (a.id < b.id ? -1 : 1))
-      const cold = ordered.slice(8).filter((e) => !keep.has(e.id))
-      if (cold.reduce((n, e) => n + e.bytes, 0) >= 8192) for (const e of cold) this.hidden.add(e.id)
+      // Pair browser actions and the two process lifecycles independently.
+      const groups = new Set<Placement>()
+      for (const { id, placement } of cold) {
+        this.deferred.add(id)
+        if (this.requested(id)) keep.add(id)
+        if (keep.has(id) && placement !== "auto" && placement !== "deferred") groups.add(placement)
+      }
+      for (const { id, placement } of cold) {
+        if (!keep.has(id) && !groups.has(placement)) this.hidden.add(id)
+      }
     }
     return {
       hidden: this.hidden,
@@ -71,10 +134,11 @@ export class McpCatalog {
 
   search(query: string) {
     const words = query.toLowerCase().trim().split(/\s+/).slice(0, 8)
-    if (!words[0]) return []
+    const browse = !words[0]
     const found = [...this.entries.values()]
       .flatMap((e) => {
         if (!this.allowed(e.id)) return []
+        if (browse) return this.hidden.has(e.id) ? [{ ...e, score: 0 }] : []
         const key = e.id.toLowerCase(),
           fields = e.fields.toLowerCase(),
           description = e.description.toLowerCase()

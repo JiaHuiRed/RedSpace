@@ -86,28 +86,14 @@ interface FileEdit {
 }
 
 export const Parameters = Schema.Struct({
-  pattern: Schema.String.annotate({
-    description:
-      "AST pattern to search for. Uses ast-grep pattern syntax with meta-variables ($A, $B, $$$). " +
-      'Examples: console.log($A), function $NAME($$$) {$$$}, if ($A === $B) {$$$}, `import { $$$ } from "$A"`',
-  }),
-  path: Schema.optional(Schema.String).annotate({
-    description: "The directory or file to search in. Defaults to the current working directory.",
-  }),
-  include: Schema.optional(Schema.String).annotate({
-    description: 'File pattern to include (e.g. "*.ts", "*.{ts,tsx}"). Uses gitignore-style glob.',
-  }),
+  pattern: Schema.String.annotate({ description: "AST pattern, e.g. console.log($A)." }),
+  path: Schema.optional(Schema.String).annotate({ description: "File or directory. Default cwd." }),
+  include: Schema.optional(Schema.String).annotate({ description: 'Gitignore glob, e.g. "*.{ts,tsx}".' }),
   language: Schema.optional(Schema.String).annotate({
-    description:
-      "Programming language. Auto-detected from file extension when omitted. " +
-      "Set explicitly when the pattern spans multiple languages or extension detection is ambiguous. " +
-      "Supported: ts, tsx, js, jsx, html, css.",
+    description: "Override extension detection with ts, tsx, js, jsx, html or css. Vue and Svelte default to tsx.",
   }),
   replace: Schema.optional(Schema.String).annotate({
-    description:
-      "Replacement pattern using meta-variables from the search pattern ($A, $B, $$$, etc.). " +
-      "When provided, performs AST-aware find-and-replace. Shows a diff preview and asks for confirmation. " +
-      "Example: pattern=`console.log($A)` replace=`logger.debug($A)` will rewrite all console.log calls to logger.debug calls.",
+    description: "Reuse captured nodes, e.g. logger.debug($A).",
   }),
 })
 
