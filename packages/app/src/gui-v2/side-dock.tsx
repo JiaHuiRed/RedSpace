@@ -1,3 +1,4 @@
+import { workspaceFocus, type WorkspaceFocus } from "@redcode-ai/core/util/workspace-focus"
 import { Icon } from "@redcode-ai/ui/icon"
 import { createContext, createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -10,10 +11,17 @@ const zh = guiV2Locale === "zh"
 type Pane = "daily" | "temporary"
 export type QuoteTarget = { label: string; insert: (text: string) => boolean }
 type Editor = { insert: QuoteTarget["insert"]; focus: () => void }
-type Workspace = Editor & { temporary?: { store: SideChat; render: () => JSX.Element } }
+type Workspace = Editor & {
+  view: () => Pick<WorkspaceFocus, "sessionID" | "title" | "partner" | "activity">
+  temporary?: { store: SideChat; render: () => JSX.Element }
+}
 
 // The shell owns the layout. Each reader keeps its own draft, threads and requests.
-export function createSideDock(name: () => string | undefined, preserve: (change: () => void) => void) {
+export function createSideDock(
+  name: () => string | undefined,
+  preserve: (change: () => void) => void,
+  selection: () => WorkspaceFocus | undefined,
+) {
   const [workspace, setWorkspace] = createSignal<Workspace>()
   const [daily, setDaily] = createSignal<Editor>()
   const [state, set] = createStore({
@@ -105,6 +113,14 @@ export function createSideDock(name: () => string | undefined, preserve: (change
 
   return {
     state, name, workspace, temporary, store, show, close, toggleSplit, toDaily, toWorkspace,
+    focus() {
+      const target = selection()
+      if (!target) return
+      const view = workspace()?.view()
+      // The route can change while the previous reader is still mounted.
+      if (!view || !target.sessionID || view.sessionID !== target.sessionID) return workspaceFocus(target)
+      return workspaceFocus({ ...target, ...view, title: target.title || view.title })
+    },
     resize(width: number) {
       set({ wide: width >= 1180, narrow: width < 740 })
       if (!state.wide && state.split) merge()

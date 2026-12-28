@@ -1,3 +1,4 @@
+import type { WorkspaceFocus } from "@redcode-ai/core/util/workspace-focus"
 import { workspaceAppearance } from "./workspace-settings-state"
 import { useReaderActions } from "./reader-actions"
 import { composerIntent, runDirect, type DirectAction } from "./composer-intent"
@@ -172,7 +173,7 @@ export type SessionDraftContext = {
   isCurrent?: () => boolean
 }
 
-type SendAttempt = Omit<StoredSend, "status">
+type SendAttempt = Omit<StoredSend, "status"> & { focus?: WorkspaceFocus }
 type SendSelection = { model?: ModelSelection; variant?: string; agent?: string; delivery?: "steer" | "queue" }
 
 // 等附件落盘后再收尾时保留当时的持久身份，附件写完再复核一次写权限。
@@ -285,8 +286,11 @@ function preparedForBucket(bucket: string | undefined, draft: SessionDraftContex
 }
 
 function sendParts(attempt: SendAttempt, directory: string) {
+  const metadata = attempt.focus && { workspace_focus: attempt.focus }
   return [
-    ...(attempt.text.trim() ? [{ id: attempt.partID, type: "text" as const, text: attempt.text }] : []),
+    ...(attempt.text.trim()
+      ? [{ id: attempt.partID, type: "text" as const, text: attempt.text, ...(metadata && { metadata }) }]
+      : metadata ? [{ type: "text" as const, text: "", synthetic: true, ignored: true, metadata }] : []),
     ...buildContextParts((attempt.comments ?? []).map(commentContext), directory),
     // 桌面附件有 .attachments 路径，服务端按 file:// 读；Web 附件带着 data URL，
     // 服务端 prompt 已有 data: 分支（text/plain 解码成合成文本，其余交给 provider）。
@@ -362,6 +366,8 @@ export function SessionReader(props: SessionReaderProps) {
   const locations = createReadSlot()
   let searchMark: ReturnType<typeof markSearchPart>
   // 桌面侧栏显式开合时，由 rail 持有回调；没有 Provider 时不注册任何观察。
+  const dock = useContext(SideDock)
+  const adjacentWorkspace = () => props.compact && props.dailyHistory ? dock?.focus() : undefined
   const reflow = useContext(ReaderReflow)
   const sessionTabDock = useContext(SessionTabDock)
   const inspector = useContext(WorkspaceInspector)
@@ -2254,6 +2260,7 @@ export function SessionReader(props: SessionReaderProps) {
     const comments = notes?.items().map((note) => ({ ...note, id: Identifier.ascending("part") })) ?? []
     const attempt: SendAttempt = {
       text,
+      focus: adjacentWorkspace(),
       messageID: Identifier.ascending("message"),
       partID: text.trim() ? Identifier.ascending("part") : (files[0]?.id ?? comments[0]!.id),
       ...(comments.length ? { comments } : {}),
@@ -2684,7 +2691,7 @@ export function SessionReader(props: SessionReaderProps) {
       feed.status !== "ready" || !!feed.preview,
     async send(text) {
       // Keep keyboard drafts, files, review comments and direct commands completely out of this attempt.
-      const attempt = { text, messageID: Identifier.ascending("message"), partID: Identifier.ascending("part") }
+      const attempt = { text, focus: adjacentWorkspace(), messageID: Identifier.ascending("message"), partID: Identifier.ascending("part") }
       const selection = { ...identity(), agent: agent() }
       inFlight = true
       setSending(true)
@@ -2748,7 +2755,6 @@ export function SessionReader(props: SessionReaderProps) {
       context: () => sideChatContext(viewport, feedParts()),
     }))
   })
-  const dock = useContext(SideDock)
   const paired = () => dock?.name() && (sideMode === "code" || props.compact) ? dock : undefined
   const canQuote = () => clipboardAvailable() && !unconfirmed() && !inFlight && !imeComposing(draftElement) && !direct()
   function quoteToDraft(text: string) {
@@ -2777,7 +2783,16 @@ export function SessionReader(props: SessionReaderProps) {
     if (!target || props.session?.parentID || archived()) return
     if (props.compact) return target.registerDaily(editor)
     const store = sideChat()
-    target.registerWorkspace({ ...editor, temporary: store ? { store, render: () => panel(store) } : undefined })
+    target.registerWorkspace({
+      ...editor,
+      view: () => ({
+        sessionID: liveSessionID,
+        title: latestSession()?.title,
+        partner: assistant().name,
+        activity: running() ? "busy" : feed.status === "ready" ? "idle" : undefined,
+      }),
+      temporary: store ? { store, render: () => panel(store) } : undefined,
+    })
   })
   const crossQuote = createMemo(() => {
     const target = paired()

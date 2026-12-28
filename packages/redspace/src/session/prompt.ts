@@ -107,7 +107,7 @@ import * as Soul from "@/soul"
 import { Companion } from "@/companion/companion"
 import { recordDreamActivity } from "@/companion/dream-state"
 import { Commitment } from "@/companion/commitment"
-import { companionContinuity, MAX_PERSONAL_CONTEXT_BYTES } from "./companion-continuity"
+import { companionContinuity, companionWorkspace, MAX_PERSONAL_CONTEXT_BYTES } from "./companion-continuity"
 import { companionAgent, isCompanionChat } from "./companion"
 import { makeShell } from "./prompt/shell"
 import { SessionReminders } from "./reminders"
@@ -1657,7 +1657,7 @@ export const layer = Layer.effect(
         yield* showVerification(sessionID, messageID ?? repair.messageID, repair.report)
         repair = undefined
       })
-      let personalRecall: { userID: MessageID; text?: string } | undefined
+      let personalRecall: { userID: MessageID; text?: string; workspace?: string } | undefined
       let structured: unknown
       let step = recovery?.step ?? 0
       // 260801 Red Goal token 记账：runLoop 全程累计，收尾写回 goal.tokens_used
@@ -2816,7 +2816,8 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             : attempt.phase === "fix"
               ? Struct.pick(sortedTools, VerificationRepair.tools)
               : {}
-          const prefix = PrefixShape.capture(system, LLMRequestPrep.resolveTools(offered, rules, switches))
+          const availableTools = LLMRequestPrep.resolveTools(offered, rules, switches)
+          const prefix = PrefixShape.capture(system, availableTools)
           const prefixTokens = nativeSpec.enabled ? prefix.budgetTokens + Token.estimate(
             LLMRequestPrep.baseInstructions({ agent, user: stepSettings.user, model, system }),
           ) : undefined
@@ -2863,7 +2864,8 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               diary: !!visible.companion_memory,
               historyTool: !!visible.session_query,
             }).pipe(Effect.timeout("400 millis"), Effect.catch(() => Effect.succeed(undefined)))
-            personalRecall = { userID: lastUser.id, text: recalled }
+            const workspace = companionWorkspace(msgs.findLast((message) => message.info.id === lastUser.id))
+            personalRecall = { userID: lastUser.id, text: recalled, workspace }
             const companionID = stepSettings.session.companionID
             const userInput =
               Commitment.enabled() &&
@@ -2880,7 +2882,12 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           const followUp = ownership.commitment?.userID === lastUser.id ? ownership.commitment.claim : undefined
           const claimed = followUp && Commitment.renew(followUp, Date.now())
           if (followUp && !claimed) yield* settleCommitment(ownership)
-          const recall = personalRecall?.userID === lastUser.id ? personalRecall.text : undefined
+          const personal = personalRecall?.userID === lastUser.id ? personalRecall : undefined
+          const recall = personal?.text
+          const focus = availableTools.workspace_visit && personal?.workspace
+          if (focus) log.info("companion.workspace", {
+            sessionID, step, source: "sideDock", version: 1, bytes: Buffer.byteLength(focus), position: "requestTail",
+          })
           const personalContext = claimed
             ? Companion.bounded(Commitment.prompt(followUp) + (recall ? "\n" + recall : ""), MAX_PERSONAL_CONTEXT_BYTES)
             : recall
@@ -2894,6 +2901,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           const requestTail: ModelMessage[] = [
             ...(overnight ? [{ role: "user" as const, content: `[System notice] Today's date: ${today}.` }] : []),
             ...(personalContext ? [{ role: "user" as const, content: personalContext }] : []),
+            ...(focus ? [{ role: "user" as const, content: focus }] : []),
             ...(userReminderText ? [{ role: "user" as const, content: userReminderText }] : []),
             ...(ownership.recovery?.summary ? [{ role: "user" as const, content: ownership.recovery.summary }] : []),
             // 260710 Red loop recovery prompt 注入（跨 step 重复检测触发）

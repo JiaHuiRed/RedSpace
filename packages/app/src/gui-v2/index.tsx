@@ -705,7 +705,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     undefined,
     { equals: (a, b) => a?.id === b?.id && a?.directory === b?.directory && a?.title === b?.title },
   )
-  const dock = createSideDock(() => mode() === "code" ? dailyOwner()?.title : undefined, preserveReader)
   const daily = () => atHome() ? dailyOwner() : undefined
   // Desktop binds window grants to the session visible in the renderer URL.
   // Use replaceState so opening today's segment does not add a navigation step.
@@ -795,6 +794,16 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const owner = createMemo(() => {
     if (folderHandle() && !draftDirectory()) return
     return items().find((item) => item.id === route().ownerID)
+  })
+  const dock = createSideDock(() => mode() === "code" ? dailyOwner()?.title : undefined, preserveReader, () => {
+    if (mode() !== "code") return
+    const project = codeHome() ? homeSelection()?.project ?? owner() : owner()
+    if (!project) return
+    const tab = activeTab()
+    const directory = projectDirectory() ?? project.directory
+    const workspace = tab?.workspace ?? (project.id === "global" && directory.split(/[\\/]+/).filter(Boolean).at(-1) || project.title)
+    if (currentTab()) return { workspace, sessionID: route().sessionID, title: tab?.title }
+    return { workspace, directory }
   })
   const railClient = () => {
     if (!loaded() || (route().ownerID && !owner())) return

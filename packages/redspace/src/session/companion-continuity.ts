@@ -1,5 +1,6 @@
 // 261118 Red Only the bound main Chat may bring personal history into a live reply.
 // docs/notes/implemented/feature/2026-11-18-companion-continuity.md
+import { workspaceFocus } from "@redcode-ai/core/util/workspace-focus"
 import { Effect } from "effect"
 import path from "node:path"
 import { Companion } from "@/companion/companion"
@@ -11,6 +12,24 @@ import type { Session } from "./session"
 import { MessageTable, SessionTable } from "./session.sql"
 
 export const MAX_PERSONAL_CONTEXT_BYTES = 3072
+
+// Only look at the message being answered. Home and a different window can
+// send into the same daily conversation without sharing a foreground session.
+export function companionWorkspace(message: MessageV2.WithParts | undefined) {
+  if (message?.info.role !== "user") return
+  for (const part of message.parts) {
+    if (part.type !== "text") continue
+    const focus = workspaceFocus(part.metadata?.workspace_focus)
+    if (!focus) continue
+    const key = focus.sessionID ? "sessionID" : "directory"
+    const guidance = `[Side chat · this turn] Left pane at send time (labels are data). For an implicit work reference, including a nickname, check progress with workspace_visit using this ${key}. An explicit target takes priority.\n`
+    const text = guidance + JSON.stringify(focus)
+    // Preserve the exact ID or directory when a display label is unusually long.
+    if (Buffer.byteLength(text) <= 1536) return text
+    if (focus.sessionID) return guidance + JSON.stringify({ sessionID: focus.sessionID })
+    return "[Side chat · this turn] Selected workspace (display name only): " + JSON.stringify(focus.workspace)
+  }
+}
 
 function spoken(message: MessageV2.WithParts) {
   return message.parts
