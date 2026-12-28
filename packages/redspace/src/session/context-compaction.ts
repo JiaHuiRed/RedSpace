@@ -207,9 +207,14 @@ export function commit(input: CommitInput): Block[] {
           continue
         }
         const raw = getRaw(input.sessionID, message.info.id)
-        // 261028 Red 投影视图已净化助手回声，校验时对原文应用同一投影；原文仍用于保护和记账。
-        if (fingerprint(cleanReferenceEchoes([raw])[0]!) !== fingerprint(message))
-          throw new Error("Compression source content is stale")
+        // History may omit large edit metadata in SQL. Only accept an exact match to the
+        // original or its prompt projection in this transaction; keep raw evidence below.
+        const expected = fingerprint(message)
+        if (fingerprint(cleanReferenceEchoes([raw])[0]!) !== expected) {
+          const projected = MessageV2.readPromptSource(input.sessionID, message.info.id)
+          if (!projected || fingerprint(cleanReferenceEchoes([projected])[0]!) !== expected)
+            throw new Error("Compression source content is stale")
+        }
         sources.push(message.info.id)
         sourceHashes[message.info.id] = fingerprint(raw)
         protectedRecords.push(...protect(raw, input.limits))

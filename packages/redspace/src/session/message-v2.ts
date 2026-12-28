@@ -2095,6 +2095,12 @@ export function hasStoredUserMessage(input: { sessionID: SessionID; messageID: M
   )
 }
 
+export function readPromptSource(sessionID: SessionID, messageID: MessageID): WithParts | undefined {
+  const where = and(eq(MessageTable.session_id, sessionID), eq(MessageTable.id, messageID))
+  const rows = Database.use((db) => messageRows(db, where, 1, "prompt"))
+  return hydrate(rows, undefined, "prompt")[0]
+}
+
 export function readStored(input: { sessionID: SessionID; messageID: MessageID }): WithParts | undefined {
   const row = Database.use((db) =>
     db

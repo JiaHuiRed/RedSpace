@@ -11,6 +11,7 @@
 ---
 
 ### [Unreleased]
+- **[长会话压缩](docs/notes/implemented/feature/2026-10-10-native-compaction.md#大型编辑结果的提交校验)**　修复包含大型编辑结果的会话生成摘要后误报 `Compression source content is stale`。手动和自动压缩都能识别省略差异预览的历史，真正发生变化的正文仍会阻止旧摘要提交。
 - **[首页加载](docs/notes/implemented/bug-fix/2026-09-30-session-cost-currency-truth.md#项目首页冷启动)**　用量按项目分批整理，模型和执行模式不再等整本历史账单读完。下次启动只补新增或改过的记录，切换统计区间仍按原始消息时间和账单币种计算。
 
 ### [1.3.8] - 2026-12-27
