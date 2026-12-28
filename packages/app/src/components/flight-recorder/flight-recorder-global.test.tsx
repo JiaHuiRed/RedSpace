@@ -17,7 +17,7 @@ import {
   type FlightRecorderGlobalRequestSummary,
   type FlightRecorderGlobalRowsInput,
 } from "./flight-recorder-global"
-import { createFlightRecorderFormat, flightRecorderLowest, FlightRecorderPanel, type FlightRecorderTranslate } from "./flight-recorder-ui"
+import { createFlightRecorderFormat, FlightRecorderDetail, flightRecorderLowest, FlightRecorderPanel, type FlightRecorderTranslate } from "./flight-recorder-ui"
 import { dict as en } from "@/i18n/en"
 import { dict as zh } from "@/i18n/zh"
 import * as flightRecorderGlobalModule from "./flight-recorder-global"
@@ -518,6 +518,37 @@ test("partial summary windows and unreported retention are stated honestly", asy
   } finally {
     harness.dispose()
   }
+})
+
+test("request detail separates outbound header comparisons from body affinity without guessing legacy values", () => {
+  const section = Object.freeze({ change: "unchanged", count: 1, bytes: 8 })
+  const detail = (modern: boolean, dict: Record<string, string>) => {
+    const target = row({ diagnostics: {
+      version: 1, runtime: "native", attempt: modern ? "session-retry" : undefined, httpStatus: modern ? 429 : undefined,
+      capture: {
+        status: "captured", system: section, tools: section, history: section,
+        parameters: "unchanged", wire: "unchanged", serialized: "unchanged", affinity: "unchanged",
+        route: modern ? { endpoint: "changed", sessionHeaders: "unknown", opencodeSession: "missing" } : undefined,
+      },
+    } })
+    const root = document.createElement("div")
+    const dispose = render(() => <FlightRecorderDetail row={target} source="requests"
+      t={translate(dict)} format={createFlightRecorderFormat("en")} />, root)
+    try {
+      return root.querySelector('[data-testid="flight-recorder-diagnostics"]')!.textContent
+    } finally {
+      dispose()
+    }
+  }
+  const text = detail(true, en)
+  expect(text).toContain("Session retry")
+  expect(text).toContain("HTTP status429")
+  expect(text).toContain("Outbound origin and pathchanged")
+  expect(text).toContain("Allowlisted session headersunknown")
+  expect(text).toContain("x-opencode-sessionMissing")
+  expect(text).toContain("Request body affinityunchanged")
+  expect(detail(true, zh)).toContain("网关会话头（x-opencode-session）缺失")
+  expect(detail(false, en)).not.toMatch(/Request type|HTTP status|Outbound|session headers|x-opencode-session/)
 })
 
 test("step detail links to a loaded request, shows unassociated, and never guesses eviction", async () => {

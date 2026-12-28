@@ -354,6 +354,7 @@ describe("plugin.codex", () => {
         const actual = observer.capture(undefined)
         const fresh = RequestEvidence.create({ ...context, sessionID: id + "_fresh" }).capture(init.body)
         if (actual.status !== "captured" || fresh.status !== "captured") throw new Error("missing transport evidence")
+        expect(actual.route).toMatchObject({ endpoint: "baseline", sessionHeaders: "baseline" })
         expect(actual.serialized).toEqual(fresh.serialized)
         expect(actual.wire).toEqual(fresh.wire)
         expect(actual.affinity).toEqual(fresh.affinity)

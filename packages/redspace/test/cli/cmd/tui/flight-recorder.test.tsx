@@ -340,9 +340,12 @@ test("request diagnostics are reachable by scrolling a terminal detail", async (
             diagnostics: {
               version: 1,
               runtime: "ai-sdk",
+              attempt: "transport-retry",
+              httpStatus: 200,
               capture: {
                 status: "captured",
                 previousRequestID: "comparison-request",
+                route: { endpoint: "unchanged", sessionHeaders: "changed", opencodeSession: "different" },
                 system: section,
                 tools: section,
                 history: { ...section, change: "rewrite", firstDifference: 0 },
@@ -365,8 +368,11 @@ test("request diagnostics are reachable by scrolling a terminal detail", async (
     modal.keymap().dispatchCommand("dialog.select.submit")
     const top = await modal.until(() => modal.app.captureCharFrame().includes("基准命中率"))
     expect(top).toContain("基准命中率 98.00%")
+    expect(top).toContain("传输重试 · HTTP 200")
     modal.app.mockInput.pressKey("\u001b[6~")
     const bottom = await modal.until(() => modal.app.captureCharFrame().includes("未归因的未读缓存输入"))
+    expect(top + bottom).toContain("会话头 已变")
+    expect(top + bottom).toContain("网关会话头 与本会话不同")
     expect(bottom).toContain("未归因的未读缓存输入 38")
     expect(bottom).toContain("读取 0")
   } finally {

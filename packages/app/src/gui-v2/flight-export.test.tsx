@@ -22,6 +22,43 @@ test("only allowlisted diagnostics enter loaded ranges even with unexpected nest
   expect(diagnosticPreview(source, "selected").count).toBe(0)
 })
 
+test("request evidence uses only safe comparisons and explicit in-file links in the same bucket", () => {
+  const section = Object.freeze({ change: "unchanged", count: 2, bytes: 100 })
+  const diagnostics = {
+    version: 1, runtime: "native", attempt: "transport-retry", httpStatus: 200,
+    capture: {
+      status: "captured", previousRequestID: row.id, system: section, tools: section,
+      route: { endpoint: "unchanged", sessionHeaders: "changed", opencodeSession: "different" },
+      history: { ...section, bytesDelta: -12 }, parameters: "rewrite", affinity: "unknown",
+      serialized: "changed", wire: "unchanged",
+    },
+  } satisfies Row["diagnostics"]
+  const current = { ...row, id: "miss_PRIVATE", diagnostics }
+  const capture = diagnostics.capture
+  Object.assign(capture.route, { url: "https://PRIVATE", headers: ["PRIVATE"], digest: "PRIVATE" })
+  const preview = (previous: Row, source: "requests" | "steps" = "requests") => {
+    const { json } = diagnosticPreview({ rows: [current, previous], source, partial: false }, "loaded")
+    expect(json).not.toContain("PRIVATE")
+    return JSON.parse(json).rows[0]
+  }
+  expect(preview(row)).toMatchObject({
+    previousRow: 2, attempt: "transport-retry", httpStatus: 200, endpoint: "unchanged",
+    sessionHeaders: "changed", opencodeSession: "different", parameters: "rewrite",
+    affinity: "unknown", historyBytesDelta: -12,
+  })
+  expect(preview(row, "steps").previousRow).toBeUndefined()
+  for (const other of [{ id: "other" }, { sessionID: "other" }, { providerID: "other" }, { modelID: "other" },
+    { diagnostics: undefined }]) {
+    expect(preview({ ...row, ...other }).previousRow).toBeUndefined()
+  }
+  expect(preview({ ...row, diagnostics: { version: 1, runtime: "ai-sdk" } }).previousRow).toBeUndefined()
+  const selected = diagnosticPreview({ rows: [current, row], selected: current.id, source: "requests", partial: false }, "selected")
+  expect(selected.json).not.toContain("previousRow")
+  Object.assign(capture.route, { endpoint: "PRIVATE", sessionHeaders: "PRIVATE", opencodeSession: "PRIVATE" })
+  Object.assign(current.diagnostics, { attempt: "PRIVATE", httpStatus: "PRIVATE" })
+  expect(preview(row).endpoint).toBeUndefined()
+})
+
 test("download bytes match the visible preview and text is fetched only after explicit opt-in", async () => {
   const root = document.createElement("div")
   document.body.append(root)

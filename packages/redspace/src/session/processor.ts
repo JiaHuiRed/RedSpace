@@ -1684,6 +1684,7 @@ export const layer = Layer.effect(
         let responseReceived = false
         let messages = streamInput.messages
         let smallerWriteRetry = false
+        let sessionRetry = false
         const canWrite = ["write", "edit", "apply_patch"].some((name) => Object.hasOwn(streamInput.tools ?? {}, name))
         ctx.shouldBreak = (yield* config.get()).experimental?.continue_loop_on_deny !== true
         // 260728 Red 打捞只认本 step 真实注册的工具名，避免把讨论/日志里出现的
@@ -1771,6 +1772,7 @@ export const layer = Layer.effect(
               // 261126 Red 普通回复与压缩摘要的实际请求都归属这个助手消息；重试不另建消息。
               const stream = llm.stream({
                 ...streamInput,
+                sessionRetry,
                 // A request-local tail instruction keeps the fixed prefix and stored history intact.
                 messages: smallerWriteRetry
                   ? [
@@ -1789,6 +1791,7 @@ export const layer = Layer.effect(
                 // awaiting = 响应头已到、等上游首 token。两者都只更新 phase，不碰计费。
                 onRequestPhase: (phase) => bridge.fork(status.set(ctx.sessionID, { type: "busy", phase })),
               })
+              sessionRetry = true
               // 261104 Red 网关收尾挂起兜底：GLM 实测吐完 usage（step-finish 已到）后不关流，
               //   streamText 卡在 step 边界等 EOF，idleMs（300s）全程空转、在途工具被误标
               //   aborted（ses_ffe5e5bdeb 2026-11-04 六次实测，301s 整拍）。step-finish 到达后

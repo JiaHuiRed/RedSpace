@@ -78,6 +78,8 @@ export type StreamInput = {
   small?: boolean
   tools: Record<string, Tool>
   retries?: number
+  // The processor is replaying this step; distinct from the SDK's configured retry limit.
+  sessionRetry?: boolean
   toolChoice?: "auto" | "required" | "none"
   // 261129 Red 出站阶段回调：uploading = 请求即将发出（body 开始上传），awaiting =
   // 响应头已到（上传完成、服务端开始应答）。processor 用它把 session_status 的 phase
@@ -99,10 +101,10 @@ export class AttemptClock {
         flight?.started?.(id, at)
         this.notify?.("uploading")
       },
-      responded: (id, at) => {
+      responded: (id, at, status) => {
         if (this.current?.id !== id || this.current.phase !== "headers") return
         this.current = { id, since: at, phase: "first" }
-        flight?.responded?.(id, at)
+        flight?.responded?.(id, at, status)
         this.notify?.("awaiting")
       },
     }
@@ -419,6 +421,7 @@ const live: Layer.Layer<
           ? FlightRecording.create({
               assembly,
               sections,
+              sessionRetry: input.sessionRetry,
               sessionID: SessionID.make(input.sessionID),
               messageID: MessageID.make(input.messageID),
               providerID: input.model.providerID,
@@ -494,6 +497,7 @@ const live: Layer.Layer<
         ? FlightRecording.create({
             assembly,
             sections,
+            sessionRetry: input.sessionRetry,
             sessionID: SessionID.make(input.sessionID),
             messageID: MessageID.make(input.messageID),
             providerID: input.model.providerID,
@@ -530,8 +534,9 @@ const live: Layer.Layer<
       // 260803 Red DeepSeek 截断续写：max_tokens 撞顶（finish_reason=length）时，
       // withContinuation 会把已生成内容作为 assistant 前缀自动发起续写请求。
       const adapter = LLMAISDK.adapterState()
-      const streamOnce = (msgs: ModelMessage[]) =>
-        streamText({
+      const streamOnce = (msgs: ModelMessage[]) => {
+        if (msgs !== messages) flight?.continuation()
+        return streamText({
           onToolExecutionStart({ toolCall }) {
             declareTool(prepared.tools[toolCall.toolName]?.execute, toolCall.toolCallId, toolCall.input, input.abort)
           },
@@ -634,6 +639,7 @@ const live: Layer.Layer<
             ...(prepared.tools.computer_observe ? { recordInputs: false, recordOutputs: false } : {}),
           },
         })
+      }
       return {
         type: "ai-sdk" as const,
         adapter,

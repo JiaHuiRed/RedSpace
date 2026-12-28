@@ -564,6 +564,10 @@ it.live("session.processor effect tests capture llm input cleanly", () =>
         expect(attempts).toHaveLength(1)
         expect(attempts[0]).toMatchObject({
           messageID: msg.id, modelID: ref.modelID, outcome: "completed", input: 120, output: 2,
+          diagnostics: {
+            attempt: "initial", httpStatus: 200,
+            capture: { status: "captured", route: { endpoint: "baseline", sessionHeaders: "baseline" } },
+          },
         })
         expect(attempts[0]?.cacheRead).toBeUndefined()
         const booked = Flight.page(chat.id, scope, "steps")!.items[0]
@@ -572,6 +576,45 @@ it.live("session.processor effect tests capture llm input cleanly", () =>
         expect(booked?.cacheMiss).toBeUndefined()
         expect(msg.tokens.cache).toMatchObject({ read: 0, covered: 0 })
         expect((yield* session.get(chat.id)).tokens?.cache.covered).toBe(0)
+      }),
+    { config: providerCfg },
+  ),
+)
+
+it.live("flight history follows dispatch order when the second response arrives first", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) =>
+      Effect.gen(function* () {
+        const gate = Promise.withResolvers<void>()
+        const { processors } = yield* processorServices
+        const { chat, msg, handle, input } = yield* processorTurn(dir, "first")
+        const second = yield* assistant(chat.id, input.user.id, dir)
+        const other = yield* processors.create({ assistantMessage: second, sessionID: chat.id, model: input.model })
+        yield* llm.push(raw({
+          head: [],
+          wait: gate.promise,
+          tail: [
+            { choices: [{ index: 0, delta: { role: "assistant", content: "late" } }] },
+            { choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 31, completion_tokens: 1 } },
+          ],
+        }))
+        yield* llm.text("early")
+        const first = yield* handle.process(input).pipe(Effect.forkScoped)
+        yield* llm.wait(1)
+        yield* other.process({
+          ...input,
+          messages: [...input.messages, { role: "user", content: "second" }],
+          model: { ...input.model, headers: { ...input.model.headers, "x-opencode-session": "override" } },
+        }).pipe(Effect.ensuring(Effect.sync(() => gate.resolve())))
+        yield* Fiber.join(first)
+        FlightRequestWriter.flush()
+        const rows = Flight.page(chat.id, { projectID: (yield* InstanceState.context).project.id }, "requests")!.items
+        const late = rows.find((row) => row.messageID === msg.id)
+        expect(late?.diagnostics?.capture).toMatchObject({ history: { change: "baseline" } })
+        expect(rows.find((row) => row.messageID === second.id)?.diagnostics?.capture).toMatchObject({
+          previousRequestID: late?.id, history: { change: "append" },
+          route: { endpoint: "unchanged", sessionHeaders: "changed", opencodeSession: "different" },
+        })
       }),
     { config: providerCfg },
   ),
@@ -599,7 +642,11 @@ it.live("flight history separates an HTTP retry and a length continuation under 
         const parent = yield* user(chat.id, "continue fixture")
         const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
         const base = yield* provider.getModel(ref.providerID, ref.modelID)
-        const model = { ...base, api: { ...base.api, id: "deepseek-fixture" } }
+        const model = {
+          ...base,
+          api: { ...base.api, id: "deepseek-fixture" },
+          headers: { ...base.headers, "x-opencode-session": chat.id },
+        }
         const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
         yield* handle.process({
           user: parent, sessionID: chat.id, model, retries: 1, agent: agent(), system: [],
@@ -614,9 +661,23 @@ it.live("flight history separates an HTTP retry and a length continuation under 
         expect(rows.every((r) => r.messageID === msg.id)).toBe(true)
         expect(rows.map((r) => r.outcome).sort()).toEqual(["completed", "completed", "failed"])
         expect(rows.find((r) => r.outcome === "failed")?.input).toBeUndefined()
-        expect(rows.find((r) => r.input === 100)).toMatchObject({ output: 20, cacheRead: 0 })
+        expect(rows.find((r) => r.outcome === "failed")?.diagnostics)
+          .toMatchObject({ attempt: "initial", httpStatus: 503 })
+        const retried = rows.find((r) => r.input === 100)
+        expect(retried).toMatchObject({
+          output: 20, cacheRead: 0, diagnostics: { attempt: "transport-retry", httpStatus: 200 },
+        })
         const continuation = rows.find((r) => r.input === 144)
-        expect(continuation).toMatchObject({ output: 7 })
+        expect(continuation).toMatchObject({
+          output: 7,
+          diagnostics: {
+            attempt: "continuation", httpStatus: 200,
+            capture: {
+              previousRequestID: retried?.id,
+              route: { endpoint: "unchanged", sessionHeaders: "unchanged", opencodeSession: "matched" },
+            },
+          },
+        })
         expect(continuation?.cacheRead).toBeUndefined()
       }),
     { config: providerCfg },
@@ -1735,6 +1796,12 @@ it.live("session.processor effect tests publish retry status updates", () =>
         expect(value).toBe("continue")
         expect(yield* llm.calls).toBe(2)
         expect(states).toStrictEqual([1])
+        FlightRequestWriter.flush()
+        const rows = Flight.page(chat.id, { projectID: (yield* InstanceState.context).project.id }, "requests")!.items
+        expect(rows.find((r) => r.outcome === "failed")?.diagnostics)
+          .toMatchObject({ attempt: "initial", httpStatus: 503 })
+        expect(rows.find((r) => r.outcome === "completed")?.diagnostics)
+          .toMatchObject({ attempt: "session-retry", httpStatus: 200 })
       }),
     { config: providerCfg },
   ),

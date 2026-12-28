@@ -692,6 +692,15 @@ export function FlightRecorderDetail(props: {
 type RequestCapture = NonNullable<FlightRecorderDiagnostics["capture"]>
 type Captured = Extract<RequestCapture, { status: "captured" }>
 
+const attemptLabel = {
+  initial: "首次请求",
+  "session-retry": "会话重试",
+  "transport-retry": "传输重试",
+  continuation: "截断续写",
+  unknown: "请求来源未知",
+}
+const gatewayLabel = { matched: "与本会话一致", different: "与本会话不同", missing: "缺失", unknown: "未知" }
+
 const CAPTURE_FAILURE_LABEL: Record<Extract<RequestCapture, { status: "unsupported" }>["reason"], string> = {
   "body-too-large": "请求正文超过采集上限",
   "body-unavailable": "请求正文不可用",
@@ -719,7 +728,11 @@ function RequestDiagnostics(props: { data: FlightRecorderDiagnostics; previous?:
     change === "changed" ? "已变" : change === "unknown" ? "未知" : prefixTransitionLabel(change)
   const lines = createMemo(() => {
     const data = props.data
-    const lines = [`运行时 ${data.runtime === "native" ? "Native" : "AI SDK"}`]
+    const lines = [[
+      `运行时 ${data.runtime === "native" ? "Native" : "AI SDK"}`,
+      data.attempt && attemptLabel[data.attempt],
+      data.httpStatus && `HTTP ${data.httpStatus}`,
+    ].filter(Boolean).join(" · ")]
     const capture = data.capture
     if (capture?.status === "unsupported") lines.push(`前缀未采集 ${CAPTURE_FAILURE_LABEL[capture.reason]}`)
     if (capture?.status === "captured") {
@@ -733,9 +746,14 @@ function RequestDiagnostics(props: { data: FlightRecorderDiagnostics; previous?:
         `tools ${section(capture.tools)}`,
         `history ${section(capture.history)}`,
         `参数 ${prefixTransitionLabel(capture.parameters)} · 有序内容 ${compare(capture.wire)}`,
-        `整份 JSON ${compare(capture.serialized)} · 亲和字段 ${compare(capture.affinity)}`,
+        `整份 JSON ${compare(capture.serialized)} · 请求体亲和字段 ${compare(capture.affinity)}`,
         capture.compacted || capture.compression ? "观察到新压缩" : "未观察到新压缩",
       )
+      const route = capture.route
+      if (route) {
+        lines.push(`出站端点 ${compare(route.endpoint)} · 会话头 ${compare(route.sessionHeaders)}`)
+        if (route.opencodeSession) lines.push(`网关会话头 ${gatewayLabel[route.opencodeSession]}`)
+      }
       const stats = capture.compression
       if (stats)
         lines.push(

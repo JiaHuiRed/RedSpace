@@ -290,9 +290,12 @@ describe("session.request-evidence", () => {
       RequestEvidence.withRequest(observer, async () => {
         await Promise.resolve()
         const body = JSON.stringify({ ...chatBody(), prompt_cache_key: "final-private-key" })
-        const transport = RequestEvidence.observeTransport({ accountID, endpoint: route, body })
+        const headers = new Headers({ "session-id": accountID })
+        const transport = RequestEvidence.observeTransport({ accountID, endpoint: route, headers, body })
         const capture = captured(observer.capture({ ...chatBody(), prompt_cache_key: "wrong-adapter-key" }))
         expect(transport?.requestID).toBe(capture.requestID)
+        expect(capture.route).toMatchObject({ endpoint: "baseline", sessionHeaders: "baseline" })
+        expect(capture.route?.opencodeSession).toBeUndefined()
         expect(capture.system.change).toBe("baseline")
         expect(capture.serialized.sha256).toBe(crypto.createHash("sha256").update(body).digest("hex"))
         return { transport, capture }
@@ -310,6 +313,22 @@ describe("session.request-evidence", () => {
     expect(JSON.stringify([left, right, next, moved])).not.toContain(endpoint)
     expect(JSON.stringify([left, right, next, moved])).not.toContain("final-private-key")
     RequestEvidence.reset()
+  })
+
+  test("a missing route or an unreadable URL never inherits a previous request's route", () => {
+    const observer = RequestEvidence.create(context())
+    const url = "https://fixture.invalid/model"
+    const send = (destination?: string) => RequestEvidence.withRequest(observer, () => {
+      if (destination) RequestEvidence.observeDispatch(destination, undefined, JSON.stringify(chatBody()))
+      return captured(observer.capture(chatBody()))
+    })
+    expect(send(url).route?.endpoint).toBe("baseline")
+    expect(send().route).toBeUndefined()
+    expect(send("not-a-url").route).toBeUndefined()
+    const next = send(url)
+    expect(next.history.change).toBe("unchanged")
+    expect(next.route?.endpoint).toBe("baseline")
+    expect(send(url).route?.sessionHeaders).toBe("unknown")
   })
 
   test("diagnostic capture failures do not prevent the original provider response", async () => {
