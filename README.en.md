@@ -2,13 +2,13 @@
 
 [简体中文](README.md) · English
 
-[![Version](https://badgen.net/badge/Version/1.3.8/blue)](CHANGELOG.md)
+[![Version](https://badgen.net/badge/Version/1.4.0/blue)](CHANGELOG.md)
 [![Platform](https://badgen.net/badge/Platform/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
 [![License](https://badgen.net/badge/License/MIT/grey)](LICENSE)
 
-RedSpace is an AI workspace for project work, with one backend and one configuration shared by the terminal and the desktop app. It does not lock you to a model vendor: connect your own API or run a local model.
+Open RedSpace to pick up your daily conversation or choose a workspace to read code, edit files, and run tests. The desktop app and terminal share an engine. Connect your own model account or API, or run a model locally.
 
 - **Code**: Ask the AI to read code, edit files, and run tests in your project. You decide which actions need approval; skills load on demand, and large tasks can go to subagents or run in the background. It can search workspace sources, symbol definitions, and references directly without building an index first. The desktop workbench shows the file tree, the current session's changes, and what is occupying the context.
 - **Chat**: Talk with a companion backed by a fixed Soul. Identity, tone, and forms of address live in the Soul file; long-term memories are kept per companion and stay out of Code's project memory.
@@ -17,7 +17,7 @@ RedSpace is an AI workspace for project work, with one backend and one configura
 
 ### Windows installer
 
-Download `RedSpace-Setup-<version>-win-x64.exe` for the release you want from [Releases](https://github.com/JiaHuiRed/RedSpace/releases). After installing, open Settings → Providers to connect a model, then pick a project folder in Code. Soul and Chat companions can be set up later.
+Download `RedSpace-Setup-<version>-win-x64.exe` for the release you want from [Releases](https://github.com/JiaHuiRed/RedSpace/releases). After installing, open Settings → Providers to connect a model, then select **Choose workspace** to open a project folder.
 
 The Windows release keeps configuration, Souls, skills, memory, and sessions in `%USERPROFILE%\.redspace`. Store keys locally in `redspace.local.jsonc`. Source builds use `%USERPROFILE%\.redcode` and `redcode.local.jsonc`. Keep keys out of Git and sync services.
 
@@ -38,7 +38,9 @@ From the repository root, pick an entry point:
 | Terminal (TUI) | `bun dev`             |
 | Desktop (GUI)  | `bun run dev:desktop` |
 
-To [enable workspace partners](MANUAL.md#47-自定义-code-搭档), run `bun dev "C:\path\to\project" --partner` once. Partners share project decisions and progress but keep their own experiences separate. Existing projects can use the old memory index until a partner writes a handoff for new sessions.
+Your first Code session in a workspace automatically opens or creates its [RedSpace.md](MANUAL.md#47-自定义-code-搭档). You and your workspace partner can edit the whole note. Each new session reads the opening for names and working preferences, then recalls relevant topics under `## 技术交接` as needed.
+
+**Upgrading from an earlier version?** Existing sessions keep their original identity. To carry a familiar voice and working habits into new Code sessions, copy the parts you want from the old Soul into the opening of the workspace note before starting a new session. [Where to find older files](docs/plans/2026-12-28-workspace-partner-v2-handoff.md#2-本地档案和旧项目)
 
 The interface supports English and Chinese. Use the interactive TUI in a terminal or the SDK or HTTP API for scripts.
 
@@ -46,7 +48,9 @@ Before your first conversation, [configure a model](MANUAL.md#21-添加-ai-模�
 
 ## 🖥 Desktop workbench
 
-The desktop app opens the V2 workbench by default: start a conversation from Home, see usage and sessions that need attention, and open HTML output, subagents, and context beside the conversation, with the file tree and diffs in the same view. The V1 interface was retired in 1.1.2.
+The desktop app opens Home. Select **Choose workspace** to review sessions and usage, inspect the file tree and diffs, or preview HTML alongside your conversation.
+
+While tests run, open [**Side chat**](MANUAL.md#24-在主会话旁侧聊) to continue the conversation from Home. Ask “How far along are we?” and your companion can check the workspace session you had open when you sent the question. For a separate discussion, select a passage and open a **Temporary** tab.
 
 Open **Latest edits** to review the last set of files the agent changed. **Edit & resend** on your last message keeps your files and draft intact. To undo a turn’s changes without losing the conversation, choose **Undo files** on that message.
 
@@ -64,7 +68,7 @@ To follow a session on your phone, open **Settings → [LAN relay](docs/plans/la
 
 When working across projects, click any session card to switch sessions, or use the arrows to preview without switching. **Background tasks** lists tasks and terminals for the selected project or worktree.
 
-Open **Flight Recorder → Runtime** to check server memory, background jobs, and local desktop processes. On Windows, compare two snapshots to see which processes appeared or disappeared.
+Open **Flight recorder → Runtime** to check server memory, background jobs, and local desktop processes. On Windows, compare two snapshots to see which processes appeared or disappeared. If [cache hits suddenly drop to zero](docs/notes/implemented/feature/2026-11-26-flight-recorder.md#缓存突降怎么查), switch to **Actual requests** to check for retries and changes to the outbound endpoint or session headers.
 
 In **Music**, you can queue local tracks, direct audio links, and public audio from web pages together. Links stay in the current window only. Pick a wallpaper, or adopt the desktop pets from **Settings → General**: they move into the companion cottage, join you on the activity island, revisit recent tasks together, and leave good-night letters. Click the puppy below **Music** in the desktop sidebar to open the notebook, track growth, and read letters.
 
