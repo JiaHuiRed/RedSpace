@@ -187,6 +187,9 @@ async function stamp(filepath: string): Promise<Stamp | undefined> {
 }
 
 export class FileReadRequiredError extends Error {
+  // Attached only to the model-facing result, not the exception message or the failure signature.
+  editPreview?: string
+
   constructor(readonly filePath: string, message: string) {
     super(message)
   }
@@ -246,8 +249,7 @@ export namespace FileTime {
         target,
         `File ${filepath} has been modified externally since it was last read ` +
           `(read at mtime ${new Date(recorded.mtime).toISOString()}, now ${new Date(current).toISOString()}). ` +
-          `Read the file again before writing to it. If you only need to change part of it, ` +
-          `an oldString replacement skips the full-file re-read.`,
+          `Read the file again before writing. For an oldString replacement, read the current target lines.`,
       ),
     )
   })

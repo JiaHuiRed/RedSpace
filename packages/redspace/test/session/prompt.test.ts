@@ -43,6 +43,7 @@ import { Goal } from "../../src/session/goal"
 import { LLM } from "../../src/session/llm"
 import { MessageV2 } from "../../src/session/message-v2"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
+import { Hash } from "@redcode-ai/core/util/hash"
 import { SessionCompaction } from "../../src/session/compaction"
 import { VerificationRepair } from "../../src/session/verification-repair"
 import { SessionVerification } from "../../src/session/verification"
@@ -5558,6 +5559,112 @@ it.instance("parallel targets do not masquerade as a serial doom loop", () =>
     )
     expect(errors.map((state) => state.metadata?.failureGuard?.count)).toEqual([1, 1, 2, 2, 3, 3, 4, 4])
     for (const error of errors) expect(error.error).toContain("File not found")
+  }),
+)
+
+for (const stale of [false, true]) {
+  it.instance(`edit recovery returns a versioned target for an explicit retry (stale=${stale})`, () =>
+    Effect.gen(function* () {
+      const { llm, dir } = yield* useServerConfig(providerCfg)
+      const chat = yield* (yield* Session.Service).create({ title: "Edit recovery" })
+      const filePath = path.join(dir, "target.txt")
+      if (stale) {
+        yield* writeText(filePath, "before")
+        yield* FileTime.record(chat.id, filePath)
+      }
+      const content = "outside the target\r\n".repeat(4000) + "label = 蓝色\r\nend"
+      yield* writeText(filePath, "\uFEFF" + content)
+      if (stale) {
+        const later = new Date(Date.now() + 60_000)
+        yield* Effect.promise(() => fs.utimes(filePath, later, later))
+      }
+      const header = `[${filePath}#${Hash.fileTag(content)}]`
+      yield* llm.tool("edit", { filePath, oldString: "蓝色", newString: "wrong" })
+      yield* llm.tool("edit", { input: `${header}\nreplace 4001..4001:\n+ label = 白色` })
+      yield* llm.text("Done.")
+      yield* (yield* SessionPrompt.Service).prompt({
+        sessionID: chat.id,
+        agent: "build",
+        model: ref,
+        parts: [{ type: "text", text: "Update the label." }],
+      })
+      const requests = yield* llm.inputs
+      expect(requests).toHaveLength(3)
+      const failure = wireToolResults(requests[1]).at(-1)?.content
+      expect(failure).toContain(stale ? "modified externally" : "You must read file")
+      expect(failure).toContain(header)
+      expect(failure).toContain("4001: label = 蓝色")
+      expect(failure).not.toContain("outside the target")
+      expect(wireToolResults(requests[2]).at(-1)?.content).toContain("Edit applied successfully")
+      expect(yield* Effect.promise(() => fs.readFile(filePath, "utf8"))).toBe("\uFEFF" + content.replace("蓝色", "白色"))
+    }),
+  )
+}
+
+it.instance("edit recovery requires an unambiguous bounded text target and never grants a write receipt", () =>
+  Effect.gen(function* () {
+    const { llm, dir } = yield* useServerConfig(providerCfg)
+    const chat = yield* (yield* Session.Service).create({ title: "Edit preview boundaries" })
+    const cases = [
+      ["one.txt", "first\nlabel: blue\nlast"],
+      ["two.txt", "blue\nblue"],
+      ["none.txt", "no match"],
+      ["long.txt", "blue" + "长".repeat(1800)],
+      ["binary.txt", "blue\u0000hidden"],
+      ["all.txt", "blue"],
+      ["overwrite.txt", "blue"],
+    ] as const
+    for (const [name, text] of cases) yield* writeText(path.join(dir, name), text)
+    yield* llm.push(parallelTools("test-model", "edit", cases.map(([name]) => ({
+      filePath: path.join(dir, name),
+      oldString: name === "overwrite.txt" ? "" : "blue",
+      newString: "red",
+      replaceAll: name === "all.txt",
+    }))))
+    yield* llm.text("No change.")
+    yield* (yield* SessionPrompt.Service).prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      parts: [{ type: "text", text: "Update the labels." }],
+    })
+    const failures = wireToolResults((yield* llm.inputs)[1])
+    expect(failures).toHaveLength(cases.length)
+    for (const [i, [name, text]] of cases.entries()) {
+      const filePath = path.join(dir, name)
+      const message = failures.find((item) => item.tool_call_id === `parallel_${i}`)?.content
+      expect(message).toContain("You must read file")
+      if (i === 0) expect(message).toContain("2: label: blue")
+      else expect(message).not.toContain("<content>")
+      expect(yield* Effect.isSuccess(FileTime.assert(chat.id, filePath))).toBe(false)
+      expect(yield* Effect.promise(() => fs.readFile(filePath, "utf8"))).toBe(text)
+    }
+  }),
+)
+
+it.instance("edit recovery never exposes a denied read or grants a write receipt", () =>
+  Effect.gen(function* () {
+    const { llm, dir } = yield* useServerConfig(providerCfg)
+    const chat = yield* (yield* Session.Service).create({
+      title: "Private target",
+      permission: [{ permission: "read", pattern: "private.txt", action: "deny" }],
+    })
+    const filePath = path.join(dir, "private.txt")
+    yield* writeText(filePath, "hidden label = blue")
+    yield* llm.tool("edit", { filePath, oldString: "blue", newString: "red" })
+    yield* llm.text("No change.")
+    yield* (yield* SessionPrompt.Service).prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      parts: [{ type: "text", text: "Update the label." }],
+    })
+    const failure = wireToolResults((yield* llm.inputs)[1]).at(-1)?.content
+    expect(failure).toContain("You must read file")
+    expect(failure).not.toContain("hidden label")
+    expect(failure).not.toContain(`[${filePath}#`)
+    expect(yield* Effect.isSuccess(FileTime.assert(chat.id, filePath))).toBe(false)
+    expect(yield* Effect.promise(() => fs.readFile(filePath, "utf8"))).toBe("hidden label = blue")
   }),
 )
 

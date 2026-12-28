@@ -15,6 +15,7 @@ import { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
 import { MCP } from "@/mcp"
 import { Permission } from "@/permission"
+import { FileReadRequiredError } from "@/file/time"
 import { Tool } from "@/tool/tool"
 import { ToolJsonSchema } from "@/tool/json-schema"
 import { ToolRegistry } from "@/tool/registry"
@@ -225,6 +226,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     name: string,
     args: Record<string, unknown>,
     options: ToolExecutionOptions<Record<string, unknown>>,
+    editTarget?: string,
   ): Tool.Context => ({
     sessionID: input.session.id,
     abort: options.abortSignal!,
@@ -236,6 +238,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       bypassAgentCheck: input.bypassAgentCheck,
       promptOps: input.promptOps,
       goal: input.goal,
+      ...(editTarget !== undefined && { editTarget }),
       ...(options.context?.programmaticRead === true && { programmaticRead: true }),
       ...(name === "search_tools" && { mcpCatalog: catalog }),
       ...((name === "code_refs" || name === "code_symbol") && {
@@ -273,6 +276,12 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       Effect.suspend(() => {
         const signal = options.abortSignal
         signal?.throwIfAborted()
+        // An optional preview must never start a second permission dialog or use a mobile grant.
+        if (
+          editTarget !== undefined &&
+          (req.permission !== "read" || req.patterns.some((pattern) => Permission.evaluate("read", pattern, rules).action !== "allow"))
+        )
+          return Effect.die(new Error("Edit preview requires an already permitted read"))
         // Check the effective paths after hooks and patch expansion. Still require normal approval below.
         if (input.repairPath) {
           const files = req.metadata.files
@@ -325,6 +334,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               .pipe(Effect.map((result) => !result.denied), Effect.orDie),
         )
       : []
+  type Options = ToolExecutionOptions<Record<string, unknown>>
+  let previewRead: ((filePath: string, oldString: string, options: Options) => Effect.Effect<string | undefined>) | undefined
   for (const item of [...registered.filter((item) => !computerNames.has(item.id)), ...desktop]) {
     // Raw programs cannot be constrained by the normal file/shell dispatch.
     // Keep session-level read-only and no-shell restrictions effective, too.
@@ -341,11 +352,11 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     const validTypingArgs = ComputerPrivacy.isTyping(item.id) ? Schema.is(item.parameters) : undefined
     // 260902 cc GPT-5 系走 Responses custom tool：入参是裸字符串而不是对象，见 tool/freeform.ts。
     const freeform = Freeform.spec(input.model, item.id)
-    const execute = (rawArgs: any, options: ToolExecutionOptions<Record<string, unknown>>) => {
-      let args = Freeform.normalizeInput(item.id, rawArgs) ?? (rawArgs as Record<string, unknown>)
-      const selected = item.id === "read" ? videoFor(args) : undefined
-      return run.promise(
-        Effect.gen(function* () {
+    const invoke =
+      (rawArgs: unknown, options: Options, preview?: { filePath: string; oldString: string }) => {
+        let args = Freeform.normalizeInput(item.id, rawArgs) ?? (rawArgs as Record<string, unknown>)
+        const selected = item.id === "read" ? videoFor(args) : undefined
+        return Effect.gen(function* () {
           // 260811 cc audit Y5：返回值此前被丢弃，插件 SDK 承诺的 output.args 改写
           // （整体赋值写法）完全无效，只有原地 mutate 碰巧生效。接住返回值让两种写法都成立。
           const beforeHook = yield* plugin.trigger(
@@ -375,7 +386,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             )
           }
           // 260920 Red policy must inspect the final arguments after plugin rewriting.
-          const ctx = context(item.id, args, options)
+          const ctx = context(item.id, args, options, preview?.oldString)
           const preToolUse = yield* plugin.trigger(
             "tool.use.pre",
             { tool: item.id, sessionID: ctx.sessionID, callID: ctx.callID, args },
@@ -397,6 +408,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             } as any
           }
           options.abortSignal?.throwIfAborted()
+          if (preview && (args.filePath !== preview.filePath || Object.keys(args).length !== 1))
+            throw new Error("A hook changed the edit preview read")
           if (input.video && item.id === "read" && "builtinExecution" in item && item.builtinExecution?.kind === "read") {
             if (selected !== videoFor(args)) throw new Error("A hook cannot change the selected video channel.")
             const question = input.video.question
@@ -431,6 +444,16 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             }
           }
           const result = yield* item.execute(args, ctx).pipe(
+            Effect.tapDefect((error) => {
+              if (!(error instanceof FileReadRequiredError) || !previewRead) return Effect.void
+              if (item.id !== "edit" || !("builtinEdit" in item && item.builtinEdit)) return Effect.void
+              if (input.repairPath || options.context?.programmatic || args.replaceAll || args.input) return Effect.void
+              if (typeof args.filePath !== "string" || typeof args.oldString !== "string" || !args.oldString.trim()) return Effect.void
+              return previewRead(args.filePath, args.oldString, options).pipe(
+                Effect.map((excerpt) => { error.editPreview = excerpt }),
+                Effect.catchDefect(() => Effect.void),
+              )
+            }),
             Effect.tapError((error) =>
               plugin
                 .trigger(
@@ -461,12 +484,24 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             { tool: item.id, sessionID: ctx.sessionID, callID: ctx.callID, args },
             output,
           )
+          if (preview && (options.abortSignal?.aborted || output.output !== result.output)) return
           if (options.abortSignal?.aborted) {
             yield* input.processor.completeToolCall(options.toolCallId, output)
           }
           return output
-        }),
-      )
+        })
+      }
+    const execute = (rawArgs: unknown, options: Options) => run.promise(invoke(rawArgs, options))
+    if (
+      item.id === "read" && "builtinExecution" in item && item.builtinExecution?.kind === "read" &&
+      explicit?.read !== false && !Permission.disabled(["read"], rules).has("read")
+    ) {
+      // Use the same dispatch hooks and capability checks, but do not queue behind the edit holding the batch.
+      previewRead = (filePath, oldString, options) =>
+        invoke({ filePath }, { ...options, toolCallId: `${options.toolCallId}:target` }, { filePath, oldString }).pipe(
+          Effect.map((result) => result?.metadata?.editPreview && !result.metadata.truncated && !result.metadata.blocked
+            ? result.output : undefined),
+        )
     }
     tools[item.id] = freeform
       ? // AI SDK 里 provider 工具就是这个形状：type/id/args 原样交给 @ai-sdk/openai 的

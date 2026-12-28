@@ -12,6 +12,7 @@
 
 ### [Unreleased]
 - **[长会话压缩](docs/notes/implemented/feature/2026-10-10-native-compaction.md#大型编辑结果的提交校验)**　修复包含大型编辑结果的会话生成摘要后误报 `Compression source content is stale`。手动和自动压缩都能识别省略差异预览的历史，真正发生变化的正文仍会阻止旧摘要提交。
+- **[编辑失败后的补读](docs/notes/implemented/bug-fix/2026-10-15-tool-failure-budget.md#编辑失败时的目标片段)**　经典编辑因未读文件或文件已变而被拦下时，已获读取权限且能唯一定位的短目标会随错误返回当前行和版本标签。助手核对后可直接发起带标签的编辑，省去一次单独补读。
 - **[首页加载](docs/notes/implemented/bug-fix/2026-09-30-session-cost-currency-truth.md#项目首页冷启动)**　用量按项目分批整理，模型和执行模式不再等整本历史账单读完。下次启动只补新增或改过的记录，切换统计区间仍按原始消息时间和账单币种计算。
 
 ### [1.3.8] - 2026-12-27

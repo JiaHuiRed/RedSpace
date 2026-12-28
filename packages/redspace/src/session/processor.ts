@@ -575,12 +575,13 @@ export const layer = Layer.effect(
           : !blocked && count < failureLimit
             ? resultReminder(match.part.tool, match.part.state.input, "error", text)
             : undefined
+        const preview = error instanceof FileReadRequiredError ? error.editPreview : undefined
         yield* session.updatePart({
           ...match.part,
           state: {
             status: "error",
             input: match.part.state.input,
-            error: reminder ? `${text}\n\n${reminder}` : text,
+            error: [text, preview, reminder].filter(Boolean).join("\n\n"),
             metadata: {
               ...nested.metadata(match.part.tool, toolCallID),
               ...(computerNames.has(match.part.tool) && match.part.state.metadata?.computer
