@@ -1465,6 +1465,19 @@ describe("tool.shell abort", () => {
   )
 
   if (process.platform !== "win32") {
+    it.live("reports a signal instead of waiting for the shell timeout", () =>
+      runIn(
+        projectRoot,
+        Effect.gen(function* () {
+          const result = yield* run({ command: "echo before; kill -TERM $$", description: "Signal exit", timeout: 500 })
+          expect(result.metadata).toMatchObject({ exit: null, signal: "SIGTERM" })
+          expect(result.output).toContain("before")
+          expect(result.output).toContain("SIGTERM")
+          expect(result.output).not.toContain("exceeding timeout")
+        }),
+      ),
+    )
+
     it.live("captures stderr in output", () =>
       runIn(
         projectRoot,

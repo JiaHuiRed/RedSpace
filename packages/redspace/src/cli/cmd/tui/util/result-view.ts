@@ -8,10 +8,10 @@ export type ResultRow = { kind: "part"; part: Part } | { kind: "process"; tools:
 export function canHideCompletedTool(part: ToolPart) {
   if (part.state.status !== "completed") return false
   if (part.tool !== ShellID.ToolID) return true
-  const { exit, backgroundExit } = part.state.metadata ?? {}
+  const { exit, signal, backgroundExit } = part.state.metadata ?? {}
   // A shell command can return normally to the harness with a failed process exit.
   return (
-    !(typeof exit === "number" && exit !== 0) &&
+    !signal && !(typeof exit === "number" && exit !== 0) &&
     !(typeof backgroundExit === "string" && backgroundExit.startsWith("signal "))
   )
 }

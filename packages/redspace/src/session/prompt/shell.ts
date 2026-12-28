@@ -115,15 +115,15 @@ export function makeShell(deps: {
           }),
         )
         let aborted = false
-        let code: number | null = null
+        let status: ChildProcessSpawner.ExitStatus | undefined
 
         const finish = Effect.uninterruptible(
           Effect.gen(function* () {
             const captured = yield* capture.finish()
             let output = captured.output
-            if (aborted) {
-              output += "\n\n" + ["<metadata>", "User aborted the command", "</metadata>"].join("\n")
-            }
+            const signal = status?._tag === "Signaled" ? status.signal : undefined
+            const note = aborted ? "User aborted the command" : signal ? `Terminated by signal ${signal}` : undefined
+            if (note) output += `\n\n<metadata>\n${note}\n</metadata>`
             const completed = Date.now()
             if (!msg.time.completed) {
               msg.time.completed = completed
@@ -137,9 +137,10 @@ export function makeShell(deps: {
                 title: "",
                 metadata: {
                   ...captured.metadata,
-                  exit: code,
+                  exit: status?._tag === "Exited" ? status.code : null,
+                  ...(signal ? { signal } : {}),
                   description: "",
-                  ...(aborted ? { output: ShellOutput.suffix(output, ShellOutput.PREVIEW_BYTES) } : {}),
+                  ...(note ? { output: ShellOutput.suffix(output, ShellOutput.PREVIEW_BYTES) } : {}),
                 },
                 output,
               }
@@ -167,13 +168,9 @@ export function makeShell(deps: {
             const drained = Fiber.join(reader)
             // A shell may close its pipes before exiting, or exit while a background child holds them.
             // Preserve read errors and bound only the post-exit drain, as in the Shell tool.
-            const first = yield* Effect.raceFirst(drained, handle.exitCode)
-            if (first === undefined) {
-              code = yield* handle.exitCode
-              return
-            }
-            code = first
-            yield* drained.pipe(Effect.timeoutOption("1 second"))
+            const first = yield* Effect.raceFirst(drained, handle.exitStatus)
+            status = first ?? (yield* handle.exitStatus)
+            if (first) yield* drained.pipe(Effect.timeoutOption("1 second"))
           }).pipe(Effect.scoped, Effect.orDie),
         ).pipe(Effect.exit)
 
