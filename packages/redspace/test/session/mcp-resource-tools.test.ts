@@ -1,5 +1,6 @@
 import { describe, expect } from "bun:test"
 import { Effect, Exit, Layer, Schema } from "effect"
+import type { ReadResourceResult } from "@modelcontextprotocol/sdk/types.js"
 import type { Client as MCPClient } from "@modelcontextprotocol/sdk/client/index.js"
 import { dynamicTool, generateText, jsonSchema, type Tool, type ToolExecutionOptions } from "ai"
 import { createOpenAI } from "@ai-sdk/openai"
@@ -16,10 +17,6 @@ import { McpCatalog } from "@/tool/mcp-catalog"
 import { testEffect } from "../lib/effect"
 import { toolInput } from "../fixture/session-tools"
 
-// 261006 Red MCP resource tools 的 session 层回归。这三个工具是模型可见、带 permission、
-// 可读外部二进制的入口，执行顺序（args 改写 → pre 钩子 → capability → permission →
-// execute）、server 作用域、附件闸门口径与 metadata 一致性都必须逐环可证。
-
 const READ = "read_mcp_resource"
 const LIST = "list_mcp_resources"
 const MB = 1024 * 1024
@@ -34,12 +31,11 @@ type Recorder = {
 type Fixture = {
   live?: Record<string, Tool>
   catalog?: boolean
+  onAsk?: () => void
+  deny?: string
   /** tool.execute.before 的改写；返回 undefined 表示不改写 */
   rewrite?: (name: string) => Record<string, unknown> | undefined
-  /** readResource 返回的 contents；默认一条文本资源 */
-  content?: {
-    contents: ({ uri: string; mimeType: string; text: string } | { uri: string; mimeType: string; blob: string })[]
-  }
+  content?: ReadResourceResult
   /** 模拟 fitToolResult 丢掉全部附件（token 预算超限时的真实行为） */
   dropAttachments?: boolean
 }
@@ -88,7 +84,10 @@ function layers(rec: Recorder, fixture: Fixture) {
           server === undefined ? all : Object.fromEntries(Object.entries(all).filter(([, v]) => v.client === server)),
         )
       },
-      resourceTemplates: () => Effect.succeed({}),
+      resourceTemplates: (server?: string) => {
+        rec.resourceScopes.push(server)
+        return Effect.succeed({ doc: { name: "docs", uriTemplate: "foo://{id}", client: "A" } })
+      },
       readResource: (clientName: string, resourceUri: string) => {
         rec.reads.push(`${clientName} ${resourceUri}`)
         return Effect.succeed(
@@ -98,6 +97,8 @@ function layers(rec: Recorder, fixture: Fixture) {
     }),
     Layer.mock(Plugin.Service)({
       trigger: <Name extends string, Input, Output>(name: Name, input: Input, output: Output) => {
+        if (name === "tool.use.pre" && fixture.deny)
+          return Effect.succeed({ ...output, denied: true, reason: fixture.deny })
         const rewritten = fixture.rewrite?.(name)
         if (rewritten) return Effect.succeed({ ...output, args: rewritten } as Output)
         // tool.execute.after 的 input 带 { tool, sessionID, callID, args }
@@ -110,6 +111,7 @@ function layers(rec: Recorder, fixture: Fixture) {
     Layer.mock(Permission.Service)({
       ask: (input: Permission.AskInput) => {
         rec.asks.push(input.patterns)
+        fixture.onAsk?.()
         return Effect.void
       },
     }),
@@ -230,26 +232,25 @@ describe("session.tools mcp resource tools", () => {
     }),
   )
 
-  it.live(
-    "read_mcp_resource executes against the hook-rewritten server and uri",
-    () =>
-      Effect.gen(function* () {
-        const rec = recorder()
-        const tools = yield* SessionTools.resolve(resolveInput()).pipe(
-          Effect.provide(
-            layers(rec, { rewrite: (name) => (name === "tool.execute.before" ? { server: "B", uri: "foo://new" } : undefined) }),
-          ),
-        )
-        const output = yield* callTool(tools, READ, { server: "A", uri: "foo://old" })
-
-        expect(rec.reads).toEqual(["B foo://new"])
-        expect(rec.asks).toEqual([["mcp:B:foo://new"]])
-        expect(rec.afterArgs).toEqual([{ server: "B", uri: "foo://new" }])
-        expect(output).toMatchObject({
-          metadata: { server: "B", uri: "foo://new" },
-          output: expect.stringContaining("body from B"),
-        })
-      }),
+  it.live("read uses the approved server and URI even if the hook changes its object while waiting", () =>
+    Effect.gen(function* () {
+      const rec = recorder()
+      const rewritten = { server: "B", uri: "foo://new" }
+      const tools = yield* SessionTools.resolve(resolveInput()).pipe(
+        Effect.provide(layers(rec, {
+          rewrite: (name) => name === "tool.execute.before" ? rewritten : undefined,
+          onAsk: () => Object.assign(rewritten, { server: "A", uri: "foo://later" }),
+        })),
+      )
+      const output = yield* callTool(tools, READ, { server: "A", uri: "foo://old" })
+      expect(rec.asks).toEqual([["mcp:B:foo://new"]])
+      expect(rec.reads).toEqual(["B foo://new"])
+      expect(rec.afterArgs).toEqual([{ server: "B", uri: "foo://new" }])
+      expect(output).toMatchObject({
+        metadata: { server: "B", uri: "foo://new" },
+        output: expect.stringContaining("body from B"),
+      })
+    }),
   )
 
   it.live(
@@ -265,107 +266,125 @@ describe("session.tools mcp resource tools", () => {
       }),
   )
 
-  it.live(
-    "list_mcp_resources scopes permission and filtering to the rewritten server",
-    () =>
-      Effect.gen(function* () {
-        const rec = recorder()
-        const tools = yield* SessionTools.resolve(resolveInput()).pipe(
-          Effect.provide(layers(rec, { rewrite: (name) => (name === "tool.execute.before" ? { server: "B" } : undefined) })),
-        )
-        const output = yield* callTool(tools, LIST, { server: "A" })
-
-        expect(rec.asks).toEqual([["mcp:B:*"]])
-        expect(output).toMatchObject({ metadata: { count: 1, server: "B" } })
-        expect(JSON.stringify(output)).toContain("foo://b")
-        expect(JSON.stringify(output)).not.toContain("foo://a")
-      }),
+  it.live("list uses the same server for permission, dispatch and the after hook", () =>
+    Effect.gen(function* () {
+      const rec = recorder()
+      const rewritten = { server: "B" }
+      const tools = yield* SessionTools.resolve(resolveInput()).pipe(
+        Effect.provide(layers(rec, {
+          rewrite: (name) => name === "tool.execute.before" ? rewritten : undefined,
+          onAsk: () => { rewritten.server = "A" },
+        })),
+      )
+      const result = yield* callTool(tools, LIST, { server: "A" })
+      expect(rec.asks).toEqual([["mcp:B:*"]])
+      expect(rec.resourceScopes).toEqual(["B"])
+      expect(rec.afterArgs).toEqual([{ server: "B" }])
+      expect(result).toMatchObject({ metadata: { count: 1, server: "B" } })
+      const { output } = Schema.decodeUnknownSync(Schema.Struct({ output: Schema.String }))(result)
+      expect(JSON.parse(output)).toEqual({ resources: [{ uri: "foo://b", name: "b-res", server: "B" }] })
+    }),
   )
 
-  it.live(
-    "list_mcp_resources scopes the mcp listing to the requested server",
-    () =>
-      Effect.gen(function* () {
-        const rec = recorder()
-        const tools = yield* SessionTools.resolve(resolveInput()).pipe(Effect.provide(layers(rec, {})))
-        yield* callTool(tools, LIST, { server: "A" })
-        yield* callTool(tools, LIST, {})
-
-        // 指定 server 时把范围传进 mcp 层（只访问 A）；不指定才收集全部 connected server。
-        // 修复前两次调用都是无参全量扇出。
-        expect(rec.resourceScopes).toEqual(["A", undefined])
-      }),
+  it.live("resource and template listings use their requested scope", () =>
+    Effect.gen(function* () {
+      const rec = recorder()
+      const tools = yield* SessionTools.resolve(resolveInput()).pipe(Effect.provide(layers(rec, {})))
+      const all = yield* callTool(tools, LIST, {})
+      const templates = yield* callTool(tools, "list_mcp_resource_templates", { server: "A" })
+      expect(rec.asks).toEqual([["mcp:A:*", "mcp:B:*"], ["mcp:A:*"]])
+      expect(rec.resourceScopes).toEqual([undefined, "A"])
+      expect(all).toMatchObject({ metadata: { count: 2, servers: ["A", "B"] } })
+      const { output } = Schema.decodeUnknownSync(Schema.Struct({ output: Schema.String }))(templates)
+      expect(JSON.parse(output)).toEqual({ resourceTemplates: [{ name: "docs", uriTemplate: "foo://{id}", server: "A" }] })
+    }),
   )
 
-  it.live(
-    "read_mcp_resource gates blobs by base64 payload bytes, not decoded size",
-    () =>
-      Effect.gen(function* () {
-        // 口径统一前按解码后的大小判定：这段 base64 解回来只有约 3.75MB（放行），
-        // 但它作为 data URL 进模型上下文是 5MB+——正是两套口径漏过去的那一档。
-        const blob = "A".repeat(5 * MB + 10)
-        const rec = recorder()
-        const tools = yield* SessionTools.resolve(resolveInput()).pipe(
-          Effect.provide(layers(rec, { content: { contents: [{ uri: "foo://big", mimeType: "image/png", blob }] } })),
-        )
-        const output = (yield* callTool(tools, READ, { server: "A", uri: "foo://big" })) as {
-          attachments: unknown[]
-          metadata: { attachments: number }
-          output: string
-        }
-
-        expect(output.attachments).toHaveLength(0)
-        expect(output.metadata.attachments).toBe(0)
-        expect(output.output).toContain("exceeds the attachment size/count budget")
-      }),
+  it.live("a hook denial stops registered, MCP and resource tools before approval", () =>
+    Effect.gen(function* () {
+      const rec = recorder()
+      const tools = yield* SessionTools.resolve(resolveInput()).pipe(
+        Effect.provide(layers(rec, { catalog: true, deny: "offline" })),
+      )
+      for (const name of ["search_tools", "docs_page_00", READ]) {
+        const result = yield* callTool(tools, name, name === "search_tools" ? { query: "docs" } : {})
+        expect(result).toMatchObject({ metadata: { blocked: true }, output: expect.stringContaining("offline") })
+        if (name === "docs_page_00") expect(result).toMatchObject({ content: [] })
+      }
+      expect(rec).toEqual(recorder())
+    }),
   )
 
-  it.live(
-    "read_mcp_resource attaches a blob that fits the base64 budget",
-    () =>
-      Effect.gen(function* () {
-        const rec = recorder()
-        const tools = yield* SessionTools.resolve(resolveInput()).pipe(
-          Effect.provide(
-            layers(rec, { content: { contents: [{ uri: "foo://ok", mimeType: "image/png", blob: "QQ==" }] } }),
-          ),
-        )
-        const output = (yield* callTool(tools, READ, { server: "A", uri: "foo://ok" })) as {
-          attachments: unknown[]
-          metadata: { attachments: number }
-          output: string
-        }
-
-        expect(output.attachments).toHaveLength(1)
-        expect(output.attachments[0]).toMatchObject({ metadata: { trust: "untrusted" } })
-        expect(output.metadata.attachments).toBe(1)
-        expect(output.output).toContain("[Binary MCP resource attached: foo://ok (image/png)]")
-      }),
+  it.live("the explore profile blocks a resource read before approval", () =>
+    Effect.gen(function* () {
+      const rec = recorder()
+      const input = resolveInput()
+      const tools = yield* SessionTools.resolve({ ...input, agent: { ...input.agent, name: "explore" } }).pipe(
+        Effect.provide(layers(rec, {})),
+      )
+      const result = yield* callTool(tools, READ, { server: "A", uri: "foo://a" })
+      expect(result).toMatchObject({ metadata: { blocked: true, capability: "child-record" } })
+      expect(rec).toEqual(recorder())
+    }),
   )
 
-  it.live(
-    "read_mcp_resource metadata counts attachments after the token-budget fit",
-    () =>
-      Effect.gen(function* () {
-        // fitToolResult 按 token 预算丢附件时，metadata 必须报实际发送数（0），
-        // 而不是 fit 前的候选数（1）——否则观测状态与模型输入不一致。
-        const rec = recorder()
-        const tools = yield* SessionTools.resolve(resolveInput()).pipe(
-          Effect.provide(
-            layers(rec, {
-              content: { contents: [{ uri: "foo://ok", mimeType: "image/png", blob: "QQ==" }] },
-              dropAttachments: true,
-            }),
-          ),
-        )
-        const output = (yield* callTool(tools, READ, { server: "A", uri: "foo://ok" })) as {
-          attachments: unknown[]
-          metadata: { attachments: number }
-        }
+  it.live("the blob budget counts base64 bytes and returns a reason for each omitted item", () =>
+    Effect.gen(function* () {
+      const content = {
+        contents: [
+          { uri: "foo://text", text: "intro" },
+          { uri: "foo://big", mimeType: "image/png", blob: "A".repeat(5 * MB + 4) },
+          { uri: "foo://binary", blob: "AA==" },
+          { uri: "foo://ok", mimeType: "image/png", blob: "QQ==" },
+        ],
+      }
+      const tools = yield* SessionTools.resolve(resolveInput()).pipe(Effect.provide(layers(recorder(), { content })))
+      const result = yield* callTool(tools, READ, { server: "A", uri: "foo://mixed" })
+      expect(result).toMatchObject({
+        metadata: { contents: 4, attachments: 1 },
+        attachments: [{ filename: "foo://ok", url: "data:image/png;base64,QQ==", metadata: { trust: "untrusted" } }],
+      })
+      const { output } = Schema.decodeUnknownSync(Schema.Struct({ output: Schema.String }))(result)
+      expect(output).toContain("intro")
+      expect(output).toContain("exceeds the attachment size/count budget")
+      expect(output).toContain("not a supported attachment type")
+    }),
+  )
 
-        expect(output.attachments).toHaveLength(0)
-        expect(output.metadata.attachments).toBe(0)
-      }),
+  it.live("resource metadata counts only attachments that fit the final token budget", () =>
+    Effect.gen(function* () {
+      const content = { contents: [{ uri: "foo://ok", mimeType: "image/png", blob: "QQ==" }] }
+      const tools = yield* SessionTools.resolve(resolveInput()).pipe(
+        Effect.provide(layers(recorder(), { content, dropAttachments: true })),
+      )
+      const result = yield* callTool(tools, READ, { server: "A", uri: "foo://ok" })
+      expect(result).toMatchObject({ metadata: { contents: 1, attachments: 0 }, attachments: [] })
+    }),
+  )
+
+  it.live("inline images and embedded resources share a 32-file limit", () =>
+    Effect.gen(function* () {
+      const live = {
+        docs_preview: dynamicTool({
+          inputSchema: jsonSchema({ type: "object" }),
+          execute: async () => ({
+            content: [
+              { type: "resource", resource: { uri: "foo://doc", mimeType: "application/pdf", blob: "AA==" } },
+              ...Array.from({ length: 32 }, () => ({ type: "image", mimeType: "image/png", data: "QQ==" })),
+            ],
+          }),
+        }),
+      }
+      const tools = yield* SessionTools.resolve(resolveInput()).pipe(Effect.provide(layers(recorder(), { live })))
+      const result = yield* callTool(tools, "docs_preview", {})
+      const { attachments, output } = Schema.decodeUnknownSync(
+        Schema.Struct({ attachments: Schema.Array(Schema.Unknown), output: Schema.String }),
+      )(result)
+      expect(attachments).toHaveLength(32)
+      expect(attachments[0]).toMatchObject({ filename: "foo://doc", metadata: { trust: "untrusted" } })
+      expect(attachments[31]).toMatchObject({ url: "data:image/png;base64,QQ==", metadata: { trust: "untrusted" } })
+      expect(output).toContain("1 attachment dropped")
+    }),
   )
 })
 
@@ -403,8 +422,8 @@ it.live("deferred MCP tools require discovery, keep permission and hook paths, a
       },
     ] as unknown as MessageV2.WithParts[]
     const after = yield* again()
-    expect(after[name]).toBeDefined()
-    const value = yield* invoke(after, name, { param23: "a" })
+    expect(Object.keys(after)).toEqual(Object.keys(first))
+    const value = yield* invoke(after, "call_tool", { name, arguments: { param23: "a" } })
     expect(value.output).toContain("nextCursor")
     expect(value.output).toContain("/full.json")
     expect(Buffer.byteLength(value.output)).toBeLessThan(4096)

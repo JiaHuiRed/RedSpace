@@ -150,8 +150,7 @@ export function sessionSoul(
         hash: pinnedHash,
         info: valid,
         commitPrefix: rendered?.commitPrefix ?? "AI",
-        prompt:
-          rendered?.prompt ??
+        prompt: partner?.version === 2 ? "" : rendered?.prompt ??
           `# Session identity\n${pinnedID ? `The pinned Soul "${boundedLabel(pinnedID)}" is unavailable.` : "No Soul is bound."} Keep the session binding; do not infer identity from client or use another Soul.`,
         missingWarned: false,
       }

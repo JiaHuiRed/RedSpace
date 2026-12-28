@@ -8,7 +8,6 @@ import {
   assertExclusive,
   summaryPrompt,
   shortenEvidence,
-  selectAutomatic,
   planAutomatic,
   cleanReferenceEchoes,
   withoutMessageReferences,
@@ -171,7 +170,7 @@ describe("native context boundary", () => {
     const messages = [message, {
       ...message, info: { ...message.info, id: MessageID.make("msg_new_user"), time: { created: 2 } },
     }]
-    expect(selectAutomatic(messages, 160000, 16000, () => 150000)).toEqual([message])
+    expect(planAutomatic(messages, 160000, 16000, () => 150000).segment).toEqual([message])
   })
 
   // 261010 Red queued 输入不是「当前请求」：作为边界会让 selected 罩住 commit 保护的
@@ -184,7 +183,7 @@ describe("native context boundary", () => {
       ...message,
       info: { ...message.info, id: MessageID.make("msg_queued"), time: { created: 3 }, delivery: "queued" } as MessageV2.User,
     }
-    expect(selectAutomatic([message, delivered, queued], 160000, 16000, () => 150000)).toEqual([message])
+    expect(planAutomatic([message, delivered, queued], 160000, 16000, () => 150000).segment).toEqual([message])
   })
 
   // 261010 Red 现场：负的回收需求只选第一条 user；遗留 running 工具又让整批提交失败。
@@ -205,7 +204,7 @@ describe("native context boundary", () => {
   }
 
   test("a small history is not reduced to its first user message", () => {
-    expect(selectAutomatic([message, assistant, latest], 40000, 16000, () => 1000))
+    expect(planAutomatic([message, assistant, latest], 40000, 16000, () => 1000).segment)
       .toEqual([message, assistant])
   })
 
@@ -213,9 +212,9 @@ describe("native context boundary", () => {
   test("current anchor scales the recovery requirement beyond the history estimate", () => {
     const history = [message, ...Array.from({ length: 28 }, () => assistant), latest]
     // 粗估总量 30000 < target：required 只剩 summaryMax 垫底，压 16 条就够
-    expect(selectAutomatic(history, 40000, 16000, () => 1000)).toHaveLength(16)
+    expect(planAutomatic(history, 40000, 16000, () => 1000).segment).toHaveLength(16)
     // 完整请求 100000：required=76000，按 100000/30000 归一后每条释放 3333，需 23 条
-    expect(selectAutomatic(history, 40000, 16000, () => 1000, undefined, 100000)).toHaveLength(23)
+    expect(planAutomatic(history, 40000, 16000, () => 1000, undefined, 100000).segment).toHaveLength(23)
   })
 
   // 261012 Red 现场形态（369,561→325,040 只放出 44k）：required 物理够不到时旧实现
@@ -225,8 +224,6 @@ describe("native context boundary", () => {
     expect(plan.segment).toEqual([message, assistant])
     expect(plan.required).toBe(76_000)
     expect(plan.released).toBeLessThan(plan.required)
-    expect(selectAutomatic([message, assistant, latest], 40000, 16000, () => 1000, undefined, 100000))
-      .toEqual(plan.segment)
   })
 
   // 261012 Red 保护记录计入 total 却永不进入 released（回归笔记根因链第 2 条：锚点
@@ -252,7 +249,7 @@ describe("native context boundary", () => {
           : { status, input: {}, time: { start: 1 } },
       }],
     }
-    expect(selectAutomatic([message, blocked, assistant, latest], 40000, 16000, () => 20000))
+    expect(planAutomatic([message, blocked, assistant, latest], 40000, 16000, () => 20000).segment)
       .toEqual([assistant])
   })
 
@@ -264,12 +261,12 @@ describe("native context boundary", () => {
         type: "file", mime: "image/png", url: "data:image/png;base64,AA==",
       }],
     }
-    expect(selectAutomatic([message, assistant, image], 40000, 16000, () => 1000))
+    expect(planAutomatic([message, assistant, image], 40000, 16000, () => 1000).segment)
       .toEqual([message, assistant])
   })
 
   test("fully protected history is rejected before asking for a summary", () => {
-    expect(() => selectAutomatic([message, latest], 40000, 16000, () => 1000, () => 1000))
+    expect(() => planAutomatic([message, latest], 40000, 16000, () => 1000, () => 1000))
       .toThrow("No compressible closed history")
   })
 
@@ -339,12 +336,12 @@ describe("native context boundary", () => {
     }
 
     test("selection starts after the window floor instead of the first message", () => {
-      expect(selectAutomatic([message, second, assistant, latest], 40000, 16000, () => 1000, undefined, 0, 2))
+      expect(planAutomatic([message, second, assistant, latest], 40000, 16000, () => 1000, undefined, 0, 2).segment)
         .toEqual([assistant])
     })
 
     test("an unusable floor falls back to the full-history selection", () => {
-      expect(selectAutomatic([message, assistant, latest], 40000, 16000, () => 1000, undefined, 0, 99))
+      expect(planAutomatic([message, assistant, latest], 40000, 16000, () => 1000, undefined, 0, 99).segment)
         .toEqual([message, assistant])
     })
 
@@ -359,8 +356,8 @@ describe("native context boundary", () => {
     })
 
     test("floor=0 preserves the legacy full-history selection", () => {
-      expect(selectAutomatic([message, assistant, latest], 40000, 16000, () => 1000, undefined, 0, 0))
-        .toEqual(selectAutomatic([message, assistant, latest], 40000, 16000, () => 1000))
+      expect(planAutomatic([message, assistant, latest], 40000, 16000, () => 1000, undefined, 0, 0).segment)
+        .toEqual([message, assistant])
     })
   })
 })

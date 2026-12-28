@@ -1,3 +1,5 @@
+import { Icon } from "@redcode-ai/ui/icon"
+import type { QuoteTarget } from "./side-dock"
 import { toolAttachmentIndex } from "@redcode-ai/core/util/tool-attachment"
 import { toolReceipt } from "@redcode-ai/core/util/tool-receipt"
 import { SessionConfirm } from "./session-confirm"
@@ -24,6 +26,7 @@ import { ToolGlyph } from "@redcode-ai/ui/tool-glyph"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { SessionEventSource, SessionFeedRow } from "./session-feed"
+import { WorkspaceVisitLinks } from "./workspace-visit"
 import { WorkspaceInspector } from "./workspace-split"
 import { computerDetail, computerFrame, previousComputerPart, screenLabels } from "./computer-record"
 import { childSessionID } from "./child-session-id"
@@ -747,8 +750,10 @@ function ToolFold(props: {
       <div class="gui-v2-tool-head">
         <button type="button" class="session-reader-toggle" aria-expanded={open()} onClick={toggle}>
           <ToolGlyph tool={props.part.tool} />
-          <span class="session-reader-tool-name">{props.part.tool}</span>
-          <Show when={title()}>
+          <span class="session-reader-tool-name">
+            {props.part.tool === "workspace_visit" ? (guiV2Locale === "zh" ? "查看工作区" : "Visit workspace") : props.part.tool}
+          </span>
+          <Show when={props.part.tool !== "workspace_visit" && title()}>
             <span class="session-reader-tool-title">{title()}</span>
           </Show>
           <Show when={nested().length}>
@@ -790,6 +795,9 @@ function ToolFold(props: {
           )}
         </Show>
       </div>
+      <Show when={props.part.tool === "workspace_visit" && status() === "completed" && output()}>
+        {(json) => <WorkspaceVisitLinks output={json()} />}
+      </Show>
       <Show when={pages().length}>
         <div class="gui-v2-tool-pages">
           <For each={pages()}>
@@ -1106,6 +1114,7 @@ export type SessionMessageContentProps = {
   actions?: SessionMessageActions
   compactUsage?: boolean
   onQuote?: (text: string) => void
+  crossQuote?: QuoteTarget
   onSideQuote?: (text: string) => void
 }
 
@@ -1113,6 +1122,7 @@ function ReplyActions(props: {
   body: () => HTMLElement
   raw: () => string
   onQuote?: (text: string) => void
+  crossQuote?: QuoteTarget
   onSideQuote?: (text: string) => void
 }) {
   const [result, setResult] = createSignal<"ok" | "failed">()
@@ -1127,7 +1137,13 @@ function ReplyActions(props: {
     return Array.from(blocks, (block) => {
       const copy = block.cloneNode(true) as HTMLElement
       copy.querySelectorAll("button, [aria-hidden=true], [role=tooltip], [data-slot=code-toolbar]").forEach((node) => node.remove())
-      for (const node of copy.querySelectorAll("p, li, h1, h2, h3, h4, h5, h6, pre, tr, br")) node.after("\n")
+      for (const table of copy.querySelectorAll("table")) {
+        const rows = Array.from(table.rows, (row) =>
+          Array.from(row.cells, (cell) => cell.textContent?.trim()).join(" | "),
+        )
+        table.replaceWith(rows.join("\n"))
+      }
+      for (const node of copy.querySelectorAll("p, li, h1, h2, h3, h4, h5, h6, pre, br")) node.after("\n")
       return copy.textContent?.trimEnd()
     }).filter(Boolean).join("\n\n") || props.raw()
   }
@@ -1155,6 +1171,14 @@ function ReplyActions(props: {
         <button type="button" class="session-reader-row-action" data-action="quote-reply"
           onClick={() => props.onQuote?.(reply(true))}>{t("compose.quoted")}</button>
       </Show>
+      <Show when={props.crossQuote}>
+        {(target) => (
+          <button type="button" class="session-reader-row-action" data-action="quote-across"
+            onClick={() => target().insert(reply(true))}>
+            <Icon name="arrow-undo-down" size="small" />{target().label}
+          </button>
+        )}
+      </Show>
       <button type="button" class="session-reader-row-action" aria-label={t("compose.more")} aria-expanded={more()}
         data-action="reply-more" onClick={() => setMore(!more())}>⋯</button>
       <Show when={more()}>
@@ -1163,7 +1187,7 @@ function ReplyActions(props: {
         </button>
         <Show when={props.onSideQuote}>
           <button type="button" class="session-reader-row-action" data-action="quote-side"
-            onClick={() => props.onSideQuote?.(reply(true))}>{t("compose.sideQuote")}</button>
+            onClick={() => props.onSideQuote?.(reply(true))}>{props.crossQuote ? t("compose.temporaryQuote") : t("compose.sideQuote")}</button>
         </Show>
       </Show>
     </footer>
@@ -1284,7 +1308,7 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
           </Show>
         </div>
         <Show when={!user() && parts().some((item) => item.type === "text" && !item.synthetic)}>
-          <ReplyActions body={() => body} onQuote={props.onQuote} onSideQuote={props.onSideQuote}
+          <ReplyActions body={() => body} onQuote={props.onQuote} crossQuote={props.crossQuote} onSideQuote={props.onSideQuote}
             raw={() => parts().flatMap((item) => item.type === "text" && !item.synthetic ? [item.text] : []).join("\n\n")} />
         </Show>
         <Show when={version() || (canRewind() && (props.actions?.revert || props.actions?.fork))}>

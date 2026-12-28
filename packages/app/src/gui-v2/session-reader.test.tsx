@@ -2866,7 +2866,6 @@ test("a late first-send confirmation cannot clear a newer draft's prepared sessi
   await waitFor(() => localStorage.getItem(newDraftAttemptKey(bucket)) === null, "A attempt settled")
   expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).id).toBe("ses_b")
   expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).soul).toBe("soul_b")
-  expect(localStorage.getItem(`${bucket}:soul`)).toBe("soul_b")
   expect(JSON.parse(localStorage.getItem(newDraftIdentityKey(bucket))!)).toMatchObject({
     model: { providerID: "prov", modelID: "m1" },
     agent: "plan",
@@ -2910,14 +2909,12 @@ test("a late create from an abandoned first send cannot take over the same bucke
     await waitFor(() => draft.prompts.length === 1, "B prompted with its confirmation pending")
     expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).id).toBe("ses_b")
     expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).soul).toBe("soul_b")
-    expect(localStorage.getItem(`${bucket}:soul`)).toBe("soul_b")
 
     // A 的原请求在 30 秒期限内返回：桶仍归 B 的未确认尝试，不得改写或交 A 的 prompt。
     creates[0]!(makeDraftSession("ses_a", { soul: "soul_a" }))
     await sleep(80)
     expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).id).toBe("ses_b")
     expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).soul).toBe("soul_b")
-    expect(localStorage.getItem(`${bucket}:soul`)).toBe("soul_b")
     expect(draft.prompts).toHaveLength(1)
     expect(draft.prompts[0]!.sessionID).toBe("ses_b")
     expect(second.created).toHaveLength(0)
@@ -2994,7 +2991,6 @@ test("an undiscarded late first send still records its prepared session and unlo
     await waitFor(() => draft.prompts.length === 1, "prompt submitted")
     expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).id).toBe("ses_a")
     expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).soul).toBe("soul_a")
-    expect(localStorage.getItem(`${bucket}:soul`)).toBe("soul_a")
     expect(second.created).toHaveLength(0)
 
     confirm = true
@@ -3047,16 +3043,16 @@ async function startPreparedSessionRetries() {
   }
 }
 
-test("a late session.get retry cannot overwrite a newer first send's prepared Soul", async () => {
+test("a late session.get retry cannot overwrite a newer first send's prepared session", async () => {
   const { bucket, draft, resolveA, resolveB, dispose } = await startPreparedSessionRetries()
   try {
     resolveB(makeDraftSession("ses_pre", { soul: "soul_b" }))
     await waitFor(() => draft.prompts.length === 1, "B prompted")
-    expect(localStorage.getItem(`${bucket}:soul`)).toBe("soul_b")
+    expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).soul).toBe("soul_b")
 
     resolveA(makeDraftSession("ses_pre", { soul: "soul_a" }))
     await sleep(80)
-    expect(localStorage.getItem(`${bucket}:soul`)).toBe("soul_b")
+    expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).soul).toBe("soul_b")
     expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).id).toBe("ses_pre")
     expect(draft.prompts).toHaveLength(1)
     expect(draft.prompts[0]!.sessionID).toBe("ses_pre")

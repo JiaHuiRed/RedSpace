@@ -45,7 +45,11 @@ export function ChatCompanionTools(props: ChatCompanionToolsProps) {
         aria-expanded={open()}
         onClick={() => setOpen((value) => !value)}
       >
-        ⋯
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="1.65" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 3a9 9 0 1 0 11 11A8 8 0 0 1 10 3Z" />
+          <path d="m17 2 1 3 3 1-3 1-1 3-1-3-3-1 3-1Z" />
+        </svg>
       </button>
       <Show when={open()}>
         <div class="gui-v2-chat-tools-menu" role="menu">

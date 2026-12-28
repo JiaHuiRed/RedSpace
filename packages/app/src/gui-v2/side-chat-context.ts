@@ -55,7 +55,9 @@ export function sideChatSelection(
   if (!viewport.contains(node)) return
   const element = node instanceof Element ? node : node.parentElement
   const body = element?.closest<HTMLElement>(prose)
-  if (!body || !role(body, parts) || !proseBody(body)?.contains(node)) return
+  const history = element?.closest<HTMLElement>(".daily-history article p")
+  const source = history ?? (body && role(body, parts) ? body : undefined)
+  if (!source || !proseBody(source)?.contains(node)) return
   if (element?.closest('button, [role="button"], [hidden], [inert], [aria-hidden="true"]')) return
   const text = selection.toString().trim()
   if (text) return { text, range }
@@ -63,5 +65,6 @@ export function sideChatSelection(
 
 export function appendSideChatQuote(draft: string, text: string) {
   const quote = text.replace(/\r\n?/g, "\n").replace(/^/gm, "> ")
-  return draft ? draft + "\n\n" + quote : quote
+  const gap = !draft || draft.endsWith("\n\n") ? "" : draft.endsWith("\n") ? "\n" : "\n\n"
+  return draft + gap + quote
 }

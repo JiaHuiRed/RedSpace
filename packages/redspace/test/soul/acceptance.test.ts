@@ -1,3 +1,4 @@
+import { legacySession } from "../fixture/legacy-session"
 import { afterEach, describe, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import fs from "node:fs/promises"
@@ -38,7 +39,7 @@ afterEach(() => {
 
 describe("Soul acceptance", () => {
   it.instance(
-    "loads a copied persona into a pinned session snapshot and preserves it across defaults, edits, and removal",
+    "loads a historical persona snapshot and preserves it across defaults, edits, and removal",
     () =>
       Effect.gen(function* () {
         const test = yield* TestInstance
@@ -85,8 +86,7 @@ describe("Soul acceptance", () => {
         expect(info?.content).toBeTruthy()
 
         const session = yield* SessionNs.Service
-        const original = yield* session
-          .create({ soul: summary.id })
+        const original = yield* legacySession(summary.id)
           .pipe(Effect.provideService(Soul.directory, soulDir))
         sessionsToClear.add(original.id)
         expect((yield* session.get(original.id)).soul).toBe(summary.id)
@@ -125,7 +125,7 @@ describe("Soul acceptance", () => {
         )
         const newlyDefaulted = yield* session.create().pipe(Effect.provideService(Soul.directory, soulDir))
         sessionsToClear.add(newlyDefaulted.id)
-        expect(newlyDefaulted.soul).toBe(changedDefaultID)
+        expect(newlyDefaulted.soul).toBeUndefined()
         expect((yield* session.get(original.id)).soul).toBe(summary.id)
         expect(
           yield* sessionSoul(original.id, original.soul, soul).pipe(Effect.provideService(Soul.directory, soulDir)),
@@ -143,8 +143,7 @@ describe("Soul acceptance", () => {
         ).toBe(firstSnapshot)
         expect(firstSnapshot.prompt).toContain(info.content)
         expect(firstSnapshot.prompt).not.toContain(editedBody)
-        const afterEdit = yield* session
-          .create({ soul: summary.id })
+        const afterEdit = yield* legacySession(summary.id)
           .pipe(Effect.provideService(Soul.directory, soulDir))
         sessionsToClear.add(afterEdit.id)
         const editedSnapshot = yield* sessionSoul(afterEdit.id, afterEdit.soul, soul).pipe(

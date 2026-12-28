@@ -39,35 +39,19 @@ function convertToLineEnding(text: string, ending: "\n" | "\r\n"): string {
 
 export const Parameters = Schema.Struct({
   filePath: Schema.optional(Schema.String).annotate({
-    description: "The absolute path to the file to modify",
+    description: "Classic: absolute file path.",
   }),
   oldString: Schema.optional(Schema.String).annotate({
-    description: "The text to replace. Not needed when using `input` (hashline format).",
+    description: "Classic: exact text to replace.",
   }),
   newString: Schema.optional(Schema.String).annotate({
-    description: "The replacement text. Not needed when using `input` (hashline format).",
+    description: "Classic: replacement text.",
   }),
   replaceAll: Schema.optional(Schema.Boolean).annotate({
     description: "Replace all occurrences of oldString (default false)",
   }),
   input: Schema.optional(Schema.String).annotate({
-    description:
-      "Hashline format — a self-contained patch string. Alternative to filePath + oldString + newString.\n\n" +
-      "Format:\n" +
-      "  [path/to/file#TAG]\n" +
-      "  replace N..M:\n" +
-      "  + new content\n" +
-      "  + more content\n" +
-      "  insert before N:\n" +
-      "  + inserted content\n" +
-      "  insert after N:\n" +
-      "  + inserted content\n" +
-      "  delete N..M\n" +
-      "  insert tail:\n" +
-      "  + content at end\n" +
-      "  insert head:\n" +
-      "  + content at start\n\n" +
-      "Body lines start with `+ `. Copy the entire bracketed header from Read, including its actual file path and TAG.",
+    description: "Copy [path#TAG] exactly. Operations: replace N..M:, delete N..M, insert before N:, insert after N:, insert head:, insert tail:.",
   }),
 })
 

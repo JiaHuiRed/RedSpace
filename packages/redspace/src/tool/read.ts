@@ -262,7 +262,7 @@ export const ReadTool = Tool.define(
       let snapshot =
         opts.encoding === "utf-8" &&
         opts.size <= MAX_BYTES &&
-        /[\\/]\.redcode[\\/](?:RedSpace|souls[\\/][^\\/]+)\.md$/i.test(filepath)
+        /[\\/]\.red(?:code|space)[\\/]RedSpace\.md$/i.test(filepath)
           ? Buffer.alloc(opts.size)
           : undefined
       let received = 0
@@ -494,7 +494,7 @@ export const ReadTool = Tool.define(
         if (
           physical || stat.type !== "File" || Number(stat.size) > EDIT_SOURCE_BYTES ||
           editTarget.length > EDIT_PREVIEW_BYTES || /[\r\n]/.test(filepath) ||
-          /[\\/]\.redcode[\\/]/i.test(filepath) || path.relative(filepath, yield* fs.realPath(filepath))
+          /[\\/]\.red(?:code|space)[\\/]/i.test(filepath) || path.relative(filepath, yield* fs.realPath(filepath))
         ) return skip
         ctx.abort.throwIfAborted()
         const chunks = yield* fs.stream(filepath, { bytesToRead: EDIT_SOURCE_BYTES + 1 }).pipe(Stream.runCollect)

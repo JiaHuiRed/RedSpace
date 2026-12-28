@@ -1386,7 +1386,11 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
     expect(result[1].content).toHaveLength(1)
   })
 
-  test("splits anthropic assistant messages when text trails tool calls", () => {
+  test("keeps hosted search pairs together when moving local Anthropic calls after trailing text", () => {
+    const search = [
+      { type: "tool-call", providerExecuted: true, toolCallId: "srv_1", toolName: "redspace_tool_search", input: { query: "PDF" } },
+      { type: "tool-result", toolCallId: "srv_1", toolName: "redspace_tool_search", output: { type: "json", value: [] } },
+    ]
     const msgs = [
       {
         role: "user",
@@ -1395,6 +1399,7 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
       {
         role: "assistant",
         content: [
+          ...search,
           { type: "tool-call", toolCallId: "toolu_1", toolName: "read", input: { filePath: "/root" } },
           { type: "tool-call", toolCallId: "toolu_2", toolName: "glob", input: { pattern: "**/*.pdf" } },
           { type: "text", text: "I checked your home directory and looked for PDF files." },
@@ -1419,7 +1424,7 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
     expect(result).toHaveLength(4)
     expect(result[1]).toMatchObject({
       role: "assistant",
-      content: [{ type: "text", text: "I checked your home directory and looked for PDF files." }],
+      content: [...search, { type: "text", text: "I checked your home directory and looked for PDF files." }],
     })
     expect(result[2]).toMatchObject({
       role: "assistant",

@@ -8,7 +8,7 @@
 
 - Inquiry 边界已在 `default.md`；steering 与摘要续接已在 `gpt.md`。第一轮应补缺口、迁移 owner，避免再加一份。
 - shell 描述由 `shell/shell.md` 与 `shell/prompt.ts` 生成，task 还拼接 `task.ts` 的 background 说明；只缩四个 Markdown 不足以覆盖工具成本。
-- `search_tools` 的发现与激活由[工具目录](../feature/2026-10-26-search-tools-gated-activation.md#扩展到-mcp-和短调查)负责。`enable` 可让获准的工具在下一次请求中可见，不执行工具。
+- [工具目录](../feature/2026-10-26-search-tools-gated-activation.md#前缀与恢复)按日常和工作区分配常驻工具。工具表和已有消息在启用前后保持一致。兼容接口把参数说明写入 `search_tools` 结果，直连原生搜索使用固定的延迟加载声明。
 - `PrefixShape` 在最终请求准备前观测，未包含后续加入的模型 prompt、插件转换及最后工具过滤。其指纹和 token 估算不能代替最终 provider 请求或实际 cache usage。
 
 相关既有决策：[公共基线](2026-09-21-prompt-common-base.md)、[owner 收敛](2026-09-24-prompt-instruction-ownership.md)、[GPT 可见声线](2026-09-27-gpt-soul-visibility.md)。

@@ -12,9 +12,10 @@ import { Plugin } from "@/plugin"
 import { Snapshot } from "@/snapshot"
 import * as Session from "./session"
 import { LLM } from "./llm"
+import { ToolDiscovery } from "./tool-discovery"
 import { MissingFinishReasonError } from "./llm/ai-sdk"
 import { MessageV2 } from "./message-v2"
-import { ceiling, isOverflow, tokenCount } from "./overflow"
+import { assess } from "./overflow"
 import { PartID } from "./schema"
 import type { SessionID } from "./schema"
 import { SessionRetry } from "./retry"
@@ -48,7 +49,6 @@ import { ConfigReasoningStall } from "@/config/reasoning-stall"
 import { computerNames } from "@/computer-use/tools"
 import { ComputerPrivacy } from "./computer-privacy"
 
-const DOOM_LOOP_THRESHOLD = 3
 // 260818 Red reasoning 流级 stall 兜底：模型卡死在纯思考流里永不 finish
 // （step-3.7-flash 实测——正文/工具从未产出，step-finish 永不到达，runLoop 的
 // reasoningOnly 提升逻辑走不到，turn 永不结束，后续用户消息全部 QUEUED）。
@@ -371,22 +371,11 @@ export const layer = Layer.effect(
         input.batch?.abort()
         slog.warn("ngram.repeat", { sessionID: ctx.sessionID, channel: "tool-input", textLen: length })
       }
-      // 同一响应中的调用看不到彼此的结果。硬拦截和软提醒只看此前步骤，
-      // 同一步同一调用取最后一条；每个模型步骤只投影一次最近的 24 条记录。
-      let priorCalls: MessageV2.ToolCallSummary[] | undefined
-      const previousCalls = () => {
-        if (priorCalls) return priorCalls
-        const parts = MessageV2.recentToolCalls(ctx.sessionID, 24, ctx.assistantMessage.parentID, ctx.assistantMessage.id)
-        const seen = new Set<string>()
-        priorCalls = parts.reverse().filter((part) => {
-          const key = ToolFailureGuard.inputSignature(part.tool, part.state.input)
-          const id = `${part.messageID}:${key}`
-          if (seen.has(id)) return false
-          seen.add(id)
-          return true
-        }).reverse()
-        return priorCalls
-      }
+      let priorCalls: ReturnType<typeof RepeatToolReminder.history> | undefined
+      const previousCalls = () =>
+        (priorCalls ??= RepeatToolReminder.history(
+          MessageV2.recentToolCalls(ctx.sessionID, 24, ctx.assistantMessage.parentID, ctx.assistantMessage.id),
+        ))
       const budgetChecks = new Map<string, { signature: string; decision: Effect.Effect<boolean> }>()
       // 261104 Red step-finish 已到的信号槽：process 每个 attempt 重建，handleEvent 收到
       //   step-finish 时完成——race 侧据此把「响应主体完成后的流静默」切到 idleAfterUsageMs 短窗。
@@ -422,27 +411,35 @@ export const layer = Layer.effect(
         return { call, part }
       })
 
-      // 261021 Red 内存 miss 后先查库再建 part。中断（abort）时 settleToolCall 删掉了 ctx.toolcalls
-      // 条目，迟到的同一 callID 事件会被 updateToolCall / ensureToolCall 当成新调用，在**同一条**
-      // assistant 消息里建出第二条 tool part ⇒ 出站 assistant.tool_calls 重复 ⇒ DeepSeek 400
-      // "Duplicate value for 'tool_call_id' of … in message[N]"（ses_ffe5ea3f… 实证）。
-      // 命中则复用原 part；已终结的标 sealed，后续事件只读不改状态。
-      // 决策：docs/notes/implemented/bug-fix/2026-10-21-duplicate-tool-call-id.md
-      const adoptPersistedToolCall = Effect.fn("SessionProcessor.adoptPersistedToolCall")(function* (
-        toolCallID: string,
+      // SDK metadata can arrive before the stream declaration. A late event can also
+      // arrive after cleanup. Both paths must reuse a persisted call, including a sealed one.
+      const registerToolCall = Effect.fn("SessionProcessor.registerToolCall")(function* (
+        id: string,
+        name: string,
+        providerExecuted?: boolean,
       ) {
-        const part = MessageV2.findToolPartByCallID(ctx.assistantMessage.id, toolCallID)
-        if (!part) return undefined
-        ctx.toolcalls[toolCallID] = {
+        const persisted = MessageV2.findToolPartByCallID(ctx.assistantMessage.id, id)
+        const part = persisted ?? (yield* session.updatePart({
+          id: PartID.ascending(),
+          messageID: ctx.assistantMessage.id,
+          sessionID: ctx.assistantMessage.sessionID,
+          type: "tool",
+          tool: name,
+          callID: id,
+          state: { status: "pending", input: {}, raw: "" },
+          metadata: providerExecuted ? { providerExecuted: true } : undefined,
+        } satisfies MessageV2.ToolPart))
+        if (!persisted) ctx.toolsStarted = true
+        ctx.toolcalls[id] = {
           done: yield* Deferred.make<void>(),
           partID: part.id,
           messageID: part.messageID,
           sessionID: part.sessionID,
-          inputEnded: true,
+          inputEnded: !!persisted,
           privateInput: ComputerPrivacy.isTyping(part.tool),
           sealed: part.state.status === "completed" || part.state.status === "error",
         }
-        return { call: ctx.toolcalls[toolCallID], part }
+        return { call: ctx.toolcalls[id], part }
       })
 
       const updateToolCall = Effect.fn("SessionProcessor.updateToolCall")(function* (
@@ -450,25 +447,11 @@ export const layer = Layer.effect(
         name: string,
         update: (part: MessageV2.ToolPart) => MessageV2.ToolPart,
       ) {
-        // 260825 cc adopt 的触发条件收窄到"从未注册过"。readToolCall 的 miss 有两个
-        // 来源：① ctx.toolcalls 里根本没有这个 callID —— 就是下面注释说的那个竞态；
-        // ② 注册过、但 part 在库里查不到或类型不对，此时它会顺手 delete 掉该条目
-        //（见 readToolCall）。②（revert / 压缩把 part 移走等）若也去 adopt，等于在
-        // **当前** assistantMessage 上复活一个本属于别处的 pending part，属于错挂。
-        // 所以先在 readToolCall 之前记下"是否注册过"，只对 ① 兜底，② 保持原来的
-        // 静默 no-op。
-        const known = toolCallID in ctx.toolcalls
-        let match = yield* readToolCall(toolCallID)
-        // 260824 Red AI SDK v7 在 fullStream 推出 tool-call 事件之前就启动 execute：
-        // TaskTool.execute 的 ctx.metadata 回调先于 ensureToolCall 到达，ctx.toolcalls
-        // 未注册、DB 里也没有对应 part（消息尚未落库）→ readToolCall miss，旧代码
-        // 静默丢了 metadata，流事件路径补写的 running state 不带 title/metadata。
-        // 兜底：按 callID 现场创建 pending tool part（同 ensureToolCall 创建分支），
-        // 让 update 把 title/metadata 写进去；随后的 ensureToolCall 走 existing 分支。
-        if (!match && !known) match = yield* adoptOrphanToolCall(toolCallID, name)
-        if (!match) return undefined
-        // 261021 Red 已终结的 part 不接受状态回退：迟到事件重放会把它改回 running，
-        // 而对应的 result 早已被消费（completeToolCall 的 running 卫直接丢弃），part 会卡死。
+        // A registered part removed by revert or compaction must stay removed.
+        const match = toolCallID in ctx.toolcalls
+          ? yield* readToolCall(toolCallID)
+          : yield* registerToolCall(toolCallID, name)
+        if (!match) return
         if (match.call.sealed) return match.part
         const part = yield* session.updatePart(update(match.part))
         ctx.toolcalls[toolCallID] = {
@@ -478,35 +461,6 @@ export const layer = Layer.effect(
           sessionID: part.sessionID,
         }
         return part
-      })
-
-      const adoptOrphanToolCall = Effect.fn("SessionProcessor.adoptOrphanToolCall")(function* (
-        toolCallID: string,
-        name: string,
-      ) {
-        // 261021 Red adopt 也是"新建 part"入口，同样必须先认库里已有的同 callID part，
-        // 否则 interrupted 之后迟到的事件会在同一条消息上写第二条（见 adoptPersistedToolCall）。
-        const persisted = yield* adoptPersistedToolCall(toolCallID)
-        if (persisted) return persisted
-        const part = yield* session.updatePart({
-          id: PartID.ascending(),
-          messageID: ctx.assistantMessage.id,
-          sessionID: ctx.assistantMessage.sessionID,
-          type: "tool",
-          tool: name,
-          callID: toolCallID,
-          state: { status: "pending", input: {}, raw: "" },
-        } satisfies MessageV2.ToolPart)
-        ctx.toolsStarted = true
-        ctx.toolcalls[toolCallID] = {
-          done: yield* Deferred.make<void>(),
-          partID: part.id,
-          messageID: part.messageID,
-          sessionID: part.sessionID,
-          inputEnded: false,
-          privateInput: ComputerPrivacy.isTyping(name),
-        }
-        return { call: ctx.toolcalls[toolCallID], part }
       })
 
       const completeToolCall = Effect.fn("SessionProcessor.completeToolCall")(function* (
@@ -716,32 +670,10 @@ export const layer = Layer.effect(
           }
           return { call: ctx.toolcalls[input.id], part }
         }
-        // 261021 Red 建新 part 之前先认库里已有的同 callID part（见 adoptPersistedToolCall）。
-        const persisted = yield* adoptPersistedToolCall(input.id)
-        if (persisted) return persisted
-        const part = yield* session.updatePart({
-          id: PartID.ascending(),
-          messageID: ctx.assistantMessage.id,
-          sessionID: ctx.assistantMessage.sessionID,
-          type: "tool",
-          tool: input.name,
-          callID: input.id,
-          state: { status: "pending", input: {}, raw: "" },
-          metadata: input.providerExecuted ? { providerExecuted: true } : undefined,
-        } satisfies MessageV2.ToolPart)
-        ctx.toolsStarted = true
-        ctx.toolcalls[input.id] = {
-          done: yield* Deferred.make<void>(),
-          partID: part.id,
-          messageID: part.messageID,
-          sessionID: part.sessionID,
-          inputEnded: false,
-          privateInput: ComputerPrivacy.isTyping(input.name),
-        }
-        return { call: ctx.toolcalls[input.id], part }
+        return yield* registerToolCall(input.id, input.name, input.providerExecuted)
       })
 
-      const isFilePart = (value: unknown): value is MessageV2.FilePart => Schema.is(MessageV2.FilePart)(value)
+      const isFilePart = Schema.is(MessageV2.FilePart)
 
       const toolResultOutput = (
         value: Extract<StreamEvent, { type: "tool-result" }>,
@@ -924,7 +856,7 @@ export const layer = Layer.effect(
             const call = ctx.toolcalls[value.id]
             if (!call || call.inputEnded || call.sealed || declared.has(value.id) || call.privateInput || ComputerPrivacy.isTyping(value.name))
               return
-            const text = value.text ?? ""
+            const text = value.text
             if (!text) return
             ctx.streamedTextBytes += byteLength(text)
             const check = (call.inputLoop ??= new ToolInputLoop())
@@ -1016,66 +948,13 @@ export const layer = Layer.effect(
             // Redaction preserves length, not text equality. Typing uses the
             // outcome-based guard instead of the exact-input repeat heuristics.
             if (ComputerPrivacy.isTyping(value.name)) return
-            const parts = previousCalls()
-            const current = { tool: value.name, state: { status: "running" as const, input }, failure: undefined }
-            const recentParts = [...parts.slice(1 - DOOM_LOOP_THRESHOLD), current]
-            const inputJSON = RepeatToolReminder.inputKey(input)
-            const completedParts = parts.slice(-DOOM_LOOP_THRESHOLD)
-            const completedLoop =
-              completedParts.length === DOOM_LOOP_THRESHOLD &&
-              completedParts.every(
-                (part) =>
-                  part.tool === value.name &&
-                  part.state.status === "completed" &&
-                  RepeatToolReminder.inputKey(part.state.input) === inputJSON,
-              ) &&
-              (() => {
-                const keys = MessageV2.toolOutputKeys(ctx.sessionID, completedParts.map((part) => part.id))
-                const first = keys.get(completedParts[0]!.id)
-                return first !== undefined && completedParts.every((part) => keys.get(part.id) === first)
-              })()
-
-            // 同参同错由步骤预算统一处理，避免第三步先弹 doom_loop。
-            const previous = recentParts.slice(0, -1)
-            const budgeted =
-              previous[0]?.failure &&
-              previous.every((part) => part.state.status === "error" && part.failure === previous[0]?.failure)
-            const exactLoop =
-              completedLoop ||
-              (!budgeted &&
-                recentParts.length === DOOM_LOOP_THRESHOLD &&
-                recentParts.every(
-                  (part) =>
-                    part.tool === value.name &&
-                    part.state.status !== "pending" &&
-                    RepeatToolReminder.inputKey(part.state.input) === inputJSON,
-                ) &&
-                recentParts.some((part) => part.state.status === "error"))
-
-            // Extended: cycling pattern (A→B→A→B or A→B→C→A→B→C)
-            const CYCLE_WINDOW = DOOM_LOOP_THRESHOLD * 2
-            const cycleHistory = parts.slice(1 - CYCLE_WINDOW)
-            const cycleParts = [...cycleHistory, current]
-            const cycleLoop =
-              !exactLoop &&
-              // 同批并行的 A、B 不能拼成六次串行重试。
-              new Set(cycleHistory.map((part) => part.messageID)).size === CYCLE_WINDOW - 1 &&
-              cycleParts.every((p) => p.state.status !== "pending" && !ComputerPrivacy.isTyping(p.tool)) &&
-              // 260725 Only trigger when at least one tool actually errored
-              cycleParts.some((p) => p.state.status === "error") &&
-              [2, 3].some((len) => {
-                if (CYCLE_WINDOW % len !== 0) return false
-                const key = (p: (typeof cycleParts)[number]) =>
-                  `${p.tool}\0${RepeatToolReminder.inputKey(p.state.input)}`
-                const pattern = cycleParts.slice(0, len).map(key)
-                return new Set(pattern).size > 1 && cycleParts.every((p, i) => key(p) === pattern[i % len])
-              })
-
-            if (!exactLoop && !cycleLoop) return
-
-            const cycleTools = cycleLoop
-              ? [...new Set(cycleParts.map((p) => p.tool))]
-              : [value.name]
+            const cycleTools = RepeatToolReminder.loopTools(
+              previousCalls(),
+              value.name,
+              RepeatToolReminder.inputKey(input),
+              (ids) => MessageV2.toolOutputKeys(ctx.sessionID, ids),
+            )
+            if (!cycleTools) return
 
             // 260828 cc ctx.assistantMessage.agent 来自**落库的 assistant 消息**，可能指向一个已经
             // 删掉或改名的角色 —— 别名表只接得住内建的老名字，用户自建的 md agent 删掉后没人接。
@@ -1188,9 +1067,6 @@ export const layer = Layer.effect(
           }
 
           case "tool-error": {
-            // readToolCall 的返回值这里用不上，但它在 part 已不存在时会清掉 ctx.toolcalls，
-            // 那个副作用要保留 —— 所以摘的是绑定不是调用
-            yield* readToolCall(value.id)
             yield* failToolCall(value.id, value.error ?? new Error(value.message))
             return
           }
@@ -1319,13 +1195,18 @@ export const layer = Layer.effect(
               })
               .pipe(Effect.ignore, Effect.forkIn(scope))
             if (!ctx.assistantMessage.summary) {
-              const budget = { cfg: yield* config.get(), model: ctx.model, outputTokenMax: flags.outputTokenMax }
-              if (isOverflow({ ...budget, tokens: usage.tokens })) {
+              const budget = assess({
+                cfg: yield* config.get(),
+                model: ctx.model,
+                outputTokenMax: flags.outputTokenMax,
+                tokens: usage.tokens,
+              })
+              if (budget?.level === "compact") {
                 // 保留命中阈值的单步，不能用 assistant 跨步累计的 total 还原。
                 ctx.compactionTrigger = {
                   source: "provider",
-                  limit: ceiling(budget),
-                  count: tokenCount(usage.tokens),
+                  limit: budget.limit,
+                  count: budget.count,
                   context: usage.tokens.context,
                 }
               }
@@ -1824,7 +1705,19 @@ export const layer = Layer.effect(
                     yield* onResponse
                   }
                   const handlingStartedAt = compactionTiming ? performance.now() : undefined
-                  yield* handleEvent(event)
+                  // Keep real tool names and arguments in the UI, receipts and
+                  // task lifecycle. Replay reconstructs the wire envelope.
+                  const forwarded = event.type === "tool-call" && event.name === "call_tool"
+                    ? ToolDiscovery.invocation(streamInput.tools?.call_tool, event.input)
+                    : undefined
+                  if (event.type === "tool-call" && forwarded) {
+                    yield* handleEvent({
+                      ...event,
+                      name: forwarded.name,
+                      input: forwarded.arguments,
+                      providerMetadata: { ...event.providerMetadata, viaCallTool: { name: forwarded.name } },
+                    })
+                  } else yield* handleEvent(event)
                   if (compactionTiming && handlingStartedAt !== undefined) {
                     compactionTiming.eventHandlingMs += performance.now() - handlingStartedAt
                   }

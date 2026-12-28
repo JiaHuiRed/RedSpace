@@ -83,6 +83,7 @@ import { RunCodeTool } from "./run-code"
 import { RunCodeSdk } from "./run-code-sdk"
 import { ToolJsonSchema } from "./json-schema"
 import { SessionQueryTool } from "./session-query"
+import { WorkspaceVisitTool } from "./workspace-visit"
 import { CompanionMemoryTool } from "./companion-memory"
 import { CompanionProfileTool } from "./companion-profile"
 import { Companion } from "@/companion/companion"
@@ -91,12 +92,9 @@ import { and, eq, sql } from "drizzle-orm"
 const log = Log.create({ service: "tool.registry" })
 
 const SearchToolsParameters = Schema.Struct({
-  query: Schema.String.annotate({ description: "Search keywords to find relevant tools" }),
-  enable: Schema.optional(
-    Schema.String.annotate({
-      description: "Exact id of a gated tool from a previous search to activate for this session",
-    }),
-  ),
+  query: Schema.optional(Schema.String.annotate({ description: "Name, purpose or parameter. Omit to list on-demand tools." })),
+  enable: Schema.optional(Schema.String.annotate({ description: "Exact ID. Returns parameters for call_tool." })),
+  offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))).annotate({ description: "Resume a long definition." }),
 })
 const SearchToolsWithSignature = Schema.Struct({
   ...SearchToolsParameters.fields,
@@ -114,20 +112,28 @@ const SearchToolsWithSignature = Schema.Struct({
 // 配置缺省时兜底，权限 deny 过滤先于本集合，激活不越权。
 // 261026 Red 激活按 sessionID 隔离，并从 search_tools 成功 part 懒恢复；决策见 docs/notes/implemented/feature/2026-10-26-search-tools-gated-activation.md。
 const GATED_TOOLS = new Set(["repo_clone", "lsp", "repo_overview", "ast_grep", "external-directory"])
-const COMPANION_TOOLS = new Set<string>([CompanionMemoryTool.id, CompanionProfileTool.id])
+// Tools used together arrive in one request. Role, permission and model
+// checks apply to each member independently.
+const HOME_GROUPS = [
+  ["task", "task_status"],
+  ["code_context", "code_symbol", "code_refs"],
+  ["todoread", "todowrite"],
+  ["git"],
+]
+const CODE_GROUPS = [["env"], ["session_query"], ["partner_history"]]
+const COMPANION_TOOLS = new Set<string>([CompanionMemoryTool.id, CompanionProfileTool.id, WorkspaceVisitTool.id])
 
 // 261026 Red 插件声明式 view 的序列化上限（字节）。超过就整块丢弃，客户端退回 output 文本。
 const PluginViewLimit = 8 * 1024
 
 const PartnerHistoryTool = Tool.build({
   id: "partner_history",
-  description: "Search local handoff history for this project or your own Code Soul. Optional local date YYYY-MM-DD. Historical evidence only.",
+  description: "Search earlier versions of this workspace’s RedSpace.md by text or local date YYYY-MM-DD.",
   parameters: Schema.Struct({
-    target: Schema.Literals(["project", "self"]),
     query: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
     date: Schema.optional(Schema.String),
   }),
-  execute: (params, ctx) => history(ctx, params.target, params).pipe(
+  execute: (params, ctx) => history(ctx, params).pipe(
     Effect.map((output) => ({ title: "Partner history", metadata: {}, output })),
     Effect.orDie,
   ),
@@ -143,7 +149,7 @@ function memoryTools(sessionID: SessionID | undefined) {
       .get(),
   )
   const chat = session?.mode === "chat" && !!session.companionID && !session.parentID
-  const partner = session?.mode === "code" && !session.parentID && !!PromptCaches.souls.get(sessionID)?.partner
+  const partner = session?.mode === "code" && !session.parentID && !!PromptCaches.souls.get(sessionID)?.partner?.file
   return (id: string) => id === "partner_history" ? partner : !COMPANION_TOOLS.has(id) || chat
 }
 
@@ -185,6 +191,7 @@ export interface Interface {
     mediaClips?: boolean
     agent: Agent.Info
     skillNames?: string
+    catalog?: McpCatalog
     sessionID?: SessionID
   }) => Effect.Effect<Tool.Def[]>
 }
@@ -239,6 +246,7 @@ export const layer = Layer.effect(
     const contextRestore = yield* ContextRestoreTool
     const sessionQuery = yield* SessionQueryTool
     const partnerHistory = yield* PartnerHistoryTool
+    const workspaceVisit = yield* WorkspaceVisitTool
     const companionMemory = yield* CompanionMemoryTool
     const companionProfile = yield* CompanionProfileTool
     const agent = yield* Agent.Service
@@ -422,16 +430,10 @@ export const layer = Layer.effect(
           context_restore: Tool.init(contextRestore),
           session_query: Tool.init(sessionQuery),
           partner_history: Tool.init(partnerHistory),
+          workspace_visit: Tool.init(workspaceVisit),
           companion_memory: Tool.init(companionMemory),
           companion_profile: Tool.init(companionProfile),
         })
-
-        // 260606 Red search helper extracted — avoid closure-capturing all()
-        // inside the gen just for the filter lambda
-        const searchToolsSearch = (query: string, all: Tool.Def[]) => {
-          const q = query.toLowerCase()
-          return all.filter((t) => t.id.toLowerCase().includes(q) || t.description.toLowerCase().includes(q))
-        }
 
         // 260606 Red define search_tools inline instead of separate file to avoid
         // circular import: search_tools needs to query all tools but registry.ts
@@ -440,55 +442,67 @@ export const layer = Layer.effect(
         const searchToolsDef: Tool.Def = {
           id: "search_tools",
           description:
-            "Discover tools including MCP by name, description or parameter. Use enable with an exact gated id to add it to the next request.",
+            'Find tools by query, or pass {"enable":"id"} for the exact schema. Use call_tool for loaded tools.',
           parameters: SearchToolsParameters,
-          execute: (params: { query: string; enable?: string }, ctx) =>
+          execute: (params: typeof SearchToolsParameters.Type, ctx) =>
             Effect.gen(function* () {
               const s = yield* InstanceState.get(state)
               const catalog = ctx.extra?.mcpCatalog instanceof McpCatalog ? ctx.extra.mcpCatalog : undefined
-              const allowed = memoryTools(ctx.sessionID)
-              const all = ([...s.builtin, ...s.custom] as Tool.Def[]).filter(
-                (tool) => allowed(tool.id) && (!catalog || catalog.allowed(tool.id)),
-              )
-              // 261026 Red gated 工具激活出口：只收 GATED_TOOLS 成员；权限/配置过滤仍发生在
-              // tools()，激活集合放行不了被 deny 的工具。输出有界（单行确认，不回显 schema）。
+              const eligible = catalog?.builtins
+              const allowed = eligible ? (id: string) => eligible.has(id) : memoryTools(ctx.sessionID)
+              const all = [...s.builtin, ...s.custom].filter((tool) => allowed(tool.id) && (!catalog || catalog.allowed(tool.id)))
+              const activation = s.activated.get(ctx.sessionID) ?? { loaded: false, tools: new Set<string>() }
+              const remember = (id: string) => {
+                activation.tools.add(id)
+                s.activated.set(ctx.sessionID, activation)
+              }
+              const deferred = catalog?.builtins ? catalog.deferred : GATED_TOOLS
+              const gated = (id: string) => deferred.has(id) && (!!catalog || !activation.tools.has(id))
               if (params.enable !== undefined) {
-                const activationResult = catalog?.activation(params.enable)
-                if (activationResult) return activationResult
+                const activationResult = catalog?.activation(params.enable, params.offset)
+                if (activationResult) {
+                  if (activationResult.metadata.activated) remember(params.enable)
+                  return activationResult
+                }
                 const target = all.find((tool) => tool.id === params.enable)
                 if (!target) {
                   return {
                     title: "Unknown tool",
                     metadata: { enable: params.enable, activated: false },
-                    output: `No tool named "${params.enable}" is registered. Available tools: ${all.map((tool) => tool.id).join(", ")}.`,
+                    output: `No tool named "${params.enable}" is available. Use query to find its exact ID.`,
                   }
                 }
-                if (!GATED_TOOLS.has(target.id)) {
+                if (!gated(target.id)) {
                   return {
                     title: "Not a gated tool",
                     metadata: { enable: params.enable, activated: false },
-                    output: `Tool "${target.id}" is not gated — it is already registered${target.description.length > 160 ? `: ${target.description.slice(0, 160)}...` : `: ${target.description}`}`,
+                    output: `${target.id} is already available (not gated).`,
                   }
                 }
-                const activation = s.activated.get(ctx.sessionID) ?? { loaded: false, tools: new Set<string>() }
-                activation.tools.add(target.id)
-                s.activated.set(ctx.sessionID, activation)
+                remember(target.id)
                 return {
                   title: `Activated ${target.id}`,
                   metadata: { enable: target.id, activated: true },
-                  output: `Tool "${target.id}" activated for this session. Its full schema joins your tool list on the next request.`,
+                  output: `Tool "${target.id}" activated for this session.`,
                 }
               }
-              const external = catalog?.search(params.query) ?? []
-              const matches = searchToolsSearch(params.query, all)
-              const lines = matches.map((t, i) => {
-                // gated 且未激活的才标注；已激活的下一请求就在表里，不必再标
-                const gated = GATED_TOOLS.has(t.id) && !s.activated.get(ctx.sessionID)?.tools.has(t.id)
-                const summary = t.description.length > 120 ? t.description.slice(0, 120) + "..." : t.description
-                return `${i + 1}. **${t.id}**: ${summary}${gated ? ' [gated — call again with {"enable": "' + t.id + '"} to activate]' : ""}`
+              const query = params.query?.trim() ?? ""
+              const external = catalog?.search(query) ?? []
+              const words = query.toLowerCase().split(/\s+/).slice(0, 8)
+              const matches = all.filter((t) => {
+                if (!query) return gated(t.id)
+                const text = (t.id + " " + t.description).toLowerCase()
+                if (words.every((w) => text.includes(w))) return true
+                const fields = Object.keys(ToolJsonSchema.fromTool(t).properties ?? {}).join(" ").toLowerCase()
+                return words.every((w) => text.includes(w) || fields.includes(w))
+              })
+              if (query) matches.sort((a, b) => Number(b.id === query) - Number(a.id === query))
+              const lines = matches.slice(0, 16).map((t) => {
+                const summary = t.description.replace(/\s+/g, " ").slice(0, 120)
+                return `${t.id}${gated(t.id) ? " [gated — enable by exact id]" : ""}: ${summary}`
               })
               return {
-                title: `Tools matching "${params.query}"`,
+                title: query ? `Tools matching "${query}"` : "On-demand tools",
                 metadata: {
                   count: matches.length + external.length,
                   total: all.length + (catalog?.size ?? 0),
@@ -497,12 +511,12 @@ export const layer = Layer.effect(
                 output:
                   lines.length + external.length > 0
                     ? [
-                        `Found ${matches.length + external.length} tool(s) matching "${params.query}":`,
+                        query ? `Found ${matches.length + external.length} tool(s) matching "${query}":` : "On-demand tools:",
                         "",
                         ...external,
                         ...lines,
                       ].join("\n")
-                    : `No tools found matching "${params.query}". Available tools: ${all.map((t) => t.id).join(", ")}.`,
+                    : query ? `No tools found matching "${query}".` : "All available tools are loaded.",
               }
             }).pipe(Effect.orDie),
         }
@@ -552,6 +566,7 @@ export const layer = Layer.effect(
             ...(nativeEnabled ? [tool.context_read, tool.context_search, tool.context_restore] : []),
             tool.session_query,
             tool.partner_history,
+            tool.workspace_visit,
             tool.companion_memory,
             tool.companion_profile,
             tool.image,
@@ -597,11 +612,11 @@ export const layer = Layer.effect(
         const pair = modelTiers(cfg.subagent_models, item.name)
         if (!pair) return role
         const guidance = item.name === "explore"
-          ? "Examples: light for finding references, tracing callers or gathering facts; strong for architecture analysis, complex diagnosis or in-depth review."
-          : "Prefer light for features, fixes and tests when the approach is clear, even across modules. Consider strong when the agent still needs to solve a hard problem, such as diagnosing a subtle race or resolving a design trade-off."
+          ? "Light for lookups and tracing. Strong for architecture analysis, diagnosis and review."
+          : "Prefer light for clear changes, even across modules. Consider strong for a hard problem like a race or design trade-off."
         return `${role} model_tier: light=${pair.light} (default), strong=${pair.strong}.\n  ${guidance}`
       }).join("\n")
-      return ["Available agent types and the tools they have access to:", description].join("\n")
+      return ["Available roles:", description].join("\n")
     })
 
     const tools: Interface["tools"] = Effect.fn("ToolRegistry.tools")(function* (input) {
@@ -635,7 +650,7 @@ export const layer = Layer.effect(
               .all(),
           )
           for (const row of rows) {
-            if (row.toolID && GATED_TOOLS.has(row.toolID)) activation.state.tools.add(row.toolID)
+            if (row.toolID) activation.state.tools.add(row.toolID)
           }
           activation.state.loaded = true
         }
@@ -661,7 +676,8 @@ export const layer = Layer.effect(
       // 的布尔表按 tool.id 直接定夺（agent 级 deny 仍然最高优先），猜测降级为无配置时的兜底。
       const modelTools = (yield* config.get()).provider?.[input.providerID]?.models?.[input.modelID]?.tools
 
-      const filtered = candidates.filter((tool) => {
+      const catalog = input.catalog
+      const eligible = candidates.filter((tool) => {
         if (deniedTools.has(tool.id)) return false
         if (tool.id === ImageTool.id && deniedTools.has(EditTool.id)) return false
 
@@ -681,9 +697,6 @@ export const layer = Layer.effect(
         const explicit = modelTools?.[tool.id]
         if (explicit !== undefined) return explicit
 
-        // 261026 Red 会话激活放行；配置 explicit 布尔仍最优先，权限 deny 已在此之前剔除。
-        if (GATED_TOOLS.has(tool.id) && !activation?.state.tools.has(tool.id)) return false
-
         if (tool.id === WebSearchTool.id) {
           return webSearchEnabled(input.providerID, { exa: flags.enableExa, parallel: flags.enableParallel })
         }
@@ -696,12 +709,29 @@ export const layer = Layer.effect(
         return true
       })
 
+      const enabled = activation?.state.tools
+      if (catalog) {
+        catalog.modelTools = modelTools
+        const ids = new Set(eligible.filter((t) => catalog.allowed(t.id)).map((t) => t.id))
+        catalog.builtins = ids
+        for (const id of enabled ?? []) catalog.activated.add(id)
+        if (ids.has("search_tools") && catalog.allowed("call_tool") && modelTools?.call_tool !== false && !ids.has("call_tool")) {
+          for (const group of [...(catalog.home ? HOME_GROUPS : CODE_GROUPS), ["snippet"]])
+            catalog.defer(group.filter((id) => ids.has(id)))
+          for (const id of GATED_TOOLS) if (ids.has(id)) catalog.defer([id])
+        }
+      }
+      const filtered = eligible.filter(({ id }) => {
+        if (catalog?.deferred.has(id)) return true
+        return !GATED_TOOLS.has(id) || modelTools?.[id] || enabled?.has(id)
+      })
+
       // 261017 Red PTC：SDK 声明只包含本次请求真正可见的工具（已过权限与模型过滤），
       // 模型因此不会看到调用不了的绑定。生成器按 id 排序，同一集合逐字节同前缀。
       const runCodeSdk = filtered.some((entry) => entry.id === RunCodeTool.id)
         ? RunCodeSdk.declaration(
             filtered
-              .filter((entry) => entry.id !== RunCodeTool.id)
+              .filter((entry) => entry.id !== RunCodeTool.id && !catalog?.deferred.has(entry.id))
               .map((entry) => ({
                 id: entry.id,
                 description: entry.description,
@@ -763,7 +793,7 @@ export const layer = Layer.effect(
               if (!args.signature) return entry.execute(args, ctx)
               const target =
                 args.enable === undefined
-                  ? result.find((tool) => tool.id === args.query && tool.id !== RunCodeTool.id)
+                  ? result.find((tool) => tool.id === args.query && tool.id !== RunCodeTool.id && !catalog?.deferred.has(tool.id))
                   : undefined
               return Effect.succeed({
                 title: "Program tool signature",

@@ -1,14 +1,12 @@
 import { createSignal, onCleanup, onMount, Show } from "solid-js"
+import type { QuoteTarget } from "./side-dock"
+import { guiV2Locale } from "./strings"
 import { Portal } from "solid-js/web"
 import { sideChatSelection } from "./side-chat-context"
 import { SIDE_TEXT_LIMIT, type SideChat } from "./side-chat-store"
 import { sideChatT as t } from "./side-chat.strings"
 
-export function SideChatEntry(props: {
-  store: SideChat
-  selection: (selection: Selection) => ReturnType<typeof sideChatSelection>
-}) {
-  const [popup, setPopup] = createSignal<{ text: string; left: number; top: number }>()
+export function SideChatEntry(props: { store: SideChat }) {
   const label = () =>
     [
       props.store.visible() ? t("collapse") : t("open"),
@@ -18,7 +16,53 @@ export function SideChatEntry(props: {
       .filter(Boolean)
       .join(" · ")
 
+  return (
+    <button
+      type="button"
+      class="reader-accessory-button"
+      data-action="side-chat"
+      data-v2-tooltip={label()}
+      aria-label={label()}
+      aria-expanded={props.store.visible()}
+      onClick={() => props.store.toggle()}
+    >
+      <svg
+        width="19"
+        height="19"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.65"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M14 14H8L3 18V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2Z" />
+        <path d="M8 17v1a1 1 0 0 0 1 1h7l5 3V10a2 2 0 0 0-2-2M6 7h7M6 10h4" />
+      </svg>
+      <Show when={props.store.running() || props.store.unread()}>
+        <span aria-hidden="true" data-unread={!!props.store.unread()}>
+          {props.store.unread() || props.store.running()}
+        </span>
+      </Show>
+    </button>
+  )
+}
+
+export function SideSelection(props: {
+  store?: SideChat
+  embedded?: boolean
+  ask: (text: string) => boolean
+  crossQuote?: QuoteTarget
+  selection: (selection: Selection) => ReturnType<typeof sideChatSelection>
+}) {
+  const [popup, setPopup] = createSignal<{ text: string; left: number; top: number }>()
   const clear = () => setPopup(undefined)
+  function transfer(action: (text: string) => boolean) {
+    const value = popup()
+    if (!value || !action(value.text)) return
+    window.getSelection()?.removeAllRanges()
+    clear()
+  }
   function update() {
     const selection = window.getSelection()
     if (!selection?.rangeCount || selection.isCollapsed) return clear()
@@ -63,59 +107,32 @@ export function SideChatEntry(props: {
     })
   })
   return (
-    <>
-      <button
-        type="button"
-        class="reader-accessory-button"
-        data-action="side-chat"
-        data-v2-tooltip={label()}
-        aria-label={label()}
-        aria-expanded={props.store.visible()}
-        onClick={() => props.store.toggle()}
-      >
-        <svg
-          width="19"
-          height="19"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.65"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M14 14H8L3 18V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2Z" />
-          <path d="M8 17v1a1 1 0 0 0 1 1h7l5 3V10a2 2 0 0 0-2-2M6 7h7M6 10h4" />
-        </svg>
-        <Show when={props.store.running() || props.store.unread()}>
-          <span aria-hidden="true" data-unread={!!props.store.unread()}>
-            {props.store.unread() || props.store.running()}
-          </span>
-        </Show>
-      </button>
-      <Show when={popup()}>
-        {(value) => (
-          <Portal>
-            <button
-              type="button"
-              data-action="side-chat-selection"
-              style={{ left: value().left + "px", top: value().top + "px" }}
-              disabled={value().text.length > SIDE_TEXT_LIMIT || !props.store.canCreate()}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                if (!props.store.open(value().text)) return
-                window.getSelection()?.removeAllRanges()
-                clear()
-              }}
-            >
-              {value().text.length > SIDE_TEXT_LIMIT
-                ? t("selectionTooLong")
-                : !props.store.canCreate()
-                  ? t("limit")
-                  : t("ask")}
-            </button>
-          </Portal>
-        )}
-      </Show>
-    </>
+    <Show when={popup()}>
+      {(value) => (
+        <Portal>
+          <div class="side-selection-actions" style={{ left: value().left + "px", top: value().top + "px" }}
+            onMouseDown={(event) => event.preventDefault()}>
+            <Show when={props.crossQuote}>
+              {(target) => (
+                <button type="button" data-action="selection-across" onClick={() => transfer(target().insert)}>
+                  {target().label}
+                </button>
+              )}
+            </Show>
+            <Show when={props.store}>
+              {(store) => (
+                <button type="button" data-action="side-chat-selection"
+                  disabled={value().text.length > SIDE_TEXT_LIMIT || !store().canCreate()}
+                  onClick={() => transfer(props.ask)}>
+                  {value().text.length > SIDE_TEXT_LIMIT ? t("selectionTooLong")
+                    : !store().canCreate() ? t("limit")
+                    : props.embedded ? (guiV2Locale === "zh" ? "临时讨论" : "Discuss") : t("ask")}
+                </button>
+              )}
+            </Show>
+          </div>
+        </Portal>
+      )}
+    </Show>
   )
 }

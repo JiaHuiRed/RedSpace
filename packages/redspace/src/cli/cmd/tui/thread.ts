@@ -160,7 +160,7 @@ export const TuiThreadCommand = cmd({
       })
       .option("partner", {
         type: "boolean",
-        describe: "enable workspace-local Code Souls and RedSpace.md for this project",
+        describe: "initialize RedSpace.md before opening the workspace",
         conflicts: ["companion", "continue", "session", "fork"],
       })
       .option("companion", {

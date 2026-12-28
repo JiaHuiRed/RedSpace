@@ -1,3 +1,1 @@
-Find files by glob (`**/*.js`, `src/**/*.ts`), newest first. Use `fuzzy: true` for approximate filenames (`acctsvc` → `AccountService.ts`), ranked by relevance.
-
-Use a directory as `path` and put the wildcard in `pattern`. For example, `{"path":"src","pattern":"**/*.ts"}` searches beneath src.
+Find files newest first. Use a directory as path and wildcards in pattern, e.g. {"path":"src","pattern":"**/*.ts"}. With fuzzy=true approximate names rank by relevance (acctsvc → AccountService.ts).

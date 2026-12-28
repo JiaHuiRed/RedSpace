@@ -224,9 +224,8 @@ export function overlayToolDefs(
     if (!def) continue
     // A pre-upgrade or different-model pin must neither hide nor advertise unsupported read ranges.
     if (name === "read" && readRanges(tool.inputSchema) !== readRanges(def.inputSchema)) continue
-    // run_code and skill describe the currently visible bindings. The skill
-    // catalog is pinned separately and may have a different permission scope.
-    if (name !== "run_code" && name !== "skill") tool.description = def.description
+    // Discovery, program bindings and skills reflect the current permission scope.
+    if (name !== "run_code" && name !== "skill" && name !== "search_tools") tool.description = def.description
     if (VOLATILE_TOOL_SCHEMAS.has(name)) continue
     tool.inputSchema = def.inputSchema
   }

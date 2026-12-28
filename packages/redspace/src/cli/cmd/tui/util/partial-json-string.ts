@@ -1,53 +1,6 @@
-// 261101 Red 从未完结束的工具参数 JSON 文本里容错抽取字符串字段——写长文档的渐进预览用。
-// 引擎把 tool-input-delta 按节流间隔累进 pending part 的 state.raw，那是一段随时可能
-// 截断的 JSON（尾部可能挂在 "\u00" 这种半个转义上），不能用 JSON.parse。这里做最好努力
-// 解析：key 找不到或值不是字符串开头返回 undefined；值中途截断按 partial 返回已收到部分。
 const ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", '"': '"', "\\": "\\", "/": "/" }
 
-export function extractPartialJsonString(
-  raw: string,
-  key: string,
-): { value: string; complete: boolean } | undefined {
-  const marker = `"${key}"`
-  const keyIdx = raw.indexOf(marker)
-  if (keyIdx < 0) return undefined
-  const colon = raw.indexOf(":", keyIdx + marker.length)
-  if (colon < 0) return undefined
-  let i = colon + 1
-  while (i < raw.length && /\s/.test(raw[i])) i++
-  if (raw[i] !== '"') return undefined
-  i++
-  let value = ""
-  while (i < raw.length) {
-    const ch = raw[i]
-    if (ch === "\\") {
-      const next = raw[i + 1]
-      if (next === undefined) break
-      if (next === "u") {
-        const hex = raw.slice(i + 2, i + 6)
-        if (!/^[0-9a-fA-F]{4}$/.test(hex)) break
-        value += String.fromCharCode(Number.parseInt(hex, 16))
-        i += 6
-        continue
-      }
-      const mapped = ESCAPES[next]
-      if (mapped === undefined) break
-      value += mapped
-      i += 2
-      continue
-    }
-    if (ch === '"') return { value, complete: true }
-    value += ch
-    i++
-  }
-  return { value, complete: false }
-}
-
-// 261108 Red 审计 RC-P2-08：上面的函数每次调用都从头扫整段 raw 并重建 value，
-// 写工具的预览每来一个 delta 就调一次 —— 1 MiB 文档累计 7.76 秒（后段单次 62ms）。
-// 这里给同一条流水的复用版本：只消费新增字符，value 只保留尾部窗口（预览只看最后
-// 8 行，几 KB 够用），总内存与单次成本都不再随累计长度恶化。
-// 前提是 raw 单调增长（引擎的 state.raw 就是累加）；一旦发现变短就整体重来。
+// 工具参数随 delta 累积。预览只解析新增部分，保留末尾窗口和完整行数。
 export class PartialJsonStringReader {
   private value = ""
   private lineCount = 0
@@ -76,8 +29,7 @@ export class PartialJsonStringReader {
   }
 
   read(raw: string): { value: string; complete: boolean } | undefined {
-    // 变短说明不是累积增长（换了一个 part 或引擎重置），状态作废重来。
-    // 这条要排在 done 短路之前，否则复用的 reader 会一直返回上一个值。
+    // 新的短输入也要重置已完成的预览。
     if (raw.length < this.lastRawLength) this.reset()
     this.lastRawLength = raw.length
     if (this.done) return { value: this.value, complete: true }
@@ -120,23 +72,17 @@ export class PartialJsonStringReader {
         this.at = raw.length
         return { value: this.value, complete: true }
       }
-      // 261108 Red 审计 RC-P2-09：普通字符按段消费。逐字符 push 在 4MiB 文档上是
-      // 400 万次字符串拼接（实测中位 1844ms）；用原生 indexOf 找下一个引号/反斜杠，
-      // 一次 slice 追加，成本从「字符数」降到「转义与引号数」。
+      // 连续的普通文本按段追加。
       const quote = raw.indexOf('"', this.at)
       const escape = raw.indexOf("\\", this.at)
       const end = quote < 0 ? (escape < 0 ? raw.length : escape) : escape < 0 ? quote : Math.min(quote, escape)
-      this.pushChunk(raw.slice(this.at, end))
+      this.push(raw.slice(this.at, end))
       this.at = end
     }
     return { value: this.value, complete: false }
   }
 
-  private push(ch: string) {
-    this.pushChunk(ch)
-  }
-
-  private pushChunk(chunk: string) {
+  private push(chunk: string) {
     this.value += chunk
     for (let i = chunk.indexOf("\n"); i >= 0; i = chunk.indexOf("\n", i + 1)) this.lineCount++
     // 超过两倍窗口才裁一次，均摊 O(1)；预览只要尾部，裁掉的前缀不再需要

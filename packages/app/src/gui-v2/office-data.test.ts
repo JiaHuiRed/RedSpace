@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test"
 import type { Session } from "@redcode-ai/sdk/v2/client"
 import { codeSoulRoster } from "./code-soul-roster"
-import { deskFor, officeDesks } from "./office-data"
+import { deskFor, officeDesks, workspaceDesk } from "./office-data"
 
-test("desks come from the Code roster; only registered Souls map sessions to desks", () => {
+test("legacy Code desks keep their bound sessions", () => {
   const souls = [
     { id: "other", name: "other", displayName: "空闲工程师" },
     { id: "new", name: "Editor", displayName: "  " },
@@ -27,4 +27,12 @@ test("desks come from the Code roster; only registered Souls map sessions to des
   expect(deskFor({ soul: "removed" } as Session, ids)).toBeNull()
   expect(deskFor({ soul: "chat-only", mode: "chat" } as Session, ids)).toBeNull()
   expect(deskFor({} as Session, ids)).toBeNull()
+})
+
+test("an initial workspace has its own desk alongside legacy sessions", () => {
+  const project = workspaceDesk("orchard-main", "orchard", "/main", "Orchard")
+  const roster = new Set(["fish"])
+  expect(deskFor({ mode: "code" } as Session, roster, project.id)).toBe(project.id)
+  expect(deskFor({ mode: "code", soul: "fish" } as Session, roster, project.id)).toBe("fish")
+  expect(deskFor({ mode: "chat" } as Session, roster, project.id)).toBeNull()
 })

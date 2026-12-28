@@ -5,6 +5,7 @@ import { Permission } from "@/permission"
 import type { Agent } from "@/agent/agent"
 import type { MessageV2 } from "../message-v2"
 import type { Provider } from "@/provider/provider"
+import { nativeTools } from "./tool-search"
 import { gptAtLeast } from "@/provider/gpt-version"
 import { ProviderTransform } from "@/provider/transform"
 import { SystemPrompt } from "../system"
@@ -208,7 +209,7 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
     beforePluginBytes: Buffer.byteLength(header),
     system,
     messages,
-    tools: Object.fromEntries(Object.entries(tools).toSorted(([a], [b]) => a.localeCompare(b))),
+    tools: input.auth?.type === "oauth" ? tools : nativeTools(tools, input.model, input.provider.options.baseURL),
     params,
     messageTransformOptions: options,
     headers: {

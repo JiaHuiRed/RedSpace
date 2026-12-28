@@ -62,7 +62,7 @@ test("both rail layouts offer one set of tools, with shortcuts above settings wh
   const rail = document.querySelector("#gui-v2-rail")!
   const tools = ["rail-terminal", "rail-browser", "rail-music", "rail-flight", "rail-background"]
   expect([...rail.querySelectorAll("button, a")].map((el) => el.getAttribute("data-action") ?? el.getAttribute("data-mode")))
-    .toEqual(["toggle-sidebar", "code", "chat", "rail-project", "rail-new", ...tools, "open-settings"])
+    .toEqual(["toggle-sidebar", "rail-home", "code", "chat", "rail-project", "rail-new", ...tools, "open-settings"])
   expect(rail.querySelector(".gui-v2-rail-quick-tools")?.getAttribute("aria-label")).toBeTruthy()
   expect(rail.querySelector('.gui-v2-rail-foot [data-action="open-settings"]')).not.toBeNull()
   expect(rail.querySelector(".gui-v2-scheme-strip")).toBeNull()

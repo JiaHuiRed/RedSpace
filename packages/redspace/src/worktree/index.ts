@@ -3,7 +3,7 @@ import { InstanceLayer } from "@/project/instance-layer"
 import { InstanceStore } from "@/project/instance-store"
 import type { InstanceContext } from "@/project/instance-context"
 import { Project } from "@/project/project"
-import { projectScaffold } from "@/project/scaffold"
+import { legacyScaffold, projectScaffold } from "@/project/scaffold"
 import { SessionStatus } from "@/session/status"
 import { Database } from "@/storage/db"
 import { eq } from "drizzle-orm"
@@ -37,8 +37,8 @@ const disposable = ["node_modules/", ".turbo/", ".vite/", "__pycache__/", "*.tsb
 )
 
 const templates = new Map<string, string>([
-  ...Object.entries(projectScaffold).map(([name, content]) => [`.redcode/${name}`, content] as const),
-  [".redspace/.gitignore", projectScaffold[".gitignore"]] as const,
+  ...Object.entries({ ...legacyScaffold, ...projectScaffold }).map(([name, content]) => [`.redcode/${name}`, content] as const),
+  ...Object.entries(projectScaffold).map(([name, content]) => [`.redspace/${name}`, content] as const),
 ])
 
 // 默认插件清单只有一个依赖。额外插件、脚本或其他自定义字段都应阻止回收。

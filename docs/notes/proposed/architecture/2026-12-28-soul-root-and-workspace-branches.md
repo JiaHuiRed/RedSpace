@@ -1,8 +1,10 @@
 # 主人格与工作区分支 · 主入口、连续记忆与按作用域召回
 
+> 2026-12-28 落地选择见[同行 V2](../../implemented/architecture/2026-12-28-workspace-partner-v2.md)。首页继承伙伴档案，工作区独立初生，巡视按需读取。下文记录曾讨论的继承方案。
+
 状态: proposed · 2026-12-28 · 范围: `packages/redspace` 会话归属、Soul 版本、记忆召回与主入口交互
 
-关联现行机制：[同行 V1.1](../../implemented/architecture/2026-12-25-workspace-partner-v1-1.md) · [V1.2 沉淀](../../implemented/architecture/2026-12-26-workspace-partner-v1-2.md) · [V1.3 共写](../../implemented/architecture/2026-12-26-workspace-partner-v1-3.md) · [V1.5 分界与按需召回](../../implemented/architecture/2026-12-26-workspace-partner-v1-5.md) · [Soul V2](../../implemented/architecture/2026-10-07-soul-system-v2.md) · [Chat 两种产品模式](../../implemented/architecture/2026-11-17-redspace-companion-chat.md) · [Chat Soul 归属](../../implemented/architecture/2026-11-20-companion-soulid-binding.md) · [记忆召回统一](../../implemented/architecture/2026-12-24-memory-recall-unification.md) · [Soul V3](2026-12-24-soul-v3.md)
+提案依据　[同行 V1.1](../../implemented/architecture/2026-12-25-workspace-partner-v1-1.md) · [V1.2 沉淀](../../implemented/architecture/2026-12-26-workspace-partner-v1-2.md) · [V1.3 共写](../../implemented/architecture/2026-12-26-workspace-partner-v1-3.md) · [V1.5 分界与按需召回](../../implemented/architecture/2026-12-26-workspace-partner-v1-5.md) · [Soul V2](../../implemented/architecture/2026-10-07-soul-system-v2.md) · [Chat 两种产品模式](../../implemented/architecture/2026-11-17-redspace-companion-chat.md) · [Chat Soul 归属](../../implemented/architecture/2026-11-20-companion-soulid-binding.md) · [记忆召回统一](../../implemented/architecture/2026-12-24-memory-recall-unification.md) · [Soul V3](2026-12-24-soul-v3.md)
 
 ## 问题
 

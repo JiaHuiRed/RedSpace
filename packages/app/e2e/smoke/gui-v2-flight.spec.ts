@@ -60,8 +60,8 @@ async function openRecorder(page: Page) {
   })
   const errors: string[] = []
   page.on("pageerror", (error) => errors.push(String(error)))
-  await page.goto("/v2.html")
-  // 等首页目标加载完再点，与真实使用一致；此刻 scope 已经稳定。
+  await page.goto("/v2.html#code")
+  // 等工作台的目标项目加载完再打开记录，保证查询范围稳定。
   await expect(page.locator("[data-home-project]")).toBeVisible()
   await expect(page.locator("[data-home-project]")).toContainText(fixture.project.name)
   const flight = page.locator('[data-action="rail-flight"]')

@@ -7,6 +7,7 @@ if (!root || (mode !== "create" && mode !== "read")) throw new Error("expected c
 if (process.env.REDCODE_DB !== path.join(root, "sessions.db") || process.env.REDCODE_TEST_HOME !== path.join(root, "home"))
   throw new Error("restart fixture requires an isolated database and home")
 
+const { legacySession } = await import("./legacy-session")
 const { Session } = await import("../../src/session/session")
 const { Soul } = await import("../../src/soul")
 const { sessionSoul } = await import("../../src/session/soul")
@@ -44,7 +45,7 @@ try {
           const sessions = yield* Session.Service
           const souls = yield* Soul.Service
           if (mode === "create") {
-            const session = yield* sessions.create({ soul: "restart-persona" })
+            const session = yield* legacySession("restart-persona")
             // 创建进程不读 prompt：冻结必须发生在创建时，而非首次请求时。
             return { id: session.id, pid: process.pid }
           }
@@ -57,7 +58,7 @@ try {
           const fork = yield* sessions.fork({ sessionID: original.id })
           const child = yield* sessions.create({ parentID: original.id })
           const current = original.soul ? yield* souls.get(original.soul) : undefined
-          const newSession = current ? yield* sessions.create({ soul: current.id }) : undefined
+          const newSession = current ? yield* legacySession(current.id) : undefined
           return {
             pid: process.pid,
             original: yield* read(original),

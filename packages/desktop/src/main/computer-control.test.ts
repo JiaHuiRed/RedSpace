@@ -38,7 +38,7 @@ function fixture() {
 }
 
 describe("private computer control", () => {
-  test("setup targets the current Code tab, not arbitrary sessions or tools", () => {
+  test("setup follows the visible main session in the workbench and at home", () => {
     const url = "oc://renderer/v2.html#code/project/ses_a"
     expect(localComputerPage(url)).toBe(true)
     expect(localComputerPage("https://remote.example.org/v2.html#code/project/ses_a")).toBe(false)
@@ -52,9 +52,13 @@ describe("private computer control", () => {
     expect(validComputerCommand({ type: "guide-show", sessionID, candidate: "nope" }, url)).toBe(false)
     expect(validComputerCommand({ type: "guide-clear", sessionID }, url.replace("ses_a", "ses_b"))).toBe(true)
     expect(validComputerCommand({ type: "preview", sessionID }, url.replace("ses_a", "ses_b"))).toBe(false)
-    expect(validComputerCommand({ type: "preview", sessionID }, url.replace("#code", "#chat"))).toBe(false)
+    for (const mode of ["chat", "home"]) {
+      const current = url.replace("#code", `#${mode}`)
+      expect(validComputerCommand({ type: "preview", sessionID }, current)).toBe(true)
+      expect(validComputerCommand(apps, current.replace("ses_a", "ses_b"))).toBe(false)
+    }
     expect(validComputerCommand(apps, url.replace("ses_a", "ses_b"))).toBe(false)
-    expect(validComputerCommand(apps, url.replace("#code", "#chat"))).toBe(false)
+    expect(validComputerCommand(apps, "oc://renderer/v2.html#home")).toBe(false)
     expect(validComputerCommand({ type: "pause", sessionID }, url.replace("#code", "#chat"))).toBe(true)
     expect(validComputerCommand({ type: "start", sessionID, mode: "redmind", windowID: "" }, url)).toBe(false)
     expect(validComputerCommand({ type: "click", sessionID } as never, url)).toBe(false)

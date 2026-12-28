@@ -9,10 +9,10 @@ const Categories = Schema.Literals(["all", "platform", "paths", "memory", "cpu"]
 export const Parameters = Schema.Struct({
   category: Schema.optional(Categories).annotate({
     description:
-      "Category of env info: all (default, full dump), platform (OS/version/arch), paths (PATH/HOME etc), memory (RAM), cpu (cores/model)",
+      "Default all. Paths includes PATH and HOME.",
   }),
   vars: Schema.optional(Schema.Array(Schema.String)).annotate({
-    description: "Specific env var names to inspect (e.g. ['PATH', 'HOME', 'SHELL']). Overrides category.",
+    description: "Variable names. Overrides category.",
   }),
 })
 

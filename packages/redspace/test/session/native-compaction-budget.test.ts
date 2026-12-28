@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import { NativeCompaction } from "../../src/config/native-compaction"
-import { ceiling, isOverflow, level, usable } from "../../src/session/overflow"
+import { assess, isOverflow, level, usable } from "../../src/session/overflow"
 import type { Config } from "../../src/config/config"
 import type { MessageV2 } from "../../src/session/message-v2"
 import type { Provider } from "../../src/provider/provider"
@@ -28,15 +28,10 @@ const nativeCfg = (native: unknown, extra?: Record<string, unknown>) =>
 const decode = (value: unknown) => Schema.decodeUnknownSync(NativeCompaction.Info)(value)
 
 // 261010 Red native compaction 预算：默认全关（enabled false）保证不动现有压缩路径；
-// 打开后 overflow 的 ceiling/isOverflow/level 改看 resolve 出的 trigger（已按模型
+// 打开后 overflow 的 assess/isOverflow/level 改看 resolve 出的 trigger（已按模型
 // usable 夹过）。数字全部写死期望值，不镜像实现里的常量。
 
 describe("NativeCompaction.resolve 默认值", () => {
-  test("enabled 缺省 false —— 不打开就不碰 legacy 压缩路径", () => {
-    expect(NativeCompaction.resolve(undefined).enabled).toBe(false)
-    expect(NativeCompaction.resolve({}).enabled).toBe(false)
-  })
-
   test("完整默认预算", () => {
     expect(NativeCompaction.resolve(undefined)).toEqual({
       enabled: false,
@@ -212,35 +207,23 @@ describe("overflow native 触发点", () => {
   // context 为 0 = 窗口未知，usable() 返回 0
   const unknownWindow = model(0, 0)
 
-  test("默认关闭时行为不变（legacy 路径）", () => {
-    const cfg = {} as Config.Info
-    expect(ceiling({ cfg, model: big })).toBe(usable({ cfg, model: big }))
-    expect(isOverflow({ cfg, tokens: tokens(872_000), model: big })).toBe(true)
-    expect(isOverflow({ cfg, tokens: tokens(871_999), model: big })).toBe(false)
-  })
-
-  test("native 打开后 ceiling/isOverflow 看 native trigger", () => {
-    const cfg = nativeCfg({ enabled: true })
-    expect(ceiling({ cfg, model: big })).toBe(250_000)
-    expect(isOverflow({ cfg, tokens: tokens(250_000), model: big })).toBe(true)
-    expect(isOverflow({ cfg, tokens: tokens(249_999), model: big })).toBe(false)
-  })
-
-  test("小模型：trigger 夹到 usable，仍然能触发", () => {
-    const cfg = nativeCfg({ enabled: true })
-    expect(ceiling({ cfg, model: small })).toBe(84_000)
-    expect(isOverflow({ cfg, tokens: tokens(84_000), model: small })).toBe(true)
-    expect(isOverflow({ cfg, tokens: tokens(83_999), model: small })).toBe(false)
-  })
-
-  test("窗口未知时 trigger 保持 250k（legacy 路径在这种情况下不触发）", () => {
-    const cfg = nativeCfg({ enabled: true })
-    expect(ceiling({ cfg, model: unknownWindow })).toBe(250_000)
-    expect(isOverflow({ cfg, tokens: tokens(250_000), model: unknownWindow })).toBe(true)
-    expect(isOverflow({ cfg, tokens: tokens(249_999), model: unknownWindow })).toBe(false)
-    const legacy = {} as Config.Info
-    expect(isOverflow({ cfg: legacy, tokens: tokens(999_999), model: unknownWindow })).toBe(false)
-  })
+  for (const [name, cfg, window, threshold] of [
+    ["按可用窗口计算", {}, big, usable({ cfg: {}, model: big })],
+    ["小窗口限制 native 触发点", nativeCfg({ enabled: true }), small, 84_000],
+    ["窗口未知时保留 native 触发点", nativeCfg({ enabled: true }), unknownWindow, 250_000],
+    ["native 优先于旧配置", nativeCfg({ enabled: true }, { threshold: 400_000 }), big, 250_000],
+    ["关闭 native 时使用旧配置", { compaction: { threshold: 400_000 } }, big, 400_000],
+  ] as const) {
+    test(name, () => {
+      const input = { cfg, model: window }
+      expect(isOverflow({ ...input, tokens: tokens(threshold - 1) })).toBe(false)
+      expect(assess({ ...input, tokens: tokens(threshold) })).toEqual({
+        level: "compact",
+        count: threshold,
+        limit: threshold,
+      })
+    })
+  }
 
   test("native 默认在 200k/225k/250k 分档，只有 250k 触发压缩", () => {
     const cfg = nativeCfg({ enabled: true })
@@ -272,18 +255,5 @@ describe("overflow native 触发点", () => {
     const cfg = nativeCfg({ enabled: true }, { auto: false })
     expect(isOverflow({ cfg, tokens: tokens(999_999), model: big })).toBe(false)
     expect(level({ cfg, tokens: tokens(999_999), model: big })).toBe("ok")
-  })
-
-  test("native 打开时 legacy threshold 不参与", () => {
-    const cfg = nativeCfg({ enabled: true }, { threshold: 400_000 })
-    expect(ceiling({ cfg, model: big })).toBe(250_000)
-    expect(isOverflow({ cfg, tokens: tokens(300_000), model: big })).toBe(true)
-  })
-
-  test("legacy threshold 在 native 关闭时照旧生效", () => {
-    const cfg = { compaction: { threshold: 400_000 } } as Config.Info
-    expect(ceiling({ cfg, model: big })).toBe(400_000)
-    expect(isOverflow({ cfg, tokens: tokens(400_000), model: big })).toBe(true)
-    expect(isOverflow({ cfg, tokens: tokens(399_999), model: big })).toBe(false)
   })
 })

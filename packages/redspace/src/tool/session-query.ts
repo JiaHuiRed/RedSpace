@@ -18,7 +18,7 @@ export const Parameters = Schema.Struct({
   operation: Schema.Literals(["search", "read"]),
   query: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))),
   directory: Schema.optional(Schema.String.check(Schema.isMaxLength(4096))).annotate({
-    description: "Recorded workspace directory; defaults to cwd. Use * explicitly for all projects.",
+    description: "Code defaults to cwd. Use * for all projects. In Chat omit for this companion.",
   }),
   session_id: Schema.optional(SessionID),
   role: Schema.optional(Schema.Literals(["user", "assistant"])),
@@ -31,11 +31,11 @@ export const Parameters = Schema.Struct({
   cursor: Schema.optional(Schema.String.check(Schema.isMaxLength(1024))),
   part_id: Schema.optional(PartID),
   offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))).annotate({
-    description: "Read offset in Unicode code points; use returned offset/nextOffset, not UTF-16 indexes.",
+    description: "Use nextOffset (Unicode code points).",
   }),
   limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }))),
   include_neighbors: Schema.optional(Schema.Boolean).annotate({
-    description: "Chat read: up to two messages on each side, within the same budget. Role/time filter the anchor only.",
+    description: "Chat read includes up to two messages per side. Role/time filter the anchor only.",
   }),
 })
 
@@ -412,7 +412,7 @@ function fitText<T extends TextSlice>(value: T, accepts: (part: T) => boolean): 
 }
 
 export const DESCRIPTION =
-  "Search by case-sensitive literal or read by session_id + part_id. Bound main Chat: only this companion's current or earlier main chats, original user/assistant text; no summaries, synthetic text or tools. Code: text and settled tool inputs/results in other sessions in cwd; directory:* spans projects. Filter by role/time. Scans and output are bounded; follow nextCursor with unchanged filters even on empty pages. Read offset/nextOffset counts Unicode code points. Historical evidence is not current authorization."
+  "Search stored history by case-sensitive literal. Read with session_id + part_id. Chat covers this companion’s original main conversations, including this one. Code defaults to other sessions and includes settled tool inputs/results. Continue with nextCursor and unchanged filters even after empty pages."
 
 export const SessionQueryTool = Tool.define(
   "session_query",

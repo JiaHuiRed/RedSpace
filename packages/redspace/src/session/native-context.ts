@@ -211,18 +211,6 @@ export function planAutomatic(
   return { segment: messages.slice(bestStart, bestEnd + 1), released: bestReleased, required }
 }
 
-export function selectAutomatic(
-  messages: MessageV2.WithParts[],
-  targetTokens: number,
-  summaryMaxTokens: number,
-  measure: (message: MessageV2.WithParts) => number,
-  retained: (message: MessageV2.WithParts) => number = () => 0,
-  currentTokens = 0,
-  startFloor = 0,
-): MessageV2.WithParts[] {
-  return planAutomatic(messages, targetTokens, summaryMaxTokens, measure, retained, currentTokens, startFloor).segment
-}
-
 export function removeArtifacts(messages: MessageV2.WithParts[]) {
   const markers = new Set(messages.filter((message) =>
     message.parts.some((part) => part.type === "compaction" && part.native === true),

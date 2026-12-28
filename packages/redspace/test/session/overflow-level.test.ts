@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { isOverflow, level, usable } from "../../src/session/overflow"
+import { assess, isOverflow, level, usable } from "../../src/session/overflow"
 import { maxOutputTokens, OUTPUT_TOKEN_CAP, OUTPUT_TOKEN_MAX } from "../../src/provider/transform"
 import type { Config } from "../../src/config/config"
 import type { Provider } from "../../src/provider/provider"
@@ -64,14 +64,19 @@ describe("overflow.level 分级", () => {
 })
 
 describe("overflow.level 退化情形", () => {
-  test("context 为 0（自定义 provider 无声明）不崩、判为 ok", () => {
+  test("窗口未知时使用配置上限，未设上限时跳过压缩", () => {
     const m = model(0, 0)
     expect(level({ cfg, tokens: tokens(999_999), model: m })).toBe("ok")
+    const capped = { compaction: { threshold: 400_000 } }
+    expect(level({ cfg: capped, tokens: tokens(399_999), model: m })).toBe("prune")
+    expect(assess({ cfg: capped, tokens: tokens(400_001), model: m })).toEqual({
+      level: "compact", limit: 400_000, count: 400_001,
+    })
   })
 
-  test("模型缺少 api 字段也不抛 —— maxOutputTokens 的空值保护", () => {
-    const bare = { id: "mimo-test", limit: { context: 100_000, output: 8_000 } } as unknown as Provider.Model
-    expect(() => level({ cfg, tokens: tokens(10), model: bare })).not.toThrow()
+  test("已知窗口被预留量耗尽时立即触发压缩", () => {
+    const m = model(100_000, 32_000, 10_000)
+    expect(level({ cfg, tokens: tokens(1), model: m })).toBe("compact")
   })
 })
 
@@ -102,10 +107,8 @@ describe("maxOutputTokens 按目录推导", () => {
     expect(maxOutputTokens(model(200_000, 0))).toBe(OUTPUT_TOKEN_MAX)
   })
 
-  test("退役的两条特例，推导值都不低于它们原来给的", () => {
-    // deepseek-v4-flash 原特例 50_000、mimo-v2.5 原特例 100_000
-    expect(maxOutputTokens(model(1_048_560, 65_536))).toBeGreaterThanOrEqual(50_000)
-    expect(maxOutputTokens(model(1_048_576, 131_072))).toBeGreaterThanOrEqual(100_000)
+  test("MiMo 的输出预算按模型目录和统一上限计算", () => {
+    expect(maxOutputTokens(model(1_048_576, 131_072))).toBe(OUTPUT_TOKEN_CAP)
   })
 
   test("提高输出上限不会缩小 step 的 usable（limit.input 分支对其免疫）", () => {

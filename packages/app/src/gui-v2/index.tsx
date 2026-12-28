@@ -1,3 +1,4 @@
+import { createSideDock, SideBadge, SideDock, SideDockPanel } from "./side-dock"
 import { ReaderActions, createReaderActions } from "./reader-actions"
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import { responseStatus } from "./session-error"
@@ -68,7 +69,8 @@ import { createWorkspaceHistory } from "./workspace-history"
 import { desktopV1Store, importV1Drafts, webV1Store } from "./v1-draft-import"
 import { CompanionHome } from "./companion-home"
 import { SidecarNotice, type DesktopLifecycle } from "./desktop-lifecycle"
-import { soulRoster } from "./soul-roster"
+import { CompanionAvatar } from "./companion-actions"
+import { DailyConversation, homeCompanion } from "./daily-conversation"
 import {
   WorkspaceSessions,
   isNewSessionRoute,
@@ -460,13 +462,17 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     setOfficeOpen(false)
     officeTrigger?.focus()
   }
-  // 显式 deep link（带 owner）优先于任何本地记忆；只有模式名或空哈希都只是首页，
-  // 此时保持 Code 默认，并给一个可选的「继续上次」入口，不自动跳转。
+  // Keep deep links and the Code project picker. Bare launches go home.
   const entry = workspaceLink(location.hash)
   const initial = entry.location
   const bootPlace = entry.explicit ? storedPlace(initial.mode, initial.ownerID, initial.sessionID) : undefined
   if (bootPlace) writeLastPlace(props.serverKey, bootPlace)
   const [route, setRoute] = createSignal(initial)
+  const homeRoute = () => !location.hash || location.hash === "#home" || location.hash.startsWith("#home/")
+  const [atHome, setAtHome] = createSignal(homeRoute())
+  const [dailyID, setDailyID] = createSignal<string>()
+  const [otherCatalog, setOtherCatalog] = createSignal<WorkspaceEntry[]>([])
+  const activeID = () => atHome() ? dailyID() : route().sessionID
   let stopMobileApproval = props.mobileGateway?.stopMobileGatewayApproval
   createEffect(() => {
     const next = props.mobileGateway?.stopMobileGatewayApproval
@@ -563,7 +569,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   // 每个作用域一份；不跨 server 复用，也不写进浏览器存储。
   const catalogs = new Map<string, WorkspaceEntry[]>()
   const catalogKey = (target: ProductMode) => `${props.serverKey}\n${target}`
-  const [railOpen, setRailOpen] = createSignal(false)
+  const [railOpen, setRailOpen] = createSignal(atHome() && window.matchMedia("(min-width: 1080px)").matches)
   const [railInspector, setRailInspector] = createSignal<RailInspector>()
   // 文件树不是常驻栏：侧栏一个按钮快捷展开，与面板自己的开关共用这份状态。
   const [projectOpen, setProjectOpen] = createSignal(false)
@@ -572,8 +578,12 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const clipboard = createMemo(on(() => props.serverKey, (scope) => createIslandClipboard({
     scope,
     source(element) {
+      if (!client() || element?.closest("#daily-dock")) return
       const current = route()
-      if (!current.ownerID || !client()) return
+      const person = daily()
+      if (!current.ownerID && !person) return
+      const id = activeID()
+      const sessionID = id && !isNewSessionRoute(id) ? id : undefined
       const file = element?.closest<HTMLElement>("[data-clipboard-file]")
       const row = element?.closest('[data-component="session-reader"]')
         ? element.closest<HTMLElement>('[data-slot="row"][data-row-id], [data-message-id]') : undefined
@@ -584,11 +594,11 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       const revision = file?.dataset.clipboardSource
       const preview = code !== undefined && code !== null ? (revision === "file" ? code : code.slice(1)) : undefined
       return {
-        href: location.hash,
-        title: owner()?.title ?? "RedSpace",
+        href: person && sessionID ? workspaceHref("chat", person.id, sessionID) : location.hash,
+        title: person?.title ?? owner()?.title ?? "RedSpace",
         directory: readerDirectory() ?? projectDirectory(),
         workspace: readerWorkspace(),
-        sessionID: current.sessionID && !isNewSessionRoute(current.sessionID) ? current.sessionID : undefined,
+        sessionID,
         messageID: row?.dataset.rowId ?? row?.dataset.messageId,
         path: file?.dataset.clipboardFile,
         ...(line && Number(line) > 0 ? { line: Number(line) } : {}),
@@ -600,11 +610,11 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   })))
   createEffect(() => {
     const source = clipboard().state.sourceTarget
-    if (!source?.path || (source.revision && source.revision !== "file") || source.href !== workspaceHref(route().mode, ...[route().ownerID, route().sessionID].filter((id): id is string => !!id))) return
+    if (!source?.path || (source.revision && source.revision !== "file") || source.href !== workspaceHref(route().mode, ...[daily()?.id ?? route().ownerID, activeID()].filter((id): id is string => !!id))) return
     if (source.workspace !== readerWorkspace()) return
     if (source.directory && pathKey(source.directory) !== pathKey(projectDirectory() ?? "")) return
     const line = source.line ?? 1
-    setFileFocus({ sessionID: route().sessionID ?? "", workspace: readerWorkspace(), note: {
+    setFileFocus({ sessionID: activeID() ?? "", workspace: readerWorkspace(), note: {
       id: source.token, path: source.path, source: "file", side: source.side ?? "additions", start: line, end: line, preview: source.preview ?? "", comment: "",
     } })
     setProjectOpen(true)
@@ -617,7 +627,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       return () => setFileDraft((current) => current === record ? undefined : current)
     },
     locate(sessionID: string, note: ReviewComment) {
-      if (sessionID !== route().sessionID) return
+      if (sessionID !== activeID()) return
       setFileFocus({ sessionID, workspace: readerWorkspace(), note: { ...note } })
       setProjectOpen(true)
     },
@@ -644,7 +654,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const [terminalVisible, setTerminalVisible] = createSignal(false)
   let terminalReturnTo: HTMLElement | undefined
   function toggleTerminal() {
-    if (mode() !== "code") return false
     const active = document.activeElement
     if (terminalVisible()) {
       const restore = active?.closest('[data-slot="terminal"]') && terminalReturnTo?.isConnected
@@ -659,7 +668,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         ? homeTarget()?.directory
         : route().sessionID
           ? readerDirectory()
-          : owner()?.directory
+          : owner()?.directory ?? dailyOwner()?.directory
       if (!sdk || !directory || directory === "/") return false
       setTerminal({ client: sdk, directory, serverUrl: props.serverUrl })
     }
@@ -667,14 +676,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     preserveReader(() => setTerminalVisible(true))
     return true
   }
-  const webQaTarget = createMemo(() => {
-    const current = route()
-    const directory = readerDirectory()
-    if (!directory || current.mode !== "code" || !current.sessionID || isNewSessionRoute(current.sessionID)) return
-    return { directory, sessionID: current.sessionID }
-  })
   const inspectorScope = createMemo(() =>
-    JSON.stringify([props.serverKey, mode(), route().ownerID, route().sessionID, readerWorkspace(), readerDirectory(), homeTarget()?.ownerID, homeTarget()?.directory]),
+    JSON.stringify([props.serverKey, mode(), route().ownerID, activeID(), readerWorkspace(), readerDirectory(), homeTarget()?.ownerID, homeTarget()?.directory]),
   )
   const resizeRail = (expanded: boolean) => {
     if (expanded === railOpen()) return
@@ -689,12 +692,28 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   let active: { controller: AbortController } | undefined
   let disposed = false
 
-  const title = createMemo(() => t(mode() === "code" ? "mode.code" : "mode.chat"))
+  const title = createMemo(() => atHome() ? t("nav.home") : t(mode() === "code" ? "catalog.workbench" : "catalog.people"))
   const subtitle = createMemo(() => t(mode() === "code" ? "subtitle.code" : "subtitle.chat"))
   const empty = createMemo(() => t(mode() === "code" ? "empty.code" : "empty.chat"))
   const items = createMemo(() => {
     const current = list()
     return "items" in current ? current.items : []
+  })
+  const projects = () => mode() === "code" ? items() : otherCatalog()
+  const dailyOwner = createMemo(
+    () => homeCompanion(mode() === "chat" ? items() : otherCatalog()),
+    undefined,
+    { equals: (a, b) => a?.id === b?.id && a?.directory === b?.directory && a?.title === b?.title },
+  )
+  const daily = () => atHome() ? dailyOwner() : undefined
+  // Desktop binds window grants to the session visible in the renderer URL.
+  // Use replaceState so opening today's segment does not add a navigation step.
+  createEffect(() => {
+    const person = daily()
+    const id = dailyID()
+    if (!computer || !person || !homeRoute()) return
+    const hash = id && !isNewSessionRoute(id) ? `#home/${encodeURIComponent(person.id)}/${id}` : "#home"
+    if (location.hash !== hash) history.replaceState(history.state, "", hash)
   })
   // 列表里有可显示的内容（可能是正在刷新或刷新失败的旧快照）。
   const loaded = () => "items" in list()
@@ -720,7 +739,12 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const projectDirectory = () => mode() === "code"
     ? (codeHome() ? homeTarget()?.directory : route().sessionID && !isNewSessionRoute(route().sessionID)
       ? readerDirectory() : readerDirectory() ?? draftDirectory() ?? owner()?.directory)
-    : undefined
+    : daily()?.directory ?? readerDirectory() ?? owner()?.directory
+  const webQaTarget = createMemo(() => {
+    const sessionID = activeID()
+    const directory = daily()?.directory ?? readerDirectory()
+    if (directory && sessionID && !isNewSessionRoute(sessionID)) return { directory, sessionID }
+  })
   function toggleProject() {
     if (!projectDirectory() || !client()) return
     const next = !projectOpen()
@@ -771,6 +795,16 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     if (folderHandle() && !draftDirectory()) return
     return items().find((item) => item.id === route().ownerID)
   })
+  const dock = createSideDock(() => mode() === "code" ? dailyOwner()?.title : undefined, preserveReader, () => {
+    if (mode() !== "code") return
+    const project = codeHome() ? homeSelection()?.project ?? owner() : owner()
+    if (!project) return
+    const tab = activeTab()
+    const directory = projectDirectory() ?? project.directory
+    const workspace = tab?.workspace ?? (project.id === "global" && directory.split(/[\\/]+/).filter(Boolean).at(-1) || project.title)
+    if (currentTab()) return { workspace, sessionID: route().sessionID, title: tab?.title }
+    return { workspace, directory }
+  })
   const railClient = () => {
     if (!loaded() || (route().ownerID && !owner())) return
     // 项目列表可能先于懒加载的首页就绪。等首页选定项目和工作树后再让设置操作该实例。
@@ -791,7 +825,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const resumeTarget = createMemo(() => {
     const place = resume()
     if (!place || route().ownerID) return
-    if (place.mode !== mode()) return { place, title: t(place.mode === "code" ? "mode.code" : "mode.chat") }
+    if (place.mode !== mode()) return { place, title: otherCatalog().find((item) => item.id === place.ownerID)?.title ??
+      t(place.mode === "code" ? "mode.code" : "mode.chat") }
     // 刷新中的旧快照还不能判定 owner 已删除：有它就先显示，等权威列表回来再定去留。
     const item = items().find((candidate) => candidate.id === place.ownerID)
     if (!item && status() !== "ready" && status() !== "stale") return
@@ -954,7 +989,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     if (sdk) return createEventSource(sdk, () => props.networkGeneration)
   })
   const currentReader = () => {
-    const id = route().sessionID
+    const id = activeID()
     return isNewSessionRoute(id) ? undefined : id
   }
   const pet = props.desktopPet && createWorkspacePet(props.desktopPet, eventSource, currentReader)
@@ -1008,9 +1043,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   )
   const islandScope = createMemo(() => {
     const source = client()
-    const project = codeHome()
+    const project = daily() ?? (codeHome()
       ? owner() ?? homeSelection()?.project
-      : (owner() ?? (mode() === "chat" && !route().ownerID ? items()[0] : undefined))
+      : (owner() ?? (mode() === "chat" && !route().ownerID ? items()[0] : undefined)))
     if (!source || !project) return
     const selected =
       mode() === "chat"
@@ -1043,6 +1078,14 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     setList(cached ? { status: "refreshing", items: cached } : { status: "loading" })
     if (!client) return
 
+    const other = target === "code" ? "chat" : "code"
+    setOtherCatalog(catalogs.get(catalogKey(other)) ?? [])
+    const secondary = other === "code" ? loadWorkspaceCatalog : loadCompanions
+    if (!catalogs.has(catalogKey(other))) void secondary(client, run.controller.signal).then((entries) => {
+      if (!owns(target, run)) return
+      catalogs.set(catalogKey(other), entries)
+      setOtherCatalog(entries)
+    }).catch(() => {})
     const request =
       target === "code"
         ? loadWorkspaceCatalog(client, run.controller.signal)
@@ -1070,19 +1113,14 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     const next = [...items().filter((item) => item.id !== profile.id), companionEntry(profile)]
     catalogs.set(catalogKey("chat"), next)
     setList({ status: "ready", items: next })
-    location.hash = workspaceHref("chat", profile.id)
+    location.hash = homeCompanion(next)?.id === profile.id ? "#home" : workspaceHref("chat", profile.id)
   }
 
   function accept(client: OpencodeClient) {
     if (disposed) return
     setConnection({ status: "ready", client })
     startLoad(client)
-    // Code home will need both even while the project catalog is still loading.
-    // Do not wait for them here: the shell and existing roster/picker own fallback and retry.
-    if (mode() === "code" && !route().sessionID) {
-      void preloadSessionReader().catch(() => undefined)
-      void soulRoster(client).souls.read().catch(() => undefined)
-    }
+    if (!route().sessionID) void preloadSessionReader().catch(() => undefined)
   }
 
   function connect() {
@@ -1122,6 +1160,11 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       !isNewSessionRoute(next.sessionID)
     batch(() => {
       setRoute(next)
+      setAtHome(homeRoute())
+      if (!homeRoute()) setDailyID(undefined)
+      // 路由和目录一起切换，避免把项目 ID 交给伙伴列表。
+      if (changed) startLoad(client())
+      if (next.mode === "chat" && dock.state.open) dock.close()
       setPlace(
         next.mode,
         workspaceHref(next.mode, ...[next.ownerID, next.sessionID].filter((id): id is string => !!id)),
@@ -1134,8 +1177,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       const place = storedPlace(next.mode, next.ownerID, next.sessionID)
       if (place) writeLastPlace(props.serverKey, place)
     }
-    // 换模式用目标模式的快照立即接管主体，旧请求由 startLoad 撤销。
-    if (changed) startLoad(client())
   }
 
   function retry() {
@@ -1213,6 +1254,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
 
   const readerActions = createReaderActions()
   return (
+    <SideDock.Provider value={dock}>
     <ReaderActions.Provider value={readerActions}>
     <WorkspacePetContext.Provider value={pet}>
     <ReaderActivityContext.Provider value={readerActivity}>
@@ -1228,6 +1270,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       <div
         data-component="gui-v2"
         data-sidebar={railOpen() ? "open" : "closed"}
+        data-daily={!!daily() || undefined}
         data-wallpaper={wallpaperURL() ? "" : undefined}
         data-reader-contrast={workspaceAppearance().readerContrast !== false ? "" : undefined}
         style={
@@ -1247,7 +1290,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             <a
               class="gui-v2-brand gui-v2-home"
               data-nav="home"
-              href={workspaceHref(mode())}
+              href="#home"
               aria-label={t("nav.home")}
               data-v2-tooltip={t("nav.home")}
             >
@@ -1278,10 +1321,21 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             music={music}
             clipboard={value}
             preload={codeHome()}
-            currentSessionID={route().sessionID}
+            currentSessionID={activeID()}
             onUnauthorized={() => setList({ status: "unauthorized" })}
           />}</Show>
           <div class="gui-v2-header-end">
+            <Show when={mode() === "code" && dailyOwner()} keyed>
+              {(person) => (
+                <button class="gui-v2-button daily-toggle" data-action="daily-toggle" type="button"
+                  aria-label={guiV2Locale === "zh" ? "侧聊" : "Side chat"} aria-pressed={dock.state.open} aria-controls="daily-dock"
+                  onClick={() => dock.state.open ? dock.close() : dock.show("daily")}>
+                  <CompanionAvatar client={client()} companionID={person.id} soulID={person.detail} name={person.title} />
+                  <span>{guiV2Locale === "zh" ? "侧聊" : "Side chat"}</span>
+                  <SideBadge store={dock.store()} />
+                </button>
+              )}
+            </Show>
             <Show when={import.meta.env.DEV}>
               <Suspense fallback={null}>
                 <GuiV2DebugBar />
@@ -1357,7 +1411,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         />
         <WorkspaceRail
           onToggleTerminal={toggleTerminal}
-          terminalOpen={mode() === "code" && terminalVisible()}
+          terminalOpen={terminalVisible()}
           checkDesktopUpdate={props.checkDesktopUpdate}
           installDesktopUpdate={props.installDesktopUpdate}
           serverKey={props.serverKey}
@@ -1367,16 +1421,18 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           setExpanded={resizeRail}
           mode={mode()}
           places={places}
-          items={items()}
-          owner={owner()}
-          sessionID={route().sessionID}
+          daily={!!daily()}
+          projects={projects()}
+          items={daily() ? [daily()!] : items()}
+          owner={daily() ?? owner()}
+          sessionID={activeID()}
           version={recentsVersion()}
           client={railClient()}
           appVersion={props.appVersion}
           servers={props.servers}
           mobileGateway={props.mobileGateway}
           directory={
-            codeHome() ? homeTarget()?.directory : (readerDirectory() ?? draftDirectory() ?? owner()?.directory)
+            codeHome() ? homeTarget()?.directory : (readerDirectory() ?? draftDirectory() ?? owner()?.directory ?? daily()?.directory)
           }
           retitled={retitled()}
           projectOpen={projectOpen() && !!projectDirectory()}
@@ -1385,20 +1441,35 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         <div class="gui-v2-workspace-stack">
         <WorkspaceFileReview.Provider value={fileReview}>
         <ComputerContext.Provider value={computer}>
-          {computer && <ComputerDialogs computer={computer} currentSessionID={mode() === "code" ? route().sessionID : undefined} />}
+          {computer && <ComputerDialogs computer={computer} currentSessionID={activeID()} />}
         <SessionTabDock.Provider value={sessionTabDock}>
         <VoiceContext.Provider value={props.voice}>
         <SelectedFilePathContext.Provider value={props.pathForSelectedFile}>
+        <Show when={dock.state.notice}><div class="side-dock-notice" role="status">{dock.state.notice}</div></Show>
+        <div class="gui-v2-panes">
         <WorkspaceSplit
+          dailyDock={
+            <Show when={dock.state.open && mode() === "code" && client() && dailyOwner()} keyed>
+              {(person) => (
+                <SideDockPanel dock={dock} portrait={
+                  <CompanionAvatar client={client()} companionID={person.id} soulID={person.detail} name={person.title} />
+                }>
+                  <DailyConversation compact client={client()!} owner={person} serverKey={props.serverKey}
+                    serverUrl={props.serverUrl} eventSource={eventSource()} writeAttachment={props.writeAttachment}
+                    onUnauthorized={() => setList({ status: "unauthorized" })} />
+                </SideDockPanel>
+              )}
+            </Show>
+          }
           workspace={readerWorkspace()}
           desktopSampler={props.desktopSampler}
           pathForSelectedFile={props.pathForSelectedFile}
-          projects={mode() === "code" ? items() : undefined}
+          projects={projects()}
           revealPath={props.revealPath}
           openPath={props.openPath}
           client={client()}
           serverKey={props.serverKey}
-          directory={mode() === "code" ? projectDirectory() : readerDirectory() ?? owner()?.directory}
+          directory={projectDirectory()}
           scope={inspectorScope()}
           onRailInspectorChange={(kind) => setRailInspector(kind)}
           eventSource={eventSource()}
@@ -1407,8 +1478,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           onOpenSession={(directory, sessionID) => {
             // 记录里的目录可能属于某个工作树：先按项目根精确匹配，再按前缀落回所属项目。
             const target =
-              items().find((item) => item.directory === directory) ??
-              items().find((item) =>
+              projects().find((item) => item.directory === directory) ??
+              projects().find((item) =>
                 item.sandboxes?.some(
                   (sandbox) =>
                     directory === sandbox ||
@@ -1428,10 +1499,10 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
               eventSource={eventSource()}
               directory={projectDirectory()!}
               workspace={readerWorkspace()}
-              sessionID={route().sessionID ?? ""}
+              sessionID={activeID() ?? ""}
               open={projectOpen()}
-              review={fileDraft()?.sessionID === route().sessionID ? fileDraft()?.draft : undefined}
-              focusFile={fileFocus()?.sessionID === (route().sessionID ?? "") && fileFocus()?.workspace === readerWorkspace() ? fileFocus()?.note : undefined}
+              review={fileDraft()?.sessionID === activeID() ? fileDraft()?.draft : undefined}
+              focusFile={fileFocus()?.sessionID === (activeID() ?? "") && fileFocus()?.workspace === readerWorkspace() ? fileFocus()?.note : undefined}
               restoreFocus={() => document.querySelector<HTMLButtonElement>('[data-action="rail-project"]')?.focus()}
               onOpenChange={(open) => {
                 if (!open) {
@@ -1443,8 +1514,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           </Show>
           <main
             data-workspace={mode()}
-            data-home={codeHome() || !route().ownerID || undefined}
-            data-reader={(!!route().sessionID && !!owner()) || undefined}
+            data-home={codeHome() || (!daily() && !route().ownerID) || undefined}
+            data-reader={!!daily() || (!!route().sessionID && !!owner()) || undefined}
             data-wallpaper={wallpaperURL() ? "" : undefined}
             class="gui-v2-main"
           >
@@ -1456,6 +1527,18 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
               <Show when={props.sidecarFailure} keyed>
                 {(failure) => <SidecarNotice failure={failure} />}
               </Show>
+              <Show when={!daily() || !client()} fallback={
+                <Show when={daily()} keyed>
+                  {(person) => (
+                    <DailyConversation
+                      resume={resumeControl()} client={client()!} owner={person} serverKey={props.serverKey}
+                      eventSource={eventSource()} serverUrl={props.serverUrl} desktop={props}
+                      writeAttachment={props.writeAttachment} onChange={setDailyID}
+                      onUnauthorized={() => setList({ status: "unauthorized" })}
+                    />
+                  )}
+                </Show>
+              }>
               <Show
                 when={!codeHome() && ownerKey()}
                 keyed
@@ -1626,9 +1709,11 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                   )
                 }}
               </Show>
+              </Show>
             </div>
           </main>
         </WorkspaceSplit>
+        </div>
         </SelectedFilePathContext.Provider>
         </VoiceContext.Provider>
         </SessionTabDock.Provider>
@@ -1639,7 +1724,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             <Suspense fallback={null}>
               <V2Terminal
                 {...target}
-                hidden={mode() !== "code" || !terminalVisible()}
+                hidden={!terminalVisible()}
                 focusOnOpen={terminalVisible()}
                 onHide={toggleTerminal}
                 onClose={() => {
@@ -1663,6 +1748,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     </ReaderActivityContext.Provider>
     </WorkspacePetContext.Provider>
     </ReaderActions.Provider>
+    </SideDock.Provider>
   )
 }
 
