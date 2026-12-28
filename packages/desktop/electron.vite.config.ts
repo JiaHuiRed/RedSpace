@@ -46,7 +46,7 @@ export default defineConfig({
       "import.meta.env.REDCODE_CHANNEL": JSON.stringify(channel),
     },
     build: {
-      rollupOptions: {
+      rolldownOptions: {
         input: { index: "src/main/index.ts", sidecar: "src/main/sidecar.ts" },
         external: [],
       },
@@ -150,7 +150,7 @@ export default defineConfig({
       "process.env.npm_package_version": JSON.stringify(require("./package.json").version),
     },
     build: {
-      rollupOptions: {
+      rolldownOptions: {
         input: { index: "src/preload/index.ts", pet: "src/preload/pet.ts" },
         output: {
           format: "cjs",
@@ -175,7 +175,7 @@ export default defineConfig({
     root: "src/renderer",
     build: {
       sourcemap: channel !== "prod" ? true : sentry || process.env.REDSPACE_RENDERER_SOURCEMAPS === "1" ? "hidden" : false,
-      rollupOptions: {
+      rolldownOptions: {
         input: {
           v2: "src/renderer/v2.html",
           pet: "src/renderer/pet.html",

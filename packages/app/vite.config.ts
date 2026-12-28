@@ -1,7 +1,7 @@
 import { sentryVitePlugin } from "@sentry/vite-plugin"
 import { fileURLToPath } from "node:url"
-import { defineConfig } from "vite"
-import desktopPlugin from "./vite"
+import { defineConfig, type UserConfig } from "vite"
+import desktopPlugin from "./vite.js"
 
 const sentry =
   process.env.SENTRY_AUTH_TOKEN && process.env.SENTRY_ORG && process.env.SENTRY_PROJECT
@@ -20,17 +20,17 @@ const sentry =
       })
     : false
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode }): UserConfig => {
   const mobile = mode === "mobile"
   return {
-    plugins: [desktopPlugin, mobile ? false : sentry] as any,
+    plugins: [desktopPlugin, mobile ? false : sentry],
     publicDir: mobile ? false : undefined,
     server: { host: "0.0.0.0", allowedHosts: true, port: 3000 },
     build: {
       target: "esnext",
       sourcemap: !mobile,
       outDir: mobile ? "mobile-build/dist" : undefined,
-      rollupOptions: {
+      rolldownOptions: {
         // Android needs only the session relay and its dependency graph, not the desktop shell.
         input: mobile
           ? { mobile: fileURLToPath(new URL("./mobile.html", import.meta.url)) }

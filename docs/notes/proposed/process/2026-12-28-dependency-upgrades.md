@@ -4,7 +4,7 @@
 
 ## 范围
 
-2026-12-28 对照根目录和 `packages/{redspace,core,llm,app,ui,desktop,sdk/js,plugin}` 的清单及 `bun.lock`，按包名核对 202 个外部直接依赖和开发依赖。排除工作区引用和 `@types/*`，版本来自 [npm registry](https://registry.npmjs.org/) 的 `latest` 标签，表中只列稳定目标。一个工作区里的多版本按实际引用区分。Git 固定提交和预发布版单独看。前三批已在 dev 落地，其余按 1.4.0 的版本列出。
+2026-12-28 对照根目录和 `packages/{redspace,core,llm,app,ui,desktop,sdk/js,plugin}` 的清单及 `bun.lock`，按包名核对 202 个外部直接依赖和开发依赖。排除工作区引用和 `@types/*`，版本来自 [npm registry](https://registry.npmjs.org/) 的 `latest` 标签，表中只列稳定目标。一个工作区里的多版本按实际引用区分。Git 固定提交和预发布版单独看。前四批已在 dev 落地，其余按 1.4.0 的版本列出。
 
 ## 第一批已完成
 
@@ -34,15 +34,20 @@ Effect、`@effect/platform-node`、`@effect/platform-node-shared`、`@effect/ope
 
 ## 第三批已完成
 
-RedSpace 桌面端的 [Electron](https://releases.electronjs.org/release/v45.8.2) 从 44.12.1 升到 45.8.2，electron-vite 从 5.0.0 升到 6.0.0，electron-builder 保持 26.18.0。electron-vite 6 支持 Vite 7，GUI 沿用 7.3.7。
+RedSpace 桌面端的 [Electron](https://releases.electronjs.org/release/v45.8.2) 从 44.12.1 升到 45.8.2，electron-vite 从 5.0.0 升到 6.0.0，electron-builder 保持 26.18.0。升级 Electron 时先沿用 Vite 7.3.7，单独验证运行时。
 
 Linux x64 构建和目录打包通过。测试环境限制 Unix 套接字，启动验证在临时副本中模拟了单实例锁。已检查伙伴小屋切换到工作台、预加载与主进程通信、后台服务创建和读取会话。原包的单实例锁、局域网网卡枚举和 Windows 启动仍需在支持这些功能的环境复核。
+
+## 第四批已完成
+
+根目录的 Vite 8.3.6 和 GUI 的 7.3.7 统一到 8.4.6。`vite-plugin-solid` 从 2.11.10 升到 2.11.17，`tailwindcss` 和 `@tailwindcss/vite` 从 4.1.11 同步到 4.3.5。这组插件支持 Vite 8，GUI 继续使用 Solid 1.9.17，核心包和插件保留 1.9.14。文档站由 Astro 管理自己的 Vite 依赖。
+
+桌面端和 Web 构建使用 [`build.rolldownOptions`](https://vite.dev/config/build-options.html#build-rolldownoptions)。Web 配置显式返回 `UserConfig`，让 TypeScript 分别检查手机和桌面入口，去掉插件列表的 `as any`。两个包的常规类型检查只包含源码和清单，构建配置需单独检查。
 
 ## 后续建议
 
 | 顺序 | 依赖 | 仓库版本 → 稳定目标 | 理由和验收范围 |
 | --- | --- | --- | --- |
-| 4 | Vite | 根目录 8.3.6、GUI 7.3.7 → 8.4.6 | 当前 `vite-plugin-solid` 和 `@tailwindcss/vite` 声明的兼容范围上限为 Vite 7。统一前先升级插件，联测桌面端、Web 和组件预览。 |
 | 5 | 同主版本的供应商包 | `@ai-sdk/google` 4.0.64 → 4.0.149，`@ai-sdk/openai-compatible` 3.0.44 → 3.0.112 | 对齐共享类型后，按使用频率升级。保留多轮工具调用、缓存读和用量映射的请求样本。 |
 
 ## 单独迁移或暂缓
