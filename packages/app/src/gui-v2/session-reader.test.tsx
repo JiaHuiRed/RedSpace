@@ -16,6 +16,7 @@ import type { SessionFeed, SessionFeedError, SessionFeedRow } from "./session-fe
 import { readerDraftKey, readerUnconfirmedKey, SessionReader, type SessionReaderProps } from "./session-reader"
 import { SessionTurnRail } from "./session-turn-rail"
 import { clearSessionViews, sessionView } from "./session-view"
+import { assistantWorkspace, setWorkspaceAssistantResolver } from "./workspace-settings-profile"
 import {
   newDraftAttemptKey,
   newDraftFilesKey,
@@ -360,6 +361,30 @@ test("session metadata reads abort on branch change and reader disposal", async 
   expect(commands[0].aborted).toBe(true)
 })
 
+test("unbound Code bylines use the reader's own workspace and open profile settings", async () => {
+  const view = await mount(fakeFeed({ rows: [row("msg_profile", "assistant", "reply")] }), undefined, { mode: "code" })
+  const role = () => view.root.querySelector('[data-role="assistant"] .session-reader-role')?.textContent
+  let section: string | undefined
+  const listen: EventListener = (e) => { if (e instanceof CustomEvent) section = e.detail.section }
+  window.addEventListener("gui-v2:settings", listen)
+  try {
+    expect(role()).toBe("RedCode")
+    setWorkspaceAssistantResolver((_id, _soul, key) => ({
+      name: key === assistantWorkspace(serverKey, directory) ? "Whale" : "Other",
+      src: "data:image/png;base64,YQ==",
+    }))
+    expect(role()).toBe("Whale")
+    const avatar = view.root.querySelector<HTMLButtonElement>('[data-action="edit-assistant-profile"]')!
+    expect(avatar.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,YQ==")
+    avatar.click()
+    expect(section).toBe("general")
+  } finally {
+    window.removeEventListener("gui-v2:settings", listen)
+    view.dispose()
+    setWorkspaceAssistantResolver(undefined)
+  }
+})
+
 test("Code assistant bylines use the bound Soul's display name when its summary arrives", async () => {
   const client = {
     soul: { list: async () => ({ data: [
@@ -373,6 +398,7 @@ test("Code assistant bylines use the bound Soul's display name when its summary 
   try {
     const byline = () => view.root.querySelector('[data-role="assistant"] .session-reader-role')?.textContent
     await waitFor(() => byline() === "大肥鱼", "bound Soul display name")
+    expect(view.root.querySelector('[data-action="edit-assistant-profile"]')).toBeNull()
   } finally {
     view.dispose()
   }

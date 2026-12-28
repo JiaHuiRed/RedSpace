@@ -2658,7 +2658,12 @@ export const layer = Layer.effect(
             sectionLabels.push(label)
           }
           const sessionPrompts = () => {
-            if (!chatMode) appendSection("system", `# Git\nCommit attribution: ${soul.commitPrefix}.`)
+            if (!chatMode) {
+              const attribution = partner?.version === 2 && sectionLabels.includes("handoff")
+                ? `Use your own name from the workspace RedSpace.md opening above as the commit subject prefix (prefer your Latin alias, preserve case). If your name is missing or ambiguous, use ${soul.commitPrefix}. Format: \`Name: subject\`.`
+                : `${soul.commitPrefix}.`
+              appendSection("system", `# Git\nCommit attribution: ${attribution}`)
+            }
             if (soul.prompt) appendSection("soul", soul.prompt)
             if (!personalChat && !stepSettings.session.parentID) appendSection("system", CONVERSATION)
           }

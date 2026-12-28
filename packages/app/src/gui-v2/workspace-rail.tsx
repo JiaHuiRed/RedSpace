@@ -17,6 +17,7 @@ import { createV2Tooltip } from "./v2-tooltip"
 import { WorkspacePetContext } from "./workspace-pet"
 import { CompanionAvatar } from "./companion-actions"
 import { WorkspaceSettings } from "./workspace-settings"
+import { assistantWorkspace } from "./workspace-settings-profile"
 import type { SettingsServersProps } from "./workspace-settings-servers"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
 import { projectT } from "./project-panel.strings"
@@ -707,6 +708,7 @@ function RailBody(props: RailProps) {
           directory={props.directory}
           appVersion={props.appVersion}
           servers={props.servers}
+          workspace={props.mode === "code" && props.directory ? assistantWorkspace(props.serverKey, props.directory) : undefined}
           localCode={props.mode === "code" && (props.serverKey === "desktop:local" || props.serverKey === "sidecar")}
           sessionID={props.sessionID}
           mobileGateway={props.mobileGateway}

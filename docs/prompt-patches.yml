@@ -235,6 +235,15 @@ patches:
       261228 同行 V2：技能正文按需加载。复核真实任务是否保留用户手写的口吻，能否按关键词翻回故事，
       是否把一次性细节或每日日记目录又写进常驻开头。见 2026-12-28-workspace-partner-v2.md。
 
+  - id: workspace-commit-attribution
+    file: packages/redspace/src/session/prompt.ts
+    anchor: 'Use your own name from the workspace RedSpace.md opening'
+    intent: Code 用当前工作区搭档的自称署名，不从界面昵称、用户名或其他人的名字推断
+    review_after: 2027-03-01
+    status: >-
+      261228 仅在 V2 开头实际进入请求时使用，Git 段含标题 231 B，空稿或自称不明时回退 Red。
+      复核中英文别名、多人同段、空稿和同根子任务。Chat 不装配 Git 段。
+
   - id: workspace-diary
     file: packages/redspace/src/session/workspace-partner.ts
     anchor: 'Put personal stories worth keeping'

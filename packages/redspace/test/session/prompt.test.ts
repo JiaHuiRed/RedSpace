@@ -1311,7 +1311,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
           (request.messages as { content: string }[])[0].content,
           "Engineering memory sentinel",
           "Shared practical capability sentinel",
-          "Commit attribution: AI.",
+          "Commit attribution: Use your own name from the workspace RedSpace.md opening",
           CONVERSATION,
           "First turn date: ",
         )
@@ -1337,7 +1337,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         expect(childWire).not.toContain("CUA (built-in Computer Use")
         expectSystemOrder(
           (childRequest.messages as { content: string }[])[0].content,
-          "Commit attribution: AI.",
+          "Commit attribution: Use your own name from the workspace RedSpace.md opening",
           "Shared practical capability sentinel",
         )
         expect(childWire).not.toContain("# Conversation")
@@ -1382,7 +1382,7 @@ it.instance("sends the pinned workspace opening through each active model route"
     )
     yield* writeText(
       path.join(dir, WorkspacePartner.brief),
-      "Engineering lesson sentinel: inspect the parser before changing it.",
+      "我是小麦（Wheat）。Engineering lesson sentinel: inspect the parser before changing it.",
     )
     yield* writeText(path.join(dir, "probe.txt"), "The requested file is available.")
     yield* Effect.gen(function* () {
@@ -1404,7 +1404,10 @@ it.instance("sends the pinned workspace opening through each active model route"
         expect(prefix.content.split(DEEPSEEK_PROMPT).length - 1).toBe(modelID.startsWith("deepseek-") ? 1 : 0)
         expect(prefix.content).toContain("You operate through RedSpace")
         expect(prefix.content).toContain("Client: RedSpace Terminal TUI")
-        expect(prefix.content.split("Commit attribution: AI.")).toHaveLength(2)
+        expect(prefix.content.split("Commit attribution:")).toHaveLength(2)
+        expect(prefix.content).toContain("我是小麦（Wheat）")
+        expect(prefix.content).toContain("prefer your Latin alias, preserve case")
+        expect(prefix.content).toContain("If your name is missing or ambiguous, use Red.")
         expect(prefix.content.split(CONVERSATION)).toHaveLength(2)
         expect(prefix.content).toContain("Engineering memory from:")
         expect(prefix.content).toContain("Engineering lesson sentinel")
@@ -8679,6 +8682,7 @@ it.instance(
       yield* llm.tool("write", { filePath: draft, content: revision })
       const prefix = yield* ask(first)
       expect(prefix).toContain("project-rule-sentinel")
+      expect(prefix).toContain("Commit attribution: Red.")
       expect(prefix).toContain("maintain the whole .redcode/RedSpace.md")
       expect(prefix).toContain(".redcode/docs/diary/YYYY-MM.md")
       const requests = yield* llm.inputs
@@ -8691,6 +8695,7 @@ it.instance(
       const fresh = yield* create("lake")
       const next = yield* ask(fresh)
       expect(next).toContain("你叫我小麦")
+      expect(next).toContain("Commit attribution: Use your own name from the workspace RedSpace.md opening")
       expect(next).not.toContain("风向复盘")
       expect(JSON.stringify((yield* llm.inputs).at(-1)?.messages)).toContain("docs/wind.md")
       expect(JSON.stringify((yield* llm.inputs).at(-1)?.messages)).not.toContain("diary-sentinel")

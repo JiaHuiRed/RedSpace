@@ -82,10 +82,10 @@ describe("session.soul", () => {
     expect(rendered.prompt).toBe(`# ${rendered.displayName}\n\nVoice body`)
   })
 
-  test("falls back commit prefix through displayName, name, then AI", () => {
+  test("falls back commit prefix through displayName, name, then Red", () => {
     expect(render(info({ commitPrefix: "", displayName: "Shown" })).commitPrefix).toBe("Shown")
     expect(render(info({ commitPrefix: "", displayName: "" })).commitPrefix).toBe("Karina")
-    expect(render(info({ commitPrefix: "", displayName: "", name: "" })).commitPrefix).toBe("AI")
+    expect(render(info({ commitPrefix: "", displayName: "", name: "" })).commitPrefix).toBe("Red")
   })
 
   test("caps metadata labels so the wrapper stays bounded", () => {
@@ -128,7 +128,7 @@ describe("session.soul", () => {
     expect(none.prompt).toContain("No Soul is bound")
     for (const snapshot of [missing, unknown, none]) {
       expect(snapshot.prompt).not.toContain("Commit attribution:")
-      expect(snapshot.commitPrefix).toBe("AI")
+      expect(snapshot.commitPrefix).toBe("Red")
     }
     expect(none.id).toBe("")
   })

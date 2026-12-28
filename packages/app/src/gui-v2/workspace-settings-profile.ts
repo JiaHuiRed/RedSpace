@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js"
-import { resolveSoulAvatar, type AvatarSoul } from "@/utils/soul-avatar"
+import { pathKey } from "@/utils/path-key"
+import { defaultAssistantName, resolveSoulAvatar, type AvatarSoul } from "@/utils/soul-avatar"
 
 // Reader-side profile projection. The settings island (workspace-settings.tsx)
 // is the only writer: it mirrors the real V1 `settings.v3` store and its media
@@ -29,10 +30,16 @@ export const workspaceProfile = {
 
 export type WorkspaceAssistant = { name: string; src?: string }
 
-type AssistantResolver = (id: string | undefined, soul: AvatarSoul | undefined) => WorkspaceAssistant
+export function assistantWorkspace(serverKey: string, directory: string) {
+  const path = pathKey(directory)
+  return JSON.stringify([serverKey, /^(?:[A-Za-z]:\/|\/\/)/.test(path) ? path.toLowerCase() : path])
+}
+
+type AssistantResolver = (id: string | undefined, soul: AvatarSoul | undefined, workspace?: string) => WorkspaceAssistant
 
 // Before the island mounts the Soul summary can supply a name, but there is no local avatar store.
-const fallbackAssistant: AssistantResolver = (id, soul) => resolveSoulAvatar(id, soul, () => "")
+const fallbackAssistant: AssistantResolver = (id, soul) =>
+  id || soul ? resolveSoulAvatar(id, soul, () => "") : { name: defaultAssistantName }
 
 // Held in a signal, not a plain module variable: the reader may render before
 // SettingsBridge mounts. When the bridge arrives and installs the real
@@ -48,6 +55,6 @@ export function setWorkspaceAssistantResolver(resolver: AssistantResolver | unde
 // scope (JSX/memo): the resolver signal is tracked here, and the real resolver
 // reads `settings.personalization.soulAvatar` through the settings store, so
 // the value updates reactively. No network, no per-row storage.
-export function workspaceAssistant(id?: string, soul?: AvatarSoul): WorkspaceAssistant {
-  return assistantResolver()(id, soul)
+export function workspaceAssistant(id?: string, soul?: AvatarSoul, workspace?: string): WorkspaceAssistant {
+  return assistantResolver()(id, soul, workspace)
 }

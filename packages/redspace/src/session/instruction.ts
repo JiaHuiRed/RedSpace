@@ -228,11 +228,12 @@ export const layer: Layer.Layer<
       s.claims.delete(messageID)
     })
 
-    const discoverSources = Effect.fnUntraced(function* (config: Config.Info, partner?: string, workspaceOnly = false) {
+    const discoverSources = Effect.fnUntraced(function* (config: Config.Info, partner?: string, workspaceV2 = false) {
       const ctx = yield* InstanceState.context
       const root = projectRoot(ctx)
       const local = path.join(root, profileDirectory())
-      const protect = workspaceOnly || partner || WorkspacePartner.marked(root)
+      const globalMemory = path.join(global.config, "MEMORY.md")
+      const protect = workspaceV2 || partner || WorkspacePartner.marked(root)
       const found = new Map<string, SourceKind>()
       const add = (file: string, kind: SourceKind) => {
         const resolved = path.resolve(file)
@@ -243,8 +244,8 @@ export const layer: Layer.Layer<
             AppFileSystem.contains(path.join(local, "souls"), resolved) ||
             (protect && AppFileSystem.contains(path.join(global.config, "souls"), resolved)) ||
             (protect && !path.relative(path.join(root, WorkspacePartner.relative()), resolved)) ||
-            ((partner || workspaceOnly) && !path.relative(path.join(local, "MEMORY.md"), resolved)) ||
-            (workspaceOnly && !path.relative(path.join(global.config, "MEMORY.md"), resolved)))
+            ((partner || workspaceV2) && !path.relative(path.join(local, "MEMORY.md"), resolved)) ||
+            !path.relative(globalMemory, resolved))
         ) return
         if (!found.has(resolved)) found.set(resolved, kind)
       }
@@ -269,12 +270,11 @@ export const layer: Layer.Layer<
         }
       }
 
-      // Global memory precedes project-specific context to keep the shared prefix stable.
-      const globalMemory = path.join(global.config, "MEMORY.md")
-      if (!workspaceOnly && (yield* fs.existsSafe(globalMemory))) add(globalMemory, "memory")
+      // V2 replaces only the project MEMORY.md. Global lessons still precede the workspace opening.
+      if (yield* fs.existsSafe(globalMemory)) add(globalMemory, "memory")
       if (!Flag.REDCODE_DISABLE_PROJECT_CONFIG) {
         const projectMemory = partner ?? path.join(local, "MEMORY.md")
-        if (partner || (!workspaceOnly && (yield* fs.existsSafe(projectMemory)))) add(projectMemory, "memory")
+        if (partner || (!workspaceV2 && (yield* fs.existsSafe(projectMemory)))) add(projectMemory, "memory")
       }
 
       if (config.instructions) {
@@ -297,7 +297,7 @@ export const layer: Layer.Layer<
       return found
     })
 
-    const discover = (config: Config.Info, partner?: string, workspaceOnly = false) => discoverSources(config, partner, workspaceOnly).pipe(
+    const discover = (config: Config.Info, partner?: string, workspaceV2 = false) => discoverSources(config, partner, workspaceV2).pipe(
       Effect.timeout("30 seconds"),
       Effect.catch(() => Effect.die(new Error("Instruction discovery timed out"))),
     )

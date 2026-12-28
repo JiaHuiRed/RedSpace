@@ -58,6 +58,7 @@ const local = {
     desktop: "Local desktop connection required:",
     previewClose: "Close preview",
     profile: "Edit your profile",
+    assistantProfile: "Edit the workspace assistant's name and avatar",
     elapsed: "Elapsed",
     saved: "Est. saved",
     savingHint: "Overlapping tool time, excluding queue and approval waits",
@@ -82,6 +83,7 @@ const local = {
     desktop: "请在桌面端连接本机后打开：",
     previewClose: "关闭预览",
     profile: "编辑我的头像和显示名",
+    assistantProfile: "编辑工作助手的头像和昵称",
     elapsed: "耗时",
     saved: "预计省",
     savingHint: "按工具实际重叠时间估算，已扣除排队与审批等待",
@@ -1108,6 +1110,7 @@ export type SessionMessageContentProps = {
   directory: string
   sessionID: string
   assistant?: { name: string; src?: string }
+  editAssistant?: boolean
   source?: SessionEventSource
   // 会话的视图状态：折叠开合记在这里，阅读器卸载后保留。
   view?: SessionViewState
@@ -1211,6 +1214,17 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
       {(src) => <Avatar src={src} fallback={name()} />}
     </Show>
   )
+  const editProfile = () => (
+    <button
+      type="button"
+      class="gui-v2-byline-avatar"
+      data-action={user() ? "edit-user-profile" : "edit-assistant-profile"}
+      aria-label={text(user() ? "profile" : "assistantProfile")}
+      onClick={() => window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: { section: "general" } }))}
+    >
+      {avatar()}
+    </button>
+  )
   const parts = createMemo(() => props.row.parts.filter((part) => visible(part, user())))
   const blocks = createMemo(() => groupMessageParts(parts()))
   const renderPart = (part: Part) => (
@@ -1262,29 +1276,17 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
             )}
           </Show>
           <Show when={!user()}>
-            <span class="gui-v2-byline-avatar" aria-hidden="true">
-              {avatar()}
-            </span>
+            <Show when={props.editAssistant} fallback={<span class="gui-v2-byline-avatar" aria-hidden="true">{avatar()}</span>}>
+              {editProfile()}
+            </Show>
           </Show>
-          <span class="session-reader-role">{name()}</span>
+          <span class="session-reader-role" title={name()}>{name()}</span>
           <Show when={!props.compactUsage && duration()}>
             {(value) => (
               <span class="session-reader-elapsed" data-slot="message-elapsed">{text("elapsed")} {value()}</span>
             )}
           </Show>
-          <Show when={user()}>
-            <button
-              type="button"
-              class="gui-v2-byline-avatar"
-              data-action="edit-user-profile"
-              aria-label={text("profile")}
-              onClick={() =>
-                window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: { section: "general" } }))
-              }
-            >
-              {avatar()}
-            </button>
-          </Show>
+          <Show when={user()}>{editProfile()}</Show>
           <TurnUsage message={props.row.info} client={props.client} directory={props.directory} compact={props.compactUsage} elapsed={duration() && `${text("elapsed")} ${duration()}`} />
         </header>
         <div class="session-reader-row-body" ref={body}>

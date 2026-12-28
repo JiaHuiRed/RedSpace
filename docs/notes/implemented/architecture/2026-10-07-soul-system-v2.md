@@ -32,7 +32,7 @@ TUI/GUI 是客户端类型，柳智敏/宋雨琦/赤 是身份——两者不在
 ## 后果
 
 - 身份缺失走显式回退：冷读时保留 pin + 有界 minimal no-soul fallback 并附带 warning；已有缓存正文时保留原快照并告警，替代身份切换始终由显式选择触发。
-- commit 前缀来源为 `commitPrefix → displayName → name → AI`，末位固定为 `AI`。
+- 旧 Soul 会话的 commit 前缀依次取 `commitPrefix → displayName → name → Red`。新 Code 会话按[同行 V2](2026-12-28-workspace-partner-v2.md#每次请求究竟带什么)使用工作区自称。
 - TUI `/soul` 复用 DialogSelect 展示可选说明并可按名称/ID/说明搜索；旧文件无 description 时保留名称/ID fallback。摘要 API 与 SDK 可选透传该字段，但 prompt/session 注入不变。
 - 「加新 Soul 不改核心」是硬验收：Phase 7 加 chi.md 必须零核心改动，核心中禁止出现 `if soul === "chi"`。
 

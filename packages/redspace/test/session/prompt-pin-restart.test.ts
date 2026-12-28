@@ -15,6 +15,7 @@ cliIt.live(
     Effect.gen(function* () {
       const workspace = path.join(home, "orchard")
       const memory = path.join(workspace, ".redcode", "RedSpace.md")
+      const globalMemory = path.join(home, ".redcode", "MEMORY.md")
       const plugin = path.join(home, "fixture-plugin.mjs")
       const pins = path.join(home, "pins")
       const memoryBefore = "RESTART_MEMORY_BEFORE"
@@ -27,6 +28,8 @@ cliIt.live(
         await fs.mkdir(path.dirname(memory), { recursive: true })
         await $`git init`.cwd(workspace).quiet()
         await Bun.write(path.join(workspace, ".redcode", ".gitignore"), projectScaffold[".gitignore"])
+        await Bun.write(globalMemory, "GLOBAL_LESSON_BEFORE")
+        await Bun.write(path.join(workspace, ".redcode", "MEMORY.md"), "RETIRED_PROJECT_MEMORY")
         await Bun.write(memory, memoryBefore)
         await Bun.write(
           plugin,
@@ -79,7 +82,10 @@ cliIt.live(
         return (yield* llm.hits).at(-1)!.body
       })
 
-      yield* send(warm, sessionID, earlyPrompt)
+      const initial = JSON.stringify((yield* send(warm, sessionID, earlyPrompt)).messages)
+      expect(initial).toContain("GLOBAL_LESSON_BEFORE")
+      expect(initial).not.toContain("RETIRED_PROJECT_MEMORY")
+      yield* Effect.promise(() => Bun.write(globalMemory, "GLOBAL_LESSON_AFTER"))
       yield* Effect.promise(() => Bun.write(memory, memoryAfter))
       for (const label of ["first bulk", "second bulk"])
         yield* send(warm, sessionID, label + "x".repeat(200 * 1024))
@@ -117,10 +123,13 @@ cliIt.live(
       const resumedPrefix = JSON.stringify(resumed.slice(0, oldMessages.length))
       expect(resumedPrefix.includes(earlyPrompt + rewrite)).toBe(true)
       expect(resumedPrefix.includes(memoryBefore) && !resumedPrefix.includes(memoryAfter)).toBe(true)
+      expect(resumedPrefix.includes("GLOBAL_LESSON_BEFORE") && !resumedPrefix.includes("GLOBAL_LESSON_AFTER")).toBe(true)
       expect(resumedPrefix === JSON.stringify(oldMessages)).toBe(true)
 
       const fresh = yield* send(cold, yield* create(cold), "New session after restart")
       expect(JSON.stringify(fresh.messages)).toContain(memoryAfter)
+      expect(JSON.stringify(fresh.messages)).toContain("GLOBAL_LESSON_AFTER")
+      expect(JSON.stringify(fresh.messages)).not.toContain("RETIRED_PROJECT_MEMORY")
     }),
   60_000,
 )

@@ -388,7 +388,12 @@ export function SessionReader(props: SessionReaderProps) {
   const fileReview = useContext(WorkspaceFileReview)
   const islandClipboard = useIslandClipboard()
   const [reviewFocus, setReviewFocus] = createSignal<ReviewAnchor>()
-  const soulAssistant = createSoulAssistant(() => props.client, () => props.soul, () => props.mode === "code" && !props.draft)
+  const soulAssistant = createSoulAssistant(
+    () => props.client,
+    () => props.soul,
+    () => props,
+    () => props.mode === "code" && !props.draft,
+  )
   const assistant = createMemo(() => {
     if (props.companionName) return { name: props.companionName, src: props.companionAvatar }
     return soulAssistant()
@@ -2969,7 +2974,8 @@ export function SessionReader(props: SessionReaderProps) {
                               directory={props.directory}
                               sessionID={liveSessionID!}
                               view={view}
-                              assistant={assistant()}
+                               assistant={assistant()}
+                               editAssistant={props.mode === "code" && !props.soul}
                               source={feed.source}
                               actions={messageActions}
                               compactUsage={!!props.dailyHistory || compactSteps().has(row.info.id)}

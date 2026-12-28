@@ -102,6 +102,11 @@ button.gui-v2-byline-avatar {
   object-fit: cover;
 }
 .session-reader-row-head .session-reader-role {
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--v2-text-text-base);
   font-size: var(--v2-type-ui);
   font-weight: 600;

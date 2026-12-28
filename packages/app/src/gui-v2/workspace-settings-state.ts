@@ -34,8 +34,6 @@ export type WorkspaceSoundKind = "agent" | "permissions" | "errors"
 
 type WorkspaceSettingsActions = {
   notificationEnabled: (kind: "agent" | "permissions" | "errors") => boolean
-  setDisplayName: (value: string) => void
-  setAvatar: (value: string) => void
   setSoulAvatar: (id: string, value: string) => boolean
   // Local avatar image for a soul, or "" when none is set on this machine.
   soulAvatar: (id: string | undefined) => string
@@ -54,8 +52,6 @@ type WorkspaceSettingsActions = {
 // provider-less shell) the chrome stays inert instead of fabricating saves.
 export const workspaceSettingsActions: WorkspaceSettingsActions = {
   notificationEnabled: () => false,
-  setDisplayName: () => {},
-  setAvatar: () => {},
   setSoulAvatar: () => false,
   soulAvatar: () => "",
   claimChatAvatar: () => {},

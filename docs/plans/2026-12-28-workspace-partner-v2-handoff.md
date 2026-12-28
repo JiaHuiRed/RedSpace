@@ -40,7 +40,8 @@ git diff --stat HEAD...origin/dev
 | `.redcode/.partner`、`.redcode/souls/<id>.md` | 旧标记和个人副本原地保留 | 按项目决定要接续的称呼、口吻和习惯。想留下的故事按月整理到私有日记，核对原稿后再精简开头 |
 | `.redcode/docs/diary/YYYY-MM.md` | 需要时用文件工具查阅 | 按本地月份整理。确认 Git 忽略，单独备份。`partner_history` 只查 `RedSpace.md` |
 | `.redcode/MEMORY.md`、`.redcode/docs/`、项目 `docs/` | 原文件保留 | 查与当前工作有关的决定和复盘，结合代码修订。新稿放可定位的相对链接 |
-| `~/.redcode/MEMORY.md`、`supermemory.db` | 新 Code 会话跳过自动注入和旧库检索 | 明确要查时确认 `memory_recall.db_path`。旧库项目范围按原 `memory-scope.mjs` 的 `workspaceScope(root).key` 查，先只读预览命中标题 |
+| `~/.redcode/MEMORY.md` | 新 Code 会话在工作区笔记前加载一次 | 保留适用于多个项目的经验。项目专有内容放在工作区笔记里 |
+| `supermemory.db` | 新 Code 会话跳过旧库自动检索 | 明确要查时确认 `memory_recall.db_path`。旧库项目范围按原 `memory-scope.mjs` 的 `workspaceScope(root).key` 查，先只读预览命中标题 |
 | `~/.redcode/skill/memory/` | 源码启动仅补缺失的技能 | 对照 [仓库版本](../../seed/skill/memory/SKILL.md) 的正文和 references。备份定制内容后合并，避免本机旧技能继续要求双写 |
 | 自定义 AGENTS、指令列表、记忆插件和私有同步脚本 | 继续按本机配置执行 | 检查其中是否手工注入旧人设、旧索引或覆盖新笔记。按实际来源改那一项 |
 

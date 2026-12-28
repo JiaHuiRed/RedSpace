@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
-import type { JSX } from "solid-js"
+import { createMemo, createSignal, type JSX } from "solid-js"
 import { render } from "solid-js/web"
 import { LanguageProvider } from "@/context/language"
 import { PlatformProvider } from "@/context/platform"
+import { Persist, removePersisted } from "@/utils/persist"
 import { workspaceSettingsActions } from "./workspace-settings-state"
+import { assistantWorkspace, workspaceAssistant, workspaceProfile } from "./workspace-settings-profile"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
 import { ModelsSection, ProvidersSection } from "./workspace-settings-providers"
 import { WorkspaceSettings } from "./workspace-settings"
@@ -115,6 +117,64 @@ test("the gui-v2:settings event opens the general page that hosts the user avata
   window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: { section: "general" } }))
   await Promise.resolve()
   expect(document.querySelector('[data-section="general"]')?.getAttribute("aria-current")).toBe("page")
+  expect(document.querySelector('[data-profile="workspace"]')).toBeNull()
+})
+
+test("Code profiles inherit name and avatar independently across workspaces without binding a Soul", async () => {
+  cleanups.push(() => {
+    removePersisted({ key: "settings.v3" })
+    removePersisted(Persist.media("settings.media.v1"))
+  })
+  const portraits = { whale: "data:image/png;base64,QUJD", "chat:whale": "data:image/png;base64,REVG" }
+  const mediaKey = "RedCode.media.dat:settings.media.v1"
+  const global = "data:image/jpeg;base64,MTIz"
+  localStorage.setItem(mediaKey, JSON.stringify({ assistantAvatar: global, soulAvatars: portraits }))
+  const [dir, move] = createSignal("D:\\Whale")
+  const key = () => assistantWorkspace("local", dir())
+  const first = key()
+  const other = assistantWorkspace("remote", dir())
+  expect(assistantWorkspace("local", "d:/whale/")).toBe(first)
+  expect(assistantWorkspace("local", "/A")).not.toBe(assistantWorkspace("local", "/a"))
+  let assistant!: () => ReturnType<typeof workspaceAssistant>
+  shell(() => {
+    assistant = createMemo(() => workspaceAssistant(undefined, undefined, key()))
+    return <WorkspaceSettings directory={dir()} workspace={key()} closeRail={() => {}} />
+  })
+  await openSection("general")
+  const rename = (kind: string, value: string) => {
+    const input = document.querySelector<HTMLInputElement>(`[data-profile="${kind}"] input[type="text"]`)!
+    input.value = value
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  }
+  expect(assistant()).toEqual({ name: "RedCode", src: global })
+  rename("user", "Red")
+  rename("assistant", "小满")
+  rename("workspace", "大肥鱼")
+  expect(workspaceProfile.displayName()).toBe("Red")
+  expect(assistant()).toEqual({ name: "大肥鱼", src: global })
+  document.querySelector<HTMLButtonElement>('[data-profile="workspace"] [aria-expanded]')!.click()
+  const gallery = document.querySelectorAll<HTMLButtonElement>(".gui-v2-profile-gallery button")
+  expect(gallery.length).toBe(1)
+  gallery[0]!.click()
+  expect(assistant()).toEqual({ name: "大肥鱼", src: portraits.whale })
+  expect(workspaceAssistant("chat:whale").src).toBe(portraits["chat:whale"])
+  expect(workspaceAssistant(undefined, undefined, other)).toEqual({ name: "小满", src: global })
+  expect(storedSettings().assistantProfile.workspaceNames[first]).toBe("大肥鱼")
+  expect(localStorage.getItem("settings.v3")).not.toContain("data:image")
+  expect(JSON.parse(localStorage.getItem(mediaKey)!).workspaceAvatars[first]).toBe(portraits.whale)
+  move("D:\\River")
+  expect(assistant()).toEqual({ name: "小满", src: global })
+  rename("workspace", "River")
+  move("D:\\Whale")
+  expect(assistant()).toEqual({ name: "大肥鱼", src: portraits.whale })
+  rename("workspace", "")
+  expect(assistant()).toEqual({ name: "小满", src: portraits.whale })
+  document.querySelector<HTMLButtonElement>('[data-profile="workspace"] .gui-v2-settings-link')!.click()
+  expect(assistant()).toEqual({ name: "小满", src: global })
+  expect(JSON.parse(localStorage.getItem(mediaKey)!).soulAvatars).toEqual(portraits)
+  rename("assistant", " ")
+  expect(assistant().name).toBe("RedCode")
+  rename("user", "")
 })
 
 test("stored provider headers stay masked instead of rendering as plain text", async () => {

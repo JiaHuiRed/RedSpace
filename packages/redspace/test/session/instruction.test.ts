@@ -421,19 +421,39 @@ describe("Workspace instruction inventory", () => {
     ),
   )
 
-  it.live("shows a fresh Code session before first use and preserves explicit legacy reads", () =>
+  it.live("keeps global memory before the V2 opening and retires only the old project memory", () =>
     Effect.gen(function* () {
       const globalTmp = yield* tmpWithFiles({ "MEMORY.md": "# Global Memory" })
-      const projectTmp = yield* tmpWithFiles({ ".redcode/MEMORY.md": "# Project Memory" })
+      const projectTmp = yield* tmpdirScoped({ git: true })
+      yield* writeFiles(projectTmp, { ".redcode/MEMORY.md": "# Project Memory", ".redcode/.gitignore": "/RedSpace.md\n" })
       yield* Effect.gen(function* () {
         const svc = yield* Instruction.Service
-        expect((yield* svc.describe()).sources.filter((r) => r.kind === "memory")).toEqual([])
+        const global = path.join(globalTmp, "MEMORY.md")
+        const previous = path.join(projectTmp, ".redcode", "MEMORY.md")
+        const memory = `Engineering memory from: ${global}\n# Global Memory`
+        const paths = yield* svc.systemPaths()
+        expect(paths.has(global)).toBe(true)
+        expect(paths.has(previous)).toBe(false)
+        expect((yield* svc.describe()).sources.filter((r) => r.kind === "memory").map((r) => r.path)).toEqual([global])
+        expect((yield* svc.system()).filter((r) => r.startsWith("Engineering memory from:"))).toEqual([memory])
+        const draft = "# RedSpace\nI am Maple.\n\n## 技术交接\n### Private topic\n"
+        const file = ".redcode/RedSpace.md"
+        yield* write(path.join(projectTmp, file), draft)
+        const parts = yield* svc.system()
+        expect(parts.filter((r) => r.startsWith("Engineering memory from:"))).toEqual([
+          memory,
+          `Engineering memory from: ${path.join(projectTmp, file)}\n# RedSpace\nI am Maple.\n\n`,
+        ])
+        expect(parts.join("\n")).not.toMatch(/Private topic|Project Memory/)
+        expect((yield* svc.system({ memory: false, agents: false })).join("\n")).not.toMatch(/Global Memory|Project Memory|Maple/)
         const legacy = yield* svc.system({ partner: false })
         expect(legacy.filter((r) => r.startsWith("Engineering memory from:"))).toEqual([
-          `Engineering memory from: ${path.join(globalTmp, "MEMORY.md")}\n# Global Memory`,
-          `Engineering memory from: ${path.join(projectTmp, ".redcode", "MEMORY.md")}\n# Project Memory`,
+          memory,
+          `Engineering memory from: ${previous}\n# Project Memory`,
         ])
-      }).pipe(provideInstance(projectTmp), provideInstruction({ home: globalTmp, config: globalTmp }))
+      }).pipe(provideInstance(projectTmp), provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
+        instructions: [path.join(globalTmp, "*.md"), ".redcode/*.md"],
+      }))
     }),
   )
 })

@@ -13,6 +13,7 @@ import { eq, sql } from "drizzle-orm"
 
 const log = Log.create({ service: "session.soul" })
 const MAX_LABEL_BYTES = 256
+const defaultCommitPrefix = "Red"
 export const MAX_SOUL_PROMPT_BYTES = MAX_SOUL_BYTES + MAX_LABEL_BYTES + 4
 
 function boundedLabel(value: string | undefined) {
@@ -90,10 +91,11 @@ export function readSoulVersion(id: string | undefined, hash: string): Info | un
 }
 
 export function render(info: Info) {
-  const displayName = boundedLabel(info.displayName) || boundedLabel(info.name) || "AI"
+  const name = boundedLabel(info.displayName) || boundedLabel(info.name)
+  const displayName = name || "AI"
   return {
     displayName,
-    commitPrefix: boundedLabel(info.commitPrefix) || displayName,
+    commitPrefix: boundedLabel(info.commitPrefix) || name || defaultCommitPrefix,
     prompt: `# ${displayName}\n\n${info.content}`,
   }
 }
@@ -149,7 +151,7 @@ export function sessionSoul(
         partner,
         hash: pinnedHash,
         info: valid,
-        commitPrefix: rendered?.commitPrefix ?? "AI",
+        commitPrefix: rendered?.commitPrefix ?? defaultCommitPrefix,
         prompt: partner?.version === 2 ? "" : rendered?.prompt ??
           `# Session identity\n${pinnedID ? `The pinned Soul "${boundedLabel(pinnedID)}" is unavailable.` : "No Soul is bound."} Keep the session binding; do not infer identity from client or use another Soul.`,
         missingWarned: false,
