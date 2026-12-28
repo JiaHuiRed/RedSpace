@@ -192,6 +192,41 @@ describe("file/index Filesystem patterns", () => {
         expect(result.content).toHaveLength(2 * 1024 * 1024)
       }),
     )
+
+    it.instance("ends oversized previews on the last complete line, including a newline just outside the budget", () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const limit = 2 * 1024 * 1024
+        const full = "开头\r\n第二行"
+        const edge = "a\n" + "b".repeat(limit - 2)
+        for (const [text, expected] of [
+          [full + "\r\n" + "x".repeat(limit), full],
+          [edge + "\n下一行", edge],
+          [edge + "\r\n下一行", edge],
+        ] as const) {
+          yield* Effect.promise(() => fs.writeFile(path.join(test.directory, "rows.txt"), text, "utf-8"))
+          const result = yield* read("rows.txt")
+          expect(result.truncated).toBe(true)
+          expect(result.content.length).toBe(expected.length)
+          expect(result.content).toBe(expected)
+          expect(result.diff).toBeUndefined()
+        }
+      }),
+    )
+
+    it.instance("keeps a useful single-line UTF-8 prefix without inventing a replacement character", () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        for (const [next, remaining] of [["中", 1], ["🌙", 3]] as const) {
+          const prefix = "a".repeat(2 * 1024 * 1024 - remaining - 3) + "\uFFFD"
+          yield* Effect.promise(() => fs.writeFile(path.join(test.directory, "line.txt"), prefix + next, "utf-8"))
+          const result = yield* read("line.txt")
+          expect(result.truncated).toBe(true)
+          expect(result.content.length).toBe(prefix.length)
+          expect(result.content.endsWith("a\uFFFD")).toBe(true)
+        }
+      }),
+    )
   })
 
   describe("read() - binary content", () => {

@@ -78,6 +78,11 @@ export function FileView(props: {
           </div>
         </Match>
       </Switch>
+      <Show when={content()?.truncated}>
+        <p class="gui-v2-project-notice" data-slot="truncated" role="status">
+          {projectT("file.truncated")}
+        </p>
+      </Show>
       <Show when={content()} keyed>
         {(value) => (
           <Show
@@ -95,17 +100,14 @@ export function FileView(props: {
               </p>
             }
           >
-            <Show when={value.truncated}>
-              <p class="gui-v2-project-notice" data-slot="truncated" role="status">
-                {projectT("file.truncated")}
-              </p>
-            </Show>
             <Show
               when={value.content.length > 0}
               fallback={
-                <p class="gui-v2-project-state" data-slot="file-state" data-state="empty">
-                  {projectT("file.empty")}
-                </p>
+                !value.truncated && (
+                  <p class="gui-v2-project-state" data-slot="file-state" data-state="empty">
+                    {projectT("file.empty")}
+                  </p>
+                )
               }
             >
               <ReviewCode
@@ -197,7 +199,7 @@ export function WorkspaceFilePreview(props: {
           />
         }
       >
-        <Match when={!props.forceSource && file().status === "ready" && previewImage.test(props.path)}>
+        <Match when={!props.forceSource && !file().content?.truncated && file().status === "ready" && previewImage.test(props.path)}>
           <div class="gui-v2-project-subhead">
             <code>{props.path}</code>
           </div>

@@ -8,6 +8,7 @@ import { createReviewDraft, readReviewComments } from "./review-comments"
 import { reviewLocation } from "./review-comment-list"
 import type { WorkspaceEventSource } from "./session-event-source"
 import { ReaderCapsules } from "./reader-insights-view"
+import { WorkspaceFilePreview } from "./workspace-file-view"
 
 const directory = "D:\\example\\工程"
 const cleanups: Array<() => void> = []
@@ -164,6 +165,22 @@ test("stops at the binary and truncation boundaries instead of rendering raw pay
   document.querySelector<HTMLButtonElement>('[data-action="project-panel-file"][data-path="big.txt"]')!.click()
   await waitFor(() => !!document.querySelector('[data-slot="truncated"]'))
   expect(document.querySelector('[data-slot="file-text"]')!.textContent).toContain("prefix")
+})
+
+test("only complete SVGs render as images; truncated source is readable and labelled", async () => {
+  const [path, change] = createSignal("full.svg")
+  const client = clientFor((request) => {
+    const full = new URL(request.url).searchParams.get("path") === "full.svg"
+    return Response.json({
+      type: "text", mimeType: "image/svg+xml", content: full ? "<svg/>" : "<svg>", truncated: !full,
+    })
+  })
+  cleanups.push(render(() => <WorkspaceFilePreview client={client} directory={directory} path={path()} />, document.body))
+  await waitFor(() => !!document.querySelector('[data-slot="file-image"] img'))
+  change("partial.svg")
+  await waitFor(() => !!document.querySelector('[data-slot="truncated"]'))
+  expect(document.querySelector('[data-slot="file-image"]')).toBeNull()
+  expect(document.querySelector('[data-slot="file-text"]')?.textContent).toContain("<svg>")
 })
 
 test("shows working tree changes from vcs.diff and never substitutes session snapshots", async () => {

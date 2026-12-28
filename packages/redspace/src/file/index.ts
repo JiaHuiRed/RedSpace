@@ -621,12 +621,15 @@ export const layer = Layer.effect(
       }
 
       const bytes = yield* readBounded(full, MAX_TEXT_BYTES)
-      const truncated = bytes.length > MAX_TEXT_BYTES
-      const content = bytes.subarray(0, MAX_TEXT_BYTES).toString("utf8").trim()
-
-      // 261021 Red 审计 RC21-05：截断的正文不能当 diff 的基准 —— 一边是全文、一边是前缀，
-      //   对照不成立；而且 unstructured 的全量 diff 本身也可能把两倍正文再算一遍。
-      if (truncated) return { type: "text" as const, content, truncated: true }
+      if (bytes.length > MAX_TEXT_BYTES) {
+        // The lookahead byte may terminate a line that fits exactly. For one
+        // oversized line, leave any partial UTF-8 sequence in the decoder.
+        const end = Math.max(bytes.lastIndexOf(10), bytes.lastIndexOf(13))
+        const prefix = bytes.subarray(0, end < 0 ? MAX_TEXT_BYTES : end)
+        const content = new TextDecoder().decode(prefix, { stream: true }).trim()
+        return { type: "text" as const, content, truncated: true }
+      }
+      const content = bytes.toString("utf8").trim()
 
       if (ctx.project.vcs === "git") {
         let diff = yield* gitText(["diff", "--", file])

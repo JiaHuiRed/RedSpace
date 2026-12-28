@@ -1,5 +1,18 @@
 import { expect, test } from "bun:test"
-import { startupFailure, trackStartup } from "./sidecar-startup"
+import { describeStartup, startupFailure, trackStartup } from "./sidecar-startup"
+
+test("distinguishes wrapped Node SQLite lock errors from invalid databases without exposing SQL", () => {
+  const failure = (errcode: number) => startupFailure(new Error("private query", {
+    cause: Object.assign(new Error("private database path"), { code: "ERR_SQLITE_ERROR", errcode }),
+  }))
+  for (const code of [5, 6, 517]) expect(failure(code)).toBe("database-busy")
+  for (const code of [11, 26, 779]) expect(failure(code)).toBe("database-invalid")
+  expect(failure(19)).toBe("startup-error")
+  expect(startupFailure({ errcode: 5, message: "SQLITE_BUSY" })).toBe("startup-error")
+  const detail = trackStartup().failure(failure(26)).details
+  expect(describeStartup(detail, "zh")).toContain("数据库格式异常")
+  expect(describeStartup(detail, "en")).not.toContain("private")
+})
 
 test("reports the last completed startup stage without exception contents or connection strings", () => {
   const startup = trackStartup()

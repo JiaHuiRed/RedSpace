@@ -64,7 +64,7 @@ export function dataUrlFromMediaValue(value: MediaValue, kind: MediaKind) {
   }
 
   const record = mediaRecord(value)
-  if (!record) return
+  if (!record || record.truncated) return
 
   if (typeof record.content !== "string") return
 
