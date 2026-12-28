@@ -13,6 +13,7 @@ import { Log } from "@redcode-ai/core/util/log"
 import nextProjectors from "./projectors-next"
 import * as SessionUsage from "./usage"
 import * as SessionOutline from "./outline"
+import * as ContextCompaction from "./context-compaction"
 import { hasCachedHistoryParts, invalidateHistoryParts } from "./history-parts"
 
 const log = Log.create({ service: "session.projector" })
@@ -190,7 +191,7 @@ export default [
     //   弃岛保留在库里是 Phase 3 版本切换器的数据基础；用量回冲照旧（岛的真实
     //   花费随视图移出账面，切回旧分支时由切换器补记）。cleanup 先打标记再发
     //   事件，此处读到 detached 即代表本次移除是分岛而非删除。
-    db.delete(MessageTable)
+    const removed = db.delete(MessageTable)
       .where(
         and(
           eq(MessageTable.id, data.messageID),
@@ -198,7 +199,8 @@ export default [
           sql`IFNULL(json_extract(${MessageTable.data}, '$.detached'), 0) = 0`,
         ),
       )
-      .run()
+      .returning({ id: MessageTable.id }).get()
+    if (removed) ContextCompaction.invalidate(data.sessionID, [removed.id])
     SessionOutline.changed(data.sessionID, data.messageID)
     invalidateHistoryParts(data.sessionID, data.messageID)
   }),
@@ -217,6 +219,8 @@ export default [
       .where(and(eq(PartTable.id, data.partID), eq(PartTable.session_id, data.sessionID)))
       .run()
     if (row) {
+      if (ContextCompaction.isSourcePart({ id: row.id, type: row.data.type }))
+        ContextCompaction.invalidate(data.sessionID, [row.message_id])
       SessionOutline.changed(data.sessionID, row.message_id)
       invalidateHistoryParts(data.sessionID, row.message_id)
     }
@@ -237,6 +241,8 @@ export default [
       data.part.type === "step-finish" ? db.select().from(PartTable).where(eq(PartTable.id, id)).get() : undefined
 
     try {
+      const evidence = ContextCompaction.isSourcePart(storedPart)
+      const sources = evidence ? ContextCompaction.sourceIDs(sessionID) : undefined
       const write = db.insert(PartTable)
         .values({
           id,
@@ -245,12 +251,19 @@ export default [
           time_created: data.time,
           data: rest,
         })
-        .onConflictDoUpdate({ target: PartTable.id, set: { data: rest } })
-      if (hasCachedHistoryParts()) {
+        .onConflictDoUpdate({
+          target: PartTable.id, set: { data: rest },
+          setWhere: sources?.has(messageID) ? sql`${PartTable.data} <> excluded.data` : undefined,
+        })
+      if (evidence || hasCachedHistoryParts()) {
         // Conflicts update the existing row in place. Invalidate its stored
         // owner, not the owner claimed by a stale update event.
         const owner = write.returning({ sessionID: PartTable.session_id, messageID: PartTable.message_id }).get()
-        if (owner) invalidateHistoryParts(owner.sessionID, owner.messageID)
+        if (owner) {
+          const affected = !evidence || owner.sessionID === sessionID ? sources : ContextCompaction.sourceIDs(owner.sessionID)
+          if (affected?.has(owner.messageID)) ContextCompaction.invalidate(owner.sessionID, [owner.messageID])
+          invalidateHistoryParts(owner.sessionID, owner.messageID)
+        }
       } else write.run()
       const previous = row && usage(row.data)
       const next = usage(data.part)

@@ -12,6 +12,7 @@
 
 ### [Unreleased]
 
+- **[长会话历史修正](docs/notes/implemented/feature/2026-10-10-native-compaction.md)**　修改或删除原生压缩引用的历史内容后，下次对话会重新读取相关原文。其他摘要和已分出的会话保持不变。
 - **[缓存突降诊断](docs/notes/implemented/feature/2026-11-26-flight-recorder.md#缓存突降怎么查)**　飞行记录的请求详情现在分开显示出站端点、会话头和请求体亲和字段的变化，能区分重试和截断续写。并发请求按发出顺序比较前缀，避免先返回的请求被当成前一轮。诊断导出用文件内行号关联基准。
 - **[长会话压缩](docs/notes/implemented/feature/2026-10-10-native-compaction.md#大型编辑结果的提交校验)**　修复包含大型编辑结果的会话生成摘要后误报 `Compression source content is stale`。手动和自动压缩都能识别省略差异预览的历史，真正发生变化的正文仍会阻止旧摘要提交。
 - **[编辑失败后的补读](docs/notes/implemented/bug-fix/2026-10-15-tool-failure-budget.md#编辑失败时的目标片段)**　经典编辑因未读文件或文件已变而被拦下时，已获读取权限且能唯一定位的短目标会随错误返回当前行和版本标签。助手核对后可直接发起带标签的编辑，省去一次单独补读。

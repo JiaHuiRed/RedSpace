@@ -271,7 +271,7 @@ describe("native compression ledger", () => {
     Effect.gen(function* () {
       const f = yield* fixture()
       const contract = "Preserve every return type. ".repeat(100)
-      yield* f.session.updatePart({
+      const opening = yield* f.session.updatePart({
         id: PartID.ascending(), messageID: f.user.id, sessionID: f.chat.id, type: "text", text: contract,
       })
       const messages = yield* f.session.messages({ sessionID: f.chat.id })
@@ -296,8 +296,11 @@ describe("native compression ledger", () => {
       expect(view.at(-1)).toEqual(messages.at(-1))
       expect(ContextCompaction.windowBoundary(view, [block!])).toBe(2)
       expect(ContextCompaction.commit(input)).toEqual([block!])
-      ContextCompaction.invalidate(f.chat.id, [f.user.id])
-      expect(ContextCompaction.project(messages, ContextCompaction.list(f.chat.id))).toEqual(messages)
+      yield* f.session.updatePart(opening)
+      expect(ContextCompaction.listIDs(f.chat.id)).toEqual([block!.id])
+      yield* f.session.updatePart({ ...opening, text: "Only preserve public return types." })
+      const edited = yield* f.session.messages({ sessionID: f.chat.id })
+      expect(ContextCompaction.project(edited, ContextCompaction.list(f.chat.id))).toEqual(edited)
     }))
 
   it.instance("collapses covered todo snapshots only and retains a shell exit without the command or output", () =>
