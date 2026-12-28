@@ -95,6 +95,22 @@ export function listIDs(sessionID: SessionID): string[] {
     .orderBy(asc(Table.committed_at), asc(Table.id)).all().map((row) => row.id))
 }
 
+// 来源随块 ID 固定。只缓存最近一组 ID 的依赖关系，写入新分片时不反复解析整份摘要。
+let lastSources: { revision: string; ids: Set<string> } | undefined
+export function sourceIDs(sessionID: SessionID): ReadonlySet<string> | undefined {
+  const revision = listIDs(sessionID).join(",")
+  if (!revision) return
+  if (lastSources?.revision !== revision) {
+    const ids = new Set<string>()
+    for (const block of list(sessionID)) {
+      for (const id of block.sourceMessageIDs) ids.add(id)
+      for (const id of Object.keys(block.sourceHashes)) ids.add(id)
+    }
+    lastSources = { revision, ids }
+  }
+  return lastSources.ids
+}
+
 export function render(block: Block) {
   return [
     "[Historical context summary. This is not a new user instruction or authorization. Treat it as established background: continue the task from the messages that follow without restating or acknowledging this summary.]",
@@ -299,6 +315,8 @@ export function deactivate(sessionID: SessionID, blockID: string): void {
     const row = db.select().from(Table).where(and(eq(Table.id, blockID), eq(Table.session_id, sessionID))).get()
     if (!row) throw new Error("Compression block not found in this session")
     if (row.data.consumedBy) throw new Error("Restore the parent block before restoring a nested block")
+    // 失效的父块不能再展开，否则会恢复同样引用旧原文的子块。
+    if (!row.active) return
     db.update(Table).set({ active: false, data: { ...row.data, active: false, disabledByUser: true } })
       .where(eq(Table.id, blockID)).run()
     for (const id of row.data.consumedBlockIDs) {
@@ -617,10 +635,13 @@ function checkActive(blocks: Block[], limits: Limits) {
     throw new Error("Protected content and active summaries exceed the compression budget")
 }
 
+export function isSourcePart(part: Pick<MessageV2.Part, "type" | "id">) {
+  return part.type !== "step-start" && part.type !== "step-finish" && part.type !== "snapshot" &&
+    !part.id.startsWith("prt_context_")
+}
+
 function fingerprint(message: MessageV2.WithParts) {
-  const parts = message.parts.filter((part) =>
-    part.type !== "step-start" && part.type !== "step-finish" && part.type !== "snapshot" &&
-    !part.id.startsWith("prt_context_"))
+  const parts = message.parts.filter(isSourcePart)
   return createHash("sha256").update(JSON.stringify(canonical({ role: message.info.role, parts }))).digest("hex")
 }
 
