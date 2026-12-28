@@ -451,11 +451,17 @@ export function WorkspaceSessions(props: {
             </h1>
           }>
             <a class="daily-person" href="#chat" data-v2-tooltip={t("catalog.people")}>
-              <CompanionPortrait name={props.owner.title} src={avatar()} />
-              <span>
-                <strong>{props.owner.title}</strong>
-                <small><Show when={props.compact && guiV2Locale === "zh"}><span>侧聊 · </span></Show>{guiV2Locale === "zh" ? "日常聊天" : "Daily chat"}</small>
-              </span>
+              <Show when={props.compact} fallback={
+                <>
+                  <CompanionPortrait name={props.owner.title} src={avatar()} />
+                  <span>
+                    <strong>{props.owner.title}</strong>
+                    <small>{guiV2Locale === "zh" ? "日常聊天" : "Daily chat"}</small>
+                  </span>
+                </>
+              }>
+                <span>{guiV2Locale === "zh" ? "日常聊天" : "Daily chat"}</span>
+              </Show>
               <Icon name="chevron-down" size="small" />
             </a>
           </Show>

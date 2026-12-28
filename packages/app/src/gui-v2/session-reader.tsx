@@ -2,9 +2,10 @@ import { workspaceAppearance } from "./workspace-settings-state"
 import { useReaderActions } from "./reader-actions"
 import { composerIntent, runDirect, type DirectAction } from "./composer-intent"
 import { errorDetail, responseStatus } from "./session-error"
-import { SideChatEntry } from "./side-chat-entry"
+import { SideDock } from "./side-dock"
+import { SideChatEntry, SideSelection } from "./side-chat-entry"
 import { SideChatPanel } from "./side-chat"
-import { createSideChat } from "./side-chat-store"
+import { createSideChat, type SideChat } from "./side-chat-store"
 import { appendSideChatQuote, sideChatContext, sideChatSelection } from "./side-chat-context"
 import { SessionTabDock } from "./session-tab-dock"
 import { ComputerAccessory, ComputerContext } from "./computer-use"
@@ -2747,19 +2748,45 @@ export function SessionReader(props: SessionReaderProps) {
       context: () => sideChatContext(viewport, feedParts()),
     }))
   })
-  const canQuote = () => clipboardAvailable() && !unconfirmed() && !inFlight && !imeComposing(draftElement)
+  const dock = useContext(SideDock)
+  const paired = () => dock?.name() && (sideMode === "code" || props.compact) ? dock : undefined
+  const canQuote = () => clipboardAvailable() && !unconfirmed() && !inFlight && !imeComposing(draftElement) && !direct()
   function quoteToDraft(text: string) {
-    if (!text.trim() || !draftElement || !canQuote() || !sideChat()?.visible()) return false
-    const next = appendSideChatQuote(draftElement.value, text)
-    setCompletion(undefined)
-    draftElement.value = next
-    draftElement.setSelectionRange(next.length, next.length)
-    draftVersion++
-    setHasText(true)
-    scheduleDraft(next)
+    if (!text.trim() || !draftElement || !canQuote()) return false
+    const before = draftElement.value
+    replaceDraft(appendSideChatQuote(before, text) + "\n\n", before)
     flushDraft()
     return true
   }
+  const editor = { insert: quoteToDraft, focus: () => draftElement?.focus({ preventScroll: true }) }
+  const panel = (store: SideChat) => (
+    <SideChatPanel
+      store={store}
+      client={props.client}
+      mode={sideMode}
+      soul={props.soul}
+      companionID={props.session?.companionID}
+      companionName={props.companionName}
+      onQuote={paired()?.toWorkspace.insert ?? quoteToDraft}
+      canQuote={canQuote}
+      daily={paired()?.toDaily()}
+    />
+  )
+  createEffect(() => {
+    const target = paired()
+    if (!target || props.session?.parentID || archived()) return
+    if (props.compact) return target.registerDaily(editor)
+    const store = sideChat()
+    target.registerWorkspace({ ...editor, temporary: store ? { store, render: () => panel(store) } : undefined })
+  })
+  const crossQuote = createMemo(() => {
+    const target = paired()
+    if (!target || props.session?.parentID) return
+    if (props.compact) return target.workspace() && target.toWorkspace
+    return target.toDaily()
+  })
+  const temporary = () => props.compact ? dock?.store() : sideChat()
+  const askTemporary = (text: string) => paired()?.show("temporary", text) ?? !!sideChat()?.open(text)
 
   const reader = (
     <section
@@ -2768,6 +2795,15 @@ export function SessionReader(props: SessionReaderProps) {
       data-draft={props.draft ? "" : undefined}
       aria-busy={feed.status === "loading" || feed.loadingOlder}
     >
+      <Show when={temporary() || crossQuote()}>
+        <SideSelection
+          store={temporary()}
+          embedded={!!paired()}
+          crossQuote={crossQuote()}
+          ask={askTemporary}
+          selection={(selection) => viewport && sideChatSelection(viewport, feedParts(), selection)}
+        />
+      </Show>
       <Show when={(props.mode === "chat" || searchRequest()) && liveSessionID}>
         {(id) => (
           <SessionSearch
@@ -2791,7 +2827,7 @@ export function SessionReader(props: SessionReaderProps) {
             <SessionTurnRail
               client={props.client}
               sessionID={sessionID()}
-              visible={navigationReady() && railFits() && !inspector?.isOpen?.() && !sideChat()?.visible()}
+              visible={navigationReady() && railFits() && !inspector?.isOpen?.() && (!!paired() || !sideChat()?.visible())}
               revision={`${outlineBranch()}:${outlineTail() ?? ""}`}
               onJump={jumpToTurn}
             />
@@ -2922,12 +2958,9 @@ export function SessionReader(props: SessionReaderProps) {
                               source={feed.source}
                               actions={messageActions}
                               compactUsage={!!props.dailyHistory || compactSteps().has(row.info.id)}
-                              onQuote={!archived() && canQuote() && !direct() ? (text) => {
-                                const before = draftElement?.value ?? ""
-                                replaceDraft(appendSideChatQuote(before, text), before)
-                                flushDraft()
-                              } : undefined}
-                              onSideQuote={sideChat() ? (text) => sideChat()?.open(text) : undefined}
+                              onQuote={canQuote() ? quoteToDraft : undefined}
+                              crossQuote={crossQuote()}
+                              onSideQuote={temporary() ? askTemporary : undefined}
                               timingNow={liveTimedMessage() === row.info.id ? timingNow : undefined}
                             />
                             <Show when={ending()}>
@@ -3010,7 +3043,7 @@ export function SessionReader(props: SessionReaderProps) {
           <ReaderCapsules
             titleRow={props.titleRow}
             dockFits={dockFits()}
-            sideChatOpen={sideChat()?.visible()}
+            sideChatOpen={!paired() && sideChat()?.visible()}
             client={props.client}
             directory={props.directory}
             sessionID={liveSessionID!}
@@ -3104,13 +3137,8 @@ export function SessionReader(props: SessionReaderProps) {
                   feed={feed}
                   busy={running()}
                 />
-                <Show when={sideChat()} keyed>
-                  {(store) => (
-                    <SideChatEntry
-                      store={store}
-                      selection={(selection) => viewport && sideChatSelection(viewport, feedParts(), selection)}
-                    />
-                  )}
+                <Show when={!paired() && sideChat()} keyed>
+                  {(store) => <SideChatEntry store={store} />}
                 </Show>
                 <Show when={!props.compact}>
                   <Show when={!props.session?.parentID}>
@@ -3550,20 +3578,7 @@ export function SessionReader(props: SessionReaderProps) {
     <div class="side-chat-host">
       {reader}
       <Show when={sideChat()} keyed>
-        {(store) => (
-          <Show when={store.visible()}>
-            <SideChatPanel
-              store={store}
-              client={props.client}
-              mode={sideMode}
-              soul={props.soul}
-              companionID={props.session?.companionID}
-              companionName={props.companionName}
-              onQuote={quoteToDraft}
-              canQuote={canQuote}
-            />
-          </Show>
-        )}
+        {(store) => <Show when={!paired() && store.visible()}>{panel(store)}</Show>}
       </Show>
     </div>
   )

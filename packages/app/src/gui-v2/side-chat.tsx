@@ -1,3 +1,5 @@
+import type { QuoteTarget } from "./side-dock"
+import { guiV2Locale } from "./strings"
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
@@ -30,6 +32,7 @@ type PanelProps = {
   companionName?: string
   onQuote: (text: string) => boolean
   canQuote: () => boolean
+  daily?: QuoteTarget
 }
 
 const running = (thread: SideThread) => thread.messages.at(-1)?.status === "running"
@@ -85,6 +88,54 @@ export function SideChatPanel(props: PanelProps) {
     ),
   )
 
+  const tabStrip = () => (
+    <div class="side-chat-tabs" role="group" aria-label={t("tabs")} ref={strip}
+      onWheel={(event) => {
+        const rail = event.currentTarget
+        if (event.deltaX || event.shiftKey || event.ctrlKey || rail.scrollWidth <= rail.clientWidth) return
+        rail.scrollLeft += event.deltaY
+        event.preventDefault()
+      }}>
+      <For each={tabs()}>
+        {(thread) => {
+          const current = () => !history() && thread.id === store.active()?.id
+          const status = () => (running(thread) ? t("running") : thread.unread ? t("unread") : undefined)
+          const archiveLabel = () =>
+            running(thread)
+              ? t("archiveRunning")
+              : thread.messages.length || thread.draft || thread.selection
+                ? t("archive")
+                : t("close")
+          return (
+            <div class="side-chat-tab" aria-current={current() ? "true" : undefined}>
+              <button
+                type="button"
+                data-action="side-chat-select"
+                data-unread={thread.unread || undefined}
+                data-running={running(thread) || undefined}
+                data-v2-tooltip={title(thread)}
+                onClick={() => store.select(thread.id)}
+              >
+                <Show when={status()}>
+                  <span class="side-chat-dot" role="img" aria-label={status()} />
+                </Show>
+                <span>{title(thread)}</span>
+              </button>
+              <Show when={current()}>
+                <Action
+                  action="archive"
+                  icon="close-small"
+                  label={archiveLabel()}
+                  onClick={() => store.archive(thread.id)}
+                />
+              </Show>
+            </div>
+          )
+        }}
+      </For>
+    </div>
+  )
+
   return (
     <aside
       class="side-chat"
@@ -100,8 +151,14 @@ export function SideChatPanel(props: PanelProps) {
       }}
     >
       <header class="side-chat-header">
-        <Icon name="prompt" />
-        <h2>{t("title")}</h2>
+        <Show when={props.daily && tabs().length > 0} fallback={
+          <>
+            <Icon name="prompt" />
+            <h2>{props.daily ? t("history") : t("title")}</h2>
+          </>
+        }>
+          {tabStrip()}
+        </Show>
         <Action
           action="new"
           icon="plus"
@@ -117,53 +174,15 @@ export function SideChatPanel(props: PanelProps) {
           disabled={!store.active()}
           onClick={() => store.history(!history())}
         />
-        <Action action="collapse" icon="chevron-double-right" label={t("collapse")} onClick={() => store.hide()} />
+        <Show when={!props.daily}>
+          <Action action="collapse" icon="chevron-double-right" label={t("collapse")} onClick={() => store.hide()} />
+        </Show>
       </header>
+      <Show when={!props.daily && tabs().length}>{tabStrip()}</Show>
       <Show when={!store.saved() || !store.canCreate()}>
         <p class="side-chat-alert" role="status">
           {!store.saved() ? t("unsaved") : t("limit")}
         </p>
-      </Show>
-      <Show when={tabs().length}>
-        <div class="side-chat-tabs" role="group" aria-label={t("tabs")} ref={strip}>
-          <For each={tabs()}>
-            {(thread) => {
-              const current = () => !history() && thread.id === store.active()?.id
-              const status = () => (running(thread) ? t("running") : thread.unread ? t("unread") : undefined)
-              const archiveLabel = () =>
-                running(thread)
-                  ? t("archiveRunning")
-                  : thread.messages.length || thread.draft || thread.selection
-                    ? t("archive")
-                    : t("close")
-              return (
-                <div class="side-chat-tab" aria-current={current() ? "true" : undefined}>
-                  <button
-                    type="button"
-                    data-action="side-chat-select"
-                    data-unread={thread.unread || undefined}
-                    data-running={running(thread) || undefined}
-                    data-v2-tooltip={title(thread)}
-                    onClick={() => store.select(thread.id)}
-                  >
-                    <Show when={status()}>
-                      <span class="side-chat-dot" role="img" aria-label={status()} />
-                    </Show>
-                    <span>{title(thread)}</span>
-                  </button>
-                  <Show when={current()}>
-                    <Action
-                      action="archive"
-                      icon="close-small"
-                      label={archiveLabel()}
-                      onClick={() => store.archive(thread.id)}
-                    />
-                  </Show>
-                </div>
-              )
-            }}
-          </For>
-        </div>
       </Show>
       <Show
         when={!history() && store.active()}
@@ -214,7 +233,7 @@ export function SideChatPanel(props: PanelProps) {
         {(thread) => (
           <>
             <Settings {...props} thread={thread} />
-            <Conversation thread={thread} store={store} canQuote={props.canQuote} onQuote={props.onQuote} />
+            <Conversation thread={thread} store={store} daily={props.daily} canQuote={props.canQuote} onQuote={props.onQuote} />
           </>
         )}
       </Show>
@@ -313,7 +332,7 @@ function Settings(props: PanelProps & { thread: SideThread }) {
   )
 }
 
-type ConversationProps = Pick<PanelProps, "store" | "canQuote" | "onQuote"> & { thread: SideThread }
+type ConversationProps = Pick<PanelProps, "store" | "canQuote" | "onQuote" | "daily"> & { thread: SideThread }
 
 function Conversation(props: ConversationProps) {
   const { thread, store } = props
@@ -354,6 +373,7 @@ function Conversation(props: ConversationProps) {
     if (text.trim()) return { element, text }
   }
   onMount(() => {
+    if (thread.selection && !thread.draft) input.focus({ preventScroll: true })
     const update = () => set("selection", selection())
     document.addEventListener("selectionchange", update)
     onCleanup(() => document.removeEventListener("selectionchange", update))
@@ -361,10 +381,13 @@ function Conversation(props: ConversationProps) {
 
   let timer: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => clearTimeout(timer))
+  function passage(element: HTMLElement, turn: SideTurn) {
+    const selected = selection()
+    return selected?.element === element ? selected.text : turn.answer
+  }
   function quote(element: HTMLElement, turn: SideTurn) {
     if (!props.canQuote()) return
-    const selected = selection()
-    const ok = props.onQuote(selected?.element === element ? selected.text : turn.answer)
+    const ok = props.onQuote(passage(element, turn))
     set("receipt", { turn, ok })
     clearTimeout(timer)
     timer = setTimeout(() => set("receipt", undefined), 3500)
@@ -415,7 +438,7 @@ function Conversation(props: ConversationProps) {
                       onClick={() => quote(answer, turn)}
                     >
                       <Icon name="arrow-undo-down" size="small" />
-                      {t(
+                      {props.daily && props.canQuote() ? (guiV2Locale === "zh" ? "引用到工作区" : "Quote to workspace") : t(
                         !props.canQuote()
                           ? "quoteUnavailable"
                           : state.selection?.element === answer
@@ -423,6 +446,15 @@ function Conversation(props: ConversationProps) {
                             : "quote",
                       )}
                     </button>
+                    <Show when={props.daily}>
+                      {(target) => (
+                        <button type="button" data-action="side-chat-quote-daily"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => target().insert(passage(answer, turn))}>
+                          <Icon name="bubble-5" size="small" />{target().label}
+                        </button>
+                      )}
+                    </Show>
                     <Show when={state.receipt?.turn === turn}>
                       <span role="status">{t(state.receipt?.ok ? "quoted" : "quoteError")}</span>
                     </Show>

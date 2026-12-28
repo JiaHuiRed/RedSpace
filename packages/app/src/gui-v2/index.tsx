@@ -1,3 +1,4 @@
+import { createSideDock, SideBadge, SideDock, SideDockPanel } from "./side-dock"
 import { ReaderActions, createReaderActions } from "./reader-actions"
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import { responseStatus } from "./session-error"
@@ -469,7 +470,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const [route, setRoute] = createSignal(initial)
   const homeRoute = () => !location.hash || location.hash === "#home" || location.hash.startsWith("#home/")
   const [atHome, setAtHome] = createSignal(homeRoute())
-  const [dockOpen, setDockOpen] = createSignal(false)
   const [dailyID, setDailyID] = createSignal<string>()
   const [otherCatalog, setOtherCatalog] = createSignal<WorkspaceEntry[]>([])
   const activeID = () => atHome() ? dailyID() : route().sessionID
@@ -705,6 +705,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     undefined,
     { equals: (a, b) => a?.id === b?.id && a?.directory === b?.directory && a?.title === b?.title },
   )
+  const dock = createSideDock(() => mode() === "code" ? dailyOwner()?.title : undefined, preserveReader)
   const daily = () => atHome() ? dailyOwner() : undefined
   // Desktop binds window grants to the session visible in the renderer URL.
   // Use replaceState so opening today's segment does not add a navigation step.
@@ -1154,7 +1155,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       if (!homeRoute()) setDailyID(undefined)
       // 路由和目录一起切换，避免把项目 ID 交给伙伴列表。
       if (changed) startLoad(client())
-      if (next.mode === "chat") setDockOpen(false)
+      if (next.mode === "chat" && dock.state.open) dock.close()
       setPlace(
         next.mode,
         workspaceHref(next.mode, ...[next.ownerID, next.sessionID].filter((id): id is string => !!id)),
@@ -1244,6 +1245,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
 
   const readerActions = createReaderActions()
   return (
+    <SideDock.Provider value={dock}>
     <ReaderActions.Provider value={readerActions}>
     <WorkspacePetContext.Provider value={pet}>
     <ReaderActivityContext.Provider value={readerActivity}>
@@ -1317,10 +1319,11 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             <Show when={mode() === "code" && dailyOwner()} keyed>
               {(person) => (
                 <button class="gui-v2-button daily-toggle" data-action="daily-toggle" type="button"
-                  aria-label={person.title} aria-pressed={dockOpen()} aria-controls="daily-dock"
-                  onClick={() => preserveReader(() => setDockOpen(!dockOpen()))}>
+                  aria-label={guiV2Locale === "zh" ? "侧聊" : "Side chat"} aria-pressed={dock.state.open} aria-controls="daily-dock"
+                  onClick={() => dock.state.open ? dock.close() : dock.show("daily")}>
                   <CompanionAvatar client={client()} companionID={person.id} soulID={person.detail} name={person.title} />
-                  <span>{person.title}</span>
+                  <span>{guiV2Locale === "zh" ? "侧聊" : "Side chat"}</span>
+                  <SideBadge store={dock.store()} />
                 </button>
               )}
             </Show>
@@ -1433,16 +1436,19 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         <SessionTabDock.Provider value={sessionTabDock}>
         <VoiceContext.Provider value={props.voice}>
         <SelectedFilePathContext.Provider value={props.pathForSelectedFile}>
+        <Show when={dock.state.notice}><div class="side-dock-notice" role="status">{dock.state.notice}</div></Show>
         <div class="gui-v2-panes">
         <WorkspaceSplit
           dailyDock={
-            <Show when={mode() === "code" && dockOpen() && client() && dailyOwner()} keyed>
+            <Show when={dock.state.open && mode() === "code" && client() && dailyOwner()} keyed>
               {(person) => (
-                <aside id="daily-dock" class="daily-dock" aria-label={person.title}>
-                  <DailyConversation compact onClose={() => preserveReader(() => setDockOpen(false))} client={client()!} owner={person} serverKey={props.serverKey}
+                <SideDockPanel dock={dock} portrait={
+                  <CompanionAvatar client={client()} companionID={person.id} soulID={person.detail} name={person.title} />
+                }>
+                  <DailyConversation compact client={client()!} owner={person} serverKey={props.serverKey}
                     serverUrl={props.serverUrl} eventSource={eventSource()} writeAttachment={props.writeAttachment}
                     onUnauthorized={() => setList({ status: "unauthorized" })} />
-                </aside>
+                </SideDockPanel>
               )}
             </Show>
           }
@@ -1733,6 +1739,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     </ReaderActivityContext.Provider>
     </WorkspacePetContext.Provider>
     </ReaderActions.Provider>
+    </SideDock.Provider>
   )
 }
 

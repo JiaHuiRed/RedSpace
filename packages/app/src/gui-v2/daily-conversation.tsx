@@ -1,5 +1,6 @@
 import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
-import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js"
+import { createSignal, For, onCleanup, onMount, Show, useContext, type JSX } from "solid-js"
+import { SideDock } from "./side-dock"
 import { WorkspaceLink } from "./daily-controls"
 import { CompanionPortrait } from "./companion-actions"
 import { Icon } from "@redcode-ai/ui/icon"
@@ -27,7 +28,6 @@ export function DailyConversation(props: {
   serverKey: string
   serverUrl?: string
   compact?: boolean
-  onClose?: () => void
   resume?: JSX.Element
   eventSource?: SessionEventSource
   desktop?: DesktopLifecycle
@@ -35,6 +35,8 @@ export function DailyConversation(props: {
   onUnauthorized: () => void
   onChange?: (id: string) => void
 }) {
+  const dock = props.compact ? useContext(SideDock) : undefined
+  const historyTarget = () => dock?.workspace() && dock.toWorkspace
   const [current, setCurrent] = createSignal<string>()
   const [lines, setLines] = createSignal<Line[]>([])
   const [more, setMore] = createSignal(false)
@@ -125,6 +127,19 @@ export function DailyConversation(props: {
             <a href={workspaceHref("chat", owner.id, line.session)}>
               {line.user ? (workspaceProfile.displayName() || (zh ? "我" : "Me")) : owner.title} · {format.format(line.time)}
             </a>
+            <Show when={historyTarget()}>
+              {(target) => (
+                <button type="button" data-action="quote-history" onMouseDown={(event) => event.preventDefault()}
+                  onClick={(event) => {
+                    const body = event.currentTarget.parentElement?.querySelector("p")
+                    const selection = window.getSelection()
+                    const picked = selection && body?.contains(selection.anchorNode) && body.contains(selection.focusNode)
+                    target().insert((picked && selection.toString().trim()) || line.text)
+                  }}>
+                  {target().label}
+                </button>
+              )}
+            </Show>
             <p>{line.text}</p>
           </div>
         </article>
@@ -159,9 +174,6 @@ export function DailyConversation(props: {
                 <a class="daily-icon" href="#home" aria-label={t("nav.home")} data-v2-tooltip={t("nav.home")}>
                   <Icon name="expand" />
                 </a>
-                <button class="daily-icon" type="button" aria-label={t("terminal.close")} onClick={props.onClose}>
-                  <Icon name="close-small" />
-                </button>
               </Show>
             </div>
           }

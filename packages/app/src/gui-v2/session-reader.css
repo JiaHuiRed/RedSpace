@@ -1603,23 +1603,29 @@
   background: var(--v2-purple-500);
   color: white;
 }
-button[data-action="side-chat-selection"] {
+.side-selection-actions {
+  display: flex;
   position: fixed;
   z-index: 40;
   max-width: min(210px, calc(100vw - 16px));
-  padding: 7px 12px;
+  padding: 3px;
   background: var(--v2-background-bg-base);
   color: var(--v2-text-text-base);
   border: 1px solid var(--v2-border-border-base);
   box-shadow: var(--v2-elevation-floating);
   border-radius: var(--v2-radius-card);
+}
+.side-selection-actions button {
+  background: transparent;
+  color: inherit;
+  padding: 6px 9px;
+  border: none;
+  border-radius: var(--v2-radius-control);
   font-size: var(--v2-type-secondary);
   cursor: pointer;
 }
-button[data-action="side-chat-selection"]:hover {
-  border-color: var(--v2-purple-500);
-}
-button[data-action="side-chat-selection"]:disabled {
+.side-selection-actions button:hover { background: var(--v2-surface-active); }
+.side-selection-actions button:disabled {
   color: var(--v2-text-text-muted);
   cursor: default;
 }
