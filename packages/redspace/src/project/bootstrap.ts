@@ -62,7 +62,7 @@ export const layer = Layer.effect(
           yield* fs.ensureDir(dest)
           const entries = yield* fs.readDirectoryEntries(root)
           for (const entry of entries) {
-            if (entry.type !== "directory") continue
+            if (entry.type !== "Directory") continue
             const target = path.join(dest, entry.name)
             if (yield* fs.existsSafe(target)) continue
             yield* fs.copy(path.join(root, entry.name), target).pipe(Effect.catchCause(Effect.logWarning))

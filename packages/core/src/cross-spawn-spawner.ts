@@ -78,20 +78,23 @@ const flatten = (command: ChildProcess.Command) => {
   }
 }
 
+export function describeCommand(command: ChildProcess.Command) {
+  const format = process.platform === "win32" ? "windows" : "posix"
+  return flatten(command)
+    .commands.map((x) => CommandLine.display([x.command, ...x.args], { format }))
+    .join(" | ")
+}
+
 const toPlatformError = (
   method: string,
   err: NodeJS.ErrnoException,
   command: ChildProcess.Command,
 ): PlatformError.PlatformError => {
-  const format = process.platform === "win32" ? "windows" : "posix"
-  const cmd = flatten(command)
-    .commands.map((x) => CommandLine.display([x.command, ...x.args], { format }))
-    .join(" | ")
   return PlatformError.systemError({
     _tag: toTag(err),
     module: "ChildProcess",
     method,
-    pathOrDescriptor: cmd,
+    pathOrDescriptor: describeCommand(command),
     syscall: err.syscall,
     cause: err,
   })
