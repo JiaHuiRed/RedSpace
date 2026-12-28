@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import { generateText, streamText, type ModelMessage } from "ai"
+import { generateText, experimental_streamTextLowMemory as streamText, type ModelMessage } from "ai"
 import * as CodexCompaction from "@/session/llm/codex-compaction"
 import { createOpenAI } from "@ai-sdk/openai"
 import type { Auth } from "@/auth"
@@ -247,14 +247,14 @@ describe("session.llm.request developer instructions wire shape", () => {
     const compact = async () => {
       const result = CodexCompaction.run({
         build: (messages, trigger) => streamText({
-          model, messages, includeRawChunks: trigger, allowSystemInMessages: true, maxRetries: 0,
+          model, messages, include: { rawChunks: trigger }, allowSystemInMessages: true, maxRetries: 0,
           providerOptions: { openai: { store: false, compactionTrigger: !!trigger } },
         }),
         scope: key, messages: [...prepared.messages, { role: "user", content: "Text fallback" }],
         trigger: { maxBytes: 1024, maxTokens: 512, accept: value => saved.push(value) },
         signal: new AbortController().signal, fallback: () => { throw new Error("Unexpected fallback") },
       })
-      for await (const event of result.fullStream) if (event.type === "error") throw event.error
+      for await (const event of result.stream) if (event.type === "error") throw event.error
     }
     await compact()
     expect(bodies[0]!.input.at(-1)).toEqual({ type: "compaction_trigger" })

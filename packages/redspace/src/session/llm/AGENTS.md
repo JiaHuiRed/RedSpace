@@ -4,7 +4,7 @@
 
 This folder contains adapters behind that service boundary:
 
-- `ai-sdk.ts` converts AI SDK `fullStream` parts into `@redcode-ai/llm` `LLMEvent`s. This is the default runtime path.
+- `ai-sdk.ts` converts AI SDK `stream` parts into `@redcode-ai/llm` `LLMEvent`s. This is the default runtime path.
 - `native-request.ts` converts opencode's normalized session input into a native `@redcode-ai/llm` `LLMRequest`. It does not execute requests.
 - `native-runtime.ts` is the opt-in native runtime adapter. It decides whether a selected model is supported, builds the native request, bridges opencode tools into native executable tools, and delegates transport to `LLMClient` / `RequestExecutor`.
 
@@ -15,7 +15,7 @@ src/session/
   llm.ts                    session-owned orchestration and runtime selection
   llm/
     AGENTS.md               boundary notes for the adapter layer
-    ai-sdk.ts               AI SDK fullStream -> @redcode-ai/llm LLMEvent adapter
+    ai-sdk.ts               AI SDK stream -> @redcode-ai/llm LLMEvent adapter
     native-request.ts       opencode/AI SDK-shaped input -> @redcode-ai/llm LLMRequest
     native-runtime.ts       native runtime gate, tool bridge, and LLMClient handoff
 ```
@@ -23,7 +23,7 @@ src/session/
 Integration points:
 
 - `../llm.ts` imports `LLMClient` from `@redcode-ai/llm/route`; native execution is the only path that calls it directly.
-- `../llm.ts` imports `LLMAISDK` from `./llm/ai-sdk`; the AI SDK path still calls `streamText(...)` locally, then adapts `result.fullStream` into shared `LLMEvent`s.
+- `../llm.ts` imports `LLMAISDK` from `./llm/ai-sdk`; the AI SDK path calls `experimental_streamTextLowMemory(...)` locally, then adapts `result.stream` into shared `LLMEvent`s.
 - `../llm.ts` imports `LLMNativeRuntime` from `./llm/native-runtime`; this is the runtime-selection seam. Unsupported native requests return a reason and fall back to AI SDK.
 - `native-runtime.ts` imports `LLMNative` from `./native-request`; this keeps request lowering separate from transport and tool execution.
 - `native-request.ts` is the only adapter file that should construct `LLM.request(...)`, `LLM.model(...)`, `Message.*`, `SystemPart`, `ToolCallPart`, `ToolResultPart`, or `ToolDefinition` values from `@redcode-ai/llm`.
@@ -69,7 +69,7 @@ Both runtimes converge on the same `LLMEvent` stream consumed by the session pro
 │                 ▼                                        ▼
 │     ╭───────────────────────╮             ╭────────────────────────────╮
 │     │       ai-sdk.ts       │             │     native-request.ts      │
-│     │ fullStream → LLMEvent │             │ session input → LLMRequest │
+│     │ stream → LLMEvent     │             │ session input → LLMRequest │
 │     ╰──────────┬────────────╯             ╰──────────────┬─────────────╯
 │                │                                         │
 │                │                                     ╭───╯

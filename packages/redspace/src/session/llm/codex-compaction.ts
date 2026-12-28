@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
-import { APICallError, type ModelMessage, type streamText } from "ai"
+import { APICallError, type ModelMessage } from "ai"
+import type { AISDKEvent, Result } from "./ai-sdk"
 import type { Auth } from "@/auth"
 import { gptAtLeast } from "@/provider/gpt-version"
 import type { Provider } from "@/provider/provider"
@@ -47,9 +48,6 @@ export function restore(messages: ModelMessage[], key: string, replay?: Replay) 
   return [...messages.slice(0, at), checkpoint, ...messages.slice(at)]
 }
 
-type Result = ReturnType<typeof streamText>
-type Event = Result["fullStream"] extends AsyncIterable<infer T> ? T : never
-
 function rejected(error: unknown) {
   return APICallError.isInstance(error) && (error.statusCode === 400 || error.statusCode === 422) &&
     /compaction|encrypted.content|unsupported_parameter/i.test(error.responseBody ?? error.message)
@@ -71,18 +69,18 @@ export function run(input: {
   if (!trigger && restored === messages) return input.build(messages)
   // The last message on a summary request is the portable summarizer instruction.
   const result = input.build(trigger ? restored.slice(0, -1) : restored, !!trigger)
-  const fullStream = (async function* (): AsyncGenerator<Event> {
+  const stream = (async function* (): AsyncGenerator<AISDKEvent> {
     let started = false
     let completed = false
     let item: Omit<Checkpoint, "tokens"> | undefined
     let accepted: Checkpoint | undefined
-    for await (const event of result.fullStream) {
+    for await (const event of result.stream) {
       if (event.type === "ping" || event.type === "steering-message") continue
       if (event.type === "error" && !started && !input.signal.aborted && rejected(event.error)) {
         if (unsupported.size >= 32) unsupported.clear()
         unsupported.add(scope)
         input.fallback()
-        yield* input.build(messages).fullStream
+        yield* input.build(messages).stream
         return
       }
       if (event.type !== "start") started = true
@@ -141,5 +139,5 @@ export function run(input: {
       }
     }
   })()
-  return { fullStream, response: result.response }
+  return { stream }
 }

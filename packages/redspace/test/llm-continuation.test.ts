@@ -1,16 +1,14 @@
 import { describe, expect, test } from "bun:test"
-import type { ModelMessage, streamText } from "ai"
+import type { ModelMessage } from "ai"
+import type { AISDKEvent as StreamPart, Result as StreamResult } from "../src/session/llm/ai-sdk"
 import { LLM } from "../src/session/llm"
 import type { Provider } from "../src/provider/provider"
-
-type StreamResult = Awaited<ReturnType<typeof streamText>>
-type StreamPart = StreamResult["fullStream"] extends AsyncIterable<infer T> ? T : never
 
 const textDelta = (text: string): StreamPart => ({ type: "text-delta", id: "t", text }) as StreamPart
 const reasoningDelta = (text: string): StreamPart => ({ type: "reasoning-delta", id: "r", text }) as StreamPart
 
 function fakeResult(parts: StreamPart[], finishReason: string): StreamResult {
-  const fullStream = (async function* () {
+  const stream = (async function* () {
     yield* parts
     yield {
       type: "finish",
@@ -20,7 +18,7 @@ function fakeResult(parts: StreamPart[], finishReason: string): StreamResult {
       totalUsage: undefined,
     } as unknown as StreamPart
   })()
-  return { fullStream: fullStream as unknown as StreamResult["fullStream"] } as unknown as StreamResult
+  return { stream }
 }
 
 const deepseekModel = { id: "deepseek-v4-flash", api: { id: "deepseek-v4-flash" } } as unknown as Provider.Model
@@ -38,7 +36,7 @@ describe("LLM.withContinuation", () => {
       otherModel,
     )
     const texts: string[] = []
-    for await (const event of result.fullStream) {
+    for await (const event of result.stream) {
       if (event.type === "text-delta") texts.push(event.text)
     }
     expect(calls).toBe(1)
@@ -55,7 +53,7 @@ describe("LLM.withContinuation", () => {
     }
     const result = LLM.withContinuation(build, [], deepseekModel)
     const texts: string[] = []
-    for await (const event of result.fullStream) {
+    for await (const event of result.stream) {
       if (event.type === "text-delta") texts.push(event.text)
     }
     expect(calls).toBe(2)
@@ -69,7 +67,7 @@ describe("LLM.withContinuation", () => {
       return seen.length === 1 ? fakeResult([reasoningDelta("r1"), textDelta("x1")], "length") : fakeResult([], "stop")
     }
     const result = LLM.withContinuation(build, [{ role: "user", content: "hi" }], deepseekModel)
-    for await (const _ of result.fullStream) {
+    for await (const _ of result.stream) {
       // drain
     }
     expect(seen.length).toBe(2)
@@ -87,7 +85,7 @@ describe("LLM.withContinuation", () => {
       return fakeResult([{ type: "tool-call", toolCallId: "1", toolName: "bash", input: {} } as StreamPart], "length")
     }
     const result = LLM.withContinuation(build, [], deepseekModel)
-    for await (const _ of result.fullStream) {
+    for await (const _ of result.stream) {
       // drain
     }
     expect(calls).toBe(1)
@@ -100,7 +98,7 @@ describe("LLM.withContinuation", () => {
       return fakeResult([textDelta("x")], "length")
     }
     const result = LLM.withContinuation(build, [], deepseekModel)
-    for await (const _ of result.fullStream) {
+    for await (const _ of result.stream) {
       // drain
     }
     expect(calls).toBe(3)
@@ -113,7 +111,7 @@ describe("LLM.withContinuation", () => {
       return fakeResult([], "length")
     }
     const result = LLM.withContinuation(build, [], deepseekModel)
-    for await (const _ of result.fullStream) {
+    for await (const _ of result.stream) {
       // drain
     }
     expect(calls).toBe(1)

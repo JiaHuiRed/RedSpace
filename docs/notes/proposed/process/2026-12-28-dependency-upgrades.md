@@ -44,6 +44,13 @@ Linux x64 构建和目录打包通过。测试环境限制 Unix 套接字，启�
 
 桌面端和 Web 构建使用 [`build.rolldownOptions`](https://vite.dev/config/build-options.html#build-rolldownoptions)。Web 配置显式返回 `UserConfig`，让 TypeScript 分别检查手机和桌面入口，去掉插件列表的 `as any`。两个包的常规类型检查只包含源码和清单，构建配置需单独检查。
 
+## 升级后的源码调整
+
+- Shell 读取 Effect 的 `exitStatus`，信号退出保留输出和终止信号。超时和主动取消仍由各自的触发条件判定。命令诊断复用 `CommandLine.display`，目录列表使用 `readDirectoryEntries`，对外文件类型不变。
+- AI SDK 的主会话和侧聊只消费一次 `stream`，使用锁定版本的 `experimental_streamTextLowMemory`。路由和请求关联都从 `finish-step` 获取。后续升级先核对工具执行、续写、Codex 压缩回放和取消，再调整此实验接口。
+- 智能体生成使用 `Output.object` 和 Effect 两种 Standard Schema 适配器的组合。OAuth 走流式，普通接口走 `generateText`。保留真实传输层的 SSE 读超时、供应商用量校正、压缩账本和跨模型纯文本回退。
+- 核心包负责本地追踪和导出。AI SDK 的 `telemetry` 只配置已注册的集成，本次没有自动启用上报。
+
 ## 后续建议
 
 | 顺序 | 依赖 | 仓库版本 → 稳定目标 | 理由和验收范围 |
