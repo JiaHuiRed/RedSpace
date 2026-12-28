@@ -454,6 +454,8 @@ describe("session.llm.ai-sdk adapter", () => {
   test("explicitly ignores non-session-visible AI SDK chunks", async () => {
     expect(
       await adapt([
+        { type: "ping" },
+        { type: "steering-message", id: "steer", stepNumber: 0, message: { role: "user", content: "继续" } },
         uncheckedAdapterEvent({ type: "abort" }),
         uncheckedAdapterEvent({ type: "source" }),
         uncheckedAdapterEvent({ type: "file" }),
@@ -462,6 +464,24 @@ describe("session.llm.ai-sdk adapter", () => {
         uncheckedAdapterEvent({ type: "tool-approval-request" }),
       ]),
     ).toEqual([])
+  })
+
+  test("reset-step keeps committed text and estimates only the replay", async () => {
+    const state = LLMAISDK.adapterState()
+    const events = await adapt([
+      { type: "start-step", request: {}, warnings: [] },
+      { type: "text-delta", id: "first", text: "one " },
+      { type: "text-end", id: "first" },
+      deepSeekFinishStep({ outputTokens: 1 }),
+      { type: "start-step", request: {}, warnings: [] },
+      { type: "text-delta", id: "second", text: "draft<think>discard" },
+      { type: "reset-step" },
+      { type: "text-delta", id: "second", text: "two" },
+      { type: "text-end", id: "second" },
+    ], state)
+    expect(await Effect.runPromise(LLM.collectText(Stream.fromIterable(events)))).toBe("one two")
+    expect(state).toMatchObject({ step: 1, textBytes: 3, reasoningBytes: 0 })
+    expect(LLM.estimatedFinishEvents(state)).toMatchObject([{ index: 1, usage: { outputTokens: 1 } }])
   })
 
   // 261014 Red 终态未完成（OpenAI Responses）：finish-step 记录 raw reason，

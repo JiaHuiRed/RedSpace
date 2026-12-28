@@ -57,7 +57,6 @@ import { LSP } from "@/lsp/lsp"
 import { ulid } from "ulid"
 import { ChildProcessSpawner } from "effect/process"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
-import * as Stream from "effect/Stream"
 import { Command } from "../command"
 import { pathToFileURL, fileURLToPath } from "url"
 import { Config } from "@/config/config"
@@ -116,7 +115,6 @@ import { SessionTools } from "./tools"
 import { ToolBatch } from "./tool-batch"
 import * as TaskOrigin from "./task-origin"
 import { Goal } from "./goal"
-import { LLMEvent } from "@redcode-ai/llm"
 import { LoopRecoveryTracker, RECOVERY_PROMPTS } from "./text-loop-detection"
 import * as XmlToolCall from "./xml-tool-call"
 import { NativeCompaction } from "@/config/native-compaction"
@@ -621,11 +619,7 @@ export const layer = Layer.effect(
               retries: 2,
               messages: [{ role: "user", content: "Generate a title for this conversation:\n" }, ...msgs],
             })
-            .pipe(
-              Stream.filter(LLMEvent.is.textDelta),
-              Stream.map((e) => e.text),
-              Stream.mkString,
-            )
+            .pipe(LLM.collectText)
         })
       const text = yield* generate(mainModel)
       const cleaned = text
@@ -690,11 +684,7 @@ export const layer = Layer.effect(
             },
           ],
         })
-        .pipe(
-          Stream.filter(LLMEvent.is.textDelta),
-          Stream.map((e) => e.text),
-          Stream.mkString,
-        )
+        .pipe(LLM.collectText)
       Commitment.record({
         companionID,
         sessionID: input.session.id,

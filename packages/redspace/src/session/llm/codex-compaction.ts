@@ -77,6 +77,7 @@ export function run(input: {
     let item: Omit<Checkpoint, "tokens"> | undefined
     let accepted: Checkpoint | undefined
     for await (const event of result.fullStream) {
+      if (event.type === "ping" || event.type === "steering-message") continue
       if (event.type === "error" && !started && !input.signal.aborted && rejected(event.error)) {
         if (unsupported.size >= 32) unsupported.clear()
         unsupported.add(scope)
@@ -90,6 +91,12 @@ export function run(input: {
         continue
       }
       switch (event.type) {
+        case "reset-step":
+          if (accepted) throw new Error("Cannot reset a completed Codex compaction")
+          item = undefined
+          completed = false
+          yield event
+          break
         case "raw": {
           const raw = event.rawValue
           if (raw && typeof raw === "object" && "type" in raw && raw.type === "response.completed") completed = true

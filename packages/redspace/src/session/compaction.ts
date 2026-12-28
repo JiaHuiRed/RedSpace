@@ -16,7 +16,7 @@ import { Plugin } from "@/plugin"
 import { Config } from "@/config/config"
 import { NotFoundError } from "@/storage/storage"
 import { ModelID, ProviderID } from "@/provider/schema"
-import { Cause, Clock, Effect, Exit, Layer, Context, Option, Schema, Stream } from "effect"
+import { Cause, Clock, Effect, Exit, Layer, Context, Option, Schema } from "effect"
 import path from "node:path"
 import { Permission } from "@/permission"
 import { InstanceState } from "@/effect/instance-state"
@@ -31,7 +31,6 @@ import { NamedError } from "@redcode-ai/core/util/error"
 import { SystemPrompt } from "./system"
 import { LLM } from "./llm"
 import type { Checkpoint } from "./llm/codex-compaction"
-import { LLMEvent } from "@redcode-ai/llm"
 import { Companion } from "@/companion/companion"
 import { MemoryFlush } from "@/companion/memory-flush"
 
@@ -983,11 +982,7 @@ export const layer = Layer.effect(
             },
           ],
         })
-        .pipe(
-          Stream.filter(LLMEvent.is.textDelta),
-          Stream.map((event) => event.text),
-          Stream.mkString,
-        )
+        .pipe(LLM.collectText)
       const entries = MemoryFlush.parse(raw)
       for (const [index, entry] of entries.entries()) {
         if (!allowed(yield* session.get(input.sessionID))) return

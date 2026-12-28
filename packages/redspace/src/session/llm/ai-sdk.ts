@@ -161,7 +161,23 @@ export function toLLMEvents(
 ): Effect.Effect<ReadonlyArray<LLMEvent>, unknown> {
   switch (event.type) {
     case "start":
+    case "ping":
+    // 插话由会话层作为用户消息保存，不能再当作模型输出。
+    case "steering-message":
       return Effect.succeed([])
+
+    case "reset-step":
+      if (state.sawStepFinish) return Effect.succeed([])
+      if (state.sawRunnableToolCall) return Effect.fail(new Error("工具已执行，无法重放当前步骤。"))
+      return Effect.sync(() => {
+        // 撤回当前输出与估算字节，保留已结算的步骤编号和本次请求的路由。
+        Object.assign(state, adapterState(), {
+          step: state.step,
+          routedVia: state.routedVia,
+          routedViaPromise: state.routedViaPromise,
+        })
+        return [LLMEvent.stepReset({ index: state.step })]
+      })
 
     case "start-step":
       return Effect.sync(() => {

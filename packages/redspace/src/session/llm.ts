@@ -136,6 +136,16 @@ export class Service extends Context.Service<Service, Interface>()("@redcode/LLM
 
 export const use = serviceUse(Service)
 
+// 标题、承诺和记忆只消费最终正文。重放时丢弃当前步骤的草稿，保留前面的续写。
+export function collectText<E, R>(stream: Stream.Stream<LLMEvent, E, R>) {
+  return Stream.runFold(stream, () => ({ text: "", boundary: 0 }), (state, event) => {
+    if (event.type === "text-delta") state.text += event.text
+    if (event.type === "step-start" || event.type === "step-finish") state.boundary = state.text.length
+    if (event.type === "step-reset") state.text = state.text.slice(0, state.boundary)
+    return state
+  }).pipe(Effect.map((state) => state.text))
+}
+
 // Scrub only known credential values in model content, never transport authentication.
 function credentialRedactor(values: unknown[]) {
   const keys = [
@@ -1005,6 +1015,11 @@ export function guardFirstEvent<S, E>(
               //   在说话，不能证明本地工具已经跑完——并行工具场景下正是它把慢工具的豁免放跑了。
               const e = event as { type?: string; id?: string; name?: string; text?: string }
               const type = e?.type ?? ""
+              if (type === "step-reset") {
+                state.inputs.clear()
+                state.reasoningSeen = false
+                state.produced = false
+              }
               if (type === "tool-call" || type === "tool-input-start" || type === "tool-input-delta" ||
                   type === "reasoning-start" || type === "reasoning-delta" || type === "text-delta" ||
                   type === "provider-error" || type === "finish") options.clock?.content()
@@ -1167,6 +1182,11 @@ export function withContinuation(
       let finishedWithLength = false
       for await (const event of result.fullStream) {
         switch (event.type) {
+          case "reset-step":
+            texts.length = 0
+            reasoning.length = 0
+            sawToolCall = false
+            break
           case "text-delta":
             texts.push(event.text)
             break
