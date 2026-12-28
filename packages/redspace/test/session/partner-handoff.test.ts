@@ -16,3 +16,13 @@ test("draft boundaries ignore fenced and indented code, preserve CRLF and distin
   expect(topicKey("A", draft)).not.toBe(topicKey("B", draft))
   expect(topicKey("A", draft)).not.toBe(topicKey("A", draft + "x"))
 })
+
+test("the diary location follows the bound notebook, never a legacy or unavailable workspace", () => {
+  const blank = WorkspacePartner.blank("root")
+  expect(WorkspacePartner.reminder(blank)).toBe("")
+  expect(WorkspacePartner.reminder({ root: "root", draft: "legacy" })).not.toContain("diary")
+  for (const file of [".redcode/RedSpace.md", ".redspace/RedSpace.md"] as const) {
+    const text = WorkspacePartner.reminder({ ...blank, file })
+    expect(text).toContain(file.replace("RedSpace.md", "docs/diary/YYYY-MM.md"))
+  }
+})

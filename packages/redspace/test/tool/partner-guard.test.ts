@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { Effect, Exit, Layer } from "effect"
+import { Cause, Effect, Exit, Layer } from "effect"
 import fs from "node:fs"
 import path from "node:path"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
@@ -87,6 +87,65 @@ const workspace = Effect.fnUntraced(function* (draft: string) {
 })
 
 describe("workspace partner built-in file tools", () => {
+  it.instance(
+    "keeps a monthly diary local to its main Code workspace and separate from draft history",
+    () =>
+      Effect.gen(function* () {
+        const w = yield* workspace("名字\n\n## 技术交接\n")
+        const relative = ".redcode/docs/diary/2026-12.md"
+        const filePath = path.join(w.root, relative)
+        const input = `*** Begin Patch\n*** Add File: ${relative}\n+第一天\n*** End Patch`
+        yield* w.patch.execute({ input }, w.ctx)
+        yield* w.read.execute({ filePath }, w.ctx)
+        yield* w.edit.execute({ filePath, oldString: "第一天", newString: "第一天\n第二天" }, w.ctx)
+        expect(fs.readFileSync(filePath, "utf8")).toBe("第一天\n第二天\n")
+        expect(fs.readFileSync(w.filePath, "utf8")).toBe("名字\n\n## 技术交接\n")
+        expect(yield* history(w.ctx, { query: "第一天" })).not.toContain("第一天")
+
+        const move = `*** Begin Patch\n*** Update File: ${relative}\n*** Move to: docs/published.md\n@@\n-第一天\n+开头\n*** End Patch`
+        expect(Exit.isFailure(yield* Effect.exit(w.patch.execute({ input: move }, w.ctx)))).toBe(true)
+        expect(fs.existsSync(path.join(w.root, "docs/published.md"))).toBe(false)
+        expect(fs.readFileSync(filePath, "utf8")).toBe("第一天\n第二天\n")
+
+        const child = yield* (yield* Session.Service).create({ parentID: w.ctx.sessionID })
+        const other = yield* turn(child.id)
+        const next = path.join(w.root, ".redcode/docs/diary/2027-01.md")
+        expect(Exit.isFailure(yield* Effect.exit(w.write.execute({ filePath: next, content: "不是主窗" }, other)))).toBe(true)
+        expect(fs.existsSync(next)).toBe(false)
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "rejects unignored diary writes before a patch touches any file and leaves existing ignore rules alone",
+    () =>
+      Effect.gen(function* () {
+        const root = (yield* TestInstance).directory
+        const ignore = path.join(root, ".redcode/.gitignore")
+        fs.mkdirSync(path.dirname(ignore), { recursive: true })
+        const rules = "/RedSpace.md\n/.partner-*.tmp\n"
+        fs.writeFileSync(ignore, rules)
+        const w = yield* workspace("名字\n")
+        const file = ".redcode/docs/diary/2026-12.md"
+        const input = `*** Begin Patch\n*** Add File: public.md\n+ordinary\n*** Add File: ${file}\n+private\n*** End Patch`
+        const exit = yield* Effect.exit(w.patch.execute({ input }, w.ctx))
+        expect(Exit.isFailure(exit)).toBe(true)
+        if (Exit.isFailure(exit)) expect(Cause.pretty(exit.cause)).toContain(".redcode/.gitignore")
+        expect(fs.existsSync(path.join(root, "public.md"))).toBe(false)
+        expect(fs.existsSync(path.join(root, file))).toBe(false)
+        expect(fs.readFileSync(ignore, "utf8")).toBe(rules)
+        fs.appendFileSync(ignore, "/docs/diary/\n")
+        yield* w.write.execute({ filePath: path.join(root, file), content: "private" }, w.ctx)
+        expect(fs.readFileSync(path.join(root, file), "utf8")).toBe("private")
+        const alias = path.join(root, "linked.md")
+        fs.linkSync(path.join(root, file), alias)
+        const edit = `*** Begin Patch\n*** Update File: ${file}\n@@\n-private\n+changed\n*** End Patch`
+        expect(Exit.isFailure(yield* Effect.exit(w.patch.execute({ input: edit }, w.ctx)))).toBe(true)
+        expect(fs.readFileSync(alias, "utf8")).toBe("private")
+      }),
+    { git: true },
+  )
+
   it.instance(
     "writes the opening and technical decisions together and recovers an earlier version",
     () =>

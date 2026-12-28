@@ -8640,7 +8640,7 @@ it.instance(
       const { llm } = yield* useServerConfig((url) => ({
         ...providerCfg(url),
         memory_recall: { db_path: dbPath },
-        instructions: [".redcode/*.md", ".redcode/souls/*.md"],
+        instructions: [".redcode/*.md", ".redcode/souls/*.md", ".redcode/docs/diary/*.md"],
       }))
       const db = new SqliteDatabase(dbPath)
       db.exec("CREATE TABLE memories (id INTEGER PRIMARY KEY, project TEXT, content TEXT)")
@@ -8669,6 +8669,8 @@ it.instance(
         return (requests[requests.length - 1].messages as { content: string }[])[0].content
       })
       yield* writeText(local, seed)
+      const diary = path.join(dir, ".redcode/docs/diary/2026-12.md")
+      yield* writeText(diary, "河湾村麦穗风向 diary-sentinel")
       const first = yield* create("sky")
       const initial = yield* Effect.promise(() => fs.readFile(draft, "utf8"))
       expect(initial).toBe(projectScaffold["RedSpace.md"])
@@ -8678,18 +8680,26 @@ it.instance(
       const prefix = yield* ask(first)
       expect(prefix).toContain("project-rule-sentinel")
       expect(prefix).toContain("maintain the whole .redcode/RedSpace.md")
+      expect(prefix).toContain(".redcode/docs/diary/YYYY-MM.md")
       const requests = yield* llm.inputs
       expect(requests).toHaveLength(3)
       for (const request of requests) expect((request.messages as { content: string }[])[0].content).toBe(prefix)
-      expect(JSON.stringify(requests[0])).not.toMatch(/Sky original|global-sentinel|retired-(index|db)-sentinel/)
+      expect(JSON.stringify(requests[0])).not.toMatch(/Sky original|global-sentinel|retired-(index|db)-sentinel|diary-sentinel/)
       expect(yield* Effect.promise(() => fs.readFile(draft, "utf8"))).toBe(revision)
       expect(yield* Effect.promise(() => fs.readFile(local, "utf8"))).toBe(seed)
       expect(yield* Effect.promise(() => fs.readFile(path.join(dir, WorkspacePartner.legacyIndex), "utf8"))).toBe("retired-index-sentinel")
-      const next = yield* ask(yield* create("lake"))
+      const fresh = yield* create("lake")
+      const next = yield* ask(fresh)
       expect(next).toContain("你叫我小麦")
       expect(next).not.toContain("风向复盘")
       expect(JSON.stringify((yield* llm.inputs).at(-1)?.messages)).toContain("docs/wind.md")
-      expect(yield* ask(yield* sessions.create({ parentID: first.id }))).not.toContain("你叫我小麦")
+      expect(JSON.stringify((yield* llm.inputs).at(-1)?.messages)).not.toContain("diary-sentinel")
+      yield* llm.tool("read", { filePath: diary })
+      expect(yield* ask(fresh)).toBe(next)
+      expect(JSON.stringify((yield* llm.inputs).at(-1)?.messages)).toContain("diary-sentinel")
+      const child = yield* ask(yield* sessions.create({ parentID: first.id }))
+      expect(child).not.toContain("你叫我小麦")
+      expect(child).not.toContain("docs/diary/YYYY-MM.md")
       expect(yield* ask(yield* sessions.fork({ sessionID: first.id }))).not.toContain("你叫我小麦")
     }),
   { git: true },

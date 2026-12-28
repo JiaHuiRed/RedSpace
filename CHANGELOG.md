@@ -11,6 +11,7 @@
 ---
 
 ### [Unreleased]
+- **[工作区日记](MANUAL.md#47-自定义-code-搭档)**　搭档把逐渐形成的默契写进 `RedSpace.md`，具体故事按月留在笔记旁的 `docs/diary/`。想起旧事时可以按月份或关键词翻找。新会话的固定前缀不随日记增长，技术复盘仍按题召回。
 
 ### [1.4.0] - 2026-12-28
 - **[同行 V2 · 日常与工作区](docs/notes/implemented/architecture/2026-12-28-workspace-partner-v2.md)**　打开首页接着和秋秋聊，选项目继续工作。新一天从问候和快捷话题开始，当天回家接着聊。首页与侧聊同步头像、消息和草稿。查看项目进展后，点卡片就能回到原会话。[复验记录](docs/plans/2026-12-28-workspace-partner-v2-handoff.md#复验记录)

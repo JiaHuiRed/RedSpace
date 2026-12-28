@@ -5,7 +5,7 @@ import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { createKeyedLock } from "@/util/keyed-lock"
 import * as Bom from "@/util/bom"
 import { identity } from "@/session/recovery-proof"
-import { save } from "@/session/partner-guard"
+import { checkDiary, save } from "@/session/partner-guard"
 import { FileTime } from "@/file/time"
 import type { Format } from "@/format"
 import type * as Tool from "./tool"
@@ -82,6 +82,7 @@ export const writeLockedFile = Effect.fn("FileLock.writeLockedFile")(function* (
   input: { file: string; version: string; source: Bom.Decoded | undefined; text: string; bom: boolean },
 ) {
   const { file, version, source, text, bom } = input
+  yield* checkDiary(ctx, [{ filePath: file }])
   yield* verifyFile(fs, file, version, source, ctx.abort)
   const content = Bom.join(text, bom)
   const checkpoint = ctx.checkpoint

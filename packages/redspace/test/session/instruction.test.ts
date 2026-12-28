@@ -398,6 +398,29 @@ describe("Instruction.system", () => {
 })
 
 describe("Workspace instruction inventory", () => {
+  it.live("keeps workspace diaries out of instruction globs without hiding neighboring docs", () =>
+    withFiles(
+      {
+        ".redcode/docs/diary/2026-12.md": "local-story",
+        ".redspace/docs/diary/2027-01.md": "installed-story",
+        ".redcode/docs/diary-guide.md": "ordinary-guide",
+        "docs/diary/2026-12.md": "public-doc",
+      },
+      (dir) =>
+        Effect.gen(function* () {
+          const svc = yield* Instruction.Service
+          const parts = (yield* svc.system()).join("\n")
+          expect(parts).toContain("ordinary-guide")
+          expect(parts).toContain("public-doc")
+          expect(parts).not.toMatch(/local-story|installed-story/)
+          const files = yield* svc.systemPaths()
+          expect(files.has(path.join(dir, ".redcode/docs/diary/2026-12.md"))).toBe(false)
+          expect(files.has(path.join(dir, ".redspace/docs/diary/2027-01.md"))).toBe(false)
+        }),
+      { instructions: [".redcode/docs/**/*.md", ".redspace/docs/diary/*.md", "docs/diary/*.md"] },
+    ),
+  )
+
   it.live("shows a fresh Code session before first use and preserves explicit legacy reads", () =>
     Effect.gen(function* () {
       const globalTmp = yield* tmpWithFiles({ "MEMORY.md": "# Global Memory" })

@@ -18,7 +18,7 @@ import * as Bom from "@/util/bom"
 import { FileTime } from "@/file/time"
 import { identity } from "@/session/recovery-proof"
 import { fileVersion, verifyFile, withFileLocks } from "./file-lock"
-import { save } from "@/session/partner-guard"
+import { checkDiary, save } from "@/session/partner-guard"
 
 export const Parameters = Schema.Struct({
   // 261031 Red 字段名对齐 Codex（原来是 patchText）——DeepSeek 官方 harness 用 2,226 次
@@ -272,6 +272,7 @@ export const ApplyPatchTool = Tool.define(
       // Recheck every source and destination before the first side effect,
       // including writes managed by the partner guard. Never hold locks over a prompt.
       const { updates, notice } = yield* withFileLocks([...inputs.keys()], Effect.gen(function* () {
+        yield* checkDiary(ctx, fileChanges)
         for (const [file, input] of inputs) {
           yield* verifyFile(afs, file, input.version, input.source, ctx.abort)
         }

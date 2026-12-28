@@ -239,7 +239,8 @@ export const layer: Layer.Layer<
         // Explicit instruction globs share the active workspace’s memory selection.
         if (
           kind === "config" &&
-          (AppFileSystem.contains(path.join(local, "souls"), resolved) ||
+          (WorkspacePartner.isDiary(resolved) ||
+            AppFileSystem.contains(path.join(local, "souls"), resolved) ||
             (protect && AppFileSystem.contains(path.join(global.config, "souls"), resolved)) ||
             (protect && !path.relative(path.join(root, WorkspacePartner.relative()), resolved)) ||
             ((partner || workspaceOnly) && !path.relative(path.join(local, "MEMORY.md"), resolved)) ||

@@ -61,6 +61,38 @@ const binding = Effect.fnUntraced(function* (ctx: Tool.Context) {
   return yield* attempt(() => entry(root))
 }, Effect.provide(Storage.defaultLayer))
 
+// Diaries use normal file edits, not the draft's snapshot or version archive.
+export const checkDiary = Effect.fnUntraced(function* (ctx: Tool.Context, changes: readonly Pick<Change, "filePath" | "movePath">[]) {
+  const files: string[] = []
+  for (const { filePath, movePath } of changes) {
+    if (Partner.isDiary(filePath)) {
+      if (movePath && !Partner.isDiary(movePath)) return yield* Effect.fail(fail("Keep diary entries in the private diary directory"))
+      files.push(filePath)
+    }
+    if (movePath && Partner.isDiary(movePath)) files.push(movePath)
+  }
+  if (!files.length) return
+  const current = yield* binding(ctx)
+  const docs = path.join(path.dirname(current.file), "docs")
+  const dir = path.join(docs, "diary")
+  if (files.some((file) => path.relative(dir, path.dirname(file))))
+    return yield* Effect.fail(fail("Use this workspace's diary directory"))
+  const relative = files.map((file) => path.relative(current.root, file).replaceAll("\\", "/"))
+  yield* Partner.checkPrivate(current.root, relative).pipe(
+    Effect.mapError((error) => fail(`${error.message}. Check /docs/diary/ in ${path.posix.dirname(current.relative)}/.gitignore and confirm the file is untracked.`)),
+  )
+  yield* attempt(() => {
+    for (const folder of [docs, dir]) {
+      const stat = fs.lstatSync(folder, { throwIfNoEntry: false })
+      if (stat && !stat.isDirectory()) throw new Error("Use a local diary directory without links")
+    }
+    for (const file of files) {
+      const stat = fs.lstatSync(file, { throwIfNoEntry: false })
+      if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error("Use a private diary file without links")
+    }
+  })
+})
+
 export const history = Effect.fnUntraced(function* (ctx: Tool.Context, options: { query?: string; date?: string }) {
   const current = yield* binding(ctx)
   yield* ctx.ask({ permission: "read", patterns: [current.file], always: [], metadata: { filepath: current.file } })

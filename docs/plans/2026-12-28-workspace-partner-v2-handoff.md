@@ -37,7 +37,8 @@ git diff --stat HEAD...origin/dev
 | `~/.redcode/companions/<id>/` | 继续用原身份、用户、记忆、日记和会话 | 在小屋确认秋秋的 ID 或显示名。私有内容留在个人目录 |
 | 全局或私仓 `souls/` | 旧会话与临时侧聊仍可用 | 原样保留。项目实验从空白开始 |
 | `.redcode/RedSpace.md` 已存在 | 新会话直接按原文开窗 | 第一处独立的 `## 技术交接` 以上是常驻文字。只有正文时先评估长度，长稿按题整理 |
-| `.redcode/.partner`、`.redcode/souls/<id>.md` | 旧标记和个人副本原地保留 | 先确定哪些约定至今有效。署名、相处经过和个人口吻是否移入新稿，按项目决定 |
+| `.redcode/.partner`、`.redcode/souls/<id>.md` | 旧标记和个人副本原地保留 | 按项目决定要接续的称呼、口吻和习惯。想留下的故事按月整理到私有日记，核对原稿后再精简开头 |
+| `.redcode/docs/diary/YYYY-MM.md` | 需要时用文件工具查阅 | 按本地月份整理。确认 Git 忽略，单独备份。`partner_history` 只查 `RedSpace.md` |
 | `.redcode/MEMORY.md`、`.redcode/docs/`、项目 `docs/` | 原文件保留 | 查与当前工作有关的决定和复盘，结合代码修订。新稿放可定位的相对链接 |
 | `~/.redcode/MEMORY.md`、`supermemory.db` | 新 Code 会话跳过自动注入和旧库检索 | 明确要查时确认 `memory_recall.db_path`。旧库项目范围按原 `memory-scope.mjs` 的 `workspaceScope(root).key` 查，先只读预览命中标题 |
 | `~/.redcode/skill/memory/` | 源码启动仅补缺失的技能 | 对照 [仓库版本](../../seed/skill/memory/SKILL.md) 的正文和 references。备份定制内容后合并，避免本机旧技能继续要求双写 |
@@ -48,7 +49,7 @@ git diff --stat HEAD...origin/dev
 1. 先列路径、文件大小、编码与 Git 状态。带私人文字的副本放在项目和同步目录之外。先保存原稿、相关索引和原有相对路径。处理使用中的 SQLite 时用其一致性备份功能。
 2. 选择「初生」或「保留项目经验」。初生可以用一棵新 worktree 验证。保留经验时只摘已核实且会改变下次做法的几条，原本的称呼、用户期望、观察到的习惯分开记。冲突以最新明确决定和当前实现为准。
 3. 在本机先给出条目和来源的差异。按用户选定的范围合入已有笔记，保留手写段落。文档链接从 `.redcode/` 起算，例如 `../docs/input.md`。旧版自动索引、旧数据和私仓人设都可以保留。
-4. 新开主会话核对实际请求。工作区只出现选定的开头和相关技术主题。已有窗口可以重读最新文件，当前前缀仍是旧版。检查 `git status --short`，项目提交中只出现有意共享的代码和 docs。
+4. 新开主会话核对实际请求。常驻开头与相关技术主题按预期出现，日记里的独有原话只在主动翻阅后出现。已有窗口可以重读最新文件，当前前缀仍是旧版。检查 `git status --short`，项目提交中只出现有意共享的代码和 docs。
 
 ### 文件没生成或写回失败
 

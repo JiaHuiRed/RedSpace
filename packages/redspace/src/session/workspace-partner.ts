@@ -31,6 +31,10 @@ export function relative() {
   return profileDirectory() === ".redspace" ? ".redspace/RedSpace.md" as const : brief
 }
 
+export function isDiary(file: string) {
+  return /[\\/]\.red(?:code|space)[\\/]docs[\\/]diary[\\/][^\\/]+\.md$/i.test(file)
+}
+
 export function source(snapshot: Snapshot) {
   const file = snapshot.version === 2 ? snapshot.file : snapshot.handoff === "index" ? legacyIndex : brief
   return file && path.join(snapshot.root, file)
@@ -89,7 +93,7 @@ const load = Effect.fnUntraced(function* (root: string, initialize: boolean) {
     const fresh = !fs.existsSync(dir)
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
     key(root)
-    seed(path.join(dir, ".gitignore"), fresh ? projectScaffold[".gitignore"] : "/RedSpace.md\n/.partner-*.tmp\n")
+    seed(path.join(dir, ".gitignore"), fresh ? projectScaffold[".gitignore"] : "/RedSpace.md\n/.partner-*.tmp\n/docs/diary/\n")
   })
   yield* checkPrivate(root, [file])
   return yield* checked((): Snapshot => {
@@ -139,7 +143,8 @@ export function opening(partner: Pick<Snapshot, "draft" | "split">) {
 export function reminder(partner: Snapshot) {
   if (partner.version !== 2) return "▸ MEMORY: This session uses its original workspace snapshot."
   if (!partner.file) return ""
-  return `▸ MEMORY: You and the user maintain the whole ${partner.file} together. When a decision, lesson, preferred name, expectation or working habit will help next time, read the live file and merge it now. Keep the opening short. Under ## 技术交接 use ### topics and link relevant project docs.`
+  const diary = `${path.posix.dirname(partner.file)}/docs/diary/YYYY-MM.md`
+  return `▸ MEMORY: You and the user maintain the whole ${partner.file} together. Read and merge lasting changes in place. The opening loads every session: keep your voice, names, expectations and working habits, not a dated log or entry list. Put personal stories worth keeping in ${diary} (local month); read only on demand. Under ## 技术交接 use ### topics for decisions and lessons, linking project docs.`
 }
 
 export * as WorkspacePartner from "./workspace-partner"
