@@ -32,7 +32,7 @@
 
 ### ② 的具体迁移边界
 
-- **Skill。** 迁 `seed/skill` 的 13 个顶层 Skill 及实际需要的 references、schema、脚本；`seed/skills/improve-codebase-architecture` 单独核对用途，嵌套样例不注册。内置为最低优先级，沿用现有发现顺序、同名裁决、路径及权限过滤。模型只收有界名称/描述，正文按需取。对照[发现与覆盖](../../packages/redspace/src/skill/index.ts#L175-L263)和[工具测试](../../packages/redspace/test/tool/skill.test.ts)。私仓独有 Skill 按可移植性决定：通用发版/文档流程可归产品；配置编辑与既有内置项去重；依赖外部应用的 Skill 不把该应用变成桌面启动依赖。
+- **Skill。** 迁 `seed/skill` 的 13 个顶层 Skill 及实际需要的 references、schema、脚本；`seed/skills/improve-codebase-architecture` 单独核对用途，嵌套样例不注册。内置为最低优先级，沿用现有发现顺序、同名裁决、路径及权限过滤。模型只收有界名称/描述，正文按需取。对照[发现与覆盖](../../packages/redspace/src/skill/index.ts#L175-L263)和[工具测试](../../packages/redspace/test/tool/skill.test.ts)。私仓独有 Skill 按可移植性决定：通用发版/文档流程可归产品；配置编辑与既有内置项去重；依赖外部应用的 Skill 在使用该技能时才检查对应应用是否存在。
 - **Command、工具、脚本。** 12 个公共 Command 接现有[命令表](../../packages/redspace/src/command/index.ts#L77-L151)：配置可覆盖默认项，MCP prompt 有自身同名优先级，Skill 只补空位。先用 [`/recall`](../../seed/command/recall.md) 验真实调用：它今天写死系统 `node` 和 home 脚本，迁到已有应用运行时/子命令，不能只移 Markdown。[SQLite 工具](../../seed/tool/sqlite.ts#L56-L84)在 Electron Node 和 Bun CLI 分别验，保留工具名和写库权限。`docs_lookup` 是[项目工具试点](../../seed/tool/docs_lookup.ts#L7-L15)，不整目录注册 `seed/tool` 或测试插件。
 - **Plugin、主题与外部 MCP。** `token-compressor` 两份实现先按真实行为和原生压缩对照；记忆召回、redline、snip 等有独有行为才迁，测试随同唯一实现。主题走现有内置主题入口。需要另装服务器的索引、浏览器或业务 MCP 留作可选扩展；未配置时基础 Code 仍可工作。构建脚本、Git hooks、审计夹具不进应用运行清单。
 - **配置和工程规则。** 把已验证为通用的缺省放在现有 [config 合并](../../packages/redspace/src/config/config.ts#L836-L959)最底层，已有代码默认不再抄一遍；不要把两仓恰好相同的模型、代理、机器命令、权限升级为所有人的默认。保留 local、项目及受管层原有次序；[全局写回与删除 MCP](../../packages/redspace/src/config/config.ts#L1181-L1238)分别验“保存个人增量”“禁用后重启”“恢复默认”，不能将合并后的整份配置写回或让删除的服务悄悄复活。全局 AGENTS 只抽取去重后的通用工程规则，进入 Code 指令链一次；用户/项目规则保留、Chat 不吃工程规范。用 [instruction 测试](../../packages/redspace/test/session/instruction.test.ts) 和实际请求核对顺序、固定前缀字节与 Skill 描述预算。
@@ -46,8 +46,8 @@
 | --- | --- |
 | `skill/frontend-design/SKILL.md` 已改，另有未跟踪 `references/redspace.md` | 通用的设计系统勘察规则并到产品候选；RedSpace 专属设计事实留项目文档，去掉机器绝对路径。两者一起审，更新相互引用，不能按旧 hash 判整目录重复。 |
 | `skill/visual-prototype/SKILL.md` 已改 | 保留新增的评审稿用途、缺陷与建议分组、可交互标注等；与上项对齐触发边界后纳入公共版本。 |
-| 一份历史 Soul 从 `souls/` 移至未跟踪的 `backup/souls/` | 已核对备份与 HEAD 中原文件的 Git 内容标识相同。这是移出活动目录，不是内容消失；备份保留在个人侧，不恢复成活动 Soul，也不收进发行包。 |
-| 跟踪分支多出的 Skill；共享配置与模板只差三个键 | 先保护含未跟踪文件的工作树，再对齐 `redgd`，不拿跟踪分支覆盖本机。JSONC 解析后差异为 `mcp.jcodemunch.command`、`mcp.web-search.environment`、`disabled_providers`；机器命令/环境进 local 或凭据存储，用户主动选择的 provider 偏好可留共享层。按**生效行为**比对后才精简。 |
+| 一份历史 Soul 从 `souls/` 移至未跟踪的 `backup/souls/` | 已核对备份与 HEAD 中原文件的 Git 内容标识相同。这是位置调整（内容哈希未变）；备份文件留在本机个人目录，活动 Soul 目录与发行包内容均不受影响。 |
+| 跟踪分支多出的 Skill；共享配置与模板只差三个键 | 先备份含未跟踪文件的工作树，再以保留本机修改的方式对齐 `redgd`。JSONC 解析后差异为 `mcp.jcodemunch.command`、`mcp.web-search.environment`、`disabled_providers`；机器命令/环境进 local 或凭据存储，用户主动选择的 provider 偏好可留共享层。按**生效行为**比对后才精简。 |
 
 两机分别做一次带未跟踪文件的可恢复备份；按资产逐个标记“历史同版 / 用户修改 / 私有独有”。候选包读到正确内置版本后，先把同版副本移出发现目录再复测，再更新 Git 跟踪。只 `git rm --cached` 会让旧文件继续遮住新版；只在一台机器验证后推删除，则另一台拉取可能丢失唯一副本。数据库、凭据、机器配置和记忆留本机；个人 Soul、自定义扩展和共享偏好可留私仓，不 blanket-ignore 整个 `skill/`。旧用量面板先核常用统计是否有替代，旧 CLI 启动器等独立入口可用再退。数据目录改名另行施工，届时备份并选择单一活动根，不合并两份数据库。
 

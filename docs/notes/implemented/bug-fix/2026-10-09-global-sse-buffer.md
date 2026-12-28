@@ -20,8 +20,8 @@
 
   两项均为有限正整数；缺省 256 条、8 MiB 序列化 UTF-8 event data。连接创建时读取全局配置，已有连接沿用创建时预算。
 - 条数与字节同时检查，单个过大事件也触发溢出。不只按条数限制包含附件、diff 的大载荷。入队前沿用 `eventData` 的 WeakMap 序列化缓存，不重复 stringify。
-- 超限同步移除 GlobalBus listener、记录仅含原因/限额/计数的 warning、以 `GlobalEventStreamError` 使流失败。不堵住同步发布者，不继续接收事件，不静默丢数据后假装流完整。已入队的有限前缀可排空后失败；客户端完全暂停时不能保证立即完成 TCP 断连，但队列不再增长。
-- 序列化失败也只终止该订阅，不把异常抛回同步 emit、不影响后续 listener；不记录原始 error 或载荷。循环引用小载荷回归先红后绿，避免把从 pull 边界移到 producer 边界的工作变成新的错误传播路径。
+- 超限同步移除 GlobalBus listener、记录仅含原因/限额/计数的 warning、以 `GlobalEventStreamError` 使流失败。发布者侧立即非阻塞返回；订阅端收到显式流错误终止通知，确保消费者明确获知数据不完整。已入队的有限前缀可排空后失败；客户端完全暂停时不能保证立即完成 TCP 断连，但队列不再增长。
+- 序列化失败也只终止该订阅，异常在单个订阅边界内捕获处理，同步 emit 与其余 listener 照常执行；日志仅记录脱敏后的错误类型与元数据。循环引用小载荷回归先红后绿，避免把从 pull 边界移到 producer 边界的工作变成新的错误传播路径。
 - `server.connected` 在 listener 安装后才入队，ready 不早于订阅就绪；取消、正常 scope 结束及溢出均清 listener。原心跳、SSE headers、不压缩策略保持。
 - GUI 沿用单条共享事件流、外层退避重连和全局 `server.connected` 的短期变更日志补拉。打开会话按权威消息/parts/费用快照恢复，不新增完整 event 表双写。参见 `../feature/2026-10-09-session-change-catchup.md`。
 

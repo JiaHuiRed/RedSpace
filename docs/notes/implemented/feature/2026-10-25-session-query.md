@@ -14,7 +14,7 @@
 - 默认搜索当前工作目录下的其它会话；`directory: "*"` 显式扩大到所有工程。支持指定会话、user/assistant 角色及消息创建时间范围（毫秒，after 包含、before 不包含）。
 - 搜索是区分大小写的字面子串；中文、引号、`OR`、`%`、`_` 不作为 SQL 或查询语法执行。所有值参数化绑定。
 - 先取至多 1001 个候选 part 的元数据，再逐片处理至多 1000 个；候选按消息 `time_created`、message ID、part ID 逆序。游标绑定查询条件，返回 `nextCursor` 时即使当前页为空也需继续，不能把一页未命中当成整个历史不存在。
-- 只查未 ignored 的 text 及已 completed/error 的工具输入、结果、错误。不查 reasoning、附件/base64 或工具 metadata，不重复检索 `session_query` 自身的结果。text 可能包含历史摘要或合成内容，因此不宣称其必然是当时模型实际收到的完整请求。
+- 检索范围限定为未 ignored 的 text 以及已 completed/error 的工具输入、结果、错误；reasoning、附件/base64、工具 metadata 与 `session_query` 自身的结果条目均不在索引范围内。text 为消息原文存储（可能含历史摘要或合成内容），与单次模型完整请求体分开理解。
 - 命中带 session/message/part ID、消息创建时间、标题和目录预览。`read` 使用 session ID + part ID 在相同目录权限内回读，偏移单位是 Unicode code point；以 `nextOffset` 续读，不能与 `context_read` 的 UTF-16 偏移混用。
 - 沿用 `compaction.native` 已有的 `max_messages`、`search_max_results`、`read_max_bytes`、`read_max_tokens` 预算，即使 native compaction 关闭也可使用。单次安全硬顶为扫描 1000 个 part、输出 16KiB / 4096 个估算 token；默认输出仍受 8192 字节 / 2048 个估算 token 约束。
 - 通过 `session_query` 权限键校验目录范围，不复用文件读取授权。此批不扩大 explore/execute 的默认权限或能力集；它们不会因此自动获得跨会话访问权。
@@ -25,13 +25,13 @@
 - **FTS5 / 独立 search.db**：当前不采用——增加存储、首次构建与同步维护，收益尚未测量。
 - **直接跨会话复用 Ledger.getRaw**：不采用——它会完整加载 message parts，包括无关的大附件与工具 metadata；此工具在 SQLite 内提取语义文本，仅把有界切片交给 JS。
 - **一次无界全库正文匹配后 LIMIT 命中数**：不采用——LIMIT 命中不限制未命中时的正文扫描；改为有界候选页，显式返回续查游标。
-- **新增配置字段和 API Schema**：不采用——现有历史预算足够，不为此扩展配置、OpenAPI 和 SDK。
+- **新增配置字段和 API Schema**：未采纳——沿用现有历史预算即可满足控制需求，保持配置、OpenAPI 与 SDK 简洁。
 
 ## 实测与限制
 
 定向测试覆盖中文/字面查询、工程/角色/时间筛选、空页续查、同时间排序、工具输入/错误、附件与 metadata 排除、中文/emoji 分段回读、权限拒绝、取消和聚合输出预算。另有 registry 回归保证 native compaction 关闭时主代理仍能看到工具。
 
-本机正典库用 `readonly: true` 且 `PRAGMA query_only=ON` 验收。初版全局搜索约 20.9 秒；查询计划显示候选阶段读取 part 表，正文切片表达式也重复解析大 JSON。去掉经 message 外键已能确定的冗余 part.session_id join 条件、将单片文本提取物化一次后，更新中的同一实库全局样本约 1.04 秒，命中回读 3ms、10 条结果 7247 字节。两次候选数不同，不是固定快照 benchmark，不承诺所有查询同样耗时。
+本机正典库用 `readonly: true` 且 `PRAGMA query_only=ON` 验收。初版全局搜索约 20.9 秒；查询计划显示候选阶段读取 part 表，正文切片表达式也重复解析大 JSON。去掉经 message 外键已能确定的冗余 part.session_id join 条件、将单片文本提取物化一次后，更新中的同一实库全局样本约 1.04 秒，命中回读 3ms、10 条结果 7247 字节。两次对比时数据库内容有更新（非固定快照基准），不同数据分布下的查询耗时以实际测量为准。
 
 最终排除当前对话的跨会话样本约 1.11 秒：扫描 1000 个 part、9 条命中、7088 字节，仍有下一页；对应原文回读 3ms，搜索片段与回读切片一致。query 定向测试 7 pass，registry 文件 31 pass，包级 typecheck、版本一致性及 diff 空白检查通过。
 

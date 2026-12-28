@@ -33,7 +33,7 @@
 2. **无进展**（翻了一页 `loaded()` 没涨）时**不当场放弃，而是等一拍再试**。`directory-sync` 的 `loadMessages` 对并发调用是静默 no-op（`if (meta.loading[key]) return`），所以「没进展」最常见的原因是用户同时往上滚触发了另一次翻页、pager 被占着。上游那条 `fix(ui-chat): hold jumps while a plain pull owns the pager` 修的正是这种情况下跳转退化成「落在最近一条」。连续 8 次都没进展才算真的空页。
 3. 页数上限，纯兜底。
 
-翻到之后滚动放在 `requestAnimationFrame` 里：prepend 刚插进来的行还没被 virtua 测量，同一拍里 `scrollToIndex` 用的是估算尺寸（`message-timeline.tsx` 那条注释记过这个坑）。翻不到就 toast 明说，不静默。
+翻到之后滚动放在 `requestAnimationFrame` 里：prepend 刚插进来的行还没被 virtua 测量，同一拍里 `scrollToIndex` 用的是估算尺寸（`message-timeline.tsx` 那条注释记过这个坑）。目标不在已加载窗口时弹出明确 toast 提示。
 
 ### 3. UI：右侧面板新增「轮次」标签
 

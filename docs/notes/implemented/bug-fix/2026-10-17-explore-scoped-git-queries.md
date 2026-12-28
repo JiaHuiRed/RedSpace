@@ -13,7 +13,7 @@ SA-01 修复了新任务 canonical record 漏掉 `shell`，但 Explore 的 Git �
 - 保留原有权限裁决，在 `shell.ts` 执行前为 `ctx.agent === "explore"` 增加局部安全门；其他 Agent 不走新分支。
 - 复用已有 tree-sitter AST，只接受单条、无解析错误的字面量 Git 命令。拒绝 Shell 拼接、重定向、变量/命令替换、转义拼接及未加引号的通配路径；不另造 Shell parser。Explore 不使用解析语义不一致的 cmd，仍支持 Bash、PowerShell 7、Windows PowerShell。
 - 新增六条有明确结尾的权限规则。`-C` 只允许一个字面量目录，后续 argv 必须完整匹配 `rev-parse HEAD`、`rev-parse --show-toplevel`、`rev-list --count HEAD`、`rev-list --count --all` 之一；不接受全局 config/alias 参数、二次 `-C` 或额外 flags。无 `-C` 的计数查询同样严格匹配。
-- `-C` 目录先解析为真实路径，符号链接指向工作区外也必须经过既有 `external_directory` 授权；路径不存在或不可解析则明确失败。命令权限仍按原始命令判定，不把校验后的命令伪装成另一条已授权命令。
+- `-C` 目录先解析为真实路径，符号链接指向工作区外也必须经过既有 `external_directory` 授权；路径不存在或不可解析则明确失败。命令权限仍按原始输入命令判定，路径安全校验作为独立的执行层检查。
 - 原有七类 Git 查询仍保留，但禁止 `--output`（含缩写及分离参数）、`-o`、外部 diff/textconv 等执行选项；`branch` 只接受列举 switches，拒绝裸分支名和写操作。复杂查询由父代理执行，不给只读子代理任意 Shell 能力。
 
 ## 备选与否决理由
@@ -35,7 +35,7 @@ SA-01 修复了新任务 canonical record 漏掉 `shell`，但 Explore 的 Git �
 1. Explore Markdown 仅更改 YAML 权限规则，正文、工具 description/schema 均不变；违规工具调用返回固定的拒绝文案。
 2. 固定前缀 token 增量为零；正常工具结果按实际查询产生，不宣称缓存收益。
 3. 工具表原已包含 Bash，固定前缀布局不变；无历史复制、路由或缓存策略改动。
-4. 无新增动态注入项；新增拒绝文案均为固定短句，不回显命令或路径，不引入无界上下文。
+4. 无新增动态注入项；新增拒绝文案均为固定长度短句（仅含通用原因说明，输出长度有确定上界）。
 
 ## 演进（261024）：-C 并入同一条只读清单
 

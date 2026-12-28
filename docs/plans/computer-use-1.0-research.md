@@ -139,7 +139,7 @@ node_repl / cua_repl MCP server（插件提供，实现不在本仓）
 
 - **授权粒度是应用，不是窗口**：首次选择应用请求授权（一次拒绝 / 当前会话允许 / 勾选记住永久允许或拒绝）；会话授权按「会话 + 应用身份」保存并可跨重启。子代理共享根会话已有授权，但不能发起新应用审批。`packages/computer-use/cua/README.md:52-54,91-95`
 - 持久存储：`$DSH_HOME/storages/cua_permissions_<profile路径sha256>.json`，含 `always`、`alwaysDeny`、按会话 decision、撤销代数；每次操作新开域状态并加 profile 文件锁；无 profile 仅进程内，profile 缺 storageDomain 则拒绝。`packages/computer-use/cua/src/permission-store.ts:13-30,52-71,79-101,107-130`
-- Windows 按 AUMID、可执行路径属性归组；**非签名/发布者认证，伪造相同 AUMID 可继承授权**。`packages/computer-use/cua-windows/README.md:45-71`；macOS 优先 bundle ID，否则规范化可执行路径，同样不认证发布者。`packages/computer-use/cua-macos/README.md:112-114`
+- Windows 按 AUMID、可执行路径属性归组；**非签名/发布者认证，非签名环境下相同 AUMID 的其他程序会共享同一授权记录**。`packages/computer-use/cua-windows/README.md:45-71`；macOS 优先 bundle ID，否则规范化可执行路径，同样不认证发布者。`packages/computer-use/cua-macos/README.md:112-114`
 - **系统输入单列一层**：`useSystemInput` 默认被设置阻止；打开后显式请求还需当前 live Agent 的会话授权；子代理直接拒绝；`WeakMap<Agent>` 绑定，不跨重启。`packages/computer-use/cua/src/system-input.ts:9-31,34-71`
 - **固定路由要单独列权限矩阵**：Windows README 写 `scroll` 固定走系统指针却不请求系统输入授权；`typeText` 文档称系统输入，代码 `ResolveType` 实际是 `PostMessage(WM_CHAR)`（`packages/computer-use/cua-windows/native/entry/Input.cs:301-320`），完整调用链是否另有系统副作用待核实。`packages/computer-use/cua-windows/README.md:85,139-145`
 - 审批默认超时 30 秒，超时不保存拒绝；实际倒计时由 `ui-cua` 挂载配置决定，其他组合可能无限等待。`packages/computer-use/cua/src/config.ts:42-50`
@@ -175,7 +175,7 @@ node_repl / cua_repl MCP server（插件提供，实现不在本仓）
 ## 2.7 UIA / AX snapshot
 
 - Windows 用 UI Automation，**仅窗口级**树；macOS 用 Accessibility API，可应用级/窗口级。显式树读取才建 snapshot；`elementId` 为 opaque 字符串，每次新读取替换同一 app handle 的当前 snapshot，失败也失效，旧 ID 可被复用。`cua/README.md:153-159,225-226`、`cua-macos/README.md:253-263`
-- 规模：Windows 默认 2000 节点/深度 25，macOS 默认 5000/50，可单次覆盖；不可读子树带标记，不当空内容。`cua-windows/README.md:30,53-58`、`cua-macos/README.md:79-86,116-120`
+- 规模：Windows 默认 2000 节点/深度 25，macOS 默认 5000/50，可单次覆盖；不可读子树附带权限受限标记返回，与空子树区分。`cua-windows/README.md:30,53-58`、`cua-macos/README.md:79-86,116-120`
 - `showDiff` 两平台格式不同：Windows 用 UIA 通知摘要，过大或不可比较回退全树；macOS 有序 `~` 修改、`+` 插入、`>` 移动、删除范围。`cua-windows/README.md:56-58`、`cua-macos/README.md:33-36`
 - 支持按元素 `invoke`、`setValue`、动作 schema 查询、`selectText`（macOS 用 UTF-16 range 并验证结果，不支持不回退打字）。`cua-macos/README.md:116-120,156-158`
 
@@ -188,7 +188,7 @@ node_repl / cua_repl MCP server（插件提供，实现不在本仓）
   - 证据：`cua-windows/native/entry/NativeServer.cs:111-164,193-215`、`native/protocol/NativeControlFrame.cs:6-23`、`cua/src/native-client.ts:11-31,179-207`
 - JSON 拒绝重复 key，按共享 schema 严格校验，限制未结束帧字节；一连接同时一个活动请求。`cua-windows/native/protocol/NativeRequest.cs:15-45,48-68,71-99`、`NativeServer.cs:148-164`
 - 默认值：操作 30 s、截图 5 s、单 AX 调用 3 s、取消清理 grace 3 s、请求 1 MiB、响应 32 MiB。`cua/src/config.ts:59-75`
-- 超时先发 cancel 等 native ack；grace 内无确认则 `NATIVE_CLEANUP`，关连接并要求重新获取句柄与观察；普通 native 拒绝保留连接；`STALE_SNAPSHOT` 重新观察，`WINDOW_CHANGED`/`SCREENSHOT_REQUIRED` 更新截图，`SESSION_LOCKED` 停止输入；**绝不自动重放不确定输入**。`cua/src/native-client.ts:157-176,193-220`、`cua/assets/computer-use.md:83-89`
+- 超时先发 cancel 等 native ack；grace 内无确认则 `NATIVE_CLEANUP`，关连接并要求重新获取句柄与观察；普通 native 拒绝保留连接；`STALE_SNAPSHOT` 重新观察，`WINDOW_CHANGED`/`SCREENSHOT_REQUIRED` 更新截图，`SESSION_LOCKED` 停止输入；**不确定输入仅挂起等待用户确认**。`cua/src/native-client.ts:157-176,193-220`、`cua/assets/computer-use.md:83-89`
 - macOS 截图回调超时仍占 capture slot，之后返回 `CAPTURE_BUSY`；晚到结果丢弃；AX/输入仍可用。`cua-macos/native/Sources/CuaNative/WindowCapture.swift:47-85,148-152`
 
 ## 2.9 打包与实验 provider
@@ -216,7 +216,7 @@ node_repl / cua_repl MCP server（插件提供，实现不在本仓）
 | 驱动 | persistent helper + JSONL 握手/请求/结果/错误码 + cancel/ack/grace + `prepare` 帧；WGC 截图替换 PrintWindow；保留每次动作前句柄 + 进程 + 几何复核（比 DH 强，不能退） |
 | 授权 | 三层：应用 allow/deny 策略（codex 式 AUMID / EXE publisher 作上限）→ 单窗口会话授权（现状）→ 系统输入/前台/剪贴板单独一层，默认关、逐次确认；固定路由逐个列权限矩阵 |
 | 坐标 | 以模型最终交付图片尺寸为坐标空间，千分比兜底；尺寸变化失效、移动不失效 |
-| 失败分类 | 未派发 / 已派发未验证 / 可观察到效果；超时、取消、断连后清理无法确认单独报告，绝不自动重放 |
+| 失败分类 | 未派发 / 已派发未验证 / 可观察到效果；超时、取消及断连后清理未确认的情况单独归类报告，由上层决定是否重试 |
 | UIA | 分页/按需超过 96 项；支持 invoke / setValue 类语义动作，减少坐标点击风险 |
 | 体验 | 授权窗口高亮边框 + 虚拟指针/落点动画 + 用户侧实时预览（不进模型上下文），复用当前桌面 UI 的信任感 |
 

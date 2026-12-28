@@ -34,7 +34,7 @@ $env:REDCODE_DRIZZLE_DB = Join-Path $PWD.Path "development.db"
 
 ## 备选与否决理由
 
-- **拷贝 journal 后改成空 SQL**：只消除数组污染，仍会伪造完成记录，不解决根因。
+- **拷贝 journal 后改成空 SQL**：只消除数组污染，会写入与真实数据不符的迁移完成记录，未触及根因。
 - **整体换用 v2 bootstrap 与自建 journal**：本次没有 schema 或迁移格式改动需求，引入整套系统会扩大兼容与回滚面。
 - **开发工具默认继承 `REDCODE_DB`**：进程可能继承 GUI/测试环境，仍会默认选中运行库。
 - **自动删除可疑 journal 并重放 DDL**：无法仅凭 journal 判断真实 schema 与数据状态，重复执行 DDL 可能失败或损坏数据，不做自动修复。

@@ -30,7 +30,7 @@
 
 - **继续维护 DCP 插件**：否决——独立仓库、独立构建、状态旁路引擎，模型可见性与引擎演进脱节；维护成本用户明确想消。
 - **provider 原生 opaque 压缩（Codex V2 风格）**：v1 否决——不可审计、不可移植、依赖特定 provider 能力；保留为远期观察项。
-- **替换 legacy compaction**：否决——native 默认关闭，legacy 继续作为未开启用户与回退路径；`processNative` 失败时任务标记错误停止，不静默降级到 legacy 硬压。
+- **替换 legacy compaction**：否决——native 默认关闭，legacy 继续作为未开启用户与回退路径；`processNative` 失败时任务标记错误并停止，legacy 硬压仅在用户显式切换模式后执行。
 
 ## 后果
 
@@ -46,9 +46,9 @@
 
 - 旧会话三次摘要生成均成功，但提交被遗留 `running` 工具拒绝，错误为 `Cannot compress queued input or pending tools`。失败守卫原先放在 `NativeRuntime.project()` 之后，而投影恰好隐藏 native 摘要，导致守卫永远读不到错误。现提前到原始可见历史取证，回归覆盖连续两条新用户消息正常回复、摘要数量不增加。
 - 当前诊断会话的 625 token 是摘要生成请求的输入，不是压缩后的完整上下文。固定前缀与工具定义触发预算时，历史本身低于 target，负的回收需求使选择器只取最初用户提问；摘要自然看不到后续进度，最终被 `Compression has no positive savings after protection` 拒收。随后正常请求实报 74052 token，原始历史未被替换。
-- 自动选择器按连续可提交段搜索，queued/未完工具作为断点；先扣除 `protect()` 或已活跃块的机械保留正文，回收需求至少包含摘要预算，避免只抽受保护用户文字。纯图片的最新请求与 commit 使用同一保护口径。无法找到可回收段时，先写有终态的错误摘要记录，不调用模型；选择或提交失败均广播 `session.error`，避免只静默停止。保留「失败不自动回退 legacy、不在同一轮自动重试」的既有边界。
-- TUI 上下文、模型与速率从非摘要主请求取数，摘要成功/失败都不替换它；会话累计用量继续统计全部 assistant，只有摘要时也不漏记其成本。625 显示不是丢失整段历史的证据。
-- 现场只读回放：旧会话 586 条原始消息、274 条可见消息，新选择器选 144 条、估算可回收 150689 token；未选择 pending/running 工具或最新真实用户请求。当前诊断会话同样验证失败记录仍能被守卫读取。回放只以只读 SQLite 连接读取数据，不调用引擎数据库 Client、不写投影。
+- 自动选择器按连续可提交段搜索，queued/未完工具作为断点；先扣除 `protect()` 或已活跃块的机械保留正文，回收需求至少包含摘要预算，避免只抽受保护用户文字。纯图片的最新请求与 commit 使用同一保护口径。无法找到可回收段时，先写入带终态的错误摘要记录并结束本轮（跳过模型调用）；选择或提交失败均广播 `session.error`。保留「失败显式报错、由用户决定后续操作」的既有边界。
+- TUI 上下文、模型与速率从非摘要主请求取数，仅由非摘要主请求更新它；会话累计用量统计全部 assistant（含摘要请求的成本）。625 显示不是丢失整段历史的证据。
+- 现场只读回放：旧会话 586 条原始消息、274 条可见消息，新选择器选 144 条、估算可回收 150689 token；未选择 pending/running 工具或最新真实用户请求。当前诊断会话同样验证失败记录仍能被守卫读取。回放全程使用只读 SQLite 连接，与引擎写入路径和投影状态完全隔离。
 - 验证覆盖 `native-context.test.ts`、`context-compaction.test.ts`、`native-compaction-budget.test.ts`、`compaction.test.ts`、`prompt.test.ts`、`sidebar-context.test.ts`、`transcript.test.ts`；按完整文件路径和 `--timeout 30000` 运行，类型检查走包脚本。并行初跑时既有 250ms 取消计时断言实测 278ms，串行重跑通过，未修改计时阈值。tsgo 崩溃时由既有脚本回退 TypeScript 5.9.3。
 - 部署边界（初始配置）：本机 `redcode.local.jsonc` 当时使用 250000/160000/220000，DCP 继续停用；后续配置更新见文末 2026-10-12 记录。`bun run dev` 不带 watch，编辑不会热替换已加载模块；需重启 dev 才能应用源码与配置修改。真实 provider 上的压缩后续跑仍需新进程验收，不以只读回放替代。
 - 后续截图里的提醒来自引擎保存的 `synthetic: true` 文本 part（metadata 为 `native_context_nudge.revision`），不是模型复述。用户消息和导出已经过滤 synthetic，助手 `TextPart` 渲染及复制路径却没有过滤。现共用 `isVisibleTextPart`，隐藏模型内部提醒并保留未标记 synthetic 的真实引用文字；不删除数据库 part、不改变模型输入或持久化日志。
@@ -117,7 +117,7 @@ legacy 与 native 压缩都从触发压缩的父 user 消息读取 provider/mode
 
 收尾补充两个边界回归：故意反置 messageID 字典序，确认携带的是实际较新的用户来源；同次提交两段新历史，确认 active token/UTF-8 byte 预算按两块总和计算、优先保用户及较新工具证据、被退投影的原文可读回。补测后 context-compaction 单文件 14 pass / 0 fail、128 expect，typecheck 通过；本批只补测试，不改变已重编的运行时代码。
 
-连续八个工具任务窗口走真实 `Session` / `ContextCompaction` 账本路径，检查每轮 active 投影不超过 512 token / 1600 byte，当前请求保留、原始消息逐项不变、读回成功、重复提交幂等，最后逐层恢复原始历史；三次重复共 24 轮通过。这里是隔离测试数据库与固定摘要，不是实际供应商任务，不能据此宣称缓存命中率或额度消耗已经改善。源码需重编重启后，真实任务再观察降级 WARN、压后实报用量和恢复轮命中率。
+连续八个工具任务窗口走真实 `Session` / `ContextCompaction` 账本路径，检查每轮 active 投影不超过 512 token / 1600 byte，当前请求保留、原始消息逐项不变、读回成功、重复提交幂等，最后逐层恢复原始历史；三次重复共 24 轮通过。此处结果来自隔离测试数据库与固定摘要，用于验证账本与投影正确性；缓存命中率与额度收益需以真实供应商任务实测为准。源码需重编重启后，真实任务再观察降级 WARN、压后实报用量和恢复轮命中率。
 
 模型可见四问：
 1. 提示词、工具 schema、摘要头、保护记录标签原文都不变；变化是过大历史的保留集合及摘要输入选段估值。
@@ -155,7 +155,7 @@ legacy 与 native 压缩都从触发压缩的父 user 消息读取 provider/mode
 
 模型可见四问：① 提示词、工具 schema 和输出协议不变；② 固定前缀增量 0；③ 不改变 KV 前缀或 revision 结算；④ 没有新增模型注入项，既有摘要、保护与 active 预算不变。日志字段数固定，无正文载荷。
 
-部署边界：源码需要重编重启。此次只建立计时反馈，不以隔离测试宣称实际压缩已提速，也不把本会话旧进程的请求算成本批验证。
+部署边界：源码需要重编重启。此次改动仅建立计时反馈指标，压缩提速效果与端到端收益留待新进程的真实任务验证。
 
 ## 中断恢复与状态可见性
 
@@ -169,9 +169,9 @@ legacy 与 native 压缩都从触发压缩的父 user 消息读取 provider/mode
 
 ### 决策
 
-- 已落 `error` 且 `time.completed` 的 summary，只退出其 parent 对应的 compaction task；不伪造通用 `finish`，不丢弃 subtask，不屏蔽新手动 compaction，也不丢弃从未完结的可恢复任务。不通过修改 live 数据库修会话。
+- 已落 `error` 且 `time.completed` 的 summary，只结束其 parent 对应的 compaction task；完成事件由真实执行路径产生，其余 subtask、后续手动 compaction 与未完结的可恢复任务均保留原状态继续管理。会话修复通过正式恢复入口完成。
 - TUI 直接读取现有摘要的 error/time 和成功 token 记录，显示进行中、成功、失败、已取消或未完成。错误原因持久可见，展开显示详情；折叠预览按 Unicode code point 截断，避免切开代理对。marker 已创建但压缩 process 尚未开始时用中性 `Compaction`，不提前报「未完成」。部分摘要标记为未提交草稿。只给当前 checkpoint 标进行中；输入区常驻显示压缩阶段、真实摘要模型与计时，结束后消失。无需新增公共字段、数据库迁移或 SDK 生成物。
-- 缓存核验发现 `prompt.ts` 在查询锚点前已保存本轮空 assistant，旧谓词每次先命中零用量占位，实报优化实际退回粗估。现先找最新非摘要有效实报，再校验 provider/model 与最新活跃块的提交时间；不越过较新的其他模型实报借用旧同模型数值，也不拿压缩前用量触发压缩后下一轮。触发线、目标、摘要与保护预算不改。
+- 缓存核验发现 `prompt.ts` 在查询锚点前已保存本轮空 assistant，旧谓词每次先命中零用量占位，实报优化实际退回粗估。现改为按提交时间逆序查找实报，并同时满足 provider/model 与最新活跃块一致、提交时间晚于该活跃块的条件；找不到符合条件的实报时回退粗估，触发线判断只使用该有效实报。触发线、目标、摘要与保护预算不改。
 
 ### 验证口径
 
@@ -196,8 +196,8 @@ GPT 四个零命中主请求中，11:55 首次换模型、12:54 压缩后的首�
 
 模型可见四问：
 1. 提示词、工具描述/schema、摘要模板、正常请求输出协议不变；变量请求路由从旧摘要重跑恢复为用户正常轮，自动压缩的触发判断使用正确实报。TUI 文案只到客户端，不进入模型。
-2. 固定前缀增量 0；不新增模型注入项，不为高命中率改写上下文。
-3. 不新增缓存布局或逐轮重置；成功压缩仍按原 revision 结算，失败/取消不提交投影。正常续跑和避免错误触发改变请求发生时机，不承诺服务端命中率。
+2. 固定前缀增量为 0，模型注入项与上下文内容保持原样。
+3. 缓存布局与 revision 结算规则保持不变：成功压缩按原 revision 结算，失败/取消仅回滚事务。服务端缓存命中率以实测 usage 观察为准。
 4. 无新无界输入；沿用 summary/messages/active/retained 原有硬预算。错误原因的展开属于客户端显示，不注入模型；无需公共 schema 或 SDK 变更。
 
 最终串行验证：message-v2/prompt 两文件 133 pass / 13 skip / 0 fail、404 expect；TUI compaction-fold 10 pass / 0 fail、30 expect；opencode typecheck 在 tsgo 崩溃后回退 TS 5.9.3，通过。两文件首轮 PTY 执行曾在已有 `reserved queued messages stay editable only after release` 测试触发 Windows `taskkill` 启动 `uv_spawn EUNKNOWN`，单跑和最终串行整文件复核均通过，未改该测试或进程实现。上个会话遗留的 budget/compaction/system 路由四文件 94 pass、core 锁两文件 27 pass，core 与 scripts 类型检查通过；预算 CLI 从 repo/package 两个 cwd 得到相同 25,841/32,768 字节，pre-push Git Bash 语法与版本一致性检查通过。未执行整套 pre-push、真实 provider 续跑、重编、提交或推送。
@@ -232,10 +232,10 @@ native 与 legacy 共用 `hasUnfinishedTurn()`：排除当前标记、旧压缩�
 
 ### 决策与边界
 
-- 数过同形写路径：`commit`、`deactivate`、`invalidate`、`clone` 共四条独立账本写事务统一显式采用 `behavior: "immediate"`，读取前取得写锁，沿用现有 busy timeout；嵌入既有父事务时仍遵循原父事务语义。不改全局数据库默认行为，不加重试次数或等待常量。
-- 提交失败归为现有 `UnknownError`，不再把数据库故障伪装成上下文超限。Error 对象保留 cause；持久消息和单条 `native compaction commit failed` 日志记录最多四层错误名、code、errno、首行原因。每层 name/code 各最多 64 字符、原因最多 256 字符，循环 cause 停止；Drizzle 的 query、params、摘要和原始历史不进入错误详情。
-- 失败仍完整回滚，保留未提交摘要供查看，不自动重跑模型或偷偷回退 legacy；选段、净收益、保护记录与 active 预算不放宽。
-- TUI 先判断错误：失败/取消统一“未提交”，不因后续主请求或新 marker 出现而展示虚假的压后值、净增减或“被取代”。成功请求的实报统计不变。
+- 数过同形写路径：`commit`、`deactivate`、`invalidate`、`clone` 共四条独立账本写事务统一显式采用 `behavior: "immediate"`，读取前取得写锁，沿用现有 busy timeout；嵌入既有父事务时仍遵循原父事务语义。事务行为仅在这四个写路径显式指定，全局数据库默认值与既有重试、超时参数保持不变。
+- 提交失败归为现有 `UnknownError` 并保留原始 cause，与上下文超限错误明确区分。持久消息和单条 `native compaction commit failed` 日志最多记录四层错误名、code、errno、首行原因（每层 name/code 各限 64 字符、原因限 256 字符，循环 cause 终止遍历）；错误详情仅包含这些安全元数据，SQL query、params、摘要和原始正文统一省略。
+- 失败时完整回滚事务并保留未提交摘要供查看，重跑或切换 legacy 由用户显式发起；选段、净收益、保护记录与 active 预算阈值保持严格执行。
+- TUI 先判断错误：失败/取消统一展示“未提交”，压后值、净增减与“被取代”状态仅在压缩成功落账后渲染。成功请求的实报统计保持原逻辑。
 - 同文件的多段幂等回归暴露既有换位：首次按 ranges 顺序返回，重放却按随机 UUID 排序，约半数会换位。幂等查询改用同批插入顺序（SQLite rowid），不新增字段、不改原始历史。
 
 ### 验证
@@ -259,18 +259,18 @@ native 与 legacy 共用 `hasUnfinishedTurn()`：排除当前标记、旧压缩�
 ### 决策
 
 1. 摘要只传工具的 description/inputSchema/strict/providerOptions，不保留任何执行或输入生命周期回调；请求显式 `toolChoice: "none"`。processor 原有 summary 拒绝逻辑继续作为违规工具事件的终止边界，主请求工具不被原地修改。
-2. 撤销无条件整段消息复用。摘要始终使用实际选中的 `head`，沿用媒体剥离、每条工具输出 2000 字符截断，以及上一窗口摘要作为背景的既有路径。保留 system/tools 前缀复用，不为了消息段命中率扩大摘要范围或媒体输入。
-3. `modelMsgs` 明确只拥有下一轮的组装稳定化缓存。`request` 在 processor 的真实模型响应回调中一次性记录压缩消费的字段：agent、permission、parentSessionID、userSystem/userTools、variant、system、tools 与 modelKey。数组与工具对象浅拷贝、**活对象按引用保留**——agent/tools 带函数与运行时内部结构，深拷贝会让每个主请求都在首个响应回调抛「The object can not be cloned」（261104 同日回归，见下文）；快照不携带消息正文。Preflight、准备失败、未收到响应的请求不替换旧快照；后者宁可不复用，也不冒认服务端缓存已建立。
-4. 摘要只取同会话、同 provider/model、同 variant 的发送快照。agent 对象与 user.system 一起复用，不在压缩时重新解析可能已经改变的同名 agent；前缀加选段和摘要指令的估算输入若超出 `usable()` 预算，或窗口未知，则回退独立 compaction agent/空工具请求。估算沿用现有 Token/image-tokens 口径，不承诺供应商一定命中缓存。
+2. 撤销无条件整段消息复用。摘要始终使用实际选中的 `head`，沿用媒体剥离、每条工具输出 2000 字符截断，以及上一窗口摘要作为背景的既有路径。前缀复用范围限定为 system/tools，摘要选段与媒体输入范围严格按回收目标计算。
+3. `modelMsgs` 明确只拥有下一轮的组装稳定化缓存。`request` 在 processor 的真实模型响应回调中一次性记录压缩消费的字段：agent、permission、parentSessionID、userSystem/userTools、variant、system、tools 与 modelKey。数组与工具对象浅拷贝、**活对象按引用保留**——agent/tools 带函数与运行时内部结构，深拷贝会让每个主请求都在首个响应回调抛「The object can not be cloned」（261104 同日回归，见下文）；快照不携带消息正文。仅当收到真实模型响应回调时更新快照；Preflight、准备失败或未完成响应的请求一律保留旧快照，服务端缓存命中以实际返回的 usage 为准。
+4. 摘要只取同会话、同 provider/model、同 variant 的发送快照。压缩直接复用发送快照中保存的 agent 对象与 user.system 引用，保持与主请求发送时完全一致；前缀加选段和摘要指令的估算输入若超出 `usable()` 预算，或窗口未知，则回退独立 compaction agent/空工具请求。估算沿用现有 Token/image-tokens 口径，实际缓存命中以供应商返回的 usage 为准。
 
 ### 取舍与模型可见四问
 
 1. 原来的「完整 pinned 历史 + 摘要指令」改为「选段转换结果 + 摘要指令」；模板、工具 schema/description、旧窗口背景原文不改。工具选择从默认 auto 改为 none，执行回调只在本地剥离，不作为新提示词注入。
-2. 固定前缀净增 0 token；摘要变量输入去掉窗口外消息和图片。发送快照只是内存记录，不是新增模型输入，不能把它当作额外注入。
-3. 正常主请求的稳定化布局和 revision 结算不改。摘要仍尽量复用 system/tools；消息前缀可能从选段转换的首个差异处失效，这是避免错误摘要和多发输入的明确代价。不以测试宣称真实命中率、耗时或额度收益。
+2. 固定前缀净增 0 token；摘要变量输入去掉窗口外消息和图片。发送快照仅保存在进程内存中用于复用已有字段，模型输入项净增为 0。
+3. 正常主请求的稳定化布局和 revision 结算保持原样。摘要复用 system/tools；消息前缀从选段转换的首个差异处可能重建缓存，这是保证摘要输入准确、控制发送量的预期代价。真实命中率、耗时与额度收益以线上观测数据为准。
 4. 无新增自动注入项，沿用既有摘要、选段消息、active/retained 预算与工具输出截断；额外前缀复用受现有模型输入预算约束。默认摘要上限仍是 12000 token，没有本次新增加的超大提示段。
 
-验证覆盖回调隔离、超预算前缀回退、双窗口及图片排除、发送与组装分代、variant 隔离、快照不受后续对象修改影响。测试使用隔离数据库及本地/脚本化模型，不调用真实供应商，不修改现场会话。
+验证覆盖回调隔离、超预算前缀回退、双窗口及图片排除、发送与组装分代、variant 隔离、快照不受后续对象修改影响。测试全部运行在隔离数据库与本地/脚本化模型上，与真实供应商和现场会话隔离。
 
 最终定向验证：summary/preflight 7 pass，prompt-caches 与 TUI prompt-soul-submit 20 pass；opencode typecheck、版本一致性、`git diff --check` 通过。扩展连跑另外遇到既有 `stops quickly when aborted during retry backoff` 的 1 秒就绪超时，以及 `cancel with queued callers resolves all cleanly` 的 3 秒测试超时；未修改这些阈值，不宣称整文件回归全绿。TUI 另以真实 Prompt renderer 检查六组宽度/路径/分支字符帧，档位仍在模型行。未重编、提交或推送。
 
@@ -278,7 +278,7 @@ native 与 legacy 共用 `hasUnfinishedTurn()`：排除当前标记、旧压缩�
 
 首次实现用 `structuredClone` 冻结整个快照（含 agent 与 messages）。隔离用例里这些是纯字面量对象，因此全绿；生产上 agent 是 Agent 层的活对象，`structuredClone` 抛 `DataCloneError`，而调用点在首个模型响应回调里，错误直接落成 assistant error——任何消息都只显示 `The object can not be cloned.`（`dev.log`: `service=session.processor ... stack=structuredClone@[native code] recordRequest@prompt-caches.ts`）。
 
-修法：快照只保留压缩真正消费的字段，浅拷贝数组与工具对象，活对象按引用保留并约定调用方不原地改写；不再对任意对象图做深拷贝。回归锁两条：「活对象（含函数）可安全入快照」与「快照不含 messages、不借用下一轮组装缓存」。
+修法：快照只保留压缩真正消费的字段，浅拷贝数组与工具对象，活对象按引用保留并约定调用方不原地改写；对象处理限定为字段级浅拷贝。回归测试锁定两条契约：「含函数等活对象的字段可安全入快照」与「快照只包含压缩所需字段，与下一轮组装缓存各自独立」。
 
 模型可见四问：① 模型输入不变，只修前缀复用的内存表示；② 固定前缀 0 增量；③ 快照不再携带消息，压缩仍只复用 system/tools，消息段按选段重建；④ 无新增注入项。
 
@@ -292,7 +292,7 @@ native 与 legacy 共用 `hasUnfinishedTurn()`：排除当前标记、旧压缩�
 
 摘要 head 序列化图片时，驱逐窗口按主请求看到的整段投影视图数（`evictionInput`，排除 queued / pending_steer 输入，与 `planAutomatic` 的 latestUser 同口径）；已被驱逐的图使用主请求同款占位符与 `[historical image attachment removed]` 说明，窗口内未驱逐的图照旧 `stripMedia`。主请求与两条摘要路径共用 `MessageV2.mediaEvictionOptions` 读 `experimental.mediaEviction`。
 
-仍在 11/04 边界内：只摘要选中 `head`，不带图，不多发一个字节——被驱逐的图在两条路径里都是占位符，只是文案对齐。11/04 第 2 条「不为了消息段命中率扩大摘要范围或媒体输入」不动。
+仍在 11/04 边界内：摘要输入严格等于选中 `head`（媒体按既有占位符表示），额外发送字节为 0，本次仅对齐占位文案。11/04 第 2 条「摘要范围与媒体输入严格按选段确定」的规则保持有效。
 
 ### 未做的两块（需修订 11/04 决策，待拍板）
 

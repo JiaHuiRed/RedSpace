@@ -13,7 +13,7 @@
 普通 `@path` 不存在时追加固定 synthetic 文本：
 `Path does not exist; the reference was not attached.`
 
-不把 filepath 再拼进诊断。原路径已经出现在用户输入中；重复复制任意长路径会无谓扩大
+诊断中引用用户消息里已有的 filepath 位置说明即可；重复复制任意长路径会无谓扩大
 模型输入，固定文本本身有确定大小。
 
 ## 备选与否决理由

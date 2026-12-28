@@ -13,7 +13,7 @@
 1. 第一阶段先通过现有 MCP 链路接入外部 Cua Driver，只做 observe-only，验证截图、附件、回放和隐私负载。
 2. 在任何输入动作前，先完成 `Observation`、`ActionOutcome`、`ObservationBarrier`、freshness/focus check、输入控制 lease 和重试语义。
 3. 随后只增加高层 `click`，再根据真实结果增加 `type`、`key`、`scroll`；不首发 drag 或低级鼠标/键盘原语。
-4. 暂不修改 agent loop，不在 Electron renderer 中执行桌面动作，不把 browser use 和 computer use 合并成一套低级 API。
+4. 本期保持 agent loop 不变，桌面动作统一由 main 侧原生服务执行，browser use 与 computer use 保持各自独立的工具接口。
 5. `ComputerUse.Service`、provider registry、跨进程 lease、file-backed attachment 和 native driver 都后置到真实 PoC 数据之后。
 
 ## 当前可复用基础
@@ -83,7 +83,7 @@ Provider 提供具体工具 schema、动作和结果。RedCode 的共享层只�
 - 屏幕文字属于不可信输入，不能当成系统指令。
 - 取消不承诺回滚；取消后必须重新观察当前桌面状态。
 - observe 可以共享；click/type/key/scroll 等输入控制需要独占的 control lease。
-- control lease 必须是显式配置的 inactivity TTL，不能绑定整个 Session 生命周期；第一版只保证同一 opencode 进程内排他，不提前实现跨进程 mutex。
+- control lease 必须是显式配置的 inactivity TTL，按独立的 inactivity TTL 过期释放；第一版排他范围限定在单个 opencode 进程内，跨进程互斥留待后续按需引入。
 - 截图、动作结果、错误和权限结果必须能从 Session log 重建。
 - model-visible、session-visible、long-term retained 三种范围不默认等价。
 - 截图字节数、单次调用数量、单轮数量和 Session 留存量都必须有硬上限，至少对应 `computerUse.screenshot.maxBytes`、`maxPerCall`、`maxPerTurn` 和 `maxRetainedPerSession` 这类显式配置。
@@ -247,14 +247,14 @@ native/sidecar provider
 - 不修改 agent loop 以支持专门的 computer-use 回合。
 - 不在 Electron renderer 中直接执行鼠标键盘。
 - 不让模型运行时切换 provider。
-- 不把 browser use、computer use 和 shell 合并成统一低级 API。
+- browser use、computer use 与 shell 保持各自独立的语义接口。
 - 不对所有 computer-use 工具启用通用自动重试。
 - 不在有第二个真实 provider 或重复逻辑前实现完整 provider framework。
 - 不首发 drag、mouseDown/mouseUp 等低级输入原语。
 - 不首发自动 semantic risk classifier。
 - 不首发跨进程 desktop mutex。
-- 不把每张原始截图无限期写入 Session 数据库。
-- 不为了第一版增加专用复杂面板。
+- 原始截图采用有界缓存与滚动清理策略，Session 数据库只保存引用元数据。
+- 第一版复用现有工具卡片与审批面板承载交互。
 
 ## 审计合并后的未决项
 

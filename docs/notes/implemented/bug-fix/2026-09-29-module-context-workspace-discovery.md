@@ -39,7 +39,7 @@ const globs: string[] = Array.isArray(rootPkg?.workspaces)
 ```
 
 根 package.json 用的是对象形式（`workspaces.packages`），但 pnpm 也允许数组形式，两种都接。
-`rootPkg` 读不到时退化成空表——脚本仍可跑，只是没有依赖分析，不静默崩。
+`rootPkg` 读不到时退化成空表——脚本仍可跑，仅跳过依赖分析并保留正常执行流程，同时输出提示。
 
 ### 2. SKIP_DIR 上移，walk 接收它
 

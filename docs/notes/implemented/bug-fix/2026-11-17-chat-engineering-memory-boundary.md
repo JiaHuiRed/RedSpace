@@ -11,8 +11,8 @@
 - 通过已注册 Companion profile 识别个人工作区，跳过工程记忆脚手架。普通 Code 工作区仍生成原来的 `.redcode` 文件；已有文件和配置不删除，产品改名也不迁移兼容路径。
 - 核心工程 MEMORY 与维护条款按 `session.mode` 排除整个 Chat 家族；个人资料及记忆工具仍只给 Chat 主会话，子任务不额外获得私人历史。
 - Plugin SDK 增加可选 `promptModes`，只限制两种 prompt transform。引擎根据持久化 Session 绑定提供 `mode / companionID / parentID`，不信任调用方传入的模式。未声明的插件保持两种模式可用，旧的无会话调用按 Code；tool / auth / config 等钩子不受此字段影响。
-- 工程召回插件声明 `promptModes: ["code"]`。单独升级引擎不会替第三方插件判断用途。原 CORE 注入器已[退役](../architecture/2026-11-28-fixed-prefix-diet.md#决策)。
-- Chat 基础提示明确：外部目录中的实际任务和共享技能不改变个人记忆归属。日期日记仍在 `~/.redcode/companions/<id>/workspace/memory/YYYY-MM-DD.md`，旧资料及聊天原文按需查询，不把全部历史装进当前会话。
+- 工程召回插件声明 `promptModes: ["code"]`；第三方插件按自身声明的 `promptModes` 决定注入范围。原 CORE 注入器已[退役](../architecture/2026-11-28-fixed-prefix-diet.md#决策)。
+- Chat 基础提示明确：个人记忆统一归属伙伴个人档案目录，外部目录中的实际任务与共享技能仅作为当前任务执行环境。日期日记位于 `~/.redcode/companions/<id>/workspace/memory/YYYY-MM-DD.md`，旧资料及聊天原文通过工具按需查询以控制上下文体积。
 
 ## 备选与否决理由
 
@@ -28,7 +28,7 @@
 ## 验证
 
 - InstanceBootstrap 真实导入伙伴，加载 / 重载均不生成工程模板，日期日记可写；普通工作区用例继续生成工程模板。
-- 插件触发测试读取真实 Session 绑定，调用方伪造模式无效；Code 的注入保留，工具定义仍共享。
+- 插件触发测试读取真实 Session 绑定，产品模式一律以 Session 持久化绑定为准；Code 的注入保持开启，工具定义两端共享。
 - SessionPrompt 合成 provider 捕获实际 HTTP 请求：Chat 主会话 / 子任务都不含工程 MEMORY 和两个插件哨兵；普通技能仍可见；Code 保留自己的 Soul、工程记忆与插件。换 Chat 会话能读取日记并查询上一会话未入日记的原话；连续工具轮次的 system 和 tools 前缀保持一致。
 - 私有召回插件使用隔离 SQLite 数据库，在 Node / Bun 下验证 Chat 不查询 / 不写召回审计、Code 仍召回；原有预算与来源用例继续通过。Bun 测试使用独立临时模块文件，避免忽略 URL 查询参数造成模块缓存串用。
 - 核心与 Plugin SDK 类型检查通过。上述证明装配与持久化边界，不代表真实模型长期人格体验或 Windows GUI 性能验收。

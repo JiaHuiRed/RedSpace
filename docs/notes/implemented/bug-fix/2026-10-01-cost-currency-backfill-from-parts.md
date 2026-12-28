@@ -26,7 +26,7 @@
 
 ## 后果与边界
 
-- 回填按当前 Provider 目录近似历史币种（models.dev + CNY_PRICING + config 并集）；part 已有币种的行不受目录漂移影响。目录查不到且无币种才记 unresolved（cost>0），汇总日志一行计数，不静默。
+- 回填按当前 Provider 目录近似历史币种（models.dev + CNY_PRICING + config 并集）；part 已有币种的行不受目录漂移影响。目录查不到且无币种才记 unresolved（cost>0），并在汇总日志中输出计数。
 - 全量重算一次性成本：所有会话 × part join message，分页 100/页 + 10ms sleep；无 part 会话桶归 (0,0)、标量归 0（自愈语义）。
 - 已跑过旧迁移的库会再跑一次新迁移（预期行为）。
 - 免费分片（cost=0）不写回 currency：±0 无桶差异，减少写放大。

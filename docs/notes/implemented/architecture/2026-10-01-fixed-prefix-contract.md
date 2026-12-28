@@ -19,8 +19,8 @@
 
 | 规则与触发点                                               | owner                | 第一轮处理                                           |
 | ---------------------------------------------------------- | -------------------- | ---------------------------------------------------- |
-| 明确要求实现、修改或执行                                   | default              | 工具行动、实现与验证；不能只给方案                   |
-| 解释、比较、审计、描述现象                                 | default              | 只读调查并回答；不把问题描述当写入授权               |
+| 明确要求实现、修改或执行                                   | default              | 工具行动、实现与验证，直接交付修改结果                   |
+| 解释、比较、审计、描述现象                                 | default              | 只读调查并回答；写入操作需另有明确授权               |
 | 意图仍不明确                                               | default              | 先做安全只读部分；必要的写入授权缺失才问             |
 | 工作困难、首次搜索/验证失败                                | default              | 明确继续条件、真实阻塞和 scope 边界                  |
 | 独立调用、依赖操作                                         | default              | 并行方法论归 core；具体链式语法留 shell              |
@@ -28,7 +28,7 @@
 | 小文件、大文件、已确认事实                                 | default              | 足量上下文与总轮次；保留已有事实、避免碎片读取       |
 | 用户中途增加约束或问进度                                   | default              | 从 GPT 迁入共享契约；保留其他有效目标                |
 | 摘要/压缩完成                                              | default              | 从 GPT 迁入共享契约；续接原任务，不重做完成项        |
-| 不可逆、外部动作、拒绝调用                                 | default + 适用政策   | 保留批准边界；已授权不重问；执行器不替模型决定 scope |
+| 不可逆、外部动作、拒绝调用                                 | default + 适用政策   | 保留批准边界；已授权直接执行；scope 由模型依据用户请求界定 |
 | 仓库操作、工程记忆的授权边界                               | 全局/项目 AGENTS     | 按任务范围和操作后果判断                             |
 | 参数、workdir、引号、shell 差异、截断恢复、Git 命令构造    | shell contract       | 保留工具独有知识，删长篇通用方法论与重复示例         |
 | task 的 fresh/resume、background、隔离、返回语义           | task contract        | 保留真实 API 语义；缩短附加 background 说明          |
@@ -42,10 +42,10 @@
 
 - 首次冻结时主树 HEAD 为 `8d880710`，包版本 `0.11.17`。冻结九个可编辑来源的原文、SHA-256、UTF-8 bytes，并渲染 bash/pwsh/PowerShell 5.1/cmd 四种 shell 契约。冻结副本在本机 `.redcode/temp/prefix-before.json`；它是本次实验产物，不是长期配置。
 - `Token.estimateReporting` 只用于同一统计口径的前后对照，不能报告为 provider 精确 tokenizer 数。
-- 四个评测家族为 GLM、DeepSeek、GPT、Step。使用当前 registry 的真实模型 ID、认证与生产 LLM 请求链；不用默认 cassette replay 冒充当前真实调用。
+- 四个评测家族为 GLM、DeepSeek、GPT、Step。使用当前 registry 的真实模型 ID、认证与生产 LLM 请求链，关闭默认 cassette replay。
 - 行为实验只提供内存文件和虚拟工具。模型不能运行 host shell、写真实文件、执行真正的 commit/push、启动 MCP 或改变用户配置。
-- OAuth 只读现有有效凭据；过期或接近过期时报告阻塞，不刷新、不旋转、不持久写回。
-- 全局配置与认证只用于解析当前连接；绝不记录 provider/auth 对象、secret 或请求认证头。
+- OAuth 只读现有有效凭据；过期或接近过期时报告阻塞，凭据刷新与持久化交由既有认证流程处理。
+- 全局配置与认证仅用于内存中解析当前连接；日志与诊断产物对 provider/auth 对象、secret 和请求认证头统一脱敏。
 
 ### 行为用例与评分边界
 
@@ -103,8 +103,8 @@ DeepSeek 模糊询问中的尝试写入在本次新版样本未再出现；GLM/S
 ## 模型可见改动四问
 
 1. **内容**：default 首句 `Use your tools to make real changes; do not just describe what could be done.` 改为 `For action requests, use your tools to deliver the requested result. For inquiries, investigate and answer within the requested scope.`，消除与只读询问边界的冲突。新增完成/阻塞条件、总上下文成本、委派 ownership、已有授权与外部批准边界；GPT 的中途消息、摘要续接与不交付半成品迁入 core。新增共有段放文件末尾；原回复、证据与 soul 规则保留。shell 删除长篇通用并行/文件路由示例，保留四种 shell 的引号、链式语法、workdir、目录验证、超时与全文 spill 恢复；task 保留 fresh/resume（explore 不接受 task_id）、隔离及用户不可见结果语义，background 长段缩为四句。
-2. **token**：上述前后表与局部净值为 `Token.estimateReporting` 同口径估算。**default 单项约 2,353 tokens，超过 1K**；它承载四家共享的意图、停止、证据与可见交付契约，保留用户已有规则，没有为求短而删。未修改 soul/global/project AGENTS/Memory、skills/MCP 指南，不冒充全前缀测量。
-3. **KV cache**：default 首句已有变化；工具 description/schema 的说明文本也变化，旧前缀需重建一次。具体失效起点由 provider 对 system 与 tools 的序列化决定，不能声称只从追加段起失效或固定省同样 cache tokens。没有改变工具排序/pinning/集合或 wire 层；没有做真实全前缀缓存 A/B。本次样本记录实际 usage，但不能由此定位哪段命中。编译内嵌 prompt 的运行实例需重新编译/重启并开新会话才加载新版本；本轮未重编或重启 GUI/TUI。
+2. **token**：上述前后表与局部净值为 `Token.estimateReporting` 同口径估算。**default 单项约 2,353 tokens，超过 1K**；它承载四家共享的意图、停止、证据与可见交付契约，保留用户已有规则与有效判据。soul/global/project AGENTS/Memory、skills/MCP 指南维持原值，因此该数值仅代表 default 单项前缀测量。
+3. **KV cache**：default 首句已有变化；工具 description/schema 的说明文本也变化，旧前缀需重建一次。具体失效起点由 provider 对 system 与 tools 的序列化决定，缓存失效范围与节省量以 provider 实际 usage 为准。没有改变工具排序/pinning/集合或 wire 层；没有做真实全前缀缓存 A/B。本次样本记录实际 usage，但不能由此定位哪段命中。编译内嵌 prompt 的运行实例需重新编译/重启并开新会话才加载新版本；本轮未重编或重启 GUI/TUI。
 4. **硬上限**：生产新增项是有限编译期字面量；default 当前 9,518 UTF-8 bytes，四种 shell 的描述加 schema 均小于 4 KiB。未新增动态注入来源。实验来源每项 64 KiB、冻结文件 1 MiB、会话消息 512 KiB、工具输入 64 KiB、工具结果原文 8 KiB 加固定截断标记、结果/每轮请求日志单项 1 MiB；最多 16 个模型、每模型 18 个 case、每 case 32 轮。每请求超时默认 120s/最高 600s，事件字节上限默认 128 KiB/最高 1 MiB，均经 CLI schema 校验。Codex 协议 hook 移除 maxOutputTokens，因此事件字节与轮次边界仍必须独立保留。未借用 instruction budget 声称整个生产请求已受限。
 
 ## 备选与否决理由
@@ -140,9 +140,9 @@ foreach ($arm in 'A1','B1','B2','A2') {
 }
 ```
 
-这次 A/B 的唯一提示词差异是 B 带生产的 `work-rules.md` 尾段，A 不带；两组都有共享工程契约。两项交付加一项拒绝写入的对照，每项每组两次。A、B 均通过 6/6，工具调用 24 / 25，模型请求 24 / 26。四个成品在模型结束后再次解压，四次中位数从原始样本重算；拒写对照均收到一次真实的夹具拒绝，未绕过。**这批用例没测出再提醒一次的完成率收益**，不据此改生产提示词，也不把小样本的调用差当作成本回归。原始记录和独立复算在本机 `.redcode/temp/delivery-ab-261128/`。
+这次 A/B 的唯一提示词差异是 B 带生产的 `work-rules.md` 尾段，A 不带；两组都有共享工程契约。两项交付加一项拒绝写入的对照，每项每组两次。A、B 均通过 6/6，工具调用 24 / 25，模型请求 24 / 26。四个成品在模型结束后再次解压，四次中位数从原始样本重算；拒写对照均收到一次真实的夹具拒绝，未绕过。**这批用例未测出再提醒一次的完成率收益**，生产提示词维持原状；小样本的调用次数差异仅作记录，待更大样本复核。原始记录和独立复算在本机 `.redcode/temp/delivery-ab-261128/`。
 
-**真实 Pi 工作负载，单独测工具回执。** 从受信任的 Pi `2126569de` 用 `git archive` 导出 `packages/tui` 到两份临时目录，一份不装依赖；另一份在包目录 `npm install --ignore-scripts --omit=dev --no-audit --no-fund`，装 manifest 固定的三个运行依赖。`PI_EVAL_CLEAN_TUI` 和 `PI_EVAL_READY_TUI` 分别指向两份 `packages/tui`。这是 opt-in 入口，不会自动下载或修改 Pi。模型只能选在哪份副本运行固定的 Node 基准，不能指定程序、参数或路径。两份目录及其依赖应由操作者准备和信任；脚本哈希只校验基准版本，不是对任意 checkout 的安全审查。
+**真实 Pi 工作负载，单独测工具回执。** 从受信任的 Pi `2126569de` 用 `git archive` 导出 `packages/tui` 到两份临时目录，一份不装依赖；另一份在包目录 `npm install --ignore-scripts --omit=dev --no-audit --no-fund`，装 manifest 固定的三个运行依赖。`PI_EVAL_CLEAN_TUI` 和 `PI_EVAL_READY_TUI` 分别指向两份 `packages/tui`。这是 opt-in 入口，仅在显式指定目录后运行，源仓库保持不变。模型只能选在哪份副本运行固定的 Node 基准，不能指定程序、参数或路径。两份目录及其依赖应由操作者准备和信任；脚本哈希只校验基准版本，不是对任意 checkout 的安全审查。
 
 ```powershell
 $out = "../../.redcode/temp/pi-replay-$([guid]::NewGuid())"

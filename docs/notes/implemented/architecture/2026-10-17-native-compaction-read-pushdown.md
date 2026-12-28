@@ -30,7 +30,7 @@ for (const message of MessageV2.stream(sessionID)) {
 
 ## 备选
 
-- **建独立表/索引记录覆盖关系**：当前覆盖集合来自 `ContextCompaction.list()`（块内 `sourceMessageIDs`），一次查询就能取全，不需要再建表；瓶颈在 part 正文的读取，不在集合查询。
+- **建独立表/索引记录覆盖关系**：当前覆盖集合来自 `ContextCompaction.list()`（块内 `sourceMessageIDs`），一次查询即可取全，因此直接复用现有查询；性能瓶颈在 part 正文的读取而非集合查询。
 - **在 SQL 里用 json_extract 过滤**：`covered` 是内存里的集合，逐行 SQL 判断反而更慢，且会把判定逻辑散到两处。
 
 ## 后果

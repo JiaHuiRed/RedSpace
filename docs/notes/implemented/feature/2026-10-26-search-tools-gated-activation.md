@@ -14,7 +14,7 @@
 
 - `search_tools` 新增可选参数 `enable`：值必须是 `GATED_TOOLS` 成员且在 `all()` 中注册。命中后仍返回单行确认，metadata 仍为 `{ enable, activated: true }`；`tools()` 的 gated 剔除分支只对当前会话的激活集合放行。
 - 搜索结果的 gated 未激活工具追加 `[gated — call again with {"enable": "<id>"} to activate]` 标注，模型一次搜索即可发现激活路径。
-- 优先级不变：配置 explicit 布尔（`modelTools`）先于激活集合判定；`Permission.disabled` 的 deny 剔除先于两者——激活不能越权。
+- 优先级不变：配置 explicit 布尔（`modelTools`）先于激活集合判定；`Permission.disabled` 的 deny 剔除先于两者——激活判定始终服从权限 deny 规则。
 - `tools()` 接受显式可选 `sessionID`。会话工具构造传当前会话 ID；未传的预览式调用使用空激活集合，gated 工具保持隐藏。
 - 激活缓存按 `sessionID` 分桶，实例内懒加载：首次构造该会话工具表时，从 `part` 读取 completed 的 `search_tools` 工具分片，其中 `state.metadata.activated = true`，并把对应 `state.metadata.enable` 还原为 gated 工具 ID。缓存为 `Map<SessionID, { loaded, tools }>`；successful enable 在当前会话分桶写入，若尚未加载，则首次查询会把持久记录合并进来。
 - 事实来源是 `part` 表，不是 `SessionTools.resolve` 的 `input.messages`（其内容可能已经压缩）。压缩保留 part 行；fork 复制消息与 part，因此父会话历史激活可由子会话自然继承。
@@ -24,7 +24,7 @@
 - **独立 `discover_tools` 工具**：否决——与 `search_tools` 职责重叠，多占一份常驻 schema token。
 - **插件实现**：否决——RedCode 插件 `tool.definition` hook 只能改 description/parameters，不能增删工具表成员；渐进披露必须动 registry。
 - **从请求内存消息恢复**：否决——`SessionTools.resolve` 输入可能已压缩，不能作为持久激活事实来源。
-- **revert 时主动失效、TTL 或后台清理**：不做——激活只放宽工具可见性，权限 deny 与配置显式 `false` 仍优先；revert 后缓存最多继续显示一个可用工具，不形成越权。会话删除后只遗留该实例缓存中的少量字符串，不引入额外清理机制。
+- **revert 时主动失效、TTL 或后台清理**：不做——激活只放宽工具可见性，权限 deny 与配置显式 `false` 仍优先；revert 后缓存最多残留一个可用工具的可见性，执行时仍受权限 deny 校验约束。会话删除后只遗留该实例缓存中的少量字符串，不引入额外清理机制。
 
 ## 后果
 
@@ -37,7 +37,7 @@
   1. 不改 prompt、`search_tools` description/参数/输出或工具 schema；一个会话的激活只会让该会话工具表包含对应工具，其他会话不再共享。
   2. 静态前缀零变化；会话工具表的既有 GATED schema 只出现在本会话已激活后，仍计入该请求正常的工具表预算。
   3. 工具表前缀仅在本会话激活生效的下一请求变化；别的会话前缀不受影响。重启后从 part 在构造首个工具表时恢复，不额外做热替换。
-  4. 无新增模型注入项；恢复的是既有 GATED 工具 schema，不把 part 内容注入上下文。
+  4. 无新增模型注入项；注入内容仅为恢复的 GATED 工具 schema，历史 part 正文不进入提示上下文。
 - 已知边界：`external-directory`、`lsp` 等成员在部分 flag 组合下不注册，搜索自然搜不到；激活只对在册工具生效。
 - session 缓存以 registry 实例为作用域，键为完整 `sessionID`。第一次 `tools({ sessionID })` 查询时加载，随后仅由成功 `search_tools enable` 增补；不在 revert、TTL 或删除会话时失效。未传 sessionID 不读缓存也不查库。
 

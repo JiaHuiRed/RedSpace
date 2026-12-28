@@ -42,7 +42,7 @@ plan    = defaults + { question: allow, plan_exit: allow,
                        edit: { "*": deny, ".redcode/plans/*.md": allow, <global plans>: allow } }
 ```
 
-实际后果：**默认代理 redmind 下，模型没法自己提议进入计划模式**（`plan_enter` 被 `defaults` deny 掉且没补回来）；build 可以，但没人用 build。看 redmind 的 description（只讲「敏感操作先问」，不提计划）判断，这是定义时漏了一条，不是有意分工。
+实际后果：**默认代理 redmind 下，模型没法自己提议进入计划模式**（`plan_enter` 被 `defaults` deny 掉且没补回来）；build 可以，但没人用 build。从 redmind 的 description（只讲「敏感操作先问」，未提计划）判断，这是定义时遗漏的一条，属于配置缺陷而非有意分工。
 
 所以 build 不是 redmind 的别名，也不该留成隐藏别名——**把 `plan_enter` 补给 redmind，然后 build 合并删除**。
 
@@ -218,7 +218,7 @@ Permission.merge(
 
 另有约五处纯文案/注释兜底（`tool/plan.ts` 的 "Build Agent" 文案、`cli/cmd/run/tool.ts` 与 `subagent-data.ts` 的 `subagent_type || "general"` 兜底、`demo.ts:892`、`github.ts:955` 注释），零功能影响，顺手改。
 
-### 修正十二：别名**退不了休**，别写「一轮过渡」
+### 修正十二：别名的兼容周期**按实际调用方迁移进度决定**
 
 `session/compaction.ts:582 / :610 / :630 / :763` 四处直接 `session.updateMessage` 铸 `role:"user"` 消息，**绕开 `createUserMessage` 与 `Agent.get`**，把历史 agent 名原样重铸。所以跑到自动压缩的老会话每压一次就再生一条 `agent:"build"`。
 
@@ -294,7 +294,7 @@ prompt），模型才是唯一按次表达不了的东西。所以：**只有「
 | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | 1    | 删 `ConfigAgent.loadMode` 与 `config.ts:714` 的调用                                                                                                                                                              | **零**——全机零文件                                              | **已做 2026-08-28**                                                                      |
 | 2    | 删随包 YAML profile 三份 + `agent/profile/{load,resolve,types,index}.ts`；`explore`/`general` 的 description/prompt 收回内建                                                                                     | **零**——`agent.yaml` 已被 disable，另两份与内建重复，用户目录空 | **已做 2026-08-28**（连带清掉 seed 里那条已失效的 `agent.disable`；live 配置同步见私仓） |
-| 3    | `{agent,agents}` 收成只认 `agent/`（顺带清掉审计记的「seed 单复数双套」）                                                                                                                                        | 低                                                              | **已做 2026-08-28**（复数目录存在时打 warning，不静默丢定义）                            |
+| 3    | `{agent,agents}` 收成只认 `agent/`（顺带清掉审计记的「seed 单复数双套」）                                                                                                                                        | 低                                                              | **已做 2026-08-28**（复数目录存在时输出 warning 提示迁移，目录内定义按兼容规则加载）                            |
 | 4a   | `explore` 的提示词与权限并成一份 md，验证「prompt 搬进 md」这条机制                                                                                                                                              | 低                                                              | **已做 2026-08-28**（`0419c3a8`）                                                        |
 | 4b   | 新增合并后的 `advise` 与 `execute`（只新增、不删旧）                                                                                                                                                             | 低                                                              | **已做 2026-08-28**（`5b48e1af`）                                                        |
 | 4c-1 | 三个工种**全部内建**（连 frontmatter 一起吃，见修正七）；md 移进 `src/agent/definition/`、退出 sync-home（修正九）；权限按修正八补 `external_directory` 与 `read`；删 `seed/agent/{architect,fixer,reviewer}.md` | 中                                                              | **已做 2026-08-28**（`f952f07b`）                                                        |

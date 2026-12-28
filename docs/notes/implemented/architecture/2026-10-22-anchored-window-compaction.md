@@ -73,7 +73,7 @@ GPT 类严格缓存家族收益最大（压后重建从 82% 缺失比例下调�
 - **实现与设计的差异**：
   1. 合并出口做成了**选段前判定**而非提交后重试：`processNative` 在选段前算 `activeTokens + summaryMaxTokens + retainedMaxTokens > activeMaxTokens`，超限直接 `floor=0` 全吞（合并模式）并打 `native compaction window merged` WARN。原设计的「窗口提交失败再全吞重试」需要第二次摘要请求且摘要/选段可能错位，判定前置后合并与旧路径完全同构、无白付摘要。
   2. `windowBoundary(view, blocks)` 以**投影后视图**为输入（设计稿写的「sources 末尾」在原始消息序里不可定位——投影已移除 hidden 消息），实现为「最后活跃锚点位置 + 1」。
-  3. 背景摘要拼进摘要请求的指令 user 消息头部（`[Previous window summary — background context only, …]` 前缀），不改 `toModelMessagesEffect` 输入结构；背景内容是上一块的 `summary` 字段（≤summaryMaxTokens），不带保护记录渲染。
+  3. 背景摘要拼进摘要请求的指令 user 消息头部（`[Previous window summary — background context only, …]` 前缀），`toModelMessagesEffect` 输入结构保持原样；背景内容仅取上一块的 `summary` 字段（≤summaryMaxTokens）。
 - **改动面**：`native-context.ts`（`planAutomatic`/`selectAutomatic` 第 7 参 `startFloor`，默认 0 逐字节同旧行为；无效边界自动回退全吞）、`context-compaction.ts`（新增 `windowBoundary` 导出）、`compaction.ts`（`processNative` 边界/合并判定/floor 接线 + 背景注入 + shortfall 日志加 `windowFloor`）。commit/账本/`clone`/`invalidate`/导入零改动——多块共存与合并消费是既有能力（`fits a new range without rewriting untouched active blocks` 等用例已覆盖）。
 - **验证**：新增用例——`native-context.test.ts` 窗口化 4 例（边界选段、无效边界回退、required 全量口径、floor=0 旧行为逐字节一致），`context-compaction.test.ts` 边界 1 例（投影视图上最后锚点之后）。四套件 `native-context` / `context-compaction` / `compaction`（80 pass）/ `native-compaction-budget`（21 pass）全绿，opencode typecheck 通过（tsgo 崩溃回退 TS 5.9.3 复跑，EXIT=0）。真实 provider 上的收益验收（第 2+ 次压缩的摘要输入 token、压后首请求 cache.read、活跃块数）仍需长会话实跑，不以隔离测试宣称。
 - **既有 flaky 登记（非本批次引入，基线复现）**：`context-compaction.test.ts` 的 `fits two fresh ranges to one global budget` 在全文件连跑时偶发失败（基线 3 跑 2 挂、单跑恒绿），失败前有 DB 层 ERROR 日志指向第二个 range 提交。疑似测试间共享状态或 ID 时序问题，与窗口化无关（该用例纯 commit 层多 range，不经过选段路径）。修复属独立批次。
@@ -82,7 +82,7 @@ GPT 类严格缓存家族收益最大（压后重建从 82% 缺失比例下调�
 
 首次压缩在两次主请求之间提交，原先只在一次主请求前后比较版本，漏掉了这次提交。现场同一循环中连续 76 步达到 `compact` 档却没有再创建任务。手动压缩时，投影开头是 `[旧摘要, 最新用户请求, 大量工具步骤…]`，旧算法只看用户请求之前，发现没有增量就回退到开头，重写了完全相同的 96 条来源。
 
-- [触发保护](../feature/2026-10-10-native-compaction.md#后果)按活跃块版本去重。不能简单去掉保护：压后首个请求缺实报，若受保护输入本身就让粗估越线，不能把自动续跑通知当成新工作再压一次。失败守卫与快速回填熔断仍独立生效。
+- [触发保护](../feature/2026-10-10-native-compaction.md#后果)按活跃块版本去重。保护机制保留：压后首个请求缺少实报时，自动续跑通知仅作为既有任务的延续信号处理，不视为新的输入负载触发二次压缩。失败守卫与快速回填熔断仍独立生效。
 - `planAutomatic` 把最新真实用户请求当成不可跨越的断点，在其两侧找连续可压段。优先取达到回收目标的第一段，否则取能回收最多的一段。当前请求之后保留最近两个助手执行步骤，预检占位和续跑通知不占名额。选段和提交共用请求、待交付输入及未完成工具的保护判据。
 - 有效窗口边界不再因撞上保护段而回退。即使允许合并，也必须选到边界以后的可回收内容。当前请求隔开旧块和新段时，仍按增量窗口带上上一份摘要作背景；只有实际选中旧锚点才省去背景。只有旧摘要或续跑通知时不向模型请求摘要；没有可压段仍走既有显式失败路径。110k 是目标，不是对受保护内容或供应商实报的硬上限。
 
@@ -94,6 +94,6 @@ GPT 类严格缓存家族收益最大（压后重建从 82% 缺失比例下调�
 
 长任务先折叠了最新请求之后的工具段，窗口向前推进，但请求之前还有约 12.9 万 token 原文（按本地估算）。接下来五次压缩只检查新窗口，旧原文一直随主请求重发。最近三次有回执的压后首个普通请求分别为 286,906、300,727、278,463 token。与此同时，增量摘要又在复述仍可见的上一份摘要。
 
-- [选段](../../../../packages/redspace/src/session/native-context.ts)把窗口之前的原文和已投影摘要一起计量，扣除保护正文并按主请求实报归一。仅这部分就超过压后目标时，在同一次摘要请求中尝试合并。代价是更早的缓存失效。不跨当前请求、待送达输入或未完成工具，仍须包含窗口之后的新进度；若断点把两段隔开，选段仍可能达不到目标。
-- [摘要请求](../../../../packages/redspace/src/session/compaction.ts)区分仍可见的背景与被替代的旧块。前者只记变化和未完成工作，建议控制在 2,000 token 内，不硬截断。合并前用原账本快照统计压前历史。续跑消息只继承模型和代理，不复制标记已经指向插话的后继，否则会形成「插话 → 摘要 → 续跑 → 插话」的环。
+- [选段](../../../../packages/redspace/src/session/native-context.ts)把窗口之前的原文和已投影摘要一起计量，扣除保护正文并按主请求实报归一。仅这部分就超过压后目标时，在同一次摘要请求中尝试合并。代价是更早的缓存失效。选段边界止于当前请求、待送达输入或未完成的工具调用，同时涵盖窗口之后已完成的新进度；若断点把两段隔开，选段仍可能达不到目标。
+- [摘要请求](../../../../packages/redspace/src/session/compaction.ts)区分仍可见的背景与被替代的旧块。前者聚焦变化和未完成工作，目标长度控制在 2,000 token 左右（通过提示引导长度，超限保留完整语义）。合并前用原账本快照统计压前历史。续跑消息仅继承模型与代理字段，父消息指针始终指向当前压缩末尾（若指回插话前的后继会构成「插话 → 摘要 → 续跑 → 插话」的消息环，故显式重定向）。
 - 同一会话六个时点只读回放，四处达到回收目标，两处仍受请求断点限制。最后一次估算可回收量从 148,914 提至 281,724，需求 275,611。这是选段对比，不是压后模型实报。

@@ -105,7 +105,7 @@ RedSpace 的 [shell.ts](../../packages/redspace/src/tool/shell.ts) 里 `sleep` �
 - 「If you notice yourself inviting the user to redirect you or offering to wait, instead proceed on the next part of the task.」
 - 对难以撤销的操作，「an old or general go-ahead doesn't count as confirmation」。
 
-提示词结构上两边取向不同，不判断优劣：ZCode 全仓一份英文提示词，新加的段对所有模型发送；环境、日期、Git 快照、回复语言都是带历史的附件，不进系统段。RedSpace 的 `session/prompt/` 有 23 个 md 片段，其中 12 份按厂商加 `default.md`，其余是功能片段。
+提示词结构对比（仅登记事实）：ZCode 全仓一份英文提示词，新加的段对所有模型发送；环境、日期、Git 快照、回复语言都是带历史的附件，不进系统段。RedSpace 的 `session/prompt/` 有 23 个 md 片段，其中 12 份按厂商加 `default.md`，其余是功能片段。
 
 流程上有一处差别：ZCode 每动一次工具或循环，就在 `apps/zcode-cli/docs/design/v2/tool/00-tool-change-chain.md` 里追加一条带日期的记录，写明模型看到什么变了、缓存是否失效、回归在哪。全文 3020 行，改工具链之前读这一份就够。RedSpace 的「四问」写在 commit 说明里。
 
@@ -397,7 +397,7 @@ g diff --no-ext-diff --no-textconv --numstat fec97590 a4b44451    # 改动清单
 踩过的坑：
 
 - 路径里有空格和两个全角感叹号，变量必须整体加双引号。
-- 这是下载来的目录，只跑只读的 git 命令。不跑 `git status`（会触发 fsmonitor），不执行里面的脚本。
+- 该目录为外部下载副本，仅运行只读 git 命令；检查文件差异使用 `git diff` / `git ls-files`（避开触发 fsmonitor 的 `git status`），目录内脚本不执行。
 - 不要用 `cut -c` 截断带中文的行，会截在多字节字符中间，整段输出变乱码，Read 工具也会拒读。
 - `git grep <tree> -- 'a/*/src'` 这类带通配的 pathspec 匹配不到文件，会静默返回空。先整体搜，再滤掉测试文件。
 - 单次输出超过约 30 KB 会被转存，预览是乱码。先落到临时文件，再用 Read 分页读。

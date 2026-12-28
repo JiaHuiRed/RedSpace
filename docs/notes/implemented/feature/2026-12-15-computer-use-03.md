@@ -38,7 +38,7 @@
 
 ## Windows 原生实现
 
-0.2 需要另外安装 DeepSeek Harness，用户只安装 RedSpace 时无法使用。0.3 用 RedSpace 随包的固定 Windows 代码替换专用 DSH 进程。无需安装 Harness、MCP 插件、额外的 Node 或开发工具，不要求使用特定厂商的模型。Windows 内置的 Windows PowerShell 5.1 和 .NET Framework 负责加载系统 Win32、UI Automation 接口，若设备策略禁止执行则明确报错，绝不绕过策略。
+0.2 需要另外安装 DeepSeek Harness，用户只安装 RedSpace 时无法使用。0.3 用 RedSpace 随包的固定 Windows 代码替换专用 DSH 进程。无需安装 Harness、MCP 插件、额外的 Node 或开发工具，不要求使用特定厂商的模型。Windows 内置的 Windows PowerShell 5.1 和 .NET Framework 负责加载系统 Win32、UI Automation 接口，若设备策略禁止执行则明确报错并终止该次启动。
 
 - 一个进程负责列出本机普通应用和窗口，用 PrintWindow 获取所选窗口的图像。只读取窗口自身，禁止截取桌面再裁剪，拒绝最小化、窗口身份不符或无有效图像的情况。窗口以十进制句柄、进程、线程和几何信息校验，坐标以 GetWindowRect 的物理像素为准。
 - 有输入授权时，由原生窗口监视进程按固定协议执行单次操作。控件命中和键盘焦点必须在当前授权窗口内取证。滚动使用 UI Automation 的滚动控件。点击、字符和受限导航键发往目标窗口内的具体接收窗口。禁用 SendInput、鼠标移动、抢焦点和粘贴。后台能力不足时保持失败，不切换到系统输入。

@@ -18,8 +18,8 @@ TUI/GUI 是客户端类型，柳智敏/宋雨琦/赤 是身份——两者不在
 
 实现进度（随各 phase 同 commit 更新）：
 
-- **Phase 1（已落地）**：`src/soul/` Registry——发现 `~/.redcode/souls/*.md`、解析 frontmatter（`id`/`name`/`display_name`/`commit_prefix`/`avatar`/可选 `description`）、stable filename sort；description 最多 256 UTF-8 字节，仅供选择器展示/搜索，不进人格正文或模型上下文；坏文件记 issue 不崩整个 Registry（invalid id / duplicate id / 超 16 KiB / 空正文 / 无效或超限 description）；无 frontmatter 旧文件按「文件名 id + 首标题名」兼容，不猜测身份归属；`defaultForClient` 迁移期映射 tui→karina / desktop→yuqi（只作缺省偏好，不是推理）。
-- **Phase 2–6（实现与定向验证完成）**：Session 的 Info/CreateInput/DB/plugin 事件贯通；root 显式 ID 在服务边界校验，fork/child 继承存储 pin（包括来源已删除的 ID）；GET `/soul` 仅返回 summaries，另有 issues/default 端点，SDK/OpenAPI 两份均重生成。TUI `/soul` 与 GUI 个性化设置仅改未来默认；两端显式解析各自客户端默认并传创建请求，不能把共享服务端的客户端类型当来访客户端。旧文件独占复制、正文保留、冲突可见；历史回填保留已有 pin，优先继承 parent，未知 client 不猜。无旧文件时只在迁移边界恢复旧内嵌默认。
+- **Phase 1（已落地）**：`src/soul/` Registry——发现 `~/.redcode/souls/*.md`、解析 frontmatter（`id`/`name`/`display_name`/`commit_prefix`/`avatar`/可选 `description`）、stable filename sort；description 最多 256 UTF-8 字节，仅用于选择器展示与搜索，模型上下文仅注入 Soul 正文；单个坏文件仅记录 issue，Registry 继续加载其余有效文件（invalid id / duplicate id / 超 16 KiB / 空正文 / 无效或超限 description）；无 frontmatter 旧文件按「文件名 id + 首标题名」兼容，归属以解析出的 id 为准；`defaultForClient` 迁移期映射 tui→karina / desktop→yuqi（只作缺省偏好，不是推理）。
+- **Phase 2–6（实现与定向验证完成）**：Session 的 Info/CreateInput/DB/plugin 事件贯通；root 显式 ID 在服务边界校验，fork/child 继承存储 pin（包括来源已删除的 ID）；GET `/soul` 仅返回 summaries，另有 issues/default 端点，SDK/OpenAPI 两份均重生成。TUI `/soul` 与 GUI 个性化设置仅改未来默认；两端显式解析各自客户端默认并传创建请求，客户端身份以请求携带的 client 字段为准，而非共享服务端自身的类型。旧文件独占复制、正文保留、冲突可见；历史回填保留已有 pin，优先继承 parent，未知 client 保持未指定状态。无旧文件时只在迁移边界恢复旧内嵌默认。
 - **Phase 7（部分验收，仍有接力项）**：用户提供的 `wonyoung` 原 MD 通过真实临时 Registry/Session/DB 测试，源文件不变，没有加入正式 seed。真实 app 源码浏览器冒烟通过：元英可选且偏好持久化，已有雨琦会话不变，新会话显示元英，pageErrors 为零。另以真实 SessionPrompt 走本地 provider HTTP fixture，捕获出站体并验证元英原正文、显示名与 `[Wonyoung]` 署名。浏览器 API 与模型回复使用隔离 fixture，不代表 live sidecar 或真实模型人格回复。子代理多次空返回/截断，不能算独立审查通过。
 
 ## 备选与否决理由
@@ -31,8 +31,8 @@ TUI/GUI 是客户端类型，柳智敏/宋雨琦/赤 是身份——两者不在
 
 ## 后果
 
-- 身份缺失不静默切换：冷读时保留 pin + 有界 minimal no-soul fallback 加 warning；已有缓存正文时保留原快照并告警，禁止偷偷切 Karina/Yuqi。
-- commit 前缀来源为 `commitPrefix → displayName → name → AI`，永不 fallback 到 TUI/GUI。
+- 身份缺失走显式回退：冷读时保留 pin + 有界 minimal no-soul fallback 并附带 warning；已有缓存正文时保留原快照并告警，替代身份切换始终由显式选择触发。
+- commit 前缀来源为 `commitPrefix → displayName → name → AI`，末位固定为 `AI`。
 - TUI `/soul` 复用 DialogSelect 展示可选说明并可按名称/ID/说明搜索；旧文件无 description 时保留名称/ID fallback。摘要 API 与 SDK 可选透传该字段，但 prompt/session 注入不变。
 - 「加新 Soul 不改核心」是硬验收：Phase 7 加 chi.md 必须零核心改动，核心中禁止出现 `if soul === "chi"`。
 
@@ -49,15 +49,15 @@ TUI/GUI 是客户端类型，柳智敏/宋雨琦/赤 是身份——两者不在
 - **验收仍需补齐**：live 模型人格回复、Electron 打包验收；没有重启现有 GUI/sidecar。浏览器 smoke 依赖 mock API 与桌面标题栏挂载点，不能等同 Electron 打包验收。本地 provider 出站体断言通过 `test/session/prompt.test.ts --test-name-pattern 'actual provider request'` 复验，使用相同的 `REDCODE_SOUL_ACCEPTANCE_FILE`。独立复核已完成：外部报告的两项迁移疑点（已 pin 根无 hash、子会话异 Soul 继承）经反例测试证伪为不可达，实现无误；复核期间另以失败测试暴露并修复一个真实边界——缓存回收后调用方省略 Soul ID 时冷读会误判未绑定，现冷读以持久会话归属为准。
 - **本批验证结果**：核心定向八文件（后端 5 + TUI 3）34 pass / 0 fail / 197 expects；修复后元英出站体 1 pass / 4 expects；核心 typecheck 与 SDK typecheck EXIT 0，SDK/OpenAPI 由官方生成器产出（新增只读 `soulBodyHash`）；版本一致性通过。未跑全量套件，也未进行 Electron 打包验收。
 - **测试入口**：核心定向文件为 `test/soul/{soul,acceptance}.test.ts`、`test/data-migration/session-soul.test.ts`、`test/session/{session,soul,soul-restart,instruction,prompt-caches}.test.ts`、`test/cli/{doctor,cmd/tui/soul}.test.ts`、`test/cli/tui/{dialog-soul,prompt-soul-submit}.test.tsx`；其中 `soul-restart.test.ts` 借 `test/fixture/soul-restart.ts` 探针验证真实跨进程冻结（三个真子进程），`prompt-soul-submit.test.tsx` 挂真实 Prompt/keymap 验证 `/soul` 入口不被提交清理。均从 `packages/opencode` 跑，路径过滤加 `--timeout 30000`。实际 MD 可通过 `REDCODE_SOUL_ACCEPTANCE_FILE` 指定；默认通用夹具不依赖本机附件。GUI 从 `packages/app` 分别跑 submit/i18n parity，带 `--preload ./happydom.ts`。HTTP exerciser 的 Soul 六场景通过，usage/outline 两个既有 missing 非本次范围。
-- **跨机配置**：本机 home 下 AGENTS 与旧 persona 命令已同步修改，但它们属于私有配置仓，不包含在本仓提交里；另一台机器需同步该配置，不能只拉本仓就假定所有全局旧规则消失。
+- **跨机配置**：本机 home 下 AGENTS 与旧 persona 命令已同步修改，但它们属于私有配置仓，不包含在本仓提交里；另一台机器需同步该配置仓，本仓拉取仅覆盖仓库内文件。
 
 ## 持久版本决策
 
 采用内容寻址版本表，而不是为每个 Session 复制全文：`soul_version` 保存正文与创建时的身份元数据，`session.soul_body_hash` 固定版本引用。哈希必须覆盖 Soul ID、身份元数据与正文；仅正文相同而显示名或署名前缀不同的两个版本不能相互覆盖。源路径不参与版本身份，description 仍只供 UI 使用。
 
-- 根会话在创建时固定版本，不能延迟到第一次发消息；版本先持久化，再发布带固定引用的会话。fork/child 继承来源版本，不重新选择 Registry 的当前正文。
-- [工作区同行](2026-12-25-workspace-partner-v1-1.md#固定前缀与会话归属)例外：主会话固定所选 ID 的工作区副本，同项目分叉继承该版本；子任务继承创建时固定的种子版本，不带个人增量。同行版本损坏时不拿全局正文冒充。
-- `PromptCaches.souls` 仅是热缓存，缓存回收或进程重启不能改变冷读的版本来源。compaction 不更改版本引用。
+- 根会话在创建时即固定版本并持久化；版本先持久化，再发布带固定引用的会话。fork/child 继承来源版本，不重新选择 Registry 的当前正文。
+- [工作区同行](2026-12-25-workspace-partner-v1-1.md#固定前缀与会话归属)例外：主会话固定所选 ID 的工作区副本，同项目分叉继承该版本；子任务继承创建时固定的种子版本，不带个人增量。同行版本损坏时按身份不可用报错处理。
+- `PromptCaches.souls` 仅是热缓存，冷读的版本来源始终以持久化引用为准（缓存回收或进程重启后亦然）。compaction 保持原版本引用。
 - 旧行只能按迁移时可见的文件补版本，不能恢复未曾保存的历史原文；保留已有引用，优先继承父会话，缺失文件保留 ID 并明确告警，回填不算会话活动。
 - 固定版本丢失或损坏时，明确告警后回退同 ID 的当前文件；这是异常恢复，不是严格冻结保证。禁止默切其他人格或覆盖原版本引用。
 - 不引入版本热切、Registry 正文缓存或自动删除共享版本的机制。本批只生成迁移文件并验证隔离库，不在运行中的 home 数据库执行迁移。
@@ -67,9 +67,9 @@ TUI/GUI 是客户端类型，柳智敏/宋雨琦/赤 是身份——两者不在
 ## GUI V1A：管理与会话头像
 
 - 个性化页展示默认 Soul、可搜索阵容、当前会话绑定标记、按需只读详情、字段来源与结构化 issues。详情经只读 `GET /soul/{id}` 按 Registry ID 查询；未知 ID 返回声明的 404，不将 ID 拼接成文件路径。正文沿用 Registry 的 16 KiB 上限，来源分为 `frontmatter`、`fallback`、`absent`。
-- 设置默认仍只更新本机 `desktop.lastSoul`；不添加会话热切、创建/编辑/删除 Soul 文件的写 API。当前会话标记来自路由对应 Session，而非默认偏好。
-- 人格没有产品预设：任意合法 Soul ID 均可独立选择本地头像，存在既有 `RedCode.media.dat` 的 `soulAvatars` 映射，不猜测原全局图片属于谁、不改用户 MD。元数据 `avatar` 只可作为受控本地媒体逻辑 key，未知 URL/路径不直接加载。
-- 聊天完成态与等待态均读取会话绑定 ID；缺失 Registry 条目仍保留 ID 与本地图，否则回退身份文字，不借用另一个人格的全局头像。确实无 Soul 的旧会话保留原全局头像。头像是可更新的本机表现层，同 ID 的旧会话会同步换图；不将头像纳入正文版本、数据库迁移或模型输入。
+- 设置默认只更新本机 `desktop.lastSoul`。Soul 文件的新建/编辑/删除通过本地文件管理完成；当前会话标记来自路由对应 Session。
+- 人格没有产品预设：任意合法 Soul ID 均可独立选择本地头像，存在既有 `RedCode.media.dat` 的 `soulAvatars` 映射，头像归属以该映射记录为准，用户 MD 保持只读。元数据 `avatar` 仅支持受控本地媒体逻辑 key，外部 URL/路径经用户确认后映射到本地媒体。
+- 聊天完成态与等待态均读取会话绑定 ID；缺失 Registry 条目仍保留 ID 与本地图，无本地图时回退身份文字。确实无 Soul 的旧会话保留原全局头像。头像是可更新的本机表现层，同 ID 的旧会话会同步换图；头像只参与表现层渲染，正文版本、数据库迁移和模型输入均引用文本快照。
 - 输入限制：PNG/JPEG/WebP，文件最大 5 MiB、单边 4096 px、1600 万像素，真实头部检查先于浏览器解码；解码后复核尺寸，允许 EXIF 方向交换宽高。居中裁为 256×256 PNG，完整 data URL 最大 256 KiB，坏图保留旧图并显示错误，解码资源在完成后释放。
 - 浏览器验收中发现并修复两个真实缺陷：`readSoulAvatar` 只在键存在时读取，Solid 对新增键不建订阅，第二个 Soul 上传后已有消费者不更新（修为无条件读取键再判存在）；`lastSoul` 原为初始化期 memo，切换默认后发起的新会话仍可能拿到旧值（修为按调用时读取，会话 pin 语义不变）。
 - 定向验证：app typecheck、头像解析/选择/媒体迁移/i18n 四文件 24 pass；核心 Registry 30 pass、Session Soul 9 pass，核心与 SDK typecheck 通过；Soul HTTP exerciser 7 pass。
@@ -81,7 +81,7 @@ TUI/GUI 是客户端类型，柳智敏/宋雨琦/赤 是身份——两者不在
 
 用户实需是在 GUI 里加一个人格，而当时只能手写 `~/.redcode/souls/*.md`。本批新增 `POST /soul`（operationId `soul.create`）与个性化页新建表单，范围仍是最小写面：
 
-- **只创建**：不覆盖、不编辑、不删除。目标文件名由服务端按合法 ID 生成（客户端不传路径），`wx` 独占创建；同 ID 已存在于任意文件名一律 409，绝不静默改名或覆盖。
+- **只创建（append-only）**：该接口仅执行新建。目标文件名由服务端按合法 ID 生成（客户端只传合法 ID），`wx` 独占创建；同 ID 已存在于任意文件名一律返回 409，保留原文件名与原内容。
 - **同源校验**：写前用 Registry 同一套解析器验证最终文档（ID_PATTERN、16 KiB 总字节、description 单行且 ≤256 UTF-8 字节、正文非空、frontmatter 完整）；失败返回字段级 400，不落半成品。
 - **两种输入**：结构化字段 + 正文，或一整份含 YAML frontmatter 的 Markdown 原文（服务端解析，浏览器不重复实现 YAML）。混合载荷 400。
 - **payload 形状权衡**：OpenAPI 层是宽松对象而非 `oneOf`——生成器会把互斥联合降级成「所有字段可选、Never 变 unknown」，SDK 类型两个分支都无法满足。互斥与必填改在 handler 的 `toCreateInput` 显式判定，运行时严格性不变，换取生成客户端真正可用。

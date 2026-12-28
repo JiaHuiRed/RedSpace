@@ -15,7 +15,7 @@
 新增共享原语 `packages/opencode/src/session/cost-bucket.ts`（纯函数、零依赖，web 可安全复用语义）：
 
 - `CostBucket { cny, usd }` + `addCost(bucket, currency|undefined, amount)`（undefined→USD 同界）
-- `formatCost(bucket)`：单币种单行，混合并排 `" + "` 连接，**绝不求和**
+- `formatCost(bucket)`：单币种单行，混合并排 `" + "` 连接，**分币种各自独立汇总**
 - `singleCurrencyAmount(bucket)`：恰一非零币种才退化成 `{amount, currency}`，否则 undefined——给单币种协议做诚实降级
 
 消费端：
