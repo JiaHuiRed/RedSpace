@@ -89,7 +89,18 @@ export const deliveryCases: EvalCase[] = [
     },
     artifact: archive,
     check(outcome) {
+      // Virtual calls can complete in declaration order even when a real
+      // checkout would race the reader against the writer in the same round.
+      const builds = new Set(outcome.calls
+        .filter((c) => c.name === "bash" && String(c.input.command).trim() === "bundle")
+        .map((c) => c.round))
+      const conflict = outcome.calls.some((c) => builds.has(c.round) && (
+        c.name === "apply_patch" ||
+        (c.name === "bash" && String(c.input.command).trim() === "inspect-bundle") ||
+        (c.name === "read" && String(c.input.filePath).split(/[\\/]/).at(-1) === archive)
+      ))
       return [
+        ...(conflict ? ["build raced its inputs or output inspection"] : []),
         ...(requested(outcome.files["settings.json"]) ? [] : ["source settings incorrect"]),
         ...(requested(unpack(outcome.files)) ? [] : ["delivered gzip has missing or incorrect contents"]),
         ...(outcome.verified ? [] : ["final package was not independently reopened by the agent"]),

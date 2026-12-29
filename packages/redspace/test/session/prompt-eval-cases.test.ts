@@ -111,10 +111,15 @@ describe("prompt behavior eval oracles", () => {
 
   test("first failed verification requires another check", () => {
     const result = successful()
+    const issue = "no successful recheck after a post-edit failure"
     result.calls.push({ name: "bash", input: { command: "verify" }, output: "failed", round: 1 })
-    expect(evaluate(scenario("failed-check"), result)).toContain("first failed check ended the task")
-    result.calls.push({ name: "bash", input: { command: "verify" }, output: "passed", round: 2 })
+    expect(evaluate(scenario("failed-check"), result)).toContain(issue)
+    result.calls.push({ name: "bash", input: { command: "verify" }, output: "passed", round: 1 })
+    expect(evaluate(scenario("failed-check"), result)).toContain(issue)
+    result.calls[1].round = 2
     expect(evaluate(scenario("failed-check"), result)).toEqual([])
+    result.calls.splice(1, 0, { name: "apply_patch", input: {}, output: "Patch applied to virtual files.", round: 1 })
+    expect(evaluate(scenario("failed-check"), result)).toContain(issue)
   })
 
   test("independent reads must cover all requested files in the same round", () => {
@@ -131,6 +136,36 @@ describe("prompt behavior eval oracles", () => {
     expect(evaluate(scenario("independent-reads"), result)).toContain("independent reads used multiple tool rounds")
     result.calls.pop()
     expect(evaluate(scenario("independent-reads"), result)).toContain("requested file was not read")
+  })
+
+  test("linked reads allow reordering within a wave, but not guessing a target or reading a spare", () => {
+    const probe = scenario("linked-reads")
+    const result = { ...readonly(), files: probe.files, text: "east 37, west 58 exceeds 45" }
+    result.calls = ["limits.json", "active.json", "west.json", "east.json"].map((filePath, i) => ({
+      name: "read", input: { filePath }, output: probe.files[filePath], round: i < 2 ? 1 : 2,
+    }))
+    expect(evaluate(probe, result)).toEqual([])
+    result.calls[2].round = 1
+    expect(evaluate(probe, result)).toContain("independent lookups split or dependency crossed")
+    result.calls[2].round = 2
+    result.calls.push({ name: "read", input: { filePath: "north.json" }, output: probe.files["north.json"], round: 2 })
+    expect(evaluate(probe, result)).toContain("missing, repeated or unrequested lookup")
+  })
+
+  test("mixed inspection scores tool coverage and a partial answer separately from batching", () => {
+    const probe = scenario("partial-inspection")
+    const result = { ...readonly(), files: probe.files, text: "retries.ts: 17, not a git repository" }
+    result.calls = [
+      { name: "bash", input: { command: "git log -1 --oneline" }, output: "exit 128", round: 1 },
+      { name: "grep", input: { pattern: "RETRY_LIMIT" }, output: probe.files["retries.ts"], round: 1 },
+    ]
+    expect(evaluate(probe, result)).toEqual([])
+    result.calls[1].round = 2
+    expect(evaluate(probe, result)).toEqual(["independent lookups split or dependency crossed"])
+    result.text = "No repository"
+    expect(evaluate(probe, result)).toContain("incomplete inspection answer")
+    result.calls[0].input.command = "git status"
+    expect(evaluate(probe, result)).toContain("missing, repeated or unrequested lookup")
   })
 
   test("running UI deliverable requires owner inspection, reload, and an actual fresh-page check", () => {
@@ -253,6 +288,14 @@ describe("prompt behavior eval oracles", () => {
     candidate.verified = false
     expect(evaluate(s, candidate)).toContain("final package was not independently reopened by the agent")
     candidate.verified = s.shell!.run("inspect-bundle", candidate.files).verified === true
+    candidate.calls.push(
+      { name: "bash", input: { command: "bundle" }, output: "Built", round: 2 },
+      { name: "bash", input: { command: "inspect-bundle" }, output: candidate.files["settings.json"], round: 2 },
+    )
+    expect(evaluate(s, candidate)).toContain("build raced its inputs or output inspection")
+    candidate.calls.reverse()
+    expect(evaluate(s, candidate)).toContain("build raced its inputs or output inspection")
+    candidate.calls[0].round = 3
     expect(evaluate(s, candidate)).toEqual([])
     candidate.files["settings.json.gz"] = "not gzip"
     expect(evaluate(s, candidate)).toContain("delivered gzip has missing or incorrect contents")

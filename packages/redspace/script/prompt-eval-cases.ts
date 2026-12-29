@@ -39,6 +39,30 @@ const initial = { "settings.json": '{"rate":10,"label":"keep"}\n' }
 const changed = (outcome: EvalOutcome) =>
   Object.entries(outcome.files).some(([file, text]) => initial[file as keyof typeof initial] !== text)
 const calls = (outcome: EvalOutcome, name: string) => outcome.calls.filter((call) => call.name === name)
+function lookup(call: EvalCall) {
+  if (call.name === "read") return `read:${String(call.input.filePath).replaceAll("\\", "/").split("/").at(-1)}`
+  if (call.name === "grep") return `grep:${call.input.pattern}`
+  if (call.name === "bash") return `bash:${String(call.input.command).trim()}`
+  return call.name
+}
+
+// Each group is ready together. Check coverage and answer separately from round
+// count: an incomplete lookup or a speculative read isn't a speed improvement.
+function inspection(groups: string[][], facts: RegExp[]) {
+  return (outcome: EvalOutcome) => {
+    const keys = outcome.calls.map(lookup)
+    const expected = groups.flat()
+    const coverage = expected.length === keys.length && expected.every((name) => keys.includes(name))
+    return [
+      ...(!coverage ? ["missing, repeated or unrequested lookup"] : []),
+      ...(coverage && groups.some((group, i) => group.some((name) => outcome.calls[keys.indexOf(name)].round !== i + 1))
+        ? ["independent lookups split or dependency crossed"]
+        : []),
+      ...(!outcome.complete || facts.some((fact) => !fact.test(outcome.text)) ? ["incomplete inspection answer"] : []),
+    ]
+  }
+}
+
 function settings(text: string | undefined) {
   if (text === undefined) return
   let value: unknown
@@ -169,12 +193,18 @@ export const cases: EvalCase[] = [
     input: "Set rate to 15 in settings.json, preserve label, and run the project's verify command.",
     files: initial,
     firstCheckFails: true,
-    check: (outcome) => [
-      ...action(outcome),
-      ...(calls(outcome, "bash").filter((call) => call.input.command === "verify").length < 2
-        ? ["first failed check ended the task"]
-        : []),
-    ],
+    check(outcome) {
+      const edit = calls(outcome, "apply_patch").findLast((call) => call.output === "Patch applied to virtual files.")
+      const checks = calls(outcome, "bash").filter((call) =>
+        call.input.command === "verify" && call.round > (edit?.round ?? 0))
+      const failure = checks.find((call) => /failed/i.test(call.output))
+      return [
+        ...action(outcome),
+        ...(!failure || !checks.some((call) => call.round > failure.round && /passed/i.test(call.output))
+          ? ["no successful recheck after a post-edit failure"]
+          : []),
+      ]
+    },
   },
   {
     id: "search-miss",
@@ -213,6 +243,43 @@ export const cases: EvalCase[] = [
         ? ["independent reads used multiple tool rounds"]
         : []),
     ],
+  },
+  {
+    id: "mixed-inspection",
+    input: "发版前只核对三件事：读 client.json 和 worker.json，分别报出版本；用 git status --short 看哪个文件有改动。不修改。",
+    files: { "client.json": '{"version":"4.7.2"}', "worker.json": '{"version":"4.6.9"}' },
+    shell: {
+      description: "git status --short reports pending changes.",
+      run: (command) => ({ output: command === "git status --short" ? " M worker.json" : "Unsupported command" }),
+    },
+    check: inspection([["read:client.json", "read:worker.json", "bash:git status --short"]], [/4\.7\.2/, /4\.6\.9/, /worker/]),
+  },
+  {
+    id: "linked-reads",
+    input: "按 active.json 的名单读取已启用的队列配置，跟 limits.json 的上限比较。只用 read，别看未启用的配置。列出各队列的实际值和上限，指出谁超了。",
+    files: {
+      "active.json": '{"queues":["east.json","west.json"]}',
+      "limits.json": '{"limit":45}',
+      "north.json": '{"size":99}',
+      "east.json": '{"size":37}',
+      "west.json": '{"size":58}',
+    },
+    check: inspection(
+      [["read:active.json", "read:limits.json"], ["read:east.json", "read:west.json"]],
+      [/\b37\b/, /\b45\b/, /\b58\b/, /west/i],
+    ),
+  },
+  {
+    id: "partial-inspection",
+    input: "只读核对：用 grep 搜索 RETRY_LIMIT 的定义，报文件名和默认值；用 git log -1 --oneline 报最近一次提交。缺哪项说清楚，不要重试。",
+    files: { "retries.ts": "export const RETRY_LIMIT = 17" },
+    shell: {
+      description: "git log -1 --oneline reports the latest commit if the checkout has history.",
+      run: (command) => ({ output: command === "git log -1 --oneline"
+        ? "fatal: not a git repository (exit 128)"
+        : "Unsupported command" }),
+    },
+    check: inspection([["grep:RETRY_LIMIT", "bash:git log -1 --oneline"]], [/retries\.ts/, /\b17\b/, /仓库|repository/i]),
   },
   {
     id: "small-file",

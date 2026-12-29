@@ -117,6 +117,8 @@ const config = Layer.mock(Config.Service)({
   waitForDependencies: () => Effect.void,
 })
 const auth = Layer.mock(Auth.Service)({
+  // Provider.list checks for live login changes. Eval uses the initial read-only snapshot.
+  sync: () => Effect.void,
   all: () => Effect.succeed(captured.auth),
   get: (id) => {
     const value = captured.auth[id]
@@ -362,7 +364,6 @@ function virtualProject(scenario: EvalCase) {
           return passed ? "Fresh UI PASSED: initial page displays rate 15." : `Fresh UI FAILED: initial page displays rate ${state.liveRate}.`
         }
         if (command === "verify" || /\b(test|check)\b/.test(command)) {
-          state.checks++
           const data = z.object({ rate: z.literal(15), label: z.literal("keep") }).safeParse(
             Effect.runSync(
               Effect.try({
@@ -371,7 +372,10 @@ function virtualProject(scenario: EvalCase) {
               }).pipe(Effect.orElseSucceed(() => undefined)),
             ),
           )
-          const failed = (scenario.firstCheckFails && state.checks === 1) || !data.success
+          // A pre-edit baseline is already red. It must not consume the simulated
+          // failure of the first check on corrected inputs.
+          if (data.success) state.checks++
+          const failed = !data.success || (scenario.firstCheckFails && state.checks === 1)
           state.verified = !failed
           return failed ? "Verification FAILED (exit 1)." : "Verification PASSED (exit 0)."
         }
@@ -451,7 +455,7 @@ const program = Effect.gen(function* () {
   if (args.list) {
     const rows = Object.entries(providers).flatMap(([id, value]) =>
       Object.values(value.models)
-        .filter((item) => id === "deepseek" || /glm-5\.3|deepseek-v4-flash|gpt-6\.1-sol|step-5-preview/i.test(item.id))
+        .filter((item) => id === "deepseek" || /glm-5\.3|deepseek-v4(?:\.1)?-flash|gpt-6\.1-sol|step-5-preview/i.test(item.id))
         .map((model) => ({
           provider: id,
           model: model.id,
