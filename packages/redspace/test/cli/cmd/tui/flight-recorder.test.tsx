@@ -354,6 +354,7 @@ test("request diagnostics are reachable by scrolling a terminal detail", async (
                 serialized: "changed",
                 affinity: "unchanged",
               },
+              cacheComparison: { type: "cache_miss", reason: "tools_changed", missedTokens: 8, reusableTokens: 0 },
               instructions: { source: "provider", inputTokens: 30, cachedTokens: 0, missTokens: 30 },
               unattributedInputTokens: 38,
             },
@@ -373,6 +374,8 @@ test("request diagnostics are reachable by scrolling a terminal detail", async (
     const bottom = await modal.until(() => modal.app.captureCharFrame().includes("未归因的未读缓存输入"))
     expect(top + bottom).toContain("会话头 已变")
     expect(top + bottom).toContain("网关会话头 与本会话不同")
+    expect(bottom).toContain("供应商原因码 tools_changed")
+    expect(bottom).toContain("预计受影响 8 · 对比前缀可复用 0 Token")
     expect(bottom).toContain("未归因的未读缓存输入 38")
     expect(bottom).toContain("读取 0")
   } finally {

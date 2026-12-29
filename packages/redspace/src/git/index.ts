@@ -33,16 +33,21 @@ const cfg = [
 
 const out = (result: { text(): string }) => result.text().trim()
 const nuls = (text: string) => text.split("\0").filter(Boolean)
-const fail = (err: unknown) =>
-  ({
-    // exitCode 1 是这里合成的失败标记,不是 git 真的返回过 1;真正的事实在 timedOut 上。
-    exitCode: 1,
+function fail(err: unknown): Result {
+  const failure = err instanceof AppProcess.AppProcessError ? err : undefined
+  const message = err instanceof Error ? err.message : String(err)
+  return {
+    // A missing exit code must not look like a valid `git check-ignore` exit 1.
+    exitCode: null,
+    signal: failure?.signal,
+    // Keep partial bytes for diagnostics, never parse them as complete Git records.
     text: () => "",
-    stdout: Buffer.alloc(0),
-    stderr: Buffer.from(err instanceof Error ? err.message : String(err)),
-    truncated: false,
+    stdout: failure?.stdout ? Buffer.from(failure.stdout) : Buffer.alloc(0),
+    stderr: Buffer.from(failure?.stderr ? `${message}\n${failure.stderr}` : message),
+    truncated: !!(failure?.stdoutTruncated || failure?.stderrTruncated),
     timedOut: AppProcess.isTimeout(err),
-  }) satisfies Result
+  }
+}
 
 // 261120 Red 行数统计只为 UI 角标：32 MiB 上限在读之前判，避免整份读入内存；
 // 分块读取让 stat 后文件增长仍受同一预算约束。
@@ -111,7 +116,8 @@ export interface PatchOptions {
 }
 
 export interface Result {
-  readonly exitCode: number
+  readonly exitCode: number | null
+  readonly signal?: string
   readonly text: () => string
   readonly stdout: Buffer
   readonly stderr: Buffer
@@ -138,7 +144,8 @@ type CommandOptions = Omit<Partial<Options>, "stdin"> & {
 export interface Interface {
   /** Use the caller's Git options unchanged. Checkout and status must agree on the repository's line endings. */
   readonly command: (args: string[], opts?: CommandOptions) => Effect.Effect<{
-    code: number
+    code: number | null
+    signal?: string
     text: string
     stderr: string
     truncated: boolean
@@ -215,7 +222,7 @@ export const layer = Layer.effect(
           stderr: result.stderr,
           truncated: result.stdoutTruncated || result.stderrTruncated,
           timedOut: false,
-        } satisfies Result
+        }
       },
       Effect.catch((err) => {
         // 超时单独留一条日志:这是今天完全没有的诊断面,挂起时日志里一个字都没有。
@@ -278,7 +285,7 @@ export const layer = Layer.effect(
     })
     const command = Effect.fnUntraced(function* (args: string[], opts: CommandOptions = {}) {
       const overrides = opts.isolateFilters ? filters(opts) : Effect.succeed([])
-      const result = yield* overrides.pipe(
+      const result: Result = yield* overrides.pipe(
         Effect.flatMap((flags) =>
           execute([...flags, ...args], { ...opts, stdin: opts.stdin === undefined ? undefined : stdin(opts.stdin) }),
         ),
@@ -286,6 +293,7 @@ export const layer = Layer.effect(
       )
       return {
         code: result.exitCode,
+        signal: result.signal,
         text: result.text(),
         stderr: result.stderr.toString("utf8"),
         truncated: result.truncated,

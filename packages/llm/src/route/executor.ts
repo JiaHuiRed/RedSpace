@@ -1,4 +1,4 @@
-import { Cause, Context, Effect, Layer, Option, Random } from "effect"
+import { Cause, Clock, Context, Duration, Effect, Layer, Option, Random, Result } from "effect"
 import {
   FetchHttpClient,
   Headers,
@@ -81,9 +81,6 @@ const redactUrl = (value: string) => {
   return url.toString()
 }
 
-const normalizedHeaders = (headers: Headers.Headers) =>
-  Object.fromEntries(Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]))
-
 const requestId = (headers: Record<string, string>) => {
   return (
     headers["x-request-id"] ??
@@ -97,19 +94,24 @@ const requestId = (headers: Record<string, string>) => {
 
 const retryableStatus = (status: number) => status === 429 || status === 503 || status === 504 || status === 529
 
-const retryAfterMs = (headers: Record<string, string>) => {
-  const millis = Number(headers["retry-after-ms"])
-  if (Number.isFinite(millis)) return Math.max(0, millis)
+// Keep the raw delay uncapped. The executor and session apply different retry
+// budgets, and only the session falls back to backoff for an expired HTTP date.
+export function retryAfterMs(headers: Headers.Headers, now: number, expiredDate: "ignore" | "zero") {
+  const ms = headers["retry-after-ms"]?.trim()
+  if (ms && /^(?:\d+|\d*\.\d+)$/.test(ms) && Number.isFinite(Number(ms))) return Number(ms)
 
-  const value = headers["retry-after"]
+  const value = headers["retry-after"]?.trim()
   if (!value) return undefined
-
-  const seconds = Number(value)
-  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000)
-
-  const date = Date.parse(value)
-  if (!Number.isNaN(date)) return Math.max(0, date - Date.now())
-  return undefined
+  // Some gateways report fractional seconds, outside the HTTP grammar.
+  if (/^\d*\.\d+$/.test(value)) {
+    const delay = Math.ceil(Number(value) * 1000)
+    return Number.isFinite(delay) ? delay : undefined
+  }
+  const parsed = Headers.parseRetryAfter(value)
+  if (Result.isFailure(parsed)) return undefined
+  const delay = Duration.toMillis(Headers.retryAfterDelay(parsed.success, now))
+  if (parsed.success._tag === "DateTime" && delay === 0 && expiredDate === "ignore") return undefined
+  return Number.isFinite(delay) ? delay : undefined
 }
 
 const addRateLimitValue = (target: Record<string, string>, key: string, value: string) => {
@@ -287,8 +289,8 @@ const statusError =
     Effect.gen(function* () {
       if (response.status < 400) return response
       const body = yield* response.text.pipe(Effect.catch(() => Effect.void))
-      const headers = normalizedHeaders(response.headers)
-      const retryAfter = retryAfterMs(headers)
+      const headers = Headers.fromInput(response.headers)
+      const retryAfter = retryAfterMs(headers, yield* Clock.currentTimeMillis, "zero")
       const rateLimit = rateLimitDetails(headers, retryAfter)
       const details = responseBody(body, request)
       return yield* new LLMError({

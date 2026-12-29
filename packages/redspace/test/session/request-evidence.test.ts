@@ -696,11 +696,11 @@ describe("session.request-evidence", () => {
     }
     observer.providerUsage = (observation) => observed.push(observation)
     const middleware = RequestEvidence.middleware(observer)
-    const consume = async (usage: unknown) => {
+    const consume = async (usage: unknown, providerMetadata?: unknown) => {
       const stream = new ReadableStream<FixturePart>({
         start(controller) {
           controller.enqueue({ type: "text-delta", id: "text-1", delta: "ok" })
-          controller.enqueue({ type: "finish", finishReason: "stop", usage })
+          controller.enqueue({ type: "finish", finishReason: "stop", usage, providerMetadata })
           controller.close()
         },
       })
@@ -791,6 +791,28 @@ describe("session.request-evidence", () => {
     })
     expect(invalid?.fields).toEqual({ output_tokens: 900 })
     expect(invalid?.cachedTokens).toBe("missing")
+
+    expect(hit).not.toHaveProperty("cacheComparison")
+    const diagnostics = (promptCacheDiagnostics: unknown) =>
+      consume({ raw: { input_tokens: 12 } }, { openai: { promptCacheDiagnostics, secret_marker: "do-not-log" } })
+    for (const value of [null, [], { type: "do-not-log" }, { reason: "cache_miss" }]) {
+      const result = await diagnostics(value)
+      expect(result?.fields.input_tokens).toBe(12)
+      expect(result).not.toHaveProperty("cacheComparison")
+    }
+    for (const reason of ["do-not-log: secret_marker", "secret_marker", "prefix_mismatch", "x".repeat(65), null, 1]) {
+      const result = await diagnostics({
+        type: "cache_miss", reason, cache_missed_tokens: -1, comparison_reusable_tokens: 0.75,
+        secret_marker: "do-not-log",
+      })
+      expect(result?.cacheComparison).toEqual({ type: "cache_miss" })
+      expect(result?.cachedTokens).toBe("missing")
+    }
+    for (const type of ["cache_hit", "unavailable", "comparison_response_not_found"] as const) {
+      const result = await diagnostics({ type, reason: "model_changed", cache_missed_tokens: 1 })
+      expect(result?.cacheComparison).toEqual({ type })
+      expect(result?.cachedTokens).toBe("missing")
+    }
 
     for (const observation of observed) {
       expect(observation.requestID).toMatch(/^[0-9a-f-]{36}$/)
@@ -949,6 +971,9 @@ describe("session.request-evidence", () => {
               type: "response.completed",
               response: {
                 id: "resp_fixture",
+                prompt_cache_diagnostics: {
+                  type: "cache_miss", reason: "tools_changed", cache_missed_tokens: 0, comparison_reusable_tokens: 2048,
+                },
                 usage: {
                   input_tokens: 282_000,
                   output_tokens: 900,
@@ -989,6 +1014,7 @@ describe("session.request-evidence", () => {
     expect(observed).toHaveLength(1)
     expect(observed[0]).toMatchObject({
       cachedTokens: "reported-zero",
+      cacheComparison: { type: "cache_miss", reason: "tools_changed", missedTokens: 0, reusableTokens: 2048 },
       fields: {
         input_tokens: 282_000,
         output_tokens: 900,

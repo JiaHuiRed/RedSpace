@@ -1,4 +1,5 @@
 import { describe, expect } from "bun:test"
+import { groupMessageExchanges, validateModelMessages } from "ai"
 import { Effect, Layer } from "effect"
 import { Session } from "../../src/session/session"
 import { MessageV2 } from "../../src/session/message-v2"
@@ -12,6 +13,7 @@ import { expectSameHistoryWire } from "../lib/history-wire"
 import { Token } from "../../src/util/token"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { TestInstance } from "../fixture/fixture"
+import { testModel } from "../fixture/model"
 import { testEffect } from "../lib/effect"
 import { Database } from "../../src/storage/db"
 import { Process } from "../../src/util/process"
@@ -78,6 +80,39 @@ function backgroundSnapshot() {
 }
 
 describe("native compression ledger", () => {
+  it.instance("removes a covered exchange without splitting parallel calls in the next turn", () =>
+    Effect.gen(function* () {
+      const { session, chat, user, assistant, last } = yield* fixture()
+      const recent = yield* session.updateMessage({
+        ...assistant, id: MessageID.ascending(), parentID: last.id, time: { created: 4 },
+      })
+      for (const [messageID, callID] of [[assistant.id, "covered"], [recent.id, "a"], [recent.id, "b"]] as const) {
+        yield* session.updatePart({
+          id: PartID.ascending(), sessionID: chat.id, messageID, type: "tool", tool: "read", callID,
+          state: { status: "completed", input: { filePath: callID }, output: callID, title: "read", metadata: {},
+            time: { start: 4, end: 5 } },
+        })
+      }
+      const spec = NativeCompaction.resolve({ enabled: true })
+      const view = () => NativeRuntime.project(chat.id, NativeRuntime.history(chat.id, spec), spec)
+      const original = view()
+      const model = testModel()
+      const previousMessages = yield* MessageV2.toModelMessagesEffect(original, model)
+      const exchanges = groupMessageExchanges(previousMessages).filter((group) => group.kind === "tool-exchange")
+      expect(exchanges).toHaveLength(2)
+      ContextCompaction.commit({
+        sessionID: chat.id, messages: original, limits, mode: "auto", requestID: "parallel-tools",
+        ranges: [{ startId: user.id, endId: assistant.id, summary: "Finished the first read." }],
+      })
+      const messages = yield* MessageV2.toModelMessagesEffect(view(), model)
+      expect(validateModelMessages({ messages, previousMessages, allowTrailingPendingToolCalls: false }).issues).toEqual([])
+      const retained = groupMessageExchanges(messages).filter((group) => group.kind === "tool-exchange")
+      expect(retained.map((group) => group.messages)).toEqual([exchanges[1]?.messages])
+      const parts = retained[0]?.messages[0]?.content
+      expect(Array.isArray(parts) && parts.flatMap((part) => part.type === "tool-call" ? [part.toolCallId] : [])).toEqual(["a", "b"])
+    }),
+  )
+
   it.instance("keeps an active summary when a background bash exit arrives", () => Effect.gen(function* () {
     const f = yield* backgroundSnapshot()
     const blocks = ContextCompaction.commit(f.input)

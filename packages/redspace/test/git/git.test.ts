@@ -2,7 +2,8 @@ import { $ } from "bun"
 import { describe, expect } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
-import { Effect } from "effect"
+import { AppProcess } from "@redcode-ai/core/process"
+import { Effect, Layer } from "effect"
 import { Git } from "../../src/git"
 import { tmpdir } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
@@ -17,6 +18,38 @@ const scopedTmpdir = (options?: Parameters<typeof tmpdir>[0]) =>
   )
 
 describe("Git", () => {
+  it.effect("interrupted Git output is diagnostic only, never a check-ignore exit 1", () =>
+    Effect.gen(function* () {
+      for (const failure of [
+        new AppProcess.AppProcessError({
+          command: "git",
+          signal: "SIGTERM",
+          stdout: Buffer.from("partial\0"),
+          stdoutTruncated: true,
+          stderr: "stopping",
+        }),
+        new AppProcess.AppProcessError({ command: "git", timedOut: true }),
+      ]) {
+        const layer = Git.layer.pipe(
+          Layer.provide(Layer.mock(AppProcess.Service, { run: () => Effect.fail(failure) })),
+          Layer.fresh,
+        )
+        const args = ["check-ignore", "--stdin", "-z"]
+        const result = yield* Git.Service.use((git) => git.run(args, { cwd: "." })).pipe(Effect.provide(layer))
+        expect(result.exitCode).toBeNull()
+        expect(result.stdout.toString()).toBe(failure.signal ? "partial\0" : "")
+        expect(result.text()).toBe("")
+        const command = yield* Git.Service.use((git) => git.command(args)).pipe(Effect.provide(layer))
+        expect(command.code).toBeNull()
+        expect(command.text).toBe("")
+        expect(command.signal).toBe(failure.signal)
+        expect(command.timedOut).toBe(!!failure.timedOut)
+        expect(command.truncated).toBe(!!failure.stdoutTruncated)
+        if (failure.signal) expect(command.stderr).toContain("SIGTERM\nstopping")
+      }
+    }),
+  )
+
   it.live("branch() returns current branch name", () =>
     Effect.gen(function* () {
       const tmp = yield* scopedTmpdir({ git: true })

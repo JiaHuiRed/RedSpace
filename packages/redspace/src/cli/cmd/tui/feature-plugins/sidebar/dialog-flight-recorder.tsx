@@ -700,6 +700,12 @@ const attemptLabel = {
   unknown: "请求来源未知",
 }
 const gatewayLabel = { matched: "与本会话一致", different: "与本会话不同", missing: "缺失", unknown: "未知" }
+const comparisonLabel = {
+  cache_hit: "命中",
+  cache_miss: "未命中",
+  comparison_response_not_found: "未找到对比响应",
+  unavailable: "无法对比",
+}
 
 const CAPTURE_FAILURE_LABEL: Record<Extract<RequestCapture, { status: "unsupported" }>["reason"], string> = {
   "body-too-large": "请求正文超过采集上限",
@@ -760,6 +766,13 @@ function RequestDiagnostics(props: { data: FlightRecorderDiagnostics; previous?:
           `压缩估算 ${number(stats.receipts)} 份回执 · ${number(stats.blockCount)} 块`,
           `${number(stats.inputTokensEstimated)} → ${number(stats.summaryTokensEstimated)} Token · 节省 ${number(stats.netSavingsEstimated)}`,
         )
+    }
+    const comparison = data.cacheComparison
+    if (comparison) {
+      lines.push(`缓存对比（供应商实报） ${comparisonLabel[comparison.type]}`)
+      if (comparison.reason) lines.push(`供应商原因码 ${comparison.reason}`)
+      if (comparison.missedTokens !== undefined || comparison.reusableTokens !== undefined)
+        lines.push(`预计受影响 ${number(comparison.missedTokens)} · 对比前缀可复用 ${number(comparison.reusableTokens)} Token`)
     }
     const instructions = data.instructions
     if (instructions)

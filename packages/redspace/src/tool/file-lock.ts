@@ -10,7 +10,7 @@ import { FileTime } from "@/file/time"
 import type { Format } from "@/format"
 import type * as Tool from "./tool"
 
-const locks = createKeyedLock<string>()
+const locks = createKeyedLock<string>("FileLock.wait")
 export const fileLockCount = locks.size
 
 function canonical(file: string): string {

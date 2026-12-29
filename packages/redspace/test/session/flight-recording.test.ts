@@ -497,6 +497,34 @@ test("uses same-attempt raw provider usage and keeps missing distinct from zero"
   expect(row(contradictory.requestID)?.data).not.toHaveProperty("cacheMiss")
 })
 
+test("provider comparisons belong only to the matching attempt and never change usage", () => {
+  const sessionID = "ses_flight_comparison"
+  const messageID = "msg_flight_comparison"
+  seed(sessionID, messageID)
+  const flight = flightFor(sessionID, messageID)
+  flight.started("first", 1)
+  flight.rejected("first")
+  flight.started("second", 2)
+  flight.providerUsage({
+    requestID: "second", cachedTokens: "reported", fields: { input_tokens: 100, "input_tokens_details.cached_tokens": 60 },
+    cacheComparison: { type: "cache_miss", reason: "input_changed", missedTokens: 8, reusableTokens: 0 },
+  })
+  flight.providerUsage({
+    requestID: "first", cachedTokens: "missing", fields: {}, cacheComparison: { type: "cache_hit" },
+  })
+  flight.settle(Exit.succeed(undefined))
+  const saved = rows(sessionID)
+  expect(saved).toHaveLength(2)
+  expect(saved.find((row) => row.id === "first")?.data.diagnostics).not.toHaveProperty("cacheComparison")
+  expect(saved.find((row) => row.id === "second")?.data).toMatchObject({
+    input: 100, cacheRead: 60, cacheMiss: 40,
+    diagnostics: {
+      attempt: "transport-retry",
+      cacheComparison: { type: "cache_miss", reason: "input_changed", missedTokens: 8, reusableTokens: 0 },
+    },
+  })
+})
+
 test("reads DeepSeek usage through the SDK and ties high, low and recovered hits to the observed baseline", async () => {
   const sessionID = "ses_flight_deepseek"
   const messageID = "msg_flight_deepseek"

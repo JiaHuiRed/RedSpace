@@ -315,34 +315,44 @@ describe("RequestExecutor", () => {
     ),
   )
 
-  it.effect("honors Retry-After delta seconds before retrying", () =>
-    Effect.gen(function* () {
-      const attempts = yield* Ref.make(0)
-      return yield* Effect.gen(function* () {
-        const executor = yield* RequestExecutor.Service
-        const fiber = yield* executor.execute(request).pipe(Effect.forkChild)
-
-        yield* Effect.yieldNow
+  for (const [value, wait] of [
+    ["2", 2000],
+    ["0.5001", 501],
+    ["Thu, 17 Dec 2026 08:00:03 GMT", 3000],
+    ["120", 10_000],
+  ] as const) {
+    it.effect(`honors Retry-After ${value} within the transport budget`, () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.UTC(2026, 11, 17, 8))
+        const attempts = yield* Ref.make(0)
+        const layer = countedResponsesLayer(attempts, [
+          new Response("busy", { status: 503, headers: { "retry-after": value } }),
+          new Response("ok", { status: 200 }),
+        ])
+        const fiber = yield* RequestExecutor.Service.use((executor) => executor.execute(request)).pipe(
+          Effect.provide(layer),
+          Effect.forkChild,
+        )
+        yield* TestClock.adjust(wait - 1)
         expect(yield* Ref.get(attempts)).toBe(1)
-
-        yield* TestClock.adjust(1_999)
-        yield* Effect.yieldNow
-        expect(yield* Ref.get(attempts)).toBe(1)
-
         yield* TestClock.adjust(1)
-        const response = yield* Fiber.join(fiber)
-
-        expect(response.status).toBe(200)
+        expect((yield* Fiber.join(fiber)).status).toBe(200)
         expect(yield* Ref.get(attempts)).toBe(2)
-      }).pipe(
-        Effect.provide(
-          countedResponsesLayer(attempts, [
-            new Response("busy", { status: 503, headers: { "retry-after": "2" } }),
-            new Response("ok", { status: 200 }),
-          ]),
-        ),
-      )
-    }),
+      }),
+    )
+  }
+
+  it.effect("an expired date has zero delay for transport retries", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.UTC(2026, 11, 17, 8))
+      const executor = yield* RequestExecutor.Service
+      const error = yield* executor.execute(request).pipe(Effect.flip)
+      expect(error.retryAfterMs).toBe(0)
+    }).pipe(
+      Effect.provide(responsesLayer([
+        new Response("busy", { status: 429, headers: { "retry-after": "Thu, 17 Dec 2026 07:00:00 GMT" } }),
+      ])),
+    ),
   )
 
   it.effect("uses exponential jittered delay when retry-after is absent", () =>

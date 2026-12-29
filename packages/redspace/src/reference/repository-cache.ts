@@ -107,8 +107,8 @@ function statusForRepository(input: { reuse: boolean; refresh?: boolean; branchM
 
 function resetTarget(input: {
   requestedBranch?: string
-  remoteHead: { code: number; stdout: string }
-  branch: { code: number; stdout: string }
+  remoteHead: { code: number | null; stdout: string }
+  branch: { code: number | null; stdout: string }
 }) {
   if (input.requestedBranch) return `origin/${input.requestedBranch}`
   if (input.remoteHead.code === 0 && input.remoteHead.stdout) {

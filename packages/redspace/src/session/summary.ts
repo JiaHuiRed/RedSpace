@@ -202,7 +202,9 @@ export const layer = Layer.effect(
       span && span.from !== span.to
         ? snapshot.diffFull(span.from, span.to).pipe(
             Effect.catchTag("SnapshotDiffError", (e) => {
-              log.warn(`${what} diff skipped: snapshot missing`, { id, from: e.from, to: e.to })
+              log.warn(`${what} diff skipped`, {
+                id, from: e.from, to: e.to, exitCode: e.exitCode, signal: e.signal, timedOut: e.timedOut,
+              })
               return Effect.succeed(undefined)
             }),
           )

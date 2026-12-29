@@ -532,6 +532,18 @@ function RequestDiagnostics(props: {
           }),
         })
     }
+    const comparison = data.cacheComparison
+    if (comparison) {
+      fields.push({ label: label("comparison"), value: label(`comparison.${comparison.type}`) })
+      if (comparison.reason) fields.push({
+        label: label("comparisonReason"),
+        value: <span title={comparison.reason}>{label(`comparison.${comparison.reason}`)}</span>,
+      })
+      if (comparison.missedTokens !== undefined)
+        fields.push({ label: label("comparisonMissed"), value: format.number(comparison.missedTokens) })
+      if (comparison.reusableTokens !== undefined)
+        fields.push({ label: label("comparisonReusable"), value: format.number(comparison.reusableTokens) })
+    }
     const instructions = data.instructions
     if (instructions) {
       for (const name of ["inputTokens", "cachedTokens", "cacheWriteTokens", "missTokens"] as const) {

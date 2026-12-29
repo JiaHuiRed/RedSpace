@@ -524,7 +524,8 @@ test("request detail separates outbound header comparisons from body affinity wi
   const section = Object.freeze({ change: "unchanged", count: 1, bytes: 8 })
   const detail = (modern: boolean, dict: Record<string, string>) => {
     const target = row({ diagnostics: {
-      version: 1, runtime: "native", attempt: modern ? "session-retry" : undefined, httpStatus: modern ? 429 : undefined,
+      version: 1, runtime: "ai-sdk", attempt: modern ? "session-retry" : undefined, httpStatus: modern ? 429 : undefined,
+      cacheComparison: modern ? { type: "cache_miss", reason: "tools_changed", missedTokens: 0 } : undefined,
       capture: {
         status: "captured", system: section, tools: section, history: section,
         parameters: "unchanged", wire: "unchanged", serialized: "unchanged", affinity: "unchanged",
@@ -547,8 +548,13 @@ test("request detail separates outbound header comparisons from body affinity wi
   expect(text).toContain("Allowlisted session headersunknown")
   expect(text).toContain("x-opencode-sessionMissing")
   expect(text).toContain("Request body affinityunchanged")
+  expect(text).toContain("Cache comparison (provider)Miss detected")
+  expect(text).toContain("Reason for missTool definitions changed")
+  expect(text).toContain("Estimated affected tokens0")
+  expect(text).not.toContain("Reusable prefix tokens")
   expect(detail(true, zh)).toContain("网关会话头（x-opencode-session）缺失")
-  expect(detail(false, en)).not.toMatch(/Request type|HTTP status|Outbound|session headers|x-opencode-session/)
+  expect(detail(true, zh)).toContain("预计受影响 Token0")
+  expect(detail(false, en)).not.toMatch(/Request type|HTTP status|Outbound|session headers|x-opencode-session|Cache comparison/)
 })
 
 test("step detail links to a loaded request, shows unassociated, and never guesses eviction", async () => {

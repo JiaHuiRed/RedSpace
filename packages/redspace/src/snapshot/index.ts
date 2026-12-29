@@ -44,7 +44,9 @@ export type FileDiff = typeof FileDiff.Type
 export class DiffError extends Schema.TaggedError<DiffError>()("SnapshotDiffError", {
   from: Schema.String,
   to: Schema.String,
-  exitCode: Schema.Number,
+  exitCode: Schema.NullOr(Schema.Number),
+  signal: Schema.optional(Schema.String),
+  timedOut: Schema.Boolean,
   stderr: Schema.String,
 }) {}
 
@@ -564,22 +566,20 @@ export const layer: Layer.Layer<
                 const result: FileDiff[] = []
                 const status = new Map<string, "added" | "deleted" | "modified">()
 
-                const statuses = yield* git(
-                  [...cfg, ...args(["diff", "--no-ext-diff", "--no-textconv", "--name-status", "--no-renames", "-z", from, to, "--", "."])],
-                  { cwd: state.directory },
-                )
-                if (statuses.code !== 0) {
-                  log.warn("diffFull failed", {
-                    from,
-                    to,
-                    step: "name-status",
-                    exitCode: statuses.code,
-                    stderr: statuses.stderr,
-                  })
-                  return yield* new DiffError({ from, to, exitCode: statuses.code, stderr: statuses.stderr })
-                }
+                const diffFields = Effect.fnUntraced(function* (step: "name-status" | "numstat") {
+                  const response = yield* git(
+                    [...cfg, ...args(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", `--${step}`, "-z", from, to, "--", "."])],
+                    { cwd: state.directory },
+                  )
+                  if (response.code === 0) return response.text.split("\0")
+                  const failure = {
+                    from, to, exitCode: response.code, signal: response.signal, timedOut: response.timedOut, stderr: response.stderr,
+                  }
+                  log.warn("diffFull failed", { step, ...failure })
+                  return yield* new DiffError(failure)
+                })
 
-                const fields = statuses.text.split("\0")
+                const fields = yield* diffFields("name-status")
                 for (let i = 0; i + 1 < fields.length; i += 2) {
                   const code = fields[i]
                   const file = fields[i + 1]
@@ -587,25 +587,7 @@ export const layer: Layer.Layer<
                   status.set(file, code.startsWith("A") ? "added" : code.startsWith("D") ? "deleted" : "modified")
                 }
 
-                const numstat = yield* git(
-                  [...cfg, ...args(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", from, to, "--", "."])],
-                  {
-                    cwd: state.directory,
-                  },
-                )
-                if (numstat.code !== 0) {
-                  log.warn("diffFull failed", {
-                    from,
-                    to,
-                    step: "numstat",
-                    exitCode: numstat.code,
-                    stderr: numstat.stderr,
-                  })
-                  return yield* new DiffError({ from, to, exitCode: numstat.code, stderr: numstat.stderr })
-                }
-
-                const rows = numstat.text
-                  .split("\0")
+                const rows = (yield* diffFields("numstat"))
                   .filter(Boolean)
                   .flatMap((line) => {
                     const [adds, dels, ...name] = line.split("\t")

@@ -141,7 +141,7 @@ export const layer = Layer.effect(
       loop: Effect.Effect<unknown>,
     ) {
       const data = yield* InstanceState.get(state)
-      yield* data.compactionAdmission.withPermits(1)(
+      yield* Semaphore.withPermitsTraced(data.compactionAdmission, 1, "SessionRunState.compactionAdmission.wait")(
         Effect.gen(function* () {
           if (data.compactions.has(sessionID)) return
           const job: CompactionJob = { ...(yield* prepare), phase: "queued" }

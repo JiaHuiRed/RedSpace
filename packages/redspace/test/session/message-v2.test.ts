@@ -4,9 +4,8 @@ import { pathToFileURL } from "node:url"
 import path from "node:path"
 import { describe, expect, test } from "bun:test"
 import { existsSync, readFileSync } from "node:fs"
-import { APICallError, type ModelMessage } from "ai"
+import { APICallError, generateText, type ModelMessage, validateModelMessages } from "ai"
 import { createOpenAI } from "@ai-sdk/openai"
-import { generateText } from "ai"
 import { Effect } from "effect"
 import { LLMClient } from "@redcode-ai/llm/route"
 import { LLMNative } from "@/session/llm/native-request"
@@ -1848,6 +1847,7 @@ describe("session.message-v2.toModelMessage", () => {
 
     const result = await MessageV2.toModelMessages(input, model)
 
+    expect(validateModelMessages({ messages: result, allowTrailingPendingToolCalls: false }).issues).toEqual([])
     expect(result).toStrictEqual([
       {
         role: "user",
@@ -2757,6 +2757,17 @@ describe("sanitizeToolResultPairing", () => {
 // （与 261007 那条 "Messages with role 'tool' must be a response to a preceding message with
 // 'tool_calls'" 同一形状）。这些用例用真实现驱动，不复刻一份净化逻辑。
 describe("stitchModelMessages", () => {
+  test("拼接净化后的并行工具结果时，保留尾部尚待执行的调用", () => {
+    const cached = [assistantCalling("a", "b")]
+    const raw = [...cached, toolResults("a", "b", "a"), assistantCalling("pending")]
+    expect(validateModelMessages({ messages: raw }).issues.map((issue) => issue.code)).toContain("duplicate-tool-result")
+    const messages = MessageV2.stitchModelMessages(cached, raw, MessageV2.sanitizeToolResultPairing(raw))
+    expect(validateModelMessages({ messages, previousMessages: raw }).issues).toEqual([])
+    expect(validateModelMessages({ messages, allowTrailingPendingToolCalls: false }).issues).toMatchObject([
+      { code: "missing-tool-result", toolCallId: "pending" },
+    ])
+  })
+
   test("缓存命中且无丢弃时沿用缓存对象（前缀字节不变）", () => {
     const first = [assistantCalling("a"), toolResults("a")]
     const cached = MessageV2.sanitizeToolResultPairing(first).messages
@@ -2778,6 +2789,7 @@ describe("stitchModelMessages", () => {
     const out = MessageV2.stitchModelMessages(cached, raw, sanitized)
     expect(out).toHaveLength(2)
     expect(out).toBe(sanitized.messages)
+    expect(validateModelMessages({ messages: out, allowTrailingPendingToolCalls: false }).issues).toEqual([])
   })
 
   test("孤儿 result 整条被丢时同样不得拼回", () => {

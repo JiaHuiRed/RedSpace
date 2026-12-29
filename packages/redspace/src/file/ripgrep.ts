@@ -199,8 +199,11 @@ function waitForAbort(signal?: AbortSignal) {
   })
 }
 
-function error(stderr: string, code: number) {
-  const err = new Error(stderr.trim() || `ripgrep failed with code ${code}`)
+function error(stderr: string, code: number | ChildProcess.Signal) {
+  const detail = stderr.trim()
+  const err = typeof code === "number"
+    ? new Error(detail || `ripgrep failed with code ${code}`)
+    : Object.assign(new Error(`ripgrep terminated by signal ${code}${detail ? `: ${detail}` : ""}`), { signal: code })
   err.name = "RipgrepError"
   return err
 }
@@ -325,15 +328,16 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
         const handle = yield* spawner.spawn(
           ChildProcess.make(command, args, { cwd: opts?.cwd, extendEnv: true, stdin: "ignore" }),
         )
-        const [stdout, stderr, code] = yield* Effect.all(
+        const [stdout, stderr, status] = yield* Effect.all(
           [
             Stream.mkString(Stream.decodeText(handle.stdout)),
             Stream.mkString(Stream.decodeText(handle.stderr)),
-            handle.exitCode,
+            handle.exitStatus,
           ],
           { concurrency: "unbounded" },
         )
-        return { stdout, stderr, code }
+        if (status._tag === "Signaled") return yield* Effect.fail(error(stderr || stdout, status.signal))
+        return { stdout, stderr, code: status.code }
       }, Effect.scoped)
 
       const extract = Effect.fnUntraced(function* (
@@ -450,7 +454,9 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
             const handle = yield* spawner.spawn(yield* command(input.cwd, filesArgs(input)))
             const stderr = yield* diagnostics(handle.stderr).pipe(Effect.forkScoped)
             const finish = Effect.gen(function* () {
-              const code = yield* handle.exitCode
+              const status = yield* handle.exitStatus
+              if (status._tag === "Signaled") return yield* Effect.fail(error(yield* Fiber.join(stderr), status.signal))
+              const code = status.code
               if (code !== 0 && code !== 1) return yield* Effect.fail(error(yield* Fiber.join(stderr), code))
             })
             if (input.exact) {
@@ -490,7 +496,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
             // 260728 Karina 总量封顶。此前这里无条件 runCollect 全部命中：一个宽 pattern
             // 在大仓能把上百万个解析后的 match 对象（每条带最长 2000 字符的整行）堆进内存，
             // 而调用方转头就截断到 100 条。
-            // 注意不能用 Stream.take 提前终止：下面还在等 handle.exitCode，一旦不再读 stdout，
+            // 注意不能用 Stream.take 提前终止：下面还在等 handle.exitStatus，一旦不再读 stdout，
             // rg 会阻塞在写满的管道上永远不退出。所以照读不误，只是超过上限后不解析、不驻留。
             const cap = input.maxMatches ?? Number.POSITIVE_INFINITY
             const context = input.context ? new Map<string, Map<number, string>>() : undefined
@@ -539,7 +545,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
                   ),
                 ),
                 diagnostics(handle.stderr),
-                handle.exitCode,
+                handle.exitStatus,
               ],
               { concurrency: "unbounded" },
             )
@@ -557,7 +563,9 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
               ...(byteLimit ? { byteLimit } : {}),
             }
             if (!done) return { items, ...flags, partial: true, timedOut: true }
-            const [, stderr, code] = done
+            const [, stderr, status] = done
+            if (status._tag === "Signaled") return yield* Effect.fail(error(stderr, status.signal))
+            const code = status.code
             // Exit 2 can accompany usable matches. A budget can also hide every match.
             const partial = code === 2 && (items.length > 0 || oversized || byteLimit || capped)
             if (code !== 0 && code !== 1 && !partial) {

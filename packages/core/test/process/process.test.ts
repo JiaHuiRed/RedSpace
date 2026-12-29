@@ -2,8 +2,8 @@ import { describe, expect } from "bun:test"
 import { existsSync, realpathSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Effect, Exit, Redacted, Stream } from "effect"
-import { ChildProcess } from "effect/process"
+import { Effect, Exit, Layer, Redacted, Sink, Stream } from "effect"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { AppProcess } from "@redcode-ai/core/process"
 import { testEffect } from "../lib/effect"
 
@@ -12,7 +12,67 @@ const it = testEffect(AppProcess.defaultLayer)
 const NODE = process.execPath
 const cmd = (...args: string[]) => ChildProcess.make(NODE, args)
 
+// Windows can report a numeric exit even on forced termination. Exercise the
+// spawner's actual Signaled contract independently of host signal emulation.
+const signaled = testEffect(
+  AppProcess.layer.pipe(
+    Layer.provide(Layer.mock(ChildProcessSpawner.ChildProcessSpawner, {
+      spawn: () => {
+        const stdout = Stream.make(Buffer.from("hello\n"))
+        const stderr = Stream.make(Buffer.from("warning\n"))
+        return Effect.succeed(ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitStatus: Effect.succeed({ _tag: "Signaled", signal: "SIGTERM" }),
+          exitCode: Effect.die("signal is not an exit code"),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout,
+          stderr,
+          all: Stream.concat(stdout, stderr),
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        }))
+      },
+    })),
+  ),
+)
+
 describe("AppProcess", () => {
+  signaled.effect("keeps bounded partial output without inventing an exit code on signal", () =>
+    Effect.gen(function* () {
+      const svc = yield* AppProcess.Service
+      const err = yield* Effect.flip(svc.run(cmd(), { maxOutputBytes: 4, maxErrorBytes: 3, timeout: "5 seconds" }))
+      expect(err.signal).toBe("SIGTERM")
+      expect(err.message).toContain("SIGTERM")
+      expect(err.exitCode).toBeUndefined()
+      expect(AppProcess.isTimeout(err)).toBe(false)
+      expect(err.stdout).toEqual(Buffer.from("hell"))
+      expect(err.stderr).toBe("war")
+      expect(err.stdoutTruncated).toBe(true)
+      expect(err.stderrTruncated).toBe(true)
+    }),
+  )
+
+  signaled.effect("fails after the last delivered line, even without an exit-code allowlist", () =>
+    Effect.gen(function* () {
+      const svc = yield* AppProcess.Service
+      for (const includeStderr of [false, true]) {
+        const lines: string[] = []
+        const err = yield* svc.runStream(cmd(), { includeStderr, maxErrorBytes: 3 }).pipe(
+          Stream.runForEach((line) => Effect.sync(() => lines.push(line))),
+          Effect.flip,
+        )
+        expect(lines).toEqual(includeStderr ? ["hello", "warning"] : ["hello"])
+        expect(err.signal).toBe("SIGTERM")
+        expect(err.exitCode).toBeUndefined()
+        expect(err.stderr).toBe(includeStderr ? undefined : "war")
+        expect(err.stderrTruncated).toBe(includeStderr ? undefined : true)
+      }
+    }),
+  )
+
   describe("run", () => {
     it.effect(
       "captures stdout and exit code zero",

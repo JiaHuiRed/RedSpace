@@ -295,10 +295,25 @@ export type InstructionAttribution = {
   readonly missTokens?: number
 }
 
+export const CacheComparisonTypes = ["cache_hit", "cache_miss", "comparison_response_not_found", "unavailable"] as const
+// Responses PromptCacheDiagnosticsCacheMiss. The SDK itself accepts any string.
+export const CacheMissReasons = [
+  "model_changed",
+  "prompt_cache_key_changed",
+  "tools_changed",
+  "text_format_changed",
+  "reasoning_effort_changed",
+  "verbosity_changed",
+  "context_compacted",
+  "input_changed",
+  "service_tier_changed",
+] as const
+
 export type ProviderUsageObservation = {
   readonly requestID: string
   readonly cachedTokens: "reported" | "reported-zero" | "missing"
   readonly fields: Readonly<Record<string, number>>
+  readonly cacheComparison?: ReturnType<typeof cacheComparison>
   // 261118 Red 缓存缺口诊断：本轮未从缓存读取的输入，以及服务端按字段给出的顶层指令
   // 归因。字段缺失时键不出现（未知），显式 0 保留为 0；剩余差额不自动记在工具名下。
   readonly uncachedInputTokens?: number
@@ -720,13 +735,36 @@ function usageDerivation(fields: Readonly<Record<string, number>>) {
   }
 }
 
-function providerUsage(usage: unknown, requestID: string): ProviderUsageObservation {
+// Responses comparisons describe a particular prior response, not the number
+// of tokens billed as cached. Never persist arbitrary provider text or IDs.
+function cacheComparison(metadata: unknown) {
+  if (!isRecord(metadata) || !isRecord(metadata.openai)) return
+  const data = metadata.openai.promptCacheDiagnostics
+  if (!isRecord(data)) return
+  const type = CacheComparisonTypes.find((value) => value === data.type)
+  if (!type) return
+  if (type !== "cache_miss") return { type }
+  const reason = CacheMissReasons.find((value) => value === data.reason)
+  const missedTokens = tokenCount(data.cache_missed_tokens)
+  const reusableTokens = tokenCount(data.comparison_reusable_tokens)
+  return {
+    type,
+    ...(reason && { reason }),
+    ...(missedTokens === undefined ? {} : { missedTokens }),
+    ...(reusableTokens === undefined ? {} : { reusableTokens }),
+  }
+}
+
+function providerUsage(part: StreamPart, requestID: string): ProviderUsageObservation {
+  const usage = part.usage
   const fields = providerFields(isRecord(usage) ? usage.raw : undefined)
   const cached = fields[CACHED_TOKENS_FIELD]
+  const comparison = cacheComparison(part.providerMetadata)
   return {
     requestID,
     cachedTokens: cached === undefined ? "missing" : cached === 0 ? "reported-zero" : "reported",
     fields,
+    ...(comparison && { cacheComparison: comparison }),
     ...usageDerivation(fields),
   }
 }
@@ -1060,10 +1098,8 @@ export function observeTransport(input: TransportInput, parsed?: ParsedBody): Tr
   }
 }
 
-// 261012 Red 只依赖 finish part 的判别字段与 usage.raw，不引入 @ai-sdk/provider 类型依赖
-// （LanguageModelV3/V4 的 finish usage 形状一致，中间件对两种 spec 都生效）。
-type StreamPart = { readonly type: string }
-type FinishPart = { readonly type: "finish"; readonly usage?: unknown }
+// Read the common V3/V4 finish fields before SDK normalization.
+type StreamPart = { readonly type: string; readonly usage?: unknown; readonly providerMetadata?: unknown }
 
 // 261126 Red FR-06：只复制普通 record 形态的 headers；Headers 实例 spread 后会丢内容，
 // 宁可不关联也不改变响应字段值。拷贝与请求体、provider headers 无关，只活在内存里。
@@ -1120,7 +1156,7 @@ export function middleware(observer: ScopedObserver) {
             transform(part, controller) {
               if (part.type === "finish") {
                 try {
-                  observer.providerUsage?.(providerUsage((part as FinishPart).usage, requestID))
+                  observer.providerUsage?.(providerUsage(part, requestID))
                 } catch {
                   // 261012 Red 观察失败不得改变流内容或中止传输。
                 }

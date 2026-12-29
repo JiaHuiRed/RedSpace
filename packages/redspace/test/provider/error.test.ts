@@ -168,6 +168,11 @@ describe("parseAPICallError subscription usage limits", () => {
       isRetryable: false,
       message: expect.stringContaining("5 小时 23 分钟"),
     })
+    expect(parseBody({
+      statusCode: 429,
+      responseBody: JSON.stringify(body),
+      responseHeaders: { "Retry-After-Ms": "120000", "Retry-After": "19380" },
+    })).toMatchObject({ isRetryable: false, message: expect.stringContaining("2 分钟后重置") })
     expect(parseStreamError(body)).toMatchObject({
       type: "api_error",
       isRetryable: false,
@@ -357,7 +362,7 @@ describe("terminalRateLimitGuidance", () => {
   })
 
   test("keeps the original 429 when a retry deadline cannot be displayed", () => {
-    for (const raw of ["Infinity", "1e308", "9999999999999", "315576000000"]) {
+    for (const raw of ["10junk", "-1", "Infinity", "1e308", "9999999999999", "315576000000", "Thu, 17 Dec 2026 07:00:00 GMT"]) {
       const input = { message: "slow down", statusCode: 429, responseHeaders: { "retry-after": raw } }
       expect(terminalRateLimitGuidance(input, now)).toBe(terminalRateLimitGuidance({ ...input, responseHeaders: {} }, now))
     }

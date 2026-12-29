@@ -45,6 +45,15 @@ describe("session.retry.delay", () => {
     expect(SessionRetry.delay(3, error)).toBe(30000)
   })
 
+  test("respects zero and decimal delays, but never accepts a numeric prefix", () => {
+    expect(SessionRetry.delay(1, apiError({ "Retry-After-Ms": "0", "Retry-After": "5" }))).toBe(0)
+    expect(SessionRetry.delay(1, apiError({ "retry-after": "0" }))).toBe(0)
+    expect(SessionRetry.delay(1, apiError({ "retry-after-ms": "10ms", "retry-after": " 0.5001 " }))).toBe(501)
+    for (const raw of ["10junk", "-1", "1e2", "9".repeat(400), " "]) {
+      expect(SessionRetry.delay(1, apiError({ "retry-after": raw }))).toBe(3000)
+    }
+  })
+
   test("accepts http-date retry-after values", () => {
     const date = new Date(Date.now() + 20000).toUTCString()
     const error = apiError({ "retry-after": date })

@@ -11,28 +11,35 @@
 // 残留成运行时导入，引发 "Export named 'X' not found"（context 套件 10 fail /
 // 8 error 的根因，已反证）。类型消除必须留给 bun 自己的 TS 转译。
 import { plugin } from "bun"
-import { readdir } from "node:fs/promises"
-import { dirname, join } from "node:path"
-import { transformAsync } from "@babel/core"
+import { globSync } from "node:fs"
+import { dirname, sep } from "node:path"
+import { transformAsync, type NodePath, type types } from "@babel/core"
 import solid from "babel-preset-solid"
+
+// Mirror Vite's lazy catalog using the theme module's own include/exclude patterns.
+function themeCatalog(cwd: string, path: NodePath<types.CallExpression>) {
+  if (path.get("callee").toString() !== "import.meta.glob") return
+  const patterns: string[] = [path.get("arguments")[0].evaluate().value].flat()
+  const include = patterns.filter((p) => !p.startsWith("!"))
+  const exclude = patterns.filter((p) => p.startsWith("!")).map((p) => p.slice(1))
+  const entries = globSync(include, { cwd, exclude }).map((name) => {
+    const key = JSON.stringify("./" + name.split(sep).join("/"))
+    return `${key}: () => import(${key})`
+  })
+  path.replaceWithSourceString(`({ ${entries.join(", ")} })`)
+}
 
 plugin({
   name: "solid-jsx",
   setup(build) {
     build.onLoad({ filter: /\.tsx$/ }, async (args) => {
-      let source = await Bun.file(args.path).text()
-      if (source.includes('import.meta.glob<{ default: DesktopTheme }>("./themes/*.json")')) {
-        // Mirror Vite's lazy catalog so settings tests can render the actual theme gallery.
-        const names = (await readdir(join(dirname(args.path), "themes"))).filter((name) => name.endsWith(".json"))
-        const entries = names.map((name) => {
-          const path = JSON.stringify("./themes/" + name)
-          return `${path}: () => import(${path})`
-        })
-        source = source.replace('import.meta.glob<{ default: DesktopTheme }>("./themes/*.json")', `({ ${entries.join(", ")} })`)
-      }
+      const source = await Bun.file(args.path).text()
       const result = await transformAsync(source, {
         filename: args.path,
         presets: [[solid, {}]],
+        plugins: /[\\/]ui[\\/]src[\\/]theme[\\/]context\.tsx$/.test(args.path)
+          ? [{ visitor: { CallExpression: themeCatalog.bind(null, dirname(args.path)) } }]
+          : [],
         parserOpts: { plugins: ["typescript", "jsx"] },
         babelrc: false,
         configFile: false,

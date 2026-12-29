@@ -1,4 +1,6 @@
 import { APICallError } from "ai"
+import { RequestExecutor } from "@redcode-ai/llm/route"
+import { Headers } from "effect/http"
 import { STATUS_CODES } from "http"
 import { iife } from "@/util/iife"
 import { isRecord } from "@/util/record"
@@ -145,8 +147,8 @@ function subscriptionUsageLimit(
     const metadata = isRecord(envelope?.metadata) ? envelope.metadata : undefined
     const limit = typeof metadata?.limitName === "string" ? metadata.limitName.trim().slice(0, 64) : undefined
     const label = type === "FreeUsageLimitError" ? "免费额度" : limit ? `${limit} 额度` : "订阅额度"
-    const reset = headerNumber(headers, "retry-after")
-    return `${label}已用尽${reset !== undefined ? `，约 ${durationText(reset)} 后重置` : ""}。已停止自动重试。`
+    const reset = retryAfterMs(headers)
+    return `${label}已用尽${reset !== undefined ? `，约 ${durationText(reset / 1000)}后重置` : ""}。已停止自动重试。`
   }
 
   if (type === "usage_limit_reached") {
@@ -193,20 +195,7 @@ function subscriptionUsageLimit(
 // Retry-After 原始等待时长（毫秒，不封顶）。session/retry.ts 的自动退避与终止型 429 的
 // 展示共用同一套解析，避免两边对毫秒、秒和 HTTP 日期口径不一致。
 export function retryAfterMs(headers: Record<string, string> | undefined, now = Date.now()): number | undefined {
-  if (!headers) return undefined
-  const rawMs = headers["retry-after-ms"]
-  if (rawMs) {
-    const parsed = Number.parseFloat(rawMs)
-    if (Number.isFinite(parsed)) return Math.max(0, parsed)
-  }
-  const raw = headers["retry-after"]
-  if (raw) {
-    const seconds = Number.parseFloat(raw)
-    if (Number.isFinite(seconds * 1000)) return Math.max(0, Math.ceil(seconds * 1000))
-    const at = Date.parse(raw)
-    if (!Number.isNaN(at) && at > now) return at - now
-  }
-  return undefined
+  return RequestExecutor.retryAfterMs(Headers.fromInput(headers), now, "ignore")
 }
 
 // 261217 Red 终止型 429 的可操作指引（上游 codex 618c41b905）：重试耗尽或供应商明确

@@ -2,7 +2,7 @@ import { Effect, Semaphore } from "effect"
 
 // A waiter must keep the same semaphore alive as its holder. Deleting the key
 // when just the holder exits would let a newcomer bypass the queued waiter.
-export function createKeyedLock<Key>() {
+export function createKeyedLock<Key>(waitSpan?: string) {
   const entries = new Map<Key, { semaphore: Semaphore.Semaphore; users: number }>()
 
   const withLock = (key: Key) => <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -16,7 +16,10 @@ export function createKeyedLock<Key>() {
         entry.users++
         return entry
       }),
-      (entry) => entry.semaphore.withPermits(1)(effect),
+      (entry) =>
+        waitSpan === undefined
+          ? entry.semaphore.withPermits(1)(effect)
+          : Semaphore.withPermitsTraced(entry.semaphore, 1, waitSpan)(effect),
       (entry) =>
         Effect.sync(() => {
           entry.users--

@@ -7,14 +7,22 @@ import { CrossSpawnSpawner } from "./cross-spawn-spawner"
 export class AppProcessError extends Schema.TaggedError<AppProcessError>()("AppProcessError", {
   command: Schema.String,
   exitCode: Schema.optional(Schema.Number),
+  signal: Schema.optional(Schema.String),
+  stdout: Schema.optional(Schema.Uint8Array),
   stderr: Schema.optional(Schema.String),
+  stdoutTruncated: Schema.optional(Schema.Boolean),
+  stderrTruncated: Schema.optional(Schema.Boolean),
   // 260821 cc 超时是与 exitCode 正交的独立事实,必须单独上报,不能塞进 exitCode 分支:
   // 子进程被 SIGTERM 砍断时仍可能 exit 0,把超时折进退出码会让调用方把"被砍断的运行"
   // 读成干净成功。超时时 exitCode 缺席(我们不知道它是多少),只有 timedOut 为 true。
   // 决策与实证:docs/notes/implemented/bug-fix/2026-08-21-subprocess-timeout-git.md
   timedOut: Schema.optional(Schema.Boolean),
   cause: Schema.optional(Schema.Defect()),
-}) {}
+}) {
+  override get message() {
+    return this.signal ? `Terminated by signal ${this.signal}` : super.message
+  }
+}
 
 /** 这次失败是不是我们自己的超时砍的。调用方据此区分"命令说不"和"命令没说话"。 */
 export const isTimeout = (err: unknown): err is AppProcessError =>
@@ -137,22 +145,26 @@ export const layer = Layer.effect(
       const collect = Effect.scoped(
         Effect.gen(function* () {
           const handle = yield* spawner.spawn(command)
-          const [stdout, stderr, exitCode] = yield* Effect.all(
+          const [stdout, stderr, status] = yield* Effect.all(
             [
               collectStream(handle.stdout, options?.maxOutputBytes),
               collectStream(handle.stderr, options?.maxErrorBytes),
-              handle.exitCode,
+              handle.exitStatus,
             ],
             { concurrency: "unbounded" },
           )
-          return {
+          // A signal is a terminal observation, not a failed read of the exit code.
+          // Drain both bounded collectors before failing so diagnostics survive.
+          const output = {
             command: description,
-            exitCode,
             stdout: stdout.buffer,
-            stderr: stderr.buffer,
             stdoutTruncated: stdout.truncated,
             stderrTruncated: stderr.truncated,
-          } satisfies RunResult
+          }
+          if (status._tag === "Signaled") {
+            return yield* new AppProcessError({ ...output, signal: status.signal, stderr: stderr.buffer.toString("utf8") })
+          }
+          return { ...output, exitCode: status.code, stderr: stderr.buffer } satisfies RunResult
         }),
       )
       const timed = options?.timeout
@@ -202,10 +214,11 @@ export const layer = Layer.effect(
       const built: Stream.Stream<string, AppProcessError | PlatformError> = Stream.unwrap(
         Effect.gen(function* () {
           const handle = yield* spawner.spawn(command)
-          const stderrFiber = yield* Effect.forkScoped(
-            collectStream(handle.stderr, options?.maxErrorBytes).pipe(Effect.map((x) => x.buffer.toString("utf8"))),
-          )
-          const source = options?.includeStderr === true ? handle.all : handle.stdout
+          // `all` already owns stderr. A second reader could steal chunks from it.
+          const stderrFiber = options?.includeStderr
+            ? undefined
+            : yield* Effect.forkScoped(collectStream(handle.stderr, options?.maxErrorBytes))
+          const source = options?.includeStderr ? handle.all : handle.stdout
           const lines = source.pipe(
             Stream.decodeText,
             Stream.splitLines,
@@ -213,12 +226,18 @@ export const layer = Layer.effect(
           )
           const tail = Stream.unwrap(
             Effect.gen(function* () {
-              const code = yield* handle.exitCode
-              if (okExitCodes && okExitCodes.length > 0 && !okExitCodes.includes(code)) {
-                const stderr = yield* Fiber.join(stderrFiber)
-                return Stream.fail(new AppProcessError({ command: description, exitCode: code, stderr }))
-              }
-              return Stream.empty
+              const status = yield* handle.exitStatus
+              if (status._tag === "Exited" && (!okExitCodes?.length || okExitCodes.includes(status.code)))
+                return Stream.empty
+              const stderr = stderrFiber && (yield* Fiber.join(stderrFiber))
+              return Stream.fail(
+                new AppProcessError({
+                  command: description,
+                  ...(status._tag === "Signaled" ? { signal: status.signal } : { exitCode: status.code }),
+                  stderr: stderr?.buffer.toString("utf8"),
+                  stderrTruncated: stderr?.truncated,
+                }),
+              )
             }),
           )
           return Stream.concat(lines, tail) as Stream.Stream<string, AppProcessError | PlatformError>

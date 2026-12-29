@@ -1,10 +1,11 @@
 import * as PromptSections from "./prompt-sections"
 import { Cause, Exit, Schema } from "effect"
+import { NonNegativeInt } from "@redcode-ai/core/schema"
 import type { LLMEvent } from "@redcode-ai/llm"
 import type { ModelID, ProviderID } from "@/provider/schema"
 import type { MessageID, SessionID } from "./schema"
 import * as Writer from "./flight-request-writer"
-import { CaptureFailureReasons, tokenCount } from "./request-evidence"
+import { CacheComparisonTypes, CacheMissReasons, CaptureFailureReasons, tokenCount } from "./request-evidence"
 import type {
   CaptureObservation,
   EventObservation,
@@ -91,6 +92,12 @@ export const Diagnostics = Schema.Struct({
   attempt: Schema.optional(AttemptKind),
   httpStatus: Schema.optional(Schema.Int),
   capture: Schema.optional(Capture),
+  cacheComparison: Schema.optional(Schema.Struct({
+    type: Schema.Literals(CacheComparisonTypes),
+    reason: Schema.optional(Schema.Literals(CacheMissReasons)),
+    missedTokens: Schema.optional(NonNegativeInt),
+    reusableTokens: Schema.optional(NonNegativeInt),
+  })),
   instructions: Schema.optional(
     Schema.Struct({
       source: Schema.Literal("provider"),
@@ -337,6 +344,7 @@ export function create(input: CreateInput): Recorder {
         ...(attempt.firstContentAt !== undefined && (end === undefined || attempt.firstContentAt <= end)
           ? { firstContentMs: Math.round(attempt.firstContentAt - attempt.started) } : {}),
         capture,
+        cacheComparison: attempt.raw?.cacheComparison,
         instructions: attribution?.instructions && { source: "provider", ...attribution.instructions },
         unattributedInputTokens: attribution?.unattributedInputTokens,
       },

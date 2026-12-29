@@ -1130,6 +1130,21 @@ export type FlightRecorderDiagnostics = {
         reason:
           "body-too-large" | "body-unavailable" | "invalid-json" | "unsupported-shape" | "message-limit" | "field-limit"
       }
+  cacheComparison?: {
+    type: "cache_hit" | "cache_miss" | "comparison_response_not_found" | "unavailable"
+    reason?:
+      | "model_changed"
+      | "prompt_cache_key_changed"
+      | "tools_changed"
+      | "text_format_changed"
+      | "reasoning_effort_changed"
+      | "verbosity_changed"
+      | "context_compacted"
+      | "input_changed"
+      | "service_tier_changed"
+    missedTokens?: number
+    reusableTokens?: number
+  }
   instructions?: {
     source: "provider"
     inputTokens?: number

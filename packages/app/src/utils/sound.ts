@@ -1,15 +1,3 @@
-let files: Record<string, () => Promise<string>> | undefined
-let loads: Record<SoundID, () => Promise<string>> | undefined
-
-function getFiles() {
-  if (files) return files
-  files = import.meta.glob("../../../ui/src/assets/audio/*.aac", { import: "default" }) as Record<
-    string,
-    () => Promise<string>
-  >
-  return files
-}
-
 export const SOUND_OPTIONS = [
   { id: "alert-01", label: "sound.option.alert01" },
   { id: "alert-02", label: "sound.option.alert02" },
@@ -61,28 +49,22 @@ export const SOUND_OPTIONS = [
 export type SoundOption = (typeof SOUND_OPTIONS)[number]
 export type SoundID = SoundOption["id"]
 
-function getLoads() {
-  if (loads) return loads
-  loads = Object.fromEntries(
-    Object.entries(getFiles()).flatMap(([path, load]) => {
-      const file = path.split("/").at(-1)
-      if (!file) return []
-      return [[file.replace(/\.aac$/, ""), load] as const]
-    }),
-  ) as Record<SoundID, () => Promise<string>>
-  return loads
+function soundFiles() {
+  return import.meta.glob("../../../ui/src/assets/audio/*.aac", { query: "?url", import: "default" })
 }
 
-const cache = new Map<SoundID, Promise<string | undefined>>()
+let files: ReturnType<typeof soundFiles> | undefined
+const cache = new Map<string, Promise<string | undefined>>()
 
 export function soundSrc(id: string | undefined) {
-  const loads = getLoads()
-  if (!id || !(id in loads)) return Promise.resolve(undefined)
-  const key = id as SoundID
-  const hit = cache.get(key)
+  if (!id || !SOUND_OPTIONS.some((option) => option.id === id)) return Promise.resolve(undefined)
+  const hit = cache.get(id)
   if (hit) return hit
-  const next = loads[key]().catch(() => undefined)
-  cache.set(key, next)
+  files ??= soundFiles()
+  const load = files[`../../../ui/src/assets/audio/${id}.aac`]
+  if (!load) return Promise.resolve(undefined)
+  const next = load().catch(() => undefined)
+  cache.set(id, next)
   return next
 }
 
