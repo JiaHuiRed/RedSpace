@@ -2919,7 +2919,7 @@ export function SessionReader(props: SessionReaderProps) {
             </Show>
             <Show when={!hasRows() && (props.draft || feed.status === "ready")}>
               <div class="session-reader-welcome" data-state="empty">
-                <Show when={homeComposer()} fallback={
+                <Show when={homeComposer() || (props.mode === "chat" && props.draft)} fallback={
                   <>
                     <h2>{t(props.mode === "chat" ? "reader.startChat" : "reader.startCode")}</h2>
                     <p>{t("reader.draftHint")}</p>

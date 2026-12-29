@@ -31,7 +31,7 @@ test("daily chat, workspace drafts and companion management share the same home"
   await page.route((url) => url.pathname === "/companion", (route) => route.fulfill({ json: companions }))
   const errors: Error[] = []
   page.on("pageerror", (error) => errors.push(error))
-  await page.goto("/v2.html")
+  await page.goto("/v2.html#home")
   const home = page.locator("main[data-home][data-wallpaper] .workbench-home")
   const draft = home.locator("textarea[data-slot=draft]")
   const partner = home.locator('[data-action="choose-companion"]')
@@ -113,6 +113,9 @@ test("today's chat stays available beside the project and when returning home", 
   await mockRedCodeServer(page, { ...fixture, sessions: [today, fixture.sessions[1]!], pageMessages })
   await page.route((url) => url.pathname === "/companion", (route) => route.fulfill({ json: [companion] }))
   await page.goto("/v2.html")
+  await expect(page).toHaveURL(/#chat\/qiuqiu\/new$/)
+  await expect(page.locator("main .daily-greeting")).toBeVisible()
+  await page.locator('[data-action="rail-home"]').click()
   const home = page.locator("main .workbench-home")
   const draft = home.locator("textarea[data-slot=draft]")
   await expect(home.locator(".session-reader-row").last()).toBeVisible()
