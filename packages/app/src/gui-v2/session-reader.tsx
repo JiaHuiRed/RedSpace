@@ -505,6 +505,7 @@ export function SessionReader(props: SessionReaderProps) {
     localDocumentReferences: props.session?.workspaceID ? undefined : useContext(LocalDocumentReferenceContext),
     code: () => !props.session?.parentID,
     codexVideoModel: () => {
+      if ((props.mode ?? props.session?.mode) === "chat" || props.session?.companionID) return false
       const model = identity().model
       return model?.providerID === "openai" && model.modelID === "gpt-6.3-astra"
     },
@@ -3233,7 +3234,7 @@ export function SessionReader(props: SessionReaderProps) {
             if (saved?.length) {
               e.preventDefault()
               e.stopPropagation()
-              void islandClipboard?.insert(saved.map((item) => item.id))
+              void insertClipboard(saved)
               return
             }
             if (!e.dataTransfer?.files.length) return
