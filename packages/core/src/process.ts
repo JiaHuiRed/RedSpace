@@ -78,13 +78,6 @@ export const requireExitIn =
           }),
         )
 
-const describeCommand = (command: ChildProcess.Command): string => {
-  if (command._tag === "StandardCommand") {
-    return command.args.length ? `${command.command} ${command.args.join(" ")}` : command.command
-  }
-  return `${describeCommand(command.left)} | ${describeCommand(command.right)}`
-}
-
 const wrapError = (description: string, cause: unknown): AppProcessError =>
   cause instanceof AppProcessError ? cause : new AppProcessError({ command: description, cause })
 
@@ -140,7 +133,7 @@ export const layer = Layer.effect(
     const spawner = yield* ChildProcessSpawner
 
     const runCommand = (command: ChildProcess.Command, options?: RunOptions) => {
-      const description = describeCommand(command)
+      const description = CrossSpawnSpawner.describeCommand(command)
       const collect = Effect.scoped(
         Effect.gen(function* () {
           const handle = yield* spawner.spawn(command)
@@ -189,7 +182,7 @@ export const layer = Layer.effect(
       if (options?.stdin === undefined) return yield* runCommand(command, options)
       if (command._tag !== "StandardCommand") {
         return yield* new AppProcessError({
-          command: describeCommand(command),
+          command: CrossSpawnSpawner.describeCommand(command),
           cause: new Error("stdin option only supports StandardCommand; received PipedCommand"),
         })
       }
@@ -204,7 +197,7 @@ export const layer = Layer.effect(
       command: ChildProcess.Command,
       options?: RunStreamOptions,
     ): Stream.Stream<string, AppProcessError> => {
-      const description = describeCommand(command)
+      const description = CrossSpawnSpawner.describeCommand(command)
       const okExitCodes = options?.okExitCodes
       const built: Stream.Stream<string, AppProcessError | PlatformError> = Stream.unwrap(
         Effect.gen(function* () {

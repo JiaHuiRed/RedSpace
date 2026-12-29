@@ -8,7 +8,7 @@ This package vendors a Drizzle Effect SQLite adapter for this repo.
 - Concrete SQLite clients such as `@effect/sql-sqlite-bun` belong in tests or examples unless this package intentionally adds a driver-specific helper.
 - Preserve Drizzle adapter naming and behavior where possible so this can be replaced by upstream `drizzle-orm/effect-sqlite` later.
 - If touching copied Drizzle internals, compare with current `drizzle-orm@1.0.0-rc.5` declarations and runtime JS.
-- If touching Effect APIs, verify against the installed `effect@4.0.5` under `node_modules/.bun/`,
+- If touching Effect APIs, verify against the installed `effect` version pinned by the workspace catalog under `node_modules/.bun/`,
   not against upstream docs.
 
 Useful entry points:

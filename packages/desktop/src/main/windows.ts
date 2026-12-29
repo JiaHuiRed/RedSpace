@@ -273,10 +273,10 @@ function wireNavigationPolicy(win: BrowserWindow) {
     if (!isTrustedRendererUrl(url)) openExternalURL(url)
     return { action: "deny" }
   })
-  win.webContents.on("will-navigate", (event, url) => {
-    if (isTrustedRendererUrl(url)) return
+  win.webContents.on("will-navigate", (event) => {
+    if (isTrustedRendererUrl(event.url)) return
     event.preventDefault()
-    openExternalURL(url)
+    openExternalURL(event.url)
   })
 }
 

@@ -7,7 +7,7 @@ import { NoSuchModelError, type Provider as SDK } from "ai"
 import * as Log from "@redcode-ai/core/util/log"
 import { Npm } from "@redcode-ai/core/npm"
 import { Hash } from "@redcode-ai/core/util/hash"
-import { wrapSSE } from "@redcode-ai/core/util/sse"
+import { requestTimeouts } from "@redcode-ai/core/util/sse"
 import { Plugin } from "../plugin"
 import { serviceUse } from "@/effect/service-use"
 import { type LanguageModelV3, type LanguageModelV4 } from "@ai-sdk/provider"
@@ -1859,7 +1859,7 @@ export const layer = Layer.effect(
             const audio = model.providerID === "openai" && model.api.npm === "@ai-sdk/openai" && lowerAstraAudio(body)
             if (!keepIds && Array.isArray(body.input)) {
               for (const item of body.input) {
-                if ("id" in item) {
+                if ("id" in item && item.type !== "compaction") {
                   delete item.id
                 }
               }
@@ -1880,23 +1880,11 @@ export const layer = Layer.effect(
         }
 
         options["fetch"] = async (input: RequestInfo | URL, init?: BunFetchRequestInit) => {
-          const opts = init ?? {}
-          const chunkAbortCtl = typeof chunkTimeout === "number" && chunkTimeout > 0 ? new AbortController() : undefined
-          const signals: AbortSignal[] = []
-
-          if (opts.signal) signals.push(opts.signal)
-          if (chunkAbortCtl) signals.push(chunkAbortCtl.signal)
-          if (options["timeout"] !== undefined && options["timeout"] !== null && options["timeout"] !== false)
-            signals.push(AbortSignal.timeout(options["timeout"]))
-
-          const combined = signals.length === 0 ? null : signals.length === 1 ? signals[0] : AbortSignal.any(signals)
-          if (combined) opts.signal = combined
-
-          const res = await dispatch(input, opts)
+          const timeouts = requestTimeouts(init?.signal, options["timeout"], chunkTimeout)
+          const res = await dispatch(input, { ...init, signal: timeouts.signal })
           RequestEvidence.observeHeaders(res.status)
-          if (res.status >= 400) return boundedFailure(res, opts.signal)
-          if (!chunkAbortCtl) return res
-          return wrapSSE(res, chunkTimeout, chunkAbortCtl)
+          if (res.status >= 400) return boundedFailure(res, timeouts.signal)
+          return timeouts.response(res)
         }
 
         const bundledLoader = BUNDLED_PROVIDERS[model.api.npm]

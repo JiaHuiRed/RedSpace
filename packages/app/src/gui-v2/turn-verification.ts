@@ -102,7 +102,7 @@ function shellCheck(part: ToolPart, state: Finished, directory: string): TurnChe
   }
   const legacyExit = /\n<shell_metadata>\nExit code (\d+)\n<\/shell_metadata>\s*$/.exec(output)
   const exit = state.metadata.exit
-  const knownFailure = typeof exit === "number" ? exit !== 0 : !!legacyExit
+  const knownFailure = typeof exit === "number" ? exit !== 0 : !!state.metadata.signal || !!legacyExit
   const normalExit = exit === 0 || exit === undefined && !output.includes("<shell_metadata>")
   return {
     id: part.id,

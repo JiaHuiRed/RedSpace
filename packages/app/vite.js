@@ -1,16 +1,34 @@
+import { sentryVitePlugin } from "@sentry/vite-plugin"
 import { readFileSync } from "node:fs"
 import solidPlugin from "vite-plugin-solid"
 import tailwindcss from "@tailwindcss/vite"
-import { fileURLToPath } from "url"
+import { fileURLToPath } from "node:url"
 
 const theme = fileURLToPath(new URL("./public/oc-theme-preload.js", import.meta.url))
 
-const channel = (() => {
+export const channel = (() => {
   const raw = process.env.REDCODE_CHANNEL
   if (raw === "dev" || raw === "beta" || raw === "prod") return raw
-  if (process.env.REDCODE_CHANNEL === "latest") return "prod"
+  if (raw === "latest") return "prod"
   return "dev"
 })()
+
+/** @param {string} directory */
+export function sourceMapPlugin(directory) {
+  const { SENTRY_AUTH_TOKEN, SENTRY_ORG, SENTRY_PROJECT, SENTRY_RELEASE, VITE_SENTRY_RELEASE } = process.env
+  if (!SENTRY_AUTH_TOKEN || !SENTRY_ORG || !SENTRY_PROJECT) return false
+  return sentryVitePlugin({
+    authToken: SENTRY_AUTH_TOKEN,
+    org: SENTRY_ORG,
+    project: SENTRY_PROJECT,
+    telemetry: false,
+    release: { name: SENTRY_RELEASE ?? VITE_SENTRY_RELEASE },
+    sourcemaps: {
+      assets: directory + "/**",
+      filesToDeleteAfterUpload: directory + "/**/*.map",
+    },
+  })
+}
 
 /**
  * @type {import("vite").PluginOption}

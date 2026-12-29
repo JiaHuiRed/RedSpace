@@ -52,7 +52,8 @@ const result = await Bun.build({
   // 261205 Fatfish SQLite 驱动和迁移器必须与查询用同一份 Drizzle；拆成外部依赖会让独立 exe 去父目录加载另一版。
   external: [
     "@lydell/node-pty*",
-    "@parcel/watcher*",
+    // Bundle the JS wrapper for ignore rules and unsubscribe handles. Only the platform binding stays external.
+    "@parcel/watcher-*",
     // 261126 Red sidecar 是 Electron 的 Node 进程，不认 bun: 协议。标记 external
     //   才能让 tool/shell/background 的动态 import("bun:ffi") 保持惰性，不被内联成
     //   顶层静态 import —— 那会让 GUI sidecar 启动即报 "Received protocol 'bun:'"。
@@ -79,22 +80,3 @@ if (!result.success) {
 }
 
 console.log("Built dist/node/node.js")
-
-// Provide @parcel/watcher shim next to the bundle so the ESM import of
-// @parcel/watcher/wrapper resolves without pulling in npm deps (micromatch etc).
-const watcherDir = path.join(out, "node_modules/@parcel/watcher")
-await fs.promises.mkdir(watcherDir, { recursive: true })
-await fs.promises.writeFile(
-  path.join(watcherDir, "wrapper.js"),
-  "export function createWrapper(b) { return { writeSnapshot: b.writeSnapshot, getEventsSince: b.getEventsSince, subscribe: b.subscribe, unsubscribe: b.unsubscribe } }",
-  "utf-8",
-)
-await fs.promises.writeFile(
-  path.join(watcherDir, "package.json"),
-  JSON.stringify({
-    name: "@parcel/watcher",
-    type: "module",
-    exports: { "./wrapper": "./wrapper.js", "./package.json": "./package.json" },
-  }),
-  "utf-8",
-)

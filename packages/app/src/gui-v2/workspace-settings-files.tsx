@@ -4,7 +4,7 @@ import { createResource, createSignal, For, Show } from "solid-js"
 import type { CompanionInfo, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { SettingsButton, SettingsGroup, SettingsPanel, SettingsRow } from "./workspace-settings-ui"
 import { t } from "./strings"
-import { childDirectory, isAbsoluteServerPath, isServerRoot } from "./server-directory-picker"
+import { childDirectory, isAbsoluteServerPath, isServerRoot } from "./server-path"
 
 type FileKey = "soul" | "identity" | "user" | "memory"
 

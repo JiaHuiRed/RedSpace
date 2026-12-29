@@ -55,7 +55,7 @@ const babyRelease = /^- \*\*\[?Token Baby v(\d+(?:\.\d+)+)\b/m.exec(changelog)?.
 // 取不到入口名时下面会明确报错，不会像写死路径那样静默失败。
 const guiEntry = /return\s+"([^"]+\.html)"/.exec(read("packages/desktop/src/main/renderer-url.ts"))?.[1]
 const guiHtml = guiEntry ? read(`packages/desktop/src/renderer/${guiEntry}`) : ""
-const guiBadgeOk = guiHtml.includes("__RC_VERSION__") || guiHtml.includes(`v${version}`)
+const guiBadgeOk = guiHtml.includes("%REDCODE_VERSION%") || guiHtml.includes(`v${version}`)
 
 const mismatched = VERSIONED_PACKAGES.map((file) => ({ file, v: extractPkgVersion(file) })).filter(
   (p) => p.v !== version,
@@ -88,7 +88,7 @@ const checks = [
     detail: `小本子 v${TOKEN_BABY_VERSION} / 更新日志 ${babyRelease ? "v" + babyRelease : "缺少版本条目"}`,
   },
   {
-    // __RC_VERSION__ 占位符 = 构建时自动注入，永远跟随 package.json，视为一致
+    // %REDCODE_VERSION% 占位符 = 构建时自动注入，永远跟随 package.json，视为一致
     name: "GUI 标题栏徽章",
     ok: guiBadgeOk,
     detail: !guiEntry
@@ -96,7 +96,7 @@ const checks = [
       : guiHtml
         ? guiBadgeOk
           ? version
-          : `${guiEntry} 无 __RC_VERSION__`
+          : `${guiEntry} 无 %REDCODE_VERSION%`
         : `缺 packages/desktop/src/renderer/${guiEntry}`,
   },
 ]

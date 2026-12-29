@@ -3,7 +3,7 @@ import { Config } from "@/config/config"
 import { serviceUse } from "@/effect/service-use"
 import { Provider } from "@/provider/provider"
 import { ModelID, ProviderID } from "../provider/schema"
-import { generateObject, streamObject, type ModelMessage } from "ai"
+import { generateText, Output, streamText, type ModelMessage } from "ai"
 import { Truncate } from "@/tool/truncate"
 import { Auth } from "../auth"
 import { ProviderTransform } from "@/provider/transform"
@@ -28,8 +28,6 @@ import { Skill } from "../skill"
 import { Effect, Context, Layer, Schema } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import { RuntimeFlags } from "@/effect/runtime-flags"
-import * as Option from "effect/Option"
-import * as OtelTracer from "@effect/opentelemetry/OtelTracer"
 import { type DeepMutable } from "@redcode-ai/core/schema"
 
 // 260828 cc 三个子代理工种的**唯一定义来源**是 src/agent/definition/*.md：frontmatter 给
@@ -482,9 +480,6 @@ export const layer = Layer.effect(
         const model = input.model ?? (yield* provider.defaultModel())
         const resolved = yield* provider.getModel(model.providerID, model.modelID)
         const language = yield* provider.getLanguage(resolved)
-        const tracer = cfg.experimental?.openTelemetry
-          ? Option.getOrUndefined(yield* Effect.serviceOption(OtelTracer.OtelTracer))
-          : undefined
 
         const system = [PROMPT_GENERATE]
         yield* plugin.trigger("experimental.chat.system.transform", { model: resolved }, { system })
@@ -495,10 +490,8 @@ export const layer = Layer.effect(
         const isOpenaiOauth = model.providerID === "openai" && authInfo?.type === "oauth"
 
         const params = {
-          // 260807 Red v7: tracer 不再是 TelemetryOptions 的属性（拆去 @ai-sdk/otel），同 session/llm.ts
-          experimental_telemetry: {
-            isEnabled: cfg.experimental?.openTelemetry,
-          },
+          telemetry: { isEnabled: cfg.experimental?.openTelemetry },
+          allowSystemInMessages: true,
           temperature: 0.3,
           messages: [
             ...(isOpenaiOauth
@@ -513,15 +506,14 @@ export const layer = Layer.effect(
             },
           ],
           model: language,
-          schema: Object.assign(
-            Schema.toStandardSchemaV1(GeneratedAgent),
-            Schema.toStandardJSONSchemaV1(GeneratedAgent),
-          ),
-        } satisfies Parameters<typeof generateObject>[0]
+          output: Output.object({
+            schema: Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(GeneratedAgent)),
+          }),
+        } satisfies Parameters<typeof generateText>[0]
 
         if (isOpenaiOauth) {
           return yield* Effect.promise(async () => {
-            const result = streamObject({
+            const result = streamText({
               ...params,
               providerOptions: ProviderTransform.providerOptions(resolved, {
                 instructions: system.join("\n"),
@@ -529,14 +521,14 @@ export const layer = Layer.effect(
               }),
               onError: () => {},
             })
-            for await (const part of result.fullStream) {
+            for await (const part of result.stream) {
               if (part.type === "error") throw part.error
             }
-            return result.object
+            return result.output
           })
         }
 
-        return yield* Effect.promise(() => generateObject(params).then((r) => r.object))
+        return yield* Effect.promise(() => generateText(params).then((r) => r.output))
       }),
     })
   }),

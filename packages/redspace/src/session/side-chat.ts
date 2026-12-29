@@ -1,6 +1,6 @@
 // docs/notes/implemented/feature/2026-12-15-side-chat.md
 import path from "node:path"
-import { streamText, wrapLanguageModel, type ModelMessage } from "ai"
+import { experimental_streamTextLowMemory as streamText, wrapLanguageModel, type ModelMessage } from "ai"
 import { Cause, Effect, Schema, Stream } from "effect"
 import { GitLabWorkflowLanguageModel } from "gitlab-ai-provider"
 import { Auth } from "@/auth"
@@ -265,7 +265,7 @@ function answer(options: Parameters<typeof streamText>[0], request?: AbortSignal
       let remaining = MAX_ANSWER
       let visible = false
       let terminal: Event = { type: "error", code: "failed" }
-      for await (const part of streamText({ ...options, abortSignal }).fullStream) {
+      for await (const part of streamText({ ...options, abortSignal }).stream) {
         if (abortSignal.aborted || part.type === "abort" || part.type === "error" || part.type.startsWith("tool-")) {
           terminal = { type: "error", code: error() }
           controller.abort()

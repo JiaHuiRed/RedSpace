@@ -376,14 +376,14 @@ export const layer = Layer.effect(
         const top = yield* appFs.readDirectoryEntries(ctx.directory).pipe(Effect.orElseSucceed(() => []))
 
         for (const entry of top) {
-          if (entry.type !== "directory") continue
+          if (entry.type !== "Directory") continue
           if (shouldIgnoreName(entry.name)) continue
           dirs.add(entry.name + "/")
 
           const base = path.join(ctx.directory, entry.name)
           const children = yield* appFs.readDirectoryEntries(base).pipe(Effect.orElseSucceed(() => []))
           for (const child of children) {
-            if (child.type !== "directory") continue
+            if (child.type !== "Directory") continue
             if (shouldIgnoreNested(child.name)) continue
             dirs.add(entry.name + "/" + child.name + "/")
           }
@@ -690,7 +690,7 @@ export const layer = Layer.effect(
         if (exclude.includes(entry.name)) continue
         const absolute = path.join(resolved, entry.name)
         const file = path.relative(ctx.directory, absolute)
-        const type = entry.type === "directory" ? "directory" : "file"
+        const type = entry.type === "Directory" ? "directory" : "file"
         nodes.push({
           name: entry.name,
           path: file,

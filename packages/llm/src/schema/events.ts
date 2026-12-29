@@ -85,6 +85,13 @@ export const StepStart = Schema.Struct({
 }).annotate({ identifier: "LLM.Event.StepStart" })
 export type StepStart = Schema.Schema.Type<typeof StepStart>
 
+/** Discard provisional output since the current step started, keeping its index. */
+export const StepReset = Schema.Struct({
+  type: Schema.tag("step-reset"),
+  index: Schema.Number,
+}).annotate({ identifier: "LLM.Event.StepReset" })
+export type StepReset = Schema.Schema.Type<typeof StepReset>
+
 export const TextStart = Schema.Struct({
   type: Schema.tag("text-start"),
   id: ContentBlockID,
@@ -215,6 +222,7 @@ export type ProviderErrorEvent = Schema.Schema.Type<typeof ProviderErrorEvent>
 
 const llmEventTagged = Schema.Union([
   StepStart,
+  StepReset,
   TextStart,
   TextDelta,
   TextEnd,
@@ -247,6 +255,7 @@ const toolCallID = (value: ToolCallID | string) => ToolCallID.make(value)
  */
 export const LLMEvent = withHelpers(llmEventTagged, {
   stepStart: StepStart.make,
+  stepReset: StepReset.make,
   textStart: (input: WithID<TextStart, ContentBlockID>) => TextStart.make({ ...input, id: contentBlockID(input.id) }),
   textDelta: (input: WithID<TextDelta, ContentBlockID>) => TextDelta.make({ ...input, id: contentBlockID(input.id) }),
   textEnd: (input: WithID<TextEnd, ContentBlockID>) => TextEnd.make({ ...input, id: contentBlockID(input.id) }),
@@ -277,6 +286,7 @@ export const LLMEvent = withHelpers(llmEventTagged, {
   providerError: ProviderErrorEvent.make,
   is: {
     stepStart: llmEventTagged.guards["step-start"],
+    stepReset: llmEventTagged.guards["step-reset"],
     textStart: llmEventTagged.guards["text-start"],
     textDelta: llmEventTagged.guards["text-delta"],
     textEnd: llmEventTagged.guards["text-end"],

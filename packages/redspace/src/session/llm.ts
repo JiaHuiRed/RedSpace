@@ -10,7 +10,7 @@ import * as Deferred from "effect/Deferred"
 import {
   APICallError,
   InvalidToolInputError,
-  streamText,
+  experimental_streamTextLowMemory as streamText,
   wrapLanguageModel,
   type AssistantContent,
   type ModelMessage,
@@ -34,13 +34,13 @@ import { Bus } from "@/bus"
 import { Wildcard } from "@/util/wildcard"
 import { SessionID, MessageID } from "@/session/schema"
 import { Auth } from "@/auth"
+import { authRevision } from "@/auth/revision"
 import { EffectBridge } from "@/effect/bridge"
 import { RuntimeFlags } from "@/effect/runtime-flags"
-import * as Option from "effect/Option"
-import * as OtelTracer from "@effect/opentelemetry/OtelTracer"
 import { LLMAISDK } from "./llm/ai-sdk"
 import { LLMNativeRuntime } from "./llm/native-runtime"
 import { LLMRequestPrep } from "./llm/request"
+import * as CodexCompaction from "./llm/codex-compaction"
 import { RequestEvidence } from "./request-evidence"
 import * as PromptSections from "./prompt-sections"
 import { FlightRecording } from "./flight-recording"
@@ -53,13 +53,6 @@ export const OUTPUT_TOKEN_MAX = ProviderTransform.OUTPUT_TOKEN_MAX
 // 超过即 warn，供默认 WARN 级日志区分本地管线与上游等待。
 const SLOW_SETUP_MS = 5_000
 
-// 260818 Red response headers are exposed with provider-dependent casing and the legacy
-// FreeLLMAPI name was `_routed_via`; normalize both forms before persisting the route marker.
-export function routedVia(headers: HeadersInit | undefined) {
-  const normalized = new Headers(headers)
-  return normalized.get("x-routed-via") ?? normalized.get("_routed_via") ?? undefined
-}
-
 export type StreamInput = {
   readonly sections?: PromptSections.Sections
   user: MessageV2.User
@@ -70,6 +63,8 @@ export type StreamInput = {
   // 261126 Red Flight Recorder 的本地压缩标记（最近 native compaction committedAt）。
   // 只用于同桶前后比较，不进入 wire、不改变模型可见输入。
   lastCompactionAt?: number
+  codexTrigger?: CodexCompaction.Trigger
+  codexReplay?: CodexCompaction.Replay
   model: Provider.Model
   agent: Agent.Info
   permission?: Permission.Ruleset
@@ -131,6 +126,16 @@ export interface Interface {
 export class Service extends Context.Service<Service, Interface>()("@redcode/LLM") {}
 
 export const use = serviceUse(Service)
+
+// 标题、承诺和记忆只消费最终正文。重放时丢弃当前步骤的草稿，保留前面的续写。
+export function collectText<E, R>(stream: Stream.Stream<LLMEvent, E, R>) {
+  return Stream.runFold(stream, () => ({ text: "", boundary: 0 }), (state, event) => {
+    if (event.type === "text-delta") state.text += event.text
+    if (event.type === "step-start" || event.type === "step-finish") state.boundary = state.text.length
+    if (event.type === "step-reset") state.text = state.text.slice(0, state.boundary)
+    return state
+  }).pipe(Effect.map((state) => state.text))
+}
 
 // Scrub only known credential values in model content, never transport authentication.
 function credentialRedactor(values: unknown[]) {
@@ -224,6 +229,7 @@ const live: Layer.Layer<
       })
 
       const tResolveStart = performance.now()
+      const login = authRevision("openai")
 
       const [language, cfg, item, credentials, providers] = yield* Effect.all(
         [
@@ -236,6 +242,8 @@ const live: Layer.Layer<
         { concurrency: "unbounded" },
       )
       const info = credentials[input.model.providerID]
+      const codex = !flags.disableCodexCompaction && (input.codexTrigger || input.codexReplay)
+        ? CodexCompaction.scope(input.model, info) : undefined
       const toolInputGuard = ConfigToolInputGuard.resolve(cfg.experimental?.toolInputGuard)
 
       const tResolveEnd = performance.now()
@@ -395,22 +403,6 @@ const live: Layer.Layer<
         })
       }
 
-      const tracer = cfg.experimental?.openTelemetry
-        ? Option.getOrUndefined(yield* Effect.serviceOption(OtelTracer.OtelTracer))
-        : undefined
-      const telemetryTracer = tracer
-        ? new Proxy(tracer, {
-            get(target, prop, receiver) {
-              if (prop !== "startSpan") return Reflect.get(target, prop, receiver)
-              return (...args: Parameters<typeof target.startSpan>) => {
-                const span = target.startSpan(...args)
-                span.setAttribute("session.id", input.sessionID)
-                return span
-              }
-            },
-          })
-        : undefined
-
       // Runtime seam: native is an opt-in adapter over @redcode-ai/llm. It
       // either returns a ready LLMEvent stream or a concrete fallback reason.
       const evidenceLimits = ConfigRequestEvidence.resolve(cfg.experimental?.requestEvidence)
@@ -518,7 +510,7 @@ const live: Layer.Layer<
         input.clock.hooks(flight),
       )
       // Default runtime path: AI SDK owns provider execution and tool dispatch;
-      // LLMAISDK.toLLMEvents below normalizes fullStream parts for the processor.
+      // Read response headers from finish-step so the stream needs no replay buffer.
       // DeepSeek Chat Completions rejects required tools in thinking mode (on by default).
       // Keep StructuredOutput and the missing-result check in prompt.ts, and honor explicit opt-outs.
       // https://api-docs.deepseek.com/api/create-chat-completion/ (tool_choice)
@@ -534,9 +526,11 @@ const live: Layer.Layer<
       // 260803 Red DeepSeek 截断续写：max_tokens 撞顶（finish_reason=length）时，
       // withContinuation 会把已生成内容作为 assistant 前缀自动发起续写请求。
       const adapter = LLMAISDK.adapterState()
-      const streamOnce = (msgs: ModelMessage[]) => {
-        if (msgs !== messages) flight?.continuation()
+      const streamOnce = (msgs: ModelMessage[], trigger = false) => {
+        // Codex assembles a new array even on the initial request. Only a length continuation changes this tag.
+        if (!codex && msgs !== messages) flight?.continuation()
         return streamText({
+          include: { rawChunks: trigger },
           onToolExecutionStart({ toolCall }) {
             declareTool(prepared.tools[toolCall.toolName]?.execute, toolCall.toolCallId, toolCall.input, input.abort)
           },
@@ -560,7 +554,7 @@ const live: Layer.Layer<
               message: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
             })
           },
-          async experimental_repairToolCall(failed) {
+          async repairToolCall(failed) {
             const lower = failed.toolCall.toolName.toLowerCase()
             if (lower !== failed.toolCall.toolName && prepared.tools[lower]) {
               l.info("repairing tool call", {
@@ -592,21 +586,22 @@ const live: Layer.Layer<
           topK: prepared.params.topK,
           providerOptions: ProviderTransform.providerOptions(
             input.model,
-            hasAstraAudio(input.model, msgs) ? { ...providerOptions, passThroughUnsupportedFiles: true } : providerOptions,
+            {
+              ...providerOptions,
+              ...(hasAstraAudio(input.model, msgs) ? { passThroughUnsupportedFiles: true } : {}),
+              ...(codex ? { store: false, compactionTrigger: trigger } : {}),
+            },
           ),
           activeTools: Object.keys(prepared.tools).filter((x) => x !== LLMAISDK.INVALID_TOOL_CALL),
           tools: prepared.tools,
-          toolChoice,
+          toolChoice: trigger ? undefined : toolChoice,
           maxOutputTokens: prepared.params.maxOutputTokens,
           abortSignal: input.abort,
-          headers: prepared.headers,
+          headers: codex ? { ...prepared.headers, "x-redcode-compaction-login": String(login) } : prepared.headers,
           maxRetries: input.retries ?? 0,
-          // 260705 Red system 在 messages 里使用 {role: "system"} 是为了保持
-          // HTTP 请求体结构稳定 → 云端 prefix cache key 不变 → 缓存命中率稳定。
-          // AI SDK 6.x 检测到 system role 会 console.warn，显式置 true 关掉告警。
-          // 260711 Red 全局共用的 {role: "system"} 模式，保持 HTTP 请求体结构稳定
+          // Keep system messages in place to preserve the request cache prefix.
           allowSystemInMessages: true,
-          messages: msgs === messages ? msgs : redact(msgs),
+          messages: codex || msgs === messages ? msgs : redact(msgs),
           model: wrapLanguageModel({
             model: language,
             middleware: [
@@ -627,13 +622,7 @@ const live: Layer.Layer<
               RequestEvidence.middleware(requestEvidence),
             ],
           }),
-          // 260807 Red v7: TelemetryOptions 不再收 tracer —— OpenTelemetry 整体拆到 @ai-sdk/otel，
-          // tracer 改为传给 OpenTelemetry 集成的构造函数并 registerTelemetry() 注册。当前
-          // experimental.openTelemetry 开关只保留 isEnabled 语义；span 输出待接 @ai-sdk/otel
-          // （见 docs/ai-sdk-v7-migration.md B 档 telemetry 条）。telemetryTracer 的会话标注
-          // 逻辑随 tracer 一起悬置。
-          // metadata 属性同样被移除（自定义标注改走集成层的 InferTelemetryEvent）
-          experimental_telemetry: {
+          telemetry: {
             isEnabled: cfg.experimental?.openTelemetry,
             functionId: "session.llm",
             ...(prepared.tools.computer_observe ? { recordInputs: false, recordOutputs: false } : {}),
@@ -643,7 +632,11 @@ const live: Layer.Layer<
       return {
         type: "ai-sdk" as const,
         adapter,
-        result: withContinuation(streamOnce, messages, input.model),
+        result: codex ? CodexCompaction.run({
+          build: streamOnce, messages, scope: codex, signal: input.abort,
+          trigger: input.codexTrigger, replay: input.codexReplay,
+          fallback: () => l.warn("Codex compaction rejected, retrying with portable history"),
+        }) : withContinuation(streamOnce, messages, input.model),
         evidence: requestEvidence,
         flight,
         toolInputGuard,
@@ -673,18 +666,9 @@ const live: Layer.Layer<
             // Adapter seam: both runtimes expose the same LLMEvent stream. Native
             // already returns one; AI SDK streams are converted here.
             const state = result.adapter
-            // 260624 Red AI SDK 的 .response 等整个流完成才 resolve（不是 HTTP 头），
-            // 之前 await 它会阻塞流式输出并在网络异常时导致 NoOutputGeneratedError。
-            // 改为异步捕获，不阻塞 fullStream 消费；终结事件再等待这个 promise，避免元数据
-            // 在 finish 事件之后才到达，导致 routedVia 永远无法落库。
-            state.routedViaPromise = Promise.resolve(result.result.response)
-              .then((meta) => {
-                state.routedVia = routedVia(meta.headers)
-              })
-              .catch(() => {})
             return conclude(
               guardFirstEvent(
-                Stream.fromAsyncIterable(result.result.fullStream, (e) =>
+                Stream.fromAsyncIterable(result.result.stream, (e) =>
                   e instanceof Error ? e : new Error(String(e)),
                 ).pipe(
                   Stream.mapEffect((event) => LLMAISDK.toLLMEvents(state, event)),
@@ -988,6 +972,11 @@ export function guardFirstEvent<S, E>(
               //   在说话，不能证明本地工具已经跑完——并行工具场景下正是它把慢工具的豁免放跑了。
               const e = event as { type?: string; id?: string; name?: string; text?: string }
               const type = e?.type ?? ""
+              if (type === "step-reset") {
+                state.inputs.clear()
+                state.reasoningSeen = false
+                state.produced = false
+              }
               if (type === "tool-call" || type === "tool-input-start" || type === "tool-input-delta" ||
                   type === "reasoning-start" || type === "reasoning-delta" || type === "text-delta" ||
                   type === "provider-error" || type === "finish") options.clock?.content()
@@ -1133,14 +1122,14 @@ export function isDeepSeekModel(model: Provider.Model): boolean {
 }
 
 export function withContinuation(
-  build: (msgs: ModelMessage[]) => ReturnType<typeof streamText>,
+  build: (msgs: ModelMessage[]) => LLMAISDK.Result,
   messages: ModelMessage[],
   model: Provider.Model,
-): Awaited<ReturnType<typeof streamText>> {
+): LLMAISDK.Result {
   if (!isDeepSeekModel(model)) return build(messages)
 
   const first = build(messages)
-  const fullStream = (async function* () {
+  const stream = (async function* () {
     let msgs = messages
     for (let round = 0; round <= MAX_CONTINUATIONS; round++) {
       const result = round === 0 ? first : build(msgs)
@@ -1148,8 +1137,13 @@ export function withContinuation(
       const reasoning: string[] = []
       let sawToolCall = false
       let finishedWithLength = false
-      for await (const event of result.fullStream) {
+      for await (const event of result.stream) {
         switch (event.type) {
+          case "reset-step":
+            texts.length = 0
+            reasoning.length = 0
+            sawToolCall = false
+            break
           case "text-delta":
             texts.push(event.text)
             break
@@ -1168,21 +1162,21 @@ export function withContinuation(
       }
       if (!finishedWithLength || sawToolCall || round === MAX_CONTINUATIONS) return
       if (!texts.length && !reasoning.length) return
+      const text = texts.join("")
+      const thought = reasoning.join("")
       log.info("llm.continuation", {
         model: model.id,
         round: round + 1,
-        textLen: texts.join("").length,
-        reasoningLen: reasoning.join("").length,
+        textLen: text.length,
+        reasoningLen: thought.length,
       })
       const content: AssistantContent = []
-      if (reasoning.length) content.push({ type: "reasoning", text: reasoning.join("") })
-      if (texts.length) content.push({ type: "text", text: texts.join("") })
+      if (reasoning.length) content.push({ type: "reasoning", text: thought })
+      if (texts.length) content.push({ type: "text", text })
       msgs = [...msgs, { role: "assistant", content }]
     }
   })()
-  // 消费方只用 AsyncIterable 语义（for await / Stream.fromAsyncIterable），
-  // 自定义 generator 不实现 ReadableStream 方法，属故意 cast。
-  return { ...first, fullStream: fullStream as unknown as typeof first.fullStream }
+  return { stream }
 }
 
 export const hasToolCalls = LLMRequestPrep.hasToolCalls

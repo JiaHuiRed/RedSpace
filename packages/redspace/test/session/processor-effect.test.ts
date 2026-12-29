@@ -310,6 +310,27 @@ function withToolEvents(...events: LLMEvent[]) {
   )
 }
 
+withToolEvents(
+  LLMEvent.stepStart({ index: 0 }),
+  LLMEvent.textStart({ id: "reply" }),
+  LLMEvent.textDelta({ id: "reply", text: "draft" }),
+  LLMEvent.toolInputStart({ id: "pending", name: "read" }),
+  LLMEvent.stepReset({ index: 0 }),
+  LLMEvent.textStart({ id: "reply" }),
+  LLMEvent.textDelta({ id: "reply", text: "final" }),
+  LLMEvent.textEnd({ id: "reply" }),
+  LLMEvent.stepFinish({ index: 0, reason: "stop", usage: { outputTokens: 2 } }),
+  LLMEvent.finish({ reason: "stop" }),
+).instance("step replay replaces draft parts and books one receipt", Effect.gen(function* () {
+  const { handle, input, msg } = yield* processorTurn((yield* TestInstance).directory, "replay")
+  yield* handle.process(input)
+  expect(MessageV2.parts(msg.id)).toMatchObject([
+    { type: "step-start" },
+    { type: "text", text: "final" },
+    { type: "step-finish", tokens: { output: 2 } },
+  ])
+}), { config: cfg })
+
 const readSteps = Effect.fn("test.readSteps")(function* () {
   const { directory } = yield* TestInstance
   const { processors, session, provider } = yield* processorServices

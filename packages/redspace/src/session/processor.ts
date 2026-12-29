@@ -1585,6 +1585,35 @@ export const layer = Layer.effect(
           baseline.add(part.id)
           if (part.type === "tool") dispatched.add(part.callID)
         }
+        const dispatchBaseline = dispatched.size
+        // 重试会重跑整个请求。SDK 重放只撤回最近 step-start 之后尚未结算的内容。
+        const discardOutput = Effect.fnUntraced(function* (scope: "attempt" | "step") {
+          const parts = MessageV2.parts(ctx.assistantMessage.id)
+          const start = scope === "step"
+            ? parts.findLastIndex((part) => part.type === "step-start" || part.type === "step-finish") + 1
+            : 0
+          // SDK 可能先启动 execute，后送达 tool-call。已派发的工具不能撤回重跑。
+          if (scope === "step" && (dispatched.size > dispatchBaseline || input.batch?.dispatched))
+            return yield* Effect.fail(new Error("工具已派发，无法重放当前步骤。"))
+          for (const part of parts.slice(start)) {
+            if (baseline.has(part.id)) continue
+            yield* session.removePart({ sessionID: ctx.sessionID, messageID: ctx.assistantMessage.id, partID: part.id })
+          }
+          ctx.currentText = undefined
+          ctx.reasoningMap = {}
+          ctx.toolcalls = Object.create(null)
+          ctx.toolsStarted = false
+          ctx.salvaged = []
+          ctx.leakHold = undefined
+          ctx.leakPending = ""
+          ctx.leakTripped = false
+          ctx.leakScanner.reset()
+          ctx.reasoningChars = 0
+          ctx.stepProduced = false
+          ctx.referenceMarkers = 0
+          ctx.streamedTextBytes = 0
+          ctx.streamedReasoningBytes = 0
+        })
         // 261122 Red 第二批：step 出口的有界慢轮次摘要（WARN 级，默认桌面日志可见）。
         // 只在总耗时超过阈值时记一条，带关联号与首事件/首正文节点；中断与失败也经过这里。
         const summarizeTiming = Effect.sync(() => {
@@ -1607,23 +1636,7 @@ export const layer = Layer.effect(
         })
         return yield* Effect.gen(function* () {
           yield* Effect.gen(function* () {
-            // 重试前清理上一次失败遗留的 part：从头重跑会重新生成全部内容，
-            // 不删旧 part 会造成消息里 text/reasoning/tool/step 重复。首次进入时无新增，自然 no-op。
-            for (const part of MessageV2.parts(ctx.assistantMessage.id)) {
-              if (baseline.has(part.id)) continue
-              yield* session.removePart({
-                sessionID: ctx.sessionID,
-                messageID: ctx.assistantMessage.id,
-                partID: part.id,
-              })
-            }
-            // 丢弃在途追踪，避免 cleanup 触碰已删除的 part（readToolCall 对已删 part 返回 null 而跳过）。
-            ctx.currentText = undefined
-            ctx.reasoningMap = {}
-            ctx.toolcalls = Object.create(null)
-            ctx.toolsStarted = false
-            // 260728 Red 重试会从头重跑，上一次打捞的结果一并作废
-            ctx.salvaged = []
+            yield* discardOutput("attempt")
             // 261129 Red 出站阶段回调来自 AI SDK 中间件的 Promise 上下文，经 bridge
             // 回到带 instance/workspace 的 Effect 运行时再写 session_status。
             const bridge = yield* EffectBridge.make()
@@ -1635,7 +1648,6 @@ export const layer = Layer.effect(
               warned.clear()
               reminded.clear()
               ctx.referenceLoop = false
-              ctx.referenceMarkers = 0
               // 261113 Red 每次 attempt 从头消费一条新流：上一 attempt 的重复命中标志不能带过来
               ctx.ngramDetector.reset()
               ctx.ngramTripped = false
@@ -1644,9 +1656,6 @@ export const layer = Layer.effect(
               ctx.reasoningNgramTripped = false
               ctx.reasoningNgramTextLen = 0
               inputLoop = undefined
-              // 261113 Red 估算用量也按 attempt 归属：上一 attempt 的字节/实报标志不能带过来
-              ctx.streamedTextBytes = 0
-              ctx.streamedReasoningBytes = 0
               // 重试改变了历史或加了临时指令时，原预检不能拿来对比这次实报。
               ctx.preflight = !smallerWriteRetry && messages === streamInput.messages ? preflight : undefined
               ctx.prefixTokens = !smallerWriteRetry && messages === streamInput.messages ? prefixTokens : undefined
@@ -1703,6 +1712,7 @@ export const layer = Layer.effect(
               }),
               Stream.tap((event) =>
                 Effect.gen(function* () {
+                  if (event.type === "step-reset") return yield* discardOutput("step")
                   if (onResponse && !responseReceived && isModelResponse(event)) {
                     responseReceived = true
                     yield* onResponse
@@ -1755,22 +1765,7 @@ export const layer = Layer.effect(
                 }
                 break
               }
-              for (const part of MessageV2.parts(ctx.assistantMessage.id)) {
-                if (baseline.has(part.id)) continue
-                yield* session.removePart({
-                  sessionID: ctx.sessionID,
-                  messageID: ctx.assistantMessage.id,
-                  partID: part.id,
-                })
-              }
-              ctx.currentText = undefined
-              ctx.reasoningMap = {}
-              ctx.toolcalls = Object.create(null)
-              ctx.salvaged = []
-              ctx.leakHold = undefined
-              ctx.leakPending = ""
-              ctx.leakTripped = false
-              ctx.leakScanner.reset()
+              yield* discardOutput("attempt")
               if (rebuildHistoryAfterReferenceLoop) messages = yield* rebuildHistoryAfterReferenceLoop
             }
           }).pipe(

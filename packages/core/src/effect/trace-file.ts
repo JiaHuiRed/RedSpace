@@ -13,7 +13,7 @@
 import { appendFileSync, existsSync, mkdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import type { Context } from "@opentelemetry/api"
-import type { ReadableSpan, Span, SpanProcessor } from "@opentelemetry/sdk-trace-base"
+import type { ReadableSpan, Span, SpanProcessor } from "@opentelemetry/sdk-trace"
 import { Flag } from "../flag/flag"
 import { Global } from "../global"
 

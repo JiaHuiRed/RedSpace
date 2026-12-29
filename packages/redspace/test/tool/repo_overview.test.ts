@@ -81,6 +81,7 @@ describe("tool.repo_overview", () => {
             "file: src/index.ts",
           ]),
         )
+        expect(result.metadata.entrypoints).not.toContain("file: src/main.ts")
         expect(result.output).toContain("Top-level structure:")
         expect(result.output).toContain("src/")
         expect(result.output).toContain("README.md")

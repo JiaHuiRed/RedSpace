@@ -1,5 +1,6 @@
 import { createSignal, For, lazy, onCleanup, Show, Suspense } from "solid-js"
 import { resolveTemplate, translator } from "@solid-primitives/i18n"
+import { dict as en } from "@redcode-ai/ui/i18n/en"
 import { I18nProvider } from "@redcode-ai/ui/context/i18n"
 import type { LineCommentEditorProps } from "@redcode-ai/ui/line-comment"
 import { guiV2Locale } from "./strings"
@@ -14,11 +15,11 @@ export function reviewLocation(note: Pick<ReviewComment, "path" | "source" | "si
   return `${location} · ${revision} · ${projectT(note.side === "deletions" ? "review.before" : "review.after")}`
 }
 
-// Load the V1 editor, mention picker and active language only when a line is opened.
+// I18nProvider already includes English. Load the editor and any translation on demand.
 const LineEditor = lazy(async () => {
   const [{ LineCommentEditor }, { dict }] = await Promise.all([
     import("@redcode-ai/ui/line-comment"),
-    guiV2Locale === "zh" ? import("@redcode-ai/ui/i18n/zh") : import("@redcode-ai/ui/i18n/en"),
+    guiV2Locale === "zh" ? import("@redcode-ai/ui/i18n/zh") : { dict: en },
   ])
   const messages: Record<string, string> = dict
   const i18n = { locale: () => guiV2Locale, t: translator(() => messages, resolveTemplate) }

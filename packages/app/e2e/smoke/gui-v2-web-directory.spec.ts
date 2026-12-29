@@ -72,14 +72,20 @@ test("the Web workbench opens the server picker and selects a server folder", as
 
   await picker.locator('[data-action="select-directory"]').click()
   await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/new(%3A|:)`))
-  await expect(page.locator('[data-slot="session-directory"]')).toHaveText(selected)
+  const tree = page.locator("[data-home-tree]")
+  const current = page.locator('[data-home-worktree][aria-pressed="true"] small')
+  await tree.click()
+  await expect(current).toHaveText(selected)
   const draft = page.url()
   await page.reload()
-  await expect(page.locator('[data-slot="session-directory"]')).toHaveText(selected)
+  await tree.click()
+  await expect(current).toHaveText(selected)
   const reopened = await openPicker(page)
   await reopened.locator(`[data-directory="${selected}"]`).click()
   await reopened.locator('[data-action="select-directory"]').click()
   await expect(page).toHaveURL(draft)
+  await tree.click()
+  await expect(current).toHaveText(selected)
 })
 
 test("typed server paths must exist, and cancel or Escape leaves the workspace alone", async ({ page }) => {

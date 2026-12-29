@@ -124,7 +124,12 @@ export const RepoOverviewTool = Tool.define<typeof Parameters, Metadata, AppFile
       }
     })
 
+    const list = (dir: string) => fs.readDirectoryEntries(dir).pipe(Effect.orElseSucceed(() => []))
+
     const structure = Effect.fn("RepoOverviewTool.structure")(function* (root: string, depth: number) {
+      const top = yield* list(root)
+      const srcPath = path.join(root, "src")
+      const src = top.some((entry) => entry.name === "src" && entry.type === "Directory") ? yield* list(srcPath) : []
       let truncated = false
       const lines: string[] = []
 
@@ -137,24 +142,11 @@ export const RepoOverviewTool = Tool.define<typeof Parameters, Metadata, AppFile
           return
         }
 
-        const entries = yield* fs.readDirectoryEntries(dir).pipe(Effect.orElseSucceed(() => []))
-        const sorted = yield* Effect.forEach(
-          entries,
-          Effect.fnUntraced(function* (entry) {
-            if (IGNORED_DIRS.has(entry.name)) return undefined
-            const full = path.join(dir, entry.name)
-            const info = yield* fs.stat(full).pipe(Effect.catch(() => Effect.succeed(undefined)))
-            if (!info) return undefined
-            return { name: entry.name, full, directory: info.type === "Directory" }
-          }),
-          { concurrency: 16 },
-        ).pipe(
-          Effect.map((items) =>
-            items
-              .filter((item): item is { name: string; full: string; directory: boolean } => Boolean(item))
-              .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name)),
-          ),
-        )
+        const entries = level === 0 ? top : dir === srcPath ? src : yield* list(dir)
+        // List links without descending into their targets outside the selected tree.
+        const sorted = entries
+          .filter((entry) => !IGNORED_DIRS.has(entry.name))
+          .sort((a, b) => Number(b.type === "Directory") - Number(a.type === "Directory") || a.name.localeCompare(b.name))
 
         for (const entry of sorted) {
           if (lines.length >= STRUCTURE_LIMIT) {
@@ -162,13 +154,18 @@ export const RepoOverviewTool = Tool.define<typeof Parameters, Metadata, AppFile
             return
           }
 
-          lines.push(`${"  ".repeat(level)}${entry.name}${entry.directory ? "/" : ""}`)
-          if (entry.directory) yield* visit(entry.full, level + 1)
+          const directory = entry.type === "Directory"
+          lines.push(`${"  ".repeat(level)}${entry.name}${directory ? "/" : ""}`)
+          if (directory) yield* visit(path.join(dir, entry.name), level + 1)
         }
       })
 
       yield* visit(root, 0)
-      return { lines, truncated }
+      const files = new Set(top.filter((entry) => entry.type === "File").map((entry) => entry.name))
+      for (const entry of src) {
+        if (entry.type === "File") files.add(`src/${entry.name}`)
+      }
+      return { lines, truncated, topLevel: new Set(top.map((entry) => entry.name)), common: commonEntrypoints(files) }
     })
 
     return {
@@ -200,8 +197,8 @@ export const RepoOverviewTool = Tool.define<typeof Parameters, Metadata, AppFile
           }
           if (info.type !== "Directory") throw new Error(`Path is not a directory: ${target.path}`)
 
-          const entries = yield* fs.readDirectoryEntries(target.path).pipe(Effect.orElseSucceed(() => []))
-          const topLevel = new Set(entries.map((entry) => entry.name))
+          const structureResult = yield* structure(target.path, depth)
+          const { topLevel, common } = structureResult
           const dependencyFiles = DEPENDENCY_FILES.filter((file) => topLevel.has(file))
           const packageJson = topLevel.has("package.json")
             ? ((yield* fs
@@ -224,15 +221,6 @@ export const RepoOverviewTool = Tool.define<typeof Parameters, Metadata, AppFile
               : []),
           ]
 
-          const common = commonEntrypoints(
-            new Set([
-              ...topLevel,
-              ...entries
-                .filter((entry) => entry.name === "src")
-                .flatMap(() => ["src/index.ts", "src/index.tsx", "src/index.js", "src/main.ts", "src/main.js"]),
-            ]),
-          )
-          const structureResult = yield* structure(target.path, depth)
           const branch = yield* git.branch(target.path)
           const head = yield* git.run(["rev-parse", "HEAD"], { cwd: target.path })
           const headText = head.exitCode === 0 ? head.text().trim() : undefined

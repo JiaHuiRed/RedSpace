@@ -71,14 +71,10 @@ function logs() {
 const traces = async () => {
   const NodeSdk = await import("@effect/opentelemetry/NodeSdk")
   const OTLP = await import("@opentelemetry/exporter-trace-otlp-http")
-  const SdkBase = await import("@opentelemetry/sdk-trace-base")
+  const SdkTrace = await import("@opentelemetry/sdk-trace")
 
-  // @effect/opentelemetry creates a NodeTracerProvider but never calls
-  // register(), so the global @opentelemetry/api context manager stays
-  // as the no-op default. Non-Effect code (like the AI SDK) that calls
-  // tracer.startActiveSpan() relies on context.active() to find the
-  // parent span - without a real context manager every span starts a
-  // new trace. Registering AsyncLocalStorageContextManager fixes this.
+  // The Effect layer does not install a global context manager. The AI SDK
+  // needs one to attach its spans to the active Effect trace.
   const { AsyncLocalStorageContextManager } = await import("@opentelemetry/context-async-hooks")
   const { context } = await import("@opentelemetry/api")
   const mgr = new AsyncLocalStorageContextManager()
@@ -88,24 +84,12 @@ const traces = async () => {
   // 261107 Red 探针与 OTLP 并行：文件处理器追加本地 JSONL，不影响远端导出。
   const fileProcessor = traceFileEnabled() ? createFileSpanProcessor() : undefined
 
+  const batch = new SdkTrace.BatchSpanProcessor({
+    exporter: new OTLP.OTLPTraceExporter({ url: `${base}/v1/traces`, headers }),
+  })
   return NodeSdk.layer(() => ({
     resource: resource(),
-    spanProcessor: fileProcessor
-      ? [
-          new SdkBase.BatchSpanProcessor(
-            new OTLP.OTLPTraceExporter({
-              url: `${base}/v1/traces`,
-              headers,
-            }),
-          ),
-          fileProcessor,
-        ]
-      : new SdkBase.BatchSpanProcessor(
-          new OTLP.OTLPTraceExporter({
-            url: `${base}/v1/traces`,
-            headers,
-          }),
-        ),
+    spanProcessor: fileProcessor ? [batch, fileProcessor] : batch,
   }))
 }
 

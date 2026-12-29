@@ -2,7 +2,7 @@ import { InvalidResponseDataError } from "@ai-sdk/provider"
 import { FinishReason, LLMEvent, ProviderMetadata, ToolResultValue } from "@redcode-ai/llm"
 import { responsesIncompleteErrorMessage } from "@redcode-ai/llm/protocols/openai-responses"
 import { Effect, Schema } from "effect"
-import { InvalidToolInputError, type streamText } from "ai"
+import { InvalidToolInputError, type LanguageModelUsage, type TextStreamPart, type ToolSet } from "ai"
 import { errorMessage } from "@/util/error"
 import { ThinkTagScanner } from "./think-split"
 import { RequestEvidence } from "../request-evidence"
@@ -31,8 +31,14 @@ export function unparsedToolCallMessage(tool: string, reason: string) {
   return `Tool call to \`${tool}\` was NOT executed: its arguments could not be parsed (usually truncated or malformed JSON).${detail} Re-send \`${tool}\` with complete JSON arguments.`
 }
 
-type Result = Awaited<ReturnType<typeof streamText>>
-type AISDKEvent = Result["fullStream"] extends AsyncIterable<infer T> ? T : never
+export type AISDKEvent = TextStreamPart<ToolSet>
+export type Result = { readonly stream: AsyncIterable<AISDKEvent> }
+
+export function routedVia(headers?: Record<string, string>) {
+  if (!headers) return
+  const normalized = new Headers(headers)
+  return normalized.get("x-routed-via") ?? normalized.get("_routed_via") ?? undefined
+}
 
 export class MissingFinishReasonError extends Error {
   constructor(cause: Error, readonly unexecutedCalls: ReadonlySet<string> | undefined) {
@@ -55,7 +61,6 @@ export function adapterState() {
     invalidToolCallIDs: new Set<string>(),
     sawRunnableToolCall: false,
     routedVia: undefined as string | undefined,
-    routedViaPromise: undefined as Promise<void> | undefined,
     // 261014 Red 终态未完成追踪：当前 step 是否已有实报 step-finish（llm.ts 的估算
     // 守卫用，防双重记账）；以及最后一步的终态未完成 raw reason（finish 时消费，
     // 追加 provider-error，与 native 协议同语义）。
@@ -82,18 +87,8 @@ function providerMetadata(value: unknown): ProviderMetadata | undefined {
   return Schema.is(ProviderMetadata)(value) ? value : undefined
 }
 
-function usage(value: unknown) {
-  if (!value || typeof value !== "object") return undefined
-  const item = value as {
-    inputTokens?: number
-    outputTokens?: number
-    totalTokens?: number
-    reasoningTokens?: number
-    cachedInputTokens?: number
-    inputTokenDetails?: { cacheReadTokens?: number; cacheWriteTokens?: number }
-    outputTokenDetails?: { reasoningTokens?: number }
-    raw?: Record<string, unknown>
-  }
+function usage(item: LanguageModelUsage | undefined) {
+  if (!item) return undefined
   // DeepSeek returns prompt_cache_hit_tokens at usage top level, but
   // @ai-sdk/openai-compatible only reads prompt_tokens_details.cached_tokens.
   // The AI SDK preserves the original response as raw, so we check it as fallback.
@@ -109,7 +104,7 @@ function usage(value: unknown) {
   // OpenAI-compatible, Responses and Anthropic replace an absent raw count
   // with zero. Only accept that zero when the original usage confirms it.
   // Preserve explicit normalized counts when the provider supplies no raw usage.
-  const mapped = item.inputTokenDetails?.cacheReadTokens ?? item.cachedInputTokens
+  const mapped = item.inputTokenDetails?.cacheReadTokens
   const deepSeek = raw?.prompt_cache_hit_tokens
   const reported =
     cached(raw?.prompt_tokens_details) ??
@@ -138,7 +133,7 @@ function usage(value: unknown) {
     inputTokens: item.inputTokens,
     outputTokens: item.outputTokens,
     totalTokens: item.totalTokens,
-    reasoningTokens: item.outputTokenDetails?.reasoningTokens ?? item.reasoningTokens,
+    reasoningTokens: item.outputTokenDetails?.reasoningTokens,
     cacheReadInputTokens: cacheRead,
     cacheWriteInputTokens: item.inputTokenDetails?.cacheWriteTokens ?? safeRawCacheWrite,
   }).filter((entry) => entry[1] !== undefined)
@@ -161,7 +156,18 @@ export function toLLMEvents(
 ): Effect.Effect<ReadonlyArray<LLMEvent>, unknown> {
   switch (event.type) {
     case "start":
+    case "ping":
+    // 插话由会话层作为用户消息保存，不能再当作模型输出。
+    case "steering-message":
       return Effect.succeed([])
+
+    case "reset-step":
+      if (state.sawStepFinish) return Effect.succeed([])
+      if (state.sawRunnableToolCall) return Effect.fail(new Error("工具已执行，无法重放当前步骤。"))
+      return Effect.sync(() => {
+        Object.assign(state, adapterState(), { step: state.step })
+        return [LLMEvent.stepReset({ index: state.step })]
+      })
 
     case "start-step":
       return Effect.sync(() => {
@@ -190,6 +196,7 @@ export function toLLMEvents(
         if (event.rawFinishReason === "max_output_tokens" || event.rawFinishReason === "content_filter")
           state.terminalIncomplete = event.rawFinishReason
         state.sawStepFinish = true
+        state.routedVia = routedVia(event.response?.headers)
         // 261126 Red FR-06：只认 middleware 在本次实际 doStream 响应上绑定的 headers 对象；
         // SDK 克隆对象、缺 headers 或身份不贯通时保持 undefined，不按当前/顺序猜测。
         const requestID = RequestEvidence.correlatedResponseRequestID(event.response?.headers)
@@ -205,8 +212,7 @@ export function toLLMEvents(
       })
 
     case "finish":
-      return Effect.promise(async () => {
-        await state.routedViaPromise
+      return Effect.sync(() => {
         const events: LLMEvent[] = []
         // 261024 Red 流结束先收尾 think 拆分器：悬挂尾窗按状态放行，未闭合的内联
         // 推理块在 finish 上补 reasoningEnd——TUI/GUI 的思考块不能悬着不收口。
@@ -487,7 +493,7 @@ export function toLLMEvents(
     case "tool-output-denied":
     case "tool-approval-request":
     // 260807 Red v7 新增分片：reasoning-file（模型产出的推理附件）/ tool-approval-response /
-    // custom。本仓事件语言暂无对应载体，与 source/file 同策略忽略，不进 LLMEvent。
+    // custom。Codex V2 的 custom 在 codex-compaction.ts 中先行消费，密文不进入通用事件。
     case "reasoning-file":
     case "tool-approval-response":
     case "custom":

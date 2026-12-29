@@ -213,6 +213,7 @@ type Scan = {
 type ShellMetadata = {
   output: string
   exit: number | null
+  signal?: string
   backgroundExit?: string
   backgroundStopped?: boolean
   backgroundJob?: { dir: string; pid: number; keep_alive_on_exit: boolean }
@@ -742,9 +743,6 @@ export const ShellTool = Tool.define(
         (output) => ctx.metadata({ metadata: { output, description: input.description } }),
         input.command,
       )
-      let expired = false
-      let aborted = false
-
       yield* ctx.metadata({
         metadata: {
           output: "",
@@ -752,12 +750,11 @@ export const ShellTool = Tool.define(
         },
       })
 
-      const code: number | null = yield* Effect.scoped(
+      const outcome = yield* Effect.scoped(
         Effect.gen(function* () {
           const handle = yield* spawner.spawn(cmd(input.shell, input.command, input.cwd, input.env))
 
-          const reader = yield* Effect.forkDetach(capture.read(Stream.decodeText(handle.all)))
-          yield* Effect.addFinalizer(() => Fiber.interrupt(reader))
+          const reader = yield* Effect.forkScoped(capture.read(Stream.decodeText(handle.all)))
 
           const abort = Effect.callback<void>((resume) => {
             if (ctx.abort.aborted) return resume(Effect.void)
@@ -766,27 +763,19 @@ export const ShellTool = Tool.define(
             return Effect.sync(() => ctx.abort.removeEventListener("abort", handler))
           })
 
-          const timeout = Effect.sleep(`${input.timeout + 100} millis`)
-
-          const exit = yield* Effect.raceAll([
-            handle.exitCode.pipe(Effect.map((code) => ({ kind: "exit" as const, code }))),
-            abort.pipe(Effect.map(() => ({ kind: "abort" as const, code: null }))),
-            timeout.pipe(Effect.map(() => ({ kind: "timeout" as const, code: null }))),
+          // A signal is a terminal status. A failed status read must also end the wait.
+          const exit = yield* Effect.raceAllFirst([
+            handle.exitStatus,
+            Effect.as(abort, { _tag: "abort" } as const),
+            Effect.as(Effect.sleep(input.timeout + 100), { _tag: "timeout" } as const),
           ])
 
-          if (exit.kind === "abort") {
-            aborted = true
+          if (exit._tag === "abort" || exit._tag === "timeout") {
             // 261119 Red kill 失败只是「没能确认终止」，不能把整个工具变成 defect 而吞掉
             // 已产出的输出与中断语义；进程可能仍在运行，文案里已提示先验证。
             yield* handle
               .kill({ forceKillAfter: "3 seconds" })
-              .pipe(Effect.catch((error) => Effect.sync(() => log.warn("kill.failed", { reason: "abort", error }))))
-          }
-          if (exit.kind === "timeout") {
-            expired = true
-            yield* handle
-              .kill({ forceKillAfter: "3 seconds" })
-              .pipe(Effect.catch((error) => Effect.sync(() => log.warn("kill.failed", { reason: "timeout", error }))))
+              .pipe(Effect.catch((error) => Effect.sync(() => log.warn("kill.failed", { reason: exit._tag, error }))))
           }
 
           // 261124 Red 后台子进程继承 stdout 句柄时 pipe 不随宿主退出关闭（Start-Process
@@ -795,11 +784,17 @@ export const ShellTool = Tool.define(
           //   scope 收尾会主动中断 reader，先让它刷完已收到的尾批，再生成最终记录。
           yield* Fiber.await(reader).pipe(Effect.timeout("1 second"), Effect.ignore)
 
-          return exit.kind === "exit" ? exit.code : null
+          return exit
         }),
       ).pipe(Effect.orDie)
 
-      const meta = outcomeNotes({ aborted, expired, timeout: input.timeout })
+      const code = outcome._tag === "Exited" ? outcome.code : null
+      const meta = outcomeNotes({
+        aborted: outcome._tag === "abort",
+        expired: outcome._tag === "timeout",
+        timeout: input.timeout,
+      })
+      if (outcome._tag === "Signaled") meta.push(`Terminated by signal ${outcome.signal}`)
       if (code !== null && code !== 0) meta.push(`Exit code ${code}`)
       yield* capture.publish()
       const captured = yield* capture.finish(code)
@@ -814,6 +809,7 @@ export const ShellTool = Tool.define(
           ...captured.metadata,
           output: captured.metadata.output || output,
           exit: code,
+          ...(outcome._tag === "Signaled" ? { signal: outcome.signal } : {}),
           // 261010 Red 双 Shell 后实际执行者不再必然等于工具默认，GUI 与诊断需要真实选择。
           shell: Shell.name(input.shell),
           description: input.description,

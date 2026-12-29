@@ -212,8 +212,12 @@ async function prepareOAuthRequest(
 ) {
   const headers = copyHeadersWithoutAuthorization(init?.headers)
   const revision = authRevision("openai")
+  const login = headers.get("x-redcode-compaction-login")
+  headers.delete("x-redcode-compaction-login")
   const currentAuth = await getAuth()
   if (!currentAuth || revision !== authRevision("openai")) throw new Error("Codex login changed, retry the request")
+  if (login !== null && (login !== String(revision) || currentAuth.type !== "oauth"))
+    throw new Error("Codex login changed, retry the request")
   headers.delete("ChatGPT-Account-Id")
   headers.delete("x-codex-turn-state")
   if (currentAuth.type !== "oauth") {

@@ -2,7 +2,7 @@ import { describe, expect } from "bun:test"
 import { existsSync, realpathSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Effect, Exit, Stream } from "effect"
+import { Effect, Exit, Redacted, Stream } from "effect"
 import { ChildProcess } from "effect/process"
 import { AppProcess } from "@redcode-ai/core/process"
 import { testEffect } from "../lib/effect"
@@ -112,11 +112,13 @@ describe("AppProcess", () => {
     )
 
     it.effect(
-      "result includes command description",
+      "command description preserves argument boundaries and redacts secrets",
       Effect.gen(function* () {
         const svc = yield* AppProcess.Service
-        const result = yield* svc.run(cmd("-e", "process.stdout.write('hi')"))
-        expect(result.command).toBe(`${NODE} -e process.stdout.write('hi')`)
+        const result = yield* svc.run(ChildProcess.make(NODE, ["-e", "void 0", Redacted.make("private-value")]))
+        const quoted = process.platform === "win32" ? '"void 0"' : "'void 0'"
+        expect(result.command).toEndWith(` -e ${quoted} <redacted>`)
+        expect(result.command).not.toContain("private-value")
       }),
     )
   })

@@ -3060,6 +3060,7 @@ function Shell(props: ToolProps<typeof ShellTool>) {
     const duration = current.time.end - current.time.start
     const elapsed = duration < 1000 ? `${Math.max(0, duration)}ms` : formatDuration(Math.floor(duration / 1000))
     const background = props.metadata.backgroundExit
+    const signal = props.metadata.signal ?? (background?.startsWith("signal ") ? background.slice(7) : undefined)
     const code = props.metadata.exit
     const launched = code === null && props.metadata.output?.startsWith("Started in background (pid=")
     const result =
@@ -3069,8 +3070,8 @@ function Shell(props: ToolProps<typeof ShellTool>) {
           ? code === 0
             ? { label: "执行成功", color: theme.success }
             : { label: `执行失败 · exit ${code}`, color: theme.error }
-          : background?.startsWith("signal ")
-            ? { label: `执行终止 · ${background.slice(7)}`, color: theme.error }
+          : signal
+            ? { label: `执行终止 · ${signal}`, color: theme.error }
             : launched && !background
               ? { label: "已转后台", color: theme.accent }
               : { label: "退出状态未知", color: theme.warning }
@@ -3080,7 +3081,7 @@ function Shell(props: ToolProps<typeof ShellTool>) {
   // Background commands return launch instructions rather than a foreground log.
   const output = createMemo(() => {
     const completed = props.output
-    const useResult = typeof props.metadata.exit === "number" && !props.metadata.backgroundExit
+    const useResult = (typeof props.metadata.exit === "number" || props.metadata.signal) && !props.metadata.backgroundExit
     return stripAnsi(((useResult ? completed : props.metadata.output) ?? completed ?? "").trim())
   })
   const collapsed = createMemo(() => {

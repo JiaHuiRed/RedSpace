@@ -472,6 +472,7 @@ function send(item: Sse) {
 const reset = Effect.fn("TestLLMServer.reset")(function* (item: Sse) {
   const req = yield* HttpServerRequest.HttpServerRequest
   const res = NodeHttpServerRequest.toServerResponse(req)
+  if (!(res instanceof Http.ServerResponse)) return yield* Effect.die(new Error("Reset fixture requires HTTP/1"))
   yield* Effect.sync(() => {
     res.writeHead(200, { "content-type": "text/event-stream" })
     for (const part of item.head) res.write(line(part))

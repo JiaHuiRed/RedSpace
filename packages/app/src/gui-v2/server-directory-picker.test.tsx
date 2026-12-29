@@ -1,13 +1,8 @@
 import { afterEach, expect, test } from "bun:test"
 import type { FileNode, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { render } from "solid-js/web"
-import {
-  childDirectory,
-  isAbsoluteServerPath,
-  isServerRoot,
-  parentDirectory,
-  ServerDirectoryPicker,
-} from "./server-directory-picker"
+import { childDirectory, isAbsoluteServerPath, isServerRoot, parentDirectory } from "./server-path"
+import { ServerDirectoryPicker } from "./server-directory-picker"
 
 const cleanups: Array<() => void> = []
 

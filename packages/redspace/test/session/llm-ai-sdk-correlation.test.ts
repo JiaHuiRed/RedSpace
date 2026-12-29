@@ -2,7 +2,7 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
 import type { LLMEvent } from "@redcode-ai/llm"
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import { streamText, wrapLanguageModel, type LanguageModelMiddleware, type ModelMessage } from "ai"
+import { experimental_streamTextLowMemory as streamText, wrapLanguageModel, type LanguageModelMiddleware, type ModelMessage } from "ai"
 import type { Provider } from "@/provider/provider"
 import { ModelID, ProviderID } from "@/provider/schema"
 import { LLM } from "@/session/llm"
@@ -77,7 +77,6 @@ const evidenceModel = (observer: Observer, fetch: typeof globalThis.fetch, extra
 type Driven = {
   events: LLMEvent[]
   parts: AdapterPart[]
-  response: Awaited<ReturnType<typeof streamText>["response"]>
 }
 
 const drive = async (
@@ -93,13 +92,13 @@ const drive = async (
   })
   const events: LLMEvent[] = []
   const parts: AdapterPart[] = []
-  for await (const part of result.fullStream) {
+  for await (const part of result.stream) {
     parts.push(part as AdapterPart)
     for (const event of await Effect.runPromise(LLMAISDK.toLLMEvents(state, part as AdapterPart))) {
       events.push(event)
     }
   }
-  return { events, parts, response: await result.response }
+  return { events, parts }
 }
 
 const stepFinishes = (events: ReadonlyArray<LLMEvent>) =>
@@ -171,7 +170,6 @@ describe("AI SDK request correlation", () => {
     expect(part?.type).toBe("finish-step")
     if (part?.type !== "finish-step") throw new Error("missing finish-step part")
     expect(part.response.headers).toEqual(received[0])
-    expect(observed.response.headers).toEqual(received[0])
 
     expect(ids).toHaveLength(1)
     const finishes = stepFinishes(observed.events)
@@ -213,8 +211,8 @@ describe("AI SDK request correlation", () => {
       bodies.push(typeof init?.body === "string" ? init.body : "")
       round++
       return round === 1
-        ? textStream("first part", "length", { "x-fixture-attempt": "one" })
-        : textStream("second part", "stop", { "x-fixture-attempt": "two" })
+        ? textStream("first part", "length", { "x-routed-via": "one" })
+        : textStream("second part", "stop", { "_routed_via": "two" })
     })
     const ids: string[] = []
     const model = evidenceModel(observer(ids), fetch)
@@ -225,7 +223,7 @@ describe("AI SDK request correlation", () => {
     )
     const state = LLMAISDK.adapterState()
     const events: LLMEvent[] = []
-    for await (const part of result.fullStream) {
+    for await (const part of result.stream) {
       for (const event of await Effect.runPromise(LLMAISDK.toLLMEvents(state, part as AdapterPart))) {
         events.push(event)
       }
@@ -237,6 +235,8 @@ describe("AI SDK request correlation", () => {
     const finishes = stepFinishes(events)
     expect(finishes).toHaveLength(2)
     expect(finishes.map((event) => event.requestID)).toEqual([ids[0], ids[1]])
+    const routes = events.flatMap((event) => event.type === "finish" ? [event.routedVia] : [])
+    expect(routes).toEqual(["one", "two"])
     // The continuation request carries the assistant prefix, not the correlation id.
     expect(bodies[1]).toContain("first part")
     expect(bodies[1]).not.toContain(ids[0])

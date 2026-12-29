@@ -171,28 +171,8 @@ describe("session.llm.hasToolCalls", () => {
 
 describe("session.llm.routedVia", () => {
   test("normalizes current and legacy route response headers", () => {
-    expect(LLM.routedVia({ "X-Routed-Via": "edge-a" })).toBe("edge-a")
-    expect(LLM.routedVia({ _routed_via: "edge-b" })).toBe("edge-b")
-  })
-
-  test("waits for response metadata before emitting finish", async () => {
-    const state = LLMAISDK.adapterState()
-    let release!: () => void
-    state.routedVia = "edge-c"
-    state.routedViaPromise = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let finished = false
-    const finish = { type: "finish", finishReason: "stop" } as Parameters<typeof LLMAISDK.toLLMEvents>[1]
-    const result = Effect.runPromise(LLMAISDK.toLLMEvents(state, finish)).then((events) => {
-      finished = true
-      return events
-    })
-
-    await Promise.resolve()
-    expect(finished).toBe(false)
-    release()
-    await expect(result).resolves.toMatchObject([{ type: "finish", routedVia: "edge-c" }])
+    expect(LLMAISDK.routedVia({ "X-Routed-Via": "edge-a" })).toBe("edge-a")
+    expect(LLMAISDK.routedVia({ _routed_via: "edge-b" })).toBe("edge-b")
   })
 })
 
@@ -454,6 +434,8 @@ describe("session.llm.ai-sdk adapter", () => {
   test("explicitly ignores non-session-visible AI SDK chunks", async () => {
     expect(
       await adapt([
+        { type: "ping" },
+        { type: "steering-message", id: "steer", stepNumber: 0, message: { role: "user", content: "继续" } },
         uncheckedAdapterEvent({ type: "abort" }),
         uncheckedAdapterEvent({ type: "source" }),
         uncheckedAdapterEvent({ type: "file" }),
@@ -462,6 +444,24 @@ describe("session.llm.ai-sdk adapter", () => {
         uncheckedAdapterEvent({ type: "tool-approval-request" }),
       ]),
     ).toEqual([])
+  })
+
+  test("reset-step keeps committed text and estimates only the replay", async () => {
+    const state = LLMAISDK.adapterState()
+    const events = await adapt([
+      { type: "start-step", request: {}, warnings: [] },
+      { type: "text-delta", id: "first", text: "one " },
+      { type: "text-end", id: "first" },
+      deepSeekFinishStep({ outputTokens: 1 }),
+      { type: "start-step", request: {}, warnings: [] },
+      { type: "text-delta", id: "second", text: "draft<think>discard" },
+      { type: "reset-step" },
+      { type: "text-delta", id: "second", text: "two" },
+      { type: "text-end", id: "second" },
+    ], state)
+    expect(await Effect.runPromise(LLM.collectText(Stream.fromIterable(events)))).toBe("one two")
+    expect(state).toMatchObject({ step: 1, textBytes: 3, reasoningBytes: 0 })
+    expect(LLM.estimatedFinishEvents(state)).toMatchObject([{ index: 1, usage: { outputTokens: 1 } }])
   })
 
   // 261014 Red 终态未完成（OpenAI Responses）：finish-step 记录 raw reason，
