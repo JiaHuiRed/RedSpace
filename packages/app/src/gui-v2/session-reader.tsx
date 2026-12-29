@@ -122,7 +122,7 @@ import {
   workspaceSendBinding,
 } from "./workspace-shortcuts"
 import { guiV2Locale, t } from "./strings"
-import { DailyGreeting, DailyStarters } from "./daily-controls"
+import { DailyGreeting } from "./daily-controls"
 import { sessionStarters } from "./session-starters"
 import { deferSuggestion } from "@redcode-ai/core/composer-suggestion-policy"
 import { acceptHint, createComposerNextStep, failureSuggestion, suggestionMode } from "./composer-next-step"
@@ -2741,6 +2741,8 @@ export function SessionReader(props: SessionReaderProps) {
       showLabel={!!props.homeContext && !liveSessionID}
       onFile={() => beginFileSearch()}
       onRetry={action.failed ? loadCommands : undefined}
+      starters={starterReady() && !running() && (!hasRows() || props.dailyHistory) ? sessionStarters[guiV2Locale][sideMode] : undefined}
+      onStarter={pickStarter}
       onInsert={insertSkill}
     />
   )
@@ -2896,17 +2898,6 @@ export function SessionReader(props: SessionReaderProps) {
                   <>
                     <h2>{t(props.mode === "chat" ? "reader.startChat" : "reader.startCode")}</h2>
                     <p>{t("reader.draftHint")}</p>
-                    <Show when={starterReady()}>
-                      <div class="session-reader-starters">
-                        <For each={sessionStarters[guiV2Locale][props.mode ?? "code"]}>
-                          {(starter) => (
-                            <button type="button" data-action="seed-session-starter" onClick={() => pickStarter(starter.prompt)}>
-                              {starter.label}
-                            </button>
-                          )}
-                        </For>
-                      </div>
-                    </Show>
                   </>
                 }>
                   <DailyGreeting mode={props.mode} compact={props.compact} name={props.companionName} />
@@ -3141,9 +3132,6 @@ export function SessionReader(props: SessionReaderProps) {
         <SessionRecovery client={props.client} directory={props.directory} sessionID={liveSessionID!} onJump={jumpToRow} />
       </Show>
       <div class="session-reader-compose-shell">
-        <Show when={homeComposer() && !liveSessionID && starterReady()}>
-          <DailyStarters mode={props.mode} onPick={pickStarter} />
-        </Show>
         <div class="session-reader-compose-tools" data-slot="session-delivery">
           <Show when={!archived() && ((showSkills() && !inlineSkills()) || showSessionTools())}>
             <aside class="session-reader-accessories" data-slot="composer-accessories">
@@ -3177,9 +3165,6 @@ export function SessionReader(props: SessionReaderProps) {
                 </Show>
               </Show>
             </aside>
-          </Show>
-          <Show when={props.dailyHistory && liveSessionID && !archived() && !running() && starterReady()}>
-            <DailyStarters onPick={pickStarter} />
           </Show>
           {voice && voice.panel()}
           <Show when={!archived() && liveSessionID && (running() || interrupting())}>

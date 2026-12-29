@@ -108,6 +108,8 @@ export function SkillDeck(props: {
   commands: readonly SkillCommand[]
   loaded: readonly string[]
   canInsert: boolean
+  starters?: readonly { label: string; prompt: string }[]
+  onStarter?: (text: string) => void
   withDraft?: boolean
   showLabel?: boolean
   onFile?: () => void
@@ -270,6 +272,16 @@ export function SkillDeck(props: {
                 onClick={() => { setPanel("open", false); props.onFile?.() }}>{skillDeckT("file")}</button>
             </Show>
           </div>
+          <Show when={panel.filter === "all" && !panel.query && props.starters?.length}>
+            <div class="gui-v2-skill-deck-filters">
+              <For each={props.starters}>
+                {(item) => (
+                  <button type="button" class="gui-v2-skill-deck-filter" data-action="seed-session-starter"
+                    onClick={() => { setPanel("open", false); props.onStarter?.(item.prompt) }}>{item.label}</button>
+                )}
+              </For>
+            </div>
+          </Show>
           <Show when={props.onRetry}>
             <button type="button" class="gui-v2-skill-deck-filter" onClick={() => props.onRetry?.()}>{skillDeckT("retry")}</button>
           </Show>

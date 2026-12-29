@@ -38,8 +38,7 @@
 }
 .workbench-home .daily-conversation:not([data-welcome]) { gap: 8px; }
 
-.daily-toggle, .daily-person, .daily-actions, .daily-icon, .daily-target, .daily-workspace,
-.daily-starters button {
+.daily-toggle, .daily-person, .daily-actions, .daily-icon, .daily-target, .daily-workspace {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -217,7 +216,7 @@
 }
 .daily-greeting svg { color: light-dark(#de6744, #ffd299); flex: none; }
 .daily-dock .session-reader-compose-shell {
-  grid-template-areas: "tools" "starters" "composer";
+  grid-template-areas: "tools" "composer";
 }
 .daily-dock .session-reader-composer,
 .daily-conversation[data-welcome] .session-reader-composer {
@@ -241,7 +240,7 @@
   background: var(--v2-overlay-simple-overlay-hover);
 }
 .daily-dock .gui-v2-model-anchor ~ .compose-dispatch { margin-inline-start: 0; }
-.daily-workspace, .daily-target, .daily-starters button {
+.daily-workspace, .daily-target {
   background: var(--daily-tint);
   border: 1px solid var(--daily-line);
   min-height: 33px;
@@ -251,18 +250,7 @@
 }
 .daily-target { padding-inline-start: 6px; }
 .daily-target span:not(.gui-v2-companion-avatar) { max-width: 10ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.daily-starters { display: flex; flex-wrap: wrap; gap: 8px; grid-area: starters; padding-block: 4px 10px; }
-.daily-starters button { border-radius: 22px; font-size: var(--v2-type-secondary); padding-inline: 13px; }
-.daily-starters button:nth-child(1) svg { color: light-dark(#ac4536, #ffb79e); }
-.daily-starters button:nth-child(2) svg { color: light-dark(#17696a, #8de3d9); }
-.daily-starters button:nth-child(3) svg { color: light-dark(#7752a8, #d8bdff); }
-.daily-workspace:hover, .daily-target:hover, .daily-starters button:hover { background: var(--v2-surface-active); }
-.daily-conversation[data-welcome] .daily-starters {
-  justify-content: center;
-  padding-block: 20px 4px;
-  gap: 12px;
-}
-.daily-conversation .session-reader-compose-tools > .daily-starters { padding: 0; }
+.daily-workspace:hover, .daily-target:hover { background: var(--v2-surface-active); }
 .daily-dock .session-reader-compose-tools:not(:empty) { margin-block-end: 10px; }
 .daily-conversation .session-reader-jump[aria-hidden="true"] { position: absolute; }
 .daily-dock .session-reader-compose-actions .reader-accessory-button,
@@ -300,13 +288,12 @@
         color: white;
         text-shadow: 0 2px 18px #17143278;
       }
-      & :is(.session-reader-composer, .daily-starters button, .daily-history > button, .workbench-home-usage-compact, .workbench-home-location > button, .reader-accessory-button[data-labelled]) {
+      & :is(.session-reader-composer, .daily-history > button, .workbench-home-usage-compact, .workbench-home-location > button, .reader-accessory-button[data-labelled]) {
         background: light-dark(#fffafbeb, #1d1d39cb);
         color: var(--v2-text-text-base);
         box-shadow: 0 8px 26px #17143225;
         backdrop-filter: blur(20px);
       }
-      & .daily-starters button:hover { background: var(--v2-surface-active); }
     }
   }
 }
@@ -325,18 +312,14 @@
   .daily-conversation .session-reader-draft { min-height: 54px; }
   .daily-conversation .session-reader-composer { border-radius: 15px; }
   .daily-conversation .daily-greeting { font-size: 24px; }
-  .daily-starters { gap: 5px; }
-  .daily-starters button { padding-inline: 8px; min-height: 28px; }
   .daily-dock .session-reader-window-item > .session-reader-row[data-role] { max-width: 96%; }
   .daily-dock .session-reader-window-item > .session-reader-row[data-role] > .session-reader-row-body { padding: 8px 11px; }
 }
 @container daily (width < 400px) {
   .daily-person > :last-child { display: none; }
   .daily-conversation .workspace-visits a { padding: 9px; column-gap: 6px; }
-  .daily-conversation .session-reader-compose-tools .daily-starters button { padding-inline: 5px; gap: 4px; }
 }
 @container daily (width < 330px) {
-  .daily-conversation .session-reader-compose-tools .daily-starters button > [data-component="icon"] { display: none; }
 }
 @container gui-v2-split (width < 960px) {
   .workbench-home .daily-conversation { container: daily / inline-size; }
