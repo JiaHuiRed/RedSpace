@@ -2027,6 +2027,18 @@ describe("resolvePluginSpec", () => {
 })
 
 describe("deduplicatePluginOrigins", () => {
+  it.effect("a user plugin with a retired file name is still discovered, both globally and locally", () =>
+    withConfigTree({}, Effect.gen(function* () {
+      const project = path.join((yield* TestInstance).directory, ".redcode")
+      const paths = [Global.Path.config, project].flatMap((dir) =>
+        ["redline-guard.js", "memory-recall.js", "token-compressor.js", "snip.js", "ecc-shell-stub.js"].map((name) =>
+          path.join(dir, "plugin", name)))
+      for (const file of paths) yield* AppFileSystem.use.writeWithDirs(file, "export default async () => ({})")
+      const specs = (yield* Config.use.get()).plugin ?? []
+      for (const file of paths) expect(specs).toContain(pathToFileURL(file).href)
+    })),
+  )
+
   const dedupe = (plugins: ConfigPlugin.Spec[]) =>
     ConfigPlugin.deduplicatePluginOrigins(
       plugins.map((spec) => ({

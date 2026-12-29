@@ -145,6 +145,10 @@ export class Agent implements ACPAgent {
         const next = prev
           .then(async () => {
             const directory = session.cwd
+            const redline = permission.metadata.redline === true
+            const options = permission.always.length
+              ? this.permissionOptions
+              : this.permissionOptions.filter((option) => option.optionId !== "always")
 
             const res = await this.connection
               .requestPermission({
@@ -152,16 +156,15 @@ export class Agent implements ACPAgent {
                 toolCall: {
                   toolCallId: permission.tool?.callID ?? permission.id,
                   status: "pending",
-                  title: permission.permission,
-                  rawInput: permission.metadata,
-                  kind: toToolKind(permission.permission),
+                  title: redline ? `${permission.permission}: ${permission.patterns.join("\n")}` : permission.permission,
+                  rawInput: redline ? { ...permission.metadata, patterns: permission.patterns } : permission.metadata,
+                  kind: permission.permission === "destructive" ? "execute" : toToolKind(permission.permission),
                   locations: toLocations(permission.permission, permission.metadata),
                 },
-                options: this.permissionOptions,
+                options,
               })
-              .catch(async (error) => {
+              .catch(async () => {
                 log.error("failed to request permission from ACP", {
-                  error,
                   permissionID: permission.id,
                   sessionID: permission.sessionID,
                 })
@@ -174,16 +177,11 @@ export class Agent implements ACPAgent {
               })
 
             if (!res) return
-            if (res.outcome.outcome !== "selected") {
-              await this.sdk.permission.reply({
-                requestID: permission.id,
-                reply: "reject",
-                directory,
-              })
-              return
-            }
+            const selected = res.outcome.outcome === "selected" ? res.outcome.optionId : undefined
+            const reply = selected === "once" || (selected === "always" && permission.always.length) ? selected : "reject"
 
-            if (res.outcome.optionId !== "reject" && permission.permission == "edit") {
+            // Redline edits are approval only: paths may span files and secret diffs are intentionally omitted.
+            if (reply !== "reject" && permission.permission === "edit" && !redline) {
               const metadata = permission.metadata || {}
               const filepath = typeof metadata["filepath"] === "string" ? metadata["filepath"] : ""
               const diff = typeof metadata["diff"] === "string" ? metadata["diff"] : ""
@@ -201,12 +199,12 @@ export class Agent implements ACPAgent {
 
             await this.sdk.permission.reply({
               requestID: permission.id,
-              reply: res.outcome.optionId as "once" | "always" | "reject",
+              reply,
               directory,
             })
           })
-          .catch((error) => {
-            log.error("failed to handle permission", { error, permissionID: permission.id })
+          .catch(() => {
+            log.error("failed to handle permission", { permissionID: permission.id })
           })
           .finally(() => {
             if (this.permissionQueues.get(permission.sessionID) === next) {
@@ -218,9 +216,9 @@ export class Agent implements ACPAgent {
       }
 
       case "message.part.updated": {
-        log.info("message part updated", { event: event.properties })
         const props = event.properties
         const part = props.part
+        log.info("message part updated", { sessionID: part.sessionID, partID: part.id, type: part.type })
         const session = this.sessionManager.tryGet(part.sessionID)
         if (!session) return
         const sessionId = session.id
@@ -407,7 +405,6 @@ export class Agent implements ACPAgent {
       })
 
       for (const msg of messages ?? []) {
-        log.debug("replay message", msg)
         await this.processMessage(msg)
       }
 
@@ -506,7 +503,6 @@ export class Agent implements ACPAgent {
       })
 
       for (const msg of messages ?? []) {
-        log.debug("replay message", msg)
         await this.processMessage(msg)
       }
 
@@ -675,7 +671,7 @@ export class Agent implements ACPAgent {
   }
 
   private async processMessage(message: SessionMessageResponse) {
-    log.debug("process message", message)
+    log.debug("process message", { sessionID: message.info.sessionID, messageID: message.info.id })
     if (message.info.role !== "assistant" && message.info.role !== "user") return
     const sessionId = message.info.sessionID
 
@@ -1171,7 +1167,7 @@ export class Agent implements ACPAgent {
       }
     }
 
-    log.info("parts", { parts })
+    log.info("parts", { count: parts.length })
 
     const cmd = (() => {
       const text = parts

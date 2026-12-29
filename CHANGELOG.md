@@ -11,6 +11,7 @@
 ---
 
 ### [Unreleased]
+- **[旧插件退役](docs/notes/implemented/architecture/2026-12-29-plugin-retirement.md)**　高风险命令和敏感文件写入改由内核单独审批，Shell 成功输出先保存完整原文再摘要显示，记忆召回由内核接管；移除 `snip` 和无用的 ECC 工具，旧程序继续使用保留的兼容副本。
 - **[会话测速](docs/notes/implemented/feature/2026-08-19-decode-rate-display.md)**　每条已完成回复的整步速度跟在本次缓存命中率旁，输入框上方不再插入两行读数。点开用量环仍可查看详细计时；首末输出不足半秒时不再把瞬间到达的分片换算成生成速度。
 - **[电脑操作 1.4](docs/notes/implemented/feature/2026-12-29-computer-use-14.md)**　同框输入并回车后，助手可以等指定的结果区变化再回传整窗截图。侧栏单独刷新不会触发回图。等待期间只读，无法确认时暂停，回车只发一次。
 - **[Windows 伙伴语音](MANUAL.md#25-用语音接着聊)**　使用支持音频的 GPT-6.3 Astra 或 Fast 时，停麦后就能试听、发原声，也可以等本机转写后只发文字。已发送的语音可在聊天记录中回听。

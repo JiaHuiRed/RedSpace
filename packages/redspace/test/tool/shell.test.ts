@@ -466,6 +466,76 @@ describe("tool.shell permissions", () => {
     )
   }
 
+  each("redline: check commands, not examples or search terms", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped({ git: true })
+      yield* runIn(tmp, Effect.gen(function* () {
+        const stop = new Error("inspection only")
+        const inspect = Effect.fnUntraced(function* (command: string) {
+          const requests: Parameters<Tool.Context["ask"]>[0][] = []
+          const error = yield* fail({ command, description: "policy test" }, capture(requests, stop))
+          expect({ command, error: error.message }).toEqual({ command, error: stop.message })
+          return requests.at(-1)
+        })
+        for (const command of [
+          "git reset --hard HEAD", "git -C . clean -fd", "git checkout -- src/main.ts", "git push --force origin topic",
+          "git branch -D topic", "git stash drop", "git add -A", "git add .", "git add --all", "git commit -an",
+          "git -c core.hooksPath=tmp commit", "git commit -m message --no-verify", "git.exe push -f origin topic",
+          "taskkill.exe /IM sample.exe /F", "killall sample", "rm -rf build", "Remove-Item build -Force -Recurse",
+          'sqlite3 sample.db "ALTER TABLE example ADD COLUMN value"', 'sqlite3 sample.db "DELETE FROM examples"',
+          'psql -c "TRUNCATE examples"', 'sqlite3 sample.db "DROP TABLE example"',
+          'sh -c "git stash clear"', "git status; git add .", "git add -- .",
+          'cmd.exe /c git stash drop', 'pwsh -Command "git clean -fd"',
+        ]) {
+          const request = yield* inspect(command)
+          expect({ command, redline: request?.metadata.redline }).toEqual({ command, redline: true })
+          expect(request?.always).toEqual([])
+        }
+        for (const command of [
+          "git status", "git add src/main.ts", "git push origin topic", "git commit -mn", "git branch -d merged",
+          "taskkill /PID 1234 /F", 'sqlite3 sample.db "DELETE FROM examples WHERE id=1"',
+          'rg "git stash drop"', 'git log --grep="rm -rf build"', 'echo "Set-Content 中文 > example"',
+          'python -c "print(123)"', 'git commit -m "提到 git add . 和 echo > out"', 'git log --grep="--no-verify"',
+          'git commit -m "--no-verify"', 'echo "git add ."',
+        ]) {
+          expect({ command, guarded: !!(yield* inspect(command))?.metadata.redline }).toEqual({ command, guarded: false })
+        }
+      }))
+    }),
+  )
+
+  for (const item of ps) {
+    it.live(`redline: encoded pipelines and .NET writes [${item.label}]`, () => withShell(item, Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped({ git: true })
+      yield* runIn(tmp, Effect.gen(function* () {
+        const stop = new Error("inspection only")
+        for (const command of ['"中文" | Out-File log.txt', '[System.IO.File]::WriteAllText("out.txt", "中文")', "echo 中文 > out.txt"]) {
+          const err = yield* fail({ command, description: "guard only" }, capture([], stop))
+          expect({ command, unsafe: err.message.includes("UTF-8") }).toEqual({ command, unsafe: true })
+        }
+        for (const command of ['"中文" | Out-File log.txt -Encoding utf8', 'Write-Output "[System.IO.File]::WriteAllText 中文"']) {
+          const err = yield* fail({ command, description: "guard only" }, capture([], stop))
+          expect(err.message).toBe(stop.message)
+        }
+      }))
+    })))
+  }
+
+  it.instance("redline: only actual unencoded writes are blocked; encoding is local to the command", () =>
+    Effect.gen(function* () {
+      const stop = new Error("inspection only")
+      for (const command of ['Set-Content log.txt "中文"', 'echo 中文 > log.txt',
+        'Set-Content a.txt x -Encoding UTF8; Add-Content b.txt 中文']) {
+        const err = yield* fail({ command, description: "encoding" }, capture([], stop))
+        expect({ command, unsafe: err.message.includes("UTF-8") }).toEqual({ command, unsafe: true })
+      }
+      for (const command of ['Set-Content log.txt "中文" -Encoding utf8', 'rg "中文 Set-Content"', 'echo 中文 2>&1']) {
+        const err = yield* fail({ command, description: "encoding" }, capture([], stop))
+        expect(err.message).toBe(stop.message)
+      }
+    }),
+  )
+
   // 260730 Karina git 写操作纳入 destructive 授权门。此前 DESTRUCTIVE 只收文件操作命令，
   // git 一个字都没有 —— `cp` 会弹授权，`git push --force` / `git reset --hard` / `git commit`
   // 反而静默执行。白名单反向判定：只读子命令放行，其余进门（黑名单漏一个就是静默执行，

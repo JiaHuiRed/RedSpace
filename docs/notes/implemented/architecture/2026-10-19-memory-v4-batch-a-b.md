@@ -20,7 +20,7 @@
 
 ## 自动召回
 
-新版默认由[内核统一召回](2026-12-24-memory-recall-unification.md)，按稀有度和多词命中排序，整块默认最多 3 KiB。私仓插件 `~/.redcode/plugin/memory-recall.js` 收到 `kernelMemoryRecall: true` 就让位。只有旧版未传标志或显式关闭内核召回时，才走下述插件路径。
+新版默认由[内核统一召回](2026-12-24-memory-recall-unification.md)，按稀有度和多词命中排序，整块默认最多 3 KiB。私仓插件 `~/.redcode/plugin/memory-recall.js` 收到 `kernelMemoryRecall: true` 就让位。只有旧版未传标志或显式关闭内核召回时，才走下述插件路径。2026-12-29 起私仓只保留未改动的旧副本供旧版回退，新内核在自动发现时跳过它，见[旧插件退役](2026-12-29-plugin-retirement.md)。
 
 ### 旧版和插件回退
 

@@ -147,7 +147,139 @@ describe("shell output", () => {
   )
 })
 
+describe("successful shell previews", () => {
+  const rows = Array.from({ length: 160 }, (_, i) => `正在处理 🔴 packages/project/src/file-${i}.ts`)
+  const text = rows.join("\r\n") + "\r\n"
+
+  suite.live("keeps diagnostics in context and accounts for each gap in a complete UTF-8 log", () =>
+    Effect.gen(function* () {
+      const trunc = yield* Truncate.Service
+      const original = text.replace(rows[60], "warning: deprecated").replace(rows[110], "错误：已恢复")
+      const capture = ShellOutput.capture(limits, trunc, () => Effect.void, "build")
+      yield* capture.read(Stream.make(original.slice(0, 321), original.slice(321)))
+      const result = yield* capture.finish(0)
+      expect(result.metadata.truncated).toBe(true)
+      const file = result.metadata.outputPath
+      if (!file) throw new Error("missing original log")
+      expect(result.output).toContain(`Full output saved to: ${file}`)
+      expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe(original)
+      expect(Buffer.byteLength(result.output)).toBeLessThan(Buffer.byteLength(original) / 2)
+      expect(result.output).toContain(rows[0])
+      expect(result.output).toContain(rows[159])
+      expect(result.output).toContain(`${rows[59]}\r\nwarning: deprecated\r\n${rows[61]}`)
+      expect(result.output).toContain(`${rows[109]}\r\n错误：已恢复\r\n${rows[111]}`)
+      const gaps = [...result.output.matchAll(/(\d+) lines omitted/g)]
+      expect(gaps).toHaveLength(3)
+      const kept = result.output.match(/正在处理|warning: deprecated|错误：已恢复/g) ?? []
+      expect(gaps.reduce((n, gap) => n + Number(gap[1]), 0) + kept.length).toBe(rows.length)
+    }),
+  )
+
+  suite.live("keeps Git file boundaries and never re-compresses a hard-limit tail", () =>
+    Effect.gen(function* () {
+      const trunc = yield* Truncate.Service
+      const diff = text.replace(rows[80], "diff --git a/b.ts b/b.ts")
+      for (const maxLines of [200, 80]) {
+        const capture = ShellOutput.capture({ ...limits, maxLines }, trunc, () => Effect.void, "git diff")
+        yield* capture.read(Stream.make(diff))
+        const result = yield* capture.finish(0)
+        expect(result.metadata.truncated).toBe(true)
+        if (maxLines === 200) {
+          expect(result.output).toContain("lines omitted")
+          expect(result.output).toContain("diff --git a/b.ts b/b.ts")
+        } else {
+          expect(result.output.endsWith(diff.split("\n").slice(-80).join("\n"))).toBe(true)
+          expect(result.output).not.toContain("lines omitted")
+        }
+      }
+    }),
+  )
+
+  suite.live("returns the original if optional storage fails or saves only a prefix", () =>
+    Effect.gen(function* () {
+      const trunc = yield* Truncate.Service
+      for (const partial of [false, true]) {
+        let attempts = 0
+        const capture = ShellOutput.capture(
+          limits,
+          {
+            write: (value) => {
+              attempts++
+              return partial ? trunc.write(value.slice(0, 100)) : Effect.die("disk full")
+            },
+          },
+          () => Effect.void,
+        )
+        yield* capture.read(Stream.make(text))
+        const result = yield* capture.finish(0)
+        expect(attempts).toBe(1)
+        expect(result.metadata.truncated).toBe(false)
+        expect(result.metadata.outputPath).toBeUndefined()
+        expect(result.metadata.outputSaveFailed).toBeUndefined()
+        expect(result.output === text).toBe(true)
+      }
+    }),
+  )
+
+  it.effect("does not spill failures, unknown exits, interrupted reads or low-value previews", () =>
+    Effect.gen(function* () {
+      let attempts = 0
+      for (const [exit, value, interrupted] of [
+        [1, text.replace(rows[80], "error: compiler failed")],
+        [null, text],
+        [undefined, text],
+        [0, text, true],
+        [0, "x\n".repeat(100)],
+        [0, "warning: check this\n".repeat(200)],
+        [0, "x".repeat(8000) + "\n.\n".repeat(40)],
+      ] as const) {
+        const capture = ShellOutput.capture(
+          limits,
+          {
+            write: () => {
+              attempts++
+              return Effect.die("unexpected spill")
+            },
+          },
+          () => Effect.void,
+        )
+        const stream = Stream.make(value)
+        if (interrupted) yield* capture.read(Stream.concat(stream, Stream.fail("closed"))).pipe(Effect.flip)
+        else yield* capture.read(stream)
+        const result = yield* capture.finish(exit)
+        expect(result.output === value).toBe(true)
+        expect(result.metadata.truncated).toBe(false)
+      }
+      expect(attempts).toBe(0)
+    }),
+  )
+})
+
 describe("long Bun output", () => {
+  suite.live("only uses validated Bun summaries for successful runs below the hard limit", () =>
+    Effect.gen(function* () {
+      const trunc = yield* Truncate.Service
+      for (const passes of [200, 201]) {
+        const original = [
+          "bun test v1.4.5",
+          "(pass) long passing case\n".repeat(100),
+          "custom print from test",
+          "(pass) long passing case\n".repeat(100),
+          ` ${passes} pass`,
+          " 0 fail",
+          "Ran 200 tests across 1 file.",
+        ].join("\n")
+        const capture = ShellOutput.capture(limits, trunc, () => Effect.void, "bun test")
+        yield* capture.read(Stream.make(original))
+        const result = yield* capture.finish(0)
+        expect(result.metadata.truncated).toBe(passes === 200)
+        if (passes !== 200) expect(result.output === original).toBe(true)
+        expect(result.output).toContain("custom print from test")
+        if (passes === 200) expect(result.output).toContain("passing cases omitted")
+      }
+    }),
+  )
+
   const message = [
     "bun test v1.4.5 (abc)",
     "src/算盘.test.ts:",

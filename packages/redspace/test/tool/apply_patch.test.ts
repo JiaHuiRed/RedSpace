@@ -1,7 +1,7 @@
 import { describe, expect } from "bun:test"
 import path from "path"
 import * as fs from "fs/promises"
-import { Cause, Effect, Exit, Layer } from "effect"
+import { Cause, Effect, Exit, Fiber, Layer } from "effect"
 import { ApplyPatchTool } from "../../src/tool/apply_patch"
 import { LSP } from "@/lsp/lsp"
 import { RuntimeFlags } from "@/effect/runtime-flags"
@@ -12,7 +12,8 @@ import { Bus } from "../../src/bus"
 import { Truncate } from "@/tool/truncate"
 import { TestInstance } from "../fixture/fixture"
 import { SessionID, MessageID } from "../../src/session/schema"
-import { testEffect } from "../lib/effect"
+import { pollWithTimeout, testEffect } from "../lib/effect"
+import { Permission } from "@/permission"
 import { FileTime } from "@/file/time"
 
 const it = testEffect(
@@ -22,6 +23,7 @@ const it = testEffect(
     Format.defaultLayer,
     RuntimeFlags.defaultLayer,
     Bus.layer,
+    Permission.defaultLayer,
     Truncate.defaultLayer,
     Agent.defaultLayer,
   ),
@@ -98,6 +100,39 @@ const expectFailure = <A, E, R>(effect: Effect.Effect<A, E, R>, message?: string
 const expectReadFailure = (filepath: string) => expectFailure(readText(filepath))
 
 describe("tool.apply_patch freeform", () => {
+  it.instance("protected patch targets require approval before any file is changed", () => Effect.gen(function* () {
+    const { directory } = yield* TestInstance
+    const permission = yield* Permission.Service
+    const file = path.join(directory, ".editorconfig")
+    const origin = path.join(directory, "origin")
+    yield* writeText(file, "old\n")
+    yield* writeText(origin, "old\n")
+    const ctx = {
+      ...baseCtx,
+      ask: (req: AskInput) => permission.ask({
+        ...req, sessionID: baseCtx.sessionID, ruleset: [{ permission: "*", pattern: "*", action: "allow" }],
+      }).pipe(Effect.orDie),
+    }
+    for (const [target, operation] of [
+      [".env.local", "*** Add File: .env.local\n+new"],
+      [".editorconfig", "*** Update File: .editorconfig\n@@\n-old\n+new"],
+      [".editorconfig", "*** Delete File: .editorconfig"],
+      ["biome.json", "*** Update File: origin\n*** Move to: biome.json\n@@\n-old\n+new"],
+      [".editorconfig", "*** Update File: .editorconfig\n*** Move to: other\n@@\n-old\n+new"],
+    ]) {
+      const input = ["*** Begin Patch", "*** Add File: untouched", "+first", operation, "*** End Patch"].join("\n")
+      const task = yield* execute({ input }, ctx).pipe(Effect.forkScoped)
+      const req = yield* pollWithTimeout(permission.list().pipe(Effect.map((rows) => rows.at(0))), target)
+      expect(req.patterns).toContain(target)
+      expect(req.always).toEqual([])
+      yield* permission.reply({ requestID: req.id, reply: "reject" })
+      expect(Exit.isFailure(yield* Fiber.await(task))).toBe(true)
+      yield* expectReadFailure(path.join(directory, "untouched"))
+      expect(yield* readText(file)).toBe("old\n")
+      expect(yield* readText(origin)).toBe("old\n")
+    }
+  }), { git: true })
+
   it.instance("a move to the original file cannot delete the source", () => Effect.gen(function* () {
     const { directory } = yield* TestInstance
     const source = path.join(directory, "origin")

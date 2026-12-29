@@ -189,6 +189,11 @@ interface State {
   approved: Rule[]
 }
 
+// Match the paths the tool is actually about to write, not the text of a patch.
+// A move includes both paths and a multi-file patch needs only one decision.
+const secret = /(?:^|[\\/])(?:(?:\.env|credentials|id_rsa|id_ed25519)(?:\.|[\\/]|$)|[^\\/]+\.(?:pem|key|p12|pfx|p8)(?:\.|$))/i
+const qualityConfig = /(?:^|[\\/])(?:\.(?:oxlint|eslint|prettier|stylelint|markdownlint)rc(?:\.(?:jsonc?|[cm]?js|ya?ml|toml))?|(?:eslint|prettier|stylelint)\.config\.(?:[cm]?[jt]s|json)|\.?ruff\.toml|biome\.jsonc?|\.biomerc|\.markdownlint(?:-cli2)?\.(?:jsonc?|ya?ml)|\.editorconfig)$/i
+
 export function evaluate(permission: string, pattern: string, ...rulesets: Ruleset[]): Rule {
   return PermissionV2.evaluate(permission, pattern, ...rulesets)
 }
@@ -340,10 +345,17 @@ export const layer = Layer.effect(
       const owner = yield* InstanceState.get(state)
       const { approved, pending } = owner
       const { ruleset, ...request } = input
-      let needsAsk = false
+      const edit = request.permission === "edit"
+      const sensitive = (edit || request.permission === "delete") && request.patterns.some((p) => secret.test(p))
+      const redline = sensitive || (edit && request.patterns.some((p) => qualityConfig.test(p))) ||
+        request.metadata.redline === true
+      // Never send a secret-bearing diff or per-file patches to approval events or denial hooks.
+      const metadata = sensitive ? { filepath: request.patterns.join(", "), redline: true }
+        : redline ? { ...request.metadata, redline: true } : request.metadata
+      let needsAsk = redline
 
       for (const pattern of request.patterns) {
-        const rule = evaluate(request.permission, pattern, ruleset, approved)
+        const rule = evaluate(request.permission, pattern, ruleset, redline ? [] : approved)
         log.info("evaluated", { permission: request.permission, action: rule.action })
         if (rule.action === "deny") {
           const pluginOpt = yield* Effect.serviceOption(Plugin.Service)
@@ -354,7 +366,7 @@ export const layer = Layer.effect(
                 {
                   permission: request.permission,
                   pattern,
-                  metadata: JSON.stringify(request.metadata ?? {}),
+                  metadata: JSON.stringify(metadata),
                   sessionID: request.sessionID ?? "",
                 },
                 {},
@@ -377,8 +389,8 @@ export const layer = Layer.effect(
         sessionID: request.sessionID,
         permission: request.permission,
         patterns: request.patterns,
-        metadata: request.metadata,
-        always: request.always,
+        metadata,
+        always: redline ? [] : request.always,
         tool: request.tool,
       }
       log.info("asking", { id, permission: info.permission, patternCount: info.patterns.length })
@@ -474,13 +486,14 @@ export const layer = Layer.effect(
         return
       }
 
+      const decision = existing.info.metadata.redline === true ? "once" : input.reply
       yield* Deferred.succeed(existing.deferred, undefined)
       yield* bus.publish(Event.Replied, {
         sessionID: existing.info.sessionID,
         requestID: existing.info.id,
-        reply: input.reply,
+        reply: decision,
       })
-      if (input.reply === "once") return
+      if (decision === "once") return
 
       for (const pattern of existing.info.always) {
         approved.push({
@@ -512,7 +525,7 @@ export const layer = Layer.effect(
       )
 
       for (const [id, item] of pending.entries()) {
-        if (item.info.sessionID !== existing.info.sessionID) continue
+        if (item.info.sessionID !== existing.info.sessionID || item.info.metadata.redline === true) continue
         const ok = item.info.patterns.every(
           (pattern) => evaluate(item.info.permission, pattern, approved).action === "allow",
         )

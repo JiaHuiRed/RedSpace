@@ -311,7 +311,7 @@ export const layer = Layer.effect(
             //   于是三档变成 Plan / RedMind / 全自动，中英混排。名字这一栏跟着 name 走就好，
             //   要解释危险性有 description 和橙色 warning，不该由标签承担。
             description:
-              "全自动 —— 不打断。破坏性 shell 命令、工作树之外的目录、.env 读取全部自动放行，只适合你已经确认安全的任务。",
+              "自动放行常规命令、工作树外目录和 .env 读取。高风险命令、敏感文件写入和运行任意代码仍需确认。",
             color: "warning",
             permission: {
               question: "allow",

@@ -68,7 +68,7 @@ export function render(name: string, platform: NodeJS.Platform, limits: Limits, 
       commandSection: [
         "Check parent directories before creating files. Quote paths with spaces. Use a single command line except inside quoted strings.",
         execution(name),
-        `Timeout: 120000 ms default, clamped at 600000. Output beyond ${limits.maxLines} lines or ${limits.maxBytes} bytes is saved automatically. Read or search the saved file.`,
+        `Timeout: 120000 ms default, clamped at 600000. Output is limited to ${limits.maxLines} lines or ${limits.maxBytes} bytes. Long successes may be summarized. Read or search the saved file for omitted lines.`,
       ].join("\n"),
     }),
     parameters: Parameters,

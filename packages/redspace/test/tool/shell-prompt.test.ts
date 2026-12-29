@@ -16,6 +16,7 @@ describe("shell prompt contracts", () => {
       expect(rendered.description).toContain("12345")
       expect(rendered.description).toContain("120000")
       expect(rendered.description).toContain("600000")
+      expect(rendered.description).toContain("Long successes may be summarized")
       expect(rendered.description).toContain("workdir")
       expect(rendered.description).toContain("background: true when independent work remains")
       expect(rendered.description).toContain("A PID confirms launch only")

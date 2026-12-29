@@ -19,10 +19,30 @@ export function suffix(text: string, bytes: number) {
   return buf.subarray(start).toString("utf8")
 }
 
-function tail(text: string, limits: Limits) {
-  const window = suffix(text, limits.maxBytes)
-  const lines = window.split("\n")
-  return lines.length <= limits.maxLines ? window : lines.slice(-limits.maxLines).join("\n")
+const diagnostic =
+  /\b(?:\w*error\w*|warn(?:ing)?s?|fail(?:ed|ure|ures)?|fatal|panic|exception|traceback|conflict|denied|not found)\b|错误|失败|警告|异常|冲突|^diff --git |^(?:UU|AA|DD|AU|UA|DU|UD) /i
+
+function successPreview(lines: string[], command: string) {
+  const head = /^\s*git(?:\.exe)?\s+(?:diff|show)\b/i.test(command) ? 20 : 12
+  const end = lines.length - (lines.at(-1) === "" ? 1 : 0) - 10
+  if (end <= head) return
+
+  // Keep two lines around diagnostics and merge overlapping ranges. Only
+  // replace whole gaps, so the counts refer directly to the saved file.
+  const kept = lines.slice(0, head)
+  let start = head
+  function keep(from: number, to: number) {
+    if (from - start >= 4) {
+      kept.push(`... (${from - start} lines omitted)`)
+      start = from
+    }
+    while (start < to) kept.push(lines[start++])
+  }
+  for (let i = head - 2; i < end + 2; i++) {
+    if (diagnostic.test(lines[i])) keep(i - 2, i + 3)
+  }
+  keep(end, lines.length)
+  if (kept.length < lines.length) return kept.join("\n")
 }
 
 export function capture(
@@ -117,9 +137,16 @@ export function capture(
     )
 
   const finish = Effect.fnUntraced(function* (exit?: number | null) {
-    const text = tail(recent, limits)
-    const truncated = total > limits.maxBytes || text !== recent
-    if (truncated && !file && !failed) {
+    const window = suffix(recent, limits.maxBytes)
+    const lines = window.split("\n")
+    const text = lines.length <= limits.maxLines ? window : lines.slice(-limits.maxLines).join("\n")
+    const hard = total > limits.maxBytes || text !== recent
+    const eligible = !hard && !incomplete && exit === 0 && total >= 2048
+    const candidate = eligible ? (tests ? tests.summary(exit) : successPreview(lines, command)) : undefined
+    // Reserve room for the recovery notice before writing; check the actual path below.
+    const target = total * 0.75
+    const worthSaving = candidate && Buffer.byteLength(candidate) + 128 <= target
+    if ((hard || worthSaving) && !file && !failed) {
       pending = recent
       pendingBytes = size
       yield* flush()
@@ -138,11 +165,11 @@ export function capture(
         failed = true
       }
     }
-    if (truncated) {
+    if (hard || worthSaving) {
       // Logical payload counts, not physical disk I/O. Never log command contents.
       log.info("shell.output", { outputBytes: total, savedBytes, progressBytes, updates, failed, incomplete })
     }
-    const summary = truncated && file && !incomplete ? tests?.summary(exit) : undefined
+    const summary = hard && file && !incomplete ? tests?.summary(exit) : undefined
     const compact =
       summary &&
       summary.split("\n").length <= limits.maxLines &&
@@ -154,18 +181,25 @@ export function capture(
       : incomplete
         ? "Partial output saved to: " + file
         : "Full output saved to: " + file
+    const bun = "Bun test (passing cases omitted). "
+    const optional = file && worthSaving ? (tests ? bun : "") + notice + "\n\n" + candidate : undefined
+    const shortened =
+      optional && Buffer.byteLength(optional) <= target && optional.split("\n").length <= limits.maxLines
+        ? optional
+        : undefined
+    const truncated = hard || !!shortened
     return {
       output: compact
-        ? "Bun test (passing cases omitted). " + notice + "\n\n" + compact
-        : truncated
+        ? bun + notice + "\n\n" + compact
+        : hard
           ? "...output truncated...\n\n" + notice + "\n\n" + text
-          : text,
+          : (shortened ?? text),
       metadata: {
         output: preview(),
         truncated,
-        ...(failed || incomplete ? { outputSaveFailed: true } : {}),
+        ...((hard && failed) || incomplete ? { outputSaveFailed: true } : {}),
         ...(incomplete ? { interrupted: true } : {}),
-        ...(file && !incomplete ? { outputPath: file } : {}),
+        ...(truncated && file && !incomplete ? { outputPath: file } : {}),
         ...(file && incomplete ? { partialOutputPath: file } : {}),
       },
     }

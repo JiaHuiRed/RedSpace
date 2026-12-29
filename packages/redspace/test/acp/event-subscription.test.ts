@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
+import { Filesystem } from "@/util/filesystem"
 import { ACP } from "../../src/acp/agent"
 import type { AgentSideConnection } from "@agentclientprotocol/sdk"
 import type {
@@ -540,6 +541,64 @@ describe("acp.agent event subscription", () => {
         expect(permissionReplies).toContain("perm_1")
 
         stop()
+      },
+    })
+  })
+
+  test("redline prompts show targets, reject unoffered choices and leave sensitive edits to the tool", async () => {
+    await using tmp = await tmpdir()
+    await provideTestInstance({
+      directory: tmp.path,
+      fn: async () => {
+        const { agent, controller, stop, sdk, connection } = createFakeAgent()
+        const prompts: RequestPermissionParams[] = []
+        const replies: string[] = []
+        const writes: string[] = []
+        connection.requestPermission = async (params) => {
+          prompts.push(params)
+          return { outcome: { outcome: "selected", optionId: params.toolCall.toolCallId === "edit" ? "once" : "always" } }
+        }
+        connection.writeTextFile = async (params) => {
+          writes.push(params.path)
+          return {}
+        }
+        sdk.permission.reply = async (params: { reply: string }) => {
+          replies.push(params.reply)
+          return { data: true }
+        }
+        const { sessionId: sessionID } = await agent.newSession({ cwd: tmp.path, mcpServers: [] })
+        const paths = ["src/.env", "backup/.env"]
+        const commands = ["echo first", "echo second"]
+        using exists = spyOn(Filesystem, "exists")
+        try {
+          for (const request of [
+            { permission: "destructive", patterns: commands, metadata: { redline: true }, always: [] },
+            { permission: "edit", patterns: paths, metadata: { redline: true, filepath: paths.join(", ") }, always: [] },
+            { permission: "bash", patterns: ["git status"], metadata: {}, always: ["git *"] },
+          ]) {
+            controller.push({
+              directory: tmp.path,
+              payload: {
+                id: `evt_${request.permission}`,
+                type: "permission.asked",
+                properties: { id: request.permission, sessionID, ...request },
+              },
+            })
+          }
+          await pollUntil(() => replies.length === 3, "missing permission replies")
+          expect(exists).not.toHaveBeenCalledWith(paths.join(", "))
+          expect(writes).toEqual([])
+          expect(prompts.map((p) => p.options.map((o) => o.optionId))).toEqual([
+            ["once", "reject"],
+            ["once", "reject"],
+            ["once", "always", "reject"],
+          ])
+          for (const command of commands) expect(prompts[0].toolCall.title).toContain(command)
+          for (const path of paths) expect(prompts[1].toolCall.title).toContain(path)
+          expect(replies).toEqual(["reject", "once", "always"])
+        } finally {
+          stop()
+        }
       },
     })
   })

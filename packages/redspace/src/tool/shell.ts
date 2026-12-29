@@ -25,6 +25,7 @@ import { ShellID } from "./shell/id"
 import { ShellDelivery } from "./shell/delivery"
 import { ShellOutput } from "./shell/output"
 import { ShellPoll } from "./shell/poll"
+import { checkEncoding, gitRedline, shellRedline } from "./shell/redline"
 
 import * as Truncate from "./truncate"
 import { Plugin } from "@/plugin"
@@ -178,19 +179,21 @@ const GIT_BRANCH_WRITE = new Set([
   "--edit-description",
 ])
 
-function destructiveGit(tokens: string[]): boolean {
-  for (let i = 1; i < tokens.length; i++) {
-    const token = tokens[i]
+function checkGit(scan: Scan, args: string[]) {
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]
     if (GIT_VALUE_FLAGS.has(token)) {
+      if (token === "-c" && /^core\.hookspath=/i.test(args[i + 1])) scan.redline = true
       i++
       continue
     }
     if (token.startsWith("-")) continue
     const sub = token.toLowerCase()
-    if (sub === "branch") return tokens.slice(i + 1).some((t) => GIT_BRANCH_WRITE.has(t))
-    return !GIT_READONLY.has(sub)
+    const rest = args.slice(i + 1)
+    scan.destructive ||= sub === "branch" ? rest.some((t) => GIT_BRANCH_WRITE.has(t)) : !GIT_READONLY.has(sub)
+    scan.redline ||= gitRedline(sub, rest)
+    return
   }
-  return false // 光一个 `git`，等于打印用法
 }
 
 const FLAGS = new Set(["-destination", "-literalpath", "-path"])
@@ -206,6 +209,7 @@ type Scan = {
   patterns: Set<string>
   always: Set<string>
   destructive: boolean
+  redline: boolean
 }
 
 // 261124 Red 前台与后台共用一套显式 metadata 形状：exit 是 number|null（后台/中断/超时
@@ -475,6 +479,53 @@ const parse = Effect.fn("ShellTool.parse")(function* (command: string, ps: boole
   return tree
 })
 
+// A quoted argument is data unless the command is a shell executing a script.
+// Substitutions and pipelines already have their own command nodes.
+function checkCommand(scan: Scan, node: Node, tokens: string[], depth = 0): Effect.Effect<void> {
+  return Effect.gen(function* () {
+    const cmd = path.basename(commandName(tokens[0]) ?? "").toLowerCase()
+    const args = tokens.slice(1).map(unquote)
+    if (cmd === "git") checkGit(scan, args)
+    if (DESTRUCTIVE.has(cmd)) scan.destructive = true
+    scan.redline ||= shellRedline(cmd, args)
+    if (/^(?:set-content|add-content|out-file|tee-object)$/.test(cmd)) {
+      const utf8 = args.some((s, i) => /^-encoding$/i.test(s) && /^utf-?8(?:nobom|bom)?$/i.test(args[i + 1]))
+      if (!utf8) {
+        const parent = node.parent
+        checkEncoding(parent?.type === "pipeline" || parent?.type === "pipeline_chain" ? parent.text : node.text)
+      }
+    }
+    if (cmd === "echo") {
+      const statement = node.parent?.type === "redirected_statement" ? node.parent : node
+      const redirects = statement.descendantsOfType(["file_redirect", "redirection"])
+      if (redirects.some((item) => item && /^1?>>?(?![>&])/.test(item.text))) checkEncoding(statement.text)
+    }
+
+    const ps = cmd === "powershell" || cmd === "pwsh"
+    if (!ps && !/^(?:sh|bash|zsh|cmd)$/.test(cmd)) return
+    const flag = args.findIndex((arg) => ps ? /^-(?:c|command)$/i.test(arg) : cmd === "cmd" ? /^\/c$/i.test(arg) : /^-[a-z]*c$/.test(arg))
+    if (flag < 0 || !args[flag + 1]) return
+    const script = ps || cmd === "cmd" ? args.slice(flag + 1).join(" ") : args[flag + 1]
+    if (depth >= 4) {
+      scan.redline = true
+      return
+    }
+    yield* Effect.acquireUseRelease(parse(script, ps), (tree) => Effect.gen(function* () {
+      if (ps) checkDotNetWrites(tree.rootNode)
+      const nested = commands(tree.rootNode)
+      if (!nested.length) scan.redline = true
+      for (const child of nested) yield* checkCommand(scan, child, parts(child).map((part) => part.text), depth + 1)
+    }), (tree) => Effect.sync(() => tree.delete()))
+  })
+}
+
+function checkDotNetWrites(root: Node) {
+  for (const call of root.descendantsOfType("invokation_expression")) {
+    if (!call || !/^\[(?:System\.)?IO\.File\]::Write/i.test(call.text)) continue
+    if (!/\[(?:System\.)?Text\.Encoding\]::UTF8\b/i.test(call.text)) checkEncoding(call.text)
+  }
+}
+
 const ask = Effect.fn("ShellTool.ask")(function* (ctx: Tool.Context, scan: Scan) {
   if (scan.dirs.size > 0) {
     const globs = Array.from(scan.dirs).map((dir) => {
@@ -493,8 +544,8 @@ const ask = Effect.fn("ShellTool.ask")(function* (ctx: Tool.Context, scan: Scan)
   yield* ctx.ask({
     permission: scan.destructive ? "destructive" : ShellID.ToolID,
     patterns: Array.from(scan.patterns),
-    always: Array.from(scan.always),
-    metadata: {},
+    always: scan.redline ? [] : Array.from(scan.always),
+    metadata: scan.redline ? { redline: true } : {},
   })
 })
 
@@ -639,9 +690,11 @@ export const ShellTool = Tool.define(
         patterns: new Set<string>(),
         always: new Set<string>(),
         destructive: false,
+        redline: false,
       }
       const shellKind = ShellID.toKind(Shell.name(shell))
       let seen = 0
+      if (ps) checkDotNetWrites(root)
 
       for (const node of commands(root)) {
         seen++
@@ -652,12 +705,7 @@ export const ShellTool = Tool.define(
         // 260913 Red 带引号的 "cd.exe" 也要认出是外部可执行文件，不能享受 CWD 内建豁免。
         const isWindowsExe = isWindowsExecutable(rawCmd)
 
-        // git 不在 FILES 里，单独判：写操作走 destructive 门，只读子命令照常放行
-        if (cmd === "git" && destructiveGit(tokens)) scan.destructive = true
-
-        // 260731 Red destructive 判定独立于 FILES：文件命令之外还有进程/系统级命令
-        // （taskkill/shutdown/reg 等）也要进授权门，不能只挂在 FILES 分支里。
-        if (cmd && DESTRUCTIVE.has(cmd)) scan.destructive = true
+        yield* checkCommand(scan, node, tokens)
 
         if (cmd && (FILES.has(cmd) || (shellKind === "cmd" && CMD_FILES.has(cmd)))) {
           for (const arg of pathArgs(command, ps, shellKind === "cmd")) {
@@ -687,11 +735,7 @@ export const ShellTool = Tool.define(
           scan.always.add(raw)
           // 结构解析不出来，至少按空白切一遍跑同样的破坏性判定 —— 否则 `git checkout -- .`
           // 这种真该拦的命令，会因为"解析失败"反而降级成最轻的授权。
-          const tokens = raw.split(/\s+/)
-          const rawFirst = tokens[0]
-          const first = ps || shellKind === "cmd" ? commandName(rawFirst)?.toLowerCase() : commandName(rawFirst)
-          if (first === "git" && destructiveGit(tokens)) scan.destructive = true
-          if (first && DESTRUCTIVE.has(first)) scan.destructive = true
+          yield* checkCommand(scan, root, raw.split(/\s+/))
         }
       }
 

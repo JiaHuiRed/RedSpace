@@ -82,6 +82,73 @@ const list = () =>
     return yield* permission.list()
   })
 
+it.instance("redline: sensitive edits and risky commands require their own approval, even under allow", () =>
+  Effect.gen(function* () {
+    const base = {
+      sessionID: SessionID.make("ses_one_shot"),
+      permission: "edit",
+      patterns: ["src/main.ts"],
+      always: ["*"],
+      metadata: { diff: "not for the event", files: [{ patch: "private patch" }] },
+      ruleset: [{ permission: "*", pattern: "*", action: "allow" }] as const,
+    }
+    yield* awaitWithTimeout(ask({ ...base, patterns: ["src/main.ts", "tsconfig.json", "key.json", "monkey.txt"] }), "ordinary edit blocked")
+    const check = Effect.fnUntraced(function* (input: Permission.AskInput) {
+      const fiber = yield* ask(input).pipe(Effect.forkScoped)
+      const [pending] = yield* waitForPending(1)
+      expect(pending.always).toEqual([])
+      expect(pending.patterns).toEqual(input.patterns)
+      expect(pending.metadata.redline).toBe(true)
+      yield* reply({ requestID: pending.id, reply: "once" })
+      yield* Fiber.join(fiber)
+      return pending
+    })
+    for (const target of [".env", "dir\\.env.local", "auth/credentials.json", ".ssh/id_rsa", "id_ed25519", "abc.pem", "abc.key", "abc.key.bak"]) {
+      const row = yield* check({ ...base, patterns: ["origin", target] })
+      expect(row.metadata).toEqual({ filepath: `origin, ${target}`, redline: true })
+    }
+    const deletion = yield* check({ ...base, permission: "delete", patterns: [".env"] })
+    expect(deletion.metadata).toEqual({ filepath: ".env", redline: true })
+    for (const target of [".editorconfig", ".eslintrc.json", "foo/.prettierrc", "eslint.config.mjs", "biome.json", ".oxlintrc.json"]) {
+      const row = yield* check({ ...base, patterns: [target, "normal.txt"] })
+      expect(row.metadata.diff).toBe(base.metadata.diff)
+    }
+    const shell = { ...base, permission: "destructive", patterns: ["git clean -fd"], metadata: { redline: true } }
+    yield* check(shell)
+    yield* check(shell)
+    const denied = yield* fail(ask({ ...shell, ruleset: [{ permission: "*", pattern: "*", action: "deny" }] }))
+    expect(denied).toBeInstanceOf(Permission.DeniedError)
+  }),
+)
+
+it.instance("redline: a concurrent or persisted wildcard grant cannot settle protected writes", () =>
+  Effect.gen(function* () {
+    const base = {
+      sessionID: SessionID.make("ses_wildcard"),
+      permission: "edit",
+      patterns: ["normal.txt"],
+      always: ["*"],
+      metadata: {},
+      ruleset: [],
+    }
+    const protectedEdit = { ...base, patterns: [".env.local"] }
+    const first = yield* ask(base).pipe(Effect.forkScoped)
+    const [ordinary] = yield* waitForPending(1)
+    const second = yield* ask(protectedEdit).pipe(Effect.forkScoped)
+    yield* waitForPending(2)
+    yield* reply({ requestID: ordinary.id, reply: "always" })
+    yield* Fiber.join(first)
+    const [sensitive] = yield* list()
+    expect(sensitive?.patterns).toEqual(protectedEdit.patterns)
+    yield* reply({ requestID: sensitive.id, reply: "always" })
+    yield* Fiber.join(second)
+    const third = yield* ask(protectedEdit).pipe(Effect.forkScoped)
+    const [again] = yield* waitForPending(1)
+    yield* reply({ requestID: again.id, reply: "reject" })
+    expect(yield* fail(Fiber.join(third))).toBeInstanceOf(Permission.RejectedError)
+  }), { git: true },
+)
+
 // fromConfig tests
 
 test("fromConfig - string value becomes wildcard rule", () => {

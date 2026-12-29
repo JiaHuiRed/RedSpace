@@ -134,11 +134,12 @@ export function PermissionPrompt(props: { request: PermissionRequest; source?: s
   // Enter = 允许一次，Ctrl+Shift+Enter = 始终允许（先进确认页），Esc 已由 Prompt escapeKey 处理
   // 三个动作都有专属快捷键，主弹窗不再需要左右选择+Enter 确认（enterAction="once"）
   // 只在主 permission 阶段生效，always/reject 确认页内不响应
+  const canAlways = props.request.always.length > 0
   const allowAlways = () => {
-    if (store.stage !== "permission") return
+    if (!canAlways || store.stage !== "permission") return
     setStore("stage", "always")
   }
-  useBindings(() => ({
+  if (canAlways) useBindings(() => ({
     mode: OPENCODE_BASE_MODE,
     commands: [
       {
@@ -234,12 +235,20 @@ export function PermissionPrompt(props: { request: PermissionRequest; source?: s
             const permission = props.request.permission
             const data = input()
 
+            if (permission === "delete") {
+              return {
+                icon: "−",
+                title: "Delete file",
+                body: <TextBody title={props.request.patterns.join(", ")} />,
+              }
+            }
+
             if (permission === "edit") {
               const raw = props.request.metadata?.filepath
               const filepath = typeof raw === "string" ? raw : ""
               return {
                 icon: "→",
-                title: `Edit ${pathFormatter.format(filepath)}`,
+                title: `Edit ${props.request.metadata.redline === true ? props.request.patterns.join(", ") : pathFormatter.format(filepath)}`,
                 body: <EditBody request={props.request} />,
               }
             }
@@ -302,6 +311,18 @@ export function PermissionPrompt(props: { request: PermissionRequest; source?: s
                       <text fg={theme.textMuted}>{"Path: " + pathFormatter.format(dir)}</text>
                     </box>
                   </Show>
+                ),
+              }
+            }
+
+            if (permission === "destructive" || (permission === ShellID.ToolID && props.request.metadata.redline === true)) {
+              return {
+                icon: "#",
+                title: "Dangerous shell command",
+                body: (
+                  <scrollbox paddingLeft={1}>
+                    <For each={props.request.patterns}>{(command) => <text fg={theme.text}>{"$ " + command}</text>}</For>
+                  </scrollbox>
                 ),
               }
             }
@@ -445,14 +466,14 @@ export function PermissionPrompt(props: { request: PermissionRequest; source?: s
               title="Permission required"
               header={header()}
               body={current.body}
-              options={{ once: "Allow once", always: "Allow always", reject: "Reject" }}
+              options={{ once: "Allow once", ...(canAlways && { always: "Allow always" }), reject: "Reject" }}
               escapeKey="reject"
               fullscreen
               enterAction="once"
-              hint={"enter allow once · ctrl+shift+enter allow always · esc reject"}
+              hint={canAlways ? "enter allow once · ctrl+shift+enter allow always · esc reject" : "enter allow once · esc reject"}
               onSelect={(option) => {
                 if (option === "always") {
-                  setStore("stage", "always")
+                  allowAlways()
                   return
                 }
                 if (option === "reject") {
