@@ -293,3 +293,15 @@
 ) {
   background: transparent;
 }
+
+.gui-v2-office-output .gui-v2-visual-deliveries {
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0 10px;
+}
+.gui-v2-office-output .gui-v2-visual-thumbnail {
+  aspect-ratio: 16 / 9;
+  max-height: 280px;
+}
+.gui-v2-office-output .gui-v2-turn-deliverable-footer {
+  flex-wrap: wrap;
+}

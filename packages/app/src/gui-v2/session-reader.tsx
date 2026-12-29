@@ -2997,6 +2997,9 @@ export function SessionReader(props: SessionReaderProps) {
                             <Show when={ending()}>
                               <TurnDeliverablesPanel
                                 files={outputs()}
+                                client={props.client}
+                                local={!props.session?.workspaceID && ["desktop:local", "sidecar"].includes(props.serverKey)}
+                                onQuote={quoteToDraft}
                                 verification={checks().length ? (
                                   <TurnVerificationPanel
                                     checks={checks()}

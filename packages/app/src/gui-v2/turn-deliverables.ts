@@ -2,17 +2,27 @@ import type { AssistantMessage, Part, ToolPart } from "@redcode-ai/sdk/v2/client
 import { mediaKindFromPath } from "@redcode-ai/ui/pierre/media"
 import { isWindowsRoot } from "@/context/file/path"
 
-// 首页与阅读器只展示本轮已完成工具在工作区内写出的文件。
+// Only verified foreground outputs can carry a path outside the workspace.
+export type Delivery = {
+  external: boolean
+  bytes: number
+  modified: number
+  attachment: boolean
+  pages: { number: number; path: string }[]
+}
+
+export const officeDocument = /\.(?:docx|pptx|xlsx)$/i
 export type TurnDeliverable = {
   path: string
   kind: "document" | "page" | "image" | "audio" | "file"
   change: "created" | "updated" | "moved"
   messageID: string
   partID: string
+  delivery?: Delivery
 }
 
 function kind(path: string): TurnDeliverable["kind"] {
-  if (/\.(md|markdown|pdf)$/i.test(path)) return "document"
+  if (officeDocument.test(path) || /\.(md|markdown|pdf)$/i.test(path)) return "document"
   if (/\.html?$/i.test(path)) return "page"
   const media = mediaKindFromPath(path)
   if (media === "image" || media === "svg") return "image"
@@ -53,8 +63,8 @@ export function collectTurnDeliverables(input: {
     const relative = workspaceRelativePath(path, input.directory)
     if (relative) files.delete(key(relative))
   }
-  const put = (path: unknown, change: TurnDeliverable["change"], part: ToolPart) => {
-    const relative = workspaceRelativePath(path, input.directory)
+  const put = (path: unknown, change: TurnDeliverable["change"], part: ToolPart, delivery?: Delivery) => {
+    const relative = delivery?.external && typeof path === "string" ? path : workspaceRelativePath(path, input.directory)
     if (!relative) return
     const previous = files.get(key(relative))
     files.set(key(relative), {
@@ -64,6 +74,7 @@ export function collectTurnDeliverables(input: {
       change: previous?.change === "created" && change === "updated" ? "created" : change,
       messageID: part.messageID,
       partID: part.id,
+      ...(delivery && { delivery }),
     })
   }
   // 归属用 parentID 而不是消息位置：steering 回执和其它轮的 assistant 不能混进来；
@@ -73,6 +84,23 @@ export function collectTurnDeliverables(input: {
     for (const part of input.parts(message.id)) {
       if (part.type !== "tool" || part.state.status !== "completed") continue
       const { metadata, input: args } = part.state
+      if (part.tool === "bash" && metadata.exit === 0 && Array.isArray(metadata.deliveries)) {
+        for (const output of metadata.deliveries) {
+          if (typeof output?.path !== "string" || !/^(?:[a-z]:[\\/]|\/(?!\/))/i.test(output.path) ||
+            !/\.(pptx|docx|xlsx|pdf|csv|md|txt|png|jpe?g|webp)$/i.test(output.path) ||
+            !Number.isFinite(output.modified) || !(output.bytes > 0)) continue
+          const pages: Delivery["pages"] = []
+          for (const page of Array.isArray(output.pages) ? output.pages : []) {
+            const path = workspaceRelativePath(page?.path, input.directory)
+            if (path && /\.(png|jpe?g|webp)$/i.test(path) && Number.isInteger(page.number) && page.number > 0)
+              pages.push({ path, number: page.number })
+          }
+          put(output.path, output.change === "created" ? "created" : "updated", part, {
+            external: !workspaceRelativePath(output.path, input.directory),
+            bytes: output.bytes, modified: output.modified, attachment: output.attachment === true, pages,
+          })
+        }
+      }
       if (part.tool === "write") {
         put(metadata.filepath ?? args.filePath, metadata.exists === false ? "created" : "updated", part)
       }

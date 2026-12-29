@@ -21,6 +21,7 @@ import { ShellJobs } from "@/shell/jobs"
 import { TaskOwner } from "./task-dependencies"
 import { launch } from "./shell/launch"
 import { ShellID } from "./shell/id"
+import { ShellDelivery } from "./shell/delivery"
 import { ShellOutput } from "./shell/output"
 import { ShellPoll } from "./shell/poll"
 
@@ -211,6 +212,7 @@ type Scan = {
 // TS5 在 Tool.define 的 Result 泛型上对不上；用类型别名（接口没有隐式索引签名）满足
 // Tool.Metadata 约束，不靠 cast 抹平。
 type ShellMetadata = {
+  deliveries?: ShellDelivery.Receipt[]
   output: string
   exit: number | null
   signal?: string
@@ -941,6 +943,9 @@ export const ShellTool = Tool.define(
                 throw new Error("Job management commands cannot run in the background.")
               if (params.keep_alive_on_exit !== undefined && !params.background)
                 throw new Error("keep_alive_on_exit requires background: true.")
+              const outputs = ShellDelivery.resolve(cwd, params.deliver)
+              if (outputs.length && (params.background || management || params.command === ShellPoll.COMMAND))
+                throw new Error("deliver requires a foreground command.")
               const ps = Shell.ps(resolved)
               yield* Effect.scoped(
                 Effect.gen(function* () {
@@ -958,6 +963,9 @@ export const ShellTool = Tool.define(
                     if (!containsPath(directory, instanceCtx)) scan.dirs.add(directory)
                   }
                   if (!containsPath(cwd, instanceCtx)) scan.dirs.add(cwd)
+                  for (const file of ShellDelivery.paths(outputs)) {
+                    if (!containsPath(file, instanceCtx)) scan.dirs.add(path.dirname(file))
+                  }
                   if (params.command === ShellJobs.STOP) {
                     scan.destructive = true
                     scan.patterns = new Set([ShellJobs.STOP + " " + path.basename(cwd)])
@@ -1019,7 +1027,8 @@ export const ShellTool = Tool.define(
                 })
               }
 
-              return yield* run(
+              const finish = outputs.length ? yield* Effect.promise(() => ShellDelivery.watch(outputs)) : undefined
+              const result = yield* run(
                 {
                   shell: resolved,
                   command: params.command,
@@ -1030,6 +1039,14 @@ export const ShellTool = Tool.define(
                 },
                 ctx,
               )
+              if (!finish || result.metadata.exit !== 0) return result
+              const deliveries = yield* Effect.promise(finish)
+              const summary = deliveries.map((item) => item.path + " (" + item.bytes + " B)").join("\n")
+              return {
+                ...result,
+                metadata: { ...result.metadata, deliveries },
+                output: result.output + "\nVerified outputs: " + (summary || "none"),
+              }
             }),
         }
       })
