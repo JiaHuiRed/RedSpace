@@ -80,7 +80,7 @@ const MIME_EXTENSION: Record<string, string> = {
 const PICKER_ACCEPT = ACCEPTED_FILE_TYPES.filter((type) =>
   type.startsWith(".") ? !isArchiveFile({ name: `file${type}`, type: "" }) : !isArchiveFile({ name: "file", type }),
 ).join(",")
-const DOCUMENT_PICKER_ACCEPT = `${PICKER_ACCEPT},.markdown,.xlsx`
+const DOCUMENT_PICKER_ACCEPT = `${PICKER_ACCEPT},.markdown,.xlsx,.docx,.pptx`
 const MEDIA_PICKER_ACCEPT = [DOCUMENT_PICKER_ACCEPT, ...MEDIA_REFERENCE_EXTENSIONS].join(",")
 
 const encoder = new TextEncoder()
@@ -89,10 +89,12 @@ function validReference(mime: string, filename: string, path: string, original =
     encoder.encode(filename).length > DOCUMENT_REFERENCE_NAME_BYTES) return false
   if (mime === DOCUMENT_REFERENCE_MIME) {
     const kind = documentReferenceKind(filename)
-    return !!kind && kind === documentReferenceKind(path)
+    if (!kind || kind !== documentReferenceKind(path)) return false
+    if (!original) return true
+  } else {
+    if (mime === CODEX_VIDEO_REFERENCE_MIME && !isCodexVideoFile(filename)) return false
+    if (!mediaReferenceKind(filename) || extName(filename) !== extName(path) || /[\0\\/]/.test(filename)) return false
   }
-  if (mime === CODEX_VIDEO_REFERENCE_MIME && !isCodexVideoFile(filename)) return false
-  if (!mediaReferenceKind(filename) || extName(filename) !== extName(path) || /[\0\\/]/.test(filename)) return false
   // encodeFilePath 会把反斜线变成分隔符；不接受相对路径、UNC、设备路径或目录跳转。
   const absolute = /^[a-z]:[\\/]/i.test(path) ? path.slice(2).replaceAll("\\", "/") : path
   if (!absolute.startsWith("/") || /[\0\\:]/.test(absolute)) return false
@@ -150,12 +152,12 @@ const text = {
   en: {
     attach: "Attach files",
     picker: "Images, text, and PDF",
-    documentPicker: "Images, text, PDF, and XLSX / Markdown references",
-    mediaPicker: "Images, text, PDF, and references to XLSX, Markdown, audio, or video files",
+    documentPicker: "Images, text, PDF, and DOCX / PPTX / XLSX / Markdown references",
+    mediaPicker: "Images, text, PDF, and references to DOCX, PPTX, XLSX, Markdown, audio, or video files",
     media: "Use a local desktop Chat or Code main session for audio and video.",
     codexModel: "Codex Cloud requires a Code session with an OpenAI GPT-6.3 Astra subscription. Switch to Local in Chat.",
     codexNotice: "Codex Cloud requires an OpenAI GPT-6.3 Astra subscription. The server asks for one-time confirmation before uploading the entire video to OpenAI.",
-    reference: "Use @ to reference a Markdown or XLSX file already in the workspace. Importing local files as references requires the local desktop server.",
+    reference: "Use @ to reference a Markdown, DOCX, PPTX or XLSX file already in the workspace. Importing local files as references requires the local desktop server.",
     referenceBadge: "Reference",
     remove: "Remove",
     preview: "Preview",
@@ -172,12 +174,12 @@ const text = {
   zh: {
     attach: "添加附件",
     picker: "图片、文本或 PDF",
-    documentPicker: "图片、文本、PDF 或 XLSX / Markdown 引用",
-    mediaPicker: "图片、文本、PDF，或引用 XLSX、Markdown、音频和视频",
+    documentPicker: "图片、文本、PDF 或 DOCX / PPTX / XLSX / Markdown 引用",
+    mediaPicker: "图片、文本、PDF，或引用 DOCX、PPTX、XLSX、Markdown、音频和视频",
     media: "音视频引用仅支持桌面端的本地日常或 Code 主会话。",
     codexModel: "Codex 云端仅限使用 OpenAI GPT-6.3 Astra 订阅的 Code 主会话。日常聊天请用本地通道。",
     codexNotice: "Codex 云端需要 OpenAI GPT-6.3 Astra 订阅。服务端会另行请求单次确认，确认后将整片上传至 OpenAI。",
-    reference: "请用 @ 引用工作区里已有的 Markdown 或 XLSX。直接添加本机文件需要桌面本地服务。",
+    reference: "请用 @ 引用工作区里已有的 Markdown、DOCX、PPTX 或 XLSX。直接添加本机文件需要桌面本地服务。",
     referenceBadge: "引用",
     remove: "移除",
     preview: "预览",
@@ -257,7 +259,7 @@ export function readComposerFiles(value: unknown, directory: string): ComposerFi
     if (source === "workspace" || source === "selected") {
       if (size !== 0 || (mime !== "text/plain" && !reference) || typeof path !== "string") continue
       if (source === "workspace" && !workspacePathInside(path, directory)) continue
-      if (source === "selected" && !isMediaReferenceMime(mime)) continue
+      if (source === "selected" && !isMediaReferenceMime(mime) && !(mime === DOCUMENT_REFERENCE_MIME && documentReferenceKind(filename) === "pdf")) continue
       if (bytes + size > MAX_PROMPT_ATTACHMENT_BYTES) continue
       ids.add(id)
       bytes += size
@@ -396,7 +398,8 @@ export function createComposerFiles(options: ComposerFilesOptions) {
   }
 
   async function attach(file: File, forGeneration: number): Promise<FailureReason | undefined> {
-    const document = documentReferenceKind(file.name.trim())
+    const kind = documentReferenceKind(file.name.trim())
+    const document = kind === "pdf" && (!localDocuments() || file.size <= CORE_INLINE_BYTES) ? undefined : kind
     if (document && !localDocuments()) return "reference"
     if (!document && isArchiveFile(file)) return "unsupported"
     const media = mediaReferenceKind(file.name)
@@ -406,13 +409,14 @@ export function createComposerFiles(options: ComposerFilesOptions) {
     if (!media && !ambiguousTS && /^(audio|video)\//i.test(file.type)) return "unsupported"
     const reference = document ? DOCUMENT_REFERENCE_MIME : media ? MEDIA_REFERENCE_MIME : undefined
     let selected: string | undefined
-    if (media) {
+    if (media || document === "pdf") {
       try {
         selected = options.pathForSelectedFile?.(file)
       } catch {
         return "read"
       }
     }
+    if (document === "pdf" && !selected) return "inline"
     const size = selected ? 0 : file.size
     if (!reserve(size)) return "size"
 
@@ -441,8 +445,8 @@ export function createComposerFiles(options: ComposerFilesOptions) {
         if (reference && !validReference(mime, filename, `${options.directory}/.attachments/${disk}`)) return "read"
         const data = new Uint8Array(await file.arrayBuffer())
         if (forGeneration !== generation) return
-        // XLSX is an OOXML ZIP container. Preserve it verbatim; no unzip or parse at attachment time.
-        if (document === "xlsx" && !(data[0] === 0x50 && data[1] === 0x4b && data[2] === 3 && data[3] === 4)) return "unsupported"
+        // Keep OOXML intact. Extraction belongs to the on-demand reader.
+        if (document && document !== "markdown" && !(data[0] === 0x50 && data[1] === 0x4b && data[2] === 3 && data[3] === 4)) return "unsupported"
         const path = await writeAttachment(options.directory, disk, data)
         if (forGeneration !== generation) return
         // 宿主返回的路径也必须落回本会话 .attachments，避免把记录指到别处。
@@ -703,7 +707,9 @@ export function ComposerFilesButton(props: { files: ReturnType<typeof createComp
   )
 }
 
-export function ComposerFileTray(props: { files: ReturnType<typeof createComposerFiles> }) {
+export function ComposerFileTray(props: { files: ReturnType<typeof createComposerFiles>; onRange?: (text: string) => void }) {
+  const [range, setRange] = createSignal<ComposerFile>()
+  const zh = guiV2Locale === "zh"
   const [expanded, setExpanded] = createSignal(false)
   const shown = () => props.files.files().filter((file, i) => i < 2 || isCodexVideoFile(file.filename))
   const more = () => props.files.files().length - shown().length
@@ -731,6 +737,12 @@ export function ComposerFileTray(props: { files: ReturnType<typeof createCompose
                 <span class="composer-files-name" data-v2-tooltip={file.source === "workspace" ? file.path : file.filename}>{file.filename}</span>
                 <Show when={file.mime === DOCUMENT_REFERENCE_MIME}>
                   <span class="composer-files-reference" data-slot="document-reference">{text.referenceBadge}</span>
+                </Show>
+                <Show when={props.onRange && (isMediaReferenceMime(file.mime) || (file.mime === DOCUMENT_REFERENCE_MIME && /\.pdf$/i.test(file.filename)))}>
+                  <button type="button" class="gui-v2-button" aria-expanded={range() === file}
+                    onClick={() => setRange(range() === file ? undefined : file)}>
+                    {file.mime === DOCUMENT_REFERENCE_MIME ? (zh ? "选页" : "Pages") : (zh ? "片段" : "Clip")}
+                  </button>
                 </Show>
                 <Show when={isMediaReferenceMime(file.mime)}>
                   <span class="composer-files-reference" data-slot="media-reference">
@@ -775,6 +787,31 @@ export function ComposerFileTray(props: { files: ReturnType<typeof createCompose
             {expanded() ? t("compose.hide") : t("compose.moreFiles", { count: more() })}
           </button>
         </Show>
+      </Show>
+      <Show when={props.files.files().find((item) => item === range())} keyed>
+        {(file) => {
+          const pdf = file.mime === DOCUMENT_REFERENCE_MIME
+          const start = pdf ? 1 : 0
+          const limit = pdf ? 10 : mediaReferenceKind(file.filename) === "audio" ? 60 : 30
+          const unit = pdf ? (zh ? "页" : "pages") : (zh ? "秒" : "seconds")
+          const [from, setFrom] = createSignal(start)
+          const [to, setTo] = createSignal(limit)
+          const valid = () => Number.isInteger(from()) && Number.isInteger(to()) && from() >= start &&
+            to() - from() >= (pdf ? 0 : 1) && to() - from() <= limit - start
+          return (
+            <div class="composer-read-range" onKeyDown={(event) => event.stopPropagation()}>
+              <span>{file.filename} · {unit}</span>
+              <input aria-label={zh ? "从" : "From"} type="number" min={start} value={from()} onInput={(e) => setFrom(e.currentTarget.valueAsNumber)} />
+              –
+              <input aria-label={zh ? "到" : "To"} type="number" min={start} value={to()} onInput={(e) => setTo(e.currentTarget.valueAsNumber)} />
+              <button type="button" class="gui-v2-button" disabled={!valid()} onClick={() => {
+                props.onRange?.(file.filename + " · " + from() + "–" + to() + " " + unit)
+                setRange(undefined)
+              }}>{zh ? "填入草稿" : "Add to draft"}</button>
+              <span>{zh ? "每次最多 " : "Limit "}{limit} {unit}</span>
+            </div>
+          )
+        }}
       </Show>
       <Show when={props.files.hasCodexVideo() && props.files.codexVideo()}>
         <p class="composer-video-notice" role="status" data-slot="codex-video-notice">

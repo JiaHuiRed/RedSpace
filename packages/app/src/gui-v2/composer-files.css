@@ -208,3 +208,19 @@
   margin: 0;
   color: var(--v2-text-text-base);
 }
+
+.composer-read-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.composer-read-range input {
+  width: 8ch;
+  padding: 3px 4px;
+  background: var(--v2-surface-panel);
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-control);
+}

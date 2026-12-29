@@ -407,7 +407,7 @@ function AttachmentReference(props: {
 }) {
   const label = () => props.screen?.label || props.file.filename?.trim() || t("reader.file")
   const mime = () => props.file.mime === DOCUMENT_REFERENCE_MIME
-    ? documentReferenceKind(props.file.filename ?? "") === "xlsx" ? "XLSX" : "Markdown"
+    ? documentReferenceKind(props.file.filename ?? "") === "markdown" ? "Markdown" : label().split(".").at(-1)?.toUpperCase()
     : isMediaReferenceMime(props.file.mime)
       ? isCodexVideoFile(label())
         ? `${t("reader.video")} · ${t(props.file.mime === CODEX_VIDEO_REFERENCE_MIME ? "reader.videoCodex" : "reader.videoLocal")}`

@@ -3311,7 +3311,7 @@ export function SessionReader(props: SessionReaderProps) {
             </div>
           </Show>
           <Show when={attachments.files().length || attachments.busy() || attachments.submitError() || attachments.error() || attachments.warning()}>
-            <ComposerFileTray files={attachments} />
+            <ComposerFileTray files={attachments} onRange={quoteToDraft} />
           </Show>
           <div class="session-reader-next-step-anchor">
           <textarea

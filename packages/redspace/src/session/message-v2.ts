@@ -82,7 +82,9 @@ function documentReferenceText(part: FilePart) {
     if (url.protocol !== "file:" || url.search || url.hash) return
     const path = fileURLToPath(url)
     if (Buffer.byteLength(path) > DOCUMENT_REFERENCE_PATH_BYTES || documentReferenceKind(path) !== kind) return
-    const hint = kind === "xlsx" ? "Use the available spreadsheet tool (for example MarkItDown) if needed." : "Use Read if needed."
+    const hint = kind === "xlsx" ? "Use the available spreadsheet tool (for example MarkItDown) if needed."
+      : kind === "docx" || kind === "pptx" ? "Office document. Text extraction depends on the available document tools."
+      : kind === "pdf" ? "Read accepts pages, up to 10 at once." : "Use Read if needed."
     return `[Document reference: ${JSON.stringify({ name, path })}. ${hint}]`
   } catch {
     // A malformed imported history part must not prevent the whole session from opening.
