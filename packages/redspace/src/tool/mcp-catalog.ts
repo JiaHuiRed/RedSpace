@@ -1,6 +1,24 @@
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import type { MessageV2 } from "@/session/message-v2"
 
+// Alternative vocabulary is used at lookup time only. It never changes tool IDs or placement.
+const subjects: [RegExp, RegExp][] = [
+  [/提醒|闹钟|周报|remind/i, /^reminder$/],
+  [/回忆|原话|聊天记录|上次|历史对话/, /^session_query$/],
+  [/日记|偏好|记忆|档案/, /^companion_(memory|profile)$/],
+  [/巡视|查岗|工作区进度/, /^workspace_visit$/],
+  [/卡顿|电脑|进程|性能|内存|cpu|磁盘|诊断/i, /^(env|computer_sample)$/],
+  [/文件整理|查找文件|重名|重复文件|清理目录/, /^(glob|file_inventory|grep)$|fff/],
+  [/公告|联网|网页|核实|检索网站/, /web_?(fetch|search)|webqa/],
+  [/文档|表格|工作簿|幻灯|演示|述职|讲稿|财务|对账|核账|投影|批注|办公|pptx?|docx?|xlsx?|excel|word|powerpoint|pdf/i, /markitdown|office|spreadsheet|xlsx|pptx|docx|^read$|^skill$/],
+  [/录屏|录音|视频|音频|片段/, /^read$|media/],
+  [/配图|图片|改图|画图/, /^image$/],
+]
+
+export function taskMatch(query: string, id: string) {
+  return subjects.some(([topic, candidate]) => topic.test(query) && candidate.test(id.toLowerCase()))
+}
+
 // Request-local. No client, cached permission or dispatch handle survives a request.
 type Placement = "resident" | "auto" | "deferred" | "webqa" | "pipe" | "pty"
 type Entry = { id: string; fields: string; description: string; bytes: number; placement: Placement }
@@ -166,7 +184,7 @@ export class McpCatalog {
         const scores = words.map((w) =>
           key === w ? 16 : key.includes(w) ? 5 : fields.includes(w) ? 3 : description.includes(w) ? 1 : 0,
         )
-        if (scores.includes(0)) return []
+        if (scores.includes(0)) return taskMatch(query, e.id) ? [{ ...e, score: 1 }] : []
         return [{ ...e, score: scores.reduce<number>((a, b) => a + b, 0) }]
       })
       .sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1))
