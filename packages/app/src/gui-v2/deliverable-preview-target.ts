@@ -36,6 +36,30 @@ export function previewTargetFromLink(directory: string, href: string) {
   }
 }
 
+// Only convert local file URLs to the same relative links the reader already understands.
+// Markdown never selects a different root. Examples in code remain literal.
+export function workspaceFileLinks(directory: string, text: string) {
+  if (!directory || !/file:\/\/\//i.test(text)) return text
+  let fence: string | undefined
+  return text.split("\n").map((line) => {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
+    if (marker) {
+      if (!fence) fence = marker
+      else if (marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = undefined
+      return line
+    }
+    if (fence || /^(?: {4}|\t)/.test(line) || line.includes("`")) return line
+    return line.replace(/(\[[^\]\n]*\]\()file:\/\/\/(?!\/)([^()?#\r\n]{1,1500})\)/gi, (link, start, raw: string) => {
+      const windows = isWindowsRoot(directory)
+      if (windows && !/^[a-z]:\//i.test(raw)) return link
+      const target = messageFileTarget(directory, windows ? raw : "/" + raw)
+      if (target?.kind !== "file" && target?.kind !== "open") return link
+      if (!/\.(?:png|jpe?g|webp|pdf|docx?|xlsx?|pptx?)$/i.test(target.path)) return link
+      return start + target.path.split("/").map(encodeURIComponent).join("/") + ")"
+    })
+  }).join("\n")
+}
+
 const systemDocument = /\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|epub|mp[34]|m4[av]|wav|ogg|flac|aac|opus|mov|avi|mkv|webm|wmv|zip|7z|rar|tar|gz)$/i
 
 // Click-only fallback after the reader's preview handler. Never pass arbitrary

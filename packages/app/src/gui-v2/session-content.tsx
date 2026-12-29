@@ -30,7 +30,7 @@ import { WorkspaceInspector } from "./workspace-split"
 import { computerDetail, computerFrame, previousComputerPart, screenLabels } from "./computer-record"
 import { childSessionID } from "./child-session-id"
 import { toolHtmlPreviewTargets } from "./html-preview-path"
-import { messageFileTarget } from "./deliverable-preview-target"
+import { messageFileTarget, workspaceFileLinks } from "./deliverable-preview-target"
 import { deliverableAbsolutePath } from "./turn-deliverables-panel"
 import { setPartExpanded, type SessionViewState } from "./session-view"
 import { guiV2Locale, t, type GuiV2Locale } from "./strings"
@@ -284,7 +284,8 @@ function MarkdownText(props: { text: string; cacheKey: string; streaming: boolea
       data-markdown=""
       onClick={previewable}
     >
-      <Markdown text={props.text} cacheKey={props.cacheKey} streaming={props.streaming} />
+      <Markdown text={props.directory ? workspaceFileLinks(props.directory, props.text) : props.text}
+        cacheKey={props.cacheKey} streaming={props.streaming} />
       <Show when={preview.run} keyed>
         {(file) => (
           <SessionConfirm
