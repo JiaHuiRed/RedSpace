@@ -68,7 +68,7 @@ export const OfficeTool = Tool.define("office", Effect.succeed({
       const info = await stat(output)
       return { path: output, change: "created", bytes: info.size, modified: info.mtimeMs, version: saved.version }
     })
-    const summary = { ...receipt, source: input, sourceVersion: doc.version, page: args.page, sheet: args.sheet,
+    const summary = { ...receipt, request: args.output, source: input, sourceVersion: doc.version, page: args.page, sheet: args.sheet,
       changed: changes.map((change) => change.location) }
     return { title: path.basename(output), metadata: { deliveries: [summary] }, output: JSON.stringify(summary) }
   }).pipe(Effect.orDie),

@@ -1,12 +1,15 @@
-import { lstat, realpath } from "node:fs/promises"
+import { createHash } from "node:crypto"
+import { lstat, readFile, realpath } from "node:fs/promises"
 import path from "node:path"
 import type { Parameters } from "./prompt"
 
 export type Receipt = {
   path: string
+  request: string
   change: "created" | "updated"
   bytes: number
   modified: number
+  version?: string
   pages?: { number: number; path: string }[]
   attachment?: boolean
 }
@@ -14,6 +17,7 @@ export type Receipt = {
 export function resolve(cwd: string, outputs: Parameters["deliver"]) {
   return outputs?.map((entry) => ({
     path: path.resolve(cwd, entry.file),
+    request: entry.file,
     attachment: entry.attachment,
     pages: entry.pages?.map((file) => path.resolve(cwd, file)) ?? [],
   })) ?? []
@@ -52,11 +56,17 @@ export async function watch(outputs: Outputs) {
       const current = after.get(entry.path)!
       const pages = entry.pages.flatMap((file, index) =>
         changed.has(file) && /\.(?:png|jpe?g|webp)$/i.test(file) ? [{ number: index + 1, path: file }] : [])
+      // Hash only declared Office outputs that the editor can subsequently inspect.
+      const version = /\.(?:pptx|docx|xlsx)$/i.test(entry.path) && current.size <= 64 * 1024 * 1024
+        ? await readFile(entry.path).then((bytes) => createHash("sha256").update(bytes).digest("hex"), () => undefined)
+        : undefined
       receipts.push({
         path: entry.path,
+        request: entry.request,
         change: before.get(entry.path) ? "updated" : "created",
         bytes: current.size,
         modified: current.mtimeMs,
+        ...(version && { version }),
         ...(entry.attachment && { attachment: true }),
         ...(pages.length && { pages }),
       })

@@ -134,10 +134,15 @@ export function TurnDeliverablesPanel(props: {
     entry.delivery?.external ? entry.path : deliverableAbsolutePath(props.directory, entry.path)
 
   function card(entry: TurnDeliverable) {
+    const receipt = entry.delivery
     const [index, setIndex] = createSignal(0)
     const pages = entry.delivery?.pages ?? []
     const selected = () => pages[index()]
-    const label = () => selected() ? (zh ? `第 ${selected()!.number} 页` : `Page ${selected()!.number}`) : ""
+    const page = () => selected()?.number ?? receipt?.page
+    const label = () => page() ? (zh ? `第 ${page()} 页` : `Page ${page()}`) : receipt?.sheet ?? ""
+    const copy = receipt?.version && receipt.version === receipt.sourceVersion
+    const change = () => copy ? (zh ? "原样副本" : "Exact copy")
+      : [label(), receipt?.changed?.join(", ")].filter(Boolean).join(" · ")
     const file = absolute(entry)
     async function locate() {
       try {
@@ -159,6 +164,16 @@ export function TurnDeliverablesPanel(props: {
           <span class="gui-v2-turn-deliverable-path" dir="auto">{directoryOf(file.replaceAll("\\", "/"))}</span>
           <span class="gui-v2-turn-deliverable-action">{action(entry)}</span>
         </button>
+        <Show when={receipt?.version}>
+          <details class="gui-v2-output-version">
+            <summary>{zh ? "交付版本" : "Delivered version"} {receipt!.version!.slice(0, 10)}{change() && " · " + change()}</summary>
+            <div>{new Date(receipt!.modified).toLocaleString()}</div>
+            <Show when={receipt?.source}>
+              <div>{zh ? "来自 " : "From "}{receipt!.source} · {receipt!.sourceVersion?.slice(0, 10)}</div>
+            </Show>
+            <div>{zh ? "打开时显示磁盘上的当前文件。" : "Opening shows the current file on disk."}</div>
+          </details>
+        </Show>
         <Show when={props.client && props.onViewFile && selected()} keyed>
           {(page) => <VisualDeliveries client={props.client!} directory={props.directory} turn={entry.partID}
             images={[{ path: page.path, label: label() }]} open={props.onViewFile!} />}
@@ -175,8 +190,8 @@ export function TurnDeliverablesPanel(props: {
             <button type="button" onClick={() => void locate()}>{zh ? "所在位置" : "Show in folder"}</button>
           </Show>
           <Show when={props.onQuote}>
-            <button type="button" onClick={() => props.onQuote?.([file, label()].filter(Boolean).join(" · "))}>
-              {selected() ? (zh ? "引用此页" : "Quote page") : (zh ? "引用文件" : "Quote file")}
+            <button type="button" onClick={() => props.onQuote?.([file, label(), receipt?.version && "SHA-256 " + receipt.version].filter(Boolean).join(" · "))}>
+              {page() ? (zh ? "引用此页" : "Quote page") : (zh ? "引用文件" : "Quote file")}
             </button>
           </Show>
           <button type="button" data-action="deliverable-source" onClick={() => props.onSource(entry)}>{turnDeliverablesT("source")}</button>

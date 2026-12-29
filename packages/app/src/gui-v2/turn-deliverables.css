@@ -294,6 +294,15 @@
   background: transparent;
 }
 
+.gui-v2-output-version {
+  margin: 0 10px 6px;
+  color: var(--v2-text-text-weak);
+  font-size: var(--v2-type-ui);
+  overflow-wrap: anywhere;
+}
+.gui-v2-output-version summary {
+  cursor: pointer;
+}
 .gui-v2-office-output .gui-v2-visual-deliveries {
   grid-template-columns: minmax(0, 1fr);
   margin: 0 10px;

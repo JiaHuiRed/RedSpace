@@ -62,9 +62,9 @@ export function DailyFiles(props: {
                       images={[{ path: preview!, label: name }]} open={(path) => inspector?.file?.(props.directory, path)} />
                   </Show>
                   <a href={`#chat/${encodeURIComponent(props.owner)}/${encodeURIComponent(session)}`} title={file}>
-                    {new Date(date).toLocaleDateString()} · {name}
+                    {new Date(date).toLocaleDateString()} · {name}{entry.delivery?.version && " · " + entry.delivery.version.slice(0, 8)}
                   </a>
-                  <button type="button" class="gui-v2-button" onClick={() => props.quote(file)}>{zh ? "引用" : "Quote"}</button>
+                  <button type="button" class="gui-v2-button" onClick={() => props.quote(entry.delivery?.version ? file + " · SHA-256 " + entry.delivery.version : file)}>{zh ? "引用" : "Quote"}</button>
                 </article>
               )
             }}

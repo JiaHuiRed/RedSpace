@@ -127,6 +127,7 @@ import { DailyGreeting } from "./daily-controls"
 import { sessionStarters } from "./session-starters"
 import { deferSuggestion } from "@redcode-ai/core/composer-suggestion-policy"
 import { acceptHint, createComposerNextStep, failureSuggestion, suggestionMode } from "./composer-next-step"
+import { OfficeProgress } from "./office-progress"
 import { SessionRecovery } from "./session-recovery"
 import "./session-reader.css"
 
@@ -3152,7 +3153,11 @@ export function SessionReader(props: SessionReaderProps) {
           stopTarget={primaryStop() ? stopTarget() : undefined}
         />
       </Show>
-      <Show when={!props.compact && liveSessionID && !latestSession()?.parentID && !archived() && !running() && feed.status === "ready"}>
+      <Show when={props.mode === "chat" && liveSessionID && !latestSession()?.parentID && !archived() && !running() &&
+        !sending() && !feed.newer && !feed.preview && feed.status === "ready"}>
+        <OfficeProgress turn={turns().at(-1)} parts={(id) => feedParts().get(id) ?? []} jump={jumpToRow} quote={quoteToDraft} />
+      </Show>
+      <Show when={props.mode === "code" && !props.compact && liveSessionID && !latestSession()?.parentID && !archived() && !running() && feed.status === "ready"}>
         <SessionRecovery client={props.client} directory={props.directory} sessionID={liveSessionID!} onJump={jumpToRow} />
       </Show>
       <div class="session-reader-compose-shell">

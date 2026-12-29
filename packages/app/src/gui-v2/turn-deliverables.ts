@@ -8,7 +8,17 @@ export type Delivery = {
   bytes: number
   modified: number
   attachment: boolean
+  version?: string
+  source?: string
+  sourceVersion?: string
+  page?: number
+  sheet?: string
+  changed?: string[]
   pages: { number: number; path: string }[]
+}
+
+function version(value: unknown) {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value) ? value : undefined
 }
 
 export const officeDocument = /\.(?:docx|pptx|xlsx)$/i
@@ -98,6 +108,14 @@ export function collectTurnDeliverables(input: {
           put(output.path, output.change === "created" ? "created" : "updated", part, {
             external: !workspaceRelativePath(output.path, input.directory),
             bytes: output.bytes, modified: output.modified, attachment: output.attachment === true, pages,
+            version: version(output.version),
+            ...(part.tool === "office" && {
+              source: typeof output.source === "string" ? output.source : undefined,
+              sourceVersion: version(output.sourceVersion),
+              page: Number.isInteger(output.page) && output.page > 0 ? output.page : undefined,
+              sheet: typeof output.sheet === "string" ? output.sheet : undefined,
+              changed: Array.isArray(output.changed) ? output.changed.filter((loc: unknown) => typeof loc === "string") : undefined,
+            }),
           })
         }
       }
