@@ -8,17 +8,35 @@ const voice = '[data-slot="voice"]'
 const mic = '[data-action="voice"]'
 const profile = { id: "voice-fixture", name: "Maple", soulID: "maple", directory: fixture.directory }
 type Prompt = { messageID: string; parts: { type: string; id: string; text: string }[] }
+const fast = { providerID: "openai", id: "gpt-6.3-astra-fast" }
+const audio = Buffer.alloc(32044)
+audio.write("RIFF")
+audio.writeUInt32LE(audio.length - 8, 4)
+audio.write("WAVEfmt ", 8)
+audio.writeUInt32LE(16, 16)
+audio.writeUInt16LE(1, 20)
+audio.writeUInt16LE(1, 22)
+audio.writeUInt32LE(16000, 24)
+audio.writeUInt32LE(32000, 28)
+audio.writeUInt16LE(2, 32)
+audio.writeUInt16LE(16, 34)
+audio.write("data", 36)
+audio.writeUInt32LE(audio.length - 44, 40)
+const wav = `data:audio/wav;base64,${audio.toString("base64")}`
 
-async function open(page: Page, mode: "chat" | "code") {
+async function open(page: Page, mode: "chat" | "code", original?: "new" | "existing" | "dock") {
   const session = {
     ...fixture.sessions[0]!,
     mode,
+    ...(original && { model: fast }),
+    ...(original === "dock" && { time: { created: Date.now(), updated: Date.now() } }),
     ...(mode === "chat" ? { companionID: profile.id, soul: profile.soulID } : {}),
   }
-  await page.setViewportSize({ width: mode === "chat" ? 620 : 1366, height: 768 })
-  await page.emulateMedia({ colorScheme: mode === "chat" ? "dark" : "light" })
+  const dark = mode === "chat" && original !== "new"
+  await page.setViewportSize({ width: dark ? 620 : 1366, height: 768 })
+  await page.emulateMedia({ colorScheme: dark ? "dark" : "light" })
   await page.addInitScript(
-    ({ text, wallpaper }) => {
+    ({ text, wallpaper, wav }) => {
       if (wallpaper) {
         const svg =
           '<svg xmlns="http://www.w3.org/2000/svg" width="620" height="768"><rect width="620" height="768" fill="#32385c"/></svg>'
@@ -47,12 +65,13 @@ async function open(page: Page, mode: "chat" | "code") {
       Object.assign(window, {
         voiceLog: log,
         voice: {
-          record: (id: string, target: string, phase: (p: string) => void) =>
+          record: (id: string, target: string, phase: (p: string) => void, audio?: (wav: string) => void) =>
             new Promise((resolve) => {
               log.push("record:" + target)
               phase("recording")
               finish = () => {
                 phase("processing")
+                audio?.(wav)
                 resolve({ text })
               }
             }),
@@ -76,16 +95,32 @@ async function open(page: Page, mode: "chat" | "code") {
         },
       })
     },
-    { text: heard, wallpaper: mode === "chat" },
+    { text: heard, wallpaper: dark, wav },
   )
   await mockRedCodeServer(page, {
     ...fixture,
+    ...(original && {
+      provider: {
+        all: [{ id: "openai", name: "OpenAI", models: { [fast.id]: {
+          ...fast, name: "GPT-6.3 Astra Fast", api: { id: "gpt-6.3-astra", npm: "@ai-sdk/openai" },
+          options: { redspaceVoiceRoute: "voice-fast-route" },
+          capabilities: { input: { audio: true, image: true } },
+        } } }],
+        default: { openai: fast.id },
+      },
+    }),
     sessions: [session, fixture.sessions[1]!],
-    pageMessages: () => ({ items: [] }),
+    pageMessages: (id) => ({ items: original === "dock" && id === sessionID ? [{
+      info: { id: "msg_voice", sessionID, role: "user", time: { created: Date.now() }, model: { providerID: fast.providerID, modelID: fast.id } },
+      parts: [{ type: "file", sessionID, messageID: "msg_voice", id: "prt_voice", mime: "audio/wav",
+        filename: "voice.wav", metadata: { voice: "previous" }, url: wav }],
+    }] : [] }),
   })
   await page.route(
     (url) => url.pathname === "/companion",
-    (route) => route.fulfill({ json: [profile] }),
+    (route) => route.fulfill({ json: original === "dock"
+      ? [{ id: "qiuqiu", name: "秋秋", directory: "C:/RedCode/companions/qiuqiu" }, profile]
+      : [profile] }),
   )
   await page.route("**/verify-v2-host.html*", (route) =>
     route.fulfill({
@@ -94,40 +129,132 @@ async function open(page: Page, mode: "chat" | "code") {
     }),
   )
   const prompts: Prompt[] = []
+  const headers: Record<string, string>[] = []
+  const creates: unknown[] = []
+  if (original === "new") {
+    await page.route((url) => url.pathname === "/session", (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      creates.push(route.request().postDataJSON())
+      return route.fulfill({ json: session })
+    })
+  }
   let allow = false
   let checks = 0
   await page.route(
     (url) => url.pathname === `/session/${sessionID}/prompt_async`,
     (route) => {
       prompts.push(route.request().postDataJSON())
+      headers.push(route.request().headers())
       return route.fulfill({ status: 204 })
     },
   )
   await page.route(
     (url) => url.pathname.startsWith(`/session/${sessionID}/message/`),
     (route) => {
-      const prompt = prompts[0]!
+      const prompt = prompts.find((item) => route.request().url().includes(item.messageID))
       checks++
       if (!prompt || !allow) return route.fulfill({ status: 404, json: {} })
       return route.fulfill({
         json: {
           info: { id: prompt.messageID, sessionID, role: "user" },
-          parts: prompt.parts.map((part) => ({ ...part, sessionID, messageID: prompt.messageID })),
+          parts: prompt.parts.map((part) => ({
+            ...part, sessionID, messageID: prompt.messageID,
+            ...("mime" in part && part.mime === "audio/wav" && { metadata: { voice: "voice-fixture" } }),
+          })),
         },
       })
     },
   )
   const owner = mode === "code" ? fixture.project.id : profile.id
-  await page.goto(`/verify-v2-host.html?local-media#${mode}/${owner}/${sessionID}`)
-  await expect(page.locator(mic)).toBeEnabled({ timeout: 30_000 })
+  const hash = original === "dock" ? `code/${fixture.project.id}/${fixture.targetID}`
+    : `${mode}/${owner}/${original === "new" ? "new" : sessionID}`
+  await page.goto(`/verify-v2-host.html?local-media#${hash}`)
+  await expect(page.locator(mic).first()).toBeEnabled({ timeout: 30_000 })
   return {
     prompts,
+    headers,
+    creates,
     allow: () => {
       allow = true
     },
     checks: () => checks,
     log: () => page.evaluate(() => (window as unknown as { voiceLog: string[] }).voiceLog),
   }
+}
+
+test("switching side chat cancels a recording and keeps voice history with its recipient", async ({ page }, info) => {
+  const host = await open(page, "chat", "dock")
+  await page.locator('[data-action="daily-toggle"]').click()
+  const dock = page.locator("#daily-dock")
+  const pick = (id: string) => dock.locator(`[data-dock-companion-id="${id}"]`).click()
+  const player = dock.locator(".session-reader-row audio[data-slot=voice-player]")
+  await dock.locator(mic).click()
+  await expect(dock.locator(voice)).toHaveAttribute("data-phase", "recording")
+  await pick(profile.id)
+  await expect(player).toHaveCount(1)
+  await page.evaluate(() => (window as unknown as { lateTranscript(): void }).lateTranscript())
+  expect(await host.log()).toContain("cancel")
+  await expect(dock.locator(voice)).toHaveCount(0)
+  await expect(player).not.toHaveAttribute("src", /.+/)
+  await dock.locator('[data-action="voice-play"]').click()
+  await expect(player).toHaveJSProperty("paused", false)
+  await dock.locator(mic).click()
+  await dock.locator('[data-action="voice-finish"]').click()
+  await expect(dock.locator('[data-action="voice-send-audio"]')).toBeInViewport()
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("voice-dock.png") })
+  await pick("qiuqiu")
+  await expect(player).toHaveCount(0)
+  await pick(profile.id)
+  await expect(player).toHaveCount(1)
+  await expect(dock.locator(voice)).toHaveCount(0)
+  expect(host.prompts).toHaveLength(0)
+})
+
+for (const target of ["existing", "new"] as const) {
+  test(`original speech in ${target} Chat sends one WAV to the selected alias without consuming a typed draft`, async ({ page }, info) => {
+    const host = await open(page, "chat", target)
+    await expect(page.locator("main .gui-v2-model-name").first()).toHaveText("GPT-6.3 Astra Fast")
+    const draft = page.locator('[data-slot="draft"]')
+    await draft.fill("Keyboard draft")
+    await page.locator(mic).click()
+    await page.locator('[data-action="voice-finish"]').click()
+    await expect(page.locator(voice + " textarea")).toHaveValue(heard)
+    const send = page.locator('[data-action="voice-send-audio"]')
+    await expect(send).toBeInViewport()
+    await expect(page.locator(voice)).toContainText("GPT-6.3 Astra Fast")
+    await page.locator('[data-action="voice-play"]').click()
+    await expect(page.locator("audio[data-slot=voice-player]")).toHaveJSProperty("paused", false)
+    if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("original.png") })
+    expect(host.creates).toHaveLength(0)
+    expect(host.prompts).toHaveLength(0)
+    await send.evaluate((button: HTMLButtonElement) => { button.click(); button.click() })
+    await expect.poll(host.checks).toBeGreaterThan(0)
+    await expect(page.locator(voice)).toHaveAttribute("data-phase", "sending")
+    expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("data:audio")
+    expect(host.creates).toHaveLength(target === "new" ? 1 : 0)
+    if (target === "new") expect(host.creates[0]).toMatchObject({ companionID: profile.id, model: fast })
+    expect(host.headers).toEqual([expect.objectContaining({ "x-redspace-input": "desktop", "x-redspace-voice": "voice-fast-route" })])
+    expect(host.prompts).toHaveLength(1)
+    expect(host.prompts[0]).toMatchObject({
+      model: { providerID: fast.providerID, modelID: fast.id },
+      parts: [{ type: "file", id: expect.any(String), filename: "voice.wav", mime: "audio/wav", url: wav }],
+    })
+    host.allow()
+    if (target === "new") await page.waitForURL((url) => url.hash === `#chat/${profile.id}/${sessionID}`)
+    else await expect(page.locator(voice)).toHaveAttribute("data-phase", "waiting")
+    await expect(draft).toHaveValue("Keyboard draft")
+    expect(host.prompts).toHaveLength(1)
+    if (target === "existing") {
+      await page.locator('[data-action="voice-close"]').click()
+      await page.locator('[data-slot="attachment-picker"]').setInputFiles({
+        name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("next draft"),
+      })
+      await expect(page.locator('[data-slot="attachment"]')).toContainText("note.txt")
+      await page.locator('[data-action="send-message"]').click()
+      await expect.poll(() => host.prompts.length).toBe(2)
+      expect(host.headers[1]).not.toHaveProperty("x-redspace-voice")
+    }
+  })
 }
 
 for (const mode of ["code", "chat"] as const) {
@@ -168,6 +295,7 @@ for (const mode of ["code", "chat"] as const) {
     await expect(page.locator(voice)).toHaveAttribute("data-phase", "waiting")
     expect(host.prompts).toHaveLength(1)
     const prompt = host.prompts[0]!
+    expect(host.headers[0]).not.toHaveProperty("x-redspace-voice")
     expect(prompt.parts).toEqual([{ type: "text", text, id: expect.any(String) }])
     await expect(draft).toHaveValue("Keyboard draft")
     await expect(page.locator('[data-slot="attachment"]')).toContainText("private.txt")

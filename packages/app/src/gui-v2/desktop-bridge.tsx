@@ -15,7 +15,7 @@ export type VoicePhase = "recording" | "processing"
 export type VoiceResult = { text: string } | { error: "setup" | "busy" | "device" | "empty" | "model" | "cancelled" }
 export type VoiceBridge = {
   onSuspend?: (listener: () => void) => () => void
-  record: (id: string, sessionID: string, onPhase: (phase: VoicePhase) => void) => Promise<VoiceResult>
+  record: (id: string, sessionID: string, onPhase: (phase: VoicePhase) => void, onAudio?: (wav: string) => void) => Promise<VoiceResult>
   finish: (id: string) => void
   cancel: (id: string) => void
 }

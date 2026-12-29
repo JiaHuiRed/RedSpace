@@ -1,4 +1,5 @@
 import { createEffect, onCleanup, Show } from "solid-js"
+import type { Part } from "@redcode-ai/sdk/v2/client"
 import { createStore } from "solid-js/store"
 import type { VoiceBridge, VoicePhase, VoiceResult } from "./desktop-bridge"
 import { onIdentityChanged } from "./account-change"
@@ -34,6 +35,63 @@ const copy = {
 }
 type State = keyof typeof copy
 
+export function recordedVoice(part: Part, sessionID: string, messageID: string) {
+  if (part.type === "file" && part.sessionID === sessionID && part.messageID === messageID &&
+    part.metadata?.trust !== "untrusted" && typeof part.metadata?.voice === "string" && part.metadata.voice &&
+    part.mime === "audio/wav" && part.url.startsWith("data:audio/wav;base64,")) return part.url
+}
+
+// Only the desktop's inline 16 kHz mono PCM16 recordings use this player. Don't load audio for every history row.
+export function VoicePlayer(props: { wav: string }) {
+  const [state, set] = createStore({ playing: false, seconds: 0, failed: false })
+  let player!: HTMLAudioElement
+  const duration = () => {
+    const size = (props.wav.length - "data:audio/wav;base64,".length) * 0.75
+    const padding = props.wav.endsWith("==") ? 2 : props.wav.endsWith("=") ? 1 : 0
+    return Math.max(0, (size - padding - 44) / 32000)
+  }
+  const label = () => state.playing ? (zh ? "暂停原声" : "Pause audio") : (zh ? "播放原声" : "Play audio")
+  const seconds = () => state.playing ? Math.floor(state.seconds) : Math.ceil(duration())
+  const stop = () => player.pause()
+  onCleanup(() => {
+    if (player.hasAttribute("src")) {
+      stop()
+      player.removeAttribute("src")
+    }
+  })
+  async function play() {
+    if (!player.paused) return stop()
+    if (!player.hasAttribute("src")) player.src = props.wav
+    set("failed", false)
+    try {
+      await player.play()
+    } catch {
+      if (player.hasAttribute("src")) set("failed", true)
+    }
+  }
+  return (
+    <span class="voice-clip">
+      <audio
+        hidden
+        preload="none"
+        data-slot="voice-player"
+        ref={player}
+        onPlay={() => set("playing", true)}
+        onPause={() => set("playing", false)}
+        onTimeUpdate={() => set("seconds", player.currentTime)}
+      />
+      <button type="button" class="voice-clip-play" data-action="voice-play" aria-label={label()} onClick={play}>
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path d={state.playing ? "M3 2h4v12H3zM9 2h4v12H9z" : "M3 2a1 1 0 0 1 1.5-.87l10 6a1 1 0 0 1 0 1.74l-10 6A1 1 0 0 1 3 14z"} />
+        </svg>
+        <progress max={duration() || 1} value={state.seconds} aria-hidden="true" />
+        {`0:${String(seconds()).padStart(2, "0")}`}
+      </button>
+      <Show when={state.failed}><span role="status">{zh ? "播放失败" : "Playback failed"}</span></Show>
+    </span>
+  )
+}
+
 // Read only short prose from the completed assistant step. Never pass raw tool output to speech synthesis.
 export function spokenReply(text: string) {
   return text
@@ -48,6 +106,9 @@ export function spokenReply(text: string) {
     .slice(0, 220)
 }
 
+type Recipient = { name: string; route: string }
+export type VoiceRecording = { wav: string; route: string; consent: AbortSignal }
+
 export function createSessionVoice(input: {
   bridge: VoiceBridge
   enabled: () => boolean
@@ -55,17 +116,28 @@ export function createSessionVoice(input: {
   sessionID: string
   title: () => string
   insertDraft?: (text: string) => boolean
-  send: (text: string) => Promise<string>
+  audioModel?: () => Recipient | undefined
+  send: (text: string, audio?: VoiceRecording) => Promise<string | undefined>
   reply: (messageID: string) => string | undefined
 }) {
-  const [ui, set] = createStore({ phase: "idle" as State, draft: "", read: true, message: "" })
+  const [ui, set] = createStore({ phase: "idle" as State, draft: "", wav: "", read: true, message: "" })
   let token = ""
+  let recipient: Recipient | undefined
+  let consent: AbortController | undefined
   let utterance: SpeechSynthesisUtterance | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
+
+  function dropAudio() {
+    consent?.abort()
+    consent = undefined
+    recipient = undefined
+    set("wav", "")
+  }
 
   function close() {
     const id = token
     token = ""
+    dropAudio()
     if (id && ["starting", "recording", "processing"].includes(ui.phase)) input.bridge.cancel(id)
     clearTimeout(timer)
     if (utterance) {
@@ -78,6 +150,7 @@ export function createSessionVoice(input: {
   }
 
   const pause = () => {
+    dropAudio()
     if (["starting", "recording", "processing"].includes(ui.phase)) {
       close()
       set("phase", "cancelled")
@@ -106,21 +179,29 @@ export function createSessionVoice(input: {
   createEffect(() => {
     if (!input.enabled()) close()
   })
+  createEffect(() => {
+    if (input.audioModel?.() !== recipient) dropAudio()
+  })
 
   async function record() {
     if (!input.enabled() || input.blocked()) return
     close()
     const id = crypto.randomUUID()
     token = id
+    recipient = input.audioModel?.()
     set("phase", "starting")
     const progress = (phase: VoicePhase) => {
       if (id === token) set("phase", phase)
     }
+    const audio = (wav: string) => {
+      if (id === token && ui.phase === "processing" && recipient && recipient === input.audioModel?.()) set("wav", wav)
+    }
     const result: VoiceResult = await input.bridge
-      .record(id, input.sessionID, progress)
+      .record(id, input.sessionID, progress, recipient ? audio : undefined)
       .catch(() => ({ error: "device" as const }))
     if (id !== token) return
     if ("error" in result) {
+      if (result.error !== "empty" && result.error !== "model") dropAudio()
       set("phase", result.error)
       return
     }
@@ -134,16 +215,32 @@ export function createSessionVoice(input: {
     input.bridge.finish(token)
   }
 
-  async function confirm() {
-    const text = ui.draft.trim()
-    if (ui.phase !== "review" || !text || !input.enabled() || input.blocked()) return
-    if (input.insertDraft) {
+  async function confirm(original = false) {
+    if (!input.enabled() || input.blocked()) return
+    const text = original ? "" : ui.draft.trim()
+    let audio: VoiceRecording | undefined
+    if (original) {
+      if (!ui.wav || !recipient?.route || recipient !== input.audioModel?.()) return
+      consent = new AbortController()
+      audio = { wav: ui.wav, route: recipient.route, consent: consent.signal }
+    } else if (ui.phase !== "review" || !text) return
+    if (!original && input.insertDraft) {
       if (input.insertDraft(text)) close()
       return
     }
-    const id = token
+    // Sending the recording must not wait for Whisper or let its late result reopen the draft.
+    const recording = token
+    const id = crypto.randomUUID()
+    token = id
+    if (ui.phase === "processing") input.bridge.cancel(recording)
+    if (original) {
+      // Hide the preview, but keep watching the recipient until the reader hands off the WAV.
+      set("wav", "")
+      set("draft", "")
+    } else dropAudio()
+    const read = !input.insertDraft && ui.read
     // Chromium may populate its installed voices asynchronously on the first request.
-    if (ui.read) {
+    if (read) {
       try {
         window.speechSynthesis?.getVoices()
       } catch {
@@ -152,15 +249,18 @@ export function createSessionVoice(input: {
     }
     set("phase", "sending")
     try {
-      const sent = await input.send(text)
+      const sent = await input.send(text, audio)
       if (id !== token) return
+      if (!sent) return close()
       set("draft", "")
       set("message", sent)
-      if (!ui.read) return void set("phase", "delivered")
+      if (!read || !ui.read) return void set("phase", "delivered")
       timer = setTimeout(() => set("phase", "delivered"), 120_000)
       set("phase", "waiting")
     } catch {
       if (id === token) set("phase", "unknown")
+    } finally {
+      if (id === token) dropAudio()
     }
   }
 
@@ -193,7 +293,12 @@ export function createSessionVoice(input: {
   })
 
   const label = () => (ui.phase === "recording" ? (zh ? "结束录音" : "Finish recording") : copy.idle)
-  const active = () => ["starting", "processing", "review", "sending", "waiting"].includes(ui.phase)
+  const active = () => !!ui.wav || ["starting", "processing", "review", "sending", "waiting"].includes(ui.phase)
+  const status = () => {
+    if (ui.wav && ui.phase === "review") return zh ? "修改文字不会改变原声" : "Text edits don't change the recording"
+    if (ui.wav && (ui.phase === "empty" || ui.phase === "model")) return zh ? "未能转写，仍可发原声" : "No transcript. You can still send audio."
+    return copy[ui.phase]
+  }
   return {
     trigger: () => (
       <button
@@ -228,7 +333,7 @@ export function createSessionVoice(input: {
         <section data-slot="voice" data-phase={ui.phase} class="session-voice">
           <div class="session-voice-row">
             <strong title={input.title()}>{input.title()}</strong>
-            <span role="status">{copy[ui.phase]}</span>
+            <span role="status">{status()}</span>
             <Show when={ui.phase === "recording"}>
               <button type="button" class="gui-v2-button" data-action="voice-finish" onClick={finish}>
                 {label()}
@@ -238,6 +343,14 @@ export function createSessionVoice(input: {
               {ui.phase === "speaking" ? (zh ? "停止朗读" : "Stop reading") : zh ? "关闭" : "Close"}
             </button>
           </div>
+          <Show when={ui.wav} keyed>
+            {(wav) => (
+              <div class="session-voice-audio">
+                <VoicePlayer wav={wav} />
+                <span>{zh ? `原声发给 OpenAI · ${recipient?.name}，保留在会话中` : `Audio goes to OpenAI · ${recipient?.name} and stays in this chat`}</span>
+              </div>
+            )}
+          </Show>
           <Show when={ui.phase === "review" || !!ui.draft}>
             <textarea
               aria-label={zh ? "语音草稿" : "Voice draft"}
@@ -249,21 +362,36 @@ export function createSessionVoice(input: {
               onKeyDown={(e) => e.stopPropagation()}
             />
           </Show>
-          <Show when={ui.phase === "review"}>
+          <Show when={ui.phase === "review" || !!ui.wav}>
             <div class="session-voice-row">
               <Show when={!input.insertDraft}><label>
                 <input type="checkbox" checked={ui.read} onChange={(e) => set("read", e.currentTarget.checked)} />
                 {zh ? "本机朗读短回复" : "Read a short reply locally"}
               </label></Show>
-              <button
-                type="button"
-                class="gui-v2-button"
-                data-action="voice-send"
-                disabled={!ui.draft.trim() || input.blocked()}
-                onClick={() => void confirm()}
-              >
-                {input.insertDraft ? (zh ? "放入草稿" : "Add to draft") : (zh ? "只发送这句话" : "Send this text only")}
-              </button>
+              <div class="session-voice-actions">
+                <Show when={ui.phase === "review"}>
+                  <button
+                    type="button"
+                    class="gui-v2-button"
+                    data-action="voice-send"
+                    disabled={!ui.draft.trim() || input.blocked()}
+                    onClick={() => void confirm()}
+                  >
+                    {input.insertDraft ? (zh ? "放入草稿" : "Add to draft") : zh ? (ui.wav ? "只发文字" : "只发送这句话") : "Send text only"}
+                  </button>
+                </Show>
+                <Show when={ui.wav}>
+                  <button
+                    type="button"
+                    class="gui-v2-button"
+                    data-action="voice-send-audio"
+                    disabled={input.blocked()}
+                    onClick={() => void confirm(true)}
+                  >
+                    {zh ? "发原声" : "Send audio"}
+                  </button>
+                </Show>
+              </div>
             </div>
           </Show>
         </section>

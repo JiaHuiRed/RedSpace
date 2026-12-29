@@ -32,6 +32,8 @@ import { MCP } from "../../src/mcp"
 import { Permission } from "../../src/permission"
 import { Plugin } from "../../src/plugin"
 import { Provider as ProviderSvc } from "@/provider/provider"
+import { voiceRoute } from "@/provider/astra-media"
+import { advanceAuth } from "@/auth/revision"
 import { Env } from "../../src/env"
 import { Git } from "../../src/git"
 import { Image } from "../../src/image/image"
@@ -613,6 +615,78 @@ const boot = Effect.fn("test.boot")(function* (input?: { title?: string }) {
   const chat = yield* sessions.create(input ?? { title: "Pinned" })
   return { prompt, run, sessions, chat }
 })
+
+it.live("a voice-only companion turn keeps its file receipt and sends audio through the selected Astra alias", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const llm = yield* TestLLMServer
+    yield* Effect.gen(function* () {
+      const { profile } = yield* (yield* Companion.Service).initialize()
+      yield* ensureDir(path.join(profile.directory, ".git"))
+      const test = providerCfg(llm.url).provider.test
+      const alias = "gpt-6.3-astra-fast"
+      yield* writeConfig(profile.directory, {
+        provider: {
+          openai: {
+            npm: "@ai-sdk/openai", options: test.options,
+            models: {
+              [alias]: {
+                ...test.models["test-model"], id: "gpt-6.3-astra", attachment: true,
+                modalities: { input: ["text", "image", "audio"], output: ["text"] },
+              },
+            },
+          },
+          test,
+        },
+      })
+      yield* Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const prompt = yield* SessionPrompt.Service
+        const chat = yield* sessions.create({ title: "Spoken chat", mode: "chat", companionID: profile.id })
+        yield* Effect.addFinalizer(() => sessions.remove(chat.id).pipe(Effect.orDie))
+        const messageID = MessageID.ascending()
+        const url = "data:audio/wav;base64,UklGRg=="
+        const part = { id: PartID.ascending(), type: "file" as const, filename: "voice.wav", mime: "audio/wav", url }
+        const model = { providerID: ProviderID.openai, modelID: ModelID.make(alias) }
+        const provider = yield* ProviderSvc.Service
+        const selected = yield* provider.getModel(model.providerID, model.modelID)
+        const route = voiceRoute(selected)
+        expect(route).toBeTruthy()
+        yield* llm.text("Good evening.")
+        yield* prompt.prompt({
+          sessionID: chat.id, messageID, model, parts: [part],
+          [SessionPrompt.localInput]: true, [SessionPrompt.voiceInput]: route,
+        })
+        const receipt = yield* MessageV2.get({ sessionID: chat.id, messageID })
+        expect(receipt.parts).toMatchObject([{ ...part, metadata: { voice: expect.any(String) } }])
+        const first = (yield* llm.inputs)[0]!
+        expect(first.model).toBe("gpt-6.3-astra")
+        expect(first.input).toContainEqual({ role: "user", content: [{ type: "input_audio", audio_url: url }] })
+        expect(JSON.stringify(first)).not.toContain(route!)
+        yield* llm.text("You're welcome.")
+        yield* prompt.prompt({ sessionID: chat.id, model: ref, parts: [{ type: "text", text: "Thanks." }] })
+        const second = JSON.stringify((yield* llm.inputs)[1])
+        expect(second).not.toContain(url)
+        expect(second).toContain("audio unavailable")
+        const followUp = Effect.fnUntraced(function* () {
+          yield* llm.text("OK.")
+          yield* prompt.prompt({ sessionID: chat.id, model, parts: [{ type: "text", text: "One more question." }] })
+          return JSON.stringify((yield* llm.inputs).at(-1))
+        })
+        advanceAuth("openai", true)
+        expect(yield* followUp()).toContain(url)
+        advanceAuth("openai")
+        expect(voiceRoute(yield* provider.getModel(model.providerID, model.modelID))).not.toBe(route)
+        expect(yield* followUp()).not.toContain(url)
+        dropSession(chat.id)
+        expect(yield* followUp()).not.toContain(url)
+      }).pipe(provideInstance(profile.directory))
+    }).pipe(
+      Effect.provideService(Companion.directory, path.join(directory, "companions")),
+      Effect.provideService(Soul.directory, path.join(directory, "souls")),
+    )
+  }),
+)
 
 it.live("native Chat starts before setup and refreshes saved USER across model caches", () =>
   Effect.gen(function* () {

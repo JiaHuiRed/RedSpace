@@ -32,6 +32,8 @@ export type StoredSend = {
   messageID: string
   partID: string
   status: "pending" | "failed"
+  // A first voice message needs a receipt after navigation, never a recording in draft storage.
+  voice?: true
   files?: readonly ComposerFile[]
   comments?: ReviewComment[]
 }
@@ -111,6 +113,7 @@ export function readStoredSend(key: string, directory: string): StoredSend | und
       messageID: value.messageID,
       partID: value.partID,
       status: value.status,
+      ...(value.voice === true ? { voice: true } : {}),
       ...(value.comments ? { comments: readReviewComments(value.comments) } : {}),
       ...(value.files ? { files: readComposerFiles(value.files, directory) } : {}),
     }

@@ -6,11 +6,16 @@ import * as Log from "@redcode-ai/core/util/log"
 import { Effect } from "effect"
 import type { Companion } from "@/companion/companion"
 import { Server } from "@/server/server"
+import { advanceAuth } from "@/auth/revision"
+import type { Provider } from "@/provider/provider"
+import { MessageID, PartID } from "@/session/schema"
 import type { Session } from "@/session/session"
 import { seedCompanion } from "../fixture/companion"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, tmpdir } from "../fixture/fixture"
 import { it } from "../lib/effect"
+import { TestLLMServer } from "../lib/llm-server"
+import { testProviderConfig } from "../lib/test-provider"
 
 void Log.init({ print: false })
 
@@ -58,6 +63,57 @@ afterEach(async () => {
 })
 
 describe("companion HTTP session boundary", () => {
+  it.live("only the current desktop voice route can submit a recording to the companion", () =>
+    Effect.gen(function* () {
+      const { profile } = yield* existingCompanion()
+      const llm = yield* TestLLMServer
+      const fixture = testProviderConfig(llm.url).provider.test
+      const model = { providerID: "openai", modelID: "astra-fast" }
+      const config = { enabled_providers: ["openai"], provider: { openai: {
+        npm: "@ai-sdk/openai", options: fixture.options,
+        models: { [model.modelID]: {
+          ...fixture.models["test-model"], id: "gpt-6.3-astra", attachment: true,
+          modalities: { input: ["text", "image", "audio"], output: ["text"] },
+        } },
+      } } }
+      yield* Effect.promise(() => fs.writeFile(path.join(profile.directory, "redcode.json"), JSON.stringify(config), "utf8"))
+      const client = process.env.REDCODE_CLIENT
+      const electron = Object.getOwnPropertyDescriptor(process.versions, "electron")
+      yield* Effect.addFinalizer(() => Effect.sync(() => {
+        if (client === undefined) delete process.env.REDCODE_CLIENT
+        else process.env.REDCODE_CLIENT = client
+        if (electron) Object.defineProperty(process.versions, "electron", electron)
+        else Reflect.deleteProperty(process.versions, "electron")
+      }))
+      Object.defineProperty(process.versions, "electron", { configurable: true, value: "fixture" })
+      process.env.REDCODE_CLIENT = "desktop"
+      const catalog = yield* json<Provider.ConfigProvidersResult>(yield* request("/config/providers", profile.directory))
+      const route = catalog.providers.find((p) => p.id === "openai")?.models[model.modelID]?.options.redspaceVoiceRoute
+      if (typeof route !== "string") throw new Error("Missing voice route")
+      const chat = yield* json<Session.Info>(yield* request("/session", profile.directory, {
+        title: "Original audio", mode: "chat", companionID: profile.id,
+      }))
+      const url = "data:audio/wav;base64,UklGRg=="
+      const send = (tag: string) => Effect.promise(() => Promise.resolve(Server.Default().app.request(`/session/${chat.id}/prompt_async`, {
+        method: "POST",
+        headers: { "x-redcode-directory": profile.directory, "content-type": "application/json",
+          "x-redspace-input": "desktop", "x-redspace-voice": tag },
+        body: JSON.stringify({ messageID: MessageID.ascending(), model, parts: [
+          { id: PartID.ascending(), type: "file", mime: "audio/wav", filename: "voice.wav", url },
+          { type: "text", text: "", synthetic: true, ignored: true },
+        ] }),
+      })))
+      expect((yield* send("wrong")).status).toBe(400)
+      yield* llm.text("I heard you.")
+      expect((yield* send(route)).status).toBe(204)
+      yield* llm.wait(1).pipe(Effect.timeout("10 seconds"))
+      expect((yield* llm.inputs)[0]?.input).toContainEqual({ role: "user", content: [{ type: "input_audio", audio_url: url }] })
+      advanceAuth("openai")
+      expect((yield* send(route)).status).toBe(400)
+      expect(yield* llm.calls).toBe(1)
+    }).pipe(Effect.provide(TestLLMServer.layer)),
+  )
+
   it.live("rejects archive imports and omits the endpoint from the public API", () =>
     Effect.gen(function* () {
       const endpoint = "/companion/import"

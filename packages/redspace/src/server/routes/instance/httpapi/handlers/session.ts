@@ -7,6 +7,9 @@ import { Bus } from "@/bus"
 import { Command } from "@/command"
 import { Permission } from "@/permission"
 import { PermissionID } from "@/permission/schema"
+import { Provider } from "@/provider/provider"
+import { voiceRoute } from "@/provider/astra-media"
+import { isCompanionChat } from "@/session/companion"
 import { SessionShare } from "@/share/session"
 import { Session } from "@/session/session"
 import { SessionChanges } from "@/session/changes"
@@ -89,6 +92,7 @@ const tryParseJson = (text: string) =>
 export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", (handlers) =>
   Effect.gen(function* () {
     const session = yield* Session.Service
+    const providers = yield* Provider.Service
     const config = yield* Config.Service
     const shareSvc = yield* SessionShare.Service
     const promptSvc = yield* SessionPrompt.Service
@@ -731,9 +735,25 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload: typeof PromptPayload.Type
       request: HttpServerRequest.HttpServerRequest
     }) {
-      yield* requireSession(ctx.params.sessionID)
+      const current = yield* requireSession(ctx.params.sessionID)
       const local = noteLocalInput(ctx.request, ctx.params.sessionID, ctx.payload)
-      yield* promptSvc.prompt({ ...ctx.payload, sessionID: ctx.params.sessionID, [SessionPrompt.localInput]: local }).pipe(
+      const voice = ctx.request.headers["x-redspace-voice"]
+      if (voice !== undefined) {
+        const { model, parts } = ctx.payload
+        const file = parts[0]
+        if (!local || ctx.request.headers["x-redspace-input"] !== "desktop" || !isCompanionChat(current) ||
+          !model || model.providerID !== "openai" || file?.type !== "file" || file.mime !== "audio/wav" ||
+          file.source || !file.url.startsWith("data:audio/wav;base64,") || file.url.length > 1_920_082 ||
+          parts.slice(1).some((p) => p.type !== "text" || !p.ignored || p.text !== ""))
+          return yield* new HttpApiError.BadRequest({})
+        const selected = yield* providers.getModel(model.providerID, model.modelID).pipe(
+          Effect.mapError(() => new HttpApiError.BadRequest({})),
+        )
+        if (voiceRoute(selected) !== voice) return yield* new HttpApiError.BadRequest({})
+      }
+      yield* promptSvc.prompt({
+        ...ctx.payload, sessionID: ctx.params.sessionID, [SessionPrompt.localInput]: local, [SessionPrompt.voiceInput]: voice,
+      }).pipe(
         Effect.catchCause((cause) =>
           Effect.gen(function* () {
             // 260915 Red cause 对象直接进日志会被 JSON 序列化成 defect:{}（Error 的

@@ -1,4 +1,5 @@
 """Single utterance. Only the desktop host supplies the model path and control pipe."""
+import base64
 import os
 import sys
 import threading
@@ -39,8 +40,9 @@ def capture():
         if status.input_overflow:
             failed.set()
             raise sd.CallbackAbort
-        if len(audio) < RATE * LIMIT * 2:
-            audio.extend(data)
+        remaining = RATE * LIMIT * 2 - len(audio)
+        if remaining > 0:
+            audio.extend(data[:remaining])
 
     threading.Thread(target=control, daemon=True).start()
     with sd.RawInputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=320, callback=collect) as stream:
@@ -57,13 +59,10 @@ def capture():
     return audio
 
 
-def transcribe(model_dir, pcm):
+def transcribe(model_dir, audio):
     os.environ["HF_HUB_OFFLINE"] = "1"
     from faster_whisper import WhisperModel
 
-    audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
-    if len(audio) < RATE // 4 or np.max(np.abs(audio)) < 0.003:
-        return ""
     model = WhisperModel(model_dir, device="cpu", compute_type="int8", cpu_threads=4, local_files_only=True)
     segments, _ = model.transcribe(
         audio, language="zh", beam_size=3, vad_filter=True, condition_on_previous_text=False,
@@ -86,7 +85,13 @@ def main():
         return
     print("processing", flush=True)
     try:
-        text = transcribe(sys.argv[1], audio)
+        samples = np.frombuffer(audio, dtype="<i2").astype(np.float32) / 32768.0
+        if len(samples) < RATE // 4 or np.max(np.abs(samples)) < 0.003:
+            print("empty", flush=True)
+            return
+        if len(sys.argv) == 2 and "redspace_voice_audio" in sys._xoptions:
+            print("pcm " + base64.b64encode(audio).decode("ascii"), flush=True)
+        text = transcribe(sys.argv[1], samples)
         print("text " + " ".join(text.splitlines()) if text else "empty", flush=True)
     except Exception:
         print("model", flush=True)

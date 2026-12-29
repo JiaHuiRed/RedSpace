@@ -21,7 +21,7 @@ import { LLMClient, RequestExecutor, WebSocketExecutor } from "@redcode-ai/llm/r
 import type { LLMClientService } from "@redcode-ai/llm/route"
 import { GitLabWorkflowLanguageModel } from "gitlab-ai-provider"
 import { ProviderTransform } from "@/provider/transform"
-import { hasAstraAudio } from "@/provider/astra-media"
+import { hasAstraAudio, voiceRoute } from "@/provider/astra-media"
 import { Config } from "@/config/config"
 import { ConfigRequestEvidence } from "@/config/request-evidence"
 import { ConfigToolInputGuard } from "@/config/tool-input-guard"
@@ -66,6 +66,7 @@ export type StreamInput = {
   lastCompactionAt?: number
   codexTrigger?: CodexCompaction.Trigger
   codexReplay?: CodexCompaction.Replay
+  voiceRoute?: string
   model: Provider.Model
   agent: Agent.Info
   permission?: Permission.Ruleset
@@ -256,6 +257,8 @@ const live: Layer.Layer<
         { concurrency: "unbounded" },
       )
       const info = credentials[input.model.providerID]
+      if (input.voiceRoute && (login !== authRevision("openai") || voiceRoute(item.models[input.model.id]) !== input.voiceRoute))
+        return yield* Effect.fail(new Error("Voice recipient changed before dispatch."))
       const scope = !flags.disableCodexCompaction && (input.codexTrigger || input.codexReplay)
         ? CodexCompaction.scope(input.model, info) : undefined
       const toolInputGuard = ConfigToolInputGuard.resolve(cfg.experimental?.toolInputGuard)

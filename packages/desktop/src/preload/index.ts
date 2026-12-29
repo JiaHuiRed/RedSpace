@@ -47,23 +47,43 @@ function subscribe<T extends unknown[]>(channel: string, listener: (...payload: 
 }
 
 const local = localWorkbench()
+const voiceRequests = new Map<string, () => void>()
 const api: ElectronAPI = {
   initialLocale: preloadLocale(process.argv),
   getRuntimeSnapshot: local ? (mode) => ipcRenderer.invoke("get-runtime-snapshot", mode) : undefined,
   voice: local && process.platform === "win32" ? {
     onSuspend: (listener) => subscribe("voice:suspend", listener),
-    async record(id, sessionID, onPhase) {
-      const stop = subscribe("voice:phase", (token: string, phase: unknown) => {
+    async record(id, sessionID, onPhase, onAudio?: (wav: string) => void) {
+      if (voiceRequests.has(id)) return { error: "busy" as const }
+      // Scope audio to this invocation even if another caller reuses the recording id.
+      const audioToken = typeof onAudio === "function" ? crypto.randomUUID() : undefined
+      const stopAudio = audioToken ? subscribe("voice:audio", (token: unknown, wav: unknown) => {
+        if (token !== audioToken || typeof wav !== "string" || !wav.startsWith("data:audio/wav;base64,")) return
+        stopAudio?.()
+        onAudio?.(wav)
+      }) : undefined
+      const stopPhase = subscribe("voice:phase", (token: string, phase: unknown) => {
         if (token === id && (phase === "recording" || phase === "processing")) onPhase(phase)
       })
+      const stop = () => {
+        if (voiceRequests.get(id) !== stop) return
+        voiceRequests.delete(id)
+        stopPhase()
+        stopAudio?.()
+      }
+      voiceRequests.set(id, stop)
       try {
-        return await ipcRenderer.invoke("voice:record", id, sessionID)
+        return await ipcRenderer.invoke("voice:record", id, sessionID, audioToken)
       } finally {
         stop()
       }
     },
     finish: (id) => ipcRenderer.send("voice:finish", id),
-    cancel: (id) => ipcRenderer.send("voice:cancel", id),
+    cancel: (id) => {
+      // A short recording's audio may already be queued behind the processing event.
+      voiceRequests.get(id)?.()
+      ipcRenderer.send("voice:cancel", id)
+    },
   } : undefined,
   computerUse: local && process.argv.includes("--redspace-computer-use") ? {
     command: (command) => ipcRenderer.invoke("computer:command", command),

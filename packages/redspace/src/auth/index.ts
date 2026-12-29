@@ -183,6 +183,10 @@ export const layer = Layer.effect(
     const update = (key: string, info?: Info, condition?: WriteCondition) =>
       writes.withPermits(1)(Effect.gen(function* () {
         const norm = key.replace(/\/+$/, "")
+        // A refresh can return another account. Persist the new token, but revoke
+        // the old login's in-flight requests and recording routes in that case.
+        const rotation = (previous: Info | undefined) => condition?.rotation && previous?.type === "oauth" &&
+          info?.type === "oauth" && (!previous.accountId || previous.accountId === info.accountId)
         if (condition?.rotation && info) {
           const injected = injectedCredentials()
           if (injected) {
@@ -191,7 +195,7 @@ export const layer = Layer.effect(
             }
             injectedSource = process.env.REDCODE_AUTH_CONTENT
             rotations.set(norm, structuredClone(info))
-            advanceAuth(norm, true)
+            advanceAuth(norm, rotation(injected[norm]))
             return
           }
         }
@@ -207,7 +211,8 @@ export const layer = Layer.effect(
             catch: () => new AuthError({ message: "Failed to parse auth data" }),
           })
           observe(data)
-          if (condition && !condition.current(Option.getOrUndefined(decode(data[norm])))) {
+          const previous = condition && Option.getOrUndefined(decode(data[norm]))
+          if (condition && !condition.current(previous)) {
             return yield* new AuthError({ message: "Authentication changed during this request" })
           }
           delete data[key]
@@ -219,7 +224,7 @@ export const layer = Layer.effect(
             Effect.tap(() => Effect.sync(() => {
               observe(next, norm)
               stamp = undefined
-              advanceAuth(norm, condition?.rotation)
+              advanceAuth(norm, rotation(previous))
             })),
             Effect.uninterruptible,
           )

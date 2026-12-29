@@ -66,6 +66,34 @@ async function waitFor(assertion: () => boolean, label: string) {
   throw new Error(`timed out waiting for ${label}`)
 }
 
+test("only the user's trusted recorded turn has a lazy audio player, not arbitrary WAV files", () => {
+  const messageID = "msg_voice"
+  const info = base(messageID, "user")
+  const recording = {
+    type: "file" as const, id: "prt_audio", sessionID, messageID, filename: "voice.wav", mime: "audio/wav",
+    url: "data:audio/wav;base64," + "A".repeat(42724), metadata: { voice: "confirmed" },
+  }
+  const view = mount(row(info, [recording]))
+  const player = () => view.root.querySelector("audio[data-slot=voice-player]")
+  try {
+    expect(player()?.getAttribute("src")).toBeNull()
+    expect(view.root.querySelector('[data-action="voice-play"]')?.textContent).toContain("0:01")
+    for (const part of [
+      { ...recording, metadata: undefined },
+      { ...recording, metadata: { voice: "confirmed", trust: "untrusted" } },
+      { ...recording, sessionID: "another" },
+      { ...recording, url: "https://example.invalid/track.wav" },
+    ]) {
+      view.setRow(row(info, [part]))
+      expect(player()).toBeNull()
+    }
+    view.setRow(row(base(messageID, "assistant"), [recording]))
+    expect(player()).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
 test("assistant text renders sanitized markdown, fenced code and its copy control", async () => {
   const source = "## Heading\n\nA **finished** paragraph with a [link](https://example.com).\n\n```js\nconst a = 1\n```"
   const view = mount(row(base("msg_md", "assistant"), [textPart("msg_md", "prt_md", source)]))

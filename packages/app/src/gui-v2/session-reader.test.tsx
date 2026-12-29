@@ -36,7 +36,7 @@ import {
   type DraftSession,
 } from "./session-draft"
 import type { ComposerFile } from "./composer-files"
-import { LocalDocumentReferenceContext } from "./desktop-bridge"
+import { LocalDocumentReferenceContext, VoiceContext, type VoiceBridge } from "./desktop-bridge"
 import { CODEX_VIDEO_REFERENCE_MIME, MEDIA_REFERENCE_MIME } from "@redcode-ai/core/util/media-reference"
 import { createIslandClipboard, IslandClipboardContext, type IslandClipboard } from "./island-clipboard"
 
@@ -2119,7 +2119,7 @@ function makeDraftClient(handlers: {
     options?: { signal?: AbortSignal },
   ) => Session | undefined | Promise<Session | undefined>
   get?: (sessionID: string) => Session | undefined | Promise<Session | undefined>
-  prompt?: (payload: PromptPayload) => unknown | Promise<unknown>
+  prompt?: (payload: PromptPayload, headers?: Record<string, string>) => unknown | Promise<unknown>
   lookup?: (messageID: string, directory: string) => DraftLookup | Promise<DraftLookup>
   history?: () => Promise<{ data: Session[] }>
   providers?: () => { data: { providers: unknown[] } }
@@ -2155,9 +2155,9 @@ function makeDraftClient(handlers: {
         const found = custom ?? sessions.get(params.sessionID)
         return found ? { data: found } : { response: { status: 404 } }
       },
-      promptAsync: async (payload: PromptPayload) => {
+      promptAsync: async (payload: PromptPayload, options?: { headers?: Record<string, string> }) => {
         prompts.push(payload)
-        return handlers.prompt?.(payload)
+        return handlers.prompt?.(payload, options?.headers)
       },
       message: async (params: { messageID: string; directory: string }) => {
         const found = await handlers.lookup?.(params.messageID, params.directory)
@@ -2190,6 +2190,7 @@ async function mountDraft(
     ownerID?: string
     onCreated?: (session: DraftSession) => void
     isCurrent?: () => boolean
+    voice?: VoiceBridge
     createWorktree?: boolean
     writeAttachment?: (directory: string, filename: string, data: Uint8Array) => Promise<string>
   } = {},
@@ -2197,7 +2198,6 @@ async function mountDraft(
   const root = document.createElement("div")
   document.body.append(root)
   const mode = options.mode ?? "code"
-  const ownerID = options.ownerID ?? draftOwner
   const created: DraftSession[] = []
   // 草稿没有会话数据面；如果误建 feed，测试直接失败而不是挂 SSE。
   using feedFactory = spyOn(realFeed, "createSessionFeed").mockImplementation(() => {
@@ -2208,28 +2208,138 @@ async function mountDraft(
     permission: Object.assign({ list: async () => ({ data: [] }) }, client.permission),
     question: Object.assign({ list: async () => ({ data: [] }) }, client.question),
   })
+  const reader = () => (
+    <SessionReader
+      client={scopedClient}
+      directory={draftDirectory}
+      serverKey={serverKey}
+      mode={mode}
+      writeAttachment={options.writeAttachment}
+      draft={{
+        mode,
+        ownerID: options.ownerID ?? draftOwner,
+        directory: draftDirectory,
+        createWorktree: options.createWorktree,
+        onCreated: options.onCreated ?? ((session) => created.push(session)),
+        isCurrent: options.isCurrent ?? (() => true),
+      }}
+    />
+  )
   const dispose = render(
-    () => (
-      <SessionReader
-        client={scopedClient}
-        directory={draftDirectory}
-        serverKey={serverKey}
-        mode={mode}
-        writeAttachment={options.writeAttachment}
-        draft={{
-          mode,
-          ownerID,
-          directory: draftDirectory,
-          createWorktree: options.createWorktree,
-          onCreated: options.onCreated ?? ((session) => created.push(session)),
-          isCurrent: options.isCurrent ?? (() => true),
-        }}
-      />
-    ),
+    () => options.voice ? <VoiceContext.Provider value={options.voice}>{reader()}</VoiceContext.Provider> : reader(),
     root,
   )
   await settle(root)
   return { root, dispose, created }
+}
+
+for (const reason of [
+  "close", "lock", "offline", "error", "account", "model", "catalog", "leave", "partner", "dispose", "posted", "refresh",
+] as const) {
+  test(`confirmed WAV during Chat preparation: ${reason}`, async () => {
+    const ownerID = `voice_${reason}`
+    const bucket = draftBucket(ownerID, "chat")
+    resetDraftBucket(ownerID, "chat")
+    const model = {
+      id: "astra", providerID: "openai", name: "Astra", api: { npm: "@ai-sdk/openai", id: "gpt-6.3-astra" },
+      options: { redspaceVoiceRoute: reason === "refresh" ? "" : "route-a" },
+      capabilities: { input: { audio: true, image: true } },
+    }
+    writeDraftIdentity(bucket, { model: { providerID: model.providerID, modelID: model.id } })
+    const session = makeDraftSession(`ses_${reason}`, { mode: "chat", companionID: ownerID })
+    const reuse = reason === "account"
+    if (reuse) writeDraftSession(bucket, {
+      id: session.id, directory: draftDirectory, mode: "chat", companionID: ownerID, projectID: draftOwner,
+    })
+    const pending = Promise.withResolvers<Session>()
+    const receipt = Promise.withResolvers<DraftLookup>()
+    let headers: Record<string, string> | undefined
+    const draft = makeDraftClient({
+      providers: () => {
+        const models = structuredClone({ astra: model, other: { ...model, id: "other" } })
+        return { data: { providers: [{ id: "openai", name: "OpenAI", models }] } }
+      },
+      create: () => pending.promise, get: () => pending.promise, lookup: () => receipt.promise,
+      prompt: (_, value) => { headers = value },
+    })
+    let lock!: () => void
+    const [current, setCurrent] = createSignal(true)
+    const [partner, setPartner] = createSignal(ownerID)
+    const view = await mountDraft(draft.client, {
+      mode: "chat", get ownerID() { return partner() }, isCurrent: current,
+      voice: {
+        record: async (_, __, phase, audio) => {
+          phase("processing")
+          audio?.("data:audio/wav;base64,UklGRg==")
+          return { text: "transcript" }
+        },
+        finish() {}, cancel() {}, onSuspend(fn) { lock = fn; return () => {} },
+      },
+    })
+    const click = (action: string) => view.root.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!.click()
+    try {
+      await new Promise(resolve => setTimeout(resolve, 0))
+      typeDraft(view.root, "keep typing")
+      if (reason === "refresh") {
+        click("voice")
+        expect(!!view.root.querySelector('[data-action="voice-send-audio"]')).toBe(false)
+        model.options.redspaceVoiceRoute = "route-b"
+        window.dispatchEvent(new Event("gui-v2:identity-changed"))
+        await new Promise(resolve => setTimeout(resolve, 0))
+      }
+      click("voice")
+      click("voice-send-audio")
+      expect(reuse ? draft.gets : draft.creates).toHaveLength(1)
+      if (reason === "posted" || reason === "refresh") {
+        pending.resolve(session)
+        await waitFor(() => draft.prompts.length === 1, "confirmed WAV")
+        expect(headers).toEqual({ "x-redspace-input": "desktop", "x-redspace-voice": model.options.redspaceVoiceRoute })
+        click("voice-close")
+        expect(sendButton(view.root).disabled).toBe(true)
+        receipt.resolve(storedDraftUser(draft.prompts[0]!))
+        await waitFor(() => view.created.length === 1, "receipt after close")
+        expect(draft.prompts).toHaveLength(1)
+        return
+      }
+      if (reason === "close") click("voice-close")
+      if (reason === "lock") lock()
+      if (reason === "offline") window.dispatchEvent(new Event("offline"))
+      if (reason === "error") pending.reject(new Error("network error"))
+      if (reason === "account") {
+        model.options.redspaceVoiceRoute = "route-b"
+        window.dispatchEvent(new Event("gui-v2:identity-changed"))
+        model.options.redspaceVoiceRoute = "route-a"
+        window.dispatchEvent(new Event("gui-v2:identity-changed"))
+      }
+      if (reason === "catalog") {
+        model.options.redspaceVoiceRoute = "route-b"
+        window.dispatchEvent(new Event("gui-v2:catalog-changed"))
+      }
+      if (reason === "model") {
+        await chooseDraftModel(view.root, "openai", "other")
+        await chooseDraftModel(view.root, "openai", "astra")
+      }
+      if (reason === "leave") { setCurrent(false); setCurrent(true) }
+      if (reason === "partner") { setPartner("someone_else"); setPartner(ownerID) }
+      if (reason === "dispose") view.dispose()
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(localStorage.getItem(newDraftAttemptKey(bucket))).toBeNull()
+      if (reason !== "dispose") {
+        expect(sendButton(view.root).disabled).toBe(false)
+        expect(draftField(view.root).value).toBe("keep typing")
+      }
+      pending.resolve(session)
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(draft.prompts).toHaveLength(0)
+      expect(view.created).toHaveLength(0)
+    } finally {
+      pending.resolve(session)
+      receipt.resolve(undefined)
+      view.dispose()
+      view.root.remove()
+      resetDraftBucket(ownerID, "chat")
+    }
+  })
 }
 
 async function chooseDraftModel(root: HTMLElement, providerID: string, modelID: string) {

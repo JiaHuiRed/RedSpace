@@ -1,13 +1,21 @@
 import type { ModelMessage } from "ai"
+import { randomUUID } from "node:crypto"
+import { ASTRA_MEDIA_MODEL, supportsMediaClips } from "@redcode-ai/core/util/media-reference"
 import { isRecord } from "@/util/record"
+import type { Provider } from "./provider"
 
-export const ASTRA_MEDIA_MODEL = "gpt-6.3-astra"
+export { ASTRA_MEDIA_MODEL, supportsMediaClips }
 
-export function supportsMediaClips(model: unknown) {
-  return isRecord(model) && model.providerID === "openai" && isRecord(model.api) &&
-    model.api.npm === "@ai-sdk/openai" && model.api.id === ASTRA_MEDIA_MODEL &&
-    isRecord(model.capabilities) && isRecord(model.capabilities.input) &&
-    model.capabilities.input.audio === true && model.capabilities.input.image === true
+// Provider.currentState replaces the resolved models on login or reconfiguration, but not on
+// token rotation. A recording can be played locally after a restart without authorizing a new upload.
+const routes = new WeakMap<Provider.Model, string>()
+export function voiceRoute(model: Provider.Model | undefined) {
+  if (!model || !supportsMediaClips(model)) return
+  const known = routes.get(model)
+  if (known) return known
+  const id = randomUUID()
+  routes.set(model, id)
+  return id
 }
 
 export function hasAstraAudio(model: unknown, messages: ModelMessage[]) {

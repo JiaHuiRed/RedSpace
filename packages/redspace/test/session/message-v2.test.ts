@@ -3027,6 +3027,43 @@ describe("media eviction (keepRecentMedia)", () => {
  })
 })
 
+test("spoken Chat turns reach their selected Astra alias but never replay on another model or adapter", async () => {
+  const astra = {
+    ...model, id: ModelID.make("gpt-6.3-astra-fast"), providerID: ProviderID.openai,
+    api: { ...model.api, id: "gpt-6.3-astra" },
+    capabilities: { ...model.capabilities, input: { ...model.capabilities.input, audio: true, image: true } },
+  }
+  const audio = "data:audio/wav;base64,UklGRg=="
+  const input: MessageV2.WithParts[] = [{
+    info: { ...userInfo("spoken"), model: { providerID: astra.providerID, modelID: astra.id } },
+    parts: [{ ...basePart("spoken", "mic"), type: "file", mime: "audio/wav", filename: "voice.wav", url: audio, metadata: { voice: "confirmed" } }],
+  }]
+  const scope = { voiceScope: "confirmed" }
+  const output = await MessageV2.toModelMessages(input, astra, scope)
+  expect(JSON.stringify(output).split(audio)).toHaveLength(2)
+  expect(JSON.stringify(output)).toContain("audio/wav")
+  expect(JSON.stringify(output)).not.toContain("confirmed")
+  expect(JSON.stringify(await MessageV2.toModelMessages(input, astra))).not.toContain("base64")
+  expect(JSON.stringify(await MessageV2.toModelMessages(input, astra, { voiceScope: "different" }))).not.toContain("base64")
+  for (const target of [
+    model, { ...astra, providerID }, { ...astra, id: ModelID.make("other") },
+    { ...astra, api: { ...astra.api, npm: "@ai-sdk/openai-compatible" } },
+    { ...astra, capabilities: { ...astra.capabilities, input: { ...astra.capabilities.input, audio: false } } },
+  ]) {
+    const history = JSON.stringify(await MessageV2.toModelMessages(input, target, scope))
+    expect(history).not.toContain("base64")
+    expect(history).toContain("audio")
+  }
+  expect(JSON.stringify(await MessageV2.toModelMessages(input, astra, { ...scope, stripMedia: true }))).not.toContain("base64")
+  expect(JSON.stringify(await MessageV2.toModelMessages(input, astra, { ...scope, keepRecentMedia: 0 }))).not.toContain("base64")
+
+  // A regular attachment can have exactly the same name and content.
+  const file = input[0].parts[0]
+  if (file.type !== "file") throw new Error("missing audio")
+  delete file.metadata
+  expect(JSON.stringify(await MessageV2.toModelMessages(input, { ...astra, id: ModelID.make("other") }))).toContain(audio)
+})
+
 test("recording references stay local and read clips replay only on supported routes", async () => {
   const astra = {
     ...model, id: ModelID.make("gpt-6.3-astra"), providerID: ProviderID.openai,

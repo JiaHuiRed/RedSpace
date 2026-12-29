@@ -4,11 +4,40 @@ import { join } from "node:path"
 import { createInterface } from "node:readline"
 import type { VoicePhase, VoiceResult } from "@redcode-ai/app/gui-v2"
 
+// The worker emits raw mono 16 kHz PCM16, never a renderer-supplied file or MIME type.
+export function voiceWav(encoded: string) {
+  const rate = 16_000
+  if (encoded.length > (rate * 2 * 45 * 4) / 3) return
+  const pcm = Buffer.from(encoded, "base64")
+  if (pcm.length < rate / 2 || pcm.length % 2 || pcm.toString("base64") !== encoded) return
+  const samples = new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length / 2)
+  if (!samples.some((sample) => Math.abs(sample) >= 0.003 * 32768)) return
+  const header = Buffer.alloc(44)
+  header.write("RIFF")
+  header.writeUInt32LE(36 + pcm.length, 4)
+  header.write("WAVEfmt ", 8)
+  header.writeUInt32LE(16, 16)
+  header.writeUInt16LE(1, 20)
+  header.writeUInt16LE(1, 22)
+  header.writeUInt32LE(rate, 24)
+  header.writeUInt32LE(rate * 2, 28)
+  header.writeUInt16LE(2, 32)
+  header.writeUInt16LE(16, 34)
+  header.write("data", 36)
+  header.writeUInt32LE(pcm.length, 40)
+  return `data:audio/wav;base64,${Buffer.concat([header, pcm]).toString("base64")}`
+}
+
 // One microphone per desktop process. Only main supplies the executable, model and worker.
 export function voiceHost(worker: string, home: string) {
   let active: { owner: number; id: string; finish(): void; cancel(): void } | undefined
 
-  function record(owner: number, id: string, report: (phase: VoicePhase) => void): Promise<VoiceResult> {
+  function record(
+    owner: number,
+    id: string,
+    report: (phase: VoicePhase) => void,
+    onAudio?: (wav: string) => void,
+  ): Promise<VoiceResult> {
     if (active) return Promise.resolve({ error: "busy" })
     const python = join(home, "venv", "Scripts", "python.exe")
     const model = join(home, "model")
@@ -21,7 +50,8 @@ export function voiceHost(worker: string, home: string) {
       return Promise.resolve({ error: "setup" })
     }
     return new Promise((resolve) => {
-      const child = spawn(python, ["-I", "-X", "utf8", "-u", "-c", worker, model], {
+      const options = onAudio ? ["-X", "redspace_voice_audio"] : []
+      const child = spawn(python, ["-I", "-X", "utf8", ...options, "-u", "-c", worker, model], {
         cwd: home,
         windowsHide: true,
         stdio: ["pipe", "pipe", "ignore"],
@@ -68,6 +98,11 @@ export function voiceHost(worker: string, home: string) {
           phase = "processing"
           arm(90_000)
           report(phase)
+        } else if (phase === "processing" && onAudio && line.startsWith("pcm ")) {
+          const send = onAudio
+          onAudio = undefined
+          const wav = voiceWav(line.slice(4))
+          if (wav) send(wav)
         } else if (line === "device" || line === "model" || line === "empty") {
           settle({ error: line })
         } else if (phase === "processing" && line.startsWith("text ")) {

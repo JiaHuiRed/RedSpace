@@ -157,10 +157,11 @@ export function registerIpcHandlers(deps: Deps) {
     })
     app.on("before-quit", () => voice.cancel())
   }
-  ipcMain.handle("voice:record", async (event, id: string, sessionID: string) => {
+  ipcMain.handle("voice:record", async (event, id: string, sessionID: string, audioToken?: unknown) => {
     if (
       process.platform !== "win32" || !isLocalWorkbench(event) || !initialized.get(event.sender)?.ready ||
       typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id) ||
+      (audioToken !== undefined && (typeof audioToken !== "string" || !/^[a-f0-9-]{36}$/.test(audioToken))) ||
       typeof sessionID !== "string" || (sessionID !== "daily-draft" && !/^ses_[a-zA-Z0-9_-]{1,128}$/.test(sessionID))
     ) return { error: "cancelled" }
     const page = event.sender
@@ -170,14 +171,23 @@ export function registerIpcHandlers(deps: Deps) {
       : route.match(/^#(?:code|chat)\/[^/]+\/([^/]+)$/)?.[1] === sessionID
     if (!matches) return { error: "cancelled" }
     const owner = page.id
+    const current = () => !page.isDestroyed() && new URL(page.getURL()).hash.split("?")[0] === route
     const changed = () => {
-      if (page.isDestroyed() || new URL(page.getURL()).hash.split("?")[0] !== route) voice.cancel(owner, id)
+      if (!current()) voice.cancel(owner, id)
     }
     page.on("did-navigate-in-page", changed)
     try {
-      return await voice.record(owner, id, (phase) => {
-        if (!page.isDestroyed()) page.send("voice:phase", id, phase)
-      })
+      return await voice.record(
+        owner,
+        id,
+        (phase) => {
+          if (current()) page.send("voice:phase", id, phase)
+        },
+        audioToken ? (wav) => {
+          if (current() && isLocalWorkbench(event) && initialized.get(page)?.ready)
+            page.send("voice:audio", audioToken, wav)
+        } : undefined,
+      )
     } finally {
       page.off("did-navigate-in-page", changed)
     }

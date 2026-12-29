@@ -28,7 +28,7 @@ type MessagePinCache = {
    *  尾部重数——重数会让同一段历史换个序列化，把整条前缀打断。 */
   evicted: Set<string>
 }
-type ModelMessagesCache = { sessionID: string; modelKey: string; messages: ModelMessage[] }
+type ModelMessagesCache = { sessionID: string; modelKey: string; voiceScope?: string; messages: ModelMessage[] }
 type ToolCache = { sessionID: string; defs: Map<string, { description: string; inputSchema: unknown }> }
 // 261104 Red 已收到模型响应的主请求快照；modelMsgs 只是下轮组装缓存，不能当作已发送。
 // 只存压缩消费的字段，且**不深拷贝**：agent/tools 这类活对象带函数与运行时内部结构，

@@ -1857,6 +1857,9 @@ export const layer = Layer.effect(
             const body = JSON.parse(text as string)
             const keepIds = body.store === true
             const audio = model.providerID === "openai" && model.api.npm === "@ai-sdk/openai" && lowerAstraAudio(body)
+            // The SDK may outlive a login. After this synchronous hand-off Codex checks
+            // the same login again across credential lookup and token rotation.
+            if (audio && s.login !== loginVersion()) throw new Error("Audio recipient changed before dispatch.")
             if (!keepIds && Array.isArray(body.input)) {
               for (const item of body.input) {
                 if ("id" in item && item.type !== "compaction") {

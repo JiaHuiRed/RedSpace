@@ -2,7 +2,7 @@ import { computerGuidance, computerNames } from "@/computer-use/tools"
 import { realpath } from "node:fs/promises"
 import { CODEX_VIDEO_REFERENCE_MIME, MEDIA_REFERENCE_MIME, isMediaReferenceMime, mediaReferenceKind } from "@redcode-ai/core/util/media-reference"
 import { codexVideoTransport } from "@/plugin/codex"
-import { supportsMediaClips } from "@/provider/astra-media"
+import { supportsMediaClips, voiceRoute } from "@/provider/astra-media"
 import { PDF_PAGE_LIMIT, pdfCount } from "@/util/pdf"
 import { Question } from "@/question"
 import { VideoSelections } from "./codex-video"
@@ -1033,6 +1033,10 @@ export const layer = Layer.effect(
         "SessionPrompt.resolveUserPart",
       )(function* (part) {
         if (part.type === "file") {
+          const voice = input[voiceInput]
+          if (voice && input[localInput] && part.mime === "audio/wav") {
+            return [{ ...part, messageID: info.id, sessionID: input.sessionID, metadata: { voice: hashText(voice + input.sessionID) } }]
+          }
           if (isMediaReferenceMime(part.mime)) {
             if (part.mime === CODEX_VIDEO_REFERENCE_MIME && (!input[localInput] || input.noReply))
               return [syntheticText("Codex video unavailable: select the video in a local Code session.")]
@@ -2539,7 +2543,11 @@ export const layer = Layer.effect(
             if ("text" in item) goalNotices?.set(item.anchor, item.text)
             else if (current && item.digest === digest) goalNotices?.set(item.anchor, current)
           }
-          const projection = { evictedMedia: mediaOptions && evicted, goalNotices }
+          const routeID = personalChat && modelHistory.some((msg) =>
+            msg.info.role === "user" && msg.parts.some((p) => p.type === "file" && p.metadata?.voice))
+            ? voiceRoute(model) : undefined
+          const voiceScope = routeID && hashText(routeID + sessionID)
+          const projection = { evictedMedia: mediaOptions && evicted, goalNotices, voiceScope }
           // A late steer can precede the synthetic checkpoint continuation.
           // With no intervening step, don't compact the same history twice.
           const resumingCheckpoint = lastAssistant?.summary && (
@@ -2639,11 +2647,12 @@ export const layer = Layer.effect(
           // 261015 Red 拼接抽到 MessageV2.stitchModelMessages：它在主循环里没有测试碰得到，
           // 而 261007「净化被拼接撤销」的 bug 正出在这一段（审计 A01）。
           const sessionModelMsgs = _caches.modelMsgs.get(sessionID)
-          const stabilizedMsgs = omitHistoryReferences
+          const cached = sessionModelMsgs?.get(modelKey)
+          const stabilizedMsgs = omitHistoryReferences || cached?.voiceScope !== voiceScope
             ? sanitized.messages
-            : MessageV2.stitchModelMessages(sessionModelMsgs?.get(modelKey)?.messages, modelMsgs, sanitized)
+            : MessageV2.stitchModelMessages(cached?.messages, modelMsgs, sanitized)
           if (!omitHistoryReferences) {
-            const modelMsgsCache = { sessionID, modelKey, messages: [...stabilizedMsgs] }
+            const modelMsgsCache = { sessionID, modelKey, voiceScope, messages: [...stabilizedMsgs] }
             if (sessionModelMsgs) sessionModelMsgs.set(modelKey, modelMsgsCache)
             else _caches.modelMsgs.set(sessionID, new Map([[modelKey, modelMsgsCache]]))
           }
@@ -3017,6 +3026,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 tail: requestTail.flatMap((message) => typeof message.content === "string" ? [message.content] : []),
               },
               messages: outgoing,
+              voiceRoute: routeID,
               tools: offered,
               prefixRoute,
               onPreparedTools: (prepared) => { sent = prepared },
@@ -3643,7 +3653,8 @@ export const PromptInput = Schema.Struct({
 })
 // Set by the local HTTP adapter only. A JSON payload cannot set this marker.
 export const localInput = Symbol("local composer submission")
-export type PromptInput = Schema.Schema.Type<typeof PromptInput> & { [localInput]?: boolean }
+export const voiceInput = Symbol("confirmed desktop voice route")
+export type PromptInput = Schema.Schema.Type<typeof PromptInput> & { [localInput]?: boolean; [voiceInput]?: string }
 
 export class LoopInput extends Schema.Class<LoopInput>("SessionPrompt.LoopInput")({
   sessionID: SessionID,

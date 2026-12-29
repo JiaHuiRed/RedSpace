@@ -2,6 +2,7 @@ import { Auth } from "@/auth"
 import { Plugin } from "@/plugin"
 import { Config } from "@/config/config"
 import { Provider } from "@/provider/provider"
+import { voiceRoute } from "@/provider/astra-media"
 import { sameSuggestionProvider } from "@/session/composer-suggestion"
 import * as InstanceState from "@/effect/instance-state"
 import { Effect } from "effect"
@@ -39,7 +40,17 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
         )
       }
       return {
-        providers: Object.values(providers).map(Provider.toPublicInfo),
+        providers: Object.values(providers).map((provider) => {
+          const visible = Provider.toPublicInfo(provider)
+          // Only the desktop copy gets the route tag. Never add it to the SDK's model options.
+          if (!ctx.query.purpose && provider.id === "openai" && process.versions.electron && process.env.REDCODE_CLIENT === "desktop") {
+            for (const [id, model] of Object.entries(visible.models)) {
+              const route = voiceRoute(provider.models[id])
+              if (route) model.options.redspaceVoiceRoute = route
+            }
+          }
+          return visible
+        }),
         default: Provider.defaultModelIDs(providers),
       }
     })

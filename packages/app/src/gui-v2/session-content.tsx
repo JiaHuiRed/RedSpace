@@ -26,6 +26,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useCo
 import { createStore } from "solid-js/store"
 import type { SessionEventSource, SessionFeedRow } from "./session-feed"
 import { WorkspaceVisitLinks } from "./workspace-visit"
+import { recordedVoice, VoicePlayer } from "./session-voice"
 import { WorkspaceInspector } from "./workspace-split"
 import { computerDetail, computerFrame, previousComputerPart, screenLabels } from "./computer-record"
 import { childSessionID } from "./child-session-id"
@@ -996,12 +997,13 @@ function PartBlock(props: {
       )
     case "file":
       return (
-        <AttachmentReference
-          file={part}
-          client={props.client}
-          directory={props.directory}
-          sessionID={props.sessionID}
-        />
+        <Show
+          when={props.info.role === "user" && recordedVoice(part, props.sessionID, props.info.id)}
+          keyed
+          fallback={<AttachmentReference file={part} client={props.client} directory={props.directory} sessionID={props.sessionID} />}
+        >
+          {(wav) => <VoicePlayer wav={wav} />}
+        </Show>
       )
     case "compaction":
       return (

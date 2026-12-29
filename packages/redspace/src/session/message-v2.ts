@@ -949,6 +949,7 @@ export interface UIMessagesWithTools {
 // 占位符对不上，摘要请求从第一张图起失配。传整段投影即可逐字节对齐，不多发字节。
 export type ModelMessageOptions = {
   stripMedia?: boolean
+  voiceScope?: string
   toolOutputMaxChars?: number
   keepRecentMedia?: number
   evictionInput?: WithParts[]
@@ -1124,6 +1125,11 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
           } else if (part.mime === DOCUMENT_REFERENCE_MIME) {
             const text = documentReferenceText(part)
             if (text) userMessage.parts.push({ type: "text", text })
+          } else if (part.mime === "audio/wav" && part.metadata?.voice !== undefined &&
+            (!clips || !options?.voiceScope || options.voiceScope !== part.metadata.voice ||
+              model.id !== msg.info.model.modelID || model.providerID !== msg.info.model.providerID)) {
+            // Keep spoken turns on the selected route. The generic unsupported-file fallback can write bytes to disk.
+            userMessage.parts.push({ type: "text", text: "[Voice message: audio unavailable for this request.]" })
           } else if (evictedMedia.has(part.id)) {
             userMessage.parts.push({
               type: "text",

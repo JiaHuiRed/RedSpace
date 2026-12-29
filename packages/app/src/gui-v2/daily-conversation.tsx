@@ -2,6 +2,7 @@ import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { createSignal, For, onCleanup, onMount, Show, useContext, type JSX } from "solid-js"
 import { products } from "./daily-files"
 import { SideDock } from "./side-dock"
+import { recordedVoice, VoicePlayer } from "./session-voice"
 import { CompanionPortrait } from "./companion-actions"
 import { Icon } from "@redcode-ai/ui/icon"
 import { workspaceProfile } from "./workspace-settings-profile"
@@ -13,7 +14,7 @@ import "./daily-conversation.css"
 
 const zh = guiV2Locale === "zh"
 const format = new Intl.DateTimeFormat(guiV2Locale, { dateStyle: "medium", timeStyle: "short" })
-type Line = { user: boolean; text: string; time: number; session: string; files: ReturnType<typeof products> }
+type Line = { user: boolean; text: string; time: number; session: string; files: ReturnType<typeof products>; voice?: string }
 
 export function homeCompanion(items: readonly WorkspaceEntry[]) {
   return items.find((item) => item.id.toLowerCase() === "qiuqiu") ??
@@ -95,8 +96,9 @@ export function DailyConversation(props: {
             if (info.role === "assistant" && info.summary) return []
             const text = parts.flatMap((p) => p.type === "text" && !p.synthetic && !p.ignored ? [p.text] : []).join("\n")
             const files = info.role === "assistant" ? products(owner.directory, info, parts) : []
-            return text || files.length ? [{
-              files,
+            const voice = info.role === "user" ? parts.map((part) => recordedVoice(part, row.id, info.id)).find(Boolean) : undefined
+            return text || files.length || voice ? [{
+              files, voice,
               session: row.id, time: info.time.created, text,
               user: info.role === "user",
             }] : []
@@ -135,7 +137,7 @@ export function DailyConversation(props: {
             <a href={workspaceHref("chat", owner.id, line.session)}>
               {line.user ? (workspaceProfile.displayName() || (zh ? "我" : "Me")) : owner.title} · {format.format(line.time)}
             </a>
-            <Show when={historyTarget()}>
+            <Show when={!!line.text && historyTarget()}>
               {(target) => (
                 <button type="button" data-action="quote-history" onMouseDown={(event) => event.preventDefault()}
                   onClick={(event) => {
@@ -149,6 +151,7 @@ export function DailyConversation(props: {
               )}
             </Show>
             <Show when={line.text}><p>{line.text}</p></Show>
+            <Show when={line.voice} keyed>{(wav) => <VoicePlayer wav={wav} />}</Show>
             <For each={line.files}>{(file) => (
               <a class="daily-history-file" href={workspaceHref("chat", owner.id, line.session)} title={file.path}>
                 <Icon name="file-tree" size="small" />{file.path.split(/[\\/]/).at(-1)}

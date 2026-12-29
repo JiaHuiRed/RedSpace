@@ -10,9 +10,10 @@ import { createSideChat, type SideChat } from "./side-chat-store"
 import { appendSideChatQuote, sideChatContext, sideChatSelection } from "./side-chat-context"
 import { SessionTabDock } from "./session-tab-dock"
 import { ComputerAccessory, ComputerContext } from "./computer-use"
-import { createSessionVoice } from "./session-voice"
+import { createSessionVoice, type VoiceRecording } from "./session-voice"
+import { onIdentityChanged } from "./account-change"
 import { LocalDocumentReferenceContext, SelectedFilePathContext, VoiceContext } from "./desktop-bridge"
-import { CODEX_VIDEO_REFERENCE_MIME } from "@redcode-ai/core/util/media-reference"
+import { CODEX_VIDEO_REFERENCE_MIME, supportsMediaClips } from "@redcode-ai/core/util/media-reference"
 import type { Command, MessageVersionGroup, OpencodeClient, Part, Provider, Session, TextPart } from "@redcode-ai/sdk/v2/client"
 import { imeComposing } from "@redcode-ai/ui/hooks"
 import { MarkedProvider } from "@redcode-ai/ui/context/marked"
@@ -212,6 +213,7 @@ function sameAttempt(current: SendAttempt | undefined, attempt: SendAttempt) {
 // this command reached the session. It is not a receipt for model execution.
 function receipt(part: Part, sessionID: string, attempt: SendAttempt) {
   if (part.sessionID !== sessionID || part.messageID !== attempt.messageID || part.id !== attempt.partID) return false
+  if (attempt.voice) return part.type === "file" && part.mime === "audio/wav" && part.filename === "voice.wav"
   if (attempt.text.trim()) return part.type === "text" && part.text === attempt.text
   if (attempt.files?.length) return part.type === "file" && part.filename === attempt.files[0]?.filename
   const note = attempt.comments?.[0]
@@ -288,9 +290,10 @@ function preparedForBucket(bucket: string | undefined, draft: SessionDraftContex
   return stored
 }
 
-function sendParts(attempt: SendAttempt, directory: string) {
+function sendParts(attempt: SendAttempt, directory: string, wav?: string) {
   const metadata = attempt.focus && { workspace_focus: attempt.focus }
   return [
+    ...(wav ? [{ id: attempt.partID, type: "file" as const, mime: "audio/wav", filename: "voice.wav", url: wav }] : []),
     ...(attempt.text.trim()
       ? [{ id: attempt.partID, type: "text" as const, text: attempt.text, ...(metadata && { metadata }) }]
       : metadata ? [{ type: "text" as const, text: "", synthetic: true, ignored: true, metadata }] : []),
@@ -377,14 +380,14 @@ export function SessionReader(props: SessionReaderProps) {
   const readerActions = useReaderActions()
   const [searchRequest, setSearchRequest] = createSignal<{ query?: string }>()
   const localPet = useContext(WorkspacePetContext)?.baby
-  function submitOptions(signal: AbortSignal, attempt: SendAttempt) {
+  function submitOptions(signal: AbortSignal, attempt: SendAttempt, voiceRoute?: string) {
     // The composer has already handed off its files. Use the submitted snapshot, not the next draft.
     const video = attempt.files?.some((file) => file.mime === CODEX_VIDEO_REFERENCE_MIME) && attachments.localMedia()
     return {
       signal,
       throwOnError: true as const,
-      ...((localPet || video) && ["desktop:local", "sidecar"].includes(props.serverKey)
-        ? { headers: { "x-redspace-input": "desktop" } }
+      ...((localPet || video || voiceRoute) && ["desktop:local", "sidecar"].includes(props.serverKey)
+        ? { headers: { "x-redspace-input": "desktop", ...(voiceRoute && { "x-redspace-voice": voiceRoute }) } }
         : {}),
     }
   }
@@ -413,11 +416,26 @@ export function SessionReader(props: SessionReaderProps) {
       })
     : EMPTY_FEED
   const quota = createSessionQuota(props.client, props.directory, feed)
+  const bridge = useContext(VoiceContext)
+  const voiceChat = !!bridge && props.mode === "chat" && ["desktop:local", "sidecar"].includes(props.serverKey)
   const [turnProviders, setTurnProviders] = createSignal<Provider[]>()
   onMount(() => {
-    if (!liveSessionID) return
-    void loadReaderProviders(props.client, props.directory).then((value) => {
-      if (!disposed) setTurnProviders(value)
+    if (!liveSessionID && !voiceChat) return
+    let current: ReturnType<typeof loadReaderProviders>
+    const refresh = (force = false) => {
+      setTurnProviders(undefined)
+      const request = current = loadReaderProviders(props.client, props.directory, force)
+      void request.then((value) => {
+        if (!disposed && request === current) setTurnProviders(value)
+      })
+    }
+    refresh()
+    if (!voiceChat) return
+    const reload = () => refresh(true)
+    onCleanup(onIdentityChanged(reload))
+    window.addEventListener("gui-v2:catalog-changed", reload)
+    onCleanup(() => {
+      window.removeEventListener("gui-v2:catalog-changed", reload)
     })
   })
   const turns = createReaderTurns(() => feed.rows)
@@ -1187,7 +1205,7 @@ export function SessionReader(props: SessionReaderProps) {
 
   // 先清未确认槽再写回草稿槽：Web data URL 在两槽各留一份会翻倍占 localStorage。
   function recoverAttempt(attempt: SendAttempt) {
-    if (!draftCleared()) return false
+    if (attempt.voice || !draftCleared()) return false
     clearUnconfirmed(attempt)
     return restoreIntoDraft(attempt)
   }
@@ -1771,6 +1789,7 @@ export function SessionReader(props: SessionReaderProps) {
 
   async function deliverDraft(input: {
     direct?: DirectAction
+    audio?: VoiceRecording
     client: OpencodeClient
     directory: string
     attempt: SendAttempt
@@ -1782,6 +1801,7 @@ export function SessionReader(props: SessionReaderProps) {
     // 会话真正落在的目录：首发要求新建工作树时是新目录，其余情况就是草稿目录。
     let directory = target?.directory ?? input.directory
     let postAccepted = false
+    let preparingAudio = !!input.audio
     const owns = () => ownsAttempt(input.attempt)
     // 身份一旦被放弃或接替，迟到的 create/get 结果不得再写桶、交 prompt 或跳转。
     const abandon = () => {
@@ -1812,6 +1832,7 @@ export function SessionReader(props: SessionReaderProps) {
           { directory, sessionID: target.id },
           { signal, throwOnError: false },
         )
+        if (input.audio && signal.aborted) abandon()
         if (!existing.data) {
           if (existing.response?.status === 404) {
             if (!owns() || !matchesPrepared(target)) abandon()
@@ -1862,6 +1883,7 @@ export function SessionReader(props: SessionReaderProps) {
           },
           { signal, throwOnError: true },
         )
+        if (input.audio && signal.aborted) abandon()
         if (!draftSessionBelongs(data, draft, directory)) throw new Error(t("sessions.createError"))
         const next = draftSessionOf(data)
         if (!owns() || !matchesPrepared(next)) abandon()
@@ -1872,6 +1894,18 @@ export function SessionReader(props: SessionReaderProps) {
       }
       if (signal.aborted || !owns()) return abandon()
       return target
+    }
+    // A canceled preparation has no message to reconcile. Release the slot even if the SDK ignores abort.
+    const prepareVoice = async (signal: AbortSignal, consent: AbortSignal) => {
+      if (consent.aborted) return abandon()
+      const cancelled = Promise.withResolvers<never>()
+      const revoke = () => cancelled.reject(ATTEMPT_ABANDONED)
+      consent.addEventListener("abort", revoke, { once: true })
+      try {
+        return await Promise.race([prepare(AbortSignal.any([signal, consent])), cancelled.promise])
+      } finally {
+        consent.removeEventListener("abort", revoke)
+      }
     }
     try {
       // Commands return their own result. Polling for the raw draft would never acknowledge them.
@@ -1886,27 +1920,40 @@ export function SessionReader(props: SessionReaderProps) {
         timeoutMs: 30_000,
         pollMs: 1_000,
         submit: async (signal) => {
-          const session = await prepare(signal)
+          const audio = input.audio
+          const session = await (audio ? prepareVoice(signal, audio.consent) : prepare(signal))
+          if (audio) {
+            const model = audioModel()
+            if (audio.consent.aborted || signal.aborted || disposed || !canRecord() || !owns() ||
+              model?.route !== audio.route || model.id !== input.selection.model?.modelID) return abandon()
+            preparingAudio = false
+          }
           await input.client.session.promptAsync(
             {
               directory,
               sessionID: session.id,
               messageID: input.attempt.messageID,
               // 行内评论是按草稿目录写的，文件引用仍按原目录组装。
-              parts: sendParts(input.attempt, input.directory),
+              parts: sendParts(input.attempt, input.directory, audio?.wav),
               ...input.selection,
             },
-            submitOptions(signal, input.attempt),
+            submitOptions(signal, input.attempt, audio?.route),
           )
           postAccepted = true
         },
         lookup: async (signal) =>
-          target && owns() ? messageExists(input.client, directory, target.id, input.attempt, signal) : false,
+          !preparingAudio && target && owns() ? messageExists(input.client, directory, target.id, input.attempt, signal) : false,
         // 草稿没有会话 feed；确认走 1s 一次的稳定 part 查询，HTTP 204 本身不算确认。
         subscribe: () => () => {},
       })
       if (target) completeDraft(target, input.attempt)
     } catch (error) {
+      if (preparingAudio) {
+        if (!owns()) return
+        clearUnconfirmed(input.attempt)
+        if (!disposed && !input.audio?.consent.aborted && error !== ATTEMPT_ABANDONED) setSendError(t("reader.sendError"))
+        return
+      }
       if (error === ATTEMPT_ABANDONED || !owns()) return
       // 网络不确定只按稳定 ID 对账一次；绝不自动重发。
       const confirmed = !input.direct && target
@@ -1921,6 +1968,7 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   type ExistingDelivery = {
+    audio?: VoiceRecording
     client: OpencodeClient
     directory: string
     sessionID: string
@@ -1939,10 +1987,10 @@ export function SessionReader(props: SessionReaderProps) {
           directory: input.directory,
           sessionID: input.sessionID,
           messageID: input.attempt.messageID,
-          parts: sendParts(input.attempt, input.directory),
+          parts: sendParts(input.attempt, input.directory, input.audio?.wav),
           ...input.selection,
         }
-        const options = submitOptions(signal, input.attempt)
+        const options = submitOptions(signal, input.attempt, input.audio?.route)
         // The backend owns cancel → new prompt as one operation. Never race two HTTP calls.
         if (input.interrupt) await input.client.session.interruptPrompt(payload, options)
         else await input.client.session.promptAsync(payload, options)
@@ -2696,15 +2744,26 @@ export function SessionReader(props: SessionReaderProps) {
     draftElement.setSelectionRange(text.length, text.length)
   }
 
-  const bridge = useContext(VoiceContext)
   const voiceDraft = props.mode === "chat" && (!liveSessionID || props.compact || !!props.dailyHistory)
+  const voiceOwner = props.draft?.ownerID ?? props.session?.companionID
+  const audioModel = createMemo(() => {
+    const model = identity().model
+    if (!voiceChat || !model || model.providerID !== "openai") return
+    const entry = turnProviders()?.find((p) => p.id === model.providerID)?.models[model.modelID]
+    const route = entry?.options?.redspaceVoiceRoute
+    if (entry?.id === model.modelID && supportsMediaClips(entry) && typeof route === "string" && route.trim()) {
+      return { id: entry.id, name: entry.name, route }
+    }
+  }, undefined, { equals: (a, b) => a?.id === b?.id && a?.route === b?.route && a?.name === b?.name })
   const canRecord = () => !!(liveSessionID || voiceDraft) && !props.session?.parentID && !archived() &&
+    voiceOwner === (props.draft?.ownerID ?? props.session?.companionID) && props.draft?.isCurrent?.() !== false &&
     ["desktop:local", "sidecar"].includes(props.serverKey)
   const voice = bridge && (liveSessionID || voiceDraft) && createSessionVoice({
     bridge,
     enabled: canRecord,
     sessionID: voiceDraft ? "daily-draft" : liveSessionID!,
     title: () => latestSession()?.title || props.companionName || t("reader.startChat"),
+    audioModel,
     insertDraft: voiceDraft ? (text) => {
       if (!draftElement || !clipboardAvailable() || imeComposing(draftElement)) return false
       const before = draftElement.value
@@ -2712,25 +2771,33 @@ export function SessionReader(props: SessionReaderProps) {
       flushDraft()
       return true
     } : undefined,
-    blocked: () => sending() || running() || stopping() || !!unconfirmed() || !!revertPoint() ||
+    blocked: () => sending() || running() || stopping() || !!unconfirmed() || !!revertPoint() || !!pendingRoute() ||
       (!!liveSessionID && feed.status !== "ready") || !!feed.preview,
-    async send(text) {
-      if (!liveSessionID) throw new Error("No active conversation")
+    async send(text, audio) {
+      if (audio && (audio.consent.aborted || audioModel()?.route !== audio.route)) return
       // Keep keyboard drafts, files, review comments and direct commands completely out of this attempt.
-      const attempt = { text, focus: adjacentWorkspace(), messageID: Identifier.ascending("message"), partID: Identifier.ascending("part") }
+      const attempt: SendAttempt = {
+        text, focus: adjacentWorkspace(), messageID: Identifier.ascending("message"), partID: Identifier.ascending("part"),
+        ...(audio && { voice: true }),
+      }
       const selection = { ...identity(), agent: agent() }
+      const delivery = { client: props.client, directory: props.directory, attempt, selection, audio }
       inFlight = true
       setSending(true)
       try {
         followSubmission(true)
-        await postExisting({
-          client: props.client,
-          directory: props.directory,
-          sessionID: liveSessionID,
-          attempt,
-          selection,
-          interrupt: false,
-        })
+        if (!liveSessionID) {
+          if (!audio || !props.draft || readUnconfirmed(unconfirmedKey, props.directory)) throw new Error("No active conversation")
+          if (!writeUnconfirmed(unconfirmedKey, { ...attempt, status: "pending" }, true)) {
+            setSendError(t("reader.windowFull"))
+            return
+          }
+          notifyDraftChange(changeKey)
+          setSendError(null)
+          await deliverDraft({ ...delivery, version: draftVersion })
+          return
+        }
+        await postExisting({ ...delivery, sessionID: liveSessionID, interrupt: false })
         return attempt.messageID
       } finally {
         inFlight = false
@@ -3563,7 +3630,7 @@ export function SessionReader(props: SessionReaderProps) {
                 aria-label={t("reader.unconfirmed")}
               >
                 <p class="session-reader-unconfirmed-label">{t("reader.unconfirmed")}</p>
-                <p class="session-reader-unconfirmed-text">{item().text}</p>
+                <p class="session-reader-unconfirmed-text">{item().voice ? (guiV2Locale === "zh" ? "语音消息" : "Voice message") : item().text}</p>
                 <Show when={item().files?.length}>
                   <p class="session-reader-unconfirmed-text">
                     {item()
@@ -3573,17 +3640,19 @@ export function SessionReader(props: SessionReaderProps) {
                 </Show>
                 <ReviewCommentList notes={item().comments ?? []} />
                 <div class="session-reader-unconfirmed-actions">
-                  <button
-                    type="button"
-                    class="gui-v2-button"
-                    data-action="recover-send"
-                    disabled={
-                      sending() || hasText() || hasNotes() || !!attachments.files().length || attachments.busy()
-                    }
-                    onClick={recoverUnconfirmed}
-                  >
-                    {t("reader.recover")}
-                  </button>
+                  <Show when={!item().voice}>
+                    <button
+                      type="button"
+                      class="gui-v2-button"
+                      data-action="recover-send"
+                      disabled={
+                        sending() || hasText() || hasNotes() || !!attachments.files().length || attachments.busy()
+                      }
+                      onClick={recoverUnconfirmed}
+                    >
+                      {t("reader.recover")}
+                    </button>
+                  </Show>
                   <button
                     type="button"
                     class="gui-v2-button"

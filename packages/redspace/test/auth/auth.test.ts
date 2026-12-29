@@ -54,7 +54,7 @@ describe("Auth", () => {
     provideTmpdirInstance(() =>
       Effect.gen(function* () {
         const auth = yield* Auth.Service
-        const source = { type: "oauth" as const, access: "injected", refresh: "old", expires: 0 }
+        const source = { type: "oauth" as const, access: "injected", refresh: "old", expires: 0, accountId: "original" }
         const content = JSON.stringify({ injected: source })
         const prior = process.env.REDCODE_AUTH_CONTENT
         yield* Effect.addFinalizer(() => Effect.sync(() => {
@@ -67,10 +67,16 @@ describe("Auth", () => {
           rotation: true,
         }
         const next = { ...source, access: "rotated", refresh: "new" }
+        const revision = authRevision("injected")
         yield* auth.set("injected", next, condition)
+        expect(authRevision("injected")).toBe(revision)
         expect(yield* auth.get("injected")).toMatchObject(next)
         expect(process.env.REDCODE_AUTH_CONTENT).toBe(content)
         expect((yield* Effect.exit(auth.set("injected", source, condition)))._tag).toBe("Failure")
+        yield* auth.set("injected", { ...next, accountId: "other" }, {
+          current: (item) => item?.type === "oauth" && item.refresh === "new", rotation: true,
+        })
+        expect(authRevision("injected")).toBe(revision + 1)
         yield* auth.set("separate", { type: "api", key: "stored" })
         process.env.REDCODE_AUTH_CONTENT = JSON.stringify({ injected: { ...source, access: "different" } })
         expect(yield* auth.get("injected")).toMatchObject({ access: "different" })
@@ -86,7 +92,7 @@ describe("Auth", () => {
     provideTmpdirInstance(() =>
       Effect.gen(function* () {
         const auth = yield* Auth.Service
-        const first = { type: "oauth" as const, access: "access-a", refresh: "r-a", expires: 0 }
+        const first = { type: "oauth" as const, access: "access-a", refresh: "r-a", expires: 0, accountId: "original" }
         const other = { type: "api" as const, key: "other" }
         yield* Effect.all([auth.set("a", first), auth.set("b", other)], { concurrency: 2 })
         expect(yield* auth.get("a")).toMatchObject(first)
@@ -99,6 +105,8 @@ describe("Auth", () => {
         }
         yield* auth.set("a", { ...first, access: "new" }, condition)
         expect(authRevision("a")).toBe(revision)
+        yield* auth.set("a", { ...first, accountId: "other" }, condition)
+        expect(authRevision("a")).toBe(revision + 1)
         yield* auth.remove("a")
         const gone = yield* Effect.exit(auth.set("a", first, condition))
         expect(gone._tag).toBe("Failure")

@@ -237,6 +237,10 @@ test("home and the workspace dock continue the same companion, with separate pro
     if (url.pathname === "/session/ses_today") return Response.json(today)
     if (url.pathname === "/session/ses_yesterday/message") return Response.json([
       { info: { role: "user", time: createdAt }, parts: [{ type: "text", text: "Yesterday's lantern" }] },
+      { info: { role: "user", time: createdAt, id: "msg_voice" }, parts: [{
+        type: "file", sessionID: older.id, messageID: "msg_voice", id: "prt_voice", metadata: { voice: "previous" },
+        mime: "audio/wav", filename: "voice.wav", url: "data:audio/wav;base64,UklGRg==",
+      }] },
     ])
     return emptyFallback(url)
   })
@@ -252,6 +256,7 @@ test("home and the workspace dock continue the same companion, with separate pro
   expect(mainMode()).toBe("chat")
   document.querySelector<HTMLButtonElement>(".daily-history button")!.click()
   await waitFor(() => text().includes("Yesterday's lantern"))
+  expect(document.querySelector('.daily-history [data-action="voice-play"]')).not.toBeNull()
   go("#code/proj_nav")
   await waitFor(() => !!document.querySelector('[data-action="daily-toggle"]'))
   document.querySelector<HTMLButtonElement>('[data-action="daily-toggle"]')!.click()

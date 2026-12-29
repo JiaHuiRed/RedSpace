@@ -51,3 +51,12 @@
 [本机提交记录](../../../../packages/redspace/src/session/codex-video.ts)把授权绑定到会话、消息、附件、路径与登录账号。上传前单独确认整片，复核原文件句柄和身份。拒绝、取消或结果不明均不自动重传；历史和分叉不授予新上传权。签名地址和服务端引用不写入可回放消息。
 
 隔离源码会话实测：4 秒合成 MP4 确认一次、上传一次，官方服务两页返回 16 张画面和一段原声；Astra 正确识别三个场景、两次转场及中文口令。拒绝和取消在离线夹具中均为零上传。
+
+## 2026-12-29 伙伴聊天的麦克风原声
+
+[录音面板](../../../../packages/app/src/gui-v2/session-voice.tsx)提供两种互斥的投递方式。发文字沿用本机转写；点「发原声」才把本次 WAV 作为用户消息提交，不追加转写或其他草稿。这样模型能听到停顿和语调，也不必先保存临时文件、再让模型猜是否调用 `read`。仅限本机 Windows 桌面伙伴 Chat。按实际 OpenAI 适配器、API 型号和输入能力判定，兼容指向 `gpt-6.3-astra` 的 Fast 别名。
+
+- **录音与提交。** 桌面宿主校验 16 kHz 单声道 PCM16，时长 0.25–45 秒，WAV data URL 最多 1,920,082 字节。预览不写入草稿。新会话确认后才创建；等待创建或查找会话时撤销，释放待确认位置，不再投递。已交给聊天接口的消息只按原消息和部件 ID 对账，不能靠关闭面板撤回。
+- **谁能收到。** [模型目录](../../../../packages/redspace/src/server/routes/instance/httpapi/handlers/config.ts)给桌面端的模型副本附上当前[路由代号](../../../../packages/redspace/src/provider/astra-media.ts)。代号按服务端模型实例生成，不包含凭据。[提交接口](../../../../packages/redspace/src/server/routes/instance/httpapi/handlers/session.ts)校验桌面来源、伙伴会话、载荷和代号。普通 WAV 附件不靠文件名识别成麦克风录音。
+- **历史与缓存。** 已发送的原声随消息保存，`metadata.voice` 仅存路由代号与会话 ID 的组合摘要。[模型投影](../../../../packages/redspace/src/session/message-v2.ts)同时核对会话范围和原选模型，不匹配时只给文字占位，不能走通用附件落盘路径。拼接模型消息缓存时也核对范围，否则即使本轮已过滤，旧前缀仍可能带回原声。换号、重建模型实例或重启服务后仍可在界面回听，旧授权不再生效。同账号令牌轮换不影响授权；刷新改变已知账号时按换号处理。
+- **模型请求。** 不增加系统提示词或工具。首处变化是该条用户消息中的 `input_audio`，按现有音频字节预算与媒体窗口回放。派发前复查收件模型和登录版本，SDK 发送音频前再查登录版本。回归覆盖[桌面提交](../../../../packages/redspace/test/server/httpapi-companion.test.ts)、[真实会话到本地 Responses](../../../../packages/redspace/test/session/prompt.test.ts)和[切换伙伴](../../../../packages/app/e2e/smoke/gui-v2-voice.spec.ts)。
