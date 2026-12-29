@@ -2843,7 +2843,7 @@ export function SessionReader(props: SessionReaderProps) {
       </Show>
       <div class="session-reader-stage">
         <Show when={props.mode === "code" && !props.homeContext}>{sessionTabDock?.()}</Show>
-        <Show when={!props.dailyHistory && liveSessionID}>
+        <Show when={!props.compact && liveSessionID}>
           {(sessionID) => (
             <SessionTurnRail
               client={props.client}
@@ -2979,7 +2979,7 @@ export function SessionReader(props: SessionReaderProps) {
                                editAssistant={props.mode === "code" && !props.soul}
                               source={feed.source}
                               actions={messageActions}
-                              compactUsage={!!props.dailyHistory || compactSteps().has(row.info.id)}
+                              compactUsage={props.compact || compactSteps().has(row.info.id)}
                               onQuote={canQuote() ? quoteToDraft : undefined}
                               crossQuote={crossQuote()}
                               onSideQuote={temporary() ? askTemporary : undefined}
@@ -2989,7 +2989,7 @@ export function SessionReader(props: SessionReaderProps) {
                               {(turn) => {
                                 const stats = () => <ReaderTurnStats turn={turn()} providers={turnProviders()}
                                   primary={latestEnding() === row.info.id} view={view} onTool={jumpToRow} />
-                                return <Show when={props.dailyHistory} fallback={stats()}>
+                                return <Show when={props.compact} fallback={stats()}>
                                   <details class="daily-stats">
                                     <summary>{guiV2Locale === "zh" ? "本轮详情" : "Turn details"}</summary>
                                     {stats()}
@@ -3061,7 +3061,7 @@ export function SessionReader(props: SessionReaderProps) {
             </button>
           </div>
         </Show>
-        <Show when={!props.dailyHistory && !props.compact && props.session && liveSessionID && !archived()}>
+        <Show when={!props.compact && props.session && liveSessionID && !archived()}>
           <ReaderCapsules
             titleRow={props.titleRow}
             dockFits={dockFits()}

@@ -10,13 +10,17 @@ test("Chat uses fixed blue and pink bubbles; Code only gives the user a blue bub
     localStorage.setItem("redcode-theme-id", "yuqi")
     const sky = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 830"><path d="M0 0h1280v830H0z" fill="#84899b"/><circle cx="1020" cy="175" r="45" fill="#e3ceeb"/><path d="M0 430Q240 342 473 420T900 410T1280 400V830H0Z" fill="#626b91"/><path d="M0 532Q230 476 521 514T1020 500T1280 486V830H0Z" fill="#565f84"/></svg>'
     localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({
-      chatBackground: location.hash.startsWith("#chat/") ? "data:image/svg+xml," + encodeURIComponent(sky) : "",
+      chatBackground: location.hash.startsWith("#code/") ? "" : "data:image/svg+xml," + encodeURIComponent(sky),
       wallpaperDim: 30,
     }))
   })
   const companion = { id: "companion_palette", name: "秋秋", soulID: "qiuqiu", directory: fixture.directory }
   const original = fixture.sessions.find((entry) => entry.id === fixture.sourceID)!
-  const chat = { ...original, title: "镜湖的月光", id: "ses_smoke_bluepink", mode: "chat", companionID: companion.id }
+  const chat = {
+    ...original, title: "镜湖的月光", id: "ses_smoke_bluepink", mode: "chat", companionID: companion.id,
+    time: { created: Date.now(), updated: Date.now() },
+  }
+  const previous = { ...chat, id: "ses_previous", time: original.time }
   const [user, assistant] = fixture.messages[fixture.sourceID]!
   function rows(sessionID: string, prompt: string, reply: string) {
     return [
@@ -29,9 +33,9 @@ test("Chat uses fixed blue and pink bubbles; Code only gives the user a blue bub
   await mockRedCodeServer(page, {
     ...fixture,
     pageMessages: (sessionID) => ({
-      items: sessionID === chat.id
-        ? rows(chat.id, "今晚去镜湖边走走？听说月亮刚升起来。", "好呀。我们走水边那条小路，晚风一吹，湖面上的月光也跟着晃。")
-        : rows(original.id, "把这次调整的范围列出来。", "本次只调整用户气泡，模型回复继续保留原来的正文排版。"),
+      items: sessionID === original.id
+        ? rows(original.id, "把这次调整的范围列出来。", "本次只调整用户气泡，模型回复继续保留原来的正文排版。")
+        : rows(sessionID, "今晚去镜湖边走走？听说月亮刚升起来。", "好呀。我们走水边那条小路，晚风一吹，湖面上的月光也跟着晃。"),
     }),
   })
   const port = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
@@ -39,7 +43,7 @@ test("Chat uses fixed blue and pink bubbles; Code only gives the user a blue bub
   await page.route(api("/companion"), (route) => route.fulfill({ json: [companion] }))
   await page.route(api("/experimental/session"), (route) =>
     route.request().url().includes("mode=chat") || route.request().url().includes("companionID=")
-      ? route.fulfill({ json: [chat] })
+      ? route.fulfill({ json: [chat, previous] })
       : route.fallback(),
   )
   await page.route(api(`/session/${chat.id}`), (route) => route.fulfill({ json: chat }))
@@ -62,6 +66,31 @@ test("Chat uses fixed blue and pink bubbles; Code only gives the user a blue bub
   await expect(userBubble).toHaveCSS("background-color", "rgb(228, 242, 255)")
   await expect(replyBody).toHaveCSS("background-color", "rgb(255, 233, 243)")
 
+  // Daily history is also used in the dock. Only the dock should use the compact layout.
+  await page.setViewportSize({ width: 2560, height: 1400 })
+  const reader = page.locator('main [data-component="session-reader"]')
+  const fullWidth = (await reader.boundingBox())!.width
+  await page.route(api("/session/status"), (route) => route.fulfill({ json: { [chat.id]: { type: "busy" } } }))
+  await page.goto("/v2.html?bubble-mode=home#home")
+  await expect(page.locator(".daily-conversation")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
+  await expect(replyBody).toHaveCSS("background-color", "rgb(255, 233, 243)")
+  await expect(userBubble).toHaveCSS("background-color", "rgb(228, 242, 255)")
+  await expect(reader.locator(".reader-capsules-panel")).toBeVisible()
+  expect((await reader.boundingBox())!.width).toBe(fullWidth)
+  const composer = reader.locator(".session-reader-composer")
+  const status = reader.locator(".session-controls-status")
+  await expect(status).toBeVisible()
+  expect((await status.boundingBox())!.x).toBeCloseTo((await composer.boundingBox())!.x, 0)
+  expect((await reader.locator(".session-reader-stream").boundingBox())!.width).toBeCloseTo((await composer.boundingBox())!.width, 0)
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+  await expect(userBubble).toHaveCSS("background-color", "rgb(36, 55, 80)")
+  await expect(replyBody).toHaveCSS("background-color", "rgb(69, 43, 66)")
+  if (capture) await page.screenshot({ path: info.outputPath("daily-main.png"), animations: "disabled" })
+  await reader.locator(".daily-history > button").click()
+  await expect(reader.locator('.daily-history [data-role="user"] > div')).toHaveCSS("background-color", "rgb(36, 55, 80)")
+  await expect(reader.locator('.daily-history [data-role="assistant"] > div')).toHaveCSS("background-color", "rgb(69, 43, 66)")
+
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" })
   await page.goto(`/v2.html?bubble-mode=code#code/${fixture.project.id}/${original.id}`)
   await expect(page.locator('main[data-workspace="code"]:not([data-wallpaper])')).toBeVisible()
   await expect(userBubble).toContainText("调整的范围")
@@ -73,4 +102,24 @@ test("Chat uses fixed blue and pink bubbles; Code only gives the user a blue bub
   await expect(userBubble).toHaveCSS("background-color", "rgb(36, 55, 80)")
   await expect(replyBody).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
   if (capture) await page.screenshot({ path: info.outputPath("RedSpace-Code-蓝色用户气泡.png"), animations: "disabled" })
+
+  await page.locator('[data-action="daily-toggle"]').click()
+  const dock = page.locator("#daily-dock")
+  await expect(dock.locator('[data-role="user"] > .session-reader-row-body')).toHaveCSS("background-color", "rgb(36, 55, 80)")
+  await expect(dock.locator('[data-role="assistant"] > .session-reader-row-body')).toHaveCSS("background-color", "rgb(69, 43, 66)")
+  await expect(dock.locator('[data-component="reader-capsules"]')).toHaveCount(0)
+  await expect(dock).toHaveCSS("width", "585px")
+  if (capture) await page.screenshot({ path: info.outputPath("daily-dock.png"), animations: "disabled" })
+  await page.setViewportSize({ width: 3840, height: 2160 })
+  await expect(dock).toHaveCSS("width", "585px")
+  for (const width of [585, 950]) {
+    await expect(dock).toHaveCSS("width", `${width}px`)
+    const capsule = (await reader.locator(".reader-capsules-panel").boundingBox())!
+    expect(capsule.x + capsule.width).toBeLessThanOrEqual((await dock.boundingBox())!.x)
+    if (capture) await page.screenshot({ path: info.outputPath(`dock-4k-${width}.png`), animations: "disabled" })
+    await dock.locator('[data-action="dock-split"]').click()
+  }
+  await page.setViewportSize({ width: 1560, height: 900 })
+  const available = (await page.locator(".gui-v2-panes").boundingBox())!.width
+  expect((await dock.boundingBox())!.width).toBeCloseTo(available * 0.36, 0)
 })

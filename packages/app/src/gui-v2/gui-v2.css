@@ -518,12 +518,12 @@ body {
 }
 
 /* Both draft targets share the same centered canvas. */
-.gui-v2-main[data-home] {
+.gui-v2-main[data-home]:where(:has(.daily-conversation[data-welcome])) {
   background:
     radial-gradient(ellipse at 95% 0%, color-mix(in srgb, var(--v2-purple-500) 8%, transparent), transparent 32rem),
     var(--v2-background-bg-base);
 }
-.gui-v2-main[data-home] .gui-v2-content {
+.gui-v2-main[data-home] .gui-v2-content:has(.daily-conversation[data-welcome]) {
   max-width: 1160px;
   gap: clamp(18px, 3vh, 30px);
 }
@@ -637,7 +637,7 @@ body {
     padding-inline: 14px;
     scrollbar-gutter: auto;
   }
-  .gui-v2-main[data-home] .gui-v2-content {
+  .gui-v2-main[data-home] .gui-v2-content:has(.daily-conversation[data-welcome]) {
     gap: 20px;
   }
   .gui-v2-catalog-grid {

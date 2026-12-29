@@ -461,10 +461,8 @@ export function WorkspaceSessions(props: {
               <Show when={props.compact} fallback={
                 <>
                   <CompanionPortrait name={props.owner.title} src={avatar()} />
-                  <span>
-                    <strong>{props.owner.title}</strong>
-                    <small>{guiV2Locale === "zh" ? "日常聊天" : "Daily chat"}</small>
-                  </span>
+                  <h1 class="gui-v2-title">{props.owner.title}</h1>
+                  <small>{guiV2Locale === "zh" ? "日常聊天" : "Daily chat"}</small>
                 </>
               }>
                 <span>{guiV2Locale === "zh" ? "日常聊天" : "Daily chat"}</span>

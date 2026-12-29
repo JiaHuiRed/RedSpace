@@ -78,7 +78,7 @@
 
     /* Paint only the visible card or compact control, never its empty wrapper. */
     .gui-v2-main[data-wallpaper] :is(
-      .session-reader-composer:where(:not(.daily-conversation *)),
+      .session-reader-composer:where(:not(.daily-conversation[data-welcome] *)),
       .session-voice,
       .session-reader-jump,
       [data-component="session-turn-rail"]:is(:hover, :has(:focus-visible)),
@@ -253,7 +253,7 @@
 
 /* Leave the artwork visible outside the reading column, even with a bright wallpaper. */
 @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
-  [data-component="gui-v2"][data-wallpaper][data-reader-contrast]:not([data-daily]) .gui-v2-main[data-reader] {
+  [data-component="gui-v2"][data-wallpaper][data-reader-contrast] .gui-v2-main[data-reader]:not(:has(.daily-conversation[data-welcome])) {
     --reading-opacity: clamp(38%, calc(67% - var(--workbench-veil, 18%) * 0.42), 67%);
     --reading-surface: light-dark(rgb(255 255 255 / var(--reading-opacity)), rgb(12 14 24 / var(--reading-opacity)));
     --reading-ink: light-dark(#232834, #eef1fe);

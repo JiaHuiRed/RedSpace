@@ -22,38 +22,35 @@
   /* On a short window scroll the home, not the greeting inside the reader. */
   flex: 1 0 auto;
 }
-.workbench-home .daily-conversation[data-welcome] .session-reader-compose-shell {
-  /* Keep the textarea still when typing dismisses the starter row. */
+.workbench-home .session-reader-compose-shell {
   grid-template-areas: "tools" "composer" "context" "starters";
+}
+.workbench-home [data-welcome] .session-reader-compose-shell {
+  /* Keep the textarea still when typing dismisses the starter row. */
   grid-template-rows: auto auto auto minmax(57px, auto);
 }
 .workbench-home .daily-conversation[data-welcome] .session-reader-welcome {
   padding-block-end: 16px;
   min-height: 84px;
 }
-.workbench-home [data-welcome] .session-reader-compose-tools:not(:empty) {
-  margin-block-end: 4px;
-}
-.workbench-home .session-reader-composer {
+.workbench-home [data-welcome] .session-reader-composer {
   padding-block-end: 13px;
   border-radius: var(--v2-radius-panel);
 }
-.workbench-home .session-reader-send:not(:disabled) {
+.workbench-home [data-welcome] .session-reader-send:not(:disabled) {
   background: var(--v2-workbench-action);
   color: var(--v2-text-text-inverse);
 }
-.workbench-home .session-reader-send:not(:disabled):hover {
+.workbench-home [data-welcome] .session-reader-send:not(:disabled):hover {
   filter: brightness(1.1);
 }
 .workbench-home .session-reader-compose-actions :is(.gui-v2-model-popover, .gui-v2-model-quota-hint) {
   max-width: 100%;
 }
 .workbench-home-context {
+  grid-area: context;
   min-width: 0;
   padding-block-start: 8px;
-}
-.workbench-home [data-welcome] .workbench-home-context {
-  grid-area: context;
 }
 .workbench-home-location {
   position: relative;
