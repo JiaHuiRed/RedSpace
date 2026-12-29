@@ -11,6 +11,7 @@
 ---
 
 ### [Unreleased]
+- **Windows · 交给日常伙伴**　在托盘选择文字、截图或本机文件放进日常草稿。快捷键和资源管理器入口按需开启，工作区输入不动。[入口与验证范围](docs/notes/implemented/feature/2026-12-29-daily-handoff.md)
 - **日常 · 办公进度与版本**　交付卡可查看版本、原样副本和改动位置，引用时带上页码与版本。最新办公任务中断后能核对回执，手动引用进度。[留存与还原](docs/notes/implemented/feature/2026-12-29-office-edit.md)
 - **日常 · 原件改稿**　按需读取 PPT 页、Word 段落与批注、Excel 公式与原值。核对版本后局部修改并另存，保留原件。[样例与范围](docs/notes/implemented/feature/2026-12-29-office-edit.md)
 - **电脑与目录排查**　可按需短时采样服务所在主机的 CPU 和内存，Windows 同时列出进程和磁盘活动。目录查询可预览大小、日期以及同名、同大小候选。

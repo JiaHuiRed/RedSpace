@@ -1,3 +1,4 @@
+import { dailyHandoff } from "./daily-handoff"
 import { createSideDock, SideBadge, SideDock, SideDockPanel } from "./side-dock"
 import { ReaderActions, createReaderActions } from "./reader-actions"
 import { isImeKey } from "@redcode-ai/ui/hooks"
@@ -860,6 +861,14 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     }
   }
 
+  const handoff = dailyHandoff({
+    dock,
+    server: () => props.serverKey,
+    ready: () => !!client() && (mode() === "code" ? home.secondary : status()) !== "loading",
+    person: dailyOwner,
+    away: () => mode() === "chat" && !atHome(),
+    disposed: () => disposed,
+  })
   const [pendingDeepLinks, setPendingDeepLinks] = createSignal<string[]>([])
   let linkRequest: AbortController | undefined
   createEffect(
@@ -1156,6 +1165,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     window.addEventListener("hashchange", applyLocation)
     const unsubscribeMenu = props.subscribeDesktopMenu?.((command) => {
       if (disposed) return
+      if (command === "daily.clipboard") return void handoff.clipboard()
       if (command === "settings.open") {
         window.dispatchEvent(new CustomEvent("gui-v2:settings"))
         return
@@ -1179,7 +1189,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           .catch(() => setLinkError(true))
       }
     })
-    const unsubscribe = props.subscribeDeepLinks?.((urls) => {
+    const unsubscribe = props.subscribeDeepLinks?.((incoming) => {
+      const urls = handoff.files(incoming)
+      if (!urls.length) return
       setLinkError(false)
       setPendingDeepLinks((pending) => [...pending, ...urls].slice(-32))
     })

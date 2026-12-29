@@ -2788,14 +2788,16 @@ export function SessionReader(props: SessionReaderProps) {
   const paired = () => dock?.name() && (sideMode === "code" || props.compact) ? dock : undefined
   const canQuote = () => clipboardAvailable() && !unconfirmed() && !inFlight && !imeComposing(draftElement) && !direct()
   function quoteToDraft(text: string, file?: File) {
-    if (!text.trim() || !draftElement || !canQuote()) return false
-    const before = draftElement.value
-    replaceDraft(appendSideChatQuote(before, text) + "\n\n", before)
+    if ((!text.trim() && !file) || !draftElement || !canQuote()) return false
+    if (text.trim()) {
+      const before = draftElement.value
+      replaceDraft(appendSideChatQuote(before, text) + "\n\n", before)
+    }
     if (file) void attachments.add([file])
     flushDraft()
     return true
   }
-  const editor = { insert: quoteToDraft, focus: () => draftElement?.focus({ preventScroll: true }) }
+  const editor = { directory: props.directory, insert: quoteToDraft, focus: () => draftElement?.focus({ preventScroll: true }) }
   const panel = (store: SideChat) => (
     <SideChatPanel
       store={store}
@@ -2810,9 +2812,10 @@ export function SessionReader(props: SessionReaderProps) {
     />
   )
   createEffect(() => {
+    if (props.session?.parentID || archived()) return
+    if (props.dailyHistory) return dock?.registerDaily(editor)
     const target = paired()
-    if (!target || props.session?.parentID || archived()) return
-    if (props.compact) return target.registerDaily(editor)
+    if (!target || props.compact) return
     const store = sideChat()
     target.registerWorkspace({
       ...editor,

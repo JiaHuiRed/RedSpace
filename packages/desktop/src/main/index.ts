@@ -64,6 +64,7 @@ import {
   setDockIcon,
 } from "./windows"
 import { checkUpdate, checkForUpdates, installUpdate, setupAutoUpdater } from "./updater"
+import { dailyFileArgs, dailyMenu, releaseDailyKey } from "./daily-handoff"
 import { createDeepLinkDelivery } from "./deep-link-delivery"
 import { ensureNotificationShortcut } from "./notification-shortcut"
 import { rendererEntry } from "./renderer-url"
@@ -471,14 +472,17 @@ function confirmQuit() {
 }
 
 function showTray() {
+  const focus = () => {
+    const win = mainWindow ?? getMainWindows()[0]
+    if (!win) return
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+    return win
+  }
   const menu = Menu.buildFromTemplate([
-    {
-      label: "显示 RedSpace",
-      click: () => {
-        mainWindow?.show()
-        mainWindow?.focus()
-      },
-    },
+    { label: "显示 RedSpace", click: focus },
+    dailyMenu(focus, (win) => sendMenuCommand(win, "daily.clipboard"), emitDeepLinks),
     { type: "separator" },
     ...(computerSupported ? [{ label: "紧急暂停电脑操作", click: computerUse.pause }] : []),
     { label: "退出", click: confirmQuit },
@@ -652,8 +656,10 @@ const main = Effect.gen(function* () {
   }
 
   preferAppEnv(app.getPath("userData"))
+  emitDeepLinks(dailyFileArgs(process.argv))
 
   app.on("second-instance", (_event: Event, argv: string[]) => {
+    emitDeepLinks(dailyFileArgs(argv))
     const urls = argv.filter((arg: string) => arg.startsWith(`${profileName()}://`))
     if (urls.length) {
       logger.log("deep link received via second-instance", { urls })
@@ -682,6 +688,7 @@ const main = Effect.gen(function* () {
   })
 
   app.on("will-quit", () => {
+    releaseDailyKey()
     quitting = true
     void killSidecar()
   })
