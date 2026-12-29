@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-[![Version](https://badgen.net/badge/Version/1.4.0/blue)](CHANGELOG.md)
+[![Version](https://badgen.net/badge/Version/1.4.1/blue)](CHANGELOG.md)
 [![Platform](https://badgen.net/badge/Platform/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
@@ -17,7 +17,7 @@ Open RedSpace to pick up your daily conversation or choose a workspace to read c
 
 ### Windows installer
 
-Download `RedSpace-Setup-<version>-win-x64.exe` for the release you want from [Releases](https://github.com/JiaHuiRed/RedSpace/releases). After installing, open Settings → Providers to connect a model, then select **Choose workspace** to open a project folder.
+Download `RedSpace-Setup-<version>-win-x64.exe` for the release you want from [Releases](https://github.com/JiaHuiRed/RedSpace/releases). After installing, open Settings → Providers to connect a model, then select **Workspace** below the composer to open a project folder.
 
 The Windows release keeps configuration, Souls, skills, memory, and sessions in `%USERPROFILE%\.redspace`. Store keys locally in `redspace.local.jsonc`. Source builds use `%USERPROFILE%\.redcode` and `redcode.local.jsonc`. Keep keys out of Git and sync services.
 
@@ -48,7 +48,9 @@ Before your first conversation, [configure a model](MANUAL.md#21-添加-ai-模�
 
 ## 🖥 Desktop workbench
 
-The desktop app opens Home. Select **Choose workspace** to review sessions and usage, inspect the file tree and diffs, or preview HTML alongside your conversation.
+Chat and projects share the same Home screen. Select **Workspace** below the composer to choose a project and branch, or **Chat** to return to your daily conversation. Each working directory and your daily chat keep separate drafts and attachments.
+
+In a project, you can review sessions and usage, inspect the file tree and diffs, or preview HTML alongside your conversation.
 
 While tests run, open [**Side chat**](MANUAL.md#24-在主会话旁侧聊) to continue the conversation from Home. Ask “How far along are we?” and your companion can check the workspace session you had open when you sent the question. For a separate discussion, select a passage and open a **Temporary** tab.
 
@@ -66,9 +68,9 @@ The x64 desktop app includes experimental [Computer Use](MANUAL.md#48-授权助�
 
 To follow a session on your phone, open **Settings → [LAN relay](docs/plans/lan-relay-v0.1.md)** on Windows and scan the QR code with RedSpace Mobile for Android on the same trusted network. You can read replies, send text, or stop a task in the selected session. In a top-level Code session, you can also [delegate source read approvals](docs/plans/lan-relay-v0.2.md) to one phone for five minutes. You decide each request separately. Commands, edits, and desktop control still need approval on the computer.
 
-When working across projects, click any session card to switch sessions, or use the arrows to preview without switching. **Background tasks** lists tasks and terminals for the selected project or worktree.
+When working across projects, you can see up to four session cards at once. Click any card to switch sessions, or use the arrows to preview without switching. **Background tasks** lists tasks and terminals for the selected project or worktree.
 
-Open **Flight recorder → Runtime** to check server memory, background jobs, and local desktop processes. On Windows, compare two snapshots to see which processes appeared or disappeared. If [cache hits suddenly drop to zero](docs/notes/implemented/feature/2026-11-26-flight-recorder.md#缓存突降怎么查), switch to **Actual requests** to check for retries and changes to the outbound endpoint or session headers.
+Open **Flight recorder → Runtime** to check server memory, background jobs, and local desktop processes. On Windows, compare two snapshots to see which processes appeared or disappeared. If [cache hits suddenly drop to zero](docs/notes/implemented/feature/2026-11-26-flight-recorder.md#缓存突降怎么查), switch to **Actual requests** to check for retries and changes to the outbound endpoint or session headers. When OpenAI returns a cache comparison, the request details also show any reported reason for a miss.
 
 In **Music**, you can queue local tracks, direct audio links, and public audio from web pages together. Links stay in the current window only. Pick a wallpaper, or adopt the desktop pets from **Settings → General**: they move into the companion cottage, join you on the activity island, revisit recent tasks together, and leave good-night letters. Click the puppy below **Music** in the desktop sidebar to open the notebook, track growth, and read letters.
 
