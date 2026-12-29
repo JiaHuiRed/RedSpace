@@ -2766,10 +2766,11 @@ export function SessionReader(props: SessionReaderProps) {
   })
   const paired = () => dock?.name() && (sideMode === "code" || props.compact) ? dock : undefined
   const canQuote = () => clipboardAvailable() && !unconfirmed() && !inFlight && !imeComposing(draftElement) && !direct()
-  function quoteToDraft(text: string) {
+  function quoteToDraft(text: string, file?: File) {
     if (!text.trim() || !draftElement || !canQuote()) return false
     const before = draftElement.value
     replaceDraft(appendSideChatQuote(before, text) + "\n\n", before)
+    if (file) void attachments.add([file])
     flushDraft()
     return true
   }

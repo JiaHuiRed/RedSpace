@@ -5,6 +5,7 @@ import { projectT } from "./project-panel.strings"
 import { ReviewCommentEditor, ReviewCommentList, reviewLocation } from "./review-comment-list"
 import type { ReviewAnchor, ReviewComment, ReviewDraft, ReviewSource } from "./review-comments"
 import { indexReviewLines, PAGE_LINES, type CodeLine, type ReviewSide } from "./review-lines"
+import { SideDock } from "./side-dock"
 import { WorkspaceInspector } from "./workspace-inspector"
 import { codeOffset, createSourceNavigation, navT, targetAt, type NavigationAccess, type NavigationTarget } from "./source-navigation"
 import { createSyntax, SyntaxText, type SyntaxGroup } from "./syntax-code"
@@ -25,6 +26,8 @@ export function ReviewCode(props: {
   navigation?: NavigationAccess
 }) {
   const inspector = useContext(WorkspaceInspector)
+  const dock = useContext(SideDock)
+  const daily = () => dock?.name() && dock.workspace() ? dock.toDaily() : undefined
   const [reviewSource, setReviewSource] = createSignal<ReviewSelection>()
   const diff = () => props.source !== "file"
   const enabled = () => !!props.navigation && (diff()
@@ -392,6 +395,18 @@ export function ReviewCode(props: {
                       label={reviewLocation(place())}
                       value={body()}
                       onInput={setBody}
+                      quote={daily() && {
+                        label: daily()!.label,
+                        insert: () => {
+                          const range = selection()!
+                          const excerpt = shape().preview(range.anchor, range.last, range.side)
+                          const text = [props.navigation?.directory, reviewLocation(place()), excerpt, body().trim()].filter(Boolean).join("\n")
+                          if (daily()?.insert(text)) {
+                            setSelection(undefined)
+                            setBody("")
+                          }
+                        },
+                      }}
                       onSave={() => finish(true)}
                       onCancel={() => finish(false)}
                     />

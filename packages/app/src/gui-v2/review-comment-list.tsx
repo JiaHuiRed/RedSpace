@@ -36,6 +36,7 @@ export function ReviewCommentEditor(props: {
   label: string
   value: string
   onInput: (value: string) => void
+  quote?: { label: string; insert: () => void }
   onSave: () => void
   onCancel: () => void
   search?: ReviewDraft["search"]
@@ -63,6 +64,9 @@ export function ReviewCommentEditor(props: {
           mention={{ items: paths }}
         />
       </Suspense>
+      <Show when={props.quote}>
+        {(quote) => <button type="button" class="gui-v2-button" onClick={() => quote().insert()}>{quote().label}</button>}
+      </Show>
     </div>
   )
 }
