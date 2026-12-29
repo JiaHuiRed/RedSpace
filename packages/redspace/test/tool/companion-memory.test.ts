@@ -143,6 +143,47 @@ it.live("visits a running workspace from home and follows its session to the loc
   })),
 )
 
+it.live("workspace_visit keeps a long turn tied to its request without exposing pending input", () =>
+  withCompanion((_, chat) => Effect.gen(function* () {
+    const workspace = yield* tmpdirScoped({ git: true })
+    const sessions = yield* Session.Service
+    const visit = yield* (yield* WorkspaceVisitTool).init()
+    const { context } = permissions(chat.id)
+    const { code, prompt } = yield* Effect.gen(function* () {
+      const code = yield* sessions.create({})
+      const prompt = yield* user(code.id, "Check the orchard tests")
+      for (const flag of [{ synthetic: true }, { ignored: true }]) {
+        yield* sessions.updatePart({
+          type: "text", sessionID: code.id, messageID: prompt.id, id: PartID.ascending(), text: "private-context", ...flag,
+        })
+      }
+      yield* assistant(code.id, prompt.id, workspace)
+      return { code, prompt }
+    }).pipe(provideInstance(workspace))
+    const target = { sessionID: code.id }
+    const short = yield* visit.execute(target, context)
+    expect(JSON.parse(short.output).latestReplyTo).toBeUndefined()
+    expect(short.output.split("Check the orchard tests")).toHaveLength(2)
+    yield* Effect.gen(function* () {
+      for (let i = 0; i < 6; i++) yield* assistant(code.id, prompt.id, workspace)
+      for (const delivery of ["queued", "pending_steer"] as const) {
+        const next = yield* user(code.id, "pending-secret")
+        yield* sessions.updateMessage({ ...next, delivery })
+      }
+    }).pipe(provideInstance(workspace))
+    const detail = yield* visit.execute(target, context)
+    const { recent, latestReplyTo } = JSON.parse(detail.output)
+    expect(latestReplyTo).toEqual({ time: prompt.time.created, text: "Check the orchard tests" })
+    expect(recent).toHaveLength(6)
+    expect(recent.slice(-2)).toMatchObject([{ delivery: "queued" }, { delivery: "pending_steer" }])
+    expect(detail.output).not.toContain("pending-secret")
+    expect(detail.output).not.toContain("private-context")
+    const page = yield* visit.execute({ directory: code.directory }, context)
+    expect(page.output).not.toContain("Check the orchard tests")
+    yield* sessions.remove(code.id).pipe(provideInstance(workspace))
+  })),
+)
+
 it.live("workspace_visit reports shell receipts rather than completion of the launch tool", () =>
   withCompanion((_, chat) => Effect.gen(function* () {
     const workspace = yield* tmpdirScoped({ git: true })
