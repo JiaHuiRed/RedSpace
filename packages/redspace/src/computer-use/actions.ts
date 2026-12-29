@@ -1,4 +1,4 @@
-import type { ComputerMode } from "@redcode-ai/core/computer-use"
+import type { ComputerMode, ComputerRegion } from "@redcode-ai/core/computer-use"
 import type { WindowElement } from "./driver"
 import type { ControlEvidence } from "./window-watch"
 import type { NativeAction } from "./native-input"
@@ -41,7 +41,15 @@ export type FocusTarget = Coordinates | { element: number }
 export type Request = { observationID: string; purpose: string } & (
   | ({ kind: "click"; variant?: ClickVariant } & (Coordinates | { element: number }))
   | ({ kind: "scroll"; delta: number } & Coordinates)
-  | { kind: "type"; text: string; replace?: boolean; focus?: FocusTarget; enter?: boolean }
+  | {
+      kind: "type"
+      text: string
+      replace?: boolean
+      focus?: FocusTarget
+      enter?: boolean
+      resultRegion?: ComputerRegion
+      readyControl?: number
+    }
   | { kind: "key"; key: string }
 )
 

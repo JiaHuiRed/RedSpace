@@ -4,7 +4,7 @@ import { nativeHost, nativePipe, wireSource, cleanupFailed } from "./native-wire
 import { validComputerRegion, type ComputerRegion } from "@redcode-ai/core/computer-use"
 import { MAX_ATTACHMENT_BASE64_BYTES } from "@/session/image-tokens"
 import { completeImageMime, imageDimensions } from "@/util/media"
-import type { DesktopWindow, Driver, Frame, OpenDriver } from "./driver"
+import type { DesktopWindow, Driver, Frame, OpenDriver, Probe } from "./driver"
 import { graphicsCaptureSource } from "./native-capture"
 import { outlineSource } from "./native-outline"
 import { ceiling, localPolicy } from "./policy"
@@ -210,7 +210,7 @@ public static class RedSpaceCapture {
     }
   }
 
-  static string Frame(Bitmap raw, Rectangle area, Target target, bool preview) {
+  static string Frame(Bitmap raw, Rectangle area, Target target, bool preview, bool probe) {
     // Crop the physical window before scaling. Isolate pixels at the crop edges so even the
     // bilinear filter's sampling footprint cannot include neighbours outside the selection.
     double scale = Math.Min(1.0, Math.Min((preview ? 640.0 : 1920.0) / Math.Max(area.Width, area.Height),
@@ -220,11 +220,13 @@ public static class RedSpaceCapture {
     using (var bytes = new MemoryStream()) {
       if (area.Size == raw.Size) Draw(raw, image);
       else using (var crop = raw.Clone(area, raw.PixelFormat)) Draw(crop, image);
+      string source = graphics == null ? "print" : "wgc";
+      string rect = String.Join(",", area.X, area.Y, area.Width, area.Height);
+      if (probe) return String.Join("|", "probe", target.Row, rect, w, h, Fingerprint(image), "", source);
       image.Save(bytes, ImageFormat.Png);
       if (bytes.Length > 3932160) return "error";
-      return String.Join("|", "frame", target.Row, String.Join(",", area.X, area.Y, area.Width, area.Height),
-        w, h, Fingerprint(image), Convert.ToBase64String(bytes.GetBuffer(), 0, checked((int)bytes.Length)),
-        graphics == null ? "print" : "wgc");
+      return String.Join("|", "frame", target.Row, rect, w, h, Fingerprint(image),
+        Convert.ToBase64String(bytes.GetBuffer(), 0, checked((int)bytes.Length)), source);
     }
   }
 
@@ -239,7 +241,7 @@ public static class RedSpaceCapture {
   static string Controls(string identity) { return "none"; }
 #endif
 
-  static string Capture(string request, bool preview = false) {
+  static string Capture(string request, bool preview = false, bool probe = false) {
     var fields = request.Split(' ');
     if (fields.Length > 2) return "error";
     var identity = fields[0];
@@ -266,7 +268,7 @@ public static class RedSpaceCapture {
         if (!CaptureWindow(h, target, raw)) return "unsupported";
         if (!Unlocked()) return "locked";
         if (!SameTarget(h, target)) return "gone";
-        if (!Blank(raw, body)) return Frame(raw, area, target, preview);
+        if (!Blank(raw, body)) return Frame(raw, area, target, preview, probe);
       }
       return "empty";
     }
@@ -288,6 +290,7 @@ public static class RedSpaceCapture {
           : request.StartsWith("guide ", StringComparison.Ordinal) ? Outline.Guide(request.Substring(6))
           : request.StartsWith("controls ", StringComparison.Ordinal) ? Controls(request.Substring(9))
           : request.StartsWith("preview ", StringComparison.Ordinal) ? Capture(request.Substring(8), true)
+          : request.StartsWith("probe ", StringComparison.Ordinal) ? Capture(request.Substring(6), false, true)
           : request.StartsWith("observe ", StringComparison.Ordinal) ? Capture(request.Substring(8)) : "error";
         Wire.Reply(Unlocked() ? reply : "locked");
       } catch (UnauthorizedAccessException) { Wire.Reply("blocked"); }
@@ -392,11 +395,28 @@ function parseList(line: string) {
   return result
 }
 
-function parseFrame(line: string, target: Target, region?: ComputerRegion, tree?: string, preview = false): Frame {
+function parseCapture(line: string, target: Target, probe: true): Probe
+function parseCapture(
+  line: string,
+  target: Target,
+  probe: false,
+  region?: ComputerRegion,
+  tree?: string,
+  preview?: boolean,
+): Frame
+function parseCapture(
+  line: string,
+  target: Target,
+  probe: boolean,
+  region?: ComputerRegion,
+  tree?: string,
+  preview = false,
+): Frame | Probe {
   const fields = line.split("|")
   const [kind, row, area, w, h, fingerprint, data, source] = fields
   if (
-    kind !== "frame" ||
+    kind !== (probe ? "probe" : "frame") ||
+    (probe && data !== "") ||
     fields.length !== 8 ||
     (source !== "print" && source !== "wgc") ||
     !uint(w) ||
@@ -424,6 +444,7 @@ function parseFrame(line: string, target: Target, region?: ComputerRegion, tree?
   const height = Number(h)
   if (width !== Math.max(1, Math.floor(sw * scale)) || height !== Math.max(1, Math.floor(sh * scale)))
     throw new Error(invalid)
+  if (probe) return { width, height, bounds: current.choice.bounds, fingerprint, capture: source }
   const bytes = Buffer.from(data, "base64")
   const mime = completeImageMime(bytes)
   if (mime !== "image/png") throw new Error(invalid)
@@ -503,7 +524,9 @@ export async function connectNative(
       line = await active.request(
         command,
         tree ? Math.min(timeout, 2500) : timeout,
-        tree ? treeBytes + 64 : MAX_ATTACHMENT_BASE64_BYTES + fingerprintLength + 8192,
+        tree
+          ? treeBytes + 64
+          : (command.startsWith("probe ") ? 0 : MAX_ATTACHMENT_BASE64_BYTES) + fingerprintLength + 8192,
         "窗口捕获超时。",
       )
     } catch (error) {
@@ -620,7 +643,19 @@ export async function connectNative(
       selected = target
       apps = []
       windows = []
-      return parseFrame(await request("preview " + target.identity, signal), target, undefined, undefined, true)
+      return parseCapture(
+        await request("preview " + target.identity, signal),
+        target,
+        false,
+        undefined,
+        undefined,
+        true,
+      )
+    },
+    async probe(windowID, signal) {
+      const target = selected
+      if (!target || target.choice.id !== windowID) throw new Error(unavailable)
+      return parseCapture(await request("probe " + target.identity, signal), target, true)
     },
     async observe(windowID, signal, region, controls, offset = 0) {
       if (!Number.isInteger(offset) || offset < 0 || offset >= 384) throw new Error(invalid)
@@ -636,7 +671,7 @@ export async function connectNative(
         !crop && controls === true
           ? await request("controls " + target.identity + (offset ? " " + offset : ""), signal)
           : undefined
-      return parseFrame(await request("observe " + target.identity + suffix, signal), target, crop, tree)
+      return parseCapture(await request("observe " + target.identity + suffix, signal), target, false, crop, tree)
     },
     async close() {
       close()

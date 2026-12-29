@@ -29,15 +29,29 @@ import { setTimeout as wait } from "node:timers/promises"
 import { randomUUID } from "node:crypto"
 import { MAX_ATTACHMENT_BASE64_BYTES } from "@/session/image-tokens"
 import { completeImageMime, imageDimensions, MAX_SOURCE_PIXELS } from "@/util/media"
-import type { DesktopApp, DesktopWindow, Driver, Frame, OpenDriver, WindowElement } from "./driver"
+import type { DesktopApp, DesktopWindow, Driver, Frame, OpenDriver, Probe, WindowElement } from "./driver"
 import type { ControlEvidence, watchWindow, WindowWatch } from "./window-watch"
 import { actionDigest, atEdge, verification, visualChange, OperationError } from "./verification"
 import { cleanupFailed } from "./native-wire"
 import { UnsupportedCapture } from "./native-driver"
+import {
+  adaptiveResults,
+  ordinaryDelays,
+  resultDeadlineMs,
+  resultDelays,
+  resultGrid,
+  watchReadyButton,
+  type ResultGrid,
+} from "./result-wait"
 import { canMutate } from "./protocol"
 import { controlList, controlQuery, matchesElement, type ControlQuery } from "./controls"
 
-type Observation = Omit<Frame, "data" | "mime"> & { id: string; timestamp: number; focusedWindow: string }
+type Observation = Omit<Frame, "data" | "mime"> & {
+  id: string
+  timestamp: number
+  focusedWindow: string
+  offset?: number
+}
 export type Availability = "off" | "busy" | "setup" | "paused" | ComputerMode
 export type Access = {
   mode: ComputerMode
@@ -686,6 +700,31 @@ export function createController(
               "stale",
             )
         }
+        let area: ResultGrid | undefined
+        let buttonReady: ReturnType<typeof watchReadyButton> | undefined
+        if (request?.kind === "type" && (request.resultRegion !== undefined || request.readyControl !== undefined)) {
+          if (!adaptiveResults || !request.enter || !request.resultRegion || !observation?.fingerprint)
+            throw fail(
+              "Result waiting requires Enter, a result region and a full observation. Nothing sent.",
+              "unsupported",
+            )
+          try {
+            area = resultGrid(request.resultRegion)
+          } catch {
+            throw fail("Invalid or too small result region. Nothing sent.", "unsupported")
+          }
+          if (request.readyControl !== undefined) {
+            const button = observation.controls?.[request.readyControl - 1]
+            if (
+              !driver.controls ||
+              !Number.isInteger(request.readyControl) ||
+              button?.role !== "Button" ||
+              !button.name.trim()
+            )
+              throw fail("Expected a numbered, named ready button. Nothing sent.", "unsupported")
+            buttonReady = watchReadyButton(button)
+          }
+        }
         let steps: ReturnType<typeof resolveSteps>
         try {
           steps = request && observation ? resolveSteps(request, observation) : []
@@ -735,14 +774,18 @@ export function createController(
           if (valid()) pause("操作取消或超时，请核对窗口后恢复")
         }
         signal.addEventListener("abort", interrupt, { once: true })
-        const capture = async () => {
+        let resultTimeout: AbortSignal | undefined
+        const capture = async (probe = false, readSignal = signal) => {
           if (g.previewing) await g.previewing
-          current(g, signal)
+          current(g, readSignal)
           record.samples++
           g.samples++
-          const frame = await driver.observe(target.id, signal, record.region, find !== undefined, query?.offset)
-          current(g, signal)
-          validate(frame)
+          const frame =
+            probe && driver.probe
+              ? await driver.probe(target.id, readSignal)
+              : await driver.observe(target.id, readSignal, record.region, find !== undefined, query?.offset)
+          current(g, readSignal)
+          if ("data" in frame) validate(frame)
           if (frame.capture) record.capture = frame.capture
           // Titles may change on navigation. Geometry, owner and thread cannot.
           if (request && observation && geometry(frame.bounds) !== geometry(observation.bounds))
@@ -976,18 +1019,44 @@ export function createController(
               }
               // Only reads repeat. Let the keyboard catch up within the existing
               // capture schedule, but never wait past a different or protected field.
-              let previous: Frame | undefined
+              let previous: Frame | Probe | undefined
+              const grid = action.kind === "key" ? area : undefined
+              const schedule = grid ? resultDelays : ordinaryDelays
+              if (grid) resultTimeout = AbortSignal.timeout(resultDeadlineMs)
+              const readSignal = resultTimeout ? AbortSignal.any([signal, resultTimeout]) : signal
+              const readStart = now()
+              let ready = !buttonReady || !grid
+              let changed: boolean | undefined
+              let confirmed = false
+              const intermediate = index < steps.length - 1
               const focusing = sequence && action.kind === "click" && field
               let focus: ControlEvidence | undefined
               let stable = false
-              for (const ms of [100, 200, 350, 350]) {
-                await delay(ms, signal)
-                const sample = await capture()
+              for (const [i, ms] of schedule.entries()) {
+                await delay(grid && changed && ms > 350 ? 300 : ms, readSignal)
+                current(g, readSignal)
+                if (grid && buttonReady) {
+                  const page = await driver.controls!(target.id, readSignal, observation.offset ?? 0)
+                  current(g, readSignal)
+                  if (page && geometry(page.bounds, true) !== geometry(observation.bounds, true))
+                    throw fail("Window changed while waiting for the result. Do not retry.", "target_changed")
+                  ready = buttonReady(page?.elements)
+                }
+                // Skip encoding when this sample cannot finish the sequence. Keep
+                // the final slot as a full frame even if verification will fail.
+                const pending = grid && !changed && i < schedule.length - 1
+                const probe = adaptiveResults && sequence && (intermediate || !previous || !!pending)
+                const sample: Frame | Probe = await capture(probe, readSignal)
+                if (grid && now() - readStart >= resultDeadlineMs)
+                  throw fail("Result wait expired. Do not retry.", "unverified")
                 stable = visualChange(previous?.fingerprint, sample.fingerprint) === false
+                const wasChanged = changed
+                changed = visualChange(fingerprint, sample.fingerprint, grid)
+                confirmed = !!changed && (!grid || !!wasChanged) && ready
                 previous = sample
                 if (
                   sequence &&
-                  action.kind !== "key" &&
+                  (action.kind !== "key" || !!grid) &&
                   (geometry(sample.bounds, true) !== geometry(observation.bounds, true) ||
                     sample.width !== observation.width ||
                     sample.height !== observation.height)
@@ -1001,19 +1070,27 @@ export function createController(
                   if (!focus || (matchesEdit(focusing, focus) && !focus.focused)) continue
                   break
                 }
-                if (visualChange(fingerprint, sample.fingerprint) || (sequence && sent === "matched")) break
+                if (confirmed || (sequence && sent === "matched")) break
               }
-              frame = previous!
+              if (!previous || (!intermediate && !("data" in previous)))
+                throw fail("No deliverable verification image. Do not retry.", "capture_failed")
+              if ("data" in previous) frame = previous
               const after = focusing ? focus : await watch.inspect(point)
-              current(g, signal)
-              let result = verification(
-                action,
-                evidence,
-                after,
-                sent,
-                stable,
-                visualChange(fingerprint, frame.fingerprint),
-              )
+              current(g, readSignal)
+              let result = verification(action, evidence, after, sent, stable, changed)
+              if (grid) {
+                if (confirmed && stable) {
+                  result.note =
+                    (buttonReady ? "Ready button returned. " : "") +
+                    "Result area changed. Check the content for loading or partial output. This does not prove completion."
+                } else if (!ready || changed) {
+                  result = {
+                    outcome: "uncertain",
+                    reason: stable ? "unverified" : "unstable",
+                    note: "Result not confirmed. Loading or partial output is possible. Do not submit again.",
+                  }
+                }
+              }
               if (sequence && field && action.kind !== "key") {
                 if (!stable || !matchesEdit(field, after) || !after?.focused)
                   result = {
@@ -1061,9 +1138,9 @@ export function createController(
                 pause("短序列已停止，请核对此步结果后恢复")
                 return stop(result.outcome, result.reason, `This step was dispatched once. ${result.note} Paused.`)
               }
-              if (index < steps.length - 1) {
+              if (intermediate) {
                 complete(result.outcome, result.reason)
-                fingerprint = frame.fingerprint
+                fingerprint = previous.fingerprint
                 continue
               }
               const confirmOnly =
@@ -1084,7 +1161,9 @@ export function createController(
             }
           } else {
             if (mode === "plan" && g.point?.guide) await clearGuide(g, signal)
-            frame = await capture()
+            const observed = await capture()
+            if (!("data" in observed)) throw fail("Missing screenshot.", "capture_failed")
+            frame = observed
           }
           if (g.bytes + frame.data.length > MAX_BYTES) throw fail("Screenshot budget exhausted", "budget")
           g.bytes += frame.data.length
@@ -1124,6 +1203,7 @@ export function createController(
           if (usable)
             g.observation = {
               controls: list?.controls,
+              offset: query?.offset,
               id,
               timestamp: now(),
               focusedWindow: target.id,
@@ -1164,7 +1244,9 @@ export function createController(
                   ? "unsupported"
                   : signal.aborted
                     ? "interrupted"
-                    : "capture_failed"
+                    : resultTimeout?.aborted
+                      ? "unverified"
+                      : "capture_failed"
           if (valid())
             pause(
               unsupported

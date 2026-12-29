@@ -430,7 +430,7 @@ function captureWindow() {
   }
 }
 
-function expectMiddleRGB(image: Frame, x: number, rgb: [number, number, number]) {
+function expectMiddleRGB(image: Pick<Frame, "fingerprint">, x: number, rgb: [number, number, number]) {
   const bytes = Buffer.from(image.fingerprint!, "base64")
   expect(bytes).toHaveLength(32 * 32 * 3)
   const i = (16 * 32 + x) * 3
@@ -438,6 +438,44 @@ function expectMiddleRGB(image: Frame, x: number, rgb: [number, number, number])
 }
 
 describe("native window capture", () => {
+  test("fingerprint probes require the selected target, exact geometry and no encoded image", async () => {
+    const probe = observe.replace("observe ", "probe ")
+    const reply = frame.replace("frame|", "probe|").replace(png, "")
+    const driver = await connectNative(
+      () =>
+        helper(
+          ...setup,
+          [observe, frame],
+          [probe, reply],
+          [probe, frame],
+          [probe, reply.replace("||wgc", "|x|wgc")],
+          [probe, reply.replace("0,0,600,800", "1,0,600,800")],
+          [probe, reply.replace(fingerprint, "bad")],
+          [probe, reply.replace(row, row.replace("123,", "124,"))],
+          [observe, reply],
+        ),
+      () => {},
+      signal,
+    )
+    try {
+      await choose(driver)
+      await rejects(driver.probe!("123", signal))
+      await driver.observe("123", signal)
+      await rejects(driver.probe!("124", signal))
+      expect(await driver.probe!("123", signal)).toEqual({
+        bounds,
+        width: 600,
+        height: 800,
+        capture: "wgc",
+        fingerprint,
+      })
+      for (let i = 0; i < 5; i++) await rejects(driver.probe!("123", signal))
+      await rejects(driver.observe("123", signal))
+    } finally {
+      await driver.close()
+    }
+  })
+
   test("application policy stays in the trusted driver and binds the allowed PID + process lifetime", async () => {
     const identity = encode("C:\\Apps\\Notes.exe") + "," + encode("Example.Notes_Family!Notes")
     const denied = "14,334," + encode("Other") + "," + encode("C:\\Apps\\Other.exe") + ","
@@ -915,6 +953,17 @@ describe("native window capture", () => {
           await driver.highlight!(id, signal)
           const image = await driver.observe(id, signal)
           expect(image.bounds).toBe(target!.bounds)
+          const probe = await driver.probe!(id, signal)
+          expect(probe).toMatchObject({
+            width: image.width,
+            height: image.height,
+            bounds: image.bounds,
+            capture: image.capture,
+          })
+          expect(probe.fingerprint.length).toBe(4096)
+          expect("data" in probe).toBe(false)
+          expectMiddleRGB(probe, 8, [255, 255, 0])
+          expectMiddleRGB(probe, 24, [0, 0, 255])
           expect(image.width).toBeGreaterThan(100)
           expect(image.mime).toBe("image/png")
           expect(["wgc", "print"]).toContain(image.capture!)
