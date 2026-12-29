@@ -9,7 +9,7 @@ import type { HtmlPreviewTarget } from "./html-preview-path"
 import { deliverablePreviewTarget } from "./deliverable-preview-target"
 import { isWindowsRoot } from "@/context/file/path"
 import { turnDeliverablesT } from "./turn-deliverables.strings"
-import { officeDocument, type TurnDeliverable } from "./turn-deliverables"
+import { officeDocument, type TurnFile } from "./turn-deliverables"
 import "./turn-deliverables.css"
 
 const zh = guiV2Locale === "zh"
@@ -64,7 +64,7 @@ function openLabel() {
   return hasSystemOpener() ? turnDeliverablesT("open") : turnDeliverablesT("copyPath")
 }
 
-function CompactDeliverable(props: { file: TurnDeliverable; action: string; onOpen: () => void; onSource: () => void }) {
+function CompactDeliverable(props: { file: TurnFile; action: string; onOpen: () => void; onSource: () => void }) {
   const directory = () => directoryOf(props.file.path)
   return (
     <article class="gui-v2-turn-deliverable-compact" data-kind={props.file.kind}>
@@ -111,29 +111,32 @@ function CompactDeliverable(props: { file: TurnDeliverable; action: string; onOp
  * HTML、文本与图片走右栏预览，其他格式保留系统打开；「来源」只发定位意图。
  */
 export function TurnDeliverablesPanel(props: {
-  files: readonly TurnDeliverable[]
+  files: readonly TurnFile[]
   client?: OpencodeClient
   local?: boolean
   onQuote?: (text: string) => boolean
+  previews?: JSX.Element
   verification?: JSX.Element
   directory: string
   onOpenHtml?: (target: HtmlPreviewTarget) => void
   onViewFile?: (path: string) => void
-  onSource: (file: TurnDeliverable) => void
+  onSource: (file: TurnFile) => void
 }) {
   const [state, setState] = createStore({
     limit: INITIAL_LIMIT,
     feedback: undefined as { kind: "copied" | "failed"; path: string } | undefined,
   })
+  const previews = children(() => props.previews)
   const verification = children(() => props.verification)
   const inspector = useContext(WorkspaceInspector)
-  const featured = createMemo(() => props.files.filter((file) => file.delivery || officeDocument.test(file.path))
+  const featured = createMemo(() => props.files.filter((file) => file.delivery || file.change === "linked" || officeDocument.test(file.path))
     .sort((a, b) => Number(!!a.delivery?.attachment) - Number(!!b.delivery?.attachment)))
   const records = createMemo(() => props.files.filter((file) => !featured().includes(file)))
-  const absolute = (entry: TurnDeliverable) =>
-    entry.delivery?.external ? entry.path : deliverableAbsolutePath(props.directory, entry.path)
+  const external = (entry: TurnFile) => entry.change === "linked" ? entry.external : entry.delivery?.external
+  const absolute = (entry: TurnFile) =>
+    external(entry) ? entry.path : deliverableAbsolutePath(props.directory, entry.path)
 
-  function card(entry: TurnDeliverable) {
+  function card(entry: TurnFile) {
     const receipt = entry.delivery
     const pages = receipt?.pages ?? []
     const deck = receipt?.presentation
@@ -160,6 +163,7 @@ export function TurnDeliverablesPanel(props: {
           <span class="gui-v2-turn-deliverable-kind">
             {entry.delivery?.attachment ? (zh ? "附件 · " : "Attachment · ") : ""}
             {entry.path.split(".").at(-1)?.toUpperCase()}
+            {entry.change === "linked" && " · " + turnDeliverablesT("change.linked")}
             {entry.delivery && " · " + Math.ceil(entry.delivery.bytes / 1024).toLocaleString() + " KB"}
           </span>
           <strong>{filename(entry.path)}</strong>
@@ -189,6 +193,7 @@ export function TurnDeliverablesPanel(props: {
           {(page) => <VisualDeliveries client={props.client!} directory={props.directory} turn={entry.partID}
             images={[{ path: page.path, label: label() }]} open={props.onViewFile!} />}
         </Show>
+        <Show when={featured().length === 1}>{previews()}</Show>
         <Show when={pages.length > 1}>
           <div class="gui-v2-turn-deliverable-footer">
             <button type="button" disabled={index() === 0} onClick={() => setIndex(index() - 1)}>{zh ? "上一页" : "Previous"}</button>
@@ -216,34 +221,35 @@ export function TurnDeliverablesPanel(props: {
   const single = () => props.files.length === 1
   const file = () => props.files[0]!
 
-  function preview(target: TurnDeliverable) {
+  function preview(target: TurnFile) {
     const value = deliverablePreviewTarget(props.directory, target.path)
     if (value?.kind === "html" && props.onOpenHtml) return value
     if (value?.kind === "file" && props.onViewFile) return value
   }
 
-  function action(target: TurnDeliverable) {
+  function action(target: TurnFile) {
     if (preview(target)) return turnDeliverablesT("view")
     return props.local === false ? turnDeliverablesT("copyPath") : openLabel()
   }
 
-  async function open(target: TurnDeliverable) {
+  async function open(target: TurnFile) {
     const value = preview(target)
     setState("feedback", undefined)
     if (value?.kind === "html") return props.onOpenHtml?.(value.target)
     if (value?.kind === "file") return props.onViewFile?.(value.path)
-    const result = await openWithSystem(absolute(target), props.local ?? !target.delivery?.external)
+    const result = await openWithSystem(absolute(target), props.local ?? !external(target))
     setState("feedback", result === "opened" ? undefined : { kind: result, path: target.path })
   }
 
   return (
-    <Show when={props.files.length > 0 || verification()}>
+    <Show when={props.files.length > 0 || verification()} fallback={previews()}>
       <section
         class="gui-v2-turn-deliverables"
         data-component="turn-deliverables"
         data-single={single() ? "" : undefined}
         aria-label={turnDeliverablesT("title")}
       >
+        <Show when={featured().length !== 1}>{previews()}</Show>
         <Show when={featured().length}>
           <For each={featured()}>{card}</For>
           <Show when={records().length}>

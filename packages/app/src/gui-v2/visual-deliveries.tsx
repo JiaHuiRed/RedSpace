@@ -1,4 +1,5 @@
-import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import type { OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
+import type { TurnDeliverable, TurnFile } from "./turn-deliverables"
 import { createSignal, For, onCleanup, Show } from "solid-js"
 import { replyLinks } from "./deliverable-preview-target"
 import { isWindowsRoot } from "@/context/file/path"
@@ -6,14 +7,29 @@ import { t } from "./strings"
 
 export type VisualDelivery = { path: string; label: string }
 
-export function visualDeliveries(directory: string, text: string): VisualDelivery[] {
-  const found = new Map<string, VisualDelivery>()
-  for (const link of replyLinks(directory, text)) {
-    const key = isWindowsRoot(directory) ? link.path.toLowerCase() : link.path
-    if (!found.has(key)) found.set(key, link)
-    if (found.size >= 4) break
+export function replyDeliveries(directory: string, parts: readonly Part[], outputs: readonly TurnDeliverable[]) {
+  const windows = isWindowsRoot(directory)
+  const key = (path: string) => windows ? path.replaceAll("\\", "/").toLowerCase() : path
+  const documents = new Set(outputs.map((file) => key(file.path)))
+  const previews = new Set(outputs.flatMap((file) => file.delivery?.pages.map((page) => key(page.path)) ?? []))
+  const files: TurnFile[] = [...outputs]
+  const images: VisualDelivery[] = []
+  for (const part of parts) {
+    if (part.type !== "text" || part.synthetic || part.ignored) continue
+    for (const link of replyLinks(directory, part.text)) {
+      const path = key(link.path)
+      if (link.kind === "image") {
+        if (previews.has(path) || images.length >= 4) continue
+        previews.add(path)
+        images.push(link)
+      } else {
+        if (documents.has(path) || files.length - outputs.length >= 8) continue
+        documents.add(path)
+        files.push({ ...link, change: "linked", messageID: part.messageID, partID: part.id })
+      }
+    }
   }
-  return [...found.values()]
+  return { files, images }
 }
 
 // Rows may remount as the reader virtualizes. Keep a small, per-connection cache

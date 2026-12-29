@@ -85,16 +85,21 @@ export function workspaceFileLinks(directory: string, text: string) {
   return lines.join("\n")
 }
 
-// Only a standalone reference is a preview request. Bare drive links stay click-only.
+// Only a standalone reference is a preview request. Bare drive images stay click-only.
 export function* replyLinks(directory: string, text: string) {
   const lines = workspaceFileLinks(directory, text).split(/\r?\n/)
   for (const i of proseLines(lines)) {
     const match = /^ {0,3}(?:[-*+] +|\d+[.)] +)?(?:\*\*|__)?!?\[([^\]\r\n]{0,256})\]\(([^\s()]{1,4096})\)(?:\*\*|__)?\s*$/.exec(lines[i]!)
     if (!match) continue
     const href = match[2]!
-    const target = previewTargetFromLink(directory, href)
-    if (target?.kind === "file" && thumbnailImage.test(target.path))
-      yield { path: target.path, label: match[1] || target.path }
+    const image = previewTargetFromLink(directory, href)
+    if (image?.kind === "file" && thumbnailImage.test(image.path)) {
+      yield { kind: "image" as const, path: image.path, label: match[1] || image.path }
+      continue
+    }
+    const doc = messageFileTarget(directory, href)
+    if ((doc?.kind === "open" || doc?.kind === "external") && officeLink.test(doc.path))
+      yield { kind: "document" as const, path: doc.path, external: doc.kind === "external", label: match[1] }
   }
 }
 
