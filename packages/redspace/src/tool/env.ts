@@ -2,9 +2,11 @@ import { Effect, Schema } from "effect"
 import * as Tool from "./tool"
 import os from "os"
 import DESCRIPTION from "./env.md" with { type: "text" }
+import { AppProcess } from "@redcode-ai/core/process"
+import { sample } from "./computer-sample"
 import { InstanceState } from "@/effect/instance-state"
 
-const Categories = Schema.Literals(["all", "platform", "paths", "memory", "cpu"])
+const Categories = Schema.Literals(["all", "platform", "paths", "memory", "cpu", "sample"])
 
 export const Parameters = Schema.Struct({
   category: Schema.optional(Categories).annotate({
@@ -46,6 +48,10 @@ export const EnvTool = Tool.define(
         }
 
         const category = params.category ?? "all"
+        if (category === "sample") {
+          const data = yield* sample().pipe(Effect.provide(AppProcess.defaultLayer))
+          return { title: "Server · " + data.host, metadata: { sampledAt: data.sampledAt }, output: JSON.stringify(data) }
+        }
         const sections: string[] = []
 
         if (category === "all" || category === "platform") {

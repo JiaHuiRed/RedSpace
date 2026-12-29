@@ -22,6 +22,7 @@ export const Parameters = Schema.Struct({
   fuzzy: Schema.optional(Schema.Boolean).annotate({
     description: "Set to true for approximate filename matching instead of glob syntax",
   }),
+  inventory: Schema.optional(Schema.Boolean).annotate({ description: "Glob only. Preview sizes, dates and same-name or same-size candidates without modifying files." }),
   maxResults: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
 })
 
@@ -61,7 +62,7 @@ export const GlobTool = Tool.define(
             throw new Error(`glob path must be a directory: ${search}`)
           }
           // Do not let fuzzy scans through an in-scope directory alias reach an unauthorized target.
-          const physical = params.fuzzy ? yield* fs.realPath(search) : search
+          const physical = params.fuzzy || params.inventory ? yield* fs.realPath(search) : search
           const targets = process.platform !== "win32" && physical !== search ? [search, physical] : [physical]
           for (const target of targets) {
             yield* assertExternalDirectoryEffect(ctx, target, {
@@ -72,6 +73,7 @@ export const GlobTool = Tool.define(
 
           const limit = params.maxResults ?? 100
           const title = path.relative(ins.worktree, search)
+          if (params.inventory && params.fuzzy) throw new Error("Use a glob pattern for inventory")
           if (params.fuzzy) {
             const query = slash(params.pattern.trim())
             if (!query || Buffer.byteLength(query) > 512) {
@@ -143,7 +145,7 @@ export const GlobTool = Tool.define(
                     Option.map((date) => date.getTime()),
                     Option.getOrElse(() => 0),
                   ) ?? 0
-                return { path: full, mtime }
+                return { path: full, mtime, bytes: info?.type === "File" ? Number(info.size) : undefined }
               }),
             ),
             // A smaller display limit must not change the existing mtime candidate pool.
@@ -156,6 +158,28 @@ export const GlobTool = Tool.define(
           if (files.length > 100) files.length = 100
           files.sort((a, b) => b.mtime - a.mtime)
           if (truncated) files.length = limit
+
+          if (params.inventory) {
+            const group = (key: (file: typeof files[number]) => string | number | undefined) => {
+              const found = new Map<string | number, number[]>()
+              files.forEach((file, index) => {
+                const value = key(file)
+                if (value === undefined) return
+                const rows = found.get(value) ?? []
+                rows.push(index)
+                found.set(value, rows)
+              })
+              return [...found.values()].filter((group) => group.length > 1)
+            }
+            return {
+              title: search,
+              metadata: { count: files.length, truncated },
+              output: JSON.stringify({
+                directory: search, truncated, files, visibleBytes: files.reduce((sum, file) => sum + (file.bytes ?? 0), 0),
+                candidateIndexes: { sameName: group((file) => path.basename(file.path).toLowerCase()), sameSize: group((file) => file.bytes) },
+              }),
+            }
+          }
 
           const output = []
           if (files.length === 0) output.push("No files found")
