@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { Message } from "@redcode-ai/sdk/v2/client"
+import type { AssistantMessage, Message } from "@redcode-ai/sdk/v2/client"
 import {
   contextUsageTier,
   getSessionContextMetrics,
@@ -43,7 +43,7 @@ const assistant = (
       },
     },
     time: { created: 1 },
-  } as unknown as Message
+  } as unknown as AssistantMessage
 }
 
 const user = (id: string) => {
@@ -353,83 +353,42 @@ describe("上下文窗口口径", () => {
   })
 })
 
-// 260822 cc 输入框那个小悬浮改成显示「首字延迟 + 解码速率」之后，这两条口径就是它全部的
-// 独立性所在，写错了没人看得出来（数字仍然"像那么回事"）。两个陷阱各钉一条。
-describe("getSessionContextMetrics — 解码速率与首字延迟", () => {
-  const timed = (
-    id: string,
-    tokens: { input: number; output: number; reasoning: number; read: number; write: number },
-    time: { created: number; firstChunk?: number; completed?: number },
-  ) =>
-    ({
-      id,
-      role: "assistant",
-      providerID: "openai",
-      modelID: "gpt-4.1",
-      cost: 0,
-      tokens: {
-        input: tokens.input,
-        output: tokens.output,
-        reasoning: tokens.reasoning,
-        cache: { read: tokens.read, write: tokens.write },
-      },
-      time,
-    }) as unknown as Message
+describe("getSessionContextMetrics — 最近完成的一步", () => {
+  const tokens = { input: 10, output: 60, reasoning: 40, read: 0, write: 0 }
+  const detailed = {
+    ...assistant("a1", tokens, 0),
+    time: {
+      created: 1_000, firstChunk: 1_100, firstOutput: 1_500, firstText: 2_000,
+      generationMs: 1_000, toolMs: 1_800, completed: 4_000,
+    },
+  }
 
-  test("分子含 reasoning，分母从 firstChunk 起算", () => {
-    // created→firstChunk 2000ms 是排队/预填，必须排除在速率之外；
-    // firstChunk→completed 1000ms 里吐了 output 60 + reasoning 40 = 100 个字 → 100 tok/s。
-    // 若误用 created 起算会得到 33.3；若漏掉 reasoning 会得到 60。
-    const messages = [
-      timed(
-        "a1",
-        { input: 10, output: 60, reasoning: 40, read: 0, write: 0 },
-        {
-          created: 1_000,
-          firstChunk: 3_000,
-          completed: 4_000,
-        },
-      ),
-    ]
-    const ctx = getSessionContextMetrics(messages).context
-    expect(ctx?.decodeRate).toBe(100)
-    expect(ctx?.firstChunkMs).toBe(2000)
-  })
-
-  test("流式中（未 completed）与纯工具往返（未吐字）都跳过，取上一条跑完的", () => {
-    const messages = [
-      timed(
-        "a1",
-        { input: 10, output: 100, reasoning: 0, read: 0, write: 0 },
-        {
-          created: 0,
-          firstChunk: 500,
-          completed: 1_500,
-        },
-      ),
-      // 纯工具往返：跑完了但一个字都没吐
-      timed(
-        "a2",
-        { input: 10, output: 0, reasoning: 0, read: 0, write: 0 },
-        {
-          created: 2_000,
-          firstChunk: 2_100,
-          completed: 2_200,
-        },
-      ),
-      // 正在流式：还没 completed
-      timed("a3", { input: 10, output: 30, reasoning: 0, read: 0, write: 0 }, { created: 3_000, firstChunk: 3_200 }),
-    ]
-    const ctx = getSessionContextMetrics(messages).context
-    expect(ctx?.decodeRate).toBe(100)
-    expect(ctx?.firstChunkMs).toBe(500)
-  })
-
-  test("完全没有计时数据时是 null，不是 0", () => {
+  test("跳过摘要、无输出和流式消息；生成与整步都含推理，工具重叠不扣减", () => {
     const ctx = getSessionContextMetrics([
-      assistant("a1", { input: 10, output: 10, reasoning: 0, read: 0, write: 0 }, 0),
+      detailed,
+      { ...assistant("summary", tokens, 0), summary: true, time: { created: 4_000, completed: 5_000 } },
+      { ...assistant("empty", { ...tokens, output: 0, reasoning: 0 }, 0), time: { created: 5_000, completed: 6_000 } },
+      { ...assistant("streaming", tokens, 0), time: { created: 6_000 } },
     ]).context
-    expect(ctx?.decodeRate).toBeNull()
-    expect(ctx?.firstChunkMs).toBeNull()
+    expect(ctx?.message.id).toBe("streaming")
+    expect(ctx?.speed).toEqual({
+      firstEventMs: 100, firstOutputMs: 500, firstTextMs: 1_000,
+      generationMs: 1_000, generationRate: 100, toolMs: 1_800, stepMs: 3_000, stepRate: 33.3,
+    })
+  })
+
+  test("最近一步只有总耗时，也不从上一条借用细分数据", () => {
+    const ctx = getSessionContextMetrics([
+      detailed,
+      { ...assistant("legacy", tokens, 0), time: { created: 4_000, completed: 6_000 } },
+    ]).context
+    expect(ctx?.speed?.stepRate).toBe(50)
+    expect(ctx?.speed?.firstEventMs).toBeUndefined()
+    expect(ctx?.speed?.generationRate).toBeUndefined()
+    expect(ctx?.speed?.toolMs).toBeUndefined()
+  })
+
+  test("没有完成时间时不显示速度", () => {
+    expect(getSessionContextMetrics([assistant("a1", tokens, 0)]).context?.speed).toBeUndefined()
   })
 })

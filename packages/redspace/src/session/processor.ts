@@ -43,6 +43,7 @@ import * as RepeatToolResults from "./repeat-tool-results"
 import { ToolInputLoop } from "./tool-input-loop"
 import * as ToolFailureGuard from "./tool-failure-guard"
 import { NestedReceipts } from "./nested-receipts"
+import { bookOutput, ToolClock } from "./step-timing"
 import type { ToolBatch } from "./tool-batch"
 import * as ConfigToolFailure from "@/config/tool-failure"
 import { ConfigReasoningStall } from "@/config/reasoning-stall"
@@ -86,6 +87,7 @@ export interface Handle {
   readonly stoppedByRepeatLoop?: boolean
   readonly guardToolCall?: (callID: string, name: string, input: unknown) => Effect.Effect<void>
   readonly trackBackgroundShell?: (callID: string, receipt: Promise<BackgroundShellReceipt>) => void
+  readonly beginTool?: () => () => void
   readonly updateToolCall: (
     toolCallID: string,
     name: string,
@@ -353,6 +355,7 @@ export const layer = Layer.effect(
       let aborted = false
       const nested = new NestedReceipts()
       const shellExits = new Map<string, Promise<BackgroundShellReceipt>>()
+      const toolClock = new ToolClock()
       // SDK execution may precede the stream declaration. Claim each ID once per
       // entry point and assistant message, even after settleToolCall forgets it.
       const dispatched = new Set<string>()
@@ -1121,6 +1124,7 @@ export const layer = Layer.effect(
             // 早期 step 的 tokens/cache 读写数字全部丢失。GUI 上下文面板据此汇总缓存命中率，
             // 会和真实累加的 cost 对不上账（cost 正确但 tokens/缓存命中率被严重低估）。
             const prevTokens = ctx.assistantMessage.tokens
+            bookOutput(ctx.assistantMessage, value, usage.tokens.output + usage.tokens.reasoning)
             ctx.assistantMessage.tokens = {
               total: (prevTokens.total ?? 0) + (usage.tokens.total ?? 0),
               // 260819 cc: context 是「这一刻上下文多大」，必须覆盖、不能像上面那样累加——
@@ -1500,6 +1504,7 @@ export const layer = Layer.effect(
         }
         ctx.toolcalls = Object.create(null)
         ctx.assistantMessage.time.completed = Date.now()
+        ctx.assistantMessage.time.toolMs = toolClock.ms
         yield* session.updateMessage(ctx.assistantMessage)
         if (compactionTiming && cleanupStartedAt !== undefined) {
           compactionTiming.cleanupMs += performance.now() - cleanupStartedAt
@@ -1918,6 +1923,7 @@ export const layer = Layer.effect(
         },
         nested,
         guardToolCall,
+        beginTool: () => toolClock.enter(),
         get firstTextAt() {
           return ctx.firstTextAt
         },

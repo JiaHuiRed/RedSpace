@@ -2,6 +2,7 @@ import { readCommentPart } from "@/utils/comment-note"
 import { createMemo, mapArray, type Accessor } from "solid-js"
 import { addCache, cacheBuckets, cacheHitPercent, emptyCache } from "@redcode-ai/core/util/cache-rate"
 import { quotaWindows } from "@redcode-ai/core/util/quota"
+import type { StepSpeed } from "@redcode-ai/core/util/step-speed"
 import type {
   AssistantMessage,
   Goal,
@@ -45,8 +46,7 @@ export type ReaderContextView = {
   limit?: number
   /** window / limit，允许短暂超过 100。 */
   usage?: number
-  firstChunkMs?: number
-  decodeRate?: number
+  speed?: StepSpeed
   stalled: boolean
   costCurrency: ReaderCostCurrency
 }
@@ -200,8 +200,7 @@ export function readerContextView(rows: readonly SessionFeedRow[], providers: Pr
     window: context?.window,
     limit: context?.limit,
     usage: context?.usage ?? undefined,
-    firstChunkMs: context?.firstChunkMs ?? undefined,
-    decodeRate: context?.decodeRate ?? undefined,
+    speed: context?.speed,
     stalled: context?.stalled ?? false,
     costCurrency: metrics.costCurrency,
   }

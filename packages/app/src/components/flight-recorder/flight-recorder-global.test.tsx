@@ -557,6 +557,72 @@ test("request detail separates outbound header comparisons from body affinity wi
   expect(detail(false, en)).not.toMatch(/Request type|HTTP status|Outbound|session headers|x-opencode-session|Cache comparison/)
 })
 
+test("request detail shows measured output timing and observed speed without backfilling old rows", () => {
+  const diagnosticsText = (target: FlightRecorderRow, dict: Record<string, string> = en) => {
+    const root = document.createElement("div")
+    const dispose = render(() => <FlightRecorderDetail row={target} source="requests"
+      t={translate(dict)} format={createFlightRecorderFormat("en-US")} />, root)
+    try {
+      return root.querySelector('[data-testid="flight-recorder-diagnostics"]')?.textContent ?? ""
+    } finally {
+      dispose()
+    }
+  }
+  const measured = (overrides: Partial<FlightRecorderRow> = {}) => row({
+    outcome: "completed",
+    output: 250,
+    diagnostics: {
+      version: 1, runtime: "native", responseHeadersMs: 120, firstContentMs: 200,
+      firstOutputMs: 180, generationMs: 2000,
+    },
+    ...overrides,
+  })
+  const full = diagnosticsText(measured())
+  expect(full).toContain(`${en["context.flightRecorder.diagnostics.firstOutput"]}180 ms`)
+  expect(full).toContain(`${en["context.flightRecorder.diagnostics.generation"]}2 s`)
+  expect(full).toContain(`${en["context.flightRecorder.diagnostics.speed"]}125 tok/s`)
+  expect(full).toContain(en["context.flightRecorder.diagnostics.speedNote"])
+  expect(full).toContain(`${en["context.flightRecorder.diagnostics.textWait"]}80 ms`)
+
+  const localized = diagnosticsText(measured(), zh)
+  expect(localized).toContain(`${zh["context.flightRecorder.diagnostics.firstOutput"]}180 ms`)
+  expect(localized).toContain(`${zh["context.flightRecorder.diagnostics.generation"]}2 s`)
+  expect(localized).toContain(`${zh["context.flightRecorder.diagnostics.speed"]}125 tok/s`)
+  expect(localized).toContain(zh["context.flightRecorder.diagnostics.speedNote"])
+
+  // 生成速度只属于 completed 且确实有输出计数的请求；失败/零输出不显示。
+  const failed = diagnosticsText(measured({ outcome: "failed" }))
+  expect(failed).toContain(`${en["context.flightRecorder.diagnostics.firstOutput"]}180 ms`)
+  expect(failed).toContain(`${en["context.flightRecorder.diagnostics.generation"]}2 s`)
+  expect(failed).not.toContain("tok/s")
+  expect(failed).not.toContain(en["context.flightRecorder.diagnostics.speedNote"])
+  for (const output of [0, undefined]) {
+    const text = diagnosticsText(measured({ output }))
+    expect(text).toContain(`${en["context.flightRecorder.diagnostics.generation"]}2 s`)
+    expect(text).not.toContain("tok/s")
+    expect(text).not.toContain(en["context.flightRecorder.diagnostics.speedNote"])
+  }
+
+  // 单块输出只有首输出、没有可观测的生成窗口与速度。
+  const singleChunk = diagnosticsText(row({
+    outcome: "completed", output: 250,
+    diagnostics: { version: 1, runtime: "native", firstOutputMs: 180 },
+  }))
+  expect(singleChunk).toContain(`${en["context.flightRecorder.diagnostics.firstOutput"]}180 ms`)
+  expect(singleChunk).not.toContain(en["context.flightRecorder.diagnostics.generation"])
+  expect(singleChunk).not.toContain("tok/s")
+
+  // 旧记录没有这两个测量值：不从 firstContentMs/durationMs/firstEventMs 反推。
+  const legacy = diagnosticsText(row({
+    outcome: "completed", output: 250, durationMs: 1500, firstEventMs: 50,
+    diagnostics: { version: 1, runtime: "native", responseHeadersMs: 120, firstContentMs: 200 },
+  }))
+  expect(legacy).toContain(`${en["context.flightRecorder.diagnostics.textWait"]}80 ms`)
+  expect(legacy).not.toContain(en["context.flightRecorder.diagnostics.firstOutput"])
+  expect(legacy).not.toContain(en["context.flightRecorder.diagnostics.generation"])
+  expect(legacy).not.toContain("tok/s")
+})
+
 test("step detail links to a loaded request, shows unassociated, and never guesses eviction", async () => {
   const linked = { ...row({ id: "linked", requestID: undefined }), requestID: "req_exact" }
   const unlinked = row({ id: "unlinked", requestID: undefined })

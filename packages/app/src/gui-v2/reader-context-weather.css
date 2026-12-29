@@ -1,10 +1,12 @@
 .session-reader-accessories .reader-context-popover.reader-context-weather {
   inset-inline-end: auto;
   width: min(365px, 100%);
+  max-height: min(60vh, 560px);
   padding: 12px;
   border-radius: var(--v2-radius-panel);
   gap: 9px;
 }
+.reader-context-weather > * { flex-shrink: 0; }
 
 .reader-context-weather .reader-context-head { padding-inline: 4px 2px; }
 .reader-context-weather-title { color: var(--v2-text-text-base); font-size: var(--v2-type-ui); font-weight: 600; }
@@ -130,8 +132,9 @@
 .reader-weather-marker::before { display: inline-block; margin-inline-end: 3px; vertical-align: 2px; }
 .reader-weather-axis { display: flex; justify-content: space-between; margin-block-start: 6px; font-size: var(--v2-type-meta); color: var(--usage-soft); }
 
-.reader-context-weather .reader-weather-metrics { grid-template-columns: 1fr 1fr; gap: 10px; margin: 1px 2px; }
-.reader-context-weather .reader-weather-metrics > div { padding: 3px 4px; background: transparent; border: 0; min-width: 0; }
+.reader-context-weather .reader-weather-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 14px; margin: 1px 2px; font-size: var(--v2-type-meta); }
+.reader-context-weather .reader-weather-metrics > div { gap: 2px 4px; flex-wrap: wrap; }
+.reader-context-weather .reader-weather-metrics dd { margin-inline-start: auto; }
 .reader-context-weather[data-state="details"] .reader-context-action {
   width: 100%;
   border: 1px solid transparent;

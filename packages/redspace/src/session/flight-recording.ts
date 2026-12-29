@@ -5,6 +5,7 @@ import type { LLMEvent } from "@redcode-ai/llm"
 import type { ModelID, ProviderID } from "@/provider/schema"
 import type { MessageID, SessionID } from "./schema"
 import * as Writer from "./flight-request-writer"
+import { linkOutput, OutputWindow } from "./step-timing"
 import { CacheComparisonTypes, CacheMissReasons, CaptureFailureReasons, tokenCount } from "./request-evidence"
 import type {
   CaptureObservation,
@@ -88,6 +89,8 @@ export const Diagnostics = Schema.Struct({
   assembly: Schema.optional(Assembly),
   responseHeadersMs: metric,
   firstContentMs: metric,
+  firstOutputMs: Schema.optional(NonNegativeInt),
+  generationMs: Schema.optional(NonNegativeInt),
   runtime: Schema.Literals(["ai-sdk", "native"]),
   attempt: Schema.optional(AttemptKind),
   httpStatus: Schema.optional(Schema.Int),
@@ -146,6 +149,8 @@ type Attempt = {
   readonly firstChangedSection?: PromptSections.Label
   readonly requestID: string
   readonly started: number
+  readonly startedAt: number
+  output?: OutputWindow
   readonly writer: ReturnType<typeof Writer.insert>
   capture?: typeof Capture.Type
   // 261129 Red 响应头到达时刻：responded - started 是「上传请求体 + 服务端排队」，
@@ -343,6 +348,7 @@ export function create(input: CreateInput): Recorder {
           ? { responseHeadersMs: Math.round(attempt.respondedAt - attempt.started) } : {}),
         ...(attempt.firstContentAt !== undefined && (end === undefined || attempt.firstContentAt <= end)
           ? { firstContentMs: Math.round(attempt.firstContentAt - attempt.started) } : {}),
+        ...attempt.output?.measure(attempt.started),
         capture,
         cacheComparison: attempt.raw?.cacheComparison,
         instructions: attribution?.instructions && { source: "provider", ...attribution.instructions },
@@ -378,6 +384,8 @@ export function create(input: CreateInput): Recorder {
       current = {
         kind: next,
         requestID,
+        startedAt,
+        output: input.runtime === "native" ? new OutputWindow() : undefined,
         firstChangedSection: input.sections?.sent(JSON.stringify([input.providerID, input.modelID, input.runtime])),
         started,
         writer: enqueue(requestID, startedAt),
@@ -408,6 +416,17 @@ export function create(input: CreateInput): Recorder {
       if (!attempt || attempt.settled) return
       attempt.firstEventAt ??= performance.now()
       if (event.type === "text-delta" && event.text.length) attempt.firstContentAt ??= performance.now()
+      // Native emits the provider deltas directly. For AI SDK use the raw
+      // middleware clock instead: adapted events can be held behind a local tool.
+      if (input.runtime === "native" && "text" in event) attempt.output?.observe(event.type, event.text)
+      if (event.type === "step-finish" && event.requestID === attempt.requestID && !attempt.error &&
+          observation?.type === "usage" && observation.usageStatus === "reported") {
+        const window = attempt.output?.measure(attempt.started)
+        if (window) linkOutput(event, {
+          firstOutput: attempt.startedAt + window.firstOutputMs,
+          generationMs: window.generationMs,
+        })
+      }
       if (event.type === "provider-error") {
         attempt.error = true
         return
@@ -421,11 +440,12 @@ export function create(input: CreateInput): Recorder {
       if (input.runtime !== "native" || event.type !== "step-finish" || attempt.usage) return
       if (observation?.type === "usage" && observation.usageStatus === "reported") attempt.usage = observation
     },
-    providerUsage(observation) {
+    providerUsage(observation, output) {
       // 261126 Red 同 ID 的 finish part 同时是本次请求的完成证据与 usage 来源；不符 ID 忽略。
       const attempt = current
       if (!attempt || attempt.settled || attempt.requestID !== observation.requestID) return
       attempt.raw = observation
+      attempt.output = output
       attempt.finishedAt ??= performance.now()
     },
     rejected(requestID) {

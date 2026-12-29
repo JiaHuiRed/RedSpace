@@ -3,9 +3,42 @@ import { testRender } from "@opentui/solid"
 import type { TuiPluginApi } from "@redcode-ai/plugin/tui"
 import { createComponent, createSignal } from "solid-js"
 import { compactTokens as compact, formatMs } from "@redcode-ai/core/util/session-format"
-import { bar, barColor, contextLevelColor, contextSource, sessionCostBuckets, sessionUsage, SidebarActivity, subagentCost } from "../../../../src/cli/cmd/tui/feature-plugins/sidebar/context"
+import { bar, barColor, contextLevelColor, contextSource, sessionCostBuckets, sessionUsage, SidebarActivity, SidebarSpeed, subagentCost } from "../../../../src/cli/cmd/tui/feature-plugins/sidebar/context"
 import { snapshotGroups, snapshotRequestKey } from "../../../../src/cli/cmd/tui/feature-plugins/sidebar/context-composition"
 import type { AssistantMessage, Message } from "@redcode-ai/sdk/v2"
+
+test("compact sidebar keeps speed and timings together on the latest usable step", async () => {
+  const time = { created: 100, firstChunk: 110, firstOutput: 300, generationMs: 1500, toolMs: 4000, completed: 5100 }
+  const tool = { role: "assistant", time, tokens: { output: 100, reasoning: 10 } } as unknown as AssistantMessage
+  const reply = { ...tool, time: { ...time, firstText: 900 } }
+  const legacy = { ...tool, time: { created: 100, firstChunk: 100, completed: 2100 } }
+  const skipped = [
+    { ...tool, summary: true },
+    { ...tool, error: { name: "UnknownError", data: { message: "failed" } } },
+    { ...tool, time: { created: 5200 } },
+    { role: "user" },
+  ] as Message[]
+  const [messages, setMessages] = createSignal<Message[]>([reply, ...skipped])
+  const api = { theme: { current: {} } } as TuiPluginApi
+  const app = await testRender(() => createComponent(SidebarSpeed, { api, get messages() { return messages() } }), {
+    width: 22, height: 5,
+  })
+  const frame = async () => {
+    await app.renderOnce()
+    return app.captureCharFrame().split("\n").map((line) => line.trim()).filter(Boolean)
+  }
+  try {
+    expect(await frame()).toEqual(["生成 ≈73.3 tok/s 1.5s", "整步 22 tok/s 5s", "首正文 800ms 工具 4s"])
+    setMessages([reply, tool])
+    expect((await frame()).at(-1)).toBe("首输出 200ms 工具 4s")
+    setMessages([reply, legacy, ...skipped])
+    expect(await frame()).toEqual(["整步 55 tok/s 2s", "首事件 0ms"])
+    setMessages(skipped)
+    expect(await frame()).toEqual([])
+  } finally {
+    app.renderer.destroy()
+  }
+})
 
 test("sidebar active follows conversation timestamps and ages without a session event", async () => {
   const now = Date.now()
@@ -129,9 +162,7 @@ describe("Context composition 快照", () => {
   })
 })
 
-// 260819 cc 解码速率显示。数据来自 message-v2 的 time.firstChunk/completed（埋点
-// processor.ts 的 llm.ttft），实测最近 400 条 assistant 消息 400 条有值。
-describe("首字延迟格式化", () => {
+describe("侧栏计时格式化", () => {
   test("秒级用 s，毫秒级用 ms", () => {
     expect(formatMs(2423)).toBe("2.4s")
     expect(formatMs(999)).toBe("999ms")

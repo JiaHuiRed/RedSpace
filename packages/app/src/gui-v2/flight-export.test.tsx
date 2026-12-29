@@ -7,7 +7,8 @@ import { diagnosticPreview, FlightExport } from "./flight-export"
 const row: Row = {
   id: "req_PRIVATE", providerID: "provider_PRIVATE", modelID: "/secret/PRIVATE", time: 10,
   sessionID: "session_PRIVATE", workspaceID: "ws_PRIVATE", sub: false, messageID: "msg_PRIVATE",
-  outcome: "completed", input: 4, durationMs: 10, diagnostics: { version: 1, runtime: "native", firstContentMs: 7 },
+  outcome: "completed", input: 4, durationMs: 10,
+  diagnostics: { version: 1, runtime: "native", firstContentMs: 7, firstOutputMs: 5, generationMs: 6 },
 }
 
 test("only allowlisted diagnostics enter loaded ranges even with unexpected nested fields", () => {
@@ -17,7 +18,7 @@ test("only allowlisted diagnostics enter loaded ranges even with unexpected nest
   expect(sample.count).toBe(20)
   expect(sample.json).not.toContain("PRIVATE")
   expect(JSON.parse(sample.json).partial).toBe(true)
-  expect(JSON.parse(sample.json).rows[0].firstContentMs).toBe(7)
+  expect(JSON.parse(sample.json).rows[0]).toMatchObject({ firstContentMs: 7, firstOutputMs: 5, generationMs: 6 })
   expect(JSON.parse(diagnosticPreview(source, "loaded").json).partial).toBe(false)
   expect(diagnosticPreview(source, "selected").count).toBe(0)
 })
@@ -55,8 +56,10 @@ test("request evidence uses only safe comparisons and explicit in-file links in 
   const selected = diagnosticPreview({ rows: [current, row], selected: current.id, source: "requests", partial: false }, "selected")
   expect(selected.json).not.toContain("previousRow")
   Object.assign(capture.route, { endpoint: "PRIVATE", sessionHeaders: "PRIVATE", opencodeSession: "PRIVATE" })
-  Object.assign(current.diagnostics, { attempt: "PRIVATE", httpStatus: "PRIVATE" })
+  Object.assign(current.diagnostics, { attempt: "PRIVATE", httpStatus: "PRIVATE", firstOutputMs: "PRIVATE", generationMs: "PRIVATE" })
   expect(preview(row).endpoint).toBeUndefined()
+  expect(preview(row).firstOutputMs).toBeUndefined()
+  expect(preview(row).generationMs).toBeUndefined()
 })
 
 test("download bytes match the visible preview and text is fetched only after explicit opt-in", async () => {

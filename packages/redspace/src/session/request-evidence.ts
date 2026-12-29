@@ -6,6 +6,7 @@ import { LLMEvent, type Usage } from "@redcode-ai/llm"
 import type { Provider } from "@/provider/provider"
 import { MAX_SESSIONS, SESSION_TTL_MS, sessionEvictor } from "@/util/session-evictor"
 import { ConfigRequestEvidence } from "@/config/request-evidence"
+import { OutputWindow } from "./step-timing"
 
 const log = Log.create({ service: "request-evidence" })
 // 261012 Red 中间件与 native 只强制 capture；transport 与 providerUsage 是按观察器
@@ -228,7 +229,7 @@ export type Observer = {
   transport(input: TransportInput, requestID: string): TransportObservation
   // 261012 Red AI SDK finish 事件的原始 vendor usage（归一化之前）经中间件旁路观察；
   // 保持可选，capture-only 的替身与 native 路径无需实现。
-  providerUsage?(observation: ProviderUsageObservation): void
+  providerUsage?(observation: ProviderUsageObservation, output?: OutputWindow): void
   // 261126 Red Flight Recorder 计时接缝：withRequest 在真实出站前调用一次。
   started?(requestID: string, startedAt: number): void
   // 261129 Red 响应头到达（doStream resolve，上传必然已完成）。started→responded 是
@@ -246,7 +247,7 @@ export type ObserverHooks = {
   readonly responded?: (requestID: string, respondedAt: number, status?: number) => void
   readonly capture?: (observation: CaptureObservation) => void
   readonly event?: (event: LLMEvent, observation: EventObservation | undefined) => void
-  readonly providerUsage?: (observation: ProviderUsageObservation) => void
+  readonly providerUsage?: Observer["providerUsage"]
   readonly rejected?: (requestID: string) => void
 }
 
@@ -1046,9 +1047,9 @@ export function create(
       record("request.transport", { sessionID, modelKey, runtime, ...observation })
       return observation
     },
-    providerUsage(observation) {
+    providerUsage(observation, output) {
       record("request.provider-usage", { ...common(), ...observation })
-      notify(() => hooks?.providerUsage?.(observation))
+      notify(() => hooks?.providerUsage?.(observation, output))
     },
     started(requestID, startedAt) {
       notify(() => hooks?.started?.(requestID, startedAt))
@@ -1099,7 +1100,7 @@ export function observeTransport(input: TransportInput, parsed?: ParsedBody): Tr
 }
 
 // Read the common V3/V4 finish fields before SDK normalization.
-type StreamPart = { readonly type: string; readonly usage?: unknown; readonly providerMetadata?: unknown }
+type StreamPart = { readonly type: string; readonly delta?: unknown; readonly usage?: unknown; readonly providerMetadata?: unknown }
 
 // 261126 Red FR-06：只复制普通 record 形态的 headers；Headers 实例 spread 后会丢内容，
 // 宁可不关联也不改变响应字段值。拷贝与请求体、provider headers 无关，只活在内存里。
@@ -1151,12 +1152,14 @@ export function middleware(observer: ScopedObserver) {
         // 错误/取消/背压经 pipeThrough 原样传播。
         const stream = (result as { stream?: ReadableStream<StreamPart> }).stream
         if (!requestID || !observer.providerUsage || !stream) return result
+        const output = new OutputWindow()
         const observed = stream.pipeThrough(
           new TransformStream<StreamPart, StreamPart>({
             transform(part, controller) {
+              output.observe(part.type, part.delta)
               if (part.type === "finish") {
                 try {
-                  observer.providerUsage?.(providerUsage(part, requestID))
+                  observer.providerUsage?.(providerUsage(part, requestID), output)
                 } catch {
                   // 261012 Red 观察失败不得改变流内容或中止传输。
                 }

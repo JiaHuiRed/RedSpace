@@ -286,6 +286,7 @@ test("row detail shows recorded tokens, cost currency, same-model prefix and sum
             currency: "USD",
             durationMs: 4200,
             firstEventMs: 800,
+            diagnostics: { version: 1, runtime: "ai-sdk", firstOutputMs: 950, generationMs: 2000 },
             prefix: { system: "unchanged", tools: "append", history: "rewind", compressed: true },
             summary: true,
           }),
@@ -312,6 +313,8 @@ test("row detail shows recorded tokens, cost currency, same-model prefix and sum
     expect(frame).toContain("Cost US$0.015")
     expect(frame).toContain("耗时 4.2s")
     expect(frame).toContain("首事件 800ms")
+    expect(frame).toContain("出站至首输出 950ms")
+    expect(frame).toContain("首末输出间隔 2s · 生成 ≈125 tok/s")
     expect(frame).toContain("tools 追加")
     expect(frame).toContain("history 回退")
     expect(frame).toContain("已压缩")

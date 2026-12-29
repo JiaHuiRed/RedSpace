@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createRecorderNumbers } from "@redcode-ai/core/util/flight-recorder-format"
+import { requestGenerationRate } from "@redcode-ai/core/util/step-speed"
 import { CapsuleRow } from "@redcode-ai/ui/capsule"
 import { Icon } from "@redcode-ai/ui/icon"
 import { Meter } from "@redcode-ai/ui/meter"
@@ -385,7 +386,7 @@ export function FlightRecorderDetail(props: {
       <DetailField label={t("context.flightRecorder.field.firstEvent")} value={format.duration(row.firstEventMs)} />
       <div class="text-11-regular text-text-weaker">{t("context.flightRecorder.firstEventNote")}</div>
       <Show when={row.diagnostics}>
-        {(data) => <RequestDiagnostics data={data()} previous={props.previous} t={t} format={format} />}
+        {(data) => <RequestDiagnostics data={data()} speed={requestGenerationRate(row)} previous={props.previous} t={t} format={format} />}
       </Show>
       <Show
         when={!row.diagnostics?.capture && row.prefix}
@@ -428,6 +429,7 @@ export function FlightRecorderDetail(props: {
 
 function RequestDiagnostics(props: {
   data: FlightRecorderDiagnostics
+  speed?: number
   previous?: FlightRecorderRow
   t: FlightRecorderTranslate
   format: FlightRecorderFormat
@@ -468,10 +470,17 @@ function RequestDiagnostics(props: {
       }
     }
     if (data.responseHeadersMs !== undefined) {
-      fields.push({ label: label("headers"), value: format.number(data.responseHeadersMs) + " ms" })
+      fields.push({ label: label("headers"), value: format.duration(data.responseHeadersMs) })
       if (data.firstContentMs !== undefined && data.firstContentMs >= data.responseHeadersMs) {
-        fields.push({ label: label("textWait"), value: format.number(data.firstContentMs - data.responseHeadersMs) + " ms" })
+        fields.push({ label: label("textWait"), value: format.duration(data.firstContentMs - data.responseHeadersMs) })
       }
+    }
+    if (data.firstOutputMs !== undefined) {
+      fields.push({ label: label("firstOutput"), value: format.duration(data.firstOutputMs) })
+    }
+    if (data.generationMs !== undefined) {
+      fields.push({ label: label("generation"), value: format.duration(data.generationMs) })
+      if (props.speed !== undefined) fields.push({ label: label("speed"), value: format.number(props.speed) + " tok/s" })
     }
     const capture = data.capture
     if (capture?.status === "unsupported") {
@@ -558,6 +567,9 @@ function RequestDiagnostics(props: {
   return (
     <div data-testid="flight-recorder-diagnostics" class="flex flex-col gap-1">
       <For each={fields()}>{(field) => <DetailField {...field} />}</For>
+      <Show when={props.speed !== undefined}>
+        <div class="text-11-regular text-text-weaker">{t("context.flightRecorder.diagnostics.speedNote")}</div>
+      </Show>
       <Show when={props.data.capture?.status === "captured"}>
         <div class="text-11-regular text-text-weaker">{t("context.flightRecorder.prefix.note")}</div>
       </Show>

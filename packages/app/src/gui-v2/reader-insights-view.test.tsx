@@ -42,6 +42,10 @@ function assistant(input: {
   write?: number
   created?: number
   firstChunk?: number
+  firstOutput?: number
+  firstText?: number
+  generationMs?: number
+  toolMs?: number
   completed?: number
   finish?: string
   tools?: Array<{ id: string; tool: string; title: string; status?: "completed" | "running" | "pending" | "error" }>
@@ -58,7 +62,13 @@ function assistant(input: {
       modelID: "model-x",
       providerID: "provider-x",
       finish: input.finish ?? "stop",
-      time: { created, firstChunk, completed },
+      time: {
+        created, firstChunk, completed,
+        firstOutput: input.firstOutput,
+        firstText: input.firstText,
+        generationMs: input.generationMs,
+        toolMs: input.toolMs,
+      },
       tokens: {
         input: input.input ?? 0,
         output: input.output ?? 100,
@@ -161,7 +171,7 @@ function openCapsules(root: HTMLElement) {
   }
 }
 
-test("context usage shows the real window/limit, first token and decode rate, then confirms real compression", async () => {
+test("context usage separates provider output, visible text and full step, then confirms real compression", async () => {
   const calls: unknown[] = []
   const fake = client({
     session: {
@@ -175,6 +185,10 @@ test("context usage shows the real window/limit, first token and decode rate, th
     assistant({
       id: "asst_ring",
       parentID: "msg_ring",
+      firstOutput: 3_600,
+      firstText: 3_900,
+      generationMs: 1_000,
+      toolMs: 1_200,
       input: 100_000,
       output: 100,
       context: 100_000,
@@ -196,10 +210,9 @@ test("context usage shows the real window/limit, first token and decode rate, th
     await waitFor(() => trigger.getAttribute("data-limit") === "200000", "provider limit")
     expect(trigger.getAttribute("data-window")).toBe("100000")
     expect(trigger.getAttribute("data-usage")).toBe("50")
-    // 设计稿的常驻行：有数据就不点圈也能看到首字/解码。
     const vitals = view.root.querySelector('[data-slot="context-vitals"]')!
-    expect(vitals.textContent).toContain("500ms")
-    expect(vitals.textContent).toContain("50 tok/s")
+    expect(vitals.textContent).toContain("First text 900ms")
+    expect(vitals.textContent).toContain("Gen. (est.) 100 tok/s")
 
     trigger.click()
     const windowValue = view.root.querySelector('[data-slot="context-window-value"]')!
@@ -208,8 +221,15 @@ test("context usage shows the real window/limit, first token and decode rate, th
     expect(windowValue.getAttribute("data-v2-tooltip")).toContain("50%")
     expect(windowValue.textContent).toBe("100k")
     expect(view.root.querySelector(".reader-weather-bar")?.textContent).toBe("100k")
-    expect(view.root.querySelector('[data-slot="context-first-token"]')?.textContent).toBe("500ms")
-    expect(view.root.querySelector('[data-slot="context-decode-rate"]')?.textContent).toBe("50 tok/s")
+    const metric = (slot: string) => view.root.querySelector(`[data-slot="context-${slot}"]`)?.textContent
+    expect(metric("first-event")).toBe("500ms")
+    expect(metric("first-output")).toBe("600ms")
+    expect(metric("first-text")).toBe("900ms")
+    expect(metric("generation-time")).toBe("1s")
+    expect(metric("generation-rate")).toBe("100 tok/s")
+    expect(metric("tool-time")).toBe("1.2s")
+    expect(metric("step-time")).toBe("2.5s")
+    expect(metric("step-rate")).toBe("40 tok/s")
 
     ;(view.root.querySelector('[data-action="compact-context"]') as HTMLButtonElement).click()
     expect(view.root.textContent).toContain("Confirm compaction")
@@ -226,6 +246,32 @@ test("context usage shows the real window/limit, first token and decode rate, th
       modelID: "model-x",
       background: true,
     })
+  } finally {
+    view.dispose()
+    view.root.remove()
+  }
+})
+
+test("context vitals label output and event fallbacks, never showing step rate as generation", () => {
+  const [rows, setRows] = createSignal([assistant({ id: "a1", parentID: "u", firstOutput: 3_700, toolMs: 0 })])
+  const view = mount(() => (
+    <ReaderContextUsage client={client()} directory={directory} sessionID={sessionID} rows={rows()} session={session()} />
+  ))
+  try {
+    const vitals = () => view.root.querySelector('[data-slot="context-vitals"]')?.textContent
+    expect(vitals()).toContain("First output 700ms")
+    view.root.querySelector<HTMLButtonElement>('[data-slot="reader-context-trigger"]')!.click()
+    expect(view.root.querySelector('[data-slot="context-tool-time"]')?.textContent).toBe("0ms")
+    setRows([assistant({ id: "a2", parentID: "u" })])
+    expect(vitals()).toContain("First event 500ms")
+    expect(vitals()).toContain("Step rate 40 tok/s")
+    expect(vitals()).not.toContain("Gen.")
+    for (const slot of ["first-output", "first-text", "generation-rate", "generation-time", "tool-time"]) {
+      expect(view.root.querySelector(`[data-slot="context-${slot}"]`)?.textContent).toBe("N/A")
+    }
+    setRows([])
+    expect(vitals()).toBeUndefined()
+    expect(view.root.querySelector('[data-slot="context-step-rate"]')?.textContent).toBe("N/A")
   } finally {
     view.dispose()
     view.root.remove()

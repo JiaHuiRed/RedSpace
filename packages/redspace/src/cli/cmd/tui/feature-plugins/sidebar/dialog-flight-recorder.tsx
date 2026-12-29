@@ -1,6 +1,7 @@
 import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
 import { createRecorderNumbers } from "@redcode-ai/core/util/flight-recorder-format"
+import { requestGenerationRate } from "@redcode-ai/core/util/step-speed"
 import type { FlightRecorderDiagnostics, FlightRecorderPage, FlightRecorderRow } from "@redcode-ai/sdk/v2"
 import type { TuiPluginApi } from "@redcode-ai/plugin/tui"
 import { useBindings } from "@tui/keymap"
@@ -675,7 +676,7 @@ export function FlightRecorderDetail(props: {
             )}
           </Show>
           <Show when={row().diagnostics}>
-            {(data) => <RequestDiagnostics data={data()} previous={props.previous} />}
+            {(data) => <RequestDiagnostics data={data()} speed={requestGenerationRate(row())} previous={props.previous} />}
           </Show>
         </box>
       </scrollbox>
@@ -716,7 +717,7 @@ const CAPTURE_FAILURE_LABEL: Record<Extract<RequestCapture, { status: "unsupport
   "field-limit": "字段数超限",
 }
 
-function RequestDiagnostics(props: { data: FlightRecorderDiagnostics; previous?: FlightRecorderRow }) {
+function RequestDiagnostics(props: { data: FlightRecorderDiagnostics; speed?: number; previous?: FlightRecorderRow }) {
   const { theme } = useTheme()
   const number = formatRecordedNumber
   const amount = (value: number, delta?: number) =>
@@ -739,6 +740,11 @@ function RequestDiagnostics(props: { data: FlightRecorderDiagnostics; previous?:
       data.attempt && attemptLabel[data.attempt],
       data.httpStatus && `HTTP ${data.httpStatus}`,
     ].filter(Boolean).join(" · ")]
+    if (data.firstOutputMs !== undefined) lines.push(`出站至首输出 ${formatRecordedDuration(data.firstOutputMs)}`)
+    if (data.generationMs !== undefined) {
+      lines.push(`首末输出间隔 ${formatRecordedDuration(data.generationMs)}` +
+        (props.speed === undefined ? "" : ` · 生成 ≈${number(props.speed)} tok/s`))
+    }
     const capture = data.capture
     if (capture?.status === "unsupported") lines.push(`前缀未采集 ${CAPTURE_FAILURE_LABEL[capture.reason]}`)
     if (capture?.status === "captured") {

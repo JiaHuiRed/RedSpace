@@ -53,8 +53,9 @@ async function openRecorder(page: Page) {
           id: "req_compare", sessionID: fixture.sourceID, messageID: "msg_compare", time: 1700000200000,
           providerID: "openai", modelID: "fixture", outcome: "completed", sub: false,
           input: 2000, cacheRead: 1600, cacheMiss: 400, output: 25,
+          durationMs: 1500, firstEventMs: 200,
           diagnostics: {
-            version: 1, runtime: "ai-sdk",
+            version: 1, runtime: "ai-sdk", firstOutputMs: 250, generationMs: 125,
             cacheComparison: { type: "cache_miss", reason: "tools_changed", missedTokens: 32, reusableTokens: 0 },
           },
         }
@@ -98,6 +99,9 @@ test("provider comparison stays separate from measured cache usage in the reques
   await expect(comparison.getByText("工具定义变化")).toHaveAttribute("title", "tools_changed")
   await expect(comparison).toContainText("预计受影响 Token32")
   await expect(comparison).toContainText("对比前缀可复用 Token0")
+  await expect(comparison).toContainText("250 ms")
+  await expect(comparison).toContainText("125 ms")
+  await expect(comparison).toContainText("200 tok/s")
   await comparison.scrollIntoViewIfNeeded()
   expect(await comparison.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
   await captureVisual(page, info, "cache-comparison.png")

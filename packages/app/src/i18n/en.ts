@@ -619,7 +619,12 @@ export const dict = {
   "context.flightRecorder.diagnostics.plugin": "Before / after plugin",
   "context.flightRecorder.diagnostics.firstPart": "First changed section",
   "context.flightRecorder.diagnostics.headers": "Request to headers",
-  "context.flightRecorder.diagnostics.textWait": "Headers to first text",
+  "context.flightRecorder.diagnostics.firstOutput": "Request to first output",
+  "context.flightRecorder.diagnostics.generation": "First to last output",
+  "context.flightRecorder.diagnostics.speed": "Generation rate (est.)",
+  "context.flightRecorder.diagnostics.speedNote":
+    "Estimated from the first and last output received, including reasoning and tool arguments. This is not hardware decode speed.",
+  "context.flightRecorder.diagnostics.textWait": "Headers to first text (before filtering)",
   "context.flightRecorder.diagnostics.part.baseline": "Model baseline",
   "context.flightRecorder.diagnostics.part.environment": "Environment",
   "context.flightRecorder.diagnostics.part.instruction": "Instructions",
@@ -691,7 +696,8 @@ export const dict = {
   "context.flightRecorder.prefix.unknown": "unknown",
   "context.flightRecorder.prefix.note":
     "States are observed prefix changes between requests; this does not infer a cache cause.",
-  "context.flightRecorder.firstEventNote": "Time to the first adapted stream event, which can be a step start.",
+  "context.flightRecorder.firstEventNote":
+    "The first event can signal the start of a step before the model produces any output.",
   "context.flightRecorder.ledgerCacheNote":
     "Ledger cache is a historical normalization; a recorded 0 may come from normalization and is not an explicit provider report.",
   "context.flightRecorder.outcome.booked": "booked",
@@ -856,9 +862,6 @@ export const dict = {
 
   "context.usage.window": "Context window",
 
-  "context.usage.firstToken": "First token",
-
-  "context.usage.decodeRate": "Decode",
   "context.usage.cacheStreak": "Cache miss ×{{streak}} · ~{{tokens}} uncached input",
   "context.usage.usage": "Usage",
   "context.usage.clickToView": "Click to view context",

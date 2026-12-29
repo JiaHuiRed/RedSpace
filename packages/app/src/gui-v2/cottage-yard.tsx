@@ -16,7 +16,7 @@ function reply(id: Keepsake, baby: Baby, night: boolean) {
       return (night ? "陪我数星星吧。" : "苹果分你一半！") + (fact("context")?.chi ?? "")
     case "pinwheel": {
       const tps = fact("tps")
-      return tps ? `上次末条解码 ${tps.value}，这就是咱家的风速！` : "还没记下风速，吹一口试试？"
+      return tps ? `上次最后一条回复是 ${tps.value}，这就是咱家的风速！` : "还没记下风速，吹一口试试？"
     }
     case "lights":
       return fact("hit")?.chi ?? "这次没记下缓存命中率，先点盏灯等你。"

@@ -498,7 +498,10 @@ export type AssistantMessage = {
   time: {
     created: number
     firstChunk?: number
+    firstOutput?: number
     firstText?: number
+    generationMs?: number
+    toolMs?: number
     completed?: number
   }
   error?:
@@ -1076,6 +1079,8 @@ export type FlightRecorderDiagnostics = {
   }
   responseHeadersMs?: number
   firstContentMs?: number
+  firstOutputMs?: number
+  generationMs?: number
   runtime: "ai-sdk" | "native"
   attempt?: "initial" | "session-retry" | "transport-retry" | "continuation" | "unknown"
   httpStatus?: number

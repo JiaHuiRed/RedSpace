@@ -62,6 +62,13 @@ it.live("session.prompt adds one result notice to the next request for grep, glo
         expect(requests).toHaveLength(4)
         expect(JSON.stringify(requests[2]?.messages)).not.toContain(SAME_RESULT)
         expect(JSON.stringify(requests[3]?.messages).split(SAME_RESULT)).toHaveLength(2)
+        const history = yield* sessions.messages({ sessionID: chat.id })
+        const durations = history.flatMap(({ info, parts }) =>
+          info.role === "assistant" && parts.some((p) => p.type === "tool") ? [info.time.toolMs] : [],
+        )
+        expect(durations).toHaveLength(3)
+        expect(durations.some((ms) => ms !== undefined && ms > 0)).toBe(true)
+        expect(JSON.stringify(requests[3]?.messages)).not.toContain("toolMs")
       }).pipe(Effect.provide(SessionPrompt.defaultLayer)),
     { config: providerCfg },
   ),
@@ -706,6 +713,12 @@ it.live("flight history separates an HTTP retry and a length continuation under 
           output: 20, cacheRead: 0, diagnostics: { attempt: "transport-retry", httpStatus: 200 },
         })
         const continuation = rows.find((r) => r.input === 144)
+        expect(retried?.diagnostics?.firstOutputMs).toBeDefined()
+        expect(continuation?.diagnostics?.firstOutputMs).toBeDefined()
+        expect(msg.time.firstOutput).toBeDefined()
+        // Both replies were delivered in single chunks. Time between requests
+        // (including the retry) cannot turn those samples into a generation rate.
+        expect(msg.time.generationMs).toBeUndefined()
         expect(continuation).toMatchObject({
           output: 7,
           diagnostics: {
@@ -1306,7 +1319,8 @@ it.live("session.processor records firstTextAt only when real body is delivered"
           wait: gate.promise,
           tail: [
             { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: { content: "正文" } }] },
-            { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: {}, finish_reason: "stop" }] },
+            { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: {}, finish_reason: "stop" }],
+              usage: { prompt_tokens: 120, completion_tokens: 27 } },
           ],
         }))
         const run = yield* handle.process(input).pipe(Effect.forkChild)
@@ -1321,6 +1335,19 @@ it.live("session.processor records firstTextAt only when real body is delivered"
         gate.resolve()
         yield* Fiber.join(run)
         expect(handle.firstTextAt).toBeDefined()
+        const saved = yield* MessageV2.get({ sessionID: msg.sessionID, messageID: msg.id })
+        if (saved.info.role !== "assistant") throw new Error("Expected a completed assistant")
+        const time = saved.info.time
+        if (time.firstOutput === undefined || time.firstText === undefined) throw new Error("Missing output timing")
+        expect(time.firstOutput).toBeLessThan(time.firstText)
+        expect(time.generationMs).toBeGreaterThan(0)
+        expect(time.toolMs).toBe(0)
+        FlightRequestWriter.flush()
+        const scope = { projectID: (yield* InstanceState.context).project.id }
+        const request = Flight.page(msg.sessionID, scope, "requests")?.items[0]
+        if (!request) throw new Error("Missing recorded request")
+        expect(request.diagnostics?.generationMs).toBe(time.generationMs)
+        expect(request.diagnostics?.firstOutputMs).toBe(time.firstOutput - request.time)
       }),
     { config: providerCfg },
   ),

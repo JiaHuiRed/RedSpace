@@ -199,7 +199,18 @@ function dialogDismiss(getRoot: () => HTMLElement | undefined, close: () => void
   })
 }
 
-/** 输入区的上下文圈：窗口/上限、首字、解码，以及需确认的真实压缩。 */
+const speedMetrics = [
+  ["firstEventMs", "context.firstEvent", "first-event"],
+  ["firstOutputMs", "context.firstOutput", "first-output"],
+  ["firstTextMs", "context.firstText", "first-text"],
+  ["toolMs", "context.toolTime", "tool-time"],
+  ["generationMs", "context.generation", "generation-time"],
+  ["generationRate", "context.generationRate", "generation-rate"],
+  ["stepMs", "context.step", "step-time"],
+  ["stepRate", "context.stepRate", "step-rate"],
+] as const
+
+/** 输入区的上下文圈：窗口/上限、最近一步的计时，以及需确认的真实压缩。 */
 export function ReaderContextUsage(props: ReaderContextUsageProps) {
   const [open, setOpen] = createSignal(false)
   const [confirm, setConfirm] = createSignal(false)
@@ -270,6 +281,13 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
   const rows = () => readerRows(props)
   // Search may temporarily replace the visible feed with older rows; those are not the current window.
   const context = createMemo<ReaderContextView>((previous) => props.feed?.newer ? previous : readerContextView(rows(), providers()), readerContextView([], undefined))
+  const speed = () => context().speed
+  const latency = createMemo(() => {
+    const step = speed()
+    if (step?.firstTextMs !== undefined) return { label: "context.firstText", ms: step.firstTextMs } as const
+    if (step?.firstOutputMs !== undefined) return { label: "context.firstOutput", ms: step.firstOutputMs } as const
+    if (step?.firstEventMs !== undefined) return { label: "context.firstEvent", ms: step.firstEventMs } as const
+  })
   const trend = createMemo(() => !open() || props.feed?.newer ? [] : readerContextSamples(rows()))
   const trendMax = () => Math.max(1, ...trend().map((sample) => sample.tokens))
   const hasCompaction = () => trend().some((sample) => sample.compacted)
@@ -361,20 +379,20 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
           {(text) => <span class="reader-context-limit">/ {text()}</span>}
         </Show>
       </button>
-      {/* 设计稿的 dock-meta：有真实数据时常驻首字/解码；窄屏由 CSS 收起，不挤发送键。 */}
-      <Show when={context().firstChunkMs !== undefined || context().decodeRate !== undefined}>
-        <span class="reader-context-vitals" data-slot="context-vitals">
-          <Show when={context().firstChunkMs !== undefined}>
+      <Show when={speed()}>
+        {(step) => (
+          <span class="reader-context-vitals" data-slot="context-vitals">
+            <Show when={latency()}>
+              {(first) => <span class="reader-context-vital">
+                {readerText(first().label)} <b>{formatMs(first().ms)}</b>
+              </span>}
+            </Show>
             <span class="reader-context-vital">
-              {readerText("context.vitalsFirst")} <b>{formatMs(context().firstChunkMs!)}</b>
+              {readerText(step().generationRate === undefined ? "context.stepRate" : "context.generationRate")}{" "}
+              <b>{step().generationRate ?? step().stepRate} tok/s</b>
             </span>
-          </Show>
-          <Show when={context().decodeRate !== undefined}>
-            <span class="reader-context-vital">
-              {readerText("context.vitalsDecode")} <b>{context().decodeRate} tok/s</b>
-            </span>
-          </Show>
-        </span>
+          </span>
+        )}
       </Show>
       <Show when={open()}>
         <div
@@ -447,19 +465,20 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
                 </div>
               </Show>
             </div>
+            <strong>{readerText("context.lastStep")}</strong>
             <dl class="reader-context-metrics reader-weather-metrics">
-              <div>
-                <dt>{readerText("context.firstToken")}</dt>
-                <dd data-slot="context-first-token" data-empty={context().firstChunkMs === undefined ? "true" : undefined}>
-                  {context().firstChunkMs === undefined ? readerText("none") : formatMs(context().firstChunkMs!)}
-                </dd>
-              </div>
-              <div>
-                <dt>{readerText("context.decodeRate")}</dt>
-                <dd data-slot="context-decode-rate" data-empty={context().decodeRate === undefined ? "true" : undefined}>
-                  {context().decodeRate === undefined ? readerText("none") : `${context().decodeRate} tok/s`}
-                </dd>
-              </div>
+              <For each={speedMetrics}>{([key, label, slot]) => {
+                const value = () => speed()?.[key]
+                return (
+                  <div>
+                    <dt>{readerText(label)}</dt>
+                    <dd data-slot={`context-${slot}`} data-empty={value() === undefined ? "true" : undefined}>
+                      {value() === undefined ? readerText("context.unavailable")
+                        : key.endsWith("Rate") ? `${value()} tok/s` : formatMs(value()!)}
+                    </dd>
+                  </div>
+                )
+              }}</For>
             </dl>
             <p class="reader-context-note">{readerText("context.note")}</p>
             <Show when={props.busy}>

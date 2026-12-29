@@ -1,8 +1,32 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { Config } from "@/config/config"
 import { ConfigParse } from "@/config/parse"
 import { NestedReceipts } from "@/session/nested-receipts"
 import { declareTool, ToolBatch } from "@/session/tool-batch"
+import { ToolClock } from "@/session/step-timing"
+
+test("tool occupancy counts overlapping calls once, and excludes gaps between batches", () => {
+  const clock = new ToolClock()
+  const now = spyOn(performance, "now").mockReturnValue(0)
+  try {
+    expect(clock.ms).toBe(0)
+    const first = clock.enter()
+    now.mockReturnValue(125)
+    const second = clock.enter()
+    now.mockReturnValue(200)
+    first()
+    expect(clock.ms).toBeUndefined()
+    now.mockReturnValue(500)
+    second()
+    now.mockReturnValue(1500)
+    const last = clock.enter()
+    now.mockReturnValue(1550)
+    last()
+    expect(clock.ms).toBe(550)
+  } finally {
+    now.mockRestore()
+  }
+})
 
 test("a cancelled program preserves completed, denied and never-dispatched children separately", () => {
   const group = new NestedReceipts()

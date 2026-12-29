@@ -1,5 +1,6 @@
 import type { AssistantMessage, CompactionPart, Message, Part } from "@redcode-ai/sdk/v2/client"
 import { addCache, cacheHitPercent, cacheStalled, emptyCache } from "@redcode-ai/core/util/cache-rate"
+import { latestStepSpeed, type StepSpeed } from "@redcode-ai/core/util/step-speed"
 
 type Provider = {
   id: string
@@ -41,14 +42,7 @@ type Context = {
   usage: number | null
   /** 引擎判定的压缩档位（服务端算好随消息发来）。历史消息无此字段时 undefined */
   level: AssistantMessage["contextLevel"]
-  /**
-   * 最近一轮**已完成**回合的解码速率（tok/s）。口径与 TUI 侧边栏一致
-   * （cli/cmd/tui/feature-plugins/sidebar/context.tsx:184-197），两处必须一样，
-   * 否则同一个会话在两个界面上给出不同的速度。数据不足时 null。
-   */
-  decodeRate: number | null
-  /** 最近一轮**已完成**回合的首字延迟（ms，created→firstChunk）。数据不足时 null */
-  firstChunkMs: number | null
+  speed: StepSpeed | undefined
 }
 
 export function contextUsageTier(window: number | undefined): 0 | 1 | 2 | 3 {
@@ -79,7 +73,7 @@ export type TokenAggregate = {
 /**
  * 260930 Red 服务端会话行聚合（projectors 随每条消息写入/回退增量维护）。
  * 费用与累计 token 是全量账；前端 sync.data.message 只是已加载子集（分页窗口），
- * 长会话下两者能差一个数量级。缓存命中率、解码速率这类比率仍由已加载消息计算。
+ * 长会话下两者能差一个数量级。缓存命中率、最近一步速度仍由已加载消息计算。
  */
 export type SessionAggregate = {
   cost?: number
@@ -106,13 +100,10 @@ export function sessionTokenTotals(session: number | undefined, subagents: Reado
   return { session, subagent, total: session == null ? undefined : session + subagent }
 }
 
-// 260923 Red 单趟遍历：原实现 totalCost / lastAssistantWithTokens / agg / lastAssistantWithSpeed /
-// cacheHit 各扫一遍，长会话一次 metrics 重算要付 5 趟 O(N)，而流式期间每批 SSE 都会触发重算。
-// 合并成一趟；「取最后一条满足条件的」两个语义用正序覆盖（后者覆盖前者）保持等价。
+// 流式期间每批 SSE 都会触发重算，费用、用量、缓存保持单趟正序聚合。
 const build = (messages: Message[] = [], providers: Provider[] = [], aggregate?: SessionAggregate): Metrics => {
   let subsetCost = 0
   let tokenMessage: AssistantMessage | undefined
-  let speedMessage: AssistantMessage | undefined
   // Aggregate across all assistant messages (not just the last one)
   const agg = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 }
   // 260805 Red 逐轮 read/bad 序列，供 turnHitPct 与 stalled 判据使用
@@ -140,7 +131,6 @@ const build = (messages: Message[] = [], providers: Provider[] = [], aggregate?:
       else costByModel.set(key, { cost: m.cost, currency })
     }
     if (tokenTotal(m.tokens) > 0) tokenMessage = m
-    if (m.time.firstChunk && m.time.completed && m.tokens.output + m.tokens.reasoning > 0) speedMessage = m
     agg.input += m.tokens.input ?? 0
     agg.output += m.tokens.output ?? 0
     agg.reasoning += m.tokens.reasoning ?? 0
@@ -182,19 +172,6 @@ const build = (messages: Message[] = [], providers: Provider[] = [], aggregate?:
     : subsetTotal
   const window = message.tokens.context
   const lastTurn = turns[turns.length - 1]
-
-  // 260822 cc 解码速率 / 首字延迟。两个陷阱，照搬 TUI 的口径（sidebar/context.tsx:184-197）：
-  //   ① 分子必须是 output + reasoning —— session.ts:460 把 output 定义成
-  //      outputTokens - reasoningTokens，只用 output 会漏掉思考的字，对 DeepSeek
-  //      这类长思考模型能把速率低估到一半以下。
-  //   ② 分母必须从 firstChunk 起算，不能用 created —— created→firstChunk 那段是排队与
-  //      预填，长上下文下能把 60 tok/s 稀释成 20，量出来的就不是解码速度而是排队时间。
-  // 两段分开显示也是刻意的：首字慢 = 排队/预填（供应商负载、上下文长度），
-  // 解码慢 = 吐字本身，混成一个「总速度」会让两种完全不同的问题看起来一样。
-  const decoded = speedMessage ? speedMessage.tokens.output + speedMessage.tokens.reasoning : 0
-  const decodeMs = speedMessage ? speedMessage.time.completed! - speedMessage.time.firstChunk! : 0
-  const decodeRate = decodeMs > 0 && decoded > 0 ? Math.round((decoded / decodeMs) * 1000 * 10) / 10 : null
-  const firstChunkMs = speedMessage ? speedMessage.time.firstChunk! - speedMessage.time.created : null
 
   return {
    totalCost: aggregate?.cost ?? subsetCost,
@@ -238,8 +215,7 @@ const build = (messages: Message[] = [], providers: Provider[] = [], aggregate?:
       window,
       level: message.contextLevel,
       usage: window !== undefined && limit ? Math.round((window / limit) * 100) : null,
-      decodeRate,
-      firstChunkMs,
+      speed: latestStepSpeed(messages),
     },
   }
 }

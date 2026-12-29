@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { mailSubjects, type MailSubject, type WorkStamp } from "@redcode-ai/ui/token-baby"
 import { letterText } from "./letters"
+import { workFacts } from "./work-report"
 
 const base: WorkStamp = { activity: "searching", recovered: false, output: 12567, tools: 3 }
 const full = { ...base, tps: 12.5, hit: 67, total: 89012, context: 23456 }
@@ -17,6 +18,15 @@ test("unstamped letters keep distinct voices without inventing work measurements
     expect(new Set(voices).size).toBe(tones.length)
     expect(voices.join(" ")).not.toMatch(/undefined|NaN|Infinity|\d\s*(?:%|Token)/)
   }
+})
+
+test("unversioned speed stamps do not promise a specific timing window", () => {
+  for (const tone of ["hug", "look", "joke"] as const) {
+    const speed = workFacts(full, tone).find((fact) => fact.key === "tps")
+    expect(speed?.value).toBe("12.5 TPS")
+    expect([speed?.label, speed?.chi, speed?.bean, text("pinwheel", full)].join(" ")).not.toMatch(/解码|生成|首个分片|第一个字|整步/)
+  }
+  expect(workFacts(base).some((fact) => fact.key === "tps")).toBe(false)
 })
 
 test("missing measurements fall back to uncapped output, reported zero stays zero", () => {

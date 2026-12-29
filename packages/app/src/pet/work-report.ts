@@ -40,12 +40,13 @@ export function workFacts(s: WorkStamp, tone: Lesson = "hug") {
         : voice("这是刚摊开的那一页，不是整本书。", "我只量最后一次送去的提示词。", "这个窗口，可不是咱家那两扇窗！"),
     })
   }
+  // 历史印章也有 tps，但没记录测速窗口，不能统一称为生成速度。
   if (s.tps !== undefined) facts.push({
     key: "tps",
-    label: "末条解码",
+    label: "末条速度",
     value: `${s.tps} TPS`,
-    chi: `上次收工，解码 ${s.tps} Token/秒。`,
-    bean: voice("等第一个字的工夫，我没算进去。", "从首个分片开始数，思考也算哦。", "我跟着数，尾巴都摇成风车啦！"),
+    chi: `上次最后一条回复，记下了 ${s.tps} Token/秒。`,
+    bean: voice("小风车只记了最后一条回复哦。", "思考也算在里面，不只数写出来的字。", "我跟着数，尾巴都摇成风车啦！"),
   })
   if (s.hit !== undefined) facts.push({
     key: "hit",

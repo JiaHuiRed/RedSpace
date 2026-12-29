@@ -17866,7 +17866,22 @@
                 "minimum": 0,
                 "maximum": 9007199254740991
               },
+              "firstOutput": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
               "firstText": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "generationMs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "toolMs": {
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 9007199254740991
@@ -19682,6 +19697,16 @@
           },
           "firstContentMs": {
             "type": "number"
+          },
+          "firstOutputMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "generationMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           },
           "runtime": {
             "type": "string",

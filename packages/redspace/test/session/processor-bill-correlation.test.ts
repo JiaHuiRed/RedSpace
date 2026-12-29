@@ -3,6 +3,7 @@ import { expect, test } from "bun:test"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { LLM } from "../../src/session/llm"
 import { MessageV2 } from "../../src/session/message-v2"
+import { linkOutput } from "../../src/session/step-timing"
 import * as Log from "@redcode-ai/core/util/log"
 import { TestInstance } from "../fixture/fixture"
 import { awaitWithTimeout, testEffect } from "../lib/effect"
@@ -62,6 +63,25 @@ it(booked()).instance(
   }),
   { config: cfg },
 )
+
+for (const missing of [undefined, 0, 1]) {
+  const events = [0, 1].flatMap((index) => {
+    const finish = LLMEvent.stepFinish({ index, reason: "stop", usage, requestID: `req-${index}` })
+    if (index !== missing) linkOutput(finish, { firstOutput: 1000 + index * 5000, generationMs: 100 + index * 200 })
+    return [LLMEvent.stepStart({ index }), finish]
+  })
+  it([...events, LLMEvent.finish({ reason: "stop", usage })]).instance(
+    `continuations use only complete generation windows (missing: ${missing ?? "none"})`,
+    Effect.gen(function* () {
+      const { msg, handle, input } = yield* processorTurn((yield* TestInstance).directory, "hi")
+      yield* awaitWithTimeout(handle.process(input), "processor did not finish", "10 seconds")
+      expect(msg.tokens.output).toBe(4)
+      expect(msg.time.firstOutput).toBe(missing === 0 ? undefined : 1000)
+      expect(msg.time.generationMs).toBe(missing === undefined ? 400 : undefined)
+    }),
+    { config: cfg },
+  )
+}
 
 test("decodes legacy step-finish rows that predate the request id", () => {
   const decoded = Schema.decodeUnknownSync(MessageV2.StepFinishPart)({

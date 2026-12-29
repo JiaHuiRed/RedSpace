@@ -77,16 +77,23 @@
   white-space: nowrap;
 }
 
-/* 输入区常驻的首字/解码（有真实数据才出现）；窄屏让位给发送键。 */
+/* 读数叠放在用量环旁，不增加工具栏高度；窄屏让位给发送键。 */
 .reader-context-vitals {
   display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-inline-start: 4px;
+  flex-direction: column;
+  justify-content: center;
+  margin-inline: 6px;
+  line-height: 16px;
   color: var(--v2-text-text-faint);
   font-size: var(--v2-type-meta);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.reader-context-vital {
+  display: flex;
+  justify-content: space-between;
+  gap: 5px;
 }
 
 .reader-context-vitals b {
@@ -143,8 +150,7 @@
 }
 
 .session-reader-accessories .reader-context-value,
-.session-reader-accessories .reader-context-limit,
-.session-reader-accessories .reader-context-vitals {
+.session-reader-accessories .reader-context-limit {
   display: none;
 }
 

@@ -14,7 +14,9 @@ test("context card uses loaded turns, clears the transcript, and preserves confi
     const t=1700000000000+i*10000
     return [
       {...user!,info:{...user!.info,id:u,time:{created:t}},parts:[{...user!.parts[0]!,id:'prt_u_'+i,messageID:u,text:["先核对上下文占用的口径。","继续。","也看看长对话的表现。","保留压缩前的读数。","这轮压缩后继续。","看看底部入口的位置。","看一下会话用量环展开后的效果。"][i]}, ...(i===4 ? [{id:"prt_compact",sessionID:fixture.sourceID,messageID:u,type:"compaction",auto:true,tokens_before:393000,tokens_after:218000}] : [])]},
-      {...assistant!,info:{...assistant!.info,id:a,parentID:u,time:{created:t+50,firstChunk:t+1290,completed:t+7290},tokens:{input:n/100,context:n,output:432,reasoning:0,cache:{read:n*.99,write:0}}},parts:[{...assistant!.parts[0]!,type:"text",id:'prt_a_'+i,messageID:a,text:i===6?"上下文占用与会话累计用量是两回事。点开输入框上方的小环，就能查看当前窗口。":"已核对这一轮的窗口占用。"}]},
+      {...assistant!,info:{...assistant!.info,id:a,parentID:u,
+        time:{created:t+50,firstChunk:t+1290,firstOutput:t+1550,firstText:t+2450,generationMs:4000,toolMs:2500,completed:t+7290},
+        tokens:{input:n/100,context:n,output:400,reasoning:32,cache:{read:n*.99,write:0}}},parts:[{...assistant!.parts[0]!,type:"text",id:'prt_a_'+i,messageID:a,text:i===6?"上下文占用与会话累计用量是两回事。点开输入框上方的小环，就能查看当前窗口。":"已核对这一轮的窗口占用。"}]},
     ]
   })
   const f = structuredClone(fixture)
@@ -28,6 +30,9 @@ test("context card uses loaded turns, clears the transcript, and preserves confi
   await expect(ring).toHaveAttribute("data-limit","1000000")
   await expect(ring.locator("[data-slot=reader-context-value]")).toHaveText("350k")
   await expect(ring.locator(".reader-context-limit")).toHaveText("/ 1M")
+  const vitals = page.locator("main [data-slot=context-vitals]")
+  await expect(vitals).toBeVisible()
+  await expect(vitals.locator(".reader-context-vital")).toHaveText(["首正文 2.4s", "生成（估） 108 tok/s"])
   await input.fill("先看看预览，确认后再提交。")
   let extraHistory = 0
   page.on("request", (request) => {
@@ -37,8 +42,15 @@ test("context card uses loaded turns, clears the transcript, and preserves confi
   await expect(popup.locator("[data-slot=context-window-value]")).toHaveText("350k")
   await expect(popup.locator(".reader-weather-bar span")).toHaveText(contexts.map(n=>n/1000+"k"))
   await expect(popup.locator(".reader-weather-bar[data-compacted]")).toHaveText("219k")
+  await expect(popup.locator("[data-slot=context-first-event]")).toHaveText("1.2s")
+  await expect(popup.locator("[data-slot=context-first-output]")).toHaveText("1.5s")
+  await expect(popup.locator("[data-slot=context-first-text]")).toHaveText("2.4s")
+  await expect(popup.locator("[data-slot=context-tool-time]")).toHaveText("2.5s")
+  await expect(popup.locator("[data-slot=context-generation-rate]")).toHaveText("108 tok/s")
+  await expect(popup.locator("[data-slot=context-step-rate]")).toHaveText("59.7 tok/s")
   for (const width of [2560, 1920, 390]) {
     await page.setViewportSize({width,height:900})
+    if (width === 390) await expect(vitals).toBeHidden()
     await expect.poll(async () => {
       const card = (await popup.boundingBox())!
       const button = (await ring.boundingBox())!
@@ -46,6 +58,7 @@ test("context card uses loaded turns, clears the transcript, and preserves confi
         && card.y + card.height <= button.y + 1
         && (width < 1920 || card.x + card.width <= button.x - 8)
     }).toBe(true)
+    expect(await popup.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
     expect(await popup.locator(".reader-weather-bar span").evaluateAll(nodes => {
       const boxes=nodes.map(node=>node.getBoundingClientRect())
       return boxes.every((box,i)=>i===0 || box.left>=boxes[i-1]!.right)
@@ -97,4 +110,30 @@ test("context card uses loaded turns, clears the transcript, and preserves confi
   await page.emulateMedia({colorScheme:"dark",reducedMotion:"reduce"})
   await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "dark")
   await expect(popup.locator(".reader-weather-bar span")).toHaveText(contexts.map(n=>n/1000+"k"))
+})
+
+test("legacy timing shows first event and full-step rate only", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 900 })
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "en" })))
+  const [user, assistant] = fixture.messages[fixture.sourceID]!.slice(-2)
+  const { created } = assistant!.info.time as { created: number }
+  const items = [user!, {
+    ...assistant!,
+    info: {
+      ...assistant!.info,
+      time: { created, firstChunk: created + 500, completed: created + 2_000 },
+      tokens: { input: 100, context: 100, output: 100, reasoning: 0, cache: { read: 0, write: 0 } },
+    },
+  }]
+  await mockRedCodeServer(page, {
+    ...fixture,
+    pageMessages: (id, limit, before) => id === fixture.sourceID ? { items } : pageMessages(id, limit, before),
+  })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  await expect(page.locator("main .reader-context-vital")).toHaveText(["First event 500ms", "Step rate 50 tok/s"])
+  await page.locator('main [data-action="open-context-usage"]').click()
+  const popup = page.locator("main .reader-context-popover")
+  await expect(popup.locator("[data-slot=context-generation-rate]")).toHaveText("N/A")
+  await expect(popup.locator("[data-slot=context-first-text]")).toHaveText("N/A")
+  await expect(popup.locator("[data-slot=context-step-rate]")).toHaveText("50 tok/s")
 })

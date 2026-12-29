@@ -648,11 +648,14 @@ export const Assistant = Schema.Struct({
   role: Schema.Literal("assistant"),
   time: Schema.Struct({
     created: NonNegativeInt,
-    // 260811 cc TTFT 埋点：第一个流式分片到达的时刻。此前只有 created/completed，
-    // 排队+预填+解码三段全糊在一起，"首次交互慢"到底慢在哪无从分辨。
+    // 首个适配后事件可能只是协议标记。首输出含推理、正文和工具参数，不等于可见正文。
     firstChunk: Schema.optional(NonNegativeInt),
+    firstOutput: Schema.optional(NonNegativeInt),
     // 过滤思考和指令回声后实际下发正文的时刻。纯工具步骤可以始终没有正文。
     firstText: Schema.optional(NonNegativeInt),
+    // 分别累计各次实报请求的首末输出窗口、并行去重后的本地工具占用；两者可以重叠。
+    generationMs: Schema.optional(NonNegativeInt),
+    toolMs: Schema.optional(NonNegativeInt),
     completed: Schema.optional(NonNegativeInt),
   }),
   error: Schema.optional(AssistantErrorSchema),

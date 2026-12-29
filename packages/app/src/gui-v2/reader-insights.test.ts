@@ -242,8 +242,9 @@ test("the context ring uses the last recorded window/limit, not the cumulative t
   expect(view.window).toBe(100_000)
   expect(view.limit).toBe(200_000)
   expect(view.usage).toBe(50)
-  expect(view.firstChunkMs).toBe(500)
-  expect(view.decodeRate).toBe(50)
+  expect(view.speed?.firstEventMs).toBe(500)
+  expect(view.speed?.generationRate).toBeUndefined()
+  expect(view.speed?.stepRate).toBe(40)
 })
 
 test("cumulative usage comes from the session ledger and reports unknown subagents explicitly", () => {

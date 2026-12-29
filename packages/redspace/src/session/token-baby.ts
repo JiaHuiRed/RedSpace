@@ -1,6 +1,7 @@
 import { Global } from "@redcode-ai/core/global"
 import { addCache, cacheHitPercent, emptyCache } from "@redcode-ai/core/util/cache-rate"
 import * as Log from "@redcode-ai/core/util/log"
+import { stepSpeed } from "@redcode-ai/core/util/step-speed"
 import { classifyTool } from "@redcode-ai/ui/pet-state"
 import { TURN_CAP, type BabyReport, type BabyTurn } from "@redcode-ai/ui/token-baby"
 import { babyStore } from "@redcode-ai/ui/token-baby-store"
@@ -62,13 +63,11 @@ export function beginBabyTurn(sessionID: string, userID: string, created: number
       const failedAt = errors.get(name)
       if (failedAt !== undefined && started > failedAt) turn.recovered = true
     },
-    finish(last: Pick<MessageV2.Assistant, "time" | "tokens">, ledger: Session.Info["tokens"]) {
+    finish(last: Pick<MessageV2.Assistant, "time" | "tokens" | "summary" | "error">, ledger: Session.Info["tokens"]) {
       if (skipped || !turn.output) return
       try {
-        const decoded = last.tokens.output + last.tokens.reasoning
-        const { firstChunk, completed } = last.time
-        if (firstChunk && completed && completed > firstChunk && decoded > 0)
-          report.tps = Math.round((decoded / (completed - firstChunk)) * 1000 * 10) / 10
+        const rate = stepSpeed(last)?.generationRate
+        if (rate !== undefined) report.tps = rate
         const hit = cacheHitPercent(cache, 2)
         if (hit !== undefined) report.hit = hit
         if (ledger)

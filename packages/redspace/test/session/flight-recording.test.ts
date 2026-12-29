@@ -223,6 +223,30 @@ test("attempt latency uses a monotonic clock and ends at the provider finish bef
   }
 })
 
+test("native generation includes reasoning and arguments but not control events, tool waits or stream cleanup", () => {
+  const sessionID = "ses_flight_generation"
+  const messageID = "msg_flight_generation"
+  seed(sessionID, messageID)
+  const flight = flightFor(sessionID, messageID, "native")
+  const now = spyOn(performance, "now").mockReturnValue(100)
+  try {
+    flight.started("generation", 5000)
+    flight.event(LLMEvent.stepStart({ index: 0 }), undefined)
+    flight.event(LLMEvent.textDelta({ id: "a", text: "" }), undefined)
+    now.mockReturnValue(150)
+    flight.event(LLMEvent.reasoningDelta({ id: "b", text: "think" }), undefined)
+    now.mockReturnValue(450)
+    flight.event(LLMEvent.toolInputDelta({ id: "c", name: "read", text: "{}" }), undefined)
+    now.mockReturnValue(5450)
+    flight.event(LLMEvent.toolResult({ id: "c", name: "read", result: { type: "text", value: "ok" } }), undefined)
+    flight.event(LLMEvent.finish({ reason: "stop" }), undefined)
+    flight.settle(Exit.succeed(undefined))
+    expect(rows(sessionID)[0]?.data.diagnostics).toMatchObject({ firstOutputMs: 50, generationMs: 300 })
+  } finally {
+    now.mockRestore()
+  }
+})
+
 function chatLanguageModel(observer: ReturnType<typeof RequestEvidence.create>, fetch: typeof globalThis.fetch) {
   const compatible = createOpenAICompatible({
     name: "flight-test",
@@ -320,6 +344,8 @@ test("records independent rows for real middleware attempts including a failure"
     })
     expect(value.durationMs).toBeGreaterThanOrEqual(0)
     expect(value.firstEventMs).toBeGreaterThanOrEqual(0)
+    expect(value.diagnostics?.firstOutputMs).toBeGreaterThanOrEqual(0)
+    expect(value.diagnostics?.generationMs).toBeUndefined()
   }
   // 失败尝试有自己的前缀变化与时间，但没有可实报的 usage；不能借用成功那两次的数字。
   const failedRow = data.find((value) => value.outcome === "failed")
@@ -993,6 +1019,8 @@ it.effect("records a native attempt from the actual wire body and protocol event
     expect(row?.data.diagnostics?.capture).not.toHaveProperty("route")
     expect(row?.data.durationMs).toBeGreaterThanOrEqual(0)
     expect(row?.data.firstEventMs).toBeGreaterThanOrEqual(0)
+    expect(row?.data.diagnostics?.firstOutputMs).toBeGreaterThanOrEqual(0)
+    expect(row?.data.diagnostics?.generationMs).toBeUndefined()
     expect(JSON.stringify(row)).not.toContain("private native system")
   }),
 )

@@ -158,7 +158,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   session: Session.Info
   processor: Pick<
     SessionProcessor.Handle,
-    "message" | "nested" | "updateToolCall" | "completeToolCall" | "guardToolCall" | "trackBackgroundShell"
+    "message" | "nested" | "updateToolCall" | "completeToolCall" | "guardToolCall" | "trackBackgroundShell" | "beginTool"
   >
   bypassAgentCheck: boolean
   messages: MessageV2.WithParts[]
@@ -945,6 +945,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       const dispatch = async (signal?: AbortSignal) => {
         if (batch) options.abortSignal = signal
         const children = batch && name === "run_code" ? new ToolBatch(batch.limit) : undefined
+        const endTool = input.processor.beginTool?.()
         try {
           signal?.throwIfAborted()
           if (guard) await run.promise(guard(options.toolCallId, target, Freeform.normalizeInput(target, params) ?? params))
@@ -961,6 +962,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           call?.fail()
           throw error
         } finally {
+          endTool?.()
           children?.finish()
           nestedBatches.delete(options)
           records.delete(options)

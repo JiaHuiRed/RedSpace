@@ -49,6 +49,7 @@ export function diagnosticPreview(source: Available, scope: Scope, details?: Det
       outcome: label(row.outcome, ["booked", "estimated", "completed", "failed", "cancelled", "unknown"]),
       durationMs: count(row.durationMs), firstEventMs: count(row.firstEventMs),
       headersMs: count(d?.responseHeadersMs), firstContentMs: count(d?.firstContentMs),
+      firstOutputMs: count(d?.firstOutputMs), generationMs: count(d?.generationMs),
       resolveMs: count(a?.resolveMs), prepareMs: count(a?.prepareMs),
       systemBytes: count(a?.afterPluginBytes), input: count(row.input), output: count(row.output),
       cacheRead: count(row.cacheRead), cacheWrite: count(row.cacheWrite), cacheMiss: count(row.cacheMiss),

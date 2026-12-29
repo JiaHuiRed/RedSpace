@@ -43,7 +43,7 @@ export function letterText(l: BabyLetter): string {
         "野餐垫只坐得下咱俩，工具箱请在草地上等。今天的活儿我来分，你负责吃，我负责不偷吃。",
       )
     case "pinwheel": {
-      const wind = s?.tps === undefined ? output : `上次末条回复的解码速度是 ${s.tps} Token/秒。`
+      const wind = s?.tps === undefined ? output : `上次最后一条回复，风车记下了 ${s.tps} Token/秒。`
       return wind + voice(
         "我把小风车插在回复框边上。字来的时候看风，等字的时候就靠着你。",
         "要是每个 Token 都吹一口气，小风车会怎么转呢？我想瞧瞧，思考时的风跟写字时是不是一个方向。",
