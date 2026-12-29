@@ -141,7 +141,7 @@ afterEach(() => {
   resetHash("#code")
 })
 
-test("the initial session and home resolve their own wallpapers, including large uploads", async () => {
+test("both home targets use the same wallpaper and sessions keep their own large uploads", async () => {
   using createURL = spyOn(URL, "createObjectURL")
   using revokeURL = spyOn(URL, "revokeObjectURL")
   resetHash("#code/proj_nav/ses_alpha")
@@ -166,8 +166,12 @@ test("the initial session and home resolve their own wallpapers, including large
     expect(await (createURL.mock.calls.at(-1)![0] as Blob).text()).toBe("dev")
     expect(revokeURL).toHaveBeenCalledWith(chat)
 
-    go("#chat")
-    await waitFor(() => !!shownURL() && mainMode() === "chat", () => "Chat wallpaper was not applied")
+    const home = shownURL()
+    go("#home")
+    await waitFor(() => mainMode() === "chat")
+    expect(shownURL()).toBe(home)
+    workspaceSettingsActions.setHomeBackground("")
+    await waitFor(() => !!shownURL() && shownURL() !== home)
     expect((createURL.mock.calls.at(-1)![0] as Blob).size).toBe(image.size)
   } finally {
     workspaceSettingsActions.setChatBackground(previous.chatBackground)
@@ -259,7 +263,10 @@ test("home and the workspace dock continue the same companion, with separate pro
 test("a first launch without a companion offers the cottage and workspaces", async () => {
   resetHash("")
   renderShell(clientFor(emptyFallback))
-  await waitFor(() => !!document.querySelector('nav [data-mode="code"]') && mainMode() === "chat")
+  await waitFor(() => !!homeProject() && mainMode() === "chat")
+  expect(document.querySelector(".gui-v2-companion-home")).toBeNull()
+  document.querySelector<HTMLButtonElement>('[data-action="choose-companion"]')!.click()
+  await waitFor(() => !!document.querySelector("dialog[open] [data-slot=companion-vacancy]"))
   expect(document.querySelector('[data-action="continue-last"]')).toBeNull()
 })
 
@@ -278,44 +285,53 @@ test("a last place from another server is neither read nor overwritten", async (
   expect(localStorage.getItem(placeKey(serverKey))).toBeNull()
 })
 
-test("mode switching keeps each target and the home control clears the current one", async () => {
+test("the home picker, rail and cottage share one workspace and keep separate drafts", async () => {
+  const other = { ...companion, id: "other", name: "Other", directory: "/workspace/other" }
+  const first = { ...companion, name: "秋秋" }
   const client = clientFor((url) => {
     if (url.pathname === "/project") return Response.json([project])
-    if (url.pathname === "/companion") return Response.json([companion])
-    if (url.pathname === "/experimental/session") return emptyFallback(url)
+    if (url.pathname === "/companion") return Response.json([first, other])
     return emptyFallback(url)
   })
-  resetHash("#code/proj_nav")
+  resetHash("")
   renderShell(client)
-  await waitFor(() => (homeProject()?.textContent ?? "").includes("Nav project"))
-
-  const chat = document.querySelector<HTMLAnchorElement>('nav [data-mode="chat"]')!
-  expect(chat.getAttribute("href")).toBe("#chat")
-  go("#chat")
-  await waitFor(() => mainMode() === "chat" && !!document.querySelector(`[data-entry-id="${companion.id}"] a`))
-  // Chat 首页仍是旧的伙伴目录网格：行链接直接进伙伴工作区。
-  expect(document.querySelector(`[data-entry-id="${companion.id}"] a`)?.getAttribute("href")).toBe("#chat/comp_nav")
-  go("#chat/comp_nav")
-  await waitFor(() => (document.querySelector("main .gui-v2-crumbs")?.textContent ?? "").includes("Nav companion"))
-
-  const code = document.querySelector<HTMLAnchorElement>('nav [data-mode="code"]')!
-  expect(code.getAttribute("href")).toBe("#code/proj_nav")
-  go(code.getAttribute("href")!)
-  await waitFor(() => location.hash === "#code/proj_nav" && text().includes("Nav project"))
-
-  const home = document.querySelector<HTMLAnchorElement>('[data-nav="home"]')!
-  expect(home.getAttribute("href")).toBe("#home")
-  go("#code")
-  await waitFor(() => mainMode() === "code" && (homeProject()?.textContent ?? "").includes("Nav project"))
-  // 项目选择器收起时只剩首页触发按钮；搜索与前缀只在展开后出现。
-  expect(document.querySelector('[data-slot="workspace-search"]') === null).toBe(true)
+  const editor = () => document.querySelector<HTMLTextAreaElement>('textarea[data-slot="draft"]')
+  const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click()
+  const fill = (draft: string) => {
+    editor()!.value = draft
+    editor()!.dispatchEvent(new InputEvent("input", { bubbles: true }))
+  }
+  await waitFor(() => editor()?.placeholder.includes("秋秋") === true)
+  const home = document.querySelector(".workbench-home")
+  expect(document.querySelector('nav [data-mode]')).toBeNull()
+  fill("daily draft")
   openHomeProjects()
-  await waitFor(() => !!document.querySelector('[data-slot="workspace-search"]'))
-  expect(document.querySelector(".gui-v2-crumbs") === null).toBe(true)
-
-  expect(document.querySelector<HTMLAnchorElement>('nav [data-mode="chat"]')!.getAttribute("href")).toBe(
-    "#chat/comp_nav",
-  )
+  await waitFor(() => !!document.querySelector("[data-home-project-id]"))
+  expect(location.hash).toBe("")
+  click("[data-home-project-id]")
+  await waitFor(() => !!document.querySelector("[data-home-tree]") && editor()?.value === "")
+  expect(document.querySelector(".workbench-home") === home).toBe(true)
+  expect(document.querySelectorAll("textarea[data-slot=draft]")).toHaveLength(1)
+  fill("project draft")
+  click('[data-action="rail-manage-companions"]')
+  await waitFor(() => !!document.querySelector("dialog[open] .gui-v2-companion-room"))
+  expect(document.querySelector(`[data-entry-id="${companion.id}"] a`)?.getAttribute("href")).toBe("#chat/comp_nav")
+  click('[data-action="companion-home-close"]')
+  expect(location.hash).toBe("#code/proj_nav")
+  expect(editor()?.value).toBe("project draft")
+  click('[data-action="choose-companion"]')
+  await waitFor(() => editor()?.value === "daily draft")
+  click('[data-action="choose-companion"]')
+  click('[data-home-companion-id="other"]')
+  await waitFor(() => editor()?.placeholder.includes("Other") === true)
+  expect(editor()?.value).toBe("")
+  go("#code/proj_nav")
+  await waitFor(() => editor()?.value === "project draft")
+  go("#home")
+  await waitFor(() => editor()?.placeholder.includes("Other") === true)
+  go("#home/comp_nav")
+  await waitFor(() => editor()?.value === "daily draft")
+  expect(document.querySelector(".workbench-home") === home).toBe(true)
 })
 
 test("the filter covers only loaded sessions, survives the round trip, and restores focus", async () => {

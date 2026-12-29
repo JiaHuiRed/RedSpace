@@ -35,7 +35,7 @@ const rowDate = new Intl.DateTimeFormat(guiV2Locale, { month: "short", day: "num
 
 export type WorkspaceEntry = { id: string; title: string; directory: string; detail: string; sandboxes?: string[] }
 export type AttachmentWriter = (directory: string, filename: string, data: Uint8Array) => Promise<string>
-type Location = { mode: ProductMode; ownerID?: string; sessionID?: string }
+type Location = { mode: ProductMode; ownerID?: string; sessionID?: string; homeCompanionID?: string }
 export type WorkspaceLink = { location: Location; explicit: boolean }
 
 // `new` 是新建草稿的路由占位；精确目录的样式可能带 opaque token（`new:<hex>`），
@@ -50,7 +50,15 @@ export function workspaceHref(mode: ProductMode, ...ids: string[]) {
 
 export function workspaceLocation(hash: string): Location {
   const [name, ...ids] = hash.slice(1).split("/")
-  if (!name || name === "home") return { mode: "chat" }
+  if (!name || name === "home") {
+    // Only the companion is selectable here. The live daily segment is resolved by DailyConversation.
+    try {
+      if (ids[0] && ids.length <= 2) return { mode: "chat", homeCompanionID: decodeURIComponent(ids[0]) }
+    } catch {
+      // Malformed links still open the default home.
+    }
+    return { mode: "chat" }
+  }
   const mode = name === "chat" ? "chat" : "code"
   if (name !== mode || ids.length > 2 || ids.some((id) => !id)) return { mode }
   try {
@@ -190,9 +198,8 @@ export function WorkspaceSessions(props: {
     return (
       mounted &&
       current.mode === props.mode &&
-      (props.homeContext
-        // Code 首页既可能是 #code，也可能是侧栏进入的 #code/<project>。
-        ? !current.sessionID && (!current.ownerID || current.ownerID === props.owner.id)
+      (props.homeContext && !current.sessionID
+        ? !current.ownerID || current.ownerID === props.owner.id
         : current.ownerID === props.owner.id && isNewSessionRoute(current.sessionID)) &&
       pathKey(draftDirectory() ?? "") === pathKey(directory)
     )
@@ -436,7 +443,7 @@ export function WorkspaceSessions(props: {
   onCleanup(() => props.onDirectory?.(undefined))
   return (
     <>
-      <Show when={!props.homeContext}>
+      <Show when={!props.homeContext || props.onDailySession}>
         <Show when={!props.onDailySession}><nav class="gui-v2-crumbs" aria-label={t("sessions.location")}>
           <a href={workspaceHref(props.mode)}>{t(props.mode === "code" ? "mode.code" : "mode.chat")}</a>
           <span aria-hidden="true">/</span>
@@ -450,7 +457,7 @@ export function WorkspaceSessions(props: {
               {titleValue() || (draftMode() ? t("sessions.new") : props.sessionID ? t("sessions.session") : t("sessions.recent"))}
             </h1>
           }>
-            <a class="daily-person" href="#chat" data-v2-tooltip={t("catalog.people")}>
+            <div class="daily-person">
               <Show when={props.compact} fallback={
                 <>
                   <CompanionPortrait name={props.owner.title} src={avatar()} />
@@ -462,8 +469,7 @@ export function WorkspaceSessions(props: {
               }>
                 <span>{guiV2Locale === "zh" ? "日常聊天" : "Daily chat"}</span>
               </Show>
-              <Icon name="chevron-down" size="small" />
-            </a>
+            </div>
           </Show>
           <Show when={session()} keyed>
             {(row) => (
@@ -710,6 +716,7 @@ export function WorkspaceSessions(props: {
               <SessionReader
                 compact={props.compact}
                 dailyHistory={props.dailyHistory}
+                homeContext={props.homeContext}
                 client={props.client}
                 serverKey={props.serverKey}
                 mode={props.mode}

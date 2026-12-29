@@ -1,8 +1,12 @@
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
-import { WordmarkV2 } from "@redcode-ai/ui/v2/components/wordmark-v2.jsx"
 import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { pathKey } from "@/utils/path-key"
+import type { ProductMode } from "@/utils/product-mode"
+import { CompanionAvatar } from "./companion-actions"
+import { DailyConversation } from "./daily-conversation"
+import { DailyGreeting } from "./daily-controls"
+import type { DesktopLifecycle } from "./desktop-lifecycle"
 import type { RegisterHandoff } from "./session-draft"
 import type { WorkspaceEventSource } from "./session-event-source"
 import { guiV2Locale, t } from "./strings"
@@ -14,7 +18,6 @@ import { WorkbenchHomeImages } from "./workbench-home-images"
 import { WorkbenchUsage } from "./workbench-home-usage"
 import {
   directoryName,
-  greetingFor,
   readHomePlace,
   usableDirectory,
   workbenchLabels,
@@ -24,6 +27,8 @@ import {
 import "./workbench-home.css"
 
 const copy = workbenchLabels(guiV2Locale)
+const zh = guiV2Locale === "zh"
+const manage = zh ? "管理伙伴" : "Manage companions"
 const pickerCopy = {
   zh: { title: "选择工作区", current: "当前工作区", count: (n: number) => `${n} 个项目` },
   en: { title: "Choose a workspace", current: "Current workspace", count: (n: number) => `${n} ${n === 1 ? "project" : "projects"}` },
@@ -35,10 +40,20 @@ export function WorkbenchHome(props: {
   client: OpencodeClient
   onReady?: () => void
   serverKey: string
+  serverUrl?: string
+  desktop: DesktopLifecycle
   workspaceHistory: WorkspaceHistory
   eventSource?: WorkspaceEventSource
+  mode: ProductMode
+  companions: WorkspaceEntry[]
+  companion?: WorkspaceEntry
+  onManageCompanions: () => void
+  onDailyChange: (segment: { companion: WorkspaceEntry; id: string }) => void
   projectID?: string
+  draftID?: string
+  draftDirectory?: string
   projects: WorkspaceEntry[]
+  projectsStatus: "loading" | "error" | "ready"
   folderButton?: (label?: string) => JSX.Element
   openProjectDirectory?: (directory: string) => Promise<void>
   resumeAction?: () => JSX.Element
@@ -52,10 +67,9 @@ export function WorkbenchHome(props: {
 }) {
   onMount(() => props.onReady?.())
   const [choice, setChoice] = createSignal(readHomePlace(props.serverKey))
-  const [menu, setMenu] = createSignal<"projects" | "trees">()
+  const [menu, setMenu] = createSignal<"companions" | "projects" | "trees">()
   const [query, setQuery] = createSignal("")
   const [allProjects, setAllProjects] = createSignal(false)
-  const [pickerRoom, setPickerRoom] = createSignal(440)
   const [branch, setBranch] = createSignal("")
   const [folderError, setFolderError] = createSignal(false)
   const [openingDirectory, setOpeningDirectory] = createSignal<string>()
@@ -75,30 +89,35 @@ export function WorkbenchHome(props: {
   }
   const projectMenuID = createUniqueId()
   const treeMenuID = createUniqueId()
-  const [greeting] = createSignal(greetingFor(guiV2Locale, new Date().getHours()))
+  const companionMenuID = createUniqueId()
   let picker: HTMLElement | undefined
-  let region: HTMLDivElement | undefined
   let trigger: HTMLButtonElement | undefined
   let choiceGeneration = 0
+  const chatting = () => props.mode === "chat"
   const project = createMemo(
-    () =>
+    () => chatting() ? undefined :
       props.projects.find((item) => item.id === (props.projectID ?? choice()?.projectID)) ??
       props.projects.find((item) => item.id !== "global" && usableDirectory(item.directory)) ??
       props.projects[0],
   )
-  createEffect(on(() => props.projectID, (id) => {
+  createEffect(on([() => props.mode, () => props.projectID, () => props.draftID], ([, id, draft]) => {
     // A routed project is also the target when the user returns to the unscoped home.
     choiceGeneration++
     close()
     const owner = project()
-    if (!id || owner?.id !== id || choice()?.projectID === id) return
-    const next = { projectID: id, directory: owner.directory, sessionID: "new", createWorktree: false }
+    if (!id || owner?.id !== id || (!draft && choice()?.projectID === id)) return
+    const next = { projectID: id, directory: props.draftDirectory ?? owner.directory, sessionID: draft ?? "new", createWorktree: false }
     writeHomePlace(props.serverKey, next)
     setChoice(next)
   }))
   const target = createMemo<HomeDraftTarget | undefined>(() => {
     const owner = project()
     if (!owner) return
+    if (props.draftID) {
+      const directory = props.draftDirectory ?? owner.directory
+      if (usableDirectory(directory)) return { ownerID: owner.id, directory, sessionID: props.draftID }
+      return
+    }
     const saved = choice()
     if (saved?.projectID === owner.id && saved.sessionID?.startsWith("new:") && usableDirectory(saved.directory)) {
       const granted = props.readFolder(owner.id, saved.sessionID)
@@ -114,7 +133,12 @@ export function WorkbenchHome(props: {
         ...(saved?.projectID === owner.id && saved.createWorktree ? { createWorktree: true } : {}),
       }
   })
-  const projectLabel = () => project()?.title ?? copy.projects
+  const projectLabel = () => project()?.title ?? (zh ? pickerCopy.title : "Workspace")
+  const companionLabel = () => {
+    if (!chatting()) return zh ? "日常" : "Chat"
+    return props.companion?.title ?? t("catalog.people")
+  }
+  const canPickCompanion = () => props.companions.length > 0 && (chatting() || !props.companion)
   const treeLabel = () => target()?.createWorktree ? copy.createWorktree : branch() || directoryName(target()?.directory ?? "")
   const draftKey = createMemo(() => {
     const value = target()
@@ -128,7 +152,6 @@ export function WorkbenchHome(props: {
         ? props.projects
         : recentWorkspaceEntries(props.projects, props.workspaceHistory.ids(), props.projectID),
   )
-  const canDraft = () => props.projects.some((item) => item.id !== "global" && usableDirectory(item.directory))
   const trees = createMemo(() => {
     const owner = project()
     return owner
@@ -164,74 +187,64 @@ export function WorkbenchHome(props: {
     setMenu(undefined)
     if (returnFocus) trigger?.focus({ preventScroll: true })
   }
-  function toggle(next: "projects" | "trees", button: HTMLButtonElement) {
+  function toggle(next: "companions" | "projects" | "trees", button: HTMLButtonElement) {
     trigger = button
     setQuery("")
     setAllProjects(false)
     setMenu(menu() === next ? undefined : next)
   }
   createEffect(() => {
-    if (menu() !== "projects") return
-    const pane = region?.closest<HTMLElement>(".gui-v2-main")
+    const anchor = trigger?.parentElement
+    if (!menu() || !anchor) return
+    const pane = anchor.closest<HTMLElement>(".gui-v2-main")
     if (!pane) return
-    const previousScroll = pane.scrollTop
-    let shifted = false
-    let frame = 0
+    // The same picker opens inside the centered welcome and above a live conversation's footer.
     const fit = () => {
       const bounds = pane.getBoundingClientRect()
-      const anchor = region?.getBoundingClientRect()
-      const bottom = Math.min(window.innerHeight, bounds.bottom)
-      const available = bottom - Math.max(0, bounds.top)
-      const preferred = window.innerWidth < 640 ? 326 : available < 730 ? 388 : 510
-      // Keep the lower opening, but only scroll the page when the card's
-      // header, search and a usable part of the list cannot fit underneath.
-      const below = bottom - (anchor?.bottom ?? bottom) - 17
-      setPickerRoom(Math.min(510, Math.max(preferred, below), Math.max(165, available - (anchor?.height ?? 32) - 24)))
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => {
-        if (!picker?.isConnected) return
-        const spill = picker.getBoundingClientRect().bottom - Math.min(window.innerHeight, bounds.bottom) + 8
-        if (spill <= 0) return
-        const previous = pane.scrollTop
-        pane.scrollTop += spill
-        shifted ||= pane.scrollTop !== previous
-      })
+      const box = anchor.getBoundingClientRect()
+      const above = box.top - bounds.top
+      const below = bounds.bottom - box.bottom
+      anchor.toggleAttribute("data-above", above >= below)
+      anchor.style.setProperty("--project-picker-room", `${Math.max(160, Math.max(above, below) - 20)}px`)
     }
     fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(pane)
+    observer.observe(anchor)
+    pane.addEventListener("scroll", fit)
     window.addEventListener("resize", fit)
     onCleanup(() => {
+      observer.disconnect()
+      pane.removeEventListener("scroll", fit)
       window.removeEventListener("resize", fit)
-      cancelAnimationFrame(frame)
-      if (shifted) pane.scrollTop = previousScroll
     })
   })
   createEffect(() => {
     if (!menu()) return
     const outside = (e: PointerEvent) => {
-      if (e.target instanceof Node && !region?.contains(e.target)) close()
+      if (e.target instanceof Node && !trigger?.parentElement?.contains(e.target)) close()
     }
     const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !isTypingKey(e) && !region?.querySelector("dialog[open]")) close(true)
+      if (e.key !== "Escape" || e.defaultPrevented || isTypingKey(e) || document.querySelector("dialog[open]")) return
+      e.preventDefault()
+      close(true)
     }
     document.addEventListener("pointerdown", outside)
-    document.addEventListener("keydown", escape)
+    document.addEventListener("keydown", escape, true)
     onCleanup(() => {
       document.removeEventListener("pointerdown", outside)
-      document.removeEventListener("keydown", escape)
+      document.removeEventListener("keydown", escape, true)
     })
   })
   async function choose(owner: WorkspaceEntry, directory = owner.directory, createWorktree = false) {
     const id = ++choiceGeneration
     setFolderError(false)
     close()
-    let sessionID = "new"
-    if (createWorktree) {
-      // 工作树到首发时才创建；这里只记意图，草稿仍按项目目录分桶。
-      const next = { projectID: owner.id, directory: owner.directory, sessionID, createWorktree: true }
-      writeHomePlace(props.serverKey, next)
-      setChoice(next)
+    if (chatting() || (props.projectID && owner.id !== props.projectID)) {
+      location.hash = workspaceHref("code", owner.id)
       return
     }
+    let sessionID = "new"
     if (directory !== owner.directory) {
       try {
         sessionID = await props.rememberFolder(owner.id, directory)
@@ -241,26 +254,78 @@ export function WorkbenchHome(props: {
       }
     }
     if (id !== choiceGeneration) return
-    const next = { projectID: owner.id, directory, sessionID, createWorktree: false }
+    // 选择新工作树只记意图，首发时才创建目录。
+    const next = { projectID: owner.id, directory, sessionID, createWorktree }
     writeHomePlace(props.serverKey, next)
     setChoice(next)
     props.workspaceHistory.record(owner.id)
-    if (props.projectID && owner.id !== props.projectID) location.hash = workspaceHref("code", owner.id)
+    if (props.draftID) location.hash = workspaceHref("code", owner.id)
   }
-  const projectControls = (starter = false) => (
-    <div class="workbench-home-location" ref={region}>
+  const locationPicker = () => (
+    <div class="workbench-home-location">
       <button
         type="button"
-        class="workbench-home-trigger"
+        class="daily-target"
+        data-action="choose-companion"
+        data-selected={chatting() && props.companion ? "true" : undefined}
+        aria-label={props.companion ? `${t("catalog.people")}: ${props.companion.title}` : props.companions.length ? t("catalog.people") : manage}
+        aria-expanded={canPickCompanion() ? menu() === "companions" : undefined}
+        aria-haspopup={!props.companions.length ? "dialog" : undefined}
+        aria-controls={menu() === "companions" ? companionMenuID : undefined}
+        onClick={(event) => {
+          if (!props.companions.length) return props.onManageCompanions()
+          if (!chatting() && props.companion) {
+            location.hash = `#home/${encodeURIComponent(props.companion.id)}`
+            return
+          }
+          toggle("companions", event.currentTarget)
+        }}
+      >
+        <Show when={props.companion} fallback={<Icon name="speech-bubble" size="small" />}>
+          {(person) => <CompanionAvatar client={props.client} companionID={person().id} soulID={person().detail} name={person().title} />}
+        </Show>
+        <span>{companionLabel()}</span>
+        <Show when={canPickCompanion()}><Icon name="chevron-down" size="small" /></Show>
+      </button>
+      <Show when={menu() === "companions"}>
+        <section class="workbench-home-menu workbench-home-options home-companions" id={companionMenuID}
+          aria-label={t("catalog.companions")}
+          ref={(el) => queueMicrotask(() => {
+            if (el.isConnected) (el.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ?? el.querySelector("button"))?.focus({ preventScroll: true })
+          })}>
+          <For each={props.companions}>
+            {(person) => (
+              <button type="button" data-home-companion-id={person.id} aria-pressed={chatting() && person.id === props.companion?.id}
+                onClick={() => {
+                  close(true)
+                  if (!chatting() || person.id !== props.companion?.id) location.hash = `#home/${encodeURIComponent(person.id)}`
+                }}>
+                <CompanionAvatar client={props.client} companionID={person.id} soulID={person.detail} name={person.title} />
+                <span><strong>{person.title}</strong><small>{person.id}</small></span>
+                <Show when={chatting() && person.id === props.companion?.id}><Icon name="check" /></Show>
+              </button>
+            )}
+          </For>
+          <button type="button" data-action="manage-companions" aria-haspopup="dialog" onClick={() => {
+            close(true)
+            props.onManageCompanions()
+          }}><Icon name="settings-gear" />{manage}</button>
+        </section>
+      </Show>
+      <button
+        type="button"
+        class="daily-workspace"
+        data-action="choose-workspace"
+        data-selected={!!target() || undefined}
         data-home-project=""
         aria-expanded={menu() === "projects"}
         aria-controls={menu() === "projects" ? projectMenuID : undefined}
-        aria-label={starter ? t("sessions.new") : `${copy.project}: ${projectLabel()}`}
-        data-v2-tooltip={project()?.directory || copy.project}
+        aria-label={project() ? `${copy.project}: ${projectLabel()}` : pickerCopy.title}
+        data-v2-tooltip={project()?.directory || pickerCopy.title}
         onClick={(e) => toggle("projects", e.currentTarget)}
       >
         <Icon name="folder" />
-        <span>{starter ? t("sessions.new") : projectLabel()}</span>
+        <span>{projectLabel()}</span>
         <Icon name="chevron-down" />
       </button>
       <Show when={target()}>
@@ -284,7 +349,6 @@ export function WorkbenchHome(props: {
           id={projectMenuID}
           class="workbench-home-menu workbench-project-picker"
           ref={picker}
-          style={{ "--project-picker-room": `${pickerRoom()}px` }}
           aria-label={pickerCopy.title}
         >
           <header class="workbench-project-picker-head">
@@ -318,7 +382,13 @@ export function WorkbenchHome(props: {
             />
           </label>
           <div class="workbench-home-options" id={`${projectMenuID}-options`}>
-            <For each={matches()} fallback={<p data-state="no-matches">{t("catalog.noMatches")}</p>}>
+            <For each={matches()} fallback={
+              <Show when={props.projectsStatus !== "error"} fallback={
+                <button type="button" onClick={props.onRefresh}>{t("error.list")} · {t("retry")}</button>
+              }>
+                <p data-state="no-matches">{props.projectsStatus === "loading" ? t("loading") : t(searching() ? "catalog.noMatches" : "empty.code")}</p>
+              </Show>
+            }>
               {(item) => (
                 <div data-entry-id={item.id}>
                   <button
@@ -420,78 +490,98 @@ export function WorkbenchHome(props: {
       </Show>
     </div>
   )
-  return (
-    <section class="workbench-home" data-component="workbench-home" aria-label={t("catalog.workbench")}>
-      <section class="workbench-home-compose" aria-label={t("sessions.new")}>
-        <header class="workbench-home-hero">
-          <WordmarkV2 class="workbench-wordmark" />
-          <h1 data-slot="mode-title">{greeting()}</h1>
-        </header>
-        <Show
-          when={draftKey()}
-          keyed
-          fallback={
-            <div class="workbench-home-empty" data-state="empty">
-              <p>{copy.noProjectHint}</p>
-              <div class="workbench-home-empty-actions">
-                {props.folderButton?.(copy.openFolderAction)}
-                <Show when={props.projects.length > 0}>{projectControls(canDraft())}</Show>
-                <Show when={!props.folderButton && !canDraft()}>
-                  <button type="button" class="gui-v2-button" data-action="refresh-workbench-projects" onClick={props.onRefresh}>{t("retry")}</button>
-                </Show>
-                {props.resumeAction?.()}
-              </div>
-            </div>
-          }
-        >
-          {(scope) => {
-            const draftOwner = project()!
-            const initialTarget = target()!
-            const activeTarget = () => (draftKey() === scope && target()) || initialTarget
-            return (
-              <WorkspaceSessions
-                client={props.client}
-                serverKey={props.serverKey}
-                eventSource={props.eventSource}
-                mode="code"
-                owner={draftOwner}
-                sessionID="new"
-                draftDirectory={initialTarget.directory}
-                createWorktree={activeTarget().createWorktree}
-                homeContext={projectControls}
-                writeAttachment={props.writeAttachment}
-                registerHandoff={props.registerHandoff}
-                onUnauthorized={props.onUnauthorized}
-              />
-            )
-          }}
-        </Show>
-        <Show when={draftKey()}>{props.resumeAction?.()}</Show>
-        <Show when={folderError()}>
-          <p role="alert">{copy.folderError}</p>
-        </Show>
-        <Show when={project()}>
-          {(owner) => (
-            <Show when={owner().id !== "global" && usableDirectory(owner().directory)}>
-              <WorkbenchHomeImages
-                client={props.client}
-                projectID={owner().id}
-                directory={owner().directory}
-                onUnauthorized={props.onUnauthorized}
-              />
-            </Show>
-          )}
-        </Show>
-      </section>
+  const homeControls = () => (
+    <div class="workbench-home-context">
+      {locationPicker()}
       <Show when={project()}>
-        <aside class="workbench-home-usage" aria-label={copy.usage}>
-          <WorkbenchUsage
+        {(owner) => (
+          <Show when={owner().id !== "global" && usableDirectory(owner().directory)}>
+            <WorkbenchHomeImages
+              client={props.client}
+              projectID={owner().id}
+              directory={owner().directory}
+              onUnauthorized={props.onUnauthorized}
+            />
+          </Show>
+        )}
+      </Show>
+    </div>
+  )
+  const welcome = () => (
+    <section class="daily-conversation" data-welcome data-new aria-label={t("sessions.new")}>
+      <div class="gui-v2-title-row">
+        <div class="daily-actions">
+          {props.resumeAction?.()}
+          <Show when={project()}>
+            {(owner) => (
+              <aside class="workbench-home-usage" aria-label={copy.usage}>
+                <WorkbenchUsage
+                  client={props.client}
+                  directory={target()?.directory ?? owner().directory}
+                  locale={guiV2Locale}
+                  onUnauthorized={props.onUnauthorized}
+                />
+              </aside>
+            )}
+          </Show>
+        </div>
+      </div>
+      <Show when={folderError()}><p role="alert">{copy.folderError}</p></Show>
+      <Show when={draftKey()} keyed fallback={
+        <div class="workbench-home-empty" data-state="empty">
+          <DailyGreeting />
+          <Show when={!chatting()}><p>{copy.noProjectHint}</p></Show>
+          {locationPicker()}
+          <Show when={!chatting()}>
+            {props.folderButton?.(copy.openFolderAction)}
+            <Show when={!props.folderButton && !props.projects.length}>
+              <button type="button" class="gui-v2-button" data-action="refresh-workbench-projects" onClick={props.onRefresh}>{t("retry")}</button>
+            </Show>
+          </Show>
+        </div>
+      }>
+        {(scope) => {
+          const draftOwner = project()!
+          const initialTarget = target()!
+          const activeTarget = () => (draftKey() === scope && target()) || initialTarget
+          return (
+            <WorkspaceSessions
+              client={props.client}
+              serverKey={props.serverKey}
+              eventSource={props.eventSource}
+              mode="code"
+              owner={draftOwner}
+              sessionID="new"
+              draftDirectory={initialTarget.directory}
+              createWorktree={activeTarget().createWorktree}
+              homeContext={homeControls}
+              writeAttachment={props.writeAttachment}
+              registerHandoff={props.registerHandoff}
+              onUnauthorized={props.onUnauthorized}
+            />
+          )
+        }}
+      </Show>
+    </section>
+  )
+  return (
+    <section class="workbench-home" data-component="workbench-home" aria-label={t("nav.home")}>
+      <Show when={chatting() && props.companion} keyed fallback={welcome()}>
+        {(person) => (
+          <DailyConversation
             client={props.client}
-            directory={target()?.directory ?? project()!.directory}
-            locale={guiV2Locale}
+            serverKey={props.serverKey}
+            serverUrl={props.serverUrl}
+            desktop={props.desktop}
+            eventSource={props.eventSource}
+            owner={person}
+            resume={props.resumeAction?.()}
+            homeContext={homeControls}
+            writeAttachment={props.writeAttachment}
+            onChange={(id) => props.onDailyChange({ companion: person, id })}
             onUnauthorized={props.onUnauthorized}
           />
-        </aside>
+        )}
       </Show>
     </section>
   )

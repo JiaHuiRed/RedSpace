@@ -10,6 +10,7 @@ const cleanups: Array<() => void> = []
 
 beforeEach(() => {
   localStorage.clear()
+  localStorage.setItem("RedCode.gui-v2.home-usage-collapsed", "0")
 })
 
 afterEach(() => {
@@ -71,7 +72,7 @@ async function waitFor(check: () => boolean, label = "usage state") {
 const mount = (client: OpencodeClient) =>
   cleanups.push(render(() => <WorkbenchUsage client={client} directory={directory} locale="en" />, document.body))
 
-test("renders expanded by default and never invents a ¥0 while usage is pending", async () => {
+test("respects an expanded panel and never invents a ¥0 while usage is pending", async () => {
   const pending = Promise.withResolvers<{ data: SessionUsageResponse }>()
   const { client } = createUsageClient({ usage: pending.promise })
   mount(client)
@@ -82,8 +83,8 @@ test("renders expanded by default and never invents a ¥0 while usage is pending
   expect(document.querySelector(".workbench-home-usage-panel")!.textContent).not.toContain("0.00")
 })
 
-test("a collapsed panel shows — instead of a fabricated ¥0 when usage has not loaded", async () => {
-  localStorage.setItem("RedCode.gui-v2.home-usage-collapsed", "1")
+test("the default compact panel shows — instead of a fabricated ¥0 before loading", async () => {
+  localStorage.removeItem("RedCode.gui-v2.home-usage-collapsed")
   const pending = Promise.withResolvers<{ data: SessionUsageResponse }>()
   const { client } = createUsageClient({ usage: pending.promise })
   mount(client)

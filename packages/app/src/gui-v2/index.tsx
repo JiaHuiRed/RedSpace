@@ -64,7 +64,7 @@ import { SessionTabDock } from "./session-tab-dock"
 import { ComputerContext, ComputerDialogs, createComputerUse } from "./computer-use"
 import { readSessionTabs, rememberSessionTab, SessionTabs, sessionTabKey, writeSessionTabs, type SessionTab } from "./session-tabs"
 import type { WorkbenchSelection } from "./workbench-home"
-import { filterWorkspaceCatalog, loadWorkspaceCatalog } from "./workspace-catalog"
+import { loadWorkspaceCatalog } from "./workspace-catalog"
 import { createWorkspaceHistory } from "./workspace-history"
 import { desktopV1Store, importV1Drafts, webV1Store } from "./v1-draft-import"
 import { CompanionHome } from "./companion-home"
@@ -240,88 +240,6 @@ function Loading() {
   )
 }
 
-function WorkspaceDirectory(props: {
-  mode: ProductMode
-  items: WorkspaceEntry[]
-}) {
-  const [query, setQuery] = createSignal("")
-  let search!: HTMLInputElement
-  const matches = createMemo(() => filterWorkspaceCatalog(props.items, query()))
-  const open = (entry: WorkspaceEntry) => workspaceHref(props.mode, entry.id)
-  return (
-    <section class="gui-v2-catalog" aria-label={t(props.mode === "code" ? "catalog.projects" : "catalog.companions")}>
-      <div class="gui-v2-catalog-bar">
-        <h2>
-          {t(props.mode === "code" ? "catalog.projects" : "catalog.companions")}
-          <span data-slot="workspace-count" aria-live="polite">
-            {query().trim() ? `${matches().length} / ${props.items.length}` : props.items.length}
-          </span>
-        </h2>
-        <label class="gui-v2-catalog-search">
-          <Icon name="magnifying-glass" />
-          <input
-            ref={search}
-            type="search"
-            data-slot="workspace-search"
-            autocomplete="off"
-            aria-label={t("catalog.search")}
-            placeholder={t("catalog.search")}
-            value={query()}
-            onInput={(event) => setQuery(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (isImeKey(event)) return
-              if (event.key === "Escape") {
-                event.preventDefault()
-                setQuery("")
-              } else if (event.key === "Enter" && query().trim() && matches().length === 1) {
-                event.preventDefault()
-                location.hash = open(matches()[0]!)
-              }
-            }}
-          />
-        </label>
-      </div>
-      <Show
-        when={matches().length}
-        fallback={
-          <div class="gui-v2-no-matches" data-state="no-matches">
-            <p role="status">{t("catalog.noMatches")}</p>
-            <button
-              type="button"
-              class="gui-v2-button"
-              onClick={() => {
-                setQuery("")
-                search.focus()
-              }}
-            >
-              {t("sessions.clearFilter")}
-            </button>
-          </div>
-        }
-      >
-        <ul class="gui-v2-catalog-grid">
-          <For each={matches()}>
-            {(item) => (
-              <li data-entry-id={item.id}>
-                <a class="gui-v2-catalog-entry" href={open(item)} data-v2-tooltip={item.directory}>
-                  <span class="gui-v2-folder-mark" aria-hidden="true">
-                    <Icon name={item.id === "global" ? "folder" : "file-tree"} />
-                  </span>
-                  <span class="gui-v2-entry-copy">
-                    <span class="gui-v2-item-title">{item.title}</span>
-                    <span class="gui-v2-item-detail">{item.detail}</span>
-                  </span>
-                  <Icon name="chevron-right" class="gui-v2-entry-chevron" />
-                </a>
-              </li>
-            )}
-          </For>
-        </ul>
-      </Show>
-    </section>
-  )
-}
-
 function companionEntry(companion: CompanionInfo): WorkspaceEntry {
   return {
     id: companion.id,
@@ -468,9 +386,17 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const bootPlace = entry.explicit ? storedPlace(initial.mode, initial.ownerID, initial.sessionID) : undefined
   if (bootPlace) writeLastPlace(props.serverKey, bootPlace)
   const [route, setRoute] = createSignal(initial)
-  const homeRoute = () => !location.hash || location.hash === "#home" || location.hash.startsWith("#home/")
-  const [atHome, setAtHome] = createSignal(homeRoute())
-  const [dailyID, setDailyID] = createSignal<string>()
+  const atHome = () => route().mode === "chat" && !route().ownerID
+  const [home, setHome] = createStore({
+    companionID: initial.homeCompanionID,
+    manage: location.hash === "#chat",
+    secondary: "loading" as "loading" | "ready" | "error",
+  })
+  const [segment, setSegment] = createSignal<{ companion: WorkspaceEntry; id: string }>()
+  const dailyID = () => {
+    const current = segment()
+    return current && current.companion === daily() ? current.id : undefined
+  }
   const [otherCatalog, setOtherCatalog] = createSignal<WorkspaceEntry[]>([])
   const activeID = () => atHome() ? dailyID() : route().sessionID
   let stopMobileApproval = props.mobileGateway?.stopMobileGatewayApproval
@@ -556,8 +482,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       <SessionTabs tabs={tabs()} active={currentTab()} onClose={closeTab} onRename={renameTab} />
     </Show>
   )
-  const [places, setPlace] = createStore({ code: "#code", chat: "#chat" })
-  if (entry.explicit) setPlace(initial.mode, location.hash)
   const [resume, setResume] = createSignal<StoredPlace | undefined>(
     entry.explicit ? undefined : readLastPlace(props.serverKey),
   )
@@ -569,7 +493,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   // 每个作用域一份；不跨 server 复用，也不写进浏览器存储。
   const catalogs = new Map<string, WorkspaceEntry[]>()
   const catalogKey = (target: ProductMode) => `${props.serverKey}\n${target}`
-  const [railOpen, setRailOpen] = createSignal(atHome() && window.matchMedia("(min-width: 1080px)").matches)
+  const [railOpen, setRailOpen] = createSignal(!initial.sessionID && window.matchMedia("(min-width: 1080px)").matches)
   const [railInspector, setRailInspector] = createSignal<RailInspector>()
   // 文件树不是常驻栏：侧栏一个按钮快捷展开，与面板自己的开关共用这份状态。
   const [projectOpen, setProjectOpen] = createSignal(false)
@@ -692,16 +616,18 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   let active: { controller: AbortController } | undefined
   let disposed = false
 
-  const title = createMemo(() => atHome() ? t("nav.home") : t(mode() === "code" ? "catalog.workbench" : "catalog.people"))
+  const codeHome = () => mode() === "code" && (!route().sessionID || isNewSessionRoute(route().sessionID))
+  const onHome = () => atHome() || codeHome()
+  const title = createMemo(() => onHome() ? t("nav.home") : t(mode() === "code" ? "catalog.workbench" : "catalog.people"))
   const subtitle = createMemo(() => t(mode() === "code" ? "subtitle.code" : "subtitle.chat"))
-  const empty = createMemo(() => t(mode() === "code" ? "empty.code" : "empty.chat"))
   const items = createMemo(() => {
     const current = list()
     return "items" in current ? current.items : []
   })
   const projects = () => mode() === "code" ? items() : otherCatalog()
+  const companions = () => mode() === "chat" ? items() : otherCatalog()
   const dailyOwner = createMemo(
-    () => homeCompanion(mode() === "chat" ? items() : otherCatalog()),
+    () => companions().find((item) => item.id === home.companionID) ?? homeCompanion(companions()),
     undefined,
     { equals: (a, b) => a?.id === b?.id && a?.directory === b?.directory && a?.title === b?.title },
   )
@@ -711,16 +637,16 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   createEffect(() => {
     const person = daily()
     const id = dailyID()
-    if (!computer || !person || !homeRoute()) return
-    const hash = id && !isNewSessionRoute(id) ? `#home/${encodeURIComponent(person.id)}/${id}` : "#home"
+    if (!computer || !person || (location.hash && !/^#home(?:\/|$)/.test(location.hash))) return
+    const base = `#home/${encodeURIComponent(person.id)}`
+    const hash = id && !isNewSessionRoute(id) ? `${base}/${id}` : home.companionID ? base : "#home"
     if (location.hash !== hash) history.replaceState(history.state, "", hash)
   })
   // 列表里有可显示的内容（可能是正在刷新或刷新失败的旧快照）。
   const loaded = () => "items" in list()
   const status = createMemo(() => list().status)
-  const codeHome = () => mode() === "code" && !route().sessionID && (!route().ownerID || !!owner())
   // The desktop keeps its welcome screen over the first view only.
-  // Code home signals from inside its lazy boundary, not from catalog readiness alone.
+  // The shared home signals from inside its lazy boundary, not from catalog readiness alone.
   let initialViewReady = false
   const revealInitialView = () => {
     if (initialViewReady) return
@@ -733,12 +659,11 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       connection().status === "error" ||
       status() === "error" ||
       status() === "unauthorized" ||
-      (!codeHome() && loaded())
+      ((!onHome() || (route().ownerID && !owner())) && loaded())
     ) revealInitialView()
   })
   const projectDirectory = () => mode() === "code"
-    ? (codeHome() ? homeTarget()?.directory : route().sessionID && !isNewSessionRoute(route().sessionID)
-      ? readerDirectory() : readerDirectory() ?? draftDirectory() ?? owner()?.directory)
+    ? (codeHome() ? homeTarget()?.directory : readerDirectory())
     : daily()?.directory ?? readerDirectory() ?? owner()?.directory
   const webQaTarget = createMemo(() => {
     const sessionID = activeID()
@@ -752,11 +677,11 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     if (holdReader) holdReader(() => setProjectOpen(next))
     else setProjectOpen(next)
   }
-  const wallpaper = createMemo(() =>
-    mode() === "chat" || (route().sessionID && !isNewSessionRoute(route().sessionID))
-      ? workspaceAppearance().chatBackground
-      : workspaceAppearance().homeBackground,
-  )
+  const wallpaper = createMemo(() => {
+    const appearance = workspaceAppearance()
+    if (onHome() && (!dailyID() || isNewSessionRoute(dailyID()))) return appearance.homeBackground || appearance.chatBackground
+    return appearance.chatBackground
+  })
   const wallpaperURL = createMemo(() => {
     const source = wallpaper()
     const data = /^data:([^;,]+);base64,(.+)$/s.exec(source)
@@ -1079,25 +1004,30 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     if (!client) return
 
     const other = target === "code" ? "chat" : "code"
-    setOtherCatalog(catalogs.get(catalogKey(other)) ?? [])
+    const previous = catalogs.get(catalogKey(other))
+    setOtherCatalog(previous ?? [])
+    setHome("secondary", previous ? "ready" : "loading")
     const secondary = other === "code" ? loadWorkspaceCatalog : loadCompanions
-    if (!catalogs.has(catalogKey(other))) void secondary(client, run.controller.signal).then((entries) => {
+    if (!previous) void secondary(client, run.controller.signal).then((entries) => {
       if (!owns(target, run)) return
       catalogs.set(catalogKey(other), entries)
       setOtherCatalog(entries)
-    }).catch(() => {})
+      setHome("secondary", "ready")
+    }).catch(() => {
+      if (owns(target, run)) setHome("secondary", "error")
+    })
     const request =
       target === "code"
         ? loadWorkspaceCatalog(client, run.controller.signal)
         : loadCompanions(client, run.controller.signal)
     void request.then(
       (next) => {
-        if (!owns(target, run)) return
+        if (!owns(target, run) || catalogs.get(key) !== cached) return
         catalogs.set(key, next)
         setList({ status: "ready", items: next })
       },
       (error: unknown) => {
-        if (!owns(target, run)) return
+        if (!owns(target, run) || catalogs.get(key) !== cached) return
         const failed = responseStatus(error) === 401 ? "unauthorized" : "error"
         // 刷新失败不清空仍有效的内容，失败与重试留在负责请求的区域。401 例外：
         // 旧内容读不了也发不出，回到登录。
@@ -1106,14 +1036,26 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     )
   }
 
-  function companionCreated(profile: CompanionInfo) {
-    const current = workspaceLink(location.hash).location
-    if (mode() !== "chat" || current.mode !== "chat" || current.ownerID) return
-    active?.controller.abort()
-    const next = [...items().filter((item) => item.id !== profile.id), companionEntry(profile)]
+  function updateCompanions(next: WorkspaceEntry[]) {
     catalogs.set(catalogKey("chat"), next)
-    setList({ status: "ready", items: next })
-    location.hash = homeCompanion(next)?.id === profile.id ? "#home" : workspaceHref("chat", profile.id)
+    if (mode() === "chat") setList({ status: "ready", items: next })
+    else setOtherCatalog(next)
+  }
+
+  function manageCompanions() {
+    setHome("manage", true)
+  }
+
+  function closeCompanions() {
+    setHome("manage", false)
+    if (location.hash === "#chat") location.hash = "#home"
+  }
+
+  function companionCreated(profile: CompanionInfo) {
+    if (!home.manage || disposed) return
+    updateCompanions([...companions().filter((item) => item.id !== profile.id), companionEntry(profile)])
+    setHome("manage", false)
+    location.hash = `#home/${encodeURIComponent(profile.id)}`
   }
 
   function accept(client: OpencodeClient) {
@@ -1160,15 +1102,12 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       !isNewSessionRoute(next.sessionID)
     batch(() => {
       setRoute(next)
-      setAtHome(homeRoute())
-      if (!homeRoute()) setDailyID(undefined)
+      setHome("manage", location.hash === "#chat")
+      if (next.homeCompanionID) setHome("companionID", next.homeCompanionID)
+      if (!atHome() || (next.homeCompanionID && next.homeCompanionID !== segment()?.companion.id)) setSegment(undefined)
       // 路由和目录一起切换，避免把项目 ID 交给伙伴列表。
       if (changed) startLoad(client())
       if (next.mode === "chat" && dock.state.open) dock.close()
-      setPlace(
-        next.mode,
-        workspaceHref(next.mode, ...[next.ownerID, next.sessionID].filter((id): id is string => !!id)),
-      )
       // 用户主动选了位置，「继续上次」入口完成使命，不再纠缠。
       if (next.ownerID) setResume(undefined)
     })
@@ -1199,8 +1138,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         serverKey={props.serverKey}
         unauthorized={() => setList({ status: "unauthorized" })}
         opened={(id, draft) => {
-          location.hash = workspaceHref("code", id, draft)
-          if (!items().some((item) => item.id === id)) startLoad(sdk)
+          openExternalWorkspace(sdk, workspaceHref("code", id, draft))
         }}
       />
     )
@@ -1223,7 +1161,11 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         return
       }
       if (command === "session.new") {
-        document.querySelector<HTMLButtonElement>('[data-action="rail-new"]')?.click()
+        if (onHome() && (!dailyID() || isNewSessionRoute(dailyID()))) {
+          const draft = document.querySelector<HTMLTextAreaElement>('main textarea[data-slot="draft"]')
+          if (draft) draft.focus()
+          else document.querySelector<HTMLButtonElement>("[data-home-project]")?.click()
+        } else document.querySelector<HTMLButtonElement>('[data-action="rail-new"]')?.click()
         return
       }
       if (command === "project.open" && props.chooseDirectory && client()) {
@@ -1270,7 +1212,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       <div
         data-component="gui-v2"
         data-sidebar={railOpen() ? "open" : "closed"}
-        data-daily={!!daily() || undefined}
+        data-daily={onHome() || undefined}
         data-wallpaper={wallpaperURL() ? "" : undefined}
         data-reader-contrast={workspaceAppearance().readerContrast !== false ? "" : undefined}
         style={
@@ -1355,6 +1297,21 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             {props.windowControls}
           </div>
         </header>
+        <Show when={home.manage && client() && loaded()}>
+          <CompanionHome
+            items={companions()}
+            client={client()}
+            onCreated={companionCreated}
+            onClose={closeCompanions}
+            notice={mode() === "code" && home.secondary !== "ready"
+              ? home.secondary === "loading" ? <Loading /> : <ListFailure onRetry={retry} />
+              : undefined}
+            onRenamed={(id, name) => {
+              if (dailyOwner()?.id === id) setHome("companionID", id)
+              updateCompanions(companions().map((item) => item.id === id ? { ...item, title: name } : item))
+            }}
+          />
+        </Show>
         <Show when={officeOpen()}>
           <Suspense fallback={<span role="status">办公室加载中…</span>}>
             <OfficePreview
@@ -1420,11 +1377,11 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           activeInspector={railInspector()}
           setExpanded={resizeRail}
           mode={mode()}
-          places={places}
-          daily={!!daily()}
+          home={onHome()}
+          companions={companions()}
+          onManageCompanions={manageCompanions}
           projects={projects()}
-          items={daily() ? [daily()!] : items()}
-          owner={daily() ?? owner()}
+          owner={daily() ?? owner() ?? (codeHome() ? homeSelection()?.project : undefined)}
           sessionID={activeID()}
           version={recentsVersion()}
           client={railClient()}
@@ -1514,37 +1471,24 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           </Show>
           <main
             data-workspace={mode()}
-            data-home={codeHome() || (!daily() && !route().ownerID) || undefined}
-            data-reader={!!daily() || (!!route().sessionID && !!owner()) || undefined}
+            data-home={onHome() || undefined}
+            data-reader={onHome() || (!!route().sessionID && !!owner()) || undefined}
             data-wallpaper={wallpaperURL() ? "" : undefined}
             class="gui-v2-main"
           >
-            <Show when={codeHome() && !route().sessionID && showSessionTabs()}>
+            <Show when={codeHome() && showSessionTabs()}>
               <HomeSessionDock>{sessionTabDock()}</HomeSessionDock>
             </Show>
             <div class="gui-v2-content">
-              <Show when={!codeHome() && !route().sessionID && showSessionTabs()}>{sessionTabDock()}</Show>
               <Show when={props.sidecarFailure} keyed>
                 {(failure) => <SidecarNotice failure={failure} />}
               </Show>
-              <Show when={!daily() || !client()} fallback={
-                <Show when={daily()} keyed>
-                  {(person) => (
-                    <DailyConversation
-                      resume={resumeControl()} client={client()!} owner={person} serverKey={props.serverKey}
-                      eventSource={eventSource()} serverUrl={props.serverUrl} desktop={props}
-                      writeAttachment={props.writeAttachment} onChange={setDailyID}
-                      onUnauthorized={() => setList({ status: "unauthorized" })}
-                    />
-                  )}
-                </Show>
-              }>
               <Show
-                when={!codeHome() && ownerKey()}
+                when={!onHome() && ownerKey()}
                 keyed
                 fallback={
                   <>
-                    <Show when={!loaded() || (!codeHome() && mode() !== "chat")}>
+                    <Show when={!onHome()}>
                       <div class="gui-v2-home-head">
                         <div class="gui-v2-heading">
                           <h1 class="gui-v2-title" data-slot="mode-title">
@@ -1554,7 +1498,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                         </div>
                       </div>
                     </Show>
-                    <Show when={!codeHome() || !loaded()}>{resumeControl()}</Show>
+                    <Show when={!onHome() || !loaded()}>{resumeControl()}</Show>
                     <Show
                       when={connection().status !== "error"}
                       fallback={
@@ -1611,35 +1555,26 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                             <Show when={status() === "stale"}>
                               <ListFailure onRetry={retry} />
                             </Show>
-                            <Show
-                              when={codeHome()}
-                              fallback={
-                                <Show
-                                  when={mode() !== "chat" && items().length === 0}
-                                  fallback={
-                                    <Show
-                                      when={mode() === "chat"}
-                                      fallback={<WorkspaceDirectory mode={mode()} items={items()} />}
-                                    >
-                                      <CompanionHome items={items()} client={client()} onCreated={companionCreated} />
-                                    </Show>
-                                  }
-                                >
-                                  <p class="gui-v2-state" data-state="empty">
-                                    {empty()}
-                                  </p>
-                                </Show>
-                              }
-                            >
+                            <Show when={onHome()}>
                               <Suspense fallback={<Loading />}>
                                 <WorkbenchHome
                                   onReady={revealInitialView}
                                   client={client()!}
                                   serverKey={props.serverKey}
+                                  serverUrl={props.serverUrl}
+                                  desktop={props}
                                   eventSource={eventSource()}
                                   workspaceHistory={workspaceHistory}
+                                  mode={mode()}
+                                  companions={companions()}
+                                  companion={dailyOwner()}
+                                  onManageCompanions={manageCompanions}
+                                  onDailyChange={setSegment}
                                   projectID={route().ownerID}
-                                  projects={items()}
+                                  draftID={route().sessionID}
+                                  draftDirectory={draftDirectory()}
+                                  projects={projects()}
+                                  projectsStatus={mode() === "code" ? "ready" : home.secondary}
                                   writeAttachment={props.writeAttachment}
                                   folderButton={canOpenFolder() ? folderButton : undefined}
                                   openProjectDirectory={props.openProjectDirectory}
@@ -1708,7 +1643,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                     </Show>
                   )
                 }}
-              </Show>
               </Show>
             </div>
           </main>

@@ -10,6 +10,135 @@ const projects = Array.from({ length: 36 }, (_, i) => ({
   worktree: `D:\\work\\checkout-${i}`,
 }))
 
+test("daily chat, workspace drafts and companion management share the same home", async ({ page }, info) => {
+  const companions = [
+    { id: "qiuqiu", name: "秋秋", directory: "C:/RedCode/companions/qiuqiu" },
+    { id: "summer", name: "小满", directory: "C:/RedCode/companions/summer" },
+  ]
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+  await page.clock.setFixedTime(new Date(2026, 11, 7, 9, 0))
+  await page.addInitScript(() => {
+    localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
+    localStorage.setItem("settings.v3", JSON.stringify({ userProfile: { displayName: "Red" } }))
+    const sky = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><defs><linearGradient id="sky" x2="1" y2="1"><stop stop-color="#282b59"/><stop offset=".6" stop-color="#686da1"/><stop offset="1" stop-color="#212038"/></linearGradient></defs><path fill="url(#sky)" d="M0 0h800v500H0z"/><circle cx="670" cy="130" r="86" fill="#f2ded8" opacity=".4"/></svg>'
+    localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({
+      chatBackground: "data:image/svg+xml," + encodeURIComponent(sky),
+    }))
+  })
+  await mockRedCodeServer(page, { ...fixture, sessions: [], pageMessages })
+  await page.route((url) => url.pathname === "/project", (route) => route.fulfill({ json: projects }))
+  await page.route((url) => url.pathname === "/companion", (route) => route.fulfill({ json: companions }))
+  const errors: Error[] = []
+  page.on("pageerror", (error) => errors.push(error))
+  await page.goto("/v2.html")
+  const home = page.locator("main[data-home][data-wallpaper] .workbench-home")
+  const draft = home.locator("textarea[data-slot=draft]")
+  const partner = home.locator('[data-action="choose-companion"]')
+  const project = home.locator("[data-home-project]")
+  const rail = page.locator("#gui-v2-rail")
+  await expect(draft).toHaveAttribute("placeholder", /秋秋/)
+  await expect(home.locator(".daily-greeting")).toHaveText("早上好，Red")
+  await expect(home.locator(".session-reader-composer [data-home-project]")).toHaveCount(0)
+  await expect(rail.locator("[data-mode]")).toHaveCount(0)
+  await expect(rail.locator("[data-rail-owner]")).toHaveCount(7)
+  await expect(home.locator(".daily-starters button")).toHaveCount(3)
+  await captureVisual(page, info, "daily.png")
+  const before = await draft.boundingBox()
+  await draft.fill("留给秋秋的草稿")
+  await project.click()
+  await expect(page.locator('[data-slot="workspace-search"]')).toBeFocused()
+  await captureVisual(page, info, "choose.png")
+  await page.locator('[data-home-project-id="project_1"]').click()
+  await expect(project).toContainText("Studio 2")
+  await expect(draft).toHaveValue("")
+  await expect(draft).toHaveAttribute("placeholder", "输入消息…")
+  await expect(home.locator(".daily-greeting")).not.toContainText("Red")
+  await expect(home.locator("[data-home-tree]")).toContainText("main")
+  await expect(home.locator(".daily-starters button")).toHaveCount(3)
+  await expect(rail.locator('[data-rail-owner="project_1"]')).toHaveAttribute("aria-current", "location")
+  await expect(home.locator('[data-action="home-usage-expand"]')).toBeVisible()
+  await captureVisual(page, info, "project.png")
+  expect(Math.abs((await draft.boundingBox())!.y - before!.y)).toBeLessThan(12)
+  await home.locator('[data-action="home-usage-expand"]').click()
+  await expect(home.locator('[data-usage-tab="models"]')).toBeVisible()
+  await captureVisual(page, info, "usage.png")
+  await home.locator('[data-action="home-usage-collapse"]').click()
+  await home.locator('[data-action="home-images-toggle"]').click()
+  await expect(home.locator(".workbench-home-images-message")).toBeVisible()
+  await home.locator('[data-action="home-images-toggle"]').click()
+  await draft.fill("项目独立草稿")
+  const attachments = home.locator('[data-slot="attachment"]')
+  await home.locator('[data-slot="attachment-picker"]').setInputFiles({
+    name: "project.txt", mimeType: "text/plain", buffer: Buffer.from("for the workspace only"),
+  })
+  await expect(attachments).toContainText("project.txt")
+  await rail.locator('[data-action="rail-manage-companions"]').click()
+  const cottage = page.getByRole("dialog", { name: "伙伴小屋" })
+  await expect(cottage).toBeVisible()
+  await captureVisual(page, info, "cottage.png")
+  await page.keyboard.press("Escape")
+  await expect(cottage).toHaveCount(0)
+  await expect(rail.locator('[data-action="rail-manage-companions"]')).toBeFocused()
+  await expect(draft).toHaveValue("项目独立草稿")
+  await partner.click()
+  await expect(draft).toHaveValue("留给秋秋的草稿")
+  await expect(home.locator(".daily-greeting")).toHaveText("早上好，Red")
+  await expect(attachments).toHaveCount(0)
+  await partner.click()
+  await captureVisual(page, info, "people.png")
+  await home.locator('[data-home-companion-id="summer"]').click()
+  await expect(draft).toHaveAttribute("placeholder", /小满/)
+  await expect(draft).toHaveValue("")
+  await rail.locator('[data-rail-owner="project_1"]').click()
+  await expect(draft).toHaveValue("项目独立草稿")
+  await expect(attachments).toContainText("project.txt")
+  await page.setViewportSize({ width: 390, height: 730 })
+  await captureVisual(page, info, "narrow.png")
+  await project.click()
+  await expect(home.locator('[data-slot="workspace-search"]')).toBeInViewport()
+  await captureVisual(page, info, "narrow-picker.png")
+  await page.keyboard.press("Escape")
+  await expect(project).toBeFocused()
+  expect(errors).toEqual([])
+})
+
+test("today's chat stays available beside the project and when returning home", async ({ page }, info) => {
+  const companion = { id: "qiuqiu", name: "秋秋", directory: "C:/RedCode/companions/qiuqiu" }
+  const today = {
+    ...fixture.sessions[0]!, mode: "chat", companionID: companion.id, directory: companion.directory,
+    time: { created: Date.now(), updated: Date.now() },
+  }
+  await page.setViewportSize({ width: 1560, height: 900 })
+  await mockRedCodeServer(page, { ...fixture, sessions: [today, fixture.sessions[1]!], pageMessages })
+  await page.route((url) => url.pathname === "/companion", (route) => route.fulfill({ json: [companion] }))
+  await page.goto("/v2.html")
+  const home = page.locator("main .workbench-home")
+  const draft = home.locator("textarea[data-slot=draft]")
+  await expect(home.locator(".session-reader-row").last()).toBeVisible()
+  await expect(home.locator(".daily-greeting")).toHaveCount(0)
+  await draft.fill("unfinished conversation")
+  await home.locator("[data-home-project]").click()
+  await expect(home.locator("[data-home-project-id]")).toBeInViewport({ ratio: 1 })
+  await captureVisual(page, info, "from-today.png")
+  await home.locator("[data-home-project-id]").click()
+  await expect(draft).toHaveValue("")
+  await draft.fill("only for the workspace")
+  await page.locator('[data-action="daily-toggle"]').click()
+  const side = page.locator("#daily-dock")
+  await expect(side.locator("textarea[data-slot=draft]")).toHaveValue("unfinished conversation")
+  await expect(side.locator(".session-reader-row").last()).toBeVisible()
+  await expect(draft).toHaveValue("only for the workspace")
+  await captureVisual(page, info, "side-by-side.png")
+  await side.locator('a[href="#home"]').click()
+  await expect(draft).toHaveValue("unfinished conversation")
+  await expect(home.locator(".session-reader-row").last()).toBeVisible()
+  await expect(side).toHaveCount(0)
+  await page.setViewportSize({ width: 390, height: 740 })
+  await expect(draft).toBeInViewport({ ratio: 1 })
+  await captureVisual(page, info, "today-narrow.png")
+})
+
 test("all workspaces are reachable by scrolling the home picker, not just by programmatic focus", async ({
   page,
 }, info) => {
@@ -19,7 +148,7 @@ test("all workspaces are reachable by scrolling the home picker, not just by pro
     (url) => url.pathname === "/project",
     (route) => route.fulfill({ json: projects }),
   )
-  await page.goto("/v2.html")
+  await page.goto("/v2.html#code")
   // 首页只显示当前投递项目；全部工作区在展开的项目选择器里。
   const trigger = page.locator("[data-home-project]")
   await expect(trigger).toContainText("Studio 1")
@@ -68,7 +197,7 @@ test("workspace search finds a display name or checkout path and switches the ho
   page.on("request", (request) => {
     if (request.method() === "POST" && new URL(request.url()).pathname === "/session") creates++
   })
-  await page.goto("/v2.html")
+  await page.goto("/v2.html#code")
   const trigger = page.locator("[data-home-project]")
   await expect(trigger).toContainText("Studio 1")
   await trigger.click()
@@ -97,7 +226,7 @@ test("workspace search finds a display name or checkout path and switches the ho
   await search.press("Enter")
   // 搜索回车是就地换投递项目，不打开工作区，也不创建会话。
   await expect(trigger).toContainText("Night Studio")
-  await expect(page).toHaveURL(/\/v2\.html$/)
+  await expect(page).toHaveURL(/\/v2\.html#code$/)
   expect(creates).toBe(0)
 
   // 全量搜索选中的项目立即进入最近五个，无需再搜索。
@@ -106,7 +235,7 @@ test("workspace search finds a display name or checkout path and switches the ho
   await expect(results.first()).toHaveAttribute("data-home-project-id", projects[35]!.id)
   // 浏览器没有本地桌面桥，不显示一个看似能打开磁盘的箭头。
   await expect(page.locator('[data-action="open-project-directory"]')).toHaveCount(0)
-  await expect(page).toHaveURL(/\/v2\.html$/)
+  await expect(page).toHaveURL(/\/v2\.html#code$/)
   expect(creates).toBe(0)
 })
 
@@ -117,22 +246,10 @@ test("the draft and its controls fit both desktop and narrow windows without scr
   await mockRedCodeServer(page, { ...fixture, pageMessages })
   const api = (path: string) => (url: URL) => url.pathname === path
   const project = { ...fixture.project, name: "Aurora Studio", worktree: fixture.directory }
-  const exampleSouls = [
-    {
-      id: "starlight",
-      displayName: "星遥",
-      name: "Starlight",
-      description: "一同写代码的伙伴。",
-      commitPrefix: "Starlight",
-    },
-    { id: "maple", displayName: "枫", name: "Maple", description: "从线索中理清问题。", commitPrefix: "Maple" },
-  ]
   await page.route(api("/project"), (r) => r.fulfill({ json: [project, ...projects] }))
-  await page.route(api("/soul"), (r) => r.fulfill({ json: exampleSouls }))
-  await page.route(api("/soul/default"), (r) => r.fulfill({ json: { id: "starlight" } }))
-  await page.route(api("/companion"), (r) => r.fulfill({ json: [] }))
+  await page.route(api("/companion"), (r) => r.fulfill({ json: [{ id: "maple", name: "枫", directory: "D:/maple" }] }))
   await page.setViewportSize({ width: 1440, height: 850 })
-  await page.goto("/v2.html")
+  await page.goto("/v2.html#code")
   // 首页直接就是当前项目的草稿；全部项目在项目选择器里。
   const trigger = page.locator("[data-home-project]")
   await expect(trigger).toContainText("Aurora Studio")
@@ -142,7 +259,7 @@ test("the draft and its controls fit both desktop and narrow windows without scr
   await expect(page.locator("[data-home-project-id]")).toHaveCount(0)
   const editor = page.locator('textarea[data-slot="draft"]')
   const send = page.locator('[data-action="send-message"]')
-  const soul = page.locator('[data-action="choose-soul"]')
+  const partner = page.locator('[data-action="choose-companion"]')
   await expect(editor).toBeVisible()
   await editor.fill("梳理这个工程的入口，先给我看思路。")
   await expect(send).toBeEnabled()
@@ -160,15 +277,31 @@ test("the draft and its controls fit both desktop and narrow windows without scr
     }, scheme)
     for (const control of [
       editor,
-      soul,
+      partner,
+      trigger,
+      page.locator("[data-home-tree]"),
       page.locator('[data-action="choose-agent"]'),
       page.locator('[data-action="choose-model"]'),
       send,
     ]) {
       await expect(control).toBeInViewport({ ratio: 0.95 })
     }
-    await soul.click()
-    await expect(page.locator('[data-soul-id="maple"]')).toBeInViewport({ ratio: 0.95 })
+    const composer = (await page.locator(".session-reader-composer").boundingBox())!
+    const quick = page.locator('[data-action="prompt-skills"]')
+    await expect(quick).toHaveText("快捷操作")
+    const tools = (await quick.boundingBox())!
+    const project = (await trigger.boundingBox())!
+    const branch = (await page.locator("[data-home-tree]").boundingBox())!
+    const images = (await page.locator('[data-action="home-images-toggle"]').boundingBox())!
+    expect(tools.y + tools.height).toBeLessThanOrEqual(composer.y)
+    expect(project.y).toBeGreaterThan(composer.y + composer.height)
+    expect(project.x).toBeCloseTo(composer.x, 0)
+    expect(branch.y).toBeCloseTo(project.y, 0)
+    expect(branch.x).toBeGreaterThan(project.x + project.width)
+    expect(images.y).toBeGreaterThan(project.y + project.height)
+    await expect(send).toHaveText("发送")
+    await trigger.click()
+    await expect(page.locator('[data-slot="workspace-search"]')).toBeInViewport({ ratio: 0.95 })
     await captureVisual(page, info, `draft-${scheme}-${width}.png`)
     await page.keyboard.press("Escape")
     await expect(editor).toHaveValue("梳理这个工程的入口，先给我看思路。")
@@ -180,11 +313,11 @@ test("the home fits short windows and shows clear project and worktree controls"
   await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
   await page.setViewportSize({ width: 1280, height: 800 })
   await mockRedCodeServer(page, { ...fixture, pageMessages })
-  await page.goto("/v2.html")
+  await page.goto("/v2.html#code")
   const home = page.locator(".workbench-home")
   const main = page.locator('main[data-home][data-workspace="code"]')
   const editor = home.locator('textarea[data-slot="draft"]')
-  const hero = home.locator(".workbench-home-hero")
+  const hero = home.locator(".daily-greeting")
   const usage = home.locator(".workbench-home-usage-panel")
   const project = home.locator("[data-home-project]")
   const tree = home.locator("[data-home-tree]")
@@ -221,7 +354,7 @@ test("the home fits short windows and shows clear project and worktree controls"
   await main.evaluate((element) => { element.scrollTop = 0 })
   await expect(editor).toBeInViewport({ ratio: 0.95 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
-  expect((await usage.boundingBox())!.y).toBeGreaterThan((await editor.boundingBox())!.y)
+  expect((await usage.boundingBox())!.y).toBeLessThan((await editor.boundingBox())!.y)
   if (process.env.REDCODE_E2E_CAPTURE_HOME_C === "1") {
     await page.screenshot({ path: info.outputPath("RedSpace-home-C-narrow.png"), animations: "disabled" })
   }
@@ -231,15 +364,16 @@ test("the Code home uses an evening greeting and keeps it while the view stays m
   await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
   await page.clock.setFixedTime(new Date(2026, 11, 7, 18, 0))
   await mockRedCodeServer(page, { ...fixture, pageMessages })
-  await page.goto("/v2.html")
-  const name = page.locator(".workbench-home-hero h1")
-  await expect(name).toHaveText(/^(晚上好|睡前记得|夜幕降临|忙了一天)/)
-  const phrase = await name.textContent()
+  await page.goto("/v2.html#code")
+  const title = page.locator(".daily-greeting")
+  await expect(title).toHaveText(/^(晚上好|睡前记得|夜幕降临|忙了一天)/)
+  const phrase = await title.innerText()
+  await page.locator("textarea[data-slot=draft]").fill("继续刚才的工作")
   await page.clock.setFixedTime(new Date(2026, 11, 7, 23, 0))
   await page.setViewportSize({ width: 390, height: 740 })
-  await expect(name).toHaveText(phrase!)
+  await expect(title).toHaveText(phrase)
   await page.reload()
-  await expect(name).not.toHaveText(phrase!)
+  await expect(title).toHaveText(/^(夜深|这个点|这么晚|深夜|还在调试|夜猫子|凌晨)/)
 })
 
 test("the sidebar keeps the five most recently opened projects after collapsing and reloading", async ({ page }) => {
@@ -252,7 +386,7 @@ test("the sidebar keeps the five most recently opened projects after collapsing 
   const toggle = rail.locator('[data-action="toggle-sidebar"]')
   const rows = rail.locator("[data-rail-owner]")
   const more = rail.locator(".gui-v2-rail-projects-more")
-  await toggle.click()
+  await expect(toggle).toHaveAttribute("aria-expanded", "true")
   await expect(rows).toHaveCount(5)
   await expect(rows.first()).toHaveAttribute("data-rail-owner", list[0]!.id)
   await more.click()
@@ -270,8 +404,8 @@ test("the sidebar keeps the five most recently opened projects after collapsing 
   await toggle.click()
   await toggle.click()
   await expect(rows.nth(1)).toHaveAttribute("data-rail-owner", list[6]!.id)
-  await rail.locator('[data-mode="code"]').click()
-  await expect(page).toHaveURL(/#code$/)
+  await rail.locator('[data-action="rail-home"]').click()
+  await expect(page).toHaveURL(/#home$/)
   await page.reload()
   if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click()
   await expect(rows).toHaveCount(5)
@@ -297,7 +431,7 @@ test("workspace hover uses the themed tooltip and keeps the picker usable", asyn
     (url) => url.pathname === "/project",
     (route) => route.fulfill({ json: projects.slice(0, 4) }),
   )
-  await page.goto("/v2.html")
+  await page.goto("/v2.html#code")
   const workspace = page.locator("[data-home-project]")
   const tree = page.locator("[data-home-tree]")
   const tooltip = page.locator('[data-component="v2-tooltip"]')

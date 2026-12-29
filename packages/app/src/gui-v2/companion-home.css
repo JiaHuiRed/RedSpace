@@ -1,24 +1,63 @@
-.gui-v2-main[data-home][data-workspace="chat"] .gui-v2-panel:has(> .gui-v2-companion-home) {
-  border: 0;
-  background: none;
-}
-
 .gui-v2-companion-home {
   --house-warm: light-dark(#d38a3b, #ffbe72);
   --house-cool: light-dark(#9570c5, #c0afff);
+  --companion-pad: clamp(12px, 2vw, 24px);
+  --companion-close-inset: clamp(10px, 1.6vw, 18px);
+  --companion-close-size: 30px;
   container-type: inline-size;
-  width: min(100%, 960px);
-  margin-inline: auto;
+  box-sizing: border-box;
+  width: min(1008px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: calc(var(--v2-radius-panel) + 6px);
+  background: var(--v2-surface-panel);
   color: var(--v2-text-text-base);
+  box-shadow: var(--v2-elevation-overlay);
+  outline: none;
 }
 
-.gui-v2-main[data-wallpaper] .gui-v2-companion-home {
-  box-sizing: border-box;
-  width: min(100%, 1008px);
-  border-radius: calc(var(--v2-radius-panel) + 6px);
-  padding: clamp(12px, 2vw, 24px);
-  background-color: var(--v2-surface-panel);
-  box-shadow: var(--v2-elevation-raised);
+.gui-v2-companion-home[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.gui-v2-companion-home::backdrop {
+  background: color-mix(in srgb, #14121d 62%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+.gui-v2-companion-home-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--companion-pad);
+}
+
+.gui-v2-companion-home-close {
+  position: absolute;
+  inset-block-start: var(--companion-close-inset);
+  inset-inline-end: var(--companion-close-inset);
+  z-index: 2;
+  display: inline-grid;
+  place-items: center;
+  width: var(--companion-close-size);
+  height: var(--companion-close-size);
+  padding: 0;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-surface-panel);
+  color: var(--v2-text-text-muted);
+  cursor: pointer;
+}
+
+.gui-v2-companion-home-close:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
 }
 
 .gui-v2-companion-home-head,
@@ -32,6 +71,10 @@
   gap: 12px;
   flex-wrap: wrap;
   margin-bottom: 16px;
+}
+
+.gui-v2-companion-home .gui-v2-companion-home-head {
+  padding-inline-end: calc(var(--companion-close-size) + var(--companion-close-inset) - var(--companion-pad) + 12px);
 }
 
 .gui-v2-companion-home-head .gui-v2-title {
@@ -135,7 +178,8 @@
 
 button.cottage-guests { cursor: pointer; }
 .cottage-guests:focus-visible,
-.cottage-time button:focus-visible {
+.cottage-time button:focus-visible,
+.gui-v2-companion-home-close:focus-visible {
   outline: 2px solid var(--v2-border-border-focus);
   outline-offset: 2px;
 }
@@ -343,6 +387,13 @@ button.cottage-guests { cursor: pointer; }
   inset-inline-end: 9px;
 }
 
+/* The rooms sit at the bottom of the cottage. Open over the landscape. */
+.gui-v2-companion-room .gui-v2-session-menu-panel.gui-v2-companion-edit {
+  top: auto;
+  bottom: calc(100% + 4px);
+  max-height: min(410px, 46dvh, 40cqi);
+}
+
 .gui-v2-companion-room-vacant {
   text-align: center;
   color: var(--v2-text-text-muted);
@@ -387,6 +438,13 @@ button.cottage-guests { cursor: pointer; }
 .gui-v2-companion-room-vacant [role="alert"] { color: var(--v2-state-fg-danger); }
 
 @container (max-width: 560px) {
+  .gui-v2-companion-room .gui-v2-session-menu-panel.gui-v2-companion-edit {
+    top: auto;
+    bottom: auto;
+    inset-inline: auto 0;
+    transform: translateY(-50%);
+    max-height: min(340px, 48dvh);
+  }
   .gui-v2-companion-home[data-count] .gui-v2-companion-rooms { grid-template-columns: minmax(0, 1fr); }
   .gui-v2-companion-room .gui-v2-catalog-entry, .gui-v2-companion-room-vacant { min-height: 164px; }
   .cottage-scene { width: 128%; margin-left: -14%; }

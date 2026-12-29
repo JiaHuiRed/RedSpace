@@ -517,8 +517,7 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* The main pane owns the directory scroll. Never shrink a long directory to the
-   viewport height and then clip the remaining cards, including on Windows zoom. */
+/* Both draft targets share the same centered canvas. */
 .gui-v2-main[data-home] {
   background:
     radial-gradient(ellipse at 95% 0%, color-mix(in srgb, var(--v2-purple-500) 8%, transparent), transparent 32rem),
@@ -593,57 +592,6 @@ body {
   width: 16px;
   height: 16px;
 }
-.gui-v2-catalog-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 14px;
-}
-.gui-v2-catalog-bar h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  font-size: var(--v2-type-reading);
-  font-weight: 600;
-}
-.gui-v2-catalog-bar [data-slot="workspace-count"] {
-  padding: 2px 7px;
-  border-radius: var(--v2-radius-pill);
-  background: var(--v2-surface-inset);
-  color: var(--v2-text-text-muted);
-  font-size: var(--v2-type-secondary);
-  font-variant-numeric: tabular-nums;
-}
-.gui-v2-catalog-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: min(100%, 300px);
-  padding-inline: 11px;
-  border: 1px solid var(--v2-border-border-base);
-  border-radius: var(--v2-radius-card);
-  background: var(--v2-surface-panel);
-  color: var(--v2-text-text-muted);
-}
-.gui-v2-catalog-search:focus-within {
-  outline: 2px solid var(--v2-border-border-focus);
-  outline-offset: 1px;
-}
-.gui-v2-catalog-search input {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 34px;
-  padding: 0;
-  border: none;
-  outline: none;
-  background: none;
-  color: var(--v2-text-text-base);
-  font: inherit;
-  font-size: var(--v2-type-ui);
-}
 .gui-v2-catalog-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
@@ -677,55 +625,17 @@ body {
   outline: 2px solid var(--v2-border-border-focus);
   outline-offset: 2px;
 }
-.gui-v2-folder-mark {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 38px;
-  height: 38px;
-  border-radius: var(--v2-radius-card);
-  color: var(--v2-text-text-muted);
-  background: color-mix(in srgb, currentColor 10%, var(--v2-background-bg-base));
-}
-.gui-v2-folder-mark [data-slot="icon-svg"] {
-  width: 21px;
-  height: 21px;
-}
-.gui-v2-entry-copy {
-  display: grid;
-  min-width: 0;
-  gap: 4px;
-  flex: 1;
-}
-.gui-v2-catalog-entry .gui-v2-item-title,
-.gui-v2-catalog-entry .gui-v2-item-detail {
+.gui-v2-catalog-entry .gui-v2-item-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.gui-v2-catalog-entry .gui-v2-item-title {
   font-weight: 600;
   font-size: var(--v2-type-reading);
-}
-.gui-v2-catalog-entry .gui-v2-item-detail {
-  font-size: var(--v2-type-secondary);
-}
-.gui-v2-entry-chevron {
-  color: var(--v2-text-text-muted);
-  opacity: 0.65;
-}
-.gui-v2-no-matches {
-  padding-block: 24px;
-  color: var(--v2-text-text-muted);
-  font-size: var(--v2-type-ui);
 }
 @media (max-width: 600px) {
   .gui-v2-main {
     padding-inline: 14px;
     scrollbar-gutter: auto;
-  }
-  .gui-v2-catalog-search {
-    width: 100%;
   }
   .gui-v2-main[data-home] .gui-v2-content {
     gap: 20px;
@@ -867,18 +777,6 @@ body {
 
 .gui-v2-session-menu-error {
   color: var(--v2-state-fg-danger);
-}
-
-/* 伙伴条目右侧的改名菜单，和标题菜单共用面板样式。 */
-.gui-v2-catalog .gui-v2-catalog-entry + .gui-v2-session-menu {
-  position: absolute;
-  top: 50%;
-  right: 10px;
-  transform: translateY(-50%);
-}
-
-.gui-v2-catalog li {
-  position: relative;
 }
 
 .gui-v2-companion-create {

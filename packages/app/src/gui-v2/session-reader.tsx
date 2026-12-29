@@ -122,7 +122,7 @@ import {
   workspaceSendBinding,
 } from "./workspace-shortcuts"
 import { guiV2Locale, t } from "./strings"
-import { DailyGreeting, DailyStarters, DailyTarget } from "./daily-controls"
+import { DailyGreeting, DailyStarters } from "./daily-controls"
 import { sessionStarters } from "./session-starters"
 import { deferSuggestion } from "@redcode-ai/core/composer-suggestion-policy"
 import { acceptHint, createComposerNextStep, failureSuggestion, suggestionMode } from "./composer-next-step"
@@ -2671,8 +2671,9 @@ export function SessionReader(props: SessionReaderProps) {
     return true
   }
 
+  const homeComposer = () => !!props.homeContext || !!props.dailyHistory
   const starterReady = () =>
-    !props.homeContext && !hasText() && !unconfirmed() && !sending() && !attachments.busy() && !attachments.files().length && !hasNotes()
+    !hasText() && !unconfirmed() && !sending() && !attachments.busy() && !attachments.files().length && !hasNotes()
   function pickStarter(text: string) {
     if (!draftElement || !starterReady() || draftElement.value.trim() || imeComposing(draftElement)) return
     draftElement.value = text
@@ -2736,13 +2737,13 @@ export function SessionReader(props: SessionReaderProps) {
       loaded={loadedSkills()}
       canInsert={canInsertSkill()}
       withDraft={hasText()}
-      showLabel={!!props.homeContext}
+      showLabel={!!props.homeContext && !liveSessionID}
       onFile={() => beginFileSearch()}
       onRetry={action.failed ? loadCommands : undefined}
       onInsert={insertSkill}
     />
   )
-  const inlineSkills = () => !!props.dailyHistory && !liveSessionID
+  const inlineSkills = () => props.compact && props.dailyHistory && !liveSessionID
   const showSessionTools = () => !!props.session && !!liveSessionID
   const sideEligible = createMemo(() => !!props.session && !props.session.parentID && !archived())
   const sideChat = createMemo(() => {
@@ -2890,7 +2891,7 @@ export function SessionReader(props: SessionReaderProps) {
             </Show>
             <Show when={!hasRows() && (props.draft || feed.status === "ready")}>
               <div class="session-reader-welcome" data-state="empty">
-                <Show when={props.dailyHistory} fallback={
+                <Show when={homeComposer()} fallback={
                   <>
                     <h2>{t(props.mode === "chat" ? "reader.startChat" : "reader.startCode")}</h2>
                     <p>{t("reader.draftHint")}</p>
@@ -2907,7 +2908,7 @@ export function SessionReader(props: SessionReaderProps) {
                     </Show>
                   </>
                 }>
-                  <DailyGreeting compact={props.compact} name={props.companionName} />
+                  <DailyGreeting mode={props.mode} compact={props.compact} name={props.companionName} />
                 </Show>
               </div>
             </Show>
@@ -3139,8 +3140,8 @@ export function SessionReader(props: SessionReaderProps) {
         <SessionRecovery client={props.client} directory={props.directory} sessionID={liveSessionID!} onJump={jumpToRow} />
       </Show>
       <div class="session-reader-compose-shell">
-        <Show when={props.dailyHistory && !liveSessionID && starterReady()}>
-          <DailyStarters onPick={pickStarter} />
+        <Show when={homeComposer() && !liveSessionID && starterReady()}>
+          <DailyStarters mode={props.mode} onPick={pickStarter} />
         </Show>
         <div class="session-reader-compose-tools" data-slot="session-delivery">
           <Show when={!archived() && ((showSkills() && !inlineSkills()) || showSessionTools())}>
@@ -3420,9 +3421,6 @@ export function SessionReader(props: SessionReaderProps) {
           </Show>
           <div class="session-reader-compose-actions">
             {/* 桌面走落盘 .attachments，Web 走内存 data URL；两种通道都由 composer-files 自己判断。 */}
-            <Show when={props.dailyHistory && props.companionName}>
-              {(name) => <DailyTarget name={name()} avatar={props.companionAvatar} choose={!!props.draft && !props.compact} />}
-            </Show>
             <ComposerFilesButton files={attachments} separateTray />
             <Show when={showSkills() && inlineSkills()}>{skills()}</Show>
             <SessionModelPicker
@@ -3443,7 +3441,7 @@ export function SessionReader(props: SessionReaderProps) {
                 onSelect={chooseAgent}
               />
             </Show>
-            <Show when={!liveSessionID && !props.dailyHistory}>
+            <Show when={!liveSessionID && !homeComposer()}>
               <p class="session-reader-hint">
                 {workspaceSendBinding() === "enter"
                   ? t("reader.draft.hint")
@@ -3467,7 +3465,7 @@ export function SessionReader(props: SessionReaderProps) {
                   onPointerDown={keepFollowingOnSend}
                   onClick={() => void send()}
                 >
-                  <Show when={props.dailyHistory && !sending() && !running() && !direct() && !completionItems()?.length} fallback={
+                  <Show when={props.compact && props.dailyHistory && !sending() && !running() && !direct() && !completionItems()?.length} fallback={
                     sending()
                     ? t("reader.sending")
                     : completionItems()?.length ? t("compose.complete")
@@ -3584,14 +3582,8 @@ export function SessionReader(props: SessionReaderProps) {
           </Show>
         </div>
         </Show>
+        {props.homeContext?.()}
       </div>
-      <Show when={props.homeContext}>
-        {(context) => (
-          <div class="workbench-home-context">
-            {context()()}
-          </div>
-        )}
-      </Show>
     </section>
   )
   if (!liveSessionID || !props.session || props.session.parentID) return reader

@@ -87,9 +87,7 @@
       .gui-v2-session-fan-wing,
       .gui-v2-session-tabs-panel:has(.gui-v2-session-tabs-list),
       .gui-v2-home-session-trigger:not(:hover),
-      .workbench-home-usage-panel:not([data-collapsed]),
-      .workbench-home-usage-compact:not(:hover),
-      .workbench-home-context :is(.workbench-home-trigger, .gui-v2-soul-trigger):not([aria-expanded="true"], :hover)
+      .workbench-home-usage-panel:not([data-collapsed])
     ) {
       background: var(--v2-composer-fill) padding-box,
         var(--liquid-border, none) border-box;
@@ -109,15 +107,10 @@
       backdrop-filter: blur(18px);
     }
 
-    .gui-v2-main[data-wallpaper] .workbench-home-hero {
-      /* The hero keeps its red wash and artwork, but it no longer paints an opaque rectangle. */
-      background:
-        radial-gradient(ellipse at 85% 65%, #92344b77, transparent 56%),
-        linear-gradient(115deg, #281c28bb, #43252b94);
-      backdrop-filter: blur(18px);
+    [data-component="gui-v2"][data-wallpaper] .gui-v2-companion-home {
+      background: transparent;
     }
-
-    .gui-v2-main[data-wallpaper] .gui-v2-companion-home {
+    [data-component="gui-v2"][data-wallpaper] .gui-v2-companion-home-scroll {
       background:
         radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--house-cool) 14%, transparent), transparent 56%),
         radial-gradient(ellipse at 0% 0%, color-mix(in srgb, var(--house-warm) 17%, transparent), transparent 61%),
@@ -125,7 +118,7 @@
       backdrop-filter: blur(18px);
     }
 
-    .gui-v2-main[data-wallpaper] .gui-v2-companion-room .gui-v2-catalog-entry {
+    [data-component="gui-v2"][data-wallpaper] .gui-v2-companion-room .gui-v2-catalog-entry {
       background:
         radial-gradient(ellipse at 50% 35%, color-mix(in srgb, var(--room-accent) 23%, transparent), transparent 62%),
         var(--v2-glass-ambient);

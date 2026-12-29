@@ -470,7 +470,7 @@
   }
 }
 
-/* Home keeps its centered compose/usage grid independent of open sessions. */
+/* Session tabs don't displace the centered home composer. */
 .gui-v2-main[data-home][data-workspace="code"] {
   position: relative;
 }
@@ -520,8 +520,7 @@
   margin: 6px 0 0;
 }
 
-/* A 1440px content grid leaves a clear left gutter at this width. At smaller
-   widths the button stays put, and only opens the cards on demand. */
+/* Show cards permanently only when the home has a clear left gutter. */
 @container gui-v2-split (min-width: 1840px) {
   .gui-v2-split:not([data-pane]) .gui-v2-home-session-dock {
     inset-block-start: 14px;

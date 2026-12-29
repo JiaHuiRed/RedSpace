@@ -118,7 +118,7 @@ export function createV2Tooltip(options: V2TooltipOptions): {
   const tooltip = () => (
     <Show when={open() ? anchor() : undefined} keyed>
       {(target) => (
-        <Portal>
+        <Portal mount={target.closest("dialog[open]") ?? undefined}>
           <V2TooltipBubble
             id={id}
             anchor={target}
@@ -215,7 +215,7 @@ export function V2TooltipLayer() {
   return (
     <Show when={anchor()} keyed>
       {(current) => (
-        <Portal>
+        <Portal mount={current.target.closest("dialog[open]") ?? undefined}>
           <V2TooltipBubble id={id} anchor={current.target} placement="top" label={() => current.label} />
         </Portal>
       )}

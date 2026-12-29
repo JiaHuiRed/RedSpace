@@ -457,9 +457,8 @@ export function WorkbenchUsage(props: {
           aria-label={labels().expandUsage}
           onClick={() => collapse(false)}
         >
-          <span>
-            {labels().cost} <b>{costText()}</b>
-          </span>
+          <span>{labels().usage}</span>
+          <span><b>{costText()}</b></span>
           <span>
             {labels().sessions} <b>{view() ? number(view()!.sessions) : "—"}</b>
           </span>

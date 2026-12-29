@@ -63,6 +63,8 @@ test("the home draft creates a new worktree on its first send and starts the ses
   )
 
   await page.goto("/v2.html")
+  await page.locator("[data-home-project]").click()
+  await page.locator(`[data-home-project-id="${fixture.project.id}"]`).click()
   const tree = page.locator("[data-home-tree]")
   await expect(tree).toBeVisible()
   // 选「新建工作树」只是记下意图：不建目录、不建会话，刷新后仍在。
@@ -105,7 +107,7 @@ test("the home draft creates a new worktree on its first send and starts the ses
 test("the new-worktree choice stays out of reach for a folder that is not a Git checkout", async ({ page }) => {
   await mockRedCodeServer(page, { ...fixture, pageMessages })
   await page.route(api("/vcs"), (route) => route.fulfill({ json: { branch: "" } }))
-  await page.goto("/v2.html")
+  await page.goto("/v2.html#code")
   const tree = page.locator("[data-home-tree]")
   await expect(tree).toBeVisible()
   await tree.click()

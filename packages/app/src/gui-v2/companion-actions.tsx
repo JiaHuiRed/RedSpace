@@ -86,7 +86,9 @@ export function createCompanionAvatar(owner: () => PortraitOwner | undefined) {
       return { id, src: result?.data?.avatar }
     },
   )
-  return () => local() || (imported()?.id === owner()?.companionID ? imported()?.src : undefined)
+  // An avatar can be inside a live reader or an opening menu. Show its initial
+  // while loading instead of suspending and detaching the whole composer.
+  return () => local() || (imported.state === "ready" && imported().id === owner()?.companionID ? imported().src : undefined)
 }
 
 export function CompanionPortrait(props: { name: string; src?: string }) {

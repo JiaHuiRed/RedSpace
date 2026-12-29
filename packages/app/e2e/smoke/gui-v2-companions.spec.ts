@@ -1,4 +1,4 @@
-// 伙伴管理：目录页新建伙伴、条目内改名。
+// 伙伴管理：在小屋弹窗新建伙伴、条目内改名。
 import { expect, test, type Page } from "@playwright/test"
 import { captureVisual } from "../utils/capture-visual"
 import { json, mockRedCodeServer } from "../utils/mock-server"
@@ -54,14 +54,15 @@ test("Token Baby opens a stamped letter, reviews a task and moves keepsakes", as
   await page.locator(".cottage-time button").last().click()
   await page.locator('[data-keepsake="pinwheel"]').click()
   await expect(page.locator(".yard-reply")).toContainText("73.3 TPS")
-  await page.locator(".pet-layer-body").press("r")
-  await expect(page.locator(".pet-layer-bubble")).toContainText("工具完成 3 次")
   await page.setViewportSize({ width: 390, height: 800 })
   await box.click()
   await expect(post.locator(".bean-receipt")).toContainText("472,800")
   await expect(post.locator(".bean-receipt")).toContainText("81%")
   await captureVisual(page, info, "mobile.png")
   await page.keyboard.press("Escape")
+  await page.locator('[data-action="companion-home-close"]').click()
+  await page.locator(".pet-layer-body").press("r")
+  await expect(page.locator(".pet-layer-bubble")).toContainText("工具完成 3 次")
   await page.locator('[data-action="open-settings"]').click()
   await expect(page.locator(".bean-entry small")).toBeVisible()
   await page.locator(".bean-entry").click()
@@ -80,6 +81,7 @@ test("Token Baby opens directly in either rail and shares the book with settings
   const book = page.getByRole("dialog", { name: "赤豆的小本子" })
   const toggle = page.locator('[data-action="toggle-sidebar"]')
   const version = `Token Baby v${TOKEN_BABY_VERSION}`
+  if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click()
   await expect(button).toHaveAccessibleName("赤豆的小本子")
   await page.setViewportSize({ width: 900, height: 480 })
   await expect(page.locator('[data-action="open-settings"]')).toBeInViewport({ ratio: 1 })
@@ -111,8 +113,9 @@ test("Token Baby opens directly in either rail and shares the book with settings
   await page.locator(".bean-entry").click()
   await expect(page.locator(".bean-post-entry")).toHaveAttribute("data-unread", "false")
   await page.keyboard.press("Escape")
-  await page.locator('.gui-v2-rail [data-mode="chat"]').click()
+  await page.locator('[data-action="rail-home"]').click()
   await toggle.click()
+  await page.locator(".gui-v2-rail-tools summary").click()
   await expect(button.locator(".gui-v2-rail-label")).toBeVisible()
   await button.focus()
   await expect(page.getByRole("tooltip")).toContainText("羁绊")
@@ -123,6 +126,8 @@ test("Token Baby opens directly in either rail and shares the book with settings
   await expect(book).toHaveCount(0)
   await expect(toggle).toHaveAttribute("aria-expanded", "true")
   await page.setViewportSize({ width: 390, height: 740 })
+  await toggle.click()
+  await page.locator(".gui-v2-rail-tools summary").click()
   await button.click()
   await expect(toggle).toHaveAttribute("aria-expanded", "false")
   await expect(book).toBeVisible()
@@ -166,7 +171,8 @@ test("creating a companion posts once and opens it", async ({ page }) => {
   expect(calls[0]!.method).toBe("POST")
   expect((calls[0]!.body as { requestID?: string }).requestID).toBeTruthy()
   await expect.poll(() => page.url()).toContain("comp_new")
-  await expect(page.locator(".gui-v2-crumbs [aria-current=page]")).toHaveText("New")
+  await expect(page.locator("dialog.gui-v2-companion-home")).toHaveCount(0)
+  await expect(page.locator('[data-action="choose-companion"]')).toContainText("New")
 })
 
 test("renaming a companion patches once and updates the row", async ({ page }) => {
@@ -206,7 +212,7 @@ test("renaming a companion patches once and updates the row", async ({ page }) =
   await other.click()
   await expect(trigger).toHaveAttribute("aria-expanded", "false")
   await expect(page.locator(".gui-v2-companion-edit")).toHaveCount(1)
-  await page.locator("main h1").click()
+  await page.locator("dialog.gui-v2-companion-home h1").click()
   await expect(other).toHaveAttribute("aria-expanded", "false")
   await trigger.click()
   await row.locator('[data-slot="companion-user-input"]').press("Escape")
@@ -278,10 +284,12 @@ test("the row menu saves notes with the preferred name, pauses and finishes onbo
   const trigger = row.locator('[data-action="companion-menu"]')
   // 保存成功或换头像后菜单会自己收起；引导按钮则让菜单留着。
   const openMenu = async () => {
+    if (!(await row.isVisible())) await page.locator('[data-action="rail-manage-companions"]').click()
     if ((await trigger.getAttribute("aria-expanded")) !== "true") await trigger.click()
     await expect(row.locator('[data-slot="companion-user-notes"]')).toBeVisible()
   }
   const openPartnerCard = async () => {
+    await page.locator('[data-action="companion-home-close"]').click()
     await page.locator('[data-action="open-settings"]').click()
     await page.locator('[data-section="souls"]').click()
     return page.locator('[data-slot="companion-grid"] [data-companion="comp_a"]')
@@ -374,10 +382,11 @@ test("the cottage lights occupied rooms and uses V2 card tooltips", async ({ pag
   await page.route((url) => url.port === PORT && url.pathname === "/companion", (route) => json(route, residents.slice(0, count)))
 
   await page.goto("/v2.html#chat")
-  const house = page.getByRole("region", { name: "伙伴小屋" })
+  const house = page.getByRole("dialog", { name: "伙伴小屋" })
   const card = house.locator('[data-entry-id="comp_a"] > a')
   const other = house.locator('[data-entry-id="comp_b"] > a')
-  await expect(page.locator("main[data-wallpaper] h1")).toHaveText("伙伴小屋")
+  await expect(page.locator("main[data-wallpaper]")).toBeVisible()
+  await expect(house.locator("h1")).toHaveText("伙伴小屋")
   await expect(house.locator(".gui-v2-house-window[data-lit]")).toHaveCount(2)
   await house.getByRole("button", { name: "白天" }).click()
   const guests = house.getByRole("button", { name: /赤和赤豆/ })

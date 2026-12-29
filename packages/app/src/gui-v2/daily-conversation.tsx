@@ -1,7 +1,6 @@
 import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { createSignal, For, onCleanup, onMount, Show, useContext, type JSX } from "solid-js"
 import { SideDock } from "./side-dock"
-import { WorkspaceLink } from "./daily-controls"
 import { CompanionPortrait } from "./companion-actions"
 import { Icon } from "@redcode-ai/ui/icon"
 import { workspaceProfile } from "./workspace-settings-profile"
@@ -28,6 +27,7 @@ export function DailyConversation(props: {
   serverKey: string
   serverUrl?: string
   compact?: boolean
+  homeContext?: () => JSX.Element
   resume?: JSX.Element
   eventSource?: SessionEventSource
   desktop?: DesktopLifecycle
@@ -170,7 +170,7 @@ export function DailyConversation(props: {
                   <path d="M3 5v5h5M3.3 10a9 9 0 1 1 1.5 7M12 7v5l3 2" />
                 </svg>
               </a>
-              <Show when={props.compact} fallback={<Show when={current() !== "new"}><WorkspaceLink /></Show>}>
+              <Show when={props.compact}>
                 <a class="daily-icon" href="#home" aria-label={t("nav.home")} data-v2-tooltip={t("nav.home")}>
                   <Icon name="expand" />
                 </a>

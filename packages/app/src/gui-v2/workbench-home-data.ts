@@ -325,20 +325,14 @@ export const HOME_EVENT_TYPES: ReadonlySet<Event["type"]> = new Set([
   "question.rejected",
 ])
 
-/**
- * 首页用量面板的折叠态。V1 默认收起；V2 的宽窗首页把用量放在右栏直接展示，
- * 不再要求用户先点开，所以默认展开，只在用户显式收起后记住。
- */
+// 首页先给输入框让位；显式展开后沿用本机选择。
 export const HOME_USAGE_COLLAPSED_KEY = "RedCode.gui-v2.home-usage-collapsed"
 
 export function readHomeUsageCollapsed() {
   try {
-    if (typeof localStorage === "undefined") return false
-    const value = localStorage.getItem(HOME_USAGE_COLLAPSED_KEY)
-    if (value === null) return false
-    return value !== "0"
+    return localStorage.getItem(HOME_USAGE_COLLAPSED_KEY) !== "0"
   } catch {
-    return false
+    return true
   }
 }
 

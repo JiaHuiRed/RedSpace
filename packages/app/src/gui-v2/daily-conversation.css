@@ -75,7 +75,7 @@
 .daily-history .gui-v2-companion-avatar,
 .daily-conversation .gui-v2-byline-avatar,
 .daily-conversation .gui-v2-byline-avatar:has(> [data-has-image]),
-.daily-contact .gui-v2-companion-avatar {
+.gui-v2-rail-contact-line .gui-v2-companion-avatar {
   width: var(--daily-face, 36px);
   height: var(--daily-face, 36px);
   font-size: var(--v2-type-reading);
@@ -85,17 +85,6 @@
   height: 22px;
   font-size: var(--v2-type-meta);
 }
-.gui-v2-rail .daily-contact {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 10px;
-  background: var(--v2-overlay-simple-overlay-hover);
-  border-radius: 10px;
-}
-[data-daily] .gui-v2-rail .gui-v2-rail-owner-line { padding-block: 4px; }
-[data-daily] .gui-v2-rail .gui-v2-rail-owner-line b { font-weight: 500; }
-.daily-tools > summary { cursor: pointer; padding: 12px 10px; color: var(--v2-text-text-muted); }
 
 /* 日常记录。旧分段和当前分段沿用相同的头像、气泡与阅读宽度。 */
 .daily-conversation [data-component="session-reader"] {
@@ -204,7 +193,7 @@
 }
 .daily-conversation:has(.daily-history article) [data-draft] .session-reader-stage { flex: 1; }
 
-/* 新一天的首页，选择工作区和发消息都从同一行开始。 */
+/* 首页和侧聊共享问候区；工作区选择器只出现在首页。 */
 .daily-conversation[data-welcome] > .gui-v2-title-row {
   padding: 2px 0;
   border: 0;
@@ -227,11 +216,18 @@
 .daily-conversation .daily-greeting {
   display: flex;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
   gap: 12px;
   font-size: clamp(28px, 5.2cqw, 46px);
   font-weight: 650;
   text-align: center;
   text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.daily-conversation .daily-greeting[data-project] {
+  font-size: clamp(24px, 4.3cqi, 36px);
+  line-height: 1.35;
 }
 .daily-greeting svg { color: light-dark(#de6744, #ffd299); flex: none; }
 .daily-conversation .session-reader-compose-shell {
@@ -249,12 +245,12 @@
   border-radius: 20px;
   box-shadow: 0 8px 24px #0e102314;
 }
-.daily-conversation .session-reader-compose-actions { border-block-start: 0; gap: 8px; }
-.daily-conversation .gui-v2-model-anchor { margin-inline-start: auto; }
+.daily-dock .session-reader-compose-actions { border-block-start: 0; gap: 8px; }
+.daily-dock .gui-v2-model-anchor { margin-inline-start: auto; }
 .daily-conversation .session-reader-compose-actions :is(.gui-v2-model-anchor, .gui-v2-model-picker) {
   position: static;
 }
-.daily-conversation .session-reader-compose-actions :is(.gui-v2-model-popover, .gui-v2-model-quota-hint) {
+.daily-dock .session-reader-compose-actions :is(.gui-v2-model-popover, .gui-v2-model-quota-hint) {
   inset-inline: auto 0;
   max-width: 100%;
 }
@@ -262,7 +258,7 @@
 .daily-conversation .session-reader-accessories .reader-accessory-button:hover {
   background: var(--v2-overlay-simple-overlay-hover);
 }
-.daily-conversation .gui-v2-model-anchor ~ .compose-dispatch { margin-inline-start: 0; }
+.daily-dock .gui-v2-model-anchor ~ .compose-dispatch { margin-inline-start: 0; }
 .daily-workspace, .daily-target, .daily-starters button {
   background: var(--daily-tint);
   border: 1px solid var(--daily-line);
@@ -287,9 +283,9 @@
 .daily-conversation .session-reader-compose-tools > .daily-starters { padding: 0; }
 .daily-conversation .session-reader-compose-tools:not(:empty) { margin-block-end: 10px; }
 .daily-conversation .session-reader-jump[aria-hidden="true"] { position: absolute; }
-.daily-conversation .session-reader-compose-actions .reader-accessory-button,
-.daily-conversation .session-reader-accessories :is(.reader-accessory-button, .reader-context-trigger),
-.daily-conversation .session-reader-compose-actions .gui-v2-model-picker > summary {
+.daily-dock .session-reader-compose-actions .reader-accessory-button,
+.daily-dock .session-reader-accessories :is(.reader-accessory-button, .reader-context-trigger),
+.daily-dock .session-reader-compose-actions .gui-v2-model-picker > summary {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
@@ -326,7 +322,7 @@
         color: white;
         text-shadow: 0 2px 18px #17143278;
       }
-      & :is(.session-reader-composer, .daily-starters button, .daily-history > button) {
+      & :is(.session-reader-composer, .daily-starters button, .daily-history > button, .workbench-home-usage-compact, .workbench-home-location > button, .reader-accessory-button[data-labelled]) {
         background: light-dark(#fffafbeb, #1d1d39cb);
         color: var(--v2-text-text-base);
         box-shadow: 0 8px 26px #17143225;
@@ -351,7 +347,6 @@
   .daily-conversation .session-reader-draft { min-height: 54px; }
   .daily-conversation .session-reader-composer { border-radius: 15px; }
   .daily-conversation .daily-greeting { font-size: 24px; }
-  .daily-conversation .daily-workspace span, .daily-conversation .daily-workspace > :last-child { display: none; }
   .daily-starters { gap: 5px; }
   .daily-starters button { padding-inline: 8px; min-height: 28px; }
   .daily-conversation .session-reader-window-item > .session-reader-row[data-role] { max-width: 96%; }
