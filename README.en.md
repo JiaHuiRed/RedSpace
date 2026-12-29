@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-[![Version](https://badgen.net/badge/Version/1.4.1/blue)](CHANGELOG.md)
+[![Version](https://badgen.net/badge/Version/1.4.2/blue)](CHANGELOG.md)
 [![Platform](https://badgen.net/badge/Platform/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
@@ -50,6 +50,10 @@ Before your first conversation, [configure a model](MANUAL.md#21-添加-ai-模�
 
 Chat and projects share the same Home screen. Select **Workspace** below the composer to choose a project and branch, or **Chat** to return to your daily conversation. Each working directory and your daily chat keep separate drafts and attachments.
 
+On Windows, right-click the [RedSpace tray icon](docs/notes/implemented/feature/2026-12-29-daily-handoff.md) to add text, a screenshot, or a file to your Chat draft. Pick a PPTX and ask, “On slide 5, change 100 tons to 118 tons and save a copy.” Your companion can also read Word comments, check Excel formulas, and [make targeted edits](docs/notes/implemented/feature/2026-12-29-office-edit.md) without overwriting the original.
+
+Try “Remind me to send my weekly report every Friday at 4 pm.” Check the time and time zone below the message, then open the reminder to adjust or pause it.
+
 In a project, you can review sessions and usage, inspect the file tree and diffs, or preview HTML alongside your conversation.
 
 While tests run, open [**Side chat**](MANUAL.md#24-在主会话旁侧聊) to continue the conversation from Home. Ask “How far along are we?” and your companion can check the workspace session you had open when you sent the question. For a separate discussion, select a passage and open a **Temporary** tab.
@@ -69,6 +73,8 @@ The x64 desktop app includes experimental [Computer Use](MANUAL.md#48-授权助�
 To follow a session on your phone, open **Settings → [LAN relay](docs/plans/lan-relay-v0.1.md)** on Windows and scan the QR code with RedSpace Mobile for Android on the same trusted network. You can read replies, send text, or stop a task in the selected session. In a top-level Code session, you can also [delegate source read approvals](docs/plans/lan-relay-v0.2.md) to one phone for five minutes. You decide each request separately. Commands, edits, and desktop control still need approval on the computer.
 
 When working across projects, you can see up to four session cards at once. Click any card to switch sessions, or use the arrows to preview without switching. **Background tasks** lists tasks and terminals for the selected project or worktree.
+
+If responses stream quickly but a step takes a long time, click the context ring to compare [estimated generation speed, tool time, and total step time](MANUAL.md#63-看懂上下文和花费). The agent can keep working while tests run in the background. Once a command exits, its status travels with the next request in that turn.
 
 Open **Flight recorder → Runtime** to check server memory, background jobs, and local desktop processes. On Windows, compare two snapshots to see which processes appeared or disappeared. If [cache hits suddenly drop to zero](docs/notes/implemented/feature/2026-11-26-flight-recorder.md#缓存突降怎么查), switch to **Actual requests** to check for retries and changes to the outbound endpoint or session headers. When OpenAI returns a cache comparison, the request details also show any reported reason for a miss.
 

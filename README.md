@@ -2,7 +2,7 @@
 
 简体中文 · [English](README.en.md)
 
-[![版本](https://badgen.net/badge/版本/1.4.1/blue)](CHANGELOG.md)
+[![版本](https://badgen.net/badge/版本/1.4.2/blue)](CHANGELOG.md)
 [![平台](https://badgen.net/badge/平台/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
@@ -44,6 +44,8 @@ Windows 10 22H2（19045）和 Windows 11 的 x64 桌面版内置[电脑操作](M
 
 读代码时可以直接在工作区检索源码、符号定义和引用，不用先建索引。长 PDF 可以指定页码，比如「只看第 12 到 15 页的接口说明」，每次最多读 10 页。经常做的事可以写成[技能](MANUAL.md#92-写一个自己的技能)，操作浏览器等任务可以按需[接入 MCP 服务](MANUAL.md#94-接入-mcp-服务)。工作台能按模型查看用量，想知道一段对话的上下文花在了哪里，可以展开[上下文构成](MANUAL.md#63-看懂上下文和花费)。
 
+模型出字很快，为什么这一轮等了很久？点开上下文圆环，对照[生成速度、工具占用和整步用时](MANUAL.md#63-看懂上下文和花费)。测试在后台跑时，搭档可以继续做别的事，命令退出后会在本轮后续请求里收到结果。
+
 想查内存花在哪儿？打开「飞行记录仪 → 运行状态」，可以查看服务器内存、后台任务和本机桌面进程。Windows 上还能对比两次采样，看看这次多了哪些进程、少了哪些。遇到[缓存命中突然归零](docs/notes/implemented/feature/2026-11-26-flight-recorder.md#缓存突降怎么查)，切到「实际请求」，能查到这一步有没有重试、出站端点和会话头有没有变化。若 OpenAI 返回了缓存对比，还能看到它报告的未命中原因。
 
 习惯用终端的话，可以直接用 `@` 选文件、用 `!` 跑命令、用 `/background` 看后台活动。[终端命令速查](MANUAL.md#8-终端与命令)
@@ -53,6 +55,10 @@ Windows 10 22H2（19045）和 Windows 11 的 x64 桌面版内置[电脑操作](M
 > 叫我小林吧。今天想和你聊聊我在写的故事，先听我讲完，别急着帮我改。
 
 每位伙伴都有自己的名字、说话方式、日记和长期记忆。新开一条会话，还是熟悉的那位伙伴。伙伴的日记和项目里的工程记忆分开保存。
+
+在 Windows 上右键托盘图标，选「[交给日常伙伴](docs/notes/implemented/feature/2026-12-29-daily-handoff.md)」，把文字、截图或文件放进草稿。比如选一份 PPTX，告诉秋秋「把第 5 页的 100 吨改成 118 吨，另存一份」。她也能看 Word 批注、核对 Excel 公式，[局部改稿](docs/notes/implemented/feature/2026-12-29-office-edit.md)时保留原件。
+
+想起每周要交周报，直接说「每周五下午四点提醒我交周报」。在消息下方核对时间和时区，点开回执就能调整或暂停提醒。
 
 聊到故事里的角色，接好[生图服务](MANUAL.md#33-生图与改图)就可以请伙伴画出来，再接着改图。在桌面上，还能为伙伴开启[梦境日记](MANUAL.md#53-梦境日记与微信)，或把这段对话接到微信上。
 
