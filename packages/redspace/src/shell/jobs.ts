@@ -24,6 +24,7 @@ type Job = Owner & {
   ready: Promise<Child>
   child?: Child
   stopping?: Promise<string>
+  stopped?: boolean
   watch?: ReturnType<typeof setInterval>
 }
 
@@ -120,7 +121,14 @@ export async function start(
       (code) => (code == null ? release(job) : rootExited(job, child)),
       () => release(job),
     )
-    return child
+    // The OS exit can precede the stop acknowledgement. Only observers wait for
+    // that acknowledgement; terminate itself must await the raw child exit.
+    async function receipt() {
+      const exit = await child.exited
+      if (job.stopping) await job.stopping.catch(() => {})
+      return { exit, stopped: job.stopped === true }
+    }
+    return { ...child, receipt }
   } catch (error) {
     release(job)
     throw error
@@ -163,6 +171,7 @@ async function terminate(job: Job) {
     timer.abort(),
   )
   if (result == null) throw new Error("Shell exit not confirmed. Poll the job before retrying.")
+  job.stopped = true
   release(job)
   return "Shell exit observed: " + result + ". Poll the job for its output."
 }

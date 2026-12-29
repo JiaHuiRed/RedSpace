@@ -97,8 +97,10 @@ test("workspace disposal during spawn joins concurrent stop requests without tou
   expect(second).toBe(first)
   gate.resolve()
   const child = await started
+  const receipt = child.receipt()
   await Promise.all([closed, first])
   expect(child.alive()).toBe(false)
+  expect(await receipt).toEqual({ exit: await child.exited, stopped: true })
   expect(ShellJobs.list(owner)).toContain("No active")
 }, 15_000)
 
@@ -181,6 +183,7 @@ test("a managed child outliving its shell is stopped without overwriting the she
     expect(ShellJobs.list(owner)).toContain("descendants")
     await ShellJobs.endSession(owner.sessionID)
     await waitForExit(Number(readFileSync(ready, "utf8")))
+    expect(await child.receipt()).toEqual({ exit: 7, stopped: false })
     expect(ShellJobs.list(owner)).toContain("No active")
     expect(readFileSync(statusPath, "utf8").trim()).toBe("exit 7")
   } finally {

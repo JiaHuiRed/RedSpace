@@ -1706,6 +1706,7 @@ describe("shell job ownership", () => {
   const start = Effect.fn("test.startShellJob")(function* (sessionID: SessionID, keep?: boolean) {
     const dir = (yield* TestInstance).directory
     const owner = { directory: dir, sessionID }
+    let receipt: Promise<Tool.BackgroundShellReceipt> | undefined
     const result = yield* run(
       {
         description: "Start a background test shell",
@@ -1714,7 +1715,7 @@ describe("shell job ownership", () => {
         shell: "bash",
         keep_alive_on_exit: keep,
       },
-      { ...ctx, sessionID },
+      { ...ctx, sessionID, trackBackgroundShell: (value) => { receipt = value } },
     )
     const job = backgroundFields(result.output)
     yield* Effect.addFinalizer(() =>
@@ -1726,7 +1727,18 @@ describe("shell job ownership", () => {
       "background shell did not start",
       "10 seconds",
     )
-    return { ...job, owner }
+    if (!receipt) throw new Error("Missing background shell receipt")
+    return { ...job, owner, receipt }
+  })
+
+  // Windows can report exit 0 when the last managed Job handle is closed.
+  // Verify the confirmed stop separately and check the raw status on disk.
+  const checkStopped = Effect.fn("test.checkStopped")(function* (job: { status: string; receipt: Promise<Tool.BackgroundShellReceipt> }) {
+    const status = yield* waitStatus(job.status)
+    const { stopped, exit } = yield* Effect.promise(() => job.receipt)
+    expect(stopped).toBe(true)
+    expect(exit).not.toBeNull()
+    expect(status).toBe(typeof exit === "string" ? `signal ${exit}` : `exit ${exit}`)
   })
 
   jobTests.instance("only the owning session can stop a live job, through destructive permission", () =>
@@ -1755,6 +1767,7 @@ describe("shell job ownership", () => {
       })
       expect(asked).toContain("destructive")
       expect(result.output).toContain("Shell exit observed")
+      yield* checkStopped(job)
       expect((yield* run(list)).output).not.toContain(name)
       expect((yield* fail(stop)).message).toContain("No active job")
       const polled = yield* run({ ...stop, command: job.command })
@@ -1774,10 +1787,10 @@ describe("shell job ownership", () => {
       yield* sessions.setArchived({ sessionID: a.id, time: null })
       expect(ShellJobs.list(archived.owner)).toContain(path.basename(archived.jobDir))
       yield* sessions.setArchived({ sessionID: a.id, time: Date.now() })
-      expect(yield* waitStatus(archived.status)).not.toBe("exit 0")
+      yield* checkStopped(archived)
       expect(ShellJobs.list(deleted.owner)).toContain(path.basename(deleted.jobDir))
       yield* sessions.remove(b.id)
-      expect(yield* waitStatus(deleted.status)).not.toBe("exit 0")
+      yield* checkStopped(deleted)
       yield* sessions.remove(a.id)
       expect(ShellJobs.list(kept.owner)).toContain(path.basename(kept.jobDir))
       yield* Effect.promise(() => ShellJobs.stop(kept.owner, kept.jobDir))

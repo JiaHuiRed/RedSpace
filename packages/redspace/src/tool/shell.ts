@@ -214,6 +214,7 @@ type ShellMetadata = {
   output: string
   exit: number | null
   backgroundExit?: string
+  backgroundStopped?: boolean
   backgroundJob?: { dir: string; pid: number; keep_alive_on_exit: boolean }
   shell: string
   description: string
@@ -856,7 +857,7 @@ export const ShellTool = Tool.define(
             const logPath = path.join(jobDir, ShellPoll.LOG)
             const statusPath = path.join(jobDir, ShellPoll.STATUS)
             const argv = backgroundArgv(input.shell, input.command)
-            const { pid, exited } = yield* Effect.promise(() =>
+            const { pid, exited, receipt } = yield* Effect.promise(() =>
               ShellJobs.start(
                 {
                   directory: instanceCtx.directory,
@@ -869,7 +870,7 @@ export const ShellTool = Tool.define(
                 (managed) => launch({ ...argv, cwd: input.cwd, env: input.env, logPath, statusPath, managed }),
               ),
             )
-            input.trackExit?.(exited)
+            input.trackExit?.(receipt())
             if (task && !keep) {
               task.pending.set(
                 jobDir,

@@ -18,7 +18,6 @@ import type {
   Part,
   ReasoningPart,
   ToolPart,
-  ToolState,
 } from "@redcode-ai/sdk/v2/client"
 import { Markdown } from "@redcode-ai/ui/markdown"
 import { Avatar } from "@redcode-ai/ui/avatar"
@@ -148,8 +147,32 @@ function programChildren(part: ToolPart) {
   })
 }
 
-function statusLabel(status: ToolState["status"]) {
+// A background launch is not a successful check, but waiting for its receipt
+// is not a failure either. Cards and collapsed groups use the same distinction.
+function toolOutcome(part: ToolPart) {
+  const current = part.state
+  if (current.status !== "completed") return current.status
+  const meta = current.metadata
+  const computer = meta?.computer as { outcome?: string } | undefined
+  if (computer && ["uncertain", "changed", "unchanged"].includes(computer.outcome ?? "")) return "unknown"
+  if (part.tool === "bash" && meta?.backgroundJob && !meta.timedOut && !meta.isError && !meta.blocked && !meta.unavailable) {
+    if (meta.backgroundStopped === true && typeof meta.backgroundExit === "string") return "stopped"
+    if (meta.exit === null && meta.backgroundExit === undefined) return "background"
+  }
+  const receipt = toolReceipt(meta)
+  return receipt === "failed" ? "error" : receipt
+}
+
+function statusLabel(status: ReturnType<typeof toolOutcome>) {
   switch (status) {
+    case "background":
+      return t("reader.tool.background")
+    case "stopped":
+      return t("reader.tool.stopped")
+    case "blocked":
+      return t("reader.tool.blocked")
+    case "unknown":
+      return t("reader.tool.unknown")
     case "pending":
       return t("reader.tool.pending")
     case "running":
@@ -661,22 +684,16 @@ function ToolFold(props: {
 
   const state = () => props.part.state
   const nested = createMemo(() => programChildren(props.part))
-  const receipt = () => {
+  const outcome = createMemo(() => toolOutcome(props.part))
+  const backgroundExit = () => {
     const current = state()
-    if (current.status !== "completed") return
-    const computer = current.metadata?.computer as { outcome?: string } | undefined
-    if (computer && ["uncertain", "changed", "unchanged"].includes(computer.outcome ?? "")) return "unknown"
-    return toolReceipt(current.metadata)
+    if (props.part.tool === "bash" && current.status === "completed" && typeof current.metadata?.backgroundExit === "string")
+      return current.metadata.backgroundExit
   }
-  const status = () => {
-    const outcome = receipt()
-    return outcome && outcome !== "completed" ? "error" : state().status
-  }
+  const status = () => outcome() === "blocked" || outcome() === "unknown" ? "error" : outcome()
   const statusText = () => {
     const current = state()
-    if (receipt() === "blocked") return t("reader.tool.blocked")
-    if (receipt() === "unknown") return t("reader.tool.unknown")
-    const label = statusLabel(status())
+    const label = statusLabel(outcome())
     if (current.status !== "running") return label
     const data = current.metadata?.mcpProgress
     if (!data || typeof data !== "object" || !("completed" in data) ||
@@ -856,7 +873,10 @@ function ToolFold(props: {
           <Show when={output()}>
             {(value) => (
               <>
-                <h4 class="session-reader-fold-title">{t("reader.tool.output")}</h4>
+                <h4 class="session-reader-fold-title">
+                  {t("reader.tool.output")}
+                  <Show when={backgroundExit()}>{(exit) => ` · ${exit()}`}</Show>
+                </h4>
                 <Show
                   when={isMarkdownOutput()}
                   fallback={
@@ -1031,17 +1051,18 @@ function ToolGroup(props: { parts: readonly ToolPart[]; id: string; render: (par
     let reads = 0
     let edits = 0
     let failures = 0
+    let background = 0
+    let stopped = 0
     for (const part of props.parts) {
-      if (part.state.status === "error" ||
-        (part.state.status === "completed" && toolReceipt(part.state.metadata) !== "completed")) {
-        failures++
-        continue
-      }
-      if (part.state.status !== "completed") continue
+      const outcome = toolOutcome(part)
+      if (outcome === "background") background++
+      if (outcome === "stopped") stopped++
+      if (outcome === "error" || outcome === "blocked" || outcome === "unknown") failures++
+      if (outcome !== "completed") continue
       if (part.tool === "read") reads++
       if (FILE_EDIT_TOOLS.has(part.tool)) edits++
     }
-    return { reads, edits, failures }
+    return { reads, edits, failures, background, stopped }
   })
   return (
     <div class="session-reader-tool-group" data-slot="tool-group" data-grouped={bundled() ? "" : undefined}>
@@ -1057,6 +1078,8 @@ function ToolGroup(props: { parts: readonly ToolPart[]; id: string; render: (par
           <strong>{labels().tools(props.parts.length)}</strong>
           <Show when={counts().reads}><span>· {labels().reads(counts().reads)}</span></Show>
           <Show when={counts().edits}><span>· {labels().edits(counts().edits)}</span></Show>
+          <Show when={counts().background}><span>· {t("reader.tool.background")} {counts().background}</span></Show>
+          <Show when={counts().stopped}><span>· {t("reader.tool.stopped")} {counts().stopped}</span></Show>
           <Show when={timing()}>
             {(span) => (
               <>

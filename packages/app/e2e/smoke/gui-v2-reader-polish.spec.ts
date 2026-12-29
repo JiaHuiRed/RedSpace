@@ -3,6 +3,34 @@ import { captureVisual } from "../utils/capture-visual"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
+test("background launches and explicit stops are not counted as failed commands", async ({ page }, info) => {
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
+  const [request, response] = fixture.messages[fixture.sourceID]!
+  const job = (id: string, title: string, metadata: Record<string, unknown>) => ({
+    sessionID: fixture.sourceID, messageID: response!.info.id, id, callID: id, type: "tool", tool: "bash",
+    state: {
+      status: "completed", input: { background: true }, output: "Started in background", title, time: { start: 1, end: 2 },
+      metadata: { backgroundJob: { dir: id, pid: 123 }, exit: null, ...metadata },
+    },
+  })
+  const items = [request!, { ...response!, parts: [
+    job("prt_job_1", "启动本地预览", {}),
+    job("prt_job_2", "启动临时测试服务", { exit: 1, backgroundExit: "exit 1", backgroundStopped: true }),
+    job("prt_job_3", "运行单元测试", { exit: 1, backgroundExit: "exit 1" }),
+  ] }]
+  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items }) })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  const group = page.locator('main [data-slot="tool-group"][data-grouped]')
+  const toggle = group.locator('[data-action="toggle-tool-group"]')
+  await expect(toggle).toHaveText(/3 个工具.*后台已启动 1.*已停止 1.*1 个失败/)
+  await toggle.click()
+  await expect(group.locator(".session-reader-status")).toHaveText(["后台已启动", "已停止", "失败"])
+  await expect(group.locator('.session-reader-status[data-status="error"]')).toHaveCount(1)
+  await captureVisual(group, info, "background-receipts.png")
+  await group.locator('[data-part-id="prt_job_2"] .session-reader-toggle').click()
+  await expect(group.locator('[data-part-id="prt_job_2"]')).toContainText("exit 1")
+})
+
 test("a busy turn has quiet tool groups, one plan panel and a separate stats strip", async ({ page }, info) => {
   await page.setViewportSize({ width: 1400, height: 850 })
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" })
@@ -112,8 +140,11 @@ test("a busy turn has quiet tool groups, one plan panel and a separate stats str
   }
 
   await page.setViewportSize({ width: 460, height: 820 })
+  const entry = main.locator('[data-action="open-capsules"]')
+  await expect(entry).toHaveAttribute("aria-expanded", "false")
+  await entry.click()
   await main.locator('[data-action="collapse-capsules"]').click()
-  await main.locator('[data-action="open-capsules"]').click()
+  await entry.click()
   await main.locator('[data-tab="context"]').click()
   await page.keyboard.press("ArrowRight")
   await page.keyboard.press("ArrowRight")

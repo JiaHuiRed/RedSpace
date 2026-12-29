@@ -243,6 +243,7 @@ export default [
     try {
       const evidence = ContextCompaction.isSourcePart(storedPart)
       const sources = evidence ? ContextCompaction.sourceIDs(sessionID) : undefined
+      const exitOnly = sources?.has(messageID) && ContextCompaction.isBackgroundExitOnly(storedPart)
       const write = db.insert(PartTable)
         .values({
           id,
@@ -261,7 +262,7 @@ export default [
         const owner = write.returning({ sessionID: PartTable.session_id, messageID: PartTable.message_id }).get()
         if (owner) {
           const affected = !evidence || owner.sessionID === sessionID ? sources : ContextCompaction.sourceIDs(owner.sessionID)
-          if (affected?.has(owner.messageID)) ContextCompaction.invalidate(owner.sessionID, [owner.messageID])
+          if (!exitOnly && affected?.has(owner.messageID)) ContextCompaction.invalidate(owner.sessionID, [owner.messageID])
           invalidateHistoryParts(owner.sessionID, owner.messageID)
         }
       } else write.run()

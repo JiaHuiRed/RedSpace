@@ -154,15 +154,16 @@ describe("native context boundary", () => {
     const source = "x".repeat(4097)
     const read = tool("read", source)
     const failed = tool("bash", source, { exit: 1 })
+    const background = tool("bash", source, { backgroundJob: { pid: 123 }, exit: 0, backgroundExit: "exit 0" })
     const skill = tool("skill", source)
     for (const stage of [1, 2] as const) {
-      const parts = shortenEvidence([{ ...message, parts: [read, failed, skill] }], ["skill"], stage)[0]!.parts
+      const parts = shortenEvidence([{ ...message, parts: [read, failed, background, skill] }], ["skill"], stage)[0]!.parts
       const first = parts[0]!
       if (first.type !== "tool" || first.state.status !== "completed") throw new Error("Expected completed read")
       expect(first.state.output.length).toBeLessThanOrEqual(stage === 1 ? 4096 : 1024)
       expect(first.state.output).toContain("Middle omitted")
       expect(read.state.output).toBe(source)
-      expect(parts.slice(1)).toEqual([failed, skill])
+      expect(parts.slice(1)).toEqual([failed, background, skill])
     }
   })
 

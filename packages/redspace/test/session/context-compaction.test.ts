@@ -51,7 +51,63 @@ function fixture() {
   })
 }
 
+function backgroundSnapshot() {
+  return Effect.gen(function* () {
+    const f = yield* fixture()
+    const sessionID = f.chat.id
+    const part = {
+      id: PartID.ascending(), sessionID, messageID: f.assistant.id, type: "tool", tool: "bash", callID: "check",
+      state: {
+        status: "completed", input: { command: "bun test", background: true, description: "Run tests" },
+        title: "Run tests", output: "Started in background (pid=123). Log: jobs/check/output.log", time: { start: 2, end: 3 },
+        metadata: { exit: null, backgroundJob: { dir: "jobs/check", pid: 123, keep_alive_on_exit: true } },
+      },
+    } satisfies MessageV2.ToolPart
+    yield* f.session.updatePart(part)
+    const spec = NativeCompaction.resolve({ enabled: true })
+    const view = () => NativeRuntime.project(sessionID, NativeRuntime.history(sessionID, spec), spec)
+    const input = {
+      sessionID, messages: view(), limits, mode: "auto" as const, requestID: "background",
+      ranges: [{ startId: f.user.id, endId: f.assistant.id, summary: "Started tests." }],
+    }
+    const receipt = {
+      ...part, state: { ...part.state, metadata: { ...part.state.metadata, exit: 1, backgroundExit: "exit 1" } },
+    }
+    return { session: f.session, input, receipt, view }
+  })
+}
+
 describe("native compression ledger", () => {
+  it.instance("keeps an active summary when a background bash exit arrives", () => Effect.gen(function* () {
+    const f = yield* backgroundSnapshot()
+    const blocks = ContextCompaction.commit(f.input)
+    expect(blocks).toHaveLength(1)
+    yield* f.session.updatePart(f.receipt)
+    expect(ContextCompaction.getRaw(f.input.sessionID, f.receipt.messageID).parts).toContainEqual(f.receipt)
+    expect(ContextCompaction.listIDs(f.input.sessionID)).toEqual(blocks.map((b) => b.id))
+    const projected = JSON.stringify(f.view())
+    expect(projected).toContain("Started tests.")
+    expect(projected).not.toContain("Investigation evidence.")
+  }))
+
+  it.instance("invalidates an active summary if a background bash exit also changes output", () => Effect.gen(function* () {
+    const f = yield* backgroundSnapshot()
+    expect(ContextCompaction.commit(f.input)).toHaveLength(1)
+    yield* f.session.updatePart({ ...f.receipt, state: { ...f.receipt.state, output: "Tests failed." } })
+    expect(ContextCompaction.listIDs(f.input.sessionID)).toEqual([])
+    expect(JSON.stringify(f.view())).toContain("Tests failed.")
+  }))
+
+  it.instance("accepts a background bash exit between snapshot and commit", () => Effect.gen(function* () {
+    const f = yield* backgroundSnapshot()
+    const state = f.receipt.state
+    yield* f.session.updatePart({
+      ...f.receipt,
+      state: { ...state, metadata: { ...state.metadata, backgroundStopped: true } },
+    })
+    expect(ContextCompaction.commit(f.input)).toHaveLength(1)
+  }))
+
   it.instance("commits projected edit results against raw evidence but rejects changed tool output", () =>
     Effect.gen(function* () {
       const f = yield* fixture()

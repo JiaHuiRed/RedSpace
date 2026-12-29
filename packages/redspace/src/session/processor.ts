@@ -31,7 +31,7 @@ import { errorChain, errorMessage } from "@/util/error"
 import * as Log from "@redcode-ai/core/util/log"
 import { isRecord } from "@/util/record"
 import { Freeform } from "@/tool/freeform"
-import type { BackgroundShellExit } from "@/tool/tool"
+import type { BackgroundShellReceipt } from "@/tool/tool"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EffectBridge } from "@/effect/bridge"
 import { LLMEvent, Usage } from "@redcode-ai/llm"
@@ -85,7 +85,7 @@ export interface Handle {
   // 停止原因落成消息 error（task 子代理回执与通知靠它判失败），processor 自己不写 error。
   readonly stoppedByRepeatLoop?: boolean
   readonly guardToolCall?: (callID: string, name: string, input: unknown) => Effect.Effect<void>
-  readonly trackBackgroundShell?: (callID: string, exit: Promise<BackgroundShellExit>) => void
+  readonly trackBackgroundShell?: (callID: string, receipt: Promise<BackgroundShellReceipt>) => void
   readonly updateToolCall: (
     toolCallID: string,
     name: string,
@@ -272,9 +272,9 @@ export const layer = Layer.effect(
 
     const recordShellExit = Effect.fn("SessionProcessor.recordShellExit")(function* (
       address: Pick<ToolCall, "partID" | "messageID" | "sessionID">,
-      exited: Promise<BackgroundShellExit>,
+      receipt: Promise<BackgroundShellReceipt>,
     ) {
-      const exit = yield* Effect.promise(() => exited)
+      const { exit, stopped } = yield* Effect.promise(() => receipt)
       const part = yield* session.getPart(address)
       if (part?.type !== "tool" || part.state.status !== "completed") return
       const backgroundExit = typeof exit === "string" ? `signal ${exit}` : `exit ${exit ?? "unknown"}`
@@ -282,7 +282,10 @@ export const layer = Layer.effect(
         ...part,
         state: {
           ...part.state,
-          metadata: { ...part.state.metadata, exit: typeof exit === "number" ? exit : null, backgroundExit },
+          metadata: {
+            ...part.state.metadata, exit: typeof exit === "number" ? exit : null, backgroundExit,
+            ...(stopped && { backgroundStopped: true }),
+          },
         },
       })
     })
@@ -349,7 +352,7 @@ export const layer = Layer.effect(
       }
       let aborted = false
       const nested = new NestedReceipts()
-      const shellExits = new Map<string, Promise<BackgroundShellExit>>()
+      const shellExits = new Map<string, Promise<BackgroundShellReceipt>>()
       // SDK execution may precede the stream declaration. Claim each ID once per
       // entry point and assistant message, even after settleToolCall forgets it.
       const dispatched = new Set<string>()

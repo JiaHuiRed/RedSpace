@@ -58,6 +58,7 @@ import { SessionStatus } from "../../src/session/status"
 import { Skill } from "../../src/skill"
 import { SystemPrompt } from "../../src/session/system"
 import { Shell } from "../../src/shell/shell"
+import { ShellJobs } from "../../src/shell/jobs"
 import { Snapshot } from "../../src/snapshot"
 import { ToolRegistry } from "@/tool/registry"
 import { Truncate } from "@/tool/truncate"
@@ -6357,7 +6358,8 @@ it.instance("returns a non-zero shell exit code to the model as a completed tool
   }),
 )
 
-it.instance("keeps a late background shell exit on the original launch row", () =>
+for (const stop of [false, true]) it.instance(
+  stop ? "labels a confirmed background shell stop on the launch row" : "keeps a late background shell exit on the original launch row", () =>
   Effect.gen(function* () {
     const { dir, llm } = yield* useServerConfig(providerCfg)
     const sessions = yield* Session.Service
@@ -6378,7 +6380,10 @@ it.instance("keeps a late background shell exit on the original launch row", () 
     yield* (yield* SessionPrompt.Service).loop({ sessionID: chat.id })
     const launch = completedTool((yield* MessageV2.filterCompactedEffect(chat.id)).flatMap((msg) => msg.parts))!
     expect(launch.state.metadata.exit).toBeNull()
-    yield* writeText(path.join(dir, "release"), "")
+    if (stop) {
+      const job = launch.state.metadata.backgroundJob
+      yield* Effect.promise(() => ShellJobs.stop({ directory: dir, sessionID: chat.id }, job.dir))
+    } else yield* writeText(path.join(dir, "release"), "")
     const finished = yield* pollWithTimeout(
       sessions.getPart({ partID: launch.id, messageID: launch.messageID, sessionID: chat.id }).pipe(
         Effect.map((p) =>
@@ -6388,7 +6393,13 @@ it.instance("keeps a late background shell exit on the original launch row", () 
       "background exit did not reach the launch row",
       "10 seconds",
     )
-    expect(finished.metadata).toMatchObject({ exit: 7, backgroundExit: "exit 7" })
+    if (stop) {
+      expect(finished.metadata.backgroundStopped).toBe(true)
+      expect(finished.metadata.backgroundExit).toMatch(/^(exit \d+|signal SIG\w+)$/)
+    } else {
+      expect(finished.metadata).toMatchObject({ exit: 7, backgroundExit: "exit 7" })
+      expect(finished.metadata.backgroundStopped).toBeUndefined()
+    }
     expect(finished.output).toBe(launch.state.output)
   }),
 )

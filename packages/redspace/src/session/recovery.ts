@@ -3,7 +3,7 @@ import path from "node:path"
 import { and, desc, eq, sql } from "drizzle-orm"
 import { Schema } from "effect"
 import { Database } from "@/storage/db"
-import type { BackgroundShellExit } from "@/tool/tool"
+import type { BackgroundShellReceipt } from "@/tool/tool"
 import * as Log from "@redcode-ai/core/util/log"
 import type * as Session from "./session"
 import type { MessageID, SessionID } from "./schema"
@@ -251,7 +251,7 @@ export function plan(row: Run, messageID: MessageID, name: string, builtin?: "wr
       .returning()
       .get(),
   )
-  let background: Promise<BackgroundShellExit> | undefined
+  let background: Promise<BackgroundShellReceipt> | undefined
   let writeChecked = false
   function update(state: Action["state"], proof?: WriteProof) {
     const next = Database.use((db) =>
@@ -265,8 +265,8 @@ export function plan(row: Run, messageID: MessageID, name: string, builtin?: "wr
     dispatch() {
       if (builtin !== "write") update("uncertain")
     },
-    trackBackgroundShell(exit: Promise<BackgroundShellExit>) {
-      background = exit
+    trackBackgroundShell(receipt: Promise<BackgroundShellReceipt>) {
+      background = receipt
     },
     denied() {
       if (!action.proof && !background) update("blocked")
@@ -304,8 +304,8 @@ export function plan(row: Run, messageID: MessageID, name: string, builtin?: "wr
         // A background launch confirms neither completion nor failure. Use only this
         // invocation's exit, never a provider ID that another invocation can reuse.
         void background
-          .then((exit) => {
-            if (exit !== 0) return
+          .then(({ exit, stopped }) => {
+            if (stopped || exit !== 0) return
             Database.use((db) =>
               db
                 .update(calls)

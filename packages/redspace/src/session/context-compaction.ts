@@ -547,7 +547,7 @@ function latestExit(messages: MessageV2.WithParts[], start: number, end: number)
     const shell = parts.findLast(p => p.type === "tool" && p.tool === "bash")
     if (!shell || shell.type !== "tool") continue
     if (i > end || info.role !== "assistant" || !/^msg_[a-zA-Z0-9]{1,64}$/.test(info.id) ||
-      shell.state.status !== "completed" || shell.state.time.compacted !== undefined) return
+      shell.state.status !== "completed" || shell.state.time.compacted !== undefined || shell.state.metadata.backgroundJob) return
     const code = shell.state.metadata.exit
     if (typeof code === "number" && Number.isSafeInteger(code) && code !== 0 &&
       shell.state.output.includes("Exit code " + code)) return { messageID: info.id, code }
@@ -645,8 +645,24 @@ export function isSourcePart(part: Pick<MessageV2.Part, "type" | "id">) {
     !part.id.startsWith("prt_context_")
 }
 
+// The model saw the launch receipt (exit: null), not the process status that
+// recordShellExit later adds to the UI. Keep all other evidence in both checks.
+function sourcePart(part: MessageV2.Part): MessageV2.Part {
+  if (part.type !== "tool" || part.tool !== "bash" || part.state.status !== "completed" ||
+    !part.state.metadata.backgroundJob || typeof part.state.metadata.backgroundExit !== "string") return part
+  const { backgroundExit, backgroundStopped, ...metadata } = part.state.metadata
+  return { ...part, state: { ...part.state, metadata: { ...metadata, exit: null } } }
+}
+
+export function isBackgroundExitOnly(part: MessageV2.Part) {
+  const launch = sourcePart(part)
+  if (launch === part) return false
+  const previous = MessageV2.getPart({ sessionID: part.sessionID, messageID: part.messageID, partID: part.id })
+  return !!previous && JSON.stringify(canonical(sourcePart(previous))) === JSON.stringify(canonical(launch))
+}
+
 function fingerprint(message: MessageV2.WithParts) {
-  const parts = message.parts.filter(isSourcePart)
+  const parts = message.parts.filter(isSourcePart).map(sourcePart)
   return createHash("sha256").update(JSON.stringify(canonical({ role: message.info.role, parts }))).digest("hex")
 }
 

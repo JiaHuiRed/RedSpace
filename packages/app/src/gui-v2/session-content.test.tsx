@@ -383,6 +383,41 @@ test("a resolved tool wrapper can still represent a blocked operation or failed 
   }
 })
 
+test("a background launch stays neutral until the exit or stop receipt reaches both the tool and its group", () => {
+  const info = base("msg_jobs", "assistant")
+  const job = (id: string, metadata: Record<string, unknown>): ToolPart => ({
+    id, sessionID, messageID: info.id, type: "tool", callID: id, tool: "bash",
+    state: {
+      status: "completed", input: { background: true }, output: "Started in background", title: "Preview",
+      metadata: { backgroundJob: { pid: 123, dir: "job" }, exit: null, ...metadata }, time: { start: 1, end: 2 },
+    },
+  })
+  const tools = (metadata: Record<string, unknown>) => row(info, [
+    job("prt_preview", metadata), job("prt_done", { exit: 0, backgroundExit: "exit 0" }),
+  ])
+  const view = mount(tools({}))
+  const card = () => view.root.querySelector('[data-slot="tool"][data-part-id="prt_preview"]')
+  const group = () => view.root.querySelector('[data-action="toggle-tool-group"]')
+  const failures = () => view.root.querySelector('[data-slot="tool-group-failures"]')
+  try {
+    expect(card()?.getAttribute("data-status")).toBe("background")
+    expect(group()?.textContent).toMatch(/Started in background|后台已启动/)
+    expect(failures()).toBeNull()
+    view.setRow(tools({ exit: 1, backgroundExit: "exit 1", backgroundStopped: true }))
+    expect(card()?.getAttribute("data-status")).toBe("stopped")
+    expect(group()?.textContent).toMatch(/Stopped|已停止/)
+    expect(failures()).toBeNull()
+    view.setRow(tools({ exit: 1, backgroundExit: "exit 1" }))
+    expect(card()?.getAttribute("data-status")).toBe("error")
+    expect(failures()?.textContent).toContain("1")
+    view.setRow(tools({ backgroundExit: "signal SIGTERM" }))
+    expect(card()?.getAttribute("data-status")).toBe("error")
+    view.setRow(tools({ exit: 0, backgroundExit: "exit 0" }))
+    expect(card()?.getAttribute("data-status")).toBe("completed")
+    expect(failures()).toBeNull()
+  } finally { view.dispose() }
+})
+
 test("Markdown tool results distinguish paths, commands and statuses while raw tool output stays literal", async () => {
   const source = "## Result\n\n`src/main.ts` · `bun run dev` · `通过`"
   const tool: ToolPart = {

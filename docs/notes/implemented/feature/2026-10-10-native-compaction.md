@@ -24,6 +24,7 @@
 - **互斥**：native 与 DCP 不能同管一个会话（`assertExclusive` 检查插件工具名冲突）；旧 DCP 状态用 `session/context-import.ts` 显式导入（严格校验当前持久化格式、活跃块、端点可证实，歧义/缺源/超预算全拒绝，幂等按内容指纹）。
 - **生命周期**：fork 只整块克隆（源全被映射才拷），revert 删除消息前 `invalidate` 失效引用块。
 - **原文修订**　借鉴 [StellarRealm 的检查点失效处理](https://github.com/ministar1/StellarRealm/commit/19b7820462a15ef1870ffc729fb46220ada612dc)。直接修改或删除历史分片、删除消息时，在同一事务内停用引用该原文的活跃摘要。保留在开头的原文也是摘要的依据。按块 ID 复用最近一组来源 ID，避免每次写入都解析摘要。普通续写不改变压缩版本，后续请求仍使用已有的版本检查和原文读取路径。
+- **后台命令退出**　已完成的 `bash` 启动回执带 `backgroundJob`，其正文只说明进程已启动。稍后补写的 `exit`、`backgroundExit` 和 `backgroundStopped` 属于[进程状态](../bug-fix/2026-11-26-windows-background-console.md)，照常落库、刷新界面。提交前的来源指纹与提交后的原文比对都按启动时的状态比较；命令、输出、附件或其他字段有变仍按原文修订处理。前台命令的退出码仍是证据。
 
 **安全边界**（对照 Codex 教训）：排队/steer 输入不是压缩边界也不进选段；未完成工具拒压；继承的摘要不授予新授权（模板+渲染头双重声明）；latest user 保护包含纯图片消息。
 

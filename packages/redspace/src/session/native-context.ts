@@ -90,7 +90,7 @@ export function shortenEvidence(messages: MessageV2.WithParts[], protectedTools:
     parts: message.parts.map(part => {
       if (part.type !== "tool" || part.state.status !== "completed" ||
         part.state.time.compacted !== undefined || protectedTools.includes(part.tool) ||
-        (part.tool === "bash" && "exit" in part.state.metadata && part.state.metadata.exit !== 0) ||
+        (part.tool === "bash" && (part.state.metadata.backgroundJob || ("exit" in part.state.metadata && part.state.metadata.exit !== 0))) ||
         (stage === 1 && !retrieval.has(part.tool)) || part.state.output.length <= limit) return part
       const text = part.state.output
       const output = text.slice(0, side).toWellFormed() + marker + text.slice(-side).toWellFormed()

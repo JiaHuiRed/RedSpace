@@ -74,6 +74,7 @@ export class TimeoutError extends Schema.TaggedError<TimeoutError>()("ToolTimeou
 }
 
 export type BackgroundShellExit = number | NodeJS.Signals | null
+export type BackgroundShellReceipt = { exit: BackgroundShellExit; stopped: boolean }
 
 export type Context<M extends Metadata = Metadata> = {
   sessionID: SessionID
@@ -86,7 +87,7 @@ export type Context<M extends Metadata = Metadata> = {
   extra?: { [key: string]: unknown }
   messages: MessageV2.WithParts[]
   metadata(input: { title?: string; metadata?: M }): Effect.Effect<void>
-  trackBackgroundShell?(exit: Promise<BackgroundShellExit>): void
+  trackBackgroundShell?(receipt: Promise<BackgroundShellReceipt>): void
   ask(input: Omit<Permission.Request, "id" | "sessionID" | "tool">): Effect.Effect<void>
 }
 
