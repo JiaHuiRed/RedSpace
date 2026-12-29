@@ -13,6 +13,7 @@ import { Permission } from "@/permission"
 import { ModelID, ProviderID } from "@/provider/schema"
 import { SessionStatus } from "@/session/status"
 import { WorkspaceVisitTool } from "@/tool/workspace-visit"
+import { ShellPoll } from "@/tool/shell/poll"
 import { MessageID, PartID, type SessionID } from "@/session/schema"
 import { Session } from "@/session/session"
 import { Soul } from "@/soul"
@@ -23,6 +24,7 @@ import * as Tool from "@/tool/tool"
 import { Truncate } from "@/tool/truncate"
 import { seedCompanion } from "../fixture/companion"
 import { provideInstance, tmpdirScoped } from "../fixture/fixture"
+import { assistant, user } from "../fixture/session"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(
@@ -137,6 +139,83 @@ it.live("visits a running workspace from home and follows its session to the loc
       activity: "idle", directory: code.directory, notes: path.join(code.directory, ".redcode", "RedSpace.md"),
       recent: [{ role: "user", text: "Measure orchard load time" }],
     })
+    yield* sessions.remove(code.id).pipe(provideInstance(workspace))
+  })),
+)
+
+it.live("workspace_visit reports shell receipts rather than completion of the launch tool", () =>
+  withCompanion((_, chat) => Effect.gen(function* () {
+    const workspace = yield* tmpdirScoped({ git: true })
+    const sessions = yield* Session.Service
+    const code = yield* Effect.gen(function* () {
+      const row = yield* sessions.create({})
+      const prompt = yield* user(row.id, "Check jobs")
+      const job = { backgroundJob: { dir: "private-dir", pid: 123 }, exit: null }
+      const batch = Effect.fnUntraced(function* (tools: [string, Record<string, unknown>][], input = {}) {
+        const message = yield* assistant(row.id, prompt.id, workspace)
+        for (const [tool, metadata] of tools) {
+          const id = PartID.ascending()
+          yield* sessions.updatePart({
+            type: "tool", id, callID: id, sessionID: row.id, messageID: message.id, tool,
+            state: {
+              status: "completed", input, output: "private-output", title: "job", metadata,
+              time: { start: 1, end: 2 },
+            },
+          })
+        }
+      })
+      yield* batch([
+        ["read", {}],
+        ["bash", job],
+        ["bash", { ...job, backgroundStopped: true, backgroundExit: "exit 1", exit: 1 }],
+        ["bash", { ...job, backgroundExit: "exit 0", exit: 0 }],
+        ["bash", { ...job, backgroundExit: "exit 7", exit: 7 }],
+        ["bash", { ...job, backgroundExit: "signal SIGTERM" }],
+        ["bash", { ...job, backgroundExit: "exit unknown" }],
+      ])
+      yield* batch([
+        ["read", {}],
+        ["bash", {}],
+        ["bash", { ...job, timedOut: true }],
+        ["bash", { ...job, blocked: true }],
+        ["bash", { exit: null, signal: "SIGINT" }],
+      ])
+      yield* batch([
+        ["bash", { exit: 0 }],
+        ["bash", { exit: 0, polledExit: null }],
+        ["bash", { exit: 0, polledExit: 5 }],
+        ["bash", { exit: 0, polledExit: "SIGTERM" }],
+        ["bash", { exit: 0, polledExit: 0 }],
+      ], { command: ShellPoll.COMMAND })
+      return row
+    }).pipe(provideInstance(workspace))
+    const visit = yield* (yield* WorkspaceVisitTool).init()
+    const { context, requests } = permissions(chat.id)
+    const detail = yield* visit.execute({ sessionID: code.id }, context)
+    expect(requests).toMatchObject([{ permission: "session_query", patterns: [code.directory] }])
+    const { recent } = JSON.parse(detail.output)
+    expect(recent[1].tools).toEqual([
+      { name: "bash", status: "background" },
+      { name: "bash", status: "stopped", exit: 1 },
+      { name: "bash", status: "completed", exit: 0 },
+      { name: "bash", status: "error", exit: 7 },
+      { name: "bash", status: "error", signal: "SIGTERM" },
+      { name: "bash", status: "unknown" },
+    ])
+    expect(recent[2].tools).toEqual([
+      { name: "read", status: "completed" },
+      { name: "bash", status: "unknown" },
+      { name: "bash", status: "error" },
+      { name: "bash", status: "blocked" },
+      { name: "bash", status: "error", signal: "SIGINT" },
+    ])
+    expect(recent[3].tools).toEqual([
+      { name: "bash", operation: "poll", status: "unknown" },
+      { name: "bash", operation: "poll", status: "unknown" },
+      { name: "bash", operation: "poll", status: "error", exit: 5 },
+      { name: "bash", operation: "poll", status: "error", signal: "SIGTERM" },
+      { name: "bash", operation: "poll", status: "completed", exit: 0 },
+    ])
     yield* sessions.remove(code.id).pipe(provideInstance(workspace))
   })),
 )

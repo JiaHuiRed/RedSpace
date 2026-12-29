@@ -214,6 +214,7 @@ type ShellMetadata = {
   output: string
   exit: number | null
   signal?: string
+  polledExit?: number | string | null
   backgroundExit?: string
   backgroundStopped?: boolean
   backgroundJob?: { dir: string; pid: number; keep_alive_on_exit: boolean }
@@ -986,6 +987,8 @@ export const ShellTool = Tool.define(
               }
               if (params.command === ShellPoll.COMMAND) {
                 const { exit, ...result } = yield* ShellPoll.read(tmpDir, cwd, ctx.sessionID, limits)
+                // exit: 0 belongs to the reader, not to the job it inspected.
+                const status = /^(?:exit (-?\d{1,10})|signal (SIG[A-Z0-9]{1,24}))$/.exec(exit ?? "")
                 const task = yield* TaskOwner
                 if (exit && task?.sessionID === ctx.sessionID && task.pending.has(cwd))
                   task.polled.set(cwd, `bash ${path.basename(cwd)}: ${exit}`)
@@ -996,6 +999,7 @@ export const ShellTool = Tool.define(
                     ...result,
                     output: ShellOutput.suffix(result.output, ShellOutput.PREVIEW_BYTES),
                     exit: 0,
+                    polledExit: status?.[1] ? Number(status[1]) : status?.[2] ?? null,
                     shell: Shell.name(resolved),
                     description: params.description,
                   },

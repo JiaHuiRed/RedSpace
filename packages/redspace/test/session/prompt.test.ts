@@ -3450,6 +3450,60 @@ const windowProbe = Effect.fn("test.windowProbe")(function* () {
   return { dir, llm, send, markers, id: chat.id }
 })
 
+it.instance("native compaction keeps the direct Responses tool search and skips a foreign OAuth checkpoint", () =>
+  Effect.gen(function* () {
+    const id = "gpt-6.3-astra"
+    const model = { providerID: ProviderID.openai, modelID: ModelID.make(id) }
+    // Force the second window to merge the first. Only the first request can
+    // see the old item; neither prefix estimate should include it.
+    const native = { enabled: true, trigger_tokens: 400_000, target_tokens: 110_000, active_max_tokens: 32_000 }
+    const { llm } = yield* useServerConfig((url) => {
+      const config = windowConfig(url)
+      const test = config.provider.test
+      return {
+        compaction: { ...config.compaction, native },
+        provider: { openai: {
+          npm: "@ai-sdk/openai", options: test.options,
+          models: { [id]: { ...test.models["test-model"], id } },
+        } },
+      }
+    })
+    const provider = yield* (yield* ProviderSvc.Service).getProvider(model.providerID)
+    provider.options.fetch = (_: unknown, init: RequestInit) => fetch(`${llm.url}/responses`, init)
+    provider.options.baseURL = "https://api.openai.com/v1"
+    const { sessions, prompt, chat } = yield* boot()
+    yield* Effect.addFinalizer(() => Effect.sync(() => dropSession(chat.id)))
+    const sessionID = chat.id
+    yield* windowHistory(sessionID)
+    yield* windowHistory(sessionID)
+    const messages = yield* sessions.messages({ sessionID })
+    const checkpoint = { scope: "old-oauth", itemId: "cmp_foreign", encryptedContent: "foreign-item", tokens: 8000 }
+    ContextCompaction.commit({
+      sessionID, messages, limits: NativeCompaction.resolve(native),
+      mode: "auto", requestID: "prior",
+      ranges: [{ startId: messages[0]!.info.id, endId: messages[1]!.info.id, summary: "Portable history." }], checkpoint,
+    })
+    const send = (text: string) => prompt.prompt({ sessionID, agent: "build", model, parts: [{ type: "text", text }] })
+    yield* llm.text("First reply", { usage: { input: 399_900, output: 100 } })
+    const first = yield* send("First task")
+    yield* llm.text("Summary", { usage: { input: 5000, output: 50 } })
+    yield* llm.text("Second reply", { usage: { input: 6000, output: 80 } })
+    const second = yield* send("Next task")
+    const bodies = (yield* llm.hits).map(hit => hit.body)
+    expect(bodies).toHaveLength(3)
+    expect(bodies[0]!.tools).toContainEqual(expect.objectContaining({ type: "tool_search" }))
+    expect(bodies[0]!.tools).toContainEqual(expect.objectContaining({ defer_loading: true }))
+    expect(bodies[1]!.tools).toEqual(bodies[0]!.tools)
+    expect(bodies[1]!.tool_choice).toBe("none")
+    expect(JSON.stringify(bodies)).not.toContain(checkpoint.encryptedContent)
+    expect(JSON.stringify(bodies[0]!.input)).toContain("Portable history.")
+    expect(ContextCompaction.list(sessionID).some(b => b.checkpoint)).toBe(false)
+    const prefix = (parts: MessageV2.Part[]) => parts.find(p => p.type === "step-finish")?.prefixTokens
+    expect(prefix(first.parts)).toBeGreaterThan(0)
+    expect(prefix(first.parts)).toBe(prefix(second.parts))
+  }),
+)
+
 for (const total of [399_999, 400_000]) {
   it.instance(`native delivery at ${total} stops without an automatic summary or a second answer`, () =>
     Effect.gen(function* () {

@@ -268,10 +268,10 @@ native 与 legacy 共用 `hasUnfinishedTurn()`：排除当前标记、旧压缩�
 
 ### 决策
 
-1. 摘要只传工具的 description/inputSchema/strict/providerOptions，不保留任何执行或输入生命周期回调；请求显式 `toolChoice: "none"`。processor 原有 summary 拒绝逻辑继续作为违规工具事件的终止边界，主请求工具不被原地修改。
+1. 文字摘要显式 `toolChoice: "none"`。普通工具保留 description/inputSchema/strict/providerOptions，供应商工具保留 type/id/args/inputSchema/isProviderExecuted/providerOptions。两者都不保留执行器或输入回调。processor 仍拒绝摘要里的工具调用，不修改主请求工具。
 2. 撤销无条件整段消息复用。摘要始终使用实际选中的 `head`，沿用媒体剥离、每条工具输出 2000 字符截断，以及上一窗口摘要作为背景的既有路径。前缀复用范围限定为 system/tools，摘要选段与媒体输入范围严格按回收目标计算。
-3. `modelMsgs` 明确只拥有下一轮的组装稳定化缓存。`request` 在 processor 的真实模型响应回调中一次性记录压缩消费的字段：agent、permission、parentSessionID、userSystem/userTools、variant、system、tools 与 modelKey。数组与工具对象浅拷贝、**活对象按引用保留**——agent/tools 带函数与运行时内部结构，深拷贝会让每个主请求都在首个响应回调抛「The object can not be cloned」（261104 同日回归，见下文）；快照不携带消息正文。仅当收到真实模型响应回调时更新快照；Preflight、准备失败或未完成响应的请求一律保留旧快照，服务端缓存命中以实际返回的 usage 为准。
-4. 摘要只取同会话、同 provider/model、同 variant 的发送快照。压缩直接复用发送快照中保存的 agent 对象与 user.system 引用，保持与主请求发送时完全一致；前缀加选段和摘要指令的估算输入若超出 `usable()` 预算，或窗口未知，则回退独立 compaction agent/空工具请求。估算沿用现有 Token/image-tokens 口径，实际缓存命中以供应商返回的 usage 为准。
+3. `modelMsgs` 只稳定下一轮组装。`request` 等到 processor 收到真实模型响应才记录同次请求的 agent、permission、parentSessionID、userSystem/userTools、variant、system、工具声明、搜索路由与 modelKey。预检拦截或准备失败都不覆盖旧快照。agent 和 schema 沿用引用，不深拷贝，也不保存消息正文。
+4. 工具声明取自权限过滤和供应商转换后的请求。不能复制 `call_tool` 再做转换：发现目录以本轮对象为键，复制后无法恢复原生搜索和延迟工具。摘要只取同会话、同 provider/model、同 variant、同搜索路由的快照。若不匹配或前缀加选段和摘要指令超出 `usable()` 预算，退回独立 compaction agent 和空工具表。如果选好快照后才切换搜索路由，发送前丢弃不兼容的声明。缓存命中以供应商返回的 usage 为准。
 
 ### 取舍与模型可见四问
 
@@ -361,7 +361,8 @@ native 与 legacy 共用 `hasUnfinishedTurn()`：排除当前标记、旧压缩�
 
 检查点和可读摘录同存于账本 JSON。工具保护、用户原文、代码位置、退出码、`context_read`、`context_search` 和 `context_restore` 继续工作。模型切换、账号变化、分叉会话或关闭 V2 时依赖本地记录。摘录覆盖近期回复片段、工具状态和部分文件路径，不能承诺还原密文中的全部推理与细节。原文按需回读。分叉会话不复制密文。
 
-- 首次请求在生成前遇到明确的压缩协议拒绝（HTTP 400 或 422），以文字路径重试一次并在当前进程记住该作用域。普通回放被拒时去掉密文重试。取消、额度错误、断流或非法结果不触发这次回退。
+- 只有生成前明确拒绝压缩协议（HTTP 400 或 422），才以文字路径重试一次并在当前进程记住该作用域。普通回放被拒时去掉密文重试。`unsupported_parameter` 本身不够；错误指向 `input[N]` 时按 SDK 请求体核对位置，普通推理项也有 `encrypted_content`。取消、额度错误、断流或非法结果不触发这次回退。
+- 预检、选段、提交和压缩前后统计先取最新活跃检查点，再核对当前账号、模型和路由。不匹配时只计可读账本，不回找更早的密文。请求还要带有对应账本原文，才能计入和回放检查点。若出站时路由已变或实际退回文字请求，实报不绑定旧预检值，避免下一步错误扣减前缀。
 - API Key、其他供应商、需要裁剪证据或无法带上上一窗口的压缩仍走文字路径。设置环境变量 `REDCODE_DISABLE_CODEX_COMPACTION=1` 后重启即可只用文字路径。原有块仍可读。
 - 查看 `native compaction stages` 的 `status`、`engine`、`cache_read`、`cache_miss`、`output_tokens`，结合压后第一步和后续任务判断收益。回退尝试沿用 Flight Recorder 的重试归类。压缩比例和缓存读量不能直接换算为订阅额度。
 

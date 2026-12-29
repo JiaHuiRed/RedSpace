@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import { generateText, experimental_streamTextLowMemory as streamText, type ModelMessage } from "ai"
+import { generateText, experimental_streamTextLowMemory as streamText, jsonSchema, tool, type ModelMessage, type Tool } from "ai"
 import * as CodexCompaction from "@/session/llm/codex-compaction"
+import { ToolDiscovery } from "@/session/tool-discovery"
+import { McpCatalog } from "@/tool/mcp-catalog"
+import { recordRequest, requestSnapshot, dropSession } from "@/session/prompt-caches"
 import { createOpenAI } from "@ai-sdk/openai"
+import { createAnthropic } from "@ai-sdk/anthropic"
 import type { Auth } from "@/auth"
 import type { Agent } from "../../src/agent/agent"
 import type { Provider } from "@/provider/provider"
@@ -224,7 +228,117 @@ async function wireBody(prepared: Awaited<ReturnType<typeof run>>, apiId = "gpt-
   return bodies[0]
 }
 
+describe("native summary tool declarations", () => {
+  test.each([
+    ["openai", "gpt-6.3-astra", "api", "tool_search"],
+    ["anthropic", "claude-sonnet-4-6", "api", "tool_search_tool_bm25_20251119"],
+    ["openai", "gpt-6.3-astra", "oauth", undefined],
+  ] as const)("%s %s %s preserves the sent tool list without executors", async (provider, id, authType, search) => {
+    const base = input({ apiId: id, authType })
+    const key = `${provider}/${id}`
+    const model = { ...base.model, providerID: ProviderID.make(provider),
+      api: { id, npm: `@ai-sdk/${provider}`, url: `https://api.${provider}.com/v1` } }
+    const catalog = new McpCatalog(() => true)
+    catalog.defer(["lookup"])
+    const def = () => tool({ description: "Fixture", inputSchema: jsonSchema({ type: "object", properties: {} }), execute: async () => "ok" })
+    const tools: Record<string, Tool> = { read: def(), search_tools: def(), lookup: def(), hidden: def() }
+    ToolDiscovery.install(tools, catalog)!.finish()
+    const request = {
+      ...base, model, provider: { ...base.provider, id: model.providerID },
+      user: { ...base.user, tools: { hidden: false } }, tools,
+    }
+    let sent: LLMRequestPrep.PreparedTools = { tools, search: undefined }
+    const main = await Effect.runPromise(LLMRequestPrep.prepare({
+      ...request, onPreparedTools: (prepared) => { sent = prepared },
+    }))
+    recordRequest({ sessionID, modelKey: key, agent: base.agent, system: base.system, ...sent })
+    const snapshot = requestSnapshot(sessionID, key, undefined, sent.search)!
+    const local = requestSnapshot(sessionID, key)
+    dropSession(sessionID)
+    const summary = await Effect.runPromise(LLMRequestPrep.prepare({ ...request, tools: snapshot.tools }))
+    const bodies: { tools: { name?: string; type?: string; defer_loading?: boolean }[]; tool_choice: unknown }[] = []
+    const fetch = Object.assign(async (_: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return Response.json({ error: { message: "capture" } }, { status: 400 })
+    }, { preconnect: () => undefined })
+    const options = { apiKey: "fixture", fetch }
+    const sdk = provider === "openai" ? createOpenAI(options).responses(id) : createAnthropic(options)(id)
+    for (const prepared of [main, summary]) {
+      const result = streamText({
+        model: sdk, messages: prepared.messages, tools: prepared.tools,
+        toolChoice: prepared === summary ? "none" : "auto", maxRetries: 0, allowSystemInMessages: true, onError() {},
+      })
+      for await (const _ of result.stream) {}
+    }
+    expect(bodies).toHaveLength(2)
+    expect(bodies[1]!.tools).toEqual(bodies[0]!.tools)
+    expect(bodies[1]!.tool_choice).toEqual(provider === "openai" ? "none" : { type: "none" })
+    expect(bodies[0]!.tools.some(t => t.name === "hidden")).toBe(false)
+    expect(bodies[0]!.tools.some(t => t.name === "call_tool")).toBe(!search)
+    if (search) {
+      expect(local).toBeUndefined()
+      expect(bodies[0]!.tools.some(t => t.type === search)).toBe(true)
+      expect(bodies[0]!.tools.find(t => t.name === "lookup")?.defer_loading).toBe(true)
+      const rerouted = await Effect.runPromise(LLMRequestPrep.prepare({
+        ...request, tools: snapshot.tools, toolChoice: "none", prefixRoute: { search: snapshot.search },
+        provider: { ...request.provider, options: { baseURL: "https://gateway.invalid/v1" } },
+      }))
+      expect(rerouted.tools).toEqual({})
+    }
+    expect(Object.values(summary.tools).some(t => t.execute)).toBe(false)
+    expect(tools.call_tool?.execute).toBeDefined()
+  })
+})
+
 describe("session.llm.request developer instructions wire shape", () => {
+  test.each([
+    [400, "temperature", "Unsupported parameter: temperature", false],
+    [422, "store", "store is not supported during compaction", false],
+    [400, null, "Unsupported parameter: service_tier during compaction", false],
+    [422, null, "This model does not support compaction_trigger", true],
+    [400, "input[0].type", "Unsupported value: 'compaction'", true],
+    [400, "input[1].type", "Unsupported value: 'image'", false],
+    [400, "input[1].type", "Invalid value: 'compaction_trigger'", true],
+    [400, "compaction_trigger", "Unsupported parameter", true],
+    [422, "input[0].encrypted_content", "Invalid encrypted content", true],
+    [422, "input[2].encrypted_content", "Invalid encrypted reasoning", false],
+    [400, null, "Invalid value: 'image'. Allowed: message or compaction_trigger", false],
+    [429, "compaction_trigger", "Rate limit reached", false],
+  ] as const)("Codex V2: %i %s — %s", async (status, param, message, retry) => {
+    const model = testModel("gpt-6.3-astra")
+    const auth = { type: "oauth", accountId: message, access: "fixture", refresh: "fixture", expires: 1 } as const
+    const scope = CodexCompaction.scope(model, auth)!
+    const bodies: { input: { type?: string }[] }[] = []
+    const sdk = createOpenAI({ apiKey: "fixture", fetch: (async (_, init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return Response.json({ error: { type: "invalid_request_error", code: "unsupported_parameter", param, message } }, { status })
+    }) as typeof fetch }).responses(model.api.id)
+    const replay = param?.endsWith("encrypted_content") || param === "input[0].type"
+    const messages: ModelMessage[] = [{ role: "user", content: "ledger" }, { role: "user", content: "next" }]
+    if (replay) messages.splice(1, 0, {
+      role: "assistant", content: [{ type: "reasoning", text: "fixture",
+        providerOptions: { openai: { itemId: "rs_test", reasoningEncryptedContent: "reasoning-fixture" } } }],
+    })
+    const result = CodexCompaction.run({
+      scope, signal: new AbortController().signal, messages,
+      replay: replay ? { text: "ledger", item: { scope, itemId: "cmp_fixture", encryptedContent: "opaque", tokens: 1 } } : undefined,
+      trigger: replay ? undefined : { maxBytes: 1024, maxTokens: 512, accept: () => { throw new Error("Unexpected checkpoint") } },
+      build: (messages, trigger) => streamText({
+        model: sdk, messages, maxRetries: 0, onError() {},
+        providerOptions: { openai: { store: false, compactionTrigger: !!trigger } },
+      }),
+      fallback: () => {},
+    })
+    const errors: unknown[] = []
+    for await (const event of result.stream) if (event.type === "error") errors.push(event.error)
+    expect(errors).toHaveLength(1)
+    expect(bodies[0]!.input.at(replay ? 0 : -1)?.type).toBe(replay ? "compaction" : "compaction_trigger")
+    if (replay) expect(bodies[0]!.input[2]).toMatchObject({ type: "reasoning", encrypted_content: "reasoning-fixture" })
+    expect(bodies).toHaveLength(retry ? 2 : 1)
+    if (retry) expect(bodies[1]!.input.map(item => item.type)).not.toContain(replay ? "compaction" : "compaction_trigger")
+    expect(CodexCompaction.scope(model, auth)).toBe(retry ? undefined : scope)
+  })
+
   test("Codex V2 requires a completed stream and replays the checkpoint only in its OAuth scope", async () => {
     const apiId = "gpt-6.3-astra"
     const auth = { type: "oauth", accountId: "one", access: "test", refresh: "test", expires: 1 } as const

@@ -1,10 +1,43 @@
 import { Effect, Schema } from "effect"
+import type { MessageV2 } from "@/session/message-v2"
 import { SessionID } from "@/session/schema"
 import { Session } from "@/session/session"
 import { SessionStatus } from "@/session/status"
+import { toolReceipt } from "@/session/tool-receipt"
 import { WorkspacePartner } from "@/session/workspace-partner"
 import { Storage } from "@/storage/storage"
+import { ShellPoll } from "./shell/poll"
 import * as Tool from "./tool"
+
+function toolSummary(part: MessageV2.ToolPart) {
+  const name = part.tool
+  const state = part.state
+  if (name !== "bash" || state.status !== "completed") return { name, status: state.status }
+
+  const meta = state.metadata
+  if (state.input.command === ShellPoll.COMMAND) {
+    const poll = { name, operation: "poll" }
+    const exit = meta.polledExit
+    if (typeof exit === "number") return { ...poll, status: exit === 0 ? "completed" : "error", exit }
+    if (typeof exit === "string" && /^SIG[A-Z0-9]{1,24}$/.test(exit)) return { ...poll, status: "error", signal: exit }
+    return { ...poll, status: "unknown" }
+  }
+  const exit = typeof meta.exit === "number" ? meta.exit : undefined
+  const background = typeof meta.backgroundExit === "string" ? meta.backgroundExit : undefined
+  const raw = background?.startsWith("signal ") ? background.slice(7) : meta.signal
+  const signal = typeof raw === "string" && /^SIG[A-Z0-9]{1,24}$/.test(raw) ? raw : undefined
+  // The launch tool completes before the job. Only a later receipt can confirm a stop or exit.
+  if (meta.backgroundJob && !meta.timedOut && !meta.isError && !meta.blocked && !meta.unavailable) {
+    if (meta.backgroundStopped === true && background) return { name, status: "stopped", exit, signal }
+    if (meta.exit === null && meta.backgroundExit === undefined && !signal) return { name, status: "background" }
+    if (background === "exit unknown") return { name, status: "unknown" }
+  }
+  const receipt = toolReceipt(meta)
+  const status = receipt === "blocked" ? "blocked"
+    : receipt === "failed" || signal ? "error"
+    : exit === 0 ? "completed" : "unknown"
+  return { name, status, exit, signal }
+}
 
 // Inspect the running instances and session store without starting the target project's plugins.
 export const WorkspaceVisitTool = Tool.define(
@@ -51,7 +84,7 @@ export const WorkspaceVisitTool = Tool.define(
           recent: recent.filter(({ info }) => info.role === "user" || !info.summary).map(({ info, parts }) => ({
             role: info.role, time: info.time.created,
             text: parts.flatMap((p) => p.type === "text" && !p.synthetic && !p.ignored ? [p.text] : []).join("\n").slice(-900),
-            tools: parts.flatMap((p) => p.type === "tool" ? [{ name: p.tool, status: p.state.status }] : []).slice(-6),
+            tools: parts.filter((p) => p.type === "tool").slice(-6).map(toolSummary),
           })),
         })
       }).pipe(Effect.orDie),

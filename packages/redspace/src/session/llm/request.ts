@@ -5,7 +5,7 @@ import { Permission } from "@/permission"
 import type { Agent } from "@/agent/agent"
 import type { MessageV2 } from "../message-v2"
 import type { Provider } from "@/provider/provider"
-import { nativeTools } from "./tool-search"
+import { nativeTools, providerFor, type SearchProvider } from "./tool-search"
 import { gptAtLeast } from "@/provider/gpt-version"
 import { ProviderTransform } from "@/provider/transform"
 import { SystemPrompt } from "../system"
@@ -22,6 +22,9 @@ const USER_AGENT = `opencode/${InstallationVersion}`
 const SUBAGENT_ROLE =
   "You are a subagent on a delegated task. Complete the assigned work and report your results. Do not ask the user questions — the parent agent has provided all context."
 
+export type PreparedTools = { tools: Record<string, Tool>; search: SearchProvider }
+export type PrefixRoute = { codex?: string; search?: SearchProvider }
+
 type PrepareInput = {
   readonly user: MessageV2.User
   readonly sessionID: string
@@ -33,6 +36,10 @@ type PrepareInput = {
   readonly messages: ModelMessage[]
   readonly small?: boolean
   readonly tools: Record<string, Tool>
+  readonly prefixRoute?: PrefixRoute
+  readonly toolChoice?: "auto" | "required" | "none"
+  readonly onPrefixMismatch?: () => void
+  readonly onPreparedTools?: (prepared: PreparedTools) => void
   readonly provider: Provider.Info
   readonly auth: Auth.Info | undefined
   readonly plugin: Plugin.Interface
@@ -204,12 +211,19 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
     (url) => typeof url === "string" && url.startsWith("https://opencode.ai/"),
   )
 
+  const search = providerFor(input.model, input.auth, input.provider.options.baseURL)
+  // A login or endpoint change after snapshot selection must not send a
+  // provider's search declarations to a different transport.
+  const changed = input.prefixRoute && input.prefixRoute.search !== search
+  if (changed) input.onPrefixMismatch?.()
+  const declarations = changed && input.toolChoice === "none" ? {} : nativeTools(tools, search)
+  input.onPreparedTools?.({ tools: declarations, search })
   return {
     baseline,
     beforePluginBytes: Buffer.byteLength(header),
     system,
     messages,
-    tools: input.auth?.type === "oauth" ? tools : nativeTools(tools, input.model, input.provider.options.baseURL),
+    tools: declarations,
     params,
     messageTransformOptions: options,
     headers: {

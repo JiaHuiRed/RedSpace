@@ -30,7 +30,7 @@ import * as NativeRuntime from "./native-context-runtime"
 import { NamedError } from "@redcode-ai/core/util/error"
 import { SystemPrompt } from "./system"
 import { LLM } from "./llm"
-import type { Checkpoint } from "./llm/codex-compaction"
+import * as CodexCompaction from "./llm/codex-compaction"
 import { Companion } from "@/companion/companion"
 import { MemoryFlush } from "@/companion/memory-flush"
 
@@ -593,7 +593,7 @@ export const layer = Layer.effect(
       let modelTiming: SessionProcessor.CompactionTiming | undefined
       let summaryMessageID: MessageID | undefined
       let summaryBytes: number | undefined
-      let codexCheckpoint: Checkpoint | undefined
+      let codexCheckpoint: CodexCompaction.Checkpoint | undefined
       let usage: MessageV2.Assistant["tokens"] | undefined
       const mark = (next: string) => {
         const now = performance.now()
@@ -618,8 +618,8 @@ export const layer = Layer.effect(
         )
         mark("projection")
         const active = ContextCompaction.list(input.sessionID)
-        const codexReplay = !flags.disableCodexCompaction && mainModel.providerID === "openai"
-          ? ContextCompaction.replay(active) : undefined
+        const route = yield* llm.prefixRoute(mainModel)
+        const codexReplay = ContextCompaction.replay(active, route.codex)
         const view = NativeRuntime.project(input.sessionID, input.messages, spec, active)
         mark("selection")
         const model = {
@@ -705,7 +705,7 @@ export const layer = Layer.effect(
           role: "user" as const,
           content: [{ type: "text" as const, text: [context, NativeContext.summaryPrompt(spec.summaryMaxTokens), SUMMARY_TEMPLATE].filter(Boolean).join("\n\n") }],
         })
-        const sent = requestSnapshot(input.sessionID, `${model.providerID}/${model.id}`, userMessage.model.variant)
+        const sent = requestSnapshot(input.sessionID, `${model.providerID}/${model.id}`, userMessage.model.variant, route.search)
         const inputBudget = usable({ cfg, model, outputTokenMax: flags.outputTokenMax })
         const knownWindow = model.limit.context > 0
         // 只对齐已发送的编号。不能从 pin 重放插件内容、附件或选段外的普通消息。
@@ -713,7 +713,8 @@ export const layer = Layer.effect(
           ? NativeContext.withoutMessageReferences(rows, sent.unreferenced) : rows
         const segment = yield* MessageV2.toModelMessagesEffect(align(head), model, media)
         let messages = [...segment, instruction(background)]
-        let size = knownWindow ? estimateModelMessages(messages, model) + (merged ? codexReplay?.item.tokens ?? 0 : 0) : 0
+        let replay = merged ? CodexCompaction.inHistory(segment, codexReplay) : undefined
+        let size = knownWindow ? estimateModelMessages(messages, model) + (replay?.item.tokens ?? 0) : 0
         const fixed = sent ? Token.estimate([sent.agent.prompt ?? SystemPrompt.provider(model).join("\n\n"),
           ...sent.system, sent.userSystem ?? ""].join("\n")) + Token.estimate(JSON.stringify(sent.tools)) : 0
         // 长工具轮的当前请求可能在锚点左侧。只取账本锚点和受保护的开头，不能补发中间原文。
@@ -723,9 +724,11 @@ export const layer = Layer.effect(
             view[NativeContext.latestRequestIndex(view)]?.info.id)
           const warm = [...yield* MessageV2.toModelMessagesEffect(align(opening), model, media), ...segment,
             instruction("[Previous windows remain visible after compaction. Summarize only the new segment.]")]
-          const warmSize = estimateModelMessages(warm, model) + (codexReplay?.item.tokens ?? 0)
+          const warmReplay = CodexCompaction.inHistory(warm, codexReplay)
+          const warmSize = estimateModelMessages(warm, model) + (warmReplay?.item.tokens ?? 0)
           if (opening.some(m => m.info.id === previous.anchorID) && fixed + warmSize <= inputBudget) {
             carried = true
+            replay = warmReplay
             messages = warm
             size = warmSize
           }
@@ -783,14 +786,11 @@ export const layer = Layer.effect(
           agent: snapshot?.agent ?? compactionAgent, sessionID: input.sessionID,
           permission: snapshot?.permission,
           parentSessionID: snapshot?.parentSessionID,
-          tools: Object.fromEntries(Object.entries(snapshot?.tools ?? {}).map(([name, tool]) => [name,
-            tool.type === "provider"
-              ? ({ type: tool.type, id: tool.id, args: tool.args, inputSchema: tool.inputSchema, providerOptions: tool.providerOptions } as unknown as typeof tool)
-              : { description: tool.description, inputSchema: tool.inputSchema, strict: tool.strict, providerOptions: tool.providerOptions },
-          ])),
+          tools: snapshot?.tools ?? {},
+          prefixRoute: route,
           toolChoice: "none",
-          codexReplay: !reduction && (carried || merged) ? codexReplay : undefined,
-          codexTrigger: !flags.disableCodexCompaction && model.providerID === "openai" &&
+          codexReplay: !reduction ? replay : undefined,
+          codexTrigger: route.codex &&
             !reduction && (!previous || carried) && portableLimit >= 128 && messages.length > 1
             ? {
                 maxBytes: Math.min(spec.activeMaxBytes, 512 * 1024),
@@ -838,11 +838,14 @@ export const layer = Layer.effect(
         const summary = MessageV2.summaryText(output) ?? ""
         summaryBytes = Buffer.byteLength(summary, "utf8")
         if (output.info.role === "assistant") usage = output.info.tokens
+        // A protocol rejection during this request may have retired the old checkpoint.
+        const replayScope = route.codex ? (yield* llm.prefixRoute(mainModel)).codex : undefined
         const blocks = yield* Effect.try({
           try: () => ContextCompaction.commit({
             sessionID: input.sessionID, messages: view, limits: spec, mode: "auto",
             requestID: `auto:${input.parentID}`,
             checkpoint: codexCheckpoint,
+            replayScope,
             backgroundIDs: carried ? active.map(b => b.id) : previous ? [previous.id] : [],
             openingBudget: snapshot && !reduction ? Math.floor(spec.targetTokens / 6) : 0,
             ranges: [{ startId: head[0]!.info.id, endId: head.at(-1)!.info.id, summary }],
@@ -861,6 +864,7 @@ export const layer = Layer.effect(
         if (!blocks.length) return "stop" as const
         keptOpening = Math.max(0, head.findIndex(message => message.info.id === blocks[0]!.anchorID))
         mark("metrics")
+        const after = ContextCompaction.list(input.sessionID)
         if (marker) yield* session.updatePart({
           // 合并提交后旧块已停用，不能靠排除新块还原压缩前的可见历史。
           ...marker, native: true, duration_ms: Date.now() - startedAt,
@@ -871,8 +875,8 @@ export const layer = Layer.effect(
             messages: ContextCompaction.project(NativeContext.removeArtifacts(input.messages), active),
             model: mainModel,
           })),
-          tokens_after: (codexCheckpoint?.tokens ?? (merged ? 0 : codexReplay?.item.tokens ?? 0)) + (yield* estimate({
-            messages: ContextCompaction.project(NativeContext.removeArtifacts(input.messages), ContextCompaction.list(input.sessionID)),
+          tokens_after: (ContextCompaction.replay(after, replayScope)?.item.tokens ?? 0) + (yield* estimate({
+            messages: ContextCompaction.project(NativeContext.removeArtifacts(input.messages), after),
             model: mainModel,
           })),
         })

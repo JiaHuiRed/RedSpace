@@ -17,7 +17,7 @@ const cfg = providerCfg()
 // booked cost/tokens; feed it through the same LLM.Service seam it consumes.
 const it = (events: ReadonlyArray<LLMEvent>) =>
   testEffect(
-    processorLayer.pipe(Layer.provide(Layer.succeed(LLM.Service, { stream: () => Stream.fromIterable(events) }))),
+    processorLayer.pipe(Layer.provide(Layer.mock(LLM.Service, { stream: () => Stream.fromIterable(events) }))),
   )
 
 const usage = new Usage({ inputTokens: 10, outputTokens: 2 })

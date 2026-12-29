@@ -4,6 +4,7 @@ import type { AISDKEvent, Result } from "./ai-sdk"
 import type { Auth } from "@/auth"
 import { gptAtLeast } from "@/provider/gpt-version"
 import type { Provider } from "@/provider/provider"
+import { isRecord } from "@/util/record"
 
 export type Checkpoint = {
   scope: string
@@ -29,13 +30,17 @@ export function scope(model: Provider.Model, auth: Auth.Info | undefined) {
   return unsupported.has(key) ? undefined : key
 }
 
+export function inHistory(messages: ModelMessage[], replay?: Replay) {
+  if (!replay) return
+  const present = messages.some(m => (m.role === "assistant" || m.role === "user") &&
+    (typeof m.content === "string" ? m.content === replay.text : m.content.some(p => p.type === "text" && p.text === replay.text)))
+  if (present) return replay
+}
+
 // The newest checkpoint precedes the portable ledger. Keep every protected record
 // and the live turn after it, even for a window selected to the right of that turn.
 export function restore(messages: ModelMessage[], key: string, replay?: Replay) {
-  if (!replay || replay.item.scope !== key) return messages
-  const present = messages.some(m => (m.role === "assistant" || m.role === "user") &&
-    (typeof m.content === "string" ? m.content === replay.text : m.content.some(p => p.type === "text" && p.text === replay.text)))
-  if (!present) return messages
+  if (!replay || replay.item.scope !== key || !inHistory(messages, replay)) return messages
   const { itemId, encryptedContent } = replay.item
   const at = messages.findIndex(m => m.role !== "system")
   const checkpoint: ModelMessage = {
@@ -48,9 +53,31 @@ export function restore(messages: ModelMessage[], key: string, replay?: Replay) 
   return [...messages.slice(0, at), checkpoint, ...messages.slice(at)]
 }
 
-function rejected(error: unknown) {
-  return APICallError.isInstance(error) && (error.statusCode === 400 || error.statusCode === 422) &&
-    /compaction|encrypted.content|unsupported_parameter/i.test(error.responseBody ?? error.message)
+function rejected(error: unknown, replayed: boolean) {
+  if (!APICallError.isInstance(error) || (error.statusCode !== 400 && error.statusCode !== 422)) return false
+  // An unrelated unsupported_parameter must not disable V2 for other sessions.
+  const detail = isRecord(error.data) && isRecord(error.data.error) ? error.data.error : undefined
+  const param = typeof detail?.param === "string" ? detail.param : ""
+  if (param === "compaction_trigger" || param === "compaction") return true
+  const items = isRecord(error.requestBodyValues) && Array.isArray(error.requestBodyValues.input)
+    ? error.requestBodyValues.input : []
+  // Reasoning items also have encrypted_content. Use the SDK's actual indices,
+  // which include any developer message before the checkpoint.
+  const indexed = /^input(?:\[(\d+)\]|\.(\d+))(?:\.(\w+))?$/.exec(param)
+  if (indexed) {
+    const item = items[Number(indexed[1] ?? indexed[2])]
+    if (item?.type !== "compaction" && item?.type !== "compaction_trigger") return false
+    if (indexed[3] === "encrypted_content") return replayed && item.type === "compaction"
+  } else if (param && param !== "input" && param !== "encrypted_content") return false
+
+  const message = detail ? error.message : error.responseBody || error.message
+  const encrypted = param === "encrypted_content" || detail?.code === "invalid_encrypted_content" ||
+    /\bencrypted[ _]content\b/i.test(message)
+  if (replayed && encrypted)
+    return !!indexed || !items.some(item => item?.type === "reasoning" && item.encrypted_content)
+  // Merely listing compaction_trigger among the allowed values is not a rejection.
+  return /\b(?:unsupported|unknown|invalid|unrecognized|unexpected|does not support)(?: (?:input|item|type|value|parameter|argument))*[:\s'"]+compaction(?:_trigger)?\b/i.test(message) ||
+    /\bcompaction(?:_trigger)?\b['"]? (?:is )?(?:unsupported|not supported|invalid|unknown)\b/i.test(message)
 }
 
 // Only an explicit protocol rejection before generation may retry as plain text.
@@ -76,7 +103,7 @@ export function run(input: {
     let accepted: Checkpoint | undefined
     for await (const event of result.stream) {
       if (event.type === "ping" || event.type === "steering-message") continue
-      if (event.type === "error" && !started && !input.signal.aborted && rejected(event.error)) {
+      if (event.type === "error" && !started && !input.signal.aborted && rejected(event.error, restored !== messages)) {
         if (unsupported.size >= 32) unsupported.clear()
         unsupported.add(scope)
         input.fallback()

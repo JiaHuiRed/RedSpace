@@ -46,7 +46,7 @@ import { Companion } from "../../src/companion/companion"
 import { Snippet } from "@/session/snippet"
 import * as ContextCompaction from "../../src/session/context-compaction"
 import { Database } from "../../src/storage/db"
-import { dropSession, PromptCaches } from "../../src/session/prompt-caches"
+import { dropSession, PromptCaches, recordRequest } from "../../src/session/prompt-caches"
 import { noSessionSummary, ref } from "../fixture/session"
 
 void Log.init({ print: false })
@@ -414,6 +414,7 @@ function llm() {
     layer: Layer.succeed(
       LLM.Service,
       LLM.Service.of({
+        prefixRoute: () => Effect.succeed({}),
         stream: (input) => {
           const item = queue.shift() ?? Stream.empty
           const stream = typeof item === "function" ? item(input) : item
@@ -743,7 +744,7 @@ describe("session.compaction.process", () => {
             inputSchema: jsonSchema({ type: "string" }),
             execute: async () => { executed++; return "patched" },
           } as unknown as LLM.StreamInput["tools"][string]
-          PromptCaches.request.set(chat.id, {
+          recordRequest({
             sessionID: chat.id, modelKey: "test/test-model",
             agent: { name: "build", mode: "primary", permission: [], options: {}, prompt: "SENT_AGENT_PROMPT" },
             system: [reuse ? "sent-system" : "oversized-prefix ".repeat(100000)], tools: { write, apply_patch: patch },

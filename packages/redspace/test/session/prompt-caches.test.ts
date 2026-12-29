@@ -228,15 +228,17 @@ describe("request snapshot", () => {
 
 describe("sent request generation", () => {
   // 261104 回归：生产上 agent/tools 带函数与运行时内部结构，深拷贝会让每个请求
-  // 都以「The object can not be cloned」失败。锁住「只浅拷贝、活对象原样保留」。
-  test("keeps live agent and tool objects without deep cloning", () => {
+  // 都以「The object can not be cloned」失败。保留 schema 引用，不复制执行器。
+  test("keeps the agent and tool schema without cloning live callbacks", () => {
     const sessionID = "ses_live_objects"
     const agent = { name: "build", mode: "primary", permission: [], options: {}, prompt: () => "runtime" } as unknown as RequestSnapshot["agent"]
     const tool = { description: "run", inputSchema: {}, execute: async () => "ok" } as unknown as Tool
     recordRequest({ ...sent(sessionID, "m"), agent, tools: { run: tool } })
     const snapshot = requestSnapshot(sessionID, "m")
     expect(snapshot?.agent.prompt).toBe(agent.prompt)
-    expect(snapshot?.tools.run?.execute).toBe(tool.execute)
+    expect(snapshot?.tools.run?.inputSchema).toBe(tool.inputSchema)
+    expect(snapshot?.tools.run?.execute).toBeUndefined()
+    expect(tool.execute).toBeDefined()
     expect(snapshot?.tools.run).not.toBe(tool)
     dropSession(sessionID)
   })

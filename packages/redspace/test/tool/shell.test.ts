@@ -1891,6 +1891,7 @@ describe("tool.shell background", () => {
           expect(first.output).not.toContain("�")
           expect(first.output).toContain("first")
           expect(first.output).toContain("exit 0")
+          expect(first.metadata).toMatchObject({ exit: 0, polledExit: 0 })
           const quiet = yield* poll()
           expect(quiet.output).not.toContain("first")
           expect(quiet.output).toContain("exit 0")
@@ -2057,6 +2058,7 @@ describe("tool.shell background", () => {
                 const polled = yield* run({ command: poll, shell, workdir, description: "poll background job" })
                 expect(polled.output).toContain("poll-ok")
                 expect(polled.output).toContain("exit 5")
+                expect(polled.metadata).toMatchObject({ exit: 0, polledExit: 5 })
                 expect(polled.output).not.toContain("not recorded")
               }),
             )
@@ -2082,6 +2084,7 @@ describe("tool.shell background", () => {
             const polled = yield* run({ command: poll, shell, workdir, description: "poll without status" })
             expect(polled.output).toContain("not recorded")
             expect(polled.output).not.toContain("exit 0")
+            expect(polled.metadata).toMatchObject({ exit: 0, polledExit: null })
           }),
         )
       }),

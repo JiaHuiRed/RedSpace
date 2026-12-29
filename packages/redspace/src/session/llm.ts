@@ -40,6 +40,7 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 import { LLMAISDK } from "./llm/ai-sdk"
 import { LLMNativeRuntime } from "./llm/native-runtime"
 import { LLMRequestPrep } from "./llm/request"
+import { providerFor } from "./llm/tool-search"
 import * as CodexCompaction from "./llm/codex-compaction"
 import { RequestEvidence } from "./request-evidence"
 import * as PromptSections from "./prompt-sections"
@@ -72,6 +73,9 @@ export type StreamInput = {
   messages: ModelMessage[]
   small?: boolean
   tools: Record<string, Tool>
+  prefixRoute?: LLMRequestPrep.PrefixRoute
+  onPrefixMismatch?: () => void
+  onPreparedTools?: (prepared: LLMRequestPrep.PreparedTools) => void
   retries?: number
   // The processor is replaying this step; distinct from the SDK's configured retry limit.
   sessionRetry?: boolean
@@ -120,6 +124,7 @@ export type StreamRequest = StreamInput & {
 }
 
 export interface Interface {
+  readonly prefixRoute: (model: Provider.Model) => Effect.Effect<LLMRequestPrep.PrefixRoute>
   readonly stream: (input: StreamInput) => Stream.Stream<LLMEvent, unknown>
 }
 
@@ -212,6 +217,15 @@ const live: Layer.Layer<
     const llmClient = yield* LLMClient.Service
     const flags = yield* RuntimeFlags.Service
 
+    // The budget and snapshot need capabilities, not credentials. Recheck at
+    // dispatch: a login can change while a request is being assembled.
+    const prefixRoute = Effect.fn("LLM.prefixRoute")(function* (model: Provider.Model) {
+      if (model.providerID !== "openai" && model.providerID !== "anthropic") return {}
+      const info = yield* auth.get(model.providerID).pipe(Effect.orDie)
+      if (info?.type === "oauth") return { codex: flags.disableCodexCompaction ? undefined : CodexCompaction.scope(model, info) }
+      return { search: providerFor(model, info, (yield* provider.getProvider(model.providerID)).options.baseURL) } as const
+    })
+
     const run = Effect.fn("LLM.run")(function* (input: StreamRequest & { clock: AttemptClock }) {
       const base = log
         .clone()
@@ -242,7 +256,7 @@ const live: Layer.Layer<
         { concurrency: "unbounded" },
       )
       const info = credentials[input.model.providerID]
-      const codex = !flags.disableCodexCompaction && (input.codexTrigger || input.codexReplay)
+      const scope = !flags.disableCodexCompaction && (input.codexTrigger || input.codexReplay)
         ? CodexCompaction.scope(input.model, info) : undefined
       const toolInputGuard = ConfigToolInputGuard.resolve(cfg.experimental?.toolInputGuard)
 
@@ -266,6 +280,10 @@ const live: Layer.Layer<
       })
       const redact = modelContentRedactor(credentials, cfg, providers)
       const messages = redact(prepared.messages)
+      const replay = scope && input.codexReplay?.item.scope === scope
+        ? CodexCompaction.inHistory(messages, input.codexReplay) : undefined
+      if (input.codexReplay && !replay) input.onPrefixMismatch?.()
+      const codex = input.codexTrigger || replay ? scope : undefined
       const options = prepared.params.options
       const instructions = redact(options.instructions)
       const providerOptions = instructions === options.instructions ? options : { ...options, instructions }
@@ -408,7 +426,7 @@ const live: Layer.Layer<
       const evidenceLimits = ConfigRequestEvidence.resolve(cfg.experimental?.requestEvidence)
       // 261126 Red Flight Recorder：只录明确绑定实际会话助手消息的调用。标题/无消息的调用
       // 不建立 recorder，也就不产生无法确定归属的行；ID 在这里一次性收窄成品牌类型。
-      if (flags.experimentalNativeLlm) {
+      if (flags.experimentalNativeLlm && !codex) {
         const flight = input.messageID
           ? FlightRecording.create({
               assembly,
@@ -634,8 +652,11 @@ const live: Layer.Layer<
         adapter,
         result: codex ? CodexCompaction.run({
           build: streamOnce, messages, scope: codex, signal: input.abort,
-          trigger: input.codexTrigger, replay: input.codexReplay,
-          fallback: () => l.warn("Codex compaction rejected, retrying with portable history"),
+          trigger: input.codexTrigger, replay,
+          fallback: () => {
+            input.onPrefixMismatch?.()
+            l.warn("Codex compaction rejected, retrying with portable history")
+          },
         }) : withContinuation(streamOnce, messages, input.model),
         evidence: requestEvidence,
         flight,
@@ -698,7 +719,7 @@ const live: Layer.Layer<
         ),
       )
 
-    return Service.of({ stream })
+    return Service.of({ stream, prefixRoute })
   }),
 )
 

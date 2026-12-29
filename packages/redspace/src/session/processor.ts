@@ -1666,6 +1666,12 @@ export const layer = Layer.effect(
               const stream = llm.stream({
                 ...streamInput,
                 sessionRetry,
+                // A portable retry or late route switch no longer matches the
+                // preflight estimate. Do not subtract it from the next step.
+                onPrefixMismatch: () => {
+                  ctx.preflight = undefined
+                  ctx.prefixTokens = undefined
+                },
                 // A request-local tail instruction keeps the fixed prefix and stored history intact.
                 messages: smallerWriteRetry
                   ? [

@@ -76,6 +76,8 @@ import { Wildcard } from "@redcode-ai/core/util/wildcard"
 import { SessionStatus } from "./status"
 import { LLM } from "./llm"
 import { LLMRequestPrep } from "./llm/request"
+import * as CodexCompaction from "./llm/codex-compaction"
+import { nativeTools } from "./llm/tool-search"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Truncate } from "@/tool/truncate"
 import { Image } from "@/image/image"
@@ -2819,9 +2821,9 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               ? Struct.pick(sortedTools, VerificationRepair.tools)
               : {}
           const availableTools = LLMRequestPrep.resolveTools(offered, rules, switches)
-          const prefix = PrefixShape.capture(system, availableTools)
-          const codexReplay = !flags.disableCodexCompaction && model.providerID === "openai"
-            ? ContextCompaction.replay(nativeBlocks) : undefined
+          const prefixRoute = nativeSpec.enabled ? yield* llm.prefixRoute(model) : undefined
+          const prefix = PrefixShape.capture(system, nativeTools(availableTools, prefixRoute?.search))
+          const codexReplay = CodexCompaction.inHistory(stabilizedMsgs, ContextCompaction.replay(nativeBlocks, prefixRoute?.codex))
           const prefixTokens = nativeSpec.enabled ? prefix.budgetTokens + (codexReplay?.item.tokens ?? 0) + Token.estimate(
             LLMRequestPrep.baseInstructions({ agent, user: stepSettings.user, model, system }),
           ) : undefined
@@ -2987,6 +2989,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             }
           }
           const sentClaim = ownership.claim
+          let sent: LLMRequestPrep.PreparedTools = { tools: availableTools, search: prefixRoute?.search }
           const result = yield* handle.process(
             {
               user: stepSettings.user,
@@ -3004,6 +3007,8 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               },
               messages: outgoing,
               tools: offered,
+              prefixRoute,
+              onPreparedTools: (prepared) => { sent = prepared },
               model: stepSettings.model,
               toolChoice: format.type === "json_schema" ? "required" : undefined,
             },
@@ -3024,7 +3029,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 userSystem: stepSettings.user.system,
                 userTools: stepSettings.user.tools,
                 system,
-                tools: offered,
+                ...sent,
               })
               if (sentClaim) {
                 const messageID = sentClaim.id

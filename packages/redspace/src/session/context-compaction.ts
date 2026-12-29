@@ -71,6 +71,7 @@ export interface Block {
 
 export interface CommitInput {
   checkpoint?: Checkpoint
+  replayScope?: string
   backgroundIDs?: string[]
   openingBudget?: number
   sessionID: SessionID
@@ -116,8 +117,16 @@ export function sourceIDs(sessionID: SessionID): ReadonlySet<string> | undefined
   return lastSources.ids
 }
 
-export function replay(blocks: Block[] | undefined): Replay | undefined {
+// A scope change leaves the portable ledger intact. Never skip backwards to
+// an older checkpoint just because it matches the new account or model.
+function latestCheckpoint(blocks: Block[] | undefined, scope: string | undefined) {
+  if (!scope) return
   const latest = blocks?.findLast(b => b.active && b.checkpoint)
+  if (latest?.checkpoint?.scope === scope) return latest
+}
+
+export function replay(blocks: Block[] | undefined, scope: string | undefined): Replay | undefined {
+  const latest = latestCheckpoint(blocks, scope)
   if (latest?.checkpoint) return { text: render(latest), item: latest.checkpoint }
 }
 
@@ -286,7 +295,7 @@ export function commit(input: CommitInput): Block[] {
     const untouched = active.filter((block) => !consumed.has(block.id))
     let protectedCount = newBlocks.reduce((total, block) => total + block.protectedRecords.length, 0)
     const next = [...untouched, ...newBlocks]
-    const checkpoint = next.findLast(b => b.checkpoint)?.checkpoint
+    const checkpoint = input.checkpoint ?? latestCheckpoint(next, input.replayScope)?.checkpoint
     const budget = checkpoint ? {
       ...input.limits,
       activeMaxTokens: input.limits.activeMaxTokens - checkpoint.tokens,

@@ -5,6 +5,7 @@ import { Session } from "../../src/session/session"
 import { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, PartID } from "../../src/session/schema"
 import * as ContextCompaction from "../../src/session/context-compaction"
+import * as CodexCompaction from "../../src/session/llm/codex-compaction"
 import { codeLocations } from "../../src/session/compaction-locations"
 import * as NativeContext from "../../src/session/native-context"
 import * as NativeRuntime from "../../src/session/native-context-runtime"
@@ -358,6 +359,39 @@ describe("native compression ledger", () => {
     expect(yield* f.session.messages({ sessionID: f.chat.id })).toEqual(f.messages)
   }))
 
+  it.instance("only the latest matching Codex checkpoint consumes the active window budget", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture()
+      const sessionID = f.chat.id
+      yield* f.session.updatePart({
+        id: PartID.ascending(), messageID: f.user.id, sessionID, type: "text", text: "Earlier task. ".repeat(500),
+      })
+      const messages = yield* f.session.messages({ sessionID })
+      const model = testModel({ providerID: "openai", api: { ...testModel().api, id: "gpt-6.3-astra" } })
+      const auth = { type: "oauth", accountId: "original", access: "fixture", refresh: "fixture", expires: 1 } as const
+      const scope = CodexCompaction.scope(model, auth)!
+      expect(scope).toBeDefined()
+      const checkpoint = { scope, itemId: "cmp_first", encryptedContent: "opaque", tokens: 500 }
+      const first = ContextCompaction.commit({
+        sessionID, messages, limits: { ...limits, protectUserMessages: false }, requestID: "first", mode: "auto",
+        ranges: [{ startId: f.user.id, endId: f.user.id, summary: "First window." }], checkpoint,
+      })
+      const next = {
+        sessionID, messages, limits: { ...limits, activeMaxTokens: 500 }, requestID: "second", mode: "auto" as const,
+        ranges: [{ startId: f.assistant.id, endId: f.assistant.id, summary: "Second window." }],
+      }
+      expect(() => ContextCompaction.commit({ ...next, replayScope: scope })).toThrow("compression budget")
+      const other = CodexCompaction.scope(model, { ...auth, accountId: "other" })!
+      expect(other).toBeDefined()
+      expect(ContextCompaction.commit({ ...next, replayScope: other })).toHaveLength(1)
+      const current = ContextCompaction.list(sessionID)
+      expect(ContextCompaction.replay(current, other)).toBeUndefined()
+      expect(ContextCompaction.replay(current, undefined)).toBeUndefined()
+      expect(ContextCompaction.replay(current, CodexCompaction.scope({ ...model, api: { ...model.api, id: "gpt-6.2-sol" } }, auth))).toBeUndefined()
+      expect(ContextCompaction.replay(current, scope)?.item).toEqual(checkpoint)
+      expect(ContextCompaction.replay([...first, { ...current[1]!, checkpoint: { ...checkpoint, scope: other } }], scope)).toBeUndefined()
+    }))
+
   it.instance("keeps protected opening text on the wire once, reverts safely and invalidates the dependent block", () =>
     Effect.gen(function* () {
       const f = yield* fixture()
@@ -380,7 +414,7 @@ describe("native compression ledger", () => {
       ContextCompaction.deactivate(f.chat.id, plain!.id)
       const checkpoint = { scope: "fixture", itemId: "cmp_test", encryptedContent: "private-checkpoint", tokens: 200 }
       const [block] = ContextCompaction.commit({ ...input, checkpoint })
-      expect(ContextCompaction.replay(ContextCompaction.list(f.chat.id))?.item).toEqual(checkpoint)
+      expect(ContextCompaction.replay(ContextCompaction.list(f.chat.id), checkpoint.scope)?.item).toEqual(checkpoint)
       expect(ContextCompaction.render(block!)).not.toContain(checkpoint.encryptedContent)
       expect(block!.anchorID).toBe(f.assistant.id)
       expect(block!.sourceMessageIDs).toEqual([f.assistant.id])

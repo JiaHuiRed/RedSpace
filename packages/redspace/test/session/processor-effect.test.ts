@@ -273,7 +273,7 @@ it.live("session.processor effect tests idle-cuts a silent reasoning stream", ()
 testEffect(
   processorLayer.pipe(
     Layer.provide(
-      Layer.succeed(LLM.Service, {
+      Layer.mock(LLM.Service, {
         stream: () =>
           Stream.make(
             LLMEvent.textStart({ id: "tail" }),
@@ -306,7 +306,7 @@ const readResult = (id: string, filePath: string) =>
 
 function withToolEvents(...events: LLMEvent[]) {
   return testEffect(
-    processorLayer.pipe(Layer.provide(Layer.succeed(LLM.Service, { stream: () => Stream.fromIterable(events) }))),
+    processorLayer.pipe(Layer.provide(Layer.mock(LLM.Service, { stream: () => Stream.fromIterable(events) }))),
   )
 }
 
@@ -563,6 +563,23 @@ it.live("session.processor doom_loop deny fails the tool call instead of the ste
    { config: (url) => ({ ...providerCfg(url), agent: { redmind: { permission: { doom_loop: "deny" } } } }) },
  ),
 )
+it.live("does not pair a portable response with the estimate for a dropped Codex replay", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) => Effect.gen(function* () {
+      yield* llm.text("Portable response", { usage: { input: 120, output: 2 } })
+      const { msg, handle, input } = yield* processorTurn(dir, "ledger")
+      const item = { scope: "previous-login", itemId: "cmp_old", encryptedContent: "opaque", tokens: 8000 }
+      yield* handle.process({ ...input, codexReplay: { item, text: "ledger" } }, undefined, undefined,
+        { context_plus_tail: 100, projected: 8310, tool_tokens: 10 }, 8200)
+      const receipt = MessageV2.parts(msg.id).find(p => p.type === "step-finish")
+      expect(receipt?.tokens.input).toBe(120)
+      expect(receipt?.prefixTokens).toBeUndefined()
+      expect(receipt?.preflight).toBeUndefined()
+    }),
+    { config: providerCfg },
+  ),
+)
+
 it.live("session.processor effect tests capture llm input cleanly", () =>
   provideTmpdirServer(
     ({ dir, llm }) =>

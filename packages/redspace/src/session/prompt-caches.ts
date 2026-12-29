@@ -5,6 +5,7 @@ import { MAX_SESSIONS, SESSION_TTL_MS, sessionEvictor } from "@/util/session-evi
 import { PromptPin, type SystemPin, type GoalNotice } from "./prompt-pin"
 import type { Snapshot as SoulSnapshot } from "./soul"
 import type { StreamInput } from "./llm"
+import type { SearchProvider } from "./llm/tool-search"
 
 const log = Log.create({ service: "prompt-caches" })
 
@@ -32,13 +33,14 @@ type ToolCache = { sessionID: string; defs: Map<string, { description: string; i
 // 261104 Red 已收到模型响应的主请求快照；modelMsgs 只是下轮组装缓存，不能当作已发送。
 // 只存压缩消费的字段，且**不深拷贝**：agent/tools 这类活对象带函数与运行时内部结构，
 // 生产上 structuredClone 曾让每个主请求都以「The object can not be cloned」失败
-// （261104 回归，日志 service=session.processor）。浅拷贝数组/工具对象即可，
-// 调用方不得原地改写已发送的 agent。
+// （261104 回归，日志 service=session.processor）。工具只取供应商转换后的声明，
+// 不保留执行器、输入回调或本地发现目录。调用方不得原地改写已发送的 agent。
 // 决策：docs/notes/implemented/feature/2026-10-10-native-compaction.md
 export type RequestSnapshot = {
   sessionID: string
   modelKey: string
   variant?: string
+  search?: SearchProvider
   /** Only the reference layout, never the original text, plugin additions or attachments. */
   unreferenced?: ReadonlySet<string>
   /** 主请求实际使用的 agent：压缩沿用它，最终 system 的第一段才与主请求一致。 */
@@ -89,11 +91,11 @@ PromptCaches.souls ??= new Map<string, SoulSnapshot>()
 
 // 261104 Red 压缩请求的前缀复用：只返回与该模型、同一推理档位匹配的主请求快照。
 // 模型切换、variant 切换或快照已被回收时返回 undefined，调用方退回独立请求。
-export function requestSnapshot(sessionID: string, modelKey: string, variant?: string) {
+export function requestSnapshot(sessionID: string, modelKey: string, variant?: string, search?: SearchProvider) {
   // 原生压缩可以在本轮首次 touch 之前启动。
   expireIdleSession(sessionID, Date.now())
   const snapshot = PromptCaches.request.get(sessionID)
-  if (!snapshot || snapshot.modelKey !== modelKey || snapshot.variant !== variant) return undefined
+  if (!snapshot || snapshot.modelKey !== modelKey || snapshot.variant !== variant || snapshot.search !== search) return undefined
   return snapshot
 }
 
@@ -101,7 +103,12 @@ export function recordRequest(input: RequestSnapshot) {
   PromptCaches.request.set(input.sessionID, {
     ...input,
     system: [...input.system],
-    tools: Object.fromEntries(Object.entries(input.tools).map(([name, tool]) => [name, { ...tool }])),
+    tools: Object.fromEntries(Object.entries(input.tools).map(([name, tool]) => [name,
+      tool.type === "provider"
+        ? { type: tool.type, id: tool.id, args: tool.args, inputSchema: tool.inputSchema,
+            isProviderExecuted: tool.isProviderExecuted, providerOptions: tool.providerOptions }
+        : { description: tool.description, inputSchema: tool.inputSchema, strict: tool.strict, providerOptions: tool.providerOptions },
+    ])),
   })
 }
 
