@@ -39,16 +39,16 @@ async function fixture(t, idle = 0) {
     }),
   )
   t.after(() => client.close())
-  async function run(steps, vision = false, scope = "reader-a") {
+  async function run(steps, vision = false, scope = "reader-a", options) {
     const result = await client.callTool({
       name: steps ? "webqa_interact" : "webqa_screenshot",
       arguments: steps ? { steps } : { url, waitUntil: "load" },
       _meta: { "redspace/webqaVision": vision, ...(scope && { "redspace/webqaScope": scope }) },
-    })
-    assert.ok(!result.isError, result.content[0].text)
+    }, undefined, options)
+    if (result.isError) assert.match(result.content[0].text, /eval timed out/)
     const data = JSON.parse(result.content[0].text)
     for (const item of steps ? data : [data]) if (item.path) t.after(() => unlink(item.path))
-    return { data, images: result.content.slice(1), textBytes: Buffer.byteLength(result.content[0].text) }
+    return { data, isError: result.isError, images: result.content.slice(1), textBytes: Buffer.byteLength(result.content[0].text) }
   }
   const go = { action: "goto", url: url + "/?token=private-query#private-fragment", waitUntil: "load" }
   const steps = async (...actions) => (await run(actions)).data
@@ -60,6 +60,45 @@ const delta = { ...observe, incremental: true }
 const errors = { ...observe, diagnostics: true }
 const close = { action: "close" }
 const shot = { action: "screenshot" }
+
+const waitForChoice = {
+  action: "eval",
+  expr: `new Promise(resolve => {
+    document.body.innerHTML = '<button id="cancel">Keep draft</button>'
+    document.querySelector('#cancel').onclick = () => {
+      document.title = 'Draft kept'
+      resolve(true)
+    }
+  })`,
+}
+
+test("real MCP: eval waiting for a page decision returns earlier results and leaves the page available", async (t) => {
+  const { steps, run, go } = await fixture(t)
+  await steps(go)
+  const { data, isError } = await run(
+    [{ action: "click", selector: "#a" }, { ...waitForChoice, ms: 120 }, close],
+    false, "reader-a", { timeout: 3000 },
+  )
+  assert.equal(isError, true)
+  assert.equal(data.length, 2)
+  assert.equal(data[0].ok, true)
+  assert.equal(data[1].action, "eval")
+  assert.match(data[1].error, /timed out.*observe/i)
+  assert.match(data[1].nearby, /Keep draft/)
+  assert.match((await steps(observe))[0].snapshot, /Keep draft/)
+  const result = await steps({ action: "click", selector: "#cancel" }, observe)
+  assert.equal(result[1].title, "Draft kept")
+})
+
+test("real MCP: cancelling a pending eval frees the queue without running cancelled steps", async (t) => {
+  const { steps, run, go } = await fixture(t)
+  await steps(go)
+  const pending = run([waitForChoice, close], false, "reader-a", { timeout: 600 })
+  const queued = run([close], false, "reader-a", { timeout: 150 })
+  await Promise.all([pending, queued].map((call) => assert.rejects(call, /timed out/i)))
+  const { data } = await run([observe], false, "reader-a", { timeout: 3000 })
+  assert.match(data[0].snapshot, /Keep draft/)
+})
 
 test("real MCP: document errors, redaction, bounded failure scene, isolated tabs and batch stop", async (t) => {
   const { steps, go } = await fixture(t)

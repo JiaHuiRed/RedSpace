@@ -51,6 +51,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod"
 import { mkdirSync, readdirSync, rmSync, statSync, unlinkSync } from "node:fs"
+import { setTimeout as delay } from "node:timers/promises"
 import os from "node:os"
 import path from "node:path"
 import { failure, invalidate, observe, resetObservation, safeUrl, trackPage } from "./observation.js"
@@ -184,8 +185,9 @@ function touchIdle() {
 // 261019 Red 串行化：MCP 客户端可能并发投递工具调用，而 interact 共享单例 page，
 // 交错执行会让 goto/click 落到彼此的页面。screenshot 共用同一 browser，一并排队。
 let queue = Promise.resolve()
-function serialize(fn) {
+function serialize(fn, signal) {
   const run = queue.then(async () => {
+    signal?.throwIfAborted()
     clearIdle()
     try {
       return await fn()
@@ -262,7 +264,7 @@ server.tool(
         await ctx?.close().catch(() => {})
         if (!reused && !page) await closePage()
       }
-    }),
+    }, extra.signal),
 )
 
 const stepSchema = z.object({
@@ -302,7 +304,7 @@ const stepSchema = z.object({
   deltaY: z.number().optional().describe("scroll 正值向下"),
   button: z.enum(["left", "right", "middle"]).optional().describe("clickAt 默认 left"),
   index: z.number().int().nonnegative().optional().describe("tab switch/close 用 list 返回的下标"),
-  ms: z.number().int().positive().optional().describe("wait 时长或 waitFor/hover 超时"),
+  ms: z.number().int().positive().optional().describe("wait 时长或 waitFor/hover/eval 超时。eval 默认 30000，超时只停止等待"),
   maxChars: z.number().int().positive().optional().describe("observe 字符上限，默认 120000"),
   diagnostics: z.boolean().optional().describe("observe 附最近 12 条页面、控制台、网络错误"),
   incremental: z.boolean().optional().describe("observe 同页同范围差异，+ 行可操作，空表示无变化，否则回全量"),
@@ -323,8 +325,25 @@ server.tool(
       "按序执行。先 observe 取 [ref=eN]，用 aria-ref=eN 操作，再用 waitFor 或 observe 验证。看布局或画布时 screenshot，自绘控件用视口截图坐标 clickAt。"
     ),
   },
-  async ({ steps }, extra) => serialize(() => runSteps(steps, extra)),
+  async ({ steps }, extra) => serialize(() => runSteps(steps, extra), extra.signal),
 )
+
+class EvalTimeout extends Error {}
+
+// A page promise may need a click from the next call. Stop waiting without
+// reloading the page, replaying the expression or deciding on the user's behalf.
+async function evaluate(page, step, signal) {
+  const done = new AbortController()
+  const ms = step.ms ?? 30000
+  const deadline = delay(ms, undefined, { signal: AbortSignal.any([signal, done.signal]) }).then(() => {
+    throw new EvalTimeout(`eval timed out after ${ms}ms. The script may still be running or waiting for input. Use observe before continuing; do not repeat the action.`)
+  })
+  try {
+    return await Promise.race([page.evaluate(step.expr), deadline])
+  } finally {
+    done.abort()
+  }
+}
 
 async function runSteps(steps, extra) {
   const token = extra?._meta?.["redspace/webqaScope"]
@@ -338,6 +357,7 @@ async function runSteps(steps, extra) {
   let live = livePreview(extra, steps[0]?.action === "goto" ? steps[0].url : page?.url())
   try {
     for (const s of steps) {
+      extra.signal.throwIfAborted()
       let p = page
       try {
         if (s.action === "newpage" || s.action === "close") {
@@ -348,6 +368,7 @@ async function runSteps(steps, extra) {
         }
         if (!page && s.action !== "goto") throw new Error("no page open — start with goto or newpage")
         p = await getPage()
+        extra.signal.throwIfAborted()
         if (!live && s.action === "goto") live = livePreview(extra, s.url)
         live?.show(p)
         switch (s.action) {
@@ -443,7 +464,7 @@ async function runSteps(steps, extra) {
             break
           }
           case "eval":
-            results.push({ action: "eval", value: await p.evaluate(s.expr), url: safeUrl(p.url()) })
+            results.push({ action: "eval", value: await evaluate(p, s, extra.signal), url: safeUrl(p.url()) })
             break
           case "tab": {
             // 260908 Red 多标签：弹窗/新标签流用 switch 切过去再操作，list 给出全部下标
@@ -490,9 +511,12 @@ async function runSteps(steps, extra) {
         if (page !== p) invalidate(page)
         if (page) live?.show(page)
       } catch (e) {
+        extra.signal.throwIfAborted()
         // 260908 Red 单步容错：状态链一步失败后面全错位，中止并保留已成功的结果，
         // 不让一次坏 selector 把整批 observe/截图一起带走。
         results.push(await failure(p, s, e))
+        // A timed-out page script has no completion receipt for session recovery.
+        if (e instanceof EvalTimeout) return { ...shots.reply(results), isError: true }
         break
       }
     }
