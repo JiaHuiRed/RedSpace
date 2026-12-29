@@ -1,4 +1,4 @@
-import { isWindowsRoot } from "@/context/file/path"
+import { encodeFilePath, isWindowsRoot } from "@/context/file/path"
 import { projectHtmlPreviewTarget, type HtmlPreviewTarget } from "./html-preview-path"
 import { workspaceRelativePath } from "./turn-deliverables"
 import type { WorkspaceEntry } from "./workspace-sessions"
@@ -36,28 +36,66 @@ export function previewTargetFromLink(directory: string, href: string) {
   }
 }
 
-// Only convert local file URLs to the same relative links the reader already understands.
-// Markdown never selects a different root. Examples in code remain literal.
-export function workspaceFileLinks(directory: string, text: string) {
-  if (!directory || !/file:\/\/\//i.test(text)) return text
+// The reader and its preview list must agree on which lines are prose.
+function* proseLines(lines: string[]) {
   let fence: string | undefined
-  return text.split("\n").map((line) => {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!
     const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
     if (marker) {
       if (!fence) fence = marker
       else if (marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = undefined
-      return line
+      continue
     }
-    if (fence || /^(?: {4}|\t)/.test(line) || line.includes("`")) return line
-    return line.replace(/(\[[^\]\n]*\]\()file:\/\/\/(?!\/)([^()?#\r\n]{1,1500})\)/gi, (link, start, raw: string) => {
-      const windows = isWindowsRoot(directory)
-      if (windows && !/^[a-z]:\//i.test(raw)) return link
-      const target = messageFileTarget(directory, windows ? raw : "/" + raw)
-      if (target?.kind !== "file" && target?.kind !== "open") return link
-      if (!/\.(?:png|jpe?g|webp|pdf|docx?|xlsx?|pptx?)$/i.test(target.path)) return link
-      return start + target.path.split("/").map(encodeURIComponent).join("/") + ")"
-    })
-  }).join("\n")
+    if (fence || /^(?: {4}|\t| {0,3}>)/.test(line) || line.includes("`")) continue
+    yield i
+  }
+}
+
+const officeLink = /\.(?:pdf|docx?|xlsx?|pptx?)$/i
+const thumbnailImage = /\.(?:png|jpe?g|webp)$/i
+
+// Markdown-it rejects file: URLs. Keep the drive for click-only external documents,
+// but only a path relative to the current workspace can enter the thumbnail reader.
+export function workspaceFileLinks(directory: string, text: string) {
+  if (!directory || !/file:\/\/\//i.test(text)) return text
+  const windows = isWindowsRoot(directory)
+  const lines = text.split("\n")
+  for (const i of proseLines(lines)) {
+    const line = lines[i]!
+    const next = lines[i + 1]
+    // A hard line break between the caption and the URL is common in saved replies.
+    const split = next && /\]\s*$/.test(line) && /^ {0,3}\(file:\/\/\//i.test(next) && !next.includes("`")
+    const source = split ? line.trimEnd() + "\n" + next : line
+    const result = source.replace(
+      /(\[[^\]\r\n]{0,256}\])[ \t]*(?:\n {0,3})?\(file:\/\/\/(?!\/)([^()?#\r\n]{1,1500})\)/gi,
+      (link, label, raw: string) => {
+        if (windows && !/^[a-z]:\//i.test(raw)) return link
+        const target = messageFileTarget(directory, windows ? raw : "/" + raw)
+        if (target?.kind !== "file" && target?.kind !== "open" && target?.kind !== "external") return link
+        if (!officeLink.test(target.path) && !thumbnailImage.test(target.path)) return link
+        const href = encodeFilePath(target.path).replace(/^\/(?=[a-z]:\/)/i, "").replaceAll("(", "%28").replaceAll(")", "%29")
+        return label + "(" + href + ")"
+      },
+    )
+    if (split && result.includes("\n")) continue
+    lines[i] = result
+    if (split) lines[i + 1] = ""
+  }
+  return lines.join("\n")
+}
+
+// Only a standalone reference is a preview request. Bare drive links stay click-only.
+export function* replyLinks(directory: string, text: string) {
+  const lines = workspaceFileLinks(directory, text).split(/\r?\n/)
+  for (const i of proseLines(lines)) {
+    const match = /^ {0,3}(?:[-*+] +|\d+[.)] +)?(?:\*\*|__)?!?\[([^\]\r\n]{0,256})\]\(([^\s()]{1,4096})\)(?:\*\*|__)?\s*$/.exec(lines[i]!)
+    if (!match) continue
+    const href = match[2]!
+    const target = previewTargetFromLink(directory, href)
+    if (target?.kind === "file" && thumbnailImage.test(target.path))
+      yield { path: target.path, label: match[1] || target.path }
+  }
 }
 
 const systemDocument = /\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|epub|mp[34]|m4[av]|wav|ogg|flac|aac|opus|mov|avi|mkv|webm|wmv|zip|7z|rar|tar|gz)$/i
@@ -78,7 +116,12 @@ export function messageFileTarget(directory: string, href: string) {
     const parts = local.replace(/\/$/, "").split("/")
     if (parts.some((part) => !part || /[<>:"|?*\\\x00-\x1f\u202a-\u202e\u2066-\u2069]|[. ]$/.test(part))) return
     const path = workspaceRelativePath(file, directory)
-    if (!path) return
+    if (!path) {
+      const absolute = windows ? /^[a-z]:\//i.test(file) : /^\/(?!\/)/.test(file)
+      if (absolute && !location && fragment === undefined && officeLink.test(file))
+        return { kind: "external" as const, path: windows ? file.replaceAll("/", "\\") : file }
+      return
+    }
     const preview = deliverablePreviewTarget(directory, path)
     if (preview?.kind === "file") return { ...preview, line }
     if (preview) return preview

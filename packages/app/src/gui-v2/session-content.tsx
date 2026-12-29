@@ -239,7 +239,7 @@ function MarkdownText(props: { text: string; cacheKey: string; streaming: boolea
       if (file.kind === "file" && inspector?.file) return inspector.file(directory, file.path, file.line)
       if (file.kind === "html" && inspector) return inspector.html(directory, file.target)
       if (file.kind === "file" || file.kind === "html") return setPreview("unavailable", href)
-      const path = deliverableAbsolutePath(directory, file.path)
+      const path = file.kind === "external" ? file.path : deliverableAbsolutePath(directory, file.path)
       const open = file.kind === "reveal" ? inspector?.revealPath : inspector?.openPath
       if (!open) return setPreview("launchError", `${text("desktop")} ${path}`)
       const launch = async () => {

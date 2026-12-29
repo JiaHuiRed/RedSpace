@@ -1,28 +1,16 @@
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { createSignal, For, onCleanup, Show } from "solid-js"
-import { previewTargetFromLink, workspaceFileLinks } from "./deliverable-preview-target"
+import { replyLinks } from "./deliverable-preview-target"
+import { isWindowsRoot } from "@/context/file/path"
 import { t } from "./strings"
 
 export type VisualDelivery = { path: string; label: string }
 
-// Only explicit, standalone Markdown image references in the final reply.
-// Do not fetch URLs, quoted examples, fenced code, or every image edited by a tool.
 export function visualDeliveries(directory: string, text: string): VisualDelivery[] {
   const found = new Map<string, VisualDelivery>()
-  let fence: string | undefined
-  for (const line of workspaceFileLinks(directory, text).split(/\r?\n/)) {
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
-    if (marker) {
-      if (!fence) fence = marker
-      else if (marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = undefined
-      continue
-    }
-    if (fence) continue
-    const match = /^ {0,3}!\[([^\]\r\n]{1,80})\]\(([^\s()]{1,1000})\)\s*$/.exec(line)
-    if (!match) continue
-    const target = previewTargetFromLink(directory, match[2]!)
-    if (target?.kind !== "file" || !/\.(png|jpe?g|webp)$/i.test(target.path)) continue
-    if (!found.has(target.path)) found.set(target.path, { path: target.path, label: match[1]! })
+  for (const link of replyLinks(directory, text)) {
+    const key = isWindowsRoot(directory) ? link.path.toLowerCase() : link.path
+    if (!found.has(key)) found.set(key, link)
     if (found.size >= 4) break
   }
   return [...found.values()]

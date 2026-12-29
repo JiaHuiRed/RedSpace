@@ -2971,7 +2971,8 @@ export function SessionReader(props: SessionReaderProps) {
                         })
                         const images = createMemo(() => {
                           if (!ending() || !inspector?.file) return []
-                          const text = (feedParts().get(row.info.id) ?? []).flatMap((part) => part.type === "text" ? [part.text] : [])
+                          const text = (feedParts().get(row.info.id) ?? []).flatMap((part) =>
+                            part.type === "text" && !part.synthetic && !part.ignored ? [part.text] : [])
                           return visualDeliveries(props.directory, text.join("\n"))
                         })
                         const checks = createMemo(() => {
