@@ -74,6 +74,25 @@
   padding-inline: 10px 13px;
   font-weight: 550;
 }
+.side-dock-people {
+  display: flex;
+  min-width: 0;
+  gap: 3px;
+}
+.side-dock-people:has(> :nth-child(3)) {
+  flex-wrap: wrap;
+  max-height: 102px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.side-dock-people button { max-width: 100%; }
+.side-dock-choose {
+  margin: auto;
+  color: var(--v2-text-text-muted);
+}
+.side-dock-bar :is([data-action="dock-temporary"], [data-action="dock-split"], [data-action="dock-close"]) {
+  flex: none;
+}
 .side-dock-tabs [aria-pressed="true"] {
   color: var(--dock-rose);
   background: light-dark(#fff9f9, #ff948627);
@@ -172,6 +191,7 @@
   .side-dock-bar { padding: 8px 6px 6px; gap: 2px; }
   .side-dock-bar button { gap: 4px; padding-inline: 7px; }
   .side-dock-bar [data-action="dock-split"] span { display: none; }
+  .side-dock-people:has(> :nth-child(2)) button { padding-inline: 4px; }
 }
 .side-dock-notice {
   position: fixed;

@@ -722,7 +722,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     if (folderHandle() && !draftDirectory()) return
     return items().find((item) => item.id === route().ownerID)
   })
-  const dock = createSideDock(() => mode() === "code" ? dailyOwner()?.title : undefined, preserveReader, () => {
+  const hasDock = () => mode() === "code" && companions().length > 0
+  const dock = createSideDock(() => mode() === "code" ? dailyOwner() : undefined, preserveReader, () => {
     if (mode() !== "code") return
     const project = codeHome() ? homeSelection()?.project ?? owner() : owner()
     if (!project) return
@@ -1288,16 +1289,16 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             onUnauthorized={() => setList({ status: "unauthorized" })}
           />}</Show>
           <div class="gui-v2-header-end">
-            <Show when={mode() === "code" && dailyOwner()} keyed>
-              {(person) => (
-                <button class="gui-v2-button daily-toggle" data-action="daily-toggle" type="button"
-                  aria-label={guiV2Locale === "zh" ? "侧聊" : "Side chat"} aria-pressed={dock.state.open} aria-controls="daily-dock"
-                  onClick={() => dock.state.open ? dock.close() : dock.show("daily")}>
-                  <CompanionAvatar client={client()} companionID={person.id} soulID={person.detail} name={person.title} />
-                  <span>{guiV2Locale === "zh" ? "侧聊" : "Side chat"}</span>
-                  <SideBadge store={dock.store()} />
-                </button>
-              )}
+            <Show when={hasDock()}>
+              <button class="gui-v2-button daily-toggle" data-action="daily-toggle" type="button"
+                aria-label={guiV2Locale === "zh" ? "侧聊" : "Side chat"} aria-pressed={dock.state.open} aria-controls="daily-dock"
+                onClick={() => dock.state.open ? dock.close() : dock.show("daily")}>
+                <Show when={dailyOwner()} keyed fallback={<Icon name="speech-bubble" size="small" />}>
+                  {(person) => <CompanionAvatar client={client()} companionID={person.id} soulID={person.detail} name={person.title} />}
+                </Show>
+                <span>{guiV2Locale === "zh" ? "侧聊" : "Side chat"}</span>
+                <SideBadge store={dock.store()} />
+              </button>
             </Show>
             <Show when={import.meta.env.DEV}>
               <Suspense fallback={null}>
@@ -1427,18 +1428,20 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         <div class="gui-v2-panes">
         <WorkspaceSplit
           dailyDock={
-            <Show when={dock.state.open && mode() === "code" && client() && dailyOwner()} keyed>
-              {(person) => (
-                <SideDockPanel dock={dock} portrait={
-                  <CompanionAvatar client={client()} companionID={person.id} soulID={person.detail} name={person.title} />
-                }>
-                  <DailyConversation compact client={client()!} owner={person} serverKey={props.serverKey}
-                    onExpand={(id) => {
-                      setHome("companionID", person.id)
-                      setSegment({ companion: person, id })
-                    }}
-                    serverUrl={props.serverUrl} eventSource={eventSource()} writeAttachment={props.writeAttachment}
-                    onUnauthorized={() => setList({ status: "unauthorized" })} />
+            <Show when={dock.state.open && hasDock() && client()} keyed>
+              {(api) => (
+                <SideDockPanel dock={dock} client={api} companions={companions()} onSelect={(id) => setHome("companionID", id)}>
+                  <Show when={dailyOwner()} keyed>
+                    {(person) => (
+                      <DailyConversation compact client={api} owner={person} serverKey={props.serverKey}
+                        onExpand={(id) => {
+                          setHome("companionID", person.id)
+                          setSegment({ companion: person, id })
+                        }}
+                        serverUrl={props.serverUrl} eventSource={eventSource()} writeAttachment={props.writeAttachment}
+                        onUnauthorized={() => setList({ status: "unauthorized" })} />
+                    )}
+                  </Show>
                 </SideDockPanel>
               )}
             </Show>

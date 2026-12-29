@@ -1,7 +1,10 @@
 import { workspaceFocus, type WorkspaceFocus } from "@redcode-ai/core/util/workspace-focus"
+import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
-import { createContext, createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack, type JSX } from "solid-js"
+import { createContext, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
+import { CompanionAvatar } from "./companion-actions"
+import type { WorkspaceEntry } from "./workspace-sessions"
 import { SIDE_TEXT_LIMIT, type SideChat } from "./side-chat-store"
 import { sideChatT as t } from "./side-chat.strings"
 import { guiV2Locale } from "./strings"
@@ -18,7 +21,7 @@ type Workspace = Editor & {
 
 // The shell owns the layout. Each reader keeps its own draft, threads and requests.
 export function createSideDock(
-  name: () => string | undefined,
+  recipient: () => WorkspaceEntry | undefined,
   preserve: (change: () => void) => void,
   selection: () => WorkspaceFocus | undefined,
 ) {
@@ -27,7 +30,11 @@ export function createSideDock(
   const [state, set] = createStore({
     open: false, split: false, active: "daily" as Pane, wide: false, narrow: false, notice: "",
   })
-  const temporary = () => workspace()?.temporary
+  const name = () => recipient()?.title
+  // A new quote recipient re-registers the workspace editor, not the discussion.
+  const temporary = createMemo(() => workspace()?.temporary, undefined, {
+    equals: (a, b) => a?.store === b?.store,
+  })
   const store = () => temporary()?.store
   let pending: { text: string; file?: File; directory?: string }[] = []
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -87,10 +94,17 @@ export function createSideDock(
     return false
   }
 
-  const toDaily = (directory?: string): QuoteTarget => ({
+  // Bind the recipient before an async quote or the first reader load.
+  const changed = zh ? "日常伙伴已切换，未投递" : "Daily recipient changed"
+  const toDaily = (directory = recipient()?.directory): QuoteTarget => ({
     label: zh ? `引用给${name()}` : `Quote to ${name()}`,
     insert(text, file) {
-      if (name()) show("daily")
+      const target = recipient()
+      if (target && directory !== target.directory) {
+        notice(changed)
+        return false
+      }
+      if (target) show("daily")
       const editor = daily()
       if (editor && (!directory || editor.directory === directory)) return insert(editor, text, file)
       // The first quote may open the dock before today's conversation has loaded.
@@ -112,7 +126,7 @@ export function createSideDock(
   }
 
   return {
-    state, name, workspace, temporary, store, show, close, toggleSplit, toDaily, toWorkspace, notice,
+    state, name, recipient, workspace, temporary, store, show, close, toggleSplit, toDaily, toWorkspace, notice,
     focus() {
       const target = selection()
       if (!target) return
@@ -136,7 +150,7 @@ export function createSideDock(
       setDaily(editor)
       untrack(() => {
         for (const item of pending) {
-          if (item.directory && item.directory !== editor.directory) notice(zh ? "日常伙伴已切换，未投递" : "Daily recipient changed")
+          if (item.directory && item.directory !== editor.directory) notice(changed)
           else insert(editor, item.text, item.file)
         }
         pending = []
@@ -158,13 +172,22 @@ export function SideBadge(props: { store?: SideChat }) {
   )
 }
 
-export function SideDockPanel(props: { dock: ReturnType<typeof createSideDock>; portrait: JSX.Element; children: JSX.Element }) {
+export function SideDockPanel(props: {
+  dock: ReturnType<typeof createSideDock>
+  client: OpencodeClient
+  companions: readonly WorkspaceEntry[]
+  onSelect: (id: string) => void
+  children: JSX.Element
+}) {
   const { dock } = props
   const { state } = dock
   let root!: HTMLElement
   onMount(() => {
     const parent = root.parentElement!
     dock.resize(parent.clientWidth)
+    if (props.companions.length > 2) {
+      root.querySelector('[data-dock-companion-id][aria-pressed="true"]')?.scrollIntoView({ block: "nearest" })
+    }
     if (typeof ResizeObserver === "undefined") return
     const observer = new ResizeObserver(([entry]) => dock.resize(entry.contentRect.width))
     observer.observe(parent)
@@ -186,10 +209,20 @@ export function SideDockPanel(props: { dock: ReturnType<typeof createSideDock>; 
       <div class="side-dock-frame">
         <header class="side-dock-bar">
           <div class="side-dock-tabs" role="group" aria-label={t("title")}>
-            <button type="button" data-action="dock-daily" aria-pressed={state.active === "daily"}
-              aria-controls="dock-daily" onClick={() => select("daily")}>
-              {props.portrait}<span>{dock.name()}</span>
-            </button>
+            <div class="side-dock-people">
+              <For each={props.companions}>{(person) => (
+                <button type="button" data-action="dock-daily" data-dock-companion-id={person.id}
+                  aria-pressed={(state.split || state.active === "daily") && person.id === dock.recipient()?.id}
+                  aria-controls="dock-daily" data-v2-tooltip={`${person.title} · ${person.id}`}
+                  onClick={() => {
+                    props.onSelect(person.id)
+                    select("daily")
+                  }}>
+                  <CompanionAvatar client={props.client} companionID={person.id} soulID={person.detail} name={person.title} />
+                  <span>{person.title}</span>
+                </button>
+              )}</For>
+            </div>
             <button type="button" data-action="dock-temporary" aria-pressed={state.active === "temporary"}
               aria-controls="dock-temporary" aria-disabled={!dock.store()}
               data-v2-tooltip={!dock.store() ? (zh ? "在工作区会话中开启临时讨论" : "Open a workspace session first") : undefined}
@@ -221,6 +254,9 @@ export function SideDockPanel(props: { dock: ReturnType<typeof createSideDock>; 
         <div id="dock-daily" class="side-dock-body" hidden={!state.split && state.active !== "daily"}
           onFocusIn={() => dock.activate("daily")} onPointerDown={() => dock.activate("daily")}>
           <Show when={visited()}>{props.children}</Show>
+          <Show when={!dock.recipient()}>
+            <p class="side-dock-choose">{zh ? "请选择日常伙伴" : "Choose a daily companion"}</p>
+          </Show>
         </div>
         <div id="dock-temporary" class="side-dock-body" hidden={!state.split && state.active !== "temporary"}
           onFocusIn={() => dock.activate("temporary")} onPointerDown={() => dock.activate("temporary")}>

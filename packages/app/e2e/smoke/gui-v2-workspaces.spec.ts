@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Route } from "@playwright/test"
 import { captureVisual } from "../utils/capture-visual"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
@@ -101,6 +101,87 @@ test("daily chat, workspace drafts and companion management share the same home"
   await page.keyboard.press("Escape")
   await expect(project).toBeFocused()
   expect(errors).toEqual([])
+})
+
+test("side chat switches companions without losing drafts or temporary discussion", async ({ page }, info) => {
+  const companions = [
+    { id: "summer", name: "小满", directory: "C:/RedCode/companions/summer" },
+    { id: "qiuqiu", name: "秋秋", directory: "C:/RedCode/companions/qiuqiu" },
+  ]
+  await page.setViewportSize({ width: 1680, height: 900 })
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+  await page.addInitScript(() => {
+    localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
+    localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({
+      chatBackground: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500"><rect width="800" height="500" fill="#353056"/></svg>'),
+    }))
+  })
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route((url) => url.pathname === "/project", (route) => route.fulfill({ json: [fixture.project, projects[0]] }))
+  await page.route((url) => url.pathname === "/companion", (route) => route.fulfill({ json: companions }))
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  const toggle = page.locator('[data-action="daily-toggle"]')
+  await toggle.click()
+  const side = page.locator("#daily-dock")
+  const draft = side.locator("textarea[data-slot=draft]")
+  const summer = side.locator('[data-dock-companion-id="summer"]')
+  const qiuqiu = side.locator('[data-dock-companion-id="qiuqiu"]')
+  await draft.fill("给秋秋")
+  await expect(summer).toBeVisible()
+  await expect(qiuqiu).toHaveAttribute("aria-pressed", "true")
+  await side.locator('[data-action="dock-split"]').click()
+  const temporary = side.locator('[data-slot="side-chat-input"]')
+  await temporary.fill("讨论草稿")
+  await summer.click()
+  await expect(draft).toHaveValue("")
+  await draft.fill("给小满")
+  await expect(temporary).toHaveValue("讨论草稿")
+  await expect(side).toHaveAttribute("data-split", "true")
+  await captureVisual(page, info, "split.png")
+  await qiuqiu.click()
+  await expect(draft).toHaveValue("给秋秋")
+  await page.setViewportSize({ width: 390, height: 740 })
+  await expect(side).not.toHaveAttribute("data-split", "true")
+  await summer.click()
+  await expect(draft).toHaveValue("给小满")
+  await captureVisual(page, info, "narrow.png")
+  await side.locator('[data-action="dock-close"]').click()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.locator('[data-action="toggle-sidebar"]').click()
+  await page.locator('[data-rail-owner="project_0"]').click()
+  await expect(page).toHaveURL(/#code\/project_0$/)
+  await toggle.click()
+  await expect(summer).toHaveAttribute("aria-pressed", "true")
+  await expect(draft).toHaveValue("给小满")
+  await side.locator('a[href="#home"]').click()
+  await expect(page.locator("main .workbench-home textarea[data-slot=draft]")).toHaveValue("给小满")
+})
+
+test("side chat offers a choice before opening a conversation without a default companion", async ({ page }, info) => {
+  const companions = Array.from({ length: 18 }, (_, index) => ({
+    id: `friend-${index}`, name: `My daily companion ${index}`, directory: `D:/friends/${index}`,
+  }))
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route((url) => url.pathname === "/companion", (route) => route.fulfill({ json: companions }))
+  await page.goto("/v2.html#code")
+  await page.locator('[data-action="daily-toggle"]').click()
+  const side = page.locator("#daily-dock")
+  await expect(side.locator("[data-dock-companion-id]")).toHaveCount(companions.length)
+  await expect(side.locator(".daily-conversation")).toHaveCount(0)
+  await expect(page.locator("main .workbench-home")).toBeVisible()
+  await captureVisual(page, info, "choose.png")
+  const pending = Promise.withResolvers<Route>()
+  await page.route((url) => url.pathname === "/experimental/session" && url.searchParams.get("companionID") === "friend-0",
+    (route) => pending.resolve(route))
+  await side.locator('[data-dock-companion-id="friend-0"]').click()
+  const late = await pending.promise
+  await side.locator('[data-dock-companion-id="friend-17"]').click()
+  await expect(side.locator(".daily-conversation")).toHaveAttribute("aria-label", companions[17]!.name)
+  await late.fulfill({ json: [] })
+  await side.locator('[data-action="dock-close"]').click()
+  await page.locator('[data-action="daily-toggle"]').click()
+  await expect(side.locator('[data-dock-companion-id="friend-17"]')).toBeInViewport()
+  await expect(side.locator(".daily-conversation")).toHaveAttribute("aria-label", companions[17]!.name)
 })
 
 test("today's chat stays available beside the project and when returning home", async ({ page }, info) => {
