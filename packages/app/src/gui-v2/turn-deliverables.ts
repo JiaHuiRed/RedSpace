@@ -84,7 +84,7 @@ export function collectTurnDeliverables(input: {
     for (const part of input.parts(message.id)) {
       if (part.type !== "tool" || part.state.status !== "completed") continue
       const { metadata, input: args } = part.state
-      if (part.tool === "bash" && metadata.exit === 0 && Array.isArray(metadata.deliveries)) {
+      if (((part.tool === "bash" && metadata.exit === 0) || part.tool === "office") && Array.isArray(metadata.deliveries)) {
         for (const output of metadata.deliveries) {
           if (typeof output?.path !== "string" || !/^(?:[a-z]:[\\/]|\/(?!\/))/i.test(output.path) ||
             !/\.(pptx|docx|xlsx|pdf|csv|md|txt|png|jpe?g|webp)$/i.test(output.path) ||

@@ -12,6 +12,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { markMobileRead, readMobileSnippet, type MobileReadIntent } from "@/permission/mobile-read"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import { Instruction } from "../session/instruction"
+import { OfficeFile } from "./office-file"
 import { onRead } from "@/session/partner-guard"
 import { isPdfAttachment, sniffAttachmentMime } from "@/util/media"
 import { PDF_SOURCE_BYTES, pdfRange, pdfUpload, readPdf } from "@/util/pdf"
@@ -431,7 +432,7 @@ export const ReadTool = Tool.define(
       const source = filepath
       // A prompt expansion may use a no-op permission callback. Only a normal tool call can decode media.
       const recording = !ctx.extra?.bypassCwdCheck && !!mediaReferenceKind(source) && supportsMediaClips(ctx.extra?.model)
-      const physical = recording || !!range || /\.pdf$/i.test(source)
+      const physical = recording || !!range || /\.pdf$/i.test(source) || OfficeFile.extensions.test(source)
       if (ctx.codexVideo && !recording) return yield* Effect.fail(new Error("Codex video requires OpenAI GPT-6.3 Astra."))
       if (recording && /^[\\/]{2}/.test(source)) return yield* Effect.fail(new Error("Media requires a local file."))
       if (process.platform === "win32") {
@@ -628,6 +629,17 @@ export const ReadTool = Tool.define(
             },
           ],
         }
+      }
+
+      if (OfficeFile.extensions.test(filepath) && !ctx.extra?.bypassCwdCheck) {
+        if (Number(stat.size) > 64 * 1024 * 1024) return yield* Effect.fail(new Error("Office file exceeds 64 MiB"))
+        const bytes = yield* fs.readFile(filepath)
+        const doc = yield* Effect.try({
+          try: () => OfficeFile.open(bytes, filepath).inspect({ offset: params.offset || 1, limit: Math.min(params.limit || 50, 100) }),
+          catch: (cause) => new Error("Could not read Office document: " + String(cause)),
+        })
+        const output = JSON.stringify(doc)
+        return { title, output, metadata: { preview: output.slice(0, 2048), truncated: !!doc.next, loaded: [] as string[] } }
       }
 
       if (isBinaryFile(filepath, sample)) {
