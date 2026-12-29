@@ -6,6 +6,7 @@ test("context card uses loaded turns, clears the transcript, and preserves confi
   await page.setViewportSize({width:2560,height:900})
   await page.emulateMedia({colorScheme:"light",reducedMotion:"reduce"})
   await page.addInitScript(()=>localStorage.setItem("RedCode.global.dat:language",JSON.stringify({locale:"zh"})))
+  await page.addInitScript(() => localStorage.setItem("settings.v3", JSON.stringify({ appearance: { detailedUsage: true } })))
   const [user, assistant] = fixture.messages[fixture.sourceID]!.slice(-2)
   const contexts = [258000, 291000, 330000, 393000, 219000, 275000, 350000]
   const rows = contexts.flatMap((n,i)=>{
@@ -30,9 +31,11 @@ test("context card uses loaded turns, clears the transcript, and preserves confi
   await expect(ring).toHaveAttribute("data-limit","1000000")
   await expect(ring.locator("[data-slot=reader-context-value]")).toHaveText("350k")
   await expect(ring.locator(".reader-context-limit")).toHaveText("/ 1M")
-  const vitals = page.locator("main [data-slot=context-vitals]")
-  await expect(vitals).toBeVisible()
-  await expect(vitals.locator(".reader-context-vital")).toHaveText(["首正文 2.4s", "生成（估） 108 tok/s"])
+  await expect(page.locator("main [data-slot=context-vitals]")).toHaveCount(0)
+  const summary = page.locator("main [data-slot=turn-usage] summary").last()
+  await expect(summary).toContainText("缓存命中: 99% · 整步速度: 59.7 tok/s")
+  if (process.env.WEATHER_CARD_CAPTURE)
+    await page.screenshot({ path: `${process.env.WEATHER_CARD_CAPTURE}.step.png`, animations: "disabled" })
   await input.fill("先看看预览，确认后再提交。")
   let extraHistory = 0
   page.on("request", (request) => {
@@ -50,7 +53,6 @@ test("context card uses loaded turns, clears the transcript, and preserves confi
   await expect(popup.locator("[data-slot=context-step-rate]")).toHaveText("59.7 tok/s")
   for (const width of [2560, 1920, 390]) {
     await page.setViewportSize({width,height:900})
-    if (width === 390) await expect(vitals).toBeHidden()
     await expect.poll(async () => {
       const card = (await popup.boundingBox())!
       const button = (await ring.boundingBox())!
@@ -110,6 +112,11 @@ test("context card uses loaded turns, clears the transcript, and preserves confi
   await page.emulateMedia({colorScheme:"dark",reducedMotion:"reduce"})
   await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "dark")
   await expect(popup.locator(".reader-weather-bar span")).toHaveText(contexts.map(n=>n/1000+"k"))
+  if (process.env.WEATHER_CARD_CAPTURE) {
+    await page.keyboard.press("Escape")
+    await page.setViewportSize({ width: 390, height: 900 })
+    await page.screenshot({ path: `${process.env.WEATHER_CARD_CAPTURE}.narrow.png`, animations: "disabled" })
+  }
 })
 
 test("legacy timing shows first event and full-step rate only", async ({ page }) => {
@@ -130,7 +137,9 @@ test("legacy timing shows first event and full-step rate only", async ({ page })
     pageMessages: (id, limit, before) => id === fixture.sourceID ? { items } : pageMessages(id, limit, before),
   })
   await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
-  await expect(page.locator("main .reader-context-vital")).toHaveText(["First event 500ms", "Step rate 50 tok/s"])
+  const usage = page.locator("main [data-slot=turn-usage]").last()
+  await usage.locator("summary").click()
+  await expect(usage.locator("[data-slot=turn-step-rate]")).toHaveText("Step rate: 50 tok/s")
   await page.locator('main [data-action="open-context-usage"]').click()
   const popup = page.locator("main .reader-context-popover")
   await expect(popup.locator("[data-slot=context-generation-rate]")).toHaveText("N/A")

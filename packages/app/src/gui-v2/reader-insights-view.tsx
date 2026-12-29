@@ -282,12 +282,6 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
   // Search may temporarily replace the visible feed with older rows; those are not the current window.
   const context = createMemo<ReaderContextView>((previous) => props.feed?.newer ? previous : readerContextView(rows(), providers()), readerContextView([], undefined))
   const speed = () => context().speed
-  const latency = createMemo(() => {
-    const step = speed()
-    if (step?.firstTextMs !== undefined) return { label: "context.firstText", ms: step.firstTextMs } as const
-    if (step?.firstOutputMs !== undefined) return { label: "context.firstOutput", ms: step.firstOutputMs } as const
-    if (step?.firstEventMs !== undefined) return { label: "context.firstEvent", ms: step.firstEventMs } as const
-  })
   const trend = createMemo(() => !open() || props.feed?.newer ? [] : readerContextSamples(rows()))
   const trendMax = () => Math.max(1, ...trend().map((sample) => sample.tokens))
   const hasCompaction = () => trend().some((sample) => sample.compacted)
@@ -379,21 +373,6 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
           {(text) => <span class="reader-context-limit">/ {text()}</span>}
         </Show>
       </button>
-      <Show when={speed()}>
-        {(step) => (
-          <span class="reader-context-vitals" data-slot="context-vitals">
-            <Show when={latency()}>
-              {(first) => <span class="reader-context-vital">
-                {readerText(first().label)} <b>{formatMs(first().ms)}</b>
-              </span>}
-            </Show>
-            <span class="reader-context-vital">
-              {readerText(step().generationRate === undefined ? "context.stepRate" : "context.generationRate")}{" "}
-              <b>{step().generationRate ?? step().stepRate} tok/s</b>
-            </span>
-          </span>
-        )}
-      </Show>
       <Show when={open()}>
         <div
           ref={setPanel}

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { stepSpeed } from "@redcode-ai/core/util/step-speed"
+import { requestGenerationRate, stepSpeed } from "@redcode-ai/core/util/step-speed"
 
 const tokens = { output: 60, reasoning: 40 }
 const time = { created: 1000, firstChunk: 1100, firstOutput: 1250, firstText: 1500, generationMs: 500, toolMs: 1200, completed: 3000 }
@@ -12,6 +12,21 @@ test("model throughput is independent of tool and cleanup latency", () => {
   const later = stepSpeed({ tokens, time: { ...time, completed: 11000, toolMs: 9200 } })
   expect(later?.generationRate).toBe(200)
   expect(later?.stepRate).toBe(10)
+})
+
+test("a burst of buffered tool arguments is not a measurable generation rate", () => {
+  const speed = stepSpeed({
+    tokens: { output: 186, reasoning: 0 },
+    time: { created: 0, completed: 37563, firstOutput: 35348, generationMs: 6, toolMs: 520 },
+  })
+  expect(speed?.stepRate).toBe(5)
+  expect(speed?.generationMs).toBe(6)
+  expect(speed?.generationRate).toBeUndefined()
+  const rate = (generationMs: number) =>
+    requestGenerationRate({ outcome: "completed", output: 100, diagnostics: { generationMs } })
+  expect(rate(6)).toBeUndefined()
+  expect(rate(499)).toBeUndefined()
+  expect(rate(500)).toBe(200)
 })
 
 test("legacy protocol events are neither output nor visible text", () => {

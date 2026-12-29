@@ -1,8 +1,10 @@
 import { cacheBuckets, cacheHitPercent } from "@redcode-ai/core/util/cache-rate"
+import { stepSpeed } from "@redcode-ai/core/util/step-speed"
 import type { Message, OpencodeClient } from "@redcode-ai/sdk/v2/client"
-import { Show } from "solid-js"
+import { Show, createMemo } from "solid-js"
 import { modelWithEffort } from "@/utils/model-picker"
 import { createModelLabels } from "./model-catalog"
+import { readerText } from "./reader-insights.strings"
 import { guiV2Locale, t } from "./strings"
 
 const numbers = new Intl.NumberFormat(guiV2Locale)
@@ -22,12 +24,19 @@ export function TurnUsage(props: { message: Message; client: OpencodeClient; dir
         const model = () => modelWithEffort(labels()?.model || message().modelID, message().variant)
         const buckets = () => cacheBuckets(message().tokens)
         const rate = () => cacheHitPercent(buckets(), 2)
+        const speed = createMemo(() => stepSpeed(message())?.stepRate)
+        const throughput = () => (
+          <Show when={speed() !== undefined}>
+            <span data-slot="turn-step-rate">{!props.compact && " · "}{readerText("context.stepRate")}: {speed()} tok/s</span>
+          </Show>
+        )
         return (
           <details class="session-reader-usage" data-slot="turn-usage">
             <summary>
               <Show when={!props.compact} fallback={t("compose.details")}>
                 {model()}
-                <Show when={rate() !== undefined}> · {t("reader.cache")}: {rate()}%</Show>
+                <Show when={rate() !== undefined}><span> · {t("reader.cache")}: {rate()}%</span></Show>
+                {throughput()}
               </Show>
             </summary>
             <div>
@@ -35,6 +44,7 @@ export function TurnUsage(props: { message: Message; client: OpencodeClient; dir
                 <span data-slot="message-elapsed">{props.elapsed}</span>
                 <span>{model()}</span>
                 <Show when={rate() !== undefined}><span>{t("reader.cache")} {rate()}%</span></Show>
+                {throughput()}
               </Show>
               <span>
                 {message().providerID} / {message().modelID}

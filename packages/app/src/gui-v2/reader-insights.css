@@ -77,36 +77,6 @@
   white-space: nowrap;
 }
 
-/* 读数叠放在用量环旁，不增加工具栏高度；窄屏让位给发送键。 */
-.reader-context-vitals {
-  display: inline-flex;
-  flex-direction: column;
-  justify-content: center;
-  margin-inline: 6px;
-  line-height: 16px;
-  color: var(--v2-text-text-faint);
-  font-size: var(--v2-type-meta);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.reader-context-vital {
-  display: flex;
-  justify-content: space-between;
-  gap: 5px;
-}
-
-.reader-context-vitals b {
-  color: var(--v2-text-text-muted);
-  font-weight: 600;
-}
-
-@media (max-width: 720px) {
-  .reader-context-vitals {
-    display: none;
-  }
-}
-
 .reader-context-popover {
   position: absolute;
   z-index: 7;

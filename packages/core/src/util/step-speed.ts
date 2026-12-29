@@ -30,6 +30,12 @@ function tokenRate(tokens: number, ms: number | undefined) {
   return Math.round((tokens / ms) * 10_000) / 10
 }
 
+// A buffered response can arrive as many deltas in a few milliseconds. Keep
+// the observed interval for diagnostics, but don't extrapolate a burst to TPS.
+function generationRate(tokens: number, ms: number | undefined) {
+  if (ms !== undefined && ms >= 500) return tokenRate(tokens, ms)
+}
+
 // A flight row already includes reasoning in output. Do not mix attempts.
 export function requestGenerationRate(row: {
   outcome: string
@@ -37,7 +43,7 @@ export function requestGenerationRate(row: {
   diagnostics?: { generationMs?: number }
 }) {
   if (row.outcome !== "completed" || row.output === undefined) return
-  return tokenRate(row.output, row.diagnostics?.generationMs)
+  return generationRate(row.output, row.diagnostics?.generationMs)
 }
 
 export function latestStepSpeed(messages: ReadonlyArray<({ role: "assistant" } & Step) | { role: "user" }>) {
@@ -69,7 +75,7 @@ export function stepSpeed(message: Step): StepSpeed | undefined {
     firstOutputMs,
     firstTextMs: elapsed(time.firstText),
     generationMs,
-    generationRate: tokenRate(generated, generationMs),
+    generationRate: generationRate(generated, generationMs),
     toolMs: time.toolMs !== undefined && time.toolMs >= 0 && time.toolMs <= stepMs ? time.toolMs : undefined,
     stepMs,
     stepRate,

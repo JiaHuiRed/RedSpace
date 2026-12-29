@@ -28,8 +28,8 @@ test("the toolbar stays above the composer when resizing and opening a task", as
       model: { providerID: "deep", modelID: "terra" }, modelFallback: "quota_exhausted" },
     { id: "job_complete", type: "task", title: "读取界面结构", status: "completed", startedAt: 1, completedAt: 2, parentSessionID: sessionID },
   ] }))
-  await page.goto("/v2.html")
-  await expect(page.locator(".workbench-home-context [data-action='choose-soul']")).toBeVisible()
+  await page.goto(`/v2.html#code/${fixture.project.id}`)
+  await expect(page.locator(".workbench-home-context")).toBeVisible()
   await page.goto(`/v2.html#code/${fixture.project.id}/${sessionID}`)
   const main = page.locator("main")
   const editor = main.locator('textarea[data-slot="draft"]').first()
@@ -77,6 +77,7 @@ test("the toolbar stays above the composer when resizing and opening a task", as
       expect([box.width, box.height]).toEqual([36, 36])
       expect(box.y).toBeCloseTo(first.y, 0)
       expect(box.x).toBeGreaterThanOrEqual(right)
+      expect(box.x - right).toBeLessThan(12)
       right = box.x + box.width
     }
     expect(right).toBeLessThanOrEqual(position.x + position.width)

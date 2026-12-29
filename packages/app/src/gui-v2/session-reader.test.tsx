@@ -2010,7 +2010,8 @@ test("cache detail uses this step's read, miss and write counts; absent usage is
     modelID: "m",
     providerID: "p",
     variant: "high",
-    tokens: { input: 200, cache: { read: 800, miss: 200, write: 100 } },
+    time: { created: 1000, completed: 38563, firstOutput: 36348, generationMs: 6 },
+    tokens: { input: 200, output: 186, reasoning: 0, cache: { read: 800, miss: 200, write: 100 } },
   })
   const unknown = row("msg_missing_usage", "assistant", "no metrics")
   Object.assign(unknown.info, { modelID: "m", providerID: "p", tokens: { input: 0, cache: { read: 0, write: 0 } } })
@@ -2028,6 +2029,8 @@ test("cache detail uses this step's read, miss and write counts; absent usage is
     const [first, second, third, fourth] = view.root.querySelectorAll('[data-slot="turn-usage"]')
     expect(first?.textContent).toContain("72.73%")
     expect(first?.textContent).toContain("high")
+    expect(first?.querySelector("summary")?.textContent).toContain("72.73% · Step rate: 5 tok/s")
+    expect(second?.textContent).not.toContain("tok/s")
     expect(second?.textContent).not.toContain("0%")
     expect(third?.textContent).toContain("missing or incomplete")
     expect(fourth?.textContent).toContain("0%")

@@ -210,9 +210,8 @@ test("context usage separates provider output, visible text and full step, then 
     await waitFor(() => trigger.getAttribute("data-limit") === "200000", "provider limit")
     expect(trigger.getAttribute("data-window")).toBe("100000")
     expect(trigger.getAttribute("data-usage")).toBe("50")
-    const vitals = view.root.querySelector('[data-slot="context-vitals"]')!
-    expect(vitals.textContent).toContain("First text 900ms")
-    expect(vitals.textContent).toContain("Gen. (est.) 100 tok/s")
+    expect(view.root.querySelector('[data-slot="context-vitals"]')).toBeNull()
+    expect(view.root.textContent).not.toContain("tok/s")
 
     trigger.click()
     const windowValue = view.root.querySelector('[data-slot="context-window-value"]')!
@@ -252,25 +251,22 @@ test("context usage separates provider output, visible text and full step, then 
   }
 })
 
-test("context vitals label output and event fallbacks, never showing step rate as generation", () => {
+test("the context card never borrows missing timings from another step", () => {
   const [rows, setRows] = createSignal([assistant({ id: "a1", parentID: "u", firstOutput: 3_700, toolMs: 0 })])
   const view = mount(() => (
     <ReaderContextUsage client={client()} directory={directory} sessionID={sessionID} rows={rows()} session={session()} />
   ))
   try {
-    const vitals = () => view.root.querySelector('[data-slot="context-vitals"]')?.textContent
-    expect(vitals()).toContain("First output 700ms")
     view.root.querySelector<HTMLButtonElement>('[data-slot="reader-context-trigger"]')!.click()
+    expect(view.root.querySelector('[data-slot="context-first-output"]')?.textContent).toBe("700ms")
     expect(view.root.querySelector('[data-slot="context-tool-time"]')?.textContent).toBe("0ms")
     setRows([assistant({ id: "a2", parentID: "u" })])
-    expect(vitals()).toContain("First event 500ms")
-    expect(vitals()).toContain("Step rate 40 tok/s")
-    expect(vitals()).not.toContain("Gen.")
+    expect(view.root.querySelector('[data-slot="context-first-event"]')?.textContent).toBe("500ms")
+    expect(view.root.querySelector('[data-slot="context-step-rate"]')?.textContent).toBe("40 tok/s")
     for (const slot of ["first-output", "first-text", "generation-rate", "generation-time", "tool-time"]) {
       expect(view.root.querySelector(`[data-slot="context-${slot}"]`)?.textContent).toBe("N/A")
     }
     setRows([])
-    expect(vitals()).toBeUndefined()
     expect(view.root.querySelector('[data-slot="context-step-rate"]')?.textContent).toBe("N/A")
   } finally {
     view.dispose()

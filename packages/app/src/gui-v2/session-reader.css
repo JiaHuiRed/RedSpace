@@ -178,6 +178,17 @@
   cursor: pointer;
 }
 
+.session-reader-row-head:has(.session-reader-usage summary [data-slot="turn-step-rate"]) {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.session-reader-usage summary span {
+  display: inline-block;
+  max-width: 100%;
+  white-space: pre-wrap;
+}
+
 .session-reader-usage > div {
   display: flex;
   flex-wrap: wrap;
