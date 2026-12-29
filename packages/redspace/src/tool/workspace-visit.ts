@@ -1,5 +1,7 @@
 import { Effect, Schema } from "effect"
-import type { MessageV2 } from "@/session/message-v2"
+import { isUserTurn } from "@redcode-ai/core/util/message-turn"
+import { truncateMiddle } from "@redcode-ai/core/util/path"
+import { MessageV2 } from "@/session/message-v2"
 import { SessionID } from "@/session/schema"
 import { Session } from "@/session/session"
 import { SessionStatus } from "@/session/status"
@@ -8,6 +10,22 @@ import { WorkspacePartner } from "@/session/workspace-partner"
 import { Storage } from "@/storage/storage"
 import { ShellPoll } from "./shell/poll"
 import * as Tool from "./tool"
+
+function excerpt({ info, parts }: MessageV2.WithParts) {
+  const text = parts.flatMap((p) => p.type === "text" && !p.synthetic && !p.ignored ? [p.text] : []).join("\n")
+  return info.role === "user" ? truncateMiddle(text, 900) : text.slice(-900)
+}
+
+// Follow the reply's parent, not a newer queued request. Read at most one
+// attached message from this session, without paging through large tool results.
+function latestReplyTo(recent: MessageV2.WithParts[]) {
+  const reply = recent.findLast(({ info }) => info.role === "assistant" && !info.summary)?.info
+  if (reply?.role !== "assistant" || recent.some(({ info }) => info.id === reply.parentID)) return
+  const parent = MessageV2.readPromptSource(reply.sessionID, reply.parentID)
+  if (!parent || !isUserTurn(parent.info, parent.parts) || MessageV2.isPendingDelivery(parent.info.delivery)) return
+  const text = excerpt(parent)
+  if (text.trim()) return { time: parent.info.time.created, text }
+}
 
 function toolSummary(part: MessageV2.ToolPart) {
   const name = part.tool
@@ -82,11 +100,15 @@ export const WorkspaceVisitTool = Tool.define(
         return result({
           ...summary(selected),
           notes: partner?.file && WorkspacePartner.source(partner),
-          recent: recent.filter(({ info }) => info.role === "user" || !info.summary).map(({ info, parts }) => ({
-            role: info.role, time: info.time.created,
-            text: parts.flatMap((p) => p.type === "text" && !p.synthetic && !p.ignored ? [p.text] : []).join("\n").slice(-900),
-            tools: parts.filter((p) => p.type === "tool").slice(-6).map(toolSummary),
-          })),
+          latestReplyTo: latestReplyTo(recent),
+          recent: recent.filter(({ info, parts }) => info.role === "user" ? isUserTurn(info, parts) : !info.summary).map((message) => {
+            const { info, parts } = message
+            const base = { role: info.role, time: info.time.created }
+            if (info.role === "user" && MessageV2.isPendingDelivery(info.delivery)) {
+              return { ...base, delivery: info.delivery, text: "", tools: [] }
+            }
+            return { ...base, text: excerpt(message), tools: parts.filter((p) => p.type === "tool").slice(-6).map(toolSummary) }
+          }),
         })
       }).pipe(Effect.orDie),
     }
