@@ -40,7 +40,7 @@ import { submitAcknowledgedChat } from "@/utils/chat-send-ack"
 import { compareTime, Identifier } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
 import { ReaderReflow } from "./workspace-rail"
-import { VisualDeliveries, visualDeliveries } from "./visual-deliveries"
+import { VisualDeliveries, replyDeliveries } from "./visual-deliveries"
 import { VISUAL_PROTOTYPE_REQUEST } from "./webqa-annotation"
 import { previewTargetFromLink } from "./deliverable-preview-target"
 import { WorkspaceInspector } from "./workspace-split"
@@ -64,7 +64,7 @@ import { insertSkillText, SkillDeck, type SkillCommand } from "./skill-deck"
 import { TurnDeliverablesPanel } from "./turn-deliverables-panel"
 import { TurnVerificationPanel } from "./turn-verification-panel"
 import { collectTurnChecks } from "./turn-verification"
-import { collectTurnDeliverables, type TurnDeliverable } from "./turn-deliverables"
+import { collectTurnDeliverables, type TurnFile } from "./turn-deliverables"
 import { projectHtmlPreviewTarget, type HtmlPreviewTarget } from "./html-preview-path"
 import { SessionQueue } from "./session-queue"
 import { SessionBackground } from "./session-background"
@@ -687,6 +687,7 @@ export function SessionReader(props: SessionReaderProps) {
   const [hasText, setHasText] = createSignal(initialDraft.trim().length > 0)
   // 新建草稿把非默认的模型/effort/agent 存在本机草稿桶；离开/刷新后恢复，再用于首次发送。
   const storedIdentity = props.draft && bucket ? readDraftIdentity(bucket) : undefined
+  let restoringModel: Promise<void> | undefined
   const [identity, setIdentity] = createSignal<{ model?: ModelSelection; variant?: string }>({
     model: props.draft ? (storedIdentity?.model ?? props.model) : props.model,
     variant: props.draft ? (storedIdentity?.variant ?? props.variant) : props.variant,
@@ -966,18 +967,17 @@ export function SessionReader(props: SessionReaderProps) {
     }
   }
 
-  // 工件「来源」复用搜索定位的滚动与工具展开，再用同一套高亮标记指出产生它的工具 part。
-  function revealDeliverable(file: TurnDeliverable) {
+  // 「来源」定位到真实工具步骤，或最终回复里的链接文字。
+  function revealDeliverable(file: TurnFile) {
     jumpToRow(file.messageID, file.partID)
     const row = findRow(file.messageID)
     if (!row) return
     const part = openPart(row, file.partID)
-    const tool = feed.rows
-      .find((item) => item.info.id === file.messageID)
-      ?.parts.find((item) => item.id === file.partID)
-    if (!part || !tool || tool.type !== "tool") return
+    const source = feedParts().get(file.messageID)?.find((item) => item.id === file.partID)
+    const query = file.change === "linked" ? file.label : source?.type === "tool" && source.tool
+    if (!part || !query) return
     clearSearchMark()
-    searchMark = markSearchPart(part, tool.tool)
+    searchMark = markSearchPart(part, query)
   }
 
   // 记下第一个可见行与它在视口里的偏移；跟随尾部时不需要锚点。
@@ -1799,6 +1799,13 @@ export function SessionReader(props: SessionReaderProps) {
       return data.directory
     }
     const prepare = async (signal: AbortSignal) => {
+      // 用户可能在模型目录返回前就按下回车。首发和建会话共用同一次恢复结果。
+      if (restoringModel && !input.selection.model) {
+        await restoringModel
+        if (!owns() || signal.aborted) abandon()
+        if (disposed) throw new Error(t("reader.sendError"))
+        input.selection = { ...input.selection, ...identity() }
+      }
       // 重试先认上一次已成功创建的会话；只有服务端明确 404 才重建，401/5xx/网络失败都不另建。
       if (target) {
         const existing = await input.client.session.get(
@@ -2920,7 +2927,7 @@ export function SessionReader(props: SessionReaderProps) {
             </Show>
             <Show when={!hasRows() && (props.draft || feed.status === "ready")}>
               <div class="session-reader-welcome" data-state="empty">
-                <Show when={homeComposer()} fallback={
+                <Show when={homeComposer() || (props.mode === "chat" && props.draft)} fallback={
                   <>
                     <h2>{t(props.mode === "chat" ? "reader.startChat" : "reader.startCode")}</h2>
                     <p>{t("reader.draftHint")}</p>
@@ -2969,10 +2976,12 @@ export function SessionReader(props: SessionReaderProps) {
                             parts: (messageID) => feedParts().get(messageID) ?? [],
                           })
                         })
-                        const images = createMemo(() => {
-                          if (!ending() || !inspector?.file) return []
-                          const text = (feedParts().get(row.info.id) ?? []).flatMap((part) => part.type === "text" ? [part.text] : [])
-                          return visualDeliveries(props.directory, text.join("\n"))
+                        const deliveries = createMemo(() => {
+                          const turn = ending()
+                          const last = turn?.assistants.at(-1)
+                          if (!last || last.error || last.summary || (turn?.finish && turn.finish !== "stop"))
+                            return { files: outputs(), images: [] }
+                          return replyDeliveries(props.directory, feedParts().get(last.id) ?? [], outputs())
                         })
                         const checks = createMemo(() => {
                           const turn = ending()
@@ -3015,16 +3024,16 @@ export function SessionReader(props: SessionReaderProps) {
                                 </Show>
                               }}
                             </Show>
-                            <Show when={images().length}>
-                              <VisualDeliveries client={props.client} directory={props.directory}
-                                turn={row.info.id} images={images()} open={(path) => inspector?.file?.(props.directory, path)} />
-                            </Show>
                             <Show when={ending()}>
                               <Show when={props.mode === "chat" && ending()?.tools.some((tool) => tool.tool === "reminder")}>
                                 <ReminderReceipts turn={ending()!} parts={(id) => feedParts().get(id) ?? []} />
                               </Show>
                               <TurnDeliverablesPanel
-                                files={outputs()}
+                                files={deliveries().files}
+                                previews={inspector?.file && deliveries().images.length ? (
+                                  <VisualDeliveries client={props.client} directory={props.directory}
+                                    turn={row.info.id} images={deliveries().images} open={(path) => inspector.file?.(props.directory, path)} />
+                                ) : undefined}
                                 client={props.client}
                                 local={!props.session?.workspaceID && ["desktop:local", "sidecar"].includes(props.serverKey)}
                                 onQuote={quoteToDraft}
@@ -3450,7 +3459,9 @@ export function SessionReader(props: SessionReaderProps) {
               serverKey={props.serverKey}
               initialModel={storedIdentity?.model ?? props.model}
               initialVariant={storedIdentity?.variant ?? props.variant}
-              restoreRecent={!!props.draft && props.mode === "code"}
+              restoreRecent={!!props.draft}
+              recentCompanionID={props.draft?.mode === "chat" ? props.draft.ownerID : undefined}
+              onRestore={props.draft?.mode === "chat" ? (ready) => { restoringModel = ready } : undefined}
               onSelect={chooseModel}
             />
             <Show when={!props.compact}>

@@ -32,6 +32,18 @@ export type TurnDeliverable = {
   delivery?: Delivery
 }
 
+// A link in the final answer is actionable, but never a receipt or a file-change event.
+export type TurnFile = TurnDeliverable | {
+  path: string
+  kind: "document"
+  change: "linked"
+  external: boolean
+  label: string
+  messageID: string
+  partID: string
+  delivery?: never
+}
+
 function kind(path: string): TurnDeliverable["kind"] {
   if (officeDocument.test(path) || /\.(md|markdown|pdf)$/i.test(path)) return "document"
   if (/\.html?$/i.test(path)) return "page"

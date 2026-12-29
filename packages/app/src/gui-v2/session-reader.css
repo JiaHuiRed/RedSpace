@@ -844,6 +844,7 @@
 }
 .gui-v2-model-variant {
   font-size: var(--v2-type-secondary);
+  white-space: nowrap;
 }
 
 .gui-v2-model-picker .gui-v2-model-popover {

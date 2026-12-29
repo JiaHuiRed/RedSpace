@@ -240,7 +240,7 @@ test("home and the workspace dock continue the same companion, with separate pro
     ])
     return emptyFallback(url)
   })
-  resetHash("")
+  resetHash("#home")
   cleanups.push(render(() => (
     <GuiV2Shell connect={async () => client} serverKey={serverKey} computerUse={{
       subscribe: () => () => {},
@@ -293,7 +293,7 @@ test("the home picker, rail and cottage share one workspace and keep separate dr
     if (url.pathname === "/companion") return Response.json([first, other])
     return emptyFallback(url)
   })
-  resetHash("")
+  resetHash("#home")
   renderShell(client)
   const editor = () => document.querySelector<HTMLTextAreaElement>('textarea[data-slot="draft"]')
   const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click()
@@ -307,7 +307,7 @@ test("the home picker, rail and cottage share one workspace and keep separate dr
   fill("daily draft")
   openHomeProjects()
   await waitFor(() => !!document.querySelector("[data-home-project-id]"))
-  expect(location.hash).toBe("")
+  expect(location.hash).toBe("#home")
   click("[data-home-project-id]")
   await waitFor(() => !!document.querySelector("[data-home-tree]") && editor()?.value === "")
   expect(document.querySelector(".workbench-home") === home).toBe(true)

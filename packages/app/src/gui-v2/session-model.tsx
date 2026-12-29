@@ -86,6 +86,8 @@ export function SessionModelPicker(props: {
   initialModel?: ModelSelection
   initialVariant?: string
   restoreRecent?: boolean
+  recentCompanionID?: string
+  onRestore?: (ready: Promise<void>) => void
   sideChat?: { locked: boolean; placeholder: string; search: string }
   onSelect: (model: ModelSelection | undefined, variant?: string, persistDraft?: boolean) => void
   quota?: SessionQuota
@@ -195,23 +197,39 @@ export function SessionModelPicker(props: {
     picker.close(true)
   }
 
+  // The last sent model lives on the session row. A later pick in Code or another
+  // companion should not displace it, and opening a draft needs no message history.
+  async function lastChatModel() {
+    const companionID = props.recentCompanionID
+    if (!companionID || state.model) return
+    const { data } = await props.client.experimental.session.list({
+      mode: "chat", companionID, directory: props.directory,
+      roots: true, withUserMessages: true, archivedOnly: false, limit: 1,
+    }, { signal: controller.signal, throwOnError: true })
+    return data.find((row) => row.mode === "chat" && row.companionID === companionID)?.model
+  }
+
   // Reading a transcript or accepting a keystroke must not wait for the provider catalog.
   async function load() {
     if (state.status === "loading" || state.status === "ready") return
     const generation = ++catalogGeneration
     setState("status", "loading")
     try {
-      const { providers, models, defaults } = await readModelCatalog(props.client, props.directory, controller.signal)
+      const [{ providers, models, defaults }, previous] = await Promise.all([
+        readModelCatalog(props.client, props.directory, controller.signal),
+        lastChatModel().catch(() => undefined),
+      ])
       if (controller.signal.aborted || generation !== catalogGeneration) return
       setState({ status: "ready", providers, models })
       if (props.restoreRecent && !state.model) {
-        const recent = state.recent.find((item) =>
-          models.some((model) => model.providerID === item.providerID && model.id === item.modelID),
-        )
+        const available = (item: ModelSelection) =>
+          models.some((model) => model.providerID === item.providerID && model.id === item.modelID)
+        const chat = previous && { providerID: previous.providerID, modelID: previous.id }
+        const recent = chat && available(chat) ? chat : state.recent.find(available)
         const initial = models.find((model) => defaults?.[model.providerID] === model.id) ?? models[0]
         const model = recent ?? (initial && { providerID: initial.providerID, modelID: initial.id })
         if (model) {
-          const variant = restoreEffort(model)
+          const variant = restoreEffort(model, model === chat ? previous?.variant : undefined)
           setState({ model, variant })
           props.onSelect(model, variant, false)
         }
@@ -240,7 +258,8 @@ export function SessionModelPicker(props: {
   onMount(() => {
     if (props.sideChat) void load()
     if (props.restoreRecent && (!state.model || (state.variant === undefined && efforts.has(modelKey(state.model))))) {
-      void load()
+      const ready = load()
+      props.onRestore?.(ready)
     }
     const onCatalogChanged = () => invalidateCatalog()
     window.addEventListener("gui-v2:catalog-changed", onCatalogChanged)

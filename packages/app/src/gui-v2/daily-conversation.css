@@ -198,17 +198,19 @@
 }
 .daily-conversation[data-welcome] .session-reader-welcome { padding-block-end: 36px; }
 .daily-conversation .session-reader-welcome { justify-items: center; padding-block-end: 27px; }
-.daily-conversation .daily-greeting {
+.daily-greeting {
   display: flex;
   align-items: center;
   min-width: 0;
   max-width: 100%;
   gap: 12px;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.daily-conversation .daily-greeting {
   font-size: clamp(28px, 5.2cqw, 46px);
   font-weight: 650;
   text-align: center;
-  text-wrap: balance;
-  overflow-wrap: anywhere;
 }
 .daily-conversation .daily-greeting[data-project] {
   font-size: clamp(24px, 4.3cqi, 36px);

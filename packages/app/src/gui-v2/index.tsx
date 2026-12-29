@@ -382,7 +382,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     setOfficeOpen(false)
     officeTrigger?.focus()
   }
-  // Keep deep links and the Code project picker. Bare launches go home.
+  // Resolve a bare launch only after the companion catalog is available.
   const entry = workspaceLink(location.hash)
   const initial = entry.location
   const bootPlace = entry.explicit ? storedPlace(initial.mode, initial.ownerID, initial.sessionID) : undefined
@@ -1032,7 +1032,17 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       (next) => {
         if (!owns(target, run) || catalogs.get(key) !== cached) return
         catalogs.set(key, next)
-        setList({ status: "ready", items: next })
+        // Choose the draft before mounting Home, so today's conversation never flashes or loads.
+        // A user navigation or desktop deep link during startup always wins.
+        const person = target === "chat" && !cached && route() === initial && !location.hash && !linkRequest
+          ? homeCompanion(next) : undefined
+        batch(() => {
+          if (person) {
+            history.replaceState(history.state, "", workspaceHref("chat", person.id, "new"))
+            setRoute({ mode: "chat", ownerID: person.id, sessionID: "new" })
+          }
+          setList({ status: "ready", items: next })
+        })
       },
       (error: unknown) => {
         if (!owns(target, run) || catalogs.get(key) !== cached) return
