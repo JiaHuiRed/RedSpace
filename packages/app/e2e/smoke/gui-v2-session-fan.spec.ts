@@ -39,6 +39,7 @@ test("cards navigate directly, arrows only preview, and the full list stays reac
   const front = card.locator("[data-fan-tab]")
   const left = card.locator('[data-fan-side="left"]')
   const right = card.locator('[data-fan-side="right"]')
+  const tail = card.locator('[data-fan-side="tail"]')
   const prev = card.getByRole("button", { name: "预览上一个会话" })
   const next = card.getByRole("button", { name: "预览下一个会话" })
   const capture = async (name: string) => {
@@ -67,7 +68,7 @@ test("cards navigate directly, arrows only preview, and the full list stays reac
   await card.evaluate((node) => node.style.removeProperty("--v2-theme-accent"))
   // Both lines sit inside the visible part of each card, including at large font sizes.
   const checkNeighbours = async () => {
-    for (const link of [left, right]) {
+    for (const link of await card.locator("[data-fan-side]").all()) {
       expect(await link.evaluate((node) => {
         const card = node.getBoundingClientRect()
         return Array.from(node.querySelectorAll("small, strong")).every((line) => {
@@ -153,7 +154,14 @@ test("cards navigate directly, arrows only preview, and the full list stays reac
 
   await go(3)
   await expect(front).toHaveText(/下一章/)
-  await expect(card.locator("[data-fan-side]")).toHaveCount(2)
+  await expect(card.locator("[data-fan-side]")).toHaveCount(3)
+  await expect(tail).toContainText(rows[1]!.title)
+  const four = await tints()
+  expect(new Set(four).size).toBe(4)
+  await checkNeighbours()
+  await card.evaluate((node) => node.style.setProperty("--gui-v2-font-scale", "1.5"))
+  await checkNeighbours()
+  await card.evaluate((node) => node.style.removeProperty("--gui-v2-font-scale"))
   await expect(card.getByText("4 / 4")).toBeVisible()
   await expect(card.locator("[data-slot=session-fan-list]")).toHaveCount(0)
   await page.mouse.move(650, 75)
@@ -164,6 +172,14 @@ test("cards navigate directly, arrows only preview, and the full list stays reac
   await capture("05-四条会话-全部列表")
   await card.getByRole("button", { name: "返回叠卡" }).click()
   await expect(front).toHaveText(/下一章/)
+  await next.click()
+  expect(await tints()).toEqual([four[1], four[2], four[3], four[0]])
+  await expect(heading).toHaveText(rows[3]!.title)
+  await prev.click()
+  await tail.click()
+  await expect(heading).toHaveText(rows[1]!.title)
+  await tail.click()
+  await expect(heading).toHaveText(rows[3]!.title)
   await page.setViewportSize({ width: 1366, height: 768 })
   if (await railToggle.getAttribute("aria-expanded") === "false") await railToggle.click()
   const selector = page.locator('[data-action="toggle-session-cards"]')
@@ -180,6 +196,7 @@ test("cards navigate directly, arrows only preview, and the full list stays reac
   if (await collapseRight.isVisible()) await collapseRight.click()
   await selector.click()
   await expect(card).toBeInViewport({ ratio: 1 })
+  await expect(tail).toBeInViewport({ ratio: 1 })
   await checkNeighbours()
   await capture("06-窄窗展开")
   await card.getByRole("button", { name: "全部会话" }).click()
@@ -192,7 +209,34 @@ test("cards navigate directly, arrows only preview, and the full list stays reac
   await expect(page.locator("main h1")).toHaveText(rows[0]!.title)
   await expect(front).toHaveAttribute("aria-current", "page")
   await expect(card.getByText("1 / 3")).toBeVisible()
+  await expect(tail).toHaveCount(0)
   await expect(card.getByText(rows[1]!.title)).toHaveCount(0)
+})
+
+test("four distinct cards rotate through a longer list, including across the wrap", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  const sessions = Array.from({ length: 7 }, (_, i) => ({ ...rows[0]!, id: `ses_fan_${i}`, title: `Session ${i}` }))
+  await mockRedCodeServer(page, { ...fixture, sessions, pageMessages })
+  const front = page.locator("[data-fan-tab]")
+  const links = page.locator(".gui-v2-session-fan a")
+  await page.goto("/v2.html#code")
+  for (const row of sessions) {
+    await page.evaluate((value) => { location.hash = value }, `#code/${row.projectID}/${row.id}`)
+    await expect(page.locator("main h1")).toHaveText(row.title)
+  }
+  for (const row of sessions) {
+    await front.press("ArrowRight")
+    await expect(front).toHaveAttribute("data-fan-tab", row.id)
+    const visible = await links.evaluateAll((items) => items.map((a) => ({
+      href: a.getAttribute("href"), tint: getComputedStyle(a, "::before").backgroundImage,
+    })))
+    expect(visible).toHaveLength(4)
+    expect(new Set(visible.map((item) => item.href)).size).toBe(4)
+    expect(new Set(visible.map((item) => item.tint)).size).toBe(4)
+  }
+  await expect(front).toHaveAttribute("aria-current", "page")
+  await page.locator(".gui-v2-session-fan-position button").getByText("7 / 7").click()
+  await expect(page.locator(".gui-v2-session-tab")).toHaveCount(7)
 })
 
 test("home docks open sessions at the top-left without moving compose or usage", async ({ page }, info) => {
@@ -206,9 +250,10 @@ test("home docks open sessions at the top-left without moving compose or usage",
       homeBackground: "data:image/svg+xml," + encodeURIComponent(svg),
     }))
   })
-  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await mockRedCodeServer(page, { ...fixture, project: projects[0]!, sessions: rows, pageMessages })
+  await page.route((url) => url.pathname === "/project", (route) => route.fulfill({ json: projects }))
   const home = page.locator(".workbench-home")
-  const hero = home.locator(".workbench-home-hero")
+  const hero = home.locator(".daily-greeting")
   const composer = home.locator(".session-reader-composer")
   const usage = home.locator(".workbench-home-usage-panel")
   const dock = page.locator(".gui-v2-home-session-dock")
@@ -216,8 +261,9 @@ test("home docks open sessions at the top-left without moving compose or usage",
   const trigger = dock.locator('[data-action="toggle-home-session-dock"]')
   const railToggle = page.locator('#gui-v2-rail [data-action="toggle-sidebar"]')
   const positions = async () => (await Promise.all([hero, composer, usage].map((node) => node.boundingBox())))
-    .map((box) => ({ x: Math.round(box!.x), y: Math.round(box!.y) }))
-  await page.goto("/v2.html#code")
+    .map((box) => ({ center: Math.round(box!.x + box!.width / 2), y: Math.round(box!.y) }))
+  const projectHome = `#code/${projects[0]!.id}`
+  await page.goto(`/v2.html${projectHome}`)
   if (await railToggle.getAttribute("aria-expanded") === "true") await railToggle.click()
   await expect(composer).toBeVisible()
   await expect(usage).toBeVisible()
@@ -225,10 +271,13 @@ test("home docks open sessions at the top-left without moving compose or usage",
   await expect(dock).toHaveCount(0)
   const empty = await positions()
 
-  await page.evaluate((value) => { location.hash = value }, hash(0))
-  await expect(page.locator("main h1")).toHaveText(fixture.expected.sourceTitle)
-  await page.evaluate(() => { location.hash = "#code" })
+  for (const [i, row] of rows.entries()) {
+    await page.evaluate((value) => { location.hash = value }, hash(i))
+    await expect(page.locator("main h1")).toHaveText(row.title)
+  }
+  await page.evaluate((value) => { location.hash = value }, projectHome)
   await expect(cards).toBeVisible()
+  await expect(cards.getByRole("link")).toHaveCount(4)
   await expect(composer).toBeVisible()
   await expect(usage).not.toHaveAttribute("aria-busy", "true")
   const [dockBox, mainBox, heroBox] = await Promise.all([dock.boundingBox(), page.locator("main").boundingBox(), hero.boundingBox()])
@@ -236,24 +285,30 @@ test("home docks open sessions at the top-left without moving compose or usage",
   expect(dockBox!.y - mainBox!.y).toBeLessThan(26)
   expect(dockBox!.x + dockBox!.width).toBeLessThan(heroBox!.x)
   expect(await positions()).toEqual(empty)
+  const compactUsage = usage.locator("[data-action=home-usage-expand]")
   const checkSurfaces = async () => {
-    const fill = await composer.evaluate((node) => getComputedStyle(node).backgroundImage)
+    const fill = await cards.locator("[data-fan-tab]").evaluate((node) => getComputedStyle(node).backgroundImage)
     expect(fill).toContain("linear-gradient")
-    for (const surface of [cards.locator("[data-fan-tab]"), usage, home.locator("[data-action=choose-soul]"),
+    for (const wing of await cards.locator("[data-fan-side]").all()) await expect(wing).toHaveCSS("background-image", fill)
+    const tint = await composer.evaluate((node) => getComputedStyle(node).backgroundColor)
+    for (const surface of [compactUsage, home.locator("[data-action=choose-companion]"),
       home.locator("[data-home-project]"), home.locator("[data-home-tree]")]) {
-      await expect(surface).toHaveCSS("background-image", fill)
+      await expect(surface).toHaveCSS("background-color", tint)
     }
     return fill
   }
   const dark = await checkSurfaces()
+  if (process.env.REDCODE_E2E_CAPTURE_FAN === "1") {
+    await cards.screenshot({ path: info.outputPath("home-session-dark.png"), animations: "disabled" })
+  }
   await page.emulateMedia({ colorScheme: "light" })
   await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "light")
-  expect(await checkSurfaces()).not.toBe(dark)
+  const light = await checkSurfaces()
+  expect(light).not.toBe(dark)
+  await compactUsage.click()
+  await expect(usage).toHaveCSS("background-image", light)
   await usage.locator("[data-action=home-usage-collapse]").click()
   await expect(usage).toHaveCSS("background-image", "none")
-  const compactUsage = usage.locator("[data-action=home-usage-expand]")
-  await expect(compactUsage).toHaveCSS("background-image", await composer.evaluate((node) => getComputedStyle(node).backgroundImage))
-  await compactUsage.click()
   await page.mouse.move(800, 100)
   if (process.env.REDCODE_E2E_CAPTURE_FAN === "1") {
     await page.screenshot({ path: info.outputPath("home-session-dock.png"), animations: "disabled" })
@@ -270,6 +325,6 @@ test("home docks open sessions at the top-left without moving compose or usage",
   await expect(cards).toBeHidden()
   await expect(trigger).toBeFocused()
   await trigger.click()
-  await cards.locator("[data-fan-tab]").click()
-  await expect(page.locator("main h1")).toHaveText(fixture.expected.sourceTitle)
+  await cards.locator('[data-fan-side="tail"]').click()
+  await expect(page.locator("main h1")).toHaveText(rows[2]!.title)
 })

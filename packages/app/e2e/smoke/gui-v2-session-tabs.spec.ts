@@ -21,6 +21,7 @@ test("one active tab keeps its actions in the heading and gives the transcript t
   const close = title.locator('[data-action="close-session-tab"]')
   const entry = title.locator('[data-action="open-capsules"]')
   const stage = page.locator(".session-reader-stage")
+  const panel = stage.locator('[data-slot="capsules-panel"]')
   const draft = page.locator('main textarea[data-slot="draft"]')
   const checkHeading = async () => {
     await expect(close).toBeInViewport({ ratio: 1 })
@@ -42,6 +43,11 @@ test("one active tab keeps its actions in the heading and gives the transcript t
   await expect(entry).toBeFocused()
   for (const width of [340, 2100, 1440]) {
     await page.setViewportSize({ width, height: 800 })
+    // Closing the narrow overlay leaves the desktop dock preference intact.
+    if (width === 2100) {
+      await expect(panel).toBeInViewport()
+      await panel.locator('[data-action="collapse-capsules"]').click()
+    }
     await checkHeading()
   }
   await entry.click()
@@ -55,7 +61,6 @@ test("one active tab keeps its actions in the heading and gives the transcript t
   await stage.locator(".gui-v2-session-fan-close").click()
   await expect(title.locator("h1")).toHaveText(long.title)
   // Restoring a reader at desktop width starts with the capsules docked.
-  const panel = stage.locator('[data-slot="capsules-panel"]')
   await expect(panel).toBeInViewport()
   await panel.locator('[data-action="collapse-capsules"]').click()
   await checkHeading()

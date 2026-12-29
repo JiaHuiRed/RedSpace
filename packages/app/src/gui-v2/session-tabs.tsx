@@ -10,6 +10,7 @@ import "./session-tabs.css"
 
 export type SessionTab = { ownerID: string; sessionID: string; workspace: string; directory: string; title: string }
 const maxTabs = 24
+const hueCount = 7
 const storageKey = (server: string) => `redspace.gui-v2.session-tabs:${server}`
 
 export function sessionTabKey(ownerID: string, sessionID: string) {
@@ -96,12 +97,12 @@ export function SessionTabs(props: {
   const tints = createMemo(() => {
     const tabs = props.tabs
     const slots = new Map<SessionTab, number>()
-    // A card can appear with either of its two neighbours on each side, including across the wrap.
-    // Five hues leave a free choice even when all four already have a colour.
+    // Four consecutive cards can share the fan, including across the wrap.
+    // Seven hues leave a free choice even if all six neighbours have a colour.
     for (const [i, tab] of tabs.entries()) {
-      const nearby = [-2, -1, 1, 2].map((step) => slots.get(tabs[(i + step + tabs.length) % tabs.length]!))
-      let slot = parseInt(checksum(key(tab))!, 36) % 5
-      while (nearby.includes(slot)) slot = (slot + 2) % 5
+      const nearby = [-3, -2, -1, 1, 2, 3].map((step) => slots.get(tabs.at((i + step) % tabs.length)!))
+      let slot = parseInt(checksum(key(tab))!, 36) % hueCount
+      while (nearby.includes(slot)) slot = (slot + 3) % hueCount
       slots.set(tab, slot)
     }
     return slots
@@ -116,6 +117,7 @@ export function SessionTabs(props: {
       // With two tabs keep the single neighbour above the card so the controls don't jump.
       left: tabs.length > 1 ? tabs[(index + tabs.length - 1) % tabs.length] : undefined,
       right: tabs.length > 2 ? tabs[(index + 1) % tabs.length] : undefined,
+      tail: tabs.length > 3 ? tabs[(index + 2) % tabs.length] : undefined,
     }
   })
   const position = () => `${fan().index + 1} / ${props.tabs.length}`
@@ -221,14 +223,14 @@ export function SessionTabs(props: {
     previewTab(offset)
   }
 
-  function FanCard(p: { tab: SessionTab; side?: "left" | "right" }) {
+  function FanCard(p: { tab: SessionTab; side?: "left" | "right" | "tail" }) {
     const label = () => `${p.tab.workspace} · ${p.tab.title}`
     const current = () => key(p.tab) === props.active
     return (
       <a
         ref={(node) => { if (!p.side) featured = node }}
         class={p.side ? "gui-v2-session-fan-wing" : "gui-v2-session-fan-front"}
-        style={{ "--fan-hue": String(tints().get(p.tab)! * 72) }}
+        style={{ "--fan-hue": String(tints().get(p.tab)! * 360 / hueCount) }}
         data-fan-side={p.side}
         data-fan-tab={p.side ? undefined : p.tab.sessionID}
         href={workspaceHref("code", p.tab.ownerID, p.tab.sessionID)}
@@ -404,6 +406,7 @@ export function SessionTabs(props: {
               </Show>
             </div>
             <Show when={fan().right}>{(tab) => <FanCard tab={tab()} side="right" />}</Show>
+            <Show when={fan().tail}>{(tab) => <FanCard tab={tab()} side="tail" />}</Show>
           </div>
         </Show>
       </section>

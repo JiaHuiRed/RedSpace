@@ -29,7 +29,7 @@
   --fan-surface: var(--v2-home-card);
 }
 
-/* Only the blank edge of each neighbour slides under the front card.
+/* Only the blank edge of each neighbour slides under the card above it.
    Each link paints its own card, so text and hit area move together. */
 .gui-v2-session-fan {
   --fan-meta: color-mix(in srgb, var(--v2-text-text-muted) 65%, var(--v2-text-text-base));
@@ -172,6 +172,14 @@
   margin-block-start: -20px;
   padding-block-start: 28px;
   rotate: 3deg;
+}
+
+.gui-v2-session-fan-wing[data-fan-side="tail"] {
+  z-index: -1;
+  align-self: flex-start;
+  margin-block-start: -16px;
+  padding-block-start: 28px;
+  rotate: -2deg;
 }
 
 .gui-v2-session-fan :is(small, strong) {
@@ -409,9 +417,26 @@
     margin-inline-end: -12px;
     padding-inline-end: 20px;
   }
-  .session-reader-stage .gui-v2-session-fan-wing[data-fan-side="right"] {
+  .session-reader-stage .gui-v2-session-fan-wing:is([data-fan-side="right"], [data-fan-side="tail"]) {
     margin-inline-start: -12px;
     padding-inline-start: 20px;
+  }
+  /* Keep the preview controls centered; the two following tabs share the right column. */
+  .session-reader-stage .gui-v2-session-fan:has([data-fan-side="tail"]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(148px, 55%) minmax(0, 1fr);
+    grid-template-rows: 1fr 1fr;
+    > :is([data-fan-side="left"], .gui-v2-session-fan-stage) {
+      grid-row: 1 / 3;
+    }
+    > .gui-v2-session-fan-stage { inline-size: 100%; }
+    > .gui-v2-session-fan-wing { inline-size: auto; }
+    > :is([data-fan-side="right"], [data-fan-side="tail"]) {
+      align-self: stretch;
+      min-block-size: 0;
+      padding-block: 5px;
+      gap: 2px;
+    }
   }
   .session-reader-stage .gui-v2-session-fan-wing strong {
     display: -webkit-box;
