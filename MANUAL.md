@@ -348,7 +348,9 @@ Windows 桌面版试用。先准备 64 位 Python 3.11 或 3.12，在 RedSpace �
 
 跨项目通用的工程经验留在全局 `~/.redcode/MEMORY.md`（正式安装版为 `~/.redspace/MEMORY.md`）。新 Code 会话先加载它，再加载项目笔记开头。项目目录下旧的 `MEMORY.md` 不再自动加载。
 
-初次发消息就能用。用终端的 `bun dev "D:\Projects\My App" --partner` 可以提前建好笔记。Git 工作区需要忽略笔记和同目录的 `.partner-*.tmp`。如果旧项目提示日记未被忽略，在笔记同目录的 `.gitignore` 里加一行 `/docs/diary/`，并确认日记未被 Git 跟踪。笔记历史只保存 `RedSpace.md` 的旧稿，日记可按普通文件备份。[旧项目、备份和恢复](docs/plans/2026-12-28-workspace-partner-v2-handoff.md)
+新老工作区默认都能用。第一次发消息时，RedSpace 会建好缺少的笔记，保留原稿。Git 项目缺少笔记、保存用的临时文件或月记目录的忽略规则时，RedSpace 会自动补到 Git 的本地排除文件，不改已有的 `.gitignore`。已经打开的窗口如果之前因缺少规则保存失败，让搭档重读原稿后再保存一次。
+
+Git 已经跟踪的文件不会自动转为私有。用终端的 `bun dev "D:\Projects\My App" --partner` 可以提前初始化并查看错误。笔记历史只保存 `RedSpace.md` 的旧稿，日记可按普通文件备份。[旧项目、备份和恢复](docs/plans/2026-12-28-workspace-partner-v2-handoff.md)
 
 ### 4.8 授权助手操作一个窗口
 

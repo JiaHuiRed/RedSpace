@@ -78,9 +78,7 @@ export const checkDiary = Effect.fnUntraced(function* (ctx: Tool.Context, change
   if (files.some((file) => path.relative(dir, path.dirname(file))))
     return yield* Effect.fail(fail("Use this workspace's diary directory"))
   const relative = files.map((file) => path.relative(current.root, file).replaceAll("\\", "/"))
-  yield* Partner.checkPrivate(current.root, relative).pipe(
-    Effect.mapError((error) => fail(`${error.message}. Check /docs/diary/ in ${path.posix.dirname(current.relative)}/.gitignore and confirm the file is untracked.`)),
-  )
+  yield* Partner.checkPrivate(current.root, relative, "write").pipe(Effect.mapError((error) => fail(error.message)))
   yield* attempt(() => {
     for (const folder of [docs, dir]) {
       const stat = fs.lstatSync(folder, { throwIfNoEntry: false })
@@ -112,7 +110,7 @@ const commit = Effect.fnUntraced(function* (current: ReturnType<typeof entry>, o
   if (Buffer.byteLength(text) > Partner.maxBytes)
     return yield* Effect.fail(fail("Over 48 KiB. Move longer material into linked docs."))
   const temp = `${path.posix.dirname(relative)}/.partner-${randomUUID()}.tmp`
-  yield* Partner.checkPrivate(root, [relative, temp])
+  yield* Partner.checkPrivate(root, [relative, temp], "write")
   yield* attempt(() => {
     const pending = path.join(root, temp)
     fs.writeFileSync(pending, text, { flag: "wx", mode: 0o600, flush: true })
@@ -158,7 +156,7 @@ export const maintenance = Effect.fn("WorkspacePartner.maintenance")(function* (
   const current = yield* attempt(() => entry(root))
   const { relative, file, target } = current
   return yield* locked(target.key, Effect.gen(function* () {
-    yield* Partner.checkPrivate(root, [relative])
+    yield* Partner.checkPrivate(root, [relative], "read")
     const old = yield* attempt(() => Partner.readLocal(file, rescueLimit))
     const version = History.fingerprint(old)
     const status = `${relative}: ${Buffer.byteLength(old)}/${Partner.maxBytes} B current=${version}`

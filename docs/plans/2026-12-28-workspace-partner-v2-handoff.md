@@ -54,14 +54,14 @@ git diff --stat HEAD...origin/dev
 
 ### 文件没生成或写回失败
 
-在 Git 项目检查正文和临时文件两行输出。
+新老工作区默认启用。Git 项目在创建 Code 主会话时自动补齐本地排除规则。仍然失败时检查正文、临时文件和实际月记路径，正式安装版把 `.redcode` 换成 `.redspace`。
 
 ```powershell
-git -C "<项目>" check-ignore -v -- .redcode/RedSpace.md .redcode/.partner-check.tmp
-git -C "<项目>" ls-files -- .redcode/RedSpace.md
+git -C "<项目>" check-ignore -v -- .redcode/RedSpace.md .redcode/.partner-check.tmp .redcode/docs/diary/2026-12.md
+git -C "<项目>" ls-files -- .redcode/RedSpace.md .redcode/docs/diary/
 ```
 
-已跟踪的文件要先和所有者确认公开范围。已有私有忽略文件缺项时，在该目录的 `.gitignore` 里补 `/RedSpace.md` 和 `/.partner-*.tmp`，或使用仓库本地排除规则。核查可写性、UTF-8、48 KiB、链接和项目配置开关。个人目录本身、配置目录和磁盘根跳过初始化。源码用 `bun dev "<项目绝对路径>" --partner` 提前初始化，直接看错误。修好后新开主会话。
+已跟踪的文件要先和所有者确认公开范围。项目 `.gitignore` 的 `!` 例外优先于本地 `info/exclude`。核查排除文件与笔记的可写性、链接、UTF-8、笔记的 48 KiB 上限和项目配置开关。个人目录本身、全局配置目录和磁盘根跳过初始化。源码用 `bun dev "<项目绝对路径>" --partner` 提前初始化，直接看错误。已绑定笔记的主会话可以重读后重试保存；开窗时没有绑定笔记的，修好后新开主会话。
 
 ### 找回及回退
 

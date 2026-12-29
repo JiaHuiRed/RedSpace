@@ -27,6 +27,7 @@ import type { Tool } from "@/tool/tool"
 import { Truncate } from "@/tool/truncate"
 import { WriteTool } from "@/tool/write"
 import { TestInstance } from "../fixture/fixture"
+import { git } from "../fixture/git-reference"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(
@@ -88,6 +89,118 @@ const workspace = Effect.fnUntraced(function* (draft: string) {
 
 describe("workspace partner built-in file tools", () => {
   it.instance(
+    "upgrades a legacy notebook on first use without changing project rules or hiding other files",
+    () =>
+      Effect.gen(function* () {
+        const root = (yield* TestInstance).directory
+        const ignore = path.join(root, ".redcode/.gitignore")
+        fs.mkdirSync(path.dirname(ignore), { recursive: true })
+        const rules = "node_modules\r\n/.partner\r\n/RedSpace.md\r\n/souls/"
+        fs.writeFileSync(ignore, rules)
+        const exclude = path.join(root, ".git/info/exclude")
+        fs.writeFileSync(exclude, "# local\r\n/local-only")
+        const w = yield* workspace("旧稿\n")
+        const files = [WorkspacePartner.brief, ".redcode/.partner-unique.tmp", ".redcode/docs/diary/2026-12.md"]
+        const result = yield* git(root, ["check-ignore", "--", ...files, ".redcode/docs/guide.md", ".redcode/other.tmp"])
+        expect(result.split(/\r?\n/)).toEqual(files)
+        expect(fs.readFileSync(w.filePath, "utf8")).toBe("旧稿\n")
+        expect(fs.readFileSync(ignore, "utf8")).toBe(rules)
+        const local = fs.readFileSync(exclude, "utf8")
+        expect(local).toStartWith("# local\r\n/local-only\r\n")
+        expect(local).not.toContain(WorkspacePartner.brief)
+        yield* WorkspacePartner.enable(root)
+        expect(fs.readFileSync(exclude, "utf8")).toBe(local)
+
+        // An existing V2 window can reach the write guard without a new session.
+        fs.writeFileSync(exclude, "# local\n")
+        const filePath = w.filePath
+        yield* w.read.execute({ filePath }, w.ctx)
+        yield* w.edit.execute({ filePath, oldString: "旧稿", newString: "新署名" }, w.ctx)
+        expect(fs.readFileSync(filePath, "utf8")).toBe("新署名\n")
+        yield* w.write.execute({ filePath: path.join(root, files[2]), content: "故事" }, w.ctx)
+        expect((yield* git(root, ["check-ignore", "--", ...files])).split(/\r?\n/)).toEqual(files)
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "seeds a notebook even when config already created its own ignore file",
+    () =>
+      Effect.gen(function* () {
+        const root = (yield* TestInstance).directory
+        const ignore = path.join(root, ".redcode/.gitignore")
+        fs.mkdirSync(path.dirname(ignore), { recursive: true })
+        fs.writeFileSync(ignore, "node_modules\n.gitignore")
+        const snapshots = yield* Effect.all([WorkspacePartner.create(root), WorkspacePartner.create(root)], { concurrency: 2 })
+        for (const snapshot of snapshots) expect(snapshot.file).toBe(WorkspacePartner.brief)
+        expect(fs.readFileSync(path.join(root, WorkspacePartner.brief), "utf8")).toBe("# RedSpace\n\n## 技术交接\n")
+        expect(yield* git(root, ["status", "--porcelain"])).toBe("")
+        const local = fs.readFileSync(path.join(root, ".git/info/exclude"), "utf8")
+        expect(local.split(/\r?\n/).filter((line) => line.startsWith("/.redcode/"))).toHaveLength(3)
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "uses the common Git exclude file for a linked worktree without adding project files",
+    () =>
+      Effect.gen(function* () {
+        const root = (yield* TestInstance).directory
+        const tree = path.join(root, "linked")
+        yield* git(root, ["worktree", "add", "--detach", tree, "HEAD"])
+        fs.mkdirSync(path.join(tree, ".redcode"))
+        expect((yield* WorkspacePartner.create(tree)).file).toBe(WorkspacePartner.brief)
+        expect(yield* git(tree, ["status", "--porcelain"])).toBe("")
+        expect(fs.existsSync(path.join(root, WorkspacePartner.brief))).toBe(false)
+        expect(yield* git(root, ["check-ignore", "--", WorkspacePartner.brief])).toBe(WorkspacePartner.brief)
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "does not follow a linked Git info directory or seed an exposed notebook",
+    () =>
+      Effect.gen(function* () {
+        const root = (yield* TestInstance).directory
+        const info = path.join(root, ".git/info")
+        const other = path.join(root, "other")
+        fs.renameSync(info, other)
+        fs.symlinkSync(other, info, process.platform === "win32" ? "junction" : "dir")
+        const exclude = path.join(other, "exclude")
+        fs.writeFileSync(exclude, "# untouched\n")
+        fs.mkdirSync(path.join(root, ".redcode"))
+        fs.writeFileSync(path.join(root, ".redcode/.gitignore"), "node_modules\n")
+        expect((yield* WorkspacePartner.create(root)).file).toBeUndefined()
+        expect(fs.readFileSync(exclude, "utf8")).toBe("# untouched\n")
+        expect(fs.existsSync(path.join(root, WorkspacePartner.brief))).toBe(false)
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "respects explicit Git exceptions and refuses to adopt a tracked notebook",
+    () =>
+      Effect.gen(function* () {
+        const root = (yield* TestInstance).directory
+        const ignore = path.join(root, ".redcode/.gitignore")
+        const note = path.join(root, WorkspacePartner.brief)
+        fs.mkdirSync(path.dirname(ignore), { recursive: true })
+        fs.writeFileSync(ignore, "!/RedSpace.md\n")
+        expect((yield* WorkspacePartner.create(root)).file).toBeUndefined()
+        expect(fs.existsSync(note)).toBe(false)
+        fs.writeFileSync(note, "shared\n")
+        yield* git(root, ["add", "--", WorkspacePartner.brief])
+        fs.writeFileSync(ignore, "*\n")
+        const exit = yield* Effect.exit(WorkspacePartner.enable(root))
+        expect(Exit.isFailure(exit)).toBe(true)
+        if (Exit.isFailure(exit)) expect(Cause.pretty(exit.cause)).toContain("Git already tracks")
+        expect(yield* git(root, ["ls-files", "--", WorkspacePartner.brief])).toBe(WorkspacePartner.brief)
+        expect(fs.readFileSync(note, "utf8")).toBe("shared\n")
+      }),
+    { git: true },
+  )
+
+  it.instance(
     "keeps a monthly diary local to its main Code workspace and separate from draft history",
     () =>
       Effect.gen(function* () {
@@ -112,36 +225,38 @@ describe("workspace partner built-in file tools", () => {
         const next = path.join(w.root, ".redcode/docs/diary/2027-01.md")
         expect(Exit.isFailure(yield* Effect.exit(w.write.execute({ filePath: next, content: "不是主窗" }, other)))).toBe(true)
         expect(fs.existsSync(next)).toBe(false)
+
+        const alias = path.join(w.root, "linked.md")
+        fs.linkSync(filePath, alias)
+        const edit = `*** Begin Patch\n*** Update File: ${relative}\n@@\n-第一天\n+changed\n*** End Patch`
+        expect(Exit.isFailure(yield* Effect.exit(w.patch.execute({ input: edit }, w.ctx)))).toBe(true)
+        expect(fs.readFileSync(alias, "utf8")).toBe("第一天\n第二天\n")
       }),
     { git: true },
   )
 
   it.instance(
-    "rejects unignored diary writes before a patch touches any file and leaves existing ignore rules alone",
+    "rejects a tracked diary before a patch touches any file and leaves existing ignore rules alone",
     () =>
       Effect.gen(function* () {
         const root = (yield* TestInstance).directory
         const ignore = path.join(root, ".redcode/.gitignore")
         fs.mkdirSync(path.dirname(ignore), { recursive: true })
-        const rules = "/RedSpace.md\n/.partner-*.tmp\n"
+        const rules = "/RedSpace.md\n/.partner-*.tmp\n/docs/diary/\n"
         fs.writeFileSync(ignore, rules)
         const w = yield* workspace("名字\n")
         const file = ".redcode/docs/diary/2026-12.md"
-        const input = `*** Begin Patch\n*** Add File: public.md\n+ordinary\n*** Add File: ${file}\n+private\n*** End Patch`
+        fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+        fs.writeFileSync(path.join(root, file), "tracked\n")
+        yield* git(root, ["add", "-f", "--", file])
+        const input = `*** Begin Patch\n*** Add File: public.md\n+ordinary\n*** Update File: ${file}\n@@\n-tracked\n+private\n*** End Patch`
         const exit = yield* Effect.exit(w.patch.execute({ input }, w.ctx))
         expect(Exit.isFailure(exit)).toBe(true)
-        if (Exit.isFailure(exit)) expect(Cause.pretty(exit.cause)).toContain(".redcode/.gitignore")
+        if (Exit.isFailure(exit)) expect(Cause.pretty(exit.cause)).toContain(file)
         expect(fs.existsSync(path.join(root, "public.md"))).toBe(false)
-        expect(fs.existsSync(path.join(root, file))).toBe(false)
+        expect(fs.readFileSync(path.join(root, file), "utf8")).toBe("tracked\n")
+        expect(yield* git(root, ["ls-files", "--", file])).toBe(file)
         expect(fs.readFileSync(ignore, "utf8")).toBe(rules)
-        fs.appendFileSync(ignore, "/docs/diary/\n")
-        yield* w.write.execute({ filePath: path.join(root, file), content: "private" }, w.ctx)
-        expect(fs.readFileSync(path.join(root, file), "utf8")).toBe("private")
-        const alias = path.join(root, "linked.md")
-        fs.linkSync(path.join(root, file), alias)
-        const edit = `*** Begin Patch\n*** Update File: ${file}\n@@\n-private\n+changed\n*** End Patch`
-        expect(Exit.isFailure(yield* Effect.exit(w.patch.execute({ input: edit }, w.ctx)))).toBe(true)
-        expect(fs.readFileSync(alias, "utf8")).toBe("private")
       }),
     { git: true },
   )

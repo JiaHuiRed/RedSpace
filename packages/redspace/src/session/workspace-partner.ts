@@ -1,6 +1,7 @@
 import { Flag } from "@redcode-ai/core/flag/flag"
 import { Global } from "@redcode-ai/core/global"
 import { profileDirectory } from "@redcode-ai/core/profile"
+import { EffectFlock } from "@redcode-ai/core/util/effect-flock"
 import { Effect, Schema } from "effect"
 import { createHash } from "node:crypto"
 import fs from "node:fs"
@@ -76,14 +77,72 @@ function seed(file: string, text: string) {
   }
 }
 
-export const checkPrivate = Effect.fnUntraced(function* (root: string, files: string[]) {
+function appendExcludes(file: string, rules: string[]) {
+  const info = path.dirname(file)
+  if (!fs.existsSync(info)) fs.mkdirSync(info)
+  if (!fs.lstatSync(info).isDirectory()) throw new Error(`Expected a local directory: ${info}`)
+  seed(file, "")
+  const text = readLocal(file, 1024 * 1024)
+  const existing = new Set(text.split(/\r?\n/))
+  const missing = rules.filter((rule) => !existing.has(rule))
+  if (!missing.length) return
+  const eol = text.includes("\r\n") ? "\r\n" : "\n"
+  const separator = text && !text.endsWith("\n") ? eol : ""
+  fs.appendFileSync(file, separator + missing.join(eol) + eol, "utf8")
+}
+
+export const checkPrivate = Effect.fnUntraced(function* (
+  root: string,
+  files: string[],
+  mode: "read" | "initialize" | "write",
+) {
   if (!fs.existsSync(path.join(root, ".git"))) return
   const git = yield* Git.Service
-  const result = yield* git.run(["check-ignore", "--", ...files], { cwd: root, timeout: "5 seconds" })
-  const ignored = new Set(result.text().split(/\r?\n/))
-  const unsafe = files.filter((file) => !ignored.has(file))
-  if (result.exitCode !== 0 || result.truncated || unsafe.length)
-    return yield* Effect.fail(new Error(`Keep workspace notes local with gitignore: ${unsafe.join(", ")}`))
+  const opts = { cwd: root, timeout: "5 seconds" } as const
+  const dir = profileDirectory()
+  const diary = `${dir}/docs/diary/`
+  const temp = `${dir}/.partner-`
+  const paths = mode === "initialize" ? [...files, `${temp}check.tmp`, diary] : files
+  const uncovered = Effect.fnUntraced(function* () {
+    const result = yield* git.run(["check-ignore", "--", ...paths], opts)
+    const none = result.exitCode === 1 && !result.stderr.length
+    if (result.timedOut || result.truncated || (result.exitCode !== 0 && !none))
+      return yield* Effect.fail(new Error(`Cannot check Git privacy for ${dir}`))
+    const ignored = new Set(result.text().split(/\r?\n/))
+    return paths.filter((file) => !ignored.has(file))
+  })
+  const missing = yield* uncovered()
+  if (!missing.length) return
+  if (mode === "read") return yield* Effect.fail(new Error(`Keep workspace notes local with gitignore: ${missing.join(", ")}`))
+
+  const tracked = yield* git.run(["--literal-pathspecs", "ls-files", "--", ...files], opts)
+  if (tracked.exitCode !== 0 || tracked.truncated)
+    return yield* Effect.fail(new Error(`Cannot check tracked files in ${dir}`))
+  if (tracked.stdout.length)
+    return yield* Effect.fail(new Error(`Git already tracks workspace notes: ${tracked.text().trim()}`))
+
+  // Linked worktrees share this file. Resolving --git-path info/exclude directly
+  // would follow links before we can check the directory and file ourselves.
+  const target = yield* git.run(["rev-parse", "--path-format=absolute", "--git-common-dir"], opts)
+  const common = target.text().trimEnd()
+  if (target.exitCode !== 0 || target.truncated || !path.isAbsolute(common))
+    return yield* Effect.fail(new Error("Cannot locate Git's local exclude file"))
+  const file = path.join(common, "info", "exclude")
+  const rules: string[] = []
+  if (missing.includes(relative())) rules.push(`/${relative()}`)
+  if (missing.some((name) => name.startsWith(temp))) rules.push(`/${temp}*.tmp`)
+  if (missing.some((name) => name.startsWith(diary))) rules.push(`/${diary}`)
+  yield* EffectFlock.Service.use((lock) =>
+    lock.withLock(checked(() => appendExcludes(file, rules)), `partner-exclude:${file}`),
+  ).pipe(Effect.provide(EffectFlock.defaultLayer))
+
+  // Exceptions in project rules outrank info/exclude. A blocked diary must
+  // not make an otherwise private notebook disappear from the opening.
+  const unsafe = yield* uncovered()
+  if (!unsafe.length) return
+  const reason = `Git does not ignore workspace notes: ${unsafe.join(", ")}`
+  if (unsafe.some((name) => files.includes(name))) return yield* Effect.fail(new Error(reason))
+  yield* Effect.logWarning(reason)
 }, Effect.provide(Git.defaultLayer))
 
 const load = Effect.fnUntraced(function* (root: string, initialize: boolean) {
@@ -93,9 +152,12 @@ const load = Effect.fnUntraced(function* (root: string, initialize: boolean) {
     const fresh = !fs.existsSync(dir)
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
     key(root)
-    seed(path.join(dir, ".gitignore"), fresh ? projectScaffold[".gitignore"] : "/RedSpace.md\n/.partner-*.tmp\n/docs/diary/\n")
+    if (fresh) seed(path.join(dir, ".gitignore"), projectScaffold[".gitignore"])
+    else if (!fs.existsSync(path.join(root, ".git"))) {
+      seed(path.join(dir, ".gitignore"), "/RedSpace.md\n/.partner-*.tmp\n/docs/diary/\n")
+    }
   })
-  yield* checkPrivate(root, [file])
+  yield* checkPrivate(root, [file], initialize ? "initialize" : "read")
   return yield* checked((): Snapshot => {
     key(root)
     const target = path.join(root, file)
