@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import type { ComputerRecord } from "@redcode-ai/core/computer-use"
 import { isSelectionKey, matchesEdit, sameControl } from "./actions"
+import type { ResultGrid } from "./result-wait"
 import type { NativeAction } from "./native-input"
 import type { ControlEvidence } from "./window-watch"
 
@@ -10,13 +11,18 @@ export function atEdge(action: NativeAction, evidence?: ControlEvidence) {
 
 // A few noisy tiles (cursor blink, antialiasing) cannot establish progress.
 // Only the 32×32 RGB thumbnail is compared. Neither it nor its deltas enter history.
-export function visualChange(before?: string, after?: string) {
+export function visualChange(before?: string, after?: string, grid?: ResultGrid) {
   if (!before || !after || before.length !== 4096 || after.length !== 4096) return
   const a = Buffer.from(before, "base64")
   const b = Buffer.from(after, "base64")
   if (a.length !== 3072 || b.length !== 3072) return
   let tiles = 0
   for (let i = 0; i < a.length; i += 3) {
+    if (grid) {
+      const x = (i / 3) % 32
+      const y = Math.floor(i / 96)
+      if (x < grid.left || x >= grid.right || y < grid.top || y >= grid.bottom) continue
+    }
     const diff = Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2])
     if (diff >= 36 && ++tiles >= 4) return true
   }

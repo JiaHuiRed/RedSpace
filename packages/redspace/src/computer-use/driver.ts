@@ -23,6 +23,7 @@ export type Frame = {
   moreControls?: boolean
   controls?: WindowElement[]
 }
+export type Probe = Pick<Frame, "width" | "height" | "bounds" | "capture"> & { fingerprint: string }
 export type Driver = {
   apps(signal: AbortSignal): Promise<DesktopApp[]>
   windows(appID: string, signal: AbortSignal): Promise<DesktopWindow[]>
@@ -33,6 +34,7 @@ export type Driver = {
     point: (Pick<WindowElement, "x" | "y"> & { bounds: string }) | undefined,
     signal: AbortSignal,
   ): Promise<boolean>
+  probe?(windowID: string, signal: AbortSignal): Promise<Probe>
   observe(
     windowID: string,
     signal: AbortSignal,

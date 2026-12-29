@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect"
 import { computerMode, supportsComputerUse, type ComputerMode } from "@redcode-ai/core/computer-use"
 import { release } from "node:os"
 import type { Tool } from "@/tool/tool"
+import { adaptiveResults } from "./result-wait"
 import { OperationError } from "./verification"
 import type { Access, Availability } from "./controller"
 import { MAX_CONTROLS } from "./controls"
@@ -78,12 +79,20 @@ const target = {
     Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(MAX_CONTROLS)),
   ),
 }
+const rectangle = Schema.Struct({ x: coordinate, y: coordinate, width: extent, height: extent })
+const typing = {
+  ...input,
+  focus: Schema.optional(Schema.Struct(target)),
+  enter: Schema.optional(Schema.Boolean),
+  replace: Schema.optional(Schema.Boolean),
+  text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+}
 const schemas = {
   computer_observe: Schema.Struct({
     controls: Schema.optional(Schema.Boolean),
     offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(383))),
     find: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80))),
-    region: Schema.optional(Schema.Struct({ x: coordinate, y: coordinate, width: extent, height: extent })),
+    region: Schema.optional(rectangle),
   }),
   computer_click: Schema.Struct({
     ...input,
@@ -91,13 +100,9 @@ const schemas = {
     variant: Schema.optional(Schema.Literals(clickVariants)),
   }),
   computer_scroll: Schema.Struct({ ...point, delta: Schema.Literals([-2, -1, 1, 2]) }),
-  computer_type: Schema.Struct({
-    ...input,
-    focus: Schema.optional(Schema.Struct(target)),
-    enter: Schema.optional(Schema.Boolean),
-    replace: Schema.optional(Schema.Boolean),
-    text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
-  }),
+  computer_type: adaptiveResults
+    ? Schema.Struct({ ...typing, resultRegion: Schema.optional(rectangle), readyControl: target.element })
+    : Schema.Struct(typing),
   computer_key: Schema.Struct({ ...input, key: Schema.Literals(nativeKeys) }),
 }
 type Action = keyof typeof schemas
@@ -145,7 +150,10 @@ const descriptions = {
   computer_scroll:
     "Scroll at screenshot x,y with space=pixel (default normalized 0..999). Delta +1 small down, +2 large down, negative up.",
   computer_type:
-    "Type one line. For one identified Edit, optionally focus first with {element} or {x,y,space} (computer_click), and/or enter=true for separately confirmed Enter after exact readback (computer_key). Only use listed tools. Never replay a partial call. replace=true works alone with confirmation. No secrets, control characters, surrogate pairs or clipboard.",
+    "Type one line. For one identified Edit, optionally focus first with {element} or {x,y,space} (computer_click), and/or enter=true for separately confirmed Enter after exact readback (computer_key). Only use listed tools. Never replay a partial call. replace=true works alone with confirmation. No secrets, control characters, surrogate pairs or clipboard." +
+    (adaptiveResults
+      ? " With enter, optionally set resultRegion (expected result rectangle in full-window thousandths, at least 63x63) to wait for change. For streaming also set readyControl to a named button number that goes busy then returns. Check the actual result."
+      : ""),
   computer_key:
     "Press a listed key at verified focus. Enter and selection need confirmation. Ctrl+A selects all, Shift+ArrowLeft/Right extend the selection in supported native edit fields. No clipboard.",
 }
@@ -157,7 +165,7 @@ export function computerTools(
   modelReady: boolean,
   allowed: (key: string) => boolean,
   checkStep?: (
-    tool: "computer_click" | "computer_key",
+    tool: "computer_click" | "computer_key" | "computer_observe",
     args: Record<string, unknown>,
     ctx: Tool.Context,
   ) => Effect.Effect<boolean>,
@@ -207,12 +215,15 @@ export function computerTools(
           if (request?.kind === "type") {
             if (request.focus) permissions.unshift("computer_click")
             if (request.enter) permissions.push("computer_key")
+            if (request.readyControl !== undefined) permissions.push("computer_observe")
           }
           if (permissions.some((key) => !allowed(key))) throw new Error("Desktop operation disabled")
           // The outer tool passes the usual hook. Check the additional tools
           // without forwarding the private line or model-supplied purpose.
           if (checkStep && request?.kind === "type") {
-            const { observationID, focus, enter } = request
+            const { observationID, focus, enter, readyControl } = request
+            if (readyControl !== undefined && !(yield* checkStep("computer_observe", { controls: true }, ctx)))
+              throw new Error("Desktop observation disabled by hook")
             if (focus && !(yield* checkStep("computer_click", { observationID, ...focus, purpose: "Focus Edit" }, ctx)))
               throw new Error("Desktop click disabled by hook")
             if (

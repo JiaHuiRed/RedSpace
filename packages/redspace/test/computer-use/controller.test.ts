@@ -1311,6 +1311,170 @@ test("a stale second selection, mode change and elevation each retire the previo
 const focus = { x: 1, y: 0, space: "pixel" } as const
 const field = control("Message", "Edit")
 
+const resultRegion = { x: 250, y: 188, width: 500, height: 250 }
+const sendButton = { id: "8/4", role: "Button", name: "Private send", x: 811, y: 900, enabled: true }
+
+async function submitAt(
+  visibleAt: number,
+  options: {
+    button?: (ms: number) => typeof sendButton | undefined
+    noise?: boolean
+    stop?: "resize" | "cancel" | "slow"
+    tiles?: number
+    stream?: boolean
+  } = {},
+) {
+  let hits = 0,
+    elapsed = 0,
+    probes = 0,
+    images = 0,
+    approvals = 0
+  const read = () => {
+    const pixels = Buffer.alloc(3072, hits < 2 ? hits * 70 : 140)
+    if (hits === 3) {
+      if (options.noise) pixels.fill(200, 0, 24)
+      if (elapsed >= visibleAt)
+        pixels.fill(options.stream && elapsed < 1400 ? 170 : 220, 600, 600 + 3 * (options.tiles ?? 8))
+    }
+    const bounds = options.stop === "resize" && elapsed > 1000 ? "0,0,3,1" : sample.bounds
+    return { width: 2, height: 1, bounds, fingerprint: pixels.toString("base64") }
+  }
+  const r = rig({
+    inspect: () => ({ ...field, focused: hits > 0 }),
+    driver: {
+      observe: async () => {
+        images++
+        return { ...sample, ...read(), controls: [sendButton] }
+      },
+      probe: async () => {
+        probes++
+        return read()
+      },
+      controls: async (_, __, offset) => {
+        expect(offset).toBe(48)
+        const button = options.button?.(elapsed)
+        return button ? { bounds: sample.bounds, elements: [button], more: false } : undefined
+      },
+    },
+    ask: async ({ options }) => {
+      approvals++
+      return options.length === 3 ? 2 : 0
+    },
+    onDispatch: (action) => {
+      hits++
+      return action.kind === "type" ? "matched" : true
+    },
+    delay: async (ms) => {
+      r.tick(ms)
+      if (hits !== 3) return
+      elapsed += ms
+      if (elapsed > 1000 && options.stop === "cancel") r.intervene()
+      if (options.stop === "slow") r.tick(6100)
+    },
+  })
+  await r.start()
+  const access = r.access()
+  const first = await access.run(signal, undefined, undefined, { controls: true, offset: 48 })
+  const input = {
+    ...line,
+    focus,
+    enter: true,
+    resultRegion,
+    observationID: first.record!.afterID!,
+    readyControl: options.button ? 1 : undefined,
+  }
+  try {
+    const result = await access.run(signal, input)
+    expect(JSON.stringify([result.record, result.output])).not.toContain(sendButton.name)
+    expect(result.record?.steps).toHaveLength(3)
+    expect(result.record?.samples).toBe(probes + images - 1)
+    if (result.frame) {
+      expect(result.frame.data).toBe(sample.data)
+      expect(result.record?.afterID).toBeTruthy()
+      expect(result.record?.bytes).toBe(sample.data.length)
+      expect(result.record?.outcome).toBe("changed")
+      await expect(access.run(signal, input)).rejects.toThrow("stale")
+    } else {
+      expect(r.state().phase).toBe("paused")
+      expect(result.record?.afterID).toBeUndefined()
+    }
+    return { ...result, elapsed, probes, images }
+  } finally {
+    expect(hits).toBe(3)
+    expect(approvals).toBe(2)
+    r.c.stop()
+  }
+}
+
+test("CUA 1.4: a changed region needs two stable samples, with a final confirmation slot at 3.2s", async () => {
+  let returned = 0
+  for (let ms = 0; ms <= 4000; ms += 100) {
+    const result = await submitAt(ms)
+    expect(result.elapsed).toBeLessThanOrEqual(3200)
+    expect(result.probes).toBeGreaterThanOrEqual(5)
+    expect(result.images).toBe(2)
+    expect(!!result.frame).toBe(ms <= 2900)
+    if (result.frame) returned++
+    if (!ms) expect([result.elapsed, result.images]).toEqual([300, 2])
+  }
+  expect(returned).toBe(30)
+})
+
+test("CUA 1.4: ignore outside changes, tiny differences and a lone late result", async () => {
+  expect((await submitAt(1400, { noise: true })).elapsed).toBe(2250)
+  expect((await submitAt(Infinity, { noise: true })).record?.outcome).toBe("unchanged")
+  expect((await submitAt(0, { tiles: 3 })).frame).toBeUndefined()
+  expect((await submitAt(3000)).record?.reason).toBe("unstable")
+})
+
+test("CUA 1.4: wait through a partial answer until the same button returns twice", async () => {
+  const visual = await submitAt(0, { stream: true })
+  expect(visual.elapsed).toBe(300)
+  expect(visual.output).toContain("does not prove completion")
+  const result = await submitAt(0, {
+    stream: true,
+    button: (ms) => (ms < 1400 ? { ...sendButton, name: "Stop" } : sendButton),
+  })
+  expect(result.elapsed).toBeGreaterThan(1400)
+  expect(result.output).toContain("Ready button returned")
+  expect(result.output).toContain("does not prove completion")
+  const disabled = await submitAt(0, { button: (ms) => ({ ...sendButton, enabled: ms >= 300 }) })
+  expect(disabled.elapsed).toBe(650)
+  for (const next of [undefined, { ...sendButton, id: "8/5" }, { ...sendButton, x: 812 }]) {
+    const missing = await submitAt(0, { button: (ms) => (ms < 300 ? { ...sendButton, enabled: false } : next) })
+    expect(missing.record?.outcome).toBe("uncertain")
+    expect(missing.frame).toBeUndefined()
+  }
+  expect((await submitAt(0, { button: () => sendButton })).frame).toBeUndefined()
+})
+
+test("CUA 1.4: interruption, slow capture and changed bounds never replay Enter", async () => {
+  for (const [stop, reason] of [
+    ["cancel", "interrupted"],
+    ["resize", "target_changed"],
+    ["slow", "unverified"],
+  ] as const)
+    await expect(submitAt(1400, { stop })).rejects.toMatchObject({ record: { reason, outcome: "uncertain" } })
+})
+
+test("CUA 1.4: invalid result hints are rejected before the first click", async () => {
+  const r = rig({ inspect: () => field })
+  await r.start()
+  const { observationID } = await r.request()
+  for (const hint of [
+    { resultRegion },
+    { readyControl: 1, enter: true },
+    { resultRegion, enter: true, readyControl: 1 },
+    { resultRegion: { ...resultRegion, width: 1 }, enter: true },
+    { resultRegion: { ...resultRegion, y: 999 }, enter: true },
+  ]) {
+    await expect(r.access().run(signal, { ...line, focus, observationID, ...hint })).rejects.toMatchObject({
+      record: { dispatch: "not_sent", reason: "unsupported" },
+    })
+  }
+  expect(r.events).toEqual(["observe"])
+})
+
 test("one bounded call uses one final image, three native checks and separately approved Enter", async () => {
   const dispatched: NativeAction[] = []
   const prompts: string[] = []
@@ -1621,6 +1785,8 @@ test("computer_type gates every constituent tool before dispatch and projects on
   }
   for (const deny of ["computer_click", "computer_key", "hook:computer_click", "hook:computer_key"])
     await expect(execute(deny)).rejects.toThrow()
+  await expect(execute("hook:computer_observe", { ...input, resultRegion, readyControl: 1 })).rejects.toThrow()
+  expect(hookInputs.at(-1)).toEqual({ controls: true })
   await expect(execute(undefined, { ...input, focus: { ...focus, variant: "double" } })).rejects.toThrow()
   expect(r.events).toEqual(["observe"])
   expect(permissions).toEqual([])
