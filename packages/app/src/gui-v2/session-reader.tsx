@@ -687,6 +687,7 @@ export function SessionReader(props: SessionReaderProps) {
   const [hasText, setHasText] = createSignal(initialDraft.trim().length > 0)
   // 新建草稿把非默认的模型/effort/agent 存在本机草稿桶；离开/刷新后恢复，再用于首次发送。
   const storedIdentity = props.draft && bucket ? readDraftIdentity(bucket) : undefined
+  let restoringModel: Promise<void> | undefined
   const [identity, setIdentity] = createSignal<{ model?: ModelSelection; variant?: string }>({
     model: props.draft ? (storedIdentity?.model ?? props.model) : props.model,
     variant: props.draft ? (storedIdentity?.variant ?? props.variant) : props.variant,
@@ -1798,6 +1799,13 @@ export function SessionReader(props: SessionReaderProps) {
       return data.directory
     }
     const prepare = async (signal: AbortSignal) => {
+      // 用户可能在模型目录返回前就按下回车。首发和建会话共用同一次恢复结果。
+      if (restoringModel && !input.selection.model) {
+        await restoringModel
+        if (!owns() || signal.aborted) abandon()
+        if (disposed) throw new Error(t("reader.sendError"))
+        input.selection = { ...input.selection, ...identity() }
+      }
       // 重试先认上一次已成功创建的会话；只有服务端明确 404 才重建，401/5xx/网络失败都不另建。
       if (target) {
         const existing = await input.client.session.get(
@@ -3451,7 +3459,9 @@ export function SessionReader(props: SessionReaderProps) {
               serverKey={props.serverKey}
               initialModel={storedIdentity?.model ?? props.model}
               initialVariant={storedIdentity?.variant ?? props.variant}
-              restoreRecent={!!props.draft && props.mode === "code"}
+              restoreRecent={!!props.draft}
+              recentCompanionID={props.draft?.mode === "chat" ? props.draft.ownerID : undefined}
+              onRestore={props.draft?.mode === "chat" ? (ready) => { restoringModel = ready } : undefined}
               onSelect={chooseModel}
             />
             <Show when={!props.compact}>
