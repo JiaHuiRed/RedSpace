@@ -1,3 +1,4 @@
+import { openReminders } from "./reminder-receipt"
 import { dailyHandoff } from "./daily-handoff"
 import { createSideDock, SideBadge, SideDock, SideDockPanel } from "./side-dock"
 import { ReaderActions, createReaderActions } from "./reader-actions"
@@ -816,8 +817,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   }
   const [reminders, setReminders] = createSignal<{ id: number; text: string }[]>([])
   let nextReminder = 0
-  const openReminders = () =>
-    window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: { section: "reminders" } }))
   createEffect(
     on([client, () => props.networkGeneration], ([sdk]) => {
       const api = sdk?.global?.reminder

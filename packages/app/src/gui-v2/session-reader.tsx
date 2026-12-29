@@ -127,6 +127,7 @@ import { DailyGreeting } from "./daily-controls"
 import { sessionStarters } from "./session-starters"
 import { deferSuggestion } from "@redcode-ai/core/composer-suggestion-policy"
 import { acceptHint, createComposerNextStep, failureSuggestion, suggestionMode } from "./composer-next-step"
+import { ReminderReceipts } from "./reminder-receipt"
 import { OfficeProgress } from "./office-progress"
 import { SessionRecovery } from "./session-recovery"
 import "./session-reader.css"
@@ -3019,6 +3020,9 @@ export function SessionReader(props: SessionReaderProps) {
                                 turn={row.info.id} images={images()} open={(path) => inspector?.file?.(props.directory, path)} />
                             </Show>
                             <Show when={ending()}>
+                              <Show when={props.mode === "chat" && ending()?.tools.some((tool) => tool.tool === "reminder")}>
+                                <ReminderReceipts turn={ending()!} parts={(id) => feedParts().get(id) ?? []} />
+                              </Show>
                               <TurnDeliverablesPanel
                                 files={outputs()}
                                 client={props.client}
