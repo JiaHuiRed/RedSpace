@@ -215,14 +215,15 @@ test("a failed fork reports it and keeps the current session", async ({ page }) 
   expect(page.url()).toBe(before)
 })
 
-test("a tall composer image can be closed over the desktop title bar", async ({ page }) => {
+test("a tall composer image can be closed over the desktop title bar", async ({ page }, info) => {
   await page.setViewportSize({ width: 1280, height: 800 })
+  await page.emulateMedia({ colorScheme: "dark" })
   await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
   await page.route("**/verify-v2-host.html", (route) => route.fulfill({
     contentType: "text/html",
     body: '<div id="root"></div><script type="module" src="/e2e/smoke/gui-v2-host.fixture.tsx"></script>',
   }))
-  await page.goto("/verify-v2-host.html")
+  await page.goto(`/verify-v2-host.html#code/${fixture.project.id}/${id}`)
   const editor = page.locator('textarea[data-slot="draft"]')
   await editor.fill("keep this draft")
   await editor.evaluate(async (field) => {
@@ -240,6 +241,8 @@ test("a tall composer image can be closed over the desktop title bar", async ({ 
   const close = dialog.locator('[data-action="close-image"]')
   const header = page.locator(".gui-v2-header")
   await expect(dialog.locator("img")).toHaveJSProperty("naturalHeight", 1600)
+  expect((await dialog.boundingBox())!.width).toBeLessThan(400)
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("image-portrait.png") })
   const buttonBox = (await close.boundingBox())!
   const headerBox = (await header.boundingBox())!
   expect(buttonBox.y + buttonBox.height / 2).toBeLessThan(headerBox.y + headerBox.height)

@@ -192,6 +192,65 @@ test.describe("smoke: session timeline", () => {
     await expect(row.locator('[data-action="version-prev"]')).toBeEnabled()
   })
 
+  test("an inline image preview fits the picture rather than filling the desktop", async ({ page }, info) => {
+    const errors = trackPageErrors(page)
+    await page.setViewportSize({ width: 2560, height: 1400 })
+    await page.emulateMedia({ colorScheme: "dark" })
+    await page.addInitScript(() => {
+      const sky = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1" fill="#423c63"/></svg>'
+      localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({ chatBackground: "data:image/svg+xml," + encodeURIComponent(sky) }))
+    })
+    const url = await page.evaluate(() => {
+      const canvas = document.createElement("canvas")
+      canvas.width = 922
+      canvas.height = 686
+      const ctx = canvas.getContext("2d")!
+      ctx.fillStyle = "#204357"
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.fillStyle = "white"
+      ctx.font = "32px monospace"
+      ctx.fillText("922 × 686", 36, 60)
+      return canvas.toDataURL()
+    })
+    const messageID = fixture.messages[fixture.sourceID].at(-2)!.info.id
+    const file = { id: "prt_inline", type: "file", sessionID: fixture.sourceID, messageID, filename: "image.png", mime: "image/png", url }
+    await mockRedCodeServer(page, {
+      ...fixture,
+      pageMessages: (id, limit, before) => {
+        const data = pageMessages(id, limit, before)
+        return { ...data, items: data.items.map(item => item.info.id === messageID ? { ...item, parts: [...item.parts, file] } : item) }
+      },
+    })
+    await openSource(page)
+    const row = page.locator(`[data-row-id="${messageID}"]`)
+    await row.locator('[data-action="preview-attachment"]').click()
+    await row.locator('[data-action="enlarge-attachment"]').click()
+    const dialog = page.getByRole("dialog", { name: file.filename })
+    const image = dialog.locator("img")
+    await image.evaluate((node: HTMLImageElement) => node.decode())
+    await expect(image).toHaveCSS("width", "922px")
+    const frame = (await dialog.boundingBox())!
+    if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("image-desktop.png") })
+    expect(frame.width).toBe(924)
+    expect(frame.x + frame.width / 2).toBeCloseTo(1280, 0)
+    expect(frame.y + frame.height / 2).toBeCloseTo(700, 0)
+    expect((await dialog.locator(".image-dialog-stage").boundingBox())!.height).toBe(688)
+    await image.dblclick()
+    await expect(image).toHaveCSS("width", "1844px")
+    expect(await dialog.boundingBox()).toEqual(frame)
+    await dialog.locator('[data-action="image-fit"]').click()
+    await page.emulateMedia({ colorScheme: "light" })
+    await page.setViewportSize({ width: 390, height: 720 })
+    await expect.poll(async () => (await image.boundingBox())!.width).toBeLessThan(390)
+    await expect(dialog.locator('[data-action="image-fit"]')).toBeInViewport()
+    if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("image-narrow.png") })
+    await page.setViewportSize({ width: 1920, height: 1080 })
+    await expect(image).toHaveCSS("width", "922px")
+    await page.mouse.click(30, 30)
+    await expect(dialog).toHaveCount(0)
+    expect(errors).toEqual([])
+  })
+
   test("a read thumbnail opens a zoomable original without moving the transcript", async ({ page }, info) => {
     const source = fixture.messages[fixture.sourceID].at(-1)!
     const partID = "prt_smoke_image_attachment"

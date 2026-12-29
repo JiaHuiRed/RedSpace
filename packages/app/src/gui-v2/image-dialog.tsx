@@ -78,8 +78,14 @@ export function ImageDialog(props: {
   function measure() {
     const width = image.naturalWidth
     const height = image.naturalHeight
-    if (!width || !height || !stage.clientWidth || !stage.clientHeight) return
-    const fit = Math.min(1, stage.clientWidth / width, stage.clientHeight / height)
+    if (!width || !height || !dialog.open) return
+    // Fit against the viewport, not the previous thumbnail's frame. Zoom only moves the image inside it.
+    const frameWidth = dialog.offsetWidth - stage.clientWidth
+    const frameHeight = dialog.offsetHeight - stage.clientHeight
+    const fit = Math.min(1, (window.innerWidth - 24 - frameWidth) / width, (window.innerHeight - 24 - frameHeight) / height)
+    if (fit <= 0) return
+    dialog.style.width = Math.ceil(width * fit) + frameWidth + "px"
+    dialog.style.height = Math.ceil(height * fit) + frameHeight + "px"
     const fitted = view.scale === view.fit
     // Preserve the visual width if a zoomed thumbnail is replaced by the original.
     const scale = (view.scale * view.width) / width
@@ -109,6 +115,7 @@ export function ImageDialog(props: {
     dialog.showModal()
     measure()
     const resize = new ResizeObserver(measure)
+    resize.observe(document.documentElement)
     resize.observe(stage)
     // The tool detail and the transcript are both scroll containers behind the dialog.
     dialog.addEventListener("wheel", wheel, { passive: false })
