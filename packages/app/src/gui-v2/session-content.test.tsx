@@ -7,7 +7,7 @@ import { render } from "solid-js/web"
 import type { SessionFeedRow } from "./session-feed"
 import { SessionMessageContent } from "./session-content"
 import { computerDetail, computerFrame, previousComputerPart } from "./computer-record"
-import { messageFileTarget } from "./deliverable-preview-target"
+import { messageFileTarget, replyLinks, workspaceFileLinks } from "./deliverable-preview-target"
 import { WorkspaceInspector } from "./workspace-inspector"
 import { setWorkspaceProfile, workspaceProfile } from "./workspace-settings-profile"
 
@@ -148,6 +148,35 @@ test("message links route documents, source lines and unknown files without laun
     for (const link of view.root.querySelectorAll("a")) link.click()
     expect(actions).toEqual(["open D:\\gui-v2-content-test\\a b.pdf", "src/app.ts:42", "show D:\\gui-v2-content-test\\a.lnk", "show D:\\gui-v2-content-test\\dist"])
     expect(view.root.querySelector('[role="alert"]')?.textContent).toContain("../x.exe")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("quoted file links stay clickable without becoming deliveries or changing code examples", async () => {
+  const source = [
+    `> [Report](file:///${directory}/a%20b.pdf)`,
+    "> [Preview]",
+    `> (file:///${directory}/preview.png)`,
+    "",
+    `[Document](file:///${directory}/real.docx)`,
+  ].join("\n")
+  const opened: string[] = []
+  const view = mount(row(base("quotes", "assistant"), [textPart("quotes", "quoted", source)]), emptyClient(), {
+    html() {}, child() {},
+    openPath: async (path) => { opened.push(path) },
+    file: (_, path) => opened.push(path),
+  })
+  try {
+    await waitFor(() => !!view.root.querySelector("a"), "document link")
+    const links = [...view.root.querySelectorAll<HTMLAnchorElement>("a")]
+    expect(links.map((link) => link.textContent)).toEqual(["Report", "Preview", "Document"])
+    const example = ["> ```md", `> [Example](file:///${directory}/example.pdf)`, "> ```"].join("\n")
+    expect(workspaceFileLinks(directory, example)).toBe(example)
+    expect([...replyLinks(directory, source)].map((link) => link.path)).toEqual(["real.docx"])
+    expect(opened).toBeEmpty()
+    for (const link of links.slice(0, 2)) link.click()
+    expect(opened).toEqual(["D:\\gui-v2-content-test\\a b.pdf", "preview.png"])
   } finally {
     view.dispose()
   }

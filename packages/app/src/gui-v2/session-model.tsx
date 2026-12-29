@@ -87,14 +87,15 @@ export function SessionModelPicker(props: {
   initialVariant?: string
   restoreRecent?: boolean
   recentCompanionID?: string
-  onRestore?: (ready: Promise<void>) => void
+  onRestore?: (forSend: () => Promise<void>) => void
   sideChat?: { locked: boolean; placeholder: string; search: string }
   onSelect: (model: ModelSelection | undefined, variant?: string, persistDraft?: boolean) => void
   quota?: SessionQuota
   feed?: SessionFeed
 }) {
   const recentKey = recentModelsKey(props.serverKey)
-  const effortKey = props.restoreRecent && props.serverKey
+  // Chat has its own draft and last sent selection. Only Code shares efforts across drafts.
+  const effortKey = props.restoreRecent && props.serverKey && !props.recentCompanionID
     ? `RedCode.gui-v2.models.effort.v1:${props.serverKey}`
     : undefined
   const efforts = readModelEfforts(effortKey) ?? new Map<string, string>()
@@ -199,9 +200,7 @@ export function SessionModelPicker(props: {
 
   // The last sent model lives on the session row. A later pick in Code or another
   // companion should not displace it, and opening a draft needs no message history.
-  async function lastChatModel() {
-    const companionID = props.recentCompanionID
-    if (!companionID || state.model) return
+  async function lastChatModel(companionID: string) {
     const { data } = await props.client.experimental.session.list({
       mode: "chat", companionID, directory: props.directory,
       roots: true, withUserMessages: true, archivedOnly: false, limit: 1,
@@ -209,19 +208,23 @@ export function SessionModelPicker(props: {
     return data.find((row) => row.mode === "chat" && row.companionID === companionID)?.model
   }
 
-  // Reading a transcript or accepting a keystroke must not wait for the provider catalog.
+  // History is a preference, not a prerequisite for picking a model or sending.
+  const firstSend = props.recentCompanionID && !state.model ? Promise.withResolvers<undefined>() : undefined
   async function load() {
     if (state.status === "loading" || state.status === "ready") return
     const generation = ++catalogGeneration
+    const stale = () => controller.signal.aborted || generation !== catalogGeneration
     setState("status", "loading")
     try {
-      const [{ providers, models, defaults }, previous] = await Promise.all([
-        readModelCatalog(props.client, props.directory, controller.signal),
-        lastChatModel().catch(() => undefined),
-      ])
-      if (controller.signal.aborted || generation !== catalogGeneration) return
+      const history = props.recentCompanionID && !state.model
+        ? lastChatModel(props.recentCompanionID).catch(() => undefined)
+        : undefined
+      const { providers, models, defaults } = await readModelCatalog(props.client, props.directory, controller.signal)
+      if (stale()) return
       setState({ status: "ready", providers, models })
       if (props.restoreRecent && !state.model) {
+        const previous = history && firstSend ? await Promise.race([history, firstSend.promise]) : undefined
+        if (stale() || state.model) return
         const available = (item: ModelSelection) =>
           models.some((model) => model.providerID === item.providerID && model.id === item.modelID)
         const chat = previous && { providerID: previous.providerID, modelID: previous.id }
@@ -241,7 +244,7 @@ export function SessionModelPicker(props: {
         }
       }
     } catch {
-      if (!controller.signal.aborted && generation === catalogGeneration) setState("status", "error")
+      if (!stale()) setState("status", "error")
     }
   }
 
@@ -259,7 +262,10 @@ export function SessionModelPicker(props: {
     if (props.sideChat) void load()
     if (props.restoreRecent && (!state.model || (state.variant === undefined && efforts.has(modelKey(state.model))))) {
       const ready = load()
-      props.onRestore?.(ready)
+      props.onRestore?.(() => {
+        firstSend?.resolve(undefined)
+        return ready
+      })
     }
     const onCatalogChanged = () => invalidateCatalog()
     window.addEventListener("gui-v2:catalog-changed", onCatalogChanged)

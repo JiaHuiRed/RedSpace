@@ -2121,6 +2121,7 @@ function makeDraftClient(handlers: {
   get?: (sessionID: string) => Session | undefined | Promise<Session | undefined>
   prompt?: (payload: PromptPayload) => unknown | Promise<unknown>
   lookup?: (messageID: string, directory: string) => DraftLookup | Promise<DraftLookup>
+  history?: () => Promise<{ data: Session[] }>
   providers?: () => { data: { providers: unknown[] } }
   souls?: () => { data: unknown[] }
   companions?: () => { data: unknown[] }
@@ -2163,6 +2164,7 @@ function makeDraftClient(handlers: {
         return found ? { data: found } : { response: { status: 404 } }
       },
     },
+    experimental: { session: { list: handlers.history } },
     config: { providers: async () => handlers.providers?.() ?? { data: { providers: [] } } },
     provider: { quota: async () => ({ data: [] }) },
     app: { agents: async () => handlers.agents?.() ?? { data: [] } },
@@ -2786,6 +2788,89 @@ test("a non-404 failure reading the prepared session must not create a duplicate
     view.dispose()
   }
 })
+
+const chatModel = { id: "m1", providerID: "prov" }
+
+function chatDraft(history: () => Promise<{ data: Session[] }>) {
+  resetDraftBucket(draftCompanion, "chat")
+  let sent: PromptPayload | undefined
+  return makeDraftClient({
+    history,
+    providers: () => ({ data: { providers: [draftProvider] } }),
+    prompt: (payload) => { sent = payload },
+    lookup: () => sent && storedDraftUser(sent),
+  })
+}
+
+test("a Chat first send uses the available model without waiting for companion history", async () => {
+  const pending = Promise.withResolvers<{ data: Session[] }>()
+  const draft = chatDraft(() => pending.promise)
+  const view = await mountDraft(draft.client, { mode: "chat", ownerID: draftCompanion })
+  try {
+    typeDraft(view.root, "send now")
+    sendButton(view.root).click()
+    await waitFor(() => view.created.length === 1, "first send while history is pending")
+    expect(draft.creates[0]?.model).toEqual(chatModel)
+    expect(draft.prompts[0]?.model).toEqual({ providerID: "prov", modelID: "m1" })
+    pending.resolve({ data: [{
+      ...makeDraftSession("ses_older", { mode: "chat", companionID: draftCompanion }),
+      model: { ...chatModel, variant: "max" },
+    }] })
+    await pending.promise
+    expect(view.root.querySelector(".gui-v2-model-variant")).toBeNull()
+    expect(draft.prompts).toHaveLength(1)
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a Chat draft can pick a model and effort while history is pending and keeps them when it arrives", async () => {
+  const pending = Promise.withResolvers<{ data: Session[] }>()
+  const draft = chatDraft(() => pending.promise)
+  const view = await mountDraft(draft.client, { mode: "chat", ownerID: draftCompanion })
+  try {
+    await chooseDraftModel(view.root, "prov", "m1")
+    await chooseDraftEffort(view.root, "End")
+    pending.resolve({ data: [{
+      ...makeDraftSession("ses_older", { mode: "chat", companionID: draftCompanion }),
+      model: { ...chatModel, variant: "high" },
+    }] })
+    typeDraft(view.root, "use my pick")
+    sendButton(view.root).click()
+    await waitFor(() => view.created.length === 1, "manual Chat selection")
+    expect(draft.creates[0]?.model).toEqual({ ...chatModel, variant: "max" })
+    expect(draft.prompts[0]?.variant).toBe("max")
+    expect(view.root.querySelector(".gui-v2-model-variant")?.textContent).toBe("max")
+  } finally {
+    view.dispose()
+  }
+})
+
+for (const variant of [undefined, "retired", "high", "default"]) {
+  test(`Chat restores the companion's ${variant ?? "unset"} effort without inheriting Code's max`, async () => {
+    const key = `RedCode.gui-v2.models.effort.v1:${serverKey}`
+    const previous = localStorage.getItem(key)
+    localStorage.setItem(key, JSON.stringify([[JSON.stringify(["prov", "m1"]), "max"]]))
+    const draft = chatDraft(async () => ({ data: [{
+      ...makeDraftSession("ses_older", { mode: "chat", companionID: draftCompanion }),
+      model: { ...chatModel, variant },
+    }] }))
+    const view = await mountDraft(draft.client, { mode: "chat", ownerID: draftCompanion })
+    try {
+      await waitFor(() => !!view.root.querySelector(".gui-v2-model-name")?.textContent?.includes("Model One"), "Chat model")
+      typeDraft(view.root, "use this companion")
+      sendButton(view.root).click()
+      await waitFor(() => view.created.length === 1, "Chat model and effort")
+      const expected = variant === "retired" ? undefined : variant
+      expect(draft.creates[0]?.model?.variant).toBe(expected)
+      expect(draft.prompts[0]?.variant).toBe(expected)
+    } finally {
+      view.dispose()
+      if (previous === null) localStorage.removeItem(key)
+      else localStorage.setItem(key, previous)
+    }
+  })
+}
 
 test("a Chat draft creates with the companion and never passes a Soul", async () => {
   resetDraftBucket(draftCompanion, "chat")

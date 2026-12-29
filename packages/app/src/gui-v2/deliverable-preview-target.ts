@@ -36,19 +36,24 @@ export function previewTargetFromLink(directory: string, href: string) {
   }
 }
 
-// The reader and its preview list must agree on which lines are prose.
+// Quoted prose can have clickable links, but isn't a new delivery. Keep code literal
+// even when the fence itself is inside a blockquote.
+const quotePrefix = /^(?: {0,3}>[ \t]?)+/
 function* proseLines(lines: string[]) {
-  let fence: string | undefined
+  let fence: { marker: string; quote: string } | undefined
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!
+    const raw = lines[i]!
+    if (fence && !raw.startsWith(fence.quote)) fence = undefined
+    const quote = fence?.quote ?? quotePrefix.exec(raw)?.[0] ?? ""
+    const line = raw.slice(quote.length)
     const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
     if (marker) {
-      if (!fence) fence = marker
-      else if (marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = undefined
+      if (!fence) fence = { marker, quote }
+      else if (marker[0] === fence.marker[0] && marker.length >= fence.marker.length && line.trim() === marker) fence = undefined
       continue
     }
-    if (fence || /^(?: {4}|\t| {0,3}>)/.test(line) || line.includes("`")) continue
-    yield i
+    if (fence || /^(?: {4}|\t)/.test(line) || line.includes("`")) continue
+    yield { i, quote, line }
   }
 }
 
@@ -61,9 +66,8 @@ export function workspaceFileLinks(directory: string, text: string) {
   if (!directory || !/file:\/\/\//i.test(text)) return text
   const windows = isWindowsRoot(directory)
   const lines = text.split("\n")
-  for (const i of proseLines(lines)) {
-    const line = lines[i]!
-    const next = lines[i + 1]
+  for (const { i, quote, line } of proseLines(lines)) {
+    const next = lines[i + 1]?.startsWith(quote) ? lines[i + 1]!.slice(quote.length) : undefined
     // A hard line break between the caption and the URL is common in saved replies.
     const split = next && /\]\s*$/.test(line) && /^ {0,3}\(file:\/\/\//i.test(next) && !next.includes("`")
     const source = split ? line.trimEnd() + "\n" + next : line
@@ -79,8 +83,8 @@ export function workspaceFileLinks(directory: string, text: string) {
       },
     )
     if (split && result.includes("\n")) continue
-    lines[i] = result
-    if (split) lines[i + 1] = ""
+    lines[i] = quote + result
+    if (split) lines[i + 1] = quote.trimEnd()
   }
   return lines.join("\n")
 }
@@ -88,8 +92,9 @@ export function workspaceFileLinks(directory: string, text: string) {
 // Only a standalone reference is a preview request. Bare drive images stay click-only.
 export function* replyLinks(directory: string, text: string) {
   const lines = workspaceFileLinks(directory, text).split(/\r?\n/)
-  for (const i of proseLines(lines)) {
-    const match = /^ {0,3}(?:[-*+] +|\d+[.)] +)?(?:\*\*|__)?!?\[([^\]\r\n]{0,256})\]\(([^\s()]{1,4096})\)(?:\*\*|__)?\s*$/.exec(lines[i]!)
+  for (const { quote, line } of proseLines(lines)) {
+    if (quote) continue
+    const match = /^ {0,3}(?:[-*+] +|\d+[.)] +)?(?:\*\*|__)?!?\[([^\]\r\n]{0,256})\]\(([^\s()]{1,4096})\)(?:\*\*|__)?\s*$/.exec(line)
     if (!match) continue
     const href = match[2]!
     const image = previewTargetFromLink(directory, href)
