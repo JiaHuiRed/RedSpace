@@ -122,6 +122,7 @@ import {
   workspaceSendBinding,
 } from "./workspace-shortcuts"
 import { guiV2Locale, t } from "./strings"
+import { DailyFiles } from "./daily-files"
 import { DailyGreeting } from "./daily-controls"
 import { sessionStarters } from "./session-starters"
 import { deferSuggestion } from "@redcode-ai/core/composer-suggestion-policy"
@@ -2741,6 +2742,7 @@ export function SessionReader(props: SessionReaderProps) {
   // but never recreate it for main-stream tokens, title updates or model changes.
   const sideMode = props.mode ?? (props.session?.mode === "chat" ? "chat" : "code")
   const showSkills = () => !props.session?.parentID
+  const filesOwner = props.session?.companionID ?? (props.draft?.mode === "chat" && props.draft.ownerID)
   const skills = () => (
     <SkillDeck
       commands={skillCommands()}
@@ -2752,6 +2754,15 @@ export function SessionReader(props: SessionReaderProps) {
       onRetry={action.failed ? loadCommands : undefined}
       starters={starterReady() && !running() && (!hasRows() || props.dailyHistory) ? sessionStarters[guiV2Locale][sideMode] : undefined}
       onStarter={pickStarter}
+      files={filesOwner ? {
+        label: guiV2Locale === "zh" ? "最近成品" : "Recent files",
+        render: (close) => <DailyFiles owner={filesOwner} directory={props.directory} client={props.client}
+          quote={(text) => {
+            if (!quoteToDraft(text)) return false
+            close()
+            return true
+          }} />,
+      } : undefined}
       onInsert={insertSkill}
     />
   )

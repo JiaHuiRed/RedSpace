@@ -332,3 +332,27 @@
 @media (max-width: 700px) {
   .daily-toggle span:not(.gui-v2-companion-avatar) { display: none; }
 }
+
+.daily-files {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(165px, 100%), 1fr));
+  gap: 8px;
+  overflow-y: auto;
+  max-height: 270px;
+  flex: none;
+}
+.daily-files article {
+  min-width: 0;
+  padding: 8px;
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-surface-panel);
+  font-size: var(--v2-type-secondary);
+  overflow-wrap: anywhere;
+}
+.daily-files a, .daily-history .daily-history-file {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+  color: var(--v2-text-text-base);
+}
+.daily-files .gui-v2-visual-deliveries { grid-template-columns: 1fr; margin: 0 0 6px; }
