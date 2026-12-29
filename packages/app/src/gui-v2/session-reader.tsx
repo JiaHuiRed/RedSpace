@@ -122,10 +122,13 @@ import {
   workspaceSendBinding,
 } from "./workspace-shortcuts"
 import { guiV2Locale, t } from "./strings"
-import { DailyGreeting, DailyStarters } from "./daily-controls"
+import { DailyFiles } from "./daily-files"
+import { DailyGreeting } from "./daily-controls"
 import { sessionStarters } from "./session-starters"
 import { deferSuggestion } from "@redcode-ai/core/composer-suggestion-policy"
 import { acceptHint, createComposerNextStep, failureSuggestion, suggestionMode } from "./composer-next-step"
+import { ReminderReceipts } from "./reminder-receipt"
+import { OfficeProgress } from "./office-progress"
 import { SessionRecovery } from "./session-recovery"
 import "./session-reader.css"
 
@@ -505,6 +508,7 @@ export function SessionReader(props: SessionReaderProps) {
     localDocumentReferences: props.session?.workspaceID ? undefined : useContext(LocalDocumentReferenceContext),
     code: () => !props.session?.parentID,
     codexVideoModel: () => {
+      if ((props.mode ?? props.session?.mode) === "chat" || props.session?.companionID) return false
       const model = identity().model
       return model?.providerID === "openai" && model.modelID === "gpt-6.3-astra"
     },
@@ -2686,16 +2690,25 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   const bridge = useContext(VoiceContext)
-  const canRecord = () => !!liveSessionID && !!props.session && !props.session.parentID && !archived() &&
+  const voiceDraft = props.mode === "chat" && (!liveSessionID || props.compact || !!props.dailyHistory)
+  const canRecord = () => !!(liveSessionID || voiceDraft) && !props.session?.parentID && !archived() &&
     ["desktop:local", "sidecar"].includes(props.serverKey)
-  const voice = bridge && liveSessionID && createSessionVoice({
+  const voice = bridge && (liveSessionID || voiceDraft) && createSessionVoice({
     bridge,
     enabled: canRecord,
-    sessionID: liveSessionID,
-    title: () => latestSession()?.title || liveSessionID,
+    sessionID: voiceDraft ? "daily-draft" : liveSessionID!,
+    title: () => latestSession()?.title || props.companionName || t("reader.startChat"),
+    insertDraft: voiceDraft ? (text) => {
+      if (!draftElement || !clipboardAvailable() || imeComposing(draftElement)) return false
+      const before = draftElement.value
+      replaceDraft([before, text].filter(Boolean).join("\n"), before)
+      flushDraft()
+      return true
+    } : undefined,
     blocked: () => sending() || running() || stopping() || !!unconfirmed() || !!revertPoint() ||
-      feed.status !== "ready" || !!feed.preview,
+      (!!liveSessionID && feed.status !== "ready") || !!feed.preview,
     async send(text) {
+      if (!liveSessionID) throw new Error("No active conversation")
       // Keep keyboard drafts, files, review comments and direct commands completely out of this attempt.
       const attempt = { text, focus: adjacentWorkspace(), messageID: Identifier.ascending("message"), partID: Identifier.ascending("part") }
       const selection = { ...identity(), agent: agent() }
@@ -2731,6 +2744,7 @@ export function SessionReader(props: SessionReaderProps) {
   // but never recreate it for main-stream tokens, title updates or model changes.
   const sideMode = props.mode ?? (props.session?.mode === "chat" ? "chat" : "code")
   const showSkills = () => !props.session?.parentID
+  const filesOwner = props.session?.companionID ?? (props.draft?.mode === "chat" && props.draft.ownerID)
   const skills = () => (
     <SkillDeck
       commands={skillCommands()}
@@ -2740,6 +2754,17 @@ export function SessionReader(props: SessionReaderProps) {
       showLabel={!!props.homeContext && !liveSessionID}
       onFile={() => beginFileSearch()}
       onRetry={action.failed ? loadCommands : undefined}
+      starters={starterReady() && !running() && (!hasRows() || props.dailyHistory) ? sessionStarters[guiV2Locale][sideMode] : undefined}
+      onStarter={pickStarter}
+      files={filesOwner ? {
+        label: guiV2Locale === "zh" ? "最近成品" : "Recent files",
+        render: (close) => <DailyFiles owner={filesOwner} directory={props.directory} client={props.client}
+          quote={(text) => {
+            if (!quoteToDraft(text)) return false
+            close()
+            return true
+          }} />,
+      } : undefined}
       onInsert={insertSkill}
     />
   )
@@ -2763,14 +2788,17 @@ export function SessionReader(props: SessionReaderProps) {
   })
   const paired = () => dock?.name() && (sideMode === "code" || props.compact) ? dock : undefined
   const canQuote = () => clipboardAvailable() && !unconfirmed() && !inFlight && !imeComposing(draftElement) && !direct()
-  function quoteToDraft(text: string) {
-    if (!text.trim() || !draftElement || !canQuote()) return false
-    const before = draftElement.value
-    replaceDraft(appendSideChatQuote(before, text) + "\n\n", before)
+  function quoteToDraft(text: string, file?: File) {
+    if ((!text.trim() && !file) || !draftElement || !canQuote()) return false
+    if (text.trim()) {
+      const before = draftElement.value
+      replaceDraft(appendSideChatQuote(before, text) + "\n\n", before)
+    }
+    if (file) void attachments.add([file])
     flushDraft()
     return true
   }
-  const editor = { insert: quoteToDraft, focus: () => draftElement?.focus({ preventScroll: true }) }
+  const editor = { directory: props.directory, insert: quoteToDraft, focus: () => draftElement?.focus({ preventScroll: true }) }
   const panel = (store: SideChat) => (
     <SideChatPanel
       store={store}
@@ -2785,9 +2813,10 @@ export function SessionReader(props: SessionReaderProps) {
     />
   )
   createEffect(() => {
+    if (props.session?.parentID || archived()) return
+    if (props.dailyHistory) return dock?.registerDaily(editor)
     const target = paired()
-    if (!target || props.session?.parentID || archived()) return
-    if (props.compact) return target.registerDaily(editor)
+    if (!target || props.compact) return
     const store = sideChat()
     target.registerWorkspace({
       ...editor,
@@ -2895,17 +2924,6 @@ export function SessionReader(props: SessionReaderProps) {
                   <>
                     <h2>{t(props.mode === "chat" ? "reader.startChat" : "reader.startCode")}</h2>
                     <p>{t("reader.draftHint")}</p>
-                    <Show when={starterReady()}>
-                      <div class="session-reader-starters">
-                        <For each={sessionStarters[guiV2Locale][props.mode ?? "code"]}>
-                          {(starter) => (
-                            <button type="button" data-action="seed-session-starter" onClick={() => pickStarter(starter.prompt)}>
-                              {starter.label}
-                            </button>
-                          )}
-                        </For>
-                      </div>
-                    </Show>
                   </>
                 }>
                   <DailyGreeting mode={props.mode} compact={props.compact} name={props.companionName} />
@@ -3002,8 +3020,14 @@ export function SessionReader(props: SessionReaderProps) {
                                 turn={row.info.id} images={images()} open={(path) => inspector?.file?.(props.directory, path)} />
                             </Show>
                             <Show when={ending()}>
+                              <Show when={props.mode === "chat" && ending()?.tools.some((tool) => tool.tool === "reminder")}>
+                                <ReminderReceipts turn={ending()!} parts={(id) => feedParts().get(id) ?? []} />
+                              </Show>
                               <TurnDeliverablesPanel
                                 files={outputs()}
+                                client={props.client}
+                                local={!props.session?.workspaceID && ["desktop:local", "sidecar"].includes(props.serverKey)}
+                                onQuote={quoteToDraft}
                                 verification={checks().length ? (
                                   <TurnVerificationPanel
                                     checks={checks()}
@@ -3136,21 +3160,22 @@ export function SessionReader(props: SessionReaderProps) {
           stopTarget={primaryStop() ? stopTarget() : undefined}
         />
       </Show>
-      <Show when={!props.compact && liveSessionID && !latestSession()?.parentID && !archived() && !running() && feed.status === "ready"}>
+      <Show when={props.mode === "chat" && liveSessionID && !latestSession()?.parentID && !archived() && !running() &&
+        !sending() && !feed.newer && !feed.preview && feed.status === "ready"}>
+        <OfficeProgress turn={turns().at(-1)} parts={(id) => feedParts().get(id) ?? []} jump={jumpToRow} quote={quoteToDraft} />
+      </Show>
+      <Show when={props.mode === "code" && !props.compact && liveSessionID && !latestSession()?.parentID && !archived() && !running() && feed.status === "ready"}>
         <SessionRecovery client={props.client} directory={props.directory} sessionID={liveSessionID!} onJump={jumpToRow} />
       </Show>
       <div class="session-reader-compose-shell">
-        <Show when={homeComposer() && !liveSessionID && starterReady()}>
-          <DailyStarters mode={props.mode} onPick={pickStarter} />
-        </Show>
         <div class="session-reader-compose-tools" data-slot="session-delivery">
-          <Show when={!archived() && ((showSkills() && !inlineSkills()) || showSessionTools())}>
+          <Show when={!archived() && ((showSkills() && !inlineSkills()) || showSessionTools() || (voice && canRecord()))}>
             <aside class="session-reader-accessories" data-slot="composer-accessories">
               <Show when={showSkills()}>
                 {skills()}
               </Show>
+              <Show when={canRecord()}>{voice && voice.trigger()}</Show>
               <Show when={showSessionTools()}>
-                <Show when={canRecord()}>{voice && voice.trigger()}</Show>
                 <ReaderContextUsage
                   client={props.client}
                   directory={props.directory}
@@ -3162,23 +3187,18 @@ export function SessionReader(props: SessionReaderProps) {
                 <Show when={!paired() && sideChat()} keyed>
                   {(store) => <SideChatEntry store={store} />}
                 </Show>
-                <Show when={!props.compact}>
-                  <Show when={!props.session?.parentID}>
-                    <ComputerAccessory sessionID={liveSessionID!} agent={agent()} originalAgent={props.agent} />
-                  </Show>
-                  <SessionBackground
-                    client={props.client}
-                    directory={props.directory}
-                    sessionID={liveSessionID!}
-                    busy={running()}
-                    source={feed.source}
-                  />
+                <Show when={!props.compact && !props.session?.parentID}>
+                  <ComputerAccessory sessionID={liveSessionID!} agent={agent()} originalAgent={props.agent} />
                 </Show>
+                <SessionBackground
+                  client={props.client}
+                  directory={props.directory}
+                  sessionID={liveSessionID!}
+                  busy={running()}
+                  source={feed.source}
+                />
               </Show>
             </aside>
-          </Show>
-          <Show when={props.dailyHistory && liveSessionID && !archived() && !running() && starterReady()}>
-            <DailyStarters onPick={pickStarter} />
           </Show>
           {voice && voice.panel()}
           <Show when={!archived() && liveSessionID && (running() || interrupting())}>
@@ -3233,7 +3253,7 @@ export function SessionReader(props: SessionReaderProps) {
             if (saved?.length) {
               e.preventDefault()
               e.stopPropagation()
-              void islandClipboard?.insert(saved.map((item) => item.id))
+              void insertClipboard(saved)
               return
             }
             if (!e.dataTransfer?.files.length) return
@@ -3314,7 +3334,7 @@ export function SessionReader(props: SessionReaderProps) {
             </div>
           </Show>
           <Show when={attachments.files().length || attachments.busy() || attachments.submitError() || attachments.error() || attachments.warning()}>
-            <ComposerFileTray files={attachments} />
+            <ComposerFileTray files={attachments} onRange={quoteToDraft} />
           </Show>
           <div class="session-reader-next-step-anchor">
           <textarea

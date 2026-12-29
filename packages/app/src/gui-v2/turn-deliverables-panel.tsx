@@ -1,13 +1,18 @@
-import { children, type JSX } from "solid-js"
+import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { guiV2Locale } from "./strings"
+import { WorkspaceInspector } from "./workspace-inspector"
+import { VisualDeliveries } from "./visual-deliveries"
+import { children, createSignal, useContext, type JSX } from "solid-js"
 import { createMemo, For, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { HtmlPreviewTarget } from "./html-preview-path"
 import { deliverablePreviewTarget } from "./deliverable-preview-target"
 import { isWindowsRoot } from "@/context/file/path"
 import { turnDeliverablesT } from "./turn-deliverables.strings"
-import type { TurnDeliverable } from "./turn-deliverables"
+import { officeDocument, type TurnDeliverable } from "./turn-deliverables"
 import "./turn-deliverables.css"
 
+const zh = guiV2Locale === "zh"
 const INITIAL_LIMIT = 4
 const PAGE_STEP = 8
 
@@ -32,9 +37,9 @@ type OpenResult = "opened" | "copied" | "failed"
 
 // 与 workspace-settings-files.tsx 相同的系统打开入口：桌面交给 openPath，网页端回退为复制路径。
 // 失败不再静默吞掉，由卡片反馈给用户。
-async function openWithSystem(path: string): Promise<OpenResult> {
+async function openWithSystem(path: string, local = true): Promise<OpenResult> {
   const api = (window as { api?: { openPath?: (path: string) => Promise<void> } }).api
-  if (api?.openPath) {
+  if (local && api?.openPath) {
     try {
       await api.openPath(path)
       return "opened"
@@ -107,6 +112,9 @@ function CompactDeliverable(props: { file: TurnDeliverable; action: string; onOp
  */
 export function TurnDeliverablesPanel(props: {
   files: readonly TurnDeliverable[]
+  client?: OpencodeClient
+  local?: boolean
+  onQuote?: (text: string) => boolean
   verification?: JSX.Element
   directory: string
   onOpenHtml?: (target: HtmlPreviewTarget) => void
@@ -118,6 +126,91 @@ export function TurnDeliverablesPanel(props: {
     feedback: undefined as { kind: "copied" | "failed"; path: string } | undefined,
   })
   const verification = children(() => props.verification)
+  const inspector = useContext(WorkspaceInspector)
+  const featured = createMemo(() => props.files.filter((file) => file.delivery || officeDocument.test(file.path))
+    .sort((a, b) => Number(!!a.delivery?.attachment) - Number(!!b.delivery?.attachment)))
+  const records = createMemo(() => props.files.filter((file) => !featured().includes(file)))
+  const absolute = (entry: TurnDeliverable) =>
+    entry.delivery?.external ? entry.path : deliverableAbsolutePath(props.directory, entry.path)
+
+  function card(entry: TurnDeliverable) {
+    const receipt = entry.delivery
+    const pages = receipt?.pages ?? []
+    const deck = receipt?.presentation
+    const [index, setIndex] = createSignal(Math.max(0, pages.findIndex((item) => item.number === receipt?.page)))
+    const minutes = deck?.chinese && deck.noteChars >= 200 ? Math.round(deck.noteChars / 250) : 0
+    const selected = () => pages[index()]
+    const page = () => selected()?.number ?? receipt?.page
+    const label = () => page() ? (zh ? `第 ${page()} 页` : `Page ${page()}`) : receipt?.sheet ?? ""
+    const copy = receipt?.version && receipt.version === receipt.sourceVersion
+    const change = () => copy ? (zh ? "原样副本" : "Exact copy")
+      : [receipt?.page || receipt?.sheet ? label() : undefined, receipt?.changed?.join(", ")].filter(Boolean).join(" · ")
+    const file = absolute(entry)
+    async function locate() {
+      try {
+        await inspector?.revealPath?.(file)
+      } catch {
+        setState("feedback", { path: file, kind: "failed" })
+      }
+    }
+    return (
+      <article class="gui-v2-turn-deliverable gui-v2-office-output" data-kind={entry.kind}>
+        <button type="button" class="gui-v2-turn-deliverable-open" data-action="open-deliverable"
+          aria-label={`${action(entry)} ${file}`} data-v2-tooltip={file} onClick={() => void open(entry)}>
+          <span class="gui-v2-turn-deliverable-kind">
+            {entry.delivery?.attachment ? (zh ? "附件 · " : "Attachment · ") : ""}
+            {entry.path.split(".").at(-1)?.toUpperCase()}
+            {entry.delivery && " · " + Math.ceil(entry.delivery.bytes / 1024).toLocaleString() + " KB"}
+          </span>
+          <strong>{filename(entry.path)}</strong>
+          <Show when={deck}>
+            {(info) => <span class="gui-v2-turn-deliverable-path" data-v2-tooltip={minutes
+              ? (zh ? "按每分钟 250 字估算" : "Estimated at 250 characters per minute") : undefined}>
+              {info().slides}{zh ? " 页" : " slides"}
+              {info().noteChars > 0 && (zh ? " · 备注 " + info().noteChars.toLocaleString() + " 字" :
+                " · " + info().noteChars.toLocaleString() + " note characters")}
+              {minutes > 0 && (zh ? " · 约 " + minutes + " 分钟" : " · ~" + minutes + " min")}
+            </span>}
+          </Show>
+          <span class="gui-v2-turn-deliverable-path" dir="auto">{directoryOf(file.replaceAll("\\", "/"))}</span>
+          <span class="gui-v2-turn-deliverable-action">{action(entry)}</span>
+        </button>
+        <Show when={receipt?.version}>
+          <details class="gui-v2-output-version">
+            <summary>{zh ? "交付版本" : "Delivered version"} {receipt!.version!.slice(0, 10)}{change() && " · " + change()}</summary>
+            <div>{new Date(receipt!.modified).toLocaleString()}</div>
+            <Show when={receipt?.source}>
+              <div>{zh ? "来自 " : "From "}{receipt!.source} · {receipt!.sourceVersion?.slice(0, 10)}</div>
+            </Show>
+            <div>{zh ? "打开时显示磁盘上的当前文件。" : "Opening shows the current file on disk."}</div>
+          </details>
+        </Show>
+        <Show when={props.client && props.onViewFile && selected()} keyed>
+          {(page) => <VisualDeliveries client={props.client!} directory={props.directory} turn={entry.partID}
+            images={[{ path: page.path, label: label() }]} open={props.onViewFile!} />}
+        </Show>
+        <Show when={pages.length > 1}>
+          <div class="gui-v2-turn-deliverable-footer">
+            <button type="button" disabled={index() === 0} onClick={() => setIndex(index() - 1)}>{zh ? "上一页" : "Previous"}</button>
+            <span>{deck && deck.slides !== pages.length && (zh ? "预览 " : "Preview ")}{index() + 1} / {pages.length}</span>
+            <button type="button" disabled={index() >= pages.length - 1} onClick={() => setIndex(index() + 1)}>{zh ? "下一页" : "Next"}</button>
+          </div>
+        </Show>
+        <footer class="gui-v2-turn-deliverable-footer">
+          <Show when={props.local && inspector?.revealPath}>
+            <button type="button" onClick={() => void locate()}>{zh ? "所在位置" : "Show in folder"}</button>
+          </Show>
+          <Show when={props.onQuote}>
+            <button type="button" onClick={() => props.onQuote?.([file, label(), receipt?.version && "SHA-256 " + receipt.version].filter(Boolean).join(" · "))}>
+              {page() ? (zh ? "引用此页" : "Quote page") : (zh ? "引用文件" : "Quote file")}
+            </button>
+          </Show>
+          <button type="button" data-action="deliverable-source" onClick={() => props.onSource(entry)}>{turnDeliverablesT("source")}</button>
+        </footer>
+      </article>
+    )
+  }
+
   const visible = createMemo(() => props.files.slice(0, state.limit))
   const remaining = () => Math.max(0, props.files.length - state.limit)
   const single = () => props.files.length === 1
@@ -130,7 +223,8 @@ export function TurnDeliverablesPanel(props: {
   }
 
   function action(target: TurnDeliverable) {
-    return preview(target) ? turnDeliverablesT("view") : openLabel()
+    if (preview(target)) return turnDeliverablesT("view")
+    return props.local === false ? turnDeliverablesT("copyPath") : openLabel()
   }
 
   async function open(target: TurnDeliverable) {
@@ -138,7 +232,7 @@ export function TurnDeliverablesPanel(props: {
     setState("feedback", undefined)
     if (value?.kind === "html") return props.onOpenHtml?.(value.target)
     if (value?.kind === "file") return props.onViewFile?.(value.path)
-    const result = await openWithSystem(deliverableAbsolutePath(props.directory, target.path))
+    const result = await openWithSystem(absolute(target), props.local ?? !target.delivery?.external)
     setState("feedback", result === "opened" ? undefined : { kind: result, path: target.path })
   }
 
@@ -150,7 +244,18 @@ export function TurnDeliverablesPanel(props: {
         data-single={single() ? "" : undefined}
         aria-label={turnDeliverablesT("title")}
       >
-        <Show when={props.files.length > 0}>
+        <Show when={featured().length}>
+          <For each={featured()}>{card}</For>
+          <Show when={records().length}>
+            <details>
+              <summary>{zh ? "制作记录" : "Production files"} · {records().length}</summary>
+              <For each={records()}>
+                {(entry) => <CompactDeliverable file={entry} action={action(entry)} onOpen={() => void open(entry)} onSource={() => props.onSource(entry)} />}
+              </For>
+            </details>
+          </Show>
+        </Show>
+        <Show when={!featured().length && props.files.length > 0}>
           <Show
             when={!single()}
             fallback={

@@ -1,5 +1,7 @@
 import { modelTiers } from "./task-models"
-import { McpCatalog } from "./mcp-catalog"
+import { OfficeTool } from "./office"
+import { ReminderTool } from "./reminder"
+import { McpCatalog, taskMatch } from "./mcp-catalog"
 import { PlanExitTool } from "./plan"
 import { Session } from "@/session/session"
 import { PromptCaches } from "@/session/prompt-caches"
@@ -115,13 +117,15 @@ const GATED_TOOLS = new Set(["repo_clone", "lsp", "repo_overview", "ast_grep", "
 // Tools used together arrive in one request. Role, permission and model
 // checks apply to each member independently.
 const HOME_GROUPS = [
+  ["reminder"],
+  ["office"],
   ["task", "task_status"],
   ["code_context", "code_symbol", "code_refs"],
   ["todoread", "todowrite"],
   ["git"],
 ]
 const CODE_GROUPS = [["env"], ["session_query"], ["partner_history"]]
-const COMPANION_TOOLS = new Set<string>([CompanionMemoryTool.id, CompanionProfileTool.id, WorkspaceVisitTool.id])
+const COMPANION_TOOLS = new Set<string>([OfficeTool.id, ReminderTool.id, CompanionMemoryTool.id, CompanionProfileTool.id, WorkspaceVisitTool.id])
 
 // 261026 Red 插件声明式 view 的序列化上限（字节）。超过就整块丢弃，客户端退回 output 文本。
 const PluginViewLimit = 8 * 1024
@@ -246,6 +250,8 @@ export const layer = Layer.effect(
     const contextRestore = yield* ContextRestoreTool
     const sessionQuery = yield* SessionQueryTool
     const partnerHistory = yield* PartnerHistoryTool
+    const office = yield* OfficeTool
+    const reminder = yield* ReminderTool
     const workspaceVisit = yield* WorkspaceVisitTool
     const companionMemory = yield* CompanionMemoryTool
     const companionProfile = yield* CompanionProfileTool
@@ -430,6 +436,8 @@ export const layer = Layer.effect(
           context_restore: Tool.init(contextRestore),
           session_query: Tool.init(sessionQuery),
           partner_history: Tool.init(partnerHistory),
+          office: Tool.init(office),
+          reminder: Tool.init(reminder),
           workspace_visit: Tool.init(workspaceVisit),
           companion_memory: Tool.init(companionMemory),
           companion_profile: Tool.init(companionProfile),
@@ -492,7 +500,7 @@ export const layer = Layer.effect(
               const matches = all.filter((t) => {
                 if (!query) return gated(t.id)
                 const text = (t.id + " " + t.description).toLowerCase()
-                if (words.every((w) => text.includes(w))) return true
+                if (words.every((w) => text.includes(w)) || taskMatch(query, t.id)) return true
                 const fields = Object.keys(ToolJsonSchema.fromTool(t).properties ?? {}).join(" ").toLowerCase()
                 return words.every((w) => text.includes(w) || fields.includes(w))
               })
@@ -566,6 +574,8 @@ export const layer = Layer.effect(
             ...(nativeEnabled ? [tool.context_read, tool.context_search, tool.context_restore] : []),
             tool.session_query,
             tool.partner_history,
+            tool.office,
+            tool.reminder,
             tool.workspace_visit,
             tool.companion_memory,
             tool.companion_profile,

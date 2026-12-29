@@ -293,3 +293,49 @@
 ) {
   background: transparent;
 }
+
+.gui-v2-output-version {
+  margin: 0 10px 6px;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+  overflow-wrap: anywhere;
+}
+.gui-v2-output-version summary {
+  cursor: pointer;
+}
+.gui-v2-office-output .gui-v2-turn-deliverable-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 3px 8px;
+  padding-block: 8px;
+  border: 0;
+  color: inherit;
+}
+.gui-v2-office-output .gui-v2-turn-deliverable-kind {
+  grid-area: 2 / 2;
+  justify-self: end;
+}
+.gui-v2-office-output .gui-v2-turn-deliverable-action {
+  grid-area: 1 / 2;
+  margin: 0;
+  justify-self: end;
+}
+.gui-v2-office-output .gui-v2-turn-deliverable-path[dir]:nth-child(4) {
+  grid-column: 1 / -1;
+}
+.gui-v2-office-output .gui-v2-turn-deliverable-footer button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.gui-v2-office-output .gui-v2-visual-deliveries {
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0 10px;
+}
+.gui-v2-office-output .gui-v2-visual-thumbnail {
+  aspect-ratio: 16 / 9;
+  max-height: 280px;
+}
+.gui-v2-office-output .gui-v2-turn-deliverable-footer {
+  flex-wrap: wrap;
+}

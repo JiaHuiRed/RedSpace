@@ -161,11 +161,14 @@ export function registerIpcHandlers(deps: Deps) {
     if (
       process.platform !== "win32" || !isLocalWorkbench(event) || !initialized.get(event.sender)?.ready ||
       typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id) ||
-      typeof sessionID !== "string" || !/^ses_[a-zA-Z0-9_-]{1,128}$/.test(sessionID)
+      typeof sessionID !== "string" || (sessionID !== "daily-draft" && !/^ses_[a-zA-Z0-9_-]{1,128}$/.test(sessionID))
     ) return { error: "cancelled" }
     const page = event.sender
     const route = new URL(page.getURL()).hash.split("?")[0]
-    if (route.match(/^#(?:code|chat)\/[^/]+\/([^/]+)$/)?.[1] !== sessionID) return { error: "cancelled" }
+    const matches = sessionID === "daily-draft"
+      ? !route || /^#(?:home|chat|code)(?:\/|$)/.test(route)
+      : route.match(/^#(?:code|chat)\/[^/]+\/([^/]+)$/)?.[1] === sessionID
+    if (!matches) return { error: "cancelled" }
     const owner = page.id
     const changed = () => {
       if (page.isDestroyed() || new URL(page.getURL()).hash.split("?")[0] !== route) voice.cancel(owner, id)

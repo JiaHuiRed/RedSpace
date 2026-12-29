@@ -1,8 +1,6 @@
-import { Icon } from "@redcode-ai/ui/icon"
-import { For, Show } from "solid-js"
+import { Show } from "solid-js"
 import { greetingBucket } from "@/utils/greeting"
 import type { ProductMode } from "@/utils/product-mode"
-import { sessionStarters } from "./session-starters"
 import { guiV2Locale } from "./strings"
 import { greetingFor } from "./workbench-home-data"
 import { workspaceProfile } from "./workspace-settings-profile"
@@ -27,20 +25,5 @@ export function DailyGreeting(props: { mode?: ProductMode; compact?: boolean; na
         </svg>
       </Show>
     </h2>
-  )
-}
-
-export function DailyStarters(props: { mode?: "code" | "chat"; onPick: (text: string) => void }) {
-  const starters = () => sessionStarters[guiV2Locale][props.mode ?? "chat"].filter((item) => "icon" in item)
-  return (
-    <div class="daily-starters">
-      <For each={starters()}>
-        {(item) => (
-          <button type="button" data-action="seed-session-starter" onClick={() => props.onPick(item.prompt)}>
-            <Icon name={item.icon} size="small" />{item.label}
-          </button>
-        )}
-      </For>
-    </div>
   )
 }

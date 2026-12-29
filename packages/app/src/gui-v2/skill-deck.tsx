@@ -1,6 +1,6 @@
 import { Icon } from "@redcode-ai/ui/icon"
 import { isImeKey } from "@redcode-ai/ui/hooks"
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
 import { createV2Tooltip } from "./v2-tooltip"
@@ -108,13 +108,16 @@ export function SkillDeck(props: {
   commands: readonly SkillCommand[]
   loaded: readonly string[]
   canInsert: boolean
+  starters?: readonly { label: string; prompt: string }[]
+  onStarter?: (text: string) => void
+  files?: { label: string; render: (close: () => void) => JSX.Element }
   withDraft?: boolean
   showLabel?: boolean
   onFile?: () => void
   onRetry?: () => void
   onInsert: (command: SkillCommand) => void
 }) {
-  const [panel, setPanel] = createStore({ open: false, query: "", filter: "all" as SkillFilter })
+  const [panel, setPanel] = createStore({ open: false, files: false, query: "", filter: "all" as SkillFilter })
   const [saved, setSaved] = createStore<SkillDeckSaved>({ recent: [], favorites: [] })
   const [search, setSearch] = createSignal<HTMLInputElement>()
   const triggerTip = createV2Tooltip({ label: () => skillDeckT(panel.open ? "close" : "hint") })
@@ -215,7 +218,7 @@ export function SkillDeck(props: {
   }
 
   function toggle() {
-    setPanel("open", !panel.open)
+    setPanel({ open: !panel.open, files: false })
     if (!panel.open) setPanel({ query: "", filter: "all" })
   }
 
@@ -265,11 +268,30 @@ export function SkillDeck(props: {
                 </button>
               )}
             </For>
+            <Show when={props.files}>
+              {(files) => (
+                <button type="button" class="gui-v2-skill-deck-filter" aria-pressed={panel.files}
+                  onClick={() => setPanel("files", !panel.files)}>{files().label}</button>
+              )}
+            </Show>
             <Show when={props.onFile}>
               <button type="button" class="gui-v2-skill-deck-filter" data-action="quick-file"
                 onClick={() => { setPanel("open", false); props.onFile?.() }}>{skillDeckT("file")}</button>
             </Show>
           </div>
+          <Show when={panel.files && props.files}>
+            {(files) => files().render(() => setPanel("open", false))}
+          </Show>
+          <Show when={!panel.files && panel.filter === "all" && !panel.query && props.starters?.length}>
+            <div class="gui-v2-skill-deck-filters">
+              <For each={props.starters}>
+                {(item) => (
+                  <button type="button" class="gui-v2-skill-deck-filter" data-action="seed-session-starter"
+                    onClick={() => { setPanel("open", false); props.onStarter?.(item.prompt) }}>{item.label}</button>
+                )}
+              </For>
+            </div>
+          </Show>
           <Show when={props.onRetry}>
             <button type="button" class="gui-v2-skill-deck-filter" onClick={() => props.onRetry?.()}>{skillDeckT("retry")}</button>
           </Show>

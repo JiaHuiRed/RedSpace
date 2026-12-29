@@ -23,11 +23,7 @@
   flex: 1 0 auto;
 }
 .workbench-home .session-reader-compose-shell {
-  grid-template-areas: "tools" "composer" "context" "starters";
-}
-.workbench-home [data-welcome] .session-reader-compose-shell {
-  /* Keep the textarea still when typing dismisses the starter row. */
-  grid-template-rows: auto auto auto minmax(57px, auto);
+  grid-template-areas: "tools" "composer" "context";
 }
 .workbench-home .daily-conversation[data-welcome] .session-reader-welcome {
   padding-block-end: 16px;

@@ -30,7 +30,7 @@ import { WorkspaceInspector } from "./workspace-split"
 import { computerDetail, computerFrame, previousComputerPart, screenLabels } from "./computer-record"
 import { childSessionID } from "./child-session-id"
 import { toolHtmlPreviewTargets } from "./html-preview-path"
-import { messageFileTarget } from "./deliverable-preview-target"
+import { messageFileTarget, workspaceFileLinks } from "./deliverable-preview-target"
 import { deliverableAbsolutePath } from "./turn-deliverables-panel"
 import { setPartExpanded, type SessionViewState } from "./session-view"
 import { guiV2Locale, t, type GuiV2Locale } from "./strings"
@@ -284,7 +284,8 @@ function MarkdownText(props: { text: string; cacheKey: string; streaming: boolea
       data-markdown=""
       onClick={previewable}
     >
-      <Markdown text={props.text} cacheKey={props.cacheKey} streaming={props.streaming} />
+      <Markdown text={props.directory ? workspaceFileLinks(props.directory, props.text) : props.text}
+        cacheKey={props.cacheKey} streaming={props.streaming} />
       <Show when={preview.run} keyed>
         {(file) => (
           <SessionConfirm
@@ -406,7 +407,7 @@ function AttachmentReference(props: {
 }) {
   const label = () => props.screen?.label || props.file.filename?.trim() || t("reader.file")
   const mime = () => props.file.mime === DOCUMENT_REFERENCE_MIME
-    ? documentReferenceKind(props.file.filename ?? "") === "xlsx" ? "XLSX" : "Markdown"
+    ? documentReferenceKind(props.file.filename ?? "") === "markdown" ? "Markdown" : label().split(".").at(-1)?.toUpperCase()
     : isMediaReferenceMime(props.file.mime)
       ? isCodexVideoFile(label())
         ? `${t("reader.video")} · ${t(props.file.mime === CODEX_VIDEO_REFERENCE_MIME ? "reader.videoCodex" : "reader.videoLocal")}`
@@ -815,7 +816,7 @@ function ToolFold(props: {
         </Show>
       </div>
       <Show when={props.part.tool === "workspace_visit" && status() === "completed" && output()}>
-        {(json) => <WorkspaceVisitLinks output={json()} />}
+        {(json) => <WorkspaceVisitLinks output={json()} visited={props.part.state.status === "completed" ? props.part.state.time.end : undefined} />}
       </Show>
       <Show when={pages().length}>
         <div class="gui-v2-tool-pages">

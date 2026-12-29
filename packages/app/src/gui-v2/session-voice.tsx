@@ -54,6 +54,7 @@ export function createSessionVoice(input: {
   blocked: () => boolean
   sessionID: string
   title: () => string
+  insertDraft?: (text: string) => boolean
   send: (text: string) => Promise<string>
   reply: (messageID: string) => string | undefined
 }) {
@@ -136,6 +137,10 @@ export function createSessionVoice(input: {
   async function confirm() {
     const text = ui.draft.trim()
     if (ui.phase !== "review" || !text || !input.enabled() || input.blocked()) return
+    if (input.insertDraft) {
+      if (input.insertDraft(text)) close()
+      return
+    }
     const id = token
     // Chromium may populate its installed voices asynchronously on the first request.
     if (ui.read) {
@@ -246,10 +251,10 @@ export function createSessionVoice(input: {
           </Show>
           <Show when={ui.phase === "review"}>
             <div class="session-voice-row">
-              <label>
+              <Show when={!input.insertDraft}><label>
                 <input type="checkbox" checked={ui.read} onChange={(e) => set("read", e.currentTarget.checked)} />
                 {zh ? "本机朗读短回复" : "Read a short reply locally"}
-              </label>
+              </label></Show>
               <button
                 type="button"
                 class="gui-v2-button"
@@ -257,7 +262,7 @@ export function createSessionVoice(input: {
                 disabled={!ui.draft.trim() || input.blocked()}
                 onClick={() => void confirm()}
               >
-                {zh ? "只发送这句话" : "Send this text only"}
+                {input.insertDraft ? (zh ? "放入草稿" : "Add to draft") : (zh ? "只发送这句话" : "Send this text only")}
               </button>
             </div>
           </Show>

@@ -1,6 +1,6 @@
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { createSignal, For, onCleanup, Show } from "solid-js"
-import { previewTargetFromLink } from "./deliverable-preview-target"
+import { previewTargetFromLink, workspaceFileLinks } from "./deliverable-preview-target"
 import { t } from "./strings"
 
 export type VisualDelivery = { path: string; label: string }
@@ -10,7 +10,7 @@ export type VisualDelivery = { path: string; label: string }
 export function visualDeliveries(directory: string, text: string): VisualDelivery[] {
   const found = new Map<string, VisualDelivery>()
   let fence: string | undefined
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of workspaceFileLinks(directory, text).split(/\r?\n/)) {
     const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
     if (marker) {
       if (!fence) fence = marker
@@ -66,17 +66,17 @@ function Thumb(props: {
   image: VisualDelivery
   open: (path: string) => void
 }) {
-  const [src, setSrc] = createSignal<string>()
+  const [src, setSrc] = createSignal<string | null>()
   let disposed = false
   let observation: IntersectionObserver | undefined
   function observe(node: HTMLElement) {
-    if (typeof IntersectionObserver === "undefined") return
+    if (typeof IntersectionObserver === "undefined") return void setSrc(null)
     observation = new IntersectionObserver(
       ([entry]) => {
         if (!entry?.isIntersecting) return
         observation?.disconnect()
         void thumbnail(props.client, props.directory, props.turn, props.image.path).then((value) => {
-          if (!disposed) setSrc(value)
+          if (!disposed) setSrc(value ?? null)
         })
       },
       { rootMargin: "120px" },
@@ -95,11 +95,11 @@ function Thumb(props: {
       data-action="open-visual-original"
       onClick={() => props.open(props.image.path)}
     >
-      <span class="gui-v2-visual-thumbnail">
-        <Show when={src()}>
-          <img src={src()} alt="" decoding="async" />
-        </Show>
-      </span>
+      <Show when={src() !== null}>
+        <span class="gui-v2-visual-thumbnail">
+          <Show when={src()}>{(value) => <img src={value()} alt="" decoding="async" onError={() => setSrc(null)} />}</Show>
+        </span>
+      </Show>
       <span>{props.image.label}</span>
     </button>
   )

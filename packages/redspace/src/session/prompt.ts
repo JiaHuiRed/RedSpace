@@ -1040,7 +1040,7 @@ export const layer = Layer.effect(
             return [{ ...part, messageID: info.id, sessionID: input.sessionID }]
           }
           if (part.mime === DOCUMENT_REFERENCE_MIME) {
-            const invalid = () => [syntheticText("Document reference unavailable: use an existing XLSX or Markdown file in the workspace.")]
+            const invalid = () => [syntheticText("Document reference unavailable: use an existing workspace document or a locally selected PDF.")]
             const kind = documentReferenceKind(part.filename ?? "")
             if (!kind || !part.filename || Buffer.byteLength(part.filename) > DOCUMENT_REFERENCE_NAME_BYTES ||
                 part.url.length > DOCUMENT_REFERENCE_PATH_BYTES * 3 + 16) return invalid()
@@ -1050,6 +1050,7 @@ export const layer = Layer.effect(
               if (url.protocol !== "file:" || url.search || url.hash) return
               const target = await realpath(fileURLToPath(url))
               if (Buffer.byteLength(target) > DOCUMENT_REFERENCE_PATH_BYTES || documentReferenceKind(target) !== kind) return
+              if (kind === "pdf" && input[localInput] && !input.noReply && path.basename(target) === part.filename) return target
               // A new linked worktree can receive a reference selected in the same project's main checkout.
               // Never treat a non-Git global root as permission to reference anything on the machine.
               for (const root of new Set([ctx.directory, ctx.worktree])) {

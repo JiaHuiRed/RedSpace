@@ -2,17 +2,38 @@ import type { AssistantMessage, Part, ToolPart } from "@redcode-ai/sdk/v2/client
 import { mediaKindFromPath } from "@redcode-ai/ui/pierre/media"
 import { isWindowsRoot } from "@/context/file/path"
 
-// 首页与阅读器只展示本轮已完成工具在工作区内写出的文件。
+// Only verified foreground outputs can carry a path outside the workspace.
+export type Delivery = {
+  external: boolean
+  bytes: number
+  modified: number
+  attachment: boolean
+  version?: string
+  presentation?: { slides: number; noteChars: number; chinese: boolean }
+  source?: string
+  sourceVersion?: string
+  page?: number
+  sheet?: string
+  changed?: string[]
+  pages: { number: number; path: string }[]
+}
+
+function version(value: unknown) {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value) ? value : undefined
+}
+
+export const officeDocument = /\.(?:docx|pptx|xlsx)$/i
 export type TurnDeliverable = {
   path: string
   kind: "document" | "page" | "image" | "audio" | "file"
   change: "created" | "updated" | "moved"
   messageID: string
   partID: string
+  delivery?: Delivery
 }
 
 function kind(path: string): TurnDeliverable["kind"] {
-  if (/\.(md|markdown|pdf)$/i.test(path)) return "document"
+  if (officeDocument.test(path) || /\.(md|markdown|pdf)$/i.test(path)) return "document"
   if (/\.html?$/i.test(path)) return "page"
   const media = mediaKindFromPath(path)
   if (media === "image" || media === "svg") return "image"
@@ -53,8 +74,8 @@ export function collectTurnDeliverables(input: {
     const relative = workspaceRelativePath(path, input.directory)
     if (relative) files.delete(key(relative))
   }
-  const put = (path: unknown, change: TurnDeliverable["change"], part: ToolPart) => {
-    const relative = workspaceRelativePath(path, input.directory)
+  const put = (path: unknown, change: TurnDeliverable["change"], part: ToolPart, delivery?: Delivery) => {
+    const relative = delivery?.external && typeof path === "string" ? path : workspaceRelativePath(path, input.directory)
     if (!relative) return
     const previous = files.get(key(relative))
     files.set(key(relative), {
@@ -64,6 +85,7 @@ export function collectTurnDeliverables(input: {
       change: previous?.change === "created" && change === "updated" ? "created" : change,
       messageID: part.messageID,
       partID: part.id,
+      ...(delivery && { delivery }),
     })
   }
   // 归属用 parentID 而不是消息位置：steering 回执和其它轮的 assistant 不能混进来；
@@ -73,6 +95,38 @@ export function collectTurnDeliverables(input: {
     for (const part of input.parts(message.id)) {
       if (part.type !== "tool" || part.state.status !== "completed") continue
       const { metadata, input: args } = part.state
+      if (((part.tool === "bash" && metadata.exit === 0) || part.tool === "office") && Array.isArray(metadata.deliveries)) {
+        for (const output of metadata.deliveries) {
+          if (typeof output?.path !== "string" || !/^(?:[a-z]:[\\/]|\/(?!\/))/i.test(output.path) ||
+            !/\.(pptx|docx|xlsx|pdf|csv|md|txt|png|jpe?g|webp)$/i.test(output.path) ||
+            !Number.isFinite(output.modified) || !(output.bytes > 0)) continue
+          const pages: Delivery["pages"] = []
+          for (const page of Array.isArray(output.pages) ? output.pages : []) {
+            const path = workspaceRelativePath(page?.path, input.directory)
+            if (path && /\.(png|jpe?g|webp)$/i.test(path) && Number.isInteger(page.number) && page.number > 0)
+              pages.push({ path, number: page.number })
+          }
+          put(output.path, output.change === "created" ? "created" : "updated", part, {
+            external: !workspaceRelativePath(output.path, input.directory),
+            bytes: output.bytes, modified: output.modified, attachment: output.attachment === true, pages,
+            version: version(output.version),
+            ...(Number.isInteger(output.presentation?.slides) && output.presentation.slides > 0 && {
+              presentation: {
+                slides: output.presentation.slides,
+                noteChars: Number.isInteger(output.presentation.noteChars) ? output.presentation.noteChars : 0,
+                chinese: output.presentation.chinese === true,
+              },
+            }),
+            ...(part.tool === "office" && {
+              source: typeof output.source === "string" ? output.source : undefined,
+              sourceVersion: version(output.sourceVersion),
+              page: Number.isInteger(output.page) && output.page > 0 ? output.page : undefined,
+              sheet: typeof output.sheet === "string" ? output.sheet : undefined,
+              changed: Array.isArray(output.changed) ? output.changed.filter((loc: unknown) => typeof loc === "string") : undefined,
+            }),
+          })
+        }
+      }
       if (part.tool === "write") {
         put(metadata.filepath ?? args.filePath, metadata.exists === false ? "created" : "updated", part)
       }

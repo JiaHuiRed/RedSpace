@@ -7,7 +7,15 @@ export type Limits = {
   maxBytes: number
 }
 
+const output = Schema.NonEmptyString.check(Schema.isMaxLength(1024))
 export const Parameters = Schema.Struct({
+  deliver: Schema.optional(Schema.Array(Schema.Struct({
+    file: output,
+    pages: Schema.optional(Schema.Array(output).check(Schema.isMaxLength(80))),
+    attachment: Schema.optional(Schema.Boolean),
+  })).check(Schema.isMaxLength(8))).annotate({
+    description: "Foreground document or image outputs, with optional ordered page images. Paths relative to workdir or absolute.",
+  }),
   command: Schema.String,
   timeout: Schema.optional(PositiveInt).annotate({ description: "Milliseconds for foreground commands." }),
   workdir: Schema.optional(Schema.String).annotate({ description: "Working directory. Omit for current directory." }),

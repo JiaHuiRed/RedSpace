@@ -1,5 +1,6 @@
 import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { createSignal, For, onCleanup, onMount, Show, useContext, type JSX } from "solid-js"
+import { products } from "./daily-files"
 import { SideDock } from "./side-dock"
 import { CompanionPortrait } from "./companion-actions"
 import { Icon } from "@redcode-ai/ui/icon"
@@ -12,7 +13,7 @@ import "./daily-conversation.css"
 
 const zh = guiV2Locale === "zh"
 const format = new Intl.DateTimeFormat(guiV2Locale, { dateStyle: "medium", timeStyle: "short" })
-type Line = { user: boolean; text: string; time: number; session: string }
+type Line = { user: boolean; text: string; time: number; session: string; files: ReturnType<typeof products> }
 
 export function homeCompanion(items: readonly WorkspaceEntry[]) {
   return items.find((item) => item.id.toLowerCase() === "qiuqiu") ??
@@ -34,6 +35,8 @@ export function DailyConversation(props: {
   writeAttachment?: AttachmentWriter
   onUnauthorized: () => void
   onChange?: (id: string) => void
+  onExpand?: (id: string) => void
+  initialSegment?: string
 }) {
   const dock = props.compact ? useContext(SideDock) : undefined
   const historyTarget = () => dock?.workspace() && dock.toWorkspace
@@ -70,12 +73,15 @@ export function DailyConversation(props: {
     setFailed(false)
     try {
       if (!current()) {
+        // Only a mounted side reader can transfer its exact segment, never a URL parameter.
+        const initial = props.initialSegment
         await page()
         const latest = pending[0]
         const today = new Date().toDateString()
         const resume = latest && new Date(latest.time.updated).toDateString() === today
-        if (resume) pending.shift()
-        change(resume ? latest.id : "new")
+        const active = initial ?? (resume ? latest.id : "new")
+        pending = pending.filter((row) => row.id !== active)
+        change(active)
       } else {
         if (!pending.length && cursor) await page()
         const row = pending[0]
@@ -88,7 +94,9 @@ export function DailyConversation(props: {
           const earlier = response.data.flatMap(({ info, parts }) => {
             if (info.role === "assistant" && info.summary) return []
             const text = parts.flatMap((p) => p.type === "text" && !p.synthetic && !p.ignored ? [p.text] : []).join("\n")
-            return text ? [{
+            const files = info.role === "assistant" ? products(owner.directory, info, parts) : []
+            return text || files.length ? [{
+              files,
               session: row.id, time: info.time.created, text,
               user: info.role === "user",
             }] : []
@@ -140,7 +148,12 @@ export function DailyConversation(props: {
                 </button>
               )}
             </Show>
-            <p>{line.text}</p>
+            <Show when={line.text}><p>{line.text}</p></Show>
+            <For each={line.files}>{(file) => (
+              <a class="daily-history-file" href={workspaceHref("chat", owner.id, line.session)} title={file.path}>
+                <Icon name="file-tree" size="small" />{file.path.split(/[\\/]/).at(-1)}
+              </a>
+            )}</For>
           </div>
         </article>
       )}</For>
@@ -171,7 +184,11 @@ export function DailyConversation(props: {
                 </svg>
               </a>
               <Show when={props.compact}>
-                <a class="daily-icon" href="#home" aria-label={t("nav.home")} data-v2-tooltip={t("nav.home")}>
+                <a class="daily-icon" href="#home" aria-label={t("nav.home")}
+                  onClick={(event) => {
+                    if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) props.onExpand?.(current()!)
+                  }}
+                  data-v2-tooltip={zh ? "展开当前会话，可授权操作窗口" : "Expand this conversation for window access"}>
                   <Icon name="expand" />
                 </a>
               </Show>

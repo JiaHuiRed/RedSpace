@@ -1,5 +1,6 @@
 import type { GlobalRuntimeStats, OpencodeClient } from "@redcode-ai/sdk/v2/client"
-import { createMemo, For, onCleanup, onMount, Show } from "solid-js"
+import { SideDock } from "./side-dock"
+import { createMemo, For, onCleanup, onMount, Show, useContext } from "solid-js"
 import { createStore } from "solid-js/store"
 import { compareProcesses, summarizeDesktop, type DesktopRuntimeSnapshot, type DesktopSampler } from "./flight-runtime"
 import { runtimeT as t, type RuntimeKey } from "./flight-runtime.strings"
@@ -251,6 +252,21 @@ function ProcessList(props: { data: DesktopRuntimeSnapshot; previous?: DesktopRu
 function Desktop(props: { sample: DesktopSampler }) {
   const { state, refresh } = createSample((_, tree) => props.sample(tree ? "tree" : "electron"))
   const tree = () => state.current?.scope === "tree"
+  const dock = useContext(SideDock)
+  function quote(snapshot: DesktopRuntimeSnapshot) {
+    const current = summarizeDesktop(snapshot)
+    const previous = state.previous && summarizeDesktop(state.previous)
+    const comparable = state.previous?.scope === snapshot.scope && previous?.field === current.field
+    const changes = compareProcesses(snapshot, state.previous)
+    const report = [
+      "RedSpace · " + snapshot.scope + " · " + new Date(snapshot.sampledAt).toISOString(),
+      current.field + " " + mib(current.bytes),
+      ...(comparable ? [new Date(state.previous!.sampledAt).toISOString() + " → " + delta(current.bytes - previous!.bytes)] : []),
+      ...(changes ? ["PID +" + changes.added.length + " / −" + changes.missing.length] : []),
+      ...current.groups.slice(0, 12).map((group) => group.role + " × " + group.items.length + " · " + mib(group.bytes)),
+    ]
+    dock?.toDaily().insert(report.join("\n"))
+  }
   return (
     <section aria-busy={state.loading}>
       <div class="runtime-head">
@@ -259,6 +275,11 @@ function Desktop(props: { sample: DesktopSampler }) {
         <button type="button" data-action="flight-electron" disabled={state.loading} onClick={() => refresh()}>
           {tree() ? t("electronOnly") : t("refresh")}
         </button>
+        <Show when={!!dock?.name() && dock.workspace() && state.current}>
+          {(snapshot) => <button type="button" disabled={state.loading} onClick={() => quote(snapshot())}>
+            {dock?.toDaily().label}
+          </button>}
+        </Show>
         <Show when={state.current?.treeAvailable}>
           <button type="button" data-action="flight-tree" disabled={state.loading} onClick={() => refresh(true)}>
             {tree() ? t("treeAgain") : t("tree")}

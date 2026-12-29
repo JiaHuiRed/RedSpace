@@ -9,8 +9,8 @@ import "./side-dock.css"
 
 const zh = guiV2Locale === "zh"
 type Pane = "daily" | "temporary"
-export type QuoteTarget = { label: string; insert: (text: string) => boolean }
-type Editor = { insert: QuoteTarget["insert"]; focus: () => void }
+export type QuoteTarget = { label: string; insert: (text: string, file?: File) => boolean }
+type Editor = { directory?: string; insert: QuoteTarget["insert"]; focus: () => void }
 type Workspace = Editor & {
   view: () => Pick<WorkspaceFocus, "sessionID" | "title" | "partner" | "activity">
   temporary?: { store: SideChat; render: () => JSX.Element }
@@ -29,7 +29,7 @@ export function createSideDock(
   })
   const temporary = () => workspace()?.temporary
   const store = () => temporary()?.store
-  let pending: string[] = []
+  let pending: { text: string; file?: File; directory?: string }[] = []
   let timer: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => clearTimeout(timer))
 
@@ -81,20 +81,20 @@ export function createSideDock(
     if (!store()?.visible()) set({ split: false, active: "daily" })
   })
 
-  function insert(editor: Editor, text: string) {
-    if (editor.insert(text)) return true
+  function insert(editor: Editor, text: string, file?: File) {
+    if (editor.insert(text, file)) return true
     notice(zh ? "草稿暂时无法编辑" : "Draft unavailable")
     return false
   }
 
-  const toDaily = (): QuoteTarget => ({
+  const toDaily = (directory?: string): QuoteTarget => ({
     label: zh ? `引用给${name()}` : `Quote to ${name()}`,
-    insert(text) {
-      show("daily")
+    insert(text, file) {
+      if (name()) show("daily")
       const editor = daily()
-      if (editor) return insert(editor, text)
+      if (editor && (!directory || editor.directory === directory)) return insert(editor, text, file)
       // The first quote may open the dock before today's conversation has loaded.
-      pending.push(text)
+      pending.push({ text, file, directory })
       return true
     },
   })
@@ -112,7 +112,7 @@ export function createSideDock(
   }
 
   return {
-    state, name, workspace, temporary, store, show, close, toggleSplit, toDaily, toWorkspace,
+    state, name, workspace, temporary, store, show, close, toggleSplit, toDaily, toWorkspace, notice,
     focus() {
       const target = selection()
       if (!target) return
@@ -135,7 +135,10 @@ export function createSideDock(
     registerDaily(editor: Editor) {
       setDaily(editor)
       untrack(() => {
-        for (const text of pending) insert(editor, text)
+        for (const item of pending) {
+          if (item.directory && item.directory !== editor.directory) notice(zh ? "日常伙伴已切换，未投递" : "Daily recipient changed")
+          else insert(editor, item.text, item.file)
+        }
         pending = []
       })
       onCleanup(() => setDaily((value) => value === editor ? undefined : value))

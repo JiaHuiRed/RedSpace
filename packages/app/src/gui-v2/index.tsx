@@ -1,3 +1,5 @@
+import { openReminders } from "./reminder-receipt"
+import { dailyHandoff } from "./daily-handoff"
 import { createSideDock, SideBadge, SideDock, SideDockPanel } from "./side-dock"
 import { ReaderActions, createReaderActions } from "./reader-actions"
 import { isImeKey } from "@redcode-ai/ui/hooks"
@@ -815,8 +817,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   }
   const [reminders, setReminders] = createSignal<{ id: number; text: string }[]>([])
   let nextReminder = 0
-  const openReminders = () =>
-    window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: { section: "reminders" } }))
   createEffect(
     on([client, () => props.networkGeneration], ([sdk]) => {
       const api = sdk?.global?.reminder
@@ -860,6 +860,14 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     }
   }
 
+  const handoff = dailyHandoff({
+    dock,
+    server: () => props.serverKey,
+    ready: () => !!client() && (mode() === "code" ? home.secondary : status()) !== "loading",
+    person: dailyOwner,
+    away: () => mode() === "chat" && !atHome(),
+    disposed: () => disposed,
+  })
   const [pendingDeepLinks, setPendingDeepLinks] = createSignal<string[]>([])
   let linkRequest: AbortController | undefined
   createEffect(
@@ -1156,6 +1164,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     window.addEventListener("hashchange", applyLocation)
     const unsubscribeMenu = props.subscribeDesktopMenu?.((command) => {
       if (disposed) return
+      if (command === "daily.clipboard") return void handoff.clipboard()
       if (command === "settings.open") {
         window.dispatchEvent(new CustomEvent("gui-v2:settings"))
         return
@@ -1179,7 +1188,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           .catch(() => setLinkError(true))
       }
     })
-    const unsubscribe = props.subscribeDeepLinks?.((urls) => {
+    const unsubscribe = props.subscribeDeepLinks?.((incoming) => {
+      const urls = handoff.files(incoming)
+      if (!urls.length) return
       setLinkError(false)
       setPendingDeepLinks((pending) => [...pending, ...urls].slice(-32))
     })
@@ -1412,6 +1423,10 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                   <CompanionAvatar client={client()} companionID={person.id} soulID={person.detail} name={person.title} />
                 }>
                   <DailyConversation compact client={client()!} owner={person} serverKey={props.serverKey}
+                    onExpand={(id) => {
+                      setHome("companionID", person.id)
+                      setSegment({ companion: person, id })
+                    }}
                     serverUrl={props.serverUrl} eventSource={eventSource()} writeAttachment={props.writeAttachment}
                     onUnauthorized={() => setList({ status: "unauthorized" })} />
                 </SideDockPanel>
@@ -1569,6 +1584,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                                   companions={companions()}
                                   companion={dailyOwner()}
                                   onManageCompanions={manageCompanions}
+                                  initialSegment={dailyID()}
                                   onDailyChange={setSegment}
                                   projectID={route().ownerID}
                                   draftID={route().sessionID}

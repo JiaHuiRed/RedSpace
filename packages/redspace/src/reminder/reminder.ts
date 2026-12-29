@@ -60,9 +60,22 @@ export function nextWeekly(schedule: Extract<typeof Timing.Type, { kind: "weekly
   return first > after ? first : at(day.plus({ weeks: 1 }))
 }
 
-export function create(input: typeof Input.Type, now: number) {
+function nextTime(input: typeof Input.Type, now: number) {
   const next = input.schedule.kind === "once" ? input.schedule.at : nextWeekly(input.schedule, now)
   if (next === undefined || !Number.isFinite(next) || next <= now) return
+  return next
+}
+
+export function update(id: string, input: typeof Input.Type, now: number) {
+  const next = nextTime(input, now)
+  if (next === undefined) return
+  return Database.use((db) => db.update(ReminderTable).set({ ...input, next_at: next })
+    .where(eq(ReminderTable.id, id)).returning().get())
+}
+
+export function create(input: typeof Input.Type, now: number) {
+  const next = nextTime(input, now)
+  if (next === undefined) return
   const row = { ...input, id: randomUUID(), next_at: next, created_at: now, paused: false }
   Database.use((db) => db.insert(ReminderTable).values(row).run())
   return row

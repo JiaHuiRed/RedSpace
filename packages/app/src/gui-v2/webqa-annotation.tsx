@@ -1,5 +1,6 @@
 import { createStore } from "solid-js/store"
-import { createMemo, For, Show } from "solid-js"
+import { SideDock } from "./side-dock"
+import { createMemo, For, Show, useContext } from "solid-js"
 import { t } from "./strings"
 
 export type VisualFrame = { jpeg?: string; location?: string; revision: number }
@@ -98,7 +99,10 @@ export function WebQaAnnotation(props: {
     set({ after, mode: "compare", message: undefined })
   }
 
-  function add(prototype: boolean) {
+  const dock = useContext(SideDock)
+  const daily = () => dock?.name() && dock.workspace() ? dock.toDaily() : undefined
+
+  function add(prototype: boolean, quote = false) {
     const before = state.before
     if (state.mode !== "annotate" || state.from || !before || !complete() || !props.add || img.src !== imageSrc(before))
       return
@@ -118,7 +122,10 @@ export function WebQaAnnotation(props: {
     const action = prototype
       ? VISUAL_PROTOTYPE_REQUEST
       : "请处理以上问题；改完后用 WebQA 回到同一页面、视口与交互状态以供对照。"
-    if (!props.add({ text: context + "\n" + action, file: attachment })) return
+    const added = quote
+      ? daily()?.insert(context, attachment)
+      : props.add({ text: context + "\n" + action, file: attachment })
+    if (!added) return
     attachment = undefined
     set({ mode: "live", message: t("visual.added") })
   }
@@ -308,6 +315,12 @@ export function WebQaAnnotation(props: {
               >
                 {t("visual.prototype")}
               </button>
+              <Show when={daily()}>
+                {(target) => (
+                  <button type="button" class="gui-v2-button" disabled={!complete() || state.from !== undefined}
+                    onClick={() => add(false, true)}>{target().label}</button>
+                )}
+              </Show>
             </div>
           </>
         )}

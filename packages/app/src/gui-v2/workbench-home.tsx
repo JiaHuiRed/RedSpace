@@ -48,6 +48,7 @@ export function WorkbenchHome(props: {
   companions: WorkspaceEntry[]
   companion?: WorkspaceEntry
   onManageCompanions: () => void
+  initialSegment?: string
   onDailyChange: (segment: { companion: WorkspaceEntry; id: string }) => void
   projectID?: string
   draftID?: string
@@ -578,6 +579,7 @@ export function WorkbenchHome(props: {
             resume={props.resumeAction?.()}
             homeContext={homeControls}
             writeAttachment={props.writeAttachment}
+            initialSegment={props.initialSegment}
             onChange={(id) => props.onDailyChange({ companion: person, id })}
             onUnauthorized={props.onUnauthorized}
           />
