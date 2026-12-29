@@ -21,23 +21,52 @@ exports[`tool parameters JSON Schema (wire shape) bash 1`] = `
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "background": {
-      "description": "Run detached without timeout. Poll with the returned arguments. Use redspace-jobs to list active jobs or redspace-stop with the job directory as workdir to stop one.",
+      "description": "Detach without timeout. List via redspace-jobs. Stop via redspace-stop with the job directory as workdir.",
       "type": "boolean",
     },
     "command": {
-      "description": "The command to execute",
       "type": "string",
     },
+    "deliver": {
+      "description": "Foreground document or image outputs, with optional ordered page images. Paths relative to workdir or absolute.",
+      "items": {
+        "properties": {
+          "attachment": {
+            "type": "boolean",
+          },
+          "file": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "type": "string",
+          },
+          "pages": {
+            "items": {
+              "maxLength": 1024,
+              "minLength": 1,
+              "type": "string",
+            },
+            "maxItems": 80,
+            "type": "array",
+          },
+        },
+        "required": [
+          "file",
+        ],
+        "type": "object",
+      },
+      "maxItems": 8,
+      "type": "array",
+    },
     "description": {
-      "description": "Describe the command in 5-10 words, e.g. 'Runs focused unit tests'.",
+      "description": "Describe the action in 5–10 words.",
       "type": "string",
     },
     "keep_alive_on_exit": {
-      "description": "Background only. In a background subagent, omit for one-shot work (waits for exit; stops on cancellation), set true for a persistent service. Otherwise defaults to true. False stops on session archive/deletion, workspace disposal or host exit.",
+      "description": "Background only. False stops on archive, deletion, workspace disposal or host exit. Defaults true except in background tasks: omit to wait and cancel together, true for a persistent service.",
       "type": "boolean",
     },
     "shell": {
-      "description": "Shell to run the command with. 'default' or omitted uses this tool's configured shell. 'bash' and 'powershell' explicitly pick Git Bash or PowerShell 7+ on Windows; ignored on other platforms.",
+      "description": "Windows only: override the default with Git Bash or PowerShell 7+.",
       "enum": [
         "default",
         "bash",
@@ -46,13 +75,13 @@ exports[`tool parameters JSON Schema (wire shape) bash 1`] = `
       "type": "string",
     },
     "timeout": {
-      "description": "Optional timeout in milliseconds (values above 600000 are clamped to 600000)",
+      "description": "Foreground timeout in ms. On redspace-poll, wait up to this long for exit without stopping the job; omit for an immediate read.",
       "exclusiveMinimum": 0,
       "maximum": 9007199254740991,
       "type": "integer",
     },
     "workdir": {
-      "description": "Working directory; defaults to the current directory. Use this instead of changing directories inside the command.",
+      "description": "Working directory. Omit for current directory.",
       "type": "string",
     },
   },

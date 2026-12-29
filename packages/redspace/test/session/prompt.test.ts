@@ -6412,6 +6412,75 @@ it.instance("returns a non-zero shell exit code to the model as a completed tool
   }),
 )
 
+it.instance("returns background shell exits in active DeepSeek requests without waking a session or rewriting launch history", () =>
+  Effect.gen(function* () {
+    const id = "deepseek-v4.1-flash"
+    const { dir, llm } = yield* useServerConfig((url) => {
+      const provider = providerCfg(url).provider.test
+      return { provider: { test: { ...provider, models: { [id]: { ...provider.models["test-model"], id } } } } }
+    })
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Check", permission: [{ permission: "bash", pattern: "*", action: "allow" }] })
+    const prompt = yield* SessionPrompt.Service
+    const send = (text: string) => prompt.prompt({
+      sessionID: chat.id,
+      model: { ...ref, modelID: ModelID.make(id) },
+      parts: [{ type: "text", text }],
+    })
+    const gate = Promise.withResolvers<void>()
+    yield* Effect.addFinalizer(() => Effect.sync(() => gate.resolve()))
+    yield* writeText(path.join(dir, "note.txt"), "Independent review.")
+    yield* writeText(path.join(dir, "check.mjs"), `
+      console.log("private-log-sentinel")
+      const deadline = Date.now() + 15000
+      while (!await Bun.file("release").exists() && Date.now() < deadline) await Bun.sleep(25)
+      process.exit(await Bun.file("release").exists() ? 7 : 1)
+    `)
+    yield* llm.tool("bash", {
+      command: "bun check.mjs",
+      shell: "bash",
+      description: "Start long verification",
+      background: true,
+      keep_alive_on_exit: false,
+    })
+    yield* llm.push(reply().wait(gate.promise).tool("read", { filePath: path.join(dir, "note.txt") }).item())
+    yield* llm.tool("todoread", {})
+    yield* llm.text("The check failed with exit 7.")
+    const running = yield* send("Run the check and review note.txt independently.").pipe(Effect.forkChild)
+    yield* awaitWithTimeout(llm.wait(2), "second request was blocked on the process", "10 seconds")
+    const launch = completedTool((yield* sessions.messages({ sessionID: chat.id })).flatMap((m) => m.parts))
+    if (!launch) return yield* Effect.die("no shell launch")
+    expect(launch.state.metadata.exit).toBeNull()
+    const job = path.basename(launch.state.metadata.backgroundJob.dir)
+    yield* writeText(path.join(dir, "release"), "")
+    yield* pollWithTimeout(
+      sessions.getPart({ partID: launch.id, messageID: launch.messageID, sessionID: chat.id }).pipe(
+        Effect.map((part) => part?.type === "tool" && part.state.status === "completed" &&
+          part.state.metadata.backgroundExit === "exit 7" ? true : undefined),
+      ),
+      "exit did not reach the launch row",
+      "10 seconds",
+    )
+    gate.resolve()
+    yield* Fiber.join(running)
+    yield* llm.text("New turn.")
+    yield* send("Start another turn.")
+    const requests = (yield* llm.hits).map(wireBody)
+    expect(requests).toHaveLength(5)
+    expect(toolDescription(requests[0], "bash")).toContain("background: true when independent work remains")
+    const marker = "[RedSpace shell receipts v1]"
+    for (const [i, request] of requests.entries()) {
+      const messages = JSON.stringify(request.messages)
+      expect(messages).not.toContain("private-log-sentinel")
+      expect(messages.split(marker)).toHaveLength(i === 2 || i === 3 ? 2 : 1)
+      if (i === 2 || i === 3) expect(messages).toContain(`${job}: exit 7`)
+    }
+    const history = yield* sessions.messages({ sessionID: chat.id })
+    expect(completedTool(history.flatMap((m) => m.parts))?.state.output).toBe(launch.state.output)
+    expect(JSON.stringify(history)).not.toContain(marker)
+  }),
+)
+
 for (const stop of [false, true]) it.instance(
   stop ? "labels a confirmed background shell stop on the launch row" : "keeps a late background shell exit on the original launch row", () =>
   Effect.gen(function* () {

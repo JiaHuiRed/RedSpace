@@ -2,6 +2,7 @@ import { WindowsShell } from "@redcode-ai/core/windows-shell"
 import * as Log from "@redcode-ai/core/util/log"
 import { registerDisposer } from "@/effect/instance-registry"
 import type { BackgroundShellExit } from "@/tool/tool"
+import { ShellCompletion } from "./receipts"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
@@ -23,6 +24,7 @@ type Job = Owner & {
   description?: string
   ready: Promise<Child>
   child?: Child
+  completion?: ShellCompletion
   stopping?: Promise<string>
   stopped?: boolean
   watch?: ReturnType<typeof setInterval>
@@ -128,11 +130,18 @@ export async function start(
       if (job.stopping) await job.stopping.catch(() => {})
       return { exit, stopped: job.stopped === true }
     }
-    return { ...child, receipt }
+    const result = receipt().catch(() => ({ exit: null, stopped: false }))
+    job.completion = new ShellCompletion(result)
+    return { ...child, receipt: () => result, completion: job.completion }
   } catch (error) {
     release(job)
     throw error
   }
+}
+
+export function completion(owner: Owner, dir: string) {
+  const job = jobs.get(dir)
+  if (job && owned(job, owner)) return job.completion
 }
 
 export function list(owner: Owner) {

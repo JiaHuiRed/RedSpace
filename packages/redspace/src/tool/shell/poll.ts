@@ -2,6 +2,7 @@ import { lstat, open, realpath } from "node:fs/promises"
 import path from "node:path"
 import { Effect } from "effect"
 import { createKeyedLock } from "@/util/keyed-lock"
+import type { ShellCompletion } from "@/shell/receipts"
 import { PREVIEW_BYTES } from "./output"
 import type { Limits } from "./prompt"
 
@@ -47,18 +48,18 @@ function completeBytes(buf: Buffer) {
   return i + length > buf.length ? i : buf.length
 }
 
-export function read(root: string, dir: string, sessionID: string, limits: Limits) {
+export function read(root: string, dir: string, sessionID: string, limits: Limits, host?: ShellCompletion) {
   const key = sessionID + "\0" + dir
-  return Effect.promise(() => poll(root, dir, key, limits)).pipe(locks.withLock(key))
+  return Effect.promise(() => poll(root, dir, key, limits, host)).pipe(locks.withLock(key))
 }
 
-async function poll(root: string, dir: string, key: string, limits: Limits) {
+async function poll(root: string, dir: string, key: string, limits: Limits, host?: ShellCompletion) {
   const home = await realpath(root)
   const actual = await realpath(dir)
   if (!/^background-[a-zA-Z0-9]+$/.test(path.relative(home, actual))) {
     throw new Error("Use redspace-poll only in the background job directory returned by this tool.")
   }
-  const exit = await status(actual)
+  const exit = host ? host.status : await status(actual)
   const log = path.join(actual, LOG)
   const file = await openFile(log)
   try {
@@ -88,7 +89,7 @@ async function poll(root: string, dir: string, key: string, limits: Limits) {
     const output = [
       ...(clipped ? ["Earlier output omitted. Full log: " + log] : []),
       preview || "(no new output)",
-      exit || "Exit status not recorded (still running, or the RedSpace host exited first)",
+      exit || (host ? "Still running. No exit received." : "Exit status not recorded (still running, or the RedSpace host exited first)"),
     ].join("\n")
 
     cursors.delete(key)

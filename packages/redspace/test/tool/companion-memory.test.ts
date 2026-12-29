@@ -186,6 +186,7 @@ it.live("workspace_visit reports shell receipts rather than completion of the la
         ["bash", { exit: 0, polledExit: 5 }],
         ["bash", { exit: 0, polledExit: "SIGTERM" }],
         ["bash", { exit: 0, polledExit: 0 }],
+        ["bash", { exit: 0, polledExit: null, polledStopped: true }],
       ], { command: ShellPoll.COMMAND })
       return row
     }).pipe(provideInstance(workspace))
@@ -215,6 +216,7 @@ it.live("workspace_visit reports shell receipts rather than completion of the la
       { name: "bash", operation: "poll", status: "error", exit: 5 },
       { name: "bash", operation: "poll", status: "error", signal: "SIGTERM" },
       { name: "bash", operation: "poll", status: "completed", exit: 0 },
+      { name: "bash", operation: "poll", status: "stopped" },
     ])
     yield* sessions.remove(code.id).pipe(provideInstance(workspace))
   })),

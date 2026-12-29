@@ -52,6 +52,7 @@ import WORK_RULES from "./prompt/work-rules.md" with { type: "text" }
 import CONVERSATION from "./prompt/conversation.md" with { type: "text" }
 import COMPANION_AGENTS from "./prompt/companion-agents.md" with { type: "text" }
 import { ToolRegistry } from "@/tool/registry"
+import { CurrentShellReceipts, ShellReceipts } from "@/shell/receipts"
 import { MCP } from "../mcp"
 import { LSP } from "@/lsp/lsp"
 import { ulid } from "ulid"
@@ -1682,6 +1683,7 @@ export const layer = Layer.effect(
       // 260814 Red 起点改存消息本体：ID 48 位编码 795 天回绕后字典序失真（见 MessageV2.compareTime），
       // 边界比较必须走 time.created。
       let turnStart: MessageV2.User | undefined
+      let shellReceipts = new ShellReceipts(sessionID)
       let claimedUserID: MessageID | undefined
       const remindedUserIDs = new Set<MessageID>()
       // 上一轮收尾也可能被取消。领取时就登记退出清理，真正切换回合时才重置步数。
@@ -1716,6 +1718,7 @@ export const layer = Layer.effect(
         outputLossRetried = false
         omitHistoryReferences = false
         turnStart = undefined
+        shellReceipts = new ShellReceipts(sessionID)
         remindedUserIDs.clear()
       }
       const startNextTurn = Effect.fnUntraced(function* () {
@@ -2101,6 +2104,7 @@ export const layer = Layer.effect(
           MessageV2.compareTime(stepSettings.user, lastAssistant) > 0
         ) {
           turnStart = stepSettings.user
+          shellReceipts = new ShellReceipts(sessionID)
         }
         const visibility = { busyEnter, ownedQueuedMessageID: ownership.claim?.id, turnStart }
         if (busyEnter === "queue") msgs = msgs.filter((m) => MessageV2.isVisibleInTurn(m, visibility))
@@ -2282,6 +2286,7 @@ export const layer = Layer.effect(
             Effect.provideService(Plugin.Service, plugin),
             Effect.provideService(Permission.Service, permission),
             Effect.provideService(ToolRegistry.Service, registry),
+            Effect.provideService(CurrentShellReceipts, shellReceipts),
             Effect.provideService(MCP.Service, mcp),
             Effect.provideService(Truncate.Service, truncate),
           )
@@ -2905,8 +2910,13 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           if (feedback) log.info("verification.feedback", {
             sessionID, step, version: 1, phase: attempt?.phase, bytes: Buffer.byteLength(feedback), position: "requestTail",
           })
+          const exits = shellReceipts.notice()
+          if (exits) log.info("shell.receipts", {
+            sessionID, step, version: 1, source: "hostExit", bytes: Buffer.byteLength(exits.text), position: "requestTail",
+          })
           const requestTail: ModelMessage[] = [
             ...(overnight ? [{ role: "user" as const, content: `[System notice] Today's date: ${today}.` }] : []),
+            ...(exits ? [{ role: "user" as const, content: exits.text }] : []),
             ...(personalContext ? [{ role: "user" as const, content: personalContext }] : []),
             ...(focus ? [{ role: "user" as const, content: focus }] : []),
             ...(userReminderText ? [{ role: "user" as const, content: userReminderText }] : []),
@@ -3016,6 +3026,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             Effect.gen(function* () {
               // 261104 Red 真实模型响应确认发送后，原子记录同代快照；preflight/准备失败不覆盖。
               if (activeInputs.get(sessionID) !== incoming || sentClaim !== ownership.claim) return
+              exits?.acknowledge()
               // 只存压缩消费的字段，不深拷贝活对象（见 prompt-caches.ts recordRequest 注释）。
               recordRequest({
                 sessionID,

@@ -17,7 +17,9 @@ export const Parameters = Schema.Struct({
     description: "Foreground document or image outputs, with optional ordered page images. Paths relative to workdir or absolute.",
   }),
   command: Schema.String,
-  timeout: Schema.optional(PositiveInt).annotate({ description: "Milliseconds for foreground commands." }),
+  timeout: Schema.optional(PositiveInt).annotate({
+    description: "Foreground timeout in ms. On redspace-poll, wait up to this long for exit without stopping the job; omit for an immediate read.",
+  }),
   workdir: Schema.optional(Schema.String).annotate({ description: "Working directory. Omit for current directory." }),
   shell: Schema.optional(Schema.Literals(["default", "bash", "powershell"])).annotate({
     description: "Windows only: override the default with Git Bash or PowerShell 7+.",

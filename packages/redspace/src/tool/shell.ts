@@ -18,6 +18,7 @@ import { Config } from "@/config/config"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Shell } from "@/shell/shell"
 import { ShellJobs } from "@/shell/jobs"
+import { CurrentShellReceipts } from "@/shell/receipts"
 import { TaskOwner } from "./task-dependencies"
 import { launch } from "./shell/launch"
 import { ShellID } from "./shell/id"
@@ -217,6 +218,7 @@ type ShellMetadata = {
   exit: number | null
   signal?: string
   polledExit?: number | string | null
+  polledStopped?: boolean
   backgroundExit?: string
   backgroundStopped?: boolean
   backgroundJob?: { dir: string; pid: number; keep_alive_on_exit: boolean }
@@ -856,7 +858,7 @@ export const ShellTool = Tool.define(
             const logPath = path.join(jobDir, ShellPoll.LOG)
             const statusPath = path.join(jobDir, ShellPoll.STATUS)
             const argv = backgroundArgv(input.shell, input.command)
-            const { pid, exited, receipt } = yield* Effect.promise(() =>
+            const { pid, receipt, completion } = yield* Effect.promise(() =>
               ShellJobs.start(
                 {
                   directory: instanceCtx.directory,
@@ -870,15 +872,13 @@ export const ShellTool = Tool.define(
               ),
             )
             input.trackExit?.(receipt())
+            const receipts = yield* CurrentShellReceipts
+            const notify = !task && receipts?.sessionID === input.sessionID
+            if (receipts?.sessionID === input.sessionID) receipts.track(jobDir, completion, notify)
             if (task && !keep) {
               task.pending.set(
                 jobDir,
-                Effect.promise(() => exited.catch(() => null)).pipe(
-                  Effect.map((code) => {
-                    const status = typeof code === "string" ? `signal ${code}` : `exit ${code ?? "unknown"}`
-                    return `bash ${path.basename(jobDir)}: ${status}`
-                  }),
-                ),
+                completion.completed.pipe(Effect.map((status) => `bash ${path.basename(jobDir)}: ${status}`)),
               )
             }
             const result: ShellResult = {
@@ -900,8 +900,10 @@ export const ShellTool = Tool.define(
                 `keep_alive_on_exit: ${keep}`,
                 `Use ${ShellJobs.LIST} to list jobs. To stop this job, use ${ShellJobs.STOP} with the same workdir below.`,
                 "",
-                `Missing ${ShellPoll.STATUS} means no exit was recorded, not success.`,
-                "Poll with these exact Shell tool arguments (built-in reader, no restart):",
+                ...(notify
+                  ? ["Continue independent work. Recent exits accompany active steps this turn; they do not wake an idle session."]
+                  : []),
+                "Launch is not success. Poll for logs; add timeout: 60000 to wait up to 60s for exit if blocked on this result:",
                 `  shell: ${input.selector ?? "default"}`,
                 `  workdir: ${jobDir}`,
                 `  command: ${ShellPoll.COMMAND}`,
@@ -994,7 +996,13 @@ export const ShellTool = Tool.define(
                 } satisfies ShellResult
               }
               if (params.command === ShellPoll.COMMAND) {
-                const { exit, ...result } = yield* ShellPoll.read(tmpDir, cwd, ctx.sessionID, limits)
+                const turn = yield* CurrentShellReceipts
+                const receipts = turn?.sessionID === ctx.sessionID ? turn : undefined
+                const host = receipts?.get(cwd) ??
+                  ShellJobs.completion({ directory: instanceCtx.directory, sessionID: ctx.sessionID }, cwd)
+                if (host && params.timeout !== undefined && !host.status) yield* host.wait(timeout, ctx.abort)
+                const { exit, ...result } = yield* ShellPoll.read(tmpDir, cwd, ctx.sessionID, limits, host)
+                if (host && exit) receipts?.polled(host)
                 // exit: 0 belongs to the reader, not to the job it inspected.
                 const status = /^(?:exit (-?\d{1,10})|signal (SIG[A-Z0-9]{1,24}))$/.exec(exit ?? "")
                 const task = yield* TaskOwner
@@ -1008,6 +1016,7 @@ export const ShellTool = Tool.define(
                     output: ShellOutput.suffix(result.output, ShellOutput.PREVIEW_BYTES),
                     exit: 0,
                     polledExit: status?.[1] ? Number(status[1]) : status?.[2] ?? null,
+                    ...(host && exit?.startsWith("stopped: ") && { polledStopped: true }),
                     shell: Shell.name(resolved),
                     description: params.description,
                   },

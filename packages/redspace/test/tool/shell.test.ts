@@ -1,6 +1,7 @@
 import { describe, expect } from "bun:test"
-import { Cause, Effect, Exit, Layer } from "effect"
+import { Cause, Effect, Exit, Fiber, Layer } from "effect"
 import type * as Scope from "effect/Scope"
+import { getEventListeners } from "node:events"
 import { readFileSync } from "node:fs"
 import os from "os"
 import path from "path"
@@ -9,6 +10,7 @@ import { Config } from "@/config/config"
 import { Shell } from "../../src/shell/shell"
 import { ShellTool } from "../../src/tool/shell"
 import { ShellJobs } from "@/shell/jobs"
+import { CurrentShellReceipts, ShellCompletion, ShellReceipts } from "@/shell/receipts"
 import { Session } from "@/session/session"
 import { Filesystem } from "@/util/filesystem"
 import { TestInstance, provideInstance, tmpdirScoped } from "../fixture/fixture"
@@ -1716,6 +1718,34 @@ const waitStatus = (file: string) =>
 const jobTests = testEffect(Layer.mergeAll(shellLayer, Session.defaultLayer))
 
 describe("shell job ownership", () => {
+  it.effect("bounds unpolled exits, retaining unsent receipts and excluding task-owned jobs", () =>
+    Effect.gen(function* () {
+      const turn = new ShellReceipts(ctx.sessionID)
+      const jobs = Array.from({ length: 18 }, (_, index) => {
+        const exit = index === 0 ? null : index === 1 ? "SIGTERM" : index
+        const job = new ShellCompletion(Promise.resolve({ exit, stopped: false }))
+        turn.track(path.join("private", `background-${index}`), job, index !== 17)
+        return job
+      })
+      yield* Effect.all(jobs.map((job) => job.completed))
+      const first = turn.notice()
+      if (!first) return yield* Effect.die("missing shell receipts")
+      expect(first.text.split("\n")).toHaveLength(17)
+      expect(first.text).not.toContain("private")
+      expect(first.text).toContain("background-0: exit unknown")
+      expect(first.text).toContain("background-1: signal SIGTERM")
+      expect(first.text).not.toContain("background-16:")
+      expect(turn.notice()?.text).toBe(first.text)
+      first.acknowledge()
+      const next = turn.notice()
+      expect(next?.text).toContain("background-16: exit 16")
+      expect(next?.text).not.toContain("background-17:")
+      next?.acknowledge()
+      turn.polled(jobs[16])
+      expect(turn.notice()?.text).not.toContain("background-16:")
+    }),
+  )
+
   const start = Effect.fn("test.startShellJob")(function* (sessionID: SessionID, keep?: boolean) {
     const dir = (yield* TestInstance).directory
     const owner = { directory: dir, sessionID }
@@ -1786,6 +1816,84 @@ describe("shell job ownership", () => {
       const polled = yield* run({ ...stop, command: job.command })
       expect(polled.output).toContain("job-ready")
       expect(polled.output).not.toContain("not recorded")
+    }),
+  )
+
+  jobTests.instance("poll waits for the original host exit, without trusting files or stopping the job on timeout or abort", () =>
+    Effect.gen(function* () {
+      const receipts = new ShellReceipts(ctx.sessionID)
+      const job = yield* start(ctx.sessionID, false).pipe(Effect.provideService(CurrentShellReceipts, receipts))
+      const args = { command: job.command, workdir: job.jobDir, description: "Read the original job result" }
+      const poll = (controller: AbortController) =>
+        run({ ...args, timeout: 10_000 }, { ...ctx, abort: controller.signal }).pipe(
+          Effect.provideService(CurrentShellReceipts, receipts),
+          Effect.forkChild,
+        )
+      const listening = (controller: AbortController) =>
+        pollWithTimeout(
+          Effect.sync(() => getEventListeners(controller.signal, "abort").length || undefined),
+          "poll did not subscribe to cancellation",
+        )
+      expect(ShellJobs.completion({ ...job.owner, sessionID: "ses_other" }, job.jobDir)).toBeUndefined()
+      expect(ShellJobs.completion({ ...job.owner, directory: job.owner.directory + "-other" }, job.jobDir)).toBeUndefined()
+      yield* Effect.promise(() => fs.writeFile(job.status, "exit 0\n", "utf8"))
+      const immediate = yield* run(args)
+      expect(immediate.output).toContain("job-ready")
+      expect(immediate.metadata.polledExit).toBeNull()
+      const timeout = yield* run({ ...args, timeout: 10 })
+      expect(timeout.output).toContain("Still running")
+      expect(timeout.metadata.polledExit).toBeNull()
+      const cancel = new AbortController()
+      const interrupted = yield* poll(cancel)
+      yield* listening(cancel)
+      cancel.abort()
+      const result = yield* Fiber.await(interrupted)
+      expect(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)).toBe(true)
+      expect(ShellJobs.list(job.owner)).toContain(path.basename(job.jobDir))
+      expect(receipts.notice()).toBeUndefined()
+
+      const collect = new AbortController()
+      const waiting = yield* poll(collect)
+      yield* listening(collect)
+      yield* Effect.promise(() => ShellJobs.stop(job.owner, job.jobDir))
+      const stopped = yield* Fiber.join(waiting)
+      expect(stopped.output).toContain("stopped: ")
+      expect(stopped.metadata).toMatchObject({ exit: 0, polledExit: null, polledStopped: true })
+      expect(getEventListeners(collect.signal, "abort")).toHaveLength(0)
+      expect(receipts.notice()).toBeUndefined()
+    }),
+  )
+
+  jobTests.instance("one waiting poll returns the log and real exit even when no status file can be written", () =>
+    Effect.gen(function* () {
+      const directory = (yield* TestInstance).directory
+      const receipts = new ShellReceipts(ctx.sessionID)
+      const job = yield* run({
+        command: "echo first; while [ ! -f release ]; do sleep 0.05; done; echo last; exit 7",
+        shell: "bash",
+        description: "Wait for the verification input",
+        background: true,
+        keep_alive_on_exit: false,
+      }).pipe(Effect.provideService(CurrentShellReceipts, receipts))
+      const { command, workdir, status } = backgroundFields(job.output)
+      yield* Effect.addFinalizer(() => Effect.promise(() => ShellJobs.endSession(ctx.sessionID)))
+      yield* Effect.promise(() => fs.mkdir(status))
+      const controller = new AbortController()
+      const waiting = yield* run(
+        { command, workdir, timeout: 10_000, description: "Collect the verification exit" },
+        { ...ctx, abort: controller.signal },
+      ).pipe(Effect.provideService(CurrentShellReceipts, receipts), Effect.forkChild)
+      yield* pollWithTimeout(
+        Effect.sync(() => getEventListeners(controller.signal, "abort").length || undefined),
+        "exit wait not started",
+      )
+      yield* Effect.promise(() => fs.writeFile(path.join(directory, "release"), "", "utf8"))
+      const result = yield* Fiber.join(waiting)
+      expect(result.metadata).toMatchObject({ exit: 0, polledExit: 7 })
+      expect(result.output).toContain("first")
+      expect(result.output).toContain("last")
+      expect(result.output).toContain("exit 7")
+      expect(receipts.notice()).toBeUndefined()
     }),
   )
 

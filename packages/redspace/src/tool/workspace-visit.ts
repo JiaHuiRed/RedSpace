@@ -17,6 +17,7 @@ function toolSummary(part: MessageV2.ToolPart) {
   const meta = state.metadata
   if (state.input.command === ShellPoll.COMMAND) {
     const poll = { name, operation: "poll" }
+    if (meta.polledStopped === true) return { ...poll, status: "stopped" }
     const exit = meta.polledExit
     if (typeof exit === "number") return { ...poll, status: exit === 0 ? "completed" : "error", exit }
     if (typeof exit === "string" && /^SIG[A-Z0-9]{1,24}$/.test(exit)) return { ...poll, status: "error", signal: exit }

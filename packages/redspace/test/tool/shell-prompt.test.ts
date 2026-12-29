@@ -17,6 +17,9 @@ describe("shell prompt contracts", () => {
       expect(rendered.description).toContain("120000")
       expect(rendered.description).toContain("600000")
       expect(rendered.description).toContain("workdir")
+      expect(rendered.description).toContain("background: true when independent work remains")
+      expect(rendered.description).toContain("A PID confirms launch only")
+      expect(rendered.description).toContain("redspace-poll")
       expect(rendered.description).toContain("stage only intended files")
       expect(rendered.description).toContain("do not amend the failed commit")
       // 261128 Red 提交授权归 default.md，模板不再重复一遍。
