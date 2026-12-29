@@ -35,6 +35,8 @@ export function DailyConversation(props: {
   writeAttachment?: AttachmentWriter
   onUnauthorized: () => void
   onChange?: (id: string) => void
+  onExpand?: (id: string) => void
+  initialSegment?: string
 }) {
   const dock = props.compact ? useContext(SideDock) : undefined
   const historyTarget = () => dock?.workspace() && dock.toWorkspace
@@ -71,12 +73,15 @@ export function DailyConversation(props: {
     setFailed(false)
     try {
       if (!current()) {
+        // Only a mounted side reader can transfer its exact segment, never a URL parameter.
+        const initial = props.initialSegment
         await page()
         const latest = pending[0]
         const today = new Date().toDateString()
         const resume = latest && new Date(latest.time.updated).toDateString() === today
-        if (resume) pending.shift()
-        change(resume ? latest.id : "new")
+        const active = initial ?? (resume ? latest.id : "new")
+        pending = pending.filter((row) => row.id !== active)
+        change(active)
       } else {
         if (!pending.length && cursor) await page()
         const row = pending[0]
@@ -179,7 +184,10 @@ export function DailyConversation(props: {
                 </svg>
               </a>
               <Show when={props.compact}>
-                <a class="daily-icon" href={workspaceHref("chat", owner.id, current() ?? "new")} aria-label={t("nav.home")}
+                <a class="daily-icon" href="#home" aria-label={t("nav.home")}
+                  onClick={(event) => {
+                    if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) props.onExpand?.(current()!)
+                  }}
                   data-v2-tooltip={zh ? "展开当前会话，可授权操作窗口" : "Expand this conversation for window access"}>
                   <Icon name="expand" />
                 </a>

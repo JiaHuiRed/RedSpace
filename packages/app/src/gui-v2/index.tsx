@@ -1424,6 +1424,10 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                   <CompanionAvatar client={client()} companionID={person.id} soulID={person.detail} name={person.title} />
                 }>
                   <DailyConversation compact client={client()!} owner={person} serverKey={props.serverKey}
+                    onExpand={(id) => {
+                      setHome("companionID", person.id)
+                      setSegment({ companion: person, id })
+                    }}
                     serverUrl={props.serverUrl} eventSource={eventSource()} writeAttachment={props.writeAttachment}
                     onUnauthorized={() => setList({ status: "unauthorized" })} />
                 </SideDockPanel>
@@ -1581,6 +1585,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                                   companions={companions()}
                                   companion={dailyOwner()}
                                   onManageCompanions={manageCompanions}
+                                  initialSegment={dailyID()}
                                   onDailyChange={setSegment}
                                   projectID={route().ownerID}
                                   draftID={route().sessionID}

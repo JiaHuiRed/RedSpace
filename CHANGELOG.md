@@ -11,6 +11,7 @@
 ---
 
 ### [Unreleased]
+- **日常侧聊 · 展开**　从侧聊展开时回到首页，即使另一段聊天刚刚更新，也沿用原会话和草稿。
 - **办公成品 · 页数和讲稿**　按 PPT 原件统计幻灯片和演讲者备注，中文讲稿标明估算时长。单页检查可读取该页备注。[统计口径](docs/notes/implemented/feature/2026-12-29-office-delivery.md)
 - **Windows · 交给日常伙伴**　在托盘选择文字、截图或本机文件放进日常草稿。快捷键和资源管理器入口按需开启，工作区输入不动。[入口与验证范围](docs/notes/implemented/feature/2026-12-29-daily-handoff.md)
 - **日常 · 办公进度与版本**　交付卡可查看版本、原样副本和改动位置，引用时带上页码与版本。最新办公任务中断后能核对回执，手动引用进度。[留存与还原](docs/notes/implemented/feature/2026-12-29-office-edit.md)
