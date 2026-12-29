@@ -816,7 +816,7 @@ function ToolFold(props: {
         </Show>
       </div>
       <Show when={props.part.tool === "workspace_visit" && status() === "completed" && output()}>
-        {(json) => <WorkspaceVisitLinks output={json()} />}
+        {(json) => <WorkspaceVisitLinks output={json()} visited={props.part.state.status === "completed" ? props.part.state.time.end : undefined} />}
       </Show>
       <Show when={pages().length}>
         <div class="gui-v2-tool-pages">

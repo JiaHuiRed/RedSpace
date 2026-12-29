@@ -2687,16 +2687,25 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   const bridge = useContext(VoiceContext)
-  const canRecord = () => !!liveSessionID && !!props.session && !props.session.parentID && !archived() &&
+  const voiceDraft = props.mode === "chat" && (!liveSessionID || props.compact || !!props.dailyHistory)
+  const canRecord = () => !!(liveSessionID || voiceDraft) && !props.session?.parentID && !archived() &&
     ["desktop:local", "sidecar"].includes(props.serverKey)
-  const voice = bridge && liveSessionID && createSessionVoice({
+  const voice = bridge && (liveSessionID || voiceDraft) && createSessionVoice({
     bridge,
     enabled: canRecord,
-    sessionID: liveSessionID,
-    title: () => latestSession()?.title || liveSessionID,
+    sessionID: voiceDraft ? "daily-draft" : liveSessionID!,
+    title: () => latestSession()?.title || props.companionName || t("reader.startChat"),
+    insertDraft: voiceDraft ? (text) => {
+      if (!draftElement || !clipboardAvailable() || imeComposing(draftElement)) return false
+      const before = draftElement.value
+      replaceDraft([before, text].filter(Boolean).join("\n"), before)
+      flushDraft()
+      return true
+    } : undefined,
     blocked: () => sending() || running() || stopping() || !!unconfirmed() || !!revertPoint() ||
-      feed.status !== "ready" || !!feed.preview,
+      (!!liveSessionID && feed.status !== "ready") || !!feed.preview,
     async send(text) {
+      if (!liveSessionID) throw new Error("No active conversation")
       // Keep keyboard drafts, files, review comments and direct commands completely out of this attempt.
       const attempt = { text, focus: adjacentWorkspace(), messageID: Identifier.ascending("message"), partID: Identifier.ascending("part") }
       const selection = { ...identity(), agent: agent() }
@@ -3137,13 +3146,13 @@ export function SessionReader(props: SessionReaderProps) {
       </Show>
       <div class="session-reader-compose-shell">
         <div class="session-reader-compose-tools" data-slot="session-delivery">
-          <Show when={!archived() && ((showSkills() && !inlineSkills()) || showSessionTools())}>
+          <Show when={!archived() && ((showSkills() && !inlineSkills()) || showSessionTools() || (voice && canRecord()))}>
             <aside class="session-reader-accessories" data-slot="composer-accessories">
               <Show when={showSkills()}>
                 {skills()}
               </Show>
+              <Show when={canRecord()}>{voice && voice.trigger()}</Show>
               <Show when={showSessionTools()}>
-                <Show when={canRecord()}>{voice && voice.trigger()}</Show>
                 <ReaderContextUsage
                   client={props.client}
                   directory={props.directory}
@@ -3155,18 +3164,16 @@ export function SessionReader(props: SessionReaderProps) {
                 <Show when={!paired() && sideChat()} keyed>
                   {(store) => <SideChatEntry store={store} />}
                 </Show>
-                <Show when={!props.compact}>
-                  <Show when={!props.session?.parentID}>
-                    <ComputerAccessory sessionID={liveSessionID!} agent={agent()} originalAgent={props.agent} />
-                  </Show>
-                  <SessionBackground
-                    client={props.client}
-                    directory={props.directory}
-                    sessionID={liveSessionID!}
-                    busy={running()}
-                    source={feed.source}
-                  />
+                <Show when={!props.compact && !props.session?.parentID}>
+                  <ComputerAccessory sessionID={liveSessionID!} agent={agent()} originalAgent={props.agent} />
                 </Show>
+                <SessionBackground
+                  client={props.client}
+                  directory={props.directory}
+                  sessionID={liveSessionID!}
+                  busy={running()}
+                  source={feed.source}
+                />
               </Show>
             </aside>
           </Show>

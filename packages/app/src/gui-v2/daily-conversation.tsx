@@ -171,7 +171,8 @@ export function DailyConversation(props: {
                 </svg>
               </a>
               <Show when={props.compact}>
-                <a class="daily-icon" href="#home" aria-label={t("nav.home")} data-v2-tooltip={t("nav.home")}>
+                <a class="daily-icon" href={workspaceHref("chat", owner.id, current() ?? "new")} aria-label={t("nav.home")}
+                  data-v2-tooltip={zh ? "展开当前会话，可授权操作窗口" : "Expand this conversation for window access"}>
                   <Icon name="expand" />
                 </a>
               </Show>

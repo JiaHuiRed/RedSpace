@@ -10,6 +10,19 @@ const labels = {
   retry: zh ? "重试中" : "Retrying",
 }
 
+const receipts: Record<string, string> = zh
+  ? { error: "命令失败", stopped: "已停止", background: "后台已启动", unknown: "退出结果未知", completed: "命令成功" }
+  : { error: "Command failed", stopped: "Stopped", background: "Launched", unknown: "Unknown exit", completed: "Command succeeded" }
+
+function latestCommand(recent: unknown) {
+  if (!Array.isArray(recent)) return
+  const entries = recent.filter((row) => Array.isArray(row?.tools)).sort((a, b) => b.time - a.time)
+  for (const entry of entries) {
+    const tool = entry.tools.findLast((item: { name?: string }) => item?.name === "bash")
+    if (tool) return Object.hasOwn(receipts, tool.status) ? receipts[tool.status] : undefined
+  }
+}
+
 // workspace_visit returns a single session or a page of sessions. Tool output
 // can also be a truncated preview, in which case the original fold stays available.
 function visits(output: string) {
@@ -21,14 +34,14 @@ function visits(output: string) {
         !("directory" in row) || typeof row.directory !== "string" || !("title" in row) || typeof row.title !== "string") return []
       const status = "activity" in row ? row.activity : undefined
       const activity = status === "busy" || status === "idle" || status === "retry" ? status : undefined
-      return [{ id: row.sessionID, directory: row.directory, title: row.title, activity } as const]
+      return [{ id: row.sessionID, directory: row.directory, title: row.title, activity, receipt: latestCommand("recent" in row && row.recent) } as const]
     })
   } catch {
     return []
   }
 }
 
-export function WorkspaceVisitLinks(props: { output: string }) {
+export function WorkspaceVisitLinks(props: { output: string; visited?: number }) {
   const inspector = useContext(WorkspaceInspector)
   const rows = createMemo(() => visits(props.output))
   const links = createMemo(() => rows().flatMap((row) => {
@@ -45,6 +58,9 @@ export function WorkspaceVisitLinks(props: { output: string }) {
               <b>{project.title}</b>
               <Show when={row.activity}>
                 {(state) => <small data-activity={state()}>{zh ? "查看时 · " : "At visit · "}{labels[state()]}</small>}
+              </Show>
+              <Show when={row.receipt}>
+                <small>{row.receipt}{props.visited && " · " + new Date(props.visited).toLocaleString()}</small>
               </Show>
               <span>{row.title}</span>
               <strong>{zh ? "进入会话" : "Open session"} ↗</strong>
