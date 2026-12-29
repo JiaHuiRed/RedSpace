@@ -66,17 +66,17 @@ function Thumb(props: {
   image: VisualDelivery
   open: (path: string) => void
 }) {
-  const [src, setSrc] = createSignal<string>()
+  const [src, setSrc] = createSignal<string | null>()
   let disposed = false
   let observation: IntersectionObserver | undefined
   function observe(node: HTMLElement) {
-    if (typeof IntersectionObserver === "undefined") return
+    if (typeof IntersectionObserver === "undefined") return void setSrc(null)
     observation = new IntersectionObserver(
       ([entry]) => {
         if (!entry?.isIntersecting) return
         observation?.disconnect()
         void thumbnail(props.client, props.directory, props.turn, props.image.path).then((value) => {
-          if (!disposed) setSrc(value)
+          if (!disposed) setSrc(value ?? null)
         })
       },
       { rootMargin: "120px" },
@@ -95,11 +95,11 @@ function Thumb(props: {
       data-action="open-visual-original"
       onClick={() => props.open(props.image.path)}
     >
-      <span class="gui-v2-visual-thumbnail">
-        <Show when={src()}>
-          <img src={src()} alt="" decoding="async" />
-        </Show>
-      </span>
+      <Show when={src() !== null}>
+        <span class="gui-v2-visual-thumbnail">
+          <Show when={src()}>{(value) => <img src={value()} alt="" decoding="async" onError={() => setSrc(null)} />}</Show>
+        </span>
+      </Show>
       <span>{props.image.label}</span>
     </button>
   )

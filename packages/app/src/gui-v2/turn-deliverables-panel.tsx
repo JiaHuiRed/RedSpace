@@ -135,14 +135,16 @@ export function TurnDeliverablesPanel(props: {
 
   function card(entry: TurnDeliverable) {
     const receipt = entry.delivery
-    const [index, setIndex] = createSignal(0)
-    const pages = entry.delivery?.pages ?? []
+    const pages = receipt?.pages ?? []
+    const deck = receipt?.presentation
+    const [index, setIndex] = createSignal(Math.max(0, pages.findIndex((item) => item.number === receipt?.page)))
+    const minutes = deck?.chinese && deck.noteChars >= 200 ? Math.round(deck.noteChars / 250) : 0
     const selected = () => pages[index()]
     const page = () => selected()?.number ?? receipt?.page
     const label = () => page() ? (zh ? `第 ${page()} 页` : `Page ${page()}`) : receipt?.sheet ?? ""
     const copy = receipt?.version && receipt.version === receipt.sourceVersion
     const change = () => copy ? (zh ? "原样副本" : "Exact copy")
-      : [label(), receipt?.changed?.join(", ")].filter(Boolean).join(" · ")
+      : [receipt?.page || receipt?.sheet ? label() : undefined, receipt?.changed?.join(", ")].filter(Boolean).join(" · ")
     const file = absolute(entry)
     async function locate() {
       try {
@@ -161,6 +163,15 @@ export function TurnDeliverablesPanel(props: {
             {entry.delivery && " · " + Math.ceil(entry.delivery.bytes / 1024).toLocaleString() + " KB"}
           </span>
           <strong>{filename(entry.path)}</strong>
+          <Show when={deck}>
+            {(info) => <span class="gui-v2-turn-deliverable-path" data-v2-tooltip={minutes
+              ? (zh ? "按每分钟 250 字估算" : "Estimated at 250 characters per minute") : undefined}>
+              {info().slides}{zh ? " 页" : " slides"}
+              {info().noteChars > 0 && (zh ? " · 备注 " + info().noteChars.toLocaleString() + " 字" :
+                " · " + info().noteChars.toLocaleString() + " note characters")}
+              {minutes > 0 && (zh ? " · 约 " + minutes + " 分钟" : " · ~" + minutes + " min")}
+            </span>}
+          </Show>
           <span class="gui-v2-turn-deliverable-path" dir="auto">{directoryOf(file.replaceAll("\\", "/"))}</span>
           <span class="gui-v2-turn-deliverable-action">{action(entry)}</span>
         </button>
@@ -181,7 +192,7 @@ export function TurnDeliverablesPanel(props: {
         <Show when={pages.length > 1}>
           <div class="gui-v2-turn-deliverable-footer">
             <button type="button" disabled={index() === 0} onClick={() => setIndex(index() - 1)}>{zh ? "上一页" : "Previous"}</button>
-            <span>{index() + 1} / {pages.length}</span>
+            <span>{deck && deck.slides !== pages.length && (zh ? "预览 " : "Preview ")}{index() + 1} / {pages.length}</span>
             <button type="button" disabled={index() >= pages.length - 1} onClick={() => setIndex(index() + 1)}>{zh ? "下一页" : "Next"}</button>
           </div>
         </Show>

@@ -72,20 +72,42 @@ export function fingerprint(bytes: Uint8Array) {
   return createHash("sha256").update(bytes).digest("hex")
 }
 
+// Read just the presentation index, slide relationships and notes for a script receipt.
+export function presentation(bytes: Uint8Array) {
+  try {
+    const doc = archive(bytes, "report.pptx", true)
+    let characters = 0
+    let han = 0
+    for (const slide of doc.pages) {
+      const text = doc.notes(slide.file)
+      characters += text.replace(/\s/g, "").length
+      han += text.match(/\p{Script=Han}/gu)?.length ?? 0
+    }
+    if (doc.pages.length) return { slides: doc.pages.length, noteChars: characters, chinese: han > characters / 2 }
+  } catch {
+    // An unavailable summary does not invalidate a successful file write.
+  }
+}
+
 export function open(bytes: Uint8Array, filename: string) {
+  return archive(bytes, filename, false)
+}
+
+function archive(bytes: Uint8Array, filename: string, summary: boolean) {
   const kind = extensions.exec(filename)?.[1]?.toLowerCase()
   if (!kind || bytes.length > 64 * 1024 * 1024) throw new Error("Expected a DOCX, PPTX or XLSX up to 64 MiB")
   let total = 0
   const files = unzipSync(bytes, { filter(entry) {
+    if (summary && !/^ppt\/(presentation\.xml|_rels\/presentation\.xml\.rels|slides\/_rels\/[^/]+\.rels|notesSlides\/[^/]+\.xml)$/.test(entry.name)) return false
     total += entry.originalSize
-    if (total > 192 * 1024 * 1024) throw new Error("Office package is too large to expand")
+    if (total > (summary ? 12 : 192) * 1024 * 1024) throw new Error("Office package is too large to expand")
     return true
   } })
   const get = (part: string) => parse(files[part], part)
   function save(part: string, doc: Document) {
     files[part] = strToU8(new XMLSerializer().serializeToString(doc))
   }
-  const version = fingerprint(bytes)
+  const version = summary ? "" : fingerprint(bytes)
   const source = { kind, version }
   const index = kind === "pptx" ? "ppt/presentation.xml" : kind === "xlsx" ? "xl/workbook.xml" : "word/document.xml"
   const book = get(index)
@@ -97,18 +119,35 @@ export function open(bytes: Uint8Array, filename: string) {
     return file ? [{ file, name: node.getAttribute("name") }] : []
   })
 
-  function select(options: Selection) {
-    if (kind === "docx") return { file: index, doc: book, where: {} }
+  function notes(slide: string) {
+    const dir = path.posix.dirname(slide)
+    const rel = dir + "/_rels/" + path.posix.basename(slide) + ".rels"
+    if (!files[rel]) return ""
+    const targets = links(get(rel), dir)
+    const part = [...targets.values()].find((file) => file.startsWith("ppt/notesSlides/"))
+    if (!part || !files[part]) return ""
+    return elements(get(part), "sp")
+      .filter((shape) => elements(shape, "ph")[0]?.getAttribute("type") === "body")
+      .flatMap((shape) => elements(shape, "p").map(content)).join("\n").trim()
+  }
+
+  function locate(options: Selection) {
+    if (kind === "docx") return { file: index, where: {} }
     const section = kind === "pptx" ? sections[(options.page ?? 1) - 1]
       : options.sheet ? sections.find((item) => item.name === options.sheet) : sections[0]
     if (!section) throw new Error("Unknown slide or sheet")
     const where = kind === "pptx" ? { page: options.page ?? 1, pages: sections.length }
       : { sheet: section.name, sheets: sections.slice(0, 100).map((item) => item.name) }
-    return { file: section.file, doc: get(section.file), where }
+    return { file: section.file, where }
+  }
+
+  function select(options: Selection) {
+    const target = locate(options)
+    return { ...target, doc: kind === "docx" ? book : get(target.file) }
   }
 
   function inspect(options: Selection = {}) {
-    const { doc, where } = select(options)
+    const { doc, where, file } = select(options)
     const nodes = elements(doc, kind === "xlsx" ? "c" : "p")
     const from = (options.offset ?? 1) - 1
     const limit = options.limit ?? 60
@@ -130,7 +169,8 @@ export function open(bytes: Uint8Array, filename: string) {
         const pos = nodes.findIndex((p) => elements(p, "commentRangeStart").some((r) => r.getAttribute("w:id") === id))
         return { id, text: content(c).slice(0, 480), location: pos >= 0 ? "p" + (pos + 1) : undefined }
       }) : undefined
-    return { ...source, ...where, rows, comments, next: from + rows.length < nodes.length ? from + rows.length + 1 : undefined }
+    const speakerNotes = kind === "pptx" ? notes(file).slice(0, 3200) || undefined : undefined
+    return { ...source, ...where, rows, comments, speakerNotes, next: from + rows.length < nodes.length ? from + rows.length + 1 : undefined }
   }
 
   function edit(options: Selection, changes: readonly Change[]) {
@@ -171,7 +211,7 @@ export function open(bytes: Uint8Array, filename: string) {
     }
     return zipSync(files, { level: 4 })
   }
-  return { inspect, edit, version }
+  return { inspect, edit, version, notes, pages: sections, location: (options: Selection) => locate(options).where }
 }
 
 export * as OfficeFile from "./office-file"

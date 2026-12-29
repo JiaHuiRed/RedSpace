@@ -511,7 +511,7 @@ export const ReadTool = Tool.define(
       if (range && (stat.type !== "File" || recording))
         return yield* Effect.fail(new Error("pages requires a PDF file."))
       if (!recording && physical && stat.type === "File" && (yield* fs.realPath(filepath)) !== filepath)
-        return yield* Effect.fail(new Error("PDF path changed during approval. Retry the read."))
+        return yield* Effect.fail(new Error("File path changed during approval. Retry the read."))
 
       if (stat.type === "Directory") {
         const items = yield* list(filepath)

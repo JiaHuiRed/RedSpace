@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto"
+import { OfficeFile } from "../office-file"
 import { lstat, readFile, realpath } from "node:fs/promises"
 import path from "node:path"
 import type { Parameters } from "./prompt"
@@ -10,6 +10,7 @@ export type Receipt = {
   bytes: number
   modified: number
   version?: string
+  presentation?: ReturnType<typeof OfficeFile.presentation>
   pages?: { number: number; path: string }[]
   attachment?: boolean
 }
@@ -57,8 +58,8 @@ export async function watch(outputs: Outputs) {
       const pages = entry.pages.flatMap((file, index) =>
         changed.has(file) && /\.(?:png|jpe?g|webp)$/i.test(file) ? [{ number: index + 1, path: file }] : [])
       // Hash only declared Office outputs that the editor can subsequently inspect.
-      const version = /\.(?:pptx|docx|xlsx)$/i.test(entry.path) && current.size <= 64 * 1024 * 1024
-        ? await readFile(entry.path).then((bytes) => createHash("sha256").update(bytes).digest("hex"), () => undefined)
+      const bytes = OfficeFile.extensions.test(entry.path) && current.size <= 64 * 1024 * 1024
+        ? await readFile(entry.path).catch(() => undefined)
         : undefined
       receipts.push({
         path: entry.path,
@@ -66,7 +67,8 @@ export async function watch(outputs: Outputs) {
         change: before.get(entry.path) ? "updated" : "created",
         bytes: current.size,
         modified: current.mtimeMs,
-        ...(version && { version }),
+        ...(bytes && { version: OfficeFile.fingerprint(bytes) }),
+        ...(bytes && /\.pptx$/i.test(entry.path) && { presentation: OfficeFile.presentation(bytes) }),
         ...(entry.attachment && { attachment: true }),
         ...(pages.length && { pages }),
       })

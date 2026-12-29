@@ -9,6 +9,7 @@ export type Delivery = {
   modified: number
   attachment: boolean
   version?: string
+  presentation?: { slides: number; noteChars: number; chinese: boolean }
   source?: string
   sourceVersion?: string
   page?: number
@@ -109,6 +110,13 @@ export function collectTurnDeliverables(input: {
             external: !workspaceRelativePath(output.path, input.directory),
             bytes: output.bytes, modified: output.modified, attachment: output.attachment === true, pages,
             version: version(output.version),
+            ...(Number.isInteger(output.presentation?.slides) && output.presentation.slides > 0 && {
+              presentation: {
+                slides: output.presentation.slides,
+                noteChars: Number.isInteger(output.presentation.noteChars) ? output.presentation.noteChars : 0,
+                chinese: output.presentation.chinese === true,
+              },
+            }),
             ...(part.tool === "office" && {
               source: typeof output.source === "string" ? output.source : undefined,
               sourceVersion: version(output.sourceVersion),
