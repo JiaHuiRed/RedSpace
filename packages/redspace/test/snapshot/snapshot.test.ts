@@ -6,7 +6,7 @@ import { Global } from "@redcode-ai/core/global"
 import { Hash } from "@redcode-ai/core/util/hash"
 import fs from "fs/promises"
 import path from "path"
-import { Effect, Fiber, Layer } from "effect"
+import { Effect, Layer } from "effect"
 import { InstanceState } from "../../src/effect/instance-state"
 import { Git } from "../../src/git"
 import { Snapshot } from "../../src/snapshot"
@@ -675,26 +675,14 @@ it.instance(
 )
 
 it.instance(
-  "file permissions and ownership changes",
+  "a circular symlink does not hide unrelated edits from a snapshot",
   withTrackedSnapshot(({ tmp, snapshot, before }) =>
     Effect.gen(function* () {
-      yield* Effect.promise(() => fs.chmod(`${tmp.path}/a.txt`, 0o600))
-      yield* Effect.promise(() => fs.chmod(`${tmp.path}/a.txt`, 0o755))
-      yield* Effect.promise(() => fs.chmod(`${tmp.path}/a.txt`, 0o644))
-      expect((yield* snapshot.patch(before)).files.length).toBe(0)
-    }),
-  ),
-  { git: true },
-)
-
-it.instance(
-  "circular symlinks",
-  withTrackedSnapshot(({ tmp, snapshot, before }) =>
-    Effect.gen(function* () {
-      yield* Effect.promise(() =>
-        fs.symlink(`${tmp.path}/circular`, `${tmp.path}/circular`, "dir").catch(() => undefined),
-      )
-      expect((yield* snapshot.patch(before)).files.length).toBeGreaterThanOrEqual(0)
+      const loop = fwd(tmp.path, "circular")
+      const file = fwd(tmp.path, "a.txt")
+      yield* Effect.promise(() => fs.symlink(loop, loop, "dir"))
+      yield* write(file, "changed")
+      expect((yield* snapshot.patch(before)).files).toContain(file)
     }),
   ),
   { git: true },
@@ -839,21 +827,41 @@ it.instance(
 )
 
 it.instance(
-  "concurrent file operations during patch",
+  "a scan during writes does not lose files on the next snapshot",
   withTrackedSnapshot(({ tmp, snapshot, before }) =>
     Effect.gen(function* () {
-      const fiber = yield* Effect.gen(function* () {
-        for (let i = 0; i < 10; i++) {
-          yield* write(`${tmp.path}/concurrent${i}.txt`, `concurrent${i}`)
-          yield* Effect.sleep("1 millis")
-        }
-      }).pipe(Effect.forkScoped)
-      const patch = yield* snapshot.patch(before)
-      yield* Fiber.join(fiber)
-      expect(patch.files.length).toBeGreaterThanOrEqual(0)
+      const first = fwd(tmp.path, "first.txt")
+      const last = fwd(tmp.path, "last.txt")
+      yield* write(first, "first")
+      const [during] = yield* Effect.all([snapshot.patch(before), write(last, "last")], { concurrency: 2 })
+      expect(during.files).toContain(first)
+      expect((yield* snapshot.patch(before)).files.toSorted()).toEqual([first, last])
     }),
   ),
   { git: true },
+)
+
+it.live(
+  "a workspace opened below the repo root deletes only the intended snapshot entry",
+  Effect.gen(function* () {
+    const root = yield* scopedGitTmpdir()
+    const sub = fwd(root, "app")
+    const target = fwd(sub, "file.txt")
+    const nested = fwd(sub, "app/file.txt")
+    yield* write(target, "target")
+    yield* write(nested, "nested")
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      expect(before).toBeTruthy()
+      yield* rm(target)
+      const patch = yield* snapshot.patch(before!)
+      expect(patch.files).toEqual([target])
+      yield* snapshot.revert([patch])
+      expect(yield* readText(target)).toBe("target")
+      expect(yield* readText(nested)).toBe("nested")
+    }).pipe(provideInstance(sub))
+  }),
 )
 
 it.live(

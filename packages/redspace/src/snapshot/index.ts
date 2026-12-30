@@ -135,7 +135,7 @@ export const layer: Layer.Layer<
                 "-z",
               ],
               {
-                cwd: state.directory,
+                cwd: state.worktree,
                 stdin: feed(files),
               },
             )
@@ -145,11 +145,15 @@ export const layer: Layer.Layer<
 
           const updateIndex = Effect.fnUntraced(function* (op: "add" | "rm", files: string[]) {
             if (!files.length) return true
-            const command = op === "add" ? ["add", "--all", "--sparse"] : ["rm", "--cached", "-f", "--ignore-unmatch"]
-            const result = yield* git(
-              [...cfg, ...args([...command, "--pathspec-from-file=-", "--pathspec-file-nul"])],
-              { cwd: state.directory, stdin: feedPathspec(files) },
-            )
+            // Removing an entry by its exact index name does not resolve a
+            // former parent directory that is now a symlink in the worktree.
+            const command = op === "add"
+              ? ["add", "--all", "--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"]
+              : ["update-index", "--force-remove", "-z", "--stdin"]
+            const result = yield* git([...cfg, ...args(command)], {
+              cwd: state.worktree,
+              stdin: op === "add" ? feedPathspec(files) : feed(files),
+            })
             if (result.code === 0) return true
             log.warn("failed to update snapshot index", { op, exitCode: result.code, stderr: result.stderr })
             return false
@@ -255,12 +259,14 @@ export const layer: Layer.Layer<
             if (!(yield* exists(attributes))) {
               yield* fs.writeFileString(attributes, "* -text -filter -ident -working-tree-encoding !eol\n").pipe(Effect.orDie)
             }
+            // Scope the scan to the selected directory but use worktree-relative
+            // names for both lists, check-ignore and private index updates.
             const [diff, other] = yield* Effect.all(
               [
-                git([...quote, ...args(["diff-files", "--name-only", "-z", "--", "."])], {
+                git([...quote, ...args(["diff-files", "--no-renames", "--name-status", "-z", "--", "."])], {
                   cwd: state.directory,
                 }),
-                git([...quote, ...args(["ls-files", "--others", "--exclude-standard", "-z", "--", "."])], {
+                git([...quote, ...args(["ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", "."])], {
                   cwd: state.directory,
                 }),
               ],
@@ -276,21 +282,26 @@ export const layer: Layer.Layer<
               return false
             }
 
-            const tracked = diff.text.split("\0").filter(Boolean)
+            // Deleted names are index-only. Passing them to check-ignore or
+            // git add would try to traverse a replaced parent through the worktree.
+            const entries = diff.text.split("\0")
+            const deleted: string[] = []
+            const tracked: string[] = []
+            for (let i = 0; i + 1 < entries.length; i += 2) {
+              if (entries[i] === "D") deleted.push(entries[i + 1])
+              else tracked.push(entries[i + 1])
+            }
             const untracked = other.text.split("\0").filter(Boolean)
             const all = Array.from(new Set([...tracked, ...untracked]))
-            if (!all.length) return true
+            if (!all.length && !deleted.length) return true
 
             // Resolve source-repo ignore rules against the exact candidate set.
             // --no-index keeps this pattern-based even when a path is already tracked.
             const ignored = yield* ignore(all)
 
             // Remove newly-ignored files from snapshot index to prevent re-adding
-            if (ignored.size > 0) {
-              const ignoredFiles = Array.from(ignored)
-              log.info("removing gitignored files from snapshot", { count: ignoredFiles.length })
-              if (!(yield* updateIndex("rm", ignoredFiles))) return false
-            }
+            if (ignored.size) log.info("removing gitignored files from snapshot", { count: ignored.size })
+            if (!(yield* updateIndex("rm", [...deleted, ...ignored]))) return false
 
             const allow = all.filter((item) => !ignored.has(item))
             if (!allow.length) return true
@@ -298,7 +309,7 @@ export const layer: Layer.Layer<
             // 大小上限只适用于快照首次收录的文件。已跟踪文件的修改和删除始终进入快照。
             const large = yield* Effect.forEach(
               untracked.filter((item) => !ignored.has(item)),
-              (item) => fs.stat(path.join(state.directory, item)).pipe(
+              (item) => fs.stat(path.join(state.worktree, item)).pipe(
                 Effect.map((stat) => stat.type === "File" && stat.size > limit ? item : undefined),
                 Effect.orElseSucceed(() => undefined),
               ),
