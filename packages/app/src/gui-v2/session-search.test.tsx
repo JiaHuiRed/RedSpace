@@ -20,13 +20,8 @@ const calls: QueryCall[] = []
 
 function hit(id: string, text: string, extra: Partial<SessionSearchHit> = {}): SessionSearchHit {
   return {
-    sessionID,
-    messageID: `msg_${id}`,
-    partID: `part_${id}`,
-    role: "user",
-    createdAt: 1_700_000_000_000,
-    offset: 0,
-    text,
+    sessionID, messageID: `msg_${id}`, partID: `part_${id}`, role: "user",
+    createdAt: 1_700_000_000_000, offset: 0, text,
     ...extra,
   }
 }
@@ -43,10 +38,7 @@ function client(overrides: Record<string, unknown> = {}): OpencodeClient {
       goal: async () => ({ data: undefined }),
       summarize: async () => ({ data: true }),
     },
-    config: {
-      providers: async () => ({ data: { providers: [] } }),
-      get: async () => ({ data: {} }),
-    },
+    config: { providers: async () => ({ data: { providers: [] } }), get: async () => ({ data: {} }) },
     provider: { quota: async () => ({ data: [] }) },
     mcp: { status: async () => ({ data: {} }) },
     lsp: { status: async () => ({ data: [] }) },
@@ -288,9 +280,7 @@ test("a failed new search drops stale hits; a failed page keeps hits and can ret
   try {
     type(view.root, "first")
     submit(view.root)
-    calls[0]!.resolve({
-      data: { results: [hit("first", "first needle hit")], scannedParts: 2, nextCursor: "page-2" },
-    })
+    calls[0]!.resolve({ data: { results: [hit("first", "first needle hit")], scannedParts: 2, nextCursor: "page-2" } })
     await waitFor(() => hitButtons(view.root).length === 1, "first hit")
 
     type(view.root, "second")
@@ -305,9 +295,7 @@ test("a failed new search drops stale hits; a failed page keeps hits and can ret
 
     type(view.root, "third")
     submit(view.root)
-    calls[2]!.resolve({
-      data: { results: [hit("third", "third needle hit")], scannedParts: 1, nextCursor: "page-3" },
-    })
+    calls[2]!.resolve({ data: { results: [hit("third", "third needle hit")], scannedParts: 1, nextCursor: "page-3" } })
     await waitFor(() => hitButtons(view.root).length === 1, "third hit")
 
     more(view.root)!.click()
@@ -386,9 +374,7 @@ test("a newer hit click aborts the previous locate and only the latest success f
     toggle(view.root)
     type(view.root, "needle")
     submit(view.root)
-    calls[0]!.resolve({
-      data: { results: [hit("one", "needle one"), hit("two", "needle two")], scannedParts: 2 },
-    })
+    calls[0]!.resolve({ data: { results: [hit("one", "needle one"), hit("two", "needle two")], scannedParts: 2 } })
     await waitFor(() => hitButtons(view.root).length === 2, "two hits")
 
     hitButtons(view.root)[0]!.click()
@@ -435,9 +421,7 @@ test("a hit the reader cannot locate reports it and leaves the panel open", asyn
     toggle(view.root)
     type(view.root, "needle")
     submit(view.root)
-    calls[0]!.resolve({
-      data: { results: [hit("one", "needle one"), hit("two", "needle two")], scannedParts: 2 },
-    })
+    calls[0]!.resolve({ data: { results: [hit("one", "needle one"), hit("two", "needle two")], scannedParts: 2 } })
     await waitFor(() => hitButtons(view.root).length === 2, "two hits")
 
     hitButtons(view.root)[0]!.click()
@@ -571,9 +555,7 @@ test("remounting the same reader scope restores the current page, cursor and hit
   try {
     type(first.root, "needle")
     submit(first.root)
-    calls[0]!.resolve({
-      data: { results: [hit("first", "kept needle hit")], scannedParts: 2, nextCursor: "page-2" },
-    })
+    calls[0]!.resolve({ data: { results: [hit("first", "kept needle hit")], scannedParts: 2, nextCursor: "page-2" } })
     await waitFor(() => hitButtons(first.root).length === 1, "first page")
     more(first.root)!.click()
     calls[1]!.resolve({

@@ -318,11 +318,7 @@ describe("LLM 流看门狗", () => {
     const consumed: string[] = []
     const forwarded: string[] = []
     const src = Stream.fromIterable(
-      Array.from({ length: 1000 }, (_, index) => ({
-        type: "tool-input-start",
-        id: `call-${index}`,
-        name: "grep",
-      })),
+      Array.from({ length: 1000 }, (_, index) => ({ type: "tool-input-start", id: `call-${index}`, name: "grep" })),
     ).pipe(Stream.tap((event) => Effect.sync(() => consumed.push(event.id))))
     const out = await Stream.runCollect(
       guardFirstEvent(src, ctrl, OPTS, { toolInput: { idleMs: 100, maxPendingCalls: 2 } }).pipe(
@@ -342,9 +338,7 @@ describe("LLM 流看门狗", () => {
       { type: "tool-input-start", id: "one", name: "grep" },
       { type: "tool-input-start", id: "two", name: "read" },
       ...Array.from({ length: 12 }, (_, index) => ({
-        type: "tool-input-delta",
-        id: index % 2 === 0 ? "one" : "two",
-        text: "x",
+        type: "tool-input-delta", id: index % 2 === 0 ? "one" : "two", text: "x",
       })),
       { type: "tool-call", id: "one" },
       { type: "tool-call", id: "two" },

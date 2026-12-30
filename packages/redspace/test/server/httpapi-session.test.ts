@@ -63,27 +63,17 @@ function createTextMessage(sessionID: SessionIDType, text: string) {
   return Effect.gen(function* () {
     const svc = yield* Session.Service
     const info = yield* svc.updateMessage({
-      id: MessageID.ascending(),
-      role: "user",
-      sessionID,
-      agent: "build",
+      id: MessageID.ascending(), role: "user", sessionID, agent: "build",
       model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
       time: { created: Date.now() },
     })
-    const part = yield* svc.updatePart({
-      id: PartID.ascending(),
-      sessionID,
-      messageID: info.id,
-      type: "text",
-      text,
-    })
+    const part = yield* svc.updatePart({ id: PartID.ascending(), sessionID, messageID: info.id, type: "text", text })
     return { info, part }
   })
 }
 
 const localAdapter = (directory: string): WorkspaceAdapter => ({
-  name: "Local Test",
-  description: "Create a local test workspace",
+  name: "Local Test", description: "Create a local test workspace",
   configure: (info) => ({ ...info, name: "local-test", directory }),
   create: async () => {
     await mkdir(directory, { recursive: true })
@@ -97,12 +87,7 @@ const createLocalWorkspace = (input: { projectID: Project.Info["id"]; type: stri
     Effect.gen(function* () {
       registerAdapter(input.projectID, input.type, localAdapter(input.directory))
       return yield* Workspace.Service.use((svc) =>
-        svc.create({
-          type: input.type,
-          branch: null,
-          extra: null,
-          projectID: input.projectID,
-        }),
+        svc.create({ type: input.type, branch: null, extra: null, projectID: input.projectID }),
       )
     }),
     (info) => Workspace.use.remove(info.id).pipe(Effect.ignore),
@@ -111,31 +96,21 @@ const createLocalWorkspace = (input: { projectID: Project.Info["id"]; type: stri
 const insertLegacyAssistantMessage = (sessionID: SessionIDType, time = 1) =>
   Effect.sync(() => {
     const message = new SessionMessage.Assistant({
-      id: SessionMessage.ID.create(),
-      type: "assistant",
-      agent: "build",
+      id: SessionMessage.ID.create(), type: "assistant", agent: "build",
       model: {
-        id: ModelV2.ID.make("model"),
-        providerID: ProviderV2.ID.make("provider"),
+        id: ModelV2.ID.make("model"), providerID: ProviderV2.ID.make("provider"),
         variant: ModelV2.VariantID.make("default"),
       },
-      time: { created: DateTime.makeUnsafe(time) },
-      content: [],
+      time: { created: DateTime.makeUnsafe(time) }, content: [],
     })
     Database.use((db) =>
       db
         .insert(SessionMessageTable)
         .values([
           {
-            id: message.id,
-            session_id: sessionID,
-            type: message.type,
-            time_created: time,
+            id: message.id, session_id: sessionID, type: message.type, time_created: time,
             data: {
-              time: { created: time },
-              agent: message.agent,
-              model: message.model,
-              content: message.content,
+              time: { created: time }, agent: message.agent, model: message.model, content: message.content,
             } as NonNullable<(typeof SessionMessageTable.$inferInsert)["data"]>,
           },
         ])
@@ -151,10 +126,7 @@ const insertCorruptV2Message = (sessionID: SessionIDType, time = 1) =>
         .insert(SessionMessageTable)
         .values([
           {
-            id: SessionMessage.ID.create(),
-            session_id: sessionID,
-            type: "assistant",
-            time_created: time,
+            id: SessionMessage.ID.create(), session_id: sessionID, type: "assistant", time_created: time,
             data: {} as NonNullable<(typeof SessionMessageTable.$inferInsert)["data"]>,
           },
         ])
@@ -168,9 +140,7 @@ const setLegacySummaryDiff = (sessionID: SessionIDType) =>
       db
         .update(SessionTable)
         .set({
-          summary_additions: 1,
-          summary_deletions: 0,
-          summary_files: 1,
+          summary_additions: 1, summary_deletions: 0, summary_files: 1,
           summary_diffs: [{ additions: 1, deletions: 0 }],
         })
         .where(eq(SessionTable.id, sessionID))
@@ -227,9 +197,7 @@ describe("session HttpApi", () => {
     expect(Exit.isFailure(exit)).toBe(true)
     if (Exit.isFailure(exit)) {
       expect(Cause.squash(exit.cause)).toMatchObject({
-        _tag: "SessionBusyError",
-        sessionID,
-        message: `Session is busy: ${sessionID}`,
+        _tag: "SessionBusyError", sessionID, message: `Session is busy: ${sessionID}`,
       })
     }
   })
@@ -238,10 +206,7 @@ describe("session HttpApi", () => {
     const test = yield* TestInstance
     const headers = { "x-redcode-directory": test.directory }
     const missingSession = SessionID.descending()
-    const missingSessionBody = {
-      name: "NotFoundError",
-      data: { message: `Session not found: ${missingSession}` },
-    }
+    const missingSessionBody = { name: "NotFoundError", data: { message: `Session not found: ${missingSession}` } }
 
     const get = yield* request(pathFor(SessionPaths.get, { sessionID: missingSession }), { headers })
     expect(get.status).toBe(404)
@@ -260,23 +225,20 @@ describe("session HttpApi", () => {
     expect(yield* responseJson(messages)).toEqual(missingSessionBody)
 
     const remove = yield* request(pathFor(SessionPaths.remove, { sessionID: missingSession }), {
-      headers,
-      method: "DELETE",
+      headers, method: "DELETE",
     })
     expect(remove.status).toBe(404)
     expect(yield* responseJson(remove)).toEqual(missingSessionBody)
 
     const prompt = yield* request(pathFor(SessionPaths.prompt, { sessionID: missingSession }), {
-      headers: { ...headers, "content-type": "application/json" },
-      method: "POST",
+      headers: { ...headers, "content-type": "application/json" }, method: "POST",
       body: JSON.stringify({ agent: "build", noReply: true, parts: [{ type: "text", text: "hello" }] }),
     })
     expect(prompt.status).toBe(404)
     expect(yield* responseJson(prompt)).toEqual(missingSessionBody)
 
     const abort = yield* request(pathFor(SessionPaths.abort, { sessionID: missingSession }), {
-      headers,
-      method: "POST",
+      headers, method: "POST",
     })
     expect(abort.status).toBe(200)
     expect(yield* responseJson(abort)).toBe(true)
@@ -289,8 +251,7 @@ describe("session HttpApi", () => {
     )
     expect(message.status).toBe(404)
     expect(yield* responseJson(message)).toEqual({
-      name: "NotFoundError",
-      data: { message: `Message not found: ${missingMessage}` },
+      name: "NotFoundError", data: { message: `Message not found: ${missingMessage}` },
     })
   }, { git: true, config: { formatter: false, lsp: false } })
 
@@ -304,8 +265,7 @@ describe("session HttpApi", () => {
     yield* Effect.promise(() => WebQaPreview.withPreview(owner, async () => {
       WebQaPreview.accept(owner, WebQaPreview.PREFIX + "start")
       WebQaPreview.accept(owner, WebQaPreview.PREFIX + JSON.stringify({
-        jpeg: "/9j/AAAA",
-        location: "http://localhost:5173/workspaces?token=private#state",
+        jpeg: "/9j/AAAA", location: "http://localhost:5173/workspaces?token=private#state",
       }))
     }))
     const response = yield* request(url(session.id), { headers })
@@ -347,17 +307,11 @@ describe("session HttpApi", () => {
       })).map((item) => item.id),
     ).toEqual([child.id])
 
-    expect(
-      yield* requestJson<unknown[]>(pathFor(SessionPaths.todo, { sessionID: parent.id }), { headers }),
-    ).toEqual([])
+    expect(yield* requestJson<unknown[]>(pathFor(SessionPaths.todo, { sessionID: parent.id }), { headers })).toEqual([])
 
-    expect(
-      yield* requestJson<unknown[]>(pathFor(SessionPaths.diff, { sessionID: parent.id }), { headers }),
-    ).toEqual([])
+    expect(yield* requestJson<unknown[]>(pathFor(SessionPaths.diff, { sessionID: parent.id }), { headers })).toEqual([])
 
-    const messages = yield* request(`${pathFor(SessionPaths.messages, { sessionID: parent.id })}?limit=1`, {
-      headers,
-    })
+    const messages = yield* request(`${pathFor(SessionPaths.messages, { sessionID: parent.id })}?limit=1`, { headers })
     const messagePage = yield* json<MessageV2.WithParts[]>(messages)
     const nextCursor = messages.headers.get("x-next-cursor")
     expect(nextCursor).toBeTruthy()
@@ -453,29 +407,23 @@ describe("session HttpApi", () => {
     const cursorWithFilter = yield* request(`/api/session?cursor=${sessionCursor}&search=v2`, { headers })
     expect(cursorWithFilter.status).toBe(400)
     expect(yield* responseJson(cursorWithFilter)).toMatchObject({
-      _tag: "InvalidCursorError",
-      message: "Cursor cannot be combined with order or filters",
+      _tag: "InvalidCursorError", message: "Cursor cannot be combined with order or filters",
     })
 
     const invalidSessionCursor = yield* request(`/api/session?cursor=invalid`, { headers })
     expect(invalidSessionCursor.status).toBe(400)
     expect(yield* responseJson(invalidSessionCursor)).toMatchObject({
-      _tag: "InvalidCursorError",
-      message: "Invalid cursor",
+      _tag: "InvalidCursorError", message: "Invalid cursor",
     })
 
-    const mismatchedRouting = yield* request(`/api/session?cursor=${sessionCursor}&directory=/elsewhere`, {
-      headers,
-    })
+    const mismatchedRouting = yield* request(`/api/session?cursor=${sessionCursor}&directory=/elsewhere`, { headers })
     expect(mismatchedRouting.status).toBe(400)
     expect(yield* responseJson(mismatchedRouting)).toMatchObject({
-      _tag: "InvalidCursorError",
-      message: "Cursor does not match requested directory or workspace",
+      _tag: "InvalidCursorError", message: "Cursor does not match requested directory or workspace",
     })
 
     const workspace = yield* createLocalWorkspace({
-      projectID: session.projectID,
-      type: "session-cursor-workspace",
+      projectID: session.projectID, type: "session-cursor-workspace",
       directory: path.join(test.directory, ".workspace-local"),
     })
     const mismatchedWorkspace = yield* request(`/api/session?cursor=${sessionCursor}&workspace=${workspace.id}`, {
@@ -487,9 +435,7 @@ describe("session HttpApi", () => {
     const invalidWorkspace = yield* request(`/api/session?workspace=bad`, { headers })
     expect(invalidWorkspace.status).toBe(400)
     expect(yield* responseJson(invalidWorkspace)).toMatchObject({
-      _tag: "InvalidRequestError",
-      message: "Invalid workspace query parameter",
-      field: "workspace",
+      _tag: "InvalidRequestError", message: "Invalid workspace query parameter", field: "workspace",
     })
 
     const messagePage = yield* request(`/api/session/${session.id}/message?limit=1`, { headers })
@@ -502,15 +448,13 @@ describe("session HttpApi", () => {
     )
     expect(messageCursorWithOrder.status).toBe(400)
     expect(yield* responseJson(messageCursorWithOrder)).toMatchObject({
-      _tag: "InvalidCursorError",
-      message: "Cursor cannot be combined with order",
+      _tag: "InvalidCursorError", message: "Cursor cannot be combined with order",
     })
 
     const invalidMessageCursor = yield* request(`/api/session/${session.id}/message?cursor=invalid`, { headers })
     expect(invalidMessageCursor.status).toBe(400)
     expect(yield* responseJson(invalidMessageCursor)).toMatchObject({
-      _tag: "InvalidCursorError",
-      message: "Invalid cursor",
+      _tag: "InvalidCursorError", message: "Invalid cursor",
     })
   }, { git: true, config: { formatter: false, lsp: false } })
 
@@ -518,11 +462,7 @@ describe("session HttpApi", () => {
     const test = yield* TestInstance
     const headers = { "x-redcode-directory": test.directory }
     const missing = SessionID.descending()
-    const expected = {
-      _tag: "SessionNotFoundError",
-      sessionID: missing,
-      message: `Session not found: ${missing}`,
-    }
+    const expected = { _tag: "SessionNotFoundError", sessionID: missing, message: `Session not found: ${missing}` }
 
     const messages = yield* request(`/api/session/${missing}/message`, { headers })
     expect(messages.status).toBe(404)
@@ -541,8 +481,7 @@ describe("session HttpApi", () => {
     expect(yield* responseJson(wait)).toEqual(expected)
 
     const prompt = yield* request(`/api/session/${missing}/prompt`, {
-      method: "POST",
-      headers: { ...headers, "content-type": "application/json" },
+      method: "POST", headers: { ...headers, "content-type": "application/json" },
       body: JSON.stringify({ prompt: { text: "hello" } }),
     })
     expect(prompt.status).toBe(404)
@@ -555,30 +494,26 @@ describe("session HttpApi", () => {
     const session = yield* createSession({ title: "v2 unavailable" })
 
     const prompt = yield* request(`/api/session/${session.id}/prompt`, {
-      method: "POST",
-      headers: { ...headers, "content-type": "application/json" },
+      method: "POST", headers: { ...headers, "content-type": "application/json" },
       body: JSON.stringify({ prompt: { text: "hello" } }),
     })
     expect(prompt.status).toBe(503)
     expect(yield* responseJson(prompt)).toEqual({
-      _tag: "ServiceUnavailableError",
-      message: "V2 session prompt is not available yet",
+      _tag: "ServiceUnavailableError", message: "V2 session prompt is not available yet",
       service: "v2.session.prompt",
     })
 
     const compact = yield* request(`/api/session/${session.id}/compact`, { method: "POST", headers })
     expect(compact.status).toBe(503)
     expect(yield* responseJson(compact)).toEqual({
-      _tag: "ServiceUnavailableError",
-      message: "V2 session compact is not available yet",
+      _tag: "ServiceUnavailableError", message: "V2 session compact is not available yet",
       service: "v2.session.compact",
     })
 
     const wait = yield* request(`/api/session/${session.id}/wait`, { method: "POST", headers })
     expect(wait.status).toBe(503)
     expect(yield* responseJson(wait)).toEqual({
-      _tag: "ServiceUnavailableError",
-      message: "V2 session wait is not available yet",
+      _tag: "ServiceUnavailableError", message: "V2 session wait is not available yet",
       service: "v2.session.wait",
     })
   }, { git: true, config: { formatter: false, lsp: false } })
@@ -594,8 +529,7 @@ describe("session HttpApi", () => {
     const messagesBody = yield* responseJson(messages)
     expect(messages.status).toBe(500)
     expect(messagesBody).toMatchObject({
-      _tag: "UnknownError",
-      message: "Unexpected server error. Check server logs for details.",
+      _tag: "UnknownError", message: "Unexpected server error. Check server logs for details.",
     })
     expect((messagesBody as { ref?: unknown }).ref).toMatch(/^err_[0-9a-f-]{8}$/)
     expect(JSON.stringify(messagesBody)).not.toContain("assistant")
@@ -606,8 +540,7 @@ describe("session HttpApi", () => {
     const contextBody = yield* responseJson(context)
     expect(context.status).toBe(500)
     expect(contextBody).toMatchObject({
-      _tag: "UnknownError",
-      message: "Unexpected server error. Check server logs for details.",
+      _tag: "UnknownError", message: "Unexpected server error. Check server logs for details.",
     })
     expect((contextBody as { ref?: unknown }).ref).toMatch(/^err_[0-9a-f-]{8}$/)
     expect(JSON.stringify(contextBody)).not.toContain("assistant")
@@ -630,43 +563,31 @@ describe("session HttpApi", () => {
     const test = yield* TestInstance
     const headers = { "x-redcode-directory": test.directory, "content-type": "application/json" }
 
-    const createdEmpty = yield* requestJson<Session.Info>(SessionPaths.create, {
-      method: "POST",
-      headers,
-    })
+    const createdEmpty = yield* requestJson<Session.Info>(SessionPaths.create, { method: "POST", headers })
     expect(createdEmpty.id).toBeTruthy()
 
     const created = yield* requestJson<Session.Info>(SessionPaths.create, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ title: "created" }),
+      method: "POST", headers, body: JSON.stringify({ title: "created" }),
     })
     expect(created.title).toBe("created")
 
     const updated = yield* requestJson<Session.Info>(pathFor(SessionPaths.update, { sessionID: created.id }), {
-      method: "PATCH",
-      headers,
-      body: JSON.stringify({ title: "updated", time: { archived: 1 } }),
+      method: "PATCH", headers, body: JSON.stringify({ title: "updated", time: { archived: 1 } }),
     })
     expect(updated).toMatchObject({ id: created.id, title: "updated", time: { archived: 1 } })
 
     const forked = yield* requestJson<Session.Info>(pathFor(SessionPaths.fork, { sessionID: created.id }), {
-      method: "POST",
-      headers,
+      method: "POST", headers,
     })
     expect(forked.id).not.toBe(created.id)
 
     expect(
-      yield* requestJson<boolean>(pathFor(SessionPaths.abort, { sessionID: created.id }), {
-        method: "POST",
-        headers,
-      }),
+      yield* requestJson<boolean>(pathFor(SessionPaths.abort, { sessionID: created.id }), { method: "POST", headers }),
     ).toBe(true)
 
     expect(
       yield* requestJson<boolean>(pathFor(SessionPaths.remove, { sessionID: created.id }), {
-        method: "DELETE",
-        headers,
+        method: "DELETE", headers,
       }),
     ).toBe(true)
   }, { git: true, config: { formatter: false, lsp: false, share: "disabled" } })
@@ -676,8 +597,7 @@ describe("session HttpApi", () => {
     Flag.REDCODE_EXPERIMENTAL_WORKSPACES = true
     const project = yield* Project.use.fromDirectory(test.directory)
     const workspace = yield* createLocalWorkspace({
-      projectID: project.project.id,
-      type: "session-create-workspace",
+      projectID: project.project.id, type: "session-create-workspace",
       directory: path.join(test.directory, ".workspace-local"),
     })
 
@@ -688,9 +608,7 @@ describe("session HttpApi", () => {
     })
     const messages = yield* request(
       `${pathFor(SessionPaths.messages, { sessionID: created.id })}?workspace=${workspace.id}`,
-      {
-        headers: { "x-redcode-directory": test.directory },
-      },
+      { headers: { "x-redcode-directory": test.directory } },
     )
 
     expect(created).toMatchObject({ id: created.id, workspaceID: workspace.id })
@@ -740,9 +658,7 @@ describe("session HttpApi", () => {
     const body = JSON.stringify({ time: { archived: -1 } })
 
     const response = yield* request(pathFor(SessionPaths.update, { sessionID: session.id }), {
-      method: "PATCH",
-      headers,
-      body,
+      method: "PATCH", headers, body,
     })
     expect(response.status).toBe(200)
     expect((yield* json<Session.Info>(response)).time.archived).toBe(-1)
@@ -756,19 +672,12 @@ describe("session HttpApi", () => {
     const { pathSession, pathlessSession } = yield* (yield* InstanceStore.Service).provide(
       { directory: currentDir },
       Effect.gen(function* () {
-        return {
-          pathSession: yield* createSession(),
-          pathlessSession: yield* createSession(),
-        }
+        return { pathSession: yield* createSession(), pathlessSession: yield* createSession() }
       }).pipe(Effect.provideService(TestInstance, { directory: currentDir }), Effect.provide(Session.defaultLayer)),
     )
     yield* clearSessionPath(pathlessSession.id)
 
-    const query = new URLSearchParams({
-      scope: "project",
-      path: "packages/redcode/src",
-      directory: currentDir,
-    })
+    const query = new URLSearchParams({ scope: "project", path: "packages/redcode/src", directory: currentDir })
     const headers = { "x-redcode-directory": test.directory }
     const sessions = (yield* json<Session.Info[]>(
       yield* request(`${SessionPaths.list}?${query}`, { headers }),
@@ -793,17 +702,10 @@ describe("session HttpApi", () => {
     const file = { ...location, id: PartID.ascending(), type: "file" as const, mime: "image/png", url }
     const tool = yield* (yield* Session.Service).updatePart({
       ...location,
-      id: PartID.ascending(),
-      type: "tool",
-      tool: "read",
-      callID: "image",
+      id: PartID.ascending(), type: "tool", tool: "read", callID: "image",
       state: {
-        status: "completed",
-        title: "Image read",
-        input: {},
-        output: "Read",
-        metadata: {},
-        time: { start: 1, end: 2 },
+        status: "completed", title: "Image read", input: {}, output: "Read",
+        metadata: {}, time: { start: 1, end: 2 },
         attachments: [file, { ...file, id: PartID.ascending(), metadata: { trust: "untrusted" } }],
       },
     })
@@ -860,12 +762,8 @@ describe("session HttpApi", () => {
       [incomplete, undefined],
     ] as const) {
       yield* svc.updatePart({
-        id: PartID.ascending(),
-        sessionID: session.id,
-        messageID: message.info.id,
-        type: "compaction",
-        auto: true,
-        tail_start_id: tail,
+        id: PartID.ascending(), sessionID: session.id, messageID: message.info.id, type: "compaction",
+        auto: true, tail_start_id: tail,
       })
     }
     Database.use((db) =>
@@ -910,26 +808,14 @@ describe("session HttpApi", () => {
     const second = yield* createTextMessage(session.id, "second")
 
     const updated = yield* requestJson<MessageV2.Part>(
-      pathFor(SessionPaths.updatePart, {
-        sessionID: session.id,
-        messageID: first.info.id,
-        partID: first.part.id,
-      }),
-      {
-        method: "PATCH",
-        headers,
-        body: JSON.stringify({ ...first.part, text: "updated" }),
-      },
+      pathFor(SessionPaths.updatePart, { sessionID: session.id, messageID: first.info.id, partID: first.part.id }),
+      { method: "PATCH", headers, body: JSON.stringify({ ...first.part, text: "updated" }) },
     )
     expect(updated).toMatchObject({ id: first.part.id, type: "text", text: "updated" })
 
     expect(
       yield* requestJson<boolean>(
-        pathFor(SessionPaths.deletePart, {
-          sessionID: session.id,
-          messageID: first.info.id,
-          partID: first.part.id,
-        }),
+        pathFor(SessionPaths.deletePart, { sessionID: session.id, messageID: first.info.id, partID: first.part.id }),
         { method: "DELETE", headers },
       ),
     ).toBe(true)
@@ -948,16 +834,8 @@ describe("session HttpApi", () => {
     const session = yield* createSession({ title: "part mismatch" })
     const message = yield* createTextMessage(session.id, "first")
     const response = yield* request(
-      pathFor(SessionPaths.updatePart, {
-        sessionID: session.id,
-        messageID: message.info.id,
-        partID: message.part.id,
-      }),
-      {
-        method: "PATCH",
-        headers,
-        body: JSON.stringify({ ...message.part, id: PartID.ascending() }),
-      },
+      pathFor(SessionPaths.updatePart, { sessionID: session.id, messageID: message.info.id, partID: message.part.id }),
+      { method: "PATCH", headers, body: JSON.stringify({ ...message.part, id: PartID.ascending() }) },
     )
 
     expect(response.status).toBe(400)
@@ -989,35 +867,24 @@ describe("session HttpApi", () => {
 
     expect(
       yield* requestJson<Session.Info>(pathFor(SessionPaths.revert, { sessionID: session.id }), {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ messageID: MessageID.ascending() }),
+        method: "POST", headers, body: JSON.stringify({ messageID: MessageID.ascending() }),
       }),
     ).toMatchObject({ id: session.id })
 
     expect(
       yield* requestJson<Session.Info>(pathFor(SessionPaths.unrevert, { sessionID: session.id }), {
-        method: "POST",
-        headers,
+        method: "POST", headers,
       }),
     ).toMatchObject({ id: session.id })
 
     const permissionID = String(PermissionID.ascending())
     const permission = yield* request(
-      pathFor(SessionPaths.permissions, {
-        sessionID: session.id,
-        permissionID,
-      }),
-      {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ response: "once" }),
-      },
+      pathFor(SessionPaths.permissions, { sessionID: session.id, permissionID }),
+      { method: "POST", headers, body: JSON.stringify({ response: "once" }) },
     )
     expect(permission.status).toBe(404)
     expect(yield* responseJson(permission)).toEqual({
-      _tag: "PermissionNotFoundError",
-      requestID: permissionID,
+      _tag: "PermissionNotFoundError", requestID: permissionID,
       message: `Permission request not found: ${permissionID}`,
     })
   }, { git: true, config: { formatter: false, lsp: false } })

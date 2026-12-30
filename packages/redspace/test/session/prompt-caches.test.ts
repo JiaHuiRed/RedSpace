@@ -16,19 +16,14 @@ import { jsonSchema, type Tool } from "ai"
 
 function sent(sessionID: string, modelKey = "p/m"): RequestSnapshot {
   return {
-    sessionID,
-    modelKey,
-    agent: { name: "build", mode: "primary", permission: [], options: {} },
-    system: ["sys"],
-    tools: {},
+    sessionID, modelKey, agent: { name: "build", mode: "primary", permission: [], options: {} },
+    system: ["sys"], tools: {},
   }
 }
 
 function seed(sessionID: string) {
   PromptCaches.msgPin.set(sessionID, {
-    sessionID,
-    messages: new Map([["m1", [{ type: "text", text: "hi" }]]]),
-    transformed: new Set(),
+    sessionID, messages: new Map([["m1", [{ type: "text", text: "hi" }]]]), transformed: new Set(),
     evicted: new Set(),
   })
   PromptCaches.modelMsgs.set(
@@ -47,10 +42,7 @@ function seed(sessionID: string) {
   PromptCaches.tools.set(sessionID, { sessionID, defs: new Map() })
   recordRequest(sent(sessionID))
   PromptCaches.souls.set(sessionID, {
-    id: "karina",
-    info: undefined,
-    prompt: "pinned soul",
-    commitPrefix: "Test",
+    id: "karina", info: undefined, prompt: "pinned soul", commitPrefix: "Test",
     missingWarned: false,
   })
 }

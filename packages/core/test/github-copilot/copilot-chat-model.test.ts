@@ -84,10 +84,7 @@ function createMockFetch(chunks: string[]) {
       },
     })
 
-    return new Response(body, {
-      status: 200,
-      headers: { "Content-Type": "text/event-stream" },
-    })
+    return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } })
   })
 }
 
@@ -105,10 +102,7 @@ describe("doStream", () => {
     const mockFetch = createMockFetch(FIXTURES.basicText)
     const model = createModel(mockFetch)
 
-    const { stream } = await model.doStream({
-      prompt: TEST_PROMPT,
-      includeRawChunks: false,
-    })
+    const { stream } = await model.doStream({ prompt: TEST_PROMPT, includeRawChunks: false })
 
     const parts = await convertReadableStreamToArray(stream)
 
@@ -131,10 +125,7 @@ describe("doStream", () => {
     const mockFetch = createMockFetch(FIXTURES.reasoningWithToolCalls)
     const model = createModel(mockFetch)
 
-    const { stream } = await model.doStream({
-      prompt: TEST_PROMPT,
-      includeRawChunks: false,
-    })
+    const { stream } = await model.doStream({ prompt: TEST_PROMPT, includeRawChunks: false })
 
     const parts = await convertReadableStreamToArray(stream)
 
@@ -143,33 +134,19 @@ describe("doStream", () => {
       (p) => p.type === "reasoning-start" || p.type === "reasoning-delta" || p.type === "reasoning-end",
     )
 
-    expect(reasoningParts[0]).toEqual({
-      type: "reasoning-start",
-      id: "reasoning-0",
-    })
+    expect(reasoningParts[0]).toEqual({ type: "reasoning-start", id: "reasoning-0" })
 
-    expect(reasoningParts[1]).toMatchObject({
-      type: "reasoning-delta",
-      id: "reasoning-0",
-    })
+    expect(reasoningParts[1]).toMatchObject({ type: "reasoning-delta", id: "reasoning-0" })
     expect((reasoningParts[1] as { delta: string }).delta).toContain("**Understanding Dayzee's Purpose**")
 
-    expect(reasoningParts[2]).toMatchObject({
-      type: "reasoning-delta",
-      id: "reasoning-0",
-    })
+    expect(reasoningParts[2]).toMatchObject({ type: "reasoning-delta", id: "reasoning-0" })
     expect((reasoningParts[2] as { delta: string }).delta).toContain("**Assessing Dayzee's Functionality**")
 
     // reasoning_opaque should be in reasoning-end providerMetadata
     const reasoningEnd = reasoningParts.find((p) => p.type === "reasoning-end")
     expect(reasoningEnd).toMatchObject({
-      type: "reasoning-end",
-      id: "reasoning-0",
-      providerMetadata: {
-        copilot: {
-          reasoningOpaque: "4CUQ6696CwSXOdQ5rtvDimqA91tBzfmga4ieRbmZ5P67T2NLW3",
-        },
-      },
+      type: "reasoning-end", id: "reasoning-0",
+      providerMetadata: { copilot: { reasoningOpaque: "4CUQ6696CwSXOdQ5rtvDimqA91tBzfmga4ieRbmZ5P67T2NLW3" } },
     })
 
     // Check tool calls
@@ -177,35 +154,19 @@ describe("doStream", () => {
       (p) => p.type === "tool-input-start" || p.type === "tool-call" || p.type === "tool-input-end",
     )
 
-    expect(toolParts).toContainEqual({
-      type: "tool-input-start",
-      id: "call_abc123",
-      toolName: "read_file",
-    })
+    expect(toolParts).toContainEqual({ type: "tool-input-start", id: "call_abc123", toolName: "read_file" })
 
     expect(toolParts).toContainEqual(
-      expect.objectContaining({
-        type: "tool-call",
-        toolCallId: "call_abc123",
-        toolName: "read_file",
-      }),
+      expect.objectContaining({ type: "tool-call", toolCallId: "call_abc123", toolName: "read_file" }),
     )
 
-    expect(toolParts).toContainEqual({
-      type: "tool-input-start",
-      id: "call_def456",
-      toolName: "read_file",
-    })
+    expect(toolParts).toContainEqual({ type: "tool-input-start", id: "call_def456", toolName: "read_file" })
 
     // Check finish
     const finish = parts.find((p) => p.type === "finish")
     expect(finish).toMatchObject({
-      type: "finish",
-      finishReason: { unified: "tool-calls" },
-      usage: {
-        inputTokens: { total: 19581 },
-        outputTokens: { total: 53 },
-      },
+      type: "finish", finishReason: { unified: "tool-calls" },
+      usage: { inputTokens: { total: 19581 }, outputTokens: { total: 53 } },
     })
   })
 
@@ -213,10 +174,7 @@ describe("doStream", () => {
     const mockFetch = createMockFetch(FIXTURES.reasoningWithOpaqueAtEnd)
     const model = createModel(mockFetch)
 
-    const { stream } = await model.doStream({
-      prompt: TEST_PROMPT,
-      includeRawChunks: false,
-    })
+    const { stream } = await model.doStream({ prompt: TEST_PROMPT, includeRawChunks: false })
 
     const parts = await convertReadableStreamToArray(stream)
 
@@ -247,25 +205,14 @@ describe("doStream", () => {
     // So it arrives too late to be attached to reasoning-end. But it should still
     // be captured and included in the finish event's providerMetadata.
     const reasoningEnd = parts.find((p) => p.type === "reasoning-end")
-    expect(reasoningEnd).toMatchObject({
-      type: "reasoning-end",
-      id: "reasoning-0",
-    })
+    expect(reasoningEnd).toMatchObject({ type: "reasoning-end", id: "reasoning-0" })
 
     // reasoning_opaque should be in the finish event's providerMetadata
     const finish = parts.find((p) => p.type === "finish")
     expect(finish).toMatchObject({
-      type: "finish",
-      finishReason: { unified: "stop" },
-      usage: {
-        inputTokens: { total: 5778 },
-        outputTokens: { total: 59 },
-      },
-      providerMetadata: {
-        copilot: {
-          reasoningOpaque: "/PMlTqxqSJZnUBDHgnnJKLVI4eZQ",
-        },
-      },
+      type: "finish", finishReason: { unified: "stop" },
+      usage: { inputTokens: { total: 5778 }, outputTokens: { total: 59 } },
+      providerMetadata: { copilot: { reasoningOpaque: "/PMlTqxqSJZnUBDHgnnJKLVI4eZQ" } },
     })
   })
 
@@ -273,10 +220,7 @@ describe("doStream", () => {
     const mockFetch = createMockFetch(FIXTURES.reasoningWithOpaqueAndContentSameChunk)
     const model = createModel(mockFetch)
 
-    const { stream } = await model.doStream({
-      prompt: TEST_PROMPT,
-      includeRawChunks: false,
-    })
+    const { stream } = await model.doStream({ prompt: TEST_PROMPT, includeRawChunks: false })
 
     const parts = await convertReadableStreamToArray(stream)
 
@@ -296,13 +240,8 @@ describe("doStream", () => {
     // reasoning_opaque should be in reasoning-end even though it came with content
     const reasoningEnd = parts.find((p) => p.type === "reasoning-end")
     expect(reasoningEnd).toMatchObject({
-      type: "reasoning-end",
-      id: "reasoning-0",
-      providerMetadata: {
-        copilot: {
-          reasoningOpaque: "ExXaGwW7jBo39OXRe9EPoFGN1rOtLJBx",
-        },
-      },
+      type: "reasoning-end", id: "reasoning-0",
+      providerMetadata: { copilot: { reasoningOpaque: "ExXaGwW7jBo39OXRe9EPoFGN1rOtLJBx" } },
     })
 
     // Check text deltas
@@ -313,20 +252,14 @@ describe("doStream", () => {
 
     // Check finish
     const finish = parts.find((p) => p.type === "finish")
-    expect(finish).toMatchObject({
-      type: "finish",
-      finishReason: { unified: "stop" },
-    })
+    expect(finish).toMatchObject({ type: "finish", finishReason: { unified: "stop" } })
   })
 
   test("should handle reasoning_opaque and content followed by tool calls", async () => {
     const mockFetch = createMockFetch(FIXTURES.reasoningWithOpaqueContentAndToolCalls)
     const model = createModel(mockFetch)
 
-    const { stream } = await model.doStream({
-      prompt: TEST_PROMPT,
-      includeRawChunks: false,
-    })
+    const { stream } = await model.doStream({ prompt: TEST_PROMPT, includeRawChunks: false })
 
     const parts = await convertReadableStreamToArray(stream)
 
@@ -349,13 +282,8 @@ describe("doStream", () => {
     // reasoning_opaque should be in reasoning-end (comes with content in same chunk)
     const reasoningEnd = parts.find((p) => p.type === "reasoning-end")
     expect(reasoningEnd).toMatchObject({
-      type: "reasoning-end",
-      id: "reasoning-0",
-      providerMetadata: {
-        copilot: {
-          reasoningOpaque: expect.stringContaining("WHOd3dYFnxEBOsKUXjbX6c2rJa0fS214"),
-        },
-      },
+      type: "reasoning-end", id: "reasoning-0",
+      providerMetadata: { copilot: { reasoningOpaque: expect.stringContaining("WHOd3dYFnxEBOsKUXjbX6c2rJa0fS214") } },
     })
 
     // Check text content
@@ -371,28 +299,20 @@ describe("doStream", () => {
     )
 
     expect(toolParts).toContainEqual({
-      type: "tool-input-start",
-      id: "call_MHxqRDd5WVo3NU8wUXRaMmc0MFE",
-      toolName: "list_project_files",
+      type: "tool-input-start", id: "call_MHxqRDd5WVo3NU8wUXRaMmc0MFE", toolName: "list_project_files",
     })
 
     expect(toolParts).toContainEqual(
       expect.objectContaining({
-        type: "tool-call",
-        toolCallId: "call_MHxqRDd5WVo3NU8wUXRaMmc0MFE",
-        toolName: "list_project_files",
+        type: "tool-call", toolCallId: "call_MHxqRDd5WVo3NU8wUXRaMmc0MFE", toolName: "list_project_files",
       }),
     )
 
     // Check finish
     const finish = parts.find((p) => p.type === "finish")
     expect(finish).toMatchObject({
-      type: "finish",
-      finishReason: { unified: "tool-calls" },
-      usage: {
-        inputTokens: { total: 3767 },
-        outputTokens: { total: 19 },
-      },
+      type: "finish", finishReason: { unified: "tool-calls" },
+      usage: { inputTokens: { total: 3767 }, outputTokens: { total: 19 } },
     })
   })
 
@@ -400,10 +320,7 @@ describe("doStream", () => {
     const mockFetch = createMockFetch(FIXTURES.reasoningDirectlyToToolCalls)
     const model = createModel(mockFetch)
 
-    const { stream } = await model.doStream({
-      prompt: TEST_PROMPT,
-      includeRawChunks: false,
-    })
+    const { stream } = await model.doStream({ prompt: TEST_PROMPT, includeRawChunks: false })
 
     const parts = await convertReadableStreamToArray(stream)
 
@@ -424,12 +341,9 @@ describe("doStream", () => {
     // reasoning_opaque should be in reasoning-end providerMetadata
     const reasoningEnd = parts.find((p) => p.type === "reasoning-end")
     expect(reasoningEnd).toMatchObject({
-      type: "reasoning-end",
-      id: "reasoning-0",
+      type: "reasoning-end", id: "reasoning-0",
       providerMetadata: {
-        copilot: {
-          reasoningOpaque: "ytGNWFf2doK38peANDvm7whkLPKrd+Fv6/k34zEPBF6Qwitj4bTZT0FBXleydLb6",
-        },
+        copilot: { reasoningOpaque: "ytGNWFf2doK38peANDvm7whkLPKrd+Fv6/k34zEPBF6Qwitj4bTZT0FBXleydLb6" },
       },
     })
 
@@ -440,27 +354,19 @@ describe("doStream", () => {
     // Check tool call
     const toolCall = parts.find((p) => p.type === "tool-call")
     expect(toolCall).toMatchObject({
-      type: "tool-call",
-      toolCallId: "call_MHw3RDhmT1J5Z3B6WlhpVjlveTc",
-      toolName: "project_eval",
+      type: "tool-call", toolCallId: "call_MHw3RDhmT1J5Z3B6WlhpVjlveTc", toolName: "project_eval",
     })
 
     // Check finish
     const finish = parts.find((p) => p.type === "finish")
-    expect(finish).toMatchObject({
-      type: "finish",
-      finishReason: { unified: "tool-calls" },
-    })
+    expect(finish).toMatchObject({ type: "finish", finishReason: { unified: "tool-calls" } })
   })
 
   test("should attach reasoning_opaque to tool calls without reasoning_text", async () => {
     const mockFetch = createMockFetch(FIXTURES.reasoningOpaqueWithToolCallsNoReasoningText)
     const model = createModel(mockFetch)
 
-    const { stream } = await model.doStream({
-      prompt: TEST_PROMPT,
-      includeRawChunks: false,
-    })
+    const { stream } = await model.doStream({ prompt: TEST_PROMPT, includeRawChunks: false })
 
     const parts = await convertReadableStreamToArray(stream)
     const reasoningParts = parts.filter(
@@ -471,14 +377,8 @@ describe("doStream", () => {
 
     const toolCall = parts.find((p) => p.type === "tool-call" && p.toolCallId === "call_reasoning_only")
     expect(toolCall).toMatchObject({
-      type: "tool-call",
-      toolCallId: "call_reasoning_only",
-      toolName: "read_file",
-      providerMetadata: {
-        copilot: {
-          reasoningOpaque: "opaque-xyz",
-        },
-      },
+      type: "tool-call", toolCallId: "call_reasoning_only", toolName: "read_file",
+      providerMetadata: { copilot: { reasoningOpaque: "opaque-xyz" } },
     })
   })
 
@@ -486,47 +386,31 @@ describe("doStream", () => {
     const mockFetch = createMockFetch(FIXTURES.basicText)
     const model = createModel(mockFetch)
 
-    const { stream } = await model.doStream({
-      prompt: TEST_PROMPT,
-      includeRawChunks: false,
-    })
+    const { stream } = await model.doStream({ prompt: TEST_PROMPT, includeRawChunks: false })
 
     const parts = await convertReadableStreamToArray(stream)
 
     const metadata = parts.find((p) => p.type === "response-metadata")
-    expect(metadata).toMatchObject({
-      type: "response-metadata",
-      id: "chatcmpl-123",
-      modelId: "gemini-2.0-flash-001",
-    })
+    expect(metadata).toMatchObject({ type: "response-metadata", id: "chatcmpl-123", modelId: "gemini-2.0-flash-001" })
   })
 
   test("should emit stream-start with warnings", async () => {
     const mockFetch = createMockFetch(FIXTURES.basicText)
     const model = createModel(mockFetch)
 
-    const { stream } = await model.doStream({
-      prompt: TEST_PROMPT,
-      includeRawChunks: false,
-    })
+    const { stream } = await model.doStream({ prompt: TEST_PROMPT, includeRawChunks: false })
 
     const parts = await convertReadableStreamToArray(stream)
 
     const streamStart = parts.find((p) => p.type === "stream-start")
-    expect(streamStart).toEqual({
-      type: "stream-start",
-      warnings: [],
-    })
+    expect(streamStart).toEqual({ type: "stream-start", warnings: [] })
   })
 
   test("should include raw chunks when requested", async () => {
     const mockFetch = createMockFetch(FIXTURES.basicText)
     const model = createModel(mockFetch)
 
-    const { stream } = await model.doStream({
-      prompt: TEST_PROMPT,
-      includeRawChunks: true,
-    })
+    const { stream } = await model.doStream({ prompt: TEST_PROMPT, includeRawChunks: true })
 
     const parts = await convertReadableStreamToArray(stream)
 
@@ -557,16 +441,8 @@ describe("request body", () => {
       prompt: TEST_PROMPT,
       tools: [
         {
-          type: "function",
-          name: "get_weather",
-          description: "Get the weather for a location",
-          inputSchema: {
-            type: "object",
-            properties: {
-              location: { type: "string" },
-            },
-            required: ["location"],
-          },
+          type: "function", name: "get_weather", description: "Get the weather for a location",
+          inputSchema: { type: "object", properties: { location: { type: "string" } }, required: ["location"] },
         },
       ],
       includeRawChunks: false,
@@ -576,15 +452,8 @@ describe("request body", () => {
       {
         type: "function",
         function: {
-          name: "get_weather",
-          description: "Get the weather for a location",
-          parameters: {
-            type: "object",
-            properties: {
-              location: { type: "string" },
-            },
-            required: ["location"],
-          },
+          name: "get_weather", description: "Get the weather for a location",
+          parameters: { type: "object", properties: { location: { type: "string" } }, required: ["location"] },
         },
       },
     ])

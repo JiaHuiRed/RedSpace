@@ -32,10 +32,7 @@ const testMcpHandlers = HttpApiBuilder.group(TestHttpApi, "mcp", (handlers) =>
   ),
 )
 
-const passthroughAuthorization = Layer.succeed(
-  Authorization,
-  Authorization.of((effect) => effect),
-)
+const passthroughAuthorization = Layer.succeed(Authorization, Authorization.of((effect) => effect))
 
 const passthroughInstanceContext = Layer.succeed(
   InstanceContextMiddleware,
@@ -64,9 +61,6 @@ describe("mcp HttpApi OAuth", () => {
     const response = yield* HttpClientRequest.post(McpPaths.auth.replace(":name", "demo")).pipe(HttpClient.execute)
 
     expect(response.status).toBe(200)
-    expect(yield* response.json).toEqual({
-      authorizationUrl: "https://auth.example/start",
-      oauthState: "state-123",
-    })
+    expect(yield* response.json).toEqual({ authorizationUrl: "https://auth.example/start", oauthState: "state-123" })
   })
 })

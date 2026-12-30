@@ -39,20 +39,11 @@ function add(sessionID: SessionID, created: number, text: string, role: "user" |
     const common = { id, sessionID, time: { created, completed: created + 1 }, agent: "build" }
     const info: MessageV2.Info =
       role === "user"
-        ? {
-            ...common,
-            role,
-            model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
-          }
+        ? { ...common, role, model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") } }
         : {
             ...common,
-            role,
-            parentID: MessageID.make("msg_parent"),
-            mode: "build",
-            providerID: ProviderID.make("test"),
-            modelID: ModelID.make("test"),
-            path: { cwd: "/", root: "/" },
-            cost: 0,
+            role, parentID: MessageID.make("msg_parent"), mode: "build", providerID: ProviderID.make("test"),
+            modelID: ModelID.make("test"), path: { cwd: "/", root: "/" }, cost: 0,
             tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
             finish: "stop",
           }
@@ -84,8 +75,7 @@ function chat(sessionID: SessionID, companionID: string) {
 
 function context(sessionID: SessionID, permissions: string[] = []) {
   return toolContext({
-    sessionID,
-    messageID: MessageID.ascending(),
+    sessionID, messageID: MessageID.ascending(),
     ask: (request) =>
       Effect.sync(() => {
         permissions.push(`${request.permission}:${request.patterns[0]}`)
@@ -148,11 +138,7 @@ describe("session_query", () => {
     let cursor: string | undefined
     let pages = 0
     do {
-      const result = yield* query(
-        { operation: "search", query: "needle", session_id: session.id, cursor },
-        "*",
-        budget,
-      )
+      const result = yield* query({ operation: "search", query: "needle", session_id: session.id, cursor }, "*", budget)
       if (!("results" in result)) throw new Error("Expected search result")
       if (!pages) expect(result.results).toHaveLength(0)
       found.push(...result.results.map((row) => row.partID))
@@ -170,44 +156,24 @@ describe("session_query", () => {
     const row = yield* add(session.id, 1, "plain text", "assistant")
     const tool = (name: string, state: MessageV2.ToolPart["state"]) =>
       sessions.updatePart({
-        id: PartID.ascending(),
-        sessionID: session.id,
-        messageID: row.messageID,
-        type: "tool",
-        callID: PartID.ascending(),
-        tool: name,
-        state,
+        id: PartID.ascending(), sessionID: session.id, messageID: row.messageID, type: "tool",
+        callID: PartID.ascending(), tool: name, state,
       })
     const completed = yield* tool("bash", {
-      status: "completed",
-      input: { command: "needle command" },
-      output: "needle output",
-      title: "",
-      metadata: { private: "metadata-only" },
-      time: { start: 1, end: 2 },
+      status: "completed", input: { command: "needle command" }, output: "needle output", title: "",
+      metadata: { private: "metadata-only" }, time: { start: 1, end: 2 },
     })
     const failed = yield* tool("read", {
-      status: "error",
-      input: {},
-      error: "needle error",
-      time: { start: 1, end: 2 },
+      status: "error", input: {}, error: "needle error", time: { start: 1, end: 2 },
     })
     yield* tool("session_query", {
-      status: "completed",
-      input: {},
-      output: "needle echo",
-      title: "",
-      metadata: {},
-      time: { start: 1, end: 2 },
+      status: "completed", input: {}, output: "needle echo", title: "",
+      metadata: {}, time: { start: 1, end: 2 },
     })
     yield* tool("bash", { status: "pending", input: { command: "needle pending" }, raw: "" })
     yield* sessions.updatePart({
-      id: PartID.ascending(),
-      sessionID: session.id,
-      messageID: row.messageID,
-      type: "file",
-      mime: "image/png",
-      url: "data:image/png;base64,needle-attachment",
+      id: PartID.ascending(), sessionID: session.id, messageID: row.messageID, type: "file",
+      mime: "image/png", url: "data:image/png;base64,needle-attachment",
     })
     const result = yield* query({ operation: "search", query: "needle", session_id: session.id })
     if (!("results" in result)) throw new Error("Expected search result")
@@ -251,8 +217,7 @@ describe("session_query", () => {
     const tool = yield* Tool.init(yield* SessionQueryTool)
     const permissions: string[] = []
     const ctx: Tool.Context = toolContext({
-      sessionID: caller.id,
-      messageID: own.messageID,
+      sessionID: caller.id, messageID: own.messageID,
       ask: (request) =>
         Effect.sync(() => {
           permissions.push(`${request.permission}:${request.patterns[0]}`)
@@ -299,9 +264,7 @@ describe("session_query", () => {
     const old = yield* add(earlier.id, 1, "shared needle: the user chose silver thread")
     const reply = yield* add(earlier.id, 2, "shared needle: the companion suggested a ribbon", "assistant")
     const own = yield* add(caller.id, 3, "shared needle: an earlier turn outside active context")
-    const outsiders = yield* Effect.all(
-      [foreign, code, child].map((session) => add(session.id, 4, "shared needle")),
-    )
+    const outsiders = yield* Effect.all([foreign, code, child].map((session) => add(session.id, 4, "shared needle")))
     const summary = yield* add(caller.id, 5, "shared needle: summary echo", "assistant")
     const synthetic = yield* add(caller.id, 6, "shared needle: injected reminder")
     const ignored = yield* add(caller.id, 7, "shared needle: ignored text")
@@ -320,26 +283,17 @@ describe("session_query", () => {
         .run()
     })
     const echo = yield* sessions.updatePart({
-      id: PartID.ascending(),
-    sessionID: earlier.id,
-    messageID: reply.messageID,
-      type: "tool",
-      callID: "memory-echo",
-      tool: "companion_memory",
+      id: PartID.ascending(), sessionID: earlier.id, messageID: reply.messageID, type: "tool",
+      callID: "memory-echo", tool: "companion_memory",
       state: {
-        status: "completed",
-        input: {},
-        output: "shared needle: retrieved echo",
-        title: "",
-        metadata: {},
-        time: { start: 1, end: 2 },
+        status: "completed", input: {}, output: "shared needle: retrieved echo", title: "",
+        metadata: {}, time: { start: 1, end: 2 },
       },
     })
     const tool = yield* Tool.init(yield* SessionQueryTool)
     const permissions: string[] = []
     const ctx: Tool.Context = toolContext({
-      sessionID: caller.id,
-      messageID: own.messageID,
+      sessionID: caller.id, messageID: own.messageID,
       ask: (request) =>
         Effect.sync(() => {
           permissions.push(`${request.permission}:${request.patterns[0]}`)
@@ -354,9 +308,7 @@ describe("session_query", () => {
     expect(permissions).toEqual(["session_query:companion:mira"])
     const read = yield* tool.execute({ operation: "read", session_id: earlier.id, part_id: old.partID }, ctx)
     expect(JSON.parse(read.output)).toMatchObject({
-      role: "user",
-      text: "shared needle: the user chose silver thread",
-      createdAt: 1,
+      role: "user", text: "shared needle: the user chose silver thread", createdAt: 1,
     })
     for (const row of [...outsiders, summary, synthetic, ignored, { sessionID: earlier.id, partID: echo.id }]) {
       const exit = yield* tool
@@ -373,10 +325,7 @@ describe("session_query", () => {
     const denied = yield* tool
       .execute(
         { operation: "search", query: "shared needle" },
-        {
-          ...ctx,
-          ask: () => Effect.die(new Error("personal history denied")),
-        },
+        { ...ctx, ask: () => Effect.die(new Error("personal history denied")) },
       )
       .pipe(Effect.exit)
     expect(denied._tag).toBe("Failure")
@@ -507,27 +456,16 @@ describe("session_query", () => {
     const read = JSON.parse(
       (yield* tool.execute(
         {
-          operation: "read",
-          session_id: earlier.id,
-          part_id: anchor.partID,
-          role: "user",
-          after: 3,
-          before: 4,
-          include_neighbors: true,
+          operation: "read", session_id: earlier.id, part_id: anchor.partID, role: "user",
+          after: 3, before: 4, include_neighbors: true,
         },
         ctx,
       )).output,
     )
     expect(permissions).toEqual(["session_query:companion:mira", "session_query:companion:mira"])
     expect(read).toMatchObject({
-      sessionID: earlier.id,
-      messageID: anchor.messageID,
-      partID: anchor.partID,
-      role: "user",
-      createdAt: 3,
-      offset: 0,
-      text: "还是第二个吧",
-      neighborsTruncated: false,
+      sessionID: earlier.id, messageID: anchor.messageID, partID: anchor.partID, role: "user",
+      createdAt: 3, offset: 0, text: "还是第二个吧", neighborsTruncated: false,
     })
     expect(read.nextOffset).toBeUndefined()
     expect(read.neighbors.map((part: { partID: string }) => part.partID)).toEqual(
@@ -559,10 +497,7 @@ describe("session_query", () => {
     const fourth = yield* add(earlier.id, 10, "同刻第四句", "assistant")
     const fifth = yield* add(earlier.id, 10, "同刻第五句")
     const extra = yield* sessions.updatePart({
-      id: PartID.ascending(),
-      messageID: second.messageID,
-      sessionID: earlier.id,
-      type: "text",
+      id: PartID.ascending(), messageID: second.messageID, sessionID: earlier.id, type: "text",
       text: "同刻第二句的第二分片",
     })
     const tool = yield* Tool.init(yield* SessionQueryTool)
@@ -620,20 +555,9 @@ describe("session_query", () => {
         .run()
     })
     const toolPart = yield* sessions.updatePart({
-      id: PartID.ascending(),
-      messageID: before.messageID,
-      sessionID: earlier.id,
-      type: "tool",
-      callID: "neighbor-tool",
-      tool: "companion_memory",
-      state: {
-        status: "completed",
-        input: {},
-        output: "工具结果",
-        title: "",
-        metadata: {},
-        time: { start: 1, end: 2 },
-      },
+      id: PartID.ascending(), messageID: before.messageID, sessionID: earlier.id, type: "tool",
+      callID: "neighbor-tool", tool: "companion_memory",
+      state: { status: "completed", input: {}, output: "工具结果", title: "", metadata: {}, time: { start: 1, end: 2 } },
     })
     const args = { operation: "read" as const, session_id: earlier.id, part_id: anchor.partID, include_neighbors: true }
     const read = JSON.parse((yield* tool.execute(args, ctx)).output)
@@ -726,8 +650,7 @@ describe("session_query", () => {
     for (const budget of [limits, NativeCompaction.resolve({ read_max_bytes: 8192, read_max_tokens: 220 })]) {
       const result = yield* readWithNeighbors(session.id, anchor.partID, budget)
       expect(result).toMatchObject({
-        text: "choice",
-        neighborsTruncated: true,
+        text: "choice", neighborsTruncated: true,
         neighbors: [expect.objectContaining({ partID: previous.partID, nextOffset: expect.any(Number) })],
       })
       expect(Token.estimate(JSON.stringify(result))).toBeLessThanOrEqual(budget.readMaxTokens)

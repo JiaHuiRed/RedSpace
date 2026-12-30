@@ -45,9 +45,7 @@ function fixture() {
       tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     } as MessageV2.Assistant)
     yield* session.updatePart({ id: PartID.ascending(), messageID: assistant.id, sessionID: chat.id, type: "text", text: "Investigation evidence. ".repeat(500) })
-    const last = yield* session.updateMessage({
-      ...user, id: MessageID.ascending(), time: { created: 3 },
-    })
+    const last = yield* session.updateMessage({ ...user, id: MessageID.ascending(), time: { created: 3 } })
     yield* session.updatePart({ id: PartID.ascending(), messageID: last.id, sessionID: chat.id, type: "text", text: "Continue implementation." })
     const messages = yield* session.messages({ sessionID: chat.id })
     return { session, chat, user, assistant, last, messages }
@@ -244,12 +242,9 @@ describe("native compression ledger", () => {
     const emptyRevision = NativeRuntime.revision(chat.id, [])
     expect(NativeRuntime.history(chat.id, spec, [], reader)).toEqual(messages)
     const blocks = ContextCompaction.commit({
-      sessionID: chat.id,
-      messages,
+      sessionID: chat.id, messages,
       ranges: [{ startId: user.id, endId: assistant.id, summary: "A completed investigation." }],
-      limits,
-      mode: "auto",
-      requestID: "history-update-cache-native",
+      limits, mode: "auto", requestID: "history-update-cache-native",
     })
     const revision = NativeRuntime.revision(chat.id, blocks)
     expect(revision).toBe(NativeRuntime.revision(chat.id))
@@ -339,8 +334,7 @@ describe("native compression ledger", () => {
       Database.close()
       console.log(JSON.stringify({ attempted, blocked: blocked?.code, blocks: blocks.length, saved: saved.length }))
     `], {
-      cwd: path.resolve(import.meta.dirname, "../.."),
-      env: { ...process.env, REDCODE_DB: file },
+      cwd: path.resolve(import.meta.dirname, "../.."), env: { ...process.env, REDCODE_DB: file },
       timeout: 20000, nothrow: true, maxOutputBytes: 20000, maxErrorBytes: 20000,
     }))
     expect(result.code, result.stderr.toString()).toBe(0)

@@ -45,10 +45,7 @@ const write = (filepath: string, content: string) =>
   })
 
 const writeFiles = (dir: string, files: Record<string, string>) =>
-  Effect.all(
-    Object.entries(files).map(([file, content]) => write(path.join(dir, file), content)),
-    { discard: true },
-  )
+  Effect.all(Object.entries(files).map(([file, content]) => write(path.join(dir, file), content)), { discard: true })
 
 const withFiles = <A, E, R>(
   files: Record<string, string>,
@@ -76,31 +73,17 @@ function loaded(filepath: string): MessageV2.WithParts[] {
   return [
     {
       info: {
-        id: messageID,
-        sessionID,
-        role: "user",
-        time: { created: 0 },
+        id: messageID, sessionID, role: "user", time: { created: 0 },
         agent: "build",
-        model: {
-          providerID: ProviderID.make("anthropic"),
-          modelID: ModelID.make("claude-sonnet-4-20250514"),
-        },
+        model: { providerID: ProviderID.make("anthropic"), modelID: ModelID.make("claude-sonnet-4-20250514") },
       },
       parts: [
         {
-          id: PartID.make("prt_part-loaded-1"),
-          messageID,
-          sessionID,
-          type: "tool",
-          callID: "call-loaded-1",
-          tool: "read",
+          id: PartID.make("prt_part-loaded-1"), messageID, sessionID, type: "tool",
+          callID: "call-loaded-1", tool: "read",
           state: {
-            status: "completed",
-            input: {},
-            output: "done",
-            title: "Read",
-            metadata: { loaded: [filepath] },
-            time: { start: 0, end: 1 },
+            status: "completed", input: {}, output: "done", title: "Read",
+            metadata: { loaded: [filepath] }, time: { start: 0, end: 1 },
           },
         },
       ],
@@ -220,10 +203,7 @@ describe("Instruction.resolve", () => {
 
   it.live("skips a nested instruction larger than max_source_bytes", () =>
     withFiles(
-      {
-        "subdir/AGENTS.md": "敏".repeat(400),
-        "subdir/nested/file.ts": "const x = 1",
-      },
+      { "subdir/AGENTS.md": "敏".repeat(400), "subdir/nested/file.ts": "const x = 1" },
       (dir) =>
         Effect.gen(function* () {
           const results = yield* (yield* Instruction.Service).resolve(
@@ -241,8 +221,7 @@ describe("Instruction.resolve", () => {
   it.live("caps the total bytes attached from nested instructions", () =>
     withFiles(
       {
-        "subdir/AGENTS.md": "outer".repeat(140),
-        "subdir/nested/AGENTS.md": "inner".repeat(140),
+        "subdir/AGENTS.md": "outer".repeat(140), "subdir/nested/AGENTS.md": "inner".repeat(140),
         "subdir/nested/file.ts": "const x = 1",
       },
       (dir) =>
@@ -385,10 +364,8 @@ describe("Workspace instruction inventory", () => {
   it.live("keeps workspace diaries out of instruction globs without hiding neighboring docs", () =>
     withFiles(
       {
-        ".redcode/docs/diary/2026-12.md": "local-story",
-        ".redspace/docs/diary/2027-01.md": "installed-story",
-        ".redcode/docs/diary-guide.md": "ordinary-guide",
-        "docs/diary/2026-12.md": "public-doc",
+        ".redcode/docs/diary/2026-12.md": "local-story", ".redspace/docs/diary/2027-01.md": "installed-story",
+        ".redcode/docs/diary-guide.md": "ordinary-guide", "docs/diary/2026-12.md": "public-doc",
       },
       (dir) =>
         Effect.gen(function* () {
@@ -744,8 +721,7 @@ describe("Instruction.describe 与 system 逐项一致（RC-04）", () => {
       }).pipe(
         provideInstance(projectTmp),
         provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
-          instruction_budget: { max_total_bytes: 260 },
-          instructions: [url],
+          instruction_budget: { max_total_bytes: 260 }, instructions: [url],
         }),
       )
     } finally {
@@ -810,8 +786,7 @@ describe("Instruction remote fetch budget (RC-01)", () => {
       }).pipe(
         provideInstance(projectTmp),
         provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
-          instructions: [url],
-          instruction_budget: { max_source_bytes: 1024, fetch_timeout_ms: 10000 },
+          instructions: [url], instruction_budget: { max_source_bytes: 1024, fetch_timeout_ms: 10000 },
         }),
       )
     } finally {
@@ -826,8 +801,7 @@ describe("Instruction remote fetch budget (RC-01)", () => {
     // 声明 200000 字节但一个字节都不发：只有按 Content-Length 提前拒绝才能在
     // fetch_timeout_ms 之前返回；只按实际读取字节的实现会一直等到超时。
     const server = Bun.listen({
-      hostname: "127.0.0.1",
-      port: 0,
+      hostname: "127.0.0.1", port: 0,
       socket: {
         open() {},
         data(socket) {
@@ -846,8 +820,7 @@ describe("Instruction remote fetch budget (RC-01)", () => {
       }).pipe(
         provideInstance(projectTmp),
         provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
-          instructions: [url],
-          instruction_budget: { max_source_bytes: 1024, fetch_timeout_ms: 5000 },
+          instructions: [url], instruction_budget: { max_source_bytes: 1024, fetch_timeout_ms: 5000 },
         }),
       )
     } finally {
@@ -881,8 +854,7 @@ describe("Instruction remote fetch budget (RC-01)", () => {
       }).pipe(
         provideInstance(projectTmp),
         provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
-          instructions: [url],
-          instruction_budget: { fetch_timeout_ms: 150 },
+          instructions: [url], instruction_budget: { fetch_timeout_ms: 150 },
         }),
       )
     } finally {
@@ -896,8 +868,7 @@ describe("Instruction remote fetch budget (RC-01)", () => {
     // 声明 1000 字节，只发 16 字节就断开：客户端很可能已收到半截正文，
     // 但必须整份丢弃，不能把 "# Partial rules" 当完整指令注入。
     const server = Bun.listen({
-      hostname: "127.0.0.1",
-      port: 0,
+      hostname: "127.0.0.1", port: 0,
       socket: {
         open() {},
         data(socket) {

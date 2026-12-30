@@ -17,10 +17,7 @@ type Msg = {
 }
 
 function run(msg: Msg) {
-  return Process.run([process.execPath, worker, JSON.stringify(msg)], {
-    cwd: root,
-    nothrow: true,
-  })
+  return Process.run([process.execPath, worker, JSON.stringify(msg)], { cwd: root, nothrow: true })
 }
 
 async function plugin(dir: string, kinds: Array<"server" | "tui">) {
@@ -35,8 +32,7 @@ async function plugin(dir: string, kinds: Array<"server" | "tui">) {
     path.join(p, "package.json"),
     JSON.stringify(
       {
-        name: "acme",
-        version: "1.0.0",
+        name: "acme", version: "1.0.0",
         ...(server ? { main: "./server.js" } : {}),
         ...(Object.keys(exports).length ? { exports } : {}),
       },
@@ -70,12 +66,7 @@ describe("plugin.install.concurrent", () => {
 
     const out = await Promise.all(
       all.map((mod) =>
-        run({
-          dir: tmp.path,
-          target,
-          mod,
-          holdMs: 30,
-        }),
+        run({ dir: tmp.path, target, mod, holdMs: 30 }),
       ),
     )
 
@@ -93,12 +84,7 @@ describe("plugin.install.concurrent", () => {
 
     const out = await Promise.all(
       all.map((mod) =>
-        run({
-          dir: tmp.path,
-          target,
-          mod,
-          holdMs: 30,
-        }),
+        run({ dir: tmp.path, target, mod, holdMs: 30 }),
       ),
     )
 
@@ -121,12 +107,7 @@ describe("plugin.install.concurrent", () => {
     const next = mods("mod-json", 5)
     const out = await Promise.all(
       next.map((mod) =>
-        run({
-          dir: tmp.path,
-          target,
-          mod,
-          holdMs: 30,
-        }),
+        run({ dir: tmp.path, target, mod, holdMs: 30 }),
       ),
     )
 

@@ -15,13 +15,8 @@ import { testEffect } from "../lib/effect"
 const Api = HttpApi.make("test-authorization").add(
   HttpApiGroup.make("test")
     .add(
-      HttpApiEndpoint.get("probe", "/probe", {
-        success: Schema.String,
-      }),
-      HttpApiEndpoint.get("missing", "/missing", {
-        success: Schema.String,
-        error: HttpApiError.NotFound,
-      }),
+      HttpApiEndpoint.get("probe", "/probe", { success: Schema.String }),
+      HttpApiEndpoint.get("missing", "/missing", { success: Schema.String, error: HttpApiError.NotFound }),
     )
     .middleware(Authorization),
 )
@@ -29,9 +24,7 @@ const Api = HttpApi.make("test-authorization").add(
 const V2Api = HttpApi.make("test-v2-authorization").add(
   HttpApiGroup.make("test.v2")
     .add(
-      HttpApiEndpoint.get("probe", "/api/probe", {
-        success: Schema.String,
-      }),
+      HttpApiEndpoint.get("probe", "/api/probe", { success: Schema.String }),
     )
     .middleware(V2Authorization),
 )
@@ -59,10 +52,7 @@ const v2ApiLayer = HttpRouter.serve(
 const noAuthLayer = ServerAuth.Config.layer({ password: Option.none(), username: "redcode" })
 const secretLayer = ServerAuth.Config.layer({ password: Option.some("secret"), username: "redcode" })
 const kitSecretLayer = ServerAuth.Config.layer({ password: Option.some("secret"), username: "kit" })
-const colonSecretLayer = ServerAuth.Config.layer({
-  password: Option.some("secret:with:colons:"),
-  username: "redcode",
-})
+const colonSecretLayer = ServerAuth.Config.layer({ password: Option.some("secret:with:colons:"), username: "redcode" })
 
 const it = testEffect(apiLayer.pipe(Layer.provide(noAuthLayer)))
 const itSecret = testEffect(apiLayer.pipe(Layer.provide(secretLayer)))

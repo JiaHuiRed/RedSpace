@@ -140,11 +140,7 @@ it.live("InstanceState preserves directory across async boundaries", function* (
       Test,
       Effect.gen(function* () {
         const state = yield* InstanceState.make((ctx) =>
-          Effect.sync(() => ({
-            directory: ctx.directory,
-            worktree: ctx.worktree,
-            project: ctx.project.id,
-          })),
+          Effect.sync(() => ({ directory: ctx.directory, worktree: ctx.worktree, project: ctx.project.id })),
         )
 
         return Test.of({
@@ -182,10 +178,7 @@ it.live("InstanceState preserves directory across async boundaries", function* (
 })
 
 it.live("InstanceState survives high-contention concurrent access", function* () {
-  const dirs = yield* Effect.all(
-    Array.from({ length: 20 }, () => tmpdirScoped()),
-    { concurrency: "unbounded" },
-  )
+  const dirs = yield* Effect.all(Array.from({ length: 20 }, () => tmpdirScoped()), { concurrency: "unbounded" })
 
   interface Api {
     readonly get: () => Effect.Effect<string>

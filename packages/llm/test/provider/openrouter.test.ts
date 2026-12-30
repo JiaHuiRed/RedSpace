@@ -9,20 +9,14 @@ describe("OpenRouter", () => {
   it.effect("prepares OpenRouter models through the OpenAI-compatible Chat route", function* () {
     const model = OpenRouter.configure({ apiKey: "test-key" }).model("openai/gpt-4o-mini")
 
-    expect(model).toMatchObject({
-      id: "openai/gpt-4o-mini",
-      provider: "openrouter",
-      route: { id: "openrouter" },
-    })
+    expect(model).toMatchObject({ id: "openai/gpt-4o-mini", provider: "openrouter", route: { id: "openrouter" } })
     expect(model.route.endpoint.baseURL).toBe("https://openrouter.ai/api/v1")
 
     const prepared = yield* LLMClient.prepare(LLM.request({ model, prompt: "Say hello." }))
 
     expect(prepared.route).toBe("openrouter")
     expect(prepared.body).toMatchObject({
-      model: "openai/gpt-4o-mini",
-      messages: [{ role: "user", content: "Say hello." }],
-      stream: true,
+      model: "openai/gpt-4o-mini", messages: [{ role: "user", content: "Say hello." }], stream: true,
     })
   })
 
@@ -32,11 +26,7 @@ describe("OpenRouter", () => {
         model: OpenRouter.configure({
           apiKey: "test-key",
           providerOptions: {
-            openrouter: {
-              usage: true,
-              reasoning: { effort: "high" },
-              promptCacheKey: "session_123",
-            },
+            openrouter: { usage: true, reasoning: { effort: "high" }, promptCacheKey: "session_123" },
           },
         }).model("anthropic/claude-3.7-sonnet:thinking"),
         prompt: "Think briefly.",
@@ -44,9 +34,7 @@ describe("OpenRouter", () => {
     )
 
     expect(prepared.body).toMatchObject({
-      usage: { include: true },
-      reasoning: { effort: "high" },
-      prompt_cache_key: "session_123",
+      usage: { include: true }, reasoning: { effort: "high" }, prompt_cache_key: "session_123",
     })
   })
 })

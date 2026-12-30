@@ -28,10 +28,7 @@ const it = testEffect(env)
 const user = Effect.fn("test.user")(function* (sessionID: SessionID, agent = "default") {
   const session = yield* Session.Service
   return yield* session.updateMessage({
-    id: MessageID.ascending(),
-    role: "user" as const,
-    sessionID,
-    agent,
+    id: MessageID.ascending(), role: "user" as const, sessionID, agent,
     model: { providerID: ProviderID.make("openai"), modelID: ModelID.make("gpt-4") },
     time: { created: Date.now() },
   })
@@ -40,29 +37,18 @@ const user = Effect.fn("test.user")(function* (sessionID: SessionID, agent = "de
 const assistant = Effect.fn("test.assistant")(function* (sessionID: SessionID, parentID: MessageID, dir: string) {
   const session = yield* Session.Service
   return yield* session.updateMessage({
-    id: MessageID.ascending(),
-    role: "assistant" as const,
-    sessionID,
-    mode: "default",
-    agent: "default",
-    path: { cwd: dir, root: dir },
-    cost: 0,
+    id: MessageID.ascending(), role: "assistant" as const, sessionID, mode: "default",
+    agent: "default", path: { cwd: dir, root: dir }, cost: 0,
     tokens: { output: 0, input: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
-    modelID: ModelID.make("gpt-4"),
-    providerID: ProviderID.make("openai"),
-    parentID,
-    time: { created: Date.now() },
-    finish: "end_turn",
+    modelID: ModelID.make("gpt-4"), providerID: ProviderID.make("openai"), parentID,
+    time: { created: Date.now() }, finish: "end_turn",
   })
 })
 
 const text = Effect.fn("test.text")(function* (sessionID: SessionID, messageID: MessageID, content: string) {
   const session = yield* Session.Service
   return yield* session.updatePart({
-    id: PartID.ascending(),
-    messageID,
-    sessionID,
-    type: "text" as const,
+    id: PartID.ascending(), messageID, sessionID, type: "text" as const,
     text: content,
   })
 })
@@ -70,19 +56,11 @@ const text = Effect.fn("test.text")(function* (sessionID: SessionID, messageID: 
 const tool = Effect.fn("test.tool")(function* (sessionID: SessionID, messageID: MessageID) {
   const session = yield* Session.Service
   return yield* session.updatePart({
-    id: PartID.ascending(),
-    messageID,
-    sessionID,
-    type: "tool" as const,
-    tool: "bash",
-    callID: "call-1",
+    id: PartID.ascending(), messageID, sessionID, type: "tool" as const,
+    tool: "bash", callID: "call-1",
     state: {
-      status: "completed" as const,
-      input: {},
-      output: "done",
-      title: "",
-      metadata: {},
-      time: { start: 0, end: 1 },
+      status: "completed" as const, input: {}, output: "done", title: "",
+      metadata: {}, time: { start: 0, end: 1 },
     },
   })
 })
@@ -90,12 +68,7 @@ const tool = Effect.fn("test.tool")(function* (sessionID: SessionID, messageID: 
 const read = (file: string) => Effect.promise(() => fs.readFile(file, "utf-8"))
 const write = (file: string, text: string) => Effect.promise(() => fs.writeFile(file, text))
 
-const tokens = {
-  input: 0,
-  output: 0,
-  reasoning: 0,
-  cache: { read: 0, write: 0, miss: 0 },
-}
+const tokens = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } }
 
 describe("revert + compact workflow", () => {
   it.live("an interrupted checkpoint survives reload and a queued tool that never ran", inDirectory(function* (dir) {
@@ -210,29 +183,11 @@ describe("revert + compact workflow", () => {
     yield* session.updatePart(textPart(sessionID, userMsg1.id, "Hello, please help me"))
 
     const assistantMsg1: MessageV2.Assistant = {
-      id: MessageID.ascending(),
-      role: "assistant",
-      sessionID,
-      mode: "default",
-      agent: "default",
-      path: {
-        cwd: dir,
-        root: dir,
-      },
-      cost: 0,
-      tokens: {
-        output: 0,
-        input: 0,
-        reasoning: 0,
-        cache: { read: 0, write: 0, miss: 0 },
-      },
-      modelID: ModelID.make("gpt-4"),
-      providerID: ProviderID.make("openai"),
-      parentID: userMsg1.id,
-      time: {
-        created: Date.now(),
-      },
-      finish: "end_turn",
+      id: MessageID.ascending(), role: "assistant", sessionID, mode: "default",
+      agent: "default", path: { cwd: dir, root: dir }, cost: 0,
+      tokens: { output: 0, input: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
+      modelID: ModelID.make("gpt-4"), providerID: ProviderID.make("openai"), parentID: userMsg1.id,
+      time: { created: Date.now() }, finish: "end_turn",
     }
     yield* session.updateMessage(assistantMsg1)
 
@@ -243,29 +198,11 @@ describe("revert + compact workflow", () => {
     yield* session.updatePart(textPart(sessionID, userMsg2.id, "What's the capital of France?"))
 
     const assistantMsg2: MessageV2.Assistant = {
-      id: MessageID.ascending(),
-      role: "assistant",
-      sessionID,
-      mode: "default",
-      agent: "default",
-      path: {
-        cwd: dir,
-        root: dir,
-      },
-      cost: 0,
-      tokens: {
-        output: 0,
-        input: 0,
-        reasoning: 0,
-        cache: { read: 0, write: 0, miss: 0 },
-      },
-      modelID: ModelID.make("gpt-4"),
-      providerID: ProviderID.make("openai"),
-      parentID: userMsg2.id,
-      time: {
-        created: Date.now(),
-      },
-      finish: "end_turn",
+      id: MessageID.ascending(), role: "assistant", sessionID, mode: "default",
+      agent: "default", path: { cwd: dir, root: dir }, cost: 0,
+      tokens: { output: 0, input: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
+      modelID: ModelID.make("gpt-4"), providerID: ProviderID.make("openai"), parentID: userMsg2.id,
+      time: { created: Date.now() }, finish: "end_turn",
     }
     yield* session.updateMessage(assistantMsg2)
 
@@ -279,10 +216,7 @@ describe("revert + compact workflow", () => {
     expect(messageIds).toContain(assistantMsg1.id)
     expect(messageIds).toContain(assistantMsg2.id)
 
-    yield* revert.revert({
-      sessionID,
-      messageID: userMsg2.id,
-    })
+    yield* revert.revert({ sessionID, messageID: userMsg2.id })
 
     let sessionInfo = yield* session.get(sessionID)
     expect(sessionInfo.revert).toBeDefined()
@@ -316,38 +250,17 @@ describe("revert + compact workflow", () => {
     yield* session.updatePart(textPart(sessionID, userMsg.id, "Hello"))
 
     const assistantMsg: MessageV2.Assistant = {
-      id: MessageID.ascending(),
-      role: "assistant",
-      sessionID,
-      mode: "default",
-      agent: "default",
-      path: {
-        cwd: dir,
-        root: dir,
-      },
-      cost: 0,
-      tokens: {
-        output: 0,
-        input: 0,
-        reasoning: 0,
-        cache: { read: 0, write: 0, miss: 0 },
-      },
-      modelID: ModelID.make("gpt-4"),
-      providerID: ProviderID.make("openai"),
-      parentID: userMsg.id,
-      time: {
-        created: Date.now(),
-      },
-      finish: "end_turn",
+      id: MessageID.ascending(), role: "assistant", sessionID, mode: "default",
+      agent: "default", path: { cwd: dir, root: dir }, cost: 0,
+      tokens: { output: 0, input: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
+      modelID: ModelID.make("gpt-4"), providerID: ProviderID.make("openai"), parentID: userMsg.id,
+      time: { created: Date.now() }, finish: "end_turn",
     }
     yield* session.updateMessage(assistantMsg)
 
     yield* session.updatePart(textPart(sessionID, assistantMsg.id, "Hi there!"))
 
-    yield* revert.revert({
-      sessionID,
-      messageID: userMsg.id,
-    })
+    yield* revert.revert({ sessionID, messageID: userMsg.id })
 
     let sessionInfo = yield* session.get(sessionID)
     expect(sessionInfo.revert).toBeDefined()
@@ -374,8 +287,7 @@ describe("revert + compact workflow", () => {
     yield* text(sid, u1.id, "third part")
 
     yield* session.setRevert({
-      sessionID: sid,
-      revert: { messageID: u1.id, partID: p2.id },
+      sessionID: sid, revert: { messageID: u1.id, partID: p2.id },
       summary: { additions: 0, deletions: 0, files: 0 },
     })
 
@@ -407,9 +319,7 @@ describe("revert + compact workflow", () => {
     yield* text(sid, a2.id, "second answer")
 
     yield* session.setRevert({
-      sessionID: sid,
-      revert: { messageID: u2.id },
-      summary: { additions: 0, deletions: 0, files: 0 },
+      sessionID: sid, revert: { messageID: u2.id }, summary: { additions: 0, deletions: 0, files: 0 },
     })
 
     yield* revert.cleanup(yield* session.get(sid))
@@ -428,22 +338,13 @@ describe("revert + compact workflow", () => {
   const appendUser = Effect.fn("test.appendUser")(function* (sessionID: SessionID, text?: string) {
     const session = yield* Session.Service
     const msg = {
-      id: MessageID.ascending(),
-      role: "user" as const,
-      sessionID,
-      agent: "default",
+      id: MessageID.ascending(), role: "user" as const, sessionID, agent: "default",
       model: { providerID: ProviderID.make("openai"), modelID: ModelID.make("gpt-4") },
       time: { created: Date.now() },
     }
     yield* session.appendMessage(msg)
     if (text) {
-      yield* session.updatePart({
-        id: PartID.ascending(),
-        messageID: msg.id,
-        sessionID,
-        type: "text" as const,
-        text,
-      })
+      yield* session.updatePart({ id: PartID.ascending(), messageID: msg.id, sessionID, type: "text" as const, text })
     }
     return msg
   })
@@ -451,19 +352,10 @@ describe("revert + compact workflow", () => {
   const appendAssistant = Effect.fn("test.appendAssistant")(function* (sessionID: SessionID, parentID: MessageID) {
     const session = yield* Session.Service
     const msg = {
-      id: MessageID.ascending(),
-      role: "assistant" as const,
-      sessionID,
-      mode: "default",
-      agent: "default",
-      path: { cwd: "/", root: "/" },
-      cost: 0,
-      tokens,
-      modelID: ModelID.make("gpt-4"),
-      providerID: ProviderID.make("openai"),
-      parentID,
-      time: { created: Date.now() },
-      finish: "end_turn",
+      id: MessageID.ascending(), role: "assistant" as const, sessionID, mode: "default",
+      agent: "default", path: { cwd: "/", root: "/" }, cost: 0, tokens,
+      modelID: ModelID.make("gpt-4"), providerID: ProviderID.make("openai"), parentID,
+      time: { created: Date.now() }, finish: "end_turn",
     }
     yield* session.appendMessage(msg)
     return msg
@@ -482,9 +374,7 @@ describe("revert + compact workflow", () => {
     const a2 = yield* appendAssistant(sid, u2.id)
 
     yield* session.setRevert({
-      sessionID: sid,
-      revert: { messageID: u2.id },
-      summary: { additions: 0, deletions: 0, files: 0 },
+      sessionID: sid, revert: { messageID: u2.id }, summary: { additions: 0, deletions: 0, files: 0 },
     })
     yield* revert.cleanup(yield* session.get(sid))
 
@@ -517,9 +407,7 @@ describe("revert + compact workflow", () => {
     const a1 = yield* appendAssistant(sid, u1.id)
 
     yield* session.setRevert({
-      sessionID: sid,
-      revert: { messageID: u1.id },
-      summary: { additions: 0, deletions: 0, files: 0 },
+      sessionID: sid, revert: { messageID: u1.id }, summary: { additions: 0, deletions: 0, files: 0 },
     })
     yield* revert.cleanup(yield* session.get(sid))
 
@@ -575,29 +463,16 @@ describe("revert + compact workflow", () => {
       if (!after) throw new Error("expected snapshot")
       const patch = yield* snapshot.patch(before)
       yield* session.updatePart({
-        id: PartID.ascending(),
-        messageID: a.id,
-        sessionID: sid,
-        type: "step-start",
+        id: PartID.ascending(), messageID: a.id, sessionID: sid, type: "step-start",
         snapshot: before,
       })
       yield* session.updatePart({
-        id: PartID.ascending(),
-        messageID: a.id,
-        sessionID: sid,
-        type: "step-finish",
-        reason: "stop",
-        snapshot: after,
-        cost: 0,
-        tokens,
+        id: PartID.ascending(), messageID: a.id, sessionID: sid, type: "step-finish",
+        reason: "stop", snapshot: after, cost: 0, tokens,
       })
       yield* session.updatePart({
-        id: PartID.ascending(),
-        messageID: a.id,
-        sessionID: sid,
-        type: "patch",
-        hash: patch.hash,
-        files: patch.files,
+        id: PartID.ascending(), messageID: a.id, sessionID: sid, type: "patch",
+        hash: patch.hash, files: patch.files,
       })
       return u.id
     })
@@ -606,36 +481,25 @@ describe("revert + compact workflow", () => {
     const second = yield* turn("b.txt", "b2")
     const third = yield* turn("c.txt", "c3")
 
-    yield* revert.revert({
-      sessionID: sid,
-      messageID: first,
-    })
+    yield* revert.revert({ sessionID: sid, messageID: first })
     expect((yield* session.get(sid)).revert?.messageID).toBe(first)
     expect(yield* read(path.join(dir, "a.txt"))).toBe("a0")
     expect(yield* read(path.join(dir, "b.txt"))).toBe("b0")
     expect(yield* read(path.join(dir, "c.txt"))).toBe("c0")
 
-    yield* revert.revert({
-      sessionID: sid,
-      messageID: second,
-    })
+    yield* revert.revert({ sessionID: sid, messageID: second })
     expect((yield* session.get(sid)).revert?.messageID).toBe(second)
     expect(yield* read(path.join(dir, "a.txt"))).toBe("a1")
     expect(yield* read(path.join(dir, "b.txt"))).toBe("b0")
     expect(yield* read(path.join(dir, "c.txt"))).toBe("c0")
 
-    yield* revert.revert({
-      sessionID: sid,
-      messageID: third,
-    })
+    yield* revert.revert({ sessionID: sid, messageID: third })
     expect((yield* session.get(sid)).revert?.messageID).toBe(third)
     expect(yield* read(path.join(dir, "a.txt"))).toBe("a1")
     expect(yield* read(path.join(dir, "b.txt"))).toBe("b2")
     expect(yield* read(path.join(dir, "c.txt"))).toBe("c0")
 
-    yield* revert.unrevert({
-      sessionID: sid,
-    })
+    yield* revert.unrevert({ sessionID: sid })
     expect((yield* session.get(sid)).revert).toBeUndefined()
     expect(yield* read(path.join(dir, "a.txt"))).toBe("a1")
     expect(yield* read(path.join(dir, "b.txt"))).toBe("b2")
@@ -662,29 +526,16 @@ describe("revert + compact workflow", () => {
       if (!after) throw new Error("expected snapshot")
       const patch = yield* snapshot.patch(before)
       yield* session.updatePart({
-        id: PartID.ascending(),
-        messageID: a.id,
-        sessionID: sid,
-        type: "step-start",
+        id: PartID.ascending(), messageID: a.id, sessionID: sid, type: "step-start",
         snapshot: before,
       })
       yield* session.updatePart({
-        id: PartID.ascending(),
-        messageID: a.id,
-        sessionID: sid,
-        type: "step-finish",
-        reason: "stop",
-        snapshot: after,
-        cost: 0,
-        tokens,
+        id: PartID.ascending(), messageID: a.id, sessionID: sid, type: "step-finish",
+        reason: "stop", snapshot: after, cost: 0, tokens,
       })
       yield* session.updatePart({
-        id: PartID.ascending(),
-        messageID: a.id,
-        sessionID: sid,
-        type: "patch",
-        hash: patch.hash,
-        files: patch.files,
+        id: PartID.ascending(), messageID: a.id, sessionID: sid, type: "patch",
+        hash: patch.hash, files: patch.files,
       })
       return u.id
     })
@@ -694,30 +545,19 @@ describe("revert + compact workflow", () => {
     const third = yield* turn("a3")
     expect(yield* read(path.join(dir, "a.txt"))).toBe("a3")
 
-    yield* revert.revert({
-      sessionID: sid,
-      messageID: first,
-    })
+    yield* revert.revert({ sessionID: sid, messageID: first })
     expect((yield* session.get(sid)).revert?.messageID).toBe(first)
     expect(yield* read(path.join(dir, "a.txt"))).toBe("a0")
 
-    yield* revert.revert({
-      sessionID: sid,
-      messageID: second,
-    })
+    yield* revert.revert({ sessionID: sid, messageID: second })
     expect((yield* session.get(sid)).revert?.messageID).toBe(second)
     expect(yield* read(path.join(dir, "a.txt"))).toBe("a1")
 
-    yield* revert.revert({
-      sessionID: sid,
-      messageID: third,
-    })
+    yield* revert.revert({ sessionID: sid, messageID: third })
     expect((yield* session.get(sid)).revert?.messageID).toBe(third)
     expect(yield* read(path.join(dir, "a.txt"))).toBe("a2")
 
-    yield* revert.unrevert({
-      sessionID: sid,
-    })
+    yield* revert.unrevert({ sessionID: sid })
     expect((yield* session.get(sid)).revert).toBeUndefined()
     expect(yield* read(path.join(dir, "a.txt"))).toBe("a3")
   }, { git: true }))

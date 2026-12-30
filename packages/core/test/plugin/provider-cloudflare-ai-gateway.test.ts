@@ -35,10 +35,8 @@ function resetCalls() {
 
 function cloudflareEnv(overrides: Record<string, string | undefined> = {}) {
   return {
-    CLOUDFLARE_ACCOUNT_ID: "env-account",
-    CLOUDFLARE_GATEWAY_ID: "env-gateway",
-    CLOUDFLARE_API_TOKEN: "env-token",
-    CF_AIG_TOKEN: undefined,
+    CLOUDFLARE_ACCOUNT_ID: "env-account", CLOUDFLARE_GATEWAY_ID: "env-gateway",
+    CLOUDFLARE_API_TOKEN: "env-token", CF_AIG_TOKEN: undefined,
     ...overrides,
   }
 }
@@ -48,11 +46,7 @@ mock.module("ai-gateway-provider", () => ({
     aiGatewayCalls.push(captureAiGatewayOptions(options))
     return (input: unknown) => {
       gatewayModelCalls.push(input)
-      return {
-        modelId: input,
-        provider: "cloudflare-ai-gateway",
-        specificationVersion: "v3",
-      }
+      return { modelId: input, provider: "cloudflare-ai-gateway", specificationVersion: "v3" }
     }
   },
 }))
@@ -70,9 +64,7 @@ describe("CloudflareAIGatewayPlugin", () => {
   it.effect("requires account, gateway, and token before creating the unified SDK", () =>
     withEnv(
       {
-        CLOUDFLARE_ACCOUNT_ID: "acct",
-        CLOUDFLARE_GATEWAY_ID: "gateway",
-        CLOUDFLARE_API_TOKEN: "token",
+        CLOUDFLARE_ACCOUNT_ID: "acct", CLOUDFLARE_GATEWAY_ID: "gateway", CLOUDFLARE_API_TOKEN: "token",
         CF_AIG_TOKEN: undefined,
       },
       () =>
@@ -82,8 +74,7 @@ describe("CloudflareAIGatewayPlugin", () => {
           const result = yield* plugin.trigger(
             "aisdk.sdk",
             {
-              model: model("cloudflare-ai-gateway", "openai/gpt-5"),
-              package: "ai-gateway-provider",
+              model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "ai-gateway-provider",
               options: { name: "cloudflare-ai-gateway" },
             },
             {},
@@ -103,15 +94,10 @@ describe("CloudflareAIGatewayPlugin", () => {
         yield* plugin.trigger(
           "aisdk.sdk",
           {
-            model: model("cloudflare-ai-gateway", "openai/gpt-5"),
-            package: "ai-gateway-provider",
+            model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "ai-gateway-provider",
             options: {
-              name: "cloudflare-ai-gateway",
-              metadata: { invoked_by: "test", project: "redcode" },
-              cacheTtl: 300,
-              cacheKey: "cache-key",
-              skipCache: true,
-              collectLog: false,
+              name: "cloudflare-ai-gateway", metadata: { invoked_by: "test", project: "redcode" },
+              cacheTtl: 300, cacheKey: "cache-key", skipCache: true, collectLog: false,
             },
           },
           {},
@@ -119,18 +105,10 @@ describe("CloudflareAIGatewayPlugin", () => {
 
         expect(aiGatewayCalls).toHaveLength(1)
         expect(aiGatewayCalls[0]).toEqual({
-          accountId: "env-account",
-          gateway: "env-gateway",
-          apiKey: "env-token",
+          accountId: "env-account", gateway: "env-gateway", apiKey: "env-token",
           options: {
-            metadata: { invoked_by: "test", project: "redcode" },
-            cacheTtl: 300,
-            cacheKey: "cache-key",
-            skipCache: true,
-            collectLog: false,
-            headers: {
-              "User-Agent": expect.stringContaining("RedCode/"),
-            },
+            metadata: { invoked_by: "test", project: "redcode" }, cacheTtl: 300, cacheKey: "cache-key",
+            skipCache: true, collectLog: false, headers: { "User-Agent": expect.stringContaining("RedCode/") },
           },
         })
       }),
@@ -147,21 +125,16 @@ describe("CloudflareAIGatewayPlugin", () => {
         yield* plugin.trigger(
           "aisdk.sdk",
           {
-            model: model("cloudflare-ai-gateway", "openai/gpt-5"),
-            package: "ai-gateway-provider",
+            model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "ai-gateway-provider",
             options: {
               name: "cloudflare-ai-gateway",
-              headers: {
-                "cf-aig-metadata": JSON.stringify({ invoked_by: "header", project: "redcode" }),
-              },
+              headers: { "cf-aig-metadata": JSON.stringify({ invoked_by: "header", project: "redcode" }) },
             },
           },
           {},
         )
 
-        expect(aiGatewayCalls[0]?.options).toMatchObject({
-          metadata: { invoked_by: "header", project: "redcode" },
-        })
+        expect(aiGatewayCalls[0]?.options).toMatchObject({ metadata: { invoked_by: "header", project: "redcode" } })
       }),
     ),
   )
@@ -176,12 +149,9 @@ describe("CloudflareAIGatewayPlugin", () => {
         yield* plugin.trigger(
           "aisdk.sdk",
           {
-            model: model("cloudflare-ai-gateway", "openai/gpt-5"),
-            package: "ai-gateway-provider",
+            model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "ai-gateway-provider",
             options: {
-              name: "cloudflare-ai-gateway",
-              accountId: "auth-account",
-              gateway: "auth-gateway",
+              name: "cloudflare-ai-gateway", accountId: "auth-account", gateway: "auth-gateway",
               apiKey: "auth-token",
             },
           },
@@ -189,9 +159,7 @@ describe("CloudflareAIGatewayPlugin", () => {
         )
 
         expect(aiGatewayCalls[0]).toMatchObject({
-          accountId: "env-account",
-          gateway: "env-gateway",
-          apiKey: "env-token",
+          accountId: "env-account", gateway: "env-gateway", apiKey: "env-token",
         })
       }),
     ),
@@ -200,9 +168,7 @@ describe("CloudflareAIGatewayPlugin", () => {
   it.effect("accepts gatewayId metadata copied from auth into provider options", () =>
     withEnv(
       cloudflareEnv({
-        CLOUDFLARE_ACCOUNT_ID: undefined,
-        CLOUDFLARE_GATEWAY_ID: undefined,
-        CLOUDFLARE_API_TOKEN: undefined,
+        CLOUDFLARE_ACCOUNT_ID: undefined, CLOUDFLARE_GATEWAY_ID: undefined, CLOUDFLARE_API_TOKEN: undefined,
       }),
       () =>
         Effect.gen(function* () {
@@ -213,12 +179,9 @@ describe("CloudflareAIGatewayPlugin", () => {
           yield* plugin.trigger(
             "aisdk.sdk",
             {
-              model: model("cloudflare-ai-gateway", "openai/gpt-5"),
-              package: "ai-gateway-provider",
+              model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "ai-gateway-provider",
               options: {
-                name: "cloudflare-ai-gateway",
-                accountId: "auth-account",
-                gatewayId: "auth-gateway",
+                name: "cloudflare-ai-gateway", accountId: "auth-account", gatewayId: "auth-gateway",
                 apiKey: "auth-token",
               },
             },
@@ -226,9 +189,7 @@ describe("CloudflareAIGatewayPlugin", () => {
           )
 
           expect(aiGatewayCalls[0]).toMatchObject({
-            accountId: "auth-account",
-            gateway: "auth-gateway",
-            apiKey: "auth-token",
+            accountId: "auth-account", gateway: "auth-gateway", apiKey: "auth-token",
           })
         }),
     ),
@@ -244,8 +205,7 @@ describe("CloudflareAIGatewayPlugin", () => {
         yield* plugin.trigger(
           "aisdk.sdk",
           {
-            model: model("cloudflare-ai-gateway", "openai/gpt-5"),
-            package: "ai-gateway-provider",
+            model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "ai-gateway-provider",
             options: { name: "cloudflare-ai-gateway" },
           },
           {},
@@ -266,8 +226,7 @@ describe("CloudflareAIGatewayPlugin", () => {
         const result = yield* plugin.trigger(
           "aisdk.sdk",
           {
-            model: model("cloudflare-ai-gateway", "openai/gpt-5"),
-            package: "ai-gateway-provider",
+            model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "ai-gateway-provider",
             options: { name: "cloudflare-ai-gateway" },
           },
           {},
@@ -289,8 +248,7 @@ describe("CloudflareAIGatewayPlugin", () => {
         const result = yield* plugin.trigger(
           "aisdk.sdk",
           {
-            model: model("cloudflare-ai-gateway", "openai/gpt-5"),
-            package: "ai-gateway-provider",
+            model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "ai-gateway-provider",
             options: { name: "cloudflare-ai-gateway" },
           },
           {},
@@ -305,9 +263,7 @@ describe("CloudflareAIGatewayPlugin", () => {
   it.effect("does not replace a configured baseURL with the Cloudflare AI Gateway SDK", () =>
     withEnv(
       cloudflareEnv({
-        CLOUDFLARE_ACCOUNT_ID: undefined,
-        CLOUDFLARE_GATEWAY_ID: undefined,
-        CLOUDFLARE_API_TOKEN: undefined,
+        CLOUDFLARE_ACCOUNT_ID: undefined, CLOUDFLARE_GATEWAY_ID: undefined, CLOUDFLARE_API_TOKEN: undefined,
       }),
       () =>
         Effect.gen(function* () {
@@ -318,8 +274,7 @@ describe("CloudflareAIGatewayPlugin", () => {
           const result = yield* plugin.trigger(
             "aisdk.sdk",
             {
-              model: model("cloudflare-ai-gateway", "openai/gpt-5"),
-              package: "ai-gateway-provider",
+              model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "ai-gateway-provider",
               options: { name: "cloudflare-ai-gateway", baseURL: "https://proxy.example/v1" },
             },
             {},
@@ -342,15 +297,13 @@ describe("CloudflareAIGatewayPlugin", () => {
           "aisdk.sdk",
           {
             model: model("cloudflare-ai-gateway", "anthropic/claude-sonnet-4-5"),
-            package: "ai-gateway-provider",
-            options: { name: "cloudflare-ai-gateway" },
+            package: "ai-gateway-provider", options: { name: "cloudflare-ai-gateway" },
           },
           {},
         )
 
         expect(result.sdk.languageModel("anthropic/claude-sonnet-4-5")).toEqual({
-          modelId: { unifiedModelID: "anthropic/claude-sonnet-4-5" },
-          provider: "cloudflare-ai-gateway",
+          modelId: { unifiedModelID: "anthropic/claude-sonnet-4-5" }, provider: "cloudflare-ai-gateway",
           specificationVersion: "v3",
         })
         expect(unifiedCalls).toEqual(["anthropic/claude-sonnet-4-5"])
@@ -369,8 +322,7 @@ describe("CloudflareAIGatewayPlugin", () => {
         const result = yield* plugin.trigger(
           "aisdk.sdk",
           {
-            model: model("cloudflare-ai-gateway", "openai/gpt-5"),
-            package: "@ai-sdk/openai-compatible",
+            model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "@ai-sdk/openai-compatible",
             options: { name: "cloudflare-ai-gateway" },
           },
           {},

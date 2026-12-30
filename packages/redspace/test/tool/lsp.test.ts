@@ -101,12 +101,7 @@ describe("tool.lsp", () => {
       const req = items.find((item) => item.permission === "lsp")
 
       expect(req).toBeDefined()
-      expect(req!.metadata).toEqual({
-        operation: "goToDefinition",
-        filePath: file,
-        line: 3,
-        character: 7,
-      })
+      expect(req!.metadata).toEqual({ operation: "goToDefinition", filePath: file, line: 3, character: 7 })
       expect(result.title).toBe("goToDefinition test.ts:3:7")
     }, { git: true }))
 
@@ -119,10 +114,7 @@ describe("tool.lsp", () => {
       const req = items.find((item) => item.permission === "lsp")
 
       expect(req).toBeDefined()
-      expect(req!.metadata).toEqual({
-        operation: "documentSymbol",
-        filePath: file,
-      })
+      expect(req!.metadata).toEqual({ operation: "documentSymbol", filePath: file })
       expect(result.title).toBe("documentSymbol test.ts")
     }, { git: true }))
 
@@ -136,9 +128,7 @@ describe("tool.lsp", () => {
       const req = items.find((item) => item.permission === "lsp")
 
       expect(req).toBeDefined()
-      expect(req!.metadata).toEqual({
-        operation: "workspaceSymbol",
-      })
+      expect(req!.metadata).toEqual({ operation: "workspaceSymbol" })
       expect(result.title).toBe("workspaceSymbol")
     }, { git: true }))
 

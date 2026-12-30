@@ -11,11 +11,7 @@ const it = testEffect(PluginV2.defaultLayer)
 
 const model = new ModelV2.Info({
   ...ModelV2.Info.empty(ProviderV2.ID.make("xai"), ModelV2.ID.make("grok-4")),
-  apiID: ModelV2.ID.make("grok-4"),
-  endpoint: {
-    type: "aisdk",
-    package: "@ai-sdk/xai",
-  },
+  apiID: ModelV2.ID.make("grok-4"), endpoint: { type: "aisdk", package: "@ai-sdk/xai" },
 })
 
 describe("XAIPlugin", () => {
@@ -23,11 +19,7 @@ describe("XAIPlugin", () => {
     const plugin = yield* PluginV2.Service
     yield* plugin.add(XAIPlugin)
 
-    const ignored = yield* plugin.trigger(
-      "aisdk.sdk",
-      { model, package: "@ai-sdk/openai-compatible", options: {} },
-      {},
-    )
+    const ignored = yield* plugin.trigger("aisdk.sdk", { model, package: "@ai-sdk/openai-compatible", options: {} }, {})
 
     const result = yield* plugin.trigger("aisdk.sdk", { model, package: "@ai-sdk/xai", options: {} }, {})
 
@@ -58,8 +50,7 @@ describe("XAIPlugin", () => {
       "aisdk.sdk",
       {
         model: new ModelV2.Info({ ...model, providerID: ProviderV2.ID.make("custom-xai") }),
-        package: "@ai-sdk/xai",
-        options: {},
+        package: "@ai-sdk/xai", options: {},
       },
       {},
     )
@@ -76,8 +67,7 @@ describe("XAIPlugin", () => {
       "aisdk.language",
       {
         model: new ModelV2.Info({ ...model, id: ModelV2.ID.make("alias"), apiID: ModelV2.ID.make("grok-4") }),
-        sdk: fakeSelectorSdk(calls),
-        options: {},
+        sdk: fakeSelectorSdk(calls), options: {},
       },
       {},
     )
@@ -94,8 +84,7 @@ describe("XAIPlugin", () => {
     const result = yield* plugin.trigger(
       "aisdk.language",
       {
-        model: new ModelV2.Info({ ...model, providerID: ProviderV2.ID.openai }),
-        sdk: fakeSelectorSdk(calls),
+        model: new ModelV2.Info({ ...model, providerID: ProviderV2.ID.openai }), sdk: fakeSelectorSdk(calls),
         options: {},
       },
       {},

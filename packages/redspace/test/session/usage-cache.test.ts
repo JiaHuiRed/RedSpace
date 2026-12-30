@@ -30,16 +30,9 @@ const assistant = Effect.fn("Test.assistant")(function* (
   const session = yield* SessionNs.Service
   const id = MessageID.ascending()
   yield* session.updateMessage({
-    id,
-    sessionID,
-    role: "assistant",
-    time: { created, completed: created + 10 },
-    agent: "test",
-    mode: "",
-    modelID: "test-model",
-    providerID: "test-provider",
-    path: { cwd: "/", root: "/" },
-    cost,
+    id, sessionID, role: "assistant", time: { created, completed: created + 10 },
+    agent: "test", mode: "", modelID: "test-model", providerID: "test-provider",
+    path: { cwd: "/", root: "/" }, cost,
     tokens: { input: 10, output, reasoning: 0, cache: { read: 0, write: 0, miss: 10, ...(covered === undefined ? {} : { covered }) } },
   } as unknown as MessageV2.Info)
   return id
@@ -55,16 +48,9 @@ const updateAssistant = Effect.fn("Test.updateAssistant")(function* (
   cost: number,
 ) {
   yield* (yield* SessionNs.Service).updateMessage({
-    id,
-    sessionID,
-    role: "assistant",
-    time: { created, completed: created + 10 },
-    agent: "test",
-    mode: "",
-    modelID: "test-model",
-    providerID: "test-provider",
-    path: { cwd: "/", root: "/" },
-    cost,
+    id, sessionID, role: "assistant", time: { created, completed: created + 10 },
+    agent: "test", mode: "", modelID: "test-model", providerID: "test-provider",
+    path: { cwd: "/", root: "/" }, cost,
     tokens: { input: 10, output, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
   } as unknown as MessageV2.Info)
 })
@@ -285,13 +271,8 @@ describe("SessionUsage.aggregate 历史费用", () => {
       id = PartID.ascending(),
     ) =>
       session.updatePart({
-        id,
-        sessionID,
-        messageID,
-        type: "step-finish",
-        reason: "stop",
-        currency,
-        cost,
+        id, sessionID, messageID, type: "step-finish",
+        reason: "stop", currency, cost,
         tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
       })
     const original = PartID.ascending()
@@ -304,9 +285,7 @@ describe("SessionUsage.aggregate 历史费用", () => {
     expect(yield* session.get(sessionID)).toMatchObject({ costCny: 3.5, costUsd: 1.5 })
     expect(all.models[0]).toMatchObject({ cost: 5, costBuckets: { cny: 3.5, usd: 1.5 } })
     expect(all.dailyByModel.find((row) => row.day === all.today)).toMatchObject({
-      output: 0,
-      cost: 2,
-      costBuckets: { cny: 0.5, usd: 1.5 },
+      output: 0, cost: 2, costBuckets: { cny: 0.5, usd: 1.5 },
     })
     expect((yield* usage("7d")).models[0]?.costBuckets).toEqual({ cny: 0.5, usd: 1.5 })
     expect(yield* usage()).toBe(all)

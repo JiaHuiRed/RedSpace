@@ -26,8 +26,7 @@ const testStateLayer = Layer.effectDiscard(
   Effect.gen(function* () {
     const original = {
       REDCODE_SERVER_PASSWORD: Flag.REDCODE_SERVER_PASSWORD,
-      REDCODE_SERVER_USERNAME: Flag.REDCODE_SERVER_USERNAME,
-      envPassword: process.env.REDCODE_SERVER_PASSWORD,
+      REDCODE_SERVER_USERNAME: Flag.REDCODE_SERVER_USERNAME, envPassword: process.env.REDCODE_SERVER_PASSWORD,
       envUsername: process.env.REDCODE_SERVER_USERNAME,
     }
 
@@ -58,8 +57,7 @@ function app(input?: { password?: string; username?: string }) {
       Layer.provide(
         ConfigProvider.layer(
           ConfigProvider.fromUnknown({
-            REDCODE_SERVER_PASSWORD: input?.password,
-            REDCODE_SERVER_USERNAME: input?.username,
+            REDCODE_SERVER_PASSWORD: input?.password, REDCODE_SERVER_USERNAME: input?.username,
           }),
         ),
       ),
@@ -105,8 +103,7 @@ function uiApp(input?: {
         HttpServer.layerServices,
         ConfigProvider.layer(
           ConfigProvider.fromUnknown({
-            REDCODE_SERVER_PASSWORD: input?.password,
-            REDCODE_SERVER_USERNAME: input?.username,
+            REDCODE_SERVER_PASSWORD: input?.password, REDCODE_SERVER_USERNAME: input?.username,
           }),
         ),
       ]),
@@ -216,11 +213,8 @@ describe("HttpApi UI fallback", () => {
       ),
     }).request("/", {
       headers: {
-        authorization: `Basic ${btoa("redcode:secret")}`,
-        cookie: "session=local-secret",
-        "x-redcode-directory": "/home/me/private",
-        accept: "text/html",
-        range: "bytes=0-99",
+        authorization: `Basic ${btoa("redcode:secret")}`, cookie: "session=local-secret",
+        "x-redcode-directory": "/home/me/private", accept: "text/html", range: "bytes=0-99",
       },
     })
 
@@ -239,9 +233,7 @@ describe("HttpApi UI fallback", () => {
     const urls: string[] = []
     for (const path of ["/chat", "/d29ya3NwYWNl/session/ses_old", "/d29ya3NwYWNl/session/"]) {
       const server = uiApp({
-        password: "secret",
-        username: "redcode",
-        disableEmbeddedWebUi: true,
+        password: "secret", username: "redcode", disableEmbeddedWebUi: true,
         client: httpClient(
           new Response("<html>redcode</html>", { headers: { "content-type": "text/html" } }),
           (req) => urls.push(req.url),
@@ -261,9 +253,7 @@ describe("HttpApi UI fallback", () => {
       const client = yield* HttpClient.HttpClient
       const flags = yield* RuntimeFlags.Service
       return yield* serveUIEffect(HttpServerRequest.fromWeb(new Request("http://localhost/assets/app.js")), {
-        fs,
-        client,
-        disableEmbeddedWebUi: flags.disableEmbeddedWebUi,
+        fs, client, disableEmbeddedWebUi: flags.disableEmbeddedWebUi,
       })
     }).pipe(
       Effect.provide(
@@ -277,11 +267,7 @@ describe("HttpApi UI fallback", () => {
                 HttpClientResponse.fromWeb(
                   request,
                   new Response("console.log('ok')", {
-                    headers: {
-                      "content-encoding": "br",
-                      "content-length": "999",
-                      "content-type": "text/javascript",
-                    },
+                    headers: { "content-encoding": "br", "content-length": "999", "content-type": "text/javascript" },
                   }),
                 ),
               )
@@ -309,9 +295,7 @@ describe("HttpApi UI fallback", () => {
       const client = yield* HttpClient.HttpClient
       const flags = yield* RuntimeFlags.Service
       return yield* serveUIEffect(HttpServerRequest.fromWeb(new Request("http://localhost/")), {
-        fs,
-        client,
-        disableEmbeddedWebUi: flags.disableEmbeddedWebUi,
+        fs, client, disableEmbeddedWebUi: flags.disableEmbeddedWebUi,
       })
     }).pipe(
       Effect.provide(
@@ -324,10 +308,7 @@ describe("HttpApi UI fallback", () => {
                 HttpClientResponse.fromWeb(
                   request,
                   new Response("<html>redcode</html>", {
-                    headers: {
-                      "transfer-encoding": "chunked",
-                      "content-type": "text/html",
-                    },
+                    headers: { "transfer-encoding": "chunked", "content-type": "text/html" },
                   }),
                 ),
               ),
@@ -408,11 +389,7 @@ describe("HttpApi UI fallback", () => {
   })
 
   it.live("requires server password for the web UI", function* () {
-    const response = yield* uiApp({
-      password: "secret",
-      username: "redcode",
-      disableEmbeddedWebUi: true,
-    }).request("/")
+    const response = yield* uiApp({ password: "secret", username: "redcode", disableEmbeddedWebUi: true }).request("/")
 
     expect(response.status).toBe(401)
     expect(response.headers.get("www-authenticate")).toBe('Basic realm="Secure Area"')
@@ -420,9 +397,7 @@ describe("HttpApi UI fallback", () => {
 
   it.live("accepts auth token for the web UI", function* () {
     const response = yield* uiApp({
-      password: "secret",
-      username: "redcode",
-      disableEmbeddedWebUi: true,
+      password: "secret", username: "redcode", disableEmbeddedWebUi: true,
       client: httpClient(new Response("<html>redcode</html>", { headers: { "content-type": "text/html" } })),
     }).request(`/?auth_token=${btoa("redcode:secret")}`)
 
@@ -432,12 +407,8 @@ describe("HttpApi UI fallback", () => {
 
   it.live("accepts basic auth for the web UI", function* () {
     const response = yield* uiApp({
-      password: "secret",
-      username: "redcode",
-      disableEmbeddedWebUi: true,
-    }).request("/", {
-      headers: { authorization: `Basic ${btoa("redcode:secret")}` },
-    })
+      password: "secret", username: "redcode", disableEmbeddedWebUi: true,
+    }).request("/", { headers: { authorization: `Basic ${btoa("redcode:secret")}` } })
 
     expect(response.status).toBe(200)
   })
@@ -450,9 +421,7 @@ describe("HttpApi UI fallback", () => {
   it.live("serves the PWA manifest without auth even when a server password is set", function* () {
     for (const path of ["/site.webmanifest", "/web-app-manifest-192x192.png", "/web-app-manifest-512x512.png"]) {
       const response = yield* uiApp({
-        password: "secret",
-        username: "redcode",
-        disableEmbeddedWebUi: true,
+        password: "secret", username: "redcode", disableEmbeddedWebUi: true,
         client: httpClient(new Response("ok")),
       }).request(path)
       expect(response.status).not.toBe(401)
@@ -462,10 +431,7 @@ describe("HttpApi UI fallback", () => {
   it.live("allows web UI preflight without auth", function* () {
     const response = yield* app({ password: "secret", username: "redcode" }).request("/", {
       method: "OPTIONS",
-      headers: {
-        origin: "http://localhost:3000",
-        "access-control-request-method": "GET",
-      },
+      headers: { origin: "http://localhost:3000", "access-control-request-method": "GET" },
     })
 
     expect(response.status).toBe(204)

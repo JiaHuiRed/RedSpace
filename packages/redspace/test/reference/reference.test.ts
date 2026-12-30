@@ -45,28 +45,21 @@ describe("reference", () => {
   it.live("resolves supported local and git config forms", function* () {
     const root = path.resolve("redcode-reference-root")
     const local = Reference.resolve({
-      name: "docs",
-      reference: ConfigReference.normalizeEntry({ path: "../docs" }),
-      directory: path.join(root, "packages", "app"),
-      worktree: root,
+      name: "docs", reference: ConfigReference.normalizeEntry({ path: "../docs" }),
+      directory: path.join(root, "packages", "app"), worktree: root,
     })
     const repo = Reference.resolve({
       name: "effect",
       reference: ConfigReference.normalizeEntry({ repository: "Effect-TS/effect", branch: "main" }),
-      directory: path.join(root, "packages", "app"),
-      worktree: root,
+      directory: path.join(root, "packages", "app"), worktree: root,
     })
     const localString = Reference.resolve({
-      name: "notes",
-      reference: ConfigReference.normalizeEntry("./notes"),
-      directory: path.join(root, "packages", "app"),
-      worktree: root,
+      name: "notes", reference: ConfigReference.normalizeEntry("./notes"),
+      directory: path.join(root, "packages", "app"), worktree: root,
     })
     const repoString = Reference.resolve({
-      name: "repo",
-      reference: ConfigReference.normalizeEntry("owner/repo"),
-      directory: path.join(root, "packages", "app"),
-      worktree: root,
+      name: "repo", reference: ConfigReference.normalizeEntry("owner/repo"),
+      directory: path.join(root, "packages", "app"), worktree: root,
     })
 
     expect(local.kind).toBe("local")
@@ -95,28 +88,17 @@ describe("reference", () => {
           const invalid = yield* reference.get("bad")
 
           expect(references.map((item) => item.name)).toEqual(["bad"])
-          expect(invalid).toMatchObject({
-            name: "bad",
-            kind: "invalid",
-            repository: "not-a-repo",
-          })
+          expect(invalid).toMatchObject({ name: "bad", kind: "invalid", repository: "not-a-repo" })
           if (invalid?.kind === "invalid") expect(invalid.message).toContain("Repository must be a git URL")
         }),
-      {
-        config: {
-          reference: {
-            bad: "not-a-repo",
-          },
-        },
-      },
+      { config: { reference: { bad: "not-a-repo" } } },
     ),
   )
 
   it.live("marks same-cache references with different branches invalid", function* () {
     const root = path.resolve("redcode-reference-root")
     const references = Reference.resolveAll({
-      directory: root,
-      worktree: root,
+      directory: root, worktree: root,
       references: ConfigReference.normalize({
         main: { repository: "owner/repo", branch: "main" },
         dev: { repository: "github.com/owner/repo", branch: "dev" },
@@ -135,17 +117,12 @@ describe("reference", () => {
   it.live("represents invalid aliases as invalid references", function* () {
     const root = path.resolve("redcode-reference-root")
     const references = Reference.resolveAll({
-      directory: root,
-      worktree: root,
-      references: ConfigReference.normalize({
-        "bad/name": "owner/repo",
-      }),
+      directory: root, worktree: root, references: ConfigReference.normalize({ "bad/name": "owner/repo" }),
     })
 
     expect(references).toEqual([
       {
-        name: "bad/name",
-        kind: "invalid",
+        name: "bad/name", kind: "invalid",
         message: "Reference alias must not contain /, whitespace, comma, or backtick",
       },
     ])
@@ -187,13 +164,7 @@ describe("reference", () => {
           expect(resolved?.kind).toBe("git")
           if (resolved?.kind === "git") expect(resolved.path).toBe(cache)
         }),
-      {
-        config: {
-          reference: {
-            docs: "redcode-reference-test/repo",
-          },
-        },
-      },
+      { config: { reference: { docs: "redcode-reference-test/repo" } } },
     ),
   )
 
@@ -223,13 +194,7 @@ describe("reference", () => {
             yield* reference.init()
             yield* waitForContent(fs, path.join(cache, "README.md"), "v1\n")
           }),
-        {
-          config: {
-            reference: {
-              docs: "redcode-reference-refresh/repo",
-            },
-          },
-        },
+        { config: { reference: { docs: "redcode-reference-refresh/repo" } } },
       ),
     )
 
@@ -249,13 +214,7 @@ describe("reference", () => {
             yield* reference.init()
             yield* waitForContent(fs, path.join(cache, "README.md"), "v2\n")
           }),
-        {
-          config: {
-            reference: {
-              docs: "redcode-reference-refresh/repo",
-            },
-          },
-        },
+        { config: { reference: { docs: "redcode-reference-refresh/repo" } } },
       ),
     )
   })

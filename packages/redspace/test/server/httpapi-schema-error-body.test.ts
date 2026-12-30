@@ -24,21 +24,14 @@ const seedCorruptStepFinishPart = Effect.gen(function* () {
   const session = yield* Session.Service
   const info = yield* session.create({})
   const message = yield* session.updateMessage({
-    id: MessageID.ascending(),
-    role: "user",
-    sessionID: info.id,
-    agent: "build",
+    id: MessageID.ascending(), role: "user", sessionID: info.id, agent: "build",
     model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
     time: { created: Date.now() },
   })
   const partID = PartID.ascending()
   yield* session.updatePart({
-    id: partID,
-    sessionID: info.id,
-    messageID: message.id,
-    type: "step-finish",
-    reason: "stop",
-    cost: 0,
+    id: partID, sessionID: info.id, messageID: message.id, type: "step-finish",
+    reason: "stop", cost: 0,
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
   })
   // Schema.Finite still rejects NaN at encode: exact mirror of the corrupt row
@@ -49,9 +42,7 @@ const seedCorruptStepFinishPart = Effect.gen(function* () {
         .update(PartTable)
         .set({
           data: {
-            type: "step-finish",
-            reason: "stop",
-            cost: 0,
+            type: "step-finish", reason: "stop", cost: 0,
             tokens: { input: 0, output: NaN, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
           } as never, // drizzle's .set() can't narrow the discriminated union
         })
@@ -76,10 +67,7 @@ describe("schema-rejection wire shape", () => {
     expect(res.status).toBe(400)
     expect(res.headers.get("content-type") ?? "").toContain("application/json")
     const parsed = JSON.parse(body)
-    expect(parsed).toMatchObject({
-      name: "BadRequest",
-      data: { kind: expect.stringMatching(/^(Body|Payload)$/) },
-    })
+    expect(parsed).toMatchObject({ name: "BadRequest", data: { kind: expect.stringMatching(/^(Body|Payload)$/) } })
     expect(parsed.data.message).toEqual(expect.any(String))
     expect(parsed.data.message.length).toBeGreaterThan(0)
   }, { git: true, config: { formatter: false, lsp: false } })
@@ -97,9 +85,7 @@ describe("schema-rejection wire shape", () => {
   it.instance("v2 query schema rejection returns InvalidRequestError JSON", function* () {
     const test = yield* TestInstance
     const res = yield* Effect.promise(async () =>
-      Server.Default().app.request("/api/session?limit=0", {
-        headers: { "x-redcode-directory": test.directory },
-      }),
+      Server.Default().app.request("/api/session?limit=0", { headers: { "x-redcode-directory": test.directory } }),
     )
     const parsed = JSON.parse(yield* Effect.promise(async () => res.text()))
     expect(res.status).toBe(400)

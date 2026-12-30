@@ -212,9 +212,7 @@ describe("file/index Filesystem patterns", () => {
       const test = yield* TestInstance
       for (const preview of [
         {
-          file: "image.png",
-          mimeType: "image/png",
-          type: "text",
+          file: "image.png", mimeType: "image/png", type: "text",
           bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
         },
         { file: "sample.pdf", mimeType: "application/pdf", type: "binary", bytes: Buffer.from("%PDF-1.7\n") },
@@ -222,9 +220,7 @@ describe("file/index Filesystem patterns", () => {
       ]) {
         yield* Effect.promise(() => fs.writeFile(path.join(test.directory, preview.file), preview.bytes))
         expect(yield* read(preview.file)).toMatchObject({
-          type: preview.type,
-          encoding: "base64",
-          mimeType: preview.mimeType,
+          type: preview.type, encoding: "base64", mimeType: preview.mimeType,
           content: preview.bytes.toString("base64"),
         })
       }

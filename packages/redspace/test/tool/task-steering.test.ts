@@ -35,10 +35,7 @@ afterEach(async () => {
   await disposeAllInstances()
 })
 
-const model = {
-  providerID: ProviderID.make("test"),
-  modelID: ModelID.make("test-model"),
-}
+const model = { providerID: ProviderID.make("test"), modelID: ModelID.make("test-model") }
 
 const layer = Layer.mergeAll(
   Agent.defaultLayer,
@@ -58,21 +55,11 @@ const it = testEffect(layer)
 function seedUser(sessions: Session.Interface, sessionID: SessionID, text: string) {
   return Effect.gen(function* () {
     const info: MessageV2.User = {
-      id: MessageID.ascending(),
-      role: "user",
-      sessionID,
-      time: { created: Date.now() },
-      agent: "build",
-      model,
+      id: MessageID.ascending(), role: "user", sessionID, time: { created: Date.now() },
+      agent: "build", model,
     }
     yield* sessions.updateMessage(info)
-    yield* sessions.updatePart({
-      id: PartID.ascending(),
-      sessionID,
-      messageID: info.id,
-      type: "text",
-      text,
-    })
+    yield* sessions.updatePart({ id: PartID.ascending(), sessionID, messageID: info.id, type: "text", text })
     return info
   })
 }
@@ -101,25 +88,16 @@ function steeringOps(input: {
           input.observed.push(`child:${instance?.directory ?? ""}`)
         }
         const info: MessageV2.User = {
-          id: prompt.messageID ?? MessageID.ascending(),
-          role: "user",
-          sessionID: prompt.sessionID,
-          time: { created: Date.now() },
-          delivery: prompt.delivery === "queue" ? "queued" : prompt.delivery,
-          agent: prompt.agent ?? "build",
-          model: prompt.model ?? model,
+          id: prompt.messageID ?? MessageID.ascending(), role: "user", sessionID: prompt.sessionID,
+          time: { created: Date.now() }, delivery: prompt.delivery === "queue" ? "queued" : prompt.delivery,
+          agent: prompt.agent ?? "build", model: prompt.model ?? model,
         }
         yield* input.sessions.updateMessage(info)
         const parts: MessageV2.Part[] = prompt.parts.flatMap((part) =>
           part.type === "text"
             ? [{
-                id: PartID.ascending(),
-                sessionID: info.sessionID,
-                messageID: info.id,
-                type: "text" as const,
-                text: part.text,
-                synthetic: part.synthetic,
-                metadata: part.metadata,
+                id: PartID.ascending(), sessionID: info.sessionID, messageID: info.id, type: "text" as const,
+                text: part.text, synthetic: part.synthetic, metadata: part.metadata,
               }]
             : [],
         )
@@ -132,9 +110,7 @@ function steeringOps(input: {
 }
 
 const readChildMessage = (sessionID: SessionID, messageID: MessageID) =>
-  MessageV2.get({ sessionID, messageID }).pipe(
-    Effect.catchTag("NotFoundError", () => Effect.succeed(undefined)),
-  )
+  MessageV2.get({ sessionID, messageID }).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(undefined)))
 
 describe("user task steering", () => {
   it.instance("writes one user-sourced child message and one bounded parent trace while the task is still running", function* () {
@@ -149,16 +125,9 @@ describe("user task steering", () => {
     const childDirectory = path.join(test.directory, "child-directory")
     const childInstance = { ...instance, directory: childDirectory, worktree: childDirectory }
     const observed: string[] = []
-    const ops = steeringOps({
-      sessions,
-      parentSessionID: parent.id,
-      observed,
-      failParent: { value: false },
-    })
+    const ops = steeringOps({ sessions, parentSessionID: parent.id, observed, failParent: { value: false } })
     yield* jobs.start({
-      id: child.id,
-      type: "task",
-      metadata: { parentSessionId: parent.id },
+      id: child.id, type: "task", metadata: { parentSessionId: parent.id },
       run: runSteerableTask(
         { sessionID: child.id, parentSessionID: parent.id, ops, sessions, parentInstance: instance },
         Effect.never,
@@ -169,10 +138,7 @@ describe("user task steering", () => {
     })
 
     const sent = steerTaskFromUser({
-      taskID: child.id,
-      parentSessionID: parent.id,
-      message: "只核查 KH 的同步入口，先别看归档",
-      requestID: "req-user-1",
+      taskID: child.id, parentSessionID: parent.id, message: "只核查 KH 的同步入口，先别看归档", requestID: "req-user-1",
     })
     yield* Deferred.await(sent.trace)
 
@@ -189,10 +155,7 @@ describe("user task steering", () => {
     expect(childText.text).toContain("latest user requirement takes priority")
     expect(childText.text).toContain("只核查 KH 的同步入口，先别看归档")
     expect(childText.metadata?.task_steer).toMatchObject({
-      source: "user",
-      priority: "user_override",
-      request_id: "req-user-1",
-      parent_session_id: parent.id,
+      source: "user", priority: "user_override", request_id: "req-user-1", parent_session_id: parent.id,
     })
 
     const parentTrace = yield* pollWithTimeout(
@@ -212,10 +175,7 @@ describe("user task steering", () => {
     expect(tracePart.text).toContain("只核查 KH 的同步入口，先别看归档")
     expect(tracePart.text).toContain("state: queued")
     expect(tracePart.metadata?.task_steer_record).toMatchObject({
-      task_session_id: child.id,
-      parent_session_id: parent.id,
-      request_id: "req-user-1",
-      source: "user",
+      task_session_id: child.id, parent_session_id: parent.id, request_id: "req-user-1", source: "user",
       state: "queued",
     })
 
@@ -223,21 +183,13 @@ describe("user task steering", () => {
     expect(observed).toContain(`parent:${test.directory}`)
 
     const replay = steerTaskFromUser({
-      taskID: child.id,
-      parentSessionID: parent.id,
-      message: "只核查 KH 的同步入口，先别看归档",
-      requestID: "req-user-1",
+      taskID: child.id, parentSessionID: parent.id, message: "只核查 KH 的同步入口，先别看归档", requestID: "req-user-1",
     })
     expect(replay.replayed).toBe(true)
     expect(replay.messageID).toBe(sent.messageID)
     yield* Deferred.await(replay.trace)
     expect(() =>
-      steerTaskFromUser({
-        taskID: child.id,
-        parentSessionID: parent.id,
-        message: "换一条不同的要求",
-        requestID: "req-user-1",
-      }),
+      steerTaskFromUser({ taskID: child.id, parentSessionID: parent.id, message: "换一条不同的要求", requestID: "req-user-1" }),
     ).toThrow("different guidance")
 
     const childUsers = (yield* sessions.messages({ sessionID: child.id })).filter(
@@ -252,10 +204,7 @@ describe("user task steering", () => {
     yield* jobs.cancel(child.id)
     expect(() =>
       steerTaskFromUser({
-        taskID: child.id,
-        parentSessionID: parent.id,
-        message: "after finish",
-        requestID: "req-user-2",
+        taskID: child.id, parentSessionID: parent.id, message: "after finish", requestID: "req-user-2",
       }),
     ).toThrow("not accepting")
   })
@@ -271,19 +220,14 @@ describe("user task steering", () => {
     const failParent = { value: true }
     const ops = steeringOps({ sessions, parentSessionID: parent.id, observed: [], failParent })
     yield* jobs.start({
-      id: child.id,
-      type: "task",
-      metadata: { parentSessionId: parent.id },
+      id: child.id, type: "task", metadata: { parentSessionId: parent.id },
       run: runSteerableTask({ sessionID: child.id, parentSessionID: parent.id, ops, sessions }, Effect.never).pipe(
         Effect.map((result) => result.parts.findLast((part) => part.type === "text")?.text ?? ""),
       ),
     })
 
     const sent = steerTaskFromUser({
-      taskID: child.id,
-      parentSessionID: parent.id,
-      message: "only KH sync entry",
-      requestID: "req-fail-trace",
+      taskID: child.id, parentSessionID: parent.id, message: "only KH sync entry", requestID: "req-fail-trace",
     })
     const trace = yield* Deferred.await(sent.trace).pipe(Effect.exit)
     expect(Exit.isFailure(trace)).toBe(true)
@@ -298,10 +242,7 @@ describe("user task steering", () => {
     // 子消息仍只有一条，父记录也只有一条。
     failParent.value = false
     const replay = steerTaskFromUser({
-      taskID: child.id,
-      parentSessionID: parent.id,
-      message: "only KH sync entry",
-      requestID: "req-fail-trace",
+      taskID: child.id, parentSessionID: parent.id, message: "only KH sync entry", requestID: "req-fail-trace",
     })
     expect(replay.messageID).toBe(sent.messageID)
     expect(replay.replayed).toBe(true)
@@ -319,16 +260,10 @@ describe("user task steering", () => {
     )
     if (tracePart?.type !== "text") return yield* Effect.die("expected repaired parent trace")
     expect(tracePart.text).toContain("only KH sync entry")
-    expect(tracePart.metadata?.task_steer_record).toMatchObject({
-      request_id: "req-fail-trace",
-      state: "queued",
-    })
+    expect(tracePart.metadata?.task_steer_record).toMatchObject({ request_id: "req-fail-trace", state: "queued" })
 
     const again = steerTaskFromUser({
-      taskID: child.id,
-      parentSessionID: parent.id,
-      message: "only KH sync entry",
-      requestID: "req-fail-trace",
+      taskID: child.id, parentSessionID: parent.id, message: "only KH sync entry", requestID: "req-fail-trace",
     })
     yield* Deferred.await(again.trace)
     expect(
@@ -353,25 +288,18 @@ describe("user task steering", () => {
     yield* seedUser(sessions, child.id, "initial task")
     const failAfterParentWrite = { value: true }
     const ops = steeringOps({
-      sessions,
-      parentSessionID: parent.id,
-      observed: [],
-      failParent: { value: false },
+      sessions, parentSessionID: parent.id, observed: [], failParent: { value: false },
       failAfterParentWrite,
     })
     yield* jobs.start({
-      id: child.id,
-      type: "task",
-      metadata: { parentSessionId: parent.id },
+      id: child.id, type: "task", metadata: { parentSessionId: parent.id },
       run: runSteerableTask({ sessionID: child.id, parentSessionID: parent.id, ops, sessions }, Effect.never).pipe(
         Effect.map((result) => result.parts.findLast((part) => part.type === "text")?.text ?? ""),
       ),
     })
 
     const sent = steerTaskFromUser({
-      taskID: child.id,
-      parentSessionID: parent.id,
-      message: "only KH sync entry",
+      taskID: child.id, parentSessionID: parent.id, message: "only KH sync entry",
       requestID: "req-after-write",
     })
     expect(Exit.isFailure(yield* Deferred.await(sent.trace).pipe(Effect.exit))).toBe(true)
@@ -387,9 +315,7 @@ describe("user task steering", () => {
 
     failAfterParentWrite.value = false
     const replay = steerTaskFromUser({
-      taskID: child.id,
-      parentSessionID: parent.id,
-      message: "only KH sync entry",
+      taskID: child.id, parentSessionID: parent.id, message: "only KH sync entry",
       requestID: "req-after-write",
     })
     expect(replay.messageID).toBe(sent.messageID)
@@ -416,9 +342,7 @@ describe("user task steering", () => {
     const unrelated = yield* sessions.create({})
     yield* jobs.start({ id: child.id, type: "task", run: Effect.never })
     const job = yield* jobs.get(child.id)
-    expect(
-      steeringTargetRejection({ child, parent, projectID: instance.project.id, job }),
-    ).toBeUndefined()
+    expect(steeringTargetRejection({ child, parent, projectID: instance.project.id, job })).toBeUndefined()
     expect(
       steeringTargetRejection({ child, parent, projectID: ProjectID.make("other-project"), job }),
     ).toBe("cross_project")
@@ -426,12 +350,7 @@ describe("user task steering", () => {
       "not_child",
     )
     expect(
-      steeringTargetRejection({
-        child,
-        parent,
-        projectID: instance.project.id,
-        job: undefined,
-      }),
+      steeringTargetRejection({ child, parent, projectID: instance.project.id, job: undefined }),
     ).toBe("not_running")
     expect(isSteeringMessageValid("")).toBe(false)
     expect(isSteeringMessageValid("   ")).toBe(false)

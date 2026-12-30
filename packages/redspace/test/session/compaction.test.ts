@@ -72,25 +72,15 @@ function createModel(opts: {
   npm?: string
 }): Provider.Model {
   return {
-    id: "test-model",
-    providerID: "test",
-    name: "Test",
-    limit: {
-      context: opts.context,
-      input: opts.input,
-      output: opts.output,
-    },
+    id: "test-model", providerID: "test", name: "Test",
+    limit: { context: opts.context, input: opts.input, output: opts.output },
     cost: opts.cost ?? { input: 0, output: 0, cache: { read: 0, write: 0, miss: 0 } },
     capabilities: {
-      toolcall: true,
-      attachment: false,
-      reasoning: false,
-      temperature: true,
+      toolcall: true, attachment: false, reasoning: false, temperature: true,
       input: { text: true, image: false, audio: false, video: false },
       output: { text: true, image: false, audio: false, video: false },
     },
-    api: { npm: opts.npm ?? "@ai-sdk/anthropic" },
-    options: {},
+    api: { npm: opts.npm ?? "@ai-sdk/anthropic" }, options: {},
   } as Provider.Model
 }
 
@@ -101,22 +91,12 @@ function breakerProviderCfg(url: string) {
   return {
     provider: {
       test: {
-        name: "Test",
-        id: "test",
-        env: [],
-        npm: "@ai-sdk/openai-compatible",
+        name: "Test", id: "test", env: [], npm: "@ai-sdk/openai-compatible",
         models: {
           "test-model": {
-            id: "test-model",
-            name: "Test Model",
-            attachment: false,
-            reasoning: false,
-            temperature: false,
-            tool_call: true,
-            release_date: "2025-01-01",
-            limit: { context: 100_000, output: 10_000 },
-            cost: { input: 0, output: 0 },
-            options: {},
+            id: "test-model", name: "Test Model", attachment: false, reasoning: false,
+            temperature: false, tool_call: true, release_date: "2025-01-01",
+            limit: { context: 100_000, output: 10_000 }, cost: { input: 0, output: 0 }, options: {},
           },
         },
         options: { apiKey: "test-key", baseURL: url },
@@ -140,12 +120,8 @@ function createUserMessage(sessionID: SessionID, text: string, model: MessageV2.
     // 261114 Red seeding 走接线口（写入契约：新建消息必经 appendMessage，
     // 裸行的半物化状态会让 visiblePath 的树模式 walk 断链）
     const msg = yield* ssn.appendMessage({
-      id: MessageID.ascending(),
-      role: "user",
-      sessionID,
-      agent: "build",
-      model,
-      time: { created: Date.now() },
+      id: MessageID.ascending(), role: "user", sessionID, agent: "build",
+      model, time: { created: Date.now() },
     })
     yield* ssn.updatePart(textPart(sessionID, msg.id, text))
     return msg
@@ -155,23 +131,10 @@ function createUserMessage(sessionID: SessionID, text: string, model: MessageV2.
 function createAssistantMessage(sessionID: SessionID, parentID: MessageID, root: string) {
   return SessionNs.Service.use((ssn) =>
     ssn.appendMessage({
-      id: MessageID.ascending(),
-      role: "assistant",
-      sessionID,
-      mode: "build",
-      agent: "build",
-      path: { cwd: root, root },
-      cost: 0,
-      tokens: {
-        output: 0,
-        input: 0,
-        reasoning: 0,
-        cache: { read: 0, write: 0, miss: 0 },
-      },
-      modelID: ref.modelID,
-      providerID: ref.providerID,
-      parentID,
-      time: { created: Date.now() },
+      id: MessageID.ascending(), role: "assistant", sessionID, mode: "build",
+      agent: "build", path: { cwd: root, root }, cost: 0,
+      tokens: { output: 0, input: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
+      modelID: ref.modelID, providerID: ref.providerID, parentID, time: { created: Date.now() },
       finish: "end_turn",
     }),
   )
@@ -181,25 +144,11 @@ function createSummaryAssistantMessage(sessionID: SessionID, parentID: MessageID
   return SessionNs.Service.use((ssn) =>
     Effect.gen(function* () {
       const msg = yield* ssn.appendMessage({
-        id: MessageID.ascending(),
-        role: "assistant",
-        sessionID,
-        mode: "compaction",
-        agent: "compaction",
-        path: { cwd: root, root },
-        cost: 0,
-        tokens: {
-          output: 0,
-          input: 0,
-          reasoning: 0,
-          cache: { read: 0, write: 0, miss: 0 },
-        },
-        modelID: ref.modelID,
-        providerID: ref.providerID,
-        parentID,
-        summary: true,
-        time: { created: Date.now() },
-        finish: "end_turn",
+        id: MessageID.ascending(), role: "assistant", sessionID, mode: "compaction",
+        agent: "compaction", path: { cwd: root, root }, cost: 0,
+        tokens: { output: 0, input: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
+        modelID: ref.modelID, providerID: ref.providerID, parentID, summary: true,
+        time: { created: Date.now() }, finish: "end_turn",
       })
       yield* ssn.updatePart(textPart(sessionID, msg.id, text))
       return msg
@@ -211,18 +160,11 @@ function createCompactionMarker(sessionID: SessionID) {
   return SessionNs.Service.use((ssn) =>
     Effect.gen(function* () {
       const msg = yield* ssn.appendMessage({
-        id: MessageID.ascending(),
-        role: "user",
-        model: ref,
-        sessionID,
-        agent: "build",
-        time: { created: Date.now() },
+        id: MessageID.ascending(), role: "user", model: ref, sessionID,
+        agent: "build", time: { created: Date.now() },
       })
       yield* ssn.updatePart({
-        id: PartID.ascending(),
-        messageID: msg.id,
-        sessionID: msg.sessionID,
-        type: "compaction",
+        id: PartID.ascending(), messageID: msg.id, sessionID: msg.sessionID, type: "compaction",
         auto: false,
       })
     }),
@@ -238,8 +180,7 @@ function fake(
     get message() {
       return msg
     },
-    salvagedToolCalls: [],
-    firstTextAt: undefined,
+    salvagedToolCalls: [], firstTextAt: undefined,
     updateToolCall: Effect.fn("TestSessionProcessor.updateToolCall")(() => Effect.succeed(undefined)),
     completeToolCall: Effect.fn("TestSessionProcessor.completeToolCall")(() => Effect.void),
     process: Effect.fn("TestSessionProcessor.process")(() => {
@@ -248,12 +189,8 @@ function fake(
       // SessionNs 由调用方（压缩流程）的环境提供，断言仅为满足 Handle.process 的 R=never。
       const write = Effect.gen(function* () {
         yield* SessionNs.use.updatePart({
-          id: PartID.ascending(),
-          messageID: msg.id,
-          sessionID: input.sessionID,
-          type: "text",
-          text: "Test compaction summary",
-          time: { start: 0, end: 0 },
+          id: PartID.ascending(), messageID: msg.id, sessionID: input.sessionID, type: "text",
+          text: "Test compaction summary", time: { start: 0, end: 0 },
         })
         msg.finish = "stop"
         yield* SessionNs.use.updateMessage(msg)
@@ -437,15 +374,8 @@ function reply(
       LLMEvent.textStart({ id: "txt-0" }),
       LLMEvent.textDelta({ id: "txt-0", text }),
       LLMEvent.textEnd({ id: "txt-0" }),
-      LLMEvent.stepFinish({
-        index: 0,
-        reason: "stop",
-        usage: basicUsage(),
-      }),
-      LLMEvent.finish({
-        reason: "stop",
-        usage: basicUsage(),
-      }),
+      LLMEvent.stepFinish({ index: 0, reason: "stop", usage: basicUsage() }),
+      LLMEvent.finish({ reason: "stop", usage: basicUsage() }),
     )
   }
 }
@@ -519,23 +449,13 @@ describe("session.compaction.create", () => {
 
     const info = yield* ssn.create({})
 
-    yield* compact.create({
-      sessionID: info.id,
-      agent: "build",
-      model: ref,
-      auto: true,
-      overflow: true,
-    })
+    yield* compact.create({ sessionID: info.id, agent: "build", model: ref, auto: true, overflow: true })
 
     const msgs = yield* ssn.messages({ sessionID: info.id })
     expect(msgs).toHaveLength(1)
     expect(msgs[0].info.role).toBe("user")
     expect(msgs[0].parts).toHaveLength(1)
-    expect(msgs[0].parts[0]).toMatchObject({
-      type: "compaction",
-      auto: true,
-      overflow: true,
-    })
+    expect(msgs[0].parts[0]).toMatchObject({ type: "compaction", auto: true, overflow: true })
 
     // 260819 cc 原本这里还有一段对 SessionV2.messages 的断言（compaction 记录出现在
     // session_message 表）。那是 experimentalEventSystem 双写路径的产物——引擎侧发布
@@ -554,8 +474,7 @@ describe("session.compaction.create", () => {
     })
 
     yield* compact.create({
-      sessionID: info.id,
-      agent: "build",
+      sessionID: info.id, agent: "build",
       model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test-model") },
       auto: true,
     })
@@ -563,11 +482,7 @@ describe("session.compaction.create", () => {
     const parent = (yield* ssn.messages({ sessionID: info.id }))[0].info
     expect(parent).toMatchObject({ role: "user" })
     const model = parent.role === "user" ? parent.model : undefined
-    expect(model).toMatchObject({
-      providerID: "test",
-      modelID: "test-model",
-      variant: "max",
-    })
+    expect(model).toMatchObject({ providerID: "test", modelID: "test-model", variant: "max" })
   }))
 
   it.live("compaction parent does not inherit session variant across models", inDirectory(function* () {
@@ -579,8 +494,7 @@ describe("session.compaction.create", () => {
     })
 
     yield* compact.create({
-      sessionID: info.id,
-      agent: "build",
+      sessionID: info.id, agent: "build",
       model: { providerID: ProviderID.make("test"), modelID: ModelID.make("other-model") },
       auto: true,
     })
@@ -601,19 +515,11 @@ describe("session.compaction.prune", () => {
     const assistant = yield* createAssistantMessage(sessionID, user.id, dir)
     for (const tool of ["bash", "skill"]) {
       yield* ssn.updatePart({
-        id: PartID.ascending(),
-        messageID: assistant.id,
-        sessionID,
-        type: "tool",
-        callID: crypto.randomUUID(),
-        tool,
+        id: PartID.ascending(), messageID: assistant.id, sessionID, type: "tool",
+        callID: crypto.randomUUID(), tool,
         state: {
-          status: "completed",
-          input: {},
-          output: "x".repeat(200_000),
-          title: "done",
-          metadata: {},
-          time: { start: Date.now(), end: Date.now() },
+          status: "completed", input: {}, output: "x".repeat(200_000), title: "done",
+          metadata: {}, time: { start: Date.now(), end: Date.now() },
         },
       })
     }
@@ -702,19 +608,16 @@ describe("session.compaction.process", () => {
           })
           yield* createUserMessage(chat.id, "Current task outside the summary")
           const write = tool({
-            description: "Write a file",
-            inputSchema: jsonSchema({ type: "object", properties: {} }),
+            description: "Write a file", inputSchema: jsonSchema({ type: "object", properties: {} }),
             execute: async () => { executed++; return "written" },
             onInputStart: () => { executed++ },
             onInputDelta: () => { executed++ },
             onInputAvailable: () => { executed++ },
           })
           const patch = {
-            type: "provider",
-            id: "openai.custom",
+            type: "provider", id: "openai.custom",
             args: {
-              name: "apply_patch",
-              description: "Apply a patch",
+              name: "apply_patch", description: "Apply a patch",
               format: { type: "grammar", syntax: "lark", definition: "start: /.+/" },
             },
             inputSchema: jsonSchema({ type: "string" }),
@@ -745,11 +648,9 @@ describe("session.compaction.process", () => {
           expect(write.execute).toBeDefined()
           if (reuse) {
             expect(captured?.tools.apply_patch).toMatchObject({
-              type: "provider",
-              id: "openai.custom",
+              type: "provider", id: "openai.custom",
               args: {
-                name: "apply_patch",
-                description: "Apply a patch",
+                name: "apply_patch", description: "Apply a patch",
                 format: { type: "grammar", syntax: "lark", definition: "start: /.+/" },
               },
             })
@@ -769,17 +670,13 @@ describe("session.compaction.process", () => {
               ) satisfies typeof globalThis.fetch
               const openai = createOpenAI({ apiKey: "test-key", fetch })
               const result = streamText({
-                model: openai.responses("gpt-6-luna-fast"),
-                messages: [{ role: "user", content: "summarize" }],
-                tools: captured!.tools,
-                toolChoice: captured!.toolChoice,
+                model: openai.responses("gpt-6-luna-fast"), messages: [{ role: "user", content: "summarize" }],
+                tools: captured!.tools, toolChoice: captured!.toolChoice,
               })
               for await (const _part of result.fullStream) {}
               expect(wire?.tool_choice).toBe("none")
               expect(wire?.tools).toContainEqual({
-                type: "custom",
-                name: "apply_patch",
-                description: "Apply a patch",
+                type: "custom", name: "apply_patch", description: "Apply a patch",
                 format: { type: "grammar", syntax: "lark", definition: "start: /.+/" },
               })
             })
@@ -906,31 +803,19 @@ describe("session.compaction.process", () => {
      // 首条用户消息带图；窗口 1，它早被当前请求的新图挤出保留窗口
      const first = yield* createUserMessage(chat.id, "Earlier task with a screenshot")
      yield* ssn.updatePart({
-       id: PartID.ascending(),
-       messageID: first.id,
-       sessionID: chat.id,
-       type: "file",
-       mime: "image/png",
-       filename: "old.png",
-       url: "data:image/png;base64,Zm9v",
+       id: PartID.ascending(), messageID: first.id, sessionID: chat.id, type: "file",
+       mime: "image/png", filename: "old.png", url: "data:image/png;base64,Zm9v",
      })
      const done = yield* createAssistantMessage(chat.id, first.id, ctx.directory)
      yield* ssn.updatePart(textPart(chat.id, done.id, "Completed implementation evidence. ".repeat(500)))
      const current = yield* createUserMessage(chat.id, "Current task with a fresh screenshot")
      yield* ssn.updatePart({
-       id: PartID.ascending(),
-       messageID: current.id,
-       sessionID: chat.id,
-       type: "file",
-       mime: "image/png",
-       filename: "new.png",
-       url: "data:image/png;base64,YmFy",
+       id: PartID.ascending(), messageID: current.id, sessionID: chat.id, type: "file",
+       mime: "image/png", filename: "new.png", url: "data:image/png;base64,YmFy",
      })
      yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
      const messages = yield* ssn.messages({ sessionID: chat.id })
-     expect(
-       yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual")),
-     ).toBe("continue")
+     expect(yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual"))).toBe("continue")
      const wire = JSON.stringify(captured?.messages)
      // 已驱逐的图用主请求同款占位符，不再是 strip 占位符
      expect(wire).toContain("[Historical image removed: old.png]")
@@ -940,15 +825,11 @@ describe("session.compaction.process", () => {
      expect(wire).not.toContain("YmFy")
    }).pipe(
      withCompaction({
-       llm: responses.layer,
-       provider: wide(),
+       llm: responses.layer, provider: wide(),
        config: cfg(
          {
            native: {
-             enabled: true,
-             trigger_tokens: 60000,
-             target_tokens: 40000,
-             reminder_tokens: 54000,
+             enabled: true, trigger_tokens: 60000, target_tokens: 40000, reminder_tokens: 54000,
              summary_max_tokens: 1000,
            },
          },
@@ -988,8 +869,7 @@ describe("session.compaction.process", () => {
           )
           expect(followup).toHaveLength(unfinished ? 1 : 0)
         }).pipe(withCompaction({
-          llm: responses.layer,
-          provider: wide(),
+          llm: responses.layer, provider: wide(),
           config: cfg({ native: {
             enabled: native, trigger_tokens: 60000, target_tokens: 40000,
             reminder_tokens: 54000, summary_max_tokens: 1000,
@@ -1021,8 +901,7 @@ describe("session.compaction.process", () => {
           yield* ssn.updateMessage({ ...latest, finish: "stop" })
           yield* ssn.updatePart({
             id: PartID.ascending(), messageID: latest.id, sessionID: chat.id, type: "tool",
-            callID: crypto.randomUUID(),
-            tool: "bash",
+            callID: crypto.randomUUID(), tool: "bash",
             state: status === "running"
               ? { status: "running", input: { command: "sleep 60" }, time: { start: Date.now() } }
               : {
@@ -1042,8 +921,7 @@ describe("session.compaction.process", () => {
           )
           expect(followup).toHaveLength(status === "running" ? 1 : 0)
         }).pipe(withCompaction({
-          llm: responses.layer,
-          provider: wide(),
+          llm: responses.layer, provider: wide(),
           config: cfg({ native: {
             enabled: native, trigger_tokens: 60000, target_tokens: 40000,
             reminder_tokens: 54000, summary_max_tokens: 1000,
@@ -1096,26 +974,15 @@ describe("session.compaction.process", () => {
       )
       const timing = evidence.mock.calls.find((call) => call[0] === "native compaction stages")?.[1]
       expect(structuredClone(timing)).toMatchObject({
-        sessionID: chat.id,
-        status: "continue",
-        attempts: 1,
+        sessionID: chat.id, status: "continue", attempts: 1,
         stages_ms: {
-          setup: expect.any(Number),
-          projection: expect.any(Number),
-          selection: expect.any(Number),
-          processor_setup: expect.any(Number),
-          conversion: expect.any(Number),
-          request: expect.any(Number),
-          commit: expect.any(Number),
-          metrics: expect.any(Number),
-          finalize: expect.any(Number),
+          setup: expect.any(Number), projection: expect.any(Number), selection: expect.any(Number),
+          processor_setup: expect.any(Number), conversion: expect.any(Number), request: expect.any(Number),
+          commit: expect.any(Number), metrics: expect.any(Number), finalize: expect.any(Number),
         },
         model_ms: {
-          first_event: expect.any(Number),
-          first_content: expect.any(Number),
-          stream_complete: expect.any(Number),
-          usage: expect.any(Number),
-          cleanup: expect.any(Number),
+          first_event: expect.any(Number), first_content: expect.any(Number),
+          stream_complete: expect.any(Number), usage: expect.any(Number), cleanup: expect.any(Number),
           event_handling: expect.any(Number),
         },
       })
@@ -1127,8 +994,7 @@ describe("session.compaction.process", () => {
       expect(JSON.stringify(timing)).not.toContain("Logs checked; configuration restored")
       expect(JSON.stringify(timing)).not.toContain("Observed pending-tool error")
     }).pipe(withCompaction({
-      llm: responses.layer,
-      provider,
+      llm: responses.layer, provider,
       config: cfg({ native: {
         enabled: true, trigger_tokens: 60000, target_tokens: 40000,
         reminder_tokens: 54000, summary_max_tokens: 1000,
@@ -1182,8 +1048,7 @@ describe("session.compaction.process", () => {
       expect(after.find((message) => message.info.id === marker.info.id)?.parts).toEqual(marker.parts)
       expect(ContextCompaction.getRaw(chat.id, done.id)).toEqual(messages.find((message) => message.info.id === done.id)!)
     }).pipe(withCompaction({
-      llm: responses.layer,
-      provider: wide(),
+      llm: responses.layer, provider: wide(),
       config: cfg({ native: {
         enabled: true, trigger_tokens: 60000, target_tokens: 40000,
         reminder_tokens: 54000, summary_max_tokens: 1000,
@@ -1220,8 +1085,7 @@ describe("session.compaction.process", () => {
       expect(summary?.info.role === "assistant" && summary.info.modelID).toBe(ModelID.make("test-model"))
       expect(summary?.info.role === "assistant" && summary.info.variant).toBe("high")
     }).pipe(withCompaction({
-      llm: responses.layer,
-      provider,
+      llm: responses.layer, provider,
       config: cfg(undefined, { compaction: { model: "test/compaction-model", variant: "medium" } }),
     }))
   })
@@ -1367,18 +1231,13 @@ describe("session.compaction.process", () => {
       expect(ContextCompaction.getRaw(chat.id, messages[0]!.info.id)).toEqual(messages[0])
       const timing = evidence.mock.calls.find((call) => call[0] === "native compaction stages")?.[1]
       expect(timing).toMatchObject({
-        status: "stop",
-        attempts: 0,
-        selected: 0,
+        status: "stop", attempts: 0, selected: 0,
         model_ms: { first_event: null, first_content: null, stream_complete: null },
       })
       expect(timing?.stages_ms.selection).toBeGreaterThanOrEqual(0)
       expect(timing?.stages_ms.request).toBeUndefined()
       yield* Deferred.await(notified).pipe(Effect.timeout("500 millis"))
-    }).pipe(withCompaction({
-      llm: responses.layer,
-      config: cfg({ native: { enabled: true } }),
-    }))
+    }).pipe(withCompaction({ llm: responses.layer, config: cfg({ native: { enabled: true } }) }))
   })
 
   itCompaction.instance("native timing does not mistake start events or empty deltas for content", () => {
@@ -1499,11 +1358,7 @@ describe("session.compaction.process", () => {
 
     expect(result).toBe("continue")
     expect(last?.info.role).toBe("user")
-    expect(last?.parts[0]).toMatchObject({
-      type: "text",
-      synthetic: true,
-      metadata: { compaction_continue: true },
-    })
+    expect(last?.parts[0]).toMatchObject({ type: "text", synthetic: true, metadata: { compaction_continue: true } })
     if (last?.parts[0]?.type === "text") {
       const text = last.parts[0].text
       // 260730 Karina 这条以 role:"user" 落库，模型分不出不是用户说的（线上实测会连着
@@ -1563,9 +1418,7 @@ describe("session.compaction.process", () => {
         yield* createSummaryCompaction(session.id)
 
         const msgs = yield* ssn.messages({ sessionID: session.id })
-        expect(
-          yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual")),
-        ).toBe("stop")
+        expect(yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual"))).toBe("stop")
 
         const all = yield* ssn.messages({ sessionID: session.id })
         const summary = all.find((m) => m.info.role === "assistant" && m.info.summary)
@@ -1601,9 +1454,7 @@ describe("session.compaction.process", () => {
         yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
 
         const messages = yield* ssn.messages({ sessionID: chat.id })
-        expect(
-          yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual")),
-        ).toBe("stop")
+        expect(yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual"))).toBe("stop")
 
         const all = yield* ssn.messages({ sessionID: chat.id })
         const summary = all.find((m) => m.info.role === "assistant" && m.info.summary)
@@ -1616,8 +1467,7 @@ describe("session.compaction.process", () => {
         expect(ContextCompaction.list(chat.id)).toHaveLength(0)
       }).pipe(
         withCompaction({
-          llm: responses.layer,
-          provider: wide(),
+          llm: responses.layer, provider: wide(),
           config: cfg({
             native: { enabled: true, trigger_tokens: 60000, target_tokens: 40000, reminder_tokens: 54000, summary_max_tokens: 1000 },
           }),
@@ -1651,9 +1501,7 @@ describe("session.compaction.process", () => {
         yield* createSummaryCompaction(session.id)
 
         const msgs = yield* ssn.messages({ sessionID: session.id })
-        expect(
-          yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual")),
-        ).toBe("stop")
+        expect(yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual"))).toBe("stop")
 
         const all = yield* ssn.messages({ sessionID: session.id })
         const summary = all.find((m) => m.info.role === "assistant" && m.info.summary)
@@ -1686,9 +1534,7 @@ describe("session.compaction.process", () => {
         yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
 
         const messages = yield* ssn.messages({ sessionID: chat.id })
-        expect(
-          yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual")),
-        ).toBe("stop")
+        expect(yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual"))).toBe("stop")
 
         const all = yield* ssn.messages({ sessionID: chat.id })
         const summary = all.find((m) => m.info.role === "assistant" && m.info.summary)
@@ -1701,8 +1547,7 @@ describe("session.compaction.process", () => {
         expect(ContextCompaction.list(chat.id)).toHaveLength(0)
       }).pipe(
         withCompaction({
-          llm: responses.layer,
-          provider: wide(),
+          llm: responses.layer, provider: wide(),
           config: cfg({
             native: { enabled: true, trigger_tokens: 60000, target_tokens: 40000, reminder_tokens: 54000, summary_max_tokens: 1000 },
           }),
@@ -1735,9 +1580,7 @@ describe("session.compaction.process", () => {
         yield* createSummaryCompaction(session.id)
 
         const msgs = yield* ssn.messages({ sessionID: session.id })
-        expect(
-          yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual")),
-        ).toBe("stop")
+        expect(yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual"))).toBe("stop")
 
         const all = yield* ssn.messages({ sessionID: session.id })
         const summary = all.find((m) => m.info.role === "assistant" && m.info.summary)
@@ -1770,9 +1613,7 @@ describe("session.compaction.process", () => {
         yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
 
         const messages = yield* ssn.messages({ sessionID: chat.id })
-        expect(
-          yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual")),
-        ).toBe("stop")
+        expect(yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual"))).toBe("stop")
 
         const all = yield* ssn.messages({ sessionID: chat.id })
         const summary = all.find((m) => m.info.role === "assistant" && m.info.summary)
@@ -1785,8 +1626,7 @@ describe("session.compaction.process", () => {
         expect(ContextCompaction.list(chat.id)).toHaveLength(0)
       }).pipe(
         withCompaction({
-          llm: responses.layer,
-          provider: wide(),
+          llm: responses.layer, provider: wide(),
           config: cfg({
             native: { enabled: true, trigger_tokens: 60000, target_tokens: 40000, reminder_tokens: 54000, summary_max_tokens: 1000 },
           }),
@@ -1856,12 +1696,8 @@ describe("session.compaction.process", () => {
         const user = yield* createUserMessage(session.id, "context text")
         const assistant = yield* createAssistantMessage(session.id, user.id, test.directory)
         yield* ssn.updatePart({
-          id: PartID.ascending(),
-          messageID: assistant.id,
-          sessionID: session.id,
-          type: "reasoning",
-          text: "REASONING_SECRET",
-          time: { start: 0 },
+          id: PartID.ascending(), messageID: assistant.id, sessionID: session.id, type: "reasoning",
+          text: "REASONING_SECRET", time: { start: 0 },
         })
         yield* ssn.updatePart(textPart(session.id, assistant.id, "assistant work"))
         yield* createCompactionMarker(session.id)
@@ -1890,13 +1726,8 @@ describe("session.compaction.process", () => {
         yield* createUserMessage(session.id, "older")
         const recent = yield* createUserMessage(session.id, "recent image turn")
         yield* ssn.updatePart({
-          id: PartID.ascending(),
-          messageID: recent.id,
-          sessionID: session.id,
-          type: "file",
-          mime: "image/png",
-          filename: "big.png",
-          url: `data:image/png;base64,${"a".repeat(4_000)}`,
+          id: PartID.ascending(), messageID: recent.id, sessionID: session.id, type: "file",
+          mime: "image/png", filename: "big.png", url: `data:image/png;base64,${"a".repeat(4_000)}`,
         })
         yield* createSummaryCompaction(session.id)
 
@@ -1986,22 +1817,14 @@ describe("session.compaction.process", () => {
     yield* createUserMessage(session.id, "root")
     const replay = yield* createUserMessage(session.id, "image")
     yield* ssn.updatePart({
-      id: PartID.ascending(),
-      messageID: replay.id,
-      sessionID: session.id,
-      type: "file",
-      mime: "image/png",
-      filename: "cat.png",
-      url: "https://example.com/cat.png",
+      id: PartID.ascending(), messageID: replay.id, sessionID: session.id, type: "file",
+      mime: "image/png", filename: "cat.png", url: "https://example.com/cat.png",
     })
     const msg = yield* createUserMessage(session.id, "current")
     const msgs = yield* ssn.messages({ sessionID: session.id })
 
     const result = yield* SessionCompaction.use.process({
-      parentID: msg.id,
-      messages: msgs,
-      sessionID: session.id,
-      auto: true,
+      parentID: msg.id, messages: msgs, sessionID: session.id, auto: true,
       overflow: true,
     })
 
@@ -2023,10 +1846,7 @@ describe("session.compaction.process", () => {
     const msgs = yield* ssn.messages({ sessionID: session.id })
 
     const result = yield* SessionCompaction.use.process({
-      parentID: msg.id,
-      messages: msgs,
-      sessionID: session.id,
-      auto: true,
+      parentID: msg.id, messages: msgs, sessionID: session.id, auto: true,
       overflow: true,
     })
 
@@ -2080,13 +1900,9 @@ describe("session.compaction.process", () => {
             async *[Symbol.asyncIterator]() {
               yield LLMEvent.stepStart({ index: 0 })
               throw new APICallError({
-                message: "boom",
-                url: "https://example.com/v1/chat/completions",
-                requestBodyValues: {},
-                statusCode: 503,
-                responseHeaders: { "retry-after-ms": "10000" },
-                responseBody: '{"error":"boom"}',
-                isRetryable: true,
+                message: "boom", url: "https://example.com/v1/chat/completions", requestBodyValues: {},
+                statusCode: 503, responseHeaders: { "retry-after-ms": "10000" },
+                responseBody: '{"error":"boom"}', isRetryable: true,
               })
             },
           },
@@ -2195,15 +2011,8 @@ describe("session.compaction.process", () => {
       stub.push(
         Stream.make(
           LLMEvent.toolCall({ id: "call-1", name: "_noop", input: {} }),
-          LLMEvent.stepFinish({
-            index: 0,
-            reason: "tool-calls",
-            usage: basicUsage(),
-          }),
-          LLMEvent.finish({
-            reason: "tool-calls",
-            usage: basicUsage(),
-          }),
+          LLMEvent.stepFinish({ index: 0, reason: "tool-calls", usage: basicUsage() }),
+          LLMEvent.finish({ reason: "tool-calls", usage: basicUsage() }),
         ),
       )
       return Effect.gen(function* () {
@@ -2398,28 +2207,19 @@ describe("session.compaction.process", () => {
         const first = yield* createUserMessage(session.id, "root")
         const firstMessages = yield* ssn.messages({ sessionID: session.id })
         const firstResult = yield* SessionCompaction.use.process({
-          parentID: first.id,
-          messages: firstMessages,
-          sessionID: session.id,
-          auto: true,
+          parentID: first.id, messages: firstMessages, sessionID: session.id, auto: true,
         })
 
         const second = yield* createUserMessage(session.id, "rapid retry")
         const secondMessages = yield* ssn.messages({ sessionID: session.id })
         const failedResult = yield* SessionCompaction.use.process({
-          parentID: second.id,
-          messages: secondMessages,
-          sessionID: session.id,
-          auto: true,
+          parentID: second.id, messages: secondMessages, sessionID: session.id, auto: true,
         })
 
         const third = yield* createUserMessage(session.id, "after the failure")
         const thirdMessages = yield* ssn.messages({ sessionID: session.id })
         const retryResult = yield* SessionCompaction.use.process({
-          parentID: third.id,
-          messages: thirdMessages,
-          sessionID: session.id,
-          auto: true,
+          parentID: third.id, messages: thirdMessages, sessionID: session.id, auto: true,
         })
 
         const all = yield* ssn.messages({ sessionID: session.id })
@@ -2458,20 +2258,14 @@ describe("session.compaction.process", () => {
         const first = yield* createUserMessage(session.id, "root")
         const firstMessages = yield* ssn.messages({ sessionID: session.id })
         const firstResult = yield* SessionCompaction.use.process({
-          parentID: first.id,
-          messages: firstMessages,
-          sessionID: session.id,
-          auto: true,
+          parentID: first.id, messages: firstMessages, sessionID: session.id, auto: true,
         })
         expect(firstResult).toBe("continue")
 
         const second = yield* createUserMessage(session.id, "rapid refill")
         const secondMessages = yield* ssn.messages({ sessionID: session.id })
         const secondResult = yield* SessionCompaction.use.process({
-          parentID: second.id,
-          messages: secondMessages,
-          sessionID: session.id,
-          auto: true,
+          parentID: second.id, messages: secondMessages, sessionID: session.id, auto: true,
         })
         expect(secondResult).toBe("continue")
 
@@ -2479,19 +2273,11 @@ describe("session.compaction.process", () => {
         for (let index = 0; index < RAPID_REFILL_TURNS; index++) {
           const turn = yield* createAssistantMessage(session.id, second.id, test.directory)
           yield* ssn.updatePart({
-            id: PartID.ascending(),
-            messageID: turn.id,
-            sessionID: session.id,
-            type: "tool",
-            callID: `call-${index}`,
-            tool: "read",
+            id: PartID.ascending(), messageID: turn.id, sessionID: session.id, type: "tool",
+            callID: `call-${index}`, tool: "read",
             state: {
-              status: "completed",
-              input: {},
-              output: "ok",
-              title: "done",
-              metadata: {},
-              time: { start: Date.now(), end: Date.now() },
+              status: "completed", input: {}, output: "ok", title: "done",
+              metadata: {}, time: { start: Date.now(), end: Date.now() },
             },
           })
         }
@@ -2499,20 +2285,14 @@ describe("session.compaction.process", () => {
         const manual = yield* createUserMessage(session.id, "manual compaction")
         const manualMessages = yield* ssn.messages({ sessionID: session.id })
         const manualResult = yield* SessionCompaction.use.process({
-          parentID: manual.id,
-          messages: manualMessages,
-          sessionID: session.id,
-          auto: false,
+          parentID: manual.id, messages: manualMessages, sessionID: session.id, auto: false,
         })
         expect(manualResult).toBe("continue")
 
         const after = yield* createUserMessage(session.id, "after manual")
         const afterMessages = yield* ssn.messages({ sessionID: session.id })
         const result = yield* SessionCompaction.use.process({
-          parentID: after.id,
-          messages: afterMessages,
-          sessionID: session.id,
-          auto: true,
+          parentID: after.id, messages: afterMessages, sessionID: session.id, auto: true,
         })
 
         expect(result).toBe("continue")
@@ -2555,20 +2335,12 @@ describe("session.compaction.process", () => {
         yield* Effect.addFinalizer(() => Effect.sync(offCompacted))
 
         // 第三次自动压缩：真实 create 出 pending compaction 用户消息，process 在入口熔断。
-        yield* SessionCompaction.use.create({
-          sessionID: session.id,
-          agent: "build",
-          model: ref,
-          auto: true,
-        })
+        yield* SessionCompaction.use.create({ sessionID: session.id, agent: "build", model: ref, auto: true })
         const pending = (yield* ssn.messages({ sessionID: session.id })).at(-1)
         if (!pending || pending.info.role !== "user") throw new Error("expected a pending compaction message")
         const blockedMessages = yield* ssn.messages({ sessionID: session.id })
         const blocked = yield* SessionCompaction.use.process({
-          parentID: pending.info.id,
-          messages: blockedMessages,
-          sessionID: session.id,
-          auto: true,
+          parentID: pending.info.id, messages: blockedMessages, sessionID: session.id, auto: true,
         })
         expect(blocked).toBe("stop")
         // bus.subscribeCallback 在 fork 出的 scoped fiber 里异步投递
@@ -2623,18 +2395,14 @@ describe("session.compaction rapid-refill breaker loop", () => {
     const first = yield* createUserMessage(session.id, "root")
     yield* llm.text("summary one")
     yield* compact.process({
-      parentID: first.id,
-      messages: yield* ssn.messages({ sessionID: session.id }),
-      sessionID: session.id,
+      parentID: first.id, messages: yield* ssn.messages({ sessionID: session.id }), sessionID: session.id,
       auto: true,
     })
 
     const second = yield* createUserMessage(session.id, "rapid refill")
     yield* llm.text("summary two")
     yield* compact.process({
-      parentID: second.id,
-      messages: yield* ssn.messages({ sessionID: session.id }),
-      sessionID: session.id,
+      parentID: second.id, messages: yield* ssn.messages({ sessionID: session.id }), sessionID: session.id,
       auto: true,
     })
 
@@ -2643,10 +2411,8 @@ describe("session.compaction rapid-refill breaker loop", () => {
     const pending = (yield* ssn.messages({ sessionID: session.id })).at(-1)
     if (!pending || pending.info.role !== "user") throw new Error("expected a pending compaction message")
     const blocked = yield* compact.process({
-      parentID: pending.info.id,
-      messages: yield* ssn.messages({ sessionID: session.id }),
-      sessionID: session.id,
-      auto: true,
+      parentID: pending.info.id, messages: yield* ssn.messages({ sessionID: session.id }),
+      sessionID: session.id, auto: true,
     })
     expect(blocked).toBe("stop")
 
@@ -2682,17 +2448,14 @@ describe("SessionNs.getUsage", () => {
   describe("tiered pricing (DeepSeek peak/off-peak)", () => {
     const deepseekModel = {
       ...createModel({ context: 100_000, output: 32_000 }),
-      id: "deepseek-v4-flash",
-      providerID: "deepseek",
+      id: "deepseek-v4-flash", providerID: "deepseek",
     } as Provider.Model
     const oneMillionInput = usage({ inputTokens: 1_000_000, outputTokens: 0, totalTokens: 1_000_000 })
 
     test("charges legacy flat rate before 2026-08-17", () => {
       // 2026-08-10T04:00Z = 北京时间 12:00，仍在旧价段
       const result = SessionNs.getUsage({
-        model: deepseekModel,
-        usage: oneMillionInput,
-        time: Date.parse("2026-08-10T04:00:00Z"),
+        model: deepseekModel, usage: oneMillionInput, time: Date.parse("2026-08-10T04:00:00Z"),
       })
       expect(result.cost).toBeCloseTo(1) // 旧价 input 1 CNY / 1M
     })
@@ -2700,9 +2463,7 @@ describe("SessionNs.getUsage", () => {
     test("charges peak rate during 9:00-12:00 Beijing", () => {
       // 2026-08-20T02:00Z = 北京时间 10:00（高峰）
       const result = SessionNs.getUsage({
-        model: deepseekModel,
-        usage: oneMillionInput,
-        time: Date.parse("2026-08-20T02:00:00Z"),
+        model: deepseekModel, usage: oneMillionInput, time: Date.parse("2026-08-20T02:00:00Z"),
       })
       expect(result.cost).toBeCloseTo(3) // 高峰 input 3 CNY / 1M
     })
@@ -2710,9 +2471,7 @@ describe("SessionNs.getUsage", () => {
     test("charges peak rate during 14:00-18:00 Beijing", () => {
       // 2026-08-20T07:00Z = 北京时间 15:00（高峰）
       const result = SessionNs.getUsage({
-        model: deepseekModel,
-        usage: oneMillionInput,
-        time: Date.parse("2026-08-20T07:00:00Z"),
+        model: deepseekModel, usage: oneMillionInput, time: Date.parse("2026-08-20T07:00:00Z"),
       })
       expect(result.cost).toBeCloseTo(3)
     })
@@ -2720,9 +2479,7 @@ describe("SessionNs.getUsage", () => {
     test("charges off-peak rate at night", () => {
       // 2026-08-20T12:00Z = 北京时间 20:00（空闲）
       const result = SessionNs.getUsage({
-        model: deepseekModel,
-        usage: oneMillionInput,
-        time: Date.parse("2026-08-20T12:00:00Z"),
+        model: deepseekModel, usage: oneMillionInput, time: Date.parse("2026-08-20T12:00:00Z"),
       })
       expect(result.cost).toBeCloseTo(1.5) // 空闲 input 1.5 CNY / 1M
     })
@@ -2730,17 +2487,13 @@ describe("SessionNs.getUsage", () => {
     test("charges off-peak on Saturday high window (260823 new rule)", () => {
       // 2026-08-22T02:00Z = 周六 北京时间 10:00（高峰窗口时刻）→ 周六全天空闲
       const saturday = SessionNs.getUsage({
-        model: deepseekModel,
-        usage: oneMillionInput,
-        time: Date.parse("2026-08-22T02:00:00Z"),
+        model: deepseekModel, usage: oneMillionInput, time: Date.parse("2026-08-22T02:00:00Z"),
       })
       expect(saturday.cost).toBeCloseTo(1.5) // 空闲 input 1.5 CNY / 1M
 
       // 2026-08-23T02:00Z = 周日 北京时间 10:00（高峰窗口时刻）→ 周日全天空闲
       const sunday = SessionNs.getUsage({
-        model: deepseekModel,
-        usage: oneMillionInput,
-        time: Date.parse("2026-08-23T02:00:00Z"),
+        model: deepseekModel, usage: oneMillionInput, time: Date.parse("2026-08-23T02:00:00Z"),
       })
       expect(sunday.cost).toBeCloseTo(1.5)
     })
@@ -2748,18 +2501,13 @@ describe("SessionNs.getUsage", () => {
     test("charges peak on Monday high window after weekend rule", () => {
       // 2026-08-24T02:00Z = 周一 北京时间 10:00（高峰窗口 + 工作日）
       const result = SessionNs.getUsage({
-        model: deepseekModel,
-        usage: oneMillionInput,
-        time: Date.parse("2026-08-24T02:00:00Z"),
+        model: deepseekModel, usage: oneMillionInput, time: Date.parse("2026-08-24T02:00:00Z"),
       })
       expect(result.cost).toBeCloseTo(3)
     })
 
     test("falls back to static model.cost when time is absent", () => {
-      const result = SessionNs.getUsage({
-        model: deepseekModel,
-        usage: oneMillionInput,
-      })
+      const result = SessionNs.getUsage({ model: deepseekModel, usage: oneMillionInput })
       expect(result.cost).toBe(0) // createModel 默认 cost 全 0
     })
   })
@@ -2805,11 +2553,7 @@ describe("SessionNs.getUsage", () => {
     const result = SessionNs.getUsage({
       model,
       usage: usage({ inputTokens: 1000, outputTokens: 500, totalTokens: 1500 }),
-      metadata: {
-        anthropic: {
-          cacheCreationInputTokens: 300,
-        },
-      },
+      metadata: { anthropic: { cacheCreationInputTokens: 300 } },
     })
 
     expect(result.tokens.cache.write).toBe(300)
@@ -2819,16 +2563,11 @@ describe("SessionNs.getUsage", () => {
   // cache write。inputTokens 已包含这部分，因此它既不能记进 write，也不能再加回 input。
   describe("DeepSeek cache miss is uncached input, not cache write (FR-02)", () => {
     const model = () =>
-      createModel({
-        context: 100_000,
-        output: 32_000,
-        cost: { input: 3, output: 15, cache: { read: 0.3, write: 9 } },
-      })
+      createModel({ context: 100_000, output: 32_000, cost: { input: 3, output: 15, cache: { read: 0.3, write: 9 } } })
 
     test("bills miss at input price when only metadata carries hit/miss", () => {
       const result = SessionNs.getUsage({
-        model: model(),
-        usage: usage({ inputTokens: 100, outputTokens: 0, totalTokens: 100 }),
+        model: model(), usage: usage({ inputTokens: 100, outputTokens: 0, totalTokens: 100 }),
         metadata: { deepseek: { promptCacheHitTokens: 32, promptCacheMissTokens: 68 } },
       })
 
@@ -2839,8 +2578,7 @@ describe("SessionNs.getUsage", () => {
 
     test("explicit zero miss metadata stays zero", () => {
       const result = SessionNs.getUsage({
-        model: model(),
-        usage: usage({ inputTokens: 100, outputTokens: 0, totalTokens: 100 }),
+        model: model(), usage: usage({ inputTokens: 100, outputTokens: 0, totalTokens: 100 }),
         metadata: { deepseek: { promptCacheHitTokens: 100, promptCacheMissTokens: 0 } },
       })
 
@@ -2850,8 +2588,7 @@ describe("SessionNs.getUsage", () => {
 
     test("missing miss metadata does not fabricate a cache write", () => {
       const result = SessionNs.getUsage({
-        model: model(),
-        usage: usage({ inputTokens: 100, outputTokens: 0, totalTokens: 100 }),
+        model: model(), usage: usage({ inputTokens: 100, outputTokens: 0, totalTokens: 100 }),
         metadata: { deepseek: { promptCacheHitTokens: 32 } },
       })
 
@@ -2863,10 +2600,7 @@ describe("SessionNs.getUsage", () => {
       const realWrite = SessionNs.getUsage({
         model: model(),
         usage: usage({
-          inputTokens: 100,
-          outputTokens: 0,
-          totalTokens: 100,
-          cacheReadInputTokens: 32,
+          inputTokens: 100, outputTokens: 0, totalTokens: 100, cacheReadInputTokens: 32,
           cacheWriteInputTokens: 10,
         }),
         metadata: { deepseek: { promptCacheHitTokens: 32, promptCacheMissTokens: 68 } },
@@ -2876,10 +2610,7 @@ describe("SessionNs.getUsage", () => {
       const explicitZero = SessionNs.getUsage({
         model: model(),
         usage: usage({
-          inputTokens: 100,
-          outputTokens: 0,
-          totalTokens: 100,
-          cacheReadInputTokens: 32,
+          inputTokens: 100, outputTokens: 0, totalTokens: 100, cacheReadInputTokens: 32,
           cacheWriteInputTokens: 0,
         }),
         metadata: { deepseek: { promptCacheHitTokens: 32, promptCacheMissTokens: 68 } },
@@ -2894,9 +2625,7 @@ describe("SessionNs.getUsage", () => {
     const result = SessionNs.getUsage({
       model,
       usage: usage({ inputTokens: 1000, outputTokens: 500, totalTokens: 1500, cacheReadInputTokens: 200 }),
-      metadata: {
-        anthropic: {},
-      },
+      metadata: { anthropic: {} },
     })
 
     expect(result.tokens.input).toBe(800)
@@ -2918,13 +2647,7 @@ describe("SessionNs.getUsage", () => {
 
   test("does not double count reasoning tokens in cost", () => {
     const model = createModel({
-      context: 100_000,
-      output: 32_000,
-      cost: {
-        input: 0,
-        output: 15,
-        cache: { read: 0, write: 0 },
-      },
+      context: 100_000, output: 32_000, cost: { input: 0, output: 15, cache: { read: 0, write: 0 } },
     })
     const result = SessionNs.getUsage({
       model,
@@ -2938,10 +2661,7 @@ describe("SessionNs.getUsage", () => {
 
   test("handles undefined optional values gracefully", () => {
     const model = createModel({ context: 100_000, output: 32_000 })
-    const result = SessionNs.getUsage({
-      model,
-      usage: usage({ inputTokens: 0, outputTokens: 0, totalTokens: 0 }),
-    })
+    const result = SessionNs.getUsage({ model, usage: usage({ inputTokens: 0, outputTokens: 0, totalTokens: 0 }) })
 
     expect(result.tokens.input).toBe(0)
     expect(result.tokens.output).toBe(0)
@@ -2953,13 +2673,7 @@ describe("SessionNs.getUsage", () => {
 
   test("calculates cost correctly", () => {
     const model = createModel({
-      context: 100_000,
-      output: 32_000,
-      cost: {
-        input: 3,
-        output: 15,
-        cache: { read: 0.3, write: 3.75 },
-      },
+      context: 100_000, output: 32_000, cost: { input: 3, output: 15, cache: { read: 0.3, write: 3.75 } },
     })
     const result = SessionNs.getUsage({
       model,
@@ -3011,40 +2725,20 @@ describe("SessionNs.getUsage", () => {
 
   test("uses matching context cost tier before over-200k fallback", () => {
     const model = createModel({
-      context: 1_000_000,
-      output: 32_000,
+      context: 1_000_000, output: 32_000,
       cost: {
-        input: 1,
-        output: 2,
-        cache: { read: 0.1, write: 0.5 },
+        input: 1, output: 2, cache: { read: 0.1, write: 0.5 },
         tiers: [
-          {
-            input: 3,
-            output: 4,
-            cache: { read: 0.3, write: 1.5 },
-            tier: { type: "context", size: 200_000 },
-          },
-          {
-            input: 5,
-            output: 6,
-            cache: { read: 0.5, write: 2.5 },
-            tier: { type: "context", size: 500_000 },
-          },
+          { input: 3, output: 4, cache: { read: 0.3, write: 1.5 }, tier: { type: "context", size: 200_000 } },
+          { input: 5, output: 6, cache: { read: 0.5, write: 2.5 }, tier: { type: "context", size: 500_000 } },
         ],
-        experimentalOver200K: {
-          input: 100,
-          output: 100,
-          cache: { read: 100, write: 100 },
-        },
+        experimentalOver200K: { input: 100, output: 100, cache: { read: 100, write: 100 } },
       },
     })
     const result = SessionNs.getUsage({
       model,
       usage: usage({
-        inputTokens: 650_000,
-        outputTokens: 100_000,
-        totalTokens: 750_000,
-        cacheReadInputTokens: 100_000,
+        inputTokens: 650_000, outputTokens: 100_000, totalTokens: 750_000, cacheReadInputTokens: 100_000,
       }),
     })
 
@@ -3054,25 +2748,11 @@ describe("SessionNs.getUsage", () => {
 
   test("falls back to over-200k pricing when no cost tier matches", () => {
     const model = createModel({
-      context: 1_000_000,
-      output: 32_000,
+      context: 1_000_000, output: 32_000,
       cost: {
-        input: 1,
-        output: 2,
-        cache: { read: 0.1, write: 0.5 },
-        tiers: [
-          {
-            input: 5,
-            output: 6,
-            cache: { read: 0.5, write: 2.5 },
-            tier: { type: "context", size: 500_000 },
-          },
-        ],
-        experimentalOver200K: {
-          input: 3,
-          output: 4,
-          cache: { read: 0.3, write: 1.5 },
-        },
+        input: 1, output: 2, cache: { read: 0.1, write: 0.5 },
+        tiers: [{ input: 5, output: 6, cache: { read: 0.5, write: 2.5 }, tier: { type: "context", size: 500_000 } }],
+        experimentalOver200K: { input: 3, output: 4, cache: { read: 0.3, write: 1.5 } },
       },
     })
     const result = SessionNs.getUsage({
@@ -3088,23 +2768,10 @@ describe("SessionNs.getUsage", () => {
     (npm) => {
       const model = createModel({ context: 100_000, output: 32_000, npm })
       // AI SDK v6: inputTokens includes cached tokens for all providers
-      const item = usage({
-        inputTokens: 1000,
-        outputTokens: 500,
-        totalTokens: 1500,
-        cacheReadInputTokens: 200,
-      })
+      const item = usage({ inputTokens: 1000, outputTokens: 500, totalTokens: 1500, cacheReadInputTokens: 200 })
       if (npm === "@ai-sdk/amazon-bedrock") {
         const result = SessionNs.getUsage({
-          model,
-          usage: item,
-          metadata: {
-            bedrock: {
-              usage: {
-                cacheWriteInputTokens: 300,
-              },
-            },
-          },
+          model, usage: item, metadata: { bedrock: { usage: { cacheWriteInputTokens: 300 } } },
         })
 
         // inputTokens (1000) includes cache, so adjusted = 1000 - 200 - 300 = 500
@@ -3117,13 +2784,7 @@ describe("SessionNs.getUsage", () => {
       }
 
       const result = SessionNs.getUsage({
-        model,
-        usage: item,
-        metadata: {
-          anthropic: {
-            cacheCreationInputTokens: 300,
-          },
-        },
+        model, usage: item, metadata: { anthropic: { cacheCreationInputTokens: 300 } },
       })
 
       // inputTokens (1000) includes cache, so adjusted = 1000 - 200 - 300 = 500
@@ -3140,11 +2801,7 @@ describe("SessionNs.getUsage", () => {
     const result = SessionNs.getUsage({
       model,
       usage: usage({ inputTokens: 1000, outputTokens: 500, totalTokens: 1500, cacheReadInputTokens: 200 }),
-      metadata: {
-        vertex: {
-          cacheCreationInputTokens: 300,
-        },
-      },
+      metadata: { vertex: { cacheCreationInputTokens: 300 } },
     })
 
     expect(result.tokens.input).toBe(500)
@@ -3156,17 +2813,10 @@ describe("SessionNs.getUsage", () => {
 // 260808 Red 文件清单纯函数（Pi 借鉴第 3 项）——独立于 flaky 的 process 集成环境
 describe("compaction file tags", () => {
   const mkTool = (tool: string, input: Record<string, unknown>, status: string = "completed") =>
-    ({
-      type: "tool",
-      tool,
-      state: { status, input },
-    }) as MessageV2.ToolPart
+    ({ type: "tool", tool, state: { status, input } }) as MessageV2.ToolPart
 
   const mkMsg = (parts: MessageV2.ToolPart[]) =>
-    ({
-      info: { role: "assistant" },
-      parts,
-    }) as MessageV2.WithParts
+    ({ info: { role: "assistant" }, parts }) as MessageV2.WithParts
 
   test("collectFiles extracts read/modified paths, skips failed and unknown tools", () => {
     const messages = [
@@ -3279,14 +2929,10 @@ describe("rapid refill breaker", () => {
     const boundary = MessageID.make("msg_001")
     expect(rapidRefillDecision(undefined, messages)).toEqual({ streak: 1, turns: -1, blocked: false })
     expect(rapidRefillDecision({ lastMessageID: boundary, streak: 1 }, messages)).toEqual({
-      streak: 2,
-      turns: 2,
-      blocked: false,
+      streak: 2, turns: 2, blocked: false,
     })
     expect(rapidRefillDecision({ lastMessageID: boundary, streak: 2 }, messages)).toEqual({
-      streak: 3,
-      turns: 2,
-      blocked: true,
+      streak: 3, turns: 2, blocked: true,
     })
   })
 
@@ -3296,9 +2942,7 @@ describe("rapid refill breaker", () => {
       ...["msg_002", "msg_003", "msg_004"].map((id) => message(id, "assistant", "completed")),
     ]
     expect(rapidRefillDecision({ lastMessageID: MessageID.make("msg_001"), streak: 2 }, messages)).toEqual({
-      streak: 1,
-      turns: 3,
-      blocked: false,
+      streak: 1, turns: 3, blocked: false,
     })
   })
 
@@ -3323,9 +2967,7 @@ describe("rapid refill breaker", () => {
       message("msg_020", "assistant", "completed", 120),
     ]
     expect(rapidRefillDecision({ lastMessageID: MessageID.make("msg_010"), streak: 2 }, messages)).toEqual({
-      streak: 3,
-      turns: 1,
-      blocked: true,
+      streak: 3, turns: 1, blocked: true,
     })
   })
 })

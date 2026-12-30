@@ -188,10 +188,7 @@ describe("Storage", () => {
 
     yield* svc.write(key, { ok: true })
 
-    const results = yield* Effect.all(
-      Array.from({ length: 10 }, () => svc.read(key)),
-      { concurrency: "unbounded" },
-    )
+    const results = yield* Effect.all(Array.from({ length: 10 }, () => svc.read(key)), { concurrency: "unbounded" })
 
     expect(results).toHaveLength(10)
     for (const r of results) expect(r).toEqual({ ok: true })
@@ -236,12 +233,7 @@ describe("Storage", () => {
     yield* fs.writeWithDirs(path.join(storage, "migration"), "wat")
     yield* fs.writeWithDirs(
       path.join(storage, "session", "proj_test", "ses_test.json"),
-      JSON.stringify({
-        id: "ses_test",
-        projectID: "proj_test",
-        title: "legacy",
-        summary: { diffs },
-      }),
+      JSON.stringify({ id: "ses_test", projectID: "proj_test", title: "legacy", summary: { diffs } }),
     )
 
     yield* Effect.gen(function* () {
@@ -255,12 +247,7 @@ describe("Storage", () => {
           title: string
           summary: { additions: number; deletions: number }
         }>(["session", "proj_test", "ses_test"]),
-      ).toEqual({
-        id: "ses_test",
-        projectID: "proj_test",
-        title: "legacy",
-        summary: { additions: 5, deletions: 5 },
-      })
+      ).toEqual({ id: "ses_test", projectID: "proj_test", title: "legacy", summary: { additions: 5, deletions: 5 } })
     }).pipe(Effect.provide(remappedStorage(tmp)))
 
     expect(yield* fs.readFileString(path.join(storage, "migration"))).toBe("2")
@@ -294,12 +281,10 @@ describe("Storage", () => {
 
       expect(yield* svc.list(["session", project])).toEqual([["session", project, "ses_legacy"]])
       expect(yield* svc.read<{ id: string; title: string }>(["session", project, "ses_legacy"])).toEqual({
-        id: "ses_legacy",
-        title: "legacy",
+        id: "ses_legacy", title: "legacy",
       })
       expect(yield* svc.read<{ role: string; text: string }>(["message", "ses_legacy", "msg_legacy"])).toEqual({
-        role: "user",
-        text: "hello",
+        role: "user", text: "hello",
       })
     }).pipe(Effect.provide(remappedStorage(tmp)))
 

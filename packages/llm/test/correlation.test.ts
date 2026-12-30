@@ -35,9 +35,7 @@ const gatedChat = (text: string, gate: Promise<void>) =>
         gate.then(() => {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify(finishChunk("stop"))}\n\n`))
           controller.enqueue(
-            encoder.encode(
-              `data: ${JSON.stringify(usageChunk({ prompt_tokens: 3, completion_tokens: 1 }))}\n\n`,
-            ),
+            encoder.encode(`data: ${JSON.stringify(usageChunk({ prompt_tokens: 3, completion_tokens: 1 }))}\n\n`),
           )
           controller.close()
         })
@@ -196,10 +194,7 @@ describe("RequestCorrelation", () => {
           Effect.gen(function* () {
             const index = calls++
             correlateRequest(request, `attempt-${index}`)
-            return HttpClientResponse.fromWeb(
-              request,
-              index === 0 ? gatedChat("slow", gate) : chatText("fast"),
-            )
+            return HttpClientResponse.fromWeb(request, index === 0 ? gatedChat("slow", gate) : chatText("fast"))
           }),
       },
     }

@@ -18,12 +18,7 @@ const tmpdir = (init?: (dir: string) => Effect.Effect<void>) =>
     Effect.promise(async () => fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "redcode-test-")))),
     (dir) =>
       Effect.promise(() =>
-        fs.rm(dir, {
-          recursive: true,
-          force: true,
-          maxRetries: 5,
-          retryDelay: 100,
-        }),
+        fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
       ).pipe(Effect.ignore),
   ).pipe(Effect.tap((dir) => init?.(dir) ?? Effect.void))
 
@@ -31,10 +26,7 @@ const write = (file: string, data: string) => Effect.promise(() => Bun.write(fil
 const mkdir = (dir: string) => Effect.promise(() => fs.mkdir(dir, { recursive: true }))
 const collectFiles = (input: Ripgrep.FilesInput) =>
   Ripgrep.Service.use((rg) =>
-    rg.files(input).pipe(
-      Stream.runCollect,
-      Effect.map((c) => [...c]),
-    ),
+    rg.files(input).pipe(Stream.runCollect, Effect.map((c) => [...c])),
   )
 
 // Emit one path per pull and track the process scope independently of the reader.
@@ -45,8 +37,7 @@ function trackedFiles(stdout?: Stream.Stream<Uint8Array>, signal?: "SIGTERM") {
       stats.opened++
       yield* Effect.addFinalizer(() => Effect.sync(() => stats.closed++))
       return ChildProcessSpawner.makeHandle({
-        pid: ChildProcessSpawner.ProcessId(2),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        pid: ChildProcessSpawner.ProcessId(2), exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
         exitStatus: signal
           ? Effect.succeed({ _tag: "Signaled", signal })
           : Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
@@ -59,8 +50,7 @@ function trackedFiles(stdout?: Stream.Stream<Uint8Array>, signal?: "SIGTERM") {
             return Buffer.from(`./file-${n}.txt\n`)
           }),
         ),
-        stderr: signal ? Stream.make(Buffer.from("interrupted")) : Stream.empty,
-        all: Stream.empty,
+        stderr: signal ? Stream.make(Buffer.from("interrupted")) : Stream.empty, all: Stream.empty,
         getInputFd: () => Sink.drain,
         getOutputFd: () => Stream.empty,
         unref: Effect.succeed(Effect.void),
@@ -145,10 +135,7 @@ describe("file.ripgrep", () => {
     const hit: Ripgrep.Match = {
       type: "match",
       data: {
-        path: { text: "./a.ts" },
-        lines: { text: "draw()\n" },
-        line_number: 1,
-        absolute_offset: 0,
+        path: { text: "./a.ts" }, lines: { text: "draw()\n" }, line_number: 1, absolute_offset: 0,
         submatches: [],
       },
     }
@@ -159,8 +146,7 @@ describe("file.ripgrep", () => {
       ),
     )
     const pending = yield* Ripgrep.use.search({
-      cwd: process.cwd(),
-      pattern: "draw",
+      cwd: process.cwd(), pattern: "draw",
       budget: { recordBytes: 1024, totalBytes: 4096, maxDurationMs: 10_000 },
     }).pipe(Effect.provide(layer), Effect.forkChild)
     yield* Deferred.await(paused)
@@ -238,9 +224,7 @@ describe("file.ripgrep", () => {
   it.live("drains stdout when the byte budget fills before the match count", function* () {
     const dir = yield* tmpdir((dir) => write(path.join(dir, "many.txt"), "needle\n".repeat(10_000)))
     const result = yield* Ripgrep.use.search({
-      cwd: dir,
-      pattern: "needle",
-      budget: { recordBytes: 1024, totalBytes: 2048 },
+      cwd: dir, pattern: "needle", budget: { recordBytes: 1024, totalBytes: 2048 },
     })
     expect(result.byteLimit).toBe(true)
     expect(result.capped).toBe(false)

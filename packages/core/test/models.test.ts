@@ -30,19 +30,11 @@ const cacheFile = path.join(Global.Path.cache, "models.json")
 
 const fixture: Record<string, ModelsDev.Provider> = {
   acme: {
-    id: "acme",
-    name: "Acme",
-    env: ["ACME_API_KEY"],
+    id: "acme", name: "Acme", env: ["ACME_API_KEY"],
     models: {
       "acme-1": {
-        id: "acme-1",
-        name: "Acme One",
-        release_date: "2026-01-01",
-        attachment: false,
-        reasoning: false,
-        temperature: true,
-        tool_call: true,
-        limit: { context: 128000, output: 8192 },
+        id: "acme-1", name: "Acme One", release_date: "2026-01-01", attachment: false,
+        reasoning: false, temperature: true, tool_call: true, limit: { context: 128000, output: 8192 },
       },
     },
   },
@@ -50,19 +42,11 @@ const fixture: Record<string, ModelsDev.Provider> = {
 
 const fixture2: Record<string, ModelsDev.Provider> = {
   beta: {
-    id: "beta",
-    name: "Beta",
-    env: ["BETA_API_KEY"],
+    id: "beta", name: "Beta", env: ["BETA_API_KEY"],
     models: {
       "beta-1": {
-        id: "beta-1",
-        name: "Beta One",
-        release_date: "2026-02-01",
-        attachment: false,
-        reasoning: true,
-        temperature: false,
-        tool_call: false,
-        limit: { context: 64000, output: 4096 },
+        id: "beta-1", name: "Beta One", release_date: "2026-02-01", attachment: false,
+        reasoning: true, temperature: false, tool_call: false, limit: { context: 64000, output: 4096 },
       },
     },
   },
@@ -132,30 +116,20 @@ afterAll(async () => {
   await rm(cacheFile, { force: true })
 })
 
-const initialState: MockState = {
-  body: JSON.stringify(fixture),
-  status: 200,
-  calls: [],
-}
+const initialState: MockState = { body: JSON.stringify(fixture), status: 200, calls: [] }
 
 describe("ModelsDev Service", () => {
   it.live("get() returns providers from disk when cache file exists", function* () {
     yield* writeCache(fixture)
     const state = yield* Ref.make(initialState)
-    const result = yield* provided(
-      state,
-      ModelsDev.Service.use((s) => s.get()),
-    )
+    const result = yield* provided(state, ModelsDev.Service.use((s) => s.get()))
     expect(result).toEqual(fixture)
     expect((yield* Ref.get(state)).calls).toEqual([])
   })
 
   it.live("get() returns empty catalog when disk empty, fetch disabled, and no bundled snapshot is injected", function* () {
     const state = yield* Ref.make(initialState)
-    const result = yield* provided(
-      state,
-      ModelsDev.Service.use((s) => s.get()),
-    )
+    const result = yield* provided(state, ModelsDev.Service.use((s) => s.get()))
     expect(result).toEqual({})
     expect((yield* Ref.get(state)).calls).toEqual([])
   })
@@ -167,9 +141,7 @@ describe("ModelsDev Service", () => {
       state,
       Effect.gen(function* () {
         const svc = yield* ModelsDev.Service
-        return yield* Effect.all([svc.get(), svc.get(), svc.get(), svc.get(), svc.get()], {
-          concurrency: "unbounded",
-        })
+        return yield* Effect.all([svc.get(), svc.get(), svc.get(), svc.get(), svc.get()], { concurrency: "unbounded" })
       }),
     )
     for (const result of results) expect(result).toEqual(fixture)
@@ -218,10 +190,7 @@ describe("ModelsDev Service", () => {
     // Fresh: mtime within the 5-minute TTL.
     yield* writeCache(fixture, Date.now() - 1000)
     const state = yield* Ref.make({ ...initialState, body: JSON.stringify(fixture2) })
-    yield* provided(
-      state,
-      ModelsDev.Service.use((s) => s.refresh(false)),
-    )
+    yield* provided(state, ModelsDev.Service.use((s) => s.refresh(false)))
     expect((yield* Ref.get(state)).calls).toEqual([])
   })
 

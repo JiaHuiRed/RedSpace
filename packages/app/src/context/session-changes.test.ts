@@ -9,29 +9,18 @@ import {
 import { createOpencodeClient, type Message } from "@redcode-ai/sdk/v2/client"
 
 const page = (changes: SessionChangesPage["changes"], cursor: number, latest = cursor, hasMore = false) => ({
-  latest,
-  oldest: 0,
-  cursor,
-  hasMore,
-  reset: false,
-  changes,
+  latest, oldest: 0, cursor, hasMore,
+  reset: false, changes,
 })
 
 const marker = (seq: number, messageID: string): SessionChangesPage["changes"][number] => ({
-  id: `change-${seq}`,
-  seq,
-  kind: "message",
-  messageID,
+  id: `change-${seq}`, seq, kind: "message", messageID,
 })
 
 describe("session change journal", () => {
   const message = (n: number): Message => ({
-    id: `m${n}`,
-    sessionID: "s",
-    role: "user",
-    time: { created: n },
-    agent: "agent",
-    model: { providerID: "p", modelID: "m" },
+    id: `m${n}`, sessionID: "s", role: "user", time: { created: n },
+    agent: "agent", model: { providerID: "p", modelID: "m" },
   })
 
   test("newer changes cannot evict a retained old window before being filtered", () => {
@@ -41,8 +30,7 @@ describe("session change journal", () => {
       current,
       ids: fresh.map((item) => item.id),
       staged: new Map(fresh.map((item) => [item.id, { message: item, parts: [] }])),
-      limit: 400,
-      allowInsert: false,
+      limit: 400, allowInsert: false,
     })
     expect(result.messages).toEqual(current)
     expect(result.parts.size).toBe(0)
@@ -51,11 +39,9 @@ describe("session change journal", () => {
 
   test("a held batch frees deleted slots, deduplicates inserts and drops deferred parts", () => {
     const result = reconcileChangedMessages({
-      current: [message(1), message(2)],
-      ids: ["m4", "m3", "m3", "m2"],
+      current: [message(1), message(2)], ids: ["m4", "m3", "m3", "m2"],
       staged: new Map([3, 4].map((id) => [`m${id}`, { message: message(id), parts: [] }])),
-      limit: 2,
-      preserveCurrent: true,
+      limit: 2, preserveCurrent: true,
     })
     expect(result.messages).toEqual([message(1), message(3)])
     expect(result.parts.has("m2")).toBe(true)
@@ -68,19 +54,12 @@ describe("session change journal", () => {
 
   test("empty-session windows cannot loop indefinitely when their cached size is zero", () => {
     const message: Message = {
-      id: "first",
-      sessionID: "s",
-      role: "user",
-      time: { created: 1 },
-      agent: "agent",
-      model: { providerID: "p", modelID: "m" },
+      id: "first", sessionID: "s", role: "user", time: { created: 1 },
+      agent: "agent", model: { providerID: "p", modelID: "m" },
     }
     expect(
       reconcileChangedMessages({
-        current: [],
-        ids: ["first"],
-        staged: new Map([["first", { message, parts: [] }]]),
-        limit: 0,
+        current: [], ids: ["first"], staged: new Map([["first", { message, parts: [] }]]), limit: 0,
       }).messages,
     ).toEqual([message])
   })
@@ -135,19 +114,14 @@ describe("session change journal", () => {
 
   test("applies full authoritative messages, clears removed multipart state, and leaves window bounded", () => {
     const old: Message = {
-      id: "old",
-      sessionID: "s",
-      role: "user",
-      time: { created: 1 },
-      agent: "agent",
-      model: { providerID: "p", modelID: "m" },
+      id: "old", sessionID: "s", role: "user", time: { created: 1 },
+      agent: "agent", model: { providerID: "p", modelID: "m" },
     }
     const edited: Message = { ...old, summary: { title: "edited", diffs: [] } }
     const removed: Message = { ...old, id: "removed", time: { created: 2 } }
     const current: Message[] = [old, removed]
     const reconciled = reconcileChangedMessages({
-      current,
-      ids: ["old", "removed", "new"],
+      current, ids: ["old", "removed", "new"],
       staged: new Map([
         ["old", { message: edited, parts: [] }],
         ["removed", undefined],
@@ -324,11 +298,7 @@ describe("session change journal", () => {
       after: 0,
       active: () => true,
       changes: async () =>
-        page(
-          Array.from({ length: total }, (_, i) => marker(i + 1, `m-${i + 1}`)),
-          total,
-          total,
-        ),
+        page(Array.from({ length: total }, (_, i) => marker(i + 1, `m-${i + 1}`)), total, total),
       messageIDs: async (id) => {
         inFlight++
         peak = Math.max(peak, inFlight)
@@ -352,11 +322,7 @@ describe("session change journal", () => {
       fetch: async (query) =>
         query.after === -1
           ? page([], 0)
-          : page(
-              Array.from({ length: 10 }, (_, i) => marker(i + 1, `m-${i + 1}`)),
-              10,
-              10,
-            ),
+          : page(Array.from({ length: 10 }, (_, i) => marker(i + 1, `m-${i + 1}`)), 10, 10),
       refreshSnapshot: async () => {},
       fetchMessage: async (id) => {
         if (id === "m-3") throw new Error("message fetch failed")
@@ -371,20 +337,15 @@ describe("session change journal", () => {
 
 describe("fetchRetainedMessageWindow", () => {
   const msg = (id: string): Message => ({
-    id,
-    sessionID: "s",
-    role: "user",
-    time: { created: 1 },
-    agent: "agent",
-    model: { providerID: "p", modelID: "m" },
+    id, sessionID: "s", role: "user", time: { created: 1 },
+    agent: "agent", model: { providerID: "p", modelID: "m" },
   })
 
   test("refreshes an old window from its first surviving anchor, not the latest page", async () => {
     const lookups: string[] = []
     const pages: [string, number][] = []
     const result = await fetchRetainedMessageWindow({
-      ids: ["deleted", "old", "removed", "tail"],
-      limit: 4,
+      ids: ["deleted", "old", "removed", "tail"], limit: 4,
       active: () => true,
       message: async (id) => {
         lookups.push(id)
@@ -403,8 +364,7 @@ describe("fetchRetainedMessageWindow", () => {
 
   test("an entirely deleted window has no anchor and may fall back to latest", async () => {
     const result = await fetchRetainedMessageWindow({
-      ids: ["deleted"],
-      limit: 4,
+      ids: ["deleted"], limit: 4,
       active: () => true,
       message: async () => undefined,
       after: async () => {
@@ -417,8 +377,7 @@ describe("fetchRetainedMessageWindow", () => {
   test("lookup failures propagate and navigation stops a late page", async () => {
     await expect(
       fetchRetainedMessageWindow({
-        ids: ["old"],
-        limit: 4,
+        ids: ["old"], limit: 4,
         active: () => true,
         message: async () => {
           throw new Error("offline")
@@ -428,8 +387,7 @@ describe("fetchRetainedMessageWindow", () => {
     ).rejects.toThrow("offline")
     let active = true
     const result = await fetchRetainedMessageWindow({
-      ids: ["old"],
-      limit: 4,
+      ids: ["old"], limit: 4,
       active: () => active,
       message: async (id) => ({ info: msg(id), parts: [] }),
       after: async () => {

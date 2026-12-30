@@ -101,12 +101,7 @@ describe("background.cancel", () => {
     const child = SessionID.make("ses_bg_cancel_child")
 
     yield* jobs.start({ id: parent, type: "task", run: Effect.never })
-    yield* jobs.start({
-      id: child,
-      type: "task",
-      metadata: { parentSessionId: parent },
-      run: Effect.never,
-    })
+    yield* jobs.start({ id: child, type: "task", metadata: { parentSessionId: parent }, run: Effect.never })
     yield* status.set(parent, { type: "busy" })
     yield* status.set(child, { type: "retry", attempt: 1, message: "provider quota exceeded", next: 0 })
 
@@ -127,12 +122,7 @@ describe("background.cancel", () => {
     const child = SessionID.make("ses_bg_cancel_repeat_child")
 
     yield* jobs.start({ id: parent, type: "task", run: Effect.never })
-    yield* jobs.start({
-      id: child,
-      type: "task",
-      metadata: { parentSessionId: parent },
-      run: Effect.never,
-    })
+    yield* jobs.start({ id: child, type: "task", metadata: { parentSessionId: parent }, run: Effect.never })
     yield* status.set(child, { type: "busy" })
 
     expect((yield* cancel.cancelTree(parent)).toSorted()).toEqual([child, parent].toSorted())
@@ -152,8 +142,7 @@ describe("background.cancel", () => {
     const interrupted = yield* Deferred.make<void>()
 
     yield* jobs.start({
-      id: session,
-      type: "task",
+      id: session, type: "task",
       run: Effect.gen(function* () {
         yield* runState.ensureRunning(
           session,
@@ -196,9 +185,7 @@ it.instance("cancels a three-level tree: every runner interrupted, every state s
     const done = yield* Deferred.make<void>()
     interrupts.set(node.id, done)
     yield* jobs.start({
-      id: node.id,
-      type: "task",
-      metadata: node.parent ? { parentSessionId: node.parent } : undefined,
+      id: node.id, type: "task", metadata: node.parent ? { parentSessionId: node.parent } : undefined,
       run: Effect.gen(function* () {
         yield* runState.ensureRunning(
           node.id,

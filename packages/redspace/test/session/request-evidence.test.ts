@@ -19,34 +19,23 @@ import { testEffect } from "../lib/effect"
 import { tmpdir } from "../fixture/fixture"
 
 const model: Provider.Model = {
-  id: ModelID.make("gpt-5-mini"),
-  providerID: ProviderID.make("openai"),
+  id: ModelID.make("gpt-5-mini"), providerID: ProviderID.make("openai"),
   api: { id: "gpt-5-mini", url: "https://api.openai.com/v1", npm: "@ai-sdk/openai" },
   name: "GPT-5 Mini",
   capabilities: {
-    temperature: true,
-    reasoning: true,
-    attachment: true,
-    toolcall: true,
+    temperature: true, reasoning: true, attachment: true, toolcall: true,
     input: { text: true, audio: false, image: true, video: false, pdf: false },
     output: { text: true, audio: false, image: false, video: false, pdf: false },
     interleaved: false,
   },
   cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-  limit: { context: 128_000, input: 128_000, output: 32_000 },
-  status: "active",
-  options: {},
-  headers: {},
+  limit: { context: 128_000, input: 128_000, output: 32_000 }, status: "active", options: {}, headers: {},
   release_date: "2026-01-01",
 }
 
 const provider = {
-  id: ProviderID.make("openai"),
-  name: "OpenAI",
-  source: "config",
-  env: ["OPENAI_API_KEY"],
-  options: { apiKey: "test-openai-key" },
-  models: {},
+  id: ProviderID.make("openai"), name: "OpenAI", source: "config", env: ["OPENAI_API_KEY"],
+  options: { apiKey: "test-openai-key" }, models: {},
 } satisfies Provider.Info
 
 const clientLayer = LLMClient.layer.pipe(
@@ -68,10 +57,7 @@ test("fetch headers and SDK completion share one notification per actual request
 })
 
 const context = (over: Partial<Parameters<typeof RequestEvidence.create>[0]> = {}) => ({
-  sessionID: "ses_request_evidence",
-  modelKey: "openai/gpt-5-mini",
-  runtime: "ai-sdk" as const,
-  model,
+  sessionID: "ses_request_evidence", modelKey: "openai/gpt-5-mini", runtime: "ai-sdk" as const, model,
   ...over,
 })
 
@@ -126,8 +112,7 @@ describe("session.request-evidence", () => {
       console.log(Log.file())
     `)
     const child = spawnSync(process.execPath, [script], {
-      cwd: process.cwd(),
-      env: { ...process.env, REDCODE_TEST_HOME: path.join(tmp.path, "home") },
+      cwd: process.cwd(), env: { ...process.env, REDCODE_TEST_HOME: path.join(tmp.path, "home") },
       encoding: "utf8", timeout: 30000, maxBuffer: 1024 * 1024,
     })
     expect(child.error).toBeUndefined()
@@ -180,8 +165,7 @@ describe("session.request-evidence", () => {
       console.log(Log.file())
     `)
     const child = spawnSync(process.execPath, [script], {
-      cwd: process.cwd(),
-      env: { ...process.env, REDCODE_TEST_HOME: path.join(tmp.path, "home") },
+      cwd: process.cwd(), env: { ...process.env, REDCODE_TEST_HOME: path.join(tmp.path, "home") },
       encoding: "utf8", timeout: 30000, maxBuffer: 1024 * 1024,
     })
     expect(child.error).toBeUndefined()
@@ -193,9 +177,7 @@ describe("session.request-evidence", () => {
 
   test("validates file-backed diagnostic caps and resolves bounded defaults", () => {
     expect(ConfigRequestEvidence.resolve()).toEqual({
-      maxBodyBytes: 16 * 1024 * 1024,
-      maxMessages: 4096,
-      maxPendingCompressions: 16,
+      maxBodyBytes: 16 * 1024 * 1024, maxMessages: 4096, maxPendingCompressions: 16,
     })
     const decoded = Schema.decodeUnknownSync(Config.Info)({
       experimental: { requestEvidence: { maxBodyBytes: 1024, maxMessages: 3, maxPendingCompressions: 2 } },
@@ -372,11 +354,7 @@ describe("session.request-evidence", () => {
     const rewritten = captured(observer.capture(chatBody("changed")))
     const unchanged = captured(observer.capture(chatBody("changed")))
 
-    expect(first).toMatchObject({
-      status: "captured",
-      system: { change: "baseline" },
-      history: { change: "baseline" },
-    })
+    expect(first).toMatchObject({ status: "captured", system: { change: "baseline" }, history: { change: "baseline" } })
     expect(appended.history.change).toBe("append")
     expect(rewound.history.change).toBe("rewind")
     expect(rewritten.history.change).toBe("rewrite")
@@ -456,17 +434,14 @@ describe("session.request-evidence", () => {
   test("does not compare oversized or over-limit payloads as stable", () => {
     RequestEvidence.reset()
     const observer = RequestEvidence.create(context(), ConfigRequestEvidence.resolve({
-      maxBodyBytes: 512 * 1024,
-      maxMessages: 2048,
+      maxBodyBytes: 512 * 1024, maxMessages: 2048,
     }))
     expect(captured(observer.capture(chatBody())).status).toBe("captured")
     expect(observer.capture({ messages: [{ role: "user", content: "x".repeat(512 * 1024) }] })).toMatchObject({
-      status: "unsupported",
-      reason: "body-too-large",
+      status: "unsupported", reason: "body-too-large",
     })
     expect(observer.capture({ messages: Array.from({ length: 2049 }, () => ({ role: "user", content: "x" })) })).toMatchObject({
-      status: "unsupported",
-      reason: "message-limit",
+      status: "unsupported", reason: "message-limit",
     })
     expect(captured(observer.capture(chatBody())).history.change).toBe("unchanged")
     RequestEvidence.reset()
@@ -481,8 +456,7 @@ describe("session.request-evidence", () => {
     }))
     expect(responses.status).toBe("captured")
     expect(captured(observer.capture({
-      system: [{ type: "text", text: "private system" }],
-      messages: [{ role: "user", content: "question" }],
+      system: [{ type: "text", text: "private system" }], messages: [{ role: "user", content: "question" }],
     })).system.change).toBe("rewrite")
     expect(captured(observer.capture({
       system_instruction: { parts: [{ text: "private system" }] },
@@ -505,8 +479,7 @@ describe("session.request-evidence", () => {
     const observer = RequestEvidence.create(context())
     const known = observer.event(
       LLMEvent.stepFinish({
-        index: 0,
-        reason: "stop",
+        index: 0, reason: "stop",
         usage: new Usage({ inputTokens: 0, outputTokens: 1, cacheReadInputTokens: 0 }),
       }),
     )
@@ -514,14 +487,10 @@ describe("session.request-evidence", () => {
       LLMEvent.stepFinish({ index: 1, reason: "stop", usage: new Usage({ outputTokens: 1 }) }),
     )
     expect(known).toMatchObject({
-      type: "usage",
-      usageStatus: "reported",
-      cache: { status: "reported", cacheReadInputTokens: 0 },
+      type: "usage", usageStatus: "reported", cache: { status: "reported", cacheReadInputTokens: 0 },
     })
     expect(unknown).toMatchObject({
-      type: "usage",
-      usageStatus: "output-only-estimated",
-      cache: { status: "unknown" },
+      type: "usage", usageStatus: "output-only-estimated", cache: { status: "unknown" },
       rawUsage: { outputTokens: 1 },
     })
     expect(unknown).not.toHaveProperty("rawUsage.inputTokens")
@@ -532,24 +501,18 @@ describe("session.request-evidence", () => {
     RequestEvidence.reset()
     const observer = RequestEvidence.create(context())
     const compression = {
-      version: 1,
-      runId: 7,
-      blockCount: 3,
-      inputTokensEstimated: 100,
-      summaryTokensEstimated: 30,
-      netSavingsEstimated: 70,
+      version: 1, runId: 7, blockCount: 3, inputTokensEstimated: 100,
+      summaryTokensEstimated: 30, netSavingsEstimated: 70,
     }
     const observed = observer.event(
       LLMEvent.toolResult({
-        id: "compress-call",
-        name: "compress",
+        id: "compress-call", name: "compress",
         result: ToolResultValue.make({ metadata: { dcpCompression: compression } }),
       }),
     )
     observer.event(
       LLMEvent.toolResult({
-        id: "compress-call",
-        name: "compress",
+        id: "compress-call", name: "compress",
         result: ToolResultValue.make({ metadata: { dcpCompression: compression } }),
       }),
     )
@@ -564,22 +527,18 @@ describe("session.request-evidence", () => {
     expect(JSON.stringify([observed, usage, nextPrefix])).not.toContain("runId")
     expect(observer.event(
       LLMEvent.toolResult({
-        id: "invalid-net",
-        name: "compress",
+        id: "invalid-net", name: "compress",
         result: ToolResultValue.make({ metadata: { dcpCompression: { ...compression, netSavingsEstimated: -70 } } }),
       }),
     )).toMatchObject({ type: "compression", status: "invalid" })
     expect(observer.event(
       LLMEvent.toolResult({
-        id: "negative-net",
-        name: "compress",
+        id: "negative-net", name: "compress",
         result: ToolResultValue.make({
           metadata: {
             dcpCompression: {
               ...compression,
-              inputTokensEstimated: 30,
-              summaryTokensEstimated: 70,
-              netSavingsEstimated: -40,
+              inputTokensEstimated: 30, summaryTokensEstimated: 70, netSavingsEstimated: -40,
             },
           },
         }),
@@ -591,15 +550,12 @@ describe("session.request-evidence", () => {
     for (let index = 0; index < 20; index++) {
       observer.event(
         LLMEvent.toolResult({
-          id: `bounded-${index}`,
-          name: "compress",
+          id: `bounded-${index}`, name: "compress",
           result: ToolResultValue.make({
             metadata: {
               dcpCompression: {
                 ...compression,
-                runId: index + 1,
-                inputTokensEstimated: index,
-                summaryTokensEstimated: 0,
+                runId: index + 1, inputTokensEstimated: index, summaryTokensEstimated: 0,
                 netSavingsEstimated: index,
               },
             },
@@ -635,10 +591,7 @@ describe("session.request-evidence", () => {
       { preconnect: () => undefined },
     ) satisfies typeof fetch
     const compatible = createOpenAICompatible({
-      name: "request-evidence-test",
-      baseURL: "https://example.test/v1",
-      apiKey: "test-key",
-      fetch: fakeFetch,
+      name: "request-evidence-test", baseURL: "https://example.test/v1", apiKey: "test-key", fetch: fakeFetch,
     })
     const languageModel = wrapLanguageModel({
       model: compatible.chatModel("fixture-model"),
@@ -656,12 +609,7 @@ describe("session.request-evidence", () => {
       model: languageModel,
       messages: [{ role: "system", content: "private wire system" }, { role: "user", content: "hello" }],
       allowSystemInMessages: true,
-      tools: {
-        lookup: tool({
-          description: "lookup",
-          inputSchema: jsonSchema({ type: "object", properties: {} }),
-        }),
-      },
+      tools: { lookup: tool({ description: "lookup", inputSchema: jsonSchema({ type: "object", properties: {} }) }) },
     })
     for await (const _part of result.fullStream) {
       // 261004 Red Consume the provider response to exercise the middleware request seam.
@@ -718,13 +666,9 @@ describe("session.request-evidence", () => {
       inputTokens: { total: 282_000, noCache: 12_000, cacheRead: 270_000, cacheWrite: 0 },
       outputTokens: { total: 900, text: 600, reasoning: 300 },
       raw: {
-        input_tokens: 282_000,
-        output_tokens: 900,
-        total_tokens: 282_900,
+        input_tokens: 282_000, output_tokens: 900, total_tokens: 282_900,
         input_tokens_details: {
-          cached_tokens: 270_000,
-          cache_write_tokens: 0,
-          orchestration_input_tokens: 12,
+          cached_tokens: 270_000, cache_write_tokens: 0, orchestration_input_tokens: 12,
           orchestration_input_cached_tokens: 120_000,
         },
         output_tokens_details: { reasoning_tokens: 300, orchestration_output_tokens: 600 },
@@ -734,11 +678,8 @@ describe("session.request-evidence", () => {
     expect(hit).toMatchObject({
       cachedTokens: "reported",
       fields: {
-        input_tokens: 282_000,
-        output_tokens: 900,
-        total_tokens: 282_900,
-        "input_tokens_details.cached_tokens": 270_000,
-        "input_tokens_details.cache_write_tokens": 0,
+        input_tokens: 282_000, output_tokens: 900, total_tokens: 282_900,
+        "input_tokens_details.cached_tokens": 270_000, "input_tokens_details.cache_write_tokens": 0,
         "input_tokens_details.orchestration_input_tokens": 12,
         "input_tokens_details.orchestration_input_cached_tokens": 120_000,
         "output_tokens_details.reasoning_tokens": 300,
@@ -751,15 +692,12 @@ describe("session.request-evidence", () => {
       inputTokens: { total: 2609, noCache: 2609, cacheRead: 0, cacheWrite: undefined },
       outputTokens: { total: 10, text: 10, reasoning: 0 },
       raw: {
-        prompt_tokens: 2609,
-        completion_tokens: 10,
+        prompt_tokens: 2609, completion_tokens: 10,
         prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 2560 },
       },
     })
     expect(chatWrite?.fields).toMatchObject({
-      prompt_tokens: 2609,
-      completion_tokens: 10,
-      "prompt_tokens_details.cached_tokens": 0,
+      prompt_tokens: 2609, completion_tokens: 10, "prompt_tokens_details.cached_tokens": 0,
       "prompt_tokens_details.cache_write_tokens": 2560,
     })
 
@@ -851,8 +789,7 @@ describe("session.request-evidence", () => {
     // codex#62109 第三轮：总输入 4,446、命中 2,944；顶层指令 1,222、命中 0。
     const partial = await consume({
       raw: {
-        input_tokens: 4_446,
-        input_tokens_details: { cached_tokens: 2_944, cache_write_tokens: 0 },
+        input_tokens: 4_446, input_tokens_details: { cached_tokens: 2_944, cache_write_tokens: 0 },
         attribution: {
           request_fields: {
             instructions: { input_tokens: 1_222, cached_tokens: 0, cache_write_tokens: 0, output_tokens: 0 },
@@ -861,8 +798,7 @@ describe("session.request-evidence", () => {
       },
     })
     expect(partial).toMatchObject({
-      cachedTokens: "reported",
-      uncachedInputTokens: 1_502,
+      cachedTokens: "reported", uncachedInputTokens: 1_502,
       instructions: { inputTokens: 1_222, cachedTokens: 0, cacheWriteTokens: 0, missTokens: 1_222 },
       unattributedInputTokens: 280,
     })
@@ -870,15 +806,12 @@ describe("session.request-evidence", () => {
     // 同一 issue 的对照：指令 4,500 中命中 4,472，只剩 28 未命中——指令并非普遍不可缓存。
     const mostlyCached = await consume({
       raw: {
-        input_tokens: 4_510,
-        input_tokens_details: { cached_tokens: 4_480 },
+        input_tokens: 4_510, input_tokens_details: { cached_tokens: 4_480 },
         attribution: { request_fields: { instructions: { input_tokens: 4_500, cached_tokens: 4_472 } } },
       },
     })
     expect(mostlyCached).toMatchObject({
-      uncachedInputTokens: 30,
-      instructions: { missTokens: 28 },
-      unattributedInputTokens: 2,
+      uncachedInputTokens: 30, instructions: { missTokens: 28 }, unattributedInputTokens: 2,
     })
 
     // 没有归因时保持「未知」：不产出 0，也不产生未归因。
@@ -892,15 +825,12 @@ describe("session.request-evidence", () => {
     // native 路径：原始 usage 在 Usage.providerMetadata.openai。
     const native = observer.event(
       LLMEvent.stepFinish({
-        index: 0,
-        reason: "tool-calls",
+        index: 0, reason: "tool-calls",
         usage: new Usage({
-          inputTokens: 4_446,
-          cacheReadInputTokens: 2_944,
+          inputTokens: 4_446, cacheReadInputTokens: 2_944,
           providerMetadata: {
             openai: {
-              input_tokens: 4_446,
-              input_tokens_details: { cached_tokens: 2_944 },
+              input_tokens: 4_446, input_tokens_details: { cached_tokens: 2_944 },
               attribution: { request_fields: { instructions: { input_tokens: 1_222, cached_tokens: 0 } } },
             },
           },
@@ -908,9 +838,7 @@ describe("session.request-evidence", () => {
       }),
     )
     expect(native).toMatchObject({
-      type: "usage",
-      uncachedInputTokens: 1_502,
-      instructions: { inputTokens: 1_222, missTokens: 1_222 },
+      type: "usage", uncachedInputTokens: 1_502, instructions: { inputTokens: 1_222, missTokens: 1_222 },
       unattributedInputTokens: 280,
     })
     RequestEvidence.reset()
@@ -937,9 +865,7 @@ describe("session.request-evidence", () => {
         cancelled = true
       },
     })
-    const result = await middleware.wrapStream({
-      doStream: async () => ({ request: { body: "{}" }, stream: source }),
-    })
+    const result = await middleware.wrapStream({ doStream: async () => ({ request: { body: "{}" }, stream: source }) })
     const reader = (result as { stream: ReadableStream<{ type: string }> }).stream.getReader()
     const first = await reader.read()
     expect(first.done).toBe(false)
@@ -975,11 +901,8 @@ describe("session.request-evidence", () => {
                   type: "cache_miss", reason: "tools_changed", cache_missed_tokens: 0, comparison_reusable_tokens: 2048,
                 },
                 usage: {
-                  input_tokens: 282_000,
-                  output_tokens: 900,
-                  total_tokens: 282_900,
-                  input_tokens_details: { cached_tokens: 0 },
-                  output_tokens_details: { reasoning_tokens: 300 },
+                  input_tokens: 282_000, output_tokens: 900, total_tokens: 282_900,
+                  input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 300 },
                 },
               },
             })}`,
@@ -1000,10 +923,7 @@ describe("session.request-evidence", () => {
         }),
       ],
     })
-    const result = streamText({
-      model: languageModel,
-      messages: [{ role: "user", content: "hello" }],
-    })
+    const result = streamText({ model: languageModel, messages: [{ role: "user", content: "hello" }] })
     const deltas: string[] = []
     for await (const part of result.fullStream) {
       if (part.type === "text-delta") deltas.push(part.text)
@@ -1016,11 +936,8 @@ describe("session.request-evidence", () => {
       cachedTokens: "reported-zero",
       cacheComparison: { type: "cache_miss", reason: "tools_changed", missedTokens: 0, reusableTokens: 2048 },
       fields: {
-        input_tokens: 282_000,
-        output_tokens: 900,
-        total_tokens: 282_900,
-        "input_tokens_details.cached_tokens": 0,
-        "output_tokens_details.reasoning_tokens": 300,
+        input_tokens: 282_000, output_tokens: 900, total_tokens: 282_900,
+        "input_tokens_details.cached_tokens": 0, "output_tokens_details.reasoning_tokens": 300,
       },
     })
     RequestEvidence.reset()
@@ -1031,31 +948,22 @@ describe("session.request-evidence", () => {
     const observer = RequestEvidence.create(context())
     const endpoint = "https://chatgpt.com/backend-api/codex/responses"
     const headers = new Headers({
-      authorization: "Bearer super-secret-token",
-      cookie: "session=super-secret-cookie",
-      "ChatGPT-Account-Id": "private-account-id",
-      "session-id": "ses_route_fingerprint",
-      "thread-id": "thr_route_fingerprint",
-      "x-redcode-turn": "msg_turn_fingerprint",
+      authorization: "Bearer super-secret-token", cookie: "session=super-secret-cookie",
+      "ChatGPT-Account-Id": "private-account-id", "session-id": "ses_route_fingerprint",
+      "thread-id": "thr_route_fingerprint", "x-redcode-turn": "msg_turn_fingerprint",
       "x-codex-turn-state": "request-turn-state-token",
       "x-codex-routing-hint": "model=private-route-model;tier=priority",
     })
     const observed = await RequestEvidence.withRequest(observer, () =>
       RequestEvidence.observeTransport({
-        accountID: "private-route-account",
-        endpoint,
-        headers,
-        turnState: "response-turn-state-token",
+        accountID: "private-route-account", endpoint, headers, turnState: "response-turn-state-token",
         quota5h: { deltaPp: 7.25, intervalMs: 22000 },
       }),
     )
     expect(observed?.quota5h).toEqual({ deltaPp: 7.25, intervalMs: 22000 })
     expect(observed?.headerHashes).toEqual({
-      "session-id": expect.any(String),
-      "thread-id": expect.any(String),
-      "x-redcode-turn": expect.any(String),
-      "x-codex-turn-state": expect.any(String),
-      "x-codex-routing-hint": expect.any(String),
+      "session-id": expect.any(String), "thread-id": expect.any(String), "x-redcode-turn": expect.any(String),
+      "x-codex-turn-state": expect.any(String), "x-codex-routing-hint": expect.any(String),
     })
     expect(Object.keys(observed?.headerHashes ?? {})).toHaveLength(5)
     expect(new Set(Object.values(observed?.headerHashes ?? {})).size).toBe(5)
@@ -1107,8 +1015,7 @@ describe("session.request-evidence", () => {
       async (_input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1]) => {
         wireBody = init?.body
         transport = RequestEvidence.observeTransport({
-          accountID: "private-native-account",
-          endpoint: "https://example.test/final-native-route",
+          accountID: "private-native-account", endpoint: "https://example.test/final-native-route",
           body: init?.body,
         })
         return new Response(
@@ -1128,13 +1035,9 @@ describe("session.request-evidence", () => {
       model,
       provider: { ...provider, options: { apiKey: OAUTH_DUMMY_KEY, fetch: customFetch } },
       auth: { type: "oauth", refresh: "refresh", access: "access", expires: Date.now() + 60_000 },
-      llmClient,
-      messages: [{ role: "user", content: "hello" }],
-      tools: {},
-      providerOptions: { instructions: "private native system" },
-      headers: {},
-      abort: new AbortController().signal,
-      requestEvidence: observer,
+      llmClient, messages: [{ role: "user", content: "hello" }], tools: {},
+      providerOptions: { instructions: "private native system" }, headers: {},
+      abort: new AbortController().signal, requestEvidence: observer,
       observeRequest(body) {
         observedBody = body
         captured.push(observer.capture(body))
@@ -1146,9 +1049,7 @@ describe("session.request-evidence", () => {
 
     expect(typeof wireBody).toBe("object")
     expect(typeof observedBody).toBe("string")
-    expect(JSON.parse(observedBody as string)).toMatchObject({
-      instructions: "private native system",
-    })
+    expect(JSON.parse(observedBody as string)).toMatchObject({ instructions: "private native system" })
     expect(JSON.stringify(captured[0])).not.toContain("private native system")
     const transportID = transport?.requestID
     if (!transportID) throw new Error("Native transport was not observed")

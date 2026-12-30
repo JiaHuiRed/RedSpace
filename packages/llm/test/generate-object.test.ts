@@ -28,14 +28,9 @@ const decodeBody = (text: string): OpenAIChatBody => decodeJson(text) as OpenAIC
 
 describe("Tool.make (dynamic JSON Schema)", () => {
   test("forwards JSON Schema and description through toDefinitions", () => {
-    const jsonSchema = {
-      type: "object" as const,
-      properties: { city: { type: "string" } },
-      required: ["city"],
-    }
+    const jsonSchema = { type: "object" as const, properties: { city: { type: "string" } }, required: ["city"] }
     const lookup = Tool.make({
-      description: "Look up something",
-      jsonSchema,
+      description: "Look up something", jsonSchema,
       execute: () => Effect.succeed({ ok: true }),
     })
     const [definition] = toDefinitions({ lookup })
@@ -47,8 +42,7 @@ describe("Tool.make (dynamic JSON Schema)", () => {
   test("execute receives the raw input untouched", async () => {
     const seen: unknown[] = []
     const tool = Tool.make({
-      description: "echo",
-      jsonSchema: { type: "object" },
+      description: "echo", jsonSchema: { type: "object" },
       execute: (params) =>
         Effect.sync(() => {
           seen.push(params)
@@ -78,8 +72,7 @@ describe("LLM.generateObject", () => {
     )
 
     const response = yield* LLM.generateObject({
-      model,
-      prompt: "Return a structured weather report.",
+      model, prompt: "Return a structured weather report.",
       schema: Schema.Struct({ city: Schema.String, temp: Schema.Number }),
     }).pipe(Effect.provide(layer))
 
@@ -89,10 +82,7 @@ describe("LLM.generateObject", () => {
     expect(bodies[0].tool_choice).toEqual({ type: "function", function: { name: "generate_object" } })
     const tool = bodies[0].tools?.[0]
     expect(bodies[0].tools).toHaveLength(1)
-    expect(tool).toMatchObject({
-      type: "function",
-      function: { name: "generate_object" },
-    })
+    expect(tool).toMatchObject({ type: "function", function: { name: "generate_object" } })
     const params = tool?.function.parameters as {
       readonly type?: unknown
       readonly required?: unknown
@@ -117,19 +107,16 @@ describe("LLM.generateObject", () => {
     )
 
     const response = yield* LLM.generateObject({
-      model,
-      prompt: "Extract the user.",
+      model, prompt: "Extract the user.",
       jsonSchema: {
-        type: "object",
-        properties: { name: { type: "string" }, age: { type: "number" } },
+        type: "object", properties: { name: { type: "string" }, age: { type: "number" } },
         required: ["name", "age"],
       },
     }).pipe(Effect.provide(layer))
 
     expect(response.object).toEqual({ name: "Ada", age: 30 })
     expect(bodies[0].tools?.[0]?.function.parameters).toEqual({
-      type: "object",
-      properties: { name: { type: "string" }, age: { type: "number" } },
+      type: "object", properties: { name: { type: "string" }, age: { type: "number" } },
       required: ["name", "age"],
     })
   })
@@ -144,9 +131,7 @@ describe("LLM.generateObject", () => {
     )
 
     const exit = yield* LLM.generateObject({
-      model,
-      prompt: "Return a structured value.",
-      schema: Schema.Struct({ value: Schema.Number }),
+      model, prompt: "Return a structured value.", schema: Schema.Struct({ value: Schema.Number }),
     }).pipe(Effect.provide(layer), Effect.exit)
 
     expect(exit._tag).toBe("Failure")
@@ -156,19 +141,14 @@ describe("LLM.generateObject", () => {
     const layer = dynamicResponse((input) =>
       Effect.sync(() =>
         input.respond(
-          sseEvents(
-            toolCallChunk("call_1", "generate_object", '{"value":"not-a-number"}'),
-            finishChunk("tool_calls"),
-          ),
+          sseEvents(toolCallChunk("call_1", "generate_object", '{"value":"not-a-number"}'), finishChunk("tool_calls")),
           { headers: { "content-type": "text/event-stream" } },
         ),
       ),
     )
 
     const exit = yield* LLM.generateObject({
-      model,
-      prompt: "Return a structured value.",
-      schema: Schema.Struct({ value: Schema.Number }),
+      model, prompt: "Return a structured value.", schema: Schema.Struct({ value: Schema.Number }),
     }).pipe(Effect.provide(layer), Effect.exit)
 
     expect(exit._tag).toBe("Failure")

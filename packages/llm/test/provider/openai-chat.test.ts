@@ -20,10 +20,7 @@ const model = OpenAIChat.route
   .model({ id: "gpt-4o-mini" })
 
 const request = LLM.request({
-  id: "req_1",
-  model,
-  system: "You are concise.",
-  prompt: "Say hello.",
+  id: "req_1", model, system: "You are concise.", prompt: "Say hello.",
   generation: { maxTokens: 20, temperature: 0 },
 })
 
@@ -41,10 +38,7 @@ describe("OpenAI Chat route", () => {
         { role: "system", content: "You are concise." },
         { role: "user", content: "Say hello." },
       ],
-      stream: true,
-      stream_options: { include_usage: true },
-      max_tokens: 20,
-      temperature: 0,
+      stream: true, stream_options: { include_usage: true }, max_tokens: 20, temperature: 0,
     })
   })
 
@@ -52,8 +46,7 @@ describe("OpenAI Chat route", () => {
     const prepared = yield* LLMClient.prepare<OpenAIChat.OpenAIChatBody>(
       LLM.request({
         model: OpenAI.configure({ baseURL: "https://api.openai.test/v1/", apiKey: "test" }).chat("gpt-4o-mini"),
-        prompt: "think",
-        providerOptions: { openai: { reasoningEffort: "low" } },
+        prompt: "think", providerOptions: { openai: { reasoningEffort: "low" } },
       }),
     )
 
@@ -71,8 +64,7 @@ describe("OpenAI Chat route", () => {
         messages: [
           Message.user("Why?"),
           Message.make({
-            role: "assistant",
-            content: "Because.",
+            role: "assistant", content: "Because.",
             native: { openaiCompatible: { reasoning_content: "weighing options" } },
           }),
           Message.user("Go on."),
@@ -96,8 +88,7 @@ describe("OpenAI Chat route", () => {
         model,
         messages: [
           Message.make({
-            role: "assistant",
-            content: "Because.",
+            role: "assistant", content: "Because.",
             native: { providerOptions: { openaiCompatible: { reasoning_content: "weighing options" } } },
           }),
         ],
@@ -131,8 +122,7 @@ describe("OpenAI Chat route", () => {
     LLMClient.generate(
       LLM.updateRequest(request, {
         model: Azure.configure({
-          baseURL: "https://redcode-test.openai.azure.com/openai/v1/",
-          apiKey: "azure-key",
+          baseURL: "https://redcode-test.openai.azure.com/openai/v1/", apiKey: "azure-key",
           headers: { authorization: "Bearer stale" },
         }).chat("gpt-4o-mini"),
       }),
@@ -161,8 +151,7 @@ describe("OpenAI Chat route", () => {
           .model({ id: model.id }),
         http: {
           body: { metadata: { source: "test" } },
-          headers: { authorization: "Bearer request", "x-custom": "yes" },
-          query: { debug: "1" },
+          headers: { authorization: "Bearer request", "x-custom": "yes" }, query: { debug: "1" },
         },
       }),
     ).pipe(
@@ -174,9 +163,7 @@ describe("OpenAI Chat route", () => {
             expect(web.headers.get("authorization")).toBe("Bearer fresh-key")
             expect(web.headers.get("x-custom")).toBe("yes")
             expect(decodeJson(input.text)).toMatchObject({
-              stream: true,
-              stream_options: { include_usage: true },
-              metadata: { source: "test" },
+              stream: true, stream_options: { include_usage: true }, metadata: { source: "test" },
             })
             return input.respond(sseEvents(deltaChunk({}, "stop")), {
               headers: { "content-type": "text/event-stream" },
@@ -190,8 +177,7 @@ describe("OpenAI Chat route", () => {
   it.effect("prepares assistant tool-call and tool-result messages", function* () {
     const prepared = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_tool_result",
-        model,
+        id: "req_tool_result", model,
         messages: [
           Message.user("What is the weather?"),
           Message.assistant([ToolCallPart.make({ id: "call_1", name: "lookup", input: { query: "weather" } })]),
@@ -205,28 +191,24 @@ describe("OpenAI Chat route", () => {
       messages: [
         { role: "user", content: "What is the weather?" },
         {
-          role: "assistant",
-          content: null,
+          role: "assistant", content: null,
           tool_calls: [
             {
-              id: "call_1",
-              type: "function",
+              id: "call_1", type: "function",
               function: { name: "lookup", arguments: encodeJson({ query: "weather" }) },
             },
           ],
         },
         { role: "tool", tool_call_id: "call_1", content: encodeJson({ forecast: "sunny" }) },
       ],
-      stream: true,
-      stream_options: { include_usage: true },
+      stream: true, stream_options: { include_usage: true },
     })
   })
 
   it.effect("rejects unsupported user media content", function* () {
     const error = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_media",
-        model,
+        id: "req_media", model,
         messages: [Message.user({ type: "media", mediaType: "image/png", data: "AAECAw==" })],
       }),
     ).pipe(Effect.flip)
@@ -236,11 +218,7 @@ describe("OpenAI Chat route", () => {
 
   it.effect("rejects unsupported assistant reasoning content", function* () {
     const error = yield* LLMClient.prepare(
-      LLM.request({
-        id: "req_reasoning",
-        model,
-        messages: [Message.assistant({ type: "reasoning", text: "hidden" })],
-      }),
+      LLM.request({ id: "req_reasoning", model, messages: [Message.assistant({ type: "reasoning", text: "hidden" })] }),
     ).pipe(Effect.flip)
 
     expect(error.message).toContain("OpenAI Chat assistant messages only support text and tool-call content for now")
@@ -252,27 +230,17 @@ describe("OpenAI Chat route", () => {
       deltaChunk({ content: "!" }),
       deltaChunk({}, "stop"),
       usageChunk({
-        prompt_tokens: 5,
-        completion_tokens: 2,
-        total_tokens: 7,
-        prompt_tokens_details: { cached_tokens: 1 },
+        prompt_tokens: 5, completion_tokens: 2, total_tokens: 7, prompt_tokens_details: { cached_tokens: 1 },
         completion_tokens_details: { reasoning_tokens: 0 },
       }),
     )
     const response = yield* LLMClient.generate(request).pipe(Effect.provide(fixedResponse(body)))
     const usage = new Usage({
-      inputTokens: 5,
-      outputTokens: 2,
-      nonCachedInputTokens: 4,
-      cacheReadInputTokens: 1,
-      reasoningTokens: 0,
-      totalTokens: 7,
+      inputTokens: 5, outputTokens: 2, nonCachedInputTokens: 4, cacheReadInputTokens: 1,
+      reasoningTokens: 0, totalTokens: 7,
       providerMetadata: {
         openai: {
-          prompt_tokens: 5,
-          completion_tokens: 2,
-          total_tokens: 7,
-          prompt_tokens_details: { cached_tokens: 1 },
+          prompt_tokens: 5, completion_tokens: 2, total_tokens: 7, prompt_tokens_details: { cached_tokens: 1 },
           completion_tokens_details: { reasoning_tokens: 0 },
         },
       },
@@ -286,11 +254,7 @@ describe("OpenAI Chat route", () => {
       { type: "text-delta", id: "text-0", text: "!" },
       { type: "text-end", id: "text-0" },
       { type: "step-finish", index: 0, reason: "stop", usage, providerMetadata: undefined },
-      {
-        type: "finish",
-        reason: "stop",
-        usage,
-      },
+      { type: "finish", reason: "stop", usage },
     ])
   })
 
@@ -299,9 +263,7 @@ describe("OpenAI Chat route", () => {
       deltaChunk({ role: "assistant", content: "ok" }),
       deltaChunk({}, "stop"),
       usageChunk({
-        prompt_tokens: 2609,
-        completion_tokens: 7,
-        total_tokens: 2616,
+        prompt_tokens: 2609, completion_tokens: 7, total_tokens: 2616,
         prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 2560 },
       }),
     )
@@ -342,12 +304,8 @@ describe("OpenAI Chat route", () => {
         role: "assistant",
         tool_calls: [{ index: 0, id: "call_1", function: { name: "lookup", arguments: '{"query"' } }],
       }),
-      deltaChunk({
-        tool_calls: [{ index: 0, id: "", function: { name: "", arguments: ':"weather"' } }],
-      }),
-      deltaChunk({
-        tool_calls: [{ index: 0, id: null, function: { name: null, arguments: "}" } }],
-      }),
+      deltaChunk({ tool_calls: [{ index: 0, id: "", function: { name: "", arguments: ':"weather"' } }] }),
+      deltaChunk({ tool_calls: [{ index: 0, id: null, function: { name: null, arguments: "}" } }] }),
       deltaChunk({}, "tool_calls"),
     )
     const response = yield* LLMClient.generate(
@@ -364,12 +322,8 @@ describe("OpenAI Chat route", () => {
       { type: "tool-input-delta", id: "call_1", name: "lookup", text: "}" },
       { type: "tool-input-end", id: "call_1", name: "lookup", providerMetadata: undefined },
       {
-        type: "tool-call",
-        id: "call_1",
-        name: "lookup",
-        input: { query: "weather" },
-        providerExecuted: undefined,
-        providerMetadata: undefined,
+        type: "tool-call", id: "call_1", name: "lookup", input: { query: "weather" },
+        providerExecuted: undefined, providerMetadata: undefined,
       },
       { type: "step-finish", index: 0, reason: "tool-calls", usage: undefined, providerMetadata: undefined },
       { type: "finish", reason: "tool-calls", usage: undefined },
@@ -407,9 +361,7 @@ describe("OpenAI Chat route", () => {
   })
 
   it.effect("surfaces transport errors that occur mid-stream", function* () {
-    const layer = truncatedStream([
-      `data: ${JSON.stringify(deltaChunk({ role: "assistant", content: "Hello" }))}\n\n`,
-    ])
+    const layer = truncatedStream([`data: ${JSON.stringify(deltaChunk({ role: "assistant", content: "Hello" }))}\n\n`])
     const error = yield* LLMClient.generate(request).pipe(Effect.provide(layer), Effect.flip)
 
     expect(error.message).toContain("Failed to read openai/openai-chat stream")
@@ -419,8 +371,7 @@ describe("OpenAI Chat route", () => {
     const error = yield* LLMClient.generate(request).pipe(
       Effect.provide(
         fixedResponse('{"error":{"message":"Bad request","type":"invalid_request_error"}}', {
-          status: 400,
-          headers: { "content-type": "application/json" },
+          status: 400, headers: { "content-type": "application/json" },
         }),
       ),
       Effect.flip,

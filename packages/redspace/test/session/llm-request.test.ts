@@ -24,23 +24,15 @@ import type { Plugin } from "@/plugin"
 
 function testModel(apiId: string): Provider.Model {
   return {
-    id: apiId,
-    providerID: "openai",
-    name: apiId,
+    id: apiId, providerID: "openai", name: apiId,
     api: { id: apiId, npm: "@ai-sdk/openai", url: "https://chatgpt.com/backend-api/codex" },
     capabilities: {
-      temperature: true,
-      reasoning: true,
-      attachment: true,
-      toolcall: true,
+      temperature: true, reasoning: true, attachment: true, toolcall: true,
       input: { text: true, image: true, audio: false, video: false },
       output: { text: true, image: false, audio: false, video: false },
     },
-    cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-    limit: { context: 400_000, output: 128_000 },
-    options: {},
-    headers: {},
-    variants: {},
+    cost: { input: 0, output: 0, cache: { read: 0, write: 0 } }, limit: { context: 400_000, output: 128_000 },
+    options: {}, headers: {}, variants: {},
   } as unknown as Provider.Model
 }
 
@@ -60,27 +52,18 @@ function input(options: {
 }) {
   const model = testModel(options.apiId ?? "gpt-6.2-sol")
   const agent = {
-    name: "test",
-    mode: "primary",
-    options: {},
+    name: "test", mode: "primary", options: {},
     permission: [{ permission: "*", pattern: "*", action: "allow" }],
   } satisfies Agent.Info
   return {
     user: {
-      id: MessageID.make("msg_instructions_developer"),
-      sessionID,
-      role: "user",
-      time: { created: Date.now() },
+      id: MessageID.make("msg_instructions_developer"), sessionID, role: "user", time: { created: Date.now() },
       agent: agent.name,
       model: { providerID: ProviderID.make("openai"), modelID: ModelID.make(model.id) },
     } satisfies MessageV2.User,
-    sessionID,
-    model,
-    agent,
-    permission: [],
+    sessionID, model, agent, permission: [],
     system: ["BASE INSTRUCTIONS", "EXTRA INSTRUCTIONS"],
-    messages: options.messages ?? [{ role: "user", content: "Hello" }],
-    tools: {},
+    messages: options.messages ?? [{ role: "user", content: "Hello" }], tools: {},
     provider: { id: "openai", options: {} } as unknown as Provider.Info,
     auth: { type: options.authType ?? "oauth" } as unknown as Auth.Info,
     plugin: options.plugin ?? passthroughPlugin,
@@ -192,10 +175,7 @@ describe("session.llm.request developer instructions", () => {
     ["alias", "gpt-6.3x", false],
   ] as const)("display %s, wire %s: developer=%s", async (display, apiId, enabled) => {
     const value = input({ flag: true, apiId: display })
-    const prepared = await run({
-      ...value,
-      model: { ...value.model, api: { ...value.model.api, id: apiId } },
-    })
+    const prepared = await run({ ...value, model: { ...value.model, api: { ...value.model.api, id: apiId } } })
 
     expect(prepared.params.options.systemMessageMode === "developer").toBe(enabled)
     expect(prepared.params.options.instructions === undefined).toBe(enabled)
@@ -207,8 +187,7 @@ describe("session.llm.request developer instructions", () => {
 async function wireBody(prepared: Awaited<ReturnType<typeof run>>, apiId = "gpt-6.2-sol") {
   const bodies: Record<string, any>[] = []
   const model = createOpenAI({
-    apiKey: "test-key",
-    baseURL: "https://example.invalid/v1",
+    apiKey: "test-key", baseURL: "https://example.invalid/v1",
     fetch: (async (_input: URL | RequestInfo, init?: RequestInit) => {
       const body = init?.body
       bodies.push(JSON.parse(typeof body === "string" ? body : new TextDecoder().decode(body as Uint8Array)))
@@ -217,11 +196,9 @@ async function wireBody(prepared: Awaited<ReturnType<typeof run>>, apiId = "gpt-
   }).responses(apiId)
 
   await generateText({
-    model,
-    messages: prepared.messages,
+    model, messages: prepared.messages,
     providerOptions: ProviderTransform.providerOptions(testModel(apiId), prepared.params.options),
-    allowSystemInMessages: true,
-    maxRetries: 0,
+    allowSystemInMessages: true, maxRetries: 0,
   }).catch(() => undefined)
 
   expect(bodies).toHaveLength(1)
@@ -388,8 +365,7 @@ describe("session.llm.request developer instructions wire shape", () => {
     const legacy = await wireBody(await run(input({ apiId, flag: false })), apiId)
     const first = await wireBody(await run(input({ apiId, flag: true })), apiId)
     const next = await wireBody(await run(input({
-      apiId,
-      flag: true,
+      apiId, flag: true,
       messages: [
         { role: "user", content: "Hello" },
         { role: "assistant", content: "Hello again" },

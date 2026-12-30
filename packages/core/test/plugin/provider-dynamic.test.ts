@@ -50,8 +50,7 @@ describe("DynamicProviderPlugin", () => {
       const result = yield* plugin.trigger(
         "aisdk.sdk",
         {
-          model: model("custom", "test-model"),
-          package: fixtureProvider,
+          model: model("custom", "test-model"), package: fixtureProvider,
           options: { name: "custom", marker: "dynamic" },
         },
         {},
@@ -69,8 +68,7 @@ describe("DynamicProviderPlugin", () => {
       const result = yield* plugin.trigger(
         "aisdk.sdk",
         {
-          model: model("custom", "test-model"),
-          package: fixtureProvider,
+          model: model("custom", "test-model"), package: fixtureProvider,
           options: { name: "custom", marker: "dynamic" },
         },
         { sdk },
@@ -86,8 +84,7 @@ describe("DynamicProviderPlugin", () => {
       const result = yield* plugin.trigger(
         "aisdk.sdk",
         {
-          model: model("custom-provider", "test-model"),
-          package: fixtureProvider,
+          model: model("custom-provider", "test-model"), package: fixtureProvider,
           options: { name: "custom-provider", marker: "dynamic" },
         },
         {},
@@ -103,8 +100,7 @@ describe("DynamicProviderPlugin", () => {
       const result = yield* plugin.trigger(
         "aisdk.sdk",
         {
-          model: model("npm-provider", "test-model"),
-          package: "fixture-provider",
+          model: model("npm-provider", "test-model"), package: "fixture-provider",
           options: { name: "npm-provider", marker: "npm" },
         },
         {},
@@ -155,8 +151,7 @@ describe("DynamicProviderPlugin", () => {
     yield* plugin.add(dynamicPlugin())
     const language = yield* aisdk.language(
       model("custom", "alias", {
-        apiID: ModelV2.ID.make("test-model-api"),
-        endpoint: { type: "aisdk", package: fixtureProvider },
+        apiID: ModelV2.ID.make("test-model-api"), endpoint: { type: "aisdk", package: fixtureProvider },
       }),
     )
     expect(language).toMatchObject({ modelID: "test-model-api", options: { name: "custom" } })

@@ -36,16 +36,9 @@ const observationID = crypto.randomUUID()
 const input = { observationID, text, purpose: `Enter ${text}` }
 const visible = { observationID, textLength: text.length }
 const record: ComputerRecord = {
-  version: 1,
-  mode: "redmind",
-  action: "type",
-  beforeID: observationID,
-  outcome: "verified",
-  approval: "approved",
-  textLength: text.length,
-  elapsedMs: 30,
-  samples: 2,
-  bytes: 100,
+  version: 1, mode: "redmind", action: "type", beforeID: observationID,
+  outcome: "verified", approval: "approved", textLength: text.length, elapsedMs: 30,
+  samples: 2, bytes: 100,
 }
 
 test("malformed typing JSON never appears in a repair diagnostic", async () => {
@@ -55,10 +48,7 @@ test("malformed typing JSON never appears in a repair diagnostic", async () => {
   LLMAISDK.noteUnparsedToolCall(state, id, "computer_type", reason)
   const events = await Effect.runPromise(
     LLMAISDK.toLLMEvents(state, {
-      type: "tool-error",
-      toolName: LLMAISDK.INVALID_TOOL_CALL,
-      toolCallId: id,
-      input: {},
+      type: "tool-error", toolName: LLMAISDK.INVALID_TOOL_CALL, toolCallId: id, input: {},
       error: new Error(reason),
     }),
   )
@@ -69,13 +59,8 @@ test("malformed typing JSON never appears in a repair diagnostic", async () => {
 
 test("pending previews and legacy typing state are masked without changing unrelated tools", () => {
   const part: MessageV2.ToolPart = {
-    id: PartID.ascending(),
-    messageID: MessageID.ascending(),
-    sessionID: SessionID.descending(),
-    type: "tool",
-    tool: "Computer_Type",
-    callID: "call-private",
-    metadata: { provider: { args: input } },
+    id: PartID.ascending(), messageID: MessageID.ascending(), sessionID: SessionID.descending(), type: "tool",
+    tool: "Computer_Type", callID: "call-private", metadata: { provider: { args: input } },
     state: { status: "pending", input: { ...input, observationID: text }, raw: JSON.stringify(input) },
   }
   const pending = MessageV2.toStoredPart(part)
@@ -86,10 +71,7 @@ test("pending previews and legacy typing state are masked without changing unrel
     ...part,
     tool: "computer_type",
     state: {
-      status: "completed",
-      input,
-      title: text,
-      metadata: { repeatReminder: text },
+      status: "completed", input, title: text, metadata: { repeatReminder: text },
       time: { start: 1, end: 2 },
       output: `Observed.\n\n[System notice] Repeated tool call detected:\n- arguments: ${JSON.stringify(input)}`,
     },
@@ -105,14 +87,10 @@ test("pending previews and legacy typing state are masked without changing unrel
 const config = (url: string): Partial<Config.Info> => ({
   provider: {
     test: {
-      npm: "@ai-sdk/openai-compatible",
-      options: { apiKey: "test-key", baseURL: url },
+      npm: "@ai-sdk/openai-compatible", options: { apiKey: "test-key", baseURL: url },
       models: {
         vision: {
-          id: "vision",
-          name: "Vision",
-          attachment: true,
-          tool_call: true,
+          id: "vision", name: "Vision", attachment: true, tool_call: true,
           modalities: { input: ["text", "image"], output: ["text"] },
           limit: { context: 100000, output: 10000 },
         },
@@ -159,8 +137,7 @@ it.live("typing keeps audit length local and does not replay it as an argument",
         yield* llm.tool("computer_type", { ...input, text: [text] })
         yield* llm.text("Done.")
         yield* prompt.prompt({
-          agent: "build",
-          sessionID: chat.id,
+          agent: "build", sessionID: chat.id,
           model: { providerID: ProviderID.make("test"), modelID: ModelID.make("vision") },
           parts: [{ type: "text", text: "Edit the test window." }],
         })
@@ -173,8 +150,7 @@ it.live("typing keeps audit length local and does not replay it as an argument",
         expect(tools.map((part) => part.state.status)).toEqual(["completed", "error", "error"])
         expect(tools[0]?.state).toMatchObject({ input: visible, metadata: { computer: record } })
         expect(tools[1]?.state).toMatchObject({
-          input: visible,
-          error: expect.stringContaining("Do not repeat"),
+          input: visible, error: expect.stringContaining("Do not repeat"),
           metadata: { computer: { outcome: "cancelled" }, failureGuard: { count: 1 } },
         })
         const saved = Database.use((db) => [
@@ -195,10 +171,7 @@ it.live("typing keeps audit length local and does not replay it as an argument",
           ...original,
           metadata: { provider: { input } },
           state: {
-            status: "error",
-            input,
-            error: `Invalid arguments ${text}`,
-            time: { start: 1, end: 2 },
+            status: "error", input, error: `Invalid arguments ${text}`, time: { start: 1, end: 2 },
             metadata: { interrupted: true, output: text },
           },
         }
@@ -236,14 +209,12 @@ it.live("changing observation IDs cannot prolong invalid typing or repeated expi
           for (let step = 0; step < 3; step++) {
             yield* llm.tool("computer_observe", {})
             yield* llm.tool("computer_type", {
-              observationID: crypto.randomUUID(),
-              purpose: "draft",
+              observationID: crypto.randomUUID(), purpose: "draft",
               ...(invalid ? { textLength: step } : { text }),
             })
           }
           const stopped = yield* prompt.prompt({
-            agent: "build",
-            sessionID: chat.id,
+            agent: "build", sessionID: chat.id,
             model: { providerID: ProviderID.make("test"), modelID: ModelID.make("vision") },
             parts: [{ type: "text", text: "Edit the test window." }],
           })
@@ -264,8 +235,7 @@ it.live("a fresh observation can recover rejected input, not replay an uncertain
         const chat = yield* sessions.create({ title: "Typing guard" })
         const send = () =>
           prompt.prompt({
-            agent: "build",
-            sessionID: chat.id,
+            agent: "build", sessionID: chat.id,
             model: { providerID: ProviderID.make("test"), modelID: ModelID.make("vision") },
             parts: [{ type: "text", text: "Edit the test window." }],
           })

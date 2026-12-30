@@ -63,9 +63,7 @@ async function wait(file: string, timeout = 3_000) {
 
 function run(msg: Msg) {
   return new Promise<{ code: number; stdout: Buffer; stderr: Buffer }>((resolve) => {
-    const proc = spawn(process.execPath, [worker, JSON.stringify(msg)], {
-      cwd: root,
-    })
+    const proc = spawn(process.execPath, [worker, JSON.stringify(msg)], { cwd: root })
 
     const stdout: Buffer[] = []
     const stderr: Buffer[] = []
@@ -74,20 +72,13 @@ function run(msg: Msg) {
     proc.stderr?.on("data", (data) => stderr.push(Buffer.from(data)))
 
     proc.on("close", (code) => {
-      resolve({
-        code: code ?? 1,
-        stdout: Buffer.concat(stdout),
-        stderr: Buffer.concat(stderr),
-      })
+      resolve({ code: code ?? 1, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) })
     })
   })
 }
 
 function spawnWorker(msg: Msg) {
-  return spawn(process.execPath, [worker, JSON.stringify(msg)], {
-    cwd: root,
-    stdio: ["ignore", "pipe", "pipe"],
-  })
+  return spawn(process.execPath, [worker, JSON.stringify(msg)], { cwd: root, stdio: ["ignore", "pipe", "pipe"] })
 }
 
 async function readJson<T>(p: string): Promise<T> {
@@ -105,15 +96,7 @@ describe("util.flock", () => {
 
     const out = await Promise.all(
       Array.from({ length: n }, () =>
-        run({
-          key,
-          dir,
-          done,
-          active,
-          holdMs: 30,
-          staleMs: 1_000,
-          timeoutMs: 15_000,
-        }),
+        run({ key, dir, done, active, holdMs: 30, staleMs: 1_000, timeoutMs: 15_000 }),
       ),
     )
 
@@ -132,22 +115,13 @@ describe("util.flock", () => {
     const dir = path.join(tmp.path, "locks")
     const key = "flock:timeout"
     const ready = path.join(tmp.path, "ready")
-    const proc = spawnWorker({
-      key,
-      dir,
-      ready,
-      holdMs: 20_000,
-      staleMs: 10_000,
-      timeoutMs: 30_000,
-    })
+    const proc = spawnWorker({ key, dir, ready, holdMs: 20_000, staleMs: 10_000, timeoutMs: 30_000 })
 
     try {
       await wait(ready, 5_000)
       const seen: string[] = []
       const err = await Flock.withLock(key, async () => {}, {
-        dir,
-        staleMs: 10_000,
-        timeoutMs: 1_000,
+        dir, staleMs: 10_000, timeoutMs: 1_000,
         onWait: (tick) => {
           seen.push(tick.key)
         },
@@ -168,14 +142,7 @@ describe("util.flock", () => {
     const dir = path.join(tmp.path, "locks")
     const key = "flock:crash"
     const ready = path.join(tmp.path, "ready")
-    const proc = spawnWorker({
-      key,
-      dir,
-      ready,
-      holdMs: 20_000,
-      staleMs: 500,
-      timeoutMs: 30_000,
-    })
+    const proc = spawnWorker({ key, dir, ready, holdMs: 20_000, staleMs: 500, timeoutMs: 30_000 })
 
     await wait(ready, 5_000)
     await stopWorker(proc)
@@ -186,11 +153,7 @@ describe("util.flock", () => {
       async () => {
         hit = true
       },
-      {
-        dir,
-        staleMs: 500,
-        timeoutMs: 8_000,
-      },
+      { dir, staleMs: 500, timeoutMs: 8_000 },
     )
 
     expect(hit).toBe(true)
@@ -212,11 +175,7 @@ describe("util.flock", () => {
       async () => {
         hit = true
       },
-      {
-        dir,
-        staleMs: 200,
-        timeoutMs: 3_000,
-      },
+      { dir, staleMs: 200, timeoutMs: 3_000 },
     )
 
     expect(hit).toBe(true)
@@ -242,11 +201,7 @@ describe("util.flock", () => {
       async () => {
         hit = true
       },
-      {
-        dir,
-        staleMs: 200,
-        timeoutMs: 3_000,
-      },
+      { dir, staleMs: 200, timeoutMs: 3_000 },
     )
 
     expect(hit).toBe(true)
@@ -262,16 +217,9 @@ describe("util.flock", () => {
     const err = await Flock.withLock(
       key,
       async () => {
-        await fs.rm(lockDir, {
-          recursive: true,
-          force: true,
-        })
+        await fs.rm(lockDir, { recursive: true, force: true })
       },
-      {
-        dir,
-        staleMs: 1_000,
-        timeoutMs: 3_000,
-      },
+      { dir, staleMs: 1_000, timeoutMs: 3_000 },
     ).catch((err) => err)
 
     expect(err).toBeInstanceOf(Error)
@@ -284,11 +232,7 @@ describe("util.flock", () => {
       async () => {
         hit = true
       },
-      {
-        dir,
-        staleMs: 200,
-        timeoutMs: 3_000,
-      },
+      { dir, staleMs: 200, timeoutMs: 3_000 },
     )
     expect(hit).toBe(true)
   })
@@ -314,11 +258,7 @@ describe("util.flock", () => {
         expect(typeof json.hostname).toBe("string")
         expect(typeof json.createdAt).toBe("string")
       },
-      {
-        dir,
-        staleMs: 1_000,
-        timeoutMs: 3_000,
-      },
+      { dir, staleMs: 1_000, timeoutMs: 3_000 },
     )
   })
 
@@ -329,11 +269,7 @@ describe("util.flock", () => {
     const lockDir = lock(dir, key)
 
     {
-      await using _ = await Flock.acquire(key, {
-        dir,
-        staleMs: 1_000,
-        timeoutMs: 3_000,
-      })
+      await using _ = await Flock.acquire(key, { dir, staleMs: 1_000, timeoutMs: 3_000 })
       expect(await exists(lockDir)).toBe(true)
     }
 
@@ -354,11 +290,7 @@ describe("util.flock", () => {
         json.token = "tampered"
         await fs.writeFile(meta, JSON.stringify(json, null, 2))
       },
-      {
-        dir,
-        staleMs: 500,
-        timeoutMs: 3_000,
-      },
+      { dir, staleMs: 500, timeoutMs: 3_000 },
     ).catch((err) => err)
 
     expect(err).toBeInstanceOf(Error)
@@ -372,11 +304,7 @@ describe("util.flock", () => {
       async () => {
         hit = true
       },
-      {
-        dir,
-        staleMs: 500,
-        timeoutMs: 6_000,
-      },
+      { dir, staleMs: 500, timeoutMs: 6_000 },
     )
     expect(hit).toBe(true)
   })
@@ -390,11 +318,7 @@ describe("util.flock", () => {
     await fs.chmod(dir, 0o500)
 
     try {
-      const err = await Flock.withLock(key, async () => {}, {
-        dir,
-        staleMs: 100,
-        timeoutMs: 500,
-      }).catch((err) => err)
+      const err = await Flock.withLock(key, async () => {}, { dir, staleMs: 100, timeoutMs: 500 }).catch((err) => err)
 
       expect(err).toBeInstanceOf(Error)
       if (!(err instanceof Error)) throw err

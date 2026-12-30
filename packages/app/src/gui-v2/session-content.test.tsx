@@ -16,9 +16,7 @@ const sessionID = "ses_content_test"
 
 function base(id: string, role: "user" | "assistant", extra: Record<string, unknown> = {}): Message {
   return {
-    id,
-    sessionID,
-    role,
+    id, sessionID, role,
     time: role === "assistant" ? { created: 1, completed: 2 } : { created: 1 },
     ...extra,
   } as unknown as Message
@@ -329,9 +327,7 @@ test("user text stays literal and assistant rows show the recorded usage beside 
   const usage = mount(
     row(
       base("msg_usage", "assistant", {
-        modelID: "gpt-x",
-        providerID: "prov",
-        variant: "high",
+        modelID: "gpt-x", providerID: "prov", variant: "high",
         tokens: { input: 10, output: 2, reasoning: 0, cache: { read: 90, miss: 10, write: 0 } },
       }),
       [textPart("msg_usage", "prt_usage", "usage row")],
@@ -353,9 +349,7 @@ test("assistant usage shows the catalog model name while details keep the record
     config: {
       providers: async () => ({
         data: {
-          providers: [
-            { id: "prov", name: "Prov", models: { "hy4-flash": { id: "hy4-flash", name: "Hy4.1 flash" } } },
-          ],
+          providers: [{ id: "prov", name: "Prov", models: { "hy4-flash": { id: "hy4-flash", name: "Hy4.1 flash" } } }],
         },
       }),
     },
@@ -363,9 +357,7 @@ test("assistant usage shows the catalog model name while details keep the record
   const view = mount(
     row(
       base("msg_catalog_name", "assistant", {
-        modelID: "hy4-flash",
-        providerID: "prov",
-        variant: "high",
+        modelID: "hy4-flash", providerID: "prov", variant: "high",
         tokens: { input: 10, output: 2, reasoning: 0, cache: { read: 90, miss: 10, write: 0 } },
       }),
       [textPart("msg_catalog_name", "prt_catalog_name", "usage name")],
@@ -389,27 +381,15 @@ test("assistant usage shows the catalog model name while details keep the record
 test("reasoning and tool bodies stay collapsed until expanded", async () => {
   const parts: Part[] = [
     {
-      id: "prt_reason",
-      sessionID,
-      messageID: "msg_fold",
-      type: "reasoning",
-      text: "REASONING_BODY",
-      time: { start: 1 },
+      id: "prt_reason", sessionID, messageID: "msg_fold", type: "reasoning",
+      text: "REASONING_BODY", time: { start: 1 },
     } as Part,
     {
-      id: "prt_tool",
-      sessionID,
-      messageID: "msg_fold",
-      type: "tool",
-      callID: "call_1",
-      tool: "bash",
+      id: "prt_tool", sessionID, messageID: "msg_fold", type: "tool",
+      callID: "call_1", tool: "bash",
       state: {
-        status: "completed",
-        input: { command: "echo hi" },
-        output: "HEAVY_OUTPUT",
-        title: "echo hi",
-        metadata: {},
-        time: { start: 1, end: 2 },
+        status: "completed", input: { command: "echo hi" }, output: "HEAVY_OUTPUT", title: "echo hi",
+        metadata: {}, time: { start: 1, end: 2 },
       },
     } as ToolPart,
   ]
@@ -509,19 +489,11 @@ test("a background launch stays neutral until the exit or stop receipt reaches b
 test("Markdown tool results distinguish paths, commands and statuses while raw tool output stays literal", async () => {
   const source = "## Result\n\n`src/main.ts` · `bun run dev` · `通过`"
   const tool: ToolPart = {
-    id: "prt_fetch",
-    sessionID,
-    messageID: "msg_fetch",
-    type: "tool",
-    callID: "fetch",
-    tool: "webfetch",
+    id: "prt_fetch", sessionID, messageID: "msg_fetch", type: "tool",
+    callID: "fetch", tool: "webfetch",
     state: {
-      status: "completed",
-      input: { format: "markdown" },
-      output: source,
-      title: "",
-      metadata: {},
-      time: { start: 1, end: 2 },
+      status: "completed", input: { format: "markdown" }, output: source, title: "",
+      metadata: {}, time: { start: 1, end: 2 },
     },
   }
   const info = base("msg_fetch", "assistant")
@@ -574,29 +546,13 @@ test("collapsed reasoning follows the newest line until that reasoning part fini
 
 function imageTool(messageID: string, partID: string, url = "redcode-attachment:0"): ToolPart {
   return {
-    id: partID,
-    sessionID,
-    messageID,
-    type: "tool",
-    callID: "call_attachment",
-    tool: "read",
+    id: partID, sessionID, messageID, type: "tool",
+    callID: "call_attachment", tool: "read",
     state: {
-      status: "completed",
-      input: {},
-      output: "ok",
-      title: "read",
-      metadata: {},
-      time: { start: 1, end: 2 },
+      status: "completed", input: {}, output: "ok", title: "read",
+      metadata: {}, time: { start: 1, end: 2 },
       attachments: [
-        {
-          id: `${partID}_file`,
-          sessionID,
-          messageID,
-          type: "file",
-          mime: "image/png",
-          filename: "shot.png",
-          url,
-        },
+        { id: `${partID}_file`, sessionID, messageID, type: "file", mime: "image/png", filename: "shot.png", url },
       ],
     },
   } as ToolPart
@@ -622,8 +578,7 @@ function stubObjectUrls() {
     },
   })
   return {
-    created,
-    revoked,
+    created, revoked,
     restore() {
       if (originalCreate) Object.defineProperty(URL, "createObjectURL", originalCreate)
       else Reflect.deleteProperty(URL, "createObjectURL")
@@ -660,12 +615,8 @@ test("tool attachments load a bounded thumbnail through the session API only on 
     button.click()
     await waitFor(() => !!view.root.querySelector('[data-slot="attachment-preview"]'), "attachment preview")
     expect(calls[0]!.params).toEqual({
-      sessionID,
-      messageID: "msg_attach",
-      partID: "prt_attach",
-      index: "0",
-      directory,
-      variant: "thumbnail",
+      sessionID, messageID: "msg_attach", partID: "prt_attach", index: "0",
+      directory, variant: "thumbnail",
     })
     expect(urls.created).toHaveLength(1)
     const image = view.root.querySelector<HTMLImageElement>('[data-slot="attachment-preview"]')!
@@ -881,23 +832,13 @@ test("a reconciled attachment cannot use another slot, keep a revoked preview or
 test("untrusted and non-image attachments stay references without a preview control", async () => {
   const parts: Part[] = [
     {
-      id: "prt_untrusted",
-      sessionID,
-      messageID: "msg_untrusted",
-      type: "file",
-      mime: "image/png",
-      filename: "external.png",
-      url: "data:image/png;base64,AAAA",
+      id: "prt_untrusted", sessionID, messageID: "msg_untrusted", type: "file",
+      mime: "image/png", filename: "external.png", url: "data:image/png;base64,AAAA",
       metadata: { trust: "untrusted" },
     } as Part,
     {
-      id: "prt_pdf",
-      sessionID,
-      messageID: "msg_untrusted",
-      type: "file",
-      mime: "application/pdf",
-      filename: "notes.pdf",
-      url: "data:application/pdf;base64,AAAA",
+      id: "prt_pdf", sessionID, messageID: "msg_untrusted", type: "file",
+      mime: "application/pdf", filename: "notes.pdf", url: "data:application/pdf;base64,AAAA",
     } as Part,
   ]
   const view = mount(row(base("msg_untrusted", "assistant"), parts))
@@ -912,13 +853,8 @@ test("untrusted and non-image attachments stay references without a preview cont
 
 test("an inline data image attachment previews only after a click", async () => {
   const file = {
-    id: "prt_data",
-    sessionID,
-    messageID: "msg_data",
-    type: "file",
-    mime: "image/png",
-    filename: "local.png",
-    url: "data:image/png;base64,AAAA",
+    id: "prt_data", sessionID, messageID: "msg_data", type: "file",
+    mime: "image/png", filename: "local.png", url: "data:image/png;base64,AAAA",
   } as Part
   const view = mount(row(base("msg_data", "assistant"), [file]))
   try {
@@ -1005,9 +941,7 @@ test("the live assistant row streams text updates and an error-only row keeps th
 
   const failed = mount(
     row(
-      base("msg_failed", "assistant", {
-        error: { name: "ProviderError", data: { message: "provider exploded" } },
-      }),
+      base("msg_failed", "assistant", { error: { name: "ProviderError", data: { message: "provider exploded" } } }),
       [],
     ),
   )
@@ -1026,8 +960,7 @@ function desktopTool(tool: string, id: string, record: Record<string, unknown>):
     tool: "computer_" + tool,
     state: {
       ...part.state,
-      input: { text: "private-input", purpose: "private-purpose" },
-      title: "private-title",
+      input: { text: "private-input", purpose: "private-purpose" }, title: "private-title",
       output: "private-output",
       metadata: {
         computer: { version: 1, action: tool, mode: "redmind", elapsedMs: 285, samples: 3, bytes: 2048, ...record },
@@ -1040,12 +973,8 @@ test("desktop records resolve the matching prior image, mark only it, and releas
   const before = desktopTool("observe", "prt_observation", { afterID: "original" })
   const other = desktopTool("observe", "prt_other", { afterID: "other" })
   const click = desktopTool("click", "prt_action", {
-    beforeID: "original",
-    afterID: "new",
-    outcome: "changed",
-    approval: "approved",
-    role: "Button",
-    point: { x: 333, y: 999 },
+    beforeID: "original", afterID: "new", outcome: "changed", approval: "approved",
+    role: "Button", point: { x: 333, y: 999 },
   })
   const reads: { partID: string; variant?: string }[] = []
   const client = {
@@ -1092,10 +1021,7 @@ test("desktop records resolve the matching prior image, mark only it, and releas
 
 test("desktop history never shows raw typed text, titles, errors or unexpected record strings", () => {
   const typed = desktopTool("type", "prt_private", {
-    outcome: "blocked",
-    approval: "denied",
-    reason: "denied",
-    textLength: 13,
+    outcome: "blocked", approval: "denied", reason: "denied", textLength: 13,
     role: "private-role",
   })
   const view = mount(row(base("msg_desktop", "assistant"), [typed]))
@@ -1109,10 +1035,7 @@ test("desktop history never shows raw typed text, titles, errors or unexpected r
       { status: "pending", input: {}, raw: "private-arguments" },
       { status: "running", input: { text: "private-input" }, title: "private-title", time: { start: 1 } },
       {
-        status: "error",
-        input: { textLength: 9 },
-        error: "private-error",
-        time: { start: 1, end: 2 },
+        status: "error", input: { textLength: 9 }, error: "private-error", time: { start: 1, end: 2 },
         metadata: { computer: { version: 1, action: "type", reason: "private-reason", outcome: "cancelled" } },
       },
     ]
@@ -1170,10 +1093,7 @@ test("desktop history shows only the observation count, control number and known
 
 test("desktop history leaves unavailable or untrusted frames empty and keeps the other image on demand", async () => {
   const command = desktopTool("scroll", "prt_scroll", {
-    beforeID: "paged-out",
-    delta: -2,
-    outcome: "boundary",
-    reason: "edge",
+    beforeID: "paged-out", delta: -2, outcome: "boundary", reason: "edge",
     approval: "auto",
   })
   let reads = 0
@@ -1196,8 +1116,7 @@ test("desktop history leaves unavailable or untrusted frames empty and keeps the
     expect(view.root.textContent).toContain("Before · Screenshot unavailable")
     expect(view.root.textContent).toContain("Preview unavailable")
     const observed = desktopTool("observe", "prt_protected", {
-      region: { x: 2, y: 1, width: 120, height: 340 },
-      outcome: "observed",
+      region: { x: 2, y: 1, width: 120, height: 340 }, outcome: "observed",
     })
     if (observed.state.status !== "completed") throw new Error("expected screenshot")
     observed.state.attachments![0]!.metadata = { trust: "untrusted" }
@@ -1234,10 +1153,7 @@ test("tool history keeps batch boundaries, estimates and expansion independent",
     if (p.state.status !== "completed") throw new Error("missing tool")
     p.state.metadata = {
       redspaceBatch: {
-        id: batch,
-        index,
-        start: index * 400,
-        end: 1000 + index * 400,
+        id: batch, index, start: index * 400, end: 1000 + index * 400,
         spans: [[index * 400, 1000 + index * 400]],
       },
     }

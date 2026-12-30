@@ -155,17 +155,7 @@ const explicitAstGrepOff = testEffect(
     registryLayer({
       config: TestConfig.layer({
         get: () =>
-          Effect.succeed({
-            provider: {
-              [ProviderID.redcode]: {
-                models: {
-                  test: {
-                    tools: { ast_grep: false },
-                  },
-                },
-              },
-            },
-          }),
+          Effect.succeed({ provider: { [ProviderID.redcode]: { models: { test: { tools: { ast_grep: false } } } } } }),
       }),
     }),
     node,
@@ -179,34 +169,20 @@ function persistSearchToolRecord(session: Session.Info, enable: string, activate
     const now = Date.now()
     const messageID = MessageID.ascending()
     yield* sessions.updateMessage({
-      id: messageID,
-      sessionID: session.id,
-      role: "assistant",
-      time: { created: now, completed: now },
-      parentID: MessageID.ascending(),
-      agent: "build",
-      mode: "build",
-      providerID: ProviderID.make("test"),
-      modelID: ModelID.make("test"),
-      path: { cwd: session.directory, root: session.directory },
-      cost: 0,
+      id: messageID, sessionID: session.id, role: "assistant", time: { created: now, completed: now },
+      parentID: MessageID.ascending(), agent: "build", mode: "build", providerID: ProviderID.make("test"),
+      modelID: ModelID.make("test"), path: { cwd: session.directory, root: session.directory }, cost: 0,
       tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
       finish: "stop",
     })
     // 261026 Red 通过 Session sync 写入真实 completed part；调用方不触发 search_tools，保持激活缓存冷态。
     yield* sessions.updatePart({
-      id: PartID.ascending(),
-      sessionID: session.id,
-      messageID,
-      type: "tool",
-      callID: "call_search_tools",
-      tool: "search_tools",
+      id: PartID.ascending(), sessionID: session.id, messageID, type: "tool",
+      callID: "call_search_tools", tool: "search_tools",
       state: {
-        status: "completed",
-        input: { query: enable, enable },
+        status: "completed", input: { query: enable, enable },
         output: activated ? `Tool "${enable}" activated.` : `No tool named "${enable}" is registered.`,
-        title: activated ? `Activated ${enable}` : "Unknown tool",
-        time: { start: now, end: now },
+        title: activated ? `Activated ${enable}` : "Unknown tool", time: { start: now, end: now },
         metadata: { enable, activated },
       },
     })
@@ -245,11 +221,7 @@ describe("tool.registry", () => {
     const registry = yield* ToolRegistry.Service
     const build = yield* (yield* Agent.Service).get("build")
     if (!build) throw new Error("build agent not found")
-    const tools = yield* registry.tools({
-      providerID: ProviderID.redcode,
-      modelID: ModelID.make("test"),
-      agent: build,
-    })
+    const tools = yield* registry.tools({ providerID: ProviderID.redcode, modelID: ModelID.make("test"), agent: build })
     const compress = tools.find((tool) => tool.id === "compress")
     const ids = yield* registry.ids()
     for (const id of ["context_read", "context_search", "context_restore"]) {
@@ -307,9 +279,7 @@ describe("tool.registry", () => {
     if (!build) throw new Error("build agent not found")
     const model = { providerID: ProviderID.redcode, modelID: ModelID.make("test") }
     const ctx = toolContext({
-      sessionID: SessionID.make("ses_discover"),
-      messageID: MessageID.make("msg_discover"),
-      agent: build.name,
+      sessionID: SessionID.make("ses_discover"), messageID: MessageID.make("msg_discover"), agent: build.name,
     }) satisfies Tool.Context
 
     const baseline = yield* registry.tools({ ...model, agent: build, sessionID: ctx.sessionID })
@@ -365,11 +335,7 @@ describe("tool.registry", () => {
     if (!search) throw new Error("search_tools tool was not loaded")
     yield* search.execute({ query: "", enable: "ast_grep" }, toolContext({ sessionID, messageID: MessageID.make("msg_gated_no_session"), agent: build.name }) satisfies Tool.Context)
 
-    const tools = yield* registry.tools({
-      providerID: ProviderID.redcode,
-      modelID: ModelID.make("test"),
-      agent: build,
-    })
+    const tools = yield* registry.tools({ providerID: ProviderID.redcode, modelID: ModelID.make("test"), agent: build })
     expect(tools.some((tool) => tool.id === "ast_grep")).toBe(false)
   })
 
@@ -382,10 +348,7 @@ describe("tool.registry", () => {
     yield* persistSearchToolRecord(session, "ast_grep", true)
 
     const tools = yield* registry.tools({
-      providerID: ProviderID.redcode,
-      modelID: ModelID.make("test"),
-      agent: build,
-      sessionID: session.id,
+      providerID: ProviderID.redcode, modelID: ModelID.make("test"), agent: build, sessionID: session.id,
     })
     expect(tools.some((tool) => tool.id === "ast_grep")).toBe(true)
   })
@@ -399,10 +362,7 @@ describe("tool.registry", () => {
     yield* persistSearchToolRecord(session, "does_not_exist", false)
 
     const tools = yield* registry.tools({
-      providerID: ProviderID.redcode,
-      modelID: ModelID.make("test"),
-      agent: build,
-      sessionID: session.id,
+      providerID: ProviderID.redcode, modelID: ModelID.make("test"), agent: build, sessionID: session.id,
     })
     expect(tools.some((tool) => tool.id === "ast_grep")).toBe(false)
   })
@@ -417,10 +377,7 @@ describe("tool.registry", () => {
     yield* search.execute({ query: "", enable: "ast_grep" }, toolContext({ sessionID, messageID: MessageID.make("msg_gated_explicit_off"), agent: build.name }) satisfies Tool.Context)
 
     const tools = yield* registry.tools({
-      providerID: ProviderID.redcode,
-      modelID: ModelID.make("test"),
-      agent: build,
-      sessionID,
+      providerID: ProviderID.redcode, modelID: ModelID.make("test"), agent: build, sessionID,
     })
     expect(tools.some((tool) => tool.id === "ast_grep")).toBe(false)
   })
@@ -430,8 +387,7 @@ describe("tool.registry", () => {
     const build = yield* (yield* Agent.Service).get("build")
     if (!build) throw new Error("build agent not found")
     const ctx = toolContext({
-      sessionID: SessionID.make("ses_discover_bad"),
-      messageID: MessageID.make("msg_discover_bad"),
+      sessionID: SessionID.make("ses_discover_bad"), messageID: MessageID.make("msg_discover_bad"),
       agent: build.name,
     }) satisfies Tool.Context
     const search = (yield* registry.all()).find((tool) => tool.id === "search_tools")
@@ -455,8 +411,7 @@ describe("tool.registry", () => {
       permission: [...build.permission, { permission: "ast_grep", pattern: "*", action: "deny" as const }],
     }
     const ctx = toolContext({
-      sessionID: SessionID.make("ses_discover_deny"),
-      messageID: MessageID.make("msg_discover_deny"),
+      sessionID: SessionID.make("ses_discover_deny"), messageID: MessageID.make("msg_discover_deny"),
       agent: build.name,
     }) satisfies Tool.Context
     const search = (yield* registry.all()).find((tool) => tool.id === "search_tools")
@@ -464,10 +419,7 @@ describe("tool.registry", () => {
 
     yield* search.execute({ query: "", enable: "ast_grep" }, ctx)
     const tools = yield* registry.tools({
-      providerID: ProviderID.redcode,
-      modelID: ModelID.make("test"),
-      agent: denied,
-      sessionID: ctx.sessionID,
+      providerID: ProviderID.redcode, modelID: ModelID.make("test"), agent: denied, sessionID: ctx.sessionID,
     })
     expect(tools.some((tool) => tool.id === "ast_grep")).toBe(false)
   })
@@ -476,11 +428,7 @@ describe("tool.registry", () => {
     const registry = yield* ToolRegistry.Service
     const build = yield* (yield* Agent.Service).get("build")
     if (!build) throw new Error("build agent not found")
-    const tools = yield* registry.tools({
-      providerID: ProviderID.redcode,
-      modelID: ModelID.make("test"),
-      agent: build,
-    })
+    const tools = yield* registry.tools({ providerID: ProviderID.redcode, modelID: ModelID.make("test"), agent: build })
     expect(tools.some((tool) => tool.id === "session_query")).toBe(true)
   })
 
@@ -518,11 +466,7 @@ describe("tool.registry", () => {
     const registry = yield* ToolRegistry.Service
     const build = yield* (yield* Agent.Service).get("build")
     if (!build) throw new Error("build agent not found")
-    const tools = yield* registry.tools({
-      providerID: ProviderID.redcode,
-      modelID: ModelID.make("test"),
-      agent: build,
-    })
+    const tools = yield* registry.tools({ providerID: ProviderID.redcode, modelID: ModelID.make("test"), agent: build })
     const code = tools.find((tool) => tool.id === "run_code")
 
     expect(code).toBeDefined()
@@ -536,9 +480,7 @@ describe("tool.registry", () => {
     )
 
     const limited = yield* registry.tools({
-      providerID: ProviderID.redcode,
-      modelID: ModelID.make("test"),
-      agent: build,
+      providerID: ProviderID.redcode, modelID: ModelID.make("test"), agent: build,
       catalog: new McpCatalog((id) => id !== "read"),
     })
     expect(limited.some((tool) => tool.id === "read")).toBe(false)
@@ -557,8 +499,7 @@ describe("tool.registry", () => {
       .execute(
         { code: program, description: "Read demo" },
         toolContext({
-          sessionID: SessionID.make("ses_run_code"),
-          messageID: MessageID.make("msg_run_code"),
+          sessionID: SessionID.make("ses_run_code"), messageID: MessageID.make("msg_run_code"),
           agent: "redmind",
           ask: (request) => {
             expect(request.permission).toBe("run_code")
@@ -586,9 +527,7 @@ describe("tool.registry", () => {
     const explore = yield* (yield* Agent.Service).get("explore")
     if (!explore) throw new Error("explore agent not found")
     const tools = yield* registry.tools({
-      providerID: ProviderID.redcode,
-      modelID: ModelID.make("test"),
-      agent: explore,
+      providerID: ProviderID.redcode, modelID: ModelID.make("test"), agent: explore,
     })
     expect(tools.some((tool) => tool.id === "run_code")).toBe(false)
     expect(capabilityDeniedForSet(profileCapabilitySet("explore"), "run_code")).toContain("not available")
@@ -637,9 +576,7 @@ describe("tool.registry", () => {
     const build = yield* agent.get("build")
     if (!build) throw new Error("build agent not found")
     const task = (yield* registry.tools({
-      providerID: ProviderID.redcode,
-      modelID: ModelID.make("test"),
-      agent: build,
+      providerID: ProviderID.redcode, modelID: ModelID.make("test"), agent: build,
     })).find((tool) => tool.id === "task")
 
     expect(task?.jsonSchema).toBeDefined()
@@ -731,8 +668,7 @@ describe("tool.registry", () => {
     expect(program.description).toContain('"hello"')
 
     const ctx: Tool.Context = toolContext({
-      sessionID: SessionID.make("ses_compact_sdk"),
-      messageID: MessageID.make("msg_compact_sdk"),
+      sessionID: SessionID.make("ses_compact_sdk"), messageID: MessageID.make("msg_compact_sdk"),
     })
     const found = yield* search.execute({ query: "hello", signature: true }, ctx)
     expect(found.output).toContain("hello(input: { query: string })")
@@ -915,9 +851,7 @@ describe("tool.registry", () => {
     if (!loaded) throw new Error("custom sql tool was not loaded")
     expect(loaded?.jsonSchema).toMatchObject({
       type: "object",
-      properties: {
-        query: { type: "string", description: "SQL query to execute" },
-      },
+      properties: { query: { type: "string", description: "SQL query to execute" } },
       required: ["query"],
     })
     expect(Result.isSuccess(Schema.decodeUnknownResult(loaded.parameters)({ query: "select 1" }))).toBe(true)
@@ -925,16 +859,12 @@ describe("tool.registry", () => {
 
     const agents = yield* Agent.Service
     const promptTools = yield* registry.tools({
-      providerID: ProviderID.redcode,
-      modelID: ModelID.make("test"),
-      agent: yield* agents.defaultInfo(),
+      providerID: ProviderID.redcode, modelID: ModelID.make("test"), agent: yield* agents.defaultInfo(),
     })
     const promptTool = promptTools.find((tool) => tool.id === "sql")
     if (!promptTool) throw new Error("custom sql tool was not returned for prompts")
     expect(ToolJsonSchema.fromTool(promptTool)).toMatchObject({
-      properties: {
-        query: { type: "string", description: "SQL query to execute" },
-      },
+      properties: { query: { type: "string", description: "SQL query to execute" } },
       required: ["query"],
     })
   })
@@ -947,8 +877,7 @@ describe("tool.registry", () => {
     yield* Effect.promise(() => fs.mkdir(customTools, { recursive: true }))
     yield* Effect.promise(() =>
       fs.cp(path.dirname(fileURLToPath(import.meta.resolve("zod"))), path.join(redcode, "node_modules", "zod"), {
-        dereference: true,
-        recursive: true,
+        dereference: true, recursive: true,
       }),
     )
     yield* Effect.promise(() =>
@@ -1028,26 +957,19 @@ describe("tool.registry", () => {
     if (!loaded) throw new Error("custom image tool was not loaded")
     const agents = yield* Agent.Service
     const result = yield* loaded.execute({}, toolContext({
-      sessionID: SessionID.make("ses_test"),
-      messageID: MessageID.make("msg_test"),
+      sessionID: SessionID.make("ses_test"), messageID: MessageID.make("msg_test"),
       agent: (yield* agents.defaultInfo()).name,
     }) satisfies Tool.Context)
 
     expect(result.output).toBe("here is an image")
     expect(result.attachments).toEqual([
       {
-        type: "file",
-        mime: "image/png",
-        filename: "plain.png",
-        url: "data:image/png;base64,AAAA",
+        type: "file", mime: "image/png", filename: "plain.png", url: "data:image/png;base64,AAAA",
         // 261112 Red 插件图片按外部来源标记 untrusted，processor 跳过 image.normalize
         metadata: { trust: "untrusted" },
       },
       {
-        type: "file",
-        mime: "image/png",
-        filename: "claimed-trusted.png",
-        url: "data:image/png;base64,BBBB",
+        type: "file", mime: "image/png", filename: "claimed-trusted.png", url: "data:image/png;base64,BBBB",
         // 插件自报 trusted 也必须被覆写，信任边界不能由插件侧声明决定
         metadata: { trust: "untrusted" },
       },
@@ -1080,14 +1002,12 @@ describe("tool.registry", () => {
     if (!loaded) throw new Error("custom view tool was not loaded")
     const agents = yield* Agent.Service
     const result = yield* loaded.execute({}, toolContext({
-      sessionID: SessionID.make("ses_view"),
-      messageID: MessageID.make("msg_view"),
+      sessionID: SessionID.make("ses_view"), messageID: MessageID.make("msg_view"),
       agent: (yield* agents.defaultInfo()).name,
     }) satisfies Tool.Context)
 
     expect((result.metadata as Record<string, unknown>).view).toEqual({
-      summary: "3 files changed",
-      sections: [{ type: "text", title: "Details", text: "hello" }],
+      summary: "3 files changed", sections: [{ type: "text", title: "Details", text: "hello" }],
     })
   })
 
@@ -1115,8 +1035,7 @@ describe("tool.registry", () => {
     if (!loaded) throw new Error("custom oversized view tool was not loaded")
     const agents = yield* Agent.Service
     const result = yield* loaded.execute({}, toolContext({
-      sessionID: SessionID.make("ses_view_huge"),
-      messageID: MessageID.make("msg_view_huge"),
+      sessionID: SessionID.make("ses_view_huge"), messageID: MessageID.make("msg_view_huge"),
       agent: (yield* agents.defaultInfo()).name,
     }) satisfies Tool.Context)
 
@@ -1146,8 +1065,7 @@ describe("tool.registry", () => {
       if (!loaded) throw new Error("bounded view tool was not loaded")
       const updates: Array<{ title?: string; metadata?: Record<string, unknown> }> = []
       const result = yield* loaded.execute({}, toolContext({
-        sessionID: SessionID.make("ses_bounded_view"),
-        messageID: MessageID.make("msg_bounded_view"),
+        sessionID: SessionID.make("ses_bounded_view"), messageID: MessageID.make("msg_bounded_view"),
         agent: (yield* (yield* Agent.Service).defaultInfo()).name,
         metadata: (value) =>
           Effect.sync(() => {
@@ -1166,8 +1084,7 @@ describe("tool.registry", () => {
     {
       name: "structured",
       result: "{ output: 'unchanged output', title: 'result title', metadata: { source: 'result' } }",
-      title: "result title",
-      source: "result",
+      title: "result title", source: "result",
     },
   ]) {
     it.instance(`preserves plugin metadata callbacks with ${scenario.name} results`, function* () {
@@ -1195,8 +1112,7 @@ describe("tool.registry", () => {
       const agents = yield* Agent.Service
       const updates: Array<{ title?: string; metadata?: Record<string, unknown> }> = []
       const result = yield* loaded.execute({}, toolContext({
-        sessionID: SessionID.make("ses_evidence"),
-        messageID: MessageID.make("msg_evidence"),
+        sessionID: SessionID.make("ses_evidence"), messageID: MessageID.make("msg_evidence"),
         agent: (yield* agents.defaultInfo()).name,
         metadata: (value) =>
           Effect.sync(() => {
@@ -1208,12 +1124,8 @@ describe("tool.registry", () => {
       expect(result.metadata).toMatchObject({
         source: scenario.source,
         dcpCompression: {
-          version: 1,
-          runId: 3,
-          blockCount: 1,
-          inputTokensEstimated: 5000,
-          summaryTokensEstimated: 1000,
-          netSavingsEstimated: 4000,
+          version: 1, runId: 3, blockCount: 1, inputTokensEstimated: 5000,
+          summaryTokensEstimated: 1000, netSavingsEstimated: 4000,
         },
       })
       expect(updates).toHaveLength(1)
@@ -1241,10 +1153,7 @@ describe("tool.registry", () => {
     const loaded = (yield* (yield* ToolRegistry.Service).all()).find((tool) => tool.id === "legacy")
     if (!loaded) throw new Error("legacy custom tool was not loaded")
     expect(ToolJsonSchema.fromTool(loaded)).toMatchObject({
-      type: "object",
-      properties: {
-        text: { type: "string", description: "Text to render" },
-      },
+      type: "object", properties: { text: { type: "string", description: "Text to render" } },
       required: ["text"],
     })
   })
@@ -1256,29 +1165,15 @@ describe("tool.registry", () => {
     yield* Effect.promise(() =>
       Bun.write(
         path.join(redcode, "package.json"),
-        JSON.stringify({
-          name: "custom-tools",
-          dependencies: {
-            "@redcode-ai/plugin": "^0.0.0",
-            cowsay: "^1.6.0",
-          },
-        }),
+        JSON.stringify({ name: "custom-tools", dependencies: { "@redcode-ai/plugin": "^0.0.0", cowsay: "^1.6.0" } }),
       ),
     )
     yield* Effect.promise(() =>
       Bun.write(
         path.join(redcode, "package-lock.json"),
         JSON.stringify({
-          name: "custom-tools",
-          lockfileVersion: 3,
-          packages: {
-            "": {
-              dependencies: {
-                "@redcode-ai/plugin": "^0.0.0",
-                cowsay: "^1.6.0",
-              },
-            },
-          },
+          name: "custom-tools", lockfileVersion: 3,
+          packages: { "": { dependencies: { "@redcode-ai/plugin": "^0.0.0", cowsay: "^1.6.0" } } },
         }),
       ),
     )
@@ -1288,11 +1183,7 @@ describe("tool.registry", () => {
     yield* Effect.promise(() =>
       Bun.write(
         path.join(cowsay, "package.json"),
-        JSON.stringify({
-          name: "cowsay",
-          type: "module",
-          exports: "./index.js",
-        }),
+        JSON.stringify({ name: "cowsay", type: "module", exports: "./index.js" }),
       ),
     )
     yield* Effect.promise(() =>
@@ -1327,8 +1218,7 @@ it.instance("the actual search_tools merges MCP parameter matches and enables an
   const catalog = new McpCatalog((id) => id !== "ast_grep")
   for (let i = 0; i < 24; i++)
     catalog.add("paper_lookup_" + String(i).padStart(2, "0"), "lookup ".repeat(200), {
-      type: "object",
-      properties: { ["pageIndex" + i]: { type: "integer" } },
+      type: "object", properties: { ["pageIndex" + i]: { type: "integer" } },
     })
   const sessionID = SessionID.make("ses_mcp_lookup")
   catalog.select(sessionID, [], true)
@@ -1337,8 +1227,7 @@ it.instance("the actual search_tools merges MCP parameter matches and enables an
   expect(result.output).toContain("paper_lookup_21 [enable by exact id]")
   expect(result.metadata).toMatchObject({ mcpMatches: 1 })
   expect((yield* search.execute({ query: "lookup", enable: "paper_lookup_21" }, ctx)).metadata).toMatchObject({
-    mcp: true,
-    activated: true,
+    mcp: true, activated: true,
   })
   expect((yield* search.execute({ query: "ast_grep" }, ctx)).output).not.toContain("**ast_grep**")
 })

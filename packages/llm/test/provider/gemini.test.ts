@@ -15,10 +15,7 @@ const model = Gemini.route
   .model({ id: "gemini-2.5-flash" })
 
 const request = LLM.request({
-  id: "req_1",
-  model,
-  system: "You are concise.",
-  prompt: "Say hello.",
+  id: "req_1", model, system: "You are concise.", prompt: "Say hello.",
   generation: { maxTokens: 20, temperature: 0 },
 })
 
@@ -36,12 +33,10 @@ describe("Gemini route", () => {
   it.effect("prepares multimodal user input and tool history", function* () {
     const prepared = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_tool_result",
-        model,
+        id: "req_tool_result", model,
         tools: [
           {
-            name: "lookup",
-            description: "Lookup data",
+            name: "lookup", description: "Lookup data",
             inputSchema: { type: "object", properties: { query: { type: "string" } } },
           },
         ],
@@ -63,10 +58,7 @@ describe("Gemini route", () => {
           role: "user",
           parts: [{ text: "What is in this image?" }, { inlineData: { mimeType: "image/png", data: "AAECAw==" } }],
         },
-        {
-          role: "model",
-          parts: [{ functionCall: { name: "lookup", args: { query: "weather" } } }],
-        },
+        { role: "model", parts: [{ functionCall: { name: "lookup", args: { query: "weather" } } }] },
         {
           role: "user",
           parts: [
@@ -78,8 +70,7 @@ describe("Gemini route", () => {
         {
           functionDeclarations: [
             {
-              name: "lookup",
-              description: "Lookup data",
+              name: "lookup", description: "Lookup data",
               parameters: { type: "object", properties: { query: { type: "string" } } },
             },
           ],
@@ -92,35 +83,26 @@ describe("Gemini route", () => {
   it.effect("omits tools when tool choice is none", function* () {
     const prepared = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_no_tools",
-        model,
-        prompt: "Say hello.",
+        id: "req_no_tools", model, prompt: "Say hello.",
         tools: [{ name: "lookup", description: "Lookup data", inputSchema: { type: "object" } }],
         toolChoice: { type: "none" },
       }),
     )
 
-    expect(prepared.body).toEqual({
-      contents: [{ role: "user", parts: [{ text: "Say hello." }] }],
-    })
+    expect(prepared.body).toEqual({ contents: [{ role: "user", parts: [{ text: "Say hello." }] }] })
   })
 
   it.effect("sanitizes integer enums, dangling required, untyped arrays, and scalar object keys", function* () {
     const prepared = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_schema_patch",
-        model,
-        prompt: "Use the tool.",
+        id: "req_schema_patch", model, prompt: "Use the tool.",
         tools: [
           {
-            name: "lookup",
-            description: "Lookup data",
+            name: "lookup", description: "Lookup data",
             inputSchema: {
-              type: "object",
-              required: ["status", "missing"],
+              type: "object", required: ["status", "missing"],
               properties: {
-                status: { type: "integer", enum: [1, 2] },
-                tags: { type: "array" },
+                status: { type: "integer", enum: [1, 2] }, tags: { type: "array" },
                 name: { type: "string", properties: { ignored: { type: "string" } }, required: ["ignored"] },
               },
             },
@@ -135,12 +117,10 @@ describe("Gemini route", () => {
           functionDeclarations: [
             {
               parameters: {
-                type: "object",
-                required: ["status"],
+                type: "object", required: ["status"],
                 properties: {
                   status: { type: "string", enum: ["1", "2"] },
-                  tags: { type: "array", items: { type: "string" } },
-                  name: { type: "string" },
+                  tags: { type: "array", items: { type: "string" } }, name: { type: "string" },
                 },
               },
             },
@@ -152,34 +132,12 @@ describe("Gemini route", () => {
 
   it.effect("parses text, reasoning, and usage stream fixtures", function* () {
     const body = sseEvents(
-      {
-        candidates: [
-          {
-            content: { role: "model", parts: [{ text: "thinking", thought: true }] },
-          },
-        ],
-      },
-      {
-        candidates: [
-          {
-            content: { role: "model", parts: [{ text: "Hello" }] },
-          },
-        ],
-      },
-      {
-        candidates: [
-          {
-            content: { role: "model", parts: [{ text: "!" }] },
-            finishReason: "STOP",
-          },
-        ],
-      },
+      { candidates: [{ content: { role: "model", parts: [{ text: "thinking", thought: true }] } }] },
+      { candidates: [{ content: { role: "model", parts: [{ text: "Hello" }] } }] },
+      { candidates: [{ content: { role: "model", parts: [{ text: "!" }] }, finishReason: "STOP" }] },
       {
         usageMetadata: {
-          promptTokenCount: 5,
-          candidatesTokenCount: 2,
-          totalTokenCount: 7,
-          thoughtsTokenCount: 1,
+          promptTokenCount: 5, candidatesTokenCount: 2, totalTokenCount: 7, thoughtsTokenCount: 1,
           cachedContentTokenCount: 1,
         },
       },
@@ -189,26 +147,15 @@ describe("Gemini route", () => {
     expect(response.text).toBe("Hello!")
     expect(response.reasoning).toBe("thinking")
     expect(response.usage).toMatchObject({
-      inputTokens: 5,
-      outputTokens: 3,
-      nonCachedInputTokens: 4,
-      cacheReadInputTokens: 1,
-      reasoningTokens: 1,
-      totalTokens: 7,
+      inputTokens: 5, outputTokens: 3, nonCachedInputTokens: 4, cacheReadInputTokens: 1,
+      reasoningTokens: 1, totalTokens: 7,
     })
     const usage = new Usage({
-      inputTokens: 5,
-      outputTokens: 3,
-      nonCachedInputTokens: 4,
-      cacheReadInputTokens: 1,
-      reasoningTokens: 1,
-      totalTokens: 7,
+      inputTokens: 5, outputTokens: 3, nonCachedInputTokens: 4, cacheReadInputTokens: 1,
+      reasoningTokens: 1, totalTokens: 7,
       providerMetadata: {
         google: {
-          promptTokenCount: 5,
-          candidatesTokenCount: 2,
-          totalTokenCount: 7,
-          thoughtsTokenCount: 1,
+          promptTokenCount: 5, candidatesTokenCount: 2, totalTokenCount: 7, thoughtsTokenCount: 1,
           cachedContentTokenCount: 1,
         },
       },
@@ -223,11 +170,7 @@ describe("Gemini route", () => {
       { type: "reasoning-end", id: "reasoning-0" },
       { type: "text-end", id: "text-0" },
       { type: "step-finish", index: 0, reason: "stop", usage, providerMetadata: undefined },
-      {
-        type: "finish",
-        reason: "stop",
-        usage,
-      },
+      { type: "finish", reason: "stop", usage },
     ])
   })
 
@@ -235,10 +178,7 @@ describe("Gemini route", () => {
     const body = sseEvents({
       candidates: [
         {
-          content: {
-            role: "model",
-            parts: [{ functionCall: { name: "lookup", args: { query: "weather" } } }],
-          },
+          content: { role: "model", parts: [{ functionCall: { name: "lookup", args: { query: "weather" } } }] },
           finishReason: "STOP",
         },
       ],
@@ -250,41 +190,25 @@ describe("Gemini route", () => {
       }),
     ).pipe(Effect.provide(fixedResponse(body)))
     const usage = new Usage({
-      inputTokens: 5,
-      outputTokens: 1,
-      nonCachedInputTokens: 5,
-      cacheReadInputTokens: undefined,
-      reasoningTokens: undefined,
-      totalTokens: 6,
+      inputTokens: 5, outputTokens: 1, nonCachedInputTokens: 5, cacheReadInputTokens: undefined,
+      reasoningTokens: undefined, totalTokens: 6,
       providerMetadata: { google: { promptTokenCount: 5, candidatesTokenCount: 1 } },
     })
 
     expect(response.toolCalls).toEqual([
       {
-        type: "tool-call",
-        id: "tool_0",
-        name: "lookup",
-        input: { query: "weather" },
-        providerExecuted: undefined,
-        providerMetadata: undefined,
+        type: "tool-call", id: "tool_0", name: "lookup", input: { query: "weather" },
+        providerExecuted: undefined, providerMetadata: undefined,
       },
     ])
     expect(response.events).toEqual([
       { type: "step-start", index: 0 },
       {
-        type: "tool-call",
-        id: "tool_0",
-        name: "lookup",
-        input: { query: "weather" },
-        providerExecuted: undefined,
-        providerMetadata: undefined,
+        type: "tool-call", id: "tool_0", name: "lookup", input: { query: "weather" },
+        providerExecuted: undefined, providerMetadata: undefined,
       },
       { type: "step-finish", index: 0, reason: "tool-calls", usage, providerMetadata: undefined },
-      {
-        type: "finish",
-        reason: "tool-calls",
-        usage,
-      },
+      { type: "finish", reason: "tool-calls", usage },
     ])
   })
 
@@ -359,8 +283,7 @@ describe("Gemini route", () => {
   it.effect("rejects unsupported assistant media content", function* () {
     const error = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_media",
-        model,
+        id: "req_media", model,
         messages: [Message.assistant({ type: "media", mediaType: "image/png", data: "AAECAw==" })],
       }),
     ).pipe(Effect.flip)

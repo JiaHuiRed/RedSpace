@@ -42,36 +42,18 @@ const withSession = (input?: Parameters<SessionNs.Interface["create"]>[0]) =>
 const userMessage = (sessionID: SessionID, text = "first question") =>
   Effect.gen(function* () {
     const message = yield* SessionNs.use.updateMessage({
-      id: MessageID.ascending(),
-      sessionID,
-      role: "user",
-      agent: "build",
+      id: MessageID.ascending(), sessionID, role: "user", agent: "build",
       model: { providerID: "test", modelID: "test" } as MessageV2.User["model"],
       time: { created: Date.now() },
     })
-    yield* SessionNs.use.updatePart({
-      id: PartID.ascending(),
-      messageID: message.id,
-      sessionID,
-      type: "text",
-      text,
-    })
+    yield* SessionNs.use.updatePart({ id: PartID.ascending(), messageID: message.id, sessionID, type: "text", text })
   })
 
 const assistantMessage = (sessionID: SessionID, directory: string) =>
   SessionNs.use.updateMessage({
-    id: MessageID.ascending(),
-    sessionID,
-    role: "assistant",
-    parentID: MessageID.ascending(),
-    agent: "build",
-    mode: "build",
-    modelID: "test",
-    providerID: "test",
-    path: { cwd: directory, root: directory },
-    time: { created: Date.now() },
-    finish: "end_turn",
-    cost: 0,
+    id: MessageID.ascending(), sessionID, role: "assistant", parentID: MessageID.ascending(),
+    agent: "build", mode: "build", modelID: "test", providerID: "test",
+    path: { cwd: directory, root: directory }, time: { created: Date.now() }, finish: "end_turn", cost: 0,
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
   } as MessageV2.Assistant)
 
@@ -117,9 +99,7 @@ describe("session.list", () => {
     yield* Effect.promise(() => mkdir(path.join(test.directory, "packages", "app"), { recursive: true }))
 
     const root = yield* withSession({ title: "root" })
-    const parent = yield* withSession({ title: "parent" }).pipe(
-      provideInstance(path.join(test.directory, "packages")),
-    )
+    const parent = yield* withSession({ title: "parent" }).pipe(provideInstance(path.join(test.directory, "packages")))
     const current = yield* withSession({ title: "current" }).pipe(
       provideInstance(path.join(test.directory, "packages", "redcode")),
     )
@@ -140,9 +120,7 @@ describe("session.list", () => {
     yield* Effect.promise(() => mkdir(path.join(test.directory, "packages", "app"), { recursive: true }))
 
     const root = yield* withSession({ title: "root" })
-    const parent = yield* withSession({ title: "parent" }).pipe(
-      provideInstance(path.join(test.directory, "packages")),
-    )
+    const parent = yield* withSession({ title: "parent" }).pipe(provideInstance(path.join(test.directory, "packages")))
     const current = yield* withSession({ title: "current" }).pipe(
       provideInstance(path.join(test.directory, "packages", "redcode")),
     )
@@ -180,10 +158,7 @@ describe("session.list", () => {
     )
 
     const pathIDs = (yield* SessionNs.Service.use((session) =>
-      session.list({
-        directory: path.join(test.directory, "packages", "app"),
-        path: "packages/redcode/src",
-      }),
+      session.list({ directory: path.join(test.directory, "packages", "app"), path: "packages/redcode/src" }),
     )).map((session) => session.id)
     expect(pathIDs).not.toContain(parent.id)
     expect(pathIDs).toContain(current.id)
@@ -216,8 +191,7 @@ describe("session.list", () => {
 
     const pathIDs = (yield* SessionNs.Service.use((session) =>
       session.list({
-        directory: path.join(test.directory, "packages", "redcode", "src"),
-        path: "packages/redcode/src",
+        directory: path.join(test.directory, "packages", "redcode", "src"), path: "packages/redcode/src",
       }),
     )).map((session) => session.id)
     expect(pathIDs).toContain(current.id)
@@ -267,9 +241,7 @@ describe("session.list", () => {
     yield* userMessage(foreign.id).pipe(provideInstance(second))
 
     const withMessages = (yield* SessionNs.use.list({
-      scope: "project",
-      roots: true,
-      withUserMessages: true,
+      scope: "project", roots: true, withUserMessages: true,
     })).map((session) => session.id)
     expect(withMessages).toContain(first.id)
     expect(withMessages).toContain(legacy.id)
@@ -278,9 +250,7 @@ describe("session.list", () => {
     expect(withMessages).not.toContain(foreign.id)
 
     const withoutMessages = (yield* SessionNs.use.list({
-      scope: "project",
-      roots: true,
-      withUserMessages: false,
+      scope: "project", roots: true, withUserMessages: false,
     })).map((session) => session.id)
     expect(withoutMessages).toContain(assistantOnly.id)
     expect(withoutMessages).toContain(empty.id)
@@ -307,23 +277,13 @@ describe("session.list", () => {
     // 把真实会话钉到最旧，空草稿依次更新：未过滤的 limit=1 只会看到最新草稿。
     yield* pinUpdated([target.id, ...drafts.map((draft) => draft.id)], [1_000, 2_000, 3_000, 4_000])
 
-    const filtered = yield* SessionNs.use.list({
-      scope: "project",
-      roots: true,
-      withUserMessages: true,
-      limit: 1,
-    })
+    const filtered = yield* SessionNs.use.list({ scope: "project", roots: true, withUserMessages: true, limit: 1 })
     expect(filtered.map((session) => session.id)).toEqual([target.id])
 
     const unfiltered = yield* SessionNs.use.list({ scope: "project", roots: true, limit: 1 })
     expect(unfiltered.map((session) => session.id)).toEqual([drafts[2]!.id])
 
-    const onlyDrafts = yield* SessionNs.use.list({
-      scope: "project",
-      roots: true,
-      withUserMessages: false,
-      limit: 1,
-    })
+    const onlyDrafts = yield* SessionNs.use.list({ scope: "project", roots: true, withUserMessages: false, limit: 1 })
     expect(onlyDrafts.map((session) => session.id)).toEqual([drafts[2]!.id])
   }, { git: true })
 

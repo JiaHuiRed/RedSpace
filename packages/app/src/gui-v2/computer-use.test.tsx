@@ -19,10 +19,7 @@ afterEach(() => {
 
 const sessionID = "ses_owner"
 const target = {
-  sessionID,
-  label: "Window A",
-  mode: "redmind",
-  requested: "redmind",
+  sessionID, label: "Window A", mode: "redmind", requested: "redmind",
   shortcut: "Ctrl+Alt+F10",
 } as const
 const active: ComputerState = { ...target, phase: "active" }
@@ -125,10 +122,7 @@ test("generic approval prompts use the in-app dialog and default to cancel", asy
   await tick()
   document.querySelector<HTMLButtonElement>('[data-action="computer-prompt-cancel"]')!.click()
   await tick()
-  expect(answers).toEqual([
-    [7, 0],
-    [8, undefined],
-  ])
+  expect(answers).toEqual([[7, 0], [8, undefined]])
   show({ id: 9, message: "Allow?", options: ["Allow", "Deny"] })
   await tick()
   document
@@ -163,11 +157,7 @@ for (const mode of ["redmind", "auto"] as const) {
         .filter((option) => option.dataset.tone === "primary")
         .map((option) => option.dataset.index),
     ).toEqual(["0"])
-    for (const [id, position, index] of [
-      [20, 0, 1],
-      [21, 1, 0],
-      [22, 2, 2],
-    ] as const) {
+    for (const [id, position, index] of [[20, 0, 1], [21, 1, 0], [22, 2, 2]] as const) {
       if (id !== 20) {
         prompt(id)
         await tick()
@@ -240,9 +230,7 @@ test("requires a window and uses the current RedMind role without an independent
 
 test("one click pauses, a separate panel resumes, and ending needs explicit confirmation", async () => {
   const { calls } = mount(
-    async ({ type }) => ({
-      state: type === "pause" ? paused : type === "resume" ? active : { phase: "off" },
-    }),
+    async ({ type }) => ({ state: type === "pause" ? paused : type === "resume" ? active : { phase: "off" } }),
     active,
   )
   button("pause")!.click()
@@ -357,9 +345,7 @@ test("changing the selected app invalidates its previous window and Escape relea
 test("only the owner changes the ceiling, and raising it requires an explicit request in that session", async () => {
   const limited: ComputerState = { ...active, requested: "auto" }
   const { calls, setAgent, setOtherAgent, setCurrent } = mount(
-    async (input) => ({
-      state: input.type === "elevate" ? { ...limited, mode: "auto" } : limited,
-    }),
+    async (input) => ({ state: input.type === "elevate" ? { ...limited, mode: "auto" } : limited }),
     active,
   )
   setOtherAgent("plan")
@@ -384,9 +370,7 @@ test("only the owner changes the ceiling, and raising it requires an explicit re
 
 test("switching while paused lowers access immediately and cannot resume or elevate", async () => {
   const { calls, setAgent } = mount(
-    async (input) => ({
-      state: { ...paused, mode: "plan", requested: input.type === "mode" ? input.mode : "plan" },
-    }),
+    async (input) => ({ state: { ...paused, mode: "plan", requested: input.type === "mode" ? input.mode : "plan" } }),
     paused,
   )
   setAgent("plan")
@@ -464,11 +448,7 @@ test("only the same unchanged session row restores an unsent role while the gran
   expect(restoredAgent(sessionID, undefined)).toBeUndefined()
 })
 
-for (const [agent, mode] of [
-  ["plan", "plan"],
-  ["auto", "auto"],
-  ["build", "redmind"],
-] as const) {
+for (const [agent, mode] of [["plan", "plan"], ["auto", "auto"], ["build", "redmind"]] as const) {
   test(`the ${agent} role starts in ${mode} with matching action limits`, async () => {
     const { calls } = mount(
       async ({ type }) => {
@@ -553,9 +533,7 @@ test("a new Plan lookup hides the old preview pointer and marked status even if 
         return {
           state: plan,
           preview: {
-            width: 10,
-            height: 10,
-            data: "AA==",
+            width: 10, height: 10, data: "AA==",
             point: { x: 0.1, y: 0.1, pending: false, guide: true, sequence: 1 },
           },
         }

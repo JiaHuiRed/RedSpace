@@ -56,9 +56,7 @@ describe("SyncEvent invariants", () => {
     function setup() {
       SyncEvent.reset()
       const Created = SyncEvent.define({
-        type: "gate.created",
-        version: 1,
-        aggregate: "id",
+        type: "gate.created", version: 1, aggregate: "id",
         schema: Schema.Struct({ id: Schema.String, name: Schema.String }),
       })
       SyncEvent.init({ projectors: [SyncEvent.project(Created, () => {})] })
@@ -142,10 +140,7 @@ describe("SyncEvent invariants", () => {
     offIt.live("throws when a projector is missing and the type is not exempt", inDirectory(function* () {
       SyncEvent.reset()
       const Orphan = SyncEvent.define({
-        type: "orphan.created",
-        version: 1,
-        aggregate: "id",
-        schema: Schema.Struct({ id: Schema.String }),
+        type: "orphan.created", version: 1, aggregate: "id", schema: Schema.Struct({ id: Schema.String }),
       })
       SyncEvent.init({ projectors: [] })
 
@@ -160,9 +155,7 @@ describe("SyncEvent invariants", () => {
     offIt.live("a type whose name merely contains 'next' gets no free pass", inDirectory(function* () {
       SyncEvent.reset()
       const Nextish = SyncEvent.define({
-        type: "plugin.nextcloud.synced",
-        version: 1,
-        aggregate: "id",
+        type: "plugin.nextcloud.synced", version: 1, aggregate: "id",
         schema: Schema.Struct({ id: Schema.String }),
       })
       SyncEvent.init({ projectors: [] })
@@ -176,10 +169,7 @@ describe("SyncEvent invariants", () => {
     offIt.live("an exempt type is skipped without touching persistence", inDirectory(function* () {
       SyncEvent.reset()
       const Delta = SyncEvent.define({
-        type: "gate.delta",
-        version: 1,
-        aggregate: "id",
-        schema: Schema.Struct({ id: Schema.String }),
+        type: "gate.delta", version: 1, aggregate: "id", schema: Schema.Struct({ id: Schema.String }),
       })
       SyncEvent.init({ projectors: [], nonProjecting: ["gate.delta"] })
 
@@ -199,18 +189,12 @@ describe("SyncEvent invariants", () => {
       const seen: unknown[] = []
       SyncEvent.reset()
       const Def = SyncEvent.define({
-        type: "parity.written",
-        version: 1,
-        aggregate: "id",
+        type: "parity.written", version: 1, aggregate: "id",
         schema: Schema.Struct({
-          id: Schema.String,
-          title: Schema.optional(Schema.String),
-          count: Schema.optional(Schema.Number),
+          id: Schema.String, title: Schema.optional(Schema.String), count: Schema.optional(Schema.Number),
         }),
       })
-      SyncEvent.init({
-        projectors: [SyncEvent.project(Def, (_db, data) => void seen.push(structuredClone(data)))],
-      })
+      SyncEvent.init({ projectors: [SyncEvent.project(Def, (_db, data) => void seen.push(structuredClone(data)))] })
       return { Def, seen }
     }
 
@@ -225,9 +209,7 @@ describe("SyncEvent invariants", () => {
 
       yield* SyncEvent.use.replay(
         {
-          id: "evt_parity_replay",
-          type: SyncEvent.versionedType(Def.type, Def.version),
-          seq: 0,
+          id: "evt_parity_replay", type: SyncEvent.versionedType(Def.type, Def.version), seq: 0,
           aggregateID: "parity_replay",
           // 走一次真实的 JSON 往返，模拟 HTTP body / EventTable 读回。
           data: JSON.parse(JSON.stringify({ ...payload, id: "parity_replay" })),
@@ -258,9 +240,7 @@ describe("SyncEvent invariants", () => {
       yield* SyncEvent.use.run(Def, { id: "parity_2", title: undefined, count: 1 }, { publish: false })
       yield* SyncEvent.use.replay(
         {
-          id: "evt_parity_undef",
-          type: SyncEvent.versionedType(Def.type, Def.version),
-          seq: 0,
+          id: "evt_parity_undef", type: SyncEvent.versionedType(Def.type, Def.version), seq: 0,
           aggregateID: "parity_undef",
           data: JSON.parse(JSON.stringify({ id: "parity_undef", title: undefined, count: 1 })),
         },

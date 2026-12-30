@@ -14,12 +14,8 @@ import { testEffect } from "../lib/effect"
 const it = testEffect(CrossSpawnSpawner.defaultLayer)
 
 const baseCtx: Omit<Tool.Context, "ask"> = {
-  sessionID: SessionID.make("ses_test"),
-  messageID: MessageID.make("msg_test"),
-  callID: "",
-  agent: "build",
-  abort: AbortSignal.any([]),
-  messages: [],
+  sessionID: SessionID.make("ses_test"), messageID: MessageID.make("msg_test"), callID: "", agent: "build",
+  abort: AbortSignal.any([]), messages: [],
   metadata: () => Effect.void,
 }
 

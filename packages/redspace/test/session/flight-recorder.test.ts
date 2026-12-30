@@ -53,13 +53,8 @@ function request(
     db
       .insert(FlightRequestTable)
       .values({
-        id,
-        session_id: session,
-        message_id: message,
-        time_created: time,
-        provider_id: providerID,
-        model_id: modelID,
-        data,
+        id, session_id: session, message_id: message, time_created: time,
+        provider_id: providerID, model_id: modelID, data,
       })
       .run(),
   )
@@ -148,10 +143,7 @@ function foreignProjectStep(time: number, key = "other-project-global") {
       values (${messageID}, ${sessionID}, 1, 1, ${JSON.stringify({ role: "assistant", providerID: "other", modelID: "other" })})`),
   )
   part(sessionID, messageID, time, {
-    type: "step-finish",
-    cost: 99,
-    currency: "USD",
-    tokens: { context: 1, output: 1, cache: { read: 0 } },
+    type: "step-finish", cost: 99, currency: "USD", tokens: { context: 1, output: 1, cache: { read: 0 } },
   })
   return { projectID, sessionID, messageID }
 }
@@ -171,27 +163,19 @@ function foreignFlightRows(count: number, start: number) {
   Database.use((db) =>
     db.run(sql`insert into message (id, session_id, time_created, time_updated, data)
       values (${messageID}, ${sessionID}, 1, 1, ${JSON.stringify({
-        role: "assistant",
-        providerID: "foreign",
-        modelID: "foreign",
+        role: "assistant", providerID: "foreign", modelID: "foreign",
       })})`),
   )
   requests(
     Array.from({ length: count }, (_, index) => ({
-      id: `foreign_req_${start}_${index}`,
-      session_id: sessionID,
-      message_id: messageID,
-      time_created: start + index,
-      provider_id: "foreign",
-      model_id: "foreign",
+      id: `foreign_req_${start}_${index}`, session_id: sessionID, message_id: messageID,
+      time_created: start + index, provider_id: "foreign", model_id: "foreign",
       data: { outcome: "completed" as const },
     })),
   )
   steps(
     Array.from({ length: count }, (_, index) => ({
-      session: sessionID,
-      message: messageID,
-      time: start + index,
+      session: sessionID, message: messageID, time: start + index,
       data: { type: "step-finish", tokens: { context: 1, output: 1 } },
     })),
   )
@@ -222,9 +206,7 @@ it.instance("pages steps on the active branch without reading conversation or su
   const other = (yield* sessions.create({})).id
   const m = message(id, { tokens: { context: 999999 } })
   const recorded = {
-    type: "step-finish",
-    cost: 0.25,
-    currency: "CNY",
+    type: "step-finish", cost: 0.25, currency: "CNY",
     tokens: { context: 100, input: 7, output: 10, reasoning: 2, cache: { read: 90, write: 3, miss: 7 } },
   }
   const legacy = part(id, m, 10, { type: "step-finish", cost: 0, tokens: { input: 8, output: 1 } })
@@ -241,17 +223,9 @@ it.instance("pages steps on the active branch without reading conversation or su
   expect(first.items[0]?.input).toBeUndefined()
   expect(first.items[0]?.cacheRead).toBeUndefined()
   expect(first.items[1]).toMatchObject({
-    messageID: m,
-    time: 20,
-    outcome: "booked",
-    modelID: "model/one",
-    input: 100,
-    output: 12,
-    cacheRead: 90,
-    cacheWrite: 3,
-    cacheMiss: 7,
-    cost: 0.25,
-    currency: "CNY",
+    messageID: m, time: 20, outcome: "booked", modelID: "model/one",
+    input: 100, output: 12, cacheRead: 90, cacheWrite: 3,
+    cacheMiss: 7, cost: 0.25, currency: "CNY",
   })
   expect(JSON.stringify(first)).not.toContain("PRIVATE-FIXTURE-TEXT")
   part(id, m, 21, recorded)
@@ -283,9 +257,7 @@ it.instance("request history keeps attempts distinct, preserves explicit zero, a
           ...base,
           id: "req_b",
           data: {
-            outcome: "completed",
-            input: 100,
-            cacheRead: 0,
+            outcome: "completed", input: 100, cacheRead: 0,
             prefix: { system: "rewrite", tools: "unchanged", history: "append", compressed: false },
           },
         },
@@ -295,12 +267,8 @@ it.instance("request history keeps attempts distinct, preserves explicit zero, a
   )
   const first = Flight.page(id, scope, "requests", 1)!
   expect(first.items[0]).toMatchObject({
-    id: "req_b",
-    messageID: m,
-    summary: true,
-    outcome: "completed",
-    input: 100,
-    cacheRead: 0,
+    id: "req_b", messageID: m, summary: true, outcome: "completed",
+    input: 100, cacheRead: 0,
     prefix: { system: "rewrite", tools: "unchanged", history: "append", compressed: false },
   })
   const last = Flight.page(id, scope, "requests", 1, first.next)!
@@ -322,9 +290,7 @@ it.instance("prefix miss groups compare only linked unchanged or growing request
   const linked = (previousRequestID: string, mode: "append" | "same" | "params" | "reordered" = "append"): RequestData => {
     const unchanged = mode === "same" || mode === "reordered"
     return {
-      outcome: "completed",
-      input: unchanged ? 100 : 120,
-      cacheRead: 80,
+      outcome: "completed", input: unchanged ? 100 : 120, cacheRead: 80,
       prefix: unchanged ? { ...prefix, history: "unchanged" } : prefix,
       diagnostics: {
         version: 1, runtime: "ai-sdk",
@@ -333,8 +299,7 @@ it.instance("prefix miss groups compare only linked unchanged or growing request
           history: unchanged ? section : { ...section, change: "append" },
           parameters: mode === "params" ? "rewrite" : "unchanged",
           wire: mode === "same" ? "unchanged" : "changed",
-          serialized: mode === "same" ? "unchanged" : "changed",
-          affinity: "unchanged",
+          serialized: mode === "same" ? "unchanged" : "changed", affinity: "unchanged",
         },
       },
     }
@@ -392,40 +357,25 @@ it.instance("global summary keeps both ledgers separate, counts owners once, and
   const detached = message(main.id, { detached: 1, providerID: "p-main", modelID: "m-one" })
 
   part(main.id, mainMessage, 10, {
-    type: "step-finish",
-    cost: 0.25,
-    currency: "USD",
+    type: "step-finish", cost: 0.25, currency: "USD",
     tokens: { context: 100, output: 10, cache: { read: 90, write: 5, miss: 10 } },
   })
   part(main.id, mainMessage, 11, {
-    type: "step-finish",
-    cost: 0.5,
-    currency: "USD",
-    estimated: true,
+    type: "step-finish", cost: 0.5, currency: "USD", estimated: true,
     tokens: { output: 4 },
   })
   part(child.id, childMessage, 12, {
-    type: "step-finish",
-    cost: 1,
-    currency: "CNY",
-    tokens: { context: 200, output: 20, cache: { read: 200 } },
+    type: "step-finish", cost: 1, currency: "CNY", tokens: { context: 200, output: 20, cache: { read: 200 } },
   })
   part(workspace.id, workspaceMessage, 13, {
-    type: "step-finish",
-    tokens: { context: 50, output: 5, cache: { read: 10 } },
+    type: "step-finish", tokens: { context: 50, output: 5, cache: { read: 10 } },
   })
   // read > input：矛盾样本进入 invalid，不参与 Σread/Σinput，但 input 仍计入原始总量。
   part(main.id, mainMessage, 14, {
-    type: "step-finish",
-    cost: 0,
-    currency: "USD",
-    tokens: { context: 100, output: 0, cache: { read: 120 } },
+    type: "step-finish", cost: 0, currency: "USD", tokens: { context: 100, output: 0, cache: { read: 120 } },
   })
   part(main.id, detached, 15, {
-    type: "step-finish",
-    cost: 7,
-    currency: "USD",
-    tokens: { context: 100, output: 1, cache: { read: 100 } },
+    type: "step-finish", cost: 7, currency: "USD", tokens: { context: 100, output: 1, cache: { read: 100 } },
   })
   const foreign = foreignProjectStep(16)
 
@@ -434,13 +384,7 @@ it.instance("global summary keeps both ledgers separate, counts owners once, and
     mainMessage,
     "g_req_ok",
     20,
-    {
-      outcome: "completed",
-      input: 100,
-      cacheRead: 40,
-      durationMs: 120,
-      firstEventMs: 30,
-    },
+    { outcome: "completed", input: 100, cacheRead: 40, durationMs: 120, firstEventMs: 30 },
     "p-main",
     "m-one",
   )
@@ -450,11 +394,7 @@ it.instance("global summary keeps both ledgers separate, counts owners once, and
     childMessage,
     "g_req_cancel",
     22,
-    {
-      outcome: "cancelled",
-      input: 10,
-      cacheRead: 10,
-    },
+    { outcome: "cancelled", input: 10, cacheRead: 10 },
     "p-child",
     "m-one",
   )
@@ -463,12 +403,7 @@ it.instance("global summary keeps both ledgers separate, counts owners once, and
     workspaceMessage,
     "g_req_unknown",
     23,
-    {
-      outcome: "unknown",
-      input: 5,
-      cacheRead: 9,
-      durationMs: 80,
-    },
+    { outcome: "unknown", input: 5, cacheRead: 9, durationMs: 80 },
     "p-ws",
     "m-two",
   )
@@ -480,35 +415,22 @@ it.instance("global summary keeps both ledgers separate, counts owners once, and
   expect(all.steps.sessions).toEqual({ main: 2, sub: 1 })
   expect(all.steps.outcomes).toEqual({ booked: 4, estimated: 1 })
   expect(all.steps.usage).toMatchObject({
-    samples: 5,
-    input: 450,
-    output: 39,
-    cacheRead: 420,
-    cacheWrite: 5,
-    cacheMiss: 10,
+    samples: 5, input: 450, output: 39, cacheRead: 420,
+    cacheWrite: 5, cacheMiss: 10,
   })
   expect(all.steps.usage.cache).toMatchObject({ input: 350, read: 300, samples: 3 })
   expect(all.steps.usage.cache.hitRate).toBeCloseTo(300 / 350)
   expect(all.steps.usage.cache.excluded).toEqual({ invalid: 1, incomplete: 1 })
   expect(all.steps.cost.find((bucket) => bucket.currency === "USD")).toMatchObject({
-    booked: 0.25,
-    estimated: 0.5,
-    samples: 3,
-    missing: 0,
+    booked: 0.25, estimated: 0.5, samples: 3, missing: 0,
   })
   expect(all.steps.cost.find((bucket) => bucket.currency === "CNY")).toMatchObject({
-    booked: 1,
-    estimated: 0,
-    samples: 1,
-    missing: 0,
+    booked: 1, estimated: 0, samples: 1, missing: 0,
   })
   // 261126 Red 无币种桶用「字段缺失」表达，不用 null：生成的 OpenAPI 类型里
   // NullOr 会被拍平成非空 string，optional 才与运行时一致。
   expect(all.steps.cost.find((bucket) => bucket.currency === undefined)).toMatchObject({
-    booked: 0,
-    estimated: 0,
-    samples: 0,
-    missing: 1,
+    booked: 0, estimated: 0, samples: 0, missing: 1,
   })
 
   expect(all.requests.samples).toBe(4)
@@ -519,9 +441,7 @@ it.instance("global summary keeps both ledgers separate, counts owners once, and
   expect(all.requests.usage.cache.hitRate).toBeCloseTo(50 / 110)
   expect(all.requests.usage.cache.excluded).toEqual({ invalid: 1, incomplete: 1 })
   expect(all.requests.latency).toEqual({
-    samples: 2,
-    durationMs: { p50: 80, p95: 120, max: 120 },
-    firstEventMs: { p50: 30, p95: 30, max: 30 },
+    samples: 2, durationMs: { p50: 80, p95: 120, max: 120 }, firstEventMs: { p50: 30, p95: 30, max: 30 },
   })
 
   // 主子只按会话关系归属：workspace 会话没有 parent_id，仍记 main。
@@ -549,8 +469,7 @@ it.instance("global summary keeps both ledgers separate, counts owners once, and
   expect(all.breakdownsTruncated).toBe(false)
   const retention = FlightRequestWriter.stats().limits
   expect(all.retention).toEqual({
-    requestsPerSession: retention.requestsPerSession,
-    totalRequests: retention.totalRequests,
+    requestsPerSession: retention.requestsPerSession, totalRequests: retention.totalRequests,
     ...(retention.retentionMs === undefined ? {} : { retentionMs: retention.retentionMs }),
   })
   expect(all.retention.requestsPerSession).toBe(128)
@@ -608,13 +527,8 @@ it.instance("MCP calls deduplicate per message, including replays across an upgr
   const call = { sessionID: id, callID: "call_0", server: "webqa" }
   mcpCalls([
     {
-      id: `${id}:call_0`,
-      session: id,
-      message: first,
-      projectID: project.id,
-      workspaceID: null,
-      server: call.server,
-      time: 1,
+      id: `${id}:call_0`, session: id, message: first, projectID: project.id,
+      workspaceID: null, server: call.server, time: 1,
     },
   ])
   for (const messageID of [first, next, next, last]) {
@@ -720,10 +634,7 @@ it.instance("global request pages follow (time,id), keep detached rows out, and 
   const sessions = yield* Session.Service
   const instance = yield* InstanceState.context
   const first = yield* sessions.create({})
-  const second = yield* sessions.create({
-    parentID: first.id,
-    workspaceID: WorkspaceID.make("wrk_flight_page"),
-  })
+  const second = yield* sessions.create({ parentID: first.id, workspaceID: WorkspaceID.make("wrk_flight_page") })
   const firstMessage = message(first.id)
   const secondMessage = message(second.id)
   const hidden = message(first.id, { detached: 1 })
@@ -811,13 +722,9 @@ it.instance("global scans are bounded, report truncation, and let filtered pages
     Array.from({ length: scan + 5 }, (_, index) => {
       const worker = workers[index % workers.length]!
       return {
-        id: `trunc_${String(index).padStart(4, "0")}`,
-        session_id: worker.id,
-        message_id: messages.get(worker.id)!,
-        time_created: 5000,
-        provider_id: "trunc-provider",
-        model_id: "trunc-model",
-        data: { outcome: "completed" as const, input: 10, cacheRead: 5 },
+        id: `trunc_${String(index).padStart(4, "0")}`, session_id: worker.id,
+        message_id: messages.get(worker.id)!, time_created: 5000, provider_id: "trunc-provider",
+        model_id: "trunc-model", data: { outcome: "completed" as const, input: 10, cacheRead: 5 },
       }
     }),
   )
@@ -825,43 +732,27 @@ it.instance("global scans are bounded, report truncation, and let filtered pages
     Array.from({ length: scan + 5 }, (_, index) => {
       const worker = workers[index % workers.length]!
       return {
-        session: worker.id,
-        message: messages.get(worker.id)!,
-        time: 5000,
+        session: worker.id, message: messages.get(worker.id)!, time: 5000,
         data: { type: "step-finish", tokens: { context: 10, output: 1, cache: { read: 5 } } },
       }
     }),
   )
   mcpCalls(
     Array.from({ length: scan + 5 }, (_, index) => ({
-      id: `trunc_mcp_${String(index).padStart(4, "0")}`,
-      session: workers[0]!.id,
-      message: m,
-      projectID: instance.project.id,
-      workspaceID: null,
-      time: 5000,
-      server: index % 2 === 0 ? "webqa" : "fff",
+      id: `trunc_mcp_${String(index).padStart(4, "0")}`, session: workers[0]!.id, message: m,
+      projectID: instance.project.id, workspaceID: null, time: 5000, server: index % 2 === 0 ? "webqa" : "fff",
     })),
   )
   const cap = 55
   requests([
     ...Array.from({ length: cap }, (_, index) => ({
-      id: `cap_${String(index).padStart(2, "0")}`,
-      session_id: workers[0]!.id,
-      message_id: m,
-      time_created: 7000 + index,
-      provider_id: `cap-provider-${index}`,
-      model_id: "cap-model",
+      id: `cap_${String(index).padStart(2, "0")}`, session_id: workers[0]!.id, message_id: m,
+      time_created: 7000 + index, provider_id: `cap-provider-${index}`, model_id: "cap-model",
       data: { outcome: "completed" as const },
     })),
     {
-      id: "old_row",
-      session_id: workers[0]!.id,
-      message_id: m,
-      time_created: 1000,
-      provider_id: "old-provider",
-      model_id: "old-model",
-      data: { outcome: "completed" as const },
+      id: "old_row", session_id: workers[0]!.id, message_id: m, time_created: 1000,
+      provider_id: "old-provider", model_id: "old-model", data: { outcome: "completed" as const },
     },
   ])
 
@@ -878,12 +769,7 @@ it.instance("global scans are bounded, report truncation, and let filtered pages
   expect(all.breakdownsTruncated).toBe(true)
   expect(all.models).toHaveLength(Flight.MAX_GROUPS)
   expect(all.daily).toHaveLength(1)
-  expect(all.limits).toEqual({
-    scan,
-    pageScan,
-    groups: Flight.MAX_GROUPS,
-    trendDays: Flight.MAX_TREND_DAYS,
-  })
+  expect(all.limits).toEqual({ scan, pageScan, groups: Flight.MAX_GROUPS, trendDays: Flight.MAX_TREND_DAYS })
   expect(typeof all.next).toBe("string")
 
   // summary 续查：第二窗口只包含第一窗口之外的行，不再有 next。
@@ -911,12 +797,7 @@ it.instance("global scans are bounded, report truncation, and let filtered pages
   expect(filteredMore.truncated).toBe(false)
 
   // 最新窗口里没有 old-provider：空页 + next + truncated 都必须保留，不能当成“没有历史”。
-  const stalled = Flight.pageGlobal(
-    { projectID: instance.project.id },
-    { providerID: "old-provider" },
-    "requests",
-    20,
-  )!
+  const stalled = Flight.pageGlobal({ projectID: instance.project.id }, { providerID: "old-provider" }, "requests", 20)!
   expect(stalled.items).toEqual([])
   expect(stalled.scanned).toBe(pageScan)
   expect(stalled.truncated).toBe(true)
@@ -1008,18 +889,12 @@ it.instance("step rows expose the recorded requestID without joining a request r
   const { id } = yield* sessions.create({})
   const m = message(id)
   const linked = part(id, m, 10, {
-    type: "step-finish",
-    cost: 0.5,
-    currency: "USD",
+    type: "step-finish", cost: 0.5, currency: "USD",
     // 请求行故意不存在：关联号是 step-finish 自己的字段，不能被 JOIN 或请求费用补出来。
     requestID: "request-linked-but-expired",
     tokens: { context: 10, output: 1, cache: { read: 5 } },
   })
-  const legacy = part(id, m, 20, {
-    type: "step-finish",
-    cost: 0.1,
-    tokens: { context: 1, output: 1 },
-  })
+  const legacy = part(id, m, 20, { type: "step-finish", cost: 0.1, tokens: { context: 1, output: 1 } })
 
   const scoped = Flight.page(id, { projectID: instance.project.id }, "steps", 10)!
   expect(scoped.items.find((row) => row.id === linked)?.requestID).toBe("request-linked-but-expired")
@@ -1041,22 +916,12 @@ it.instance("global scope excludes foreign projects from counts, cursors and cov
   const targetMessage = message(target.id)
   requests([
     {
-      id: "scope_target_req_a",
-      session_id: target.id,
-      message_id: targetMessage,
-      time_created: 10,
-      provider_id: "target",
-      model_id: "target",
-      data: { outcome: "completed" as const },
+      id: "scope_target_req_a", session_id: target.id, message_id: targetMessage, time_created: 10,
+      provider_id: "target", model_id: "target", data: { outcome: "completed" as const },
     },
     {
-      id: "scope_target_req_b",
-      session_id: target.id,
-      message_id: targetMessage,
-      time_created: 11,
-      provider_id: "target",
-      model_id: "target",
-      data: { outcome: "completed" as const },
+      id: "scope_target_req_b", session_id: target.id, message_id: targetMessage, time_created: 11,
+      provider_id: "target", model_id: "target", data: { outcome: "completed" as const },
     },
   ])
   part(target.id, targetMessage, 10, { type: "step-finish", tokens: { context: 1, output: 1 } })
@@ -1109,22 +974,12 @@ it.instance("workspace and detached boundaries stay out of counts and cursors", 
   const aMessage = message(a.id)
   requests([
     {
-      id: "scope_ws_a_req_a",
-      session_id: a.id,
-      message_id: aMessage,
-      time_created: 10,
-      provider_id: "target",
-      model_id: "target",
-      data: { outcome: "completed" as const },
+      id: "scope_ws_a_req_a", session_id: a.id, message_id: aMessage, time_created: 10,
+      provider_id: "target", model_id: "target", data: { outcome: "completed" as const },
     },
     {
-      id: "scope_ws_a_req_b",
-      session_id: a.id,
-      message_id: aMessage,
-      time_created: 11,
-      provider_id: "target",
-      model_id: "target",
-      data: { outcome: "completed" as const },
+      id: "scope_ws_a_req_b", session_id: a.id, message_id: aMessage, time_created: 11,
+      provider_id: "target", model_id: "target", data: { outcome: "completed" as const },
     },
   ])
   part(a.id, aMessage, 10, { type: "step-finish", tokens: { context: 1, output: 1 } })
@@ -1133,13 +988,8 @@ it.instance("workspace and detached boundaries stay out of counts and cursors", 
   const detachedMessage = message(a.id, { detached: 1 })
   requests([
     {
-      id: "scope_ws_detached_req",
-      session_id: a.id,
-      message_id: detachedMessage,
-      time_created: 20,
-      provider_id: "target",
-      model_id: "target",
-      data: { outcome: "completed" as const },
+      id: "scope_ws_detached_req", session_id: a.id, message_id: detachedMessage, time_created: 20,
+      provider_id: "target", model_id: "target", data: { outcome: "completed" as const },
     },
   ])
   part(a.id, detachedMessage, 20, { type: "step-finish", tokens: { context: 1, output: 1 } })
@@ -1148,20 +998,14 @@ it.instance("workspace and detached boundaries stay out of counts and cursors", 
   const bMessage = message(b.id)
   requests(
     Array.from({ length: 1_100 }, (_, index) => ({
-      id: `scope_ws_b_req_${String(index).padStart(4, "0")}`,
-      session_id: b.id,
-      message_id: bMessage,
-      time_created: 1_000 + index,
-      provider_id: "target",
-      model_id: "target",
+      id: `scope_ws_b_req_${String(index).padStart(4, "0")}`, session_id: b.id, message_id: bMessage,
+      time_created: 1_000 + index, provider_id: "target", model_id: "target",
       data: { outcome: "completed" as const },
     })),
   )
   steps(
     Array.from({ length: 1_100 }, (_, index) => ({
-      session: b.id,
-      message: bMessage,
-      time: 1_000 + index,
+      session: b.id, message: bMessage, time: 1_000 + index,
       data: { type: "step-finish", tokens: { context: 1, output: 1 } },
     })),
   )
@@ -1205,13 +1049,8 @@ it.instance("detached toggles remove rows from the scope window", function* () {
   const m = message(id)
   requests([
     {
-      id: "toggle_req",
-      session_id: id,
-      message_id: m,
-      time_created: 10,
-      provider_id: "target",
-      model_id: "target",
-      data: { outcome: "completed" as const },
+      id: "toggle_req", session_id: id, message_id: m, time_created: 10,
+      provider_id: "target", model_id: "target", data: { outcome: "completed" as const },
     },
   ])
   part(id, m, 10, { type: "step-finish", tokens: { context: 1, output: 1 } })

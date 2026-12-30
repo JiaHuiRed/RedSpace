@@ -29,124 +29,56 @@ it.instance("backfills only unpinned historical sessions and inherits a pinned p
   yield* Effect.sync(() =>
     Database.use((db) => {
       db.insert(ProjectTable)
-        .values({
-          id: project,
-          worktree: test.directory,
-          time_created: now,
-          time_updated: now,
-          sandboxes: [],
-        })
+        .values({ id: project, worktree: test.directory, time_created: now, time_updated: now, sandboxes: [] })
         .onConflictDoNothing()
         .run()
       db.insert(SessionTable)
         .values([
           {
-            id: inherited,
-            project_id: project,
-            parent_id: parent,
-            slug: inherited,
-            directory: test.directory,
-            title: "inherits",
-            version: "test",
-            client: "tui",
-            time_created: now,
-            time_updated: now + 1,
+            id: inherited, project_id: project, parent_id: parent, slug: inherited,
+            directory: test.directory, title: "inherits", version: "test", client: "tui",
+            time_created: now, time_updated: now + 1,
           },
           {
-            id: parent,
-            project_id: project,
-            parent_id: null,
-            slug: parent,
-            directory: test.directory,
-            title: "pinned parent",
-            version: "test",
-            client: "desktop",
-            soul: "chi",
-            soul_body_hash: "pinned-parent-hash",
-            time_created: now,
+            id: parent, project_id: project, parent_id: null, slug: parent,
+            directory: test.directory, title: "pinned parent", version: "test", client: "desktop",
+            soul: "chi", soul_body_hash: "pinned-parent-hash", time_created: now, time_updated: now,
+          },
+          {
+            id: pinnedChild, project_id: project, parent_id: parent, slug: pinnedChild,
+            directory: test.directory, title: "already pinned child", version: "test", client: "tui",
+            soul: "chi", time_created: now, time_updated: now + 2,
+          },
+          {
+            id: differentChild, project_id: project, parent_id: parent, slug: differentChild,
+            directory: test.directory, title: "child pinned to another Soul", version: "test", soul: "yuqi",
+            time_created: now, time_updated: now + 3,
+          },
+          {
+            id: byClient, project_id: project, slug: byClient, directory: test.directory,
+            title: "legacy", version: "test", client: "tui", time_created: now,
             time_updated: now,
           },
           {
-            id: pinnedChild,
-            project_id: project,
-            parent_id: parent,
-            slug: pinnedChild,
-            directory: test.directory,
-            title: "already pinned child",
-            version: "test",
-            client: "tui",
-            soul: "chi",
-            time_created: now,
-            time_updated: now + 2,
+            id: pinned, project_id: project, slug: pinned, directory: test.directory,
+            title: "already pinned", version: "test", client: "tui", soul: "yuqi",
+            time_created: now, time_updated: now,
           },
           {
-            id: differentChild,
-            project_id: project,
-            parent_id: parent,
-            slug: differentChild,
-            directory: test.directory,
-            title: "child pinned to another Soul",
-            version: "test",
-            soul: "yuqi",
-            time_created: now,
-            time_updated: now + 3,
-          },
-          {
-            id: byClient,
-            project_id: project,
-            slug: byClient,
-            directory: test.directory,
-            title: "legacy",
-            version: "test",
-            client: "tui",
-            time_created: now,
+            id: missing, project_id: project, slug: missing, directory: test.directory,
+            title: "missing source", version: "test", soul: "deleted-soul", time_created: now,
             time_updated: now,
           },
           {
-            id: pinned,
-            project_id: project,
-            slug: pinned,
-            directory: test.directory,
-            title: "already pinned",
-            version: "test",
-            client: "tui",
-            soul: "yuqi",
-            time_created: now,
-            time_updated: now,
-          },
-          {
-            id: missing,
-            project_id: project,
-            slug: missing,
-            directory: test.directory,
-            title: "missing source",
-            version: "test",
-            soul: "deleted-soul",
-            time_created: now,
-            time_updated: now,
-          },
-          {
-            id: legacyChat,
-            project_id: project,
-            slug: legacyChat,
-            directory: test.directory,
-            title: "Chat with a same-id Code Soul",
-            version: "test",
-            mode: "chat",
-            companion_id: "chat-companion",
-            soul: "yuqi",
-            time_created: now,
-            time_updated: now,
+            id: legacyChat, project_id: project, slug: legacyChat, directory: test.directory,
+            title: "Chat with a same-id Code Soul", version: "test", mode: "chat",
+            companion_id: "chat-companion", soul: "yuqi", time_created: now, time_updated: now,
           },
         ])
         .run()
     }),
   )
-  const versions = new Map([
-    ["chi", "current-chi-hash"],
-    ["legacy-tui", "legacy-tui-hash"],
-    ["yuqi", "yuqi-hash"],
-  ])
+  const versions = new Map([["chi", "current-chi-hash"], ["legacy-tui", "legacy-tui-hash"], ["yuqi", "yuqi-hash"]])
   const result = yield* Effect.sync(() =>
     Database.transaction((tx) => backfillSessionSoul(tx, { tui: "legacy-tui", desktop: "legacy-desktop" }, versions)),
   )
@@ -170,8 +102,7 @@ it.instance("backfills only unpinned historical sessions and inherits a pinned p
   expect(hashes.get(legacyChat)).toBeNull()
   expect(rows.find((row) => row.id === inherited)?.time_updated).toBe(now + 1)
   expect(Database.transaction((tx) => backfillSessionSoul(tx, { tui: "legacy-tui" }, versions))).toEqual({
-    assigned: 0,
-    unresolved: 1,
+    assigned: 0, unresolved: 1,
   })
 })
 
@@ -185,34 +116,20 @@ it.instance("uses migrated custom defaults for legacy sessions before DB backfil
   expect(migrated.defaults).toEqual({ tui: "legacy-tui", desktop: "yuqi" })
   expect(fs.readFileSync(path.join(dir, "Tsoul.md"), "utf8")).toBe(body)
   expect(JSON.parse(fs.readFileSync(path.join(dir, ".legacy-defaults.json"), "utf8"))).toEqual({
-    version: 1,
-    defaults: { tui: "legacy-tui", desktop: "yuqi" },
-    copies: { tui: "legacy-tui" },
+    version: 1, defaults: { tui: "legacy-tui", desktop: "yuqi" }, copies: { tui: "legacy-tui" },
   })
   const session = crypto.randomUUID() as SessionID
   const now = Date.now()
   yield* Effect.sync(() =>
     Database.use((db) => {
       db.insert(ProjectTable)
-        .values({
-          id: ProjectID.global,
-          worktree: test.directory,
-          time_created: now,
-          time_updated: now,
-          sandboxes: [],
-        })
+        .values({ id: ProjectID.global, worktree: test.directory, time_created: now, time_updated: now, sandboxes: [] })
         .onConflictDoNothing()
         .run()
       db.insert(SessionTable)
         .values({
-          id: session,
-          project_id: ProjectID.global,
-          slug: session,
-          directory: test.directory,
-          title: "custom legacy",
-          version: "test",
-          client: "tui",
-          time_created: now,
+          id: session, project_id: ProjectID.global, slug: session, directory: test.directory,
+          title: "custom legacy", version: "test", client: "tui", time_created: now,
           time_updated: now,
         })
         .run()

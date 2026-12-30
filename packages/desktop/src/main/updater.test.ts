@@ -1,47 +1,25 @@
 import { describe, expect, mock, test } from "bun:test"
 
-const logger = {
-  log: mock(),
-  error: mock(),
-}
+const logger = { log: mock(), error: mock() }
 const constants = { enabled: true }
 const autoUpdater = {
-  channel: "",
-  allowPrerelease: false,
-  allowDowngrade: false,
-  autoDownload: true,
-  autoInstallOnAppQuit: true,
-  on: mock(),
-  checkForUpdates: mock(async () => ({
-    isUpdateAvailable: true,
-    updateInfo: { version: "0.12.0" },
-  })),
+  channel: "", allowPrerelease: false, allowDowngrade: false, autoDownload: true,
+  autoInstallOnAppQuit: true, on: mock(),
+  checkForUpdates: mock(async () => ({ isUpdateAvailable: true, updateInfo: { version: "0.12.0" } })),
   downloadUpdate: mock(async () => []),
   quitAndInstall: mock(),
 }
-const dialog = {
-  showMessageBox: mock(async () => ({ response: 1 })),
-}
+const dialog = { showMessageBox: mock(async () => ({ response: 1 })) }
 
-mock.module("electron", () => ({
-  app: {
-    getVersion: () => "0.11.0",
-    isPackaged: true,
-  },
-  dialog,
-}))
-mock.module("electron-updater", () => ({
-  default: { autoUpdater },
-}))
+mock.module("electron", () => ({ app: { getVersion: () => "0.11.0", isPackaged: true }, dialog }))
+mock.module("electron-updater", () => ({ default: { autoUpdater } }))
 mock.module("./constants", () => ({
   CHANNEL: "prod",
   get UPDATER_ENABLED() {
     return constants.enabled
   },
 }))
-mock.module("./logging", () => ({
-  getLogger: () => logger,
-}))
+mock.module("./logging", () => ({ getLogger: () => logger }))
 
 const { checkUpdate, installUpdate, setupAutoUpdater } = await import("./updater")
 
@@ -59,8 +37,7 @@ describe("desktop updater", () => {
 
   test("reports up-to-date only when the provider returns no newer version", async () => {
     autoUpdater.checkForUpdates.mockImplementationOnce(async () => ({
-      isUpdateAvailable: false,
-      updateInfo: { version: "0.11.0" },
+      isUpdateAvailable: false, updateInfo: { version: "0.11.0" },
     }))
 
     await expect(checkUpdate()).resolves.toEqual({ updateAvailable: false, status: "up-to-date" })
@@ -81,10 +58,7 @@ describe("desktop updater", () => {
     const killSidecar = mock(async () => {})
 
     await expect(installUpdate(killSidecar)).resolves.toEqual({
-      status: "failed",
-      reason: "download",
-      error: "connection reset",
-      version: "0.12.0",
+      status: "failed", reason: "download", error: "connection reset", version: "0.12.0",
     })
     expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled()
     expect(killSidecar).not.toHaveBeenCalled()
@@ -103,8 +77,7 @@ describe("desktop updater", () => {
 
   test("skips install when no update is available", async () => {
     autoUpdater.checkForUpdates.mockImplementationOnce(async () => ({
-      isUpdateAvailable: false,
-      updateInfo: { version: "0.11.0" },
+      isUpdateAvailable: false, updateInfo: { version: "0.11.0" },
     }))
     const killSidecar = mock(async () => {})
 

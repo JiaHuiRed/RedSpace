@@ -129,17 +129,10 @@ describe("tool.task_status", () => {
     const chat = yield* sessions.create({})
 
     const message = yield* sessions.updateMessage({
-      id: MessageID.ascending(),
-      role: "assistant",
-      sessionID: chat.id,
-      time: { created: Date.now(), completed: Date.now() },
-      parentID: MessageID.ascending(),
-      modelID: ModelID.make("test"),
-      providerID: ProviderID.make("test"),
-      mode: "build",
-      agent: "build",
-      path: { cwd: test.directory, root: test.directory },
-      cost: 0,
+      id: MessageID.ascending(), role: "assistant", sessionID: chat.id,
+      time: { created: Date.now(), completed: Date.now() }, parentID: MessageID.ascending(),
+      modelID: ModelID.make("test"), providerID: ProviderID.make("test"), mode: "build", agent: "build",
+      path: { cwd: test.directory, root: test.directory }, cost: 0,
       tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
       finish: "stop",
     })
@@ -166,17 +159,9 @@ describe("tool.task_status", () => {
     const chat = yield* sessions.create({})
 
     const message = yield* sessions.updateMessage({
-      id: MessageID.ascending(),
-      role: "assistant",
-      sessionID: chat.id,
-      time: { created: Date.now() },
-      parentID: MessageID.ascending(),
-      modelID: ModelID.make("test"),
-      providerID: ProviderID.make("test"),
-      mode: "build",
-      agent: "explore",
-      path: { cwd: test.directory, root: test.directory },
-      cost: 0,
+      id: MessageID.ascending(), role: "assistant", sessionID: chat.id, time: { created: Date.now() },
+      parentID: MessageID.ascending(), modelID: ModelID.make("test"), providerID: ProviderID.make("test"),
+      mode: "build", agent: "explore", path: { cwd: test.directory, root: test.directory }, cost: 0,
       tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
     })
     yield* sessions.updatePart(textPart(chat.id, message.id, "Partial finding: cache write lands in prompt_tokens_details."))
@@ -201,17 +186,9 @@ describe("tool.task_status", () => {
     const test = yield* TestInstance
     const chat = yield* sessions.create({})
     const message = yield* sessions.updateMessage({
-      id: MessageID.ascending(),
-      role: "assistant",
-      sessionID: chat.id,
-      time: { created: Date.now() },
-      parentID: MessageID.ascending(),
-      modelID: ModelID.make("test"),
-      providerID: ProviderID.make("test"),
-      mode: "build",
-      agent: "explore",
-      path: { cwd: test.directory, root: test.directory },
-      cost: 0,
+      id: MessageID.ascending(), role: "assistant", sessionID: chat.id, time: { created: Date.now() },
+      parentID: MessageID.ascending(), modelID: ModelID.make("test"), providerID: ProviderID.make("test"),
+      mode: "build", agent: "explore", path: { cwd: test.directory, root: test.directory }, cost: 0,
       tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
       finish: "tool-calls",
     })
@@ -219,10 +196,7 @@ describe("tool.task_status", () => {
 
     const result = yield* (yield* TaskStatusTool).init().pipe(
       Effect.flatMap((def) =>
-        def.execute(
-          { task_id: chat.id },
-          toolContext({ sessionID: chat.id, messageID: MessageID.ascending() }),
-        ),
+        def.execute({ task_id: chat.id }, toolContext({ sessionID: chat.id, messageID: MessageID.ascending() })),
       ),
     )
     expect(result.output).toContain("state: cancelled")
@@ -258,12 +232,7 @@ describe("tool.task_status", () => {
     const child = yield* sessions.create({})
 
     yield* jobs.start({ id: chat.id, type: "task", run: Effect.never })
-    yield* jobs.start({
-      id: child.id,
-      type: "task",
-      metadata: { parentSessionId: chat.id },
-      run: Effect.never,
-    })
+    yield* jobs.start({ id: child.id, type: "task", metadata: { parentSessionId: chat.id }, run: Effect.never })
     // 261105 Red 审计 RC-015-01：取消必须把残留的 busy/retry 归位成 idle。
     yield* status.set(chat.id, { type: "busy" })
     yield* status.set(child.id, { type: "retry", attempt: 1, message: "provider quota exceeded", next: 0 })
@@ -299,10 +268,7 @@ describe("tool.task_status", () => {
     expect(busyAgain.since).toBe(busy.since!)
 
     yield* status.set(chat.id, {
-      type: "retry",
-      attempt: 1,
-      message: "gateway not responding",
-      next: Date.now() + 1_000,
+      type: "retry", attempt: 1, message: "gateway not responding", next: Date.now() + 1_000,
     })
     const retry = yield* status.get(chat.id)
     if (retry.type !== "retry") return
@@ -321,10 +287,7 @@ describe("tool.task_status", () => {
 
     const now = Date.now()
     yield* status.set(child.id, {
-      type: "retry",
-      attempt: 7,
-      message: "provider quota exceeded",
-      next: now + 1_000,
+      type: "retry", attempt: 7, message: "provider quota exceeded", next: now + 1_000,
       since: now - 10 * 60_000,
     })
 

@@ -9,16 +9,11 @@ import type { Provider } from "../../src/provider/provider"
 // 只需要 limit 与 api.id —— usable()/maxOutputTokens 用到的就这些
 const model = (context: number, output: number, input?: number) =>
   ({
-    id: "test-model",
-    api: { id: "test-model" },
-    limit: { context, output, ...(input ? { input } : {}) },
+    id: "test-model", api: { id: "test-model" }, limit: { context, output, ...(input ? { input } : {}) },
   }) as unknown as Provider.Model
 
 const tokens = (total: number): MessageV2.Assistant["tokens"] => ({
-  input: total,
-  output: 0,
-  reasoning: 0,
-  cache: { read: 0, write: 0 },
+  input: total, output: 0, reasoning: 0, cache: { read: 0, write: 0 },
   total,
 })
 
@@ -34,27 +29,14 @@ const decode = (value: unknown) => Schema.decodeUnknownSync(NativeCompaction.Inf
 describe("NativeCompaction.resolve 默认值", () => {
   test("完整默认预算", () => {
     expect(NativeCompaction.resolve(undefined)).toEqual({
-      enabled: false,
-      triggerTokens: 250_000,
-      targetTokens: 130_000,
-      reminderTokens: 220_000,
-      softRatio: 0.8,
-      pruneRatio: 0.9,
+      enabled: false, triggerTokens: 250_000, targetTokens: 130_000, reminderTokens: 220_000,
+      softRatio: 0.8, pruneRatio: 0.9,
       // 261108 Red 默认值跟 1ec702bb（审查反馈：摘要预算 12k）——resolve(undefined)
       // 的期望字面量钉的是默认档，此前漏跟
       summaryMaxTokens: 12_000,
-      summaryMaxBytes: 98_304,
-      retainedMaxTokens: 20_000,
-      activeMaxTokens: 80_000,
-      activeMaxBytes: 524_288,
-      maxRanges: 8,
-      maxBlocks: 128,
-      maxMessages: 4096,
-      readMaxTokens: 2048,
-      readMaxBytes: 8192,
-      searchScanBytes: 4_194_304,
-      searchMaxResults: 10,
-      protectUserMessages: true,
+      summaryMaxBytes: 98_304, retainedMaxTokens: 20_000, activeMaxTokens: 80_000, activeMaxBytes: 524_288,
+      maxRanges: 8, maxBlocks: 128, maxMessages: 4096, readMaxTokens: 2048,
+      readMaxBytes: 8192, searchScanBytes: 4_194_304, searchMaxResults: 10, protectUserMessages: true,
       protectedTools: ["task", "task_status", "skill", "todowrite", "todoread"],
     })
   })
@@ -64,47 +46,19 @@ describe("snake_case 配置映射到 camelCase Spec", () => {
   test("每个选项都能显式覆盖", () => {
     expect(
       NativeCompaction.resolve({
-        enabled: true,
-        trigger_tokens: 300_000,
-        target_tokens: 200_000,
-        reminder_tokens: 260_000,
-        soft_ratio: 0.7,
-        prune_ratio: 0.9,
-        summary_max_tokens: 8_000,
-        summary_max_bytes: 65_536,
-        retained_max_tokens: 10_000,
-        active_max_tokens: 40_000,
-        active_max_bytes: 262_144,
-        max_ranges: 4,
-        max_blocks: 64,
-        max_messages: 1_024,
-        read_max_tokens: 1_024,
-        read_max_bytes: 4_096,
-        search_scan_bytes: 1_048_576,
-        search_max_results: 5,
-        protect_user_messages: false,
+        enabled: true, trigger_tokens: 300_000, target_tokens: 200_000, reminder_tokens: 260_000,
+        soft_ratio: 0.7, prune_ratio: 0.9, summary_max_tokens: 8_000, summary_max_bytes: 65_536,
+        retained_max_tokens: 10_000, active_max_tokens: 40_000, active_max_bytes: 262_144, max_ranges: 4,
+        max_blocks: 64, max_messages: 1_024, read_max_tokens: 1_024, read_max_bytes: 4_096,
+        search_scan_bytes: 1_048_576, search_max_results: 5, protect_user_messages: false,
         protected_tools: ["task", "bash"],
       }),
     ).toEqual({
-      enabled: true,
-      triggerTokens: 300_000,
-      targetTokens: 200_000,
-      reminderTokens: 260_000,
-      softRatio: 0.7,
-      pruneRatio: 0.9,
-      summaryMaxTokens: 8_000,
-      summaryMaxBytes: 65_536,
-      retainedMaxTokens: 10_000,
-      activeMaxTokens: 40_000,
-      activeMaxBytes: 262_144,
-      maxRanges: 4,
-      maxBlocks: 64,
-      maxMessages: 1_024,
-      readMaxTokens: 1_024,
-      readMaxBytes: 4_096,
-      searchScanBytes: 1_048_576,
-      searchMaxResults: 5,
-      protectUserMessages: false,
+      enabled: true, triggerTokens: 300_000, targetTokens: 200_000, reminderTokens: 260_000,
+      softRatio: 0.7, pruneRatio: 0.9, summaryMaxTokens: 8_000, summaryMaxBytes: 65_536,
+      retainedMaxTokens: 10_000, activeMaxTokens: 40_000, activeMaxBytes: 262_144, maxRanges: 4,
+      maxBlocks: 64, maxMessages: 1_024, readMaxTokens: 1_024, readMaxBytes: 4_096,
+      searchScanBytes: 1_048_576, searchMaxResults: 5, protectUserMessages: false,
       protectedTools: ["task", "bash"],
     })
   })
@@ -119,10 +73,7 @@ describe("配置校验", () => {
     expect(() => decode({ soft_ratio: 0.9 })).toThrow()
     expect(() => decode({ prune_ratio: 0.7 })).toThrow()
     expect(() => decode({ soft_ratio: 0.8, prune_ratio: 0.8 })).toThrow()
-    expect(decode({ soft_ratio: 0.7, prune_ratio: 0.9 })).toMatchObject({
-      soft_ratio: 0.7,
-      prune_ratio: 0.9,
-    })
+    expect(decode({ soft_ratio: 0.7, prune_ratio: 0.9 })).toMatchObject({ soft_ratio: 0.7, prune_ratio: 0.9 })
   })
 
   test("token 预算必须为正、有限、有上界", () => {
@@ -218,9 +169,7 @@ describe("overflow native 触发点", () => {
       const input = { cfg, model: window }
       expect(isOverflow({ ...input, tokens: tokens(threshold - 1) })).toBe(false)
       expect(assess({ ...input, tokens: tokens(threshold) })).toEqual({
-        level: "compact",
-        count: threshold,
-        limit: threshold,
+        level: "compact", count: threshold, limit: threshold,
       })
     })
   }

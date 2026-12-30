@@ -237,10 +237,7 @@ snapshotTest("unicode filenames", function* ({ tmp, snapshot, before }) {
     { path: fwd(tmp.path, "café.txt"), content: "accented content" },
     { path: fwd(tmp.path, "файл.txt"), content: "cyrillic content" },
   ]
-  yield* Effect.all(
-    unicodeFiles.map((file) => write(file.path, file.content)),
-    { concurrency: "unbounded" },
-  )
+  yield* Effect.all(unicodeFiles.map((file) => write(file.path, file.content)), { concurrency: "unbounded" })
   const patch = yield* snapshot.patch(before)
   expect(patch.files.length).toBe(4)
   for (const file of unicodeFiles) expect(patch.files).toContain(file.path)
@@ -915,16 +912,10 @@ it.instance("diffFull preserves git diff order across batch boundaries", functio
   const snapshot = yield* Snapshot.Service
   const ids = Array.from({ length: OVER_BATCH_COUNT }, (_, i) => i.toString().padStart(3, "0"))
   yield* mkdirp(`${tmp.path}/order`)
-  yield* Effect.all(
-    ids.map((id) => write(`${tmp.path}/order/${id}.txt`, `before-${id}`)),
-    { concurrency: "unbounded" },
-  )
+  yield* Effect.all(ids.map((id) => write(`${tmp.path}/order/${id}.txt`, `before-${id}`)), { concurrency: "unbounded" })
   const before = yield* snapshot.track()
   expect(before).toBeTruthy()
-  yield* Effect.all(
-    ids.map((id) => write(`${tmp.path}/order/${id}.txt`, `after-${id}`)),
-    { concurrency: "unbounded" },
-  )
+  yield* Effect.all(ids.map((id) => write(`${tmp.path}/order/${id}.txt`, `after-${id}`)), { concurrency: "unbounded" })
   const after = yield* snapshot.track()
   expect(after).toBeTruthy()
   expect((yield* snapshot.diffFull(before!, after!)).map((item) => item.file)).toEqual(
@@ -1123,10 +1114,7 @@ it.instance("revert handles large mixed batches across chunk boundaries", functi
   const fresh = [fwd(tmp.path, "fresh", "0.txt")]
   yield* mkdirp(`${tmp.path}/batch`)
   yield* mkdirp(`${tmp.path}/fresh`)
-  yield* Effect.all(
-    base.map((file, i) => write(file, `base-${i}`)),
-    { concurrency: "unbounded" },
-  )
+  yield* Effect.all(base.map((file, i) => write(file, `base-${i}`)), { concurrency: "unbounded" })
   const snap = yield* snapshot.track()
   expect(snap).toBeTruthy()
   yield* Effect.all(

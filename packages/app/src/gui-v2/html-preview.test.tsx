@@ -306,10 +306,7 @@ test("a directory change drops the old project target, its recents, and never re
     if (url.pathname === "/file/content") return Response.json({ type: "text", content: "<p>old</p>" })
     return Response.json([])
   })
-  const [target, setTarget] = createSignal<HtmlPreviewTarget | undefined>({
-    source: "project",
-    path: "old/index.html",
-  })
+  const [target, setTarget] = createSignal<HtmlPreviewTarget | undefined>({ source: "project", path: "old/index.html" })
   const [dir, setDir] = createSignal(directory)
   cleanups.push(render(() => <HtmlPreviewPane client={client} directory={dir()} target={target()} />, document.body))
 
@@ -336,10 +333,7 @@ test("binary, encoded, truncated, and failed reads surface honest states", async
     if (mode === "truncated") return Response.json({ type: "text", content: "<p>cut</p>", truncated: true })
     return Response.json({ type: "text", content: "<p>recovered</p>" })
   })
-  const [target, setTarget] = createSignal<HtmlPreviewTarget | undefined>({
-    source: "project",
-    path: "a.html",
-  })
+  const [target, setTarget] = createSignal<HtmlPreviewTarget | undefined>({ source: "project", path: "a.html" })
   cleanups.push(render(() => <HtmlPreviewPane client={client} directory={directory} target={target()} />, document.body))
 
   await waitFor(() => errorSlot()?.dataset.code === "binary")
@@ -459,38 +453,25 @@ test("keeps recent references in window memory and filters project items by clie
 })
 
 function toolPart(filepath: string, status: "completed" | "running" = "completed", tool = "write"): ToolPart {
-  const base = {
-    id: "prt_1",
-    sessionID: "ses_1",
-    messageID: "msg_1",
-    type: "tool" as const,
-    callID: "call_1",
-    tool,
-  }
+  const base = { id: "prt_1", sessionID: "ses_1", messageID: "msg_1", type: "tool" as const, callID: "call_1", tool }
   if (status === "running") {
     return { ...base, state: { status: "running", input: {}, time: { start: 0 } } } as ToolPart
   }
   return {
     ...base,
     state: {
-      status: "completed",
-      input: {},
-      output: "",
-      title: "",
-      metadata: { filepath },
-      time: { start: 0, end: 1 },
+      status: "completed", input: {}, output: "", title: "",
+      metadata: { filepath }, time: { start: 0, end: 1 },
     },
   }
 }
 
 test("toolHtmlPreviewTarget only accepts completed absolute writes inside the exact project directory", () => {
   expect(toolHtmlPreviewTarget(directory, toolPart(`${directory}\\site\\index.html`))).toEqual({
-    source: "project",
-    path: "site/index.html",
+    source: "project", path: "site/index.html",
   })
   expect(toolHtmlPreviewTarget(directory, toolPart(`${directory}\\docs\\README.htm`, "completed", "edit"))).toEqual({
-    source: "project",
-    path: "docs/README.htm",
+    source: "project", path: "docs/README.htm",
   })
 
   // 外部目录、同名前缀、相对路径、运行中、非 HTML 与空目录一律不返回目标。
@@ -504,12 +485,10 @@ test("toolHtmlPreviewTarget only accepts completed absolute writes inside the ex
   expect(toolHtmlPreviewTarget(directory, toolPart(`${directory}\\page.html`, "completed", "unrelated"))).toBeUndefined()
 
   expect(toolHtmlPreviewTarget("/home/user/proj", toolPart("/home/user/proj/site/page.htm"))).toEqual({
-    source: "project",
-    path: "site/page.htm",
+    source: "project", path: "site/page.htm",
   })
   expect(toolHtmlPreviewTarget("D:\\Example\\Proj", toolPart("d:\\example\\proj\\Page.HTML"))).toEqual({
-    source: "project",
-    path: "Page.HTML",
+    source: "project", path: "Page.HTML",
   })
 })
 

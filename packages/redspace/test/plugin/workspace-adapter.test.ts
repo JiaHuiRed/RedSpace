@@ -95,26 +95,14 @@ describe("plugin.workspace", () => {
     yield* Effect.promise(() =>
       Bun.write(
         path.join(dir, "redcode.json"),
-        JSON.stringify(
-          {
-            $schema: "https://redcode.dev/config.json",
-            plugin: [pathToFileURL(file).href],
-          },
-          null,
-          2,
-        ),
+        JSON.stringify({ $schema: "https://redcode.dev/config.json", plugin: [pathToFileURL(file).href] }, null, 2),
       ),
     )
 
     yield* (yield* Plugin.Service).init()
     const workspace = yield* Workspace.Service
     const ctx = yield* InstanceState.context
-    const info = yield* workspace.create({
-      type,
-      branch: null,
-      extra: { key: "value" },
-      projectID: ctx.project.id,
-    })
+    const info = yield* workspace.create({ type, branch: null, extra: { key: "value" }, projectID: ctx.project.id })
 
     expect(info.type).toBe(type)
     expect(info.name).toBe("plug")
@@ -122,10 +110,7 @@ describe("plugin.workspace", () => {
     expect(info.directory).toBe(space)
     expect(info.extra).toEqual({ key: "value" })
     expect(JSON.parse(yield* Effect.promise(() => Bun.file(mark).text()))).toMatchObject({
-      type,
-      name: "plug",
-      branch: "plug/main",
-      directory: space,
+      type, name: "plug", branch: "plug/main", directory: space,
       extra: { key: "value" },
     })
   }))

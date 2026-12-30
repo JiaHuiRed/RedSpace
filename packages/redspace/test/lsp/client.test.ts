@@ -7,23 +7,13 @@ import * as LSPServer from "@/lsp/server"
 import * as Log from "@redcode-ai/core/util/log"
 
 function fakeClient(handle: LSPServer.Handle, directory: string, instance: Parameters<typeof LSPClient.create>[0]["instance"]) {
-  return LSPClient.create({
-    serverID: "fake",
-    server: handle,
-    root: directory,
-    directory,
-    instance,
-  })
+  return LSPClient.create({ serverID: "fake", server: handle, root: directory, directory, instance })
 }
 
 function spawnFakeServer() {
   const { spawn } = require("child_process")
   const serverPath = path.join(__dirname, "../fixture/lsp/fake-lsp-server.js")
-  return {
-    process: spawn(process.execPath, [serverPath], {
-      stdio: "pipe",
-    }),
-  }
+  return { process: spawn(process.execPath, [serverPath], { stdio: "pipe" }) }
 }
 
 describe("LSPClient interop", () => {
@@ -37,10 +27,7 @@ describe("LSPClient interop", () => {
       directory,
       fn: async (instance) => {
         const client = await LSPClient.create({
-          serverID: "fake",
-          server: spawnFakeServer() as LSPServer.Handle,
-          root: directory,
-          directory,
+          serverID: "fake", server: spawnFakeServer() as LSPServer.Handle, root: directory, directory,
           instance,
         })
         const ask = (method: string, params: object) =>
@@ -68,11 +55,8 @@ describe("LSPClient interop", () => {
       directory: process.cwd(),
       fn: (ctx) =>
         LSPClient.create({
-          serverID: "fake",
-          server: handle as unknown as LSPServer.Handle,
-          root: process.cwd(),
-          directory: process.cwd(),
-          instance: ctx,
+          serverID: "fake", server: handle as unknown as LSPServer.Handle, root: process.cwd(),
+          directory: process.cwd(), instance: ctx,
         }),
     })
 
@@ -86,25 +70,14 @@ describe("LSPClient interop", () => {
 
   test("workspace/configuration returns one result per requested item", async () => {
     const handle = spawnFakeServer() as any
-    const initialization = {
-      alpha: {
-        beta: 1,
-      },
-      gamma: true,
-    }
+    const initialization = { alpha: { beta: 1 }, gamma: true }
 
     const client = await withTestInstance({
       directory: process.cwd(),
       fn: (ctx) =>
         LSPClient.create({
-          serverID: "fake",
-          server: {
-            ...(handle as unknown as LSPServer.Handle),
-            initialization,
-          },
-          root: process.cwd(),
-          directory: process.cwd(),
-          instance: ctx,
+          serverID: "fake", server: { ...(handle as unknown as LSPServer.Handle), initialization },
+          root: process.cwd(), directory: process.cwd(), instance: ctx,
         }),
     })
 
@@ -142,13 +115,7 @@ describe("LSPClient interop", () => {
         }>("test/get-last-change", {})
         expect(change.textDocument.version).toBe(1)
         expect(change.contentChanges).toEqual([
-          {
-            range: {
-              start: { line: 0, character: 0 },
-              end: { line: 1, character: 0 },
-            },
-            text: "second\nthird\n",
-          },
+          { range: { start: { line: 0, character: 0 }, end: { line: 1, character: 0 } }, text: "second\nthird\n" },
         ])
 
         await client.shutdown()
@@ -170,16 +137,11 @@ describe("LSPClient interop", () => {
         const version = await client.notify.open({ path: file })
         const wait = client.waitForDiagnostics({ path: file, version, mode: "document" })
         await client.connection.sendNotification("test/publish-diagnostics", {
-          uri: pathToFileURL(file).href,
-          version,
+          uri: pathToFileURL(file).href, version,
           diagnostics: [
             {
-              range: {
-                start: { line: 0, character: 0 },
-                end: { line: 0, character: 5 },
-              },
-              message: "push diagnostic",
-              severity: 1,
+              range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } },
+              message: "push diagnostic", severity: 1,
             },
           ],
         })
@@ -210,16 +172,11 @@ describe("LSPClient interop", () => {
 
         const version = await client.notify.open({ path: file })
         await client.connection.sendNotification("test/publish-diagnostics", {
-          uri: pathToFileURL(file).href,
-          version,
+          uri: pathToFileURL(file).href, version,
           diagnostics: [
             {
-              range: {
-                start: { line: 0, character: 0 },
-                end: { line: 0, character: 5 },
-              },
-              message: "push diagnostic",
-              severity: 1,
+              range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } },
+              message: "push diagnostic", severity: 1,
             },
           ],
         })
@@ -251,17 +208,12 @@ describe("LSPClient interop", () => {
         const client = await fakeClient(handle, tmp.path, ctx)
 
         await client.connection.sendRequest("test/configure-pull-diagnostics", {
-          registerOn: "didOpen",
-          registrations: [{ identifier: "DocumentCompilerSemantic" }],
+          registerOn: "didOpen", registrations: [{ identifier: "DocumentCompilerSemantic" }],
           documentDiagnosticsByIdentifier: {
             DocumentCompilerSemantic: [
               {
-                range: {
-                  start: { line: 0, character: 0 },
-                  end: { line: 0, character: 5 },
-                },
-                message: "pull diagnostic",
-                severity: 1,
+                range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } },
+                message: "pull diagnostic", severity: 1,
               },
             ],
           },
@@ -298,19 +250,13 @@ describe("LSPClient interop", () => {
           documentDiagnosticsByIdentifier: {
             fast: [
               {
-                range: {
-                  start: { line: 0, character: 0 },
-                  end: { line: 0, character: 5 },
-                },
-                message: "fast diagnostic",
-                severity: 1,
+                range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } },
+                message: "fast diagnostic", severity: 1,
               },
             ],
             slow: [],
           },
-          documentDelayMsByIdentifier: {
-            slow: 2_500,
-          },
+          documentDelayMsByIdentifier: { slow: 2_500 },
         })
 
         const version = await client.notify.open({ path: file })
@@ -350,12 +296,8 @@ describe("LSPClient interop", () => {
           documentDiagnosticsByIdentifier: {
             DocumentCompilerSemantic: [
               {
-                range: {
-                  start: { line: 0, character: 0 },
-                  end: { line: 0, character: 5 },
-                },
-                message: "current file",
-                severity: 1,
+                range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } },
+                message: "current file", severity: 1,
               },
             ],
           },
@@ -365,12 +307,8 @@ describe("LSPClient interop", () => {
                 uri: pathToFileURL(related).href,
                 items: [
                   {
-                    range: {
-                      start: { line: 0, character: 0 },
-                      end: { line: 0, character: 5 },
-                    },
-                    message: "workspace file",
-                    severity: 1,
+                    range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } },
+                    message: "workspace file", severity: 1,
                   },
                 ],
               },
@@ -403,9 +341,7 @@ describe("LSPClient interop", () => {
         await client.connection.sendRequest("test/configure-pull-diagnostics", {
           registerOn: "didOpen",
           registrations: [{ identifier: "WorkspaceDocumentsAndProject", workspaceDiagnostics: true }],
-          workspaceDiagnosticsByIdentifier: {
-            WorkspaceDocumentsAndProject: [],
-          },
+          workspaceDiagnosticsByIdentifier: { WorkspaceDocumentsAndProject: [] },
         })
 
         const version = await client.notify.open({ path: file })

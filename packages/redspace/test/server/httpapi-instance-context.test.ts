@@ -52,8 +52,7 @@ const instanceContextTestLayer = instanceRouterMiddleware
   .layer.pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal))
 
 const localAdapter = (directory: string): WorkspaceAdapter => ({
-  name: "Local Test",
-  description: "Create a local test workspace",
+  name: "Local Test", description: "Create a local test workspace",
   configure: (info) => ({ ...info, name: "local-test", directory }),
   create: async () => {
     await mkdir(directory, { recursive: true })
@@ -67,12 +66,7 @@ const createLocalWorkspace = (input: { projectID: Project.Info["id"]; type: stri
     Effect.gen(function* () {
       registerAdapter(input.projectID, input.type, localAdapter(input.directory))
       const workspace = yield* Workspace.Service
-      return yield* workspace.create({
-        type: input.type,
-        branch: null,
-        extra: null,
-        projectID: input.projectID,
-      })
+      return yield* workspace.create({ type: input.type, branch: null, extra: null, projectID: input.projectID })
     }),
     (info) => Workspace.use.remove(info.id).pipe(Effect.ignore),
   )
@@ -81,10 +75,7 @@ const probeInstanceContext = Effect.gen(function* () {
   const instance = yield* InstanceRef
   const workspaceID = yield* WorkspaceRef
   return yield* HttpServerResponse.json({
-    directory: instance?.directory,
-    worktree: instance?.worktree,
-    projectID: instance?.project.id,
-    workspaceID,
+    directory: instance?.directory, worktree: instance?.worktree, projectID: instance?.project.id, workspaceID,
   })
 })
 
@@ -124,11 +115,7 @@ describe("HttpApi instance context middleware", () => {
     const response = yield* HttpClient.get(`/probe?directory=${encodeURIComponent(dir)}`)
 
     expect(response.status).toBe(200)
-    expect(yield* response.json).toEqual({
-      directory: dir,
-      worktree: dir,
-      projectID: project.project.id,
-    })
+    expect(yield* response.json).toEqual({ directory: dir, worktree: dir, projectID: project.project.id })
   })
 
   it.live("falls back to the raw directory when URI decoding fails", function* () {
@@ -137,9 +124,7 @@ describe("HttpApi instance context middleware", () => {
     const response = yield* HttpClient.get("/probe?directory=%25E0%25A4%25A")
 
     expect(response.status).toBe(200)
-    expect(yield* response.json).toMatchObject({
-      directory: path.join(process.cwd(), "%E0%A4%A"),
-    })
+    expect(yield* response.json).toMatchObject({ directory: path.join(process.cwd(), "%E0%A4%A") })
   })
 
   it.live("provides selected workspace id on control-plane routes", function* () {
@@ -147,9 +132,7 @@ describe("HttpApi instance context middleware", () => {
     const project = yield* Project.use.fromDirectory(dir)
     const workspaceDir = path.join(dir, ".workspace-local")
     const workspace = yield* createLocalWorkspace({
-      projectID: project.project.id,
-      type: "instance-context-workspace-ref",
-      directory: workspaceDir,
+      projectID: project.project.id, type: "instance-context-workspace-ref", directory: workspaceDir,
     })
     yield* serveProbe("/session")
 
@@ -159,10 +142,7 @@ describe("HttpApi instance context middleware", () => {
     )
 
     expect(response.status).toBe(200)
-    expect(yield* response.json).toMatchObject({
-      directory: dir,
-      workspaceID: workspace.id,
-    })
+    expect(yield* response.json).toMatchObject({ directory: dir, workspaceID: workspace.id })
   })
 
   it.live("uses workspace routing output instead of raw directory hints", function* () {
@@ -170,9 +150,7 @@ describe("HttpApi instance context middleware", () => {
     const project = yield* Project.use.fromDirectory(dir)
     const workspaceDir = path.join(dir, ".workspace-local")
     const workspace = yield* createLocalWorkspace({
-      projectID: project.project.id,
-      type: "instance-context-routing-output",
-      directory: workspaceDir,
+      projectID: project.project.id, type: "instance-context-routing-output", directory: workspaceDir,
     })
     yield* serveProbe()
 
@@ -182,10 +160,7 @@ describe("HttpApi instance context middleware", () => {
     )
 
     expect(response.status).toBe(200)
-    expect(yield* response.json).toMatchObject({
-      directory: workspaceDir,
-      workspaceID: workspace.id,
-    })
+    expect(yield* response.json).toMatchObject({ directory: workspaceDir, workspaceID: workspace.id })
   })
 
   it.live("uses configured workspace id instead of routing to the requested workspace", function* () {
@@ -196,9 +171,7 @@ describe("HttpApi instance context middleware", () => {
     const project = yield* Project.use.fromDirectory(dir)
     const workspaceDir = path.join(dir, ".workspace-local")
     const workspace = yield* createLocalWorkspace({
-      projectID: project.project.id,
-      type: "instance-context-fixed-workspace-ref",
-      directory: workspaceDir,
+      projectID: project.project.id, type: "instance-context-fixed-workspace-ref", directory: workspaceDir,
     })
     yield* serveProbe()
 
@@ -208,10 +181,7 @@ describe("HttpApi instance context middleware", () => {
     )
 
     expect(response.status).toBe(200)
-    expect(yield* response.json).toMatchObject({
-      directory: dir,
-      workspaceID: fixedWorkspaceID,
-    })
+    expect(yield* response.json).toMatchObject({ directory: dir, workspaceID: fixedWorkspaceID })
   })
 
   it.live("falls through to local instead of MissingWorkspace when configured workspace id is set", function* () {
@@ -234,10 +204,7 @@ describe("HttpApi instance context middleware", () => {
     )
 
     expect(response.status).toBe(200)
-    expect(yield* response.json).toMatchObject({
-      directory: dir,
-      workspaceID: fixedWorkspaceID,
-    })
+    expect(yield* response.json).toMatchObject({ directory: dir, workspaceID: fixedWorkspaceID })
   })
 
   it.live("keeps configured workspace id on control-plane routes without remote routing", function* () {
@@ -248,8 +215,7 @@ describe("HttpApi instance context middleware", () => {
     const project = yield* Project.use.fromDirectory(dir)
     const workspaceDir = path.join(dir, ".workspace-local")
     const workspace = yield* createLocalWorkspace({
-      projectID: project.project.id,
-      type: "instance-context-fixed-workspace-control-plane",
+      projectID: project.project.id, type: "instance-context-fixed-workspace-control-plane",
       directory: workspaceDir,
     })
     // /session is matched by isLocalWorkspaceRoute, so shouldStayOnControlPlane
@@ -264,10 +230,7 @@ describe("HttpApi instance context middleware", () => {
     )
 
     expect(response.status).toBe(200)
-    expect(yield* response.json).toMatchObject({
-      directory: dir,
-      workspaceID: fixedWorkspaceID,
-    })
+    expect(yield* response.json).toMatchObject({ directory: dir, workspaceID: fixedWorkspaceID })
   })
 
   it.live("preserves selected workspace id on instance disposal events", function* () {
@@ -275,16 +238,12 @@ describe("HttpApi instance context middleware", () => {
     const project = yield* Project.use.fromDirectory(dir)
     const workspaceDir = path.join(dir, ".workspace-local")
     const workspace = yield* createLocalWorkspace({
-      projectID: project.project.id,
-      type: "instance-context-dispose-event",
-      directory: workspaceDir,
+      projectID: project.project.id, type: "instance-context-dispose-event", directory: workspaceDir,
     })
     yield* serveDisposeProbe()
     const disposed = yield* waitDisposedEvent.pipe(Effect.forkScoped)
 
-    const response = yield* HttpClientRequest.post(`/dispose-probe?workspace=${workspace.id}`).pipe(
-      HttpClient.execute,
-    )
+    const response = yield* HttpClientRequest.post(`/dispose-probe?workspace=${workspace.id}`).pipe(HttpClient.execute)
 
     expect(response.status).toBe(200)
     expect(yield* response.json).toBe(true)

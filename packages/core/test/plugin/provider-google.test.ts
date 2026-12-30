@@ -17,8 +17,7 @@ describe("GooglePlugin", () => {
       const result = yield* plugin.trigger(
         "aisdk.sdk",
         {
-          model: model("custom-google", "gemini"),
-          package: "@ai-sdk/google",
+          model: model("custom-google", "gemini"), package: "@ai-sdk/google",
           options: { name: "custom-google", apiKey: "test" },
         },
         {},
@@ -47,19 +46,8 @@ describe("GooglePlugin", () => {
     yield* plugin.add(GooglePlugin)
     const language = yield* aisdk.language(
       model("custom-google", "alias", {
-        apiID: ModelV2.ID.make("gemini-api"),
-        endpoint: {
-          type: "aisdk",
-          package: "@ai-sdk/google",
-        },
-        options: {
-          headers: {},
-          body: {},
-          aisdk: {
-            provider: { apiKey: "test" },
-            request: {},
-          },
-        },
+        apiID: ModelV2.ID.make("gemini-api"), endpoint: { type: "aisdk", package: "@ai-sdk/google" },
+        options: { headers: {}, body: {}, aisdk: { provider: { apiKey: "test" }, request: {} } },
       }),
     )
     expect(language.modelId).toBe("gemini-api")

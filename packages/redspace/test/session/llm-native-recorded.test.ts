@@ -30,11 +30,8 @@ const FIXTURES_DIR = path.join(import.meta.dir, "../fixtures/recordings")
 const zenURL = (connection: string) => `https://console.redcode.dev/proxy/connections/${connection}/v1`
 
 const replayOpenAIOAuth = {
-  type: "oauth",
-  refresh: "fixture-refresh-token",
-  access: "fixture-access-token",
-  expires: Date.now() + 60 * 60 * 1000,
-  accountId: "fixture-account",
+  type: "oauth", refresh: "fixture-refresh-token", access: "fixture-access-token",
+  expires: Date.now() + 60 * 60 * 1000, accountId: "fixture-account",
 } satisfies Auth.Info
 
 type RecordedScenario = {
@@ -99,34 +96,22 @@ const providerConfig = (input: {
   enabled_providers: [input.providerID],
   provider: {
     [input.providerID]: {
-      name: input.name,
-      env: input.env,
-      npm: input.npm,
-      api: input.api,
-      models: { [input.model.id]: cloneModel(input.model) },
-      options: input.options,
+      name: input.name, env: input.env, npm: input.npm, api: input.api,
+      models: { [input.model.id]: cloneModel(input.model) }, options: input.options,
     },
   },
 })
 
 const RECORDED_SCENARIOS = [
   {
-    id: "openai-api-key",
-    name: "OpenAI API key",
-    providerID: ProviderID.openai,
-    modelID: "gpt-4.1-mini",
-    cassette: "session/native-openai-tool-loop",
-    protocol: "openai-responses",
+    id: "openai-api-key", name: "OpenAI API key", providerID: ProviderID.openai, modelID: "gpt-4.1-mini",
+    cassette: "session/native-openai-tool-loop", protocol: "openai-responses",
     tags: ["redcode", "native", "tool-loop"],
     canRecord: () => Boolean(envValue("REDCODE_RECORD_OPENAI_API_KEY", "OPENAI_API_KEY")),
     config: (model) =>
       providerConfig({
-        providerID: ProviderID.openai,
-        name: "OpenAI",
-        env: ["OPENAI_API_KEY"],
-        npm: "@ai-sdk/openai",
-        api: "https://api.openai.com/v1",
-        model,
+        providerID: ProviderID.openai, name: "OpenAI", env: ["OPENAI_API_KEY"], npm: "@ai-sdk/openai",
+        api: "https://api.openai.com/v1", model,
         options: {
           apiKey: recordingValue("REDCODE_RECORD_OPENAI_API_KEY", "OPENAI_API_KEY") ?? "fixture-openai-key",
           baseURL: "https://api.openai.com/v1",
@@ -134,42 +119,25 @@ const RECORDED_SCENARIOS = [
       }),
   },
   {
-    id: "openai-oauth",
-    name: "OpenAI OAuth",
-    providerID: ProviderID.openai,
-    modelID: "gpt-5.5",
-    cassette: "session/native-openai-oauth-tool-loop",
-    protocol: "openai-responses",
+    id: "openai-oauth", name: "OpenAI OAuth", providerID: ProviderID.openai, modelID: "gpt-5.5",
+    cassette: "session/native-openai-oauth-tool-loop", protocol: "openai-responses",
     tags: ["redcode", "native", "oauth", "tool-loop"],
     canRecord: () => recordOpenAIOAuth() !== undefined,
-    recordAuth: recordOpenAIOAuth,
-    replayAuth: replayOpenAIOAuth,
-    stableID: "openai-oauth",
+    recordAuth: recordOpenAIOAuth, replayAuth: replayOpenAIOAuth, stableID: "openai-oauth",
     config: (model) =>
       providerConfig({
-        providerID: ProviderID.openai,
-        name: "OpenAI",
-        env: ["OPENAI_API_KEY"],
-        npm: "@ai-sdk/openai",
-        api: "https://api.openai.com/v1",
-        model,
-        options: { baseURL: "https://api.openai.com/v1" },
+        providerID: ProviderID.openai, name: "OpenAI", env: ["OPENAI_API_KEY"], npm: "@ai-sdk/openai",
+        api: "https://api.openai.com/v1", model, options: { baseURL: "https://api.openai.com/v1" },
       }),
   },
   {
-    id: "redcode-proxy",
-    name: "RedCode proxy",
-    providerID: ProviderID.redcode,
-    modelID: "gpt-5.2-codex",
-    cassette: "session/native-zen-tool-loop",
-    protocol: "openai-responses",
+    id: "redcode-proxy", name: "RedCode proxy", providerID: ProviderID.redcode, modelID: "gpt-5.2-codex",
+    cassette: "session/native-zen-tool-loop", protocol: "openai-responses",
     tags: ["redcode", "zen", "native", "tool-loop"],
     canRecord: () => Boolean(process.env.REDCODE_RECORD_CONSOLE_TOKEN && process.env.REDCODE_RECORD_ZEN_ORG_ID),
     config: (model) =>
       providerConfig({
-        providerID: ProviderID.redcode,
-        name: "RedCode Zen",
-        env: ["REDCODE_CONSOLE_TOKEN"],
+        providerID: ProviderID.redcode, name: "RedCode Zen", env: ["REDCODE_CONSOLE_TOKEN"],
         npm: "@ai-sdk/openai-compatible",
         api: zenURL(recordingValue("REDCODE_RECORD_ZEN_CONNECTION") ?? "fixture"),
         model,
@@ -180,22 +148,14 @@ const RECORDED_SCENARIOS = [
       }),
   },
   {
-    id: "anthropic-api-key",
-    name: "Anthropic API key",
-    providerID: ProviderID.anthropic,
-    modelID: "claude-haiku-4-5-20251001",
-    cassette: "session/native-anthropic-tool-loop",
-    protocol: "anthropic-messages",
-    tags: ["redcode", "native", "tool-loop"],
+    id: "anthropic-api-key", name: "Anthropic API key", providerID: ProviderID.anthropic,
+    modelID: "claude-haiku-4-5-20251001", cassette: "session/native-anthropic-tool-loop",
+    protocol: "anthropic-messages", tags: ["redcode", "native", "tool-loop"],
     canRecord: () => Boolean(envValue("REDCODE_RECORD_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY")),
     config: (model) =>
       providerConfig({
-        providerID: ProviderID.anthropic,
-        name: "Anthropic",
-        env: ["ANTHROPIC_API_KEY"],
-        npm: "@ai-sdk/anthropic",
-        api: "https://api.anthropic.com/v1",
-        model,
+        providerID: ProviderID.anthropic, name: "Anthropic", env: ["ANTHROPIC_API_KEY"],
+        npm: "@ai-sdk/anthropic", api: "https://api.anthropic.com/v1", model,
         options: {
           apiKey: recordingValue("REDCODE_RECORD_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY") ?? "fixture-anthropic-key",
           baseURL: "https://api.anthropic.com/v1",
@@ -235,9 +195,7 @@ const redactRecordedBody = (body: string) =>
 
 const recordingRedactor = Redactor.compose(
   Redactor.defaults({
-    url: {
-      transform: (url) => url.replace(/\/proxy\/connections\/[^/]+\/v1/, "/proxy/connections/{connection}/v1"),
-    },
+    url: { transform: (url) => url.replace(/\/proxy\/connections\/[^/]+\/v1/, "/proxy/connections/{connection}/v1") },
   }),
   {
     request: (snapshot) => ({ ...snapshot, body: redactRecordedBody(snapshot.body) }),
@@ -287,9 +245,7 @@ function recordedNativeLLMLayer(scenario: RecordedScenario) {
   const cassette = HttpRecorder.recordingLayer(scenario.cassette, {
     mode: shouldRecord ? "record" : "replay",
     metadata: {
-      provider: scenario.providerID,
-      protocol: scenario.protocol,
-      route: scenario.protocol,
+      provider: scenario.providerID, protocol: scenario.protocol, route: scenario.protocol,
       tags: scenario.tags,
     },
     redactor: recordingRedactor,
@@ -351,8 +307,7 @@ const WEATHER_SYSTEM =
 const WEATHER_USER = "What is the weather in Paris?"
 
 const weatherTool = tool({
-  description: "Get the current weather for a city.",
-  inputSchema: z.object({ city: z.string() }),
+  description: "Get the current weather for a city.", inputSchema: z.object({ city: z.string() }),
   execute: async () => WEATHER_RESULT,
 })
 
@@ -379,29 +334,18 @@ const driveToolLoop = (scenario: RecordedScenario) =>
     const sessionID = SessionID.make(`session-recorded-${stableID}-loop`)
     const modelID = ModelID.make(model.id)
     const agent = {
-      name: "test",
-      mode: "primary",
-      prompt: "Answer using tools when appropriate.",
-      options: {},
-      permission: [{ permission: "*", pattern: "*", action: "allow" }],
-      temperature: 0,
+      name: "test", mode: "primary", prompt: "Answer using tools when appropriate.", options: {},
+      permission: [{ permission: "*", pattern: "*", action: "allow" }], temperature: 0,
     } satisfies Agent.Info
     const resolved = yield* (yield* Provider.Service).getModel(scenario.providerID, modelID)
 
     const userMessage = { role: "user", content: WEATHER_USER } satisfies ModelMessage
     const base = {
       user: {
-        id: MessageID.make(`msg_user-recorded-${stableID}-loop`),
-        sessionID,
-        role: "user",
-        time: { created: 0 },
-        agent: agent.name,
-        model: { providerID: scenario.providerID, modelID },
+        id: MessageID.make(`msg_user-recorded-${stableID}-loop`), sessionID, role: "user",
+        time: { created: 0 }, agent: agent.name, model: { providerID: scenario.providerID, modelID },
       } satisfies MessageV2.User,
-      sessionID,
-      model: resolved,
-      agent,
-      system: [WEATHER_SYSTEM],
+      sessionID, model: resolved, agent, system: [WEATHER_SYSTEM],
       tools: { get_weather: weatherTool },
     }
 
@@ -413,10 +357,7 @@ const driveToolLoop = (scenario: RecordedScenario) =>
     expect(toolCall!.input).toMatchObject({ city: expect.stringMatching(/Paris/i) })
     expect(turn1.filter(LLMEvent.is.stepFinish)).toHaveLength(1)
 
-    const turn2 = yield* collect({
-      ...base,
-      messages: [userMessage, ...toolRoundtrip(toolCall!, WEATHER_RESULT)],
-    })
+    const turn2 = yield* collect({ ...base, messages: [userMessage, ...toolRoundtrip(toolCall!, WEATHER_RESULT)] })
 
     expect(LLMResponse.text({ events: turn2 })).toMatch(/Paris is sunny/i)
     expect(turn2.filter(LLMEvent.is.finish)).toHaveLength(1)

@@ -9,17 +9,7 @@ import { TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
 function disabledServerConfig() {
-  return {
-    config: {
-      mcp: {
-        demo: {
-          type: "local" as const,
-          command: ["echo", "demo"],
-          enabled: false,
-        },
-      },
-    },
-  }
+  return { config: { mcp: { demo: { type: "local" as const, command: ["echo", "demo"], enabled: false } } } }
 }
 
 void Log.init({ print: false })
@@ -53,15 +43,7 @@ const request = Effect.fnUntraced(function* (
   const headers = new Headers(init?.headers)
   headers.set("x-redcode-directory", directory)
   return yield* Effect.promise(() =>
-    Promise.resolve(
-      handler.handler(
-        new Request(`http://localhost${route}`, {
-          ...init,
-          headers,
-        }),
-        context,
-      ),
-    ),
+    Promise.resolve(handler.handler(new Request(`http://localhost${route}`, { ...init, headers }), context)),
   )
 })
 
@@ -71,10 +53,7 @@ const readResponse = Effect.fnUntraced(function* (input: { app: TestApp; path: s
   const response = yield* Effect.promise(() =>
     Promise.resolve(input.app.request(input.path, { method: "POST", headers: input.headers })),
   )
-  return {
-    status: response.status,
-    body: yield* Effect.promise(() => response.text()),
-  }
+  return { status: response.status, body: yield* Effect.promise(() => response.text()) }
 })
 
 describe("mcp HttpApi", () => {
@@ -91,16 +70,8 @@ describe("mcp HttpApi", () => {
     const tmp = yield* TestInstance
     const handler = yield* handlerScoped
     const added = yield* request(handler, McpPaths.status, tmp.directory, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        name: "added",
-        config: {
-          type: "local",
-          command: ["echo", "added"],
-          enabled: false,
-        },
-      }),
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "added", config: { type: "local", command: ["echo", "added"], enabled: false } }),
     })
     expect(added.status).toBe(200)
     expect(yield* json(added)).toMatchObject({ added: { status: "disabled" } })
@@ -144,15 +115,8 @@ describe("mcp HttpApi", () => {
     )
   }, {
     config: {
-      formatter: false,
-      lsp: false,
-      mcp: {
-        demo: {
-          type: "local",
-          command: ["echo", "demo"],
-          enabled: false,
-        },
-      },
+      formatter: false, lsp: false,
+      mcp: { demo: { type: "local", command: ["echo", "demo"], enabled: false } },
     },
   })
 
@@ -176,13 +140,7 @@ describe("mcp HttpApi", () => {
     expect(failed?.error).not.toContain("stdio stderr")
   }, {
     config: {
-      mcp: {
-        missing: {
-          type: "local",
-          command: ["definitely-not-a-real-command-redcode-mcp-test"],
-          enabled: false,
-        },
-      },
+      mcp: { missing: { type: "local", command: ["definitely-not-a-real-command-redcode-mcp-test"], enabled: false } },
     },
   })
 

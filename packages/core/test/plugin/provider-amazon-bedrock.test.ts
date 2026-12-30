@@ -28,11 +28,7 @@ describe("AmazonBedrockPlugin", () => {
       yield* load((catalog) => {
         const bedrock = provider("amazon-bedrock", {
           endpoint: { type: "aisdk", package: "@ai-sdk/amazon-bedrock" },
-          options: {
-            headers: {},
-            body: {},
-            aisdk: { provider: { endpoint: "https://bedrock.example" }, request: {} },
-          },
+          options: { headers: {}, body: {}, aisdk: { provider: { endpoint: "https://bedrock.example" }, request: {} } },
         })
         catalog.provider.update(bedrock.id, (item) => {
           item.endpoint = bedrock.endpoint
@@ -41,9 +37,7 @@ describe("AmazonBedrockPlugin", () => {
       })
       const result = yield* catalog.provider.get(ProviderV2.ID.amazonBedrock)
       expect(result.endpoint).toEqual({
-        type: "aisdk",
-        package: "@ai-sdk/amazon-bedrock",
-        url: "https://bedrock.example",
+        type: "aisdk", package: "@ai-sdk/amazon-bedrock", url: "https://bedrock.example",
       })
       expect(result.options.aisdk.provider.endpoint).toBeUndefined()
     }),
@@ -57,14 +51,10 @@ describe("AmazonBedrockPlugin", () => {
         const result = yield* plugin.trigger(
           "aisdk.sdk",
           {
-            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
-            package: "@ai-sdk/amazon-bedrock",
+            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"), package: "@ai-sdk/amazon-bedrock",
             options: {
-              name: "amazon-bedrock",
-              bearerToken: "token",
-              baseURL: "https://base.example",
-              endpoint: "https://endpoint.example",
-              region: "us-east-1",
+              name: "amazon-bedrock", bearerToken: "token", baseURL: "https://base.example",
+              endpoint: "https://endpoint.example", region: "us-east-1",
             },
           },
           {},
@@ -82,12 +72,9 @@ describe("AmazonBedrockPlugin", () => {
         const result = yield* plugin.trigger(
           "aisdk.sdk",
           {
-            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
-            package: "@ai-sdk/amazon-bedrock",
+            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"), package: "@ai-sdk/amazon-bedrock",
             options: {
-              name: "amazon-bedrock",
-              bearerToken: "token",
-              baseURL: "https://base.example",
+              name: "amazon-bedrock", bearerToken: "token", baseURL: "https://base.example",
               region: "us-east-1",
             },
           },
@@ -101,13 +88,9 @@ describe("AmazonBedrockPlugin", () => {
   it.effect("creates SDK without explicit credential env so the default AWS chain can resolve credentials", () =>
     withEnv(
       {
-        AWS_ACCESS_KEY_ID: undefined,
-        AWS_BEARER_TOKEN_BEDROCK: undefined,
-        AWS_CONTAINER_CREDENTIALS_FULL_URI: undefined,
-        AWS_CONTAINER_CREDENTIALS_RELATIVE_URI: undefined,
-        AWS_PROFILE: undefined,
-        AWS_REGION: undefined,
-        AWS_WEB_IDENTITY_TOKEN_FILE: undefined,
+        AWS_ACCESS_KEY_ID: undefined, AWS_BEARER_TOKEN_BEDROCK: undefined,
+        AWS_CONTAINER_CREDENTIALS_FULL_URI: undefined, AWS_CONTAINER_CREDENTIALS_RELATIVE_URI: undefined,
+        AWS_PROFILE: undefined, AWS_REGION: undefined, AWS_WEB_IDENTITY_TOKEN_FILE: undefined,
       },
       () =>
         Effect.gen(function* () {
@@ -116,8 +99,7 @@ describe("AmazonBedrockPlugin", () => {
           const result = yield* plugin.trigger(
             "aisdk.sdk",
             {
-              model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
-              package: "@ai-sdk/amazon-bedrock",
+              model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"), package: "@ai-sdk/amazon-bedrock",
               options: { name: "amazon-bedrock" },
             },
             {},
@@ -136,8 +118,7 @@ describe("AmazonBedrockPlugin", () => {
         const result = yield* plugin.trigger(
           "aisdk.sdk",
           {
-            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
-            package: "@ai-sdk/amazon-bedrock",
+            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"), package: "@ai-sdk/amazon-bedrock",
             options: { name: "amazon-bedrock", region: "eu-west-1" },
           },
           {},
@@ -155,8 +136,7 @@ describe("AmazonBedrockPlugin", () => {
         const result = yield* plugin.trigger(
           "aisdk.sdk",
           {
-            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
-            package: "@ai-sdk/amazon-bedrock",
+            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"), package: "@ai-sdk/amazon-bedrock",
             options: { name: "amazon-bedrock" },
           },
           {},
@@ -174,8 +154,7 @@ describe("AmazonBedrockPlugin", () => {
         const result = yield* plugin.trigger(
           "aisdk.sdk",
           {
-            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
-            package: "@ai-sdk/amazon-bedrock",
+            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"), package: "@ai-sdk/amazon-bedrock",
             options: { name: "amazon-bedrock" },
           },
           {},
@@ -194,11 +173,9 @@ describe("AmazonBedrockPlugin", () => {
         const result = yield* plugin.trigger(
           "aisdk.sdk",
           {
-            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
-            package: "@ai-sdk/amazon-bedrock",
+            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"), package: "@ai-sdk/amazon-bedrock",
             options: {
-              name: "amazon-bedrock",
-              bearerToken: "option-token",
+              name: "amazon-bedrock", bearerToken: "option-token",
               fetch: async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
                 headers.push(new Headers(init?.headers).get("Authorization"))
                 return new Response("{}")
@@ -223,11 +200,9 @@ describe("AmazonBedrockPlugin", () => {
         const result = yield* plugin.trigger(
           "aisdk.sdk",
           {
-            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
-            package: "@ai-sdk/amazon-bedrock",
+            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"), package: "@ai-sdk/amazon-bedrock",
             options: {
-              name: "amazon-bedrock",
-              bearerToken: "option-token",
+              name: "amazon-bedrock", bearerToken: "option-token",
               fetch: async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
                 headers.push(new Headers(init?.headers).get("Authorization"))
                 return new Response("{}")
@@ -246,11 +221,8 @@ describe("AmazonBedrockPlugin", () => {
   it.effect("uses SigV4 credential env when bearer token is absent", () =>
     withEnv(
       {
-        AWS_ACCESS_KEY_ID: "test-access-key",
-        AWS_BEARER_TOKEN_BEDROCK: undefined,
-        AWS_REGION: "us-east-1",
-        AWS_SECRET_ACCESS_KEY: "test-secret-key",
-        AWS_SESSION_TOKEN: "test-session-token",
+        AWS_ACCESS_KEY_ID: "test-access-key", AWS_BEARER_TOKEN_BEDROCK: undefined, AWS_REGION: "us-east-1",
+        AWS_SECRET_ACCESS_KEY: "test-secret-key", AWS_SESSION_TOKEN: "test-session-token",
       },
       () =>
         Effect.gen(function* () {
@@ -260,8 +232,7 @@ describe("AmazonBedrockPlugin", () => {
           const result = yield* plugin.trigger(
             "aisdk.sdk",
             {
-              model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
-              package: "@ai-sdk/amazon-bedrock",
+              model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"), package: "@ai-sdk/amazon-bedrock",
               options: {
                 name: "amazon-bedrock",
                 fetch: async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
@@ -274,8 +245,7 @@ describe("AmazonBedrockPlugin", () => {
           )
           yield* Effect.promise(() =>
             bedrockFetch(result.sdk)("https://bedrock-runtime.us-east-1.amazonaws.com/model/test/invoke", {
-              body: "{}",
-              method: "POST",
+              body: "{}", method: "POST",
             }),
           )
           expect(headers[0]?.startsWith("AWS4-HMAC-SHA256 ")).toBe(true)
@@ -292,8 +262,7 @@ describe("AmazonBedrockPlugin", () => {
         "aisdk.language",
         {
           model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
-          sdk: { languageModel: fakeSelectorSdk(calls).languageModel },
-          options: {},
+          sdk: { languageModel: fakeSelectorSdk(calls).languageModel }, options: {},
         },
         {},
       )
@@ -301,8 +270,7 @@ describe("AmazonBedrockPlugin", () => {
         "aisdk.language",
         {
           model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
-          sdk: { languageModel: fakeSelectorSdk(calls).languageModel },
-          options: { region: "eu-west-1" },
+          sdk: { languageModel: fakeSelectorSdk(calls).languageModel }, options: { region: "eu-west-1" },
         },
         {},
       )
@@ -310,8 +278,7 @@ describe("AmazonBedrockPlugin", () => {
         "aisdk.language",
         {
           model: model("amazon-bedrock", "global.anthropic.claude-sonnet-4-5"),
-          sdk: { languageModel: fakeSelectorSdk(calls).languageModel },
-          options: { region: "eu-west-1" },
+          sdk: { languageModel: fakeSelectorSdk(calls).languageModel }, options: { region: "eu-west-1" },
         },
         {},
       )
@@ -319,8 +286,7 @@ describe("AmazonBedrockPlugin", () => {
         "aisdk.language",
         {
           model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
-          sdk: { languageModel: fakeSelectorSdk(calls).languageModel },
-          options: { region: "ap-northeast-1" },
+          sdk: { languageModel: fakeSelectorSdk(calls).languageModel }, options: { region: "ap-northeast-1" },
         },
         {},
       )
@@ -328,8 +294,7 @@ describe("AmazonBedrockPlugin", () => {
         "aisdk.language",
         {
           model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
-          sdk: { languageModel: fakeSelectorSdk(calls).languageModel },
-          options: { region: "ap-southeast-2" },
+          sdk: { languageModel: fakeSelectorSdk(calls).languageModel }, options: { region: "ap-southeast-2" },
         },
         {},
       )
@@ -353,8 +318,7 @@ describe("AmazonBedrockPlugin", () => {
           "aisdk.language",
           {
             model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
-            sdk: { languageModel: fakeSelectorSdk(calls).languageModel },
-            options: {},
+            sdk: { languageModel: fakeSelectorSdk(calls).languageModel }, options: {},
           },
           {},
         )
@@ -381,8 +345,7 @@ describe("AmazonBedrockPlugin", () => {
         { region: "eu-west-2", modelID: "amazon.nova-lite-v1:0", expected: "eu.amazon.nova-lite-v1:0" },
         { region: "eu-west-3", modelID: "amazon.nova-micro-v1:0", expected: "eu.amazon.nova-micro-v1:0" },
         {
-          region: "eu-north-1",
-          modelID: "meta.llama3-70b-instruct-v1:0",
+          region: "eu-north-1", modelID: "meta.llama3-70b-instruct-v1:0",
           expected: "eu.meta.llama3-70b-instruct-v1:0",
         },
         { region: "eu-central-1", modelID: "mistral.pixtral-large-v1:0", expected: "eu.mistral.pixtral-large-v1:0" },
@@ -391,19 +354,16 @@ describe("AmazonBedrockPlugin", () => {
         { region: "eu-central-2", modelID: "anthropic.claude-sonnet-4-5", expected: "anthropic.claude-sonnet-4-5" },
         { region: "eu-west-1", modelID: "cohere.command-r-plus-v1:0", expected: "cohere.command-r-plus-v1:0" },
         {
-          region: "ap-southeast-2",
-          modelID: "anthropic.claude-sonnet-4-5",
+          region: "ap-southeast-2", modelID: "anthropic.claude-sonnet-4-5",
           expected: "au.anthropic.claude-sonnet-4-5",
         },
         {
-          region: "ap-southeast-4",
-          modelID: "anthropic.claude-haiku-v1:0",
+          region: "ap-southeast-4", modelID: "anthropic.claude-haiku-v1:0",
           expected: "au.anthropic.claude-haiku-v1:0",
         },
         { region: "ap-southeast-2", modelID: "anthropic.claude-opus-4", expected: "apac.anthropic.claude-opus-4" },
         {
-          region: "ap-northeast-1",
-          modelID: "anthropic.claude-sonnet-4-5",
+          region: "ap-northeast-1", modelID: "anthropic.claude-sonnet-4-5",
           expected: "jp.anthropic.claude-sonnet-4-5",
         },
         { region: "ap-northeast-1", modelID: "amazon.nova-pro-v1:0", expected: "jp.amazon.nova-pro-v1:0" },
@@ -411,25 +371,21 @@ describe("AmazonBedrockPlugin", () => {
         { region: "ap-south-1", modelID: "amazon.nova-lite-v1:0", expected: "apac.amazon.nova-lite-v1:0" },
         { region: "ca-central-1", modelID: "anthropic.claude-sonnet-4-5", expected: "anthropic.claude-sonnet-4-5" },
         {
-          region: "us-east-1",
-          modelID: "global.anthropic.claude-sonnet-4-5",
+          region: "us-east-1", modelID: "global.anthropic.claude-sonnet-4-5",
           expected: "global.anthropic.claude-sonnet-4-5",
         },
         { region: "us-east-1", modelID: "us.anthropic.claude-sonnet-4-5", expected: "us.anthropic.claude-sonnet-4-5" },
         { region: "eu-west-1", modelID: "eu.anthropic.claude-sonnet-4-5", expected: "eu.anthropic.claude-sonnet-4-5" },
         {
-          region: "ap-northeast-1",
-          modelID: "jp.anthropic.claude-sonnet-4-5",
+          region: "ap-northeast-1", modelID: "jp.anthropic.claude-sonnet-4-5",
           expected: "jp.anthropic.claude-sonnet-4-5",
         },
         {
-          region: "ap-south-1",
-          modelID: "apac.anthropic.claude-sonnet-4-5",
+          region: "ap-south-1", modelID: "apac.anthropic.claude-sonnet-4-5",
           expected: "apac.anthropic.claude-sonnet-4-5",
         },
         {
-          region: "ap-southeast-2",
-          modelID: "au.anthropic.claude-sonnet-4-5",
+          region: "ap-southeast-2", modelID: "au.anthropic.claude-sonnet-4-5",
           expected: "au.anthropic.claude-sonnet-4-5",
         },
       ]
@@ -439,8 +395,7 @@ describe("AmazonBedrockPlugin", () => {
           "aisdk.language",
           {
             model: model("amazon-bedrock", item.modelID),
-            sdk: { languageModel: fakeSelectorSdk(calls).languageModel },
-            options: { region: item.region },
+            sdk: { languageModel: fakeSelectorSdk(calls).languageModel }, options: { region: item.region },
           },
           {},
         )
@@ -458,8 +413,7 @@ describe("AmazonBedrockPlugin", () => {
         "aisdk.language",
         {
           model: model("openai", "anthropic.claude-sonnet-4-5"),
-          sdk: { languageModel: fakeSelectorSdk(calls).languageModel },
-          options: { region: "eu-west-1" },
+          sdk: { languageModel: fakeSelectorSdk(calls).languageModel }, options: { region: "eu-west-1" },
         },
         {},
       )

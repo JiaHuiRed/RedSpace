@@ -21,10 +21,7 @@ const services = Layer.mergeAll(Truncate.defaultLayer, NodeFileSystem.layer, App
 const it = testEffect(services)
 
 const taskAgent = (action: "allow" | "deny"): Agent.Info => ({
-  name: "test",
-  mode: "primary",
-  options: {},
-  permission: [{ permission: "task", pattern: "*", action }],
+  name: "test", mode: "primary", options: {}, permission: [{ permission: "task", pattern: "*", action }],
 })
 
 describe("Truncate", () => {
@@ -159,8 +156,7 @@ describe("Truncate", () => {
 
   describe("result", () => {
     const image = (label: string) => ({
-      mime: "image/png",
-      url: `data:image/png;base64,${Buffer.from(label).toString("base64")}`,
+      mime: "image/png", url: `data:image/png;base64,${Buffer.from(label).toString("base64")}`,
     })
 
     // spill 写盘一律失败：验证 fail-soft —— 预览仍然有界，且如实说「没能保存」

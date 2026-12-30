@@ -20,9 +20,7 @@ describe("session.tools unknown arguments", () => {
     const beforeArgs: unknown[] = []
     const executions: unknown[] = []
     const definition = yield* Tool.build({
-      id: "read_like",
-      description: "Read a file",
-      parameters: Schema.Struct({ filePath: Schema.String }),
+      id: "read_like", description: "Read a file", parameters: Schema.Struct({ filePath: Schema.String }),
       execute: (args) => {
         executions.push(args)
         return Effect.succeed({ title: "Read", metadata: {}, output: "file contents" })
@@ -52,10 +50,7 @@ describe("session.tools unknown arguments", () => {
             init: () => Effect.void,
           }),
           Layer.mock(Permission.Service)({ ask: () => Effect.void }),
-          Layer.mock(MCP.Service)({
-            tools: () => Effect.succeed({}),
-            clients: () => Effect.succeed({}),
-          }),
+          Layer.mock(MCP.Service)({ tools: () => Effect.succeed({}), clients: () => Effect.succeed({}) }),
           Layer.mock(Truncate.Service)({
             result: (input: { output: string }) =>
               Effect.succeed({ output: input.output, metadata: { truncated: false } }),
@@ -71,23 +66,17 @@ describe("session.tools unknown arguments", () => {
         async () =>
           new Response(
             JSON.stringify({
-              id: "chatcmpl-fixture",
-              object: "chat.completion",
-              created: 1,
-              model: "gpt-4o",
+              id: "chatcmpl-fixture", object: "chat.completion", created: 1, model: "gpt-4o",
               choices: [
                 {
                   index: 0,
                   message: {
-                    role: "assistant",
-                    content: null,
+                    role: "assistant", content: null,
                     tool_calls: [
                       {
-                        id: "call-unknown",
-                        type: "function",
+                        id: "call-unknown", type: "function",
                         function: {
-                          name: "read_like",
-                          arguments: JSON.stringify({ filePath: "a.txt", content: "body" }),
+                          name: "read_like", arguments: JSON.stringify({ filePath: "a.txt", content: "body" }),
                         },
                       },
                     ],
@@ -102,12 +91,7 @@ describe("session.tools unknown arguments", () => {
       ),
     })
     const response = yield* Effect.promise(() =>
-      generateText({
-        model: provider.chat("gpt-4o"),
-        prompt: "Read a.txt",
-        tools,
-        maxRetries: 0,
-      }),
+      generateText({ model: provider.chat("gpt-4o"), prompt: "Read a.txt", tools, maxRetries: 0 }),
     )
 
     expect(beforeArgs).toEqual([{ filePath: "a.txt", content: "body" }])
@@ -118,8 +102,7 @@ describe("session.tools unknown arguments", () => {
         role: "tool",
         content: [
           {
-            toolName: "read_like",
-            toolCallId: "call-unknown",
+            toolName: "read_like", toolCallId: "call-unknown",
             output: {
               type: "error-text",
               value: expect.stringContaining(
@@ -135,9 +118,7 @@ describe("session.tools unknown arguments", () => {
   it.live("executes valid SDK tool-call arguments", function* () {
     const executions: unknown[] = []
     const definition = yield* Tool.build({
-      id: "read_like",
-      description: "Read a file",
-      parameters: Schema.Struct({ filePath: Schema.String }),
+      id: "read_like", description: "Read a file", parameters: Schema.Struct({ filePath: Schema.String }),
       execute: (args) => {
         executions.push(args)
         return Effect.succeed({ title: "Read", metadata: {}, output: "file contents" })
@@ -179,20 +160,15 @@ describe("session.tools unknown arguments", () => {
         async () =>
           new Response(
             JSON.stringify({
-              id: "chatcmpl-valid",
-              object: "chat.completion",
-              created: 1,
-              model: "gpt-4o",
+              id: "chatcmpl-valid", object: "chat.completion", created: 1, model: "gpt-4o",
               choices: [
                 {
                   index: 0,
                   message: {
-                    role: "assistant",
-                    content: null,
+                    role: "assistant", content: null,
                     tool_calls: [
                       {
-                        id: "call-valid",
-                        type: "function",
+                        id: "call-valid", type: "function",
                         function: { name: "read_like", arguments: JSON.stringify({ filePath: "a.txt" }) },
                       },
                     ],
@@ -207,12 +183,7 @@ describe("session.tools unknown arguments", () => {
       ),
     })
     yield* Effect.promise(() =>
-      generateText({
-        model: provider.chat("gpt-4o"),
-        prompt: "Read a.txt",
-        tools,
-        maxRetries: 0,
-      }),
+      generateText({ model: provider.chat("gpt-4o"), prompt: "Read a.txt", tools, maxRetries: 0 }),
     )
     expect(executions).toEqual([{ filePath: "a.txt" }])
   })

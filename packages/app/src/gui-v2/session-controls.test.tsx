@@ -105,30 +105,20 @@ function createFeed() {
 }
 
 function permission(id: string, owner = sessionID, always = ["**/*.ts"]): PermissionRequest {
-  return {
-    id,
-    sessionID: owner,
-    permission: "bash",
-    patterns: [`src/${id}.ts`],
-    metadata: {},
-    always,
-  }
+  return { id, sessionID: owner, permission: "bash", patterns: [`src/${id}.ts`], metadata: {}, always }
 }
 
 function question(id: string, owner = sessionID, overrides: Partial<QuestionRequest> = {}): QuestionRequest {
   return {
-    id,
-    sessionID: owner,
+    id, sessionID: owner,
     questions: [
       {
-        question: "Which files?",
-        header: "Files",
+        question: "Which files?", header: "Files",
         options: [
           { label: "A", description: "alpha" },
           { label: "B", description: "beta" },
         ],
-        multiple: true,
-        custom: true,
+        multiple: true, custom: true,
       },
     ],
     ...overrides,
@@ -149,8 +139,7 @@ function questionAskedEvent(request: QuestionRequest): Event {
 
 function repliedEvent(requestID: string, owner = sessionID): Event {
   return {
-    id: `evt_replied_${requestID}`,
-    type: "permission.replied",
+    id: `evt_replied_${requestID}`, type: "permission.replied",
     properties: { sessionID: owner, requestID, reply: "once" },
   }
 }
@@ -201,20 +190,15 @@ function createClient(
   } = {},
 ) {
   const state = {
-    permissions: input.permissions ?? [],
-    questions: input.questions ?? [],
-    status: input.status ?? {},
+    permissions: input.permissions ?? [], questions: input.questions ?? [], status: input.status ?? {},
     sessions: input.sessions ?? {},
   }
   const calls = {
-    permissionList: [] as { directory?: string }[],
-    questionList: [] as { directory?: string }[],
+    permissionList: [] as { directory?: string }[], questionList: [] as { directory?: string }[],
     permissionReply: [] as { requestID: string; directory?: string; reply?: string }[],
     questionReply: [] as { requestID: string; directory?: string; answers?: string[][] }[],
-    questionReject: [] as { requestID: string; directory?: string }[],
-    status: [] as { directory?: string }[],
-    abort: [] as { sessionID: string; directory?: string }[],
-    sessionGet: [] as string[],
+    questionReject: [] as { requestID: string; directory?: string }[], status: [] as { directory?: string }[],
+    abort: [] as { sessionID: string; directory?: string }[], sessionGet: [] as string[],
   }
   const handlers: {
     permissionList?: PermissionListHandler
@@ -334,8 +318,7 @@ function mountSwitchable(
     root,
   )
   return {
-    root,
-    switchTo: setSession,
+    root, switchTo: setSession,
     dispose() {
       dispose()
       root.remove()
@@ -370,8 +353,7 @@ test("recovers pending requests on open, scopes always to a non-empty persistent
       permission("per_once_only", sessionID, []),
       permission("per_foreign", "ses_foreign"),
     ],
-    questions: [question("q_self")],
-    status: { [sessionID]: { type: "busy", since: 1 } },
+    questions: [question("q_self")], status: { [sessionID]: { type: "busy", since: 1 } },
   })
   const view = mount(harness.client, feed.feed)
   try {
@@ -493,14 +475,12 @@ test("question replies preserve multi-select and custom answers, and reject stay
   const single = question("q_single", sessionID, {
     questions: [
       {
-        question: "Pick one",
-        header: "One",
+        question: "Pick one", header: "One",
         options: [
           { label: "A", description: "alpha" },
           { label: "B", description: "beta" },
         ],
-        multiple: false,
-        custom: true,
+        multiple: false, custom: true,
       },
     ],
   })
@@ -517,9 +497,7 @@ test("question replies preserve multi-select and custom answers, and reject stay
     click(actionIn(multi, "question-reply"))
     await waitFor(() => harness.calls.questionReply.length === 1, "multi reply")
     expect(harness.calls.questionReply[0]).toMatchObject({
-      requestID: "q_multi",
-      directory,
-      answers: [["A", "B", "custom"]],
+      requestID: "q_multi", directory, answers: [["A", "B", "custom"]],
     })
     await waitFor(() => !card(view.root, "question", "q_multi"), "multi removed")
 
@@ -908,22 +886,19 @@ test("does not report a late status snapshot after unmount", async () => {
 function questionSet(id: string, headers: string[]): QuestionRequest {
   return question(id, sessionID, {
     questions: headers.map((header) => ({
-      question: `Question ${header}`,
-      header,
+      question: `Question ${header}`, header,
       options: [
         { label: "A", description: "alpha" },
         { label: "B", description: "beta" },
       ],
-      multiple: false,
-      custom: true,
+      multiple: false, custom: true,
     })),
   })
 }
 
 function questionRepliedEvent(requestID: string, owner = sessionID): Event {
   return {
-    id: `evt_question_replied_${requestID}`,
-    type: "question.replied",
+    id: `evt_question_replied_${requestID}`, type: "question.replied",
     properties: { sessionID: owner, requestID, answers: [["A"]] },
   }
 }
@@ -984,9 +959,7 @@ test("a multi-question card submits only after every question is answered or exp
 test("unsubmitted answers survive leaving the view and stay scoped to their request", async () => {
   clearQuestionDrafts()
   const feed = createFeed()
-  const harness = createClient({
-    questions: [questionSet("q_two", ["First", "Second"]), question("q_other")],
-  })
+  const harness = createClient({ questions: [questionSet("q_two", ["First", "Second"]), question("q_other")] })
   const first = mount(harness.client, feed.feed)
   try {
     await waitFor(() => !!card(first.root, "question", "q_two") && !!card(first.root, "question", "q_other"), "cards")
@@ -1134,14 +1107,12 @@ test("a changed question set does not inherit old answers", async () => {
   const changedRequest = question("q_fp", sessionID, {
     questions: [
       {
-        question: "Which files?",
-        header: "Files",
+        question: "Which files?", header: "Files",
         options: [
           { label: "A", description: "alpha changed" },
           { label: "B", description: "beta changed" },
         ],
-        multiple: true,
-        custom: true,
+        multiple: true, custom: true,
       },
     ],
   })
@@ -1166,10 +1137,7 @@ test("pending-answer drafts stay bounded and evict the oldest entries", async ()
     const fingerprint = questionFingerprint(question("q_any").questions)
     const draft = { fingerprint, tab: 0, answers: [["A"]], custom: [""], skipped: [false] }
     const scopeFor = (index: number): QuestionDraftScope => ({
-      serverKey,
-      directory,
-      sessionID,
-      requestID: `q_bound_${index}`,
+      serverKey, directory, sessionID, requestID: `q_bound_${index}`,
     })
     for (let index = 0; index < 45; index++) writeQuestionDraft(scopeFor(index), draft)
     expect(readQuestionDraft(scopeFor(0), fingerprint)).toBeUndefined()
@@ -1193,8 +1161,7 @@ test("identical child tasks stay distinguishable across reconnects and one appro
     id, parentID: sessionID, directory: "D:\\work\\map-fix", title: "检查地图 (@explore subagent)", agent: "explore",
   }) as Session
   const { client, calls, state } = createClient({
-    permissions: [permission("per_a", a), permission("per_b", b)],
-    questions: [question("q_b", b)],
+    permissions: [permission("per_a", a), permission("per_b", b)], questions: [question("q_b", b)],
     sessions: { [a]: child(a), [b]: child(b) },
   })
   const view = mountSwitchable(client, feed.feed)

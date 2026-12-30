@@ -108,21 +108,12 @@ testEffect(Layer.empty).instance("the same workspace rebuilds a stale provider c
 const alphaProviderConfig = {
   provider: {
     "custom-provider": {
-      name: "Custom Provider",
-      npm: "@ai-sdk/openai-compatible",
-      api: "https://api.custom.com/v1",
+      name: "Custom Provider", npm: "@ai-sdk/openai-compatible", api: "https://api.custom.com/v1",
       models: {
-        "active-model": {
-          name: "Active Model",
-        },
-        "alpha-model": {
-          name: "Alpha Model",
-          status: "alpha" as const,
-        },
+        "active-model": { name: "Active Model" },
+        "alpha-model": { name: "Alpha Model", status: "alpha" as const },
       },
-      options: {
-        apiKey: "custom-key",
-      },
+      options: { apiKey: "custom-key" },
     },
   },
 }
@@ -176,9 +167,7 @@ it.instance("custom model alias via config", function* () {
   expect(providers[ProviderID.anthropic].models["my-alias"].name).toBe("My Custom Alias")
 }, {
   config: {
-    provider: {
-      anthropic: { models: { "my-alias": { id: "claude-sonnet-4-20250514", name: "My Custom Alias" } } },
-    },
+    provider: { anthropic: { models: { "my-alias": { id: "claude-sonnet-4-20250514", name: "My Custom Alias" } } } },
   },
 })
 
@@ -191,17 +180,9 @@ it.instance("custom provider with npm package", function* () {
   config: {
     provider: {
       "custom-provider": {
-        name: "Custom Provider",
-        npm: "@ai-sdk/openai-compatible",
-        api: "https://api.custom.com/v1",
+        name: "Custom Provider", npm: "@ai-sdk/openai-compatible", api: "https://api.custom.com/v1",
         env: ["CUSTOM_API_KEY"],
-        models: {
-          "custom-model": {
-            name: "Custom Model",
-            tool_call: true,
-            limit: { context: 128000, output: 4096 },
-          },
-        },
+        models: { "custom-model": { name: "Custom Model", tool_call: true, limit: { context: 128000, output: 4096 } } },
         options: { apiKey: "custom-key" },
       },
     },
@@ -233,9 +214,7 @@ it.instance("custom DeepSeek openai-compatible model defaults interleaved reason
   config: {
     provider: {
       "custom-provider": {
-        name: "Custom Provider",
-        npm: "@ai-sdk/openai-compatible",
-        api: "https://api.custom.com/v1",
+        name: "Custom Provider", npm: "@ai-sdk/openai-compatible", api: "https://api.custom.com/v1",
         models: {
           "deepseek-r1": { name: "DeepSeek R1" },
           "deepseek-details": { name: "DeepSeek Details", interleaved: { field: "reasoning_details" } },
@@ -244,11 +223,8 @@ it.instance("custom DeepSeek openai-compatible model defaults interleaved reason
         options: { apiKey: "custom-key" },
       },
       "custom-anthropic-provider": {
-        name: "Custom Anthropic Provider",
-        npm: "@ai-sdk/anthropic",
-        api: "https://api.custom.com/v1",
-        models: { "deepseek-r1": { name: "DeepSeek R1" } },
-        options: { apiKey: "custom-key" },
+        name: "Custom Anthropic Provider", npm: "@ai-sdk/anthropic", api: "https://api.custom.com/v1",
+        models: { "deepseek-r1": { name: "DeepSeek R1" } }, options: { apiKey: "custom-key" },
       },
     },
   },
@@ -308,9 +284,7 @@ it.instance("provider with baseURL from config", function* () {
   config: {
     provider: {
       "custom-openai": {
-        name: "Custom OpenAI",
-        npm: "@ai-sdk/openai-compatible",
-        env: [],
+        name: "Custom OpenAI", npm: "@ai-sdk/openai-compatible", env: [],
         models: { "gpt-4": { name: "GPT-4", tool_call: true, limit: { context: 128000, output: 4096 } } },
         options: { apiKey: "test-key", baseURL: "https://custom.openai.com/v1" },
       },
@@ -328,9 +302,7 @@ it.instance("model cost defaults to zero when not specified", function* () {
   config: {
     provider: {
       "test-provider": {
-        name: "Test Provider",
-        npm: "@ai-sdk/openai-compatible",
-        env: [],
+        name: "Test Provider", npm: "@ai-sdk/openai-compatible", env: [],
         models: { "test-model": { name: "Test Model", tool_call: true, limit: { context: 128000, output: 4096 } } },
         options: { apiKey: "test-key" },
       },
@@ -374,11 +346,7 @@ it.instance("getModel uses realIdByKey for aliased models", function* () {
   expect(model.name).toBe("My Sonnet Alias")
 }, {
   config: {
-    provider: {
-      anthropic: {
-        models: { "my-sonnet": { id: "claude-sonnet-4-20250514", name: "My Sonnet Alias" } },
-      },
-    },
+    provider: { anthropic: { models: { "my-sonnet": { id: "claude-sonnet-4-20250514", name: "My Sonnet Alias" } } } },
   },
 })
 
@@ -390,10 +358,7 @@ it.instance("provider api field sets model api.url", function* () {
   config: {
     provider: {
       "custom-api": {
-        name: "Custom API",
-        npm: "@ai-sdk/openai-compatible",
-        api: "https://api.example.com/v1",
-        env: [],
+        name: "Custom API", npm: "@ai-sdk/openai-compatible", api: "https://api.example.com/v1", env: [],
         models: { "model-1": { name: "Model 1", tool_call: true, limit: { context: 8000, output: 2000 } } },
         options: { apiKey: "test-key" },
       },
@@ -407,10 +372,7 @@ it.instance("explicit baseURL overrides api field", function* () {
   config: {
     provider: {
       "custom-api": {
-        name: "Custom API",
-        npm: "@ai-sdk/openai-compatible",
-        api: "https://api.example.com/v1",
-        env: [],
+        name: "Custom API", npm: "@ai-sdk/openai-compatible", api: "https://api.example.com/v1", env: [],
         models: { "model-1": { name: "Model 1", tool_call: true, limit: { context: 8000, output: 2000 } } },
         options: { apiKey: "test-key", baseURL: "https://custom.override.com/v1" },
       },
@@ -426,9 +388,7 @@ it.instance("model inherits properties from existing database model", function* 
   expect(model.capabilities.attachment).toBe(true)
   expect(model.limit.context).toBeGreaterThan(0)
 }, {
-  config: {
-    provider: { anthropic: { models: { "claude-sonnet-4-20250514": { name: "Custom Name for Sonnet" } } } },
-  },
+  config: { provider: { anthropic: { models: { "claude-sonnet-4-20250514": { name: "Custom Name for Sonnet" } } } } },
 })
 
 it.instance("disabled_providers prevents loading even with env var", function* () {
@@ -469,9 +429,7 @@ it.instance("model modalities default correctly", function* () {
   config: {
     provider: {
       "test-provider": {
-        name: "Test",
-        npm: "@ai-sdk/openai-compatible",
-        env: [],
+        name: "Test", npm: "@ai-sdk/openai-compatible", env: [],
         models: { "test-model": { name: "Test Model", tool_call: true, limit: { context: 8000, output: 2000 } } },
         options: { apiKey: "test" },
       },
@@ -489,14 +447,10 @@ it.instance("model with custom cost values", function* () {
   config: {
     provider: {
       "test-provider": {
-        name: "Test",
-        npm: "@ai-sdk/openai-compatible",
-        env: [],
+        name: "Test", npm: "@ai-sdk/openai-compatible", env: [],
         models: {
           "test-model": {
-            name: "Test Model",
-            tool_call: true,
-            limit: { context: 8000, output: 2000 },
+            name: "Test Model", tool_call: true, limit: { context: 8000, output: 2000 },
             cost: { input: 5, output: 15, cache_read: 2.5, cache_write: 7.5 },
           },
         },
@@ -551,14 +505,7 @@ it.instance("multiple providers can be configured simultaneously", function* () 
   expect(providers[ProviderID.openai]).toBeDefined()
   expect(providers[ProviderID.anthropic].options.timeout).toBe(30000)
   expect(providers[ProviderID.openai].options.timeout).toBe(60000)
-}, {
-  config: {
-    provider: {
-      anthropic: { options: { timeout: 30000 } },
-      openai: { options: { timeout: 60000 } },
-    },
-  },
-})
+}, { config: { provider: { anthropic: { options: { timeout: 30000 } }, openai: { options: { timeout: 60000 } } } } })
 
 it.instance("provider with custom npm package", function* () {
   const providers = yield* list
@@ -569,9 +516,7 @@ it.instance("provider with custom npm package", function* () {
   config: {
     provider: {
       "local-llm": {
-        name: "Local LLM",
-        npm: "@ai-sdk/openai-compatible",
-        env: [],
+        name: "Local LLM", npm: "@ai-sdk/openai-compatible", env: [],
         models: { "llama-3": { name: "Llama 3", tool_call: true, limit: { context: 8192, output: 2048 } } },
         options: { apiKey: "not-needed", baseURL: "http://localhost:11434/v1" },
       },
@@ -584,15 +529,7 @@ it.instance("provider with custom npm package", function* () {
 it.instance("model alias name defaults to alias key when id differs", function* () {
   yield* set("ANTHROPIC_API_KEY", "test-api-key")
   expect((yield* list)[ProviderID.anthropic].models["sonnet"].name).toBe("sonnet")
-}, {
-  config: {
-    provider: {
-      anthropic: {
-        models: { sonnet: { id: "claude-sonnet-4-20250514" } },
-      },
-    },
-  },
-})
+}, { config: { provider: { anthropic: { models: { sonnet: { id: "claude-sonnet-4-20250514" } } } } } })
 
 it.instance("provider with multiple env var options only includes apiKey when single env", function* () {
   yield* set("MULTI_ENV_KEY_1", "test-key")
@@ -604,8 +541,7 @@ it.instance("provider with multiple env var options only includes apiKey when si
   config: {
     provider: {
       "multi-env": {
-        name: "Multi Env Provider",
-        npm: "@ai-sdk/openai-compatible",
+        name: "Multi Env Provider", npm: "@ai-sdk/openai-compatible",
         env: ["MULTI_ENV_KEY_1", "MULTI_ENV_KEY_2"],
         models: { "model-1": { name: "Model 1", tool_call: true, limit: { context: 8000, output: 2000 } } },
         options: { baseURL: "https://api.example.com/v1" },
@@ -624,9 +560,7 @@ it.instance("provider with single env var includes apiKey automatically", functi
   config: {
     provider: {
       "single-env": {
-        name: "Single Env Provider",
-        npm: "@ai-sdk/openai-compatible",
-        env: ["SINGLE_ENV_KEY"],
+        name: "Single Env Provider", npm: "@ai-sdk/openai-compatible", env: ["SINGLE_ENV_KEY"],
         models: { "model-1": { name: "Model 1", tool_call: true, limit: { context: 8000, output: 2000 } } },
         options: { baseURL: "https://api.example.com/v1" },
       },
@@ -641,11 +575,7 @@ it.instance("model cost overrides existing cost values", function* () {
   expect(model.cost.output).toBe(888)
 }, {
   config: {
-    provider: {
-      anthropic: {
-        models: { "claude-sonnet-4-20250514": { cost: { input: 999, output: 888 } } },
-      },
-    },
+    provider: { anthropic: { models: { "claude-sonnet-4-20250514": { cost: { input: 999, output: 888 } } } } },
   },
 })
 
@@ -661,18 +591,11 @@ it.instance("completely new provider not in database can be configured", functio
   config: {
     provider: {
       "brand-new-provider": {
-        name: "Brand New",
-        npm: "@ai-sdk/openai-compatible",
-        env: [],
-        api: "https://new-api.com/v1",
+        name: "Brand New", npm: "@ai-sdk/openai-compatible", env: [], api: "https://new-api.com/v1",
         models: {
           "new-model": {
-            name: "New Model",
-            tool_call: true,
-            reasoning: true,
-            attachment: true,
-            temperature: true,
-            limit: { context: 32000, output: 8000 },
+            name: "New Model", tool_call: true, reasoning: true, attachment: true,
+            temperature: true, limit: { context: 32000, output: 8000 },
             modalities: { input: ["text", "image"], output: ["text"] },
           },
         },
@@ -709,9 +632,7 @@ it.instance("model with tool_call false", function* () {
   config: {
     provider: {
       "no-tools": {
-        name: "No Tools Provider",
-        npm: "@ai-sdk/openai-compatible",
-        env: [],
+        name: "No Tools Provider", npm: "@ai-sdk/openai-compatible", env: [],
         models: { "basic-model": { name: "Basic Model", tool_call: false, limit: { context: 4000, output: 1000 } } },
         options: { apiKey: "test" },
       },
@@ -725,9 +646,7 @@ it.instance("model defaults tool_call to true when not specified", function* () 
   config: {
     provider: {
       "default-tools": {
-        name: "Default Tools Provider",
-        npm: "@ai-sdk/openai-compatible",
-        env: [],
+        name: "Default Tools Provider", npm: "@ai-sdk/openai-compatible", env: [],
         models: { model: { name: "Model", limit: { context: 4000, output: 1000 } } },
         options: { apiKey: "test" },
       },
@@ -737,22 +656,15 @@ it.instance("model defaults tool_call to true when not specified", function* () 
 
 it.instance("model headers are preserved", function* () {
   const model = (yield* list)[ProviderID.make("headers-provider")].models["model"]
-  expect(model.headers).toEqual({
-    "X-Custom-Header": "custom-value",
-    Authorization: "Bearer special-token",
-  })
+  expect(model.headers).toEqual({ "X-Custom-Header": "custom-value", Authorization: "Bearer special-token" })
 }, {
   config: {
     provider: {
       "headers-provider": {
-        name: "Headers Provider",
-        npm: "@ai-sdk/openai-compatible",
-        env: [],
+        name: "Headers Provider", npm: "@ai-sdk/openai-compatible", env: [],
         models: {
           model: {
-            name: "Model",
-            tool_call: true,
-            limit: { context: 4000, output: 1000 },
+            name: "Model", tool_call: true, limit: { context: 4000, output: 1000 },
             headers: { "X-Custom-Header": "custom-value", Authorization: "Bearer special-token" },
           },
         },
@@ -772,9 +684,7 @@ it.instance("provider env fallback - second env var used if first missing", func
   config: {
     provider: {
       "fallback-env": {
-        name: "Fallback Env Provider",
-        npm: "@ai-sdk/openai-compatible",
-        env: ["PRIMARY_KEY", "FALLBACK_KEY"],
+        name: "Fallback Env Provider", npm: "@ai-sdk/openai-compatible", env: ["PRIMARY_KEY", "FALLBACK_KEY"],
         models: { model: { name: "Model", tool_call: true, limit: { context: 4000, output: 1000 } } },
         options: { baseURL: "https://api.example.com" },
       },
@@ -788,8 +698,7 @@ it.instance("provider name defaults to id when not in database", function* () {
   config: {
     provider: {
       "my-custom-id": {
-        npm: "@ai-sdk/openai-compatible",
-        env: [],
+        npm: "@ai-sdk/openai-compatible", env: [],
         models: { model: { name: "Model", tool_call: true, limit: { context: 4000, output: 1000 } } },
         options: { apiKey: "test" },
       },
@@ -824,11 +733,8 @@ it.instance("model limit defaults to zero when not specified", function* () {
   config: {
     provider: {
       "no-limit": {
-        name: "No Limit Provider",
-        npm: "@ai-sdk/openai-compatible",
-        env: [],
-        models: { model: { name: "Model", tool_call: true } },
-        options: { apiKey: "test" },
+        name: "No Limit Provider", npm: "@ai-sdk/openai-compatible", env: [],
+        models: { model: { name: "Model", tool_call: true } }, options: { apiKey: "test" },
       },
     },
   },
@@ -842,25 +748,17 @@ it.instance("provider options are deeply merged", function* () {
   expect(providers[ProviderID.anthropic].options.headers["X-Custom"]).toBe("custom-value")
   // anthropic custom loader adds its own headers, they should coexist
   expect(providers[ProviderID.anthropic].options.headers["anthropic-beta"]).toBeDefined()
-}, {
-  config: {
-    provider: { anthropic: { options: { headers: { "X-Custom": "custom-value" }, timeout: 30000 } } },
-  },
-})
+}, { config: { provider: { anthropic: { options: { headers: { "X-Custom": "custom-value" }, timeout: 30000 } } } } })
 
 it.instance("hosted nvidia provider adds billing origin header", function* () {
   expect((yield* list)[ProviderID.make("nvidia")].options.headers).toEqual({
-    "HTTP-Referer": "https://redcode.dev/",
-    "X-Title": "redcode",
-    "X-BILLING-INVOKE-ORIGIN": "RedCode",
+    "HTTP-Referer": "https://redcode.dev/", "X-Title": "redcode", "X-BILLING-INVOKE-ORIGIN": "RedCode",
   })
 }, { config: { provider: { nvidia: { options: { apiKey: "test-api-key" } } } } })
 
 it.instance("custom nvidia baseURL adds billing origin header", function* () {
   expect((yield* list)[ProviderID.make("nvidia")].options.headers).toEqual({
-    "HTTP-Referer": "https://redcode.dev/",
-    "X-Title": "redcode",
-    "X-BILLING-INVOKE-ORIGIN": "RedCode",
+    "HTTP-Referer": "https://redcode.dev/", "X-Title": "redcode", "X-BILLING-INVOKE-ORIGIN": "RedCode",
   })
 }, { config: { provider: { nvidia: { options: { apiKey: "test-api-key", baseURL: "http://localhost:8000/v1" } } } } })
 
@@ -871,8 +769,7 @@ it.instance("explicit nvidia billing origin header is preserved", function* () {
     provider: {
       nvidia: {
         options: {
-          apiKey: "test-api-key",
-          baseURL: "http://localhost:8000/v1",
+          apiKey: "test-api-key", baseURL: "http://localhost:8000/v1",
           headers: { "X-BILLING-INVOKE-ORIGIN": "CustomOrigin" },
         },
       },
@@ -889,11 +786,7 @@ it.instance("custom model inherits npm package from models.dev provider config",
     provider: {
       openai: {
         models: {
-          "my-custom-model": {
-            name: "My Custom Model",
-            tool_call: true,
-            limit: { context: 8000, output: 2000 },
-          },
+          "my-custom-model": { name: "My Custom Model", tool_call: true, limit: { context: 8000, output: 2000 } },
         },
       },
     },
@@ -916,10 +809,7 @@ it.instance("custom model inherits api.url from models.dev provider", function* 
   config: {
     provider: {
       openrouter: {
-        models: {
-          "prime-intellect/intellect-3": {},
-          "deepseek/deepseek-r1-0528": { name: "DeepSeek R1" },
-        },
+        models: { "prime-intellect/intellect-3": {}, "deepseek/deepseek-r1-0528": { name: "DeepSeek R1" } },
       },
     },
   },
@@ -927,49 +817,19 @@ it.instance("custom model inherits api.url from models.dev provider", function* 
 
 test("mode cost preserves over-200k pricing from base model", () => {
   const provider = {
-    id: "openai",
-    name: "OpenAI",
-    env: [],
-    api: "https://api.openai.com/v1",
+    id: "openai", name: "OpenAI", env: [], api: "https://api.openai.com/v1",
     models: {
       "gpt-5.4": {
-        id: "gpt-5.4",
-        name: "GPT-5.4",
-        family: "gpt",
-        release_date: "2026-03-05",
-        attachment: true,
-        reasoning: true,
-        temperature: false,
-        tool_call: true,
+        id: "gpt-5.4", name: "GPT-5.4", family: "gpt", release_date: "2026-03-05",
+        attachment: true, reasoning: true, temperature: false, tool_call: true,
         cost: {
-          input: 2.5,
-          output: 15,
-          cache_read: 0.25,
-          context_over_200k: {
-            input: 5,
-            output: 22.5,
-            cache_read: 0.5,
-          },
+          input: 2.5, output: 15, cache_read: 0.25,
+          context_over_200k: { input: 5, output: 22.5, cache_read: 0.5 },
         },
-        limit: {
-          context: 1_050_000,
-          input: 922_000,
-          output: 128_000,
-        },
+        limit: { context: 1_050_000, input: 922_000, output: 128_000 },
         experimental: {
           modes: {
-            fast: {
-              cost: {
-                input: 5,
-                output: 30,
-                cache_read: 0.5,
-              },
-              provider: {
-                body: {
-                  service_tier: "priority",
-                },
-              },
-            },
+            fast: { cost: { input: 5, output: 30, cache_read: 0.5 }, provider: { body: { service_tier: "priority" } } },
           },
         },
       },
@@ -982,24 +842,15 @@ test("mode cost preserves over-200k pricing from base model", () => {
   expect(model.cost.cache.read).toEqual(0.5)
   expect(model.cost.cache.write).toEqual(0)
   expect(model.options["serviceTier"]).toEqual("priority")
-  expect(model.cost.experimentalOver200K).toEqual({
-    input: 5,
-    output: 22.5,
-    cache: { read: 0.5, write: 0 },
-  })
+  expect(model.cost.experimentalOver200K).toEqual({ input: 5, output: 22.5, cache: { read: 0.5, write: 0 } })
 })
 
 test("models.dev normalization fills required response fields", () => {
   const provider = {
-    id: "gateway",
-    name: "Gateway",
-    env: [],
+    id: "gateway", name: "Gateway", env: [],
     models: {
       "gpt-5.4": {
-        id: "gpt-5.4",
-        name: "GPT-5.4",
-        family: "gpt",
-        cost: { input: 2.5, output: 15 },
+        id: "gpt-5.4", name: "GPT-5.4", family: "gpt", cost: { input: 2.5, output: 15 },
         limit: { context: 1_050_000, input: 922_000, output: 128_000 },
       },
     },
@@ -1016,18 +867,11 @@ test("models.dev normalization fills required response fields", () => {
 
 test("models.dev reasoning_options becomes a structured model capability", () => {
   const provider = {
-    id: "gateway",
-    name: "Gateway",
-    env: [],
+    id: "gateway", name: "Gateway", env: [],
     models: {
       "future-model": {
-        id: "future-model",
-        name: "Future Model",
-        release_date: "2026-09-07",
-        attachment: false,
-        reasoning: true,
-        temperature: true,
-        tool_call: true,
+        id: "future-model", name: "Future Model", release_date: "2026-09-07", attachment: false,
+        reasoning: true, temperature: true, tool_call: true,
         reasoning_options: [{ type: "effort", values: [null, "high", "ultra", "high"] }],
         limit: { context: 128_000, output: 8192 },
       },
@@ -1043,15 +887,10 @@ test("models.dev reasoning_options becomes a structured model capability", () =>
 
 test("models.dev normalization applies context override for stale registry data", () => {
   const provider = {
-    id: "openrouter",
-    name: "OpenRouter",
-    env: [],
+    id: "openrouter", name: "OpenRouter", env: [],
     models: {
       "THUDM/GLM-4-9B-0414": {
-        id: "THUDM/GLM-4-9B-0414",
-        name: "GLM 4 9B 0414",
-        family: "glm",
-        cost: { input: 0.2, output: 0.2 },
+        id: "THUDM/GLM-4-9B-0414", name: "GLM 4 9B 0414", family: "glm", cost: { input: 0.2, output: 0.2 },
         limit: { context: 8192, input: 8192, output: 8000 },
       },
     },
@@ -1082,11 +921,7 @@ it.instance("model variants can be disabled via config", function* () {
   expect(model.variants!["max"]).toBeDefined()
 }, {
   config: {
-    provider: {
-      anthropic: {
-        models: { "claude-sonnet-4-20250514": { variants: { high: { disabled: true } } } },
-      },
-    },
+    provider: { anthropic: { models: { "claude-sonnet-4-20250514": { variants: { high: { disabled: true } } } } } },
   },
 })
 
@@ -1099,9 +934,7 @@ it.instance("model variants can be customized via config", function* () {
     provider: {
       anthropic: {
         models: {
-          "claude-sonnet-4-20250514": {
-            variants: { high: { thinking: { type: "enabled", budgetTokens: 20000 } } },
-          },
+          "claude-sonnet-4-20250514": { variants: { high: { thinking: { type: "enabled", budgetTokens: 20000 } } } },
         },
       },
     },
@@ -1118,11 +951,7 @@ it.instance("disabled key is stripped from variant config", function* () {
   config: {
     provider: {
       anthropic: {
-        models: {
-          "claude-sonnet-4-20250514": {
-            variants: { max: { disabled: false, customField: "test" } },
-          },
-        },
+        models: { "claude-sonnet-4-20250514": { variants: { max: { disabled: false, customField: "test" } } } },
       },
     },
   },
@@ -1137,11 +966,7 @@ it.instance("all variants can be disabled via config", function* () {
   config: {
     provider: {
       anthropic: {
-        models: {
-          "claude-sonnet-4-20250514": {
-            variants: { high: { disabled: true }, max: { disabled: true } },
-          },
-        },
+        models: { "claude-sonnet-4-20250514": { variants: { high: { disabled: true }, max: { disabled: true } } } },
       },
     },
   },
@@ -1156,11 +981,7 @@ it.instance("variant config merges with generated variants", function* () {
 }, {
   config: {
     provider: {
-      anthropic: {
-        models: {
-          "claude-sonnet-4-20250514": { variants: { high: { extraOption: "custom-value" } } },
-        },
-      },
+      anthropic: { models: { "claude-sonnet-4-20250514": { variants: { high: { extraOption: "custom-value" } } } } },
     },
   },
 })
@@ -1172,11 +993,7 @@ it.instance("variants filtered in second pass for database models", function* ()
   expect(model.variants!["high"]).toBeUndefined()
   // Other variants should still exist
   expect(model.variants!["medium"]).toBeDefined()
-}, {
-  config: {
-    provider: { openai: { models: { "gpt-5": { variants: { high: { disabled: true } } } } } },
-  },
-})
+}, { config: { provider: { openai: { models: { "gpt-5": { variants: { high: { disabled: true } } } } } } } })
 
 it.instance("custom model with variants enabled and disabled", function* () {
   const model = (yield* list)[ProviderID.make("custom-reasoning")].models["reasoning-model"]
@@ -1196,18 +1013,13 @@ it.instance("custom model with variants enabled and disabled", function* () {
   config: {
     provider: {
       "custom-reasoning": {
-        name: "Custom Reasoning Provider",
-        npm: "@ai-sdk/openai-compatible",
-        env: [],
+        name: "Custom Reasoning Provider", npm: "@ai-sdk/openai-compatible", env: [],
         models: {
           "reasoning-model": {
-            name: "Reasoning Model",
-            tool_call: true,
-            reasoning: true,
+            name: "Reasoning Model", tool_call: true, reasoning: true,
             limit: { context: 128000, output: 16000 },
             variants: {
-              low: { reasoningEffort: "low" },
-              medium: { reasoningEffort: "medium" },
+              low: { reasoningEffort: "low" }, medium: { reasoningEffort: "medium" },
               high: { reasoningEffort: "high", disabled: true },
               custom: { reasoningEffort: "custom", budgetTokens: 5000 },
             },
@@ -1228,16 +1040,10 @@ it.instance("Google Vertex: retains baseURL for custom proxy", function* () {
   config: {
     provider: {
       "vertex-proxy": {
-        name: "Vertex Proxy",
-        npm: "@ai-sdk/google-vertex",
-        api: "https://my-proxy.com/v1",
+        name: "Vertex Proxy", npm: "@ai-sdk/google-vertex", api: "https://my-proxy.com/v1",
         env: ["GOOGLE_APPLICATION_CREDENTIALS"],
         models: { "gemini-pro": { name: "Gemini Pro", tool_call: true } },
-        options: {
-          project: "test-project",
-          location: "us-central1",
-          baseURL: "https://my-proxy.com/v1",
-        },
+        options: { project: "test-project", location: "us-central1", baseURL: "https://my-proxy.com/v1" },
       },
     },
   },
@@ -1251,14 +1057,9 @@ it.instance("Google Vertex: supports OpenAI compatible models", function* () {
   config: {
     provider: {
       "vertex-openai": {
-        name: "Vertex OpenAI",
-        npm: "@ai-sdk/google-vertex",
-        env: ["GOOGLE_APPLICATION_CREDENTIALS"],
+        name: "Vertex OpenAI", npm: "@ai-sdk/google-vertex", env: ["GOOGLE_APPLICATION_CREDENTIALS"],
         models: {
-          "gpt-4": {
-            name: "GPT-4",
-            provider: { npm: "@ai-sdk/openai-compatible", api: "https://api.openai.com/v1" },
-          },
+          "gpt-4": { name: "GPT-4", provider: { npm: "@ai-sdk/openai-compatible", api: "https://api.openai.com/v1" } },
         },
         options: { project: "test-project", location: "us-central1" },
       },
@@ -1276,9 +1077,7 @@ for (const [title, region, providerID, expected] of [
     yield* set("VERTEX_LOCATION", region)
     const provider = yield* Provider.Service
     const model = yield* provider.getModel(ProviderID.make(providerID), ModelID.make("claude-sonnet-4-6@default"))
-    expect(languageBaseURL(yield* provider.getLanguage(model))).toBe(
-      expected,
-    )
+    expect(languageBaseURL(yield* provider.getLanguage(model))).toBe(expected)
   })
 }
 
@@ -1296,8 +1095,7 @@ it.instance("cloudflare-ai-gateway forwards config metadata options", function* 
   const providers = yield* list
   expect(providers[ProviderID.make("cloudflare-ai-gateway")]).toBeDefined()
   expect(providers[ProviderID.make("cloudflare-ai-gateway")].options.metadata).toEqual({
-    invoked_by: "test",
-    project: "redcode",
+    invoked_by: "test", project: "redcode",
   })
 }, {
   config: {
@@ -1396,9 +1194,7 @@ it.instance("plugin config enabled and disabled providers are honored", function
 it.effect("redcode loader keeps paid models when config apiKey is present", () =>
   Effect.gen(function* () {
     const noneDir = yield* tmpdirScoped()
-    const keyedDir = yield* tmpdirScoped({
-      config: { provider: { redcode: { options: { apiKey: "test-key" } } } },
-    })
+    const keyedDir = yield* tmpdirScoped({ config: { provider: { redcode: { options: { apiKey: "test-key" } } } } })
 
     const listIn = (directory: string) =>
       Provider.use

@@ -147,8 +147,7 @@ description: Second test skill.
     const list = (yield* skill.all()).filter((s) => s.location !== "<built-in>")
     expect(list.length).toBe(2)
     expect(list.find((x) => x.name === "skill-one")).toMatchObject({
-      description: "First test skill.",
-      location: path.join(dir, ".redcode", "skill", "skill-one", "SKILL.md"),
+      description: "First test skill.", location: path.join(dir, ".redcode", "skill", "skill-one", "SKILL.md"),
     })
     expect(list.find((x) => x.name === "skill-two")).toBeDefined()
     expect(yield* skill.dirs()).toContain(path.join(dir, ".redcode", "skill", "skill-two"))
@@ -463,16 +462,11 @@ description: A skill in the .redcode/skills directory.
 // 且随 <available_skills> 每轮全量注入系统提示词。超限必须尾部截断并标注，短描述逐字节不变。
 describe("Skill.fmt description budget", () => {
   const shortSkill: Skill.Info = {
-    name: "short-skill",
-    description: "short one",
-    location: "/tmp/short/SKILL.md",
-    content: "",
+    name: "short-skill", description: "short one", location: "/tmp/short/SKILL.md", content: "",
   }
   const longSkill: Skill.Info = {
-    name: "long-skill",
-    description: "x".repeat(Skill.MAX_DESCRIPTION_CHARS + 123),
-    location: "/tmp/long/SKILL.md",
-    content: "",
+    name: "long-skill", description: "x".repeat(Skill.MAX_DESCRIPTION_CHARS + 123),
+    location: "/tmp/long/SKILL.md", content: "",
   }
   const skills = [shortSkill, longSkill]
 
@@ -514,8 +508,7 @@ describe("Skill.fmt description budget", () => {
       // 每条描述 1024=单条上限；预算 16_384 恰好装 16 条，第 17 条起被移出。
       const many: Skill.Info[] = Array.from({ length: 17 }, (_, i) => ({
         name: `skill-${String(i).padStart(2, "0")}`,
-        description: "y".repeat(Skill.MAX_TOTAL_DESCRIPTION_CHARS / 16),
-        location: `/tmp/skill-${i}/SKILL.md`,
+        description: "y".repeat(Skill.MAX_TOTAL_DESCRIPTION_CHARS / 16), location: `/tmp/skill-${i}/SKILL.md`,
         content: "",
       }))
       const out = Skill.fmt(many, { verbose: true })

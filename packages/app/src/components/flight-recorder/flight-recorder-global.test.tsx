@@ -30,10 +30,8 @@ const NOW = 1_700_000_000_000
 const templates: Record<string, string> = {
   "flightRecorder.global.loading": "loading",
   "flightRecorder.global.ledger.note": "The two ledgers are aggregated separately; do not add their counts together.",
-  "flightRecorder.global.retry": "retry",
-  "flightRecorder.global.filter.range.all": "all retained",
-  "flightRecorder.global.filter.range.24h": "24 hours",
-  "flightRecorder.global.filter.range.7d": "7 days",
+  "flightRecorder.global.retry": "retry", "flightRecorder.global.filter.range.all": "all retained",
+  "flightRecorder.global.filter.range.24h": "24 hours", "flightRecorder.global.filter.range.7d": "7 days",
   "flightRecorder.global.filter.range.30d": "30 days",
   "flightRecorder.global.stat.samples": "{{count}} records",
   "flightRecorder.global.stat.sessionsValue": "{{main}} main / {{sub}} sub",
@@ -59,8 +57,7 @@ const templates: Record<string, string> = {
   "flightRecorder.global.window.breakdowns": "breakdowns truncated {{groups}} {{days}}",
   "flightRecorder.global.groups.stepsLine": "{{count}} steps hit {{rate}} ({{valid}}) {{cost}}",
   "flightRecorder.global.groups.requestsLine": "{{count}} requests hit {{rate}} ({{valid}}) failed {{failed}} p95 {{p95}}",
-  "flightRecorder.global.trend.failed": "{{count}} failed",
-  "flightRecorder.global.mcp.title": "MCP calls",
+  "flightRecorder.global.trend.failed": "{{count}} failed", "flightRecorder.global.mcp.title": "MCP calls",
   "flightRecorder.global.mcp.total": "{{count}} calls total",
   "flightRecorder.global.sections.empty": "No statistics for this period. Try another time range.",
   "flightRecorder.global.note.mcp": "recorded from this version; earlier calls are not backfilled",
@@ -80,8 +77,7 @@ const templates: Record<string, string> = {
   "context.flightRecorder.field.request": "linked request",
   "context.flightRecorder.field.request.open": "open linked request",
   "context.flightRecorder.field.request.missing": "request {{request}} not in loaded rows; eviction unknown",
-  "context.flightRecorder.field.unassociated": "unassociated",
-  "context.flightRecorder.field.cost": "cost",
+  "context.flightRecorder.field.unassociated": "unassociated", "context.flightRecorder.field.cost": "cost",
   "context.flightRecorder.costNote": "step total only",
   "flightRecorder.global.scope.line": "{{server}} {{project}} {{workspace}}",
   "flightRecorder.global.scope.allWorkspaces": "all workspaces",
@@ -101,28 +97,20 @@ const translate = (dict: Record<string, string>): FlightRecorderTranslate => (ke
   (dict[key] ?? key).replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(params?.[name] ?? `{{${name}}}`))
 
 const usage = (overrides: Partial<FlightRecorderGlobalUsage> = {}): FlightRecorderGlobalUsage => ({
-  samples: 1,
-  input: 100,
-  output: 10,
-  cacheRead: 90,
-  cacheWrite: 0,
-  cacheMiss: 10,
+  samples: 1, input: 100, output: 10, cacheRead: 90,
+  cacheWrite: 0, cacheMiss: 10,
   cache: { input: 100, read: 90, samples: 1, excluded: { invalid: 0, incomplete: 0 } },
   ...overrides,
 })
 
 const steps = (overrides: Partial<FlightRecorderGlobalStepSummary> = {}): FlightRecorderGlobalStepSummary => ({
-  samples: 1,
-  sessions: { main: 1, sub: 0 },
-  usage: usage(),
-  outcomes: { booked: 1, estimated: 0 },
+  samples: 1, sessions: { main: 1, sub: 0 }, usage: usage(), outcomes: { booked: 1, estimated: 0 },
   cost: [{ currency: "USD", booked: 0.25, estimated: 0.1, samples: 2, missing: 1 }],
   ...overrides,
 })
 
 const requests = (overrides: Partial<FlightRecorderGlobalRequestSummary> = {}): FlightRecorderGlobalRequestSummary => ({
-  samples: 1,
-  sessions: { main: 1, sub: 0 },
+  samples: 1, sessions: { main: 1, sub: 0 },
   usage: usage({ input: 200, cacheRead: 40, cacheMiss: 160, cache: { input: 200, read: 40, samples: 1, excluded: { invalid: 0, incomplete: 0 } } }),
   outcomes: { completed: 1, failed: 1, cancelled: 0, unknown: 0 },
   latency: { samples: 1, durationMs: { p50: 1200, p95: 2000, max: 2400 }, firstEventMs: { p50: 300, p95: 500, max: 600 } },
@@ -150,10 +138,8 @@ function summary(overrides: Partial<FlightRecorderGlobalSummary> = {}): FlightRe
       steps: { from: NOW - 1000, to: NOW, scanned: 4, truncated: false },
       requests: { from: NOW - 900, to: NOW, scanned: 3, truncated: false },
     },
-    truncated: false,
-    breakdownsTruncated: false,
-    limits: { scan: 5000, pageScan: 1000, groups: 50, trendDays: 60 },
-    retention: { requestsPerSession: 128 },
+    truncated: false, breakdownsTruncated: false,
+    limits: { scan: 5000, pageScan: 1000, groups: 50, trendDays: 60 }, retention: { requestsPerSession: 128 },
     ...overrides,
   }
 }
@@ -162,21 +148,10 @@ let sequence = 0
 function row(overrides: Partial<FlightRecorderGlobalRow> = {}): FlightRecorderGlobalRow {
   sequence++
   return {
-    id: `row-${sequence}`,
-    sessionID: "ses_main",
-    messageID: `msg-${sequence}`,
-    time: NOW - sequence * 1000,
-    providerID: "test-provider",
-    modelID: "test-model",
-    outcome: "completed",
-    input: 100,
-    output: 10,
-    cacheRead: 50,
-    cacheWrite: 0,
-    cacheMiss: 50,
-    durationMs: 1200,
-    firstEventMs: 300,
-    sub: false,
+    id: `row-${sequence}`, sessionID: "ses_main", messageID: `msg-${sequence}`, time: NOW - sequence * 1000,
+    providerID: "test-provider", modelID: "test-model", outcome: "completed", input: 100,
+    output: 10, cacheRead: 50, cacheWrite: 0, cacheMiss: 50,
+    durationMs: 1200, firstEventMs: 300, sub: false,
     ...overrides,
   }
 }
@@ -244,10 +219,7 @@ function mount(options: {
     container,
   )
   return {
-    container,
-    opened,
-    summaryCalls,
-    rowCalls,
+    container, opened, summaryCalls, rowCalls,
     dispose: () => {
       dispose()
       container.remove()
@@ -268,8 +240,7 @@ test("recorder distinguishes small original costs, zero and missing samples", as
     }),
     rows: () => ({
       items: [row({ cost: 0.001, currency: "USD", durationMs: 1236, cacheRead: 0 })],
-      scanned: 1,
-      truncated: false,
+      scanned: 1, truncated: false,
     }),
   })
   try {
@@ -365,12 +336,8 @@ test("inspector shows reported totals separately from valid hit-rate samples wit
         steps: steps({
           samples: 3,
           usage: usage({
-            samples: 3,
-            input: 12345,
-            output: 234,
-            cacheRead: 11200,
-            cacheWrite: 45,
-            cacheMiss: 1100,
+            samples: 3, input: 12345, output: 234, cacheRead: 11200,
+            cacheWrite: 45, cacheMiss: 1100,
             cache: { input: 100, read: 90, samples: 1, excluded: { invalid: 0, incomplete: 2 } },
           }),
         }),
@@ -442,10 +409,7 @@ test("mcp calls render per-server counts, total, coverage and the no-backfill no
             { server: "fff", calls: 3 },
           ],
         },
-        coverage: {
-          ...base.coverage,
-          mcp: { from: NOW - 1000, to: NOW, scanned: 7, truncated: false },
-        },
+        coverage: { ...base.coverage, mcp: { from: NOW - 1000, to: NOW, scanned: 7, truncated: false } },
       }),
   })
   try {
@@ -503,9 +467,7 @@ test("switching time ranges replaces one empty hint with only the available brea
 })
 
 test("partial summary windows and unreported retention are stated honestly", async () => {
-  const harness = mount({
-    summary: () => summary({ next: "older-window", retention: undefined }),
-  })
+  const harness = mount({ summary: () => summary({ next: "older-window", retention: undefined }) })
   try {
     await flush()
     const window = harness.container.querySelector('[data-testid="flight-recorder-global-window"]')!
@@ -569,8 +531,7 @@ test("request detail shows measured output timing and observed speed without bac
     }
   }
   const measured = (overrides: Partial<FlightRecorderRow> = {}) => row({
-    outcome: "completed",
-    output: 250,
+    outcome: "completed", output: 250,
     diagnostics: {
       version: 1, runtime: "native", responseHeadersMs: 120, firstContentMs: 200,
       firstOutputMs: 180, generationMs: 2000,
@@ -640,8 +601,7 @@ test("step detail links to a loaded request, shows unassociated, and never guess
   const harness = mount({
     rows: (input) => ({
       items: input.source === "steps" ? [linked, unlinked, missing] : [target],
-      scanned: 3,
-      truncated: false,
+      scanned: 3, truncated: false,
     }),
   })
   try {
@@ -725,8 +685,7 @@ test("switching source reloads requests from the same filters and resets the lis
   const harness = mount({
     rows: (input) => ({
       items: [row({ id: `${input.source}-1`, outcome: input.source === "requests" ? "failed" : "booked" })],
-      scanned: 1,
-      truncated: false,
+      scanned: 1, truncated: false,
     }),
   })
   try {
@@ -803,16 +762,8 @@ test("client cap reports unloaded rows instead of claiming they were evicted", a
 test("detail exposes session scope, safe jump failure, and narrows to that session", async () => {
   const harness = mount({
     rows: () => ({
-      items: [
-        row({
-          id: "detail-1",
-          sessionID: "ses_sub",
-          workspaceID: "wrk_feature",
-          sub: true,
-        }),
-      ],
-      scanned: 1,
-      truncated: false,
+      items: [row({ id: "detail-1", sessionID: "ses_sub", workspaceID: "wrk_feature", sub: true })],
+      scanned: 1, truncated: false,
     }),
     workspaces: async () => [{ id: "wrk_feature", name: "Feature branch" }],
     onOpenSession: async (sessionID) => {
@@ -857,8 +808,7 @@ test("lowest loaded row reveals its own detail", async () => {
         row({ id: "low", cacheRead: 5 }),
         row({ id: "middle", cacheRead: 50 }),
       ],
-      scanned: 3,
-      truncated: false,
+      scanned: 3, truncated: false,
     }),
   })
   const scrolled: string[] = []
@@ -929,10 +879,7 @@ test("hit-rate guard rejects missing and contradictory samples but keeps a real 
   ).toBe(0)
   expect(
     flightRecorderGlobalHitRate({
-      input: 100,
-      read: 50,
-      hitRate: 0.5,
-      samples: 1,
+      input: 100, read: 50, hitRate: 0.5, samples: 1,
       excluded: { invalid: 0, incomplete: 0 },
     }),
   ).toBe(0.5)
@@ -991,8 +938,7 @@ test("model selection keeps the provider instead of filtering by modelID alone",
   expect(typeof helper).toBe("function")
   if (!helper) return
   expect(helper({ providerID: "provider-b", modelID: "shared-model" })).toEqual({
-    providerID: "provider-b",
-    modelID: "shared-model",
+    providerID: "provider-b", modelID: "shared-model",
   })
   expect(helper(undefined)).toEqual({ providerID: undefined, modelID: undefined })
 })

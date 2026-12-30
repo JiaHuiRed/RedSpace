@@ -19,20 +19,12 @@ describe("RuntimeFlags", () => {
     const flags = yield* readFlags.pipe(
       Effect.provide(
         fromConfig({
-          REDCODE_PURE: "true",
-          REDCODE_DISABLE_DEFAULT_PLUGINS: "true",
-          REDCODE_DISABLE_CHANNEL_DB: "true",
-          REDCODE_AUTO_SHARE: "true",
-          REDCODE_DISABLE_EMBEDDED_WEB_UI: "true",
-          REDCODE_DISABLE_EXTERNAL_SKILLS: "true",
-          REDCODE_DISABLE_LSP_DOWNLOAD: "true",
-          REDCODE_SKIP_MIGRATIONS: "true",
-          REDCODE_EXPERIMENTAL: "true",
-          REDCODE_ENABLE_EXA: "true",
-          REDCODE_ENABLE_PARALLEL: "true",
-          REDCODE_ENABLE_EXPERIMENTAL_MODELS: "true",
-          REDCODE_ENABLE_QUESTION_TOOL: "true",
-          REDCODE_CLIENT: "desktop",
+          REDCODE_PURE: "true", REDCODE_DISABLE_DEFAULT_PLUGINS: "true", REDCODE_DISABLE_CHANNEL_DB: "true",
+          REDCODE_AUTO_SHARE: "true", REDCODE_DISABLE_EMBEDDED_WEB_UI: "true",
+          REDCODE_DISABLE_EXTERNAL_SKILLS: "true", REDCODE_DISABLE_LSP_DOWNLOAD: "true",
+          REDCODE_SKIP_MIGRATIONS: "true", REDCODE_EXPERIMENTAL: "true", REDCODE_ENABLE_EXA: "true",
+          REDCODE_ENABLE_PARALLEL: "true", REDCODE_ENABLE_EXPERIMENTAL_MODELS: "true",
+          REDCODE_ENABLE_QUESTION_TOOL: "true", REDCODE_CLIENT: "desktop",
         }),
       ),
     )
@@ -62,13 +54,7 @@ describe("RuntimeFlags", () => {
   })
 
   it.effect("defaultLayer parses REDCODE_EXPERIMENTAL_LSP_TY", function* () {
-    const flags = yield* readFlags.pipe(
-      Effect.provide(
-        fromConfig({
-          REDCODE_EXPERIMENTAL_LSP_TY: "true",
-        }),
-      ),
-    )
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_EXPERIMENTAL_LSP_TY: "true" })))
 
     expect(flags.experimentalLspTy).toBe(true)
   })
@@ -198,25 +184,13 @@ describe("RuntimeFlags", () => {
   })
 
   it.effect("experimentalOxfmt is enabled by REDCODE_EXPERIMENTAL_OXFMT", function* () {
-    const flags = yield* readFlags.pipe(
-      Effect.provide(
-        fromConfig({
-          REDCODE_EXPERIMENTAL_OXFMT: "true",
-        }),
-      ),
-    )
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_EXPERIMENTAL_OXFMT: "true" })))
 
     expect(flags.experimentalOxfmt).toBe(true)
   })
 
   it.effect("experimentalOxfmt inherits REDCODE_EXPERIMENTAL", function* () {
-    const flags = yield* readFlags.pipe(
-      Effect.provide(
-        fromConfig({
-          REDCODE_EXPERIMENTAL: "true",
-        }),
-      ),
-    )
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_EXPERIMENTAL: "true" })))
 
     expect(flags.experimentalOxfmt).toBe(true)
   })
@@ -224,22 +198,13 @@ describe("RuntimeFlags", () => {
   for (const input of [
     { name: "absent", config: {}, expected: undefined },
     {
-      name: "valid positive integer",
-      config: { REDCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS: "1234" },
+      name: "valid positive integer", config: { REDCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS: "1234" },
       expected: 1234,
     },
-    {
-      name: "invalid string",
-      config: { REDCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS: "nope" },
-      expected: undefined,
-    },
+    { name: "invalid string", config: { REDCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS: "nope" }, expected: undefined },
     { name: "zero", config: { REDCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS: "0" }, expected: undefined },
     { name: "negative", config: { REDCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS: "-1" }, expected: undefined },
-    {
-      name: "non-integer",
-      config: { REDCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS: "1.5" },
-      expected: undefined,
-    },
+    { name: "non-integer", config: { REDCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS: "1.5" }, expected: undefined },
   ]) {
     it.effect(`parses bashDefaultTimeoutMs from config: ${input.name}`, function* () {
       const flags = yield* readFlags.pipe(Effect.provide(fromConfig(input.config)))
@@ -250,23 +215,11 @@ describe("RuntimeFlags", () => {
 
   for (const input of [
     { name: "absent", config: {}, expected: undefined },
-    {
-      name: "valid positive integer",
-      config: { REDCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX: "1234" },
-      expected: 1234,
-    },
-    {
-      name: "invalid string",
-      config: { REDCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX: "nope" },
-      expected: undefined,
-    },
+    { name: "valid positive integer", config: { REDCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX: "1234" }, expected: 1234 },
+    { name: "invalid string", config: { REDCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX: "nope" }, expected: undefined },
     { name: "zero", config: { REDCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX: "0" }, expected: undefined },
     { name: "negative", config: { REDCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX: "-1" }, expected: undefined },
-    {
-      name: "non-integer",
-      config: { REDCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX: "1.5" },
-      expected: undefined,
-    },
+    { name: "non-integer", config: { REDCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX: "1.5" }, expected: undefined },
   ]) {
     it.effect(`parses outputTokenMax from config: ${input.name}`, function* () {
       const flags = yield* readFlags.pipe(Effect.provide(fromConfig(input.config)))
@@ -281,15 +234,10 @@ describe("RuntimeFlags", () => {
       Effect.provide(
         ConfigProvider.layer(
           ConfigProvider.fromUnknown({
-            REDCODE_PURE: "true",
-            REDCODE_DISABLE_DEFAULT_PLUGINS: "true",
-            REDCODE_DISABLE_EXTERNAL_SKILLS: "true",
-            REDCODE_DISABLE_LSP_DOWNLOAD: "true",
-            REDCODE_SKIP_MIGRATIONS: "true",
-            REDCODE_EXPERIMENTAL: "true",
-            REDCODE_ENABLE_EXA: "true",
-            REDCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS: "1234",
-            REDCODE_CLIENT: "desktop",
+            REDCODE_PURE: "true", REDCODE_DISABLE_DEFAULT_PLUGINS: "true",
+            REDCODE_DISABLE_EXTERNAL_SKILLS: "true", REDCODE_DISABLE_LSP_DOWNLOAD: "true",
+            REDCODE_SKIP_MIGRATIONS: "true", REDCODE_EXPERIMENTAL: "true", REDCODE_ENABLE_EXA: "true",
+            REDCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS: "1234", REDCODE_CLIENT: "desktop",
           }),
         ),
       ),

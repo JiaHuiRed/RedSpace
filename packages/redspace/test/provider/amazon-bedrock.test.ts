@@ -79,11 +79,7 @@ it.instance("Bedrock: config profile takes precedence over AWS_PROFILE env var",
   yield* set("AWS_PROFILE", "default")
   yield* set("AWS_ACCESS_KEY_ID", "test-key-id")
   expect((yield* list)[ProviderID.amazonBedrock].options?.region).toBe("us-east-1")
-}, {
-  config: {
-    provider: { "amazon-bedrock": { options: { profile: "my-custom-profile", region: "us-east-1" } } },
-  },
-})
+}, { config: { provider: { "amazon-bedrock": { options: { profile: "my-custom-profile", region: "us-east-1" } } } } })
 
 it.instance("Bedrock: includes custom endpoint in options when specified", function* () {
   yield* set("AWS_PROFILE", "default")
@@ -93,9 +89,7 @@ it.instance("Bedrock: includes custom endpoint in options when specified", funct
 }, {
   config: {
     provider: {
-      "amazon-bedrock": {
-        options: { endpoint: "https://bedrock-runtime.us-east-1.vpce-xxxxx.amazonaws.com" },
-      },
+      "amazon-bedrock": { options: { endpoint: "https://bedrock-runtime.us-east-1.vpce-xxxxx.amazonaws.com" } },
     },
   },
 })

@@ -16,24 +16,15 @@ const hideMode = { thinkingMode: () => "hide" }
 function assistantWithReasoning(text: string, done = false) {
   return {
     message: {
-      id: "msg_assistant",
-      role: "assistant",
-      sessionID: "ses_snapshot",
-      modelID: "deepseek-v4-flash",
-      providerID: "deepseek",
-      agent: "build",
-      mode: "build",
+      id: "msg_assistant", role: "assistant", sessionID: "ses_snapshot", modelID: "deepseek-v4-flash",
+      providerID: "deepseek", agent: "build", mode: "build",
       time: { created: 1_756_000_001_000, completed: done ? 1_756_000_004_000 : undefined },
       tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
-      cost: 0,
-      path: { cwd: "/repo", root: "/repo" },
-      system: [],
+      cost: 0, path: { cwd: "/repo", root: "/repo" }, system: [],
     } as never,
     parts: [
       {
-        id: "prt_reasoning",
-        type: "reasoning",
-        text,
+        id: "prt_reasoning", type: "reasoning", text,
         time: done ? { start: 1_756_000_001_000, end: 1_756_000_003_000 } : { start: 1_756_000_001_000 },
       },
     ] as never,
@@ -42,9 +33,7 @@ function assistantWithReasoning(text: string, done = false) {
 
 const render = (text: string, done = false) =>
   renderFrame(() => <AssistantMessage {...assistantWithReasoning(text, done)} last={true} />, {
-    width: WIDTH,
-    height: 6,
-    session: hideMode,
+    width: WIDTH, height: 6, session: hideMode,
   })
 
 describe("TUI Think 行跟随", () => {

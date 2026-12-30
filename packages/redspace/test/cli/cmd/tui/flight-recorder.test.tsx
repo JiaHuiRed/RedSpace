@@ -32,32 +32,16 @@ import { createTuiResolvedConfig } from "../../../fixture/tui-runtime"
 
 const color = RGBA.fromHex("#eeeeee")
 const theme = {
-  text: color,
-  textMuted: color,
-  primary: color,
-  accent: color,
-  secondary: color,
-  error: color,
-  warning: color,
-  success: color,
-  border: color,
-  borderSubtle: color,
-  borderActive: color,
-  background: color,
-  backgroundPanel: color,
-  backgroundElement: color,
-  backgroundMessage: color,
-  selectedListItemText: color,
+  text: color, textMuted: color, primary: color, accent: color,
+  secondary: color, error: color, warning: color, success: color,
+  border: color, borderSubtle: color, borderActive: color, background: color,
+  backgroundPanel: color, backgroundElement: color, backgroundMessage: color, selectedListItemText: color,
 }
 
 function row(patch: Partial<FlightRecorderRow> = {}): FlightRecorderRow {
   return {
-    id: "row_1",
-    messageID: "msg_1",
-    time: 1_700_000_000_000,
-    modelID: "deepseek-v4",
-    providerID: "opencode-go",
-    outcome: "completed",
+    id: "row_1", messageID: "msg_1", time: 1_700_000_000_000, modelID: "deepseek-v4",
+    providerID: "opencode-go", outcome: "completed",
     ...patch,
   }
 }
@@ -99,11 +83,7 @@ function Bridge(props: {
   children: (api: TuiPluginApi) => JSX.Element
 }) {
   const dialog = useDialog()
-  const api = {
-    theme: { current: theme },
-    ui: { dialog },
-    tuiConfig: props.config,
-  } as unknown as TuiPluginApi
+  const api = { theme: { current: theme }, ui: { dialog }, tuiConfig: props.config } as unknown as TuiPluginApi
   return props.children(api)
 }
 
@@ -160,8 +140,7 @@ test("sidebar entry stays lazy and opens the dialog on its keyboard command", as
     expect(initial).toContain("Flight Recorder")
     expect(calls.length).toBe(0)
     const bindings = modal.keymap().getCommandBindings({
-      visibility: "registered",
-      commands: ["sidebar.flight_recorder.open"],
+      visibility: "registered", commands: ["sidebar.flight_recorder.open"],
     })
     expect((bindings.get("sidebar.flight_recorder.open") ?? []).length).toBeGreaterThan(0)
 
@@ -232,8 +211,7 @@ test("entry dialog keeps row hit rates visible on a narrow terminal", async () =
       row({ id: "lower", time: 1_700_000_200_000, modelID: "deepseek-v4", input: 1000, cacheRead: 125 }),
     ])
   const modal = await mount((api) => <SidebarFlightRecorder api={api} sessionID="ses_test" load={load} />, {
-    width: 50,
-    height: 20,
+    width: 50, height: 20,
   })
   try {
     modal.keymap().dispatchCommand("sidebar.flight_recorder.open")
@@ -273,18 +251,9 @@ test("row detail shows recorded tokens, cost currency, same-model prefix and sum
       ? page([])
       : page([
           row({
-            id: "detail",
-            modelID: "deepseek-v4",
-            providerID: "opencode-go",
-            outcome: "completed",
-            input: 1000,
-            output: 250,
-            cacheRead: 400,
-            cacheWrite: 100,
-            cacheMiss: 500,
-            cost: 0.015,
-            currency: "USD",
-            durationMs: 4200,
+            id: "detail", modelID: "deepseek-v4", providerID: "opencode-go", outcome: "completed",
+            input: 1000, output: 250, cacheRead: 400, cacheWrite: 100,
+            cacheMiss: 500, cost: 0.015, currency: "USD", durationMs: 4200,
             firstEventMs: 800,
             diagnostics: { version: 1, runtime: "ai-sdk", firstOutputMs: 950, generationMs: 2000 },
             prefix: { system: "unchanged", tools: "append", history: "rewind", compressed: true },
@@ -335,27 +304,16 @@ test("request diagnostics are reachable by scrolling a terminal detail", async (
       ? page([])
       : page([
           row({
-            id: "diagnostic",
-            time: 1_700_000_200_000,
-            modelID: "low-model",
-            input: 100,
+            id: "diagnostic", time: 1_700_000_200_000, modelID: "low-model", input: 100,
             cacheRead: 32,
             diagnostics: {
-              version: 1,
-              runtime: "ai-sdk",
-              attempt: "transport-retry",
-              httpStatus: 200,
+              version: 1, runtime: "ai-sdk", attempt: "transport-retry", httpStatus: 200,
               capture: {
-                status: "captured",
-                previousRequestID: "comparison-request",
+                status: "captured", previousRequestID: "comparison-request",
                 route: { endpoint: "unchanged", sessionHeaders: "changed", opencodeSession: "different" },
-                system: section,
-                tools: section,
-                history: { ...section, change: "rewrite", firstDifference: 0 },
-                parameters: "unchanged",
-                wire: "changed",
-                serialized: "changed",
-                affinity: "unchanged",
+                system: section, tools: section,
+                history: { ...section, change: "rewrite", firstDifference: 0 }, parameters: "unchanged",
+                wire: "changed", serialized: "changed", affinity: "unchanged",
               },
               cacheComparison: { type: "cache_miss", reason: "tools_changed", missedTokens: 8, reusableTokens: 0 },
               instructions: { source: "provider", inputTokens: 30, cachedTokens: 0, missTokens: 30 },
@@ -390,13 +348,8 @@ test("booked ledger rows expose the ledger hit rate including a recorded zero", 
   const load: FlightRecorderLoad = async () =>
     page([
       row({
-        id: "ledger",
-        modelID: "ledger-model",
-        outcome: "booked",
-        input: 100,
-        cacheRead: 0,
-        cacheWrite: 100,
-        cacheMiss: 0,
+        id: "ledger", modelID: "ledger-model", outcome: "booked", input: 100,
+        cacheRead: 0, cacheWrite: 100, cacheMiss: 0,
       }),
     ])
   const modal = await mount(() => <DialogFlightRecorder sessionID="ses_test" load={load} />)
@@ -440,13 +393,10 @@ test("narrow dialogs keep the per-row cache rate visible", async () => {
 test("compact ledger keeps cache, date, model and cost aligned and fits more rows", async () => {
   const load: FlightRecorderLoad = async () =>
     page(Array.from({ length: 30 }, (_, i) => stepRow({
-      id: `sample-${i}`,
-      time: new Date(2026, 11, 9, 8, 23).getTime() - i * 60_000,
-      modelID: "deepseek-v4.1-flash",
-      input: i === 2 ? undefined : 100_000,
+      id: `sample-${i}`, time: new Date(2026, 11, 9, 8, 23).getTime() - i * 60_000,
+      modelID: "deepseek-v4.1-flash", input: i === 2 ? undefined : 100_000,
       cacheRead: i === 0 ? 99_149 : i === 1 ? 100_000 : 98_011 + (i * 67 % 984),
-      cost: i === 2 ? undefined : i === 0 ? 0.01 : i % 4 / 100,
-      currency: "CNY",
+      cost: i === 2 ? undefined : i === 0 ? 0.01 : i % 4 / 100, currency: "CNY",
     })))
   const modal = await mount((api) => <SidebarFlightRecorder api={api} sessionID="ses_test" load={load} />, {
     width: 75, height: 38,

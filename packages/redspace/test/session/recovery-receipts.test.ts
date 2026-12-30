@@ -19,10 +19,7 @@ const begin = Effect.gen(function* () {
   const session = yield* sessions.create({ mode: "code" })
   yield* Effect.addFinalizer(() => sessions.remove(session.id).pipe(Effect.ignore))
   const user = yield* sessions.updateMessage({
-    id: MessageID.ascending(),
-    sessionID: session.id,
-    role: "user",
-    agent: "build",
+    id: MessageID.ascending(), sessionID: session.id, role: "user", agent: "build",
     model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
     time: { created: Date.now() },
   })
@@ -41,13 +38,9 @@ it.instance("unclaimed queue and steer input do not hide recovery, but delivered
   Recovery.release(run)
   for (const delivery of ["queued", "pending_steer", "delivered"] as const) {
     yield* sessions.appendMessage({
-      id: MessageID.ascending(),
-      sessionID,
-      role: "user",
-      agent: "build",
+      id: MessageID.ascending(), sessionID, role: "user", agent: "build",
       model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
-      time: { created: Date.now() + 1 },
-      delivery,
+      time: { created: Date.now() + 1 }, delivery,
     })
     expect(Recovery.view(sessionID)?.version).toBe(delivery === "delivered" ? undefined : run.version)
   }
@@ -59,13 +52,9 @@ it.instance("recovery follows the claimed queue edge even when its creation time
   const run = yield* begin
   const sessionID = run.session_id
   const user = yield* sessions.appendMessage({
-    id: MessageID.ascending(),
-    sessionID,
-    role: "user",
-    agent: "build",
+    id: MessageID.ascending(), sessionID, role: "user", agent: "build",
     model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
-    time: { created: 1 },
-    delivery: "queued",
+    time: { created: 1 }, delivery: "queued",
   })
   const claim = yield* sessions.claimQueuedMessage(sessionID)
   expect(claim?.id).toBe(user.id)
@@ -131,12 +120,8 @@ const failDesktop = Effect.fnUntraced(function* (run: Recovery.Run, tool: Tool.D
   checkpoint.dispatch()
   const exit = yield* Effect.exit(
     tool.execute(input, {
-      sessionID: run.session_id,
-      messageID: run.user_id,
-      agent: "build",
-      messages: [],
-      abort: new AbortController().signal,
-      checkpoint,
+      sessionID: run.session_id, messageID: run.user_id, agent: "build", messages: [],
+      abort: new AbortController().signal, checkpoint,
       ask: () => Effect.void,
       metadata: () => Effect.void,
     }),
@@ -196,14 +181,8 @@ it.instance("desktop input failures only unblock recovery with explicit evidence
         valid: () => true,
         run: async () => {
           throw new OperationError("interrupted", {
-            version: 1,
-            action: "type",
-            mode: "redmind",
-            outcome,
-            dispatch,
-            approval: "none",
-            elapsedMs: 1,
-            samples: 0,
+            version: 1, action: "type", mode: "redmind", outcome,
+            dispatch, approval: "none", elapsedMs: 1, samples: 0,
             bytes: 0,
           })
         },
@@ -232,16 +211,9 @@ it.instance("only actual progress in the attached branch clears the target's fai
   const failureGuard = { coreSignature, inputSignature: Guard.inputSignature("read", input), count: 1 }
   const step = () =>
     sessions.updateMessage({
-      id: MessageID.ascending(),
-      sessionID,
-      parentID,
-      role: "assistant",
-      mode: "build",
-      agent: "build",
-      path: { cwd: run.directory, root: run.directory },
-      time: { created: Date.now() },
-      modelID: ModelID.make("test"),
-      providerID: ProviderID.make("test"),
+      id: MessageID.ascending(), sessionID, parentID, role: "assistant",
+      mode: "build", agent: "build", path: { cwd: run.directory, root: run.directory },
+      time: { created: Date.now() }, modelID: ModelID.make("test"), providerID: ProviderID.make("test"),
       cost: 0,
       tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
     })
@@ -249,22 +221,14 @@ it.instance("only actual progress in the attached branch clears the target's fai
     const info = yield* step()
     const time = { start: 1, end: 2 }
     yield* sessions.updatePart({
-      id: PartID.ascending(),
-      sessionID,
-      messageID: info.id,
-      callID: info.id,
-      type: "tool",
-      tool: "read",
+      id: PartID.ascending(), sessionID, messageID: info.id, callID: info.id,
+      type: "tool", tool: "read",
       state:
         status === "error"
           ? { status, input, time, error: "not found", metadata: { failureGuard } }
           : {
-              status: "completed",
-              input,
-              time,
-              title: "read",
-              output: "",
-              metadata: { blocked: status === "blocked" },
+              status: "completed", input, time, title: "read",
+              output: "", metadata: { blocked: status === "blocked" },
             },
     })
     if (status === "completed") {

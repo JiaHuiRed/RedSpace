@@ -13,11 +13,8 @@ const params = Schema.Struct({ input: Schema.String })
 
 function makeCtx(): Tool.Context {
   return {
-    sessionID: SessionID.descending(),
-    messageID: MessageID.ascending(),
-    agent: "build",
-    abort: new AbortController().signal,
-    messages: [],
+    sessionID: SessionID.descending(), messageID: MessageID.ascending(), agent: "build",
+    abort: new AbortController().signal, messages: [],
     metadata() {
       return Effect.void
     },
@@ -29,8 +26,7 @@ function makeCtx(): Tool.Context {
 
 function slowTool(timeoutMs: number | undefined, sleepMs: number) {
   return {
-    description: "test tool",
-    parameters: params,
+    description: "test tool", parameters: params,
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     execute() {
       return Effect.sleep(sleepMs).pipe(
@@ -48,9 +44,7 @@ describe("Tool timeoutMs", () => {
     const info = yield* Tool.define(
       "interrupted-tool",
       Effect.succeed({
-        description: "test outer cancellation",
-        parameters: params,
-        timeoutMs: 5000,
+        description: "test outer cancellation", parameters: params, timeoutMs: 5000,
         execute(_args, ctx) {
           observed.signal = ctx.abort
           ctx.abort.addEventListener("abort", () => (observed.aborted = true), { once: true })
@@ -78,9 +72,7 @@ describe("Tool timeoutMs", () => {
     const info = yield* Tool.define(
       "signal-tool",
       Effect.succeed({
-        description: "test signal cancellation",
-        parameters: params,
-        timeoutMs: 20,
+        description: "test signal cancellation", parameters: params, timeoutMs: 20,
         execute(_args, ctx) {
           observed.signal = ctx.abort
           return Effect.promise(

@@ -105,9 +105,7 @@ describe("Soul acceptance", () => {
     yield* Effect.promise(() =>
       fs.writeFile(
         changedDefaultPath,
-        ["---", `id: ${changedDefaultID}`, "name: Acceptance Default", "---", "", "Default-only body.", ""].join(
-          "\n",
-        ),
+        ["---", `id: ${changedDefaultID}`, "name: Acceptance Default", "---", "", "Default-only body.", ""].join("\n"),
       ),
     )
     yield* Effect.promise(() =>
@@ -152,9 +150,7 @@ describe("Soul acceptance", () => {
       yield* sessionSoul(original.id, original.soul, soul).pipe(Effect.provideService(Soul.directory, soulDir)),
     ).toBe(firstSnapshot)
     const missingID = `acceptance-missing-${crypto.randomUUID()}`
-    const missing = yield* sessionSoul(missingID, summary.id, soul).pipe(
-      Effect.provideService(Soul.directory, soulDir),
-    )
+    const missing = yield* sessionSoul(missingID, summary.id, soul).pipe(Effect.provideService(Soul.directory, soulDir))
     sessionsToClear.add(missingID)
     expect(missing.info).toBeUndefined()
     if (!missing.prompt) return yield* Effect.die(new Error("missing Soul diagnostic was not rendered"))

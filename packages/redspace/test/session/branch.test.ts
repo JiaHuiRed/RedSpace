@@ -42,40 +42,21 @@ const tokens = { output: 0, input: 0, reasoning: 0, cache: { read: 0, write: 0, 
 const user = Effect.fn("test.user")(function* (sessionID: SessionID, text?: string) {
   const ssn = yield* Session.Service
   const msg = yield* ssn.appendMessage({
-    id: MessageID.ascending(),
-    role: "user" as const,
-    sessionID,
-    agent: "default",
-    model,
-    time: { created: Date.now() },
+    id: MessageID.ascending(), role: "user" as const, sessionID, agent: "default",
+    model, time: { created: Date.now() },
   })
   if (text)
-    yield* ssn.updatePart({
-      id: PartID.ascending(),
-      messageID: msg.id,
-      sessionID,
-      type: "text" as const,
-      text,
-    })
+    yield* ssn.updatePart({ id: PartID.ascending(), messageID: msg.id, sessionID, type: "text" as const, text })
   return msg
 })
 
 const assistant = Effect.fn("test.assistant")(function* (sessionID: SessionID, parentID: MessageID, dir: string) {
   const ssn = yield* Session.Service
   return yield* ssn.appendMessage({
-    id: MessageID.ascending(),
-    role: "assistant" as const,
-    sessionID,
-    mode: "default",
-    agent: "default",
-    path: { cwd: dir, root: dir },
-    cost: 0,
-    tokens,
-    modelID: ModelID.make("gpt-4"),
-    providerID: ProviderID.make("openai"),
-    parentID,
-    time: { created: Date.now() },
-    finish: "end_turn",
+    id: MessageID.ascending(), role: "assistant" as const, sessionID, mode: "default",
+    agent: "default", path: { cwd: dir, root: dir }, cost: 0, tokens,
+    modelID: ModelID.make("gpt-4"), providerID: ProviderID.make("openai"), parentID,
+    time: { created: Date.now() }, finish: "end_turn",
   })
 })
 
@@ -95,30 +76,17 @@ const edit = Effect.fn("test.edit")(function* (
   if (!after) throw new Error("missing end snapshot")
   yield* ssn.updatePart({ id: PartID.ascending(), messageID, sessionID, type: "snapshot", snapshot: after })
   return yield* ssn.updatePart({
-    id: PartID.ascending(),
-    messageID,
-    sessionID,
-    type: "patch" as const,
-    hash: preHash,
-    files: [file],
+    id: PartID.ascending(), messageID, sessionID, type: "patch" as const,
+    hash: preHash, files: [file],
   })
 })
 
 const stepFinish = Effect.fn("test.stepFinish")(function* (sessionID: SessionID, messageID: MessageID, cost: number) {
   const ssn = yield* Session.Service
   return yield* ssn.updatePart({
-    id: PartID.ascending(),
-    messageID,
-    sessionID,
-    type: "step-finish" as const,
-    reason: "end_turn",
-    cost,
-    tokens: {
-      input: 1,
-      output: 1,
-      reasoning: 0,
-      cache: { read: 0, write: 0, miss: 0 },
-    },
+    id: PartID.ascending(), messageID, sessionID, type: "step-finish" as const,
+    reason: "end_turn", cost,
+    tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
   })
 })
 

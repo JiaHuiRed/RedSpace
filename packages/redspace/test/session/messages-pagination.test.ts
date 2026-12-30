@@ -33,14 +33,8 @@ const fill = Effect.fn("Test.fill")(function* (
     const id = MessageID.ascending()
     ids.push(id)
     yield* session.updateMessage({
-      id,
-      sessionID,
-      role: "user",
-      time: { created: time(i) },
-      agent: "test",
-      model: { providerID: "test", modelID: "test" },
-      tools: {},
-      mode: "",
+      id, sessionID, role: "user", time: { created: time(i) },
+      agent: "test", model: { providerID: "test", modelID: "test" }, tools: {}, mode: "",
     } as unknown as MessageV2.Info)
     yield* session.updatePart(textPart(sessionID, id, `m${i}`))
   }
@@ -68,14 +62,8 @@ const addUser = Effect.fn("Test.addUser")(function* (sessionID: SessionID, text?
   const session = yield* SessionNs.Service
   const id = MessageID.ascending()
   yield* session.updateMessage({
-    id,
-    sessionID,
-    role: "user",
-    time: { created: Date.now() },
-    agent: "test",
-    model: { providerID: "test", modelID: "test" },
-    tools: {},
-    mode: "",
+    id, sessionID, role: "user", time: { created: Date.now() },
+    agent: "test", model: { providerID: "test", modelID: "test" }, tools: {}, mode: "",
   } as unknown as MessageV2.Info)
   if (text) {
     yield* session.updatePart(textPart(sessionID, id, text))
@@ -91,21 +79,11 @@ const addAssistant = Effect.fn("Test.addAssistant")(function* (
   const session = yield* SessionNs.Service
   const id = MessageID.ascending()
   yield* session.updateMessage({
-    id,
-    sessionID,
-    role: "assistant",
-    time: { created: Date.now() },
-    parentID,
-    modelID: ModelID.make("test"),
-    providerID: ProviderID.make("test"),
-    mode: "",
-    agent: "default",
-    path: { cwd: "/", root: "/" },
-    cost: 0,
+    id, sessionID, role: "assistant", time: { created: Date.now() },
+    parentID, modelID: ModelID.make("test"), providerID: ProviderID.make("test"), mode: "",
+    agent: "default", path: { cwd: "/", root: "/" }, cost: 0,
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-    summary: opts?.summary,
-    finish: opts?.finish,
-    error: opts?.error,
+    summary: opts?.summary, finish: opts?.finish, error: opts?.error,
   } as unknown as MessageV2.Info)
   return id
 })
@@ -120,14 +98,8 @@ const appendUser = Effect.fn("Test.appendUser")(function* (
   const session = yield* SessionNs.Service
   const id = MessageID.ascending()
   yield* session.appendMessage({
-    id,
-    sessionID,
-    role: "user",
-    time: { created: Date.now() },
-    agent: "test",
-    delivery,
-    model: { providerID: "test", modelID: "test" },
-    tools: {},
+    id, sessionID, role: "user", time: { created: Date.now() },
+    agent: "test", delivery, model: { providerID: "test", modelID: "test" }, tools: {},
     mode: "",
   } as unknown as MessageV2.Info)
   if (text) {
@@ -140,17 +112,9 @@ const appendAssistant = Effect.fn("Test.appendAssistant")(function* (sessionID: 
   const session = yield* SessionNs.Service
   const id = MessageID.ascending()
   yield* session.appendMessage({
-    id,
-    sessionID,
-    role: "assistant",
-    time: { created: Date.now() },
-    parentID,
-    modelID: ModelID.make("test"),
-    providerID: ProviderID.make("test"),
-    mode: "",
-    agent: "default",
-    path: { cwd: "/", root: "/" },
-    cost: 0,
+    id, sessionID, role: "assistant", time: { created: Date.now() },
+    parentID, modelID: ModelID.make("test"), providerID: ProviderID.make("test"), mode: "",
+    agent: "default", path: { cwd: "/", root: "/" }, cost: 0,
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
   } as unknown as MessageV2.Info)
   return id
@@ -162,12 +126,8 @@ const addCompactionPart = Effect.fn("Test.addCompactionPart")(function* (
   tailStartID?: MessageID,
 ) {
   yield* (yield* SessionNs.Service).updatePart({
-    id: PartID.ascending(),
-    sessionID,
-    messageID,
-    type: "compaction",
-    auto: true,
-    tail_start_id: tailStartID,
+    id: PartID.ascending(), sessionID, messageID, type: "compaction",
+    auto: true, tail_start_id: tailStartID,
   } as any)
 })
 
@@ -238,9 +198,7 @@ describe("MessageV2.page", () => {
     const patch = "LARGE-PATCH-".repeat(32 * 1024)
     yield* session.updateMessage({
       ...target!.info,
-      summary: {
-        diffs: [{ file: "large.ts", before: "", after: "+next", additions: 1, deletions: 0, patch }],
-      },
+      summary: { diffs: [{ file: "large.ts", before: "", after: "+next", additions: 1, deletions: 0, patch }] },
     } as unknown as MessageV2.Info)
 
     const full = yield* MessageV2.page({ sessionID, limit: 3 })
@@ -322,10 +280,7 @@ describe("MessageV2.page", () => {
     expect(b.more).toBe(false)
 
     const c = yield* MessageV2.page({
-      sessionID,
-      limit: 2,
-      after: MessageV2.cursor.encode({ time: 1000, id: ids[0]! }),
-      direction: "newer",
+      sessionID, limit: 2, after: MessageV2.cursor.encode({ time: 1000, id: ids[0]! }), direction: "newer",
     })
     expect(c.items.map((item) => item.info.id)).toEqual(ids.slice(1, 3))
     expect(c.more).toBe(true)
@@ -449,10 +404,7 @@ describe("Session.messages", () => {
   sessionTest("excludes detached island rows from full and limit paths", function* ({ session, sessionID }) {
     const appendUser = Effect.fn("Test.appendUser")(function* (text: string) {
       const msg = yield* session.appendMessage({
-        id: MessageID.ascending(),
-        role: "user" as const,
-        sessionID,
-        agent: "test",
+        id: MessageID.ascending(), role: "user" as const, sessionID, agent: "test",
         model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
         time: { created: Date.now() },
       })
@@ -461,19 +413,11 @@ describe("Session.messages", () => {
     })
     const appendAssistant = (parentID: MessageID) =>
       session.appendMessage({
-        id: MessageID.ascending(),
-        role: "assistant" as const,
-        sessionID,
-        mode: "",
-        agent: "default",
-        path: { cwd: "/", root: "/" },
-        cost: 0,
+        id: MessageID.ascending(), role: "assistant" as const, sessionID, mode: "",
+        agent: "default", path: { cwd: "/", root: "/" }, cost: 0,
         tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-        modelID: ModelID.make("test"),
-        providerID: ProviderID.make("test"),
-        parentID,
-        time: { created: Date.now() },
-        finish: "end_turn",
+        modelID: ModelID.make("test"), providerID: ProviderID.make("test"), parentID,
+        time: { created: Date.now() }, finish: "end_turn",
       })
 
     const u1 = yield* appendUser("q1")
@@ -549,10 +493,7 @@ describe("Session.messages", () => {
     const reply = yield* appendAssistant(sessionID, first)
     const id = yield* appendUser(sessionID, "initialize")
     const input = {
-      id,
-      sessionID,
-      role: "user" as const,
-      time: { created: Date.now() },
+      id, sessionID, role: "user" as const, time: { created: Date.now() },
       agent: "test",
       model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
     }
@@ -597,14 +538,8 @@ describe("Session.messages", () => {
     // 提交即排队（落裸行，不接线），claim 边界接线——此刻 delivery 仍是 queued
     const u2 = MessageID.ascending()
     yield* session.appendMessage({
-      id: u2,
-      sessionID,
-      role: "user",
-      time: { created: Date.now() },
-      agent: "test",
-      model: { providerID: "test", modelID: "test" },
-      tools: {},
-      mode: "",
+      id: u2, sessionID, role: "user", time: { created: Date.now() },
+      agent: "test", model: { providerID: "test", modelID: "test" }, tools: {}, mode: "",
       delivery: "queued",
     } as unknown as MessageV2.Info)
     expect((yield* session.claimQueuedMessage(sessionID))?.id).toBe(u2)
@@ -790,8 +725,7 @@ describe("MessageV2.filterCompacted", () => {
     yield* addCompactionPart(sessionID, u1)
 
     const error = new MessageV2.APIError({
-      message: "boom",
-      isRetryable: true,
+      message: "boom", isRetryable: true,
     }).toObject() as MessageV2.Assistant["error"]
     yield* addAssistant(sessionID, u1, { summary: true, finish: "end_turn", error })
     yield* addUser(sessionID, "retry")
@@ -995,12 +929,8 @@ describe("MessageV2.filterCompacted", () => {
     const items: MessageV2.WithParts[] = [
       {
         info: {
-          id,
-          sessionID: "s1",
-          role: "user",
-          time: { created: 1 },
-          agent: "test",
-          model: { providerID: "test", modelID: "test" },
+          id, sessionID: "s1", role: "user", time: { created: 1 },
+          agent: "test", model: { providerID: "test", modelID: "test" },
         } as unknown as MessageV2.Info,
         parts: [{ type: "text", text: "hello" }] as unknown as MessageV2.Part[],
       },

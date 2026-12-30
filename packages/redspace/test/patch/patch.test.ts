@@ -30,11 +30,7 @@ describe("Patch namespace", () => {
 
       const result = Patch.parsePatch(patchText)
       expect(result.hunks).toHaveLength(1)
-      expect(result.hunks[0]).toEqual({
-        type: "add",
-        path: "test.txt",
-        contents: "Hello World",
-      })
+      expect(result.hunks[0]).toEqual({ type: "add", path: "test.txt", contents: "Hello World" })
     })
 
     test("should parse delete file patch", () => {

@@ -11,13 +11,7 @@ import { Npm } from "@redcode-ai/core/npm"
 function localPluginConfig(directory: string, spec: string) {
   return createTuiResolvedConfig({
     plugin: [spec],
-    plugin_origins: [
-      {
-        spec,
-        scope: "local",
-        source: path.join(directory, "tui.json"),
-      },
-    ],
+    plugin_origins: [{ spec, scope: "local", source: path.join(directory, "tui.json") }],
   })
 }
 
@@ -33,8 +27,7 @@ test("loads npm tui plugin from package ./tui export", async () => {
       await Bun.write(
         path.join(mod, "package.json"),
         JSON.stringify({
-          name: "acme-plugin",
-          type: "module",
+          name: "acme-plugin", type: "module",
           exports: { ".": "./index.js", "./server": "./server.js", "./tui": "./tui.js" },
         }),
       )
@@ -61,11 +54,7 @@ test("loads npm tui plugin from package ./tui export", async () => {
   const config = createTuiResolvedConfig({
     plugin: [[tmp.extra.spec, { marker: tmp.extra.marker }]],
     plugin_origins: [
-      {
-        spec: [tmp.extra.spec, { marker: tmp.extra.marker }],
-        scope: "local",
-        source: path.join(tmp.path, "tui.json"),
-      },
+      { spec: [tmp.extra.spec, { marker: tmp.extra.marker }], scope: "local", source: path.join(tmp.path, "tui.json") },
     ],
   })
   const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
@@ -97,11 +86,7 @@ test("does not use npm package exports dot for tui entry", async () => {
 
       await Bun.write(
         path.join(mod, "package.json"),
-        JSON.stringify({
-          name: "acme-plugin",
-          type: "module",
-          exports: { ".": "./index.js" },
-        }),
+        JSON.stringify({ name: "acme-plugin", type: "module", exports: { ".": "./index.js" } }),
       )
       await Bun.write(
         path.join(mod, "index.js"),
@@ -149,9 +134,7 @@ test("rejects npm tui export that resolves outside plugin directory", async () =
       await Bun.write(
         path.join(mod, "package.json"),
         JSON.stringify({
-          name: "acme-plugin",
-          type: "module",
-          exports: { ".": "./index.js", "./tui": "./escape/tui.js" },
+          name: "acme-plugin", type: "module", exports: { ".": "./index.js", "./tui": "./escape/tui.js" },
         }),
       )
       await Bun.write(path.join(mod, "index.js"), "export default {}\n")
@@ -201,11 +184,7 @@ test("rejects npm tui plugin that exports server and tui together", async () => 
 
       await Bun.write(
         path.join(mod, "package.json"),
-        JSON.stringify({
-          name: "acme-plugin",
-          type: "module",
-          exports: { ".": "./index.js", "./tui": "./tui.js" },
-        }),
+        JSON.stringify({ name: "acme-plugin", type: "module", exports: { ".": "./index.js", "./tui": "./tui.js" } }),
       )
       await Bun.write(path.join(mod, "index.js"), "export default {}\n")
       await Bun.write(
@@ -252,11 +231,7 @@ test("does not use npm package main for tui entry", async () => {
 
       await Bun.write(
         path.join(mod, "package.json"),
-        JSON.stringify({
-          name: "acme-plugin",
-          type: "module",
-          main: "./index.js",
-        }),
+        JSON.stringify({ name: "acme-plugin", type: "module", main: "./index.js" }),
       )
       await Bun.write(
         path.join(mod, "index.js"),
@@ -308,11 +283,7 @@ test("does not use directory package main for tui entry", async () => {
 
       await Bun.write(
         path.join(mod, "package.json"),
-        JSON.stringify({
-          name: "dir-plugin",
-          type: "module",
-          main: "./main.js",
-        }),
+        JSON.stringify({ name: "dir-plugin", type: "module", main: "./main.js" }),
       )
       await Bun.write(
         path.join(mod, "main.js"),
@@ -393,11 +364,7 @@ test("uses npm package name when tui plugin id is omitted", async () => {
 
       await Bun.write(
         path.join(mod, "package.json"),
-        JSON.stringify({
-          name: "acme-plugin",
-          type: "module",
-          exports: { ".": "./index.js", "./tui": "./tui.js" },
-        }),
+        JSON.stringify({ name: "acme-plugin", type: "module", exports: { ".": "./index.js", "./tui": "./tui.js" } }),
       )
       await Bun.write(path.join(mod, "index.js"), "export default {}\n")
       await Bun.write(
@@ -419,11 +386,7 @@ test("uses npm package name when tui plugin id is omitted", async () => {
   const config = createTuiResolvedConfig({
     plugin: [[tmp.extra.spec, { marker: tmp.extra.marker }]],
     plugin_origins: [
-      {
-        spec: [tmp.extra.spec, { marker: tmp.extra.marker }],
-        scope: "local",
-        source: path.join(tmp.path, "tui.json"),
-      },
+      { spec: [tmp.extra.spec, { marker: tmp.extra.marker }], scope: "local", source: path.join(tmp.path, "tui.json") },
     ],
   })
   const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()

@@ -228,9 +228,7 @@ describe("tool.edit", () => {
       const filepath = path.join((yield* TestInstance).directory, "file.txt")
       yield* put(filepath, "content")
 
-      expect((yield* fail({ filePath: filepath, oldString: "same", newString: "same" })).message).toContain(
-        "identical",
-      )
+      expect((yield* fail({ filePath: filepath, oldString: "same", newString: "same" })).message).toContain("identical")
     })
 
     it.instance("throws error when oldString not found in file", function* () {
@@ -328,12 +326,7 @@ describe("tool.edit", () => {
       const test = yield* TestInstance
       const filePath = path.join(test.directory, "test.txt")
       yield* put(filePath, input.content)
-      yield* run({
-        filePath,
-        oldString: input.oldString,
-        newString: input.newString,
-        replaceAll: input.replaceAll,
-      })
+      yield* run({ filePath, oldString: input.oldString, newString: input.newString, replaceAll: input.replaceAll })
       return yield* load(filePath)
     })
 
@@ -348,9 +341,7 @@ describe("tool.edit", () => {
       it.instance(title, function* () {
         const content = normalize(old + "\n", lineEnding)
         const output = yield* apply({
-          content,
-          oldString: normalize(old, oldEnding),
-          newString: normalize(next, newEnding),
+          content, oldString: normalize(old, oldEnding), newString: normalize(next, newEnding),
         })
         expect(output).toBe(normalize(next + "\n", lineEnding))
       })
@@ -362,11 +353,7 @@ describe("tool.edit", () => {
     ] as const) {
       it.instance(title, function* () {
         const content = normalize(old + "\n", ending)
-        const output = yield* apply({
-          content,
-          oldString: oldString,
-          newString: newString,
-        })
+        const output = yield* apply({ content, oldString: oldString, newString: newString })
         expect(output).toBe(normalize(alt + "\n", ending))
       })
     }
@@ -380,9 +367,7 @@ describe("tool.edit", () => {
         const blockNew = "alpha\nbeta-updated"
         const content = normalize(blockOld + "\n" + blockOld + "\n", ending)
         const output = yield* apply({
-          content,
-          oldString: normalize(blockOld, ending),
-          newString: normalize(blockNew, ending),
+          content, oldString: normalize(blockOld, ending), newString: normalize(blockNew, ending),
           replaceAll: true,
         })
         expect(output).toBe(normalize(blockNew + "\n" + blockNew + "\n", ending))
@@ -548,16 +533,7 @@ describe("tool.edit", () => {
      const content = ["class A {", "  m() {", "  }", "}"].join("\n")
      yield* put(filepath, content)
 
-     yield* run({
-       input: patch(
-         filepath,
-         content,
-         "insert after 2:",
-         "+     if (x) {",
-         "+       return 1",
-         "+     }",
-       ),
-     })
+     yield* run({ input: patch(filepath, content, "insert after 2:", "+     if (x) {", "+       return 1", "+     }") })
 
      expect(yield* load(filepath)).toBe(
        ["class A {", "  m() {", "    if (x) {", "      return 1", "    }", "  }", "}"].join("\n"),
@@ -650,9 +626,7 @@ describe("tool.edit", () => {
       const content = "a\nb\nc\nd"
       yield* put(filepath, content)
       // 第一条合法，第二条漏了冒号
-      const err = yield* fail({
-        input: patch(filepath, content, "replace 1..1:", "+ A", "insert after 3", "+ X"),
-      })
+      const err = yield* fail({ input: patch(filepath, content, "replace 1..1:", "+ A", "insert after 3", "+ X") })
       expect(err.message).toContain("insert after 3")
       // 全有或全无：合法的那条也不许落盘
       expect(yield* load(filepath)).toBe(content)

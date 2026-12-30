@@ -59,10 +59,7 @@ const countedResponsesLayer = (attempts: Ref.Ref<number>, responses: ReadonlyArr
     ),
   )
 
-const randomMidpoint = {
-  nextDoubleUnsafe: () => 0.5,
-  nextIntUnsafe: () => 0,
-}
+const randomMidpoint = { nextDoubleUnsafe: () => 0.5, nextIntUnsafe: () => 0 }
 
 const expectLLMError = (error: unknown) => {
   expect(error).toBeInstanceOf(LLMError)
@@ -80,11 +77,9 @@ describe("RequestExecutor", () => {
 
       expectLLMError(error)
       expect(error).toMatchObject({
-        retryable: true,
-        retryAfterMs: 0,
+        retryable: true, retryAfterMs: 0,
         reason: {
-          _tag: "RateLimit",
-          rateLimit: { retryAfterMs: 0 },
+          _tag: "RateLimit", rateLimit: { retryAfterMs: 0 },
           http: {
             requestId: "req_123",
             request: {
@@ -94,11 +89,7 @@ describe("RequestExecutor", () => {
             },
             response: {
               status: 429,
-              headers: {
-                "retry-after-ms": "0",
-                "x-request-id": "req_123",
-                "x-api-key": "<redacted>",
-              },
+              headers: { "retry-after-ms": "0", "x-request-id": "req_123", "x-api-key": "<redacted>" },
             },
           },
         },
@@ -142,10 +133,8 @@ describe("RequestExecutor", () => {
       expectLLMError(error)
       expect(error.reason).toMatchObject({ _tag: "RateLimit" })
       expect(error.reason._tag === "RateLimit" ? error.reason.rateLimit : undefined).toEqual({
-        retryAfterMs: 0,
-        limit: { requests: "500", tokens: "30000" },
-        remaining: { requests: "499", tokens: "29900" },
-        reset: { requests: "1s", tokens: "10s" },
+        retryAfterMs: 0, limit: { requests: "500", tokens: "30000" },
+        remaining: { requests: "499", tokens: "29900" }, reset: { requests: "1s", tokens: "10s" },
       })
     }).pipe(
       Effect.provide(
@@ -156,12 +145,9 @@ describe("RequestExecutor", () => {
               new Response("rate limited", {
                 status: 429,
                 headers: {
-                  "retry-after-ms": "0",
-                  "x-ratelimit-limit-requests": "500",
-                  "x-ratelimit-limit-tokens": "30000",
-                  "x-ratelimit-remaining-requests": "499",
-                  "x-ratelimit-remaining-tokens": "29900",
-                  "x-ratelimit-reset-requests": "1s",
+                  "retry-after-ms": "0", "x-ratelimit-limit-requests": "500",
+                  "x-ratelimit-limit-tokens": "30000", "x-ratelimit-remaining-requests": "499",
+                  "x-ratelimit-remaining-tokens": "29900", "x-ratelimit-reset-requests": "1s",
                   "x-ratelimit-reset-tokens": "10s",
                 },
               }),
@@ -179,8 +165,7 @@ describe("RequestExecutor", () => {
       expectLLMError(error)
       expect(error.reason).toMatchObject({ _tag: "ProviderInternal" })
       expect(errorHttp(error)?.rateLimit).toEqual({
-        retryAfterMs: 0,
-        limit: { requests: "100", "input-tokens": "10000" },
+        retryAfterMs: 0, limit: { requests: "100", "input-tokens": "10000" },
         remaining: { requests: "12", "input-tokens": "9000" },
         reset: { requests: "2026-05-06T12:00:00Z", "input-tokens": "2026-05-06T12:00:10Z" },
       })
@@ -193,8 +178,7 @@ describe("RequestExecutor", () => {
               new Response("overloaded", {
                 status: 529,
                 headers: {
-                  "retry-after-ms": "0",
-                  "anthropic-ratelimit-requests-limit": "100",
+                  "retry-after-ms": "0", "anthropic-ratelimit-requests-limit": "100",
                   "anthropic-ratelimit-requests-remaining": "12",
                   "anthropic-ratelimit-requests-reset": "2026-05-06T12:00:00Z",
                   "anthropic-ratelimit-input-tokens-limit": "10000",
@@ -240,10 +224,7 @@ describe("RequestExecutor", () => {
             Array.from(
               { length: 3 },
               () =>
-                new Response("retry", {
-                  status,
-                  headers: { "retry-after-ms": "0" },
-                }),
+                new Response("retry", { status, headers: { "retry-after-ms": "0" } }),
             ),
           ),
         ),

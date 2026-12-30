@@ -100,13 +100,9 @@ function highlights(
   clock: ReturnType<typeof fakeClock>,
 ) {
   return createReleaseHighlights({
-    version: "1.1.0",
-    fetch: fetcher.fetcher,
+    version: "1.1.0", fetch: fetcher.fetcher,
     enabled: () => true,
-    storage: memory.storage,
-    now: clock.now,
-    setTimeout: clock.setTimeout,
-    clearTimeout: clock.clearTimeout,
+    storage: memory.storage, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
   })
 }
 
@@ -120,8 +116,7 @@ test("first launch records the current version without requesting the changelog"
   const memory = memoryStorage()
   const fetcher = recordingFetch(() => jsonResponse({}))
   const controller = createReleaseHighlights({
-    version: "1.1.0",
-    fetch: fetcher.fetcher,
+    version: "1.1.0", fetch: fetcher.fetcher,
     enabled: () => true,
     storage: memory.storage,
   })
@@ -162,8 +157,7 @@ test("the switch being off makes no request and still records the new version", 
   const memory = memoryStorage(JSON.stringify({ version: "1.0.0" }))
   const fetcher = recordingFetch(() => jsonResponse({}))
   const controller = createReleaseHighlights({
-    version: "1.1.0",
-    fetch: fetcher.fetcher,
+    version: "1.1.0", fetch: fetcher.fetcher,
     enabled: () => false,
     storage: memory.storage,
   })
@@ -265,12 +259,7 @@ test("a storage read failure reports failed instead of pretending it is a first 
     },
   }
   const fetcher = recordingFetch(() => jsonResponse({ releases: [] }))
-  const controller = createReleaseHighlights({
-    version: "1.1.0",
-    fetch: fetcher.fetcher,
-    enabled: () => true,
-    storage,
-  })
+  const controller = createReleaseHighlights({ version: "1.1.0", fetch: fetcher.fetcher, enabled: () => true, storage })
 
   await waitFor(() => controller.state() === "failed")
   expect(fetcher.calls).toHaveLength(0)
@@ -291,8 +280,7 @@ test("failed requests, non-ok responses and malformed payloads are not recorded 
     const memory = memoryStorage(JSON.stringify({ version: "1.0.0" }))
     const fetcher = recordingFetch(handler)
     const controller = createReleaseHighlights({
-      version: "1.1.0",
-      fetch: fetcher.fetcher,
+      version: "1.1.0", fetch: fetcher.fetcher,
       enabled: () => true,
       storage: memory.storage,
     })
@@ -305,15 +293,7 @@ test("failed requests, non-ok responses and malformed payloads are not recorded 
 
 test("only desktop highlights survive, duplicates collapse, and at most five are shown", async () => {
   const memory = memoryStorage(JSON.stringify({ version: "1.0.0" }))
-  const items = [
-    item("A"),
-    item("B"),
-    item("A"),
-    item("C"),
-    item("D"),
-    item("E"),
-    item("F"),
-  ]
+  const items = [item("A"), item("B"), item("A"), item("C"), item("D"), item("E"), item("F")]
   const fetcher = recordingFetch(() =>
     jsonResponse({
       releases: [
@@ -376,8 +356,7 @@ test("unmounting the owner aborts the in-flight request", async () => {
   createRoot((dispose) => {
     disposeRoot = dispose
     createReleaseHighlights({
-      version: "1.1.0",
-      storage: memory.storage,
+      version: "1.1.0", storage: memory.storage,
       enabled: () => true,
       fetch: ((input: RequestInfo | URL, init?: RequestInit) => {
         signal = init?.signal ?? undefined
@@ -414,12 +393,9 @@ test("the default web storage uses the bare highlights.v1 key V1 writes", async 
     )
     const clock = fakeClock()
     const controller = createReleaseHighlights({
-      version: "1.1.0",
-      fetch: fetcher.fetcher,
+      version: "1.1.0", fetch: fetcher.fetcher,
       enabled: () => true,
-      now: clock.now,
-      setTimeout: clock.setTimeout,
-      clearTimeout: clock.clearTimeout,
+      now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
     })
 
     // 键不一致时这里会被当成首次启动而不发请求。

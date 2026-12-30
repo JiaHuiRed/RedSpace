@@ -42,13 +42,8 @@ it.instance("completes the requester before publishing the terminal event", func
   const requestID = PermissionID.ascending()
   const requester = yield* permission
     .ask({
-      id: requestID,
-      sessionID: SessionID.descending(),
-      permission: "bash",
-      patterns: ["*"],
-      metadata: {},
-      always: [],
-      ruleset: [{ permission: "bash", pattern: "*", action: "ask" }],
+      id: requestID, sessionID: SessionID.descending(), permission: "bash", patterns: ["*"],
+      metadata: {}, always: [], ruleset: [{ permission: "bash", pattern: "*", action: "ask" }],
     })
     .pipe(Effect.forkChild)
 

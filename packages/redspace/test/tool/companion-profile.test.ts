@@ -52,42 +52,24 @@ function context(chat: Session.Info, text: string, synthetic = false) {
     const messageID = MessageID.ascending()
     const model = { providerID: ProviderID.make("test"), modelID: ModelID.make("test") }
     yield* sessions.updateMessage({
-      id: userID,
-      sessionID: chat.id,
-      role: "user",
-      agent: "build",
-      model,
-      time: { created: Date.now() },
+      id: userID, sessionID: chat.id, role: "user", agent: "build",
+      model, time: { created: Date.now() },
     })
     yield* sessions.updatePart({
-      id: PartID.ascending(),
-      sessionID: chat.id,
-      messageID: userID,
-      type: "text",
-      text,
-      synthetic,
+      id: PartID.ascending(), sessionID: chat.id, messageID: userID, type: "text",
+      text, synthetic,
     })
     yield* sessions.updateMessage({
-      id: messageID,
-      sessionID: chat.id,
-      role: "assistant",
-      parentID: userID,
-      agent: "build",
-      mode: "build",
+      id: messageID, sessionID: chat.id, role: "assistant", parentID: userID,
+      agent: "build", mode: "build",
       ...model,
-      path: { cwd: chat.directory, root: chat.directory },
-      time: { created: Date.now() },
-      cost: 0,
+      path: { cwd: chat.directory, root: chat.directory }, time: { created: Date.now() }, cost: 0,
       tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     })
     const requests: Array<Parameters<Tool.Context["ask"]>[0]> = []
     const ctx: Tool.Context = {
-      sessionID: chat.id,
-      messageID,
-      agent: "build",
-      abort: new AbortController().signal,
-      callID: "profile-call",
-      messages: [],
+      sessionID: chat.id, messageID, agent: "build", abort: new AbortController().signal,
+      callID: "profile-call", messages: [],
       metadata: () => Effect.void,
       ask: (request) =>
         Effect.sync(() => {
@@ -119,10 +101,7 @@ describe("companion_profile", () => {
           captured.ctx,
         )
         expect(JSON.parse(result.output)).toMatchObject({
-          saved: true,
-          name: "Luna",
-          userName: "Rowan",
-          introduction: "available",
+          saved: true, name: "Luna", userName: "Rowan", introduction: "available",
         })
         expect(result.metadata.sourceMessageID).toBe(captured.userID)
         expect(captured.requests[0].patterns).toEqual([

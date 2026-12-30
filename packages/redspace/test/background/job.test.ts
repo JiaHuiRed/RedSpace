@@ -36,9 +36,7 @@ describe("background.job", () => {
     const jobs = yield* BackgroundJob.Service
     const latch = yield* Deferred.make<void>()
     const job = yield* jobs.start({
-      type: "test",
-      title: "test job",
-      run: Deferred.await(latch).pipe(Effect.as("done")),
+      type: "test", title: "test job", run: Deferred.await(latch).pipe(Effect.as("done")),
     })
 
     expect(job.id.startsWith("job_")).toBe(true)
@@ -56,10 +54,7 @@ describe("background.job", () => {
 
   it.instance("returns a running snapshot when wait times out", function* () {
     const jobs = yield* BackgroundJob.Service
-    const job = yield* jobs.start({
-      type: "test",
-      run: Effect.never,
-    })
+    const job = yield* jobs.start({ type: "test", run: Effect.never })
 
     const result = yield* jobs.wait({ id: job.id, timeout: 1 })
 
@@ -73,16 +68,8 @@ describe("background.job", () => {
     const id = "job_test"
     const [first, second] = yield* Effect.all(
       [
-        jobs.start({
-          id,
-          type: "test",
-          run: Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
-        }),
-        jobs.start({
-          id,
-          type: "test",
-          run: Effect.fail(new Error("duplicate started")),
-        }),
+        jobs.start({ id, type: "test", run: Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)) }),
+        jobs.start({ id, type: "test", run: Effect.fail(new Error("duplicate started")) }),
       ],
       { concurrency: "unbounded" },
     )
@@ -100,10 +87,7 @@ describe("background.job", () => {
 
   it.instance("records failed jobs", function* () {
     const jobs = yield* BackgroundJob.Service
-    const job = yield* jobs.start({
-      type: "test",
-      run: Effect.fail(new Error("boom")),
-    })
+    const job = yield* jobs.start({ type: "test", run: Effect.fail(new Error("boom")) })
 
     const result = yield* jobs.wait({ id: job.id })
 
@@ -128,11 +112,7 @@ describe("background.job", () => {
 
   it.instance("returns immutable snapshots", function* () {
     const jobs = yield* BackgroundJob.Service
-    const job = yield* jobs.start({
-      type: "test",
-      metadata: { value: "initial" },
-      run: Effect.succeed("done"),
-    })
+    const job = yield* jobs.start({ type: "test", metadata: { value: "initial" }, run: Effect.succeed("done") })
 
     if (job.metadata) job.metadata.value = "changed"
 

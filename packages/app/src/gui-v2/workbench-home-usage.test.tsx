@@ -22,18 +22,10 @@ afterEach(() => {
 
 function usageData(overrides: Partial<SessionUsageResponse> = {}): SessionUsageResponse {
   return {
-    range: "all",
-    sessions: 1,
-    messages: 2,
+    range: "all", sessions: 1, messages: 2,
     tokens: { input: 1, output: 2, reasoning: 0, cacheRead: 3, cacheWrite: 0 },
-    cost: 0,
-    activeDays: 1,
-    currentStreak: 1,
-    longestStreak: 1,
-    peakHour: 9,
-    daily: [{ day: "2026-12-05", messages: 2, output: 2, cost: 0 }],
-    models: [],
-    dailyByModel: [],
+    cost: 0, activeDays: 1, currentStreak: 1, longestStreak: 1,
+    peakHour: 9, daily: [{ day: "2026-12-05", messages: 2, output: 2, cost: 0 }], models: [], dailyByModel: [],
     ...overrides,
   } as SessionUsageResponse
 }
@@ -171,12 +163,10 @@ test("presentation follows server and project while response data is read again"
 
 test("today uses server dates and model currency, including billed zero-output requests", () => {
   const currencies: CurrencyDirectory = new Map([["prov", {
-    yuan: { cost: { currency: "CNY" } },
-    dollar: { cost: { currency: "USD" } },
+    yuan: { cost: { currency: "CNY" } }, dollar: { cost: { currency: "USD" } },
   }]])
   const usage = usageData({
-    today: "2026-12-06",
-    daily: [{ day: "2026-12-06", messages: 2, output: 30, cost: 4 }],
+    today: "2026-12-06", daily: [{ day: "2026-12-06", messages: 2, output: 30, cost: 4 }],
     dailyByModel: [
       { day: "2026-12-06", providerID: "prov", modelID: "yuan", output: 30, cost: 3 },
       { day: "2026-12-06", providerID: "prov", modelID: "dollar", output: 0, cost: 1 },
@@ -193,8 +183,7 @@ test("historical CNY and USD on one model keep their original prices without loa
   const model = { providerID: "prov", modelID: "m", output: 0 }
   const today = "2026-12-06"
   const usage = usageData({
-    today,
-    cost: 4,
+    today, cost: 4,
     models: [{ ...model, messages: 2, input: 10, cost: 4, costBuckets: { cny: 3, usd: 1 } }],
     daily: [{ day: today, messages: 1, output: 0, cost: 1 }],
     dailyByModel: [{ ...model, day: today, cost: 1, costBuckets: { cny: 0, usd: 1 } }],
@@ -211,15 +200,7 @@ test("only legacy amounts follow the directory, and missing or inconsistent tota
   const usage = usageData({
     cost: 5,
     models: [
-      {
-        providerID: "prov",
-        modelID: "m",
-        messages: 3,
-        input: 10,
-        output: 1,
-        cost: 5,
-        costBuckets: { cny: 3, usd: 1 },
-      },
+      { providerID: "prov", modelID: "m", messages: 3, input: 10, output: 1, cost: 5, costBuckets: { cny: 3, usd: 1 } },
     ],
   })
   expect(sumCostCNY(usage, currencies)).toBeCloseTo(4 + USD_TO_CNY)

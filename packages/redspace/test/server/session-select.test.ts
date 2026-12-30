@@ -20,10 +20,7 @@ describe("tui.selectSession endpoint", () => {
       Promise.resolve(
         app.request("/tui/select-session", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-redcode-directory": tmp.directory,
-          },
+          headers: { "Content-Type": "application/json", "x-redcode-directory": tmp.directory },
           body: JSON.stringify({ sessionID: session.id }),
         }),
       ),
@@ -43,10 +40,7 @@ describe("tui.selectSession endpoint", () => {
       Promise.resolve(
         app.request("/tui/select-session", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-redcode-directory": tmp.directory,
-          },
+          headers: { "Content-Type": "application/json", "x-redcode-directory": tmp.directory },
           body: JSON.stringify({ sessionID: nonExistentSessionID }),
         }),
       ),
@@ -64,10 +58,7 @@ describe("tui.selectSession endpoint", () => {
       Promise.resolve(
         app.request("/tui/select-session", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-redcode-directory": tmp.directory,
-          },
+          headers: { "Content-Type": "application/json", "x-redcode-directory": tmp.directory },
           body: JSON.stringify({ sessionID: invalidSessionID }),
         }),
       ),

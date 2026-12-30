@@ -28,31 +28,18 @@ const assistant = (
   modelID = "gpt-4.1",
 ) => {
   return {
-    id,
-    role: "assistant",
-    providerID,
-    modelID,
+    id, role: "assistant", providerID, modelID,
     cost,
     tokens: {
-      input: tokens.input,
-      output: tokens.output,
-      reasoning: tokens.reasoning,
-      cache: {
-        read: tokens.read,
-        write: tokens.write,
-      },
+      input: tokens.input, output: tokens.output, reasoning: tokens.reasoning,
+      cache: { read: tokens.read, write: tokens.write },
     },
     time: { created: 1 },
   } as unknown as AssistantMessage
 }
 
 const user = (id: string) => {
-  return {
-    id,
-    role: "user",
-    cost: 0,
-    time: { created: 1 },
-  } as unknown as Message
+  return { id, role: "user", cost: 0, time: { created: 1 } } as unknown as Message
 }
 
 describe("getSessionContextMetrics", () => {
@@ -63,16 +50,7 @@ describe("getSessionContextMetrics", () => {
       assistant("a2", { input: 300, output: 100, reasoning: 50, read: 25, write: 25 }, 1.25),
     ]
     const providers = [
-      {
-        id: "openai",
-        name: "OpenAI",
-        models: {
-          "gpt-4.1": {
-            name: "GPT-4.1",
-            limit: { context: 1000 },
-          },
-        },
-      },
+      { id: "openai", name: "OpenAI", models: { "gpt-4.1": { name: "GPT-4.1", limit: { context: 1000 } } } },
     ]
 
     const metrics = getSessionContextMetrics(messages, providers)
@@ -128,25 +106,12 @@ describe("getSessionContextMetrics", () => {
 describe("费用币种与全量聚合", () => {
   const providers = [
     {
-      id: "stepfun-step-plan",
-      name: "Step Plan",
-      models: {
-        "step-5-preview": {
-          name: "Step 5",
-          limit: { context: 1_000_000 },
-          cost: { currency: "CNY" },
-        },
-      },
+      id: "stepfun-step-plan", name: "Step Plan",
+      models: { "step-5-preview": { name: "Step 5", limit: { context: 1_000_000 }, cost: { currency: "CNY" } } },
     },
     {
-      id: "zhipuai-coding-plan",
-      name: "GLM Plan",
-      models: {
-        "glm-5.3-flash": {
-          name: "GLM Flash",
-          limit: { context: 200_000 },
-        },
-      },
+      id: "zhipuai-coding-plan", name: "GLM Plan",
+      models: { "glm-5.3-flash": { name: "GLM Flash", limit: { context: 200_000 } } },
     },
   ] as any[]
 
@@ -206,9 +171,7 @@ describe("费用币种与全量聚合", () => {
   // 窗口为空、窗口只剩免费模型（无币种标记 → 旧代码兜底 USD）、双币种混算。
   test("窗口为空时聚合桶定币种，不退回 USD 兜底", () => {
     const metrics = getSessionContextMetrics([], providers, {
-      cost: 69.21,
-      costCny: 69.21,
-      costUsd: 0,
+      cost: 69.21, costCny: 69.21, costUsd: 0,
       tokens: { input: 1, output: 2, reasoning: 0, cache: { read: 3, write: 0 } },
     })
 
@@ -230,9 +193,7 @@ describe("费用币种与全量聚合", () => {
       ),
     ]
     const metrics = getSessionContextMetrics(messages, providers, {
-      cost: 69.21,
-      costCny: 69.21,
-      costUsd: 0,
+      cost: 69.21, costCny: 69.21, costUsd: 0,
       tokens: { input: 2, output: 3, reasoning: 0, cache: { read: 4, write: 0 } },
     })
 
@@ -242,9 +203,7 @@ describe("费用币种与全量聚合", () => {
 
   test("双币种分桶保留两桶原值，不合并成单一数字", () => {
     const metrics = getSessionContextMetrics([], providers, {
-      cost: 69.51,
-      costCny: 69.21,
-      costUsd: 0.3,
+      cost: 69.51, costCny: 69.21, costUsd: 0.3,
       tokens: { input: 1, output: 2, reasoning: 0, cache: { read: 3, write: 0 } },
     })
 
@@ -274,9 +233,7 @@ describe("费用币种与全量聚合", () => {
 // 聚合（全量账），子代理读 session.children 全量行。回归钉住两者相加，以及聚合缺失时不
 // 拿子代理单独冒充总量（已加载消息子集不参与总量）。
 describe("sessionTokenTotals", () => {
-  const aggregate = {
-    tokens: { input: 1_000, output: 500, reasoning: 0, cache: { read: 10_000, write: 0 } },
-  }
+  const aggregate = { tokens: { input: 1_000, output: 500, reasoning: 0, cache: { read: 10_000, write: 0 } } }
   const children = [
     { tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 200, write: 0 } } },
     { tokens: { input: 10, output: 5, reasoning: 5, cache: { read: 20, write: 10 } } },
@@ -287,11 +244,7 @@ describe("sessionTokenTotals", () => {
     const messages = [assistant("a1", { input: 10, output: 10, reasoning: 0, read: 0, write: 0 }, 0)]
     const ctx = getSessionContextMetrics(messages, [], aggregate).context!
     expect(ctx.total).toBe(11_500) // 不是已加载消息的 20
-    expect(sessionTokenTotals(ctx.total, children)).toEqual({
-      session: 11_500,
-      subagent: 400,
-      total: 11_900,
-    })
+    expect(sessionTokenTotals(ctx.total, children)).toEqual({ session: 11_500, subagent: 400, total: 11_900 })
   })
 
   test("没有子代理行时合计就是本会话", () => {
@@ -308,15 +261,10 @@ describe("sessionTokenTotals", () => {
 describe("上下文窗口口径", () => {
   const withContext = (id: string, ctx: number | undefined, read: number) =>
     ({
-      id,
-      role: "assistant",
-      providerID: "openai",
-      modelID: "gpt-4.1",
+      id, role: "assistant", providerID: "openai", modelID: "gpt-4.1",
       cost: 0,
       tokens: {
-        input: 1_000,
-        output: 500,
-        reasoning: 0,
+        input: 1_000, output: 500, reasoning: 0,
         ...(ctx === undefined ? {} : { context: ctx }),
         cache: { read, write: 0 },
       },

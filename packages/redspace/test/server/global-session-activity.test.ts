@@ -52,16 +52,10 @@ it.live("runtime stats read live caches without opening the requested project or
   expect(after.pty).toEqual(before.pty)
   expect(after.background).toEqual(before.background)
   expect(after.recorder).toEqual({
-    pending: recording.pending,
-    capacity: Recorder.MAX_PENDING,
-    dropped: recording.dropped,
-    batches: recording.batches,
-    lastWriteMs: recording.lastWriteMs,
-    cleanupFailures: recording.cleanup.failures,
-    cleanupDeleted: recording.cleanup.deleted,
-    cleanupActive: recording.cleanup.active,
-    ready: recording.cleanup.ready,
-    configFailed: true,
+    pending: recording.pending, capacity: Recorder.MAX_PENDING, dropped: recording.dropped,
+    batches: recording.batches, lastWriteMs: recording.lastWriteMs,
+    cleanupFailures: recording.cleanup.failures, cleanupDeleted: recording.cleanup.deleted,
+    cleanupActive: recording.cleanup.active, ready: recording.cleanup.ready, configFailed: true,
   })
   expect(yield* Effect.promise(() => Bun.file(path.join(directory, ".redcode", "MEMORY.md")).exists())).toBe(false)
 })
@@ -75,11 +69,8 @@ it.instance("global activity reports only live IDs in their owning directories a
   const two = SessionID.make("ses_activity_two")
   yield* status.set(one, { type: "busy", phase: "preparing" })
   const asking = yield* permission.ask({
-    sessionID: one,
-    permission: "read",
-    patterns: ["private.txt"],
-    metadata: { detail: "not part of the activity snapshot" },
-    always: [],
+    sessionID: one, permission: "read", patterns: ["private.txt"],
+    metadata: { detail: "not part of the activity snapshot" }, always: [],
     ruleset: [{ permission: "read", pattern: "*", action: "ask" }],
   }).pipe(Effect.forkScoped)
   const approval = yield* pollWithTimeout(permission.list().pipe(Effect.map((items) => items[0])), "permission pending")
@@ -97,8 +88,7 @@ it.instance("global activity reports only live IDs in their owning directories a
       expect((yield* runtimeStats()).sessions).toEqual({ busy: 1, retry: 1, permissions: 1, questions: 1 })
       expect(yield* snapshot).toEqual({
         statuses: expect.arrayContaining([first, { directory: other, sessionID: two, type: "retry" }]),
-        permissions: [pending],
-        questions: [{ directory: other, sessionID: two, id: request.id }],
+        permissions: [pending], questions: [{ directory: other, sessionID: two, id: request.id }],
       })
     }),
   ))

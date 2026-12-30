@@ -193,9 +193,7 @@ test("shows working tree changes from vcs.diff and never substitutes session sna
         {
           file: "src/a.ts",
           patch: "diff --git a/src/a.ts b/src/a.ts\n@@ -1 +1 @@\n-old line\n+new line\n",
-          additions: 1,
-          deletions: 1,
-          status: "modified",
+          additions: 1, deletions: 1, status: "modified",
         },
         { file: "new.txt", additions: 3, deletions: 0, status: "added" },
       ])
@@ -765,11 +763,8 @@ test("switching the change source never carries a same-named selection across", 
     if (url.pathname === "/vcs/diff") {
       return Response.json([
         {
-          file: "shared.ts",
-          patch: "diff --git a/shared.ts b/shared.ts\n@@ -1 +1 @@\n-old\n+new\n",
-          additions: 1,
-          deletions: 1,
-          status: "modified",
+          file: "shared.ts", patch: "diff --git a/shared.ts b/shared.ts\n@@ -1 +1 @@\n-old\n+new\n",
+          additions: 1, deletions: 1, status: "modified",
         },
       ])
     }
@@ -902,9 +897,7 @@ test("offers the default-branch comparison only for git on another branch and di
         {
           file,
           patch: `diff --git a/${file} b/${file}\n@@ -1 +1 @@\n-old\n+${mode} line\n`,
-          additions: 1,
-          deletions: 1,
-          status: "modified",
+          additions: 1, deletions: 1, status: "modified",
         },
       ])
     }
@@ -1035,9 +1028,7 @@ test("keeps default-branch review comments separate from working tree comments",
           patch: branch
             ? "diff --git a/shared.ts b/shared.ts\n@@ -1 +1,3 @@\n-old\n+branch line\n+branch line 2\n"
             : "diff --git a/shared.ts b/shared.ts\n@@ -1 +1,2 @@\n-old\n+worktree line\n",
-          additions: branch ? 2 : 1,
-          deletions: 1,
-          status: "modified",
+          additions: branch ? 2 : 1, deletions: 1, status: "modified",
         },
       ])
     }
@@ -1046,24 +1037,12 @@ test("keeps default-branch review comments separate from working tree comments",
   const draft = createReviewDraft("project-panel-source-review", async () => [])
   draft.replace([
     {
-      id: "note_worktree",
-      path: "shared.ts",
-      source: "worktree",
-      side: "additions",
-      start: 1,
-      end: 1,
-      preview: "worktree line",
-      comment: "worktree note",
+      id: "note_worktree", path: "shared.ts", source: "worktree", side: "additions",
+      start: 1, end: 1, preview: "worktree line", comment: "worktree note",
     },
     {
-      id: "note_branch",
-      path: "shared.ts",
-      source: "branch",
-      side: "additions",
-      start: 1,
-      end: 1,
-      preview: "branch line",
-      comment: "branch note",
+      id: "note_branch", path: "shared.ts", source: "branch", side: "additions",
+      start: 1, end: 1, preview: "branch line", comment: "branch note",
     },
   ])
   cleanups.push(

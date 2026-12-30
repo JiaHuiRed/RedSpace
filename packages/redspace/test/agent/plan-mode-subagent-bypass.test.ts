@@ -33,10 +33,7 @@ function testAgent(input: {
   permission: Parameters<typeof Permission.fromConfig>[0]
 }) {
   return {
-    name: input.name,
-    mode: input.mode,
-    permission: Permission.fromConfig(input.permission),
-    options: {},
+    name: input.name, mode: input.mode, permission: Permission.fromConfig(input.permission), options: {},
   } satisfies Agent.Info
 }
 
@@ -62,9 +59,7 @@ it.instance("[#26514] subagent spawned from plan mode inherits read-only restric
   const parentSessionPermission: Permission.Ruleset = []
 
   const subagentSessionPermission = deriveSubagentSessionPermission({
-    parentSessionPermission,
-    parentAgent: planAgent,
-    subagent: generalAgent!,
+    parentSessionPermission, parentAgent: planAgent, subagent: generalAgent!,
   })
 
   // Mirror the runtime evaluation in session/prompt.ts (~line 410, 639):
@@ -88,9 +83,7 @@ it.instance("[#26514] explore subagent launched from plan mode also stays read-o
 
     const parentSessionPermission: Permission.Ruleset = []
     const subagentSessionPermission = deriveSubagentSessionPermission({
-      parentSessionPermission,
-      parentAgent: planAgent,
-      subagent: explore!,
+      parentSessionPermission, parentAgent: planAgent, subagent: explore!,
     })
     const effective = Permission.merge(explore!.permission, subagentSessionPermission)
 
@@ -113,9 +106,7 @@ it.instance(
 
       const parentSessionPermission: Permission.Ruleset = []
       const subagentSessionPermission = deriveSubagentSessionPermission({
-        parentSessionPermission,
-        parentAgent: planAgent,
-        subagent: my!,
+        parentSessionPermission, parentAgent: planAgent, subagent: my!,
       })
       const effective = Permission.merge(my!.permission, subagentSessionPermission)
 
@@ -135,43 +126,23 @@ it.instance(
 it.effect("[#26700] controller self-restrictions do not erase executor permissions", () =>
   Effect.sync(() => {
     const controller = testAgent({
-      name: "controller",
-      mode: "primary",
+      name: "controller", mode: "primary",
       permission: {
-        "*": "deny",
-        read: "deny",
-        bash: "deny",
-        task: {
-          "*": "deny",
-          executor: "allow",
-        },
-        edit: "deny",
-        write: "deny",
+        "*": "deny", read: "deny", bash: "deny", task: { "*": "deny", executor: "allow" },
+        edit: "deny", write: "deny",
       },
     })
     const executor = testAgent({
-      name: "executor",
-      mode: "subagent",
+      name: "executor", mode: "subagent",
       permission: {
-        "*": "deny",
-        read: "allow",
-        bash: "allow",
-        task: {
-          "*": "deny",
-          worker: "allow",
-        },
-        edit: "deny",
-        write: "deny",
+        "*": "deny", read: "allow", bash: "allow", task: { "*": "deny", worker: "allow" },
+        edit: "deny", write: "deny",
       },
     })
 
     const effective = Permission.merge(
       executor.permission,
-      deriveSubagentSessionPermission({
-        parentSessionPermission: [],
-        parentAgent: controller,
-        subagent: executor,
-      }),
+      deriveSubagentSessionPermission({ parentSessionPermission: [], parentAgent: controller, subagent: executor }),
     )
 
     expect(Permission.evaluate("read", "README.md", effective).action).toBe("allow")
@@ -186,18 +157,11 @@ it.effect("[#26700] controller self-restrictions do not erase executor permissio
 
 it.effect("subagent inherits parent session deny rules as hard runtime ceilings", () =>
   Effect.sync(() => {
-    const executor = testAgent({
-      name: "executor",
-      mode: "subagent",
-      permission: {
-        bash: "allow",
-      },
-    })
+    const executor = testAgent({ name: "executor", mode: "subagent", permission: { bash: "allow" } })
     const effective = Permission.merge(
       executor.permission,
       deriveSubagentSessionPermission({
-        parentSessionPermission: Permission.fromConfig({ bash: "deny" }),
-        parentAgent: undefined,
+        parentSessionPermission: Permission.fromConfig({ bash: "deny" }), parentAgent: undefined,
         subagent: executor,
       }),
     )

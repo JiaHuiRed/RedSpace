@@ -17,11 +17,8 @@ let serial = 0
 function ids() {
   const n = ++serial
   return {
-    server: `srv_child_${n}`,
-    parentDirectory: `D:/parent-${n}`,
-    childDirectory: `D:/isolated-${n}`,
-    parentID: `ses_parent_${n}`,
-    childID: `ses_child_${n}`,
+    server: `srv_child_${n}`, parentDirectory: `D:/parent-${n}`, childDirectory: `D:/isolated-${n}`,
+    parentID: `ses_parent_${n}`, childID: `ses_child_${n}`,
   }
 }
 
@@ -33,12 +30,7 @@ function session(input: {
   parentID?: string
   agent?: string
 }) {
-  return {
-    ...input,
-    slug: input.id,
-    version: "test",
-    time: { created: 1, updated: 1 },
-  } as unknown as Session
+  return { ...input, slug: input.id, version: "test", time: { created: 1, updated: 1 } } as unknown as Session
 }
 
 function textPart(sessionID: string, messageID: string, id: string, text: string, metadata?: Record<string, unknown>): Part {
@@ -48,9 +40,7 @@ function textPart(sessionID: string, messageID: string, id: string, text: string
 function row(sessionID: string, id: string, role: "user" | "assistant", text: string, created: number): Row {
   return {
     info: {
-      id,
-      sessionID,
-      role,
+      id, sessionID, role,
       time: role === "assistant" ? { created, completed: created + 1 } : { created },
     } as unknown as Message,
     parts: [textPart(sessionID, id, `prt_${id}`, text)],
@@ -66,12 +56,7 @@ function partEvent(part: Part): Event {
 }
 
 function leakEvents(sessionID: string, id: string, text: string, created: number): Event[] {
-  const info = {
-    id,
-    sessionID,
-    role: "assistant",
-    time: { created, completed: created + 1 },
-  } as unknown as Message
+  const info = { id, sessionID, role: "assistant", time: { created, completed: created + 1 } } as unknown as Message
   return [updateEvent(info), partEvent(textPart(sessionID, id, `prt_${id}`, text))]
 }
 
@@ -96,8 +81,7 @@ function createSource() {
     },
   }
   return {
-    source,
-    subscriptions,
+    source, subscriptions,
     emit(directory: string, payload: Event) {
       for (const subscription of subscriptions) {
         if (subscription.closed) continue
@@ -125,21 +109,13 @@ function createFixture(input: {
   const calls = {
     get: [] as { sessionID: string; directory?: string }[],
     children: [] as { sessionID: string; directory?: string }[],
-    messages: [] as { sessionID: string; directory?: string }[],
-    message: [] as string[],
-    lists: 0,
-    steer: [] as SteerParams[],
-    prompt: 0,
-    abort: 0,
-    cancel: 0,
+    messages: [] as { sessionID: string; directory?: string }[], message: [] as string[], lists: 0,
+    steer: [] as SteerParams[], prompt: 0, abort: 0, cancel: 0,
     globalEvent: 0,
   }
   const state = {
-    parent: input.parent,
-    child: input.child,
-    children: input.children ?? [input.child],
-    rows: input.rows ?? [],
-    jobs: input.jobs ?? [],
+    parent: input.parent, child: input.child, children: input.children ?? [input.child],
+    rows: input.rows ?? [], jobs: input.jobs ?? [],
     steer: (async () => ({ data: { messageID: "msg_steer_default", state: "queued" as const } })) as (
       params: SteerParams,
     ) => Promise<SteerResult>,
@@ -156,9 +132,7 @@ function createFixture(input: {
         calls.children.push({ sessionID: params.sessionID, directory: params.directory })
         return { data: state.children }
       },
-      changes: async () => ({
-        data: { latest: 0, oldest: 0, cursor: 0, changes: [], hasMore: false, reset: false },
-      }),
+      changes: async () => ({ data: { latest: 0, oldest: 0, cursor: 0, changes: [], hasMore: false, reset: false } }),
       messages: async (params: { sessionID: string; directory?: string }) => {
         calls.messages.push({ sessionID: params.sessionID, directory: params.directory })
         return { data: state.rows, response: { headers: new Headers() } }
@@ -258,22 +232,15 @@ function disconnect(view: Mounted, identity: ReturnType<typeof ids>) {
 test("validates a real child and reads its returned isolated worktree directory", async () => {
   const identity = ids()
   const parent = session({
-    id: identity.parentID,
-    projectID: "proj_shared",
-    directory: identity.parentDirectory,
+    id: identity.parentID, projectID: "proj_shared", directory: identity.parentDirectory,
     title: "Parent conversation",
   })
   const child = session({
-    id: identity.childID,
-    parentID: identity.parentID,
-    projectID: "proj_shared",
-    directory: identity.childDirectory,
-    title: "Explore task",
-    agent: "execute",
+    id: identity.childID, parentID: identity.parentID, projectID: "proj_shared",
+    directory: identity.childDirectory, title: "Explore task", agent: "execute",
   })
   const fixture = createFixture({
-    parent,
-    child,
+    parent, child,
     rows: [
       row(child.id, "msg_prompt", "user", "Find the failing test", 1),
       row(child.id, "msg_answer", "assistant", "Found it in the parser", 2),
@@ -286,19 +253,13 @@ test("validates a real child and reads its returned isolated worktree directory"
     expect(fixture.calls.get.map((item) => item.sessionID)).toEqual([identity.parentID, identity.childID])
     expect(fixture.calls.get.every((item) => item.directory === identity.parentDirectory)).toBe(true)
     expect(fixture.calls.children).toEqual([{ sessionID: identity.parentID, directory: identity.parentDirectory }])
-    expect(fixture.calls.messages[0]).toMatchObject({
-      sessionID: identity.childID,
-      directory: identity.childDirectory,
-    })
+    expect(fixture.calls.messages[0]).toMatchObject({ sessionID: identity.childID, directory: identity.childDirectory })
     // 宿主 SSE 只观察子会话目录；父目录和兄弟会话事件不进入这个面板。
     expect(fixture.source.subscriptions.map((item) => item.directory)).toEqual([identity.childDirectory])
     expect(fixture.calls.globalEvent).toBe(0)
 
     fixture.source.emit(identity.parentDirectory, updateEvent({
-      id: "msg_parent_leak",
-      sessionID: identity.parentID,
-      role: "assistant",
-      time: { created: 3 },
+      id: "msg_parent_leak", sessionID: identity.parentID, role: "assistant", time: { created: 3 },
     } as unknown as Message))
     for (const event of leakEvents("ses_sibling", "msg_sibling_leak", "sibling leak", 4)) {
       fixture.source.emit(identity.childDirectory, event)
@@ -314,18 +275,12 @@ test("validates a real child and reads its returned isolated worktree directory"
 test("rejects a session that is not a registered child of the current parent and project", async () => {
   const identity = ids()
   const parent = session({
-    id: identity.parentID,
-    projectID: "proj_a",
-    directory: identity.parentDirectory,
-    title: "Parent",
+    id: identity.parentID, projectID: "proj_a", directory: identity.parentDirectory, title: "Parent",
   })
 
   const wrongParent = session({
-    id: identity.childID,
-    parentID: "ses_other_parent",
-    projectID: "proj_a",
-    directory: identity.childDirectory,
-    title: "Not this parent's child",
+    id: identity.childID, parentID: "ses_other_parent", projectID: "proj_a",
+    directory: identity.childDirectory, title: "Not this parent's child",
   })
   const first = createFixture({ parent, child: wrongParent, children: [wrongParent] })
   const firstView = mount(first, identity)
@@ -338,10 +293,7 @@ test("rejects a session that is not a registered child of the current parent and
   }
 
   const crossProject = session({
-    id: identity.childID,
-    parentID: identity.parentID,
-    projectID: "proj_b",
-    directory: identity.childDirectory,
+    id: identity.childID, parentID: identity.parentID, projectID: "proj_b", directory: identity.childDirectory,
     title: "Other project child",
   })
   const second = createFixture({ parent, child: crossProject, children: [crossProject] })
@@ -354,10 +306,7 @@ test("rejects a session that is not a registered child of the current parent and
   }
 
   const unregistered = session({
-    id: identity.childID,
-    parentID: identity.parentID,
-    projectID: "proj_a",
-    directory: identity.childDirectory,
+    id: identity.childID, parentID: identity.parentID, projectID: "proj_a", directory: identity.childDirectory,
     title: "Missing from children",
   })
   const third = createFixture({ parent, child: unregistered, children: [] })
@@ -373,23 +322,14 @@ test("rejects a session that is not a registered child of the current parent and
 test("steer sends only on demand, reuses real receipts and never cancels the task on close", async () => {
   const identity = ids()
   const parent = session({
-    id: identity.parentID,
-    projectID: "proj_steer",
-    directory: identity.parentDirectory,
-    title: "Parent",
+    id: identity.parentID, projectID: "proj_steer", directory: identity.parentDirectory, title: "Parent",
   })
   const child = session({
-    id: identity.childID,
-    parentID: identity.parentID,
-    projectID: "proj_steer",
-    directory: identity.childDirectory,
-    title: "Steerable task",
-    agent: "execute",
+    id: identity.childID, parentID: identity.parentID, projectID: "proj_steer",
+    directory: identity.childDirectory, title: "Steerable task", agent: "execute",
   })
   const fixture = createFixture({
-    parent,
-    child,
-    rows: [row(child.id, "msg_prompt", "user", "Run the suite", 1)],
+    parent, child, rows: [row(child.id, "msg_prompt", "user", "Run the suite", 1)],
     jobs: [{ id: "job_steer", type: "task", sessionID: child.id, status: "running" }],
   })
   fixture.state.steer = async () => ({ data: { messageID: "msg_steer_receipt", state: "queued" } })
@@ -406,9 +346,7 @@ test("steer sends only on demand, reuses real receipts and never cancels the tas
     send.click()
     await waitFor(() => fixture.calls.steer.length === 1, "steer call")
     expect(fixture.calls.steer[0]).toMatchObject({
-      sessionID: child.id,
-      message: "Check the failing parser case first",
-      directory: identity.parentDirectory,
+      sessionID: child.id, message: "Check the failing parser case first", directory: identity.parentDirectory,
     })
     expect(fixture.calls.steer[0]!.requestID.length).toBeGreaterThan(0)
     await waitFor(() => view.root.textContent?.includes("Queued:") === true, "queued receipt")
@@ -416,10 +354,7 @@ test("steer sends only on demand, reuses real receipts and never cancels the tas
 
     // 回执以持久化消息的 delivery 为准：排队 → 送达会跟着真实事件更新。
     fixture.source.emit(identity.childDirectory, updateEvent({
-      id: "msg_steer_receipt",
-      sessionID: child.id,
-      role: "user",
-      time: { created: 9 },
+      id: "msg_steer_receipt", sessionID: child.id, role: "user", time: { created: 9 },
       delivery: "delivered",
     } as unknown as Message))
     await waitFor(() => view.root.textContent?.includes("Delivered:") === true, "delivered receipt")
@@ -440,22 +375,14 @@ test("steer sends only on demand, reuses real receipts and never cancels the tas
 test("a completed or Explore task can't be steered and does not poll forever", async () => {
   const identity = ids()
   const parent = session({
-    id: identity.parentID,
-    projectID: "proj_ended",
-    directory: identity.parentDirectory,
-    title: "Parent",
+    id: identity.parentID, projectID: "proj_ended", directory: identity.parentDirectory, title: "Parent",
   })
   const child = session({
-    id: identity.childID,
-    parentID: identity.parentID,
-    projectID: "proj_ended",
-    directory: identity.childDirectory,
-    title: "Explore result",
-    agent: "explore",
+    id: identity.childID, parentID: identity.parentID, projectID: "proj_ended",
+    directory: identity.childDirectory, title: "Explore result", agent: "explore",
   })
   const fixture = createFixture({
-    parent,
-    child,
+    parent, child,
     rows: [row(child.id, "msg_prompt", "user", "Find it", 1), row(child.id, "msg_answer", "assistant", "Found", 2)],
     jobs: [{ id: "job_done", type: "task", sessionID: child.id, status: "completed" }],
   })
@@ -485,23 +412,14 @@ test("a completed or Explore task can't be steered and does not poll forever", a
 test("polling stops after a running job completes", async () => {
   const identity = ids()
   const parent = session({
-    id: identity.parentID,
-    projectID: "proj_poll",
-    directory: identity.parentDirectory,
-    title: "Parent",
+    id: identity.parentID, projectID: "proj_poll", directory: identity.parentDirectory, title: "Parent",
   })
   const child = session({
-    id: identity.childID,
-    parentID: identity.parentID,
-    projectID: "proj_poll",
-    directory: identity.childDirectory,
-    title: "Long task",
-    agent: "execute",
+    id: identity.childID, parentID: identity.parentID, projectID: "proj_poll",
+    directory: identity.childDirectory, title: "Long task", agent: "execute",
   })
   const fixture = createFixture({
-    parent,
-    child,
-    rows: [row(child.id, "msg_prompt", "user", "Work", 1)],
+    parent, child, rows: [row(child.id, "msg_prompt", "user", "Work", 1)],
     jobs: [{ id: "job_poll", type: "task", sessionID: child.id, status: "running" }],
   })
   const view = mount(fixture, identity)
@@ -521,23 +439,14 @@ test("polling stops after a running job completes", async () => {
 test("an in-flight steer is not resent or cancelled on close and is reconciled from real metadata", async () => {
   const identity = ids()
   const parent = session({
-    id: identity.parentID,
-    projectID: "proj_unknown",
-    directory: identity.parentDirectory,
-    title: "Parent",
+    id: identity.parentID, projectID: "proj_unknown", directory: identity.parentDirectory, title: "Parent",
   })
   const child = session({
-    id: identity.childID,
-    parentID: identity.parentID,
-    projectID: "proj_unknown",
-    directory: identity.childDirectory,
-    title: "Steer unknown",
-    agent: "execute",
+    id: identity.childID, parentID: identity.parentID, projectID: "proj_unknown",
+    directory: identity.childDirectory, title: "Steer unknown", agent: "execute",
   })
   const fixture = createFixture({
-    parent,
-    child,
-    rows: [row(child.id, "msg_prompt", "user", "Investigate", 1)],
+    parent, child, rows: [row(child.id, "msg_prompt", "user", "Investigate", 1)],
     jobs: [{ id: "job_unknown", type: "task", sessionID: child.id, status: "running" }],
   })
   let rejectSteer: ((reason: unknown) => void) | undefined
@@ -570,19 +479,12 @@ test("an in-flight steer is not resent or cancelled on close and is reconciled f
     ...fixture.state.rows,
     {
       info: {
-        id: "msg_steer_recovered",
-        sessionID: child.id,
-        role: "user",
-        time: { created: 20 },
+        id: "msg_steer_recovered", sessionID: child.id, role: "user", time: { created: 20 },
         delivery: "queued",
       } as unknown as Message,
       parts: [
         textPart(child.id, "msg_steer_recovered", "prt_steer_recovered", request.message, {
-          task_steer: {
-            request_id: request.requestID,
-            parent_session_id: identity.parentID,
-            source: "user",
-          },
+          task_steer: { request_id: request.requestID, parent_session_id: identity.parentID, source: "user" },
         }),
       ],
     },
@@ -609,12 +511,8 @@ test("an in-flight steer is not resent or cancelled on close and is reconciled f
 
 test("childSessionID reads task metadata only, never output text", () => {
   const base = {
-    id: "prt_task",
-    sessionID: "ses_parent",
-    messageID: "msg_parent",
-    type: "tool" as const,
-    callID: "call_1",
-    tool: "task",
+    id: "prt_task", sessionID: "ses_parent", messageID: "msg_parent", type: "tool" as const,
+    callID: "call_1", tool: "task",
   }
   const running = {
     ...base,
@@ -626,12 +524,8 @@ test("childSessionID reads task metadata only, never output text", () => {
     ...base,
     metadata: { sessionID: "ses_child_2" },
     state: {
-      status: "completed" as const,
-      input: {},
-      output: "session ses_child_3",
-      title: "done",
-      metadata: {},
-      time: { start: 1, end: 2 },
+      status: "completed" as const, input: {}, output: "session ses_child_3", title: "done",
+      metadata: {}, time: { start: 1, end: 2 },
     },
   } as unknown as ToolPart
   expect(childSessionID(completed)).toBe("ses_child_2")
@@ -639,12 +533,8 @@ test("childSessionID reads task metadata only, never output text", () => {
   const textOnly = {
     ...base,
     state: {
-      status: "completed" as const,
-      input: {},
-      output: "child session: ses_child_4",
-      title: "done",
-      metadata: {},
-      time: { start: 1, end: 2 },
+      status: "completed" as const, input: {}, output: "child session: ses_child_4", title: "done",
+      metadata: {}, time: { start: 1, end: 2 },
     },
   } as unknown as ToolPart
   expect(childSessionID(textOnly)).toBeUndefined()

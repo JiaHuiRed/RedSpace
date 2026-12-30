@@ -39,32 +39,23 @@ function request(path: string, directory: string, init: RequestInit = {}) {
 
 function localAdapter(directory: string): WorkspaceAdapter {
   return {
-    name: "Local Test",
-    description: "Create a local test workspace",
+    name: "Local Test", description: "Create a local test workspace",
     configure(info) {
-      return {
-        ...info,
-        name: "local-test",
-        directory,
-      }
+      return { ...info, name: "local-test", directory }
     },
     async create() {
       await mkdir(directory, { recursive: true })
     },
     async remove() {},
     target() {
-      return {
-        type: "local" as const,
-        directory,
-      }
+      return { type: "local" as const, directory }
     },
   }
 }
 
 function listedAdapter(directory: string, type: string): WorkspaceAdapter {
   return {
-    name: "Listed Test",
-    description: "List a local test workspace",
+    name: "Listed Test", description: "List a local test workspace",
     configure(info) {
       return { ...info, name: "unused", directory }
     },
@@ -73,20 +64,13 @@ function listedAdapter(directory: string, type: string): WorkspaceAdapter {
     list(context) {
       return [
         {
-          type,
-          name: "listed-test",
-          branch: "listed/main",
-          directory,
-          extra: { listed: true },
-          projectID: context?.instance?.project.id ?? missingAdapterContext(),
+          type, name: "listed-test", branch: "listed/main", directory,
+          extra: { listed: true }, projectID: context?.instance?.project.id ?? missingAdapterContext(),
         },
       ]
     },
     target() {
-      return {
-        type: "local" as const,
-        directory,
-      }
+      return { type: "local" as const, directory }
     },
   }
 }
@@ -97,25 +81,16 @@ function missingAdapterContext(): never {
 
 function remoteAdapter(directory: string, url: string, headers?: HeadersInit): WorkspaceAdapter {
   return {
-    name: "Remote Test",
-    description: "Create a remote test workspace",
+    name: "Remote Test", description: "Create a remote test workspace",
     configure(info) {
-      return {
-        ...info,
-        name: "remote-test",
-        directory,
-      }
+      return { ...info, name: "remote-test", directory }
     },
     async create() {
       await mkdir(directory, { recursive: true })
     },
     async remove() {},
     target() {
-      return {
-        type: "remote" as const,
-        url,
-        headers,
-      }
+      return { type: "remote" as const, url, headers }
     },
   }
 }
@@ -132,9 +107,7 @@ function listenRemoteHttp(handler: (request: ProxiedRequest) => Response | Promi
     port: 0,
     async fetch(request) {
       return handler({
-        url: request.url,
-        method: request.method,
-        headers: Object.fromEntries(request.headers.entries()),
+        url: request.url, method: request.method, headers: Object.fromEntries(request.headers.entries()),
         body: await request.text(),
       })
     },
@@ -150,12 +123,7 @@ function eventStreamResponse() {
         )
       },
     }),
-    {
-      status: 200,
-      headers: {
-        "content-type": "text/event-stream",
-      },
-    },
+    { status: 200, headers: { "content-type": "text/event-stream" } },
   )
 }
 
@@ -178,9 +146,7 @@ describe("workspace HttpApi", () => {
 
     expect(adapters.status).toBe(200)
     expect(yield* Effect.promise(() => adapters.json())).toContainEqual({
-      type: "worktree",
-      name: "Worktree",
-      description: "Create a git worktree",
+      type: "worktree", name: "Worktree", description: "Create a git worktree",
     })
 
     expect(workspaces.status).toBe(200)
@@ -197,8 +163,7 @@ describe("workspace HttpApi", () => {
     registerAdapter(project.project.id, "local-test", localAdapter(path.join(dir, ".workspace")))
 
     const created = yield* request(WorkspacePaths.list, dir, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
+      method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ type: "local-test", branch: null }),
     })
     expect(created.status).toBe(200)
@@ -207,8 +172,7 @@ describe("workspace HttpApi", () => {
 
     const session = yield* Session.use.create({}).pipe(provideInstance(dir))
     const warped = yield* request(WorkspacePaths.warp, dir, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
+      method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ id: workspace.id, sessionID: session.id }),
     })
     expect(warped.status).toBe(204)
@@ -235,10 +199,7 @@ describe("workspace HttpApi", () => {
     const listed = yield* request(WorkspacePaths.list, dir)
     expect(yield* Effect.promise(() => listed.json())).toMatchObject([
       {
-        type,
-        name: "listed-test",
-        branch: "listed/main",
-        directory: path.join(dir, ".listed"),
+        type, name: "listed-test", branch: "listed/main", directory: path.join(dir, ".listed"),
         extra: { listed: true },
       },
     ])
@@ -251,15 +212,13 @@ describe("workspace HttpApi", () => {
     registerAdapter(project.project.id, "local-test", localAdapter(path.join(dir, ".workspace")))
 
     const created = yield* request(WorkspacePaths.list, dir, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
+      method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ type: "local-test", branch: null }),
     })
 
     expect(created.status).toBe(200)
     expect((yield* Effect.promise(() => created.json())) as Workspace.Info).toMatchObject({
-      type: "local-test",
-      name: "local-test",
+      type: "local-test", name: "local-test",
     })
   })
 
@@ -268,8 +227,7 @@ describe("workspace HttpApi", () => {
     const dir = yield* tmpdirScoped({ git: true })
 
     const created = yield* request(WorkspacePaths.list, dir, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
+      method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ type: "worktree", branch: null }),
     })
 
@@ -286,8 +244,7 @@ describe("workspace HttpApi", () => {
     const project = yield* Project.use.fromDirectory(dir)
     registerAdapter(project.project.id, "local-target", localAdapter(workspaceDir))
     const created = yield* request(WorkspacePaths.list, dir, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
+      method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ type: "local-target", branch: null }),
     })
     const workspace = (yield* Effect.promise(() => created.json())) as Workspace.Info
@@ -313,19 +270,12 @@ describe("workspace HttpApi", () => {
       if (url.pathname === "/base/sync/history") return Response.json([])
       return new Response(
         JSON.stringify({
-          proxied: true,
-          path: url.pathname,
-          keep: url.searchParams.get("keep"),
+          proxied: true, path: url.pathname, keep: url.searchParams.get("keep"),
           workspace: url.searchParams.get("workspace"),
         }),
         {
-          status: 201,
-          statusText: "Created",
-          headers: {
-            "content-length": "999",
-            "content-type": "application/json",
-            "x-remote": "yes",
-          },
+          status: 201, statusText: "Created",
+          headers: { "content-length": "999", "content-type": "application/json", "x-remote": "yes" },
         },
       )
     })
@@ -334,13 +284,10 @@ describe("workspace HttpApi", () => {
     registerAdapter(
       project.project.id,
       "remote-target",
-      remoteAdapter(path.join(dir, ".remote"), `http://127.0.0.1:${remote.port}/base`, {
-        "x-target-auth": "secret",
-      }),
+      remoteAdapter(path.join(dir, ".remote"), `http://127.0.0.1:${remote.port}/base`, { "x-target-auth": "secret" }),
     )
     const created = yield* request(WorkspacePaths.list, dir, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
+      method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ type: "remote-target", branch: null }),
     })
     const workspace = (yield* Effect.promise(() => created.json())) as Workspace.Info
@@ -352,11 +299,7 @@ describe("workspace HttpApi", () => {
     try {
       const response = yield* request(url.toString(), dir, {
         method: "PATCH",
-        headers: {
-          "accept-encoding": "br",
-          "content-type": "application/json",
-          "x-redcode-workspace": "internal",
-        },
+        headers: { "accept-encoding": "br", "content-type": "application/json", "x-redcode-workspace": "internal" },
         body: JSON.stringify({ $schema: "https://redcode.dev/config.json" }),
       })
 
@@ -368,12 +311,8 @@ describe("workspace HttpApi", () => {
       const forwarded = proxied.filter((item) => new URL(item.url).pathname === "/base/config")
       expect(forwarded).toEqual([
         {
-          url: `http://127.0.0.1:${remote.port}/base/config?keep=yes`,
-          method: "PATCH",
-          headers: expect.objectContaining({
-            "content-type": "application/json",
-            "x-target-auth": "secret",
-          }),
+          url: `http://127.0.0.1:${remote.port}/base/config?keep=yes`, method: "PATCH",
+          headers: expect.objectContaining({ "content-type": "application/json", "x-target-auth": "secret" }),
           body: JSON.stringify({ $schema: "https://redcode.dev/config.json" }),
         },
       ])
@@ -404,8 +343,7 @@ describe("workspace HttpApi", () => {
       remoteAdapter(path.join(dir, ".remote-session"), `http://127.0.0.1:${remote.port}/base`),
     )
     const created = yield* request(WorkspacePaths.list, dir, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
+      method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ type: "remote-session-target", branch: null }),
     })
     const workspace = (yield* Effect.promise(() => created.json())) as Workspace.Info
@@ -415,8 +353,7 @@ describe("workspace HttpApi", () => {
 
     try {
       const response = yield* request(`http://localhost/session/${session.id}/message`, dir, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
+        method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ parts: [{ type: "text", text: "hello" }] }),
       })
 

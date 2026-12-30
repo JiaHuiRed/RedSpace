@@ -26,21 +26,11 @@ import { createTuiResolvedConfig } from "../../fixture/tui-runtime"
 
 const background = RGBA.fromHex("#16161e")
 const theme = {
-  text: RGBA.fromHex("#e6e6e6"),
-  textMuted: RGBA.fromHex("#8a8a8a"),
-  primary: RGBA.fromHex("#7aa2f7"),
-  secondary: RGBA.fromHex("#bb9af7"),
-  accent: RGBA.fromHex("#7aa2f7"),
-  success: RGBA.fromHex("#9ece6a"),
-  warning: RGBA.fromHex("#e0af68"),
-  error: RGBA.fromHex("#f7768e"),
-  info: RGBA.fromHex("#7dcfff"),
-  background,
-  backgroundPanel: RGBA.fromHex("#1a1b26"),
-  backgroundElement: RGBA.fromHex("#1a1b26"),
-  border: RGBA.fromHex("#8a8a8a"),
-  _hasSelectedListItemText: true,
-  selectedListItemText: background,
+  text: RGBA.fromHex("#e6e6e6"), textMuted: RGBA.fromHex("#8a8a8a"), primary: RGBA.fromHex("#7aa2f7"),
+  secondary: RGBA.fromHex("#bb9af7"), accent: RGBA.fromHex("#7aa2f7"), success: RGBA.fromHex("#9ece6a"),
+  warning: RGBA.fromHex("#e0af68"), error: RGBA.fromHex("#f7768e"), info: RGBA.fromHex("#7dcfff"), background,
+  backgroundPanel: RGBA.fromHex("#1a1b26"), backgroundElement: RGBA.fromHex("#1a1b26"),
+  border: RGBA.fromHex("#8a8a8a"), _hasSelectedListItemText: true, selectedListItemText: background,
 }
 
 async function mountPrompt(companionID?: string) {
@@ -64,15 +54,9 @@ async function mountPrompt(companionID?: string) {
   const sync = {
     path: { directory: process.cwd(), worktree: process.cwd() },
     data: {
-      provider: [],
-      provider_default: {},
-      agent: [{ name: "redmind", displayName: "RedMind", mode: "primary" }],
-      command: [],
-      session: [],
-      session_status: {},
-      message: {},
-      mcp_resource: {},
-      config: { username: "User", experimental: {} },
+      provider: [], provider_default: {},
+      agent: [{ name: "redmind", displayName: "RedMind", mode: "primary" }], command: [], session: [],
+      session_status: {}, message: {}, mcp_resource: {}, config: { username: "User", experimental: {} },
     },
     session: { get: () => undefined },
   }
@@ -88,10 +72,7 @@ async function mountPrompt(companionID?: string) {
       if (request.method === "POST") requests.push({ pathname, body: await request.json() })
       if (pathname === "/session")
         return Response.json({
-          id: "ses_companion_prompt",
-          soul: companionID,
-          mode: companionID ? "chat" : "code",
-          companionID,
+          id: "ses_companion_prompt", soul: companionID, mode: companionID ? "chat" : "code", companionID,
         })
       return Response.json({})
     },
@@ -174,12 +155,7 @@ test("Chat creates an explicitly bound session before sending its first message"
     expect(await prompt.ref.submit()).toBe(true)
     expect(prompt.requests[0]).toEqual({
       pathname: "/session",
-      body: {
-        agent: "redmind",
-        mode: "chat",
-        companionID: "mira",
-        model: { providerID: "test", id: "model" },
-      },
+      body: { agent: "redmind", mode: "chat", companionID: "mira", model: { providerID: "test", id: "model" } },
     })
     expect(prompt.requests[1]?.pathname).toBe("/session/ses_companion_prompt/prompt_async")
     expect(prompt.saved.some((item) => item.key === "tui.lastSoul")).toBe(false)

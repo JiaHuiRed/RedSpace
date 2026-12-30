@@ -49,14 +49,7 @@ describe("tool.glob", () => {
     yield* Effect.promise(() => Bun.write(path.join(test.directory, "a.ts"), "export const a = 1\n"))
     yield* Effect.promise(() => Bun.write(path.join(test.directory, "b.txt"), "hello\n"))
     const glob = yield* (yield* GlobTool).init()
-    const result = yield* glob.execute(
-      {
-        pattern: "*.ts",
-        path: test.directory,
-        fuzzy: false,
-      },
-      ctx,
-    )
+    const result = yield* glob.execute({ pattern: "*.ts", path: test.directory, fuzzy: false }, ctx)
     expect(result.metadata.count).toBe(1)
     expect(result.output).toContain(path.join(test.directory, "a.ts"))
     expect(result.output).not.toContain(path.join(test.directory, "b.txt"))
@@ -182,10 +175,7 @@ describe("tool.glob", () => {
     const glob = yield* (yield* GlobTool).init()
     const exit = yield* glob
       .execute(
-        {
-          pattern: "*.ts",
-          path: file,
-        },
+        { pattern: "*.ts", path: file },
         ctx,
       )
       .pipe(Effect.exit)
@@ -223,11 +213,5 @@ describe("tool.glob", () => {
     expect(result.metadata.count).toBe(1)
     expect(result.output).toContain(path.join(cache, "src", "index.ts"))
     expect(items.find((item) => item.permission === "external_directory")).toBeUndefined()
-  }, {
-    config: {
-      reference: {
-        docs: "redcode-glob-reference/repo",
-      },
-    },
-  })
+  }, { config: { reference: { docs: "redcode-glob-reference/repo" } } })
 })

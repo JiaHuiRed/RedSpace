@@ -7,14 +7,8 @@ import type { GlobalEvent } from "@redcode-ai/sdk/v2"
 
 function branchEvent(branch: string, workspace?: string): GlobalEvent {
   return {
-    directory: "/tmp/other",
-    project: "proj_test",
-    workspace,
-    payload: {
-      id: `evt_vcs_${branch}`,
-      type: "vcs.branch.updated",
-      properties: { branch },
-    },
+    directory: "/tmp/other", project: "proj_test", workspace,
+    payload: { id: `evt_vcs_${branch}`, type: "vcs.branch.updated", properties: { branch } },
   }
 }
 
@@ -28,12 +22,8 @@ describe("tui sync", () => {
     const sessionID = "ses_large"
     const requests: string[] = []
     const sessionPayload = {
-      id: sessionID,
-      title: "large diff",
-      time: { created: 0, updated: 0 },
-      version: "1.14.42",
-      directory,
-      project_id: "proj_test",
+      id: sessionID, title: "large diff", time: { created: 0, updated: 0 }, version: "1.14.42",
+      directory, project_id: "proj_test",
     }
     const { app, sync } = await mount((url) => {
       if (!url.pathname.startsWith(`/session/${sessionID}`)) return undefined
@@ -122,28 +112,17 @@ describe("tui sync", () => {
     const before = [] as string[]
     const info = (sessionID: string, id: string, created: number, extra: Record<string, unknown> = {}) => ({
       info: {
-        id,
-        sessionID,
-        role: "assistant",
-        time: { created, completed: created },
-        providerID: "test",
-        modelID: "test",
-        mode: "test",
-        agent: "test",
-        path: { cwd: directory, root: worktree },
-        cost: 0,
+        id, sessionID, role: "assistant", time: { created, completed: created },
+        providerID: "test", modelID: "test", mode: "test", agent: "test",
+        path: { cwd: directory, root: worktree }, cost: 0,
         tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
         ...extra,
       },
       parts: [],
     })
     const session = (id: string) => ({
-      id,
-      title: id,
-      time: { created: 0, updated: 0 },
-      version: "1.14.42",
-      directory,
-      project_id: "proj_test",
+      id, title: id, time: { created: 0, updated: 0 }, version: "1.14.42",
+      directory, project_id: "proj_test",
     })
     const { app, sync } = await mount((url) => {
       if (!url.pathname.startsWith(`/session/${paged}`) && !url.pathname.startsWith(`/session/${compacted}`))
@@ -172,11 +151,7 @@ describe("tui sync", () => {
 
       expect(await sync.session.loadEarlier(paged)).toBe(true)
       expect(before).toEqual([`${paged}:msg_new_1`])
-      expect(sync.data.message[paged]?.map((message) => message.id)).toEqual([
-        "msg_old",
-        "msg_new_1",
-        "msg_new_2",
-      ])
+      expect(sync.data.message[paged]?.map((message) => message.id)).toEqual(["msg_old", "msg_new_1", "msg_new_2"])
 
       await sync.session.sync(compacted)
       expect(await sync.session.loadEarlier(compacted)).toBe(false)

@@ -13,57 +13,24 @@ import type { Agent, AssistantMessage, Part, Provider, UserMessage } from "@redc
 
 const providers: Provider[] = [
   {
-    id: "anthropic",
-    name: "Anthropic",
-    source: "api",
-    env: [],
+    id: "anthropic", name: "Anthropic", source: "api", env: [],
     options: {},
     models: {
       "claude-sonnet-4-20250514": {
-        id: "claude-sonnet-4-20250514",
-        providerID: "anthropic",
+        id: "claude-sonnet-4-20250514", providerID: "anthropic",
         api: {
-          id: "claude-sonnet-4-20250514",
-          url: "https://example.com/claude-sonnet-4-20250514",
+          id: "claude-sonnet-4-20250514", url: "https://example.com/claude-sonnet-4-20250514",
           npm: "@ai-sdk/anthropic",
         },
         name: "Claude Sonnet 4",
         capabilities: {
-          temperature: true,
-          reasoning: true,
-          attachment: true,
-          toolcall: true,
-          input: {
-            text: true,
-            audio: false,
-            image: true,
-            video: false,
-            pdf: true,
-          },
-          output: {
-            text: true,
-            audio: false,
-            image: false,
-            video: false,
-            pdf: false,
-          },
+          temperature: true, reasoning: true, attachment: true, toolcall: true,
+          input: { text: true, audio: false, image: true, video: false, pdf: true },
+          output: { text: true, audio: false, image: false, video: false, pdf: false },
           interleaved: false,
         },
-        cost: {
-          input: 0,
-          output: 0,
-          cache: {
-            read: 0,
-            write: 0,
-          },
-        },
-        limit: {
-          context: 200_000,
-          output: 8_192,
-        },
-        status: "active",
-        options: {},
-        headers: {},
+        cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
+        limit: { context: 200_000, output: 8_192 }, status: "active", options: {}, headers: {},
         release_date: "2025-05-14",
       },
     },
@@ -98,8 +65,7 @@ describe("transcript", () => {
     const notice: Part = {
       id: "notice", sessionID: "ses_123", messageID: "msg_123", type: "text",
       text: "[Context notice, not a user request] Context is approaching the 250000-token ceiling.",
-      synthetic: true,
-      metadata: { native_context_nudge: { revision: "test-revision" } },
+      synthetic: true, metadata: { native_context_nudge: { revision: "test-revision" } },
     }
     const reply: Part = { ...notice, id: "reply", synthetic: false, text: "The fix is verified." }
     expect(isVisibleTextPart(notice)).toBe(false)
@@ -112,16 +78,9 @@ describe("transcript", () => {
 
   describe("formatAssistantHeader", () => {
     const baseMsg: AssistantMessage = {
-      id: "msg_123",
-      sessionID: "ses_123",
-      role: "assistant",
-      agent: "build",
-      modelID: "claude-sonnet-4-20250514",
-      providerID: "anthropic",
-      mode: "",
-      parentID: "msg_parent",
-      path: { cwd: "/test", root: "/test" },
-      cost: 0.001,
+      id: "msg_123", sessionID: "ses_123", role: "assistant", agent: "build",
+      modelID: "claude-sonnet-4-20250514", providerID: "anthropic", mode: "", parentID: "msg_parent",
+      path: { cwd: "/test", root: "/test" }, cost: 0.001,
       tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
       time: { created: 1000000, completed: 1005400 },
     }
@@ -163,67 +122,41 @@ describe("transcript", () => {
     const options = { thinking: true, toolDetails: true, assistantMetadata: true }
 
     test("formats text part", () => {
-      const part: Part = {
-        id: "part_1",
-        sessionID: "ses_123",
-        messageID: "msg_123",
-        type: "text",
-        text: "Hello world",
-      }
+      const part: Part = { id: "part_1", sessionID: "ses_123", messageID: "msg_123", type: "text", text: "Hello world" }
       expect(formatPart(part, options)).toBe("Hello world\n\n")
     })
 
     test("skips synthetic text parts", () => {
       const part: Part = {
-        id: "part_1",
-        sessionID: "ses_123",
-        messageID: "msg_123",
-        type: "text",
-        text: "Synthetic content",
-        synthetic: true,
+        id: "part_1", sessionID: "ses_123", messageID: "msg_123", type: "text",
+        text: "Synthetic content", synthetic: true,
       }
       expect(formatPart(part, options)).toBe("")
     })
 
     test("formats reasoning when thinking enabled", () => {
       const part: Part = {
-        id: "part_1",
-        sessionID: "ses_123",
-        messageID: "msg_123",
-        type: "reasoning",
-        text: "Let me think...",
-        time: { start: 1000 },
+        id: "part_1", sessionID: "ses_123", messageID: "msg_123", type: "reasoning",
+        text: "Let me think...", time: { start: 1000 },
       }
       expect(formatPart(part, options)).toBe("_Thinking:_\n\nLet me think...\n\n")
     })
 
     test("skips reasoning when thinking disabled", () => {
       const part: Part = {
-        id: "part_1",
-        sessionID: "ses_123",
-        messageID: "msg_123",
-        type: "reasoning",
-        text: "Let me think...",
-        time: { start: 1000 },
+        id: "part_1", sessionID: "ses_123", messageID: "msg_123", type: "reasoning",
+        text: "Let me think...", time: { start: 1000 },
       }
       expect(formatPart(part, { ...options, thinking: false })).toBe("")
     })
 
     test("formats tool part with details", () => {
       const part: Part = {
-        id: "part_1",
-        sessionID: "ses_123",
-        messageID: "msg_123",
-        type: "tool",
-        callID: "call_1",
-        tool: "bash",
+        id: "part_1", sessionID: "ses_123", messageID: "msg_123", type: "tool",
+        callID: "call_1", tool: "bash",
         state: {
-          status: "completed",
-          input: { command: "ls" },
-          output: "file1.txt\nfile2.txt",
-          title: "List files",
-          metadata: {},
-          time: { start: 1000, end: 1100 },
+          status: "completed", input: { command: "ls" }, output: "file1.txt\nfile2.txt", title: "List files",
+          metadata: {}, time: { start: 1000, end: 1100 },
         },
       }
       const result = formatPart(part, options)
@@ -236,19 +169,11 @@ describe("transcript", () => {
 
     test("formats tool output containing triple backticks without breaking markdown", () => {
       const part: Part = {
-        id: "part_1",
-        sessionID: "ses_123",
-        messageID: "msg_123",
-        type: "tool",
-        callID: "call_1",
-        tool: "bash",
+        id: "part_1", sessionID: "ses_123", messageID: "msg_123", type: "tool",
+        callID: "call_1", tool: "bash",
         state: {
-          status: "completed",
-          input: { command: "echo '```hello```'" },
-          output: "```hello```",
-          title: "Echo backticks",
-          metadata: {},
-          time: { start: 1000, end: 1100 },
+          status: "completed", input: { command: "echo '```hello```'" }, output: "```hello```",
+          title: "Echo backticks", metadata: {}, time: { start: 1000, end: 1100 },
         },
       }
       const result = formatPart(part, options)
@@ -261,19 +186,11 @@ describe("transcript", () => {
 
     test("formats tool part without details when disabled", () => {
       const part: Part = {
-        id: "part_1",
-        sessionID: "ses_123",
-        messageID: "msg_123",
-        type: "tool",
-        callID: "call_1",
-        tool: "bash",
+        id: "part_1", sessionID: "ses_123", messageID: "msg_123", type: "tool",
+        callID: "call_1", tool: "bash",
         state: {
-          status: "completed",
-          input: { command: "ls" },
-          output: "file1.txt",
-          title: "List files",
-          metadata: {},
-          time: { start: 1000, end: 1100 },
+          status: "completed", input: { command: "ls" }, output: "file1.txt", title: "List files",
+          metadata: {}, time: { start: 1000, end: 1100 },
         },
       }
       const result = formatPart(part, { ...options, toolDetails: false })
@@ -284,16 +201,10 @@ describe("transcript", () => {
 
     test("formats tool error", () => {
       const part: Part = {
-        id: "part_1",
-        sessionID: "ses_123",
-        messageID: "msg_123",
-        type: "tool",
-        callID: "call_1",
-        tool: "bash",
+        id: "part_1", sessionID: "ses_123", messageID: "msg_123", type: "tool",
+        callID: "call_1", tool: "bash",
         state: {
-          status: "error",
-          input: { command: "invalid" },
-          error: "Command failed",
+          status: "error", input: { command: "invalid" }, error: "Command failed",
           time: { start: 1000, end: 1100 },
         },
       }
@@ -304,13 +215,8 @@ describe("transcript", () => {
 
     test("formats embedded image attachments without leaking base64", () => {
       const part: Part = {
-        id: "part_file",
-        sessionID: "ses_123",
-        messageID: "msg_123",
-        type: "file",
-        mime: "image/png",
-        filename: "diagram.png",
-        url: "data:image/png;base64,iVBORw0KGgo=",
+        id: "part_file", sessionID: "ses_123", messageID: "msg_123", type: "file",
+        mime: "image/png", filename: "diagram.png", url: "data:image/png;base64,iVBORw0KGgo=",
       }
       const result = formatPart(part, options)
       expect(result).toBe("**Attachment:** diagram.png (image/png)\n\n")
@@ -319,23 +225,14 @@ describe("transcript", () => {
 
     test("formats attachments without a filename and keeps non-embedded locations", () => {
       const embedded: Part = {
-        id: "part_file",
-        sessionID: "ses_123",
-        messageID: "msg_123",
-        type: "file",
-        mime: "image/png",
-        url: "data:image/png;base64,AAAA",
+        id: "part_file", sessionID: "ses_123", messageID: "msg_123", type: "file",
+        mime: "image/png", url: "data:image/png;base64,AAAA",
       }
       expect(formatPart(embedded, options)).toBe("**Attachment:** image/png\n\n")
 
       const local: Part = {
-        id: "part_file",
-        sessionID: "ses_123",
-        messageID: "msg_123",
-        type: "file",
-        mime: "image/png",
-        filename: "photo.png",
-        url: "/tmp/photo.png",
+        id: "part_file", sessionID: "ses_123", messageID: "msg_123", type: "file",
+        mime: "image/png", filename: "photo.png", url: "/tmp/photo.png",
       }
       expect(formatPart(local, options)).toBe("**Attachment:** photo.png (image/png) — /tmp/photo.png\n\n")
     })
@@ -346,12 +243,8 @@ describe("transcript", () => {
 
     test("formats user message", () => {
       const msg: UserMessage = {
-        id: "msg_123",
-        sessionID: "ses_123",
-        role: "user",
-        agent: "build",
-        model: { providerID: "anthropic", modelID: "claude-sonnet-4-20250514" },
-        time: { created: 1000000 },
+        id: "msg_123", sessionID: "ses_123", role: "user", agent: "build",
+        model: { providerID: "anthropic", modelID: "claude-sonnet-4-20250514" }, time: { created: 1000000 },
       }
       const parts: Part[] = [{ id: "p1", sessionID: "ses_123", messageID: "msg_123", type: "text", text: "Hello" }]
       const result = formatMessage(msg, parts, options)
@@ -361,16 +254,9 @@ describe("transcript", () => {
 
     test("formats assistant message with metadata", () => {
       const msg: AssistantMessage = {
-        id: "msg_123",
-        sessionID: "ses_123",
-        role: "assistant",
-        agent: "build",
-        modelID: "claude-sonnet-4-20250514",
-        providerID: "anthropic",
-        mode: "",
-        parentID: "msg_parent",
-        path: { cwd: "/test", root: "/test" },
-        cost: 0.001,
+        id: "msg_123", sessionID: "ses_123", role: "assistant", agent: "build",
+        modelID: "claude-sonnet-4-20250514", providerID: "anthropic", mode: "", parentID: "msg_parent",
+        path: { cwd: "/test", root: "/test" }, cost: 0.001,
         tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
         time: { created: 1000000, completed: 1005400 },
       }
@@ -384,17 +270,12 @@ describe("transcript", () => {
   describe("formatTranscript", () => {
     test("formats complete transcript", () => {
       const session = {
-        id: "ses_abc123",
-        title: "Test Session",
-        time: { created: 1000000000000, updated: 1000000001000 },
+        id: "ses_abc123", title: "Test Session", time: { created: 1000000000000, updated: 1000000001000 },
       }
       const messages = [
         {
           info: {
-            id: "msg_1",
-            sessionID: "ses_abc123",
-            role: "user" as const,
-            agent: "build",
+            id: "msg_1", sessionID: "ses_abc123", role: "user" as const, agent: "build",
             model: { providerID: "anthropic", modelID: "claude-sonnet-4-20250514" },
             time: { created: 1000000000000 },
           },
@@ -402,28 +283,16 @@ describe("transcript", () => {
         },
         {
           info: {
-            id: "msg_2",
-            sessionID: "ses_abc123",
-            role: "assistant" as const,
-            agent: "build",
-            modelID: "claude-sonnet-4-20250514",
-            providerID: "anthropic",
-            mode: "",
-            parentID: "msg_1",
-            path: { cwd: "/test", root: "/test" },
-            cost: 0.001,
+            id: "msg_2", sessionID: "ses_abc123", role: "assistant" as const, agent: "build",
+            modelID: "claude-sonnet-4-20250514", providerID: "anthropic", mode: "", parentID: "msg_1",
+            path: { cwd: "/test", root: "/test" }, cost: 0.001,
             tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
             time: { created: 1000000000100, completed: 1000000000600 },
           },
           parts: [{ id: "p2", sessionID: "ses_abc123", messageID: "msg_2", type: "text" as const, text: "Hi!" }],
         },
       ]
-      const options = {
-        thinking: false,
-        toolDetails: false,
-        assistantMetadata: true,
-        providers,
-      }
+      const options = { thinking: false, toolDetails: false, assistantMetadata: true, providers }
 
       const result = formatTranscript(session, messages, options)
 
@@ -438,23 +307,14 @@ describe("transcript", () => {
 
     test("falls back to raw model id when provider data is missing", () => {
       const session = {
-        id: "ses_abc123",
-        title: "Test Session",
-        time: { created: 1000000000000, updated: 1000000001000 },
+        id: "ses_abc123", title: "Test Session", time: { created: 1000000000000, updated: 1000000001000 },
       }
       const messages = [
         {
           info: {
-            id: "msg_1",
-            sessionID: "ses_abc123",
-            role: "assistant" as const,
-            agent: "build",
-            modelID: "claude-sonnet-4-20250514",
-            providerID: "anthropic",
-            mode: "",
-            parentID: "msg_0",
-            path: { cwd: "/test", root: "/test" },
-            cost: 0.001,
+            id: "msg_1", sessionID: "ses_abc123", role: "assistant" as const, agent: "build",
+            modelID: "claude-sonnet-4-20250514", providerID: "anthropic", mode: "", parentID: "msg_0",
+            path: { cwd: "/test", root: "/test" }, cost: 0.001,
             tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
             time: { created: 1000000000100, completed: 1000000000600 },
           },
@@ -463,9 +323,7 @@ describe("transcript", () => {
       ]
 
       const result = formatTranscript(session, messages, {
-        thinking: false,
-        toolDetails: false,
-        assistantMetadata: true,
+        thinking: false, toolDetails: false, assistantMetadata: true,
       })
 
       expect(result).toContain("## Assistant (Build · claude-sonnet-4-20250514 · 0.5s)")
@@ -473,23 +331,14 @@ describe("transcript", () => {
 
     test("formats transcript without assistant metadata", () => {
       const session = {
-        id: "ses_abc123",
-        title: "Test Session",
-        time: { created: 1000000000000, updated: 1000000001000 },
+        id: "ses_abc123", title: "Test Session", time: { created: 1000000000000, updated: 1000000001000 },
       }
       const messages = [
         {
           info: {
-            id: "msg_1",
-            sessionID: "ses_abc123",
-            role: "assistant" as const,
-            agent: "build",
-            modelID: "claude-sonnet-4-20250514",
-            providerID: "anthropic",
-            mode: "",
-            parentID: "msg_0",
-            path: { cwd: "/test", root: "/test" },
-            cost: 0.001,
+            id: "msg_1", sessionID: "ses_abc123", role: "assistant" as const, agent: "build",
+            modelID: "claude-sonnet-4-20250514", providerID: "anthropic", mode: "", parentID: "msg_0",
+            path: { cwd: "/test", root: "/test" }, cost: 0.001,
             tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
             time: { created: 1000000000100, completed: 1000000000600 },
           },

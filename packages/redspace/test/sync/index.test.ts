@@ -31,21 +31,15 @@ describe("SyncEvent", () => {
     SyncEvent.reset()
 
     const Created = SyncEvent.define({
-      type: "item.created",
-      version: 1,
-      aggregate: "id",
+      type: "item.created", version: 1, aggregate: "id",
       schema: Schema.Struct({ id: Schema.String, name: Schema.String }),
     })
     const Sent = SyncEvent.define({
-      type: "item.sent",
-      version: 1,
-      aggregate: "item_id",
+      type: "item.sent", version: 1, aggregate: "item_id",
       schema: Schema.Struct({ item_id: Schema.String, to: Schema.String }),
     })
 
-    SyncEvent.init({
-      projectors: [SyncEvent.project(Created, () => {}), SyncEvent.project(Sent, () => {})],
-    })
+    SyncEvent.init({ projectors: [SyncEvent.project(Created, () => {}), SyncEvent.project(Sent, () => {})] })
 
     return { Created, Sent }
   }
@@ -108,13 +102,7 @@ describe("SyncEvent", () => {
         yield* SyncEvent.use.run(Created, { id: "evt_1", name: "test" })
         yield* Effect.promise(() => received)
         expect(events).toHaveLength(1)
-        expect(events[0]).toMatchObject({
-          type: "item.created",
-          properties: {
-            id: "evt_1",
-            name: "test",
-          },
-        })
+        expect(events[0]).toMatchObject({ type: "item.created", properties: { id: "evt_1", name: "test" } })
       } finally {
         dispose()
       }
@@ -157,10 +145,7 @@ describe("SyncEvent", () => {
     it.live("inserts event from external payload", inDirectory(function* () {
       const id = MessageID.ascending()
       yield* SyncEvent.use.replay({
-        id: "evt_1",
-        type: "item.created.1",
-        seq: 0,
-        aggregateID: id,
+        id: "evt_1", type: "item.created.1", seq: 0, aggregateID: id,
         data: { id, name: "replayed" },
       })
       const rows = Database.use((db) => db.select().from(EventTable).all())
@@ -171,18 +156,12 @@ describe("SyncEvent", () => {
     it.live("throws on sequence mismatch", inDirectory(function* () {
       const id = MessageID.ascending()
       yield* SyncEvent.use.replay({
-        id: "evt_1",
-        type: "item.created.1",
-        seq: 0,
-        aggregateID: id,
+        id: "evt_1", type: "item.created.1", seq: 0, aggregateID: id,
         data: { id, name: "first" },
       })
       yield* expectDefect(
         SyncEvent.use.replay({
-          id: "evt_1",
-          type: "item.created.1",
-          seq: 5,
-          aggregateID: id,
+          id: "evt_1", type: "item.created.1", seq: 5, aggregateID: id,
           data: { id, name: "bad" },
         }),
         /Sequence mismatch/,
@@ -191,13 +170,7 @@ describe("SyncEvent", () => {
 
     it.live("throws on unknown event type", inDirectory(function* () {
       yield* expectDefect(
-        SyncEvent.use.replay({
-          id: "evt_1",
-          type: "unknown.event.1",
-          seq: 0,
-          aggregateID: "x",
-          data: {},
-        }),
+        SyncEvent.use.replay({ id: "evt_1", type: "unknown.event.1", seq: 0, aggregateID: "x", data: {} }),
         /Unknown event type/,
       )
     }))
@@ -208,34 +181,22 @@ describe("SyncEvent", () => {
 
       const one = yield* SyncEvent.use.replayAll([
         {
-          id: "evt_1",
-          type: SyncEvent.versionedType(Created.type, Created.version),
-          seq: 0,
-          aggregateID: id,
+          id: "evt_1", type: SyncEvent.versionedType(Created.type, Created.version), seq: 0, aggregateID: id,
           data: { id, name: "first" },
         },
         {
-          id: "evt_2",
-          type: SyncEvent.versionedType(Created.type, Created.version),
-          seq: 1,
-          aggregateID: id,
+          id: "evt_2", type: SyncEvent.versionedType(Created.type, Created.version), seq: 1, aggregateID: id,
           data: { id, name: "second" },
         },
       ])
 
       const two = yield* SyncEvent.use.replayAll([
         {
-          id: "evt_3",
-          type: SyncEvent.versionedType(Created.type, Created.version),
-          seq: 2,
-          aggregateID: id,
+          id: "evt_3", type: SyncEvent.versionedType(Created.type, Created.version), seq: 2, aggregateID: id,
           data: { id, name: "third" },
         },
         {
-          id: "evt_4",
-          type: SyncEvent.versionedType(Created.type, Created.version),
-          seq: 3,
-          aggregateID: id,
+          id: "evt_4", type: SyncEvent.versionedType(Created.type, Created.version), seq: 3, aggregateID: id,
           data: { id, name: "fourth" },
         },
       ])
@@ -253,10 +214,7 @@ describe("SyncEvent", () => {
 
       yield* SyncEvent.use.replay(
         {
-          id: "evt_1",
-          type: SyncEvent.versionedType(Created.type, Created.version),
-          seq: 0,
-          aggregateID: id,
+          id: "evt_1", type: SyncEvent.versionedType(Created.type, Created.version), seq: 0, aggregateID: id,
           data: { id, name: "owned" },
         },
         { publish: false, ownerID: "owner-1" },
@@ -277,20 +235,14 @@ describe("SyncEvent", () => {
 
       yield* SyncEvent.use.replay(
         {
-          id: "evt_1",
-          type: SyncEvent.versionedType(Created.type, Created.version),
-          seq: 0,
-          aggregateID: id,
+          id: "evt_1", type: SyncEvent.versionedType(Created.type, Created.version), seq: 0, aggregateID: id,
           data: { id, name: "first" },
         },
         { publish: false, ownerID: "owner-1" },
       )
       yield* SyncEvent.use.replay(
         {
-          id: "evt_2",
-          type: SyncEvent.versionedType(Created.type, Created.version),
-          seq: 1,
-          aggregateID: id,
+          id: "evt_2", type: SyncEvent.versionedType(Created.type, Created.version), seq: 1, aggregateID: id,
           data: { id, name: "ignored" },
         },
         { publish: false, ownerID: "owner-2" },

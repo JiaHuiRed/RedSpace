@@ -20,20 +20,14 @@ function fixture() {
     const session = yield* Session.Service
     const source = yield* session.create({})
     const message = yield* session.updateMessage({
-      id: MessageID.ascending(),
-      sessionID: source.id,
-      role: "user",
-      agent: "build",
+      id: MessageID.ascending(), sessionID: source.id, role: "user", agent: "build",
       model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test-model") },
       time: { created: Date.now() },
     })
     const owner = { sessionID: source.id, messageID: message.id }
     const file = (n: number): MessageV2.FilePart => ({
       ...owner,
-      id: PartID.ascending(),
-      type: "file",
-      mime: "image/png",
-      filename: "same.png",
+      id: PartID.ascending(), type: "file", mime: "image/png", filename: "same.png",
       url: url(n),
     })
     return { session, owner, file }
@@ -64,26 +58,16 @@ it.live("shares only bytes, restores file and tool URLs, and releases only the l
   const third = file(2)
   const tool: MessageV2.ToolPart = {
     ...owner,
-    id: PartID.ascending(),
-    type: "tool",
-    tool: "read",
-    callID: "1",
+    id: PartID.ascending(), type: "tool", tool: "read", callID: "1",
     state: {
-      status: "completed",
-      title: "read",
-      metadata: {},
-      input: {},
-      output: "",
-      time: { start: 1, end: 2 },
-      attachments: [file(1), file(1), file(2)],
+      status: "completed", title: "read", metadata: {}, input: {},
+      output: "", time: { start: 1, end: 2 }, attachments: [file(1), file(1), file(2)],
     },
   }
   for (const part of [first, second, third, tool]) yield* session.updatePart(part)
   expect(Capacity.stats()).toMatchObject({
-    uniqueFiles: before.uniqueFiles + 2,
-    references: before.references + 6,
-    storedBytes: before.storedBytes + 8192,
-    sourceBytes: before.sourceBytes + 6 * 4096,
+    uniqueFiles: before.uniqueFiles + 2, references: before.references + 6,
+    storedBytes: before.storedBytes + 8192, sourceBytes: before.sourceBytes + 6 * 4096,
   })
   expect(body(first.id)).toContain(Attachment.marker)
   expect(body(tool.id)).not.toContain("base64")
@@ -114,10 +98,7 @@ it.live("a scan is read-only, token-bound and rechecks edits before replacing du
   const raw = parts.map((p) => body(p.id))
   const preview = finish("scan")
   expect(preview).toMatchObject({
-    phase: "ready",
-    duplicates: 2,
-    duplicateBytes: 8192,
-    inlineFiles: 4,
+    phase: "ready", duplicates: 2, duplicateBytes: 8192, inlineFiles: 4,
     changedParts: 0,
   })
   expect(JSON.stringify(preview)).not.toContain("same.png")
@@ -143,12 +124,8 @@ it.live("a scan is read-only, token-bound and rechecks edits before replacing du
 
 test("external, noncanonical and tiny URLs stay inline and a wire URL cannot resolve a stored digest", () => {
   const file: MessageV2.FilePart = {
-    id: PartID.ascending(),
-    sessionID: SessionID.make("ses_test"),
-    messageID: MessageID.ascending(),
-    type: "file",
-    mime: "image/png",
-    url: url(42),
+    id: PartID.ascending(), sessionID: SessionID.make("ses_test"), messageID: MessageID.ascending(),
+    type: "file", mime: "image/png", url: url(42),
   }
   for (const input of ["file:///tmp/example", "https://example.org", "data:image/png;base64,AQ==", url(42) + "#bad"]) {
     expect(Attachment.prepare({ ...file, url: input }).pending.size).toBe(0)

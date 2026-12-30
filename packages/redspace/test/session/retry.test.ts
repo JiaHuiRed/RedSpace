@@ -14,11 +14,7 @@ const retryProvider = "test"
 
 function apiError(headers?: Record<string, string>): MessageV2.APIError {
   return Schema.decodeUnknownSync(MessageV2.APIError.Schema)(
-    new MessageV2.APIError({
-      message: "boom",
-      isRetryable: true,
-      responseHeaders: headers,
-    }).toObject(),
+    new MessageV2.APIError({ message: "boom", isRetryable: true, responseHeaders: headers }).toObject(),
   )
 }
 
@@ -95,8 +91,7 @@ describe("session.retry.delay", () => {
     const attempts: number[] = []
     const policy = (started: boolean) =>
       Schedule.toStepWithMetadata(SessionRetry.policy({
-        provider: retryProvider,
-        parse: Schema.decodeUnknownSync(MessageV2.APIError.Schema),
+        provider: retryProvider, parse: Schema.decodeUnknownSync(MessageV2.APIError.Schema),
         toolsStarted: () => started,
         set: ({ attempt }) => Effect.sync(() => { attempts.push(attempt) }),
       }))
@@ -127,14 +122,8 @@ describe("session.retry.delay", () => {
 
 describe("session.retry.messagePreview", () => {
   test("exposes expand affordance at the same boundary as the preview", () => {
-    expect(SessionRetry.messagePreview("x".repeat(80))).toEqual({
-      message: "x".repeat(80),
-      truncated: false,
-    })
-    expect(SessionRetry.messagePreview("x".repeat(81))).toEqual({
-      message: `${"x".repeat(80)}...`,
-      truncated: true,
-    })
+    expect(SessionRetry.messagePreview("x".repeat(80))).toEqual({ message: "x".repeat(80), truncated: false })
+    expect(SessionRetry.messagePreview("x".repeat(81))).toEqual({ message: `${"x".repeat(80)}...`, truncated: true })
   })
 })
 
@@ -186,9 +175,7 @@ describe("session.retry.retryable", () => {
     for (const statusCode of [400, 500, 502, 503]) {
       const message = String(statusCode)
       const error = new MessageV2.APIError({
-        message,
-        statusCode,
-        isRetryable: false,
+        message, statusCode, isRetryable: false,
         responseBody: statusCode === 500 ? JSON.stringify({ type: "api_error", message }) : undefined,
       }).toObject()
       expect(SessionRetry.retryable(error, retryProvider)).toEqual(statusCode === 400 ? undefined : { message })
@@ -199,9 +186,7 @@ describe("session.retry.retryable", () => {
     "stops on %s even when the SDK marks 429 retryable",
     (type) => {
       const error = new MessageV2.APIError({
-        message: "Usage exceeded",
-        isRetryable: true,
-        statusCode: 429,
+        message: "Usage exceeded", isRetryable: true, statusCode: 429,
         responseBody: JSON.stringify({ type: "error", error: { type } }),
       }).toObject()
       expect(SessionRetry.retryable(error, "opencode-go")).toBeUndefined()
@@ -223,13 +208,9 @@ describe("session.message-v2.fromError", () => {
 
   test("marks OpenAI 404 status codes as retryable", () => {
     const error = new APICallError({
-      message: "boom",
-      url: "https://api.openai.com/v1/chat/completions",
-      requestBodyValues: {},
-      statusCode: 404,
-      responseHeaders: { "content-type": "application/json" },
-      responseBody: '{"error":"boom"}',
-      isRetryable: false,
+      message: "boom", url: "https://api.openai.com/v1/chat/completions", requestBodyValues: {},
+      statusCode: 404, responseHeaders: { "content-type": "application/json" },
+      responseBody: '{"error":"boom"}', isRetryable: false,
     })
     const result = MessageV2.fromError(error, { providerID: ProviderID.make("openai") })
     if (!MessageV2.APIError.isInstance(result)) throw new Error("expected APIError")
@@ -240,23 +221,13 @@ describe("session.message-v2.fromError", () => {
   // 这里守住「归一化即不可重试」这条链，避免上游 parse 改动又把重试放回来。
   test("converts exhausted ChatGPT usage limits to a non-retryable APIError", () => {
     const error = new APICallError({
-      message: "The usage limit has been reached",
-      url: "https://chatgpt.com/backend-api/codex/responses",
-      requestBodyValues: {},
-      statusCode: 429,
-      isRetryable: true,
-      responseHeaders: {
-        "x-codex-primary-window-minutes": "300",
-        "x-codex-primary-reset-after-seconds": "12640",
-      },
+      message: "The usage limit has been reached", url: "https://chatgpt.com/backend-api/codex/responses",
+      requestBodyValues: {}, statusCode: 429, isRetryable: true,
+      responseHeaders: { "x-codex-primary-window-minutes": "300", "x-codex-primary-reset-after-seconds": "12640" },
       responseBody: JSON.stringify({
         error: {
-          type: "usage_limit_reached",
-          message: "The usage limit has been reached",
-          plan_type: "plus",
-          limit_window_minutes: 300,
-          resets_at: 1793423554,
-          resets_in_seconds: 12640,
+          type: "usage_limit_reached", message: "The usage limit has been reached", plan_type: "plus",
+          limit_window_minutes: 300, resets_at: 1793423554, resets_in_seconds: 12640,
         },
       }),
     })
@@ -275,13 +246,10 @@ describe("session.message-v2.fromError", () => {
     const result = MessageV2.fromError(
       {
         message: JSON.stringify({
-          type: "error",
-          sequence_number: 2,
+          type: "error", sequence_number: 2,
           error: {
-            type: "server_error",
-            code: "server_error",
-            message: "An error occurred while processing your request.",
-            param: null,
+            type: "server_error", code: "server_error",
+            message: "An error occurred while processing your request.", param: null,
           },
         }),
       },

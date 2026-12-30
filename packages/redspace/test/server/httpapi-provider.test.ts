@@ -86,14 +86,10 @@ function requestAuthorize(input: {
 }) {
   return Effect.promise(async () => {
     const response = await input.app.request(`/provider/${input.providerID}/oauth/authorize`, {
-      method: "POST",
-      headers: input.headers,
+      method: "POST", headers: input.headers,
       body: JSON.stringify({ method: input.method, ...(input.inputs ? { inputs: input.inputs } : {}) }),
     })
-    return {
-      status: response.status,
-      body: await response.text(),
-    }
+    return { status: response.status, body: await response.text() }
   })
 }
 
@@ -106,14 +102,10 @@ function requestCallback(input: {
 }) {
   return Effect.promise(async () => {
     const response = await input.app.request(`/provider/${input.providerID}/oauth/callback`, {
-      method: "POST",
-      headers: input.headers,
+      method: "POST", headers: input.headers,
       body: JSON.stringify({ method: input.method, ...(input.code ? { code: input.code } : {}) }),
     })
-    return {
-      status: response.status,
-      body: await response.text(),
-    }
+    return { status: response.status, body: await response.text() }
   })
 }
 
@@ -322,9 +314,7 @@ describe("provider HttpApi", () => {
 
     expect(response.status).toBe(404)
     expect(yield* Effect.promise(() => response.json())).toEqual({
-      _tag: "ProviderNotFoundError",
-      providerID: "missing",
-      message: "Provider not found: missing",
+      _tag: "ProviderNotFoundError", providerID: "missing", message: "Provider not found: missing",
     })
   }, projectOptions)
 
@@ -334,63 +324,40 @@ describe("provider HttpApi", () => {
     const headers = { "x-redcode-directory": instance.directory, "content-type": "application/json" }
     const server = app()
 
-    const api = yield* requestAuthorize({
-      app: server,
-      providerID,
-      method: 0,
-      headers,
-    })
+    const api = yield* requestAuthorize({ app: server, providerID, method: 0, headers })
     // method 0 (api-key style) — authorize() resolves with no further
     // redirect; #26474 changed the wire format to JSON `null` so clients
     // can `.json()` parse uniformly instead of getting an empty body
     // that throws.
     expect(api).toEqual({ status: 200, body: "null" })
 
-    const oauth = yield* requestAuthorize({
-      app: server,
-      providerID,
-      method: 1,
-      headers,
-    })
-    expect(JSON.parse(oauth.body)).toEqual({
-      url: oauthURL,
-      method: "code",
-      instructions: oauthInstructions,
-    })
+    const oauth = yield* requestAuthorize({ app: server, providerID, method: 1, headers })
+    expect(JSON.parse(oauth.body)).toEqual({ url: oauthURL, method: "code", instructions: oauthInstructions })
   }, projectOptions, 30000)
 
   it.instance("returns declared provider auth validation errors", function* () {
     const instance = yield* TestInstance
     yield* writeProviderAuthValidationPlugin(instance.directory)
     const response = yield* requestAuthorize({
-      app: app(),
-      providerID: "test-oauth-validation",
-      method: 0,
-      inputs: { token: "nope" },
+      app: app(), providerID: "test-oauth-validation", method: 0, inputs: { token: "nope" },
       headers: { "x-redcode-directory": instance.directory, "content-type": "application/json" },
     })
 
     expect(response.status).toBe(400)
     expect(JSON.parse(response.body)).toEqual({
-      name: "ProviderAuthValidationFailed",
-      data: { field: "token", message: "Token must be ok" },
+      name: "ProviderAuthValidationFailed", data: { field: "token", message: "Token must be ok" },
     })
   }, projectOptions, 30000)
 
   it.instance("returns declared provider auth callback errors", function* () {
     const instance = yield* TestInstance
     const response = yield* requestCallback({
-      app: app(),
-      providerID,
-      method: 0,
+      app: app(), providerID, method: 0,
       headers: { "x-redcode-directory": instance.directory, "content-type": "application/json" },
     })
 
     expect(response.status).toBe(400)
-    expect(JSON.parse(response.body)).toEqual({
-      name: "ProviderAuthOauthMissing",
-      data: { providerID },
-    })
+    expect(JSON.parse(response.body)).toEqual({ name: "ProviderAuthOauthMissing", data: { providerID } })
   }, projectOptions, 30000)
 
   it.instance("serves provider lists when auth loaders add runtime fetch options", function* () {
@@ -398,9 +365,7 @@ describe("provider HttpApi", () => {
     yield* writeFunctionOptionsPlugin(instance.directory)
     yield* setEnvScoped(
       "REDCODE_AUTH_CONTENT",
-      JSON.stringify({
-        google: { type: "oauth", refresh: "dummy", access: "dummy", expires: 9999999999999 },
-      }),
+      JSON.stringify({ google: { type: "oauth", refresh: "dummy", access: "dummy", expires: 9999999999999 } }),
     )
     const headers = { "x-redcode-directory": instance.directory }
     const providerResponse = yield* Effect.promise(() => Promise.resolve(app().request("/provider", { headers })))

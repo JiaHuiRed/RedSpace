@@ -24,9 +24,7 @@ it.live("makeRuntime shares dependent layers through the shared memo map", funct
     One,
     Effect.gen(function* () {
       const svc = yield* Shared
-      return One.of({
-        get: Effect.fn("One.get")(() => Effect.succeed(svc.id)),
-      })
+      return One.of({ get: Effect.fn("One.get")(() => Effect.succeed(svc.id)) })
     }),
   ).pipe(Layer.provide(shared))
 
@@ -35,9 +33,7 @@ it.live("makeRuntime shares dependent layers through the shared memo map", funct
     Two,
     Effect.gen(function* () {
       const svc = yield* Shared
-      return Two.of({
-        get: Effect.fn("Two.get")(() => Effect.succeed(svc.id)),
-      })
+      return Two.of({ get: Effect.fn("Two.get")(() => Effect.succeed(svc.id)) })
     }),
   ).pipe(Layer.provide(shared))
 
@@ -74,14 +70,8 @@ it.live("makeRuntime inherits InstanceRef from the current fiber", () =>
     expect(actual).toBe(testDirectory)
   }).pipe(
     Effect.provideService(InstanceRef, {
-      directory: testDirectory,
-      worktree: testDirectory,
-      project: {
-        id: ProjectID.global,
-        worktree: testDirectory,
-        time: { created: 0, updated: 0 },
-        sandboxes: [],
-      },
+      directory: testDirectory, worktree: testDirectory,
+      project: { id: ProjectID.global, worktree: testDirectory, time: { created: 0, updated: 0 }, sandboxes: [] },
     }),
   ),
 )

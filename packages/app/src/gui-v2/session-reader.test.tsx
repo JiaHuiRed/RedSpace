@@ -98,12 +98,7 @@ const serverKey = "desktop:local"
 type Row = SessionFeedRow
 
 function message(id: string, role: "user" | "assistant", created = role === "user" ? 1 : 2): Message {
-  return {
-    id,
-    sessionID,
-    role,
-    time: { created },
-  } as unknown as Message
+  return { id, sessionID, role, time: { created } } as unknown as Message
 }
 
 function row(id: string, role: "user" | "assistant", text: string, created?: number): Row {
@@ -119,36 +114,18 @@ const rows: Row[] = [
     info: message("msg_assistant", "assistant"),
     parts: [
       {
-        id: "part_reasoning",
-        sessionID,
-        messageID: "msg_assistant",
-        type: "reasoning",
-        text: "REASONING_BODY",
-        time: { start: 1, end: 2 },
+        id: "part_reasoning", sessionID, messageID: "msg_assistant", type: "reasoning",
+        text: "REASONING_BODY", time: { start: 1, end: 2 },
       },
       {
-        id: "part_tool",
-        sessionID,
-        messageID: "msg_assistant",
-        type: "tool",
-        callID: "call_1",
-        tool: "bash",
+        id: "part_tool", sessionID, messageID: "msg_assistant", type: "tool",
+        callID: "call_1", tool: "bash",
         state: {
-          status: "completed",
-          input: { command: "echo hi" },
-          output: "HEAVY_OUTPUT",
-          title: "echo hi",
-          metadata: {},
-          time: { start: 1, end: 2 },
+          status: "completed", input: { command: "echo hi" }, output: "HEAVY_OUTPUT", title: "echo hi",
+          metadata: {}, time: { start: 1, end: 2 },
         },
       },
-      {
-        id: "part_assistant_text",
-        sessionID,
-        messageID: "msg_assistant",
-        type: "text",
-        text: "ASSISTANT_TEXT",
-      },
+      { id: "part_assistant_text", sessionID, messageID: "msg_assistant", type: "text", text: "ASSISTANT_TEXT" },
     ],
   },
 ]
@@ -342,8 +319,7 @@ test("session metadata reads abort on branch change and reader disposal", async 
     return pending.promise
   }
   const client = {
-    session: { messageVersions: read(versions) },
-    command: { list: read(commands) },
+    session: { messageVersions: read(versions) }, command: { list: read(commands) },
   } as unknown as OpencodeClient
   const feed = fakeFeed({ rows })
   const view = await mount(feed, client)
@@ -479,9 +455,7 @@ function sendClient(handlers: {
         return found ? { data: found } : { response: { status: 404 } }
       },
     },
-    config: {
-      providers: async () => handlers.providers?.() ?? { data: { providers: [] } },
-    },
+    config: { providers: async () => handlers.providers?.() ?? { data: { providers: [] } } },
     // 额度快照与真实 API 同形：选择器打开时会读一次，测试统一给空数组（缺数据不造）。
     provider: { quota: async () => ({ data: [] }) },
   }
@@ -681,8 +655,7 @@ test("keeps loaded rows and reading context while a reconnect shows a status ove
 
 test("older pages load through the explicit gap control", async () => {
   const feed = fakeFeed({
-    rows: [row("msg_latest", "assistant", "LATEST_ONLY", 10)],
-    more: true,
+    rows: [row("msg_latest", "assistant", "LATEST_ONLY", 10)], more: true,
     older: [row("msg_older", "user", "OLDER_ONLY", 1)],
   })
   const view = await mount(feed)
@@ -794,12 +767,8 @@ test("a failed tool the user collapsed stays collapsed after reopening", async (
     info: message("msg_failed", "assistant"),
     parts: [
       {
-        id: "part_failed",
-        sessionID,
-        messageID: "msg_failed",
-        type: "tool",
-        callID: "call_2",
-        tool: "bash",
+        id: "part_failed", sessionID, messageID: "msg_failed", type: "tool",
+        callID: "call_2", tool: "bash",
         state: { status: "error", error: "FAILED_OUTPUT", input: {}, time: { start: 1, end: 2 } },
       } as unknown as Part,
     ],
@@ -881,8 +850,7 @@ test("reopening an off-window anchor reads its neighborhood without walking from
   const geometry = mockGeometry({ msg_old: [0, 100], msg_new: [100, 900] })
   const seed = () =>
     fakeFeed({
-      rows: [row("msg_new", "user", "NEW_TEXT", 10)],
-      more: true,
+      rows: [row("msg_new", "user", "NEW_TEXT", 10)], more: true,
       older: [row("msg_old", "user", "OLD_TEXT", 1)],
     })
   try {
@@ -962,8 +930,7 @@ test("the left turn rail opens a user message outside the loaded history window"
   const geometry = mockGeometry({ msg_rail_old: [0, 160], msg_rail_new: [160, 840] })
   const feed = fakeFeed({
     rows: [row("msg_rail_new", "user", "Latest user message", 10)],
-    older: [row("msg_rail_old", "user", "Older user message", 1)],
-    more: true,
+    older: [row("msg_rail_old", "user", "Older user message", 1)], more: true,
   })
   using around = spyOn(feed, "loadAround")
   using older = spyOn(feed, "loadOlder")
@@ -1002,8 +969,7 @@ test("an anchor for a message that is gone falls back to following the latest", 
   const geometry = mockGeometry({ msg_a: [0, 1000] })
   try {
     Object.assign(sessionView(serverKey, directory, sessionID), {
-      follow: false,
-      anchor: { id: "msg_gone", offset: 0 },
+      follow: false, anchor: { id: "msg_gone", offset: 0 },
     })
     const view = await mount(fakeFeed({ rows: [row("msg_a", "user", "A_TEXT")] }))
     try {
@@ -1386,14 +1352,8 @@ test("a 4xx rejection restores the original only into an empty draft", async () 
   resetReaderStorage()
   const sentKey = readerUnconfirmedKey(serverKey, directory, sessionID)
   const rejection = () =>
-    Object.assign(new Error("model not found"), {
-      cause: { status: 400 },
-      data: { message: "model not found" },
-    })
-  const { client } = sendClient({
-    prompt: () => Promise.reject(rejection()),
-    lookup: () => undefined,
-  })
+    Object.assign(new Error("model not found"), { cause: { status: 400 }, data: { message: "model not found" } })
+  const { client } = sendClient({ prompt: () => Promise.reject(rejection()), lookup: () => undefined })
   const first = await mount(fakeFeed({ rows }), client)
   try {
     typeDraft(first.root, "rejected one")
@@ -1499,12 +1459,7 @@ test("a failed unconfirmed send is visible on the next reader and never overwrit
   resetReaderStorage()
   const sentKey = readerUnconfirmedKey(serverKey, directory, sessionID)
   const storedKey = readerDraftKey(serverKey, directory, sessionID)
-  const slot = {
-    text: "recover me",
-    messageID: "msg_recover",
-    partID: "prt_recover",
-    status: "failed",
-  }
+  const slot = { text: "recover me", messageID: "msg_recover", partID: "prt_recover", status: "failed" }
   localStorage.setItem(sentKey, JSON.stringify(slot))
   const first = await mount(fakeFeed({ rows: [row("msg_recover_context", "user", "CONTEXT")] }))
   try {
@@ -1551,22 +1506,11 @@ test("a pending send from before a refresh is reconciled by its stable part ID",
             parts: includePart
               ? [
                   {
-                    id: "prt_pending",
-                    sessionID,
-                    messageID: "msg_pending",
-                    type: "text",
+                    id: "prt_pending", sessionID, messageID: "msg_pending", type: "text",
                     text: "already sent",
                   } as Part,
                 ]
-              : [
-                  {
-                    id: "prt_other",
-                    sessionID,
-                    messageID: "msg_pending",
-                    type: "text",
-                    text: "already sent",
-                  } as Part,
-                ],
+              : [{ id: "prt_other", sessionID, messageID: "msg_pending", type: "text", text: "already sent" } as Part],
           }
         : undefined,
   })
@@ -1602,8 +1546,7 @@ test("the unconfirmed slot stores a safe status, not the remote error text", asy
     prompt: () =>
       Promise.reject(
         Object.assign(new Error("secret remote detail"), {
-          cause: { status: 400 },
-          data: { message: "secret remote detail" },
+          cause: { status: 400 }, data: { message: "secret remote detail" },
         }),
       ),
     lookup: () => undefined,
@@ -1636,22 +1579,14 @@ test("an old reader's late failure does not write back into the new draft", asyn
   const gate = new Promise<never>((_, fail) => {
     reject = fail
   })
-  const { client } = sendClient({
-    prompt: () => gate,
-    lookup: () => undefined,
-  })
+  const { client } = sendClient({ prompt: () => gate, lookup: () => undefined })
   const view = await mount(fakeFeed({ rows }), client)
   typeDraft(view.root, "sent before leaving")
   sendButton(view.root).click()
   view.dispose()
 
   localStorage.setItem(storedKey, "new reader draft")
-  reject(
-    Object.assign(new Error("bad model"), {
-      cause: { status: 400 },
-      data: { message: "bad model" },
-    }),
-  )
+  reject(Object.assign(new Error("bad model"), { cause: { status: 400 }, data: { message: "bad model" } }))
   await waitFor(() => {
     const raw = localStorage.getItem(sentKey)
     return !!raw && JSON.parse(raw).status === "failed"
@@ -1747,15 +1682,11 @@ test("an explicit model pick overrides the session model and drops its variant",
       return payload ? storedDraftUser(payload) : undefined
     },
     providers: () => ({
-      data: {
-        providers: [{ id: "prov", name: "Provider", models: { m1: { id: "m1", name: "Model One" } } }],
-      },
+      data: { providers: [{ id: "prov", name: "Provider", models: { m1: { id: "m1", name: "Model One" } } }] },
     }),
   })
   const view = await mount(fakeFeed({ rows }), client, {
-    agent: "plan",
-    model: { providerID: "session-prov", modelID: "session-model" },
-    variant: "high",
+    agent: "plan", model: { providerID: "session-prov", modelID: "session-model" }, variant: "high",
   })
   try {
     await chooseSessionModel(view.root, "prov", "m1")
@@ -1871,11 +1802,8 @@ test("a restored Codex video needs the selected OpenAI Astra model and remains r
 test("a file-only draft keeps a separate next draft while waiting for its exact attachment receipt", async () => {
   resetReaderStorage()
   const file = {
-    id: "prt_example1",
-    path: `${directory}/.attachments/fixture.txt`,
-    filename: "note.txt",
-    mime: "text/plain",
-    size: 4,
+    id: "prt_example1", path: `${directory}/.attachments/fixture.txt`, filename: "note.txt",
+    mime: "text/plain", size: 4,
   }
   const fileKey = `${readerDraftKey(serverKey, directory, sessionID)}:files`
   localStorage.setItem(fileKey, JSON.stringify([file]))
@@ -1899,8 +1827,7 @@ test("a file-only draft keeps a separate next draft while waiting for its exact 
     sendButton(view.root).click()
     expect(prompts[0]?.parts).toHaveLength(1)
     expect(prompts[0]?.parts[0]).toMatchObject({
-      type: "file",
-      filename: "note.txt",
+      type: "file", filename: "note.txt",
       url: "file:///D:/gui-v2-reader-test/.attachments/fixture.txt",
     })
     expect(prompts[0]?.parts[0]?.id).not.toBe(file.id)
@@ -2011,11 +1938,8 @@ test("a rejected upload is restored with its original label without rereading or
     fileKey,
     JSON.stringify([
       {
-        id: "prt_example2",
-        path: `${directory}/.attachments/example.txt`,
-        filename: "说明.txt",
-        mime: "text/plain",
-        size: 6,
+        id: "prt_example2", path: `${directory}/.attachments/example.txt`, filename: "说明.txt",
+        mime: "text/plain", size: 6,
       },
     ]),
   )
@@ -2041,9 +1965,7 @@ test("a rejected upload is restored with its original label without rereading or
 test("cache detail uses this step's read, miss and write counts; absent usage is not a 0% hit", async () => {
   const recorded = row("msg_usage", "assistant", "reply")
   Object.assign(recorded.info, {
-    modelID: "m",
-    providerID: "p",
-    variant: "high",
+    modelID: "m", providerID: "p", variant: "high",
     time: { created: 1000, completed: 38563, firstOutput: 36348, generationMs: 6 },
     tokens: { input: 200, output: 186, reasoning: 0, cache: { read: 800, miss: 200, write: 100 } },
   })
@@ -2053,8 +1975,7 @@ test("cache detail uses this step's read, miss and write counts; absent usage is
   const missed = row("msg_cold", "assistant", "cold")
   for (const entry of [legacy, missed]) {
     Object.assign(entry.info, {
-      modelID: "m",
-      providerID: "p",
+      modelID: "m", providerID: "p",
       tokens: { input: 150, cache: { read: 0, miss: 150, write: 0, covered: entry === missed ? 150 : undefined } },
     })
   }
@@ -2079,8 +2000,7 @@ const draftCompanion = "companion_draft_test"
 
 const draftSoul = { id: "soul_draft", name: "Soul One", displayName: "Soul One", commitPrefix: "[S1]" }
 const draftProvider = {
-  id: "prov",
-  name: "Provider",
+  id: "prov", name: "Provider",
   models: { m1: { id: "m1", name: "Model One", variants: { high: {}, max: {} } } },
 }
 
@@ -2113,11 +2033,8 @@ function resetDraftBucket(owner = draftOwner, mode: "code" | "chat" = "code") {
 
 function draftAttachment(): ComposerFile {
   return {
-    id: "prt_draftfile",
-    filename: "note.txt",
-    mime: "text/plain",
-    path: `${draftDirectory}/.attachments/note.txt`,
-    size: 4,
+    id: "prt_draftfile", filename: "note.txt", mime: "text/plain",
+    path: `${draftDirectory}/.attachments/note.txt`, size: 4,
   }
 }
 
@@ -2127,24 +2044,18 @@ function storedDraftUser(payload: PromptPayload) {
     info: message(payload.messageID!, "user"),
     parts: payload.parts.map((part) => ({
       ...part,
-      sessionID: payload.sessionID,
-      messageID: payload.messageID!,
+      sessionID: payload.sessionID, messageID: payload.messageID!,
     })) as Part[],
   }
 }
 
 function makeDraftSession(id: string, input: DraftCreatePayload = {}): Session {
   return {
-    id,
-    slug: id,
-    projectID: draftOwner,
-    directory: draftDirectory,
+    id, slug: id, projectID: draftOwner, directory: draftDirectory,
     mode: input.mode ?? "code",
     ...(input.companionID ? { companionID: input.companionID } : {}),
     ...(input.soul ? { soul: input.soul } : {}),
-    title: "New session - 2026-12-05T00:00:00.000Z",
-    version: "dev",
-    time: { created: 1, updated: 1 },
+    title: "New session - 2026-12-05T00:00:00.000Z", version: "dev", time: { created: 1, updated: 1 },
   } as unknown as Session
 }
 
@@ -2253,9 +2164,7 @@ async function mountDraft(
       mode={mode}
       writeAttachment={options.writeAttachment}
       draft={{
-        mode,
-        ownerID: options.ownerID ?? draftOwner,
-        directory: draftDirectory,
+        mode, ownerID: options.ownerID ?? draftOwner, directory: draftDirectory,
         createWorktree: options.createWorktree,
         onCreated: options.onCreated ?? ((session) => created.push(session)),
         isCurrent: options.isCurrent ?? (() => true),
@@ -2420,9 +2329,7 @@ test("a new draft keeps changed model/effort/agent across leaving and uses them 
     await chooseDraftEffort(first.root, "End")
     await chooseDraftAgent(first.root, "plan")
     expect(JSON.parse(localStorage.getItem(newDraftIdentityKey(draftBucket()))!)).toMatchObject({
-      model: { providerID: "prov", modelID: "m1" },
-      variant: "max",
-      agent: "plan",
+      model: { providerID: "prov", modelID: "m1" }, variant: "max", agent: "plan",
     })
     typeDraft(first.root, "restored identity")
   } finally {
@@ -2441,16 +2348,12 @@ test("a new draft keeps changed model/effort/agent across leaving and uses them 
     await waitFor(() => second.created.length === 1, "draft first send created")
     expect(draft.creates).toHaveLength(1)
     expect(draft.creates[0]).toMatchObject({
-      directory: draftDirectory,
-      mode: "code",
-      agent: "plan",
+      directory: draftDirectory, mode: "code", agent: "plan",
       model: { id: "m1", providerID: "prov", variant: "max" },
     })
     expect(draft.prompts).toHaveLength(1)
     expect(draft.prompts[0]).toMatchObject({
-      agent: "plan",
-      model: { providerID: "prov", modelID: "m1" },
-      variant: "max",
+      agent: "plan", model: { providerID: "prov", modelID: "m1" }, variant: "max",
     })
     expect(second.created[0]!.id).toBe("ses_draft_1")
     // 首发完成后新草稿只沿用工作区的执行模式，模型与推理强度仍按新草稿重新选择。
@@ -2601,12 +2504,10 @@ for (const [destination, attachment] of [
       window.dispatchEvent(new Event("pagehide"))
       // 直接检查原始记录，避免目录校验把错放的附件过滤掉，误判为目标为空。
       const stored = (text: string, files: string) => ({
-        text: localStorage.getItem(text) ?? "",
-        files: JSON.parse(localStorage.getItem(files) ?? "[]"),
+        text: localStorage.getItem(text) ?? "", files: JSON.parse(localStorage.getItem(files) ?? "[]"),
       })
       expect({
-        source: stored(newDraftTextKey(bucket), newDraftFilesKey(bucket)),
-        target: stored(target, targetFiles),
+        source: stored(newDraftTextKey(bucket), newDraftFilesKey(bucket)), target: stored(target, targetFiles),
       }).toEqual({ source: moved ? { text: "", files: [] } : next, target: moved ? next : previous })
     } finally {
       upload.resolve()
@@ -2640,9 +2541,7 @@ test("a remounted draft looks up the receipt in the prepared worktree without re
   } finally {
     first.dispose()
   }
-  const resumed = makeDraftClient({
-    lookup: (_, path) => path === directory ? storedDraftUser(sent!) : undefined,
-  })
+  const resumed = makeDraftClient({ lookup: (_, path) => path === directory ? storedDraftUser(sent!) : undefined })
   const second = await mountDraft(resumed.client, { createWorktree: true })
   try {
     await waitFor(() => second.created.length === 1, "receipt recovered")
@@ -2778,8 +2677,7 @@ test("an attachment-only first send creates once and prompts with the exact file
     expect(draft.creates).toHaveLength(1)
     expect(draft.prompts[0]?.parts).toHaveLength(1)
     expect(draft.prompts[0]?.parts[0]).toMatchObject({
-      type: "file",
-      filename: "note.txt",
+      type: "file", filename: "note.txt",
       url: "file:///D:/gui-v2-draft-test/.attachments/note.txt",
     })
     expect(localStorage.getItem(newDraftFilesKey(bucket))).toBeNull()
@@ -2796,10 +2694,7 @@ test("a rejected first prompt keeps the prepared session and the retry reuses it
   const draft = makeDraftClient({
     prompt: async (payload) => {
       if (rejectPrompt)
-        throw Object.assign(new Error("bad request"), {
-          cause: { status: 400 },
-          data: { message: "bad model" },
-        })
+        throw Object.assign(new Error("bad request"), { cause: { status: 400 }, data: { message: "bad model" } })
       accepted.set(payload.messageID!, payload)
     },
     lookup: (id) => {
@@ -2874,17 +2769,9 @@ test("an unknown first send is not auto-resent and recover then retry reuses the
 test("a refresh that finds the exact first part completes the draft instead of leaving a lock", async () => {
   resetDraftBucket()
   const bucket = draftBucket()
-  writeDraftSession(bucket, {
-    id: "ses_pre",
-    directory: draftDirectory,
-    projectID: draftOwner,
-    mode: "code",
-  })
+  writeDraftSession(bucket, { id: "ses_pre", directory: draftDirectory, projectID: draftOwner, mode: "code" })
   writeStoredSend(newDraftAttemptKey(bucket), {
-    text: "already sent",
-    messageID: "msg_pre",
-    partID: "prt_pre",
-    status: "pending",
+    text: "already sent", messageID: "msg_pre", partID: "prt_pre", status: "pending",
   })
   const draft = makeDraftClient({
     get: (id) => (id === "ses_pre" ? makeDraftSession("ses_pre") : undefined),
@@ -2913,17 +2800,11 @@ test("a refresh that finds the exact first part completes the draft instead of l
 test("a non-404 failure reading the prepared session must not create a duplicate", async () => {
   resetDraftBucket()
   const bucket = draftBucket()
-  writeDraftSession(bucket, {
-    id: "ses_uncertain",
-    directory: draftDirectory,
-    projectID: draftOwner,
-    mode: "code",
-  })
+  writeDraftSession(bucket, { id: "ses_uncertain", directory: draftDirectory, projectID: draftOwner, mode: "code" })
   writeDraftText(newDraftTextKey(bucket), "do not duplicate")
   const draft = makeDraftClient({ lookup: () => undefined })
   ;(draft.client.session as unknown as { get: () => Promise<unknown> }).get = async () => ({
-    error: new Error("server busy"),
-    response: { status: 500 },
+    error: new Error("server busy"), response: { status: 500 },
   })
   const view = await mountDraft(draft.client)
   try {
@@ -3037,11 +2918,7 @@ test("a Chat draft creates with the companion and never passes a Soul", async ()
     sendButton(view.root).click()
     await waitFor(() => view.created.length === 1, "chat draft created")
     expect(draft.creates).toHaveLength(1)
-    expect(draft.creates[0]).toMatchObject({
-      directory: draftDirectory,
-      mode: "chat",
-      companionID: draftCompanion,
-    })
+    expect(draft.creates[0]).toMatchObject({ directory: draftDirectory, mode: "chat", companionID: draftCompanion })
     expect(draft.creates[0]!.soul).toBeUndefined()
     expect(view.created[0]!.mode).toBe("chat")
   } finally {
@@ -3112,10 +2989,7 @@ test("a late first-send confirmation cannot clear a newer draft's prepared sessi
 
   // 同桶的新一轮 B 已有自己的 prepared/Soul；A 的迟到确认不能清掉它们。
   writeDraftSession(bucket, {
-    id: "ses_b",
-    directory: draftDirectory,
-    projectID: draftOwner,
-    mode: "code",
+    id: "ses_b", directory: draftDirectory, projectID: draftOwner, mode: "code",
     soul: "soul_b",
   })
   localStorage.setItem(`${bucket}:soul`, "soul_b")
@@ -3125,8 +2999,7 @@ test("a late first-send confirmation cannot clear a newer draft's prepared sessi
   expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).id).toBe("ses_b")
   expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).soul).toBe("soul_b")
   expect(JSON.parse(localStorage.getItem(newDraftIdentityKey(bucket))!)).toMatchObject({
-    model: { providerID: "prov", modelID: "m1" },
-    agent: "plan",
+    model: { providerID: "prov", modelID: "m1" }, agent: "plan",
   })
 })
 
@@ -3266,16 +3139,11 @@ async function startPreparedSessionRetries() {
   resetDraftBucket()
   const bucket = draftBucket()
   writeDraftSession(bucket, {
-    id: "ses_pre",
-    directory: draftDirectory,
-    projectID: draftOwner,
-    mode: "code",
+    id: "ses_pre", directory: draftDirectory, projectID: draftOwner, mode: "code",
     soul: "soul_pre",
   })
   const gets: Array<(session: Session | undefined) => void> = []
-  const draft = makeDraftClient({
-    get: () => new Promise<Session | undefined>((resolve) => gets.push(resolve)),
-  })
+  const draft = makeDraftClient({ get: () => new Promise<Session | undefined>((resolve) => gets.push(resolve)) })
   const first = await mountDraft(draft.client)
   try {
     typeDraft(first.root, "retry A")
@@ -3365,14 +3233,8 @@ test("a comment-only send survives a rejection, remount and exact-part acknowled
   resetReaderStorage()
   const key = `${readerDraftKey(serverKey, directory, sessionID)}:comments`
   const note = {
-    id: "draft",
-    path: "removed.ts",
-    source: "session",
-    side: "deletions",
-    start: 42,
-    end: 43,
-    preview: "old first\nold second",
-    comment: "Keep the normalization",
+    id: "draft", path: "removed.ts", source: "session", side: "deletions",
+    start: 42, end: 43, preview: "old first\nold second", comment: "Keep the normalization",
   }
   localStorage.setItem(key, JSON.stringify([note]))
   const failed = sendClient({ prompt: () => Promise.reject(new Error("rejected", { cause: { status: 400 } })) })
@@ -3396,8 +3258,7 @@ test("a comment-only send survives a rejection, remount and exact-part acknowled
     expect(prompts).toHaveLength(1)
     expect(prompts[0]!.parts).toHaveLength(1)
     expect(prompts[0]!.parts[0]).toMatchObject({
-      type: "text",
-      synthetic: true,
+      type: "text", synthetic: true,
       metadata: {
         RedCodeComment: { path: note.path, preview: note.preview, revision: { source: "session", side: "deletions" } },
       },
@@ -3451,12 +3312,8 @@ function queuedRow(id: string, text: string, delivery: QueueDelivery, parts?: Pa
 
 function filePart(messageID: string, id: string, filename: string): Part {
   return {
-    id,
-    sessionID,
-    messageID,
-    type: "file",
-    mime: "text/plain",
-    filename,
+    id, sessionID, messageID, type: "file",
+    mime: "text/plain", filename,
     url: `file://${directory}/${filename}`,
   }
 }
@@ -3475,8 +3332,7 @@ function queueClient() {
     if (reply?.throw) throw reply.throw
     const status = reply?.status ?? 200
     return {
-      data: status < 300 ? true : undefined,
-      error: status >= 400 ? (reply?.error ?? "HTTP error") : undefined,
+      data: status < 300 ? true : undefined, error: status >= 400 ? (reply?.error ?? "HTTP error") : undefined,
       response: { status },
     }
   }
@@ -3570,10 +3426,7 @@ test("editing saves through the server and the preview follows the part event", 
   resetReaderStorage()
   const { client, calls } = queueClient()
   const text = {
-    id: "msg_queued_text",
-    sessionID,
-    messageID: "msg_queued",
-    type: "text",
+    id: "msg_queued_text", sessionID, messageID: "msg_queued", type: "text",
     text: "original\nsecond",
   } as TextPart
   const file = filePart("msg_queued", "msg_queued_file", "notes.txt")
@@ -3727,10 +3580,7 @@ test("a waiting message without editable text cannot be edited but can still be 
   const { client, calls } = queueClient()
   // 行评是合成正文：服务端编辑只认非合成正文，这里同样不能把它当作可改的文字。
   const note = {
-    id: "msg_notes_text",
-    sessionID,
-    messageID: "msg_notes",
-    type: "text",
+    id: "msg_notes_text", sessionID, messageID: "msg_notes", type: "text",
     synthetic: true,
     text: "The user made the following comment regarding this file of src/a.ts: looks odd",
     metadata: { RedCodeComment: { path: "src/a.ts", comment: "looks odd" } },
@@ -3820,10 +3670,7 @@ type SessionCall =
 
 function rewindSession(revert?: { messageID: string }) {
   return {
-    id: sessionID,
-    slug: "rewind",
-    title: "Rewind",
-    time: { created: 1, updated: 2 },
+    id: sessionID, slug: "rewind", title: "Rewind", time: { created: 1, updated: 2 },
     ...(revert ? { revert } : {}),
   } as unknown as Session
 }
@@ -3949,10 +3796,7 @@ test("rewinding a turn returns its text to the editor and lists every rolled use
     revertButtons(view.root)[0]!.click()
     view.root.querySelector<HTMLButtonElement>('[data-action="confirm-rewind"]')!.click()
     await waitFor(() => calls.length === 1, "revert request")
-    expect(calls[0]).toEqual({
-      kind: "revert",
-      params: { sessionID, messageID: "msg_one", directory },
-    })
+    expect(calls[0]).toEqual({ kind: "revert", params: { sessionID, messageID: "msg_one", directory } })
     await waitFor(() => draftField(view.root).value === "FIRST_BODY", "rewound text in the editor")
     // 后缀消息仍在正文里（服务端要等下一次发送才分岛），恢复栏负责说明它们可恢复。
     expect(revertDock(view.root)).not.toBeNull()
@@ -4010,10 +3854,7 @@ test("restoring moves the boundary to the next user turn and the last restore un
     // 恢复第一条 = 把边界推到下一条用户消息；它的正文随之回到编辑框。
     restoreButtons(view.root)[0]!.click()
     await waitFor(() => calls.length === 2, "restore request")
-    expect(calls[1]).toEqual({
-      kind: "revert",
-      params: { sessionID, messageID: "msg_two", directory },
-    })
+    expect(calls[1]).toEqual({ kind: "revert", params: { sessionID, messageID: "msg_two", directory } })
     await waitFor(() => draftField(view.root).value === "SECOND_BODY", "next turn in the editor")
     await openDock(view.root)
     expect(
@@ -4035,9 +3876,7 @@ test("a conflicted rewind reports it and leaves the transcript and draft untouch
   resetReaderStorage()
   const calls: SessionCall[] = []
   const client = rewindClient({ calls, conflict: "revert" })
-  const feed = fakeFeed({
-    rows: [row("msg_one", "user", "FIRST_BODY", 1), row("msg_a", "assistant", "ANSWER", 2)],
-  })
+  const feed = fakeFeed({ rows: [row("msg_one", "user", "FIRST_BODY", 1), row("msg_a", "assistant", "ANSWER", 2)] })
   const view = await mount(feed, client)
   try {
     typeDraft(view.root, "next draft")
@@ -4081,12 +3920,8 @@ test("waiting messages and steering receipts are not rewind points", async () =>
     info: message("msg_steer", "user", 3),
     parts: [
       {
-        id: "part_steer",
-        sessionID,
-        messageID: "msg_steer",
-        type: "text",
-        text: "steered",
-        metadata: { task_steer_record: { at: 1 } },
+        id: "part_steer", sessionID, messageID: "msg_steer", type: "text",
+        text: "steered", metadata: { task_steer_record: { at: 1 } },
       } as TextPart,
     ],
   }
@@ -4118,9 +3953,7 @@ test("sibling versions switch from the user row and re-read the window", async (
     },
   ]
   const client = rewindClient({ calls, groups: () => groups })
-  const feed = fakeFeed({
-    rows: [row("msg_one", "user", "FIRST_BODY", 1), row("msg_a", "assistant", "ANSWER", 2)],
-  })
+  const feed = fakeFeed({ rows: [row("msg_one", "user", "FIRST_BODY", 1), row("msg_a", "assistant", "ANSWER", 2)] })
   const view = await mount(feed, client)
   try {
     await waitFor(() => !!view.root.querySelector('[data-slot="versions"]'), "version navigation")
@@ -4133,10 +3966,7 @@ test("sibling versions switch from the user row and re-read the window", async (
     expect(next.disabled).toBe(false)
     next.click()
     await waitFor(() => calls.length === 1, "select request")
-    expect(calls[0]).toEqual({
-      kind: "select",
-      params: { sessionID, messageID: "msg_alt", directory },
-    })
+    expect(calls[0]).toEqual({ kind: "select", params: { sessionID, messageID: "msg_alt", directory } })
   } finally {
     view.dispose()
   }
@@ -4170,9 +4000,7 @@ test("a branch switched elsewhere re-reads the window and the version groups", a
     await waitFor(() => loads >= 1, "initial version load")
     const before = loads
     feed.pushEvent({
-      id: "evt_branches",
-      type: "message.branches.switched",
-      properties: { sessionID },
+      id: "evt_branches", type: "message.branches.switched", properties: { sessionID },
     } as unknown as Event)
     await waitFor(() => loads > before, "version groups reloaded")
     expect(latest.mock.calls).toEqual([["branch"]])
@@ -4625,10 +4453,7 @@ test("forking a user turn opens the new session with its text as the draft", asy
   const forks: Array<{ sessionID: string; messageID: string; directory?: string }> = []
   const opened: Session[] = []
   const forked = {
-    id: "ses_forked",
-    slug: "fork",
-    title: "Fork",
-    time: { created: 9, updated: 9 },
+    id: "ses_forked", slug: "fork", title: "Fork", time: { created: 9, updated: 9 },
   } as unknown as Session
   const client = {
     session: {
@@ -4690,11 +4515,7 @@ test("web paste restores small image and PDF attachments and sends them as data 
   ]
   const paste = new Event("paste", { bubbles: true, cancelable: true })
   Object.defineProperty(paste, "clipboardData", {
-    value: {
-      files: pasted,
-      items: pasted.map((file) => ({ kind: "file", getAsFile: () => file })),
-      getData: () => "",
-    },
+    value: { files: pasted, items: pasted.map((file) => ({ kind: "file", getAsFile: () => file })), getData: () => "" },
   })
 
   const first = await mount(fakeFeed({ rows }), client)

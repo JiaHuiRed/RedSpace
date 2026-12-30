@@ -12,10 +12,7 @@ const decode = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
       contents: Schema.Array(
-        Schema.Struct({
-          role: Schema.String,
-          parts: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
-        }),
+        Schema.Struct({ role: Schema.String, parts: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)) }),
       ),
     }),
   ),
@@ -26,8 +23,7 @@ it.live("Gemini replays a parallel batch's signature only on its original call a
   const calls = ["a.txt", "b.txt"].map((filePath) => ({ name: "read", args: { filePath } }))
   const requests: { path: string; body: string }[] = []
   const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
+    hostname: "127.0.0.1", port: 0,
     async fetch(request) {
       requests.push({ path: new URL(request.url).pathname, body: await request.text() })
       const parts =
@@ -49,8 +45,7 @@ it.live("Gemini replays a parallel batch's signature only on its original call a
         const session = yield* sessions.create({ title: "Signature replay" })
         const send = (id: string) =>
           prompt.prompt({
-            agent: "build",
-            sessionID: session.id,
+            agent: "build", sessionID: session.id,
             model: { providerID: ProviderID.google, modelID: ModelID.make(id) },
             parts: [{ type: "text", text: "Read both files." }],
           })

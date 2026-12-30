@@ -118,11 +118,7 @@ test("braces inside parameter lists preserve the signature, body and following o
   expect(declarations[3].owner).toBe("Store")
   expect(declarations[4].owner).toBeUndefined()
   const cpp = await symbols("box.hpp", "struct Box { void draw(Point p = {0, 0}); int size() const; };")
-  expect(cpp.map(({ name, owner }) => [name, owner])).toEqual([
-    ["Box", undefined],
-    ["draw", "Box"],
-    ["size", "Box"],
-  ])
+  expect(cpp.map(({ name, owner }) => [name, owner])).toEqual([["Box", undefined], ["draw", "Box"], ["size", "Box"]])
 })
 
 test("a PHP call after a nested callback remains inside the enclosing method", async () => {

@@ -49,11 +49,7 @@ void mock.module("@modelcontextprotocol/sdk/client/streamableHttp.js", () => ({
     constructor(url: URL, options?: { authProvider?: { redirectToAuthorization?: (url: URL) => Promise<void> } }) {
       this.url = url.toString()
       this.authProvider = options?.authProvider
-      transportCalls.push({
-        type: "streamable",
-        url: url.toString(),
-        options: options ?? {},
-      })
+      transportCalls.push({ type: "streamable", url: url.toString(), options: options ?? {} })
     }
     async start() {
       // Simulate OAuth redirect by calling the authProvider's redirectToAuthorization
@@ -71,11 +67,7 @@ void mock.module("@modelcontextprotocol/sdk/client/streamableHttp.js", () => ({
 void mock.module("@modelcontextprotocol/sdk/client/sse.js", () => ({
   SSEClientTransport: class MockSSE {
     constructor(url: URL) {
-      transportCalls.push({
-        type: "sse",
-        url: url.toString(),
-        options: {},
-      })
+      transportCalls.push({ type: "sse", url: url.toString(), options: {} })
     }
     async start() {
       throw new Error("Mock SSE transport cannot connect")
@@ -93,9 +85,7 @@ void mock.module("@modelcontextprotocol/sdk/client/index.js", () => ({
 }))
 
 // Mock UnauthorizedError in the auth module
-void mock.module("@modelcontextprotocol/sdk/client/auth.js", () => ({
-  UnauthorizedError: MockUnauthorizedError,
-}))
+void mock.module("@modelcontextprotocol/sdk/client/auth.js", () => ({ UnauthorizedError: MockUnauthorizedError }))
 
 beforeEach(() => {
   openShouldFail = false
@@ -123,14 +113,7 @@ const mcpTest = testEffect(
 )
 const service = MCP.Service as unknown as Effect.Effect<MCPNS.Interface, never, never>
 
-const config = (name: string) => ({
-  mcp: {
-    [name]: {
-      type: "remote" as const,
-      url: "https://example.com/mcp",
-    },
-  },
-})
+const config = (name: string) => ({ mcp: { [name]: { type: "remote" as const, url: "https://example.com/mcp" } } })
 
 const withCallbackStop = Effect.addFinalizer(() => Effect.promise(() => McpOAuthCallback.stop()).pipe(Effect.ignore))
 

@@ -13,11 +13,7 @@ const transportCalls: Array<{
 void mock.module("@modelcontextprotocol/sdk/client/streamableHttp.js", () => ({
   StreamableHTTPClientTransport: class MockStreamableHTTP {
     constructor(url: URL, options?: { authProvider?: unknown; requestInit?: RequestInit }) {
-      transportCalls.push({
-        type: "streamable",
-        url: url.toString(),
-        options: options ?? {},
-      })
+      transportCalls.push({ type: "streamable", url: url.toString(), options: options ?? {} })
     }
     async start() {
       throw new Error("Mock transport cannot connect")
@@ -28,11 +24,7 @@ void mock.module("@modelcontextprotocol/sdk/client/streamableHttp.js", () => ({
 void mock.module("@modelcontextprotocol/sdk/client/sse.js", () => ({
   SSEClientTransport: class MockSSE {
     constructor(url: URL, options?: { authProvider?: unknown; requestInit?: RequestInit }) {
-      transportCalls.push({
-        type: "sse",
-        url: url.toString(),
-        options: options ?? {},
-      })
+      transportCalls.push({ type: "sse", url: url.toString(), options: options ?? {} })
     }
     async start() {
       throw new Error("Mock transport cannot connect")
@@ -53,12 +45,8 @@ describe("mcp.headers", () => {
     const mcp = yield* MCP.Service
     yield* mcp
       .add("test-server", {
-        type: "remote",
-        url: "https://example.com/mcp",
-        headers: {
-          Authorization: "Bearer test-token",
-          "X-Custom-Header": "custom-value",
-        },
+        type: "remote", url: "https://example.com/mcp",
+        headers: { Authorization: "Bearer test-token", "X-Custom-Header": "custom-value" },
       })
       .pipe(Effect.catch(() => Effect.void))
 
@@ -68,8 +56,7 @@ describe("mcp.headers", () => {
     for (const call of transportCalls) {
       expect(call.options.requestInit).toBeDefined()
       expect(call.options.requestInit?.headers).toEqual({
-        Authorization: "Bearer test-token",
-        "X-Custom-Header": "custom-value",
+        Authorization: "Bearer test-token", "X-Custom-Header": "custom-value",
       })
       // OAuth should be enabled by default, so authProvider should exist
       expect(call.options.authProvider).toBeDefined()
@@ -80,12 +67,8 @@ describe("mcp.headers", () => {
     const mcp = yield* MCP.Service
     yield* mcp
       .add("test-server-no-oauth", {
-        type: "remote",
-        url: "https://example.com/mcp",
-        oauth: false,
-        headers: {
-          Authorization: "Bearer test-token",
-        },
+        type: "remote", url: "https://example.com/mcp", oauth: false,
+        headers: { Authorization: "Bearer test-token" },
       })
       .pipe(Effect.catch(() => Effect.void))
 
@@ -93,9 +76,7 @@ describe("mcp.headers", () => {
 
     for (const call of transportCalls) {
       expect(call.options.requestInit).toBeDefined()
-      expect(call.options.requestInit?.headers).toEqual({
-        Authorization: "Bearer test-token",
-      })
+      expect(call.options.requestInit?.headers).toEqual({ Authorization: "Bearer test-token" })
       // OAuth is disabled, so no authProvider
       expect(call.options.authProvider).toBeUndefined()
     }
@@ -104,10 +85,7 @@ describe("mcp.headers", () => {
   it.instance("no requestInit when headers are not provided", function* () {
     const mcp = yield* MCP.Service
     yield* mcp
-      .add("test-server-no-headers", {
-        type: "remote",
-        url: "https://example.com/mcp",
-      })
+      .add("test-server-no-headers", { type: "remote", url: "https://example.com/mcp" })
       .pipe(Effect.catch(() => Effect.void))
 
     expect(transportCalls.length).toBeGreaterThanOrEqual(1)

@@ -31,11 +31,7 @@ describe("Format", () => {
             expect(gofmt!.extensions).toContain(".go")
           }),
         ),
-      {
-        config: {
-          formatter: true,
-        },
-      },
+      { config: { formatter: true } },
     ),
   )
 
@@ -52,13 +48,7 @@ describe("Format", () => {
             expect(mix).toBeDefined()
           }),
         ),
-      {
-        config: {
-          formatter: {
-            gofmt: {},
-          },
-        },
-      },
+      { config: { formatter: { gofmt: {} } } },
     ),
   )
 
@@ -74,13 +64,7 @@ describe("Format", () => {
             expect(mix).toBeDefined()
           }),
         ),
-      {
-        config: {
-          formatter: {
-            gofmt: { disabled: true },
-          },
-        },
-      },
+      { config: { formatter: { gofmt: { disabled: true } } } },
     ),
   )
 
@@ -94,13 +78,7 @@ describe("Format", () => {
             expect(statuses.find((item) => item.name === "uv")).toBeUndefined()
           }),
         ),
-      {
-        config: {
-          formatter: {
-            ruff: { disabled: true },
-          },
-        },
-      },
+      { config: { formatter: { ruff: { disabled: true } } } },
     ),
   )
 
@@ -114,13 +92,7 @@ describe("Format", () => {
             expect(statuses.find((item) => item.name === "uv")).toBeUndefined()
           }),
         ),
-      {
-        config: {
-          formatter: {
-            uv: { disabled: true },
-          },
-        },
-      },
+      { config: { formatter: { uv: { disabled: true } } } },
     ),
   )
 
@@ -133,23 +105,13 @@ describe("Format", () => {
 
           expect(yield* Format.use.file(file)).toBe(false)
         }),
-      {
-        config: {
-          formatter: false,
-        },
-      },
+      { config: { formatter: false } },
     ),
   )
 
   it.live("status() initializes formatter state per directory", function* () {
-    const a = yield* provideTmpdirInstance(() => Format.use.status(), {
-      config: { formatter: false },
-    })
-    const b = yield* provideTmpdirInstance(() => Format.use.status(), {
-      config: {
-        formatter: true,
-      },
-    })
+    const a = yield* provideTmpdirInstance(() => Format.use.status(), { config: { formatter: false } })
+    const b = yield* provideTmpdirInstance(() => Format.use.status(), { config: { formatter: true } })
 
     expect(a).toEqual([])
     expect(b.find((item) => item.name === "gofmt")).toBeDefined()
@@ -162,14 +124,8 @@ describe("Format", () => {
           const file = `${path}/test.parallel`
           yield* Effect.promise(() => Bun.write(file, "x"))
 
-          const one = {
-            extensions: Formatter.gofmt.extensions,
-            enabled: Formatter.gofmt.enabled,
-          }
-          const two = {
-            extensions: Formatter.mix.extensions,
-            enabled: Formatter.mix.enabled,
-          }
+          const one = { extensions: Formatter.gofmt.extensions, enabled: Formatter.gofmt.enabled }
+          const two = { extensions: Formatter.mix.extensions, enabled: Formatter.mix.enabled }
 
           let active = 0
           let max = 0
@@ -211,14 +167,7 @@ describe("Format", () => {
 
           expect(max).toBe(2)
         }),
-      {
-        config: {
-          formatter: {
-            gofmt: {},
-            mix: {},
-          },
-        },
-      },
+      { config: { formatter: { gofmt: {}, mix: {} } } },
     ),
   )
 

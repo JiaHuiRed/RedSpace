@@ -77,10 +77,7 @@ describe("tool.grep", () => {
     const asked: Array<[string, readonly string[]]> = []
     const result = yield* grep.execute(
       { pattern: "a.b", or: ["c+d"], include: "*.ts", exclude: "**/test/**", context: 1 },
-      {
-        ...ctx,
-        ask: (req) => Effect.sync(() => { asked.push([req.permission, req.patterns]) }),
-      },
+      { ...ctx, ask: (req) => Effect.sync(() => { asked.push([req.permission, req.patterns]) }) },
     )
     expect(asked).toEqual([["grep", ["a.b", "c+d"]], ["read", ["mod.ts"]]])
     expect(result.metadata.matches).toBe(2)
@@ -245,14 +242,7 @@ describe("tool.grep", () => {
   it.live("basic search", function* () {
     const grep = yield* (yield* GrepTool).init()
     const result = yield* provideInstance(root)(
-      grep.execute(
-        {
-          pattern: "export",
-          path: path.join(root, "src/tool"),
-          include: "*.ts",
-        },
-        ctx,
-      ),
+      grep.execute({ pattern: "export", path: path.join(root, "src/tool"), include: "*.ts" }, ctx),
     )
     expect(result.metadata.matches).toBeGreaterThan(0)
     expect(result.output).toContain("Found")
@@ -262,13 +252,7 @@ describe("tool.grep", () => {
     const test = yield* TestInstance
     yield* Effect.promise(() => Bun.write(path.join(test.directory, "test.txt"), "hello world"))
     const grep = yield* (yield* GrepTool).init()
-    const result = yield* grep.execute(
-      {
-        pattern: "xyznonexistentpatternxyz123",
-        path: test.directory,
-      },
-      ctx,
-    )
+    const result = yield* grep.execute({ pattern: "xyznonexistentpatternxyz123", path: test.directory }, ctx)
     expect(result.metadata.matches).toBe(0)
     expect(result.output).toBe("No files found")
   })
@@ -309,13 +293,7 @@ describe("tool.grep", () => {
     yield* Effect.promise(() => Bun.write(first, "line1\nline2\nline3"))
     yield* Effect.promise(() => Bun.write(second, "other line"))
     const grep = yield* (yield* GrepTool).init()
-    const result = yield* grep.execute(
-      {
-        pattern: "line",
-        path: test.directory,
-      },
-      ctx,
-    )
+    const result = yield* grep.execute({ pattern: "line", path: test.directory }, ctx)
     expect(result.metadata.matches).toBe(4)
     const output = result.output.split(/[\r\n]+/).join("\n")
     expect(output).toContain(`${AppFileSystem.resolve(first)}:\n  Line 1: line1\n  Line 2: line2\n  Line 3: line3`)
@@ -327,13 +305,7 @@ describe("tool.grep", () => {
     const file = path.join(test.directory, "test.txt")
     yield* Effect.promise(() => Bun.write(file, "line1\nline2\nline3"))
     const grep = yield* (yield* GrepTool).init()
-    const result = yield* grep.execute(
-      {
-        pattern: "line2",
-        path: file,
-      },
-      ctx,
-    )
+    const result = yield* grep.execute({ pattern: "line2", path: file }, ctx)
     expect(result.metadata.matches).toBe(1)
     expect(result.output).toContain(file)
     expect(result.output).toContain("Line 2: line2")
@@ -353,12 +325,7 @@ describe("tool.grep", () => {
       yield* Effect.promise(() => fs.symlink(real, alias, "dir"))
       yield* Effect.promise(() => Bun.write(path.join(real, "test.txt"), "needle"))
 
-      const ruleset = Permission.fromConfig({
-        grep: "allow",
-        external_directory: {
-          [path.join(alias, "*")]: "allow",
-        },
-      })
+      const ruleset = Permission.fromConfig({ grep: "allow", external_directory: { [path.join(alias, "*")]: "allow" } })
       const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
       const next: Tool.Context = {
         ...ctx,
@@ -372,14 +339,7 @@ describe("tool.grep", () => {
       }
 
       const grep = yield* (yield* GrepTool).init()
-      const result = yield* grep.execute(
-        {
-          pattern: "needle",
-          path: alias,
-          include: "*.txt",
-        },
-        next,
-      )
+      const result = yield* grep.execute({ pattern: "needle", path: alias, include: "*.txt" }, next)
 
       expect(result.metadata.matches).toBe(1)
       expect(requests.find((req) => req.permission === "external_directory")).toBeUndefined()
@@ -421,11 +381,5 @@ describe("tool.grep", () => {
     expect(result.metadata.matches).toBe(1)
     expect(full(result.output)).toContain(full(path.join(cache, "src", "notes.md")))
     expect(requests.find((req) => req.permission === "external_directory")).toBeUndefined()
-  }, {
-    config: {
-      reference: {
-        docs: "redcode-grep-reference/repo",
-      },
-    },
-  })
+  }, { config: { reference: { docs: "redcode-grep-reference/repo" } } })
 })

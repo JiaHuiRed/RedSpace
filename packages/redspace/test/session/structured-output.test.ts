@@ -19,8 +19,7 @@ describe("structured-output.OutputFormat", () => {
 
   test("parses json_schema format with defaults", () => {
     const result = decodeFormat({
-      type: "json_schema",
-      schema: { type: "object", properties: { name: { type: "string" } } },
+      type: "json_schema", schema: { type: "object", properties: { name: { type: "string" } } },
     })
     expect(Exit.isSuccess(result)).toBe(true)
     if (Exit.isSuccess(result)) {
@@ -32,11 +31,7 @@ describe("structured-output.OutputFormat", () => {
   })
 
   test("parses json_schema format with custom retryCount", () => {
-    const result = decodeFormat({
-      type: "json_schema",
-      schema: { type: "object" },
-      retryCount: 5,
-    })
+    const result = decodeFormat({ type: "json_schema", schema: { type: "object" }, retryCount: 5 })
     expect(Exit.isSuccess(result)).toBe(true)
     if (Exit.isSuccess(result) && result.value.type === "json_schema") {
       expect(result.value.retryCount).toBe(5)
@@ -52,21 +47,14 @@ describe("structured-output.OutputFormat", () => {
   })
 
   test("rejects negative retryCount", () => {
-    const result = decodeFormat({
-      type: "json_schema",
-      schema: { type: "object" },
-      retryCount: -1,
-    })
+    const result = decodeFormat({ type: "json_schema", schema: { type: "object" }, retryCount: -1 })
     expect(Exit.isFailure(result)).toBe(true)
   })
 })
 
 describe("structured-output.StructuredOutputError", () => {
   test("converts to object correctly", () => {
-    const error = new MessageV2.StructuredOutputError({
-      message: "Test error",
-      retries: 2,
-    })
+    const error = new MessageV2.StructuredOutputError({ message: "Test error", retries: 2 })
 
     const obj = error.toObject()
     expect(obj.name).toBe("StructuredOutputError")
@@ -75,10 +63,7 @@ describe("structured-output.StructuredOutputError", () => {
   })
 
   test("isInstance correctly identifies error", () => {
-    const error = new MessageV2.StructuredOutputError({
-      message: "Test",
-      retries: 1,
-    })
+    const error = new MessageV2.StructuredOutputError({ message: "Test", retries: 1 })
 
     expect(MessageV2.StructuredOutputError.isInstance(error)).toBe(true)
     expect(MessageV2.StructuredOutputError.isInstance({ name: "other" })).toBe(false)
@@ -88,28 +73,17 @@ describe("structured-output.StructuredOutputError", () => {
 describe("structured-output.UserMessage", () => {
   test("user message accepts outputFormat", () => {
     const result = decodeUser({
-      id: MessageID.ascending(),
-      sessionID: SessionID.descending(),
-      role: "user",
-      time: { created: Date.now() },
-      agent: "default",
-      model: { providerID: "anthropic", modelID: "claude-3" },
-      outputFormat: {
-        type: "json_schema",
-        schema: { type: "object" },
-      },
+      id: MessageID.ascending(), sessionID: SessionID.descending(), role: "user",
+      time: { created: Date.now() }, agent: "default", model: { providerID: "anthropic", modelID: "claude-3" },
+      outputFormat: { type: "json_schema", schema: { type: "object" } },
     })
     expect(Exit.isSuccess(result)).toBe(true)
   })
 
   test("user message works without outputFormat (optional)", () => {
     const result = decodeUser({
-      id: MessageID.ascending(),
-      sessionID: SessionID.descending(),
-      role: "user",
-      time: { created: Date.now() },
-      agent: "default",
-      model: { providerID: "anthropic", modelID: "claude-3" },
+      id: MessageID.ascending(), sessionID: SessionID.descending(), role: "user",
+      time: { created: Date.now() }, agent: "default", model: { providerID: "anthropic", modelID: "claude-3" },
     })
     expect(Exit.isSuccess(result)).toBe(true)
   })
@@ -117,25 +91,15 @@ describe("structured-output.UserMessage", () => {
 
 describe("structured-output.AssistantMessage", () => {
   const baseAssistantMessage = {
-    id: MessageID.ascending(),
-    sessionID: SessionID.descending(),
-    role: "assistant" as const,
-    parentID: MessageID.ascending(),
-    modelID: "claude-3",
-    providerID: "anthropic",
-    mode: "default",
-    agent: "default",
-    path: { cwd: "/test", root: "/test" },
-    cost: 0.001,
+    id: MessageID.ascending(), sessionID: SessionID.descending(), role: "assistant" as const,
+    parentID: MessageID.ascending(), modelID: "claude-3", providerID: "anthropic", mode: "default",
+    agent: "default", path: { cwd: "/test", root: "/test" }, cost: 0.001,
     tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 0, write: 0 } },
     time: { created: Date.now() },
   }
 
   test("assistant message accepts structured", () => {
-    const result = decodeAssistant({
-      ...baseAssistantMessage,
-      structured: { company: "Anthropic", founded: 2021 },
-    })
+    const result = decodeAssistant({ ...baseAssistantMessage, structured: { company: "Anthropic", founded: 2021 } })
     expect(Exit.isSuccess(result)).toBe(true)
     if (Exit.isSuccess(result)) {
       expect(result.value.structured).toEqual({ company: "Anthropic", founded: 2021 })
@@ -150,15 +114,11 @@ describe("structured-output.AssistantMessage", () => {
 describe("structured-output.createStructuredOutputTool", () => {
   test("strips $schema property from inputSchema", () => {
     const schema = {
-      $schema: "http://json-schema.org/draft-07/schema#",
-      type: "object",
+      $schema: "http://json-schema.org/draft-07/schema#", type: "object",
       properties: { name: { type: "string" } },
     }
 
-    const tool = SessionPrompt.createStructuredOutputTool({
-      schema,
-      onSuccess: () => {},
-    })
+    const tool = SessionPrompt.createStructuredOutputTool({ schema, onSuccess: () => {} })
 
     // AI SDK wraps schema in { jsonSchema: {...} }
     const inputSchema = tool.inputSchema as any
@@ -178,10 +138,7 @@ describe("structured-output.createStructuredOutputTool", () => {
     expect(tool.execute).toBeDefined()
     const testArgs = { name: "Test Company" }
     const result = await tool.execute!(testArgs, {
-      toolCallId: "test-call-id",
-      messages: [],
-      abortSignal: undefined as any,
-      context: {},
+      toolCallId: "test-call-id", messages: [], abortSignal: undefined as any, context: {},
     })
 
     expect(capturedOutput).toEqual(testArgs)
@@ -191,9 +148,7 @@ describe("structured-output.createStructuredOutputTool", () => {
 
   const call = { toolCallId: "test-call-id", messages: [], context: {} }
   const answerSchema = {
-    type: "object",
-    properties: { answer: { type: "number" } },
-    required: ["answer"],
+    type: "object", properties: { answer: { type: "number" } }, required: ["answer"],
     additionalProperties: false,
   }
 
@@ -223,10 +178,7 @@ describe("structured-output.createStructuredOutputTool", () => {
   ] as const) {
     test(`execute rejects ${reason} without capturing invalid output`, async () => {
       const captured: unknown[] = []
-      const tool = SessionPrompt.createStructuredOutputTool({
-        schema,
-        onSuccess: (value) => captured.push(value),
-      })
+      const tool = SessionPrompt.createStructuredOutputTool({ schema, onSuccess: (value) => captured.push(value) })
       await expect(tool.execute!({ answer: "4" }, call)).rejects.toThrow("StructuredOutput")
       expect(captured).toEqual([])
     })
@@ -238,8 +190,7 @@ describe("structured-output.createStructuredOutputTool", () => {
       const tool = SessionPrompt.createStructuredOutputTool({
         schema: {
           ...answerSchema,
-          $id: "https://example.test/answer",
-          properties: { answer: { $ref: "#/definitions/value" } },
+          $id: "https://example.test/answer", properties: { answer: { $ref: "#/definitions/value" } },
           definitions: { value: { type } },
         },
         onSuccess: (value) => captured.push(value),
@@ -258,11 +209,7 @@ describe("structured-output.createStructuredOutputTool", () => {
         type: "object",
         properties: {
           user: {
-            type: "object",
-            properties: {
-              name: { type: "string" },
-              email: { type: "string" },
-            },
+            type: "object", properties: { name: { type: "string" }, email: { type: "string" } },
             required: ["name"],
           },
         },
@@ -275,12 +222,7 @@ describe("structured-output.createStructuredOutputTool", () => {
 
     const validResult = await tool.execute!(
       { user: { name: "John", email: "john@test.com" } },
-      {
-        toolCallId: "test-call-id",
-        messages: [],
-        abortSignal: undefined as any,
-        context: {},
-      },
+      { toolCallId: "test-call-id", messages: [], abortSignal: undefined as any, context: {} },
     )
 
     expect(capturedOutput).toEqual({ user: { name: "John", email: "john@test.com" } })
@@ -298,14 +240,7 @@ describe("structured-output.createStructuredOutputTool", () => {
 
     const tool = SessionPrompt.createStructuredOutputTool({
       schema: {
-        type: "object",
-        properties: {
-          tags: {
-            type: "array",
-            items: { type: "string" },
-          },
-        },
-        required: ["tags"],
+        type: "object", properties: { tags: { type: "array", items: { type: "string" } } }, required: ["tags"],
       },
       onSuccess: (output) => {
         capturedOutput = output
@@ -314,12 +249,7 @@ describe("structured-output.createStructuredOutputTool", () => {
 
     const validResult = await tool.execute!(
       { tags: ["a", "b", "c"] },
-      {
-        toolCallId: "test-call-id",
-        messages: [],
-        abortSignal: undefined as any,
-        context: {},
-      },
+      { toolCallId: "test-call-id", messages: [], abortSignal: undefined as any, context: {} },
     )
 
     expect(capturedOutput).toEqual({ tags: ["a", "b", "c"] })
@@ -332,20 +262,11 @@ describe("structured-output.createStructuredOutputTool", () => {
   })
 
   test("toModelOutput returns text value", async () => {
-    const tool = SessionPrompt.createStructuredOutputTool({
-      schema: { type: "object" },
-      onSuccess: () => {},
-    })
+    const tool = SessionPrompt.createStructuredOutputTool({ schema: { type: "object" }, onSuccess: () => {} })
 
     expect(tool.toModelOutput).toBeDefined()
     const modelOutput = await Promise.resolve(
-      tool.toModelOutput!({
-        toolCallId: "test-call-id",
-        input: {},
-        output: {
-          output: "Test output",
-        },
-      }),
+      tool.toModelOutput!({ toolCallId: "test-call-id", input: {}, output: { output: "Test output" } }),
     )
 
     expect(modelOutput.type).toBe("text")

@@ -13,36 +13,28 @@ const schema = (value: Record<string, unknown>) => value as never
 describe("run_code SDK declaration", () => {
   const tools = [
     {
-      id: "grep",
-      description: "Search file contents. Second sentence is dropped.",
+      id: "grep", description: "Search file contents. Second sentence is dropped.",
       schema: schema({
-        type: "object",
-        required: ["pattern"],
+        type: "object", required: ["pattern"],
         properties: {
-          pattern: { type: "string", description: "regex" },
-          include: { type: "string" },
+          pattern: { type: "string", description: "regex" }, include: { type: "string" },
           limit: { type: "integer" },
         },
       }),
     },
     {
-      id: "task_status",
-      description: "Inspect a background task.",
+      id: "task_status", description: "Inspect a background task.",
       schema: schema({
-        type: "object",
-        required: ["task_id"],
+        type: "object", required: ["task_id"],
         properties: {
-          task_id: { type: "string" },
-          wait: { type: "boolean" },
-          mode: { enum: ["a", "b"] },
+          task_id: { type: "string" }, wait: { type: "boolean" }, mode: { enum: ["a", "b"] },
           tags: { type: "array", items: { type: "string" } },
           meta: { type: "object", additionalProperties: true },
         },
       }),
     },
     {
-      id: "weird-name",
-      description: "",
+      id: "weird-name", description: "",
       schema: schema({ type: "object", properties: { value: { anyOf: [{ type: "string" }, { type: "null" }] } } }),
     },
   ]
@@ -72,8 +64,7 @@ describe("run_code SDK declaration", () => {
   it("falls back to unknown instead of guessing recursive or unknown shapes", () => {
     const text = RunCodeSdk.declaration([
       {
-        id: "x",
-        description: "x",
+        id: "x", description: "x",
         schema: schema({
           type: "object",
           properties: { loop: { $ref: "#/$defs/loop" }, anything: {}, untyped: { type: "array" } },
@@ -89,8 +80,7 @@ describe("run_code SDK declaration", () => {
     const many = [
       ...tools,
       ...Array.from({ length: 480 }, (_, index) => ({
-        id: `工具_${String(index).padStart(4, "0")}_${"x".repeat(25)}`,
-        description: "描述".repeat(100),
+        id: `工具_${String(index).padStart(4, "0")}_${"x".repeat(25)}`, description: "描述".repeat(100),
         schema: schema({ type: "object" }),
       })),
     ]
@@ -110,8 +100,7 @@ describe("run_code SDK declaration", () => {
   it("reserves SDK footer bytes around a single long declaration", () => {
     const text = RunCodeSdk.declaration([
       {
-        id: "a_long",
-        description: "",
+        id: "a_long", description: "",
         schema: schema({ type: "object", properties: { ["p".repeat(23_550)]: { type: "string" } } }),
       },
       { id: `z_${"tool".repeat(2_000)}`, description: "", schema: schema({ type: "object" }) },
@@ -124,10 +113,7 @@ describe("run_code SDK declaration", () => {
 
 describe("run_code nested dispatch bridge", () => {
   const parent = {
-    toolCallId: "call_parent",
-    messages: [],
-    abortSignal: new AbortController().signal,
-    context: {},
+    toolCallId: "call_parent", messages: [], abortSignal: new AbortController().signal, context: {},
   } as never
 
   it("calls the target tool with a child call id and returns only its output", async () => {
@@ -151,8 +137,7 @@ describe("run_code nested dispatch bridge", () => {
       edit: { execute: async () => ({ title: "Blocked", metadata: { blocked: true }, output: "denied" }) },
     } as never
     expect(await dispatchNestedTool(tools, "edit", {}, parent, "call_parent:rc2")).toEqual({
-      output: "denied",
-      blocked: true,
+      output: "denied", blocked: true,
     })
     await expect(dispatchNestedTool(tools, "run_code", {}, parent, "call_parent:rc3")).rejects.toThrow(
       "cannot call itself",
@@ -166,13 +151,7 @@ describe("run_code program execution", () => {
     code: string,
     dispatch: Parameters<typeof runProgram>[0]["dispatch"],
     abort = new AbortController(),
-  ) => ({
-    code,
-    dispatch,
-    abort: abort.signal,
-    directory: process.cwd(),
-    timeoutMs: 30_000,
-  })
+  ) => ({ code, dispatch, abort: abort.signal, directory: process.cwd(), timeoutMs: 30_000 })
 
   it("returns only curated output and dispatches tools through the bridge", async () => {
     const calls: Array<[string, Record<string, unknown>]> = []
@@ -196,10 +175,7 @@ describe("run_code program execution", () => {
     expect(outcome.calls).toBe(2)
     expect(outcome.output).toContain("collected")
     expect(outcome.output).toContain("a=result for alpha b=result for beta")
-    expect(calls).toEqual([
-      ["grep", { pattern: "alpha" }],
-      ["grep", { pattern: "beta" }],
-    ])
+    expect(calls).toEqual([["grep", { pattern: "alpha" }], ["grep", { pattern: "beta" }]])
   }, 30_000)
 
   it("keeps intermediate tool output out of the result", async () => {

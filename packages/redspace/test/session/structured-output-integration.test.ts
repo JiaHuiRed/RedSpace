@@ -23,12 +23,7 @@ describe("StructuredOutput Integration", () => {
 
         const result = yield* prompt.prompt({
           sessionID: session.id,
-          parts: [
-            {
-              type: "text",
-              text: "What is 2 + 2? Provide a simple answer.",
-            },
-          ],
+          parts: [{ type: "text", text: "What is 2 + 2? Provide a simple answer." }],
           format: {
             type: "json_schema",
             schema: {
@@ -72,29 +67,17 @@ describe("StructuredOutput Integration", () => {
 
         const result = yield* prompt.prompt({
           sessionID: session.id,
-          parts: [
-            {
-              type: "text",
-              text: "Tell me about Anthropic company in a structured format.",
-            },
-          ],
+          parts: [{ type: "text", text: "Tell me about Anthropic company in a structured format." }],
           format: {
             type: "json_schema",
             schema: {
               type: "object",
               properties: {
                 company: {
-                  type: "object",
-                  properties: {
-                    name: { type: "string" },
-                    founded: { type: "number" },
-                  },
+                  type: "object", properties: { name: { type: "string" }, founded: { type: "number" } },
                   required: ["name", "founded"],
                 },
-                products: {
-                  type: "array",
-                  items: { type: "string" },
-                },
+                products: { type: "array", items: { type: "string" } },
               },
               required: ["company"],
             },
@@ -135,16 +118,7 @@ describe("StructuredOutput Integration", () => {
         const session = yield* (yield* Session.Service).create({ title: "Text Output Test" })
 
         const result = yield* prompt.prompt({
-          sessionID: session.id,
-          parts: [
-            {
-              type: "text",
-              text: "Say hello.",
-            },
-          ],
-          format: {
-            type: "text",
-          },
+          sessionID: session.id, parts: [{ type: "text", text: "Say hello." }], format: { type: "text" },
         })
 
         // Verify no structured output (text mode) and no error
@@ -173,22 +147,10 @@ describe("StructuredOutput Integration", () => {
         const session = yield* sessions.create({ title: "OutputFormat Storage Test" })
 
         yield* prompt.prompt({
-          sessionID: session.id,
-          parts: [
-            {
-              type: "text",
-              text: "What is 1 + 1?",
-            },
-          ],
+          sessionID: session.id, parts: [{ type: "text", text: "What is 1 + 1?" }],
           format: {
             type: "json_schema",
-            schema: {
-              type: "object",
-              properties: {
-                result: { type: "number" },
-              },
-              required: ["result"],
-            },
+            schema: { type: "object", properties: { result: { type: "number" } }, required: ["result"] },
             retryCount: 3,
           },
         })
@@ -216,8 +178,7 @@ describe("StructuredOutput Integration", () => {
 
   test("unit test: StructuredOutputError is properly structured", () => {
     const error = new MessageV2.StructuredOutputError({
-      message: "Failed to produce valid structured output after 3 attempts",
-      retries: 3,
+      message: "Failed to produce valid structured output after 3 attempts", retries: 3,
     })
 
     expect(error.name).toBe("StructuredOutputError")

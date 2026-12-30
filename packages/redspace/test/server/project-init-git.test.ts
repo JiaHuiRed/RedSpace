@@ -60,16 +60,10 @@ describe("project.initGit endpoint", () => {
     const fs = yield* AppFileSystem.Service
     const events = yield* collectGlobalEvents()
 
-    const init = yield* request(tmp.directory, "/project/git/init", {
-      method: "POST",
-    })
+    const init = yield* request(tmp.directory, "/project/git/init", { method: "POST" })
     const body = yield* json(init)
     expect(init.status).toBe(200)
-    expect(body).toMatchObject({
-      id: expect.stringMatching(/^path-/),
-      vcs: "git",
-      worktree: tmp.directory,
-    })
+    expect(body).toMatchObject({ id: expect.stringMatching(/^path-/), vcs: "git", worktree: tmp.directory })
     // Reload behavior: bus emits exactly one server.instance.disposed for the directory.
     expect(disposedEvents(events.seen, tmp.directory)).toBe(1)
     expect(yield* fs.exists(path.join(tmp.directory, ".git", "redcode"))).toBe(false)
@@ -77,9 +71,7 @@ describe("project.initGit endpoint", () => {
     const current = yield* request(tmp.directory, "/project/current")
     expect(current.status).toBe(200)
     expect(yield* json(current)).toMatchObject({
-      id: expect.stringMatching(/^path-/),
-      vcs: "git",
-      worktree: tmp.directory,
+      id: expect.stringMatching(/^path-/), vcs: "git", worktree: tmp.directory,
     })
 
     const ctx = yield* InstanceStore.use.reload({ directory: tmp.directory })
@@ -93,21 +85,13 @@ describe("project.initGit endpoint", () => {
     const tmp = yield* TestInstance
     const events = yield* collectGlobalEvents()
 
-    const init = yield* request(tmp.directory, "/project/git/init", {
-      method: "POST",
-    })
+    const init = yield* request(tmp.directory, "/project/git/init", { method: "POST" })
     expect(init.status).toBe(200)
-    expect(yield* json(init)).toMatchObject({
-      vcs: "git",
-      worktree: tmp.directory,
-    })
+    expect(yield* json(init)).toMatchObject({ vcs: "git", worktree: tmp.directory })
     expect(disposedEvents(events.seen, tmp.directory)).toBe(0)
 
     const current = yield* request(tmp.directory, "/project/current")
     expect(current.status).toBe(200)
-    expect(yield* json(current)).toMatchObject({
-      vcs: "git",
-      worktree: tmp.directory,
-    })
+    expect(yield* json(current)).toMatchObject({ vcs: "git", worktree: tmp.directory })
   }, { git: true })
 })

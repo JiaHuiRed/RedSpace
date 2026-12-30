@@ -60,20 +60,13 @@ describe("LSP service lifecycle", () => {
         expect(yield* lsp.status()).toHaveLength(1)
         expect(yield* lsp.runtimeStats).toMatchObject({ connected: 1, starting: 0 })
       } else {
-        yield* awaitWithTimeout(
-          Effect.promise(() => started.promise),
-          `never reached ${phase}`,
-          "5 seconds",
-        )
+        yield* awaitWithTimeout(Effect.promise(() => started.promise), `never reached ${phase}`, "5 seconds")
         expect(yield* lsp.runtimeStats).toMatchObject({ connected: 0, starting: 1 })
       }
       yield* Effect.promise(() => disposeInstance(dir))
       expect(yield* lsp.runtimeStats).toEqual({ connected: 0, starting: 0, broken: 0 })
       release.resolve()
-      yield* awaitWithTimeout(
-        Effect.promise(() => child.exited),
-        `server survived disposal during ${phase}`,
-      )
+      yield* awaitWithTimeout(Effect.promise(() => child.exited), `server survived disposal during ${phase}`)
       yield* awaitWithTimeout(Fiber.join(requests), "requests stuck after disposal")
       expect(spawnSpy).toHaveBeenCalledTimes(1)
     }, { config: { lsp: true } }))
@@ -178,13 +171,7 @@ describe("LSP service lifecycle", () => {
             expect(yield* lsp.hasClients(path.join(dir, "test.ts"))).toBe(true)
           }),
         ),
-      {
-        config: {
-          lsp: {
-            eslint: { disabled: true },
-          },
-        },
-      },
+      { config: { lsp: { eslint: { disabled: true } } } },
     ),
   )
 })
@@ -193,8 +180,7 @@ describe("LSP.Diagnostic", () => {
   test("pretty() formats error diagnostic", () => {
     const result = LSP.Diagnostic.pretty({
       range: { start: { line: 9, character: 4 }, end: { line: 9, character: 10 } },
-      message: "Type 'string' is not assignable to type 'number'",
-      severity: 1,
+      message: "Type 'string' is not assignable to type 'number'", severity: 1,
     } as any)
     expect(result).toBe("ERROR [10:5] Type 'string' is not assignable to type 'number'")
   })
@@ -202,8 +188,7 @@ describe("LSP.Diagnostic", () => {
   test("pretty() formats warning diagnostic", () => {
     const result = LSP.Diagnostic.pretty({
       range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } },
-      message: "Unused variable",
-      severity: 2,
+      message: "Unused variable", severity: 2,
     } as any)
     expect(result).toBe("WARN [1:1] Unused variable")
   })

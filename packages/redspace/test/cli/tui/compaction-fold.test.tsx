@@ -13,45 +13,25 @@ const WIDTH = 72
 const SUMMARY_TEXT = "这是压缩摘要：前半程读了 sync 与 compaction 两条路径。"
 
 const compactionPart = (before: number, after?: number) => ({
-  id: "prt_compaction",
-  type: "compaction",
-  auto: true,
-  tokens_before: before,
+  id: "prt_compaction", type: "compaction", auto: true, tokens_before: before,
   ...(after === undefined ? {} : { tokens_after: after }),
 })
 
 const summaryMessage = {
-  id: "msg_summary",
-  role: "assistant",
-  sessionID: "ses_snapshot",
-  parentID: "msg_user_compaction",
-  mode: "compaction",
-  agent: "compaction",
-  providerID: "test",
-  modelID: "test-model",
+  id: "msg_summary", role: "assistant", sessionID: "ses_snapshot", parentID: "msg_user_compaction",
+  mode: "compaction", agent: "compaction", providerID: "test", modelID: "test-model",
   time: { created: 1_756_000_001_000, completed: 1_756_000_002_000 },
   tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
-  cost: 0,
-  path: { cwd: "/repo", root: "/repo" },
-  system: [],
+  cost: 0, path: { cwd: "/repo", root: "/repo" }, system: [],
 }
 
 const message = {
-  id: "msg_user_compaction",
-  role: "user",
-  sessionID: "ses_snapshot",
-  time: { created: 1_756_000_000_000 },
+  id: "msg_user_compaction", role: "user", sessionID: "ses_snapshot", time: { created: 1_756_000_000_000 },
 } as never
 
 const mainMessage = (id: string, created: number, context: number) => ({
-  id,
-  role: "assistant",
-  sessionID: "ses_snapshot",
-  parentID: "msg_user_compaction",
-  mode: "build",
-  agent: "build",
-  providerID: "test",
-  modelID: "test-model",
+  id, role: "assistant", sessionID: "ses_snapshot", parentID: "msg_user_compaction",
+  mode: "build", agent: "build", providerID: "test", modelID: "test-model",
   time: { created, completed: created + 1 },
   tokens: { context, input: context, output: 1, reasoning: 0, cache: { read: 0, write: 0, miss: context } },
 })
@@ -64,17 +44,9 @@ const syncWith = (
   parts: Record<string, unknown[]> = {},
 ) => ({
   data: {
-    config: { username: "你" },
-    session_status: {},
-    message: { ses_snapshot: messages },
-    part: {
-      msg_summary: [{ id: "prt_summary", type: "text", text: SUMMARY_TEXT, synthetic: false }],
-      ...parts,
-    },
-    session: [],
-    provider: [],
-    mcp: {},
-    lsp: {},
+    config: { username: "你" }, session_status: {}, message: { ses_snapshot: messages },
+    part: { msg_summary: [{ id: "prt_summary", type: "text", text: SUMMARY_TEXT, synthetic: false }], ...parts },
+    session: [], provider: [], mcp: {}, lsp: {},
     permission: {},
   },
   session,
@@ -90,9 +62,7 @@ const render = (
   parts: Record<string, unknown[]> = {},
 ) =>
   renderFrame(() => <UserMessage message={message} parts={[part] as never} onMouseUp={() => {}} index={0} />, {
-    width: WIDTH,
-    height: 12,
-    sync: syncWith(session, summary, messages, parts),
+    width: WIDTH, height: 12, sync: syncWith(session, summary, messages, parts),
   })
 
 const expand = async (
@@ -102,11 +72,7 @@ const expand = async (
 ) => {
   const app = await mountFrame(
     () => <UserMessage message={message} parts={[compactionPart(381_059)] as never} onMouseUp={() => {}} index={0} />,
-    {
-      width: WIDTH,
-      height: 20,
-      sync: syncWith(notCompacting, summary, messages, parts),
-    },
+    { width: WIDTH, height: 20, sync: syncWith(notCompacting, summary, messages, parts) },
   )
   const row = frameText(app).split("\n").findIndex((line) => line.includes("Compaction"))
   expect(row).toBeGreaterThanOrEqual(0)
@@ -218,16 +184,12 @@ describe("TUI 压缩 checkpoint 折叠行", () => {
   test("新 marker 运行不把旧的未完成 marker 标为进行中", async () => {
     const sync = syncWith(
       { get: () => ({ time: { compacting: 1 } }) },
-      {
-        ...summaryMessage,
-        time: { created: summaryMessage.time.created },
-      },
+      { ...summaryMessage, time: { created: summaryMessage.time.created } },
     )
     const frame = await renderFrame(
       () => <UserMessage message={message} parts={[compactionPart(12000)] as never} onMouseUp={() => {}} index={0} />,
       {
-        width: WIDTH,
-        height: 12,
+        width: WIDTH, height: 12,
         sync: {
           ...sync,
           data: {
@@ -236,9 +198,7 @@ describe("TUI 压缩 checkpoint 折叠行", () => {
               ses_snapshot: [
                 ...sync.data.message.ses_snapshot,
                 {
-                  id: "msg_new",
-                  role: "user",
-                  sessionID: "ses_snapshot",
+                  id: "msg_new", role: "user", sessionID: "ses_snapshot",
                   time: { created: summaryMessage.time.created + 1 },
                 },
               ],
@@ -256,8 +216,7 @@ describe("TUI 压缩 checkpoint 折叠行", () => {
     const app = await mountFrame(
       () => <UserMessage message={message} parts={[compactionPart(12000)] as never} onMouseUp={() => {}} index={0} />,
       {
-        width: WIDTH,
-        height: 15,
+        width: WIDTH, height: 15,
         sync: syncWith(notCompacting, {
           ...summaryMessage,
           error: { name: "UnknownError", data: { message: "未完成的摘要请求" } },
@@ -294,10 +253,7 @@ describe("TUI 压缩 checkpoint 折叠行", () => {
   test("取消的压缩不把后续主请求显示为压后实报", async () => {
     const before = mainMessage("msg_before", 1, 381_059)
     const after = mainMessage("msg_after", 3, 382_065)
-    const cancelledSummary = {
-      ...summaryMessage,
-      error: { name: "MessageAbortedError", data: { message: "摘要已取消" } },
-    }
+    const cancelledSummary = { ...summaryMessage, error: { name: "MessageAbortedError", data: { message: "摘要已取消" } } }
     const frame = await expand(cancelledSummary, [before, message, cancelledSummary, after])
     expect(frame).toContain("Compaction 已取消")
     expect(frame).toContain("未提交")
@@ -325,14 +281,10 @@ describe("TUI 压缩 checkpoint 折叠行", () => {
     const startedAt = Date.now()
     const [start, setStart] = createSignal<number | undefined>(startedAt)
     const app = await mountFrame(() => <CompactingIndicator sessionID="ses_snapshot" />, {
-      width: WIDTH,
-      height: 6,
+      width: WIDTH, height: 6,
       sync: syncWith(
         { get: () => ({ time: { compacting: start() } }) },
-        {
-          ...summaryMessage,
-          time: { created: startedAt },
-        },
+        { ...summaryMessage, time: { created: startedAt } },
       ),
     })
     expect(frameText(app)).toContain("压缩上下文")
@@ -376,8 +328,7 @@ describe("TUI 压缩 checkpoint 折叠行", () => {
         />
       ),
       {
-        width: WIDTH,
-        height: 12,
+        width: WIDTH, height: 12,
         sync: syncWith(notCompacting, summaryMessage, [beforeMessage, message, summaryMessage, afterMessage]),
       },
     )

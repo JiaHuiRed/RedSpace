@@ -12,9 +12,7 @@ import { testEffect } from "../lib/effect"
 
 const testStateLayer = Layer.effectDiscard(
   Effect.gen(function* () {
-    const original = {
-      REDCODE_SERVER_PASSWORD: Flag.REDCODE_SERVER_PASSWORD,
-    }
+    const original = { REDCODE_SERVER_PASSWORD: Flag.REDCODE_SERVER_PASSWORD }
     Flag.REDCODE_SERVER_PASSWORD = "secret"
     yield* Effect.promise(() => resetDatabase())
     yield* Effect.addFinalizer(() =>
@@ -46,8 +44,7 @@ describe("HttpApi CORS", () => {
   it.live("allows browser preflight requests without credentials", function* () {
     const response = yield* HttpClientRequest.options(InstancePaths.path).pipe(
       HttpClientRequest.setHeaders({
-        origin: "http://localhost:3000",
-        "access-control-request-method": "GET",
+        origin: "http://localhost:3000", "access-control-request-method": "GET",
         "access-control-request-headers": "authorization",
       }),
       HttpClient.execute,
@@ -67,9 +64,7 @@ describe("HttpApi CORS", () => {
     ).handler
     const response = yield* Effect.promise(() =>
       handler(
-        new Request(new URL("/global/config", "http://localhost"), {
-          headers: { origin: "https://app.redcode.dev" },
-        }),
+        new Request(new URL("/global/config", "http://localhost"), { headers: { origin: "https://app.redcode.dev" } }),
         HttpApiApp.context,
       ),
     )
@@ -88,8 +83,7 @@ describe("HttpApi CORS", () => {
       fetch(new URL(InstancePaths.path, listener.url), {
         method: "OPTIONS",
         headers: {
-          origin: "https://custom.example",
-          "access-control-request-method": "GET",
+          origin: "https://custom.example", "access-control-request-method": "GET",
           "access-control-request-headers": "authorization",
         },
       }),
@@ -103,8 +97,7 @@ describe("HttpApi CORS", () => {
       fetch(new URL(InstancePaths.path, listener.url), {
         method: "OPTIONS",
         headers: {
-          origin: "https://evil.example",
-          "access-control-request-method": "GET",
+          origin: "https://evil.example", "access-control-request-method": "GET",
           "access-control-request-headers": "authorization",
         },
       }),

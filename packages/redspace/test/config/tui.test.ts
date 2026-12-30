@@ -68,10 +68,7 @@ const withPlatform = <A, E, R>(platform: typeof process.platform, self: Effect.E
   Effect.acquireUseRelease(
     Effect.sync(() => {
       const original = Object.getOwnPropertyDescriptor(process, "platform")
-      Object.defineProperty(process, "platform", {
-        ...original,
-        value: platform,
-      })
+      Object.defineProperty(process, "platform", { ...original, value: platform })
       return original
     }),
     () => self,
@@ -138,40 +135,27 @@ tuiTest("resolves attention config defaults and overrides", function* () {
   const { fs, test } = yield* tuiFiles
 
   expect((yield* getTuiConfig(test.directory)).attention).toEqual({
-    enabled: false,
-    notifications: true,
-    sound: true,
-    volume: 0.4,
-    sound_pack: "redcode.default",
-    sounds: {},
-    bell: true,
+    enabled: false, notifications: true, sound: true, volume: 0.4,
+    sound_pack: "redcode.default", sounds: {}, bell: true,
   })
 
   yield* fs.writeJson(path.join(test.directory, "tui.json"), {
     attention: {
-      enabled: false,
-      notifications: false,
-      sound: false,
-      volume: 0.7,
+      enabled: false, notifications: false, sound: false, volume: 0.7,
       sound_pack: "acme.soft",
       sounds: {
         default: path.join(test.directory, "default.mp3"),
-        question: pathToFileURL(path.join(test.directory, "question.mp3")).href,
-        error: "./error.mp3",
+        question: pathToFileURL(path.join(test.directory, "question.mp3")).href, error: "./error.mp3",
         subagent_done: "./subagent-done.mp3",
       },
     },
   })
 
   expect((yield* getTuiConfig(test.directory)).attention).toEqual({
-    enabled: false,
-    notifications: false,
-    sound: false,
-    volume: 0.7,
+    enabled: false, notifications: false, sound: false, volume: 0.7,
     sound_pack: "acme.soft",
     sounds: {
-      default: path.join(test.directory, "default.mp3"),
-      question: path.join(test.directory, "question.mp3"),
+      default: path.join(test.directory, "default.mp3"), question: path.join(test.directory, "question.mp3"),
       error: path.join(test.directory, "error.mp3"),
       subagent_done: path.join(test.directory, "subagent-done.mp3"),
     },
@@ -182,19 +166,14 @@ tuiTest("resolves attention config defaults and overrides", function* () {
 tuiTest("migrates tui-specific keys from redcode.json when tui.json does not exist", function* () {
   const { fs, test } = yield* tuiFiles
   const source = path.join(test.directory, "redcode.json")
-  yield* fs.writeJson(source, {
-    theme: "migrated-theme",
-    tui: { scroll_speed: 5 },
-    keybinds: { app_exit: "ctrl+q" },
-  })
+  yield* fs.writeJson(source, { theme: "migrated-theme", tui: { scroll_speed: 5 }, keybinds: { app_exit: "ctrl+q" } })
 
   const config = yield* getTuiConfig(test.directory)
   expect(config.theme).toBe("migrated-theme")
   expect(config.scroll_speed).toBe(5)
   expect(config.keybinds.get("app.exit")?.[0]?.key).toBe("ctrl+q")
   expect(JSON.parse(yield* fs.readFileString(path.join(test.directory, "tui.json")))).toMatchObject({
-    theme: "migrated-theme",
-    scroll_speed: 5,
+    theme: "migrated-theme", scroll_speed: 5,
   })
   const server = JSON.parse(yield* fs.readFileString(source))
   expect(server.theme).toBeUndefined()
@@ -208,8 +187,7 @@ tuiTest("migrates project legacy tui keys even when global tui.json already exis
   const { fs, test } = yield* tuiFiles
   yield* fs.writeJson(path.join(Global.Path.config, "tui.json"), { theme: "global" })
   yield* fs.writeJson(path.join(test.directory, "redcode.json"), {
-    theme: "project-migrated",
-    tui: { scroll_speed: 2 },
+    theme: "project-migrated", tui: { scroll_speed: 2 },
   })
 
   const config = yield* getTuiConfig(test.directory)
@@ -225,8 +203,7 @@ tuiTest("migrates project legacy tui keys even when global tui.json already exis
 tuiTest("drops unknown legacy tui keys during migration", function* () {
   const { fs, test } = yield* tuiFiles
   yield* fs.writeJson(path.join(test.directory, "redcode.json"), {
-    theme: "migrated-theme",
-    tui: { scroll_speed: 2, foo: 1 },
+    theme: "migrated-theme", tui: { scroll_speed: 2, foo: 1 },
   })
 
   const config = yield* getTuiConfig(test.directory)
@@ -328,8 +305,7 @@ tuiTest("migrates legacy tui keys across multiple redcode.json levels", function
 tuiTest("flattens nested tui key inside tui.json", function* () {
   const { fs, test } = yield* tuiFiles
   yield* fs.writeJson(path.join(test.directory, "tui.json"), {
-    theme: "outer",
-    tui: { scroll_speed: 3, diff_style: "stacked" },
+    theme: "outer", tui: { scroll_speed: 3, diff_style: "stacked" },
   })
 
   const config = yield* getTuiConfig(test.directory)
@@ -341,8 +317,7 @@ tuiTest("flattens nested tui key inside tui.json", function* () {
 tuiTest("top-level keys in tui.json take precedence over nested tui key", function* () {
   const { fs, test } = yield* tuiFiles
   yield* fs.writeJson(path.join(test.directory, "tui.json"), {
-    diff_style: "auto",
-    tui: { diff_style: "stacked", scroll_speed: 2 },
+    diff_style: "auto", tui: { diff_style: "stacked", scroll_speed: 2 },
   })
 
   const config = yield* getTuiConfig(test.directory)
@@ -380,10 +355,7 @@ tuiTest("merges keybind overrides across precedence layers", function* () {
 tuiTest("ignores unknown keybind names without dropping valid overrides from the same file", function* () {
   const { fs, test } = yield* tuiFiles
   yield* fs.writeJson(path.join(Global.Path.config, "tui.json"), {
-    keybinds: {
-      session_delete: "ctrl+d",
-      not_a_real_keybind: "ctrl+q",
-    },
+    keybinds: { session_delete: "ctrl+d", not_a_real_keybind: "ctrl+q" },
   })
 
   const config = yield* getTuiConfig(test.directory)
@@ -395,15 +367,9 @@ tuiTest("resolves keybind lookup from canonical keybinds", function* () {
   const { fs, test } = yield* tuiFiles
   yield* fs.writeJson(path.join(test.directory, "tui.json"), {
     keybinds: {
-      leader: { key: { name: "g", ctrl: true } },
-      command_list: "alt+p",
-      which_key_toggle: "alt+k",
-      editor_open: "ctrl+e",
-      "prompt.autocomplete.next": "ctrl+j",
-      "dialog.prompt.submit": "ctrl+s",
-      "dialog.mcp.toggle": "ctrl+t",
-      model_favorite_toggle: "ctrl+f",
-      "dialog.plugins.install": "shift+i",
+      leader: { key: { name: "g", ctrl: true } }, command_list: "alt+p", which_key_toggle: "alt+k",
+      editor_open: "ctrl+e", "prompt.autocomplete.next": "ctrl+j", "dialog.prompt.submit": "ctrl+s",
+      "dialog.mcp.toggle": "ctrl+t", model_favorite_toggle: "ctrl+f", "dialog.plugins.install": "shift+i",
     },
     leader_timeout: 1234,
   })
@@ -436,8 +402,7 @@ tuiTest("keybinds accept OpenTUI binding specs", function* () {
   yield* fs.writeJson(path.join(test.directory, "tui.json"), {
     keybinds: {
       command_list: [{ key: "alt+p", preventDefault: false }],
-      editor_open: { key: { name: "e", ctrl: true }, group: "Explicit" },
-      "prompt.autocomplete.next": false,
+      editor_open: { key: { name: "e", ctrl: true }, group: "Explicit" }, "prompt.autocomplete.next": false,
       plugin_manager: "ctrl+shift+p",
     },
   })
@@ -447,9 +412,7 @@ tuiTest("keybinds accept OpenTUI binding specs", function* () {
     { key: "alt+p", cmd: "command.palette.show", preventDefault: false, desc: "List available commands" },
   ])
   expect(config.keybinds.get("prompt.editor")?.[0]).toMatchObject({
-    key: { name: "e", ctrl: true },
-    cmd: "prompt.editor",
-    group: "Explicit",
+    key: { name: "e", ctrl: true }, cmd: "prompt.editor", group: "Explicit",
   })
   expect(config.keybinds.get("prompt.autocomplete.next")).toEqual([])
   expect(config.keybinds.get("plugins.list")?.[0]?.key).toBe("ctrl+shift+p")
@@ -510,11 +473,7 @@ it.instance("ignores explicit keybind terminal suspend binding on Windows", () =
       "win32",
       Effect.gen(function* () {
         const { fs, test } = yield* tuiFiles
-        yield* fs.writeJson(path.join(test.directory, "tui.json"), {
-          keybinds: {
-            terminal_suspend: "alt+z",
-          },
-        })
+        yield* fs.writeJson(path.join(test.directory, "tui.json"), { keybinds: { terminal_suspend: "alt+z" } })
 
         expect((yield* getTuiConfig(test.directory)).keybinds.get("terminal.suspend")).toEqual([])
       }),
@@ -528,11 +487,7 @@ it.instance("keeps explicit configured keybind input undo on Windows", () =>
       "win32",
       Effect.gen(function* () {
         const { fs, test } = yield* tuiFiles
-        yield* fs.writeJson(path.join(test.directory, "tui.json"), {
-          keybinds: {
-            input_undo: "ctrl+y",
-          },
-        })
+        yield* fs.writeJson(path.join(test.directory, "tui.json"), { keybinds: { input_undo: "ctrl+y" } })
 
         const config = yield* getTuiConfig(test.directory)
         expect(config.keybinds.get("input.undo")?.[0]?.key).toBe("ctrl+y")
@@ -582,8 +537,7 @@ it.instance("applies env and file substitutions in tui.json", () =>
         const { fs, test } = yield* tuiFiles
         yield* fs.writeFileString(path.join(test.directory, "keybind.txt"), "ctrl+q")
         yield* fs.writeJson(path.join(test.directory, "tui.json"), {
-          theme: "{env:TUI_THEME_TEST}",
-          keybinds: { app_exit: "{file:keybind.txt}" },
+          theme: "{env:TUI_THEME_TEST}", keybinds: { app_exit: "{file:keybind.txt}" },
         })
 
         const config = yield* getTuiConfig(test.directory)
@@ -628,8 +582,7 @@ tuiTest("supports tuple plugin specs with options in tui.json", function* () {
   expect(config.plugin).toEqual([["acme-plugin@1.2.3", { enabled: true, label: "demo" }]])
   expect(config.plugin_origins).toEqual([
     {
-      spec: ["acme-plugin@1.2.3", { enabled: true, label: "demo" }],
-      scope: "local",
+      spec: ["acme-plugin@1.2.3", { enabled: true, label: "demo" }], scope: "local",
       source: path.join(test.directory, "tui.json"),
     },
   ])
@@ -641,10 +594,7 @@ tuiTest("deduplicates tuple plugin specs by name with higher precedence winning"
     plugin: [["acme-plugin@1.0.0", { source: "global" }]],
   })
   yield* fs.writeJson(path.join(test.directory, "tui.json"), {
-    plugin: [
-      ["acme-plugin@2.0.0", { source: "project" }],
-      ["second-plugin@3.0.0", { source: "project" }],
-    ],
+    plugin: [["acme-plugin@2.0.0", { source: "project" }], ["second-plugin@3.0.0", { source: "project" }]],
   })
 
   const config = yield* getTuiConfig(test.directory)
@@ -654,13 +604,11 @@ tuiTest("deduplicates tuple plugin specs by name with higher precedence winning"
   ])
   expect(config.plugin_origins).toEqual([
     {
-      spec: ["acme-plugin@2.0.0", { source: "project" }],
-      scope: "local",
+      spec: ["acme-plugin@2.0.0", { source: "project" }], scope: "local",
       source: path.join(test.directory, "tui.json"),
     },
     {
-      spec: ["second-plugin@3.0.0", { source: "project" }],
-      scope: "local",
+      spec: ["second-plugin@3.0.0", { source: "project" }], scope: "local",
       source: path.join(test.directory, "tui.json"),
     },
   ])
@@ -674,38 +622,22 @@ tuiTest("tracks global and local plugin metadata in merged tui config", function
   const config = yield* getTuiConfig(test.directory)
   expect(config.plugin).toEqual(["global-plugin@1.0.0", "local-plugin@2.0.0"])
   expect(config.plugin_origins).toEqual([
-    {
-      spec: "global-plugin@1.0.0",
-      scope: "global",
-      source: path.join(Global.Path.config, "tui.json"),
-    },
-    {
-      spec: "local-plugin@2.0.0",
-      scope: "local",
-      source: path.join(test.directory, "tui.json"),
-    },
+    { spec: "global-plugin@1.0.0", scope: "global", source: path.join(Global.Path.config, "tui.json") },
+    { spec: "local-plugin@2.0.0", scope: "local", source: path.join(test.directory, "tui.json") },
   ])
 })
 
 tuiTest("merges plugin_enabled flags across config layers", function* () {
   const { fs, test } = yield* tuiFiles
   yield* fs.writeJson(path.join(Global.Path.config, "tui.json"), {
-    plugin_enabled: {
-      "internal:sidebar-context": false,
-      "demo.plugin": true,
-    },
+    plugin_enabled: { "internal:sidebar-context": false, "demo.plugin": true },
   })
   yield* fs.writeJson(path.join(test.directory, "tui.json"), {
-    plugin_enabled: {
-      "demo.plugin": false,
-      "local.plugin": true,
-    },
+    plugin_enabled: { "demo.plugin": false, "local.plugin": true },
   })
 
   expect((yield* getTuiConfig(test.directory)).plugin_enabled).toEqual({
-    "internal:sidebar-context": false,
-    "demo.plugin": false,
-    "local.plugin": true,
+    "internal:sidebar-context": false, "demo.plugin": false, "local.plugin": true,
   })
 })
 

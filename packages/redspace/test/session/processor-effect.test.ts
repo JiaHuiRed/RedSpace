@@ -199,18 +199,12 @@ for (const scenario of [
             const past = yield* assistant(chat.id, previous.id, path.resolve(dir))
             const reminder = i === 2 ? reminderFor("lookup", JSON.stringify({ query: "weather" }), 3) : null
             yield* session.updatePart({
-              id: PartID.ascending(),
-              messageID: past.id,
-              sessionID: chat.id,
-              type: "tool",
-              tool: "lookup",
-              callID: `past_${i}`,
+              id: PartID.ascending(), messageID: past.id, sessionID: chat.id, type: "tool",
+              tool: "lookup", callID: `past_${i}`,
               state: {
-                status: "completed",
-                input: { query: "weather" },
+                status: "completed", input: { query: "weather" },
                 output: `${scenario.sameOutput ? "same" : `result:${i}`}${reminder ? `\n\n${reminder}` : ""}`,
-                title: "lookup",
-                metadata: reminder ? { repeatReminder: reminder } : {},
+                title: "lookup", metadata: reminder ? { repeatReminder: reminder } : {},
                 time: { start: Date.now(), end: Date.now() },
               },
             })
@@ -221,16 +215,11 @@ for (const scenario of [
           const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model: mdl })
           yield* llm.tool("lookup", { query: "weather" })
           yield* handle.process({
-            user: parent,
-            sessionID: chat.id,
-            model: mdl,
-            agent: agent(),
-            system: [],
-            messages: [{ role: "user", content: "look up weather" }],
+            user: parent, sessionID: chat.id, model: mdl, agent: agent(),
+            system: [], messages: [{ role: "user", content: "look up weather" }],
             tools: {
               lookup: tool({
-                description: "Look up information",
-                inputSchema: z.object({ query: z.string() }),
+                description: "Look up information", inputSchema: z.object({ query: z.string() }),
                 execute: async () => ({ title: "lookup", output: "same", metadata: {} }),
               }),
             },
@@ -354,12 +343,7 @@ const readSteps = Effect.fn("test.readSteps")(function* () {
   return { step, session }
 })
 
-withToolEvents(
-  readCall("a", "A.md"),
-  readCall("b", "A.md"),
-  readResult("a", "A.md"),
-  readResult("b", "A.md"),
-).instance(
+withToolEvents(readCall("a", "A.md"), readCall("b", "A.md"), readResult("a", "A.md"), readResult("b", "A.md")).instance(
   "same-batch duplicates emit one notice, and the third batch keeps only the consecutive notice",
   Effect.gen(function* () {
     const { step } = yield* readSteps()
@@ -436,9 +420,7 @@ withToolEvents(
     const outcome = yield* handle.process(request)
     expect(calls()).toHaveLength(1)
     expect(calls()[0]?.state).toMatchObject({
-      status: "error",
-      input: { filePath: "A.md" },
-      metadata: { interrupted: true },
+      status: "error", input: { filePath: "A.md" }, metadata: { interrupted: true },
     })
     expect(outcome).toBe("stop")
     expect(handle.message.error?.data).toMatchObject({ message: expect.stringContaining("Duplicate tool call ID") })
@@ -486,12 +468,8 @@ withToolEvents(
       const input = { filePath: "A.md" }
       const time = { start: 1, end: 2 }
       yield* session.updatePart({
-        id: PartID.ascending(),
-        messageID: msg.id,
-        sessionID: msg.sessionID,
-        type: "tool",
-        callID: "a",
-        tool: "read",
+        id: PartID.ascending(), messageID: msg.id, sessionID: msg.sessionID, type: "tool",
+        callID: "a", tool: "read",
         state:
           status === "completed"
             ? { status, input, time, output: "original", metadata: {}, title: "read" }
@@ -521,19 +499,11 @@ it.live("session.processor doom_loop deny fails the tool call instead of the ste
   for (let i = 0; i < 3; i++) {
     const past = yield* assistant(chat.id, previous.id, path.resolve(dir))
     yield* session.updatePart({
-      id: PartID.ascending(),
-      messageID: past.id,
-      sessionID: chat.id,
-      type: "tool",
-      tool: "lookup",
-      callID: `past_${i}`,
+      id: PartID.ascending(), messageID: past.id, sessionID: chat.id, type: "tool",
+      tool: "lookup", callID: `past_${i}`,
       state: {
-        status: "completed",
-        input: { query: "weather" },
-        output: "same",
-        title: "lookup",
-        metadata: {},
-        time: { start: Date.now(), end: Date.now() },
+        status: "completed", input: { query: "weather" }, output: "same", title: "lookup",
+        metadata: {}, time: { start: Date.now(), end: Date.now() },
       },
     })
   }
@@ -542,16 +512,11 @@ it.live("session.processor doom_loop deny fails the tool call instead of the ste
   const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model: mdl })
   yield* llm.tool("lookup", { query: "weather" })
   const outcome = yield* handle.process({
-    user: previous,
-    sessionID: chat.id,
-    model: mdl,
-    agent: agent(),
-    system: [],
-    messages: [{ role: "user", content: "look up weather" }],
+    user: previous, sessionID: chat.id, model: mdl, agent: agent(),
+    system: [], messages: [{ role: "user", content: "look up weather" }],
     tools: {
       lookup: tool({
-        description: "Look up information",
-        inputSchema: z.object({ query: z.string() }),
+        description: "Look up information", inputSchema: z.object({ query: z.string() }),
         execute: async () => ({ title: "lookup", output: "same", metadata: {} }),
       }),
     },
@@ -628,8 +593,7 @@ it.live("flight history follows dispatch order when the second response arrives 
         const second = yield* assistant(chat.id, input.user.id, dir)
         const other = yield* processors.create({ assistantMessage: second, sessionID: chat.id, model: input.model })
         yield* llm.push(raw({
-          head: [],
-          wait: gate.promise,
+          head: [], wait: gate.promise,
           tail: [
             { choices: [{ index: 0, delta: { role: "assistant", content: "late" } }] },
             { choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 31, completion_tokens: 1 } },
@@ -751,8 +715,7 @@ it.live("session.processor streams pending tool args as throttled raw deltas", (
             head: [
               { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: { role: "assistant" } }] },
               {
-                id: "chatcmpl-test",
-                object: "chat.completion.chunk",
+                id: "chatcmpl-test", object: "chat.completion.chunk",
                 choices: [
                   {
                     delta: {
@@ -764,20 +727,17 @@ it.live("session.processor streams pending tool args as throttled raw deltas", (
                 ],
               },
               {
-                id: "chatcmpl-test",
-                object: "chat.completion.chunk",
+                id: "chatcmpl-test", object: "chat.completion.chunk",
                 choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: args.slice(0, half) } }] } }],
               },
             ],
             tail: [
               {
-                id: "chatcmpl-test",
-                object: "chat.completion.chunk",
+                id: "chatcmpl-test", object: "chat.completion.chunk",
                 choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: args.slice(half) } }] } }],
               },
               {
-                id: "chatcmpl-test",
-                object: "chat.completion.chunk",
+                id: "chatcmpl-test", object: "chat.completion.chunk",
                 choices: [{ delta: {}, finish_reason: "tool_calls" }],
               },
             ],
@@ -818,24 +778,12 @@ it.live("session.processor effect tests preserve text start time", () =>
         yield* llm.push(
           raw({
             head: [
-              {
-                id: "chatcmpl-test",
-                object: "chat.completion.chunk",
-                choices: [{ delta: { role: "assistant" } }],
-              },
-              {
-                id: "chatcmpl-test",
-                object: "chat.completion.chunk",
-                choices: [{ delta: { content: "hello" } }],
-              },
+              { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: { role: "assistant" } }] },
+              { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: { content: "hello" } }] },
             ],
             wait: gate.promise,
             tail: [
-              {
-                id: "chatcmpl-test",
-                object: "chat.completion.chunk",
-                choices: [{ delta: {}, finish_reason: "stop" }],
-              },
+              { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: {}, finish_reason: "stop" }] },
             ],
           }),
         )
@@ -1090,16 +1038,14 @@ it.live("session.processor stops a reasoning-channel n-gram repetition without c
             head: [
               { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: { role: "assistant" } }] },
               {
-                id: "chatcmpl-test",
-                object: "chat.completion.chunk",
+                id: "chatcmpl-test", object: "chat.completion.chunk",
                 choices: [{ delta: { reasoning_content: repeated } }],
               },
             ],
             wait: gate.promise,
             tail: [
               {
-                id: "chatcmpl-test",
-                object: "chat.completion.chunk",
+                id: "chatcmpl-test", object: "chat.completion.chunk",
                 choices: [{ delta: { reasoning_content: afterTrip } }],
               },
               { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: {}, finish_reason: "stop" }] },
@@ -1191,9 +1137,7 @@ it.live("session.processor effect tests discard an echoed summary body across ch
           head: [
             { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: { role: "assistant" } }] },
             ...body.map((content) => ({
-              id: "chatcmpl-test",
-              object: "chat.completion.chunk",
-              choices: [{ delta: { content } }],
+              id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: { content } }],
             })),
             { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: {}, finish_reason: "stop" }] },
           ],
@@ -1209,9 +1153,7 @@ it.live("session.processor effect tests discard an echoed summary body across ch
           head: [
             { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: { role: "assistant" } }] },
             ...["正文。[block:test-block; ", "sources: msg_first .. msg_last]", "\n仅限内部的摘要"].map((content) => ({
-              id: "chatcmpl-test",
-              object: "chat.completion.chunk",
-              choices: [{ delta: { content } }],
+              id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: { content } }],
             })),
             { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: {}, finish_reason: "stop" }] },
           ],
@@ -1268,9 +1210,7 @@ it.live("session.processor preserves quoted summary markers and subsequent text 
           head: [
             { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: { role: "assistant" } }] },
             ...chunks.map((content) => ({
-              id: "chatcmpl-test",
-              object: "chat.completion.chunk",
-              choices: [{ delta: { content } }],
+              id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: { content } }],
             })),
             { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: {}, finish_reason: "stop" }] },
           ],
@@ -1407,8 +1347,7 @@ it.live("session.processor releases an incomplete summary prefix on interrupted 
             { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: { role: "assistant" } }] },
             { id: "chatcmpl-test", object: "chat.completion.chunk", choices: [{ delta: { content: "普通正文 [blo" } }] },
           ],
-          wait: gate.promise,
-          tail: [],
+          wait: gate.promise, tail: [],
         }))
         const { msg, handle, input } = yield* processorTurn(dir, "test")
         const run = yield* handle.process(input).pipe(Effect.forkChild)
@@ -1433,17 +1372,11 @@ it.live("session.prompt removes native message references on echo recovery for t
         const chat = yield* sessions.create({ title: "Reference echo recovery" })
         const input = { sessionID: chat.id, agent: "build", model: ref }
         yield* llm.text("保留这条历史原文。")
-        const previous = yield* prompt.prompt({
-          ...input,
-          parts: [{ type: "text", text: "上一轮任务" }],
-        })
+        const previous = yield* prompt.prompt({ ...input, parts: [{ type: "text", text: "上一轮任务" }] })
         yield* llm.push(reply().text("[历史引用：msg_example]".repeat(3)).stop())
         yield* llm.tool("context_read", { ref: previous.info.id })
         yield* llm.text("任务继续完成。")
-        const result = yield* prompt.prompt({
-          ...input,
-          parts: [{ type: "text", text: "当前任务" }],
-        })
+        const result = yield* prompt.prompt({ ...input, parts: [{ type: "text", text: "当前任务" }] })
         expect(result.parts.some((part) => part.type === "text" && part.text === "任务继续完成。")).toBe(true)
         const history = yield* sessions.messages({ sessionID: chat.id })
         const read = history.flatMap((message) => message.parts).find((part) => part.type === "tool" && part.tool === "context_read")
@@ -1487,10 +1420,7 @@ it.live("session.processor summary echo recovery retries the empty turn once and
         yield* llm.text("我接着做，先给出规划。")
 
         const result = yield* prompt.prompt({
-          sessionID: chat.id,
-          model: ref,
-          agent: "build",
-          parts: [{ type: "text", text: "继续规划当前任务" }],
+          sessionID: chat.id, model: ref, agent: "build", parts: [{ type: "text", text: "继续规划当前任务" }],
         })
         expect(result.parts.filter((part) => part.type === "text").map((part) => part.text).join("")).toBe("我接着做，先给出规划。")
         expect(yield* llm.calls).toBe(2)
@@ -1516,9 +1446,7 @@ it.live("DeepSeek resends a leaked DSML read through the native tool channel", (
         yield* llm.text("read complete")
 
         const result = yield* prompt.prompt({
-          sessionID: chat.id,
-          model: { ...ref, modelID: ModelID.make("deepseek-v4.1-flash") },
-          agent: "build",
+          sessionID: chat.id, model: { ...ref, modelID: ModelID.make("deepseek-v4.1-flash") }, agent: "build",
           parts: [{ type: "text", text: "Read the first two lines of redcode.json" }],
         })
         const requests = yield* llm.inputs
@@ -1556,20 +1484,11 @@ it.live("session.processor effect tests stop after token overflow requests compa
         const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
         const base = yield* provider.getModel(ref.providerID, ref.modelID)
         const mdl = { ...base, limit: { context: 20, output: 10 } }
-        const handle = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: chat.id,
-          model: mdl,
-        })
+        const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model: mdl })
 
         const value = yield* handle.process({
-          user: parent,
-          sessionID: chat.id,
-          model: mdl,
-          agent: agent(),
-          system: [],
-          messages: [{ role: "user", content: "compact" }],
-          tools: {},
+          user: parent, sessionID: chat.id, model: mdl, agent: agent(),
+          system: [], messages: [{ role: "user", content: "compact" }], tools: {},
         })
 
         const parts = MessageV2.parts(msg.id)
@@ -1725,12 +1644,8 @@ for (const [scenario, stepModel] of [
           const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
           let executions = 0
           const result = yield* handle.process({
-            user: parent,
-            sessionID: chat.id,
-            model,
-            agent: agent(),
-            system: [],
-            messages: [{ role: "user", content: "check" }],
+            user: parent, sessionID: chat.id, model, agent: agent(),
+            system: [], messages: [{ role: "user", content: "check" }],
             tools: {
               write: tool({
                 inputSchema: z.object({ value: z.string() }),
@@ -1752,10 +1667,7 @@ for (const [scenario, stepModel] of [
             if (!Array.isArray(firstMessages) || !Array.isArray(retryMessages))
               throw new Error("Expected message arrays in both requests")
             expect(retryMessages.slice(0, -1)).toEqual(firstMessages)
-            expect(retryMessages.at(-1)).toMatchObject({
-              role: "system",
-              content: expect.stringContaining(hint),
-            })
+            expect(retryMessages.at(-1)).toMatchObject({ role: "system", content: expect.stringContaining(hint) })
           } else {
             expect(JSON.stringify(requests)).not.toContain(hint)
           }
@@ -1822,20 +1734,11 @@ it.live("session.processor effect tests publish retry status updates", () =>
           if (evt.properties.sessionID !== chat.id) return
           if (evt.properties.status.type === "retry") states.push(evt.properties.status.attempt)
         })
-        const handle = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: chat.id,
-          model: mdl,
-        })
+        const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model: mdl })
 
         const value = yield* handle.process({
-          user: parent,
-          sessionID: chat.id,
-          model: mdl,
-          agent: agent(),
-          system: [],
-          messages: [{ role: "user", content: "retry" }],
-          tools: {},
+          user: parent, sessionID: chat.id, model: mdl, agent: agent(),
+          system: [], messages: [{ role: "user", content: "retry" }], tools: {},
         }).pipe(skipFirstRetryDelay)
 
         off()
@@ -1884,12 +1787,9 @@ it.live("session.processor effect tests complete AI SDK tool calls when native f
           ...input,
           tools: {
             lookup: tool({
-              description: "Look up information",
-              inputSchema: z.object({ query: z.string() }),
+              description: "Look up information", inputSchema: z.object({ query: z.string() }),
               execute: async (input) => ({
-                title: "Weather lookup",
-                output: `result:${input.query}`,
-                metadata: { source: "test" },
+                title: "Weather lookup", output: `result:${input.query}`, metadata: { source: "test" },
               }),
             }),
           },
@@ -1927,16 +1827,10 @@ it.live("session.processor effect tests mark pending tools as aborted on cleanup
         const parent = yield* user(chat.id, "tool abort")
         const prior = yield* assistant(chat.id, parent.id, path.resolve(dir))
         yield* session.updatePart({
-          id: PartID.ascending(),
-          messageID: prior.id,
-          sessionID: chat.id,
-          type: "tool",
-          callID: "prior-interrupt",
-          tool: "bash",
+          id: PartID.ascending(), messageID: prior.id, sessionID: chat.id, type: "tool",
+          callID: "prior-interrupt", tool: "bash",
           state: {
-            status: "error",
-            input: {},
-            error: "Tool execution aborted",
+            status: "error", input: {}, error: "Tool execution aborted",
             metadata: {
               interrupted: true,
               failureGuard: { coreSignature: ToolFailureGuard.coreSignature("*", "Tool execution aborted"), count: 4 },
@@ -1945,16 +1839,10 @@ it.live("session.processor effect tests mark pending tools as aborted on cleanup
           },
         })
         yield* session.updatePart({
-          id: PartID.ascending(),
-          messageID: prior.id,
-          sessionID: chat.id,
-          type: "tool",
-          callID: "parallel-interrupt",
-          tool: "read",
+          id: PartID.ascending(), messageID: prior.id, sessionID: chat.id, type: "tool",
+          callID: "parallel-interrupt", tool: "read",
           state: {
-            status: "error",
-            input: {},
-            error: "Tool execution aborted",
+            status: "error", input: {}, error: "Tool execution aborted",
             metadata: {
               interrupted: true,
               failureGuard: { coreSignature: ToolFailureGuard.coreSignature("*", "Tool execution aborted"), count: 4 },
@@ -1964,44 +1852,25 @@ it.live("session.processor effect tests mark pending tools as aborted on cleanup
         })
         const success = yield* assistant(chat.id, parent.id, path.resolve(dir))
         expect(ToolFailureGuard.interruptCount({
-          sessionID: chat.id,
-          parentID: parent.id,
-          messageID: success.id,
+          sessionID: chat.id, parentID: parent.id, messageID: success.id,
           coreSignature: ToolFailureGuard.coreSignature("*", "Tool execution aborted"),
         })).toBe(4)
         yield* session.updatePart({
-          id: PartID.ascending(),
-          messageID: success.id,
-          sessionID: chat.id,
-          type: "tool",
-          callID: "success",
-          tool: "read",
+          id: PartID.ascending(), messageID: success.id, sessionID: chat.id, type: "tool",
+          callID: "success", tool: "read",
           state: {
-            status: "completed",
-            input: {},
-            output: "ok",
-            title: "ok",
-            metadata: {},
-            time: { start: Date.now(), end: Date.now() },
+            status: "completed", input: {}, output: "ok", title: "ok",
+            metadata: {}, time: { start: Date.now(), end: Date.now() },
           },
         })
         const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
         const mdl = yield* provider.getModel(ref.providerID, ref.modelID)
-        const handle = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: chat.id,
-          model: mdl,
-        })
+        const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model: mdl })
 
         const run = yield* handle
           .process({
-            user: parent,
-            sessionID: chat.id,
-            model: mdl,
-            agent: agent(),
-            system: [],
-            messages: [{ role: "user", content: "tool abort" }],
-            tools: {},
+            user: parent, sessionID: chat.id, model: mdl, agent: agent(),
+            system: [], messages: [{ role: "user", content: "tool abort" }], tools: {},
           })
           .pipe(Effect.forkChild)
 
@@ -2056,21 +1925,12 @@ it.live("session.processor effect tests record aborted errors and idle state", (
           errs.push(evt.properties.error.name)
           seen.resolve()
         })
-        const handle = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: chat.id,
-          model: mdl,
-        })
+        const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model: mdl })
 
         const run = yield* handle
           .process({
-            user: parent,
-            sessionID: chat.id,
-            model: mdl,
-            agent: agent(),
-            system: [],
-            messages: [{ role: "user", content: "abort" }],
-            tools: {},
+            user: parent, sessionID: chat.id, model: mdl, agent: agent(),
+            system: [], messages: [{ role: "user", content: "abort" }], tools: {},
           })
           .pipe(Effect.forkChild)
 

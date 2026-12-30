@@ -21,10 +21,7 @@ describe("Git", () => {
   it.effect("interrupted Git output is diagnostic only, never a check-ignore exit 1", function* () {
     for (const failure of [
       new AppProcess.AppProcessError({
-        command: "git",
-        signal: "SIGTERM",
-        stdout: Buffer.from("partial\0"),
-        stdoutTruncated: true,
+        command: "git", signal: "SIGTERM", stdout: Buffer.from("partial\0"), stdoutTruncated: true,
         stderr: "stopping",
       }),
       new AppProcess.AppProcessError({ command: "git", timedOut: true }),
@@ -85,14 +82,7 @@ describe("Git", () => {
     yield* Effect.promise(() => fs.writeFile(path.join(tmp.path, weird), "hello\n", "utf-8"))
     const git = yield* Git.Service
     const status = yield* git.status(tmp.path)
-    expect(status).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          file: weird,
-          status: "added",
-        }),
-      ]),
-    )
+    expect(status).toEqual(expect.arrayContaining([expect.objectContaining({ file: weird, status: "added" })]))
   })
 
   it.live("diff(), stats(), and mergeBase() parse tracked changes", function* () {
@@ -112,22 +102,9 @@ describe("Git", () => {
     ])
 
     expect(base).toBeTruthy()
-    expect(diff).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          file: weird,
-          status: "modified",
-        }),
-      ]),
-    )
+    expect(diff).toEqual(expect.arrayContaining([expect.objectContaining({ file: weird, status: "modified" })]))
     expect(stats).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          file: weird,
-          additions: 1,
-          deletions: 1,
-        }),
-      ]),
+      expect.arrayContaining([expect.objectContaining({ file: weird, additions: 1, deletions: 1 })]),
     )
   })
 

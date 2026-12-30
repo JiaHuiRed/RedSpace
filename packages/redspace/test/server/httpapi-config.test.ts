@@ -41,10 +41,7 @@ describe("config HttpApi", () => {
       Promise.resolve(
         app().request("/config", {
           method: "PATCH",
-          headers: {
-            "content-type": "application/json",
-            "x-redcode-directory": tmp.path,
-          },
+          headers: { "content-type": "application/json", "x-redcode-directory": tmp.path },
           body: JSON.stringify({ username: "patched-user", formatter: false, lsp: false }),
         }),
       ),
@@ -52,56 +49,26 @@ describe("config HttpApi", () => {
 
     expect(response.status).toBe(200)
     expect(yield* Effect.promise(() => response.json())).toMatchObject({
-      username: "patched-user",
-      formatter: false,
-      lsp: false,
+      username: "patched-user", formatter: false, lsp: false,
     })
     yield* Fiber.join(disposed)
     expect(yield* Effect.promise(() => Bun.file(path.join(tmp.path, "config.json")).json())).toMatchObject({
-      username: "patched-user",
-      formatter: false,
-      lsp: false,
+      username: "patched-user", formatter: false, lsp: false,
     })
   })
 
   it.live("serves config with active provider model status", function* () {
     const tmp = yield* tmpdirEffect({
-      config: {
-        formatter: false,
-        lsp: false,
-        provider: {
-          omniroute: {
-            models: {
-              "gpt-4o": {
-                status: "active",
-              },
-            },
-          },
-        },
-      },
+      config: { formatter: false, lsp: false, provider: { omniroute: { models: { "gpt-4o": { status: "active" } } } } },
     })
 
     const response = yield* Effect.promise(() =>
-      Promise.resolve(
-        app().request("/config", {
-          headers: {
-            "x-redcode-directory": tmp.path,
-          },
-        }),
-      ),
+      Promise.resolve(app().request("/config", { headers: { "x-redcode-directory": tmp.path } })),
     )
 
     expect(response.status).toBe(200)
     expect(yield* Effect.promise(() => response.json())).toMatchObject({
-      provider: {
-        omniroute: {
-          models: {
-            "gpt-4o": {
-              status: "active",
-            },
-          },
-        },
-      },
+      provider: { omniroute: { models: { "gpt-4o": { status: "active" } } } },
     })
   })
 })

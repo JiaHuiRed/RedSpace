@@ -25,20 +25,11 @@ const withSession = (input?: Parameters<SessionNs.Interface["create"]>[0]) =>
 const userMessage = (sessionID: SessionID, text = "first question") =>
   Effect.gen(function* () {
     const message = yield* SessionNs.use.updateMessage({
-      id: MessageID.ascending(),
-      sessionID,
-      role: "user",
-      agent: "build",
+      id: MessageID.ascending(), sessionID, role: "user", agent: "build",
       model: { providerID: "test", modelID: "test" } as MessageV2.User["model"],
       time: { created: Date.now() },
     })
-    yield* SessionNs.use.updatePart({
-      id: PartID.ascending(),
-      messageID: message.id,
-      sessionID,
-      type: "text",
-      text,
-    })
+    yield* SessionNs.use.updatePart({ id: PartID.ascending(), messageID: message.id, sessionID, type: "text", text })
   })
 
 const pinUpdated = (ids: SessionID[], updated: number[]) =>
@@ -182,9 +173,7 @@ describe("session.listGlobal", () => {
     expect(first.length).toBe(2)
 
     const cursor = SessionNs.listCursor(first[first.length - 1]!)
-    const next = yield* Effect.sync(() => [
-      ...SessionNs.listGlobal({ ...roots, limit: 2, cursor }),
-    ])
+    const next = yield* Effect.sync(() => [...SessionNs.listGlobal({ ...roots, limit: 2, cursor })])
     // 核心断言：复合游标翻完两页不重不漏（旧游标这一页会是空数组）。
     const paged = [...first, ...next].map((session) => session.id)
     expect(new Set(paged).size).toBe(3)
@@ -214,17 +203,10 @@ describe("session.listGlobal", () => {
     expect(filtered.map((session) => session.id)).toEqual([target.id])
 
     // Session.list 的两条 listGlobal 分支（directory 回落与显式 global scope）都带过滤。
-    const viaDirectory = yield* SessionNs.use.list({
-      directory: test.directory,
-      withUserMessages: true,
-      limit: 1,
-    })
+    const viaDirectory = yield* SessionNs.use.list({ directory: test.directory, withUserMessages: true, limit: 1 })
     expect(viaDirectory.map((session) => session.id)).toEqual([target.id])
     const viaGlobalScope = yield* SessionNs.use.list({
-      scope: "global",
-      directory: test.directory,
-      withUserMessages: true,
-      limit: 1,
+      scope: "global", directory: test.directory, withUserMessages: true, limit: 1,
     })
     expect(viaGlobalScope.map((session) => session.id)).toEqual([target.id])
 

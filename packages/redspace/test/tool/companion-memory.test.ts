@@ -50,9 +50,7 @@ function withCompanion<A, E, R>(body: (profile: Companion.Info, chat: Session.In
     const temp = yield* tmpdirScoped()
     return yield* Effect.gen(function* () {
       const profile = yield* seedCompanion({
-        id: "mira",
-        name: "Mira",
-        timezone: "Pacific/Kiritimati",
+        id: "mira", name: "Mira", timezone: "Pacific/Kiritimati",
         soul: "# Mira\nA familiar companion who remembers shared experiences.\n",
         files: {
           "MEMORY.md": "Our garden has a blue gate.\n",
@@ -77,12 +75,8 @@ function permissions(sessionID: SessionID, rules: Permission.Ruleset = []) {
   const requests: Parameters<Tool.Context["ask"]>[0][] = []
   const ruleset: Permission.Ruleset = [{ permission: "*", pattern: "*", action: "allow" }, ...rules]
   const context: Tool.Context = {
-    sessionID,
-    messageID: MessageID.ascending(),
-    callID: "companion-memory-test",
-    agent: "build",
-    abort: AbortSignal.any([]),
-    messages: [],
+    sessionID, messageID: MessageID.ascending(), callID: "companion-memory-test", agent: "build",
+    abort: AbortSignal.any([]), messages: [],
     metadata: () => Effect.void,
     ask: (request) =>
       Effect.sync(() => {

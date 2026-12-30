@@ -32,25 +32,15 @@ test("toggles plugin runtime state by exported id", async () => {
 `,
       )
 
-      return {
-        spec,
-        marker,
-      }
+      return { spec, marker }
     },
   })
 
   process.env.REDCODE_PLUGIN_META_FILE = path.join(tmp.path, "plugin-meta.json")
   const config = createTuiResolvedConfig({
-    plugin: [[tmp.extra.spec, { marker: tmp.extra.marker }]],
-    plugin_enabled: {
-      "demo.toggle": false,
-    },
+    plugin: [[tmp.extra.spec, { marker: tmp.extra.marker }]], plugin_enabled: { "demo.toggle": false },
     plugin_origins: [
-      {
-        spec: [tmp.extra.spec, { marker: tmp.extra.marker }],
-        scope: "local",
-        source: path.join(tmp.path, "tui.json"),
-      },
+      { spec: [tmp.extra.spec, { marker: tmp.extra.marker }], scope: "local", source: path.join(tmp.path, "tui.json") },
     ],
   })
   const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
@@ -62,25 +52,17 @@ test("toggles plugin runtime state by exported id", async () => {
 
     await expect(fs.readFile(tmp.extra.marker, "utf8")).rejects.toThrow()
     expect(TuiPluginRuntime.list().find((item) => item.id === "demo.toggle")).toEqual({
-      id: "demo.toggle",
-      source: "file",
-      spec: tmp.extra.spec,
-      target: tmp.extra.spec,
-      enabled: false,
-      active: false,
+      id: "demo.toggle", source: "file", spec: tmp.extra.spec, target: tmp.extra.spec,
+      enabled: false, active: false,
     })
 
     await expect(TuiPluginRuntime.activatePlugin("demo.toggle")).resolves.toBe(true)
     await expect(fs.readFile(tmp.extra.marker, "utf8")).resolves.toBe("start\n")
-    expect(api.kv.get("plugin_enabled", {})).toEqual({
-      "demo.toggle": true,
-    })
+    expect(api.kv.get("plugin_enabled", {})).toEqual({ "demo.toggle": true })
 
     await expect(TuiPluginRuntime.deactivatePlugin("demo.toggle")).resolves.toBe(true)
     await expect(fs.readFile(tmp.extra.marker, "utf8")).resolves.toBe("start\nstop\n")
-    expect(api.kv.get("plugin_enabled", {})).toEqual({
-      "demo.toggle": false,
-    })
+    expect(api.kv.get("plugin_enabled", {})).toEqual({ "demo.toggle": false })
 
     await expect(TuiPluginRuntime.activatePlugin("missing.id")).resolves.toBe(false)
   } finally {
@@ -173,45 +155,29 @@ test("kv plugin_enabled overrides tui config on startup", async () => {
 `,
       )
 
-      return {
-        spec,
-        marker,
-      }
+      return { spec, marker }
     },
   })
 
   process.env.REDCODE_PLUGIN_META_FILE = path.join(tmp.path, "plugin-meta.json")
   const config = createTuiResolvedConfig({
-    plugin: [[tmp.extra.spec, { marker: tmp.extra.marker }]],
-    plugin_enabled: {
-      "demo.startup": false,
-    },
+    plugin: [[tmp.extra.spec, { marker: tmp.extra.marker }]], plugin_enabled: { "demo.startup": false },
     plugin_origins: [
-      {
-        spec: [tmp.extra.spec, { marker: tmp.extra.marker }],
-        scope: "local",
-        source: path.join(tmp.path, "tui.json"),
-      },
+      { spec: [tmp.extra.spec, { marker: tmp.extra.marker }], scope: "local", source: path.join(tmp.path, "tui.json") },
     ],
   })
   const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
   const cwd = spyOn(process, "cwd").mockImplementation(() => tmp.path)
   const api = createTuiPluginApi()
-  api.kv.set("plugin_enabled", {
-    "demo.startup": true,
-  })
+  api.kv.set("plugin_enabled", { "demo.startup": true })
 
   try {
     await TuiPluginRuntime.init({ api, config })
 
     await expect(fs.readFile(tmp.extra.marker, "utf8")).resolves.toBe("on")
     expect(TuiPluginRuntime.list().find((item) => item.id === "demo.startup")).toEqual({
-      id: "demo.startup",
-      source: "file",
-      spec: tmp.extra.spec,
-      target: tmp.extra.spec,
-      enabled: true,
-      active: true,
+      id: "demo.startup", source: "file", spec: tmp.extra.spec, target: tmp.extra.spec,
+      enabled: true, active: true,
     })
   } finally {
     await TuiPluginRuntime.dispose()
@@ -232,30 +198,19 @@ test("loads disabled-by-default internal plugin inactive and activates on demand
     await TuiPluginRuntime.init({ api, config })
 
     expect(TuiPluginRuntime.list().find((item) => item.id === "internal:plugin-manager")).toMatchObject({
-      enabled: true,
-      active: true,
+      enabled: true, active: true,
     })
     expect(TuiPluginRuntime.list().find((item) => item.id === "which-key")).toEqual({
-      id: "which-key",
-      source: "internal",
-      spec: "which-key",
-      target: "which-key",
-      enabled: false,
-      active: false,
+      id: "which-key", source: "internal", spec: "which-key", target: "which-key",
+      enabled: false, active: false,
     })
 
     await expect(TuiPluginRuntime.activatePlugin("which-key")).resolves.toBe(true)
     expect(TuiPluginRuntime.list().find((item) => item.id === "which-key")).toEqual({
-      id: "which-key",
-      source: "internal",
-      spec: "which-key",
-      target: "which-key",
-      enabled: true,
-      active: true,
+      id: "which-key", source: "internal", spec: "which-key", target: "which-key",
+      enabled: true, active: true,
     })
-    expect(api.kv.get("plugin_enabled", {})).toEqual({
-      "which-key": true,
-    })
+    expect(api.kv.get("plugin_enabled", {})).toEqual({ "which-key": true })
   } finally {
     await TuiPluginRuntime.dispose()
     cwd.mockRestore()

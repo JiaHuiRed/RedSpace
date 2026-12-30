@@ -73,14 +73,7 @@ describe("HttpApi workspace proxy", () => {
         const body = yield* req.text
         return yield* HttpServerResponse.json(
           { path: req.url, method: req.method, body },
-          {
-            status: 201,
-            headers: {
-              "content-encoding": "identity",
-              "content-length": "999",
-              "x-remote": "yes",
-            },
-          },
+          { status: 201, headers: { "content-encoding": "identity", "content-length": "999", "x-remote": "yes" } },
         )
       }),
     )
@@ -98,9 +91,7 @@ describe("HttpApi workspace proxy", () => {
 
     expect(response.status).toBe(201)
     expect(yield* HttpServerResponse.toClientResponse(response).json).toEqual({
-      path: "/session/abc?keep=yes",
-      method: "POST",
-      body: "request-body",
+      path: "/session/abc?keep=yes", method: "POST", body: "request-body",
     })
     expect(response.headers["x-remote"]).toBe("yes")
     expect(response.headers["content-encoding"]).toBeUndefined()
@@ -126,11 +117,7 @@ describe("HttpApi workspace proxy", () => {
 
     const request = HttpServerRequest.fromWeb(
       new Request("http://localhost/test", {
-        headers: {
-          "x-redcode-directory": "/secret/path",
-          "x-redcode-workspace": "ws_123",
-          "x-custom": "preserved",
-        },
+        headers: { "x-redcode-directory": "/secret/path", "x-redcode-workspace": "ws_123", "x-custom": "preserved" },
       }),
     )
     yield* HttpApiProxy.http(yield* HttpClient.HttpClient, `${url}/test`, { "x-injected": "extra" }, request)
@@ -148,9 +135,7 @@ describe("HttpApi workspace proxy", () => {
     // The client never connects to upstream directly.
     const proxyUrl = yield* listenServer((request) => HttpApiProxy.websocket(request, `${upstreamUrl}/echo`))
 
-    const socket = yield* Socket.makeWebSocket(`${proxyUrl.replace(/^http/, "ws")}/proxy`, {
-      protocols: "chat",
-    })
+    const socket = yield* Socket.makeWebSocket(`${proxyUrl.replace(/^http/, "ws")}/proxy`, { protocols: "chat" })
     const messages = yield* Queue.unbounded<string>()
     // 261022 Red: effect 4.0.5 移除 socket.runRaw，消费统一走 reader.pull 循环
     yield* Effect.gen(function* () {

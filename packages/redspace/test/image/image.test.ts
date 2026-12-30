@@ -21,12 +21,8 @@ const tiny = testEffect(
 
 function part(mime: string, data: string) {
   return {
-    id: PartID.ascending(),
-    messageID: MessageID.ascending(),
-    sessionID: SessionID.make("ses_test"),
-    type: "file" as const,
-    mime,
-    url: `data:${mime};base64,${data}`,
+    id: PartID.ascending(), messageID: MessageID.ascending(), sessionID: SessionID.make("ses_test"),
+    type: "file" as const, mime, url: `data:${mime};base64,${data}`,
   }
 }
 
@@ -304,9 +300,7 @@ describe("Image alpha routing", () => {
     )
     const image = yield* Image.Service
     // 全白图的 PNG 极小，旧实现里它一定排第一且在预算内 —— 所以这条断言能区分两种实现。
-    const result = yield* image.normalize(
-      part("image/jpeg", Buffer.from(source.get_bytes_jpeg(90)).toString("base64")),
-    )
+    const result = yield* image.normalize(part("image/jpeg", Buffer.from(source.get_bytes_jpeg(90)).toString("base64")))
     source.free()
 
     expect(result.part.mime).toBe("image/jpeg")
@@ -342,9 +336,7 @@ describe("Image resize report", () => {
     expect(resized.resize!.width).toBeGreaterThan(2_000)
 
     // 未缩放的图不产出报告 —— 否则模型会被告知一个不存在的坐标换算
-    const small = yield* image.normalize(
-      part("image/webp", "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA"),
-    )
+    const small = yield* image.normalize(part("image/webp", "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA"))
     expect(small.resize).toBeUndefined()
   })
 

@@ -15,10 +15,7 @@ const memory = "# Long-term memory\n\nWe named our shared project RedGarden.\n"
 
 function maple(files: Record<string, string | Uint8Array> = {}) {
   return seedCompanion({
-    id: "maple",
-    name: "Maple",
-    soul,
-    timezone: "Asia/Hong_Kong",
+    id: "maple", name: "Maple", soul, timezone: "Asia/Hong_Kong",
     files: {
       "MEMORY.md": memory,
       "memory/2026-03-09.md": "# First day\n\nWe planted a maple tree together.\n",
@@ -187,14 +184,8 @@ describe("companion profiles and memories", () => {
         JSON.stringify({
           version: 1,
           profile: {
-            id: "old",
-            soulID: "shared",
-            name: "Old",
-            directory: workspace,
-            createdAt: 0,
-            files: 1,
-            warnings: [],
-            timezone: "UTC",
+            id: "old", soulID: "shared", name: "Old", directory: workspace,
+            createdAt: 0, files: 1, warnings: [], timezone: "UTC",
           },
           digest: "legacy",
         }),
@@ -224,9 +215,7 @@ describe("companion profiles and memories", () => {
     const result = yield* service.initialize()
     expect(result).toEqual(new Companion.InitializeResult({ profile, created: false }))
     expect(result.profile.needsSetup).toBeUndefined()
-    expect(yield* Effect.promise(() => fs.readFile(path.join(value.root, "maple/profile.json"), "utf8"))).toBe(
-      before,
-    )
+    expect(yield* Effect.promise(() => fs.readFile(path.join(value.root, "maple/profile.json"), "utf8"))).toBe(before)
   })
 
   profileTest("edits bounded user notes verbatim while preserving memories, the private Soul and archive sources", function* (value) {
@@ -279,9 +268,7 @@ describe("companion profiles and memories", () => {
       expect(result.results[0].text).toContain("TARGET_NEEDLE")
       expect(result.results[0].byteOffset).toBeGreaterThan(0)
       const read = yield* service.read({
-        id: "maple",
-        path: result.results[0].path,
-        byteOffset: result.results[0].byteOffset,
+        id: "maple", path: result.results[0].path, byteOffset: result.results[0].byteOffset,
       })
       expect(read.text).toContain("TARGET_NEEDLE 后面的原话。")
       expect(read.text).not.toContain("\uFFFD")
@@ -361,10 +348,7 @@ describe("companion profiles and memories", () => {
     yield* maple({ "MEMORY.md": lines.join("\n") })
     const all = yield* service.search({ id: "maple", query: "ALPHA BETA", limit: 10 })
     const restricted = yield* service.search({
-      id: "maple",
-      query: "alpha beta",
-      paths: ["MEMORY.md", "MEMORY.md"],
-      limit: 10,
+      id: "maple", query: "alpha beta", paths: ["MEMORY.md", "MEMORY.md"], limit: 10,
     })
     expect(all).toEqual(restricted)
     expect(all.results.map((item) => item.startLine)).toEqual([4, 8])
@@ -398,10 +382,7 @@ describe("companion profiles and memories", () => {
     const service = yield* Companion.Service
     yield* maple()
     yield* service.remember({
-      id: "maple",
-      text: "我们一起吃了辣子鸡。",
-      source: "session:one/message:one",
-      idempotencyKey: "turn-one",
+      id: "maple", text: "我们一起吃了辣子鸡。", source: "session:one/message:one", idempotencyKey: "turn-one",
     })
     const recalled = yield* Effect.gen(function* () {
       const fresh = yield* Companion.Service
@@ -463,11 +444,7 @@ describe("companion profiles and memories", () => {
     yield* service.update("maple", { userName: "Friend" })
     const updated = yield* Effect.promise(() => fs.readFile(manifest, "utf8"))
     expect(JSON.parse(updated)).toMatchObject({ source: legacy, historyDigest: "saved" })
-    const saved = yield* service.remember({
-      id: "maple",
-      text: "A newer living memory.",
-      time: Date.UTC(2026, 10, 17),
-    })
+    const saved = yield* service.remember({ id: "maple", text: "A newer living memory.", time: Date.UTC(2026, 10, 17) })
     const result = yield* service.search({ id: "maple", query: "silver thread" })
     expect(result.results).toHaveLength(1)
     expect(result.results[0].path).toBe(history)
@@ -569,9 +546,7 @@ describe("companion profiles and memories", () => {
     expect(
       (yield* service.remember({ id: "maple", text: "Must stay private.", time }).pipe(Effect.flip))._tag,
     ).toBe("CompanionInvalidInput")
-    expect(yield* Effect.promise(() => fs.readFile(path.join(external, path.basename(file)), "utf8"))).toBe(
-      "UNTOUCHED",
-    )
+    expect(yield* Effect.promise(() => fs.readFile(path.join(external, path.basename(file)), "utf8"))).toBe("UNTOUCHED")
     // Windows file symlinks require a privilege not granted on every developer machine; the junction above covers that platform.
     if (process.platform !== "win32") {
       yield* Effect.promise(async () => {
@@ -596,9 +571,7 @@ describe("companion profiles and memories", () => {
         Effect.gen(function* () {
           const separate = yield* Companion.Service
           return yield* separate.remember({
-            id: "maple",
-            text: `New memory ${index}.`,
-            idempotencyKey: `turn-${index}`,
+            id: "maple", text: `New memory ${index}.`, idempotencyKey: `turn-${index}`,
           })
         }).pipe(Effect.provide(Companion.defaultLayer)),
       ),
@@ -606,11 +579,7 @@ describe("companion profiles and memories", () => {
     )
     const repeats = yield* Effect.all(
       Array.from({ length: 4 }, () =>
-        service.remember({
-          id: "maple",
-          text: "New memory 0.",
-          idempotencyKey: "turn-0",
-        }),
+        service.remember({ id: "maple", text: "New memory 0.", idempotencyKey: "turn-0" }),
       ),
       { concurrency: "unbounded" },
     )
@@ -625,9 +594,7 @@ describe("companion profiles and memories", () => {
 
   profileTest("returns line-based source excerpts, bounds serialized search, and refuses reads outside the archive", function* (value) {
     const service = yield* Companion.Service
-    const profile = yield* maple({
-      "MEMORY.md": "Header\n" + ("RedGarden " + "内容".repeat(1500) + "\n").repeat(5),
-    })
+    const profile = yield* maple({ "MEMORY.md": "Header\n" + ("RedGarden " + "内容".repeat(1500) + "\n").repeat(5) })
     const read = yield* service.read({ id: "maple", path: "MEMORY.md", offset: 1, limit: 1 })
     expect(read.text).toBe("Header\n")
     expect(read.startLine).toBe(1)
@@ -655,8 +622,7 @@ describe("companion profiles and memories", () => {
     const service = yield* Companion.Service
     const avatar = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])
     const profile = yield* maple({
-      "memory/2026-01-05.md": "# 日记\n\n## 晚间总结\n\n完成了 RedMon 游戏项目。\n",
-      "qiuqiu-avatar.jpg": avatar,
+      "memory/2026-01-05.md": "# 日记\n\n## 晚间总结\n\n完成了 RedMon 游戏项目。\n", "qiuqiu-avatar.jpg": avatar,
     })
     const found = yield* service.search({ id: "maple", query: "晚间总结" })
     expect(found.results.some((result) => result.path === "memory/2026-01-05.md")).toBe(true)

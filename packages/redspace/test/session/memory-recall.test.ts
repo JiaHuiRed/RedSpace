@@ -11,10 +11,7 @@ function tempDir(prefix: string) {
 }
 
 test("query terms interleave across clauses and keep identifiers and error codes", () => {
-  const terms = MemoryRecall.extractQueryTerms(
-    "今天有点想做这个还有那个我们都可以慢慢聊一下别的内容，typecheck 崩了 exit 134",
-    20,
-  )
+  const terms = MemoryRecall.extractQueryTerms("今天有点想做这个还有那个我们都可以慢慢聊一下别的内容，typecheck 崩了 exit 134", 20)
   expect(terms).toContain("typecheck")
   expect(terms).toContain("134")
   // The second clause appears within the budget despite a long first clause.
@@ -30,13 +27,7 @@ test("ranking discounts overlapping windows and generic single-term matches", ()
     { id: 2, project: "global", content: "门禁 报错 时先看 hook 拦截记录" },
     { id: 3, project: "global", content: "环境变量 环境变 量配置" },
   ]
-  const df = new Map([
-    ["merge", 20],
-    ["门禁", 6],
-    ["报错", 25],
-    ["环境变量", 4],
-    ["环境变", 10],
-  ])
+  const df = new Map([["merge", 20], ["门禁", 6], ["报错", 25], ["环境变量", 4], ["环境变", 10]])
   const ranked = MemoryRecall.rankRows(rows, ["merge", "门禁", "报错", "环境变量", "环境变"], df)
   expect(ranked.some((row) => row.id === 1)).toBe(false)
   expect(ranked[0]?.id).toBe(2)
@@ -56,20 +47,12 @@ test("excerpt cuts at line boundary within UTF-8 budget and names the DB row", (
 
 test("packing respects whole-block byte budget, max hits and seen ids", () => {
   const rows = [101, 102, 103, 104].map((id) => ({
-    id,
-    project: "global",
-    score: 10,
-    terms: ["test"],
+    id, project: "global", score: 10, terms: ["test"],
     content: `row ${id} ` + "甲".repeat(220),
   }))
   const packed = MemoryRecall.packRecallBlock({
-    ranked: rows,
-    scopeLabel: "Demo",
-    seenIds: new Set([101]),
-    turnBudgetBytes: 1200,
-    sessionRemainingBytes: 1200,
-    maxHits: 3,
-    maxEntryBytes: 1500,
+    ranked: rows, scopeLabel: "Demo", seenIds: new Set([101]), turnBudgetBytes: 1200,
+    sessionRemainingBytes: 1200, maxHits: 3, maxEntryBytes: 1500,
   })
   expect(packed.block).toBeDefined()
   expect(Buffer.byteLength(packed.block!, "utf8")).toBeLessThanOrEqual(1200)
@@ -78,12 +61,8 @@ test("packing respects whole-block byte budget, max hits and seen ids", () => {
 
   // Single huge row gets an explicit excerpt instead of disappearing entirely.
   const huge = MemoryRecall.packRecallBlock({
-    ranked: [{ ...rows[0], id: 201, content: "头一行\n" + "细节".repeat(3000) }],
-    scopeLabel: "Demo",
-    seenIds: new Set(),
-    turnBudgetBytes: 1200,
-    sessionRemainingBytes: 1200,
-    maxHits: 1,
+    ranked: [{ ...rows[0], id: 201, content: "头一行\n" + "细节".repeat(3000) }], scopeLabel: "Demo",
+    seenIds: new Set(), turnBudgetBytes: 1200, sessionRemainingBytes: 1200, maxHits: 1,
     maxEntryBytes: 600,
   })
   expect(huge.block).toContain("id=201")
@@ -137,14 +116,8 @@ test("MemoryRecall.run recalls scoped rows from SQLite and dedups from prior pin
 
     const first = await Effect.runPromise(
       MemoryRecall.run({
-        query: "typecheck exit 134 内存",
-        worktree: wt,
-        directory: wt,
-        messageID: "msg_1",
-        sessionID: "ses_1",
-        config: { db_path: dbPath, turn_budget_bytes: 3072 },
-        priorParts: [],
-        auditPath,
+        query: "typecheck exit 134 内存", worktree: wt, directory: wt, messageID: "msg_1",
+        sessionID: "ses_1", config: { db_path: dbPath, turn_budget_bytes: 3072 }, priorParts: [], auditPath,
       }),
     )
     expect(first.text).toBeDefined()
@@ -156,13 +129,8 @@ test("MemoryRecall.run recalls scoped rows from SQLite and dedups from prior pin
     // Simulate a process restart: no shared in-memory session map, only pinned parts.
     const second = await Effect.runPromise(
       MemoryRecall.run({
-        query: "typecheck exit 134 内存",
-        worktree: wt,
-        directory: wt,
-        messageID: "msg_2",
-        sessionID: "ses_1",
-        config: { db_path: dbPath },
-        priorParts: [[{ type: "text", text: first.text! }]],
+        query: "typecheck exit 134 内存", worktree: wt, directory: wt, messageID: "msg_2",
+        sessionID: "ses_1", config: { db_path: dbPath }, priorParts: [[{ type: "text", text: first.text! }]],
         auditPath,
       }),
     )
@@ -196,28 +164,17 @@ test("MemoryRecall.run honors session budget, disabled switch and missing DB wit
 
     const budgeted = await Effect.runPromise(
       MemoryRecall.run({
-        query: "typecheck exit 134",
-        worktree: wt,
-        directory: wt,
-        messageID: "m1",
-        sessionID: "s1",
-        config: { db_path: dbPath, session_budget_bytes: 500 },
-        priorParts: [[{ type: "text", text: memoryMarkerBlock(600) }]],
-        auditPath,
+        query: "typecheck exit 134", worktree: wt, directory: wt, messageID: "m1",
+        sessionID: "s1", config: { db_path: dbPath, session_budget_bytes: 500 },
+        priorParts: [[{ type: "text", text: memoryMarkerBlock(600) }]], auditPath,
       }),
     )
     expect(budgeted).toEqual({ reason: "session-budget" })
 
     const disabled = await Effect.runPromise(
       MemoryRecall.run({
-        query: "typecheck exit 134",
-        worktree: wt,
-        directory: wt,
-        messageID: "m2",
-        sessionID: "s1",
-        config: { enabled: false, db_path: dbPath },
-        priorParts: [],
-        auditPath,
+        query: "typecheck exit 134", worktree: wt, directory: wt, messageID: "m2",
+        sessionID: "s1", config: { enabled: false, db_path: dbPath }, priorParts: [], auditPath,
       }),
     )
     expect(disabled).toEqual({})
@@ -225,14 +182,8 @@ test("MemoryRecall.run honors session budget, disabled switch and missing DB wit
     const missingPath = path.join(root, "nope.db")
     const missing = await Effect.runPromise(
       MemoryRecall.run({
-        query: "typecheck exit 134",
-        worktree: wt,
-        directory: wt,
-        messageID: "m3",
-        sessionID: "s1",
-        config: { db_path: missingPath },
-        priorParts: [],
-        auditPath,
+        query: "typecheck exit 134", worktree: wt, directory: wt, messageID: "m3",
+        sessionID: "s1", config: { db_path: missingPath }, priorParts: [], auditPath,
       }),
     )
     expect(missing).toEqual({})

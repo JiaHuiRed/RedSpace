@@ -21,34 +21,23 @@ import { MessageID, SessionID } from "@/session/schema"
 import { testEffect } from "../lib/effect"
 
 const model: Provider.Model = {
-  id: ModelID.make("gpt-5-mini"),
-  providerID: ProviderID.make("openai"),
+  id: ModelID.make("gpt-5-mini"), providerID: ProviderID.make("openai"),
   api: { id: "gpt-5-mini", url: "https://api.openai.com/v1", npm: "@ai-sdk/openai" },
   name: "GPT-5 Mini",
   capabilities: {
-    temperature: true,
-    reasoning: true,
-    attachment: true,
-    toolcall: true,
+    temperature: true, reasoning: true, attachment: true, toolcall: true,
     input: { text: true, audio: false, image: true, video: false, pdf: false },
     output: { text: true, audio: false, image: false, video: false, pdf: false },
     interleaved: false,
   },
   cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-  limit: { context: 128_000, input: 128_000, output: 32_000 },
-  status: "active",
-  options: {},
-  headers: {},
+  limit: { context: 128_000, input: 128_000, output: 32_000 }, status: "active", options: {}, headers: {},
   release_date: "2026-01-01",
 }
 
 const provider: Provider.Info = {
-  id: ProviderID.make("openai"),
-  name: "OpenAI",
-  source: "config",
-  env: ["OPENAI_API_KEY"],
-  options: { apiKey: "test-openai-key" },
-  models: {},
+  id: ProviderID.make("openai"), name: "OpenAI", source: "config", env: ["OPENAI_API_KEY"],
+  options: { apiKey: "test-openai-key" }, models: {},
 }
 
 const clientLayer = LLMClient.layer.pipe(
@@ -93,12 +82,8 @@ const rows = (sessionID: string) => {
 
 const flightFor = (sessionID: string, messageID: string, runtime: "ai-sdk" | "native" = "ai-sdk", anthropic = false) =>
   FlightRecording.create({
-    sessionID: SessionID.make(sessionID),
-    messageID: MessageID.make(messageID),
-    providerID: model.providerID,
-    modelID: model.id,
-    runtime,
-    anthropic,
+    sessionID: SessionID.make(sessionID), messageID: MessageID.make(messageID), providerID: model.providerID,
+    modelID: model.id, runtime, anthropic,
   })
 
 const context = (
@@ -139,9 +124,7 @@ const successSse = (cached: number | undefined, raw: Record<string, number> = {}
     JSON.stringify({
       choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
       usage: {
-        prompt_tokens: 100,
-        completion_tokens: 10,
-        total_tokens: 110,
+        prompt_tokens: 100, completion_tokens: 10, total_tokens: 110,
         ...(cached === undefined ? {} : { prompt_tokens_details: { cached_tokens: cached } }),
         ...raw,
       },
@@ -249,14 +232,10 @@ test("native generation includes reasoning and arguments but not control events,
 
 function chatLanguageModel(observer: ReturnType<typeof RequestEvidence.create>, fetch: typeof globalThis.fetch) {
   const compatible = createOpenAICompatible({
-    name: "flight-test",
-    baseURL: "https://flight.test/v1",
-    apiKey: "test-key",
-    fetch,
+    name: "flight-test", baseURL: "https://flight.test/v1", apiKey: "test-key", fetch,
   })
   return wrapLanguageModel({
-    model: compatible.chatModel("fixture-model"),
-    middleware: [RequestEvidence.middleware(observer)],
+    model: compatible.chatModel("fixture-model"), middleware: [RequestEvidence.middleware(observer)],
   })
 }
 
@@ -336,10 +315,7 @@ test("records independent rows for real middleware attempts including a failure"
   const success = data.filter((value) => value.outcome === "completed")
   for (const value of success) {
     expect(value).toMatchObject({
-      input: 100,
-      output: 10,
-      cacheRead: 80,
-      cacheMiss: 20,
+      input: 100, output: 10, cacheRead: 80, cacheMiss: 20,
       prefix: { system: expect.any(String), tools: expect.any(String), history: expect.any(String), compressed: false },
     })
     expect(value.durationMs).toBeGreaterThanOrEqual(0)
@@ -431,8 +407,7 @@ test("keeps a row for rejected doStream and body-too-large attempts", async () =
   expect(rejected?.data.prefix).toBeUndefined()
   expect(oversized?.data.prefix).toBeUndefined()
   expect(oversized?.data.diagnostics).toMatchObject({
-    runtime: "ai-sdk",
-    capture: { status: "unsupported", reason: "body-too-large" },
+    runtime: "ai-sdk", capture: { status: "unsupported", reason: "body-too-large" },
   })
   expect(cancelled?.data.prefix).toBeUndefined()
 })
@@ -450,8 +425,7 @@ test("uses same-attempt raw provider usage and keeps missing distinct from zero"
 
   const openaiChat = observe(observer, chatBody("openai chat"))
   observer.providerUsage?.({
-    requestID: openaiChat.requestID,
-    cachedTokens: "reported",
+    requestID: openaiChat.requestID, cachedTokens: "reported",
     fields: { prompt_tokens: 100, completion_tokens: 10, "prompt_tokens_details.cached_tokens": 80 },
   })
   done()
@@ -459,43 +433,29 @@ test("uses same-attempt raw provider usage and keeps missing distinct from zero"
 
   const chatWrite = observe(observer, chatBody("chat cache write"))
   observer.providerUsage?.({
-    requestID: chatWrite.requestID,
-    cachedTokens: "reported-zero",
+    requestID: chatWrite.requestID, cachedTokens: "reported-zero",
     fields: {
-      prompt_tokens: 2609,
-      completion_tokens: 10,
-      "prompt_tokens_details.cached_tokens": 0,
+      prompt_tokens: 2609, completion_tokens: 10, "prompt_tokens_details.cached_tokens": 0,
       "prompt_tokens_details.cache_write_tokens": 2560,
     },
   })
   done()
-  expect(row(chatWrite.requestID)?.data).toMatchObject({
-    input: 2609,
-    output: 10,
-    cacheRead: 0,
-    cacheWrite: 2560,
-  })
+  expect(row(chatWrite.requestID)?.data).toMatchObject({ input: 2609, output: 10, cacheRead: 0, cacheWrite: 2560 })
 
   const anthropic = observe(observer, chatBody("anthropic"))
   observer.providerUsage?.({
-    requestID: anthropic.requestID,
-    cachedTokens: "reported",
+    requestID: anthropic.requestID, cachedTokens: "reported",
     fields: { input_tokens: 20, output_tokens: 5, cache_read_input_tokens: 80, cache_creation_input_tokens: 0 },
   })
   done()
   expect(row(anthropic.requestID)?.data).toMatchObject({
-    input: 100,
-    output: 5,
-    cacheRead: 80,
-    cacheWrite: 0,
+    input: 100, output: 5, cacheRead: 80, cacheWrite: 0,
     cacheMiss: 20,
   })
 
   const missing = observe(observer, chatBody("missing cache"))
   observer.providerUsage?.({
-    requestID: missing.requestID,
-    cachedTokens: "missing",
-    fields: { input_tokens: 100, output_tokens: 5 },
+    requestID: missing.requestID, cachedTokens: "missing", fields: { input_tokens: 100, output_tokens: 5 },
   })
   done()
   expect(row(missing.requestID)?.data).toMatchObject({ input: 100, output: 5 })
@@ -505,8 +465,7 @@ test("uses same-attempt raw provider usage and keeps missing distinct from zero"
 
   const zero = observe(observer, chatBody("explicit zero"))
   observer.providerUsage?.({
-    requestID: zero.requestID,
-    cachedTokens: "reported-zero",
+    requestID: zero.requestID, cachedTokens: "reported-zero",
     fields: { input_tokens: 0, output_tokens: 0, "input_tokens_details.cached_tokens": 0 },
   })
   done()
@@ -514,8 +473,7 @@ test("uses same-attempt raw provider usage and keeps missing distinct from zero"
 
   const contradictory = observe(observer, chatBody("cache over total"))
   observer.providerUsage?.({
-    requestID: contradictory.requestID,
-    cachedTokens: "reported",
+    requestID: contradictory.requestID, cachedTokens: "reported",
     fields: { input_tokens: 10, output_tokens: 1, "input_tokens_details.cached_tokens": 50 },
   })
   done()
@@ -649,9 +607,7 @@ test("does not turn missing Anthropic cache components into zero or a total", ()
   const observer = RequestEvidence.create(context(sessionID), ConfigRequestEvidence.resolve(), flight)
   const attempt = observe(observer, chatBody())
   observer.providerUsage?.({
-    requestID: attempt.requestID,
-    cachedTokens: "missing",
-    fields: { input_tokens: 15, output_tokens: 2 },
+    requestID: attempt.requestID, cachedTokens: "missing", fields: { input_tokens: 15, output_tokens: 2 },
   })
   flight.settle(Exit.succeed(undefined))
   const data = rows(sessionID)[0]?.data
@@ -672,8 +628,7 @@ test("projects only bounded prefix evidence and skips unsupported bodies in the 
   const failed = RequestEvidence.withRequest(observer, () => observer.capture("{bad JSON"))
   const reordered = observe(observer, {
     ...body,
-    messages: [...body.messages].reverse(),
-    prompt_cache_key: "new-private-affinity",
+    messages: [...body.messages].reverse(), prompt_cache_key: "new-private-affinity",
   })
   const appended = observe(observer, { ...body, messages: [...body.messages, { role: "user", content: "added" }] })
   const rewritten = observe(observer, chatBody("changed original"))
@@ -682,13 +637,8 @@ test("projects only bounded prefix evidence and skips unsupported bodies in the 
   const capture = (id: string) => all.find((row) => row.id === id)?.data.diagnostics?.capture
   expect(capture(failed.requestID)).toEqual({ status: "unsupported", reason: "invalid-json" })
   expect(capture(reordered.requestID)).toMatchObject({
-    status: "captured",
-    previousRequestID: first.requestID,
-    wire: "changed",
-    serialized: "changed",
-    parameters: "rewrite",
-    affinity: "changed",
-    system: { change: "unchanged", countDelta: 0, bytesDelta: 0 },
+    status: "captured", previousRequestID: first.requestID, wire: "changed", serialized: "changed",
+    parameters: "rewrite", affinity: "changed", system: { change: "unchanged", countDelta: 0, bytesDelta: 0 },
     history: { change: "unchanged" },
   })
   expect(capture(appended.requestID)).toMatchObject({
@@ -761,17 +711,12 @@ test("flags compression only when a comparable same-bucket marker advanced", () 
   observe(dcp, chatBody("dcp one"))
   dcp.event(
     LLMEvent.toolResult({
-      id: "compress-flight",
-      name: "compress",
+      id: "compress-flight", name: "compress",
       result: ToolResultValue.make({
         metadata: {
           dcpCompression: {
-            version: 1,
-            runId: 1,
-            blockCount: 1,
-            inputTokensEstimated: 10,
-            summaryTokensEstimated: 2,
-            netSavingsEstimated: 8,
+            version: 1, runId: 1, blockCount: 1, inputTokensEstimated: 10,
+            summaryTokensEstimated: 2, netSavingsEstimated: 8,
           },
         },
       }),
@@ -785,10 +730,7 @@ test("flags compression only when a comparable same-bucket marker advanced", () 
     diagnostics: {
       capture: {
         compression: {
-          receipts: 1,
-          blockCount: 1,
-          inputTokensEstimated: 10,
-          summaryTokensEstimated: 2,
+          receipts: 1, blockCount: 1, inputTokensEstimated: 10, summaryTokensEstimated: 2,
           netSavingsEstimated: 8,
         },
       },
@@ -809,17 +751,12 @@ test("keeps the newest 128 rows per session and never resurrects pruned rows", a
   expect(rows(sessionID)[0]?.id).toBe("req_flight_0000")
   const flight = flightFor(sessionID, messageID)
   const observation = (requestID: string): Captured => ({
-    status: "captured",
-    requestID,
-    system: { sha256: "system", count: 0, length: 0, change: "baseline" },
+    status: "captured", requestID, system: { sha256: "system", count: 0, length: 0, change: "baseline" },
     tools: { sha256: "tools", count: 0, length: 0, change: "baseline" },
     history: { sha256: "history", count: 0, length: 0, change: "append" },
     parameters: { sha256: "parameters", count: 0, length: 0, change: "unchanged" },
-    serialized: { sha256: "serialized", length: 1, change: "changed" },
-    affinity: {},
-    affinityChange: "baseline",
-    wire: { sha256: "wire", length: 1, change: "changed" },
-    afterCompression: [],
+    serialized: { sha256: "serialized", length: 1, change: "changed" }, affinity: {},
+    affinityChange: "baseline", wire: { sha256: "wire", length: 1, change: "changed" }, afterCompression: [],
   })
   for (let index = 1; index < FlightRecording.KEEP_PER_SESSION + 12; index++) {
     const requestID = `req_flight_${String(index).padStart(4, "0")}`
@@ -955,9 +892,7 @@ it.effect("records a native attempt from the actual wire body and protocol event
             type: "response.completed",
             response: {
               usage: {
-                input_tokens: 100,
-                output_tokens: 10,
-                total_tokens: 110,
+                input_tokens: 100, output_tokens: 10, total_tokens: 110,
                 input_tokens_details: { cached_tokens: 80 },
                 attribution: {
                   request_fields: { instructions: { input_tokens: 10, cached_tokens: 0, cache_write_tokens: 0 } },
@@ -982,10 +917,7 @@ it.effect("records a native attempt from the actual wire body and protocol event
       { role: "system", content: "private native system" },
       { role: "user", content: "hello" },
     ],
-    tools: {},
-    headers: {},
-    abort: new AbortController().signal,
-    requestEvidence: observer,
+    tools: {}, headers: {}, abort: new AbortController().signal, requestEvidence: observer,
     observeRequest: observer.capture,
   })
   expect(native.type).toBe("supported")
@@ -1000,16 +932,11 @@ it.effect("records a native attempt from the actual wire body and protocol event
   const [row] = rows(sessionID)
   expect(row).toMatchObject({ message_id: MessageID.make(messageID), provider_id: "openai", model_id: "gpt-5-mini" })
   expect(row?.data).toMatchObject({
-    outcome: "completed",
-    input: 100,
-    output: 10,
-    cacheRead: 80,
+    outcome: "completed", input: 100, output: 10, cacheRead: 80,
     cacheMiss: 20,
     prefix: { system: "baseline", tools: "baseline", history: "baseline", compressed: false },
     diagnostics: {
-      runtime: "native",
-      attempt: "initial",
-      httpStatus: 200,
+      runtime: "native", attempt: "initial", httpStatus: 200,
       instructions: { source: "provider", inputTokens: 10, cachedTokens: 0, cacheWriteTokens: 0, missTokens: 10 },
       unattributedInputTokens: 10,
     },

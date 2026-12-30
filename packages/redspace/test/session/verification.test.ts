@@ -24,10 +24,7 @@ const write = (filepath: string, content: string) =>
   })
 
 const writeFiles = (dir: string, files: Record<string, string>) =>
-  Effect.all(
-    Object.entries(files).map(([file, content]) => write(path.join(dir, file), content)),
-    { discard: true },
-  )
+  Effect.all(Object.entries(files).map(([file, content]) => write(path.join(dir, file), content)), { discard: true })
 
 const packageJson = (script: string) =>
   JSON.stringify({ name: "fixture", private: true, scripts: { typecheck: script } })
@@ -36,9 +33,7 @@ const packageJson = (script: string) =>
 // 拒绝路径单独用 failingPermission 覆盖。
 function writePassingProject(dir: string) {
   return writeFiles(dir, {
-    "package.json": packageJson("bun pass.js"),
-    "bun.lock": "",
-    "pass.js": "process.exit(0)\n",
+    "package.json": packageJson("bun pass.js"), "bun.lock": "", "pass.js": "process.exit(0)\n",
     "src/a.ts": "export const a = 1\n",
   })
 }
@@ -61,32 +56,20 @@ const report = (
   Effect.gen(function* () {
     const svc = yield* SessionVerification.Service
     return yield* svc.report({
-      sessionID: SessionID.make("ses_verification_test"),
-      worktree: input.worktree,
-      ruleset: [],
-      changed: input.changed,
-      hash: input.hash,
-      only: input.only,
+      sessionID: SessionID.make("ses_verification_test"), worktree: input.worktree, ruleset: [],
+      changed: input.changed, hash: input.hash, only: input.only,
     })
   }).pipe(Effect.provide(provideVerification(config, permission)))
 
 describe("verification repair boundaries", () => {
   const failed: SessionVerification.Check = {
-    name: "types",
-    command: "bun run typecheck",
-    cwd: "packages/ui",
-    status: "failed",
-    exit_code: 2,
-    reason: "src/file.ts(4,10): error TS2322: untrusted log",
+    name: "types", command: "bun run typecheck", cwd: "packages/ui", status: "failed",
+    exit_code: 2, reason: "src/file.ts(4,10): error TS2322: untrusted log",
   }
   const file = "packages/ui/src/file.ts"
   const failure: SessionVerification.Report = {
-    changed_files: [file],
-    packages: [failed.cwd],
-    generated_at: 0,
-    unrelated_change_warning: [],
-    checks: [failed],
-    status: "failed",
+    changed_files: [file], packages: [failed.cwd], generated_at: 0, unrelated_change_warning: [],
+    checks: [failed], status: "failed",
   }
   const locate = (report = failure) => VerificationRepair.target(process.cwd(), report, new Set([file]))
 
@@ -143,10 +126,8 @@ describe("SessionVerification", () => {
   it.live("reports a failing script with its exit code and stderr", function* () {
     const dir = yield* tmpdirScoped()
     yield* writeFiles(dir, {
-      "package.json": packageJson("bun fail.js"),
-      "bun.lock": "",
-      "fail.js": 'console.error("boom from check")\nprocess.exit(3)\n',
-      "src/a.ts": "export const a = 1\n",
+      "package.json": packageJson("bun fail.js"), "bun.lock": "",
+      "fail.js": 'console.error("boom from check")\nprocess.exit(3)\n', "src/a.ts": "export const a = 1\n",
     })
 
     const result = yield* report({ worktree: dir, changed: ["src/a.ts"] })
@@ -183,9 +164,7 @@ describe("SessionVerification", () => {
   it.live("turns a hanging check into a failed result instead of blocking the turn", function* () {
     const dir = yield* tmpdirScoped()
     yield* writeFiles(dir, {
-      "package.json": packageJson("bun slow.js"),
-      "bun.lock": "",
-      "slow.js": "await Bun.sleep(5000)\n",
+      "package.json": packageJson("bun slow.js"), "bun.lock": "", "slow.js": "await Bun.sleep(5000)\n",
       "src/a.ts": "export const a = 1\n",
     })
 
@@ -240,11 +219,8 @@ describe("SessionVerification", () => {
   it.live("keeps failed status when truncated checks coexist with a failing one", function* () {
     const dir = yield* tmpdirScoped()
     yield* writeFiles(dir, {
-      "package.json": packageJson("bun fail.js"),
-      "bun.lock": "",
-      "fail.js": "process.exit(3)\n",
-      "pass.js": "process.exit(0)\n",
-      "src/a.ts": "export const a = 1\n",
+      "package.json": packageJson("bun fail.js"), "bun.lock": "", "fail.js": "process.exit(3)\n",
+      "pass.js": "process.exit(0)\n", "src/a.ts": "export const a = 1\n",
     })
 
     const result = yield* report(
@@ -260,9 +236,7 @@ describe("SessionVerification", () => {
   it.live("flags protected paths that changed during the turn", function* () {
     const dir = yield* tmpdirScoped()
     yield* writeFiles(dir, {
-      "package.json": packageJson("bun pass.js"),
-      "bun.lock": "",
-      "pass.js": "process.exit(0)\n",
+      "package.json": packageJson("bun pass.js"), "bun.lock": "", "pass.js": "process.exit(0)\n",
       "unrelated/x.ts": "export const x = 1\n",
     })
 
@@ -311,19 +285,14 @@ describe("SessionVerification", () => {
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped()
       yield* writeFiles(dir, {
-        "package.json": packageJson("bun pass.js"),
-        "bun.lock": "",
-        "pass.js": "process.exit(0)\n",
+        "package.json": packageJson("bun pass.js"), "bun.lock": "", "pass.js": "process.exit(0)\n",
       })
       const files = Array.from({ length: 12 }, (_, i) => `src/f${i}.ts`)
       yield* writeFiles(dir, Object.fromEntries(files.map((file) => [file, "export {}\n"])))
 
       const svc = yield* SessionVerification.Service
       const result = yield* svc.report({
-        sessionID: SessionID.make("ses_verification_test"),
-        worktree: dir,
-        ruleset: [],
-        changed: files,
+        sessionID: SessionID.make("ses_verification_test"), worktree: dir, ruleset: [], changed: files,
       })
       const text = svc.render(result)
 
@@ -340,9 +309,7 @@ describe("SessionVerification", () => {
       Effect.gen(function* () {
         const svc = yield* SessionVerification.Service
         const value = yield* svc.report({
-          sessionID: SessionID.make("ses_verification_test"),
-          worktree: dir,
-          ruleset: [],
+          sessionID: SessionID.make("ses_verification_test"), worktree: dir, ruleset: [],
           changed: ["src/a.ts"],
         })
         return yield* svc.notice(value)
@@ -356,17 +323,12 @@ describe("SessionVerification", () => {
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped()
       yield* writeFiles(dir, {
-        "package.json": packageJson("bun fail.js"),
-        "bun.lock": "",
-        "fail.js": "console.error('boom'); process.exit(1)\n",
-        "src/a.ts": "export const a = 1\n",
+        "package.json": packageJson("bun fail.js"), "bun.lock": "",
+        "fail.js": "console.error('boom'); process.exit(1)\n", "src/a.ts": "export const a = 1\n",
       })
       const svc = yield* SessionVerification.Service
       const value = yield* svc.report({
-        sessionID: SessionID.make("ses_verification_test"),
-        worktree: dir,
-        ruleset: [],
-        changed: ["src/a.ts"],
+        sessionID: SessionID.make("ses_verification_test"), worktree: dir, ruleset: [], changed: ["src/a.ts"],
       })
       expect(yield* svc.notice(value)).toContain("交付验证：failed")
     }).pipe(Effect.provide(provideVerification({}))),
@@ -381,8 +343,7 @@ describe("SessionVerification", () => {
         changed_files: Array.from({ length: 10 }, () => "🌏".repeat(2000)),
         packages: [],
         checks: [{ name: "typecheck", command: "bun run typecheck", status: "failed", cwd: ".", exit_code: 2 }],
-        unrelated_change_warning: ["config.ts"],
-        generated_at: 0,
+        unrelated_change_warning: ["config.ts"], generated_at: 0,
       })
       expect(Buffer.byteLength(text)).toBeLessThanOrEqual(4096)
       expect(text.isWellFormed()).toBe(true)

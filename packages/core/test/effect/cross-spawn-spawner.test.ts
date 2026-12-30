@@ -112,8 +112,7 @@ describe("cross-spawn spawner", () => {
   describe("env option", () => {
     fx.effect("passes environment variables with extendEnv", function* () {
       const handle = yield* js('process.stdout.write(process.env.TEST_VAR ?? "")', {
-        env: { TEST_VAR: Redacted.make("test_value") },
-        extendEnv: true,
+        env: { TEST_VAR: Redacted.make("test_value") }, extendEnv: true,
       })
       expect(yield* decodeByteStream(handle.stdout)).toBe("test_value")
     })
@@ -121,10 +120,7 @@ describe("cross-spawn spawner", () => {
     fx.effect("passes multiple environment variables", function* () {
       const handle = yield* js(
         "process.stdout.write(`${process.env.VAR1}-${process.env.VAR2}-${process.env.VAR3}`)",
-        {
-          env: { VAR1: "one", VAR2: "two", VAR3: "three" },
-          extendEnv: true,
-        },
+        { env: { VAR1: "one", VAR2: "two", VAR3: "three" }, extendEnv: true },
       )
       expect(yield* decodeByteStream(handle.stdout)).toBe("one-two-three")
     })
@@ -312,9 +308,7 @@ describe("cross-spawn spawner", () => {
         const out = yield* ChildProcessSpawner.ChildProcessSpawner.use((svc) =>
           svc.string(
             ChildProcess.make("set", ["REDCODE_TEST_SHELL"], {
-              shell: true,
-              extendEnv: true,
-              env: { REDCODE_TEST_SHELL: "ok" },
+              shell: true, extendEnv: true, env: { REDCODE_TEST_SHELL: "ok" },
             }),
           ),
         )
@@ -336,13 +330,7 @@ describe("cross-spawn spawner", () => {
         yield* Effect.promise(() => fs.writeFile(file, "@echo off\r\nif %~1==--stdio exit /b 0\r\nexit /b 7\r\n"))
 
         const code = yield* ChildProcessSpawner.ChildProcessSpawner.use((svc) =>
-          svc.exitCode(
-            ChildProcess.make(file, ["--stdio"], {
-              stdin: "pipe",
-              stdout: "pipe",
-              stderr: "pipe",
-            }),
-          ),
+          svc.exitCode(ChildProcess.make(file, ["--stdio"], { stdin: "pipe", stdout: "pipe", stderr: "pipe" })),
         )
         expect(code).toBe(ChildProcessSpawner.ExitCode(0))
       }),

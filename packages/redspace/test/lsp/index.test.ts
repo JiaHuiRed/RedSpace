@@ -49,9 +49,7 @@ describe("lsp.spawn", () => {
   }, {
     config: { lsp: { typescript: { command: [process.execPath, fakeServerPath] } } },
     files: {
-      "bun.lock": "{}",
-      "src/index.ts": "export const x = 1",
-      ".redcode/package-lock.json": "{}",
+      "bun.lock": "{}", "src/index.ts": "export const x = 1", ".redcode/package-lock.json": "{}",
       ".redcode/temp/verify.mjs": "export const check = 1",
       ".redcode/plugin/index.ts": "export const plugin = 1",
     },
@@ -66,11 +64,7 @@ describe("lsp.spawn", () => {
 
             try {
               yield* lsp.touchFile(path.join(dir, "..", "outside.ts"))
-              yield* lsp.hover({
-                file: path.join(dir, "..", "hover.ts"),
-                line: 0,
-                character: 0,
-              })
+              yield* lsp.hover({ file: path.join(dir, "..", "hover.ts"), line: 0, character: 0 })
               expect(spy).toHaveBeenCalledTimes(0)
             } finally {
               spy.mockRestore()
@@ -88,11 +82,7 @@ describe("lsp.spawn", () => {
           const spy = spyOn(LSPServer.Typescript, "spawn").mockResolvedValue(undefined)
 
           try {
-            yield* lsp.hover({
-              file: path.join(dir, "src", "inside.ts"),
-              line: 0,
-              character: 0,
-            })
+            yield* lsp.hover({ file: path.join(dir, "src", "inside.ts"), line: 0, character: 0 })
             expect(spy).toHaveBeenCalledTimes(0)
           } finally {
             spy.mockRestore()
@@ -110,11 +100,7 @@ describe("lsp.spawn", () => {
             const spy = spyOn(LSPServer.Typescript, "spawn").mockResolvedValue(undefined)
 
             try {
-              yield* lsp.hover({
-                file: path.join(dir, "src", "inside.ts"),
-                line: 0,
-                character: 0,
-              })
+              yield* lsp.hover({ file: path.join(dir, "src", "inside.ts"), line: 0, character: 0 })
               expect(spy).toHaveBeenCalledTimes(1)
             } finally {
               spy.mockRestore()
@@ -141,16 +127,7 @@ describe("lsp.spawn", () => {
           yield* lsp.touchFile(file)
           yield* awaitWithTimeout(Deferred.await(updated), "lsp.updated event was not published")
         }),
-      {
-        config: {
-          lsp: {
-            fake: {
-              command: [process.execPath, fakeServerPath],
-              extensions: [".repro"],
-            },
-          },
-        },
-      },
+      { config: { lsp: { fake: { command: [process.execPath, fakeServerPath], extensions: [".repro"] } } } },
     ),
   )
 
@@ -162,24 +139,14 @@ describe("lsp.spawn", () => {
             const spy = spyOn(LSPServer.Typescript, "spawn").mockResolvedValue(undefined)
 
             try {
-              yield* lsp.hover({
-                file: path.join(dir, "src", "inside.ts"),
-                line: 0,
-                character: 0,
-              })
+              yield* lsp.hover({ file: path.join(dir, "src", "inside.ts"), line: 0, character: 0 })
               expect(spy).toHaveBeenCalledTimes(1)
             } finally {
               spy.mockRestore()
             }
           }),
         ),
-      {
-        config: {
-          lsp: {
-            eslint: { disabled: true },
-          },
-        },
-      },
+      { config: { lsp: { eslint: { disabled: true } } } },
     ),
   )
 
@@ -192,11 +159,7 @@ describe("lsp.spawn", () => {
             const pyright = spyOn(LSPServer.Pyright, "spawn").mockResolvedValue(undefined)
 
             try {
-              yield* lsp.hover({
-                file: path.join(dir, "src", "inside.py"),
-                line: 0,
-                character: 0,
-              })
+              yield* lsp.hover({ file: path.join(dir, "src", "inside.py"), line: 0, character: 0 })
               expect(ty).toHaveBeenCalledTimes(0)
               expect(pyright).toHaveBeenCalledTimes(1)
             } finally {
@@ -218,11 +181,7 @@ describe("lsp.spawn", () => {
             const pyright = spyOn(LSPServer.Pyright, "spawn").mockResolvedValue(undefined)
 
             try {
-              yield* lsp.hover({
-                file: path.join(dir, "src", "inside.py"),
-                line: 0,
-                character: 0,
-              })
+              yield* lsp.hover({ file: path.join(dir, "src", "inside.py"), line: 0, character: 0 })
               expect(ty).toHaveBeenCalledTimes(1)
               expect(pyright).toHaveBeenCalledTimes(0)
             } finally {
@@ -243,11 +202,7 @@ describe("lsp.spawn", () => {
             const pyright = spyOn(LSPServer.Pyright, "spawn").mockResolvedValue(undefined)
 
             try {
-              yield* lsp.hover({
-                file: path.join(dir, "src", "inside.py"),
-                line: 0,
-                character: 0,
-              })
+              yield* lsp.hover({ file: path.join(dir, "src", "inside.py"), line: 0, character: 0 })
               expect(pyright).toHaveBeenCalledTimes(1)
               expect(pyright.mock.calls[0]?.[2]).toMatchObject({ disableLspDownload: true })
             } finally {
@@ -272,9 +227,7 @@ for (const lsp of [true, false, { gdscript: { disabled: true } }] as const) {
   }, {
     config: { lsp },
     files: {
-      "game/project.godot": "config_version=5",
-      "game/scripts/hero.gd": "extends Node",
-      "loose.gd": "",
+      "game/project.godot": "config_version=5", "game/scripts/hero.gd": "extends Node", "loose.gd": "",
       ".redcode/temp/project.godot": "config_version=5",
     },
   })

@@ -157,14 +157,7 @@ describe("Vcs diff", () => {
     const vcs = yield* init()
     const diff = yield* vcs.diff("git")
 
-    expect(diff).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          file: "file.txt",
-          status: "modified",
-        }),
-      ]),
-    )
+    expect(diff).toEqual(expect.arrayContaining([expect.objectContaining({ file: "file.txt", status: "modified" })]))
     expect(diff.find((item) => item.file === "file.txt")?.patch).toContain("diff --git")
   }, { git: true })
 
@@ -214,14 +207,7 @@ describe("Vcs diff", () => {
     const vcs = yield* init()
     const diff = yield* vcs.diff("git")
 
-    expect(diff).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          file: weird,
-          status: "added",
-        }),
-      ]),
-    )
+    expect(diff).toEqual(expect.arrayContaining([expect.objectContaining({ file: weird, status: "added" })]))
     expect(yield* vcs.diff("git", { file: weird })).toEqual([diff.find((item) => item.file === weird)!])
     expect(yield* vcs.diff("git", { file: "*.txt" })).toEqual([])
   }, { git: true })
@@ -279,13 +265,6 @@ describe("Vcs diff", () => {
     const vcs = yield* init()
     const diff = yield* vcs.diff("branch")
 
-    expect(diff).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          file: "branch.txt",
-          status: "added",
-        }),
-      ]),
-    )
+    expect(diff).toEqual(expect.arrayContaining([expect.objectContaining({ file: "branch.txt", status: "added" })]))
   }, { git: true })
 })

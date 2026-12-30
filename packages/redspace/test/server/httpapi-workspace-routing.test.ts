@@ -83,8 +83,7 @@ const listenAdditionalServer = <E, R>(handler: TestHandler<E, R>) =>
   })
 
 const localAdapter = (directory: string): WorkspaceAdapter => ({
-  name: "Local Test",
-  description: "Create a local test workspace",
+  name: "Local Test", description: "Create a local test workspace",
   configure: (info) => ({ ...info, name: "local-test", directory }),
   create: async () => {
     await mkdir(directory, { recursive: true })
@@ -94,8 +93,7 @@ const localAdapter = (directory: string): WorkspaceAdapter => ({
 })
 
 const remoteAdapter = (directory: string, url: string, headers?: HeadersInit): WorkspaceAdapter => ({
-  name: "Remote Test",
-  description: "Create a remote test workspace",
+  name: "Remote Test", description: "Create a remote test workspace",
   configure: (info) => ({ ...info, name: "remote-test", directory }),
   create: async () => {
     await mkdir(directory, { recursive: true })
@@ -121,12 +119,7 @@ const createWorkspace = (input: { projectID: Project.Info["id"]; type: string; a
     Effect.gen(function* () {
       registerAdapter(input.projectID, input.type, input.adapter)
       const workspace = yield* Workspace.Service
-      return yield* workspace.create({
-        type: input.type,
-        branch: null,
-        extra: null,
-        projectID: input.projectID,
-      })
+      return yield* workspace.create({ type: input.type, branch: null, extra: null, projectID: input.projectID })
     }),
     (info) => Workspace.use.remove(info.id).pipe(Effect.ignore),
   )
@@ -142,17 +135,12 @@ const createRemoteWorkspace = (input: {
   // /global/event and /sync/history so middleware proxying sees the remote
   // workspace as active, just like production would.
   createWorkspace({
-    projectID: input.projectID,
-    type: input.type,
+    projectID: input.projectID, type: input.type,
     adapter: remoteAdapter(path.join(input.dir, `.${input.type}`), input.url, input.headers),
   })
 
 const createLocalWorkspace = (input: { projectID: Project.Info["id"]; type: string; directory: string }) =>
-  createWorkspace({
-    projectID: input.projectID,
-    type: input.type,
-    adapter: localAdapter(input.directory),
-  })
+  createWorkspace({ projectID: input.projectID, type: input.type, adapter: localAdapter(input.directory) })
 
 const insertRemoteWorkspaceWithoutSync = (input: {
   dir: string
@@ -236,9 +224,7 @@ describe("HttpApi workspace routing middleware", () => {
       const url = requestURL(request)
       return HttpServerResponse.json(
         {
-          proxied: true,
-          path: url.pathname,
-          keep: url.searchParams.get("keep"),
+          proxied: true, path: url.pathname, keep: url.searchParams.get("keep"),
           workspace: url.searchParams.get("workspace"),
         },
         { status: 201, headers: { "x-remote": "yes" } },
@@ -248,10 +234,7 @@ describe("HttpApi workspace routing middleware", () => {
     // workspace requests. Appending /probe to this base should produce
     // `${remoteUrl}/base/probe` on the fake remote server above.
     const workspace = yield* createRemoteWorkspace({
-      dir,
-      projectID: project.project.id,
-      type: "remote-http-target",
-      url: `${remoteUrl}/base`,
+      dir, projectID: project.project.id, type: "remote-http-target", url: `${remoteUrl}/base`,
       headers: { "x-target-auth": "secret" },
     })
 
@@ -265,8 +248,7 @@ describe("HttpApi workspace routing middleware", () => {
 
     const response = yield* HttpClientRequest.patch(`/probe?workspace=${workspace.id}&keep=yes`).pipe(
       HttpClientRequest.setHeaders({
-        "content-type": "application/json",
-        "x-redcode-directory": "/secret/path",
+        "content-type": "application/json", "x-redcode-directory": "/secret/path",
         "x-redcode-workspace": "internal",
       }),
       HttpClient.execute,
@@ -312,14 +294,8 @@ describe("HttpApi workspace routing middleware", () => {
         Effect.succeed(
           id === workspaceID
             ? {
-                id: workspaceID,
-                type,
-                branch: null,
-                name: "remote-http-fence-target",
-                directory: null,
-                extra: null,
-                projectID: project.project.id,
-                timeUsed: Date.now(),
+                id: workspaceID, type, branch: null, name: "remote-http-fence-target",
+                directory: null, extra: null, projectID: project.project.id, timeUsed: Date.now(),
               }
             : undefined,
         ),
@@ -348,10 +324,7 @@ describe("HttpApi workspace routing middleware", () => {
     const dir = yield* tmpdirScoped({ git: true })
     const project = yield* Project.use.fromDirectory(dir)
     const workspaceID = yield* insertRemoteWorkspaceWithoutSync({
-      dir,
-      projectID: project.project.id,
-      type: "remote-not-syncing",
-      url: "http://127.0.0.1:1/base",
+      dir, projectID: project.project.id, type: "remote-not-syncing", url: "http://127.0.0.1:1/base",
     })
 
     yield* HttpRouter.add("GET", "/probe", HttpServerResponse.text("route called")).pipe(
@@ -371,10 +344,7 @@ describe("HttpApi workspace routing middleware", () => {
     const project = yield* Project.use.fromDirectory(dir)
     const remoteUrl = yield* listenRemoteWebSocket()
     const workspace = yield* createRemoteWorkspace({
-      dir,
-      projectID: project.project.id,
-      type: "remote-websocket-target",
-      url: `${remoteUrl}/base`,
+      dir, projectID: project.project.id, type: "remote-websocket-target", url: `${remoteUrl}/base`,
     })
 
     // The client connects to the local test server. The middleware should
@@ -431,9 +401,7 @@ describe("HttpApi workspace routing middleware", () => {
 
     const workspaceDir = path.join(dir, ".workspace-local")
     const workspace = yield* createLocalWorkspace({
-      projectID: project.project.id,
-      type: "control-plane-target",
-      directory: workspaceDir,
+      projectID: project.project.id, type: "control-plane-target", directory: workspaceDir,
     })
 
     // GET /session is a control-plane route: it lists sessions for the main
@@ -458,9 +426,7 @@ describe("HttpApi workspace routing middleware", () => {
     const project = yield* Project.use.fromDirectory(dir)
     const workspaceDir = path.join(dir, ".workspace-local")
     const workspace = yield* createLocalWorkspace({
-      projectID: project.project.id,
-      type: "workspace-control-plane-target",
-      directory: workspaceDir,
+      projectID: project.project.id, type: "workspace-control-plane-target", directory: workspaceDir,
     })
 
     // Workspace CRUD/status routes manage the control plane itself. Selecting
@@ -507,9 +473,7 @@ describe("HttpApi workspace routing middleware", () => {
 
     const workspaceDir = path.join(dir, ".workspace-local")
     const workspace = yield* createLocalWorkspace({
-      projectID: project.project.id,
-      type: "local-target",
-      directory: workspaceDir,
+      projectID: project.project.id, type: "local-target", directory: workspaceDir,
     })
 
     yield* serveRouteContextProbe
@@ -519,9 +483,6 @@ describe("HttpApi workspace routing middleware", () => {
     const response = yield* HttpClient.get(`/probe?workspace=${workspace.id}`)
 
     expect(response.status).toBe(200)
-    expect(yield* response.json).toEqual({
-      directory: workspaceDir,
-      workspaceID: workspace.id,
-    })
+    expect(yield* response.json).toEqual({ directory: workspaceDir, workspaceID: workspace.id })
   })
 })

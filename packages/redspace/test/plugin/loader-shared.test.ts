@@ -316,13 +316,8 @@ describe("plugin.loader.shared", () => {
           path.join(mod, "package.json"),
           JSON.stringify(
             {
-              name: "acme-plugin",
-              type: "module",
-              exports: {
-                ".": "./index.js",
-                "./server": "./server.js",
-                "./tui": "./tui.js",
-              },
+              name: "acme-plugin", type: "module",
+              exports: { ".": "./index.js", "./server": "./server.js", "./tui": "./tui.js" },
             },
             null,
             2,
@@ -346,10 +341,7 @@ describe("plugin.loader.shared", () => {
 
         await Bun.write(path.join(dir, "redcode.json"), JSON.stringify({ plugin: ["acme-plugin@1.0.0"] }, null, 2))
 
-        return {
-          mod,
-          mark,
-        }
+        return { mod, mark }
       },
       (tmp) =>
         Effect.gen(function* () {
@@ -376,14 +368,7 @@ describe("plugin.loader.shared", () => {
         await Bun.write(
           path.join(mod, "package.json"),
           JSON.stringify(
-            {
-              name: "acme-plugin",
-              type: "module",
-              exports: {
-                ".": "./index.js",
-                "./server": "dist/server.js",
-              },
-            },
+            { name: "acme-plugin", type: "module", exports: { ".": "./index.js", "./server": "dist/server.js" } },
             null,
             2,
           ),
@@ -405,10 +390,7 @@ describe("plugin.loader.shared", () => {
 
         await Bun.write(path.join(dir, "redcode.json"), JSON.stringify({ plugin: ["acme-plugin@1.0.0"] }, null, 2))
 
-        return {
-          mod,
-          mark,
-        }
+        return { mod, mark }
       },
       (tmp) =>
         Effect.gen(function* () {
@@ -434,15 +416,7 @@ describe("plugin.loader.shared", () => {
 
         await Bun.write(
           path.join(mod, "package.json"),
-          JSON.stringify(
-            {
-              name: "acme-plugin",
-              type: "module",
-              main: "dist/index.js",
-            },
-            null,
-            2,
-          ),
+          JSON.stringify({ name: "acme-plugin", type: "module", main: "dist/index.js" }, null, 2),
         )
         await Bun.write(
           path.join(dist, "index.js"),
@@ -459,10 +433,7 @@ describe("plugin.loader.shared", () => {
 
         await Bun.write(path.join(dir, "redcode.json"), JSON.stringify({ plugin: ["acme-plugin@1.0.0"] }, null, 2))
 
-        return {
-          mod,
-          mark,
-        }
+        return { mod, mark }
       },
       (tmp) =>
         Effect.gen(function* () {
@@ -491,9 +462,7 @@ describe("plugin.loader.shared", () => {
           path.join(mod, "package.json"),
           JSON.stringify(
             {
-              name: "src-plugin",
-              type: "module",
-              main: "./dist/index.js",
+              name: "src-plugin", type: "module", main: "./dist/index.js",
               exports: { "./server": { import: "./dist/index.js" } },
             },
             null,
@@ -537,8 +506,7 @@ describe("plugin.loader.shared", () => {
           path.join(mod, "package.json"),
           JSON.stringify(
             {
-              name: "cond-plugin",
-              type: "module",
+              name: "cond-plugin", type: "module",
               exports: { "./server": { bun: "./index.ts", import: "./dist/index.js" } },
             },
             null,
@@ -593,11 +561,7 @@ describe("plugin.loader.shared", () => {
 
         await Bun.write(
           path.join(mod, "package.json"),
-          JSON.stringify({
-            name: "acme-plugin",
-            type: "module",
-            exports: { ".": "./index.js" },
-          }),
+          JSON.stringify({ name: "acme-plugin", type: "module", exports: { ".": "./index.js" } }),
         )
         await Bun.write(
           path.join(mod, "index.js"),
@@ -650,14 +614,7 @@ describe("plugin.loader.shared", () => {
         await Bun.write(
           path.join(mod, "package.json"),
           JSON.stringify(
-            {
-              name: "acme-plugin",
-              type: "module",
-              exports: {
-                ".": "./index.js",
-                "./server": "./escape/server.js",
-              },
-            },
+            { name: "acme-plugin", type: "module", exports: { ".": "./index.js", "./server": "./escape/server.js" } },
             null,
             2,
           ),
@@ -679,10 +636,7 @@ describe("plugin.loader.shared", () => {
 
         await Bun.write(path.join(dir, "redcode.json"), JSON.stringify({ plugin: ["acme-plugin"] }, null, 2))
 
-        return {
-          mod,
-          mark,
-        }
+        return { mod, mark }
       },
       (tmp) =>
         Effect.gen(function* () {
@@ -710,9 +664,7 @@ describe("plugin.loader.shared", () => {
         await Bun.write(
           path.join(dir, "redcode.json"),
           JSON.stringify(
-            {
-              plugin: ["redcode-openai-codex-auth@1.0.0", "redcode-copilot-auth@1.0.0", "regular-plugin@1.0.0"],
-            },
+            { plugin: ["redcode-openai-codex-auth@1.0.0", "redcode-copilot-auth@1.0.0", "regular-plugin@1.0.0"] },
             null,
             2,
           ),
@@ -1006,10 +958,7 @@ describe("plugin.loader.shared", () => {
           yield* load(tmp.path)
           expect(
             (yield* (yield* AppFileSystem.Service).readJson(tmp.extra.mark)) as { source: string; enabled: boolean },
-          ).toEqual({
-            source: "tuple",
-            enabled: true,
-          })
+          ).toEqual({ source: "tuple", enabled: true })
         }),
     ),
   )
@@ -1111,8 +1060,7 @@ export default {
           path.join(mod, "package.json"),
           JSON.stringify(
             {
-              name: "acme-plugin",
-              version: "1.0.0",
+              name: "acme-plugin", version: "1.0.0",
               "oc-themes": ["themes/one.json", "./themes/one.json", "themes/two.json"],
             },
             null,
@@ -1127,11 +1075,7 @@ export default {
           const file = path.join(tmp.extra.mod, "package.json")
           const fsys = yield* AppFileSystem.Service
           const json = (yield* fsys.readJson(file)) as Record<string, unknown>
-          const list = readPackageThemes("acme-plugin", {
-            dir: tmp.extra.mod,
-            pkg: file,
-            json,
-          })
+          const list = readPackageThemes("acme-plugin", { dir: tmp.extra.mod, pkg: file, json })
 
           expect(list).toEqual([
             AppFileSystem.resolve(path.join(tmp.extra.mod, "themes", "one.json")),
@@ -1148,15 +1092,7 @@ export default {
         await fs.mkdir(path.join(mod, "themes"), { recursive: true })
         await Bun.write(
           path.join(mod, "package.json"),
-          JSON.stringify(
-            {
-              name: "acme-plugin",
-              version: "1.0.0",
-              "oc-themes": ["themes/night.json"],
-            },
-            null,
-            2,
-          ),
+          JSON.stringify({ name: "acme-plugin", version: "1.0.0", "oc-themes": ["themes/night.json"] }, null, 2),
         )
         await Bun.write(path.join(mod, "themes", "night.json"), "{}\n")
         return { mod }
@@ -1169,23 +1105,13 @@ export default {
           try {
             const loaded = yield* Effect.promise(() =>
               PluginLoader.loadExternal({
-                items: [
-                  {
-                    spec: "acme-plugin@1.0.0",
-                    scope: "local" as const,
-                    source: tmp.path,
-                  },
-                ],
+                items: [{ spec: "acme-plugin@1.0.0", scope: "local" as const, source: tmp.path }],
                 kind: "tui",
                 missing: async (item) => {
                   if (!item.pkg) return
                   const themes = readPackageThemes(item.spec, item.pkg)
                   if (!themes.length) return
-                  return {
-                    spec: item.spec,
-                    target: item.target,
-                    themes,
-                  }
+                  return { spec: item.spec, target: item.target, themes }
                 },
                 report: {
                   missing(_candidate, _retry, message) {
@@ -1197,8 +1123,7 @@ export default {
 
             expect(loaded).toEqual([
               {
-                spec: "acme-plugin@1.0.0",
-                target: tmp.extra.mod,
+                spec: "acme-plugin@1.0.0", target: tmp.extra.mod,
                 themes: [AppFileSystem.resolve(path.join(tmp.extra.mod, "themes", "night.json"))],
               },
             ])
@@ -1219,11 +1144,7 @@ export default {
           path.join(mod, "package.json"),
           JSON.stringify(
             {
-              name: "acme-plugin",
-              version: "1.0.0",
-              exports: {
-                "./tui": "./tui.js",
-              },
+              name: "acme-plugin", version: "1.0.0", exports: { "./tui": "./tui.js" },
               "oc-themes": ["themes/night.json"],
             },
             null,
@@ -1241,20 +1162,11 @@ export default {
           try {
             const loaded = yield* Effect.promise(() =>
               PluginLoader.loadExternal({
-                items: [
-                  {
-                    spec: "acme-plugin@1.0.0",
-                    scope: "local" as const,
-                    source: tmp.path,
-                  },
-                ],
+                items: [{ spec: "acme-plugin@1.0.0", scope: "local" as const, source: tmp.path }],
                 kind: "tui",
                 finish: async (item) => {
                   if (!item.pkg) return
-                  return {
-                    spec: item.spec,
-                    themes: readPackageThemes(item.spec, item.pkg),
-                  }
+                  return { spec: item.spec, themes: readPackageThemes(item.spec, item.pkg) }
                 },
               }),
             )
@@ -1286,11 +1198,7 @@ export default {
           const fsys = yield* AppFileSystem.Service
           const json = (yield* fsys.readJson(tmp.extra.file)) as Record<string, unknown>
           expect(() =>
-            readPackageThemes("acme", {
-              dir: tmp.extra.mod,
-              pkg: tmp.extra.file,
-              json,
-            }),
+            readPackageThemes("acme", { dir: tmp.extra.mod, pkg: tmp.extra.file, json }),
           ).toThrow("outside plugin directory")
         }),
     ),
@@ -1315,9 +1223,7 @@ export default {
           const loaded = yield* Effect.promise(() =>
             PluginLoader.loadExternal({
               items: [tmp.extra.aSpec, tmp.extra.bSpec].map((spec) => ({
-                spec,
-                scope: "local" as const,
-                source: tmp.path,
+                spec, scope: "local" as const, source: tmp.path,
               })),
               kind: "tui",
               wait: async () => {
@@ -1364,13 +1270,7 @@ export default {
 
           const loaded = yield* Effect.promise(() =>
             PluginLoader.loadExternal({
-              items: [
-                {
-                  spec: tmp.extra.spec,
-                  scope: "local" as const,
-                  source: tmp.path,
-                },
-              ],
+              items: [{ spec: tmp.extra.spec, scope: "local" as const, source: tmp.path }],
               kind: "tui",
               wait: async () => {
                 wait += 1
@@ -1405,13 +1305,7 @@ export default {
 
           const loaded = yield* Effect.promise(() =>
             PluginLoader.loadExternal({
-              items: [
-                {
-                  spec: tmp.extra.spec,
-                  scope: "local" as const,
-                  source: tmp.path,
-                },
-              ],
+              items: [{ spec: tmp.extra.spec, scope: "local" as const, source: tmp.path }],
               kind: "tui",
               wait: async () => {
                 wait += 1
@@ -1437,13 +1331,7 @@ export default {
     try {
       const loaded = yield* Effect.promise(() =>
         PluginLoader.loadExternal({
-          items: [
-            {
-              spec: "acme-plugin@1.0.0",
-              scope: "local" as const,
-              source: "test",
-            },
-          ],
+          items: [{ spec: "acme-plugin@1.0.0", scope: "local" as const, source: "test" }],
           kind: "tui",
           wait: async () => {
             wait += 1

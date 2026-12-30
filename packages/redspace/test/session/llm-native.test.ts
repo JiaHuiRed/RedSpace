@@ -14,68 +14,26 @@ import { OAUTH_DUMMY_KEY } from "@/auth"
 import { testEffect } from "../lib/effect"
 
 const baseModel: Provider.Model = {
-  id: ModelID.make("gpt-5-mini"),
-  providerID: ProviderID.make("openai"),
-  api: {
-    id: "gpt-5-mini",
-    url: "https://api.openai.com/v1",
-    npm: "@ai-sdk/openai",
-  },
+  id: ModelID.make("gpt-5-mini"), providerID: ProviderID.make("openai"),
+  api: { id: "gpt-5-mini", url: "https://api.openai.com/v1", npm: "@ai-sdk/openai" },
   name: "GPT-5 Mini",
   capabilities: {
-    temperature: true,
-    reasoning: true,
-    attachment: true,
-    toolcall: true,
-    input: {
-      text: true,
-      audio: false,
-      image: true,
-      video: false,
-      pdf: false,
-    },
-    output: {
-      text: true,
-      audio: false,
-      image: false,
-      video: false,
-      pdf: false,
-    },
+    temperature: true, reasoning: true, attachment: true, toolcall: true,
+    input: { text: true, audio: false, image: true, video: false, pdf: false },
+    output: { text: true, audio: false, image: false, video: false, pdf: false },
     interleaved: false,
   },
-  cost: {
-    input: 0,
-    output: 0,
-    cache: {
-      read: 0,
-      write: 0,
-    },
-  },
-  limit: {
-    context: 128_000,
-    input: 128_000,
-    output: 32_000,
-  },
-  status: "active",
-  options: {},
-  headers: {
-    "x-model": "model-header",
-  },
-  release_date: "2026-01-01",
+  cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
+  limit: { context: 128_000, input: 128_000, output: 32_000 }, status: "active", options: {},
+  headers: { "x-model": "model-header" }, release_date: "2026-01-01",
 }
 
 // DeepSeek 形态：走 @ai-sdk/openai-compatible，落到 openai-compatible-chat 路由，
 // 也是 provider/transform.ts 回传 reasoning_content 的那批模型。
 const openAICompatibleModel: Provider.Model = {
   ...baseModel,
-  id: ModelID.make("deepseek-reasoner"),
-  providerID: ProviderID.make("deepseek"),
-  name: "DeepSeek Reasoner",
-  api: {
-    id: "deepseek-reasoner",
-    url: "https://api.deepseek.com/v1",
-    npm: "@ai-sdk/openai-compatible",
-  },
+  id: ModelID.make("deepseek-reasoner"), providerID: ProviderID.make("deepseek"), name: "DeepSeek Reasoner",
+  api: { id: "deepseek-reasoner", url: "https://api.deepseek.com/v1", npm: "@ai-sdk/openai-compatible" },
   headers: {},
 }
 
@@ -87,12 +45,8 @@ const interleavedModel: Provider.Model = {
 }
 
 const providerInfo: Provider.Info = {
-  id: ProviderID.make("openai"),
-  name: "OpenAI",
-  source: "config",
-  env: ["OPENAI_API_KEY"],
-  options: { apiKey: "test-openai-key" },
-  models: {},
+  id: ProviderID.make("openai"), name: "OpenAI", source: "config", env: ["OPENAI_API_KEY"],
+  options: { apiKey: "test-openai-key" }, models: {},
 }
 
 const it = testEffect(
@@ -101,8 +55,7 @@ const it = testEffect(
 
 function responsesStream(chunks: unknown[]) {
   return new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}`).join("\n\n") + "\n\n", {
-    status: 200,
-    headers: { "Content-Type": "text/event-stream" },
+    status: 200, headers: { "Content-Type": "text/event-stream" },
   })
 }
 
@@ -118,9 +71,7 @@ const sessionOpenAIReasoning = (
     readonly encryptedContent: string | null
   },
 ) => {
-  const metadata = {
-    openai: { itemId: options.itemId, reasoningEncryptedContent: options.encryptedContent },
-  }
+  const metadata = { openai: { itemId: options.itemId, reasoningEncryptedContent: options.encryptedContent } }
   if (options.storedAs === "providerMetadata")
     return Object.assign({ type: "reasoning" as const, text }, { providerMetadata: metadata })
   return Object.assign({ type: "reasoning" as const, text }, { providerOptions: metadata })
@@ -131,17 +82,14 @@ type SessionAssistantPart = ReturnType<typeof sessionText> | ReturnType<typeof s
 const storedSession = {
   user: (content: string): ModelMessage => ({ role: "user", content }),
   assistant: (content: SessionAssistantPart[]): ModelMessage => ({ role: "assistant", content }),
-  text: sessionText,
-  openaiReasoning: sessionOpenAIReasoning,
+  text: sessionText, openaiReasoning: sessionOpenAIReasoning,
 }
 
 const openAIResponses = {
   user: (text: string) => ({ role: "user", content: [{ type: "input_text", text }] }),
   assistant: (text: string) => ({ role: "assistant", content: [{ type: "output_text", text }] }),
   openaiReasoning: (text: string, options: { readonly itemId: string; readonly encryptedContent: string }) => ({
-    type: "reasoning",
-    id: options.itemId,
-    encrypted_content: options.encryptedContent,
+    type: "reasoning", id: options.itemId, encrypted_content: options.encryptedContent,
     summary: [{ type: "summary_text", text }],
   }),
 }
@@ -158,27 +106,16 @@ const expectOpenAIResponsesRequest = (input: {
   Effect.gen(function* () {
     expect(
       yield* prepareNativeRequest({
-        model: baseModel,
-        apiKey: "test-openai-key",
-        messages: input.history,
-        providerOptions: input.providerOptions,
-        maxOutputTokens: input.maxOutputTokens,
-        headers: input.headers,
+        model: baseModel, apiKey: "test-openai-key", messages: input.history,
+        providerOptions: input.providerOptions, maxOutputTokens: input.maxOutputTokens, headers: input.headers,
       }),
-    ).toMatchObject({
-      route: "openai-responses",
-      protocol: "openai-responses",
-      body: input.expectedBody,
-    })
+    ).toMatchObject({ route: "openai-responses", protocol: "openai-responses", body: input.expectedBody })
   })
 
 describe("session.llm-native.request", () => {
   test("maps normalized stream inputs to a native LLM request", () => {
     const messages: ModelMessage[] = [
-      {
-        role: "system",
-        content: "system from messages",
-      },
+      { role: "system", content: "system from messages" },
       {
         role: "user",
         content: [
@@ -192,10 +129,7 @@ describe("session.llm-native.request", () => {
           { type: "reasoning", text: "thinking", providerOptions: { openai: { encryptedContent: "secret" } } },
           { type: "text", text: "I'll run it" },
           {
-            type: "tool-call",
-            toolCallId: "call-1",
-            toolName: "bash",
-            input: { command: "ls" },
+            type: "tool-call", toolCallId: "call-1", toolName: "bash", input: { command: "ls" },
             providerOptions: { openai: { itemId: "item-1" } },
           },
         ],
@@ -204,10 +138,7 @@ describe("session.llm-native.request", () => {
         role: "tool",
         content: [
           {
-            type: "tool-result",
-            toolCallId: "call-1",
-            toolName: "bash",
-            output: { type: "text", value: "ok" },
+            type: "tool-result", toolCallId: "call-1", toolName: "bash", output: { type: "text", value: "ok" },
             providerOptions: { openai: { outputId: "output-1" } },
           },
         ],
@@ -215,67 +146,35 @@ describe("session.llm-native.request", () => {
     ]
 
     const request = LLMNative.request({
-      model: baseModel,
-      system: ["agent system"],
-      messages,
+      model: baseModel, system: ["agent system"], messages,
       tools: {
         bash: tool({
           description: "Run a shell command",
           inputSchema: jsonSchema({
-            type: "object",
-            properties: {
-              command: { type: "string" },
-            },
-            required: ["command"],
+            type: "object", properties: { command: { type: "string" } }, required: ["command"],
           }),
         }),
       },
-      toolChoice: "required",
-      temperature: 0.2,
-      topP: 0.9,
-      topK: 40,
-      maxOutputTokens: 1024,
-      providerOptions: { openai: { store: false } },
+      toolChoice: "required", temperature: 0.2, topP: 0.9, topK: 40,
+      maxOutputTokens: 1024, providerOptions: { openai: { store: false } },
       headers: { "x-request": "request-header" },
     })
 
-    expect(request.model).toMatchObject({
-      id: "gpt-5-mini",
-      provider: "openai",
-      route: { id: "openai-responses" },
-    })
+    expect(request.model).toMatchObject({ id: "gpt-5-mini", provider: "openai", route: { id: "openai-responses" } })
     expect(request.model.route.endpoint.baseURL).toBe("https://api.openai.com/v1")
-    expect(request.model.route.defaults.headers).toEqual({
-      "x-model": "model-header",
-      "x-request": "request-header",
-    })
-    expect(request.model.route.defaults.limits).toMatchObject({
-      context: 128_000,
-      output: 32_000,
-    })
+    expect(request.model.route.defaults.headers).toEqual({ "x-model": "model-header", "x-request": "request-header" })
+    expect(request.model.route.defaults.limits).toMatchObject({ context: 128_000, output: 32_000 })
     expect(request.system).toEqual([
       { type: "text", text: "agent system" },
       { type: "text", text: "system from messages" },
     ])
-    expect(request.generation).toMatchObject({
-      temperature: 0.2,
-      topP: 0.9,
-      topK: 40,
-      maxTokens: 1024,
-    })
+    expect(request.generation).toMatchObject({ temperature: 0.2, topP: 0.9, topK: 40, maxTokens: 1024 })
     expect(request.providerOptions).toEqual({ openai: { store: false } })
     expect(request.toolChoice).toMatchObject({ type: "required" })
     expect(request.tools).toMatchObject([
       {
-        name: "bash",
-        description: "Run a shell command",
-        inputSchema: {
-          type: "object",
-          properties: {
-            command: { type: "string" },
-          },
-          required: ["command"],
-        },
+        name: "bash", description: "Run a shell command",
+        inputSchema: { type: "object", properties: { command: { type: "string" } }, required: ["command"] },
       },
     ])
     expect(request.messages).toMatchObject([
@@ -292,10 +191,7 @@ describe("session.llm-native.request", () => {
           { type: "reasoning", text: "thinking", providerMetadata: { openai: { encryptedContent: "secret" } } },
           { type: "text", text: "I'll run it" },
           {
-            type: "tool-call",
-            id: "call-1",
-            name: "bash",
-            input: { command: "ls" },
+            type: "tool-call", id: "call-1", name: "bash", input: { command: "ls" },
             providerMetadata: { openai: { itemId: "item-1" } },
           },
         ],
@@ -304,10 +200,7 @@ describe("session.llm-native.request", () => {
         role: "tool",
         content: [
           {
-            type: "tool-result",
-            id: "call-1",
-            name: "bash",
-            result: { type: "text", value: "ok" },
+            type: "tool-result", id: "call-1", name: "bash", result: { type: "text", value: "ok" },
             providerMetadata: { openai: { outputId: "output-1" } },
           },
         ],
@@ -318,32 +211,16 @@ describe("session.llm-native.request", () => {
   test("maps stored provider metadata to native content metadata", () => {
     const reasoning = Object.assign(
       { type: "reasoning" as const, text: "thinking" },
-      {
-        providerMetadata: {
-          openai: {
-            itemId: "rs_1",
-            reasoningEncryptedContent: "encrypted-state",
-          },
-        },
-      },
+      { providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: "encrypted-state" } } },
     )
-    const request = LLMNative.request({
-      model: baseModel,
-      messages: [
-        {
-          role: "assistant",
-          content: [reasoning],
-        },
-      ],
-    })
+    const request = LLMNative.request({ model: baseModel, messages: [{ role: "assistant", content: [reasoning] }] })
 
     expect(request.messages).toMatchObject([
       {
         role: "assistant",
         content: [
           {
-            type: "reasoning",
-            text: "thinking",
+            type: "reasoning", text: "thinking",
             providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: "encrypted-state" } },
           },
         ],
@@ -354,24 +231,21 @@ describe("session.llm-native.request", () => {
   test("selects native request routes for provider packages", () => {
     const openai = LLMNative.model({
       model: { ...baseModel, api: { ...baseModel.api, url: "", npm: "@ai-sdk/openai" } },
-      apiKey: "test-key",
-      messages: [],
+      apiKey: "test-key", messages: [],
     })
     expect(openai.route.id).toBe("openai-responses")
     expect(openai.route.endpoint.baseURL).toBe("https://api.openai.com/v1")
 
     const anthropic = LLMNative.model({
       model: { ...baseModel, api: { ...baseModel.api, url: "", npm: "@ai-sdk/anthropic" } },
-      apiKey: "test-key",
-      messages: [],
+      apiKey: "test-key", messages: [],
     })
     expect(anthropic.route.id).toBe("anthropic-messages")
     expect(anthropic.route.endpoint.baseURL).toBe("https://api.anthropic.com/v1")
 
     const google = LLMNative.model({
       model: { ...baseModel, api: { ...baseModel.api, url: "", npm: "@ai-sdk/google" } },
-      apiKey: "test-key",
-      messages: [],
+      apiKey: "test-key", messages: [],
     })
     expect(google.route.id).toBe("gemini")
     expect(google.route.endpoint.baseURL).toBe("https://generativelanguage.googleapis.com/v1beta")
@@ -382,16 +256,14 @@ describe("session.llm-native.request", () => {
         providerID: ProviderID.make("redcode"),
         api: { ...baseModel.api, url: "https://ai.example.test/v1", npm: "@ai-sdk/openai-compatible" },
       },
-      apiKey: "test-key",
-      messages: [],
+      apiKey: "test-key", messages: [],
     })
     expect(compatible.route.id).toBe("openai-compatible-chat")
     expect(compatible.route.endpoint.baseURL).toBe("https://ai.example.test/v1")
 
     const openrouter = LLMNative.model({
       model: { ...baseModel, api: { ...baseModel.api, url: "", npm: "@openrouter/ai-sdk-provider" } },
-      apiKey: "test-key",
-      messages: [],
+      apiKey: "test-key", messages: [],
     })
     expect(openrouter.route.id).toBe("openrouter")
     expect(openrouter.route.endpoint.baseURL).toBe("https://openrouter.ai/api/v1")
@@ -399,53 +271,38 @@ describe("session.llm-native.request", () => {
 
   test("fails fast for unsupported provider packages", () => {
     expect(() =>
-      LLMNative.request({
-        model: { ...baseModel, api: { ...baseModel.api, npm: "unknown-provider" } },
-        messages: [],
-      }),
+      LLMNative.request({ model: { ...baseModel, api: { ...baseModel.api, npm: "unknown-provider" } }, messages: [] }),
     ).toThrow("Native LLM request adapter does not support provider package unknown-provider")
   })
 
   test("only enables native runtime for supported OpenAI API-key models", () => {
     expect(LLMNativeRuntime.status({ model: baseModel, provider: providerInfo, auth: undefined })).toMatchObject({
-      type: "supported",
-      apiKey: "test-openai-key",
+      type: "supported", apiKey: "test-openai-key",
     })
     expect(
       LLMNativeRuntime.status({
         model: { ...baseModel, providerID: ProviderID.make("redcode") },
-        provider: { ...providerInfo, id: ProviderID.make("redcode") },
-        auth: undefined,
+        provider: { ...providerInfo, id: ProviderID.make("redcode") }, auth: undefined,
       }),
-    ).toMatchObject({
-      type: "supported",
-      apiKey: "test-openai-key",
-    })
+    ).toMatchObject({ type: "supported", apiKey: "test-openai-key" })
     expect(
       LLMNativeRuntime.status({
         model: {
           ...baseModel,
-          providerID: ProviderID.make("redcode"),
-          api: { ...baseModel.api, npm: "@ai-sdk/openai-compatible" },
+          providerID: ProviderID.make("redcode"), api: { ...baseModel.api, npm: "@ai-sdk/openai-compatible" },
         },
-        provider: { ...providerInfo, id: ProviderID.make("redcode") },
-        auth: undefined,
+        provider: { ...providerInfo, id: ProviderID.make("redcode") }, auth: undefined,
       }),
-    ).toMatchObject({
-      type: "supported",
-      apiKey: "test-openai-key",
-    })
+    ).toMatchObject({ type: "supported", apiKey: "test-openai-key" })
     expect(
       LLMNativeRuntime.status({
         model: { ...baseModel, providerID: ProviderID.make("google") },
-        provider: { ...providerInfo, id: ProviderID.make("google") },
-        auth: undefined,
+        provider: { ...providerInfo, id: ProviderID.make("google") }, auth: undefined,
       }),
     ).toEqual({ type: "unsupported", reason: "provider is not openai, redcode, or anthropic" })
     expect(
       LLMNativeRuntime.status({
-        model: baseModel,
-        provider: providerInfo,
+        model: baseModel, provider: providerInfo,
         auth: { type: "oauth", refresh: "refresh", access: "access", expires: 1 },
       }),
     ).toEqual({ type: "unsupported", reason: "OAuth auth requires a provider fetch override" })
@@ -460,17 +317,12 @@ describe("session.llm-native.request", () => {
     expect(
       LLMNativeRuntime.status({
         model: { ...baseModel, api: { ...baseModel.api, npm: "@ai-sdk/google" } },
-        provider: providerInfo,
-        auth: undefined,
+        provider: providerInfo, auth: undefined,
       }),
     ).toEqual({ type: "unsupported", reason: "provider package is not OpenAI, OpenAI-compatible, or Anthropic" })
 
     expect(
-      LLMNativeRuntime.status({
-        model: baseModel,
-        provider: { ...providerInfo, options: {} },
-        auth: undefined,
-      }),
+      LLMNativeRuntime.status({ model: baseModel, provider: { ...providerInfo, options: {} }, auth: undefined }),
     ).toEqual({ type: "unsupported", reason: "API key is not configured" })
   })
 
@@ -484,9 +336,7 @@ describe("session.llm-native.request", () => {
         },
         provider: {
           ...providerInfo,
-          id: ProviderID.make("anthropic"),
-          name: "Anthropic",
-          env: ["ANTHROPIC_API_KEY"],
+          id: ProviderID.make("anthropic"), name: "Anthropic", env: ["ANTHROPIC_API_KEY"],
           options: { apiKey: "test-anthropic-key" },
         },
         auth: undefined,
@@ -500,34 +350,23 @@ describe("session.llm-native.request", () => {
         model: { ...baseModel, providerID: ProviderID.make("redcode") },
         provider: {
           ...providerInfo,
-          id: ProviderID.make("redcode"),
-          options: { apiKey: "console-token" },
-          key: "zen-token",
+          id: ProviderID.make("redcode"), options: { apiKey: "console-token" }, key: "zen-token",
         },
         auth: { type: "api", key: "zen-token" },
       }),
-    ).toMatchObject({
-      type: "supported",
-      apiKey: "console-token",
-    })
+    ).toMatchObject({ type: "supported", apiKey: "console-token" })
     expect(
       LLMNativeRuntime.status({
-        model: baseModel,
-        provider: { ...providerInfo, options: {}, key: "provider-key" },
-        auth: undefined,
+        model: baseModel, provider: { ...providerInfo, options: {}, key: "provider-key" }, auth: undefined,
       }),
-    ).toMatchObject({
-      type: "supported",
-      apiKey: "provider-key",
-    })
+    ).toMatchObject({ type: "supported", apiKey: "provider-key" })
   })
 
   it.effect("native tool wrapper converts thrown errors into typed ToolFailure", function* () {
     const wrapped = LLMNativeRuntime.nativeTools(
       {
         explode: {
-          description: "always throws",
-          inputSchema: jsonSchema({ type: "object" }),
+          description: "always throws", inputSchema: jsonSchema({ type: "object" }),
           execute: async () => {
             throw new Error("boom")
           },
@@ -559,15 +398,10 @@ describe("session.llm-native.request", () => {
     expectOpenAIResponsesRequest({
       history: [storedSession.user("hello")],
       providerOptions: { openai: { store: false, instructions: "You are concise." } },
-      maxOutputTokens: 512,
-      headers: { "x-request": "request-header" },
+      maxOutputTokens: 512, headers: { "x-request": "request-header" },
       expectedBody: {
-        model: "gpt-5-mini",
-        instructions: "You are concise.",
-        input: [openAIResponses.user("hello")],
-        max_output_tokens: 512,
-        store: false,
-        stream: true,
+        model: "gpt-5-mini", instructions: "You are concise.", input: [openAIResponses.user("hello")],
+        max_output_tokens: 512, store: false, stream: true,
       },
     }),
   )
@@ -578,9 +412,7 @@ describe("session.llm-native.request", () => {
         storedSession.user("What changed?"),
         storedSession.assistant([
           storedSession.openaiReasoning("Checked the previous diff.", {
-            storedAs: "providerOptions",
-            itemId: "rs_1",
-            encryptedContent: null,
+            storedAs: "providerOptions", itemId: "rs_1", encryptedContent: null,
           }),
           storedSession.text("The parser changed."),
         ]),
@@ -604,9 +436,7 @@ describe("session.llm-native.request", () => {
         storedSession.user("What changed?"),
         storedSession.assistant([
           storedSession.openaiReasoning("Checked the previous diff.", {
-            storedAs: "providerMetadata",
-            itemId: "rs_1",
-            encryptedContent: "encrypted-state",
+            storedAs: "providerMetadata", itemId: "rs_1", encryptedContent: "encrypted-state",
           }),
           storedSession.text("The parser changed."),
         ]),
@@ -617,14 +447,12 @@ describe("session.llm-native.request", () => {
         input: [
           openAIResponses.user("What changed?"),
           openAIResponses.openaiReasoning("Checked the previous diff.", {
-            itemId: "rs_1",
-            encryptedContent: "encrypted-state",
+            itemId: "rs_1", encryptedContent: "encrypted-state",
           }),
           openAIResponses.assistant("The parser changed."),
           openAIResponses.user("Summarize it."),
         ],
-        include: ["reasoning.encrypted_content"],
-        store: false,
+        include: ["reasoning.encrypted_content"], store: false,
       },
     }),
   )
@@ -635,13 +463,11 @@ describe("session.llm-native.request", () => {
   // 绿、两侧单测都绿——因为谁都没测出站方向。
   it.effect("carries stored reasoning_content into the openai-compatible chat body", function* () {
     const request = LLMNative.request({
-      model: openAICompatibleModel,
-      apiKey: "test-deepseek-key",
+      model: openAICompatibleModel, apiKey: "test-deepseek-key",
       messages: [
         storedSession.user("What changed?"),
         {
-          role: "assistant",
-          content: [storedSession.text("The parser changed.")],
+          role: "assistant", content: [storedSession.text("The parser changed.")],
           providerOptions: { openaiCompatible: { reasoning_content: "Checked the previous diff." } },
         },
         storedSession.user("Summarize it."),
@@ -660,11 +486,7 @@ describe("session.llm-native.request", () => {
       body: {
         messages: [
           { role: "user", content: "What changed?" },
-          {
-            role: "assistant",
-            content: "The parser changed.",
-            reasoning_content: "Checked the previous diff.",
-          },
+          { role: "assistant", content: "The parser changed.", reasoning_content: "Checked the previous diff." },
           { role: "user", content: "Summarize it." },
         ],
       },
@@ -697,11 +519,7 @@ describe("session.llm-native.request", () => {
 
     expect(prepared.body.messages).toEqual([
       { role: "user", content: "What changed?" },
-      {
-        role: "assistant",
-        content: "The parser changed.",
-        reasoning_content: "Checked the previous diff.",
-      },
+      { role: "assistant", content: "The parser changed.", reasoning_content: "Checked the previous diff." },
       { role: "user", content: "Summarize it." },
     ])
   })
@@ -709,8 +527,7 @@ describe("session.llm-native.request", () => {
   it.effect("omits reasoning_content when the stored turn carries none", function* () {
     const prepared = yield* LLMClient.prepare<OpenAIChatBody>(
       LLMNative.request({
-        model: openAICompatibleModel,
-        apiKey: "test-deepseek-key",
+        model: openAICompatibleModel, apiKey: "test-deepseek-key",
         messages: [
           storedSession.user("What changed?"),
           { role: "assistant", content: [storedSession.text("The parser changed.")] },
@@ -753,8 +570,7 @@ describe("session.llm-native.request", () => {
       async () =>
         responsesStream([
           ...calls.map((name, i) => ({
-            type: "response.output_item.done",
-            output_index: i,
+            type: "response.output_item.done", output_index: i,
             item: { type: "function_call", id: "fc_" + i, name, call_id: String(i), arguments: "{}" },
           })),
           { type: "response.completed", response: { usage: { input_tokens: 1, output_tokens: 1 } } },
@@ -765,12 +581,9 @@ describe("session.llm-native.request", () => {
       model: baseModel,
       provider: { ...providerInfo, options: { apiKey: OAUTH_DUMMY_KEY, fetch: customFetch } },
       auth: { type: "oauth", refresh: "refresh", access: "access", expires: Date.now() + 60_000 },
-      llmClient: yield* LLMClient.Service,
-      messages: [{ role: "user", content: "run" }],
+      llmClient: yield* LLMClient.Service, messages: [{ role: "user", content: "run" }],
       tools: { missing: { inputSchema: jsonSchema({ type: "object" }) }, read: local(true), write: local(false) },
-      providerOptions: { instructions: "Use tools." },
-      headers: {},
-      abort: new AbortController().signal,
+      providerOptions: { instructions: "Use tools." }, headers: {}, abort: new AbortController().signal,
     })
     if (native.type === "unsupported") throw new Error(native.reason)
     const events = Array.from(
@@ -807,12 +620,8 @@ describe("session.llm-native.request", () => {
       model: baseModel,
       provider: { ...providerInfo, options: { apiKey: OAUTH_DUMMY_KEY, fetch: customFetch } },
       auth: { type: "oauth", refresh: "refresh", access: "access", expires: Date.now() + 60_000 },
-      llmClient,
-      messages: [{ role: "user", content: "hello" }],
-      tools: {},
-      providerOptions: { instructions: "You are concise." },
-      headers: {},
-      abort: new AbortController().signal,
+      llmClient, messages: [{ role: "user", content: "hello" }], tools: {},
+      providerOptions: { instructions: "You are concise." }, headers: {}, abort: new AbortController().signal,
     })
     expect(native.type).toBe("supported")
     if (native.type === "unsupported") throw new Error(native.reason)
@@ -822,8 +631,7 @@ describe("session.llm-native.request", () => {
     expect(captures[0]).toMatchObject({
       url: "https://api.openai.com/v1/responses",
       body: {
-        model: "gpt-5-mini",
-        instructions: "You are concise.",
+        model: "gpt-5-mini", instructions: "You are concise.",
         input: [{ role: "user", content: [{ type: "input_text", text: "hello" }] }],
       },
     })
@@ -838,13 +646,10 @@ describe("session.llm-native.request", () => {
   test("native text-only OpenAI Chat delegates image turns to the SDK", () => {
     const native = LLMNativeRuntime.stream({
       model: { ...openAICompatibleModel, providerID: ProviderID.make("redcode") },
-      provider: { ...providerInfo, options: { apiKey: "offline" } },
-      auth: undefined,
+      provider: { ...providerInfo, options: { apiKey: "offline" } }, auth: undefined,
       llmClient: undefined as never,
       messages: [{ role: "user", content: [{ type: "file", mediaType: "image/png", data: "data:image/png;base64,Zm9v" }] }],
-      tools: {},
-      headers: {},
-      abort: new AbortController().signal,
+      tools: {}, headers: {}, abort: new AbortController().signal,
     })
     expect(native.type).toBe("unsupported")
     if (native.type === "unsupported") expect(native.reason).toContain("media")
@@ -855,23 +660,17 @@ describe("session.llm-native.request", () => {
   // 这条钉住让位行为：带 provider 工具时必须判 unsupported，由 llm.ts 回落到 ai-sdk。
   test("provider-defined tools force a fallback to the ai-sdk runtime", () => {
     const native = LLMNativeRuntime.stream({
-      model: baseModel,
-      provider: { ...providerInfo, options: { apiKey: "sk-test" } },
-      auth: undefined,
-      llmClient: undefined as never,
-      messages: [{ role: "user", content: "hello" }],
+      model: baseModel, provider: { ...providerInfo, options: { apiKey: "sk-test" } }, auth: undefined,
+      llmClient: undefined as never, messages: [{ role: "user", content: "hello" }],
       tools: {
         apply_patch: {
-          type: "provider",
-          id: "openai.custom",
+          type: "provider", id: "openai.custom",
           args: { name: "apply_patch", format: { type: "grammar", syntax: "lark", definition: "start: /.+/" } },
           inputSchema: jsonSchema({ type: "string" }),
           execute: async () => ({}),
         } as unknown as Tool,
       },
-      providerOptions: {},
-      headers: {},
-      abort: new AbortController().signal,
+      providerOptions: {}, headers: {}, abort: new AbortController().signal,
     })
     expect(native.type).toBe("unsupported")
     if (native.type === "unsupported") expect(native.reason).toContain("provider-defined tools")

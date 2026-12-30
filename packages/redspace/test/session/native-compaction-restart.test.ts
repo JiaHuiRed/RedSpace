@@ -46,18 +46,14 @@ cliIt.live(
       const large = models["test-model"]
       const small = { ...large, id: "small-model", name: "Small", limit: { context: 48_000, output: 6_000 } }
       const env = {
-        REDCODE_DB: path.join(home, "restart.db"),
-        REDCODE_DISABLE_AUTOCOMPACT: "0",
+        REDCODE_DB: path.join(home, "restart.db"), REDCODE_DISABLE_AUTOCOMPACT: "0",
         REDCODE_CONFIG_CONTENT: JSON.stringify({
           ...config,
           provider: { test: { ...config.provider.test, models: { ...models, [small.id]: small } } },
           snapshot: false,
           compaction: {
             native: {
-              enabled: true,
-              trigger_tokens: 50_000,
-              target_tokens: 12_000,
-              reminder_tokens: 40_000,
+              enabled: true, trigger_tokens: 50_000, target_tokens: 12_000, reminder_tokens: 40_000,
               summary_max_tokens: 1_000,
             },
           },
@@ -73,8 +69,7 @@ cliIt.live(
       } = yield* Effect.promise(() =>
         warm.session.create(
           {
-            title: "Replay across native windows",
-            mode: "code",
+            title: "Replay across native windows", mode: "code",
             permission: [{ permission: "edit", pattern: "*", action: "ask" }],
           },
           options,
@@ -83,12 +78,7 @@ cliIt.live(
       const send = (sdk: typeof warm, sessionID: string, text: string, modelID = large.id) =>
         Effect.promise(() =>
           sdk.session.prompt(
-            {
-              sessionID,
-              agent: "build",
-              model: { providerID: "test", modelID },
-              parts: [{ type: "text", text }],
-            },
+            { sessionID, agent: "build", model: { providerID: "test", modelID }, parts: [{ type: "text", text }] },
             options,
           ),
         )

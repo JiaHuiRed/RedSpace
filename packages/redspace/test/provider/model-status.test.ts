@@ -16,45 +16,22 @@ describe("provider model status schemas", () => {
     expect(Schema.decodeUnknownSync(ConfigProvider.Model)({ status: "active" }).status).toBe("active")
     expect(
       Schema.decodeUnknownSync(ModelsDev.Model)({
-        id: "test-model",
-        name: "Test Model",
-        release_date: "2026-01-01",
-        attachment: false,
-        reasoning: false,
-        temperature: true,
-        tool_call: true,
-        limit: { context: 128000, output: 8192 },
+        id: "test-model", name: "Test Model", release_date: "2026-01-01", attachment: false,
+        reasoning: false, temperature: true, tool_call: true, limit: { context: 128000, output: 8192 },
       }).status,
     ).toBeUndefined()
     expect(
       Schema.decodeUnknownSync(Provider.Model)({
-        id: "test-model",
-        providerID: "test-provider",
-        api: {
-          id: "test-model",
-          url: "",
-          npm: "@ai-sdk/openai-compatible",
-        },
-        name: "Test Model",
+        id: "test-model", providerID: "test-provider",
+        api: { id: "test-model", url: "", npm: "@ai-sdk/openai-compatible" }, name: "Test Model",
         capabilities: {
-          temperature: true,
-          reasoning: false,
-          attachment: false,
-          toolcall: true,
+          temperature: true, reasoning: false, attachment: false, toolcall: true,
           input: { text: true, audio: false, image: false, video: false, pdf: false },
           output: { text: true, audio: false, image: false, video: false, pdf: false },
           interleaved: false,
         },
-        cost: {
-          input: 0,
-          output: 0,
-          cache: { read: 0, write: 0 },
-        },
-        limit: { context: 128000, output: 8192 },
-        status: "active",
-        options: {},
-        headers: {},
-        release_date: "2026-01-01",
+        cost: { input: 0, output: 0, cache: { read: 0, write: 0 } }, limit: { context: 128000, output: 8192 },
+        status: "active", options: {}, headers: {}, release_date: "2026-01-01",
       }).status,
     ).toBe("active")
   })

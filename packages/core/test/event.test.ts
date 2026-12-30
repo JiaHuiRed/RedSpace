@@ -11,27 +11,11 @@ const locationLayer = Layer.succeed(
 const it = testEffect(EventV2.layer.pipe(Layer.provideMerge(locationLayer)))
 const itWithoutLocation = testEffect(EventV2.layer)
 
-const Message = EventV2.define({
-  type: "test.message",
-  schema: {
-    text: Schema.String,
-  },
-})
+const Message = EventV2.define({ type: "test.message", schema: { text: Schema.String } })
 
-const GlobalMessage = EventV2.define({
-  type: "test.global",
-  schema: {
-    text: Schema.String,
-  },
-})
+const GlobalMessage = EventV2.define({ type: "test.global", schema: { text: Schema.String } })
 
-const VersionedMessage = EventV2.define({
-  type: "test.versioned",
-  version: 2,
-  schema: {
-    text: Schema.String,
-  },
-})
+const VersionedMessage = EventV2.define({ type: "test.versioned", version: 2, schema: { text: Schema.String } })
 
 describe("EventV2", () => {
   it.effect("publishes events with the current location", function* () {

@@ -12,12 +12,8 @@ import { SessionID, MessageID } from "../../src/session/schema"
 import { testEffect } from "../lib/effect"
 
 const baseCtx: Omit<Tool.Context, "ask"> = {
-  sessionID: SessionID.make("ses_test"),
-  messageID: MessageID.make("msg_test"),
-  callID: "",
-  agent: "build",
-  abort: AbortSignal.any([]),
-  messages: [],
+  sessionID: SessionID.make("ses_test"), messageID: MessageID.make("msg_test"), callID: "", agent: "build",
+  abort: AbortSignal.any([]), messages: [],
   metadata: () => Effect.void,
 }
 
@@ -59,9 +55,7 @@ Use this skill.
     const registry = yield* ToolRegistry.Service
     const agent = { name: "build", mode: "primary" as const, permission: [], options: {} }
     const tool = (yield* registry.tools({
-      providerID: "redcode" as any,
-      modelID: "gpt-5" as any,
-      agent,
+      providerID: "redcode" as any, modelID: "gpt-5" as any, agent,
     })).find((tool) => tool.id === SkillTool.id)
     if (!tool) throw new Error("Skill tool not found")
 

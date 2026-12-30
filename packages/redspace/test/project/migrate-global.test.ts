@@ -28,14 +28,8 @@ function seed(opts: { id: SessionID; dir: string; project: ProjectID }) {
     db
       .insert(SessionTable)
       .values({
-        id: opts.id,
-        project_id: opts.project,
-        slug: opts.id,
-        directory: opts.dir,
-        title: "test",
-        version: "0.0.0-test",
-        time_created: now,
-        time_updated: now,
+        id: opts.id, project_id: opts.project, slug: opts.id, directory: opts.dir,
+        title: "test", version: "0.0.0-test", time_created: now, time_updated: now,
       })
       .run(),
   )
@@ -46,10 +40,7 @@ function ensureGlobal() {
     db
       .insert(ProjectTable)
       .values({
-        id: ProjectID.global,
-        worktree: "/",
-        time_created: Date.now(),
-        time_updated: Date.now(),
+        id: ProjectID.global, worktree: "/", time_created: Date.now(), time_updated: Date.now(),
         sandboxes: [],
       })
       .onConflictDoNothing()

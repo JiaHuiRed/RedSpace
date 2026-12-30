@@ -13,58 +13,31 @@ import { SystemPrompt } from "../../src/session/system"
 import { testEffect } from "../lib/effect"
 
 const skills: Skill.Info[] = [
+  { name: "zeta-skill", description: "Zeta skill.", location: "/tmp/zeta-skill/SKILL.md", content: "# zeta-skill" },
+  { name: "alpha-skill", description: "Alpha skill.", location: "/tmp/alpha-skill/SKILL.md", content: "# alpha-skill" },
   {
-    name: "zeta-skill",
-    description: "Zeta skill.",
-    location: "/tmp/zeta-skill/SKILL.md",
-    content: "# zeta-skill",
-  },
-  {
-    name: "alpha-skill",
-    description: "Alpha skill.",
-    location: "/tmp/alpha-skill/SKILL.md",
-    content: "# alpha-skill",
-  },
-  {
-    name: "middle-skill",
-    description: "Middle skill.",
-    location: "/tmp/middle-skill/SKILL.md",
+    name: "middle-skill", description: "Middle skill.", location: "/tmp/middle-skill/SKILL.md",
     content: "# middle-skill",
   },
-  {
-    name: "manual-skill",
-    location: "/tmp/manual-skill/SKILL.md",
-    content: "# manual-skill",
-  },
+  { name: "manual-skill", location: "/tmp/manual-skill/SKILL.md", content: "# manual-skill" },
 ]
 
 const build: Agent.Info = {
-  name: "build",
-  mode: "primary",
-  permission: Permission.fromConfig({ "*": "allow" }),
-  options: {},
+  name: "build", mode: "primary", permission: Permission.fromConfig({ "*": "allow" }), options: {},
 }
 
 const model: Provider.Model = {
-  id: ModelID.make("test-model"),
-  providerID: ProviderID.make("test"),
+  id: ModelID.make("test-model"), providerID: ProviderID.make("test"),
   api: { id: "test-model", url: "https://example.com", npm: "@ai-sdk/openai" },
   name: "Test Model",
   capabilities: {
-    temperature: true,
-    reasoning: false,
-    attachment: false,
-    toolcall: true,
+    temperature: true, reasoning: false, attachment: false, toolcall: true,
     input: { text: true, audio: false, image: false, video: false, pdf: false },
     output: { text: true, audio: false, image: false, video: false, pdf: false },
     interleaved: false,
   },
-  cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-  limit: { context: 0, input: 0, output: 0 },
-  status: "active",
-  options: {},
-  headers: {},
-  release_date: "2026-01-01",
+  cost: { input: 0, output: 0, cache: { read: 0, write: 0 } }, limit: { context: 0, input: 0, output: 0 },
+  status: "active", options: {}, headers: {}, release_date: "2026-01-01",
 }
 
 const it = testEffect(

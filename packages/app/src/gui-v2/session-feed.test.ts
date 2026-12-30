@@ -181,10 +181,7 @@ function createJournal(seq = 0) {
 }
 
 function page(rows: Row[], cursor?: string) {
-  return {
-    data: rows,
-    response: { headers: new Headers(cursor ? { "x-next-cursor": cursor } : undefined) },
-  }
+  return { data: rows, response: { headers: new Headers(cursor ? { "x-next-cursor": cursor } : undefined) } }
 }
 
 // Keep request start and response delivery independently controllable.
@@ -264,10 +261,7 @@ function setup(
     return unmount
   })
   return {
-    client,
-    feed,
-    calls,
-    sources,
+    client, feed, calls, sources,
     stream: () => sources.at(-1),
     dispose: () => {
       dispose()
@@ -323,16 +317,14 @@ function messageUpdated(info: Message) {
 
 function partUpdated(part: Part) {
   return event({
-    id: `evt_${part.id}`,
-    type: "message.part.updated",
+    id: `evt_${part.id}`, type: "message.part.updated",
     properties: { sessionID: part.sessionID, part, time: Date.now() },
   })
 }
 
 function partDelta(messageID: string, partID: string, delta: string) {
   return event({
-    id: `evt_delta_${partID}`,
-    type: "message.part.delta",
+    id: `evt_delta_${partID}`, type: "message.part.delta",
     properties: { sessionID: "ses_feed", messageID, partID, field: "text", delta },
   })
 }
@@ -343,20 +335,15 @@ function messageRemoved(messageID: string) {
 
 function partRemoved(messageID: string, partID: string) {
   return event({
-    id: `evt_rm_${partID}`,
-    type: "message.part.removed",
+    id: `evt_rm_${partID}`, type: "message.part.removed",
     properties: { sessionID: "ses_feed", messageID, partID },
   })
 }
 
 function sessionError(id: string, target: string, message: string) {
   return event({
-    id,
-    type: "session.error",
-    properties: {
-      sessionID: target,
-      error: { name: "ProviderAuthError", data: { providerID: "test", message } },
-    },
+    id, type: "session.error",
+    properties: { sessionID: target, error: { name: "ProviderAuthError", data: { providerID: "test", message } } },
   })
 }
 
@@ -588,9 +575,7 @@ describe("createSessionFeed", () => {
     const diff = { file: "large.ts", additions: 1, deletions: 0, patch: "x".repeat(1024 * 1024) }
     const user: Message = {
       ...message("ses_feed", "msg_request", "user", 0),
-      role: "user",
-      agent: "build",
-      model: { providerID: "test", modelID: "test" },
+      role: "user", agent: "build", model: { providerID: "test", modelID: "test" },
       summary: { title: "edit", diffs: [diff] },
     }
     const file: Part = {
@@ -778,10 +763,7 @@ describe("createSessionFeed", () => {
 
     expect(harness.calls.changes[0]).toMatchObject({ sessionID: "ses_feed", after: "-1", limit: "256" })
     expect(harness.calls.messages[0]).toMatchObject({
-      sessionID: "ses_feed",
-      directory: "/gui-v2/session-feed",
-      limit: 40,
-      view: "display",
+      sessionID: "ses_feed", directory: "/gui-v2/session-feed", limit: 40, view: "display",
       attachments: "reference",
     })
     expect(harness.calls.messages).toHaveLength(1)
@@ -1067,9 +1049,7 @@ describe("createSessionFeed", () => {
   })
 
   test("notifies connection subscribers on the first stream and every reconnect, and stops after unsubscribe", async () => {
-    const harness = setup({
-      messages: async () => page([]),
-    })
+    const harness = setup({ messages: async () => page([]) })
 
     await waitFor(() => harness.feed.status === "ready")
     let connections = 0
@@ -1666,10 +1646,7 @@ describe("createSessionFeed", () => {
     expect(harness.feed.rows.some((row) => row.info.id === "msg_new")).toBe(false)
 
     // 已有消息/工具仍可继续更新，窗口不是被冻结。
-    harness.stream()!.push(
-      "/gui-v2/session-feed",
-      partUpdated(textPart("ses_feed", first, "prt_live", "LIVE_UPDATE")),
-    )
+    harness.stream()!.push("/gui-v2/session-feed", partUpdated(textPart("ses_feed", first, "prt_live", "LIVE_UPDATE")))
     await waitFor(() => harness.feed.rows[0]?.parts[0]?.id === "prt_live")
     expect(harness.feed.rows[0]!.parts[0]).toMatchObject({ text: "LIVE_UPDATE" })
 
@@ -1702,8 +1679,7 @@ describe("createSessionFeed", () => {
     rowsByID.set("msg_new", { info: message("ses_feed", "msg_new", "assistant", 900), parts: [] })
     journal.push("msg_new")
     rowsByID.set(first, {
-      info: history[0]!.info,
-      parts: [textPart("ses_feed", first, "prt_journal", "JOURNAL_UPDATE")],
+      info: history[0]!.info, parts: [textPart("ses_feed", first, "prt_journal", "JOURNAL_UPDATE")],
     })
     journal.push(first)
     harness.stream()!.push("/gui-v2/session-feed", connected())
@@ -1857,10 +1833,7 @@ describe("createSessionFeed", () => {
     await waitFor(() => harness.feed.status === "ready")
     expect(harness.feed.rows).toHaveLength(400)
 
-    harness.stream()!.push(
-      "/gui-v2/session-feed",
-      messageUpdated(message("ses_feed", "msg_new", "assistant", 900)),
-    )
+    harness.stream()!.push("/gui-v2/session-feed", messageUpdated(message("ses_feed", "msg_new", "assistant", 900)))
     await flushTick()
 
     expect(harness.feed.rows).toHaveLength(400)
@@ -1893,10 +1866,7 @@ describe("createSessionFeed", () => {
   test("ignores events from other directories or sessions", async () => {
     const journal = createJournal()
     const info = message("ses_feed", "msg_1", "user", 100)
-    const harness = setup({
-      changes: journal.page,
-      messages: async () => page([{ info, parts: [] }]),
-    })
+    const harness = setup({ changes: journal.page, messages: async () => page([{ info, parts: [] }]) })
 
     await waitFor(() => harness.feed.status === "ready")
     harness.stream()!.push("/other/directory", messageUpdated(message("ses_feed", "msg_2", "assistant", 200)))
@@ -2066,12 +2036,8 @@ describe("createSessionFeed", () => {
         const reads = harness.calls.messages.slice(seen)
         expect(reads).toHaveLength(2)
         expect(reads[0]).toMatchObject({
-          sessionID: "ses_feed",
-          directory: "/gui-v2/session-feed",
-          limit: 20,
-          before: "msg_210",
-          view: "display",
-          attachments: "reference",
+          sessionID: "ses_feed", directory: "/gui-v2/session-feed", limit: 20, before: "msg_210",
+          view: "display", attachments: "reference",
         })
         expect(reads[1]).toMatchObject({ sessionID: "ses_feed", limit: 20, after: "msg_209" })
         expect(reads.every((call) => call.before !== undefined || call.after !== undefined)).toBe(true)
@@ -2086,10 +2052,7 @@ describe("createSessionFeed", () => {
     test("returns true for an already loaded row without another read", async () => {
       const journal = createJournal()
       const history = historyOf(400)
-      const harness = setup({
-        changes: journal.page,
-        messages: async () => page(history.slice(360), "older"),
-      })
+      const harness = setup({ changes: journal.page, messages: async () => page(history.slice(360), "older") })
 
       try {
         await waitFor(() => harness.feed.status === "ready")

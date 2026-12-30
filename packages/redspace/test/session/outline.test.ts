@@ -110,20 +110,10 @@ it.instance("keeps a stable outline prefix across appends and repairs the affect
   yield* insert("6", "user", 40, "ignored notification", true)
   const appended = compareFull()
   expect(appended.entries[0]).toBe(initial.entries[0])
-  expect(appended.entries.map((entry) => entry.prompt)).toEqual([
-    "first",
-    "second",
-    "supplement at the same timestamp",
-  ])
+  expect(appended.entries.map((entry) => entry.prompt)).toEqual(["first", "second", "supplement at the same timestamp"])
   expect(appended.entries[1]?.response).toBe("answer at the same timestamp")
 
-  yield* sessions.updatePart({
-    ...second,
-    id: second.partID,
-    sessionID,
-    type: "text",
-    text: "edited earlier prompt",
-  })
+  yield* sessions.updatePart({ ...second, id: second.partID, sessionID, type: "text", text: "edited earlier prompt" })
   expect(compareFull().entries[1]?.prompt).toBe("edited earlier prompt")
   yield* sessions.removePart({ ...second, sessionID })
   const removed = compareFull()
@@ -134,8 +124,7 @@ it.instance("keeps a stable outline prefix across appends and repairs the affect
   expect(afterDelete.entries[0]?.response).toBe("first answer")
 
   yield* sessions.setRevert({
-    sessionID,
-    revert: { messageID: MessageID.make("msg_5") },
+    sessionID, revert: { messageID: MessageID.make("msg_5") },
     summary: { additions: 0, deletions: 0, files: 0 },
   })
   const reverted = compareFull()

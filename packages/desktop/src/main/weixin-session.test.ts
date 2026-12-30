@@ -51,14 +51,8 @@ function target() {
 
 function chatSession(overrides: Record<string, unknown> = {}, sessionID = SESSION_ID) {
   return {
-    id: sessionID,
-    slug: "qiuqiu-chat",
-    projectID: "prj_1",
-    directory: DIRECTORY,
-    title: "秋秋",
-    mode: "chat",
-    companionID: COMPANION_ID,
-    version: "0.20.13",
+    id: sessionID, slug: "qiuqiu-chat", projectID: "prj_1", directory: DIRECTORY,
+    title: "秋秋", mode: "chat", companionID: COMPANION_ID, version: "0.20.13",
     time: { created: 1, updated: 1 },
     ...overrides,
   }
@@ -71,12 +65,8 @@ function textPart(text: string, extra: Record<string, unknown> = {}) {
 function userMessage(overrides: Record<string, unknown> = {}, parts = [textPart("你好")], sessionID = SESSION_ID) {
   return {
     info: {
-      id: MESSAGE_ID,
-      sessionID,
-      role: "user",
-      time: { created: 1 },
-      agent: "chat",
-      model: { providerID: "provider", modelID: "model" },
+      id: MESSAGE_ID, sessionID, role: "user", time: { created: 1 },
+      agent: "chat", model: { providerID: "provider", modelID: "model" },
       ...overrides,
     },
     parts,
@@ -86,17 +76,9 @@ function userMessage(overrides: Record<string, unknown> = {}, parts = [textPart(
 function assistantMessage(overrides: Record<string, unknown> = {}, parts = [textPart("answer")], sessionID = SESSION_ID) {
   return {
     info: {
-      id: ANSWER_ID,
-      sessionID,
-      role: "assistant",
-      time: { created: 2, completed: 2 },
-      parentID: MESSAGE_ID,
-      modelID: "model",
-      providerID: "provider",
-      mode: "chat",
-      agent: "chat",
-      path: { cwd: DIRECTORY, root: DIRECTORY },
-      cost: 0,
+      id: ANSWER_ID, sessionID, role: "assistant", time: { created: 2, completed: 2 },
+      parentID: MESSAGE_ID, modelID: "model", providerID: "provider", mode: "chat",
+      agent: "chat", path: { cwd: DIRECTORY, root: DIRECTORY }, cost: 0,
       tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
       finish: "stop",
       ...overrides,

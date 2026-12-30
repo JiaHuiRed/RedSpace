@@ -42,13 +42,7 @@ describe("sync HttpApi", () => {
     expect(yield* Effect.promise(() => started.json())).toBe(true)
 
     const history = yield* Effect.promise(() =>
-      Promise.resolve(
-        app().request(SyncPaths.history, {
-          method: "POST",
-          headers,
-          body: JSON.stringify({}),
-        }),
-      ),
+      Promise.resolve(app().request(SyncPaths.history, { method: "POST", headers, body: JSON.stringify({}) })),
     )
     expect(history.status).toBe(200)
     const rows = (yield* Effect.promise(() => history.json())) as Array<{
@@ -63,17 +57,13 @@ describe("sync HttpApi", () => {
     const replayed = yield* Effect.promise(() =>
       Promise.resolve(
         app().request(SyncPaths.replay, {
-          method: "POST",
-          headers,
+          method: "POST", headers,
           body: JSON.stringify({
             directory: tmp.directory,
             events: rows
               .filter((row) => row.aggregate_id === session.id)
               .map((row) => ({
-                id: row.id,
-                aggregateID: row.aggregate_id,
-                seq: row.seq,
-                type: row.type,
+                id: row.id, aggregateID: row.aggregate_id, seq: row.seq, type: row.type,
                 data: row.data,
               })),
           }),
@@ -90,14 +80,8 @@ describe("sync HttpApi", () => {
     const tmp = yield* TestInstance
     const headers = { "x-redcode-directory": tmp.directory, "content-type": "application/json" }
     const cases = [
-      {
-        path: SyncPaths.history,
-        body: { aggregate: -1 },
-      },
-      {
-        path: SyncPaths.history,
-        body: { aggregate: 1.5 },
-      },
+      { path: SyncPaths.history, body: { aggregate: -1 } },
+      { path: SyncPaths.history, body: { aggregate: 1.5 } },
       {
         path: SyncPaths.replay,
         body: {
@@ -116,13 +100,7 @@ describe("sync HttpApi", () => {
 
     for (const item of cases) {
       const response = yield* Effect.promise(() =>
-        Promise.resolve(
-          app().request(item.path, {
-            method: "POST",
-            headers,
-            body: JSON.stringify(item.body),
-          }),
-        ),
+        Promise.resolve(app().request(item.path, { method: "POST", headers, body: JSON.stringify(item.body) })),
       )
       expect(response.status).toBe(400)
     }

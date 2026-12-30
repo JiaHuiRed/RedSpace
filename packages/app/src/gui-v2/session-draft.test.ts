@@ -34,13 +34,7 @@ function reset() {
 }
 
 function attachment(name = "note.txt"): ComposerFile {
-  return {
-    id: "prt_unitfile",
-    filename: name,
-    mime: "text/plain",
-    path: `${directory}/.attachments/${name}`,
-    size: 4,
-  }
+  return { id: "prt_unitfile", filename: name, mime: "text/plain", path: `${directory}/.attachments/${name}`, size: 4 }
 }
 
 test("the new-draft bucket includes server, mode, owner and the exact directory", () => {
@@ -70,20 +64,8 @@ test("draft text, files, soul and prepared session round-trip with validation", 
   writeDraftSoul(bucket, undefined)
   expect(readDraftSoul(bucket)).toBeUndefined()
 
-  writeDraftSession(bucket, {
-    id: "ses_1",
-    directory,
-    projectID: owner,
-    mode: "code",
-    soul: "soul_1",
-  })
-  expect(readDraftSession(bucket)).toEqual({
-    id: "ses_1",
-    directory,
-    projectID: owner,
-    mode: "code",
-    soul: "soul_1",
-  })
+  writeDraftSession(bucket, { id: "ses_1", directory, projectID: owner, mode: "code", soul: "soul_1" })
+  expect(readDraftSession(bucket)).toEqual({ id: "ses_1", directory, projectID: owner, mode: "code", soul: "soul_1" })
   localStorage.setItem(newDraftSessionKey(bucket), JSON.stringify({ id: "ses_1", mode: "nope" }))
   expect(readDraftSession(bucket)).toBeUndefined()
 })
@@ -91,18 +73,9 @@ test("draft text, files, soul and prepared session round-trip with validation", 
 test("stored sends keep their stable ids, status and staged attachment references", () => {
   reset()
   const key = newDraftAttemptKey(newDraftKey(server, mode, owner, directory))
-  writeStoredSend(key, {
-    text: "first",
-    messageID: "msg_1",
-    partID: "prt_1",
-    status: "pending",
-    files: [attachment()],
-  })
+  writeStoredSend(key, { text: "first", messageID: "msg_1", partID: "prt_1", status: "pending", files: [attachment()] })
   expect(readStoredSend(key, directory)).toMatchObject({
-    text: "first",
-    messageID: "msg_1",
-    partID: "prt_1",
-    status: "pending",
+    text: "first", messageID: "msg_1", partID: "prt_1", status: "pending",
     files: [{ filename: "note.txt" }],
   })
   localStorage.setItem(key, JSON.stringify({ text: "first", messageID: "msg_1", partID: "prt_1", status: "sent" }))
@@ -112,15 +85,9 @@ test("stored sends keep their stable ids, status and staged attachment reference
 test("draft identity stores only model/effort/agent identifiers and ignores invalid records", () => {
   reset()
   const bucket = newDraftKey(server, mode, owner, directory)
-  writeDraftIdentity(bucket, {
-    model: { providerID: "prov", modelID: "m1" },
-    variant: "max",
-    agent: "plan",
-  })
+  writeDraftIdentity(bucket, { model: { providerID: "prov", modelID: "m1" }, variant: "max", agent: "plan" })
   expect(readDraftIdentity(bucket)).toEqual({
-    model: { providerID: "prov", modelID: "m1" },
-    variant: "max",
-    agent: "plan",
+    model: { providerID: "prov", modelID: "m1" }, variant: "max", agent: "plan",
   })
   // 只存选择标识，不夹带目录或凭据字段。
   expect(Object.keys(JSON.parse(localStorage.getItem(`${bucket}:identity`)!)).toSorted()).toEqual([
@@ -194,13 +161,7 @@ test("storage rejection keeps the local draft, and a failed transfer leaves the 
 
 // Web 附件没有路径，只有 data URL；读写都要保留正文，超出有界保存上限则整份不写。
 function webAttachment(id = "prt_webfile", size = 8): ComposerFile {
-  return {
-    id,
-    filename: "screen.png",
-    mime: "image/png",
-    dataUrl: "data:image/png;base64,UE5HQllURVM=",
-    size,
-  }
+  return { id, filename: "screen.png", mime: "image/png", dataUrl: "data:image/png;base64,UE5HQllURVM=", size }
 }
 
 test("web attachment data URLs round-trip through the files slot and the send slot", () => {

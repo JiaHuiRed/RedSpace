@@ -61,12 +61,8 @@ describe("instance HttpApi", () => {
     expect(response.status).toBe(200)
     expect(response.headers["content-type"]).toContain("application/json")
     expect(yield* response.json).toMatchObject({
-      openapi: expect.any(String),
-      info: expect.any(Object),
-      paths: expect.objectContaining({
-        "/global/health": expect.any(Object),
-        "/session": expect.any(Object),
-      }),
+      openapi: expect.any(String), info: expect.any(Object),
+      paths: expect.objectContaining({ "/global/health": expect.any(Object), "/session": expect.any(Object) }),
     })
   })
 
@@ -127,13 +123,9 @@ describe("instance HttpApi", () => {
       )
     const [permission, questionReply, questionReject] = yield* Effect.all(
       [
-        request("/permission/invalid-permission-id/reply", {
-          method: "POST",
-          body: JSON.stringify({ reply: "once" }),
-        }),
+        request("/permission/invalid-permission-id/reply", { method: "POST", body: JSON.stringify({ reply: "once" }) }),
         request("/question/invalid-question-id/reply", {
-          method: "POST",
-          body: JSON.stringify({ answers: [["Yes"]] }),
+          method: "POST", body: JSON.stringify({ answers: [["Yes"]] }),
         }),
         request("/question/invalid-question-id/reject", { method: "POST" }),
       ],
@@ -162,14 +154,8 @@ describe("instance HttpApi", () => {
     const questionRejectID = QuestionID.ascending()
     const [permission, questionReply, questionReject] = yield* Effect.all(
       [
-        request(`/permission/${permissionID}/reply`, {
-          method: "POST",
-          body: JSON.stringify({ reply: "once" }),
-        }),
-        request(`/question/${questionReplyID}/reply`, {
-          method: "POST",
-          body: JSON.stringify({ answers: [["Yes"]] }),
-        }),
+        request(`/permission/${permissionID}/reply`, { method: "POST", body: JSON.stringify({ reply: "once" }) }),
+        request(`/question/${questionReplyID}/reply`, { method: "POST", body: JSON.stringify({ answers: [["Yes"]] }) }),
         request(`/question/${questionRejectID}/reject`, { method: "POST" }),
       ],
       { concurrency: "unbounded" },
@@ -177,20 +163,17 @@ describe("instance HttpApi", () => {
 
     expect(permission.status).toBe(404)
     expect(yield* Effect.promise(() => permission.json())).toEqual({
-      _tag: "PermissionNotFoundError",
-      requestID: permissionID,
+      _tag: "PermissionNotFoundError", requestID: permissionID,
       message: `Permission request not found: ${permissionID}`,
     })
     expect(questionReply.status).toBe(404)
     expect(yield* Effect.promise(() => questionReply.json())).toEqual({
-      _tag: "QuestionNotFoundError",
-      requestID: questionReplyID,
+      _tag: "QuestionNotFoundError", requestID: questionReplyID,
       message: `Question request not found: ${questionReplyID}`,
     })
     expect(questionReject.status).toBe(404)
     expect(yield* Effect.promise(() => questionReject.json())).toEqual({
-      _tag: "QuestionNotFoundError",
-      requestID: questionRejectID,
+      _tag: "QuestionNotFoundError", requestID: questionRejectID,
       message: `Question request not found: ${questionRejectID}`,
     })
   })

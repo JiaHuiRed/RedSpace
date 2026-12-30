@@ -17,10 +17,7 @@ void Log.init({ print: false })
 // 超限时不丢文件条目，只把最大的几个 patch 清成 ""。
 
 const file = (name: string, patch: string, adds = 1): Snapshot.FileDiff => ({
-  file: name,
-  patch,
-  additions: adds,
-  deletions: 0,
+  file: name, patch, additions: adds, deletions: 0,
   status: "modified",
 })
 
@@ -63,10 +60,7 @@ describe("SessionSummary.summarize", () => {
     const { id: sessionID } = yield* session.create({})
     const oldDiffs = [file("old.ts", "+old\n")]
     const user = (created: number): MessageV2.User => ({
-      id: MessageID.ascending(),
-      sessionID,
-      role: "user",
-      time: { created },
+      id: MessageID.ascending(), sessionID, role: "user", time: { created },
       agent: "default",
       model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
       summary: { title: "title", diffs: oldDiffs },
@@ -94,10 +88,7 @@ describe("SessionSummary.summarize", () => {
 
     unmarkIslandRows(island)
     yield* refresh(selected.id)
-    expect((yield* read(selected.id)).info).toMatchObject({
-      parentID: root.id,
-      summary: { title: "title", diffs: [] },
-    })
+    expect((yield* read(selected.id)).info).toMatchObject({ parentID: root.id, summary: { title: "title", diffs: [] } })
   })
 })
 

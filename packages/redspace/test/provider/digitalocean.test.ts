@@ -28,11 +28,7 @@ const withAuth = <A, E, R>(metadata: Record<string, string> | undefined, effect:
   withEnv(
     {
       REDCODE_AUTH_CONTENT: JSON.stringify({
-        digitalocean: {
-          type: "api",
-          key: "sk_do_test",
-          ...(metadata ? { metadata } : {}),
-        },
+        digitalocean: { type: "api", key: "sk_do_test", ...(metadata ? { metadata } : {}) },
       }),
     },
     effect,
@@ -66,8 +62,7 @@ it.instance(
           { name: "my-router", uuid: "11f1499a-aaaa-bbbb-cccc-4e013e2ddde4" },
           { name: "other-router", uuid: "22f1499a-aaaa-bbbb-cccc-4e013e2ddde4" },
         ]),
-        routers_fetched_at: String(Date.now()),
-        oauth_access: "doo_v1_test",
+        routers_fetched_at: String(Date.now()), oauth_access: "doo_v1_test",
         oauth_expires: String(Date.now() + 60 * 60 * 1000),
       },
       Effect.gen(function* () {
@@ -88,10 +83,8 @@ it.instance(
   () =>
     withAuth(
       {
-        routers: JSON.stringify([{ name: "stale-router", uuid: "stale" }]),
-        routers_fetched_at: "0",
-        oauth_access: "doo_v1_expired",
-        oauth_expires: "1",
+        routers: JSON.stringify([{ name: "stale-router", uuid: "stale" }]), routers_fetched_at: "0",
+        oauth_access: "doo_v1_expired", oauth_expires: "1",
       },
       Effect.gen(function* () {
         const providers = yield* (yield* Provider.Service).list()

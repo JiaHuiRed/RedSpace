@@ -6,76 +6,43 @@ import { SessionID, MessageID, PartID } from "../../src/session/schema"
 // Helper to create minimal valid parts
 function createTextPart(text: string): MessageV2.Part {
   return {
-    id: PartID.ascending(),
-    sessionID: SessionID.make("ses_test"),
-    messageID: MessageID.make("msg_test"),
-    type: "text" as const,
-    text,
+    id: PartID.ascending(), sessionID: SessionID.make("ses_test"), messageID: MessageID.make("msg_test"),
+    type: "text" as const, text,
   }
 }
 
 function createReasoningPart(text: string): MessageV2.Part {
   return {
-    id: PartID.ascending(),
-    sessionID: SessionID.make("ses_test"),
-    messageID: MessageID.make("msg_test"),
-    type: "reasoning" as const,
-    text,
-    time: { start: 0 },
+    id: PartID.ascending(), sessionID: SessionID.make("ses_test"), messageID: MessageID.make("msg_test"),
+    type: "reasoning" as const, text, time: { start: 0 },
   }
 }
 
 function createToolPart(tool: string, title: string, status: "completed" | "running" = "completed"): MessageV2.Part {
   if (status === "completed") {
     return {
-      id: PartID.ascending(),
-      sessionID: SessionID.make("ses_test"),
-      messageID: MessageID.make("msg_test"),
-      type: "tool" as const,
-      callID: "c1",
-      tool,
-      state: {
-        status: "completed",
-        input: {},
-        output: "",
-        title,
-        metadata: {},
-        time: { start: 0, end: 1 },
-      },
+      id: PartID.ascending(), sessionID: SessionID.make("ses_test"), messageID: MessageID.make("msg_test"),
+      type: "tool" as const, callID: "c1", tool,
+      state: { status: "completed", input: {}, output: "", title, metadata: {}, time: { start: 0, end: 1 } },
     }
   }
   return {
-    id: PartID.ascending(),
-    sessionID: SessionID.make("ses_test"),
-    messageID: MessageID.make("msg_test"),
-    type: "tool" as const,
-    callID: "c1",
-    tool,
-    state: {
-      status: "running",
-      input: {},
-      time: { start: 0 },
-    },
+    id: PartID.ascending(), sessionID: SessionID.make("ses_test"), messageID: MessageID.make("msg_test"),
+    type: "tool" as const, callID: "c1", tool, state: { status: "running", input: {}, time: { start: 0 } },
   }
 }
 
 function createStepStartPart(): MessageV2.Part {
   return {
-    id: PartID.ascending(),
-    sessionID: SessionID.make("ses_test"),
-    messageID: MessageID.make("msg_test"),
+    id: PartID.ascending(), sessionID: SessionID.make("ses_test"), messageID: MessageID.make("msg_test"),
     type: "step-start" as const,
   }
 }
 
 function createStepFinishPart(): MessageV2.Part {
   return {
-    id: PartID.ascending(),
-    sessionID: SessionID.make("ses_test"),
-    messageID: MessageID.make("msg_test"),
-    type: "step-finish" as const,
-    reason: "done",
-    cost: 0,
+    id: PartID.ascending(), sessionID: SessionID.make("ses_test"), messageID: MessageID.make("msg_test"),
+    type: "step-finish" as const, reason: "done", cost: 0,
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
   }
 }

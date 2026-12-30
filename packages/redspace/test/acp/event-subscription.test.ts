@@ -77,30 +77,18 @@ function toolEvent(
   const state: ToolStatePending | ToolStateRunning =
     opts.status === "running"
       ? {
-          status: "running",
-          input: opts.input,
+          status: "running", input: opts.input,
           ...(opts.metadata && { metadata: opts.metadata }),
           time: { start: Date.now() },
         }
-      : {
-          status: "pending",
-          input: opts.input,
-          raw: opts.raw,
-        }
+      : { status: "pending", input: opts.input, raw: opts.raw }
   const payload: EventMessagePartUpdated = {
-    id: `evt_${opts.callID}`,
-    type: "message.part.updated",
+    id: `evt_${opts.callID}`, type: "message.part.updated",
     properties: {
-      sessionID: sessionId,
-      time: Date.now(),
+      sessionID: sessionId, time: Date.now(),
       part: {
-        id: `part_${opts.callID}`,
-        sessionID: sessionId,
-        messageID: `msg_${opts.callID}`,
-        type: "tool",
-        callID: opts.callID,
-        tool: opts.tool,
-        state,
+        id: `part_${opts.callID}`, sessionID: sessionId, messageID: `msg_${opts.callID}`, type: "tool",
+        callID: opts.callID, tool: opts.tool, state,
       },
     },
   }
@@ -119,28 +107,17 @@ function completedToolEvent(
   },
 ): GlobalEventEnvelope {
   const state: ToolStateCompleted = {
-    status: "completed",
-    input: opts.input,
-    output: opts.output,
-    title: opts.tool,
-    metadata: {},
-    time: { start: Date.now() - 1, end: Date.now() },
+    status: "completed", input: opts.input, output: opts.output, title: opts.tool,
+    metadata: {}, time: { start: Date.now() - 1, end: Date.now() },
     ...(opts.attachments && { attachments: opts.attachments }),
   }
   const payload: EventMessagePartUpdated = {
-    id: `evt_${opts.callID}`,
-    type: "message.part.updated",
+    id: `evt_${opts.callID}`, type: "message.part.updated",
     properties: {
-      sessionID: sessionId,
-      time: Date.now(),
+      sessionID: sessionId, time: Date.now(),
       part: {
-        id: `part_${opts.callID}`,
-        sessionID: sessionId,
-        messageID: `msg_${opts.callID}`,
-        type: "tool",
-        callID: opts.callID,
-        tool: opts.tool,
-        state,
+        id: `part_${opts.callID}`, sessionID: sessionId, messageID: `msg_${opts.callID}`, type: "tool",
+        callID: opts.callID, tool: opts.tool, state,
       },
     },
   }
@@ -219,10 +196,7 @@ function createFakeAgent() {
   } as unknown as AgentSideConnection
 
   const { controller, stream } = createEventStream()
-  const calls = {
-    eventSubscribe: 0,
-    sessionCreate: 0,
-  }
+  const calls = { eventSubscribe: 0, sessionCreate: 0 }
 
   const sdk = {
     global: {
@@ -234,20 +208,10 @@ function createFakeAgent() {
     session: {
       create: async (_params?: any) => {
         calls.sessionCreate++
-        return {
-          data: {
-            id: `ses_${calls.sessionCreate}`,
-            time: { created: new Date().toISOString() },
-          },
-        }
+        return { data: { id: `ses_${calls.sessionCreate}`, time: { created: new Date().toISOString() } } }
       },
       get: async (_params?: any) => {
-        return {
-          data: {
-            id: "ses_1",
-            time: { created: new Date().toISOString() },
-          },
-        }
+        return { data: { id: "ses_1", time: { created: new Date().toISOString() } } }
       },
       messages: async () => {
         return { data: [] }
@@ -256,16 +220,8 @@ function createFakeAgent() {
         // Return a message with parts that can be looked up by partID
         return {
           data: {
-            info: {
-              role: "assistant",
-            },
-            parts: [
-              {
-                id: params?.messageID ? `${params.messageID}_part` : "part_1",
-                type: "text",
-                text: "",
-              },
-            ],
+            info: { role: "assistant" },
+            parts: [{ id: params?.messageID ? `${params.messageID}_part` : "part_1", type: "text", text: "" }],
           },
         }
       },
@@ -280,13 +236,7 @@ function createFakeAgent() {
         return {
           data: {
             providers: [
-              {
-                id: "redcode",
-                name: "redcode",
-                models: {
-                  "big-pickle": { id: "big-pickle", name: "big-pickle" },
-                },
-              },
+              { id: "redcode", name: "redcode", models: { "big-pickle": { id: "big-pickle", name: "big-pickle" } } },
             ],
           },
         }
@@ -294,15 +244,7 @@ function createFakeAgent() {
     },
     app: {
       agents: async () => {
-        return {
-          data: [
-            {
-              name: "build",
-              description: "build",
-              mode: "agent",
-            },
-          ],
-        }
+        return { data: [{ name: "build", description: "build", mode: "agent" }] }
       },
     },
     command: {
@@ -318,8 +260,7 @@ function createFakeAgent() {
   } as any
 
   const agent = new ACP.Agent(connection, {
-    sdk,
-    defaultModel: { providerID: "redcode", modelID: "big-pickle" },
+    sdk, defaultModel: { providerID: "redcode", modelID: "big-pickle" },
   } as any)
 
   const stop = () => {
@@ -347,10 +288,7 @@ describe("acp.agent event subscription", () => {
           payload: {
             type: "message.part.delta",
             properties: {
-              sessionID: sessionB,
-              messageID: "msg_1",
-              partID: "msg_1_part",
-              field: "text",
+              sessionID: sessionB, messageID: "msg_1", partID: "msg_1_part", field: "text",
               delta: "hello",
             },
           },
@@ -383,15 +321,8 @@ describe("acp.agent event subscription", () => {
           payload: {
             type: "message.part.updated",
             properties: {
-              sessionID: sessionId,
-              time: Date.now(),
-              part: {
-                id: "part_1",
-                sessionID: sessionId,
-                messageID: "msg_user",
-                type: "text",
-                text: "hello",
-              },
+              sessionID: sessionId, time: Date.now(),
+              part: { id: "part_1", sessionID: sessionId, messageID: "msg_user", type: "text", text: "hello" },
             },
           },
         } as any)
@@ -401,10 +332,7 @@ describe("acp.agent event subscription", () => {
           payload: {
             type: "message.part.delta",
             properties: {
-              sessionID: sessionId,
-              messageID: "msg_marker",
-              partID: "msg_marker_part",
-              field: "text",
+              sessionID: sessionId, messageID: "msg_marker", partID: "msg_marker_part", field: "text",
               delta: "marker",
             },
           },
@@ -446,13 +374,7 @@ describe("acp.agent event subscription", () => {
             directory: cwd,
             payload: {
               type: "message.part.delta",
-              properties: {
-                sessionID: sessionId,
-                messageID,
-                partID: `${messageID}_part`,
-                field: "text",
-                delta,
-              },
+              properties: { sessionID: sessionId, messageID, partID: `${messageID}_part`, field: "text", delta },
             },
           } as any)
         }
@@ -526,12 +448,8 @@ describe("acp.agent event subscription", () => {
           payload: {
             type: "permission.asked",
             properties: {
-              id: "perm_1",
-              sessionID: sessionA,
-              permission: "bash",
-              patterns: ["*"],
-              metadata: {},
-              always: [],
+              id: "perm_1", sessionID: sessionA, permission: "bash", patterns: ["*"],
+              metadata: {}, always: [],
             },
           },
         } as any)
@@ -579,8 +497,7 @@ describe("acp.agent event subscription", () => {
             controller.push({
               directory: tmp.path,
               payload: {
-                id: `evt_${request.permission}`,
-                type: "permission.asked",
+                id: `evt_${request.permission}`, type: "permission.asked",
                 properties: { id: request.permission, sessionID, ...request },
               },
             })
@@ -643,12 +560,8 @@ describe("acp.agent event subscription", () => {
           payload: {
             type: "permission.asked",
             properties: {
-              id: "perm_a",
-              sessionID: sessionA,
-              permission: "bash",
-              patterns: ["*"],
-              metadata: {},
-              always: [],
+              id: "perm_a", sessionID: sessionA, permission: "bash", patterns: ["*"],
+              metadata: {}, always: [],
             },
           },
         } as any)
@@ -660,10 +573,7 @@ describe("acp.agent event subscription", () => {
           payload: {
             type: "message.part.delta",
             properties: {
-              sessionID: sessionB,
-              messageID: "msg_b",
-              partID: "msg_b_part",
-              field: "text",
+              sessionID: sessionB, messageID: "msg_b", partID: "msg_b_part", field: "text",
               delta: "session_b_message",
             },
           },
@@ -700,10 +610,7 @@ describe("acp.agent event subscription", () => {
         for (const output of ["a", "a", "ab"]) {
           controller.push(
             toolEvent(sessionId, cwd, {
-              callID: "call_1",
-              tool: "bash",
-              status: "running",
-              input,
+              callID: "call_1", tool: "bash", status: "running", input,
               metadata: { output },
             }),
           )
@@ -740,19 +647,13 @@ describe("acp.agent event subscription", () => {
 
         controller.push(
           toolEvent(sessionId, cwd, {
-            callID: "call_bash",
-            tool: "bash",
-            status: "running",
-            input: { command: "echo hi", description: "run command" },
-            metadata: { output: "hi\n" },
+            callID: "call_bash", tool: "bash", status: "running",
+            input: { command: "echo hi", description: "run command" }, metadata: { output: "hi\n" },
           }),
         )
         controller.push(
           toolEvent(sessionId, cwd, {
-            callID: "call_read",
-            tool: "read",
-            status: "running",
-            input: { filePath: "/tmp/example.txt" },
+            callID: "call_read", tool: "read", status: "running", input: { filePath: "/tmp/example.txt" },
           }),
         )
         await pollUntil(
@@ -793,28 +694,16 @@ describe("acp.agent event subscription", () => {
 
         controller.push(
           completedToolEvent(sessionId, cwd, {
-            callID: "call_image",
-            tool: "read",
-            input: { filePath: "/tmp/image.png" },
+            callID: "call_image", tool: "read", input: { filePath: "/tmp/image.png" },
             output: "Image read successfully",
             attachments: [
               {
-                id: "part_image",
-                sessionID: sessionId,
-                messageID: "msg_image",
-                type: "file",
-                mime: "image/png",
-                filename: "image.png",
-                url: `data:image/png;base64,${data}`,
+                id: "part_image", sessionID: sessionId, messageID: "msg_image", type: "file",
+                mime: "image/png", filename: "image.png", url: `data:image/png;base64,${data}`,
               },
               {
-                id: "part_text",
-                sessionID: sessionId,
-                messageID: "msg_image",
-                type: "file",
-                mime: "text/plain",
-                filename: "note.txt",
-                url: "data:text/plain;base64,Zm9v",
+                id: "part_text", sessionID: sessionId, messageID: "msg_image", type: "file",
+                mime: "text/plain", filename: "note.txt", url: "data:text/plain;base64,Zm9v",
               },
             ],
           }),
@@ -826,12 +715,10 @@ describe("acp.agent event subscription", () => {
 
         const update = completedToolUpdate(sessionUpdates, sessionId, "call_image")
         expect(update?.content).toContainEqual({
-          type: "content",
-          content: { type: "text", text: "Image read successfully" },
+          type: "content", content: { type: "text", text: "Image read successfully" },
         })
         expect(update?.content).toContainEqual({
-          type: "content",
-          content: { type: "image", mimeType: "image/png", data },
+          type: "content", content: { type: "image", mimeType: "image/png", data },
         })
         expect(update?.content?.some((item) => item.type === "content" && item.content.type === "resource")).toBe(false)
         expect((update?.rawOutput as { attachments?: unknown[] } | undefined)?.attachments?.length).toBe(2)
@@ -854,34 +741,19 @@ describe("acp.agent event subscription", () => {
         sdk.session.messages = async () => ({
           data: [
             {
-              info: {
-                role: "assistant",
-                sessionID: sessionId,
-              },
+              info: { role: "assistant", sessionID: sessionId },
               parts: [
                 {
-                  id: "part_replay",
-                  sessionID: sessionId,
-                  messageID: "msg_replay",
-                  type: "tool",
-                  callID: "call_replay_image",
-                  tool: "webfetch",
+                  id: "part_replay", sessionID: sessionId, messageID: "msg_replay", type: "tool",
+                  callID: "call_replay_image", tool: "webfetch",
                   state: {
-                    status: "completed",
-                    input: { url: "https://example.com/image.png" },
-                    output: "Image fetched successfully",
-                    title: "webfetch",
-                    metadata: {},
+                    status: "completed", input: { url: "https://example.com/image.png" },
+                    output: "Image fetched successfully", title: "webfetch", metadata: {},
                     time: { start: Date.now() - 1, end: Date.now() },
                     attachments: [
                       {
-                        id: "part_replay_image",
-                        sessionID: sessionId,
-                        messageID: "msg_replay",
-                        type: "file",
-                        mime: "image/jpeg",
-                        filename: "image.jpg",
-                        url: `data:image/jpeg;base64,${data}`,
+                        id: "part_replay_image", sessionID: sessionId, messageID: "msg_replay", type: "file",
+                        mime: "image/jpeg", filename: "image.jpg", url: `data:image/jpeg;base64,${data}`,
                       },
                     ],
                   },
@@ -895,12 +767,10 @@ describe("acp.agent event subscription", () => {
 
         const update = completedToolUpdate(sessionUpdates, sessionId, "call_replay_image")
         expect(update?.content).toContainEqual({
-          type: "content",
-          content: { type: "text", text: "Image fetched successfully" },
+          type: "content", content: { type: "text", text: "Image fetched successfully" },
         })
         expect(update?.content).toContainEqual({
-          type: "content",
-          content: { type: "image", mimeType: "image/jpeg", data },
+          type: "content", content: { type: "image", mimeType: "image/jpeg", data },
         })
 
         stop()
@@ -921,21 +791,11 @@ describe("acp.agent event subscription", () => {
         sdk.session.messages = async () => ({
           data: [
             {
-              info: {
-                role: "assistant",
-                sessionID: sessionId,
-              },
+              info: { role: "assistant", sessionID: sessionId },
               parts: [
                 {
-                  type: "tool",
-                  callID: "call_1",
-                  tool: "bash",
-                  state: {
-                    status: "running",
-                    input,
-                    metadata: { output: "hi\n" },
-                    time: { start: Date.now() },
-                  },
+                  type: "tool", callID: "call_1", tool: "bash",
+                  state: { status: "running", input, metadata: { output: "hi\n" }, time: { start: Date.now() } },
                 },
               ],
             },
@@ -945,10 +805,7 @@ describe("acp.agent event subscription", () => {
         await agent.loadSession({ sessionId, cwd, mcpServers: [] } as any)
         controller.push(
           toolEvent(sessionId, cwd, {
-            callID: "call_1",
-            tool: "bash",
-            status: "running",
-            input,
+            callID: "call_1", tool: "bash", status: "running", input,
             metadata: { output: "hi\n" },
           }),
         )
@@ -990,28 +847,19 @@ describe("acp.agent event subscription", () => {
 
         controller.push(
           toolEvent(sessionId, cwd, {
-            callID: "call_1",
-            tool: "bash",
-            status: "running",
-            input,
+            callID: "call_1", tool: "bash", status: "running", input,
             metadata: { output: "a" },
           }),
         )
         controller.push(
           toolEvent(sessionId, cwd, {
-            callID: "call_1",
-            tool: "bash",
-            status: "pending",
-            input,
+            callID: "call_1", tool: "bash", status: "pending", input,
             raw: '{"command":"echo hello"}',
           }),
         )
         controller.push(
           toolEvent(sessionId, cwd, {
-            callID: "call_1",
-            tool: "bash",
-            status: "running",
-            input,
+            callID: "call_1", tool: "bash", status: "running", input,
             metadata: { output: "a" },
           }),
         )

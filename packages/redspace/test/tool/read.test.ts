@@ -122,8 +122,7 @@ describe("tool.read external_directory permission", () => {
     const filePath = path.join(yield* tmpdirScoped(), "test.mp4")
     yield* put(filePath, Buffer.alloc(32))
     const model = {
-      providerID: "openai",
-      api: { npm: "@ai-sdk/openai", id: "gpt-6.3-astra" },
+      providerID: "openai", api: { npm: "@ai-sdk/openai", id: "gpt-6.3-astra" },
       capabilities: { input: { image: true, audio: true } },
     }
     const actions: string[] = []
@@ -139,10 +138,7 @@ describe("tool.read external_directory permission", () => {
       },
     }
     const args = { filePath, media: { start: 1 } }
-    const denied = yield* fail(dir, args, {
-      ...selected,
-      ask: () => Effect.die(new Error("blocked read")),
-    })
+    const denied = yield* fail(dir, args, { ...selected, ask: () => Effect.die(new Error("blocked read")) })
     expect(denied.message).toContain("blocked read")
     expect(actions).toEqual([])
     expect((yield* fail(dir, args, selected)).message).toContain("upload declined")
@@ -158,8 +154,7 @@ describe("tool.read external_directory permission", () => {
     yield* Effect.promise(() => symlink(other, link, process.platform === "win32" ? "junction" : "dir"))
     const filePath = path.join(link, "meeting.wav")
     const model = {
-      providerID: "openai",
-      api: { npm: "@ai-sdk/openai", id: "gpt-6.3-astra" },
+      providerID: "openai", api: { npm: "@ai-sdk/openai", id: "gpt-6.3-astra" },
       capabilities: { input: { image: true, audio: true } },
     }
     const { items, next } = asks()
@@ -180,8 +175,7 @@ describe("tool.read external_directory permission", () => {
 
   it.instance("recording ranges cannot enable a model without audio input", function* () {
     const model = {
-      providerID: "openai",
-      api: { npm: "@ai-sdk/openai", id: "gpt-6.3-astra" },
+      providerID: "openai", api: { npm: "@ai-sdk/openai", id: "gpt-6.3-astra" },
       capabilities: { input: { image: true, audio: false } },
     }
     const exit = yield* run({ filePath: "clip.mp4", media: {} }, { ...ctx, extra: { model } }).pipe(Effect.exit)
@@ -293,14 +287,7 @@ describe("tool.read external_directory permission", () => {
     yield* fs.makeDirectory(remoteDir, { recursive: true }).pipe(Effect.orDie)
     yield* git(remoteRoot, ["clone", "--bare", source, remoteRepo])
 
-    const dir = yield* tmpdirScoped({
-      git: true,
-      config: {
-        reference: {
-          docs: "redcode-read-reference/repo",
-        },
-      },
-    })
+    const dir = yield* tmpdirScoped({ git: true, config: { reference: { docs: "redcode-read-reference/repo" } } })
 
     const { items, next } = asks()
     const result = yield* githubBase(
@@ -493,9 +480,7 @@ describe("tool.read truncation", () => {
     yield* Effect.forEach(
       Array.from({ length: 10 }, (_, i) => i),
       (i) => put(path.join(dir, "dir", `file-${i + 1}.txt`), `line${i}`),
-      {
-        concurrency: "unbounded",
-      },
+      { concurrency: "unbounded" },
     )
 
     const result = yield* exec(dir, { filePath: path.join(dir, "dir"), offset: 6, limit: 5 })
@@ -826,34 +811,18 @@ function history(...results: Tool.ExecuteResult[]): Tool.Context["messages"] {
     const id = MessageID.ascending()
     return {
       info: {
-        id,
-        sessionID: ctx.sessionID,
-        role: "assistant",
-        agent: "build",
-        mode: "build",
-        parentID: ctx.messageID,
-        time: { created: 0 },
-        modelID: ModelID.make("test"),
-        providerID: ProviderID.make("test"),
-        path: { cwd: ".", root: "." },
-        cost: 0,
+        id, sessionID: ctx.sessionID, role: "assistant", agent: "build",
+        mode: "build", parentID: ctx.messageID, time: { created: 0 }, modelID: ModelID.make("test"),
+        providerID: ProviderID.make("test"), path: { cwd: ".", root: "." }, cost: 0,
         tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
       },
       parts: [
         {
-          type: "tool",
-          tool: "read",
-          callID: id,
-          id: PartID.ascending(),
-          sessionID: ctx.sessionID,
-          messageID: id,
+          type: "tool", tool: "read", callID: id, id: PartID.ascending(),
+          sessionID: ctx.sessionID, messageID: id,
           state: {
-            status: "completed",
-            title: result.title,
-            output: result.output,
-            input: {},
-            metadata: result.metadata,
-            time: { start: 0, end: 1 },
+            status: "completed", title: result.title, output: result.output, input: {},
+            metadata: result.metadata, time: { start: 0, end: 1 },
           },
         },
       ],
@@ -1153,10 +1122,7 @@ testEffect(Layer.mergeAll(readLayer(), Ripgrep.defaultLayer)).instance(
       }
       visible.messages.push({
         info: {
-          role: "user",
-          id: MessageID.ascending(),
-          sessionID: ctx.sessionID,
-          agent: "build",
+          role: "user", id: MessageID.ascending(), sessionID: ctx.sessionID, agent: "build",
           time: { created: 2 },
           model: { modelID: ModelID.make("test"), providerID: ProviderID.make("test") },
         },

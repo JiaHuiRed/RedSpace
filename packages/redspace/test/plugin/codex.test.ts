@@ -17,10 +17,7 @@ function createTestJwt(payload: object): string {
 
 // 真实可解码的 1×1 PNG；12 字节截断头会被 image wire 的完整容器校验拒绝。
 const IMAGE_PNG = new Uint8Array(
-  Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
-    "base64",
-  ),
+  Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64"),
 )
 
 describe("plugin.codex", () => {
@@ -55,24 +52,19 @@ describe("plugin.codex", () => {
     })
 
     test("extracts chatgpt_account_id from nested https://api.openai.com/auth", () => {
-      const claims: IdTokenClaims = {
-        "https://api.openai.com/auth": { chatgpt_account_id: "acc-nested" },
-      }
+      const claims: IdTokenClaims = { "https://api.openai.com/auth": { chatgpt_account_id: "acc-nested" } }
       expect(extractAccountIdFromClaims(claims)).toBe("acc-nested")
     })
 
     test("prefers root over nested", () => {
       const claims: IdTokenClaims = {
-        chatgpt_account_id: "acc-root",
-        "https://api.openai.com/auth": { chatgpt_account_id: "acc-nested" },
+        chatgpt_account_id: "acc-root", "https://api.openai.com/auth": { chatgpt_account_id: "acc-nested" },
       }
       expect(extractAccountIdFromClaims(claims)).toBe("acc-root")
     })
 
     test("extracts from organizations array as fallback", () => {
-      const claims: IdTokenClaims = {
-        organizations: [{ id: "org-123" }, { id: "org-456" }],
-      }
+      const claims: IdTokenClaims = { organizations: [{ id: "org-123" }, { id: "org-456" }] }
       expect(extractAccountIdFromClaims(claims)).toBe("org-123")
     })
 
@@ -87,48 +79,26 @@ describe("plugin.codex", () => {
       const idToken = createTestJwt({ chatgpt_account_id: "from-id-token" })
       const accessToken = createTestJwt({ chatgpt_account_id: "from-access-token" })
       expect(
-        extractAccountId({
-          id_token: idToken,
-          access_token: accessToken,
-          refresh_token: "rt",
-        }),
+        extractAccountId({ id_token: idToken, access_token: accessToken, refresh_token: "rt" }),
       ).toBe("from-id-token")
     })
 
     test("falls back to access_token when id_token has no accountId", () => {
       const idToken = createTestJwt({ email: "test@example.com" })
-      const accessToken = createTestJwt({
-        "https://api.openai.com/auth": { chatgpt_account_id: "from-access" },
-      })
+      const accessToken = createTestJwt({ "https://api.openai.com/auth": { chatgpt_account_id: "from-access" } })
       expect(
-        extractAccountId({
-          id_token: idToken,
-          access_token: accessToken,
-          refresh_token: "rt",
-        }),
+        extractAccountId({ id_token: idToken, access_token: accessToken, refresh_token: "rt" }),
       ).toBe("from-access")
     })
 
     test("returns undefined when no tokens have accountId", () => {
       const token = createTestJwt({ email: "test@example.com" })
-      expect(
-        extractAccountId({
-          id_token: token,
-          access_token: token,
-          refresh_token: "rt",
-        }),
-      ).toBeUndefined()
+      expect(extractAccountId({ id_token: token, access_token: token, refresh_token: "rt" })).toBeUndefined()
     })
 
     test("handles missing id_token", () => {
       const accessToken = createTestJwt({ chatgpt_account_id: "acc-123" })
-      expect(
-        extractAccountId({
-          id_token: "",
-          access_token: accessToken,
-          refresh_token: "rt",
-        }),
-      ).toBe("acc-123")
+      expect(extractAccountId({ id_token: "", access_token: accessToken, refresh_token: "rt" })).toBe("acc-123")
     })
   })
 
@@ -136,15 +106,11 @@ describe("plugin.codex", () => {
  // 5.x 与无版本号型号（gpt-reserve / codex-auto-review）一律挡掉。
  test("admits GPT-6+ by version gate and filters older models", async () => {
    const hooks = await CodexAuthPlugin({
-     client: {} as never,
-     project: {} as never,
-     directory: "",
-     worktree: "",
+     client: {} as never, project: {} as never, directory: "", worktree: "",
      experimental_workspace: {
        register() {},
      },
-     serverUrl: new URL("https://example.com"),
-     $: {} as never,
+     serverUrl: new URL("https://example.com"), $: {} as never,
    })
 
    const models = await hooks.provider!.models!(
@@ -152,75 +118,56 @@ describe("plugin.codex", () => {
        id: "openai",
        models: {
          "gpt-5.5": {
-           id: "gpt-5.5",
-           providerID: "openai",
+           id: "gpt-5.5", providerID: "openai",
            api: { id: "gpt-5.5", url: "https://api.openai.com/v1", npm: "@ai-sdk/openai" },
          },
          "gpt-5.6-luna": {
-           id: "gpt-5.6-luna",
-           providerID: "openai",
+           id: "gpt-5.6-luna", providerID: "openai",
            api: { id: "gpt-5.6-luna", url: "https://api.openai.com/v1", npm: "@ai-sdk/openai" },
          },
          "gpt-reserve": {
-           id: "gpt-reserve",
-           providerID: "openai",
+           id: "gpt-reserve", providerID: "openai",
            api: { id: "gpt-reserve", url: "https://api.openai.com/v1", npm: "@ai-sdk/openai" },
          },
          "gpt-6-astra": {
-           id: "gpt-6-astra",
-           providerID: "openai",
+           id: "gpt-6-astra", providerID: "openai",
            api: { id: "gpt-6-astra", url: "https://api.openai.com/v1", npm: "@ai-sdk/openai" },
          },
          "gpt-6-sol": {
-           id: "gpt-6-sol",
-           providerID: "openai",
+           id: "gpt-6-sol", providerID: "openai",
            api: { id: "gpt-6-sol", url: "https://api.openai.com/v1", npm: "@ai-sdk/openai" },
          },
          "gpt-6-luna": {
-           id: "gpt-6-luna",
-           providerID: "openai",
+           id: "gpt-6-luna", providerID: "openai",
            api: { id: "gpt-6-luna", url: "https://api.openai.com/v1", npm: "@ai-sdk/openai" },
          },
          "gpt-6.1-sol": {
-           id: "gpt-6.1-sol",
-           providerID: "openai",
+           id: "gpt-6.1-sol", providerID: "openai",
            api: { id: "gpt-6.1-sol", url: "https://api.openai.com/v1", npm: "@ai-sdk/openai" },
          },
          "gpt-6.1-terra": {
-           id: "gpt-6.1-terra",
-           providerID: "openai",
+           id: "gpt-6.1-terra", providerID: "openai",
            api: { id: "gpt-6.1-terra", url: "https://api.openai.com/v1", npm: "@ai-sdk/openai" },
          },
          "gpt-6.2-astra": {
-           id: "gpt-6.2-astra",
-           providerID: "openai",
+           id: "gpt-6.2-astra", providerID: "openai",
            api: { id: "gpt-6.2-astra", url: "https://api.openai.com/v1", npm: "@ai-sdk/openai" },
          },
          "gpt-6.2-sol": {
-           id: "gpt-6.2-sol",
-           providerID: "openai",
+           id: "gpt-6.2-sol", providerID: "openai",
            api: { id: "gpt-6.2-sol", url: "https://api.openai.com/v1", npm: "@ai-sdk/openai" },
          },
          "gpt-6.3-orion": {
-           id: "gpt-6.3-orion",
-           providerID: "openai",
+           id: "gpt-6.3-orion", providerID: "openai",
            api: { id: "gpt-6.3-orion", url: "https://api.openai.com/v1", npm: "@ai-sdk/openai" },
          },
          "gpt-7-sol": {
-           id: "gpt-7-sol",
-           providerID: "openai",
+           id: "gpt-7-sol", providerID: "openai",
            api: { id: "gpt-7-sol", url: "https://api.openai.com/v1", npm: "@ai-sdk/openai" },
          },
        },
      } as never,
-     {
-       auth: {
-         type: "oauth",
-         refresh: "refresh",
-         access: "access",
-         expires: Date.now() + 60_000,
-       } as never,
-     },
+     { auth: { type: "oauth", refresh: "refresh", access: "access", expires: Date.now() + 60_000 } as never },
    )
 
     expect(Object.keys(models)).toEqual([
@@ -239,10 +186,7 @@ describe("plugin.codex", () => {
   // 261013 Red 真插件 + 本地 HTTP：辅助请求不得抢占主对话的首响应路由令牌。
   test("isolates sticky routing by thread, turn, agent and wire model", async () => {
     const scope = {
-      sessionID: `ses_${crypto.randomUUID()}`,
-      userID: "msg_first",
-      agent: "redmind",
-      modelID: "gpt-6.1-sol",
+      sessionID: `ses_${crypto.randomUUID()}`, userID: "msg_first", agent: "redmind", modelID: "gpt-6.1-sol",
     }
     expect(codexTurnKey({ ...scope })).toBe(codexTurnKey(scope))
     const requests = [
@@ -257,29 +201,22 @@ describe("plugin.codex", () => {
     ]
     const received: Array<string | null> = []
     using server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
+      hostname: "127.0.0.1", port: 0,
       fetch(request) {
         received.push(request.headers.get("x-codex-turn-state"))
-        return new Response("{}", {
-          headers: { "x-codex-turn-state": requests[received.length - 1]!.token },
-        })
+        return new Response("{}", { headers: { "x-codex-turn-state": requests[received.length - 1]!.token } })
       },
     })
     const hooks = await CodexAuthPlugin({} as never, { codexApiEndpoint: server.url.href })
     const loaded = await hooks.auth!.loader!(
       async () => ({
-        type: "oauth",
-        access: "fixture-access",
-        refresh: "fixture-refresh",
-        expires: Date.now() + 60_000,
+        type: "oauth", access: "fixture-access", refresh: "fixture-refresh", expires: Date.now() + 60_000,
       }),
       {} as never,
     )
     for (const item of requests) {
       const response = await loaded.fetch!("https://api.openai.com/v1/responses", {
-        method: "POST",
-        headers: { "x-redcode-turn": codexTurnKey(item.scope) },
+        method: "POST", headers: { "x-redcode-turn": codexTurnKey(item.scope) },
         body: JSON.stringify({ model: item.scope.modelID, input: [] }),
       })
       await response.text()
@@ -291,23 +228,16 @@ describe("plugin.codex", () => {
   test("derives routing hints from the final wire model and optional service tier without changing the body", async () => {
     const received: Array<{ body: string; hint: string | null }> = []
     using server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
+      hostname: "127.0.0.1", port: 0,
       async fetch(request) {
-        received.push({
-          body: await request.text(),
-          hint: request.headers.get("x-codex-routing-hint"),
-        })
+        received.push({ body: await request.text(), hint: request.headers.get("x-codex-routing-hint") })
         return new Response("{}")
       },
     })
     const hooks = await CodexAuthPlugin({} as never, { codexApiEndpoint: server.url.href })
     const loaded = await hooks.auth!.loader!(
       async () => ({
-        type: "oauth",
-        access: "fixture-access",
-        refresh: "fixture-refresh",
-        expires: Date.now() + 60_000,
+        type: "oauth", access: "fixture-access", refresh: "fixture-refresh", expires: Date.now() + 60_000,
       }),
       {} as never,
     )
@@ -331,8 +261,7 @@ describe("plugin.codex", () => {
     expect(received).toEqual(requests)
     const bytes = JSON.stringify({ model: "gpt-6.1-sol", service_tier: "default", input: [] })
     const response = await loaded.fetch!("https://api.openai.com/v1/responses", {
-      method: "POST",
-      body: new TextEncoder().encode(bytes),
+      method: "POST", body: new TextEncoder().encode(bytes),
     })
     await response.text()
     expect(received.at(-1)).toEqual({ body: bytes, hint: "model=gpt-6.1-sol;tier=default" })
@@ -432,12 +361,7 @@ describe("plugin.codex", () => {
   })
 
   test("deduplicates concurrent Codex token refreshes", async () => {
-    let auth = {
-      type: "oauth" as const,
-      refresh: "refresh-old",
-      access: "",
-      expires: 0,
-    }
+    let auth = { type: "oauth" as const, refresh: "refresh-old", access: "", expires: 0 }
     const authUpdates: Array<{
       body: { refresh: string; access: string; expires: number; accountId?: string }
     }> = []
@@ -457,10 +381,8 @@ describe("plugin.codex", () => {
           refreshRequests += 1
           await refreshReady
           return Response.json({
-            id_token: createTestJwt({ chatgpt_account_id: "acc-123" }),
-            access_token: "access-new",
-            refresh_token: "refresh-new",
-            expires_in: 3600,
+            id_token: createTestJwt({ chatgpt_account_id: "acc-123" }), access_token: "access-new",
+            refresh_token: "refresh-new", expires_in: 3600,
           })
         }
 
@@ -483,28 +405,20 @@ describe("plugin.codex", () => {
             async set(input: { body: { refresh: string; access: string; expires: number; accountId?: string } }) {
               authUpdates.push(input)
               auth = {
-                type: "oauth",
-                refresh: input.body.refresh,
-                access: input.body.access,
+                type: "oauth", refresh: input.body.refresh, access: input.body.access,
                 expires: input.body.expires,
                 ...(input.body.accountId && { accountId: input.body.accountId }),
               }
             },
           },
         } as never,
-        project: {} as never,
-        directory: "",
-        worktree: "",
+        project: {} as never, directory: "", worktree: "",
         experimental_workspace: {
           register() {},
         },
-        serverUrl: new URL("https://example.com"),
-        $: {} as never,
+        serverUrl: new URL("https://example.com"), $: {} as never,
       },
-      {
-        issuer: server.url.origin,
-        codexApiEndpoint: new URL("/backend-api/codex/responses", server.url).toString(),
-      },
+      { issuer: server.url.origin, codexApiEndpoint: new URL("/backend-api/codex/responses", server.url).toString() },
     )
     const loaded = await hooks.auth!.loader!(async () => auth as never, {} as never)
 
@@ -541,15 +455,12 @@ describe("plugin.codex", () => {
       body: Record<string, unknown>
     }> = []
     using server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
+      hostname: "127.0.0.1", port: 0,
       async fetch(request) {
         const url = new URL(request.url)
         seen.push({
-          path: url.pathname,
-          authorization: request.headers.get("authorization"),
-          accountId: request.headers.get("ChatGPT-Account-Id"),
-          turn: request.headers.get("x-redcode-turn"),
+          path: url.pathname, authorization: request.headers.get("authorization"),
+          accountId: request.headers.get("ChatGPT-Account-Id"), turn: request.headers.get("x-redcode-turn"),
           turnState: request.headers.get("x-codex-turn-state"),
           route: request.headers.get("x-codex-routing-hint"),
           body: (await request.json()) as Record<string, unknown>,
@@ -568,10 +479,7 @@ describe("plugin.codex", () => {
         background: "transparent", output_format: "webp", signal: new AbortController().signal,
       },
       async () => ({
-        type: "oauth",
-        refresh: "refresh",
-        access: "access-image",
-        expires: Date.now() + 60_000,
+        type: "oauth", refresh: "refresh", access: "access-image", expires: Date.now() + 60_000,
         accountId: "acc-image",
       }),
     )
@@ -580,12 +488,8 @@ describe("plugin.codex", () => {
     expect(new Uint8Array(result.bytes)).toEqual(IMAGE_PNG)
     expect(seen).toHaveLength(1)
     expect(seen[0]).toEqual({
-      path: "/backend-api/codex/images/generations",
-      authorization: "Bearer access-image",
-      accountId: "acc-image",
-      turn: null,
-      turnState: null,
-      route: null,
+      path: "/backend-api/codex/images/generations", authorization: "Bearer access-image",
+      accountId: "acc-image", turn: null, turnState: null, route: null,
       body: { model: "gpt-image-2", prompt: "a cat", size: "1024x1024", quality: "auto", background: "transparent" },
     })
   })
@@ -597,27 +501,18 @@ describe("plugin.codex", () => {
       access: string
       expires: number
       accountId?: string
-    } = {
-      type: "oauth",
-      refresh: "refresh-old",
-      access: "",
-      expires: 0,
-      accountId: "acc-old",
-    }
+    } = { type: "oauth", refresh: "refresh-old", access: "", expires: 0, accountId: "acc-old" }
     const authUpdates: Array<{ body: { refresh: string; access: string; expires: number; accountId?: string } }> = []
     const imageHeaders: Array<{ authorization: string | null; accountId: string | null }> = []
     using server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
+      hostname: "127.0.0.1", port: 0,
       async fetch(request) {
         const url = new URL(request.url)
         if (url.pathname === "/oauth/token") {
           expect(await request.text()).toContain("refresh_token=refresh-old")
           return Response.json({
-            id_token: createTestJwt({ chatgpt_account_id: "acc-new" }),
-            access_token: "access-new",
-            refresh_token: "refresh-new",
-            expires_in: 3600,
+            id_token: createTestJwt({ chatgpt_account_id: "acc-new" }), access_token: "access-new",
+            refresh_token: "refresh-new", expires_in: 3600,
           })
         }
         if (url.pathname === "/backend-api/codex/images/generations") {
@@ -637,26 +532,17 @@ describe("plugin.codex", () => {
             async set(input: { body: { refresh: string; access: string; expires: number; accountId?: string } }) {
               authUpdates.push(input)
               auth = {
-                type: "oauth",
-                refresh: input.body.refresh,
-                access: input.body.access,
+                type: "oauth", refresh: input.body.refresh, access: input.body.access,
                 expires: input.body.expires,
                 ...(input.body.accountId && { accountId: input.body.accountId }),
               }
             },
           },
         } as never,
-        project: {} as never,
-        directory: "",
-        worktree: "",
-        experimental_workspace: { register() {} },
-        serverUrl: new URL("https://example.com"),
-        $: {} as never,
+        project: {} as never, directory: "", worktree: "", experimental_workspace: { register() {} },
+        serverUrl: new URL("https://example.com"), $: {} as never,
       },
-      {
-        issuer: server.url.origin,
-        codexImageBaseURL: new URL("/backend-api/codex", server.url).toString(),
-      },
+      { issuer: server.url.origin, codexImageBaseURL: new URL("/backend-api/codex", server.url).toString() },
     )
 
     const result = await hooks.auth!.image!.generate(
@@ -675,8 +561,7 @@ describe("plugin.codex", () => {
   test("image hook fails closed without sending when auth is no longer oauth", async () => {
     let requests = 0
     using server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
+      hostname: "127.0.0.1", port: 0,
       fetch() {
         requests += 1
         return Response.json({})

@@ -26,21 +26,14 @@ function seedNegativeTokenSession() {
     const session = yield* Session.Service
     const info = yield* session.create({})
     const message = yield* session.updateMessage({
-      id: MessageID.ascending(),
-      role: "user",
-      sessionID: info.id,
-      agent: "build",
+      id: MessageID.ascending(), role: "user", sessionID: info.id, agent: "build",
       model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
       time: { created: Date.now() },
     })
     const partID = PartID.ascending()
     yield* session.updatePart({
-      id: partID,
-      sessionID: info.id,
-      messageID: message.id,
-      type: "step-finish",
-      reason: "stop",
-      cost: 0,
+      id: partID, sessionID: info.id, messageID: message.id, type: "step-finish",
+      reason: "stop", cost: 0,
       tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
     })
 
@@ -51,9 +44,7 @@ function seedNegativeTokenSession() {
         .update(PartTable)
         .set({
           data: {
-            type: "step-finish",
-            reason: "stop",
-            cost: 0,
+            type: "step-finish", reason: "stop", cost: 0,
             tokens: { input: 0, output: -42, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
           } as never,
         })

@@ -31,17 +31,8 @@ function runAdd(args: string[], opts: { cwd?: string; env?: Record<string, strin
   const env: Record<string, string> = { ...process.env } as Record<string, string>
   delete env.REDCODE_PROJECT_ROOT
   Object.assign(env, opts.env ?? {})
-  const p = Bun.spawnSync(["bun", ADD, ...args], {
-    cwd: opts.cwd,
-    env,
-    stdout: "pipe",
-    stderr: "pipe",
-  })
-  return {
-    code: p.exitCode,
-    stdout: p.stdout.toString(),
-    stderr: p.stderr.toString(),
-  }
+  const p = Bun.spawnSync(["bun", ADD, ...args], { cwd: opts.cwd, env, stdout: "pipe", stderr: "pipe" })
+  return { code: p.exitCode, stdout: p.stdout.toString(), stderr: p.stderr.toString() }
 }
 
 // Schema matches production triggers so update tests verify FTS consistency too.
@@ -119,17 +110,7 @@ test("explicit missing --section fails before DB insert; write failure on MEMORY
   fs.writeFileSync(md, originalMd)
   seedDb(dbPath)
 
-  const badSection = runAdd([
-    "--workspace",
-    ws,
-    "--db",
-    dbPath,
-    "--section",
-    "根本不存在的节",
-    "--index",
-    "触发词：动作",
-    "不能入库的正文",
-  ])
+  const badSection = runAdd(["--workspace", ws, "--db", dbPath, "--section", "根本不存在的节", "--index", "触发词：动作", "不能入库的正文"])
   expect(badSection.code).toBe(1)
   expect(badSection.stderr).toContain("未找到指定的「## 根本不存在的节」节")
   expect(readRows(dbPath)).toHaveLength(0)

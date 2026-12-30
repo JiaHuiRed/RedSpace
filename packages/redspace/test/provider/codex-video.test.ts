@@ -16,20 +16,15 @@ const upload = "https://example.blob.core.windows.net/media?sig=private"
 const download = "https://files.oaiusercontent.com/test?sig=private"
 const source: CodexVideoSource = {
   ref: "sediment://file_private",
-  duration: 4,
-  width: 640,
-  height: 320,
-  fps: 25,
+  duration: 4, width: 640, height: 320, fps: 25,
   audio: true,
 }
 const image = {
-  type: "image",
-  mimeType: "image/png",
+  type: "image", mimeType: "image/png",
   data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
 }
 const sound = {
-  type: "audio",
-  mimeType: "audio/wav",
+  type: "audio", mimeType: "audio/wav",
   data: "UklGRiYAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQIAAAAAAA==",
 }
 function result(info: unknown, ...parts: unknown[]) {
@@ -52,29 +47,16 @@ function fixture() {
     },
   }))
   const state = {
-    upload,
-    download,
-    pages: 1,
-    listed: 0,
-    structured: false,
-    ref: source.ref,
-    opened: 0,
-    finalized: 0,
-    retry: false,
-    controller,
-    views,
-    calls,
-    transfers,
-    posts,
-    remembered,
-    tools,
+    upload, download, pages: 1, listed: 0,
+    structured: false, ref: source.ref, opened: 0, finalized: 0,
+    retry: false, controller, views, calls,
+    transfers, posts, remembered, tools,
   }
   const input: Parameters<typeof readCodexVideo>[0] = {
     signal: controller.signal,
     remember: (value) => remembered.push(value),
     upload: {
-      name: "test.mp4",
-      size: 4,
+      name: "test.mp4", size: 4,
       open() {
         state.opened++
         return new Response("test").body!
@@ -88,8 +70,7 @@ function fixture() {
       if (url === `${host}/files`) {
         posts.push(body)
         return Response.json({
-          file_id: "file_private",
-          upload_url: state.upload,
+          file_id: "file_private", upload_url: state.upload,
           upload_headers: { "x-ms-version": "2023-11-03", authorization: "private", cookie: "private" },
         })
       }
@@ -97,10 +78,7 @@ function fixture() {
         state.finalized++
         if (state.retry && state.finalized === 1) return Response.json({ status: "retry" })
         return Response.json({
-          status: "success",
-          download_url: state.download,
-          file_name: "private",
-          mime_type: "video/mp4",
+          status: "success", download_url: state.download, file_name: "private", mime_type: "video/mp4",
         })
       }
       expect(url).toBe(`${host}/ps/mcp`)
@@ -115,8 +93,7 @@ function fixture() {
       if (body.method === "initialize") {
         state.listed = 0
         return reply({
-          protocolVersion: body.params.protocolVersion,
-          capabilities: { tools: {} },
+          protocolVersion: body.params.protocolVersion, capabilities: { tools: {} },
           serverInfo: { name: "test", version: "1" },
         })
       }
@@ -131,13 +108,8 @@ function fixture() {
       calls.push(body.params)
       if (body.params.name === "video_understanding.get_metadata") {
         const info = {
-          source_ref: state.ref,
-          duration_seconds: 4,
-          width: 640,
-          height: 320,
-          has_audio: true,
-          source_fps: 25,
-          extra: "private",
+          source_ref: state.ref, duration_seconds: 4, width: 640, height: 320,
+          has_audio: true, source_fps: 25, extra: "private",
         }
         return reply(
           state.structured ? { ...result({ source_ref: "private" }), structuredContent: info } : result(info),
@@ -151,9 +123,7 @@ function fixture() {
     return readCodexVideo(input, async (url, init) => {
       expect(init?.method).toBe("PUT")
       transfers.push({
-        url: String(url),
-        headers: new Headers(init?.headers),
-        body: await new Response(init?.body).text(),
+        url: String(url), headers: new Headers(init?.headers), body: await new Response(init?.body).text(),
         redirect: init?.redirect,
       })
       return new Response(null, { status: 201 })
@@ -179,11 +149,7 @@ async function selection(dir: string) {
   }
   const selections = new VideoSelections()
   const { input, state } = fixture()
-  const auth = {
-    account: "first",
-    check: async () => {},
-    request: input.request,
-  }
+  const auth = { account: "first", check: async () => {}, request: input.request }
   const login = async () => auth
   const reader = (parent = messageID, parts = [part]) => {
     const fn = selections.readers(sessionID, parent, [{ info, parts }], login).get(videoKey(file))
@@ -302,12 +268,8 @@ test("uploads once, polls, follows SSE cursor with original parameters and keeps
   const value = await read()
   expect(state.posts).toEqual([
     {
-      file_name: "test.mp4",
-      file_size: 4,
-      use_case: "codex",
-      codex_connector_id: "connector",
-      codex_action_name: "get_metadata",
-      codex_model: model,
+      file_name: "test.mp4", file_size: 4, use_case: "codex", codex_connector_id: "connector",
+      codex_action_name: "get_metadata", codex_model: model,
     },
   ])
   expect(state.opened).toBe(1)

@@ -14,8 +14,7 @@ const model = AnthropicMessages.route
   .model({ id: "claude-sonnet-4-5" })
 
 const request = LLM.request({
-  id: "req_1",
-  model,
+  id: "req_1", model,
   system: { type: "text", text: "You are concise.", cache: new CacheHint({ type: "ephemeral" }) },
   prompt: "Say hello.",
   // This fixture predates the `cache: "auto"` default; pin the policy off so
@@ -32,17 +31,14 @@ describe("Anthropic Messages route", () => {
       model: "claude-sonnet-4-5",
       system: [{ type: "text", text: "You are concise.", cache_control: { type: "ephemeral" } }],
       messages: [{ role: "user", content: [{ type: "text", text: "Say hello." }] }],
-      stream: true,
-      max_tokens: 20,
-      temperature: 0,
+      stream: true, max_tokens: 20, temperature: 0,
     })
   })
 
   it.effect("prepares tool call and tool result messages", function* () {
     const prepared = yield* LLMClient.prepare<AnthropicMessages.AnthropicMessagesBody>(
       LLM.request({
-        id: "req_tool_result",
-        model,
+        id: "req_tool_result", model,
         messages: [
           Message.user("What is the weather?"),
           Message.assistant([ToolCallPart.make({ id: "call_1", name: "lookup", input: { query: "weather" } })]),
@@ -62,17 +58,14 @@ describe("Anthropic Messages route", () => {
         },
         { role: "user", content: [{ type: "tool_result", tool_use_id: "call_1", content: '{"forecast":"sunny"}' }] },
       ],
-      stream: true,
-      max_tokens: 4096,
+      stream: true, max_tokens: 4096,
     })
   })
 
   it.effect("prepares the composed native continuation request", function* () {
     const prepared = yield* LLMClient.prepare<AnthropicMessages.AnthropicMessagesBody>(
       continuationRequest({
-        id: "req_native_continuation_anthropic",
-        model,
-        features: nativeAnthropicMessagesContinuation,
+        id: "req_native_continuation_anthropic", model, features: nativeAnthropicMessagesContinuation,
       }),
     )
 
@@ -138,8 +131,7 @@ describe("Anthropic Messages route", () => {
       { type: "content_block_delta", index: 1, delta: { type: "signature_delta", signature: "sig_1" } },
       { type: "content_block_stop", index: 1 },
       {
-        type: "message_delta",
-        delta: { stop_reason: "end_turn", stop_sequence: "\n\nHuman:" },
+        type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: "\n\nHuman:" },
         usage: { output_tokens: 2 },
       },
       { type: "message_stop" },
@@ -149,19 +141,14 @@ describe("Anthropic Messages route", () => {
     expect(response.text).toBe("Hello!")
     expect(response.reasoning).toBe("thinking")
     expect(response.usage).toMatchObject({
-      inputTokens: 6,
-      outputTokens: 2,
-      nonCachedInputTokens: 5,
-      cacheReadInputTokens: 1,
+      inputTokens: 6, outputTokens: 2, nonCachedInputTokens: 5, cacheReadInputTokens: 1,
       totalTokens: 8,
     })
     expect(response.events.find((event) => event.type === "reasoning-end")).toMatchObject({
       providerMetadata: { anthropic: { signature: "sig_1" } },
     })
     expect(response.events.at(-1)).toMatchObject({
-      type: "finish",
-      reason: "stop",
-      providerMetadata: { anthropic: { stopSequence: "\n\nHuman:" } },
+      type: "finish", reason: "stop", providerMetadata: { anthropic: { stopSequence: "\n\nHuman:" } },
     })
   })
 
@@ -180,23 +167,15 @@ describe("Anthropic Messages route", () => {
       }),
     ).pipe(Effect.provide(fixedResponse(body)))
     const usage = new Usage({
-      inputTokens: 5,
-      outputTokens: 1,
-      nonCachedInputTokens: 5,
-      cacheReadInputTokens: undefined,
-      cacheWriteInputTokens: undefined,
-      totalTokens: 6,
+      inputTokens: 5, outputTokens: 1, nonCachedInputTokens: 5, cacheReadInputTokens: undefined,
+      cacheWriteInputTokens: undefined, totalTokens: 6,
       providerMetadata: { anthropic: { input_tokens: 5, output_tokens: 1 } },
     })
 
     expect(response.toolCalls).toEqual([
       {
-        type: "tool-call",
-        id: "call_1",
-        name: "lookup",
-        input: { query: "weather" },
-        providerExecuted: undefined,
-        providerMetadata: undefined,
+        type: "tool-call", id: "call_1", name: "lookup", input: { query: "weather" },
+        providerExecuted: undefined, providerMetadata: undefined,
       },
     ])
     expect(response.events).toEqual([
@@ -206,20 +185,11 @@ describe("Anthropic Messages route", () => {
       { type: "tool-input-delta", id: "call_1", name: "lookup", text: ':"weather"}' },
       { type: "tool-input-end", id: "call_1", name: "lookup", providerMetadata: undefined },
       {
-        type: "tool-call",
-        id: "call_1",
-        name: "lookup",
-        input: { query: "weather" },
-        providerExecuted: undefined,
-        providerMetadata: undefined,
+        type: "tool-call", id: "call_1", name: "lookup", input: { query: "weather" },
+        providerExecuted: undefined, providerMetadata: undefined,
       },
       { type: "step-finish", index: 0, reason: "tool-calls", usage, providerMetadata: undefined },
-      {
-        type: "finish",
-        reason: "tool-calls",
-        providerMetadata: undefined,
-        usage,
-      },
+      { type: "finish", reason: "tool-calls", providerMetadata: undefined, usage },
     ])
   })
 
@@ -237,8 +207,7 @@ describe("Anthropic Messages route", () => {
     const error = yield* LLMClient.generate(request).pipe(
       Effect.provide(
         fixedResponse('{"type":"error","error":{"type":"invalid_request_error","message":"Bad request"}}', {
-          status: 400,
-          headers: { "content-type": "application/json" },
+          status: 400, headers: { "content-type": "application/json" },
         }),
       ),
       Effect.flip,
@@ -253,22 +222,18 @@ describe("Anthropic Messages route", () => {
     const body = sseEvents(
       { type: "message_start", message: { usage: { input_tokens: 5 } } },
       {
-        type: "content_block_start",
-        index: 0,
+        type: "content_block_start", index: 0,
         content_block: { type: "server_tool_use", id: "srvtoolu_abc", name: "web_search" },
       },
       {
-        type: "content_block_delta",
-        index: 0,
+        type: "content_block_delta", index: 0,
         delta: { type: "input_json_delta", partial_json: '{"query":"effect 4"}' },
       },
       { type: "content_block_stop", index: 0 },
       {
-        type: "content_block_start",
-        index: 1,
+        type: "content_block_start", index: 1,
         content_block: {
-          type: "web_search_tool_result",
-          tool_use_id: "srvtoolu_abc",
+          type: "web_search_tool_result", tool_use_id: "srvtoolu_abc",
           content: [{ type: "web_search_result", url: "https://example.com", title: "Example" }],
         },
       },
@@ -286,17 +251,12 @@ describe("Anthropic Messages route", () => {
 
     const toolCall = response.events.find((event) => event.type === "tool-call")
     expect(toolCall).toEqual({
-      type: "tool-call",
-      id: "srvtoolu_abc",
-      name: "web_search",
-      input: { query: "effect 4" },
+      type: "tool-call", id: "srvtoolu_abc", name: "web_search", input: { query: "effect 4" },
       providerExecuted: true,
     })
     const toolResult = response.events.find((event) => event.type === "tool-result")
     expect(toolResult).toEqual({
-      type: "tool-result",
-      id: "srvtoolu_abc",
-      name: "web_search",
+      type: "tool-result", id: "srvtoolu_abc", name: "web_search",
       result: { type: "json", value: [{ type: "web_search_result", url: "https://example.com", title: "Example" }] },
       providerExecuted: true,
       providerMetadata: { anthropic: { blockType: "web_search_tool_result" } },
@@ -309,18 +269,15 @@ describe("Anthropic Messages route", () => {
     const body = sseEvents(
       { type: "message_start", message: { usage: { input_tokens: 5 } } },
       {
-        type: "content_block_start",
-        index: 0,
+        type: "content_block_start", index: 0,
         content_block: { type: "server_tool_use", id: "srvtoolu_x", name: "web_search" },
       },
       { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"query":"q"}' } },
       { type: "content_block_stop", index: 0 },
       {
-        type: "content_block_start",
-        index: 1,
+        type: "content_block_start", index: 1,
         content_block: {
-          type: "web_search_tool_result",
-          tool_use_id: "srvtoolu_x",
+          type: "web_search_tool_result", tool_use_id: "srvtoolu_x",
           content: { type: "web_search_tool_result_error", error_code: "max_uses_exceeded" },
         },
       },
@@ -335,10 +292,7 @@ describe("Anthropic Messages route", () => {
 
     const toolResult = response.events.find((event) => event.type === "tool-result")
     expect(toolResult).toMatchObject({
-      type: "tool-result",
-      id: "srvtoolu_x",
-      name: "web_search",
-      result: { type: "error" },
+      type: "tool-result", id: "srvtoolu_x", name: "web_search", result: { type: "error" },
       providerExecuted: true,
     })
   })
@@ -346,24 +300,17 @@ describe("Anthropic Messages route", () => {
   it.effect("round-trips provider-executed assistant content into server tool blocks", function* () {
     const prepared = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_round_trip",
-        model,
+        id: "req_round_trip", model,
         messages: [
           Message.user("Search for something."),
           Message.assistant([
             {
-              type: "tool-call",
-              id: "srvtoolu_abc",
-              name: "web_search",
-              input: { query: "effect 4" },
+              type: "tool-call", id: "srvtoolu_abc", name: "web_search", input: { query: "effect 4" },
               providerExecuted: true,
             },
             {
-              type: "tool-result",
-              id: "srvtoolu_abc",
-              name: "web_search",
-              result: { type: "json", value: [{ url: "https://example.com" }] },
-              providerExecuted: true,
+              type: "tool-result", id: "srvtoolu_abc", name: "web_search",
+              result: { type: "json", value: [{ url: "https://example.com" }] }, providerExecuted: true,
             },
             { type: "text", text: "Found it." },
           ]),
@@ -379,11 +326,7 @@ describe("Anthropic Messages route", () => {
           role: "assistant",
           content: [
             { type: "server_tool_use", id: "srvtoolu_abc", name: "web_search", input: { query: "effect 4" } },
-            {
-              type: "web_search_tool_result",
-              tool_use_id: "srvtoolu_abc",
-              content: [{ url: "https://example.com" }],
-            },
+            { type: "web_search_tool_result", tool_use_id: "srvtoolu_abc", content: [{ url: "https://example.com" }] },
             { type: "text", text: "Found it." },
           ],
         },
@@ -395,16 +338,12 @@ describe("Anthropic Messages route", () => {
   it.effect("rejects round-trip for unknown server tool names", function* () {
     const error = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_unknown_server_tool",
-        model,
+        id: "req_unknown_server_tool", model,
         messages: [
           Message.assistant([
             {
-              type: "tool-result",
-              id: "srvtoolu_abc",
-              name: "future_server_tool",
-              result: { type: "json", value: {} },
-              providerExecuted: true,
+              type: "tool-result", id: "srvtoolu_abc", name: "future_server_tool",
+              result: { type: "json", value: {} }, providerExecuted: true,
             },
           ]),
         ],
@@ -417,8 +356,7 @@ describe("Anthropic Messages route", () => {
   it.effect("continues a conversation with user image content", function* () {
     const response = yield* LLMClient.generate(
       LLM.request({
-        id: "req_media",
-        model,
+        id: "req_media", model,
         messages: [
           Message.user([
             { type: "text", text: "What is in this image?" },
@@ -480,9 +418,7 @@ describe("Anthropic Messages route", () => {
         model,
         tools: [
           {
-            name: "lookup",
-            description: "lookup tool",
-            inputSchema: { type: "object", properties: {} },
+            name: "lookup", description: "lookup tool", inputSchema: { type: "object", properties: {} },
             cache: new CacheHint({ type: "ephemeral" }),
           },
         ],
@@ -490,10 +426,7 @@ describe("Anthropic Messages route", () => {
           Message.user("What's the weather?"),
           Message.assistant([ToolCallPart.make({ id: "call_1", name: "lookup", input: {} })]),
           Message.tool({
-            id: "call_1",
-            name: "lookup",
-            result: { temp: 72 },
-            cache: new CacheHint({ type: "ephemeral" }),
+            id: "call_1", name: "lookup", result: { temp: 72 }, cache: new CacheHint({ type: "ephemeral" }),
           }),
         ],
       }),
@@ -542,30 +475,10 @@ describe("Anthropic Messages route", () => {
       LLM.request({
         model,
         tools: [
-          {
-            name: "t1",
-            description: "t1",
-            inputSchema: { type: "object", properties: {} },
-            cache: hint,
-          },
-          {
-            name: "t2",
-            description: "t2",
-            inputSchema: { type: "object", properties: {} },
-            cache: hint,
-          },
-          {
-            name: "t3",
-            description: "t3",
-            inputSchema: { type: "object", properties: {} },
-            cache: hint,
-          },
-          {
-            name: "t4",
-            description: "t4",
-            inputSchema: { type: "object", properties: {} },
-            cache: hint,
-          },
+          { name: "t1", description: "t1", inputSchema: { type: "object", properties: {} }, cache: hint },
+          { name: "t2", description: "t2", inputSchema: { type: "object", properties: {} }, cache: hint },
+          { name: "t3", description: "t3", inputSchema: { type: "object", properties: {} }, cache: hint },
+          { name: "t4", description: "t4", inputSchema: { type: "object", properties: {} }, cache: hint },
         ],
         system: [{ type: "text", text: "system-tail", cache: hint }],
         messages: [Message.user([{ type: "text", text: "message-tail", cache: hint }])],

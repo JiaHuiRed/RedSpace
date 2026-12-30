@@ -44,9 +44,7 @@ const existingCompanion = Effect.fn("Test.existingCompanion")(function* () {
   const id = `api-companion-${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`
   created.push(id)
   const profile = yield* seedCompanion({
-    id,
-    name: "Mira",
-    soul: "# Mira\nA familiar, thoughtful companion.",
+    id, name: "Mira", soul: "# Mira\nA familiar, thoughtful companion.",
     files: { "MEMORY.md": "We made a paper lantern together." },
   })
   return { directory: directory.path, profile }
@@ -147,9 +145,7 @@ describe("companion HTTP session boundary", () => {
     )
     expect(updated.status).toBe(200)
     expect(yield* json(updated)).toMatchObject({
-      companionName: "Luna",
-      userName: "Rowan",
-      profile: { introduction: "active" },
+      companionName: "Luna", userName: "Rowan", profile: { introduction: "active" },
       paths: { identity: path.join(one.profile.directory, "IDENTITY.md") },
     })
     expect(
@@ -162,14 +158,10 @@ describe("companion HTTP session boundary", () => {
       "PATCH",
     )
     expect(yield* json(empty)).toMatchObject({
-      companionName: "",
-      userName: "",
-      profile: { name: "Chat", introduction: "complete" },
+      companionName: "", userName: "", profile: { name: "Chat", introduction: "complete" },
     })
     expect(yield* json(yield* request(`/companion/${two.profile.id}`, dir.path))).toMatchObject({
-      companionName: "",
-      userName: "",
-      profile: { introduction: "available" },
+      companionName: "", userName: "", profile: { introduction: "available" },
     })
   })
 
@@ -194,24 +186,17 @@ describe("companion HTTP session boundary", () => {
       path.join(path.dirname(initialized.profile.directory), "souls", `${initialized.profile.soulID}.md`),
     )
     const originalSoul = yield* Effect.promise(() => Bun.file(details.paths.soul).text())
-    const updated = yield* request(
-      endpoint,
-      dir.path,
-      { name: "自定义伙伴", user: "# 我的资料\n\n喜欢具体的例子。\n" },
-      "PATCH",
-    )
+    const updated = yield* request(endpoint, dir.path, { name: "自定义伙伴", user: "# 我的资料\n\n喜欢具体的例子。\n" }, "PATCH")
     expect(updated.status).toBe(200)
     expect(yield* json(updated)).toMatchObject({
-      profile: { name: "自定义伙伴", needsSetup: true, introduction: "available" },
-      user: "# 我的资料\n\n喜欢具体的例子。\n",
+      profile: { name: "自定义伙伴", needsSetup: true, introduction: "available" }, user: "# 我的资料\n\n喜欢具体的例子。\n",
     })
     expect(yield* Effect.promise(() => Bun.file(details.paths.soul).text())).toBe(originalSoul)
     expect((yield* request(endpoint, dir.path, { name: "bad\nname" }, "PATCH")).status).toBe(400)
     expect((yield* request("/companion/no-such-profile", dir.path)).status).toBe(404)
     expect((yield* request("/companion/no-such-profile", dir.path, {}, "PATCH")).status).toBe(404)
     const chat = yield* request("/session", initialized.profile.directory, {
-      mode: "chat",
-      companionID: initialized.profile.id,
+      mode: "chat", companionID: initialized.profile.id,
     })
     expect(chat.status).toBe(200)
     expect(yield* json(chat)).toMatchObject({ mode: "chat", soul: initialized.profile.soulID })
@@ -223,17 +208,11 @@ describe("companion HTTP session boundary", () => {
     expect(listed.status).toBe(200)
     expect(yield* json<Companion.Info[]>(listed)).toContainEqual(profile)
 
-    const created = yield* request("/session", profile.directory, {
-      mode: "chat",
-      companionID: profile.id,
-    })
+    const created = yield* request("/session", profile.directory, { mode: "chat", companionID: profile.id })
     expect(created.status, yield* Effect.promise(() => created.clone().text())).toBe(200)
     const chat = yield* json<Session.Info>(created)
     expect(chat).toMatchObject({
-      mode: "chat",
-      companionID: profile.id,
-      soul: profile.soulID,
-      directory: profile.directory,
+      mode: "chat", companionID: profile.id, soul: profile.soulID, directory: profile.directory,
     })
     expect(chat.soulBodyHash).toBeTruthy()
 
@@ -241,10 +220,7 @@ describe("companion HTTP session boundary", () => {
     const restored = yield* request(`/session/${chat.id}`, profile.directory)
     expect(restored.status).toBe(200)
     expect(yield* json<Session.Info>(restored)).toMatchObject({
-      id: chat.id,
-      mode: "chat",
-      companionID: profile.id,
-      soul: profile.soulID,
+      id: chat.id, mode: "chat", companionID: profile.id, soul: profile.soulID,
       soulBodyHash: chat.soulBodyHash,
     })
     const soul = yield* request(`/soul/${profile.soulID}`, profile.directory)
@@ -263,12 +239,7 @@ describe("companion HTTP session boundary", () => {
 
   it.live("returns 400 for wrong directories, missing companions and mixed Code or Soul identities", function* () {
     const { directory, profile } = yield* existingCompanion()
-    expect(
-      (yield* request("/session", directory, {
-        mode: "chat",
-        companionID: profile.id,
-      })).status,
-    ).toBe(400)
+    expect((yield* request("/session", directory, { mode: "chat", companionID: profile.id })).status).toBe(400)
     for (const body of [
       { mode: "chat" },
       { mode: "chat", companionID: "missing-companion" },
@@ -285,10 +256,7 @@ describe("companion HTTP session boundary", () => {
 
   it.live("forks preserve the Chat identity and reject a fork in another directory", function* () {
     const { directory, profile } = yield* existingCompanion()
-    const response = yield* request("/session", profile.directory, {
-      mode: "chat",
-      companionID: profile.id,
-    })
+    const response = yield* request("/session", profile.directory, { mode: "chat", companionID: profile.id })
     expect(response.status, yield* Effect.promise(() => response.clone().text())).toBe(200)
     const chat = yield* json<Session.Info>(response)
     const forked = yield* request(`/session/${chat.id}/fork`, profile.directory, {})
@@ -296,10 +264,7 @@ describe("companion HTTP session boundary", () => {
     const fork = yield* json<Session.Info>(forked)
     expect(fork.id).not.toBe(chat.id)
     expect(fork).toMatchObject({
-      mode: "chat",
-      companionID: profile.id,
-      soul: profile.soulID,
-      soulBodyHash: chat.soulBodyHash,
+      mode: "chat", companionID: profile.id, soul: profile.soulID, soulBodyHash: chat.soulBodyHash,
       directory: profile.directory,
     })
     expect((yield* request(`/session/${chat.id}/fork`, directory, {})).status).toBe(400)

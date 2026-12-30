@@ -28,13 +28,9 @@ it.live("persistAccount inserts and getRow retrieves", function* () {
   const id = AccountID.make("user-1")
   yield* AccountRepo.Service.use((r) =>
     r.persistAccount({
-      id,
-      email: "test@example.com",
-      url: "https://control.example.com",
-      accessToken: AccessToken.make("at_123"),
-      refreshToken: RefreshToken.make("rt_456"),
-      expiry: Date.now() + 3600_000,
-      orgID: Option.some(OrgID.make("org-1")),
+      id, email: "test@example.com", url: "https://control.example.com",
+      accessToken: AccessToken.make("at_123"), refreshToken: RefreshToken.make("rt_456"),
+      expiry: Date.now() + 3600_000, orgID: Option.some(OrgID.make("org-1")),
     }),
   )
 
@@ -52,13 +48,9 @@ it.live("persistAccount normalizes trailing slashes in stored server URLs", func
 
   yield* AccountRepo.Service.use((r) =>
     r.persistAccount({
-      id,
-      email: "test@example.com",
-      url: "https://control.example.com/",
-      accessToken: AccessToken.make("at_123"),
-      refreshToken: RefreshToken.make("rt_456"),
-      expiry: Date.now() + 3600_000,
-      orgID: Option.none(),
+      id, email: "test@example.com", url: "https://control.example.com/",
+      accessToken: AccessToken.make("at_123"), refreshToken: RefreshToken.make("rt_456"),
+      expiry: Date.now() + 3600_000, orgID: Option.none(),
     }),
   )
 
@@ -77,25 +69,17 @@ it.live("persistAccount sets the active account and org", function* () {
 
   yield* AccountRepo.Service.use((r) =>
     r.persistAccount({
-      id: id1,
-      email: "first@example.com",
-      url: "https://control.example.com",
-      accessToken: AccessToken.make("at_1"),
-      refreshToken: RefreshToken.make("rt_1"),
-      expiry: Date.now() + 3600_000,
-      orgID: Option.some(OrgID.make("org-1")),
+      id: id1, email: "first@example.com", url: "https://control.example.com",
+      accessToken: AccessToken.make("at_1"), refreshToken: RefreshToken.make("rt_1"),
+      expiry: Date.now() + 3600_000, orgID: Option.some(OrgID.make("org-1")),
     }),
   )
 
   yield* AccountRepo.Service.use((r) =>
     r.persistAccount({
-      id: id2,
-      email: "second@example.com",
-      url: "https://control.example.com",
-      accessToken: AccessToken.make("at_2"),
-      refreshToken: RefreshToken.make("rt_2"),
-      expiry: Date.now() + 3600_000,
-      orgID: Option.some(OrgID.make("org-2")),
+      id: id2, email: "second@example.com", url: "https://control.example.com",
+      accessToken: AccessToken.make("at_2"), refreshToken: RefreshToken.make("rt_2"),
+      expiry: Date.now() + 3600_000, orgID: Option.some(OrgID.make("org-2")),
     }),
   )
 
@@ -112,25 +96,17 @@ it.live("list returns all accounts", function* () {
 
   yield* AccountRepo.Service.use((r) =>
     r.persistAccount({
-      id: id1,
-      email: "a@example.com",
-      url: "https://control.example.com",
-      accessToken: AccessToken.make("at_1"),
-      refreshToken: RefreshToken.make("rt_1"),
-      expiry: Date.now() + 3600_000,
-      orgID: Option.none(),
+      id: id1, email: "a@example.com", url: "https://control.example.com",
+      accessToken: AccessToken.make("at_1"), refreshToken: RefreshToken.make("rt_1"),
+      expiry: Date.now() + 3600_000, orgID: Option.none(),
     }),
   )
 
   yield* AccountRepo.Service.use((r) =>
     r.persistAccount({
-      id: id2,
-      email: "b@example.com",
-      url: "https://control.example.com",
-      accessToken: AccessToken.make("at_2"),
-      refreshToken: RefreshToken.make("rt_2"),
-      expiry: Date.now() + 3600_000,
-      orgID: Option.some(OrgID.make("org-1")),
+      id: id2, email: "b@example.com", url: "https://control.example.com",
+      accessToken: AccessToken.make("at_2"), refreshToken: RefreshToken.make("rt_2"),
+      expiry: Date.now() + 3600_000, orgID: Option.some(OrgID.make("org-1")),
     }),
   )
 
@@ -144,13 +120,8 @@ it.live("remove deletes an account", function* () {
 
   yield* AccountRepo.Service.use((r) =>
     r.persistAccount({
-      id,
-      email: "test@example.com",
-      url: "https://control.example.com",
-      accessToken: AccessToken.make("at_1"),
-      refreshToken: RefreshToken.make("rt_1"),
-      expiry: Date.now() + 3600_000,
-      orgID: Option.none(),
+      id, email: "test@example.com", url: "https://control.example.com", accessToken: AccessToken.make("at_1"),
+      refreshToken: RefreshToken.make("rt_1"), expiry: Date.now() + 3600_000, orgID: Option.none(),
     }),
   )
 
@@ -165,25 +136,17 @@ it.live("use stores the selected org and marks the account active", function* ()
 
   yield* AccountRepo.Service.use((r) =>
     r.persistAccount({
-      id: id1,
-      email: "first@example.com",
-      url: "https://control.example.com",
-      accessToken: AccessToken.make("at_1"),
-      refreshToken: RefreshToken.make("rt_1"),
-      expiry: Date.now() + 3600_000,
-      orgID: Option.none(),
+      id: id1, email: "first@example.com", url: "https://control.example.com",
+      accessToken: AccessToken.make("at_1"), refreshToken: RefreshToken.make("rt_1"),
+      expiry: Date.now() + 3600_000, orgID: Option.none(),
     }),
   )
 
   yield* AccountRepo.Service.use((r) =>
     r.persistAccount({
-      id: id2,
-      email: "second@example.com",
-      url: "https://control.example.com",
-      accessToken: AccessToken.make("at_2"),
-      refreshToken: RefreshToken.make("rt_2"),
-      expiry: Date.now() + 3600_000,
-      orgID: Option.none(),
+      id: id2, email: "second@example.com", url: "https://control.example.com",
+      accessToken: AccessToken.make("at_2"), refreshToken: RefreshToken.make("rt_2"),
+      expiry: Date.now() + 3600_000, orgID: Option.none(),
     }),
   )
 
@@ -201,12 +164,8 @@ it.live("persistToken updates token fields", function* () {
 
   yield* AccountRepo.Service.use((r) =>
     r.persistAccount({
-      id,
-      email: "test@example.com",
-      url: "https://control.example.com",
-      accessToken: AccessToken.make("old_token"),
-      refreshToken: RefreshToken.make("old_refresh"),
-      expiry: 1000,
+      id, email: "test@example.com", url: "https://control.example.com",
+      accessToken: AccessToken.make("old_token"), refreshToken: RefreshToken.make("old_refresh"), expiry: 1000,
       orgID: Option.none(),
     }),
   )
@@ -214,10 +173,8 @@ it.live("persistToken updates token fields", function* () {
   const expiry = Date.now() + 7200_000
   yield* AccountRepo.Service.use((r) =>
     r.persistToken({
-      accountID: id,
-      accessToken: AccessToken.make("new_token"),
-      refreshToken: RefreshToken.make("new_refresh"),
-      expiry: Option.some(expiry),
+      accountID: id, accessToken: AccessToken.make("new_token"),
+      refreshToken: RefreshToken.make("new_refresh"), expiry: Option.some(expiry),
     }),
   )
 
@@ -232,22 +189,16 @@ it.live("persistToken with no expiry sets token_expiry to null", function* () {
 
   yield* AccountRepo.Service.use((r) =>
     r.persistAccount({
-      id,
-      email: "test@example.com",
-      url: "https://control.example.com",
-      accessToken: AccessToken.make("old_token"),
-      refreshToken: RefreshToken.make("old_refresh"),
-      expiry: 1000,
+      id, email: "test@example.com", url: "https://control.example.com",
+      accessToken: AccessToken.make("old_token"), refreshToken: RefreshToken.make("old_refresh"), expiry: 1000,
       orgID: Option.none(),
     }),
   )
 
   yield* AccountRepo.Service.use((r) =>
     r.persistToken({
-      accountID: id,
-      accessToken: AccessToken.make("new_token"),
-      refreshToken: RefreshToken.make("new_refresh"),
-      expiry: Option.none(),
+      accountID: id, accessToken: AccessToken.make("new_token"),
+      refreshToken: RefreshToken.make("new_refresh"), expiry: Option.none(),
     }),
   )
 
@@ -259,24 +210,16 @@ it.live("persistAccount upserts on conflict", function* () {
 
   yield* AccountRepo.Service.use((r) =>
     r.persistAccount({
-      id,
-      email: "test@example.com",
-      url: "https://control.example.com",
-      accessToken: AccessToken.make("at_v1"),
-      refreshToken: RefreshToken.make("rt_v1"),
-      expiry: 1000,
+      id, email: "test@example.com", url: "https://control.example.com",
+      accessToken: AccessToken.make("at_v1"), refreshToken: RefreshToken.make("rt_v1"), expiry: 1000,
       orgID: Option.some(OrgID.make("org-1")),
     }),
   )
 
   yield* AccountRepo.Service.use((r) =>
     r.persistAccount({
-      id,
-      email: "test@example.com",
-      url: "https://control.example.com",
-      accessToken: AccessToken.make("at_v2"),
-      refreshToken: RefreshToken.make("rt_v2"),
-      expiry: 2000,
+      id, email: "test@example.com", url: "https://control.example.com",
+      accessToken: AccessToken.make("at_v2"), refreshToken: RefreshToken.make("rt_v2"), expiry: 2000,
       orgID: Option.some(OrgID.make("org-2")),
     }),
   )
@@ -294,12 +237,8 @@ it.live("remove clears active state when deleting the active account", function*
 
   yield* AccountRepo.Service.use((r) =>
     r.persistAccount({
-      id,
-      email: "test@example.com",
-      url: "https://control.example.com",
-      accessToken: AccessToken.make("at_1"),
-      refreshToken: RefreshToken.make("rt_1"),
-      expiry: Date.now() + 3600_000,
+      id, email: "test@example.com", url: "https://control.example.com", accessToken: AccessToken.make("at_1"),
+      refreshToken: RefreshToken.make("rt_1"), expiry: Date.now() + 3600_000,
       orgID: Option.some(OrgID.make("org-1")),
     }),
   )

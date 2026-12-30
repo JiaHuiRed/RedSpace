@@ -19,11 +19,7 @@ import {
 describe("mobile gateway authentication", () => {
   test("pairs one device per code and never lists issued tokens", () => {
     const now = 10_000
-    const auth = createMobileGatewayAuth({
-      pairingCode: "48291537",
-      expiresAt: now + 120_000,
-      now: () => now,
-    })
+    const auth = createMobileGatewayAuth({ pairingCode: "48291537", expiresAt: now + 120_000, now: () => now })
 
     const pad = auth.pair("48291537", "Pad")!
     expect(auth.pair("48291537", "Phone")).toBeUndefined()
@@ -40,20 +36,12 @@ describe("mobile gateway authentication", () => {
 
   test("rejects expired codes and stops after five invalid attempts", () => {
     let now = 10_000
-    const auth = createMobileGatewayAuth({
-      pairingCode: "48291537",
-      expiresAt: now + 1,
-      now: () => now,
-    })
+    const auth = createMobileGatewayAuth({ pairingCode: "48291537", expiresAt: now + 1, now: () => now })
 
     now += 2
     expect(auth.pair("48291537", "late")).toBeUndefined()
 
-    const retry = createMobileGatewayAuth({
-      pairingCode: "48291537",
-      expiresAt: now + 120_000,
-      now: () => now,
-    })
+    const retry = createMobileGatewayAuth({ pairingCode: "48291537", expiresAt: now + 120_000, now: () => now })
     for (let attempt = 0; attempt < 5; attempt++) expect(retry.pair("00000000", "unknown")).toBeUndefined()
     expect(retry.pair("48291537", "Pad")).toBeUndefined()
     retry.rotate("12345678", now + 120_000)
@@ -61,11 +49,7 @@ describe("mobile gateway authentication", () => {
   })
 
   test("revocation invalidates the token and closes that device's streams", () => {
-    const auth = createMobileGatewayAuth({
-      pairingCode: "48291537",
-      expiresAt: 120_000,
-      now: () => 10_000,
-    })
+    const auth = createMobileGatewayAuth({ pairingCode: "48291537", expiresAt: 120_000, now: () => 10_000 })
     const paired = auth.pair("48291537", "Pad")!
     let closed = false
 
@@ -313,10 +297,7 @@ describe("mobile gateway proxy", () => {
       upstream as IncomingMessage,
       response as unknown as ServerResponse,
       "C:\\work",
-      {
-        sessions: new Set(),
-        questions: new Set(),
-      },
+      { sessions: new Set(), questions: new Set() },
       controller,
       () => untracked++,
     )
@@ -379,12 +360,8 @@ describe("mobile gateway proxy", () => {
     const sidecar = createServer((request, response) => {
       void collect(request).then((body) => {
         captured = {
-          method: request.method ?? "",
-          path: request.url ?? "",
-          authorization: request.headers.authorization,
-          cookie: request.headers.cookie,
-          directory: request.headers["x-redcode-directory"],
-          body,
+          method: request.method ?? "", path: request.url ?? "", authorization: request.headers.authorization,
+          cookie: request.headers.cookie, directory: request.headers["x-redcode-directory"], body,
         }
         response.writeHead(200, { "content-type": "application/json" })
         if (request.url === "/project/current") {
@@ -396,19 +373,12 @@ describe("mobile gateway proxy", () => {
             JSON.stringify({
               providers: [
                 {
-                  id: "custom",
-                  name: "Custom",
-                  source: "config",
-                  env: ["REDCODE_API_KEY"],
-                  key: "provider-secret",
-                  options: { apiKey: "option-secret" },
+                  id: "custom", name: "Custom", source: "config", env: ["REDCODE_API_KEY"],
+                  key: "provider-secret", options: { apiKey: "option-secret" },
                   models: {
                     "model-1": {
-                      id: "model-1",
-                      providerID: "custom",
-                      name: "Model One",
-                      options: { token: "model-secret" },
-                      headers: { Authorization: "header-secret" },
+                      id: "model-1", providerID: "custom", name: "Model One",
+                      options: { token: "model-secret" }, headers: { Authorization: "header-secret" },
                     },
                   },
                 },
@@ -448,20 +418,16 @@ describe("mobile gateway proxy", () => {
     const gateway = createMobileGateway({
       host: "127.0.0.1",
       sidecar: {
-        url: `http://127.0.0.1:${(sidecar.address() as { port: number }).port}`,
-        username: "redcode",
+        url: `http://127.0.0.1:${(sidecar.address() as { port: number }).port}`, username: "redcode",
         password: "sidecar-secret",
       },
-      scope: { directory: "C:\\work", initialSessionID: "ses_123" },
-      tls,
+      scope: { directory: "C:\\work", initialSessionID: "ses_123" }, tls,
     })
 
     try {
       const started = await gateway.start()
       const paired = await httpsCall(started.port, tls.cert, {
-        path: "/__mobile/pair",
-        method: "POST",
-        headers: { "content-type": "application/json" },
+        path: "/__mobile/pair", method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ code: started.pairingCode, name: "Pad" }),
       })
       expect(paired.status).toBe(200)
@@ -469,51 +435,39 @@ describe("mobile gateway proxy", () => {
       const cookie = `rc_device=${credentials.token}`
 
       const denied = await httpsCall(started.port, tls.cert, {
-        path: "/global/upgrade",
-        method: "POST",
-        headers: { cookie, origin: `https://127.0.0.1:${started.port}` },
-        body: "{}",
+        path: "/global/upgrade", method: "POST",
+        headers: { cookie, origin: `https://127.0.0.1:${started.port}` }, body: "{}",
       })
       expect(denied.status).toBe(403)
       expect(captured).toBeUndefined()
 
       const wrongWorkspace = await httpsCall(started.port, tls.cert, {
-        path: "/session/ses_123",
-        method: "GET",
-        headers: { cookie, "x-redcode-directory": "C:\\other" },
+        path: "/session/ses_123", method: "GET", headers: { cookie, "x-redcode-directory": "C:\\other" },
       })
       expect(wrongWorkspace.status).toBe(403)
       expect(captured).toBeUndefined()
 
       const unknownSession = await httpsCall(started.port, tls.cert, {
-        path: "/session/ses_other",
-        method: "GET",
-        headers: { cookie },
+        path: "/session/ses_other", method: "GET", headers: { cookie },
       })
       expect(unknownSession.status).toBe(403)
       expect(captured).toBeUndefined()
 
       const routedWorkspace = await httpsCall(started.port, tls.cert, {
-        path: "/project/current?workspace=wrk_other",
-        method: "GET",
-        headers: { cookie },
+        path: "/project/current?workspace=wrk_other", method: "GET", headers: { cookie },
       })
       expect(routedWorkspace.status).toBe(403)
       expect(captured).toBeUndefined()
 
       const projectList = await httpsCall(started.port, tls.cert, {
-        path: "/project",
-        method: "GET",
-        headers: { cookie },
+        path: "/project", method: "GET", headers: { cookie },
       })
       expect(projectList.status).toBe(200)
       expect(captured?.path).toBe("/project/current")
       expect(JSON.parse(projectList.body)).toEqual([{ id: "project", worktree: "C:\\work", sandboxes: [] }])
 
       const providerConfig = await httpsCall(started.port, tls.cert, {
-        path: "/config/providers",
-        method: "GET",
-        headers: { cookie },
+        path: "/config/providers", method: "GET", headers: { cookie },
       })
       expect(providerConfig.status).toBe(200)
       expect(providerConfig.body).not.toContain("provider-secret")
@@ -523,102 +477,64 @@ describe("mobile gateway proxy", () => {
       expect(JSON.parse(providerConfig.body).providers[0].models["model-1"].id).toBe("model-1")
 
       const sessions = await httpsCall(started.port, tls.cert, {
-        path: "/session?scope=global",
-        method: "GET",
-        headers: { cookie },
+        path: "/session?scope=global", method: "GET", headers: { cookie },
       })
       expect(sessions.status).toBe(200)
       expect(captured?.path).toBe("/session?scope=project")
       expect(JSON.parse(sessions.body).map((session: { id: string }) => session.id)).toEqual(["ses_123"])
 
       const sessionStatus = await httpsCall(started.port, tls.cert, {
-        path: "/session/status",
-        method: "GET",
-        headers: { cookie },
+        path: "/session/status", method: "GET", headers: { cookie },
       })
       expect(JSON.parse(sessionStatus.body)).toEqual({ ses_123: { type: "idle" } })
 
       const questions = await httpsCall(started.port, tls.cert, {
-        path: "/question",
-        method: "GET",
-        headers: { cookie },
+        path: "/question", method: "GET", headers: { cookie },
       })
       expect(JSON.parse(questions.body).map((question: { id: string }) => question.id)).toEqual(["que_123"])
 
       const unknownQuestion = await httpsCall(started.port, tls.cert, {
-        path: "/question/que_other/reply",
-        method: "POST",
-        headers: {
-          cookie,
-          origin: `https://127.0.0.1:${started.port}`,
-          "content-type": "application/json",
-        },
+        path: "/question/que_other/reply", method: "POST",
+        headers: { cookie, origin: `https://127.0.0.1:${started.port}`, "content-type": "application/json" },
         body: JSON.stringify({ answers: [] }),
       })
       expect(unknownQuestion.status).toBe(403)
 
-      const prompt = JSON.stringify({
-        parts: [{ type: "text", text: "continue" }],
-      })
+      const prompt = JSON.stringify({ parts: [{ type: "text", text: "continue" }] })
       const proxied = await httpsCall(started.port, tls.cert, {
-        path: "/session/ses_123/prompt_async",
-        method: "POST",
-        headers: {
-          cookie,
-          origin: `https://127.0.0.1:${started.port}`,
-          "content-type": "application/json",
-        },
+        path: "/session/ses_123/prompt_async", method: "POST",
+        headers: { cookie, origin: `https://127.0.0.1:${started.port}`, "content-type": "application/json" },
         body: prompt,
       })
       expect(proxied.status).toBe(200)
       expect(captured).toEqual({
-        method: "POST",
-        path: "/session/ses_123/prompt_async",
+        method: "POST", path: "/session/ses_123/prompt_async",
         authorization: `Basic ${Buffer.from("redcode:sidecar-secret").toString("base64")}`,
-        cookie: undefined,
-        directory: "C:\\work",
-        body: prompt,
+        cookie: undefined, directory: "C:\\work", body: prompt,
       })
       const unknownSessionPrompt = await httpsCall(started.port, tls.cert, {
-        path: "/session/ses_other/prompt_async",
-        method: "POST",
-        headers: {
-          cookie,
-          origin: `https://127.0.0.1:${started.port}`,
-          "content-type": "application/json",
-        },
+        path: "/session/ses_other/prompt_async", method: "POST",
+        headers: { cookie, origin: `https://127.0.0.1:${started.port}`, "content-type": "application/json" },
         body: JSON.stringify({ parts: [{ type: "text", text: "not allowed" }] }),
       })
       expect(unknownSessionPrompt.status).toBe(403)
 
       const reply = await httpsCall(started.port, tls.cert, {
-        path: "/question/que_123/reply",
-        method: "POST",
-        headers: {
-          cookie,
-          origin: `https://127.0.0.1:${started.port}`,
-          "content-type": "application/json",
-        },
+        path: "/question/que_123/reply", method: "POST",
+        headers: { cookie, origin: `https://127.0.0.1:${started.port}`, "content-type": "application/json" },
         body: JSON.stringify({ answers: [] }),
       })
       expect(reply.status).toBe(200)
       expect(captured?.path).toBe("/question/que_123/reply")
       const mismatchedPrompt = await httpsCall(started.port, tls.cert, {
-        path: "/session/ses_123/prompt_async",
-        method: "POST",
-        headers: {
-          cookie,
-          origin: `https://127.0.0.1:${started.port}`,
-          "content-type": "application/json",
-        },
+        path: "/session/ses_123/prompt_async", method: "POST",
+        headers: { cookie, origin: `https://127.0.0.1:${started.port}`, "content-type": "application/json" },
         body: JSON.stringify({ sessionID: "ses_other", parts: [] }),
       })
       expect(mismatchedPrompt.status).toBe(400)
       expect(gateway.revoke(credentials.deviceID)).toBe(true)
       const revoked = await httpsCall(started.port, tls.cert, {
-        path: "/session/ses_123",
-        method: "GET",
-        headers: { cookie },
+        path: "/session/ses_123", method: "GET", headers: { cookie },
       })
       expect(revoked.status).toBe(401)
     } finally {
@@ -656,10 +572,7 @@ describe("mobile gateway proxy", () => {
         commands.push({ url: url.pathname, body: JSON.parse(body || "{}") })
         if (url.pathname.endsWith("/prompt_async")) {
           emit(directory, "message.part.delta", {
-            sessionID: id,
-            messageID: "m1",
-            partID: "p1",
-            field: "text",
+            sessionID: id, messageID: "m1", partID: "p1", field: "text",
             delta: "局域网回复",
           })
           response.writeHead(204).end()
@@ -671,11 +584,9 @@ describe("mobile gateway proxy", () => {
     })
     await listen(sidecar)
     const gateway = createMobileGateway({
-      host: "127.0.0.1",
-      tls,
+      host: "127.0.0.1", tls,
       sidecar: {
-        url: "http://127.0.0.1:" + (sidecar.address() as { port: number }).port,
-        username: "redcode",
+        url: "http://127.0.0.1:" + (sidecar.address() as { port: number }).port, username: "redcode",
         password: "test-only",
       },
       scope: { directory, initialSessionID: id, relayOnly: true, agent: "redmind" },
@@ -684,9 +595,7 @@ describe("mobile gateway proxy", () => {
       const info = await gateway.start()
       expect(info.fingerprint).toBe(new X509Certificate(tls.cert).fingerprint256.replaceAll(":", "").toLowerCase())
       const paired = await httpsCall(info.port, tls.cert, {
-        path: "/__mobile/pair",
-        method: "POST",
-        headers: { "content-type": "application/json" },
+        path: "/__mobile/pair", method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ name: "Preview Phone", code: info.pairingCode }),
       })
       expect(paired.status).toBe(200)
@@ -710,17 +619,13 @@ describe("mobile gateway proxy", () => {
       ).toBe(403)
       const path = "/session/" + id
       const page = await httpsCall(info.port, tls.cert, {
-        path: path + "/message?before=msg_42",
-        method: "GET",
-        headers,
+        path: path + "/message?before=msg_42", method: "GET", headers,
       })
       expect(page.cursor).toBe("msg_2")
       expect(
         (
           await httpsCall(info.port, tls.cert, {
-            path: path + "/prompt_async",
-            method: "POST",
-            headers,
+            path: path + "/prompt_async", method: "POST", headers,
             body: JSON.stringify({ agent: "auto", parts: [{ type: "text", text: "not accepted" }] }),
           })
         ).status,
@@ -728,9 +633,7 @@ describe("mobile gateway proxy", () => {
       expect(
         (
           await httpsCall(info.port, tls.cert, {
-            path: path + "/prompt_async",
-            method: "POST",
-            headers,
+            path: path + "/prompt_async", method: "POST", headers,
             body: JSON.stringify({ parts: [{ type: "text", text: "继续工作" }] }),
           })
         ).status,
@@ -748,8 +651,7 @@ describe("mobile gateway proxy", () => {
       expect(commands[0]).toMatchObject({
         url: path + "/prompt_async",
         body: {
-          parts: [{ type: "text", text: "继续工作" }],
-          agent: "redmind",
+          parts: [{ type: "text", text: "继续工作" }], agent: "redmind",
           tools: { computer_observe: false, computer_click: false },
         },
       })
@@ -770,12 +672,8 @@ describe("mobile gateway proxy", () => {
     let calls = 0
     let decision: unknown
     const valid = {
-      requestID: "per_test",
-      ticket: "038933a0-7be5-4d5e-8c43-49c016ec2e30",
-      path: "src/main.ts",
-      line: 12,
-      lines: 35,
-      expiresAt: now + 600_000,
+      requestID: "per_test", ticket: "038933a0-7be5-4d5e-8c43-49c016ec2e30", path: "src/main.ts", line: 12,
+      lines: 35, expiresAt: now + 600_000,
     }
     const sidecar = createServer((request, response) => {
       const url = new URL(request.url!, "http://localhost")
@@ -795,12 +693,10 @@ describe("mobile gateway proxy", () => {
     })
     await listen(sidecar)
     const gateway = createMobileGateway({
-      host: "127.0.0.1",
-      tls,
+      host: "127.0.0.1", tls,
       now: () => now,
       sidecar: {
-        url: "http://127.0.0.1:" + (sidecar.address() as { port: number }).port,
-        username: "redcode",
+        url: "http://127.0.0.1:" + (sidecar.address() as { port: number }).port, username: "redcode",
         password: "test-only",
       },
       scope: { directory, initialSessionID: sessionID, relayOnly: true, sourceApproval: true },
@@ -812,9 +708,7 @@ describe("mobile gateway proxy", () => {
       const headers = (token: string) => ({ cookie: "rc_device=" + token, "content-type": "application/json", origin })
       async function pair(code: string) {
         const paired = await httpsCall(info.port, tls.cert, {
-          path: "/__mobile/pair",
-          method: "POST",
-          headers: { "content-type": "application/json" },
+          path: "/__mobile/pair", method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ code, name: "Phone" }),
         })
         expect(paired.status).toBe(200)
@@ -826,18 +720,12 @@ describe("mobile gateway proxy", () => {
       const peek = async (token: string) =>
         JSON.parse(
           (
-            await httpsCall(info.port, tls.cert, {
-              path: endpoint,
-              method: "GET",
-              headers: headers(token),
-            })
+            await httpsCall(info.port, tls.cert, { path: endpoint, method: "GET", headers: headers(token) })
           ).body,
         )
       const submit = (token: string, id: string, decision: string, extra = {}) =>
         httpsCall(info.port, tls.cert, {
-          path: endpoint,
-          method: "POST",
-          headers: headers(token),
+          path: endpoint, method: "POST", headers: headers(token),
           body: JSON.stringify({ id, decision, ...extra }),
         })
       expect(await peek(a.token)).toEqual({ active: false })
@@ -905,26 +793,21 @@ describe("mobile gateway proxy", () => {
     const gateway = createMobileGateway({
       host: "127.0.0.1",
       sidecar: {
-        url: `http://127.0.0.1:${(sidecar.address() as { port: number }).port}`,
-        username: "redcode",
+        url: `http://127.0.0.1:${(sidecar.address() as { port: number }).port}`, username: "redcode",
         password: "sidecar-secret",
       },
-      scope: { directory: "C:\\work", initialSessionID: "ses_start" },
-      tls,
+      scope: { directory: "C:\\work", initialSessionID: "ses_start" }, tls,
     })
 
     try {
       const started = await gateway.start()
       const paired = await httpsCall(started.port, tls.cert, {
-        path: "/__mobile/pair",
-        method: "POST",
-        headers: { "content-type": "application/json" },
+        path: "/__mobile/pair", method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ code: started.pairingCode, name: "Phone" }),
       })
       const credentials = JSON.parse(paired.body) as { token: string; deviceID: string }
       const response = await httpsStream(started.port, tls.cert, {
-        path: "/global/event",
-        headers: { cookie: `rc_device=${credentials.token}` },
+        path: "/global/event", headers: { cookie: `rc_device=${credentials.token}` },
       })
       const firstChunk = await firstData(response)
 
@@ -937,22 +820,18 @@ describe("mobile gateway proxy", () => {
       expect(firstChunk).not.toContain("other")
 
       const liveQuestion = await httpsCall(started.port, tls.cert, {
-        path: "/question/que_live/reply",
-        method: "POST",
+        path: "/question/que_live/reply", method: "POST",
         headers: {
-          cookie: `rc_device=${credentials.token}`,
-          origin: `https://127.0.0.1:${started.port}`,
+          cookie: `rc_device=${credentials.token}`, origin: `https://127.0.0.1:${started.port}`,
           "content-type": "application/json",
         },
         body: JSON.stringify({ answers: [] }),
       })
       expect(liveQuestion.status).toBe(200)
       const otherQuestion = await httpsCall(started.port, tls.cert, {
-        path: "/question/que_other/reply",
-        method: "POST",
+        path: "/question/que_other/reply", method: "POST",
         headers: {
-          cookie: `rc_device=${credentials.token}`,
-          origin: `https://127.0.0.1:${started.port}`,
+          cookie: `rc_device=${credentials.token}`, origin: `https://127.0.0.1:${started.port}`,
           "content-type": "application/json",
         },
         body: JSON.stringify({ answers: [] }),
@@ -960,9 +839,7 @@ describe("mobile gateway proxy", () => {
       expect(otherQuestion.status).toBe(403)
       expect(gateway.revoke(credentials.deviceID)).toBe(true)
       const revoked = await httpsCall(started.port, tls.cert, {
-        path: "/global/health",
-        method: "GET",
-        headers: { cookie: `rc_device=${credentials.token}` },
+        path: "/global/health", method: "GET", headers: { cookie: `rc_device=${credentials.token}` },
       })
       expect(revoked.status).toBe(401)
     } finally {
@@ -1007,21 +884,13 @@ function httpsCall(
 ) {
   return new Promise<{ status: number | undefined; body: string; cursor?: string | string[] }>((resolve, reject) => {
     const request = httpsRequest(
-      {
-        hostname: "127.0.0.1",
-        port,
-        path: input.path,
-        method: input.method,
-        headers: input.headers,
-        ca,
-      },
+      { hostname: "127.0.0.1", port, path: input.path, method: input.method, headers: input.headers, ca },
       (response) => {
         const chunks: Buffer[] = []
         response.on("data", (chunk: Buffer) => chunks.push(chunk))
         response.on("end", () =>
           resolve({
-            status: response.statusCode,
-            body: Buffer.concat(chunks).toString("utf8"),
+            status: response.statusCode, body: Buffer.concat(chunks).toString("utf8"),
             cursor: response.headers["x-next-cursor"],
           }),
         )

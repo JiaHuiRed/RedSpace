@@ -57,8 +57,7 @@ describe("GroqPlugin", () => {
       const result = yield* plugin.trigger(
         "aisdk.sdk",
         {
-          model: model("custom-groq", "llama"),
-          package: "@ai-sdk/groq",
+          model: model("custom-groq", "llama"), package: "@ai-sdk/groq",
           options: { name: "custom-groq", apiKey: "test" },
         },
         {},
@@ -78,19 +77,8 @@ describe("GroqPlugin", () => {
     yield* plugin.add(GroqPlugin)
     const result = yield* aisdk.language(
       model("groq", "alias", {
-        apiID: ModelV2.ID.make("llama-api"),
-        endpoint: {
-          type: "aisdk",
-          package: "@ai-sdk/groq",
-        },
-        options: {
-          headers: {},
-          body: {},
-          aisdk: {
-            provider: { apiKey: "test" },
-            request: {},
-          },
-        },
+        apiID: ModelV2.ID.make("llama-api"), endpoint: { type: "aisdk", package: "@ai-sdk/groq" },
+        options: { headers: {}, body: {}, aisdk: { provider: { apiKey: "test" }, request: {} } },
       }),
     )
     expect(result.modelId).toBe("llama-api")

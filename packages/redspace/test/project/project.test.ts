@@ -58,8 +58,7 @@ function mockGitFailure(failArg: string) {
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
               stdin: { [Symbol.for("effect/Sink/TypeId")]: Symbol.for("effect/Sink/TypeId") } as any,
-              stdout: Stream.empty,
-              stderr: Stream.make(encoder.encode("fatal: simulated failure\n")),
+              stdout: Stream.empty, stderr: Stream.make(encoder.encode("fatal: simulated failure\n")),
               all: Stream.empty,
               getInputFd: () => ({ [Symbol.for("effect/Sink/TypeId")]: Symbol.for("effect/Sink/TypeId") }) as any,
               getOutputFd: () => Stream.empty,
@@ -342,10 +341,7 @@ describe("Project.discover", () => {
     const { tmp, project } = yield* temporaryProject
 
     yield* run((svc) =>
-      svc.update({
-        projectID: project.id,
-        icon: { override: "data:image/png;base64,override" },
-      }),
+      svc.update({ projectID: project.id, icon: { override: "data:image/png;base64,override" } }),
     )
 
     const updatedProject = yield* run((svc) => svc.get(project.id))
@@ -367,10 +363,7 @@ describe("Project.update", () => {
     const { tmp, project } = yield* temporaryProject
 
     const updated = yield* run((svc) =>
-      svc.update({
-        projectID: project.id,
-        name: "New Project Name",
-      }),
+      svc.update({ projectID: project.id, name: "New Project Name" }),
     )
 
     expect(updated.name).toBe("New Project Name")
@@ -382,10 +375,7 @@ describe("Project.update", () => {
     const { tmp, project } = yield* temporaryProject
 
     const updated = yield* run((svc) =>
-      svc.update({
-        projectID: project.id,
-        icon: { url: "https://example.com/icon.png" },
-      }),
+      svc.update({ projectID: project.id, icon: { url: "https://example.com/icon.png" } }),
     )
 
     expect(updated.icon?.url).toBe("https://example.com/icon.png")
@@ -397,10 +387,7 @@ describe("Project.update", () => {
     const { tmp, project } = yield* temporaryProject
 
     const updated = yield* run((svc) =>
-      svc.update({
-        projectID: project.id,
-        icon: { color: "#ff0000" },
-      }),
+      svc.update({ projectID: project.id, icon: { color: "#ff0000" } }),
     )
 
     expect(updated.icon?.color).toBe("#ff0000")
@@ -412,10 +399,7 @@ describe("Project.update", () => {
     const { tmp, project } = yield* temporaryProject
 
     const updated = yield* run((svc) =>
-      svc.update({
-        projectID: project.id,
-        icon: { override: "data:image/png;base64,abc123" },
-      }),
+      svc.update({ projectID: project.id, icon: { override: "data:image/png;base64,abc123" } }),
     )
 
     expect(updated.icon?.override).toBe("data:image/png;base64,abc123")
@@ -427,10 +411,7 @@ describe("Project.update", () => {
     const { tmp, project } = yield* temporaryProject
 
     const updated = yield* run((svc) =>
-      svc.update({
-        projectID: project.id,
-        commands: { start: "npm run dev" },
-      }),
+      svc.update({ projectID: project.id, commands: { start: "npm run dev" } }),
     )
 
     expect(updated.commands?.start).toBe("npm run dev")
@@ -440,10 +421,7 @@ describe("Project.update", () => {
 
   it.live("should throw error when project not found", function* () {
     const exit = yield* run((svc) =>
-      svc.update({
-        projectID: ProjectID.make("nonexistent-project-id"),
-        name: "Should Fail",
-      }),
+      svc.update({ projectID: ProjectID.make("nonexistent-project-id"), name: "Should Fail" }),
     ).pipe(Effect.exit)
     expect(Exit.isFailure(exit)).toBe(true)
     if (Exit.isFailure(exit)) {
@@ -475,8 +453,7 @@ describe("Project.update", () => {
 
     const updated = yield* run((svc) =>
       svc.update({
-        projectID: project.id,
-        name: "Multi Update",
+        projectID: project.id, name: "Multi Update",
         icon: { url: "https://example.com/favicon.ico", override: "data:image/png;base64,abc123", color: "#00ff00" },
         commands: { start: "make start" },
       }),
@@ -589,9 +566,7 @@ describe("Project.fromDirectory with bare repos", () => {
     const worktreeA = path.join(parentDir, `wt-a-${Date.now()}`)
     const worktreeB = path.join(parentDir, `wt-b-${Date.now()}`)
     yield* Effect.addFinalizer(() =>
-      Effect.promise(() => $`rm -rf ${bareA} ${bareB} ${worktreeA} ${worktreeB}`.quiet().nothrow()).pipe(
-        Effect.ignore,
-      ),
+      Effect.promise(() => $`rm -rf ${bareA} ${bareB} ${worktreeA} ${worktreeB}`.quiet().nothrow()).pipe(Effect.ignore),
     )
 
     yield* Effect.promise(() => $`git clone --bare ${tmp1} ${bareA}`.quiet())

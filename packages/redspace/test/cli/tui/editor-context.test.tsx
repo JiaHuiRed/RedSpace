@@ -38,10 +38,7 @@ function mountEditorContext(WebSocketImpl?: typeof WebSocket) {
     )
   })
 
-  return {
-    editor,
-    dispose,
-  }
+  return { editor, dispose }
 }
 
 function createWebSocketImpl(...sockets: FakeWebSocket[]) {
@@ -62,33 +59,16 @@ function createWebSocketImpl(...sockets: FakeWebSocket[]) {
 function sendSelection(socket: FakeWebSocket, filePath: string, text = "foo") {
   socket.message(
     JSON.stringify({
-      jsonrpc: "2.0",
-      method: "selection_changed",
-      params: {
-        text,
-        filePath,
-        selection: {
-          start: { line: 1, character: 1 },
-          end: { line: 1, character: 4 },
-        },
-      },
+      jsonrpc: "2.0", method: "selection_changed",
+      params: { text, filePath, selection: { start: { line: 1, character: 1 }, end: { line: 1, character: 4 } } },
     }),
   )
 }
 
 function expectedSelection(filePath: string, text = "foo") {
   return {
-    filePath,
-    source: "websocket" as const,
-    ranges: [
-      {
-        text,
-        selection: {
-          start: { line: 1, character: 1 },
-          end: { line: 1, character: 4 },
-        },
-      },
-    ],
+    filePath, source: "websocket" as const,
+    ranges: [{ text, selection: { start: { line: 1, character: 1 }, end: { line: 1, character: 4 } } }],
   }
 }
 
@@ -102,17 +82,11 @@ test("useEditorContext reconnect switches editor server by session directory", a
   await mkdir(ideDirectory, { recursive: true })
   await writeFile(
     path.join(ideDirectory, "3001.lock"),
-    JSON.stringify({
-      transport: "ws",
-      workspaceFolders: [startupDirectory],
-    }),
+    JSON.stringify({ transport: "ws", workspaceFolders: [startupDirectory] }),
   )
   await writeFile(
     path.join(ideDirectory, "3002.lock"),
-    JSON.stringify({
-      transport: "ws",
-      workspaceFolders: [sessionDirectory],
-    }),
+    JSON.stringify({ transport: "ws", workspaceFolders: [sessionDirectory] }),
   )
 
   process.env.CLAUDE_CODE_SSE_PORT = undefined
@@ -150,10 +124,7 @@ test("useEditorContext favors configured port over lock files", async () => {
   await mkdir(ideDirectory, { recursive: true })
   await writeFile(
     path.join(ideDirectory, "3001.lock"),
-    JSON.stringify({
-      transport: "ws",
-      workspaceFolders: [startupDirectory],
-    }),
+    JSON.stringify({ transport: "ws", workspaceFolders: [startupDirectory] }),
   )
 
   process.env.CLAUDE_CODE_SSE_PORT = "4010"
@@ -178,10 +149,7 @@ test("useEditorContext clears selection when reconnecting", async () => {
   await mkdir(ideDirectory, { recursive: true })
   await writeFile(
     path.join(ideDirectory, "3001.lock"),
-    JSON.stringify({
-      transport: "ws",
-      workspaceFolders: [startupDirectory],
-    }),
+    JSON.stringify({ transport: "ws", workspaceFolders: [startupDirectory] }),
   )
 
   process.env.CLAUDE_CODE_SSE_PORT = undefined
@@ -200,20 +168,15 @@ test("useEditorContext clears selection when reconnecting", async () => {
   socket.open()
   socket.message(
     JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      result: {
-        protocolVersion: "2025-11-25",
-        serverInfo: { name: "test", version: "0.0.0" },
-      },
+      jsonrpc: "2.0", id: 1,
+      result: { protocolVersion: "2025-11-25", serverInfo: { name: "test", version: "0.0.0" } },
     }),
   )
   sendSelection(socket, path.join(startupDirectory, "file.ts"))
 
   expect(mounted.editor.connected()).toBeTrue()
   expect(mounted.editor.server()).toEqual({
-    protocolVersion: "2025-11-25",
-    serverInfo: { name: "test", version: "0.0.0" },
+    protocolVersion: "2025-11-25", serverInfo: { name: "test", version: "0.0.0" },
   })
   expect(mounted.editor.selection()).toEqual(expectedSelection(path.join(startupDirectory, "file.ts")))
   expect(mounted.editor.labelState()).toBe("pending")
@@ -238,10 +201,7 @@ test("useEditorContext preserves selection for the next reconnect when requested
   await mkdir(ideDirectory, { recursive: true })
   await writeFile(
     path.join(ideDirectory, "3001.lock"),
-    JSON.stringify({
-      transport: "ws",
-      workspaceFolders: [startupDirectory],
-    }),
+    JSON.stringify({ transport: "ws", workspaceFolders: [startupDirectory] }),
   )
 
   process.env.CLAUDE_CODE_SSE_PORT = undefined

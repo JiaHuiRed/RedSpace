@@ -192,12 +192,7 @@ describe("Bus (Effect-native)", () => {
     // straight into the subscription queue, even with no consumer running.
     yield* bus.publish(TestEvent.Ping, { value: 99 })
 
-    const collected = yield* stream.pipe(
-      Stream.take(1),
-      Stream.runCollect,
-      Effect.timeout("400 millis"),
-      Effect.option,
-    )
+    const collected = yield* stream.pipe(Stream.take(1), Stream.runCollect, Effect.timeout("400 millis"), Effect.option)
 
     expect(collected._tag).toBe("Some")
     if (collected._tag === "Some") {
@@ -212,12 +207,7 @@ describe("Bus (Effect-native)", () => {
 
     yield* bus.publish(TestEvent.Ping, { value: 42 })
 
-    const collected = yield* stream.pipe(
-      Stream.take(1),
-      Stream.runCollect,
-      Effect.timeout("400 millis"),
-      Effect.option,
-    )
+    const collected = yield* stream.pipe(Stream.take(1), Stream.runCollect, Effect.timeout("400 millis"), Effect.option)
 
     expect(collected._tag).toBe("Some")
     if (collected._tag === "Some") {

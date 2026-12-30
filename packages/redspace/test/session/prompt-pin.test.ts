@@ -78,12 +78,8 @@ describe("prompt-pin", () => {
   test("dropSession（缓存回收）不删盘上 pin，system 与消息快照原样保留", async () => {
     const system = { scope: "test", env: ["environment"], instructions: ["instructions"] }
     PromptPin.save({
-      sessionID: "ses_evict",
-      tools: defs(),
-      mcpGuide: "guide",
-      system,
-      messages: new Map([["msg_a", [{ type: "text", text: "hello" }]]]),
-      nativeRevision: "rev-1",
+      sessionID: "ses_evict", tools: defs(), mcpGuide: "guide", system,
+      messages: new Map([["msg_a", [{ type: "text", text: "hello" }]]]), nativeRevision: "rev-1",
     })
     await PromptPin.flush()
     dropSession("ses_evict")
@@ -196,8 +192,7 @@ describe("prompt-pin", () => {
     await write("ses_arr.json", { ...base, sessionID: "ses_arr", tools: [] })
     await write("ses_nodsc.json", {
       ...base,
-      sessionID: "ses_nodsc",
-      tools: { bash: { inputSchema: { type: "object" } } }, // 缺 description
+      sessionID: "ses_nodsc", tools: { bash: { inputSchema: { type: "object" } } }, // 缺 description
     })
     await write("ses_nosch.json", { ...base, sessionID: "ses_nosch", tools: { bash: { description: "x" } } }) // 缺 inputSchema
     expect(PromptPin.load("ses_null")).toBeUndefined()
@@ -244,12 +239,8 @@ describe("prompt-pin", () => {
   test("dropMessages 只清消息快照，保留系统段、tools 与 mcpGuide", async () => {
     const system = { scope: "test", env: ["environment"], instructions: ["instructions"] }
     PromptPin.save({
-      sessionID: "ses_m",
-      tools: defs(),
-      mcpGuide: "guide",
-      system,
-      messages: new Map([["msg_a", [{ type: "text", text: "x" }]]]),
-      transformed: new Set(["msg_a"]),
+      sessionID: "ses_m", tools: defs(), mcpGuide: "guide", system,
+      messages: new Map([["msg_a", [{ type: "text", text: "x" }]]]), transformed: new Set(["msg_a"]),
       nativeRevision: "rev-1",
     })
     await PromptPin.flush()
@@ -276,12 +267,8 @@ describe("prompt-pin", () => {
     const system = { scope: "test", env: [], instructions: ["fixed"] }
     const save = (text: string) =>
       PromptPin.save({
-        sessionID,
-        system,
-        tools: defs(),
-        mcpGuide: "guide",
-        messages: new Map([["msg_a", [{ type: "text", text }]]]),
-        transformed: new Set(["msg_a"]),
+        sessionID, system, tools: defs(), mcpGuide: "guide",
+        messages: new Map([["msg_a", [{ type: "text", text }]]]), transformed: new Set(["msg_a"]),
         nativeRevision: "revision",
       })
     save("stale")
@@ -408,9 +395,7 @@ describe("prompt-pin", () => {
   test("消息快照优先保留最早的改写，仍按完整 JSON 计算上限", async () => {
     const chunk = "字".repeat(90 * 1024)
     PromptPin.save({
-      sessionID: "ses_big",
-      tools: defs(),
-      mcpGuide: undefined,
+      sessionID: "ses_big", tools: defs(), mcpGuide: undefined,
       messages: new Map([
         ["msg_first", [{ type: "text", text: chunk }]],
         ["msg_next", [{ type: "text", text: chunk }]],
@@ -433,12 +418,8 @@ describe("prompt-pin", () => {
       ["msg_recent", [{ type: "text", text: "recent" }]],
     ])
     const save = () => PromptPin.save({
-      sessionID: "ses_bytes",
-      tools: defs(),
-      mcpGuide: undefined,
-      messages,
-      stableMessages: true,
-      transformed: new Set(["msg_changed"]),
+      sessionID: "ses_bytes", tools: defs(), mcpGuide: undefined, messages,
+      stableMessages: true, transformed: new Set(["msg_changed"]),
     })
     save()
     save()
@@ -458,9 +439,7 @@ describe("prompt-pin", () => {
   test("单条消息本身超上限时放弃该条，快照字段不出现", async () => {
     const huge = "x".repeat(600 * 1024)
     PromptPin.save({
-      sessionID: "ses_huge",
-      tools: defs(),
-      mcpGuide: undefined,
+      sessionID: "ses_huge", tools: defs(), mcpGuide: undefined,
       messages: new Map([["msg_only", [{ type: "text", text: huge }]]]),
     })
     await PromptPin.flush()
@@ -472,10 +451,7 @@ describe("prompt-pin", () => {
   test("多条中一条超限：跳过它，仍保留未超限的最近消息", async () => {
     const huge = "x".repeat(600 * 1024)
     const small = [{ type: "text", text: "ok" }]
-    const parts = new Map<string, unknown[]>([
-      ["msg_huge", [{ type: "text", text: huge }]],
-      ["msg_small", small],
-    ])
+    const parts = new Map<string, unknown[]>([["msg_huge", [{ type: "text", text: huge }]], ["msg_small", small]])
     PromptPin.save({ sessionID: "ses_mix", tools: defs(), mcpGuide: undefined, messages: parts })
     await PromptPin.flush()
     const pin = PromptPin.load("ses_mix")
@@ -488,11 +464,7 @@ describe("prompt-pin", () => {
     await fs.mkdir(pinDir, { recursive: true })
     const write = (name: string, content: unknown) =>
       fs.writeFile(path.join(pinDir, name), JSON.stringify(content), "utf-8")
-    const base = {
-      version: 3,
-      savedAt: Date.now(),
-      tools: Object.fromEntries(defs()),
-    }
+    const base = { version: 3, savedAt: Date.now(), tools: Object.fromEntries(defs()) }
     await write("ses_mnull.json", { ...base, sessionID: "ses_mnull", messages: null })
     await write("ses_marr.json", { ...base, sessionID: "ses_marr", messages: [] })
     await write("ses_mbad.json", { ...base, sessionID: "ses_mbad", messages: { msg_a: "not-an-array" } })

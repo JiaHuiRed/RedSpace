@@ -55,24 +55,15 @@ function assistant(input: {
   const completed = input.completed ?? firstChunk + 2_000
   return {
     info: {
-      id: input.id,
-      sessionID,
-      role: "assistant",
-      parentID: input.parentID,
-      modelID: "model-x",
-      providerID: "provider-x",
-      finish: input.finish ?? "stop",
+      id: input.id, sessionID, role: "assistant", parentID: input.parentID,
+      modelID: "model-x", providerID: "provider-x", finish: input.finish ?? "stop",
       time: {
         created, firstChunk, completed,
-        firstOutput: input.firstOutput,
-        firstText: input.firstText,
-        generationMs: input.generationMs,
+        firstOutput: input.firstOutput, firstText: input.firstText, generationMs: input.generationMs,
         toolMs: input.toolMs,
       },
       tokens: {
-        input: input.input ?? 0,
-        output: input.output ?? 100,
-        reasoning: input.reasoning ?? 0,
+        input: input.input ?? 0, output: input.output ?? 100, reasoning: input.reasoning ?? 0,
         context: input.context,
         cache: { read: input.read ?? 0, miss: input.miss ?? 0, write: input.write ?? 0 },
       },
@@ -81,19 +72,11 @@ function assistant(input: {
     parts: (input.tools ?? []).map(
       (tool) =>
         ({
-          id: tool.id,
-          sessionID,
-          messageID: input.id,
-          type: "tool",
-          callID: `${tool.id}_call`,
-          tool: tool.tool,
+          id: tool.id, sessionID, messageID: input.id, type: "tool",
+          callID: `${tool.id}_call`, tool: tool.tool,
           state: {
-            status: tool.status ?? "completed",
-            input: {},
-            output: "ok",
-            title: tool.title,
-            metadata: {},
-            time: { start: 1, end: 2 },
+            status: tool.status ?? "completed", input: {}, output: "ok", title: tool.title,
+            metadata: {}, time: { start: 1, end: 2 },
           },
         }) as unknown as Part,
     ),
@@ -102,30 +85,17 @@ function assistant(input: {
 
 function provider(): Provider {
   return {
-    id: "provider-x",
-    name: "Provider X",
-    models: {
-      "model-x": { id: "model-x", name: "Model X", limit: { context: 200_000 }, cost: { currency: "CNY" } },
-    },
+    id: "provider-x", name: "Provider X",
+    models: { "model-x": { id: "model-x", name: "Model X", limit: { context: 200_000 }, cost: { currency: "CNY" } } },
   } as unknown as Provider
 }
 
 function session(extra: Record<string, unknown> = {}): Session {
   return {
-    id: sessionID,
-    directory,
-    title: "Test session",
-    time: { created: 1_000, updated: 9_000 },
+    id: sessionID, directory, title: "Test session", time: { created: 1_000, updated: 9_000 },
     model: { id: "model-x", providerID: "provider-x" },
-    tokens: {
-      input: 1_000,
-      output: 500,
-      reasoning: 0,
-      cache: { read: 0, write: 0 },
-    },
-    costCny: 1,
-    costUsd: 0.5,
-    summary: { additions: 3, deletions: 1, files: 2 },
+    tokens: { input: 1_000, output: 500, reasoning: 0, cache: { read: 0, write: 0 } },
+    costCny: 1, costUsd: 0.5, summary: { additions: 3, deletions: 1, files: 2 },
     ...extra,
   } as unknown as Session
 }
@@ -183,17 +153,9 @@ test("context usage separates provider output, visible text and full step, then 
   })
   const rows = [
     assistant({
-      id: "asst_ring",
-      parentID: "msg_ring",
-      firstOutput: 3_600,
-      firstText: 3_900,
-      generationMs: 1_000,
-      toolMs: 1_200,
-      input: 100_000,
-      output: 100,
-      context: 100_000,
-      read: 90_000,
-      miss: 10_000,
+      id: "asst_ring", parentID: "msg_ring", firstOutput: 3_600, firstText: 3_900,
+      generationMs: 1_000, toolMs: 1_200, input: 100_000, output: 100,
+      context: 100_000, read: 90_000, miss: 10_000,
     }),
   ]
   const view = mount(() => (
@@ -238,13 +200,7 @@ test("context usage separates provider output, visible text and full step, then 
     ;(view.root.querySelector('[data-action="compact-context"]') as HTMLButtonElement).click()
     ;(view.root.querySelector('[data-action="confirm-compact-context"]') as HTMLButtonElement).click()
     await waitFor(() => calls.length === 1, "summarize call")
-    expect(calls[0]).toEqual({
-      sessionID,
-      directory,
-      providerID: "provider-x",
-      modelID: "model-x",
-      background: true,
-    })
+    expect(calls[0]).toEqual({ sessionID, directory, providerID: "provider-x", modelID: "model-x", background: true })
   } finally {
     view.dispose()
     view.root.remove()
@@ -311,11 +267,8 @@ test("a catalog-changed event refreshes the visible window limit", async () => {
         data: {
           providers: [
             {
-              id: "provider-x",
-              name: "Provider X",
-              models: {
-                "model-x": { name: "Model X", limit: { context: contextLimit }, cost: { currency: "CNY" } },
-              },
+              id: "provider-x", name: "Provider X",
+              models: { "model-x": { name: "Model X", limit: { context: contextLimit }, cost: { currency: "CNY" } } },
             },
           ],
         },
@@ -385,8 +338,7 @@ test("session information starts collapsed and follows conversation activity, no
     expect(lastActivity.getAttribute("data-empty")).toBe("true")
 
     emit({
-      id: "evt_metadata",
-      type: "session.updated",
+      id: "evt_metadata", type: "session.updated",
       properties: { sessionID, info: session({ time: { created, updated: updated + 100_000 } }) },
     })
     expect(lastActivity.textContent).toBe("None yet")
@@ -487,9 +439,7 @@ test("capsules read cumulative usage from the session ledger, not the loaded row
   ]
   const goal: Goal = { text: "Ship it", status: "active", tokens_used: 1_234, turn_count: 2 }
   const quota: ProviderQuota = {
-    providerID: "provider-x",
-    planType: "Plus",
-    capturedAt: 1,
+    providerID: "provider-x", planType: "Plus", capturedAt: 1,
     primary: { usedPercent: 10, windowMinutes: 300, resetAfterSeconds: 0, resetAt: new Date(2027, 0, 2, 0, 5).getTime() / 1000 },
     secondary: { usedPercent: 72, windowMinutes: 10080, resetAfterSeconds: 0, resetAt: 0 },
   }
@@ -512,13 +462,8 @@ test("capsules read cumulative usage from the session ledger, not the loaded row
   const rows = [
     user("msg_user", "hello"),
     assistant({
-      id: "asst_reply",
-      parentID: "msg_user",
-      input: 9_999_999,
-      context: 9_999_999,
-      output: 1,
-      read: 0,
-      miss: 9_999_999,
+      id: "asst_reply", parentID: "msg_user", input: 9_999_999, context: 9_999_999,
+      output: 1, read: 0, miss: 9_999_999,
     }),
   ]
   const view = mount(() => (
@@ -718,10 +663,7 @@ test("capsules report unknown subagents instead of presenting a session-only tot
 })
 
 test("turn stats carry rounded seconds into minutes and hide the default effort marker", () => {
-  const rows = [
-    user("u", "go", 1_000),
-    assistant({ id: "a", parentID: "u", completed: 120_600 }),
-  ]
+  const rows = [user("u", "go", 1_000), assistant({ id: "a", parentID: "u", completed: 120_600 })]
   const view = mount(() => {
     const turn = createReaderTurns(() => rows)()[0]!
     return <ReaderTurnStats turn={{ ...turn, model: { ...turn.model!, variant: "default" } }} />
@@ -739,20 +681,12 @@ test("turn stats use the whole turn duration and let a tool jump to its original
   const rows = [
     user("msg_turn", "go", 1_000),
     assistant({
-      id: "asst_one",
-      parentID: "msg_turn",
-      created: 1_100,
-      completed: 1_500,
-      finish: "tool-calls",
-      tools: [{ id: "tool_one", tool: "read", title: "read file" }],
+      id: "asst_one", parentID: "msg_turn", created: 1_100, completed: 1_500,
+      finish: "tool-calls", tools: [{ id: "tool_one", tool: "read", title: "read file" }],
     }),
     assistant({
-      id: "asst_two",
-      parentID: "msg_turn",
-      created: 2_000,
-      completed: 4_500,
-      finish: "stop",
-      tools: [{ id: "tool_two", tool: "bash", title: "run tests" }],
+      id: "asst_two", parentID: "msg_turn", created: 2_000, completed: 4_500,
+      finish: "stop", tools: [{ id: "tool_two", tool: "bash", title: "run tests" }],
     }),
   ]
   const jumps: Array<[string, string]> = []

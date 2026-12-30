@@ -100,9 +100,7 @@ function withCreatedWorktree(directory: string, use: (info: Worktree.Info) => Ef
     Effect.gen(function* () {
       const ready = yield* waitReady({ name }).pipe(Effect.forkScoped)
       const created = yield* request(ExperimentalPaths.worktree, directory, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ name }),
+        method: "POST", headers, body: JSON.stringify({ name }),
       })
 
       expect(created.status).toBe(200)
@@ -115,9 +113,7 @@ function withCreatedWorktree(directory: string, use: (info: Worktree.Info) => Ef
     (info) =>
       Effect.gen(function* () {
         const removed = yield* request(ExperimentalPaths.worktree, directory, {
-          method: "DELETE",
-          headers,
-          body: JSON.stringify({ directory: info.directory }),
+          method: "DELETE", headers, body: JSON.stringify({ directory: info.directory }),
         })
         if (removed.status !== 200) return yield* Effect.fail(new Error(`failed to remove worktree: ${removed.status}`))
         const ok = yield* json<boolean>(removed)
@@ -147,21 +143,14 @@ describe("experimental HttpApi", () => {
     )
 
     expect(consoleState.status).toBe(200)
-    expect(yield* json(consoleState)).toEqual({
-      consoleManagedProviders: [],
-      switchableOrgCount: 0,
-    })
+    expect(yield* json(consoleState)).toEqual({ consoleManagedProviders: [], switchableOrgCount: 0 })
 
     expect(consoleOrgs.status).toBe(200)
     expect(yield* json(consoleOrgs)).toEqual({ orgs: [] })
 
     expect(toolList.status).toBe(200)
     expect(yield* json<unknown[]>(toolList)).toContainEqual(
-      expect.objectContaining({
-        id: "bash",
-        description: expect.any(String),
-        parameters: expect.any(Object),
-      }),
+      expect.objectContaining({ id: "bash", description: expect.any(String), parameters: expect.any(Object) }),
     )
 
     expect(toolIDs.status).toBe(200)
@@ -174,30 +163,20 @@ describe("experimental HttpApi", () => {
     expect(yield* json(resources)).toEqual({})
   }, {
     config: {
-      formatter: false,
-      lsp: false,
-      mcp: {
-        demo: {
-          type: "local",
-          command: ["echo", "demo"],
-          enabled: false,
-        },
-      },
+      formatter: false, lsp: false,
+      mcp: { demo: { type: "local", command: ["echo", "demo"], enabled: false } },
     },
   })
 
   it.instance("returns declared worktree errors", function* () {
     const tmp = yield* TestInstance
     const response = yield* request(ExperimentalPaths.worktree, tmp.directory, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({}),
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}),
     })
 
     expect(response.status).toBe(400)
     expect(yield* json(response)).toEqual({
-      name: "WorktreeNotGitError",
-      data: { message: "Worktrees are only supported for git projects" },
+      name: "WorktreeNotGitError", data: { message: "Worktrees are only supported for git projects" },
     })
   })
 
@@ -205,8 +184,7 @@ describe("experimental HttpApi", () => {
     const tmp = yield* TestInstance
     const accountID = yield* insertAccount()
     const switched = yield* request(ExperimentalPaths.consoleSwitch, tmp.directory, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
+      method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ accountID, orgID: "org-test" }),
     })
 
@@ -234,9 +212,7 @@ describe("experimental HttpApi", () => {
 
     const next = yield* request(
       `${ExperimentalPaths.session}?${new URLSearchParams({
-        directory: tmp.directory,
-        limit: "10",
-        cursor: body[0].time.updated.toString(),
+        directory: tmp.directory, limit: "10", cursor: body[0].time.updated.toString(),
       })}`,
       tmp.directory,
     )
@@ -256,8 +232,7 @@ describe("experimental HttpApi", () => {
             expect(yield* json(listed)).toContain(info.directory)
 
             const reset = yield* request(ExperimentalPaths.worktreeReset, tmp.directory, {
-              method: "POST",
-              headers: { "content-type": "application/json" },
+              method: "POST", headers: { "content-type": "application/json" },
               body: JSON.stringify({ directory: info.directory }),
             })
 

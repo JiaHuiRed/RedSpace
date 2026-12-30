@@ -20,26 +20,17 @@ const it = testEffect(Layer.empty)
 const providerID = ProviderID.make("opencode-go")
 const id = ModelID.make("hy4flash-fixture")
 const model: Provider.Model = {
-  id,
-  providerID,
-  name: "HY4Flash fixture",
+  id, providerID, name: "HY4Flash fixture",
   api: { id, url: "https://example.invalid/v1", npm: "@ai-sdk/openai-compatible" },
   capabilities: {
-    reasoning: true,
-    temperature: false,
-    attachment: false,
-    toolcall: true,
+    reasoning: true, temperature: false, attachment: false, toolcall: true,
     input: { text: true, audio: false, image: false, video: false, pdf: false },
     output: { text: true, audio: false, image: false, video: false, pdf: false },
     interleaved: false,
   },
   cost: { input: 1, output: 1, cache: { read: 0, write: 0 }, currency: "CNY" },
-  limit: { context: 100_000, output: 2048 },
-  status: "active",
-  options: {},
-  headers: {},
-  release_date: "2026-12-19",
-  variants: { low: { reasoningEffort: "low" } },
+  limit: { context: 100_000, output: 2048 }, status: "active", options: {}, headers: {},
+  release_date: "2026-12-19", variants: { low: { reasoningEffort: "low" } },
 }
 
 test("suggestion providers cannot be declared, redirected or extended with plugins by a project", () => {
@@ -53,8 +44,7 @@ test("suggestion providers cannot be declared, redirected or extended with plugi
   const spec = "file:///project/.redcode/plugin/extra.js"
   const project: Config.Info = {
     ...global,
-    plugin: [spec],
-    plugin_origins: [{ spec, source: "/project/.redcode", scope: "local" }],
+    plugin: [spec], plugin_origins: [{ spec, source: "/project/.redcode", scope: "local" }],
   }
   expect(sameSuggestionProvider("app", project, global)).toBe(false)
 })
@@ -78,27 +68,18 @@ it.instance("only dispatches the explicit model once per turn, strips history an
   const readRows = () =>
     [
       { info: { id: MessageID.ascending(), role: "user" }, parts: [textPart(userID, oldText)] },
-      {
-        info: { id: userID, sessionID, role: "user" },
-        parts: userText.map((text) => textPart(userID, text)),
-      },
+      { info: { id: userID, sessionID, role: "user" }, parts: userText.map((text) => textPart(userID, text)) },
       {
         info: {
-          id: turnID,
-          sessionID,
-          role: "assistant",
-          parentID: userID,
-          time: { completed: Date.now() },
-          finish: "stop",
+          id: turnID, sessionID, role: "assistant", parentID: userID,
+          time: { completed: Date.now() }, finish: "stop",
         },
         parts: [
           ...(composite
             ? [{
-                type: "tool",
-                tool: "shell",
+                type: "tool", tool: "shell",
                 state: {
-                  status: "completed",
-                  input: { command: "bun test A.test.ts; echo done" },
+                  status: "completed", input: { command: "bun test A.test.ts; echo done" },
                   metadata: { exit: 0 },
                 },
               }]
@@ -109,19 +90,14 @@ it.instance("only dispatches the explicit model once per turn, strips history an
       },
     ] as MessageV2.WithParts[]
   const language = createOpenAICompatible({
-    name: providerID,
-    baseURL: model.api.url,
-    apiKey: "fixture-secret-123456",
+    name: providerID, baseURL: model.api.url, apiKey: "fixture-secret-123456",
     fetch: Object.assign(
       async (_url: Parameters<typeof fetch>[0], options: Parameters<typeof fetch>[1]) => {
         calls.push({ options: options!, body: JSON.parse(String(options?.body)) })
         if (failure)
           return Response.json({ error: { message: "rate limited", type: "rate_limit_error" } }, { status: 429 })
         return Response.json({
-          id: "suggestion-response",
-          model: id,
-          object: "chat.completion",
-          created: 1,
+          id: "suggestion-response", model: id, object: "chat.completion", created: 1,
           choices: [{ index: 0, message: { role: "assistant", content: returned }, finish_reason: "stop" }],
           usage: { prompt_tokens: 20, completion_tokens: 1, total_tokens: 21 },
         })
@@ -158,10 +134,7 @@ it.instance("only dispatches the explicit model once per turn, strips history an
     Layer.mock(Session.Service, {
       get: () =>
         Effect.succeed({
-          id: sessionID,
-          directory: instance.directory,
-          projectID: instance.project.id,
-          mode: "code",
+          id: sessionID, directory: instance.directory, projectID: instance.project.id, mode: "code",
           time: {},
         } as Session.Info),
       messages: (input) =>

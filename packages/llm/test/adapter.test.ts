@@ -46,9 +46,7 @@ const raiseEvent = (event: FakeEvent): import("../src/schema").LLMEvent =>
 const fakeProtocol = Protocol.make<FakeBody, FakeEvent, FakeEvent, void>({
   id: "fake",
   body: {
-    schema: Schema.Struct({
-      body: Schema.String,
-    }),
+    schema: Schema.Struct({ body: Schema.String }),
     from: (request) =>
       Effect.succeed({
         body: [
@@ -67,29 +65,17 @@ const fakeProtocol = Protocol.make<FakeBody, FakeEvent, FakeEvent, void>({
   },
 })
 
-const fake = Route.make({
-  id: "fake",
-  protocol: fakeProtocol,
-  endpoint: Endpoint.path("/chat"),
-  framing: fakeFraming,
-})
+const fake = Route.make({ id: "fake", protocol: fakeProtocol, endpoint: Endpoint.path("/chat"), framing: fakeFraming })
 const configuredFake = fake.with({ endpoint: { baseURL: "https://fake.local" } })
 
 const gemini = Route.make({
-  id: "gemini-fake",
-  protocol: fakeProtocol,
-  endpoint: Endpoint.path("/chat"),
-  framing: fakeFraming,
+  id: "gemini-fake", protocol: fakeProtocol, endpoint: Endpoint.path("/chat"), framing: fakeFraming,
 })
 const configuredGemini = gemini.with({ endpoint: { baseURL: "https://fake.local" } })
 
 const request = LLM.request({
   id: "req_1",
-  model: Model.make({
-    id: "fake-model",
-    provider: "fake-provider",
-    route: configuredFake,
-  }),
+  model: Model.make({ id: "fake-model", provider: "fake-provider", route: configuredFake }),
   prompt: "hello",
 })
 
@@ -127,9 +113,7 @@ describe("llm route", () => {
   it.effect("builds models from configured routes", function* () {
     const configured = fake.with({ provider: "fake-provider", endpoint: { baseURL: "https://fake.local" } })
 
-    expect(configured.model({ id: "fake-model" })).toMatchObject({
-      provider: "fake-provider",
-    })
+    expect(configured.model({ id: "fake-model" })).toMatchObject({ provider: "fake-provider" })
   })
 
   it.effect("does not register duplicate route ids globally", function* () {
@@ -137,13 +121,9 @@ describe("llm route", () => {
       id: "fake",
       protocol: Protocol.make({
         ...fakeProtocol,
-        body: {
-          ...fakeProtocol.body,
-          from: () => Effect.succeed({ body: "late-default" }),
-        },
+        body: { ...fakeProtocol.body, from: () => Effect.succeed({ body: "late-default" }) },
       }),
-      endpoint: Endpoint.path("/chat", { baseURL: "https://fake.local" }),
-      framing: fakeFraming,
+      endpoint: Endpoint.path("/chat", { baseURL: "https://fake.local" }), framing: fakeFraming,
     })
 
     const prepared = yield* (yield* LLMClient.Service).prepare(

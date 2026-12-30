@@ -25,14 +25,7 @@ afterEach(() => {
 })
 
 function session(id: string, title: string, overrides: Partial<Session> = {}): Session {
-  return {
-    id,
-    projectID,
-    directory,
-    title,
-    time: { created: 1, updated: 2 },
-    ...overrides,
-  } as Session
+  return { id, projectID, directory, title, time: { created: 1, updated: 2 }, ...overrides } as Session
 }
 
 function permission(id: string, sessionID: string): PermissionRequest {
@@ -41,8 +34,7 @@ function permission(id: string, sessionID: string): PermissionRequest {
 
 function question(id: string, sessionID: string): QuestionRequest {
   return {
-    id,
-    sessionID,
+    id, sessionID,
     questions: [{ header: "Q", question: "Continue?", options: [{ label: "Yes", description: "" }] }],
   } as QuestionRequest
 }
@@ -85,13 +77,8 @@ function createIslandClient(
   } = {},
 ) {
   const calls = {
-    list: [] as unknown[],
-    experimentalList: [] as unknown[],
-    archivedList: [] as unknown[],
-    status: [] as unknown[],
-    permission: [] as unknown[],
-    question: [] as unknown[],
-    update: [] as unknown[],
+    list: [] as unknown[], experimentalList: [] as unknown[], archivedList: [] as unknown[],
+    status: [] as unknown[], permission: [] as unknown[], question: [] as unknown[], update: [] as unknown[],
     events: 0,
   }
   const stream = createStream()
@@ -187,8 +174,7 @@ test("working includes pending and retrying sessions exactly once, with pending 
   const { client } = createIslandClient({
     sessions: [idle, busy, waiting, retrying],
     statuses: {
-      ses_busy: { type: "busy" },
-      ses_wait: { type: "busy" },
+      ses_busy: { type: "busy" }, ses_wait: { type: "busy" },
       ses_retry: { type: "retry", attempt: 1, message: "retrying", next: Date.now() + 1000 },
     },
     permissions: [permission("per_1", "ses_wait")],
@@ -234,10 +220,7 @@ test("Chat session groups link only to the selected companion's conversations in
   expect(document.querySelector(".workbench-island-row a")?.getAttribute("href")).toBe("#chat/companion_fish/stored")
   expect(calls.list).toHaveLength(0)
   expect(calls.experimentalList[0]).toMatchObject({
-    directory,
-    mode: "chat",
-    companionID: companion,
-    withUserMessages: true,
+    directory, mode: "chat", companionID: companion, withUserMessages: true,
   })
 })
 
@@ -249,8 +232,7 @@ test("a title search spans all three collections, preserves counts and uses one 
       session("ses_idle", "Review result"),
       session("ses_other", "Notes"),
     ],
-    archived: [archived],
-    statuses: { ses_busy: { type: "busy" } },
+    archived: [archived], statuses: { ses_busy: { type: "busy" } },
   })
   mount(client)
   hoverTab("working")
@@ -301,8 +283,7 @@ test("the search shortcut restores the draft focus and respects IME composition"
 test("the island follows live work and multiple outstanding requests without a second list read", async () => {
   const { client, calls, stream } = createIslandClient({
     sessions: [session("ses_active", "Review"), session("ses_wait", "Waiting"), session("ses_idle", "Notes")],
-    statuses: { ses_active: { type: "busy" } },
-    questions: [question("q_1", "ses_wait")],
+    statuses: { ses_active: { type: "busy" } }, questions: [question("q_1", "ses_wait")],
   })
   mount(client)
   const trigger = () => islandTab("working")
@@ -316,14 +297,12 @@ test("the island follows live work and multiple outstanding requests without a s
   await waitFor(() => details()[0] === labels.awaitingBoth)
   expect(links()).toHaveLength(2)
   stream.push({
-    id: "reply",
-    type: "question.replied",
+    id: "reply", type: "question.replied",
     properties: { sessionID: "ses_wait", requestID: "q_1", answers: [] },
   } as SdkEvent)
   await waitFor(() => details()[0] === labels.awaitingApproval)
   stream.push({
-    id: "approve",
-    type: "permission.replied",
+    id: "approve", type: "permission.replied",
     properties: { sessionID: "ses_wait", requestID: "p_1", reply: "once" },
   } as SdkEvent)
   await waitFor(() => links().length === 1)
@@ -375,8 +354,7 @@ test("hover browses all loaded history and reuses the archive for inline actions
 test("an open archive picks up a newly resolved worktree and restores in the original directory", async () => {
   const sibling = "D:/other-worktree"
   const old = session("ses_old", "From another tree", {
-    directory: sibling,
-    time: { created: 1, updated: 2, archived: 3 },
+    directory: sibling, time: { created: 1, updated: 2, archived: 3 },
   })
   const { client, calls } = createIslandClient()
   const original = client.session.list
@@ -512,17 +490,14 @@ test("one SSE stream drives lane moves without re-reading the table", async () =
   const lists = calls.list.length
 
   stream.push({
-    id: "evt_status",
-    type: "session.status",
-    properties: { sessionID: "ses_1", status: { type: "busy" } },
+    id: "evt_status", type: "session.status", properties: { sessionID: "ses_1", status: { type: "busy" } },
   } as SdkEvent)
   hoverTab("working")
   await waitFor(() => !!document.querySelector('[data-collection="working"] [data-session-id="ses_1"]'), "working lane")
 
   // token 级事件不得触发整表重读。
   stream.push({
-    id: "evt_message",
-    type: "message.part.updated",
+    id: "evt_message", type: "message.part.updated",
     properties: { sessionID: "ses_1", part: {}, time: Date.now() },
   } as unknown as SdkEvent)
   await Bun.sleep(20)
@@ -532,8 +507,7 @@ test("one SSE stream drives lane moves without re-reading the table", async () =
   await waitFor(() => statusOf("ses_1") === labels.awaitingApproval, "approval label")
 
   stream.push({
-    id: "evt_replied",
-    type: "permission.replied",
+    id: "evt_replied", type: "permission.replied",
     properties: { sessionID: "ses_1", requestID: "per_1", reply: "once" },
   } as SdkEvent)
   await waitFor(() => statusOf("ses_1") === labels.running, "approval cleared")
@@ -552,8 +526,7 @@ test("question.asked and question.replied move the same way", async () => {
   expect(document.querySelector('[data-collection="working"] [data-session-id="ses_1"]')).not.toBeNull()
 
   stream.push({
-    id: "evt_question_replied",
-    type: "question.replied",
+    id: "evt_question_replied", type: "question.replied",
     properties: { sessionID: "ses_1", requestID: "q_1", answers: [["Yes"]] },
   } as SdkEvent)
   hoverTab("idle")
@@ -570,16 +543,14 @@ test("a session stays working until its last pending permission is answered", as
   await waitFor(() => statusOf("ses_1") === labels.awaitingApproval, "initial pending approval")
 
   stream.push({
-    id: "evt_reply_one",
-    type: "permission.replied",
+    id: "evt_reply_one", type: "permission.replied",
     properties: { sessionID: "ses_1", requestID: "per_1", reply: "once" },
   } as SdkEvent)
   await Bun.sleep(40)
   expect(statusOf("ses_1")).toBe(labels.awaitingApproval)
 
   stream.push({
-    id: "evt_reply_two",
-    type: "permission.replied",
+    id: "evt_reply_two", type: "permission.replied",
     properties: { sessionID: "ses_1", requestID: "per_2", reply: "once" },
   } as SdkEvent)
   hoverTab("idle")
@@ -636,8 +607,7 @@ test("initial snapshot and live replies roll a sibling worktree's child activity
   expect(document.querySelector(".workbench-island-list small")?.textContent).toBe(labels.awaitingApproval)
   stream.push(
     {
-      id: "child_reply",
-      type: "permission.replied",
+      id: "child_reply", type: "permission.replied",
       properties: { sessionID: child.id, requestID: "per_child", reply: "once" },
     } as SdkEvent,
     sibling,
@@ -686,14 +656,11 @@ test("a snapshot in flight cannot overwrite sessions or statuses that arrived wh
 
   // 快照尚未返回时，新会话与新状态先到。
   stream.push({
-    id: "evt_created",
-    type: "session.created",
+    id: "evt_created", type: "session.created",
     properties: { sessionID: "ses_2", info: session("ses_2", "Two", { time: { created: 1, updated: 9 } }) },
   } as SdkEvent)
   stream.push({
-    id: "evt_status",
-    type: "session.status",
-    properties: { sessionID: "ses_1", status: { type: "busy" } },
+    id: "evt_status", type: "session.status", properties: { sessionID: "ses_1", status: { type: "busy" } },
   } as SdkEvent)
   await Bun.sleep(50)
 
@@ -821,15 +788,12 @@ test("live status and permission replies survive an auxiliary snapshot that arri
   hoverTab("working")
   await waitFor(() => !!document.querySelector('[data-collection="pending"] [data-session-id="ses_live"]'))
   stream.push({
-    id: "busy",
-    type: "session.status",
-    properties: { sessionID: row.id, status: { type: "busy" } },
+    id: "busy", type: "session.status", properties: { sessionID: row.id, status: { type: "busy" } },
   } as SdkEvent)
   await waitFor(() => !!document.querySelector('[data-collection="working"] [data-session-id="ses_live"]'))
   stream.push({ id: "idle", type: "session.idle", properties: { sessionID: row.id } } as SdkEvent)
   stream.push({
-    id: "replied",
-    type: "permission.replied",
+    id: "replied", type: "permission.replied",
     properties: { sessionID: row.id, requestID: "stale", reply: "once" },
   } as SdkEvent)
   await waitFor(() => !!document.querySelector('[data-collection="pending"] [data-session-id="ses_live"]'))

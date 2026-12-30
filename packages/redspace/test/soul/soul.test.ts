@@ -36,13 +36,7 @@ describe("soul registry", () => {
 
     const list = yield* (yield* Soul.Service).list().pipe(Effect.provideService(Soul.directory, dir))
     expect(list.map((soul) => soul.id)).toEqual(["karina", "yuqi"])
-    expect(list[0]).toEqual({
-      id: "karina",
-      name: "柳智敏",
-      displayName: "敏敏",
-      commitPrefix: "Karina",
-      avatar: undefined,
-    })
+    expect(list[0]).toEqual({ id: "karina", name: "柳智敏", displayName: "敏敏", commitPrefix: "Karina", avatar: undefined })
     expect(list[1].avatar).toBe("yuqi")
   })
 
@@ -57,10 +51,7 @@ describe("soul registry", () => {
   it.instance("trims and exposes optional descriptions in summaries and info", function* () {
     const dir = yield* soulDirectory
     yield* write(path.join(dir, "chi.md"), official("id: chi\nname: 赤\ndescription: '  擅长简洁分析  '"))
-    yield* write(
-      path.join(dir, "max.md"),
-      official(`id: max\nname: Max\ndescription: '${"a".repeat(256)}'`),
-    )
+    yield* write(path.join(dir, "max.md"), official(`id: max\nname: Max\ndescription: '${"a".repeat(256)}'`))
     yield* write(path.join(dir, "legacy.md"), official("id: legacy\nname: 旧助手"))
 
     const soul = yield* Soul.Service
@@ -68,9 +59,7 @@ describe("soul registry", () => {
     expect(list.find((item) => item.id === "chi")?.description).toBe("擅长简洁分析")
     expect(list.find((item) => item.id === "max")?.description).toBe("a".repeat(256))
     expect(list.find((item) => item.id === "legacy")?.description).toBeUndefined()
-    expect((yield* soul.get("chi").pipe(Effect.provideService(Soul.directory, dir)))?.description).toBe(
-      "擅长简洁分析",
-    )
+    expect((yield* soul.get("chi").pipe(Effect.provideService(Soul.directory, dir)))?.description).toBe("擅长简洁分析")
   })
 
   it.instance("legacy file without frontmatter uses filename id and heading name", function* () {
@@ -182,10 +171,7 @@ describe("soul registry", () => {
 
   it.instance("uses valid metadata id for a customized legacy Soul", function* () {
     const dir = yield* soulDirectory
-    yield* write(
-      path.join(dir, "Gsoul.md"),
-      "---\nid: assistant\nname: My Assistant\n---\n\n# My Assistant\n\nbody\n",
-    )
+    yield* write(path.join(dir, "Gsoul.md"), "---\nid: assistant\nname: My Assistant\n---\n\n# My Assistant\n\nbody\n")
     expect(migrateLegacySouls(dir).defaults).toEqual({ tui: "karina", desktop: "assistant" })
   })
 
@@ -229,9 +215,7 @@ describe("soul registry", () => {
     yield* write(path.join(dir, "helper.md"), "---\nid: helper\nname: Helper\n---\n\ndifferent body\n")
     expect(migrateLegacySouls(dir).issues.join(" ")).toContain("already exists")
     const soul = yield* Soul.Service
-    expect((yield* soul.get("helper").pipe(Effect.provideService(Soul.directory, dir)))?.content).toBe(
-      "original body",
-    )
+    expect((yield* soul.get("helper").pipe(Effect.provideService(Soul.directory, dir)))?.content).toBe("original body")
     expect(
       (yield* soul.issues().pipe(Effect.provideService(Soul.directory, dir))).some((issue) =>
         issue.message.includes("duplicate"),
@@ -343,9 +327,7 @@ describe("soul registry", () => {
     const issues = yield* soul.issues().pipe(Effect.provideService(Soul.directory, dir))
     expect(issues).toHaveLength(2)
     expect(issues.find((issue) => issue.path.endsWith("too-long.md"))?.message).toContain("description exceeds 256")
-    expect(issues.find((issue) => issue.path.endsWith("bad-type.md"))?.message).toBe(
-      "invalid or incomplete metadata",
-    )
+    expect(issues.find((issue) => issue.path.endsWith("bad-type.md"))?.message).toBe("invalid or incomplete metadata")
   })
 
   it.instance("reports corrupt legacy marker and does not suppress aliases", function* () {
@@ -400,30 +382,18 @@ describe("soul registry", () => {
     const soul = yield* Soul.Service
     const officialDetails = yield* soul.details("helper").pipe(Effect.provideService(Soul.directory, dir))
     expect(officialDetails?.sources).toEqual({
-      id: "frontmatter",
-      name: "frontmatter",
-      displayName: "frontmatter",
-      commitPrefix: "frontmatter",
-      avatar: "absent",
-      description: "frontmatter",
+      id: "frontmatter", name: "frontmatter", displayName: "frontmatter", commitPrefix: "frontmatter",
+      avatar: "absent", description: "frontmatter",
     })
     const sparseDetails = yield* soul.details("sparse").pipe(Effect.provideService(Soul.directory, dir))
     expect(sparseDetails?.sources).toEqual({
-      id: "frontmatter",
-      name: "frontmatter",
-      displayName: "fallback",
-      commitPrefix: "fallback",
-      avatar: "absent",
-      description: "absent",
+      id: "frontmatter", name: "frontmatter", displayName: "fallback", commitPrefix: "fallback",
+      avatar: "absent", description: "absent",
     })
     const legacyDetails = yield* soul.details("legacy").pipe(Effect.provideService(Soul.directory, dir))
     expect(legacyDetails?.sources).toEqual({
-      id: "fallback",
-      name: "fallback",
-      displayName: "fallback",
-      commitPrefix: "fallback",
-      avatar: "absent",
-      description: "absent",
+      id: "fallback", name: "fallback", displayName: "fallback", commitPrefix: "fallback",
+      avatar: "absent", description: "absent",
     })
   })
 
@@ -443,22 +413,13 @@ describe("soul create", () => {
     const soul = yield* Soul.Service
 
     const created = yield* runCreate(dir, {
-      id: "new-soul",
-      name: "New: Soul #1",
-      displayName: 'Quoted "Name"',
-      commitPrefix: "NewTag",
-      avatar: "avatar-key",
-      description: "  short description  ",
-      content: "# Body\n\nHello: world\n",
+      id: "new-soul", name: "New: Soul #1", displayName: 'Quoted "Name"', commitPrefix: "NewTag",
+      avatar: "avatar-key", description: "  short description  ", content: "# Body\n\nHello: world\n",
     })
 
     expect(created).toEqual({
-      id: "new-soul",
-      name: "New: Soul #1",
-      displayName: 'Quoted "Name"',
-      commitPrefix: "NewTag",
-      avatar: "avatar-key",
-      description: "short description",
+      id: "new-soul", name: "New: Soul #1", displayName: 'Quoted "Name"', commitPrefix: "NewTag",
+      avatar: "avatar-key", description: "short description",
     })
     const raw = fs.readFileSync(path.join(dir, "new-soul.md"), "utf8")
     expect(raw).toContain('id: "new-soul"')
@@ -470,12 +431,8 @@ describe("soul create", () => {
       .get("new-soul")
       .pipe(Effect.provideService(Soul.directory, dir))
     expect(info).toMatchObject({
-      id: "new-soul",
-      name: "New: Soul #1",
-      displayName: 'Quoted "Name"',
-      commitPrefix: "NewTag",
-      content: "# Body\n\nHello: world",
-      path: path.join(dir, "new-soul.md"),
+      id: "new-soul", name: "New: Soul #1", displayName: 'Quoted "Name"', commitPrefix: "NewTag",
+      content: "# Body\n\nHello: world", path: path.join(dir, "new-soul.md"),
     })
     expect(yield* soul.defaultForClient("desktop").pipe(Effect.provideService(Soul.directory, dir))).toBe("yuqi")
   })
@@ -528,12 +485,8 @@ describe("soul create", () => {
     const soul = yield* Soul.Service
 
     expect(yield* runCreate(dir, { markdown })).toEqual({
-      id: "pasted-soul",
-      name: "Pasted: Soul #1",
-      displayName: "Pasted",
-      commitPrefix: "Pasted",
-      avatar: undefined,
-      description: "a: b # c",
+      id: "pasted-soul", name: "Pasted: Soul #1", displayName: "Pasted", commitPrefix: "Pasted",
+      avatar: undefined, description: "a: b # c",
     })
     expect(fs.readFileSync(path.join(dir, "pasted-soul.md"), "utf8")).toBe(markdown)
     expect(

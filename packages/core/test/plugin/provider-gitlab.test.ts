@@ -39,10 +39,7 @@ const itWithAccount = testEffect(
 describe("GitLabPlugin", () => {
   it.effect("creates SDKs with legacy default instance URL, token env, headers, and feature flags", () =>
     withEnv(
-      {
-        GITLAB_INSTANCE_URL: undefined,
-        GITLAB_TOKEN: "env-token",
-      },
+      { GITLAB_INSTANCE_URL: undefined, GITLAB_TOKEN: "env-token" },
       () =>
         Effect.gen(function* () {
           gitlabSDKOptions.length = 0
@@ -56,15 +53,12 @@ describe("GitLabPlugin", () => {
           expect(gitlabSDKOptions).toHaveLength(1)
           expect(gitlabSDKOptions[0].instanceUrl).toBe("https://gitlab.com")
           expect(gitlabSDKOptions[0].apiKey).toBe("env-token")
-          expect(gitlabSDKOptions[0].aiGatewayHeaders).toMatchObject({
-            "anthropic-beta": "context-1m-2025-08-07",
-          })
+          expect(gitlabSDKOptions[0].aiGatewayHeaders).toMatchObject({ "anthropic-beta": "context-1m-2025-08-07" })
           expect(String((gitlabSDKOptions[0].aiGatewayHeaders as Record<string, string>)["User-Agent"])).toContain(
             "gitlab-ai-provider/test-version",
           )
           expect(gitlabSDKOptions[0].featureFlags).toEqual({
-            duo_agent_platform_agentic_chat: true,
-            duo_agent_platform: true,
+            duo_agent_platform_agentic_chat: true, duo_agent_platform: true,
           })
         }),
     ),
@@ -72,10 +66,7 @@ describe("GitLabPlugin", () => {
 
   it.effect("uses GITLAB_INSTANCE_URL when instanceUrl is not configured", () =>
     withEnv(
-      {
-        GITLAB_INSTANCE_URL: "https://env.gitlab.example",
-        GITLAB_TOKEN: undefined,
-      },
+      { GITLAB_INSTANCE_URL: "https://env.gitlab.example", GITLAB_TOKEN: undefined },
       () =>
         Effect.gen(function* () {
           gitlabSDKOptions.length = 0
@@ -93,10 +84,7 @@ describe("GitLabPlugin", () => {
 
   it.effect("keeps configured instance URL, apiKey, aiGatewayHeaders, and featureFlags over env/defaults", () =>
     withEnv(
-      {
-        GITLAB_INSTANCE_URL: "https://env.gitlab.example",
-        GITLAB_TOKEN: "env-token",
-      },
+      { GITLAB_INSTANCE_URL: "https://env.gitlab.example", GITLAB_TOKEN: "env-token" },
       () =>
         Effect.gen(function* () {
           gitlabSDKOptions.length = 0
@@ -105,20 +93,11 @@ describe("GitLabPlugin", () => {
           yield* plugin.trigger(
             "aisdk.sdk",
             {
-              model: model("gitlab", "claude"),
-              package: "gitlab-ai-provider",
+              model: model("gitlab", "claude"), package: "gitlab-ai-provider",
               options: {
-                name: "gitlab",
-                instanceUrl: "https://configured.gitlab.example",
-                apiKey: "configured-token",
-                aiGatewayHeaders: {
-                  "anthropic-beta": "configured-beta",
-                  "x-gitlab-test": "1",
-                },
-                featureFlags: {
-                  duo_agent_platform: false,
-                  custom_flag: true,
-                },
+                name: "gitlab", instanceUrl: "https://configured.gitlab.example", apiKey: "configured-token",
+                aiGatewayHeaders: { "anthropic-beta": "configured-beta", "x-gitlab-test": "1" },
+                featureFlags: { duo_agent_platform: false, custom_flag: true },
               },
             },
             {},
@@ -126,13 +105,10 @@ describe("GitLabPlugin", () => {
           expect(gitlabSDKOptions[0].instanceUrl).toBe("https://configured.gitlab.example")
           expect(gitlabSDKOptions[0].apiKey).toBe("configured-token")
           expect(gitlabSDKOptions[0].aiGatewayHeaders).toMatchObject({
-            "anthropic-beta": "configured-beta",
-            "x-gitlab-test": "1",
+            "anthropic-beta": "configured-beta", "x-gitlab-test": "1",
           })
           expect(gitlabSDKOptions[0].featureFlags).toEqual({
-            duo_agent_platform_agentic_chat: true,
-            duo_agent_platform: false,
-            custom_flag: true,
+            duo_agent_platform_agentic_chat: true, duo_agent_platform: false, custom_flag: true,
           })
         }),
     ),
@@ -155,9 +131,7 @@ describe("GitLabPlugin", () => {
 
   itWithAccount.effect("uses active account API token over GITLAB_TOKEN", () =>
     withEnv(
-      {
-        GITLAB_TOKEN: "env-token",
-      },
+      { GITLAB_TOKEN: "env-token" },
       () =>
         Effect.gen(function* () {
           gitlabSDKOptions.length = 0
@@ -185,8 +159,7 @@ describe("GitLabPlugin", () => {
           yield* plugin.trigger(
             "aisdk.sdk",
             {
-              model: model("gitlab", "claude"),
-              package: "gitlab-ai-provider",
+              model: model("gitlab", "claude"), package: "gitlab-ai-provider",
               options: provider.options.aisdk.provider,
             },
             {},
@@ -198,9 +171,7 @@ describe("GitLabPlugin", () => {
 
   itWithAccount.effect("uses active account OAuth access token when no API token exists", () =>
     withEnv(
-      {
-        GITLAB_TOKEN: undefined,
-      },
+      { GITLAB_TOKEN: undefined },
       () =>
         Effect.gen(function* () {
           gitlabSDKOptions.length = 0
@@ -211,10 +182,7 @@ describe("GitLabPlugin", () => {
           yield* accounts.create({
             serviceID: AccountV2.ServiceID.make("gitlab"),
             credential: new AccountV2.OAuthCredential({
-              type: "oauth",
-              refresh: "refresh-token",
-              access: "account-oauth-token",
-              expires: 9999999999999,
+              type: "oauth", refresh: "refresh-token", access: "account-oauth-token", expires: 9999999999999,
             }),
           })
           yield* plugin.add({
@@ -233,8 +201,7 @@ describe("GitLabPlugin", () => {
           yield* plugin.trigger(
             "aisdk.sdk",
             {
-              model: model("gitlab", "claude"),
-              package: "gitlab-ai-provider",
+              model: model("gitlab", "claude"), package: "gitlab-ai-provider",
               options: provider.options.aisdk.provider,
             },
             {},
@@ -254,8 +221,7 @@ describe("GitLabPlugin", () => {
         {
           model: model("gitlab", "duo-workflow-custom", {
             options: {
-              headers: {},
-              body: {},
+              headers: {}, body: {},
               aisdk: { provider: {}, request: { workflowRef: "ref", workflowDefinition: "definition" } },
             },
           }),
@@ -274,9 +240,7 @@ describe("GitLabPlugin", () => {
         ["duo-workflow", { featureFlags: { configured: true }, workflowDefinition: "definition" }],
       ])
       expect(result.language as unknown).toEqual({
-        id: "duo-workflow",
-        options: calls[0]?.[1],
-        selectedModelRef: "ref",
+        id: "duo-workflow", options: calls[0]?.[1], selectedModelRef: "ref",
       })
     }),
   )
@@ -318,8 +282,7 @@ describe("GitLabPlugin", () => {
         {
           model: model("gitlab", "duo-workflow-custom", {
             options: {
-              headers: {},
-              body: {},
+              headers: {}, body: {},
               aisdk: { provider: {}, request: { featureFlags: { request_flag: true } } },
             },
           }),

@@ -52,19 +52,10 @@ function fixture() {
   }
 
   const options = (overrides: Record<string, unknown> = {}) => ({
-    platform: "win32",
-    packaged: true,
-    appUserModelId: "ai.redcode.desktop.dev",
-    packagedAppUserModelId: "ai.redcode.desktop.dev",
-    displayName: "RedSpace Dev",
-    startMenuProgramsPath,
-    userDataPath,
-    execPath,
-    appPath,
-    appArguments: ["--profile", "custom profile"],
-    cwd: root,
-    iconPath: join(root, "redcode.ico"),
-    shell,
+    platform: "win32", packaged: true, appUserModelId: "ai.redcode.desktop.dev",
+    packagedAppUserModelId: "ai.redcode.desktop.dev", displayName: "RedSpace Dev", startMenuProgramsPath,
+    userDataPath, execPath, appPath, appArguments: ["--profile", "custom profile"],
+    cwd: root, iconPath: join(root, "redcode.ico"), shell,
     logger: {
       log: (...args: unknown[]) => events.push(`log:${String(args[0])}`),
       warn: (...args: unknown[]) => warnings.push(args),
@@ -73,16 +64,9 @@ function fixture() {
   })
 
   return {
-    root,
-    startMenuProgramsPath,
-    userDataPath,
-    execPath,
-    appPath,
-    details,
-    events,
-    warnings,
-    shell,
-    options,
+    root, startMenuProgramsPath, userDataPath, execPath,
+    appPath, details, events, warnings,
+    shell, options,
     setWriteResult(value: boolean) {
       writeResult = value
     },
@@ -99,11 +83,7 @@ describe("notification shortcut identity", () => {
     const oldPath = join(f.startMenuProgramsPath, "Electron.lnk")
     f.seed(
       oldPath,
-      {
-        target: join(f.root, "node_modules", "electron.exe"),
-        args: "",
-        appUserModelId: "ai.redcode.desktop.dev",
-      },
+      { target: join(f.root, "node_modules", "electron.exe"), args: "", appUserModelId: "ai.redcode.desktop.dev" },
       "old electron shortcut",
     )
 
@@ -112,9 +92,7 @@ describe("notification shortcut identity", () => {
     const replacementPath = join(f.startMenuProgramsPath, "RedSpace Dev.lnk")
     const replacement = f.details.get(replacementPath)
     expect(replacement).toMatchObject({
-      target: f.execPath,
-      args: "",
-      icon: join(f.root, "redcode.ico"),
+      target: f.execPath, args: "", icon: join(f.root, "redcode.ico"),
       appUserModelId: "ai.redcode.desktop.dev",
     })
     expect(f.events.findIndex((event) => event.startsWith(`write:${replacementPath}`))).toBeLessThan(
@@ -130,23 +108,13 @@ describe("notification shortcut identity", () => {
   test("writes unpackaged shortcut with absolute quoted app path and preserves existing app parameters", () => {
     const f = fixture()
     const devPath = join(f.startMenuProgramsPath, "RedSpace Dev (dev).lnk")
-    f.seed(devPath, {
-      target: f.execPath,
-      args: `".\\packages\\desktop" --profile "custom profile"`,
-    })
+    f.seed(devPath, { target: f.execPath, args: `".\\packages\\desktop" --profile "custom profile"` })
 
-    ensureNotificationShortcut(
-      f.options({
-        packaged: false,
-        appUserModelId: "ai.redcode.desktop.dev.unpackaged",
-      }),
-    )
+    ensureNotificationShortcut(f.options({ packaged: false, appUserModelId: "ai.redcode.desktop.dev.unpackaged" }))
 
     expect(f.details.get(devPath)).toMatchObject({
-      target: f.execPath,
-      args: `"${f.appPath}" --profile "custom profile"`,
-      appUserModelId: "ai.redcode.desktop.dev.unpackaged",
-      icon: join(f.root, "redcode.ico"),
+      target: f.execPath, args: `"${f.appPath}" --profile "custom profile"`,
+      appUserModelId: "ai.redcode.desktop.dev.unpackaged", icon: join(f.root, "redcode.ico"),
     })
     expect(existsSync(join(f.startMenuProgramsPath, "Electron.lnk"))).toBe(false)
   })
@@ -155,17 +123,13 @@ describe("notification shortcut identity", () => {
     const f = fixture()
     const packagedPath = join(f.startMenuProgramsPath, "RedSpace Dev.lnk")
     f.seed(packagedPath, {
-      target: f.execPath,
-      args: "--profile user-profile",
-      appUserModelId: "ai.redcode.desktop.dev",
+      target: f.execPath, args: "--profile user-profile", appUserModelId: "ai.redcode.desktop.dev",
     })
 
     ensureNotificationShortcut(f.options())
 
     expect(f.details.get(packagedPath)).toMatchObject({
-      target: f.execPath,
-      args: "--profile user-profile",
-      appUserModelId: "ai.redcode.desktop.dev",
+      target: f.execPath, args: "--profile user-profile", appUserModelId: "ai.redcode.desktop.dev",
     })
   })
 
@@ -177,9 +141,7 @@ describe("notification shortcut identity", () => {
     const f = fixture()
     const oldPath = join(f.startMenuProgramsPath, "Electron.lnk")
     f.seed(oldPath, {
-      target: join(f.root, "node_modules", "electron.exe"),
-      args: "",
-      appUserModelId: "ai.redcode.desktop.dev",
+      target: join(f.root, "node_modules", "electron.exe"), args: "", appUserModelId: "ai.redcode.desktop.dev",
       ...change,
     })
 
@@ -193,9 +155,7 @@ describe("notification shortcut identity", () => {
     const f = fixture()
     const oldPath = join(f.startMenuProgramsPath, "Electron.lnk")
     f.seed(oldPath, {
-      target: join(f.root, "node_modules", "electron.exe"),
-      args: "",
-      appUserModelId: "ai.redcode.desktop.dev",
+      target: join(f.root, "node_modules", "electron.exe"), args: "", appUserModelId: "ai.redcode.desktop.dev",
     })
     f.setWriteResult(false)
 
@@ -212,9 +172,7 @@ describe("notification shortcut identity", () => {
     const blockedUserData = join(f.root, "userData-file")
     writeFileSync(blockedUserData, "not a directory")
     f.seed(oldPath, {
-      target: join(f.root, "node_modules", "electron.exe"),
-      args: "",
-      appUserModelId: "ai.redcode.desktop.dev",
+      target: join(f.root, "node_modules", "electron.exe"), args: "", appUserModelId: "ai.redcode.desktop.dev",
     })
 
     ensureNotificationShortcut(f.options({ userDataPath: blockedUserData }))
@@ -231,9 +189,7 @@ describe("notification shortcut identity", () => {
     mkdirSync(backups, { recursive: true })
     writeFileSync(join(backups, "Electron-fixed.lnk"), "existing backup")
     f.seed(oldPath, {
-      target: join(f.root, "node_modules", "electron.exe"),
-      args: "",
-      appUserModelId: "ai.redcode.desktop.dev",
+      target: join(f.root, "node_modules", "electron.exe"), args: "", appUserModelId: "ai.redcode.desktop.dev",
     })
     const unrelatedPath = join(f.startMenuProgramsPath, "Other App.lnk")
     f.seed(unrelatedPath, { target: "C:\\Other\\app.exe", args: "", appUserModelId: "other.app" })
@@ -248,9 +204,7 @@ describe("notification shortcut identity", () => {
     expect(readFileSync(unrelatedPath, "utf8")).toBe("original")
     expect(f.events.some((event) => event === `read:${unrelatedPath}`)).toBe(false)
     expect(f.details.get(unrelatedPath)).toEqual({
-      target: "C:\\Other\\app.exe",
-      args: "",
-      appUserModelId: "other.app",
+      target: "C:\\Other\\app.exe", args: "", appUserModelId: "other.app",
     })
   })
 })

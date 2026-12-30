@@ -29,8 +29,7 @@ function askAction() {
     sessionID: SessionID.make("ses_test"),
     questions: [
       {
-        question: "What would you like to do?",
-        header: "Action",
+        question: "What would you like to do?", header: "Action",
         options: [
           { label: "Option 1", description: "First option" },
           { label: "Option 2", description: "Second option" },
@@ -94,8 +93,7 @@ it.instance("ask - remains pending until answered", function* () {
 it.instance("ask - adds to pending list", function* () {
   const questions = [
     {
-      question: "What would you like to do?",
-      header: "Action",
+      question: "What would you like to do?", header: "Action",
       options: [
         { label: "Option 1", description: "First option" },
         { label: "Option 2", description: "Second option" },
@@ -103,10 +101,7 @@ it.instance("ask - adds to pending list", function* () {
     },
   ]
 
-  const fiber = yield* askEffect({
-    sessionID: SessionID.make("ses_test"),
-    questions,
-  }).pipe(Effect.forkScoped)
+  const fiber = yield* askEffect({ sessionID: SessionID.make("ses_test"), questions }).pipe(Effect.forkScoped)
 
   const pending = yield* waitForPending(1)
   expect(pending.length).toBe(1)
@@ -119,9 +114,7 @@ it.instance("interrupted ask broadcasts dismissal and rejects late answers", fun
   const sessionID = SessionID.make("ses_test")
   const fiber = yield* askEffect({
     sessionID,
-    questions: [
-      { question: "Proceed?", header: "Action", options: [{ label: "Yes", description: "Proceed" }] },
-    ],
+    questions: [{ question: "Proceed?", header: "Action", options: [{ label: "Yes", description: "Proceed" }] }],
   }).pipe(Effect.forkScoped)
   const [{ id: requestID }] = yield* waitForPending(1)
   const dismissed = yield* Queue.unbounded<void>()
@@ -151,8 +144,7 @@ it.instance("interrupted ask broadcasts dismissal and rejects late answers", fun
 it.instance("reply - resolves the pending ask with answers", function* () {
   const questions = [
     {
-      question: "What would you like to do?",
-      header: "Action",
+      question: "What would you like to do?", header: "Action",
       options: [
         { label: "Option 1", description: "First option" },
         { label: "Option 2", description: "Second option" },
@@ -160,17 +152,11 @@ it.instance("reply - resolves the pending ask with answers", function* () {
     },
   ]
 
-  const fiber = yield* askEffect({
-    sessionID: SessionID.make("ses_test"),
-    questions,
-  }).pipe(Effect.forkScoped)
+  const fiber = yield* askEffect({ sessionID: SessionID.make("ses_test"), questions }).pipe(Effect.forkScoped)
 
   const requestID = (yield* waitForPending(1))[0].id
 
-  yield* replyEffect({
-    requestID,
-    answers: [["Option 1"]],
-  })
+  yield* replyEffect({ requestID, answers: [["Option 1"]] })
 
   expect(yield* Fiber.join(fiber)).toEqual([["Option 1"]])
 }, { git: true })
@@ -181,10 +167,7 @@ it.instance("reply - removes from pending list", function* () {
   const pending = yield* waitForPending(1)
   expect(pending.length).toBe(1)
 
-  yield* replyEffect({
-    requestID: pending[0].id,
-    answers: [["Option 1"]],
-  })
+  yield* replyEffect({ requestID: pending[0].id, answers: [["Option 1"]] })
   yield* Fiber.join(fiber)
 
   expect((yield* listEffect).length).toBe(0)
@@ -192,8 +175,7 @@ it.instance("reply - removes from pending list", function* () {
 
 it.instance("reply - fails for unknown requestID", function* () {
   const exit = yield* replyEffect({
-    requestID: QuestionID.make("que_unknown"),
-    answers: [["Option 1"]],
+    requestID: QuestionID.make("que_unknown"), answers: [["Option 1"]],
   }).pipe(Effect.exit)
   expect(Exit.isFailure(exit)).toBe(true)
   if (Exit.isFailure(exit)) {
@@ -238,16 +220,14 @@ it.instance("reject - fails for unknown requestID", function* () {
 it.instance("ask - handles multiple questions", function* () {
   const questions = [
     {
-      question: "What would you like to do?",
-      header: "Action",
+      question: "What would you like to do?", header: "Action",
       options: [
         { label: "Build", description: "Build the project" },
         { label: "Test", description: "Run tests" },
       ],
     },
     {
-      question: "Which environment?",
-      header: "Env",
+      question: "Which environment?", header: "Env",
       options: [
         { label: "Dev", description: "Development" },
         { label: "Prod", description: "Production" },
@@ -255,17 +235,11 @@ it.instance("ask - handles multiple questions", function* () {
     },
   ]
 
-  const fiber = yield* askEffect({
-    sessionID: SessionID.make("ses_test"),
-    questions,
-  }).pipe(Effect.forkScoped)
+  const fiber = yield* askEffect({ sessionID: SessionID.make("ses_test"), questions }).pipe(Effect.forkScoped)
 
   const pending = yield* waitForPending(1)
 
-  yield* replyEffect({
-    requestID: pending[0].id,
-    answers: [["Build"], ["Dev"]],
-  })
+  yield* replyEffect({ requestID: pending[0].id, answers: [["Build"], ["Dev"]] })
 
   expect(yield* Fiber.join(fiber)).toEqual([["Build"], ["Dev"]])
 }, { git: true })
@@ -275,24 +249,12 @@ it.instance("ask - handles multiple questions", function* () {
 it.instance("list - returns all pending requests", function* () {
   const fiber1 = yield* askEffect({
     sessionID: SessionID.make("ses_test1"),
-    questions: [
-      {
-        question: "Question 1?",
-        header: "Q1",
-        options: [{ label: "A", description: "A" }],
-      },
-    ],
+    questions: [{ question: "Question 1?", header: "Q1", options: [{ label: "A", description: "A" }] }],
   }).pipe(Effect.forkScoped)
 
   const fiber2 = yield* askEffect({
     sessionID: SessionID.make("ses_test2"),
-    questions: [
-      {
-        question: "Question 2?",
-        header: "Q2",
-        options: [{ label: "B", description: "B" }],
-      },
-    ],
+    questions: [{ question: "Question 2?", header: "Q2", options: [{ label: "B", description: "B" }] }],
   }).pipe(Effect.forkScoped)
 
   expect((yield* waitForPending(2)).length).toBe(2)
@@ -311,13 +273,7 @@ it.live("questions stay isolated by directory", function* () {
 
   const fiber1 = yield* askEffect({
     sessionID: SessionID.make("ses_one"),
-    questions: [
-      {
-        question: "Question 1?",
-        header: "Q1",
-        options: [{ label: "A", description: "A" }],
-      },
-    ],
+    questions: [{ question: "Question 1?", header: "Q1", options: [{ label: "A", description: "A" }] }],
   }).pipe(provideInstance(one), Effect.forkScoped)
 
   yield* waitForPending(1).pipe(provideInstance(one))
@@ -330,13 +286,7 @@ it.live("questions stay isolated by directory", function* () {
 
   const fiber2 = yield* askEffect({
     sessionID: SessionID.make("ses_two"),
-    questions: [
-      {
-        question: "Question 2?",
-        header: "Q2",
-        options: [{ label: "B", description: "B" }],
-      },
-    ],
+    questions: [{ question: "Question 2?", header: "Q2", options: [{ label: "B", description: "B" }] }],
   }).pipe(provideInstance(two), Effect.forkScoped)
 
   // 261009 Red list 经 owners 回退跨实例互见（恢复拉取依赖它），隔离语义钉在
@@ -359,13 +309,7 @@ it.live("list - routes to the owning instance like reply does", function* () {
 
   const fiber = yield* askEffect({
     sessionID: SessionID.make("ses_worktree"),
-    questions: [
-      {
-        question: "Asked from another instance?",
-        header: "Q",
-        options: [{ label: "A", description: "A" }],
-      },
-    ],
+    questions: [{ question: "Asked from another instance?", header: "Q", options: [{ label: "A", description: "A" }] }],
   }).pipe(provideInstance(two), Effect.forkScoped)
 
   const own = yield* waitForPending(1).pipe(provideInstance(two))
@@ -393,13 +337,7 @@ it.live("pending question rejects on instance dispose", function* () {
   GlobalBus.on("event", onRejected as never)
   const fiber = yield* askEffect({
     sessionID: SessionID.make("ses_dispose"),
-    questions: [
-      {
-        question: "Dispose me?",
-        header: "Dispose",
-        options: [{ label: "Yes", description: "Yes" }],
-      },
-    ],
+    questions: [{ question: "Dispose me?", header: "Dispose", options: [{ label: "Yes", description: "Yes" }] }],
   }).pipe(provideInstance(dir), Effect.forkScoped)
 
   const pending = yield* waitForPending(1).pipe(provideInstance(dir))
@@ -422,13 +360,7 @@ it.live("pending question rejects on instance reload", function* () {
   const dir = yield* tmpdirScoped({ git: true })
   const fiber = yield* askEffect({
     sessionID: SessionID.make("ses_reload"),
-    questions: [
-      {
-        question: "Reload me?",
-        header: "Reload",
-        options: [{ label: "Yes", description: "Yes" }],
-      },
-    ],
+    questions: [{ question: "Reload me?", header: "Reload", options: [{ label: "Yes", description: "Yes" }] }],
   }).pipe(provideInstance(dir), Effect.forkScoped)
 
   expect(yield* waitForPending(1).pipe(provideInstance(dir))).toHaveLength(1)

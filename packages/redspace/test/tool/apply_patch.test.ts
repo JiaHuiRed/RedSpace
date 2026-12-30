@@ -32,12 +32,8 @@ const it = testEffect(
 )
 
 const baseCtx = {
-  sessionID: SessionID.make("ses_test"),
-  messageID: MessageID.make("msg_test"),
-  callID: "",
-  agent: "build",
-  abort: AbortSignal.any([]),
-  messages: [],
+  sessionID: SessionID.make("ses_test"), messageID: MessageID.make("msg_test"), callID: "", agent: "build",
+  abort: AbortSignal.any([]), messages: [],
   metadata: () => Effect.void,
 }
 

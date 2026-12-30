@@ -20,12 +20,8 @@ import { SessionTable, SoulVersionTable } from "@/session/session.sql"
 import path from "node:path"
 
 const info = (overrides: Partial<Info> = {}): Info => ({
-  id: "karina",
-  name: "Karina",
-  displayName: "敏敏",
-  commitPrefix: "Karina",
-  path: "/souls/karina.md",
-  content: "Voice body",
+  id: "karina", name: "Karina", displayName: "敏敏", commitPrefix: "Karina",
+  path: "/souls/karina.md", content: "Voice body",
   ...overrides,
 })
 

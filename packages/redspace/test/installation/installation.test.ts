@@ -20,14 +20,12 @@ function mockSpawner(handler: (cmd: string, args: readonly string[]) => string =
     const output = handler(std?.command ?? "", std?.args.map(String) ?? [])
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
-        pid: ChildProcessSpawner.ProcessId(0),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        pid: ChildProcessSpawner.ProcessId(0), exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
         exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         stdin: { [Symbol.for("effect/Sink/TypeId")]: Symbol.for("effect/Sink/TypeId") } as any,
-        stdout: output ? Stream.make(encoder.encode(output)) : Stream.empty,
-        stderr: Stream.empty,
+        stdout: output ? Stream.make(encoder.encode(output)) : Stream.empty, stderr: Stream.empty,
         all: Stream.empty,
         getInputFd: () => ({ [Symbol.for("effect/Sink/TypeId")]: Symbol.for("effect/Sink/TypeId") }) as any,
         getOutputFd: () => Stream.empty,
@@ -39,10 +37,7 @@ function mockSpawner(handler: (cmd: string, args: readonly string[]) => string =
 }
 
 function jsonResponse(body: unknown) {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { "content-type": "application/json" },
-  })
+  return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })
 }
 
 function testLayer(
@@ -140,9 +135,7 @@ describe("installation", () => {
       }),
     )
 
-    const brewInfoJson = JSON.stringify({
-      formulae: [{ versions: { stable: "2.1.0" } }],
-    })
+    const brewInfoJson = JSON.stringify({ formulae: [{ versions: { stable: "2.1.0" } }] })
     testEffect(
       testLayer(
         () => jsonResponse({}), // HTTP not used for tap formula

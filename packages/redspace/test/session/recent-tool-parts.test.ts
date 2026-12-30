@@ -11,10 +11,7 @@ void Log.init({ print: false })
 
 const addUser = Effect.fn("Test.addUser")(function* (sessionID: SessionID, id: MessageID, created: number) {
   yield* (yield* SessionNs.Service).updateMessage({
-    id,
-    sessionID,
-    role: "user",
-    time: { created },
+    id, sessionID, role: "user", time: { created },
     agent: "test",
     model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
     tools: {},
@@ -29,17 +26,9 @@ const addAssistant = Effect.fn("Test.addAssistant")(function* (
   created: number,
 ) {
   yield* (yield* SessionNs.Service).updateMessage({
-    id,
-    sessionID,
-    parentID,
-    role: "assistant",
-    time: { created },
-    modelID: ModelID.make("test"),
-    providerID: ProviderID.make("test"),
-    mode: "",
-    agent: "test",
-    path: { cwd: "/", root: "/" },
-    cost: 0,
+    id, sessionID, parentID, role: "assistant",
+    time: { created }, modelID: ModelID.make("test"), providerID: ProviderID.make("test"), mode: "",
+    agent: "test", path: { cwd: "/", root: "/" }, cost: 0,
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
   })
   return id
@@ -53,19 +42,11 @@ const addTool = Effect.fn("Test.addTool")(function* (
   options: { input?: Record<string, unknown>; output?: string; reminder?: string } = {},
 ) {
   yield* (yield* SessionNs.Service).updatePart({
-    id,
-    sessionID,
-    messageID,
-    type: "tool",
-    callID: `call-${name}`,
-    tool: name,
+    id, sessionID, messageID, type: "tool",
+    callID: `call-${name}`, tool: name,
     state: {
-      status: "completed",
-      input: options.input ?? {},
-      output: options.output ?? "ok",
-      title: name,
-      metadata: options.reminder ? { repeatReminder: options.reminder } : {},
-      time: { start: 1, end: 2 },
+      status: "completed", input: options.input ?? {}, output: options.output ?? "ok", title: name,
+      metadata: options.reminder ? { repeatReminder: options.reminder } : {}, time: { start: 1, end: 2 },
     },
   })
 })
@@ -121,10 +102,7 @@ describe("MessageV2.recentToolCalls", () => {
     yield* addTool(sessionID, assistant, id, "read", { input, output: output + "\n\nnotice", reminder: "notice" })
     yield* addTool(sessionID, assistant, other, "read", { output: "", reminder: "not appended" })
     expect(MessageV2.recentToolCalls(sessionID, 4, parentID)[0]).toEqual({
-      id,
-      messageID: assistant,
-      type: "tool",
-      tool: "read",
+      id, messageID: assistant, type: "tool", tool: "read",
       state: { input, status: "completed" },
     })
     expect([...MessageV2.toolOutputKeys(sessionID, [id])]).toEqual([[id, output]])

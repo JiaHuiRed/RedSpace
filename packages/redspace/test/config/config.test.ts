@@ -52,18 +52,13 @@ const unexpectedHttp = HttpClient.make((request) =>
 const json = (request: Parameters<typeof HttpClientResponse.fromWeb>[0], body: unknown, status = 200) =>
   HttpClientResponse.fromWeb(
     request,
-    new Response(JSON.stringify(body), {
-      status,
-      headers: { "content-type": "application/json" },
-    }),
+    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }),
   )
 
 const wellKnownAuth = (url: string) =>
   Layer.mock(Auth.Service)({
     all: () =>
-      Effect.succeed({
-        [url]: new Auth.WellKnown({ type: "wellknown", key: "TEST_TOKEN", token: "test-token" }),
-      }),
+      Effect.succeed({ [url]: new Auth.WellKnown({ type: "wellknown", key: "TEST_TOKEN", token: "test-token" }) }),
   })
 
 function remoteConfigClient(input: {
@@ -225,10 +220,7 @@ const wellKnown = (input: {
     },
     remote: input.remote,
   })
-  return {
-    seen,
-    it: configIt({ auth: wellKnownAuth(input.authUrl ?? "https://example.com"), client }),
-  }
+  return { seen, it: configIt({ auth: wellKnownAuth(input.authUrl ?? "https://example.com"), client }) }
 }
 
 function withProcessEnv<A, E, R>(key: string, value: string | undefined, effect: Effect.Effect<A, E, R>) {
@@ -265,10 +257,7 @@ async function check(map: (dir: string) => string) {
   ;(Global.Path as { config: string }).config = globalTmp.path
   await clear()
   try {
-    await writeConfig(globalTmp.path, {
-      $schema: "https://redcode.dev/config.json",
-      snapshot: false,
-    })
+    await writeConfig(globalTmp.path, { $schema: "https://redcode.dev/config.json", snapshot: false })
     await withTestInstance({
       directory: map(tmp.path),
       fn: async (ctx) => {
@@ -346,11 +335,7 @@ it.instance("loads shell config field", function* () {
 
 it.instance("updates config and preserves empty shell sentinel", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(
-    test.directory,
-    schemaConfig({ shell: "bash" }),
-    "config.json",
-  )
+  yield* writeConfigEffect(test.directory, schemaConfig({ shell: "bash" }), "config.json")
 
   yield* Config.Service.use((svc) => svc.update(ConfigParse.schema(Config.Info, { shell: "" }, "test:config")))
 
@@ -402,39 +387,22 @@ for (const name of ["redcode.json", "redcode.jsonc"] as const)
 it.effect("writes agent model and variant into global jsonc", () =>
   withGlobalConfig({ config: { model: "test/model" }, name: "redcode.jsonc" }, ({ dir }) =>
     Effect.gen(function* () {
-      yield* Config.use.updateGlobal({
-        agent: { explore: { model: "anthropic/claude-sonnet-4", variant: "high" } },
-      })
+      yield* Config.use.updateGlobal({ agent: { explore: { model: "anthropic/claude-sonnet-4", variant: "high" } } })
 
       const file = path.join(dir, "redcode.jsonc")
       const written = yield* AppFileSystem.use.readFileString(file)
       const parsed = ConfigParse.schema(Config.Info, ConfigParse.jsonc(written, file), file)
-      expect(parsed.agent?.explore).toMatchObject({
-        model: "anthropic/claude-sonnet-4",
-        variant: "high",
-      })
+      expect(parsed.agent?.explore).toMatchObject({ model: "anthropic/claude-sonnet-4", variant: "high" })
     }),
   ),
 )
 
 it.effect("updates global agent config and omits keys set back to their default", () =>
   withGlobalConfig(
-    {
-      config: {
-        agent: {
-          explore: {
-            model: "anthropic/claude-sonnet-4",
-            variant: "high",
-          },
-        },
-      },
-      name: "redcode.jsonc",
-    },
+    { config: { agent: { explore: { model: "anthropic/claude-sonnet-4", variant: "high" } } }, name: "redcode.jsonc" },
     ({ dir }) =>
       Effect.gen(function* () {
-        yield* Config.use.updateGlobal({
-          agent: { explore: { model: "", variant: "default" } },
-        })
+        yield* Config.use.updateGlobal({ agent: { explore: { model: "", variant: "default" } } })
 
         const file = path.join(dir, "redcode.jsonc")
         const written = yield* AppFileSystem.use.readFileString(file)
@@ -508,10 +476,7 @@ it.effect("persists composer settings globally without changing the main model",
 // 由 updateGlobal 在落盘前翻成删键；同一次 patch 里其它规则必须保留。
 it.effect("writes permission rules and drops a tool set back to inherit", () =>
   withGlobalConfig(
-    {
-      config: { permission: { bash: "ask", edit: "allow" } },
-      name: "redcode.jsonc",
-    },
+    { config: { permission: { bash: "ask", edit: "allow" } }, name: "redcode.jsonc" },
     ({ dir }) =>
       Effect.gen(function* () {
         yield* Config.use.updateGlobal({ permission: { bash: "allow", edit: {} } })
@@ -538,14 +503,10 @@ for (const name of ["redcode.json", "redcode.jsonc"] as const)
           const file = path.join(dir, name)
           yield* AppFileSystem.use.writeFileStringAtomic(
             file,
-            JSON.stringify({
-              permission: "deny",
-              command: { old: { template: "old" }, keep: { template: "keep" } },
-            }),
+            JSON.stringify({ permission: "deny", command: { old: { template: "old" }, keep: { template: "keep" } } }),
           )
           yield* Config.use.updateGlobal({
-            permission: { edit: "ask" },
-            command: { old: { template: "" }, next: { template: "next" } },
+            permission: { edit: "ask" }, command: { old: { template: "" }, next: { template: "next" } },
           })
           const raw = yield* AppFileSystem.use.readFileString(file)
           const parsed = ConfigParse.schema(Config.Info, ConfigParse.jsonc(raw, file), file)
@@ -565,14 +526,8 @@ for (const name of ["redcode.json", "redcode.jsonc"] as const)
         config: {
           mcp: {
             probe: {
-              type: "local",
-              command: ["echo"],
-              tools: ["a", "b"],
-              cwd: "/old",
-              timeout: 5000,
-              environment: { KEEP: "original" },
-              startup: "lazy",
-              disabledTools: ["hidden"],
+              type: "local", command: ["echo"], tools: ["a", "b"], cwd: "/old",
+              timeout: 5000, environment: { KEEP: "original" }, startup: "lazy", disabledTools: ["hidden"],
               retry: "none",
             },
           },
@@ -656,9 +611,7 @@ test("loads project config from Cygwin paths on Windows", async () => {
 it.instance("ignores legacy tui keys in opencode config", function* () {
   const test = yield* TestInstance
   yield* writeConfigEffect(test.directory, schemaConfig({
-    model: "test/model",
-    theme: "legacy",
-    tui: { scroll_speed: 4 },
+    model: "test/model", theme: "legacy", tui: { scroll_speed: 4 },
   }))
 
   const config = yield* Config.use.get()
@@ -685,11 +638,7 @@ it.instance("loads JSONC config file", function* () {
 
 it.instance("jsonc overrides json in the same directory", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(
-    test.directory,
-    schemaConfig({ model: "base", username: "base" }),
-    "redcode.jsonc",
-  )
+  yield* writeConfigEffect(test.directory, schemaConfig({ model: "base", username: "base" }), "redcode.jsonc")
   yield* writeConfigEffect(test.directory, schemaConfig({ model: "override" }))
   const config = yield* Config.use.get()
   expect(config.model).toBe("base")
@@ -749,9 +698,7 @@ const accountTokenIt = configIt({
     active: () =>
       Effect.succeed(
         Option.some({
-          id: AccountID.make("account-1"),
-          email: "user@example.com",
-          url: "https://control.example.com",
+          id: AccountID.make("account-1"), email: "user@example.com", url: "https://control.example.com",
           active_org_id: OrgID.make("org-1"),
         }),
       ),
@@ -759,23 +706,14 @@ const accountTokenIt = configIt({
       Effect.succeed(
         Option.some({
           account: {
-            id: AccountID.make("account-1"),
-            email: "user@example.com",
-            url: "https://control.example.com",
+            id: AccountID.make("account-1"), email: "user@example.com", url: "https://control.example.com",
             active_org_id: OrgID.make("org-1"),
           },
-          org: {
-            id: OrgID.make("org-1"),
-            name: "Example Org",
-          },
+          org: { id: OrgID.make("org-1"), name: "Example Org" },
         }),
       ),
     config: () =>
-      Effect.succeed(
-        Option.some({
-          provider: { opencode: { options: { apiKey: "{env:REDCODE_CONSOLE_TOKEN}" } } },
-        }),
-      ),
+      Effect.succeed(Option.some({ provider: { opencode: { options: { apiKey: "{env:REDCODE_CONSOLE_TOKEN}" } } } })),
     token: () => Effect.succeed(Option.some(AccessToken.make("st_test_token"))),
   }),
 })
@@ -797,33 +735,17 @@ it.instance("throws error for invalid JSON", function* () {
 it.instance("handles agent configuration", function* () {
   const test = yield* TestInstance
   yield* writeConfigEffect(test.directory, schemaConfig({
-    agent: {
-      test_agent: {
-        model: "test/model",
-        temperature: 0.7,
-        description: "test agent",
-      },
-    },
+    agent: { test_agent: { model: "test/model", temperature: 0.7, description: "test agent" } },
   }))
   expect((yield* Config.use.get()).agent?.["test_agent"]).toEqual(
-    expect.objectContaining({
-      model: "test/model",
-      temperature: 0.7,
-      description: "test agent",
-    }),
+    expect.objectContaining({ model: "test/model", temperature: 0.7, description: "test agent" }),
   )
 })
 
 it.instance("ignores retired subagent timeout and fallback configuration", function* () {
   const test = yield* TestInstance
   yield* writeConfigEffect(test.directory, schemaConfig({
-    agent: {
-      test_agent: {
-        model: "test/model",
-        timeout_ms: 300000,
-        fallback_model: "test-fallback/backup",
-      },
-    },
+    agent: { test_agent: { model: "test/model", timeout_ms: 300000, fallback_model: "test-fallback/backup" } },
   }))
   const agent = (yield* Config.use.get()).agent?.["test_agent"]
   expect(agent).toMatchObject({ model: "test/model", options: {} })
@@ -833,38 +755,22 @@ it.instance("ignores retired subagent timeout and fallback configuration", funct
 
 it.instance("treats agent variant as model-scoped setting (not provider option)", function* () {
   yield* writeConfigEffect((yield* TestInstance).directory, schemaConfig({
-    agent: {
-      test_agent: {
-        model: "openai/gpt-5.2",
-        variant: "xhigh",
-        max_tokens: 123,
-      },
-    },
+    agent: { test_agent: { model: "openai/gpt-5.2", variant: "xhigh", max_tokens: 123 } },
   }))
   const agent = (yield* Config.use.get()).agent?.["test_agent"]
 
   expect(agent?.variant).toBe("xhigh")
-  expect(agent?.options).toMatchObject({
-    max_tokens: 123,
-  })
+  expect(agent?.options).toMatchObject({ max_tokens: 123 })
   expect(agent?.options).not.toHaveProperty("variant")
 })
 
 it.instance("handles command configuration", function* () {
   const test = yield* TestInstance
   yield* writeConfigEffect(test.directory, schemaConfig({
-    command: {
-      test_command: {
-        template: "test template",
-        description: "test command",
-        agent: "test_agent",
-      },
-    },
+    command: { test_command: { template: "test template", description: "test command", agent: "test_agent" } },
   }))
   expect((yield* Config.use.get()).command?.["test_command"]).toEqual({
-    template: "test template",
-    description: "test command",
-    agent: "test_agent",
+    template: "test template", description: "test command", agent: "test_agent",
   })
 })
 
@@ -878,18 +784,10 @@ it.instance("migrates autoshare to share field", function* () {
 it.instance("migrates mode field to agent field", function* () {
   const test = yield* TestInstance
   yield* writeConfigEffect(test.directory, schemaConfig({
-    mode: {
-      test_mode: {
-        model: "test/model",
-        temperature: 0.5,
-      },
-    },
+    mode: { test_mode: { model: "test/model", temperature: 0.5 } },
   }))
   expect((yield* Config.use.get()).agent?.["test_mode"]).toEqual({
-    model: "test/model",
-    temperature: 0.5,
-    mode: "primary",
-    options: {},
+    model: "test/model", temperature: 0.5, mode: "primary", options: {},
     permission: {},
   })
 })
@@ -905,11 +803,7 @@ Test agent prompt`,
   )
 
   expect((yield* Config.use.get()).agent?.["test"]).toEqual(
-    expect.objectContaining({
-      name: "test",
-      model: "test/model",
-      prompt: "Test agent prompt",
-    }),
+    expect.objectContaining({ name: "test", model: "test/model", prompt: "Test agent prompt" }),
   )
 })
 
@@ -958,10 +852,7 @@ Singular agent prompt`,
   expect(config.agent?.["helper"]).toBeUndefined()
 
   expect(config.agent?.["singular"]).toMatchObject({
-    name: "singular",
-    model: "test/model",
-    mode: "subagent",
-    prompt: "Singular agent prompt",
+    name: "singular", model: "test/model", mode: "subagent", prompt: "Singular agent prompt",
   })
 })
 
@@ -985,14 +876,10 @@ Nested command template`,
 
   const config = yield* Config.use.get()
 
-  expect(config.command?.["hello"]).toEqual({
-    description: "Test command",
-    template: "Hello from singular command",
-  })
+  expect(config.command?.["hello"]).toEqual({ description: "Test command", template: "Hello from singular command" })
 
   expect(config.command?.["nested/child"]).toEqual({
-    description: "Nested command",
-    template: "Nested command template",
+    description: "Nested command", template: "Nested command template",
   })
 })
 
@@ -1016,14 +903,10 @@ Nested command template`,
 
   const config = yield* Config.use.get()
 
-  expect(config.command?.["hello"]).toEqual({
-    description: "Test command",
-    template: "Hello from plural commands",
-  })
+  expect(config.command?.["hello"]).toEqual({ description: "Test command", template: "Hello from plural commands" })
 
   expect(config.command?.["nested/child"]).toEqual({
-    description: "Nested command",
-    template: "Nested command template",
+    description: "Nested command", template: "Nested command template",
   })
 })
 
@@ -1085,16 +968,7 @@ it.instance("resolves scoped npm plugins in config", function* () {
   )
   yield* AppFileSystem.use.writeWithDirs(
     path.join(pluginDir, "package.json"),
-    JSON.stringify(
-      {
-        name: "@scope/plugin",
-        version: "1.0.0",
-        type: "module",
-        main: "./index.js",
-      },
-      null,
-      2,
-    ),
+    JSON.stringify({ name: "@scope/plugin", version: "1.0.0", type: "module", main: "./index.js" }, null, 2),
   )
   yield* AppFileSystem.use.writeWithDirs(path.join(pluginDir, "index.js"), "export default {}\n")
   yield* writeConfigEffect(test.directory, { plugin: ["@scope/plugin"] })
@@ -1105,10 +979,7 @@ it.instance("resolves scoped npm plugins in config", function* () {
 
 it.effect("merges plugin arrays from global and local configs", () =>
   withConfigTree(
-    {
-      global: { plugin: ["global-plugin-1", "global-plugin-2"] },
-      local: { plugin: ["local-plugin-1"] },
-    },
+    { global: { plugin: ["global-plugin-1", "global-plugin-2"] }, local: { plugin: ["local-plugin-1"] } },
     Effect.gen(function* () {
       const plugins = (yield* Config.use.get()).plugin ?? []
 
@@ -1125,8 +996,7 @@ it.effect("merges plugin arrays from global and local configs", () =>
 it.effect("global config remains global when project config is disabled", () =>
   withConfigTree(
     {
-      global: { model: "global/model", plugin: ["global-plugin"] },
-      project: { model: "project/model" },
+      global: { model: "global/model", plugin: ["global-plugin"] }, project: { model: "project/model" },
       local: { model: "local/model" },
     },
     withProcessEnv(
@@ -1153,10 +1023,7 @@ Helper subagent prompt`,
   )
 
   expect((yield* Config.use.get()).agent?.["helper"]).toMatchObject({
-    name: "helper",
-    model: "test/model",
-    mode: "subagent",
-    prompt: "Helper subagent prompt",
+    name: "helper", model: "test/model", mode: "subagent", prompt: "Helper subagent prompt",
   })
 })
 
@@ -1239,10 +1106,7 @@ it.instance("migrates legacy tools config to permissions - allow", function* () 
   const test = yield* TestInstance
   yield* writeConfigEffect(test.directory, schemaConfig({ agent: { test: { tools: { bash: true, read: true } } } }))
 
-  expect((yield* Config.use.get()).agent?.["test"]?.permission).toEqual({
-    bash: "allow",
-    read: "allow",
-  })
+  expect((yield* Config.use.get()).agent?.["test"]?.permission).toEqual({ bash: "allow", read: "allow" })
 })
 
 it.instance("migrates legacy tools config to permissions - deny", function* () {
@@ -1251,10 +1115,7 @@ it.instance("migrates legacy tools config to permissions - deny", function* () {
     agent: { test: { tools: { bash: false, webfetch: false } } },
   }))
 
-  expect((yield* Config.use.get()).agent?.["test"]?.permission).toEqual({
-    bash: "deny",
-    webfetch: "deny",
-  })
+  expect((yield* Config.use.get()).agent?.["test"]?.permission).toEqual({ bash: "deny", webfetch: "deny" })
 })
 
 it.instance("migrates legacy write tool to edit permission", function* () {
@@ -1269,9 +1130,7 @@ it.instance("migrates legacy write tool to edit permission", function* () {
 
 it.instance("managed settings override user settings", function* () {
   yield* writeManagedSettingsEffect({
-    $schema: "https://redcode.dev/config.json",
-    model: "managed/model",
-    share: "disabled",
+    $schema: "https://redcode.dev/config.json", model: "managed/model", share: "disabled",
   })
 
   const config = yield* Config.use.get()
@@ -1282,9 +1141,7 @@ it.instance("managed settings override user settings", function* () {
 
 it.instance("managed settings override project settings", function* () {
   yield* writeManagedSettingsEffect({
-    $schema: "https://redcode.dev/config.json",
-    autoupdate: false,
-    disabled_providers: ["openai"],
+    $schema: "https://redcode.dev/config.json", autoupdate: false, disabled_providers: ["openai"],
   })
 
   const config = yield* Config.use.get()
@@ -1324,10 +1181,7 @@ it.instance("migrates mixed legacy tools config", function* () {
   }))
 
   expect((yield* Config.use.get()).agent?.["test"]?.permission).toEqual({
-    bash: "allow",
-    edit: "allow",
-    read: "deny",
-    webfetch: "allow",
+    bash: "allow", edit: "allow", read: "deny", webfetch: "allow",
   })
 })
 
@@ -1337,10 +1191,7 @@ it.instance("merges legacy tools with existing permission config", function* () 
     agent: { test: { permission: { glob: "allow" }, tools: { bash: true } } },
   }))
 
-  expect((yield* Config.use.get()).agent?.["test"]?.permission).toEqual({
-    glob: "allow",
-    bash: "allow",
-  })
+  expect((yield* Config.use.get()).agent?.["test"]?.permission).toEqual({ glob: "allow", bash: "allow" })
 })
 
 it.instance("permission config preserves user key order", () =>
@@ -1349,16 +1200,9 @@ it.instance("permission config preserves user key order", () =>
   Effect.gen(function* () {
     yield* writeConfigEffect((yield* TestInstance).directory, schemaConfig({
       permission: {
-        "*": "deny",
-        edit: "ask",
-        write: "ask",
-        external_directory: "ask",
-        read: "allow",
-        todowrite: "allow",
-        "thoughts_*": "allow",
-        "reasoning_model_*": "allow",
-        "tools_*": "allow",
-        "pr_comments_*": "allow",
+        "*": "deny", edit: "ask", write: "ask", external_directory: "ask",
+        read: "allow", todowrite: "allow", "thoughts_*": "allow", "reasoning_model_*": "allow",
+        "tools_*": "allow", "pr_comments_*": "allow",
       },
     }))
 
@@ -1378,17 +1222,7 @@ it.instance("permission config preserves user key order", () =>
 )
 
 test("config parser preserves permission order while rejecting unknown top-level keys", () => {
-  const config = ConfigParse.schema(
-    Config.Info,
-    {
-      permission: {
-        bash: "allow",
-        "*": "deny",
-        edit: "ask",
-      },
-    },
-    "test",
-  )
+  const config = ConfigParse.schema(Config.Info, { permission: { bash: "allow", "*": "deny", edit: "ask" } }, "test")
 
   expect(Object.keys(config.permission!)).toEqual(["bash", "*", "edit"])
   try {
@@ -1464,44 +1298,20 @@ it.instance("project config can override MCP server enabled status", function* (
   // Simulates a base config (like from remote .well-known) with disabled MCP.
   yield* writeConfigEffect(test.directory, schemaConfig({
     mcp: {
-      jira: {
-        type: "remote",
-        url: "https://jira.example.com/mcp",
-        enabled: false,
-      },
-      wiki: {
-        type: "remote",
-        url: "https://wiki.example.com/mcp",
-        enabled: false,
-      },
+      jira: { type: "remote", url: "https://jira.example.com/mcp", enabled: false },
+      wiki: { type: "remote", url: "https://wiki.example.com/mcp", enabled: false },
     },
   }))
   // Project config enables just jira.
   yield* writeConfigEffect(
     test.directory,
-    schemaConfig({
-      mcp: {
-        jira: {
-          type: "remote",
-          url: "https://jira.example.com/mcp",
-          enabled: true,
-        },
-      },
-    }),
+    schemaConfig({ mcp: { jira: { type: "remote", url: "https://jira.example.com/mcp", enabled: true } } }),
     "redcode.jsonc",
   )
 
   const config = yield* Config.use.get()
-  expect(config.mcp?.jira).toEqual({
-    type: "remote",
-    url: "https://jira.example.com/mcp",
-    enabled: true,
-  })
-  expect(config.mcp?.wiki).toEqual({
-    type: "remote",
-    url: "https://wiki.example.com/mcp",
-    enabled: false,
-  })
+  expect(config.mcp?.jira).toEqual({ type: "remote", url: "https://jira.example.com/mcp", enabled: true })
+  expect(config.mcp?.wiki).toEqual({ type: "remote", url: "https://wiki.example.com/mcp", enabled: false })
 })
 
 it.instance("MCP config deep merges preserving base config properties", function* () {
@@ -1509,63 +1319,33 @@ it.instance("MCP config deep merges preserving base config properties", function
   yield* writeConfigEffect(test.directory, schemaConfig({
     mcp: {
       myserver: {
-        type: "remote",
-        url: "https://myserver.example.com/mcp",
-        enabled: false,
-        headers: {
-          "X-Custom-Header": "value",
-        },
+        type: "remote", url: "https://myserver.example.com/mcp", enabled: false,
+        headers: { "X-Custom-Header": "value" },
       },
     },
   }))
   yield* writeConfigEffect(
     test.directory,
-    schemaConfig({
-      mcp: {
-        myserver: {
-          type: "remote",
-          url: "https://myserver.example.com/mcp",
-          enabled: true,
-        },
-      },
-    }),
+    schemaConfig({ mcp: { myserver: { type: "remote", url: "https://myserver.example.com/mcp", enabled: true } } }),
     "redcode.jsonc",
   )
 
   const config = yield* Config.use.get()
   expect(config.mcp?.myserver).toEqual({
-    type: "remote",
-    url: "https://myserver.example.com/mcp",
-    enabled: true,
-    headers: {
-      "X-Custom-Header": "value",
-    },
+    type: "remote", url: "https://myserver.example.com/mcp", enabled: true,
+    headers: { "X-Custom-Header": "value" },
   })
 })
 
 it.instance("local .redcode config can override MCP from project config", function* () {
   const test = yield* TestInstance
   yield* writeConfigEffect(test.directory, schemaConfig({
-    mcp: {
-      docs: {
-        type: "remote",
-        url: "https://docs.example.com/mcp",
-        enabled: false,
-      },
-    },
+    mcp: { docs: { type: "remote", url: "https://docs.example.com/mcp", enabled: false } },
   }))
   yield* AppFileSystem.use.ensureDir(path.join(test.directory, ".redcode"))
   yield* writeConfigEffect(
     path.join(test.directory, ".redcode"),
-    schemaConfig({
-      mcp: {
-        docs: {
-          type: "remote",
-          url: "https://docs.example.com/mcp",
-          enabled: true,
-        },
-      },
-    }),
+    schemaConfig({ mcp: { docs: { type: "remote", url: "https://docs.example.com/mcp", enabled: true } } }),
     "redcode.json",
   )
 
@@ -1573,9 +1353,7 @@ it.instance("local .redcode config can override MCP from project config", functi
 })
 
 const remoteProjectOverride = wellKnown({
-  config: {
-    mcp: { jira: { type: "remote", url: "https://jira.example.com/mcp", enabled: false } },
-  },
+  config: { mcp: { jira: { type: "remote", url: "https://jira.example.com/mcp", enabled: false } } },
 })
 
 remoteProjectOverride.it.instance(
@@ -1586,17 +1364,12 @@ remoteProjectOverride.it.instance(
       expect(remoteProjectOverride.seen.wellKnown).toBe("https://example.com/.well-known/redcode")
       expect(config.mcp?.jira?.enabled).toBe(true)
     }),
-  {
-    git: true,
-    config: { mcp: { jira: { type: "remote", url: "https://jira.example.com/mcp", enabled: true } } },
-  },
+  { git: true, config: { mcp: { jira: { type: "remote", url: "https://jira.example.com/mcp", enabled: true } } } },
 )
 
 const trailingSlashWellKnown = wellKnown({
   authUrl: "https://example.com/",
-  config: {
-    mcp: { slack: { type: "remote", url: "https://slack.example.com/mcp", enabled: true } },
-  },
+  config: { mcp: { slack: { type: "remote", url: "https://slack.example.com/mcp", enabled: true } } },
 })
 
 trailingSlashWellKnown.it.instance("wellknown URL with trailing slash is normalized", () =>
@@ -1614,9 +1387,7 @@ test("remote well-known config can use FetchHttpClient layer", async () => {
       fetchedUrl = request.url
       return new Response(
         JSON.stringify({
-          config: {
-            mcp: { jira: { type: "remote", url: "https://jira.example.com/mcp", enabled: true } },
-          },
+          config: { mcp: { jira: { type: "remote", url: "https://jira.example.com/mcp", enabled: true } } },
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       )
@@ -1657,12 +1428,9 @@ test("remote well-known config can use FetchHttpClient layer", async () => {
 
 const templatedHeaderWellKnown = wellKnown({
   remoteConfig: {
-    url: "https://config.example.com/opencode.json",
-    headers: { Authorization: "Bearer {env:TEST_TOKEN}" },
+    url: "https://config.example.com/opencode.json", headers: { Authorization: "Bearer {env:TEST_TOKEN}" },
   },
-  remote: {
-    mcp: { confluence: { type: "remote", url: "https://confluence.example.com/mcp", enabled: true } },
-  },
+  remote: { mcp: { confluence: { type: "remote", url: "https://confluence.example.com/mcp", enabled: true } } },
 })
 
 templatedHeaderWellKnown.it.instance("wellknown remote_config supports templated env vars in headers", () =>
@@ -1676,9 +1444,7 @@ templatedHeaderWellKnown.it.instance("wellknown remote_config supports templated
 )
 
 const remotePrecedenceWellKnown = wellKnown({
-  config: {
-    mcp: { confluence: { type: "remote", url: "https://confluence.example.com/mcp", enabled: false } },
-  },
+  config: { mcp: { confluence: { type: "remote", url: "https://confluence.example.com/mcp", enabled: false } } },
   remoteConfig: { url: "https://config.example.com/{env:TEST_TOKEN}/opencode.json" },
   remote: {
     config: { mcp: { confluence: { type: "remote", url: "https://confluence.example.com/mcp", enabled: true } } },
@@ -1697,12 +1463,9 @@ remotePrecedenceWellKnown.it.instance(
 
 const envIsolationWellKnown = wellKnown({
   remoteConfig: {
-    url: "https://config.example.com/opencode.json",
-    headers: { Authorization: "Bearer {env:TEST_TOKEN}" },
+    url: "https://config.example.com/opencode.json", headers: { Authorization: "Bearer {env:TEST_TOKEN}" },
   },
-  remote: {
-    mcp: { confluence: { type: "remote", url: "https://confluence.example.com/mcp", enabled: true } },
-  },
+  remote: { mcp: { confluence: { type: "remote", url: "https://confluence.example.com/mcp", enabled: true } } },
 })
 
 envIsolationWellKnown.it.instance(
@@ -1719,13 +1482,8 @@ envIsolationWellKnown.it.instance(
 )
 
 const nullConfigWellKnown = wellKnown({
-  wellKnown: {
-    config: null,
-    remote_config: { url: "https://config.example.com/opencode.json" },
-  },
-  remote: {
-    mcp: { confluence: { type: "remote", url: "https://confluence.example.com/mcp", enabled: true } },
-  },
+  wellKnown: { config: null, remote_config: { url: "https://config.example.com/opencode.json" } },
+  remote: { mcp: { confluence: { type: "remote", url: "https://confluence.example.com/mcp", enabled: true } } },
 })
 
 nullConfigWellKnown.it.instance("wellknown config null is treated as absent", () =>
@@ -1737,8 +1495,7 @@ nullConfigWellKnown.it.instance("wellknown config null is treated as absent", ()
 )
 
 const invalidRemoteWellKnown = wellKnown({
-  remoteConfig: { url: "https://config.example.com/opencode.json" },
-  remote: "not an object",
+  remoteConfig: { url: "https://config.example.com/opencode.json" }, remote: "not an object",
 })
 
 invalidRemoteWellKnown.it.instance("wellknown remote_config rejects non-object config responses", () =>
@@ -1789,9 +1546,7 @@ describe("resolvePluginSpec", () => {
         const plugin = path.join(dir, "plugin")
         await fs.mkdir(plugin, { recursive: true })
         await Filesystem.writeJson(path.join(plugin, "package.json"), {
-          name: "demo-plugin",
-          type: "module",
-          main: "./index.ts",
+          name: "demo-plugin", type: "module", main: "./index.ts",
         })
         await Filesystem.write(path.join(plugin, "index.ts"), "export default {}")
       },
@@ -1832,11 +1587,7 @@ describe("deduplicatePluginOrigins", () => {
 
   const dedupe = (plugins: ConfigPlugin.Spec[]) =>
     ConfigPlugin.deduplicatePluginOrigins(
-      plugins.map((spec) => ({
-        spec,
-        source: "",
-        scope: "global" as const,
-      })),
+      plugins.map((spec) => ({ spec, source: "", scope: "global" as const })),
     ).map((item) => item.spec)
 
   test("removes duplicates keeping higher priority (later entries)", () => {
@@ -1963,10 +1714,7 @@ describe("REDCODE_CONFIG_CONTENT token substitution", () => {
       "test_api_key_12345",
       withProcessEnv(
         "REDCODE_CONFIG_CONTENT",
-        JSON.stringify({
-          $schema: "https://redcode.dev/config.json",
-          username: "{env:TEST_CONFIG_VAR}",
-        }),
+        JSON.stringify({ $schema: "https://redcode.dev/config.json", username: "{env:TEST_CONFIG_VAR}" }),
         Effect.gen(function* () {
           expect((yield* Config.use.get()).username).toBe("test_api_key_12345")
         }),
@@ -1979,10 +1727,7 @@ describe("REDCODE_CONFIG_CONTENT token substitution", () => {
     yield* AppFileSystem.use.writeWithDirs(path.join(test.directory, "api_key.txt"), "secret_key_from_file")
     yield* withProcessEnv(
       "REDCODE_CONFIG_CONTENT",
-      JSON.stringify({
-        $schema: "https://redcode.dev/config.json",
-        username: "{file:./api_key.txt}",
-      }),
+      JSON.stringify({ $schema: "https://redcode.dev/config.json", username: "{file:./api_key.txt}" }),
       Effect.gen(function* () {
         expect((yield* Config.use.get()).username).toBe("secret_key_from_file")
       }),
@@ -1998,14 +1743,9 @@ test("parseManagedPlist strips MDM metadata keys", async () => {
     ConfigParse.jsonc(
       await ConfigManaged.parseManagedPlist(
         JSON.stringify({
-          PayloadDisplayName: "OpenCode Managed",
-          PayloadIdentifier: "ai.redcode.managed.test",
-          PayloadType: "ai.redcode.managed",
-          PayloadUUID: "AAAA-BBBB-CCCC",
-          PayloadVersion: 1,
-          _manualProfile: true,
-          share: "disabled",
-          model: "mdm/model",
+          PayloadDisplayName: "OpenCode Managed", PayloadIdentifier: "ai.redcode.managed.test",
+          PayloadType: "ai.redcode.managed", PayloadUUID: "AAAA-BBBB-CCCC", PayloadVersion: 1,
+          _manualProfile: true, share: "disabled", model: "mdm/model",
         }),
       ),
       "test:mobileconfig",
@@ -2026,8 +1766,7 @@ test("parseManagedPlist parses server settings", async () => {
     ConfigParse.jsonc(
       await ConfigManaged.parseManagedPlist(
         JSON.stringify({
-          $schema: "https://redcode.dev/config.json",
-          server: { hostname: "127.0.0.1", mdns: false },
+          $schema: "https://redcode.dev/config.json", server: { hostname: "127.0.0.1", mdns: false },
           autoupdate: true,
         }),
       ),
@@ -2048,11 +1787,8 @@ test("parseManagedPlist parses permission rules", async () => {
         JSON.stringify({
           $schema: "https://redcode.dev/config.json",
           permission: {
-            "*": "ask",
-            bash: { "*": "ask", "rm -rf *": "deny", "curl *": "deny" },
-            grep: "allow",
-            glob: "allow",
-            webfetch: "ask",
+            "*": "ask", bash: { "*": "ask", "rm -rf *": "deny", "curl *": "deny" }, grep: "allow",
+            glob: "allow", webfetch: "ask",
             "~/.ssh/*": "deny",
           },
         }),
@@ -2075,10 +1811,7 @@ test("parseManagedPlist parses enabled_providers", async () => {
     Config.Info,
     ConfigParse.jsonc(
       await ConfigManaged.parseManagedPlist(
-        JSON.stringify({
-          $schema: "https://redcode.dev/config.json",
-          enabled_providers: ["anthropic", "google"],
-        }),
+        JSON.stringify({ $schema: "https://redcode.dev/config.json", enabled_providers: ["anthropic", "google"] }),
       ),
       "test:mobileconfig",
     ),

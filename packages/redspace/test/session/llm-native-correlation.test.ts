@@ -12,48 +12,29 @@ import { OAUTH_DUMMY_KEY } from "@/auth"
 import { testEffect } from "../lib/effect"
 
 const baseModel: Provider.Model = {
-  id: ModelID.make("gpt-5-mini"),
-  providerID: ProviderID.make("openai"),
-  api: {
-    id: "gpt-5-mini",
-    url: "https://api.openai.com/v1",
-    npm: "@ai-sdk/openai",
-  },
+  id: ModelID.make("gpt-5-mini"), providerID: ProviderID.make("openai"),
+  api: { id: "gpt-5-mini", url: "https://api.openai.com/v1", npm: "@ai-sdk/openai" },
   name: "GPT-5 Mini",
   capabilities: {
-    temperature: true,
-    reasoning: true,
-    attachment: true,
-    toolcall: true,
+    temperature: true, reasoning: true, attachment: true, toolcall: true,
     input: { text: true, audio: false, image: true, video: false, pdf: false },
     output: { text: true, audio: false, image: false, video: false, pdf: false },
     interleaved: false,
   },
   cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-  limit: { context: 128_000, input: 128_000, output: 32_000 },
-  status: "active",
-  options: {},
-  headers: {},
+  limit: { context: 128_000, input: 128_000, output: 32_000 }, status: "active", options: {}, headers: {},
   release_date: "2026-01-01",
 }
 
 // Chat protocol route: forces the onHalt finish path (the body ends without [DONE]).
 const chatModel: Provider.Model = {
   ...baseModel,
-  id: ModelID.make("deepseek-reasoner"),
-  name: "DeepSeek Reasoner",
-  api: {
-    id: "deepseek-reasoner",
-    url: "https://api.deepseek.test/v1",
-    npm: "@ai-sdk/openai-compatible",
-  },
+  id: ModelID.make("deepseek-reasoner"), name: "DeepSeek Reasoner",
+  api: { id: "deepseek-reasoner", url: "https://api.deepseek.test/v1", npm: "@ai-sdk/openai-compatible" },
 }
 
 const providerInfo: Provider.Info = {
-  id: ProviderID.make("openai"),
-  name: "OpenAI",
-  source: "config",
-  env: ["OPENAI_API_KEY"],
+  id: ProviderID.make("openai"), name: "OpenAI", source: "config", env: ["OPENAI_API_KEY"],
   options: { apiKey: OAUTH_DUMMY_KEY, baseURL: "https://api.deepseek.test/v1" },
   models: {},
 }
@@ -72,8 +53,7 @@ const capture = (init: FetchArgs[1]): Capture => ({
 
 const sse = (...chunks: ReadonlyArray<unknown>) =>
   new Response(`${chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("")}`, {
-    status: 200,
-    headers: { "content-type": "text/event-stream" },
+    status: 200, headers: { "content-type": "text/event-stream" },
   })
 
 const responsesStream = (text: string) =>
@@ -83,18 +63,14 @@ const responsesStream = (text: string) =>
   )
 
 const chatChunk = (delta: object, finishReason: string | null = null) => ({
-  id: "chatcmpl_fixture",
-  choices: [{ delta, finish_reason: finishReason }],
-  usage: null,
+  id: "chatcmpl_fixture", choices: [{ delta, finish_reason: finishReason }], usage: null,
 })
 
 // Chat EOF: the last chunk carries finish_reason and usage, then the body ends
 // without a `[DONE]` sentinel; the protocol flushes step-finish via onHalt.
 const chatStream = () =>
   sse(chatChunk({ role: "assistant", content: "Hello" }), chatChunk({}, "stop"), {
-    id: "chatcmpl_fixture",
-    choices: [],
-    usage: { prompt_tokens: 3, completion_tokens: 1 },
+    id: "chatcmpl_fixture", choices: [], usage: { prompt_tokens: 3, completion_tokens: 1 },
   })
 
 // Same Responses chunks as `responsesStream`, but the completed/usage frame is
@@ -139,9 +115,7 @@ const streamOf = Effect.fnUntraced(function* (args: InputArgs) {
     auth: { type: "oauth", refresh: "refresh", access: "access", expires: Date.now() + 60_000 },
     llmClient,
     messages: args.messages ?? ([{ role: "user", content: "hello" }] as ModelMessage[]),
-    tools: {} as Record<string, Tool>,
-    headers: {},
-    abort: new AbortController().signal,
+    tools: {} as Record<string, Tool>, headers: {}, abort: new AbortController().signal,
     requestEvidence: args.requestEvidence,
   })
   if (native.type !== "supported") return yield* Effect.die(new Error(native.reason))
@@ -163,8 +137,7 @@ describe("native request correlation", () => {
     const captures: RequestEvidence.CaptureObservation[] = []
     const incoming: { session: string | null; captured: number }[] = []
     using server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
+      hostname: "127.0.0.1", port: 0,
       fetch(request) {
         incoming.push({ session: request.headers.get("x-opencode-session"), captured: captures.length })
         return responsesStream("ok")
@@ -178,14 +151,9 @@ describe("native request correlation", () => {
     const native = LLMNativeRuntime.stream({
       model: baseModel,
       provider: { ...providerInfo, options: { apiKey: "test-key", baseURL: new URL("/v1", server.url).href } },
-      auth: undefined,
-      llmClient: yield* LLMClient.Service,
-      messages: [{ role: "user", content: "hello" }],
-      tools: {},
-      headers: { "x-opencode-session": "ses_native_dispatch" },
-      abort: new AbortController().signal,
-      requestEvidence: evidence,
-      observeRequest: evidence.capture,
+      auth: undefined, llmClient: yield* LLMClient.Service, messages: [{ role: "user", content: "hello" }],
+      tools: {}, headers: { "x-opencode-session": "ses_native_dispatch" }, abort: new AbortController().signal,
+      requestEvidence: evidence, observeRequest: evidence.capture,
     })
     if (native.type !== "supported") return yield* Effect.die(new Error(native.reason))
     yield* native.stream.pipe(Stream.runDrain)
@@ -273,19 +241,13 @@ describe("native request correlation", () => {
     const [a, b] = yield* Effect.all(
       [
         (yield* streamOf({
-          model: baseModel,
-          fetch,
-          requestEvidence: observer(idsA),
-          messages: [{ role: "user", content: "A" }],
+          model: baseModel, fetch, requestEvidence: observer(idsA), messages: [{ role: "user", content: "A" }],
         })).pipe(
           Stream.runCollect,
           Effect.map((events) => Array.from(events)),
         ),
         (yield* streamOf({
-          model: baseModel,
-          fetch,
-          requestEvidence: observer(idsB),
-          messages: [{ role: "user", content: "B" }],
+          model: baseModel, fetch, requestEvidence: observer(idsB), messages: [{ role: "user", content: "B" }],
         })).pipe(
           Stream.runCollect,
           Effect.map((events) => Array.from(events)),
@@ -353,14 +315,8 @@ describe("native request correlation", () => {
     })
 
     const options = {
-      headers: {
-        authorization: "init-auth",
-        "x-request-init": "init-value",
-        "content-type": "text/plain",
-      },
-      redirect: "manual",
-      credentials: "include",
-      cache: "no-store",
+      headers: { authorization: "init-auth", "x-request-init": "init-value", "content-type": "text/plain" },
+      redirect: "manual", credentials: "include", cache: "no-store",
       // Per-request values must win over the ambient options.
       method: "GET",
       body: "init-body-should-not-be-sent",

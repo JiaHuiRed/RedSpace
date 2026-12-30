@@ -26,8 +26,7 @@ const utf8Encoder = new TextEncoder()
 const eventFrame = (type: string, payload: object) =>
   codec.encode({
     headers: {
-      ":message-type": { type: "string", value: "event" },
-      ":event-type": { type: "string", value: type },
+      ":message-type": { type: "string", value: "event" }, ":event-type": { type: "string", value: type },
       ":content-type": { type: "string", value: "application/json" },
     },
     body: utf8Encoder.encode(JSON.stringify(payload)),
@@ -53,15 +52,11 @@ const fixedBytes = (bytes: Uint8Array) =>
   fixedResponse(bytes.slice().buffer, { headers: { "content-type": "application/vnd.amazon.eventstream" } })
 
 const model = AmazonBedrock.configure({
-  baseURL: "https://bedrock-runtime.test",
-  apiKey: "test-bearer",
+  baseURL: "https://bedrock-runtime.test", apiKey: "test-bearer",
 }).model("anthropic.claude-3-5-sonnet-20240620-v1:0")
 
 const baseRequest = LLM.request({
-  id: "req_1",
-  model,
-  system: "You are concise.",
-  prompt: "Say hello.",
+  id: "req_1", model, system: "You are concise.", prompt: "Say hello.",
   // Wire-shape assertions in this file predate the `cache: "auto"` default;
   // pin the policy off so they only exercise the lowering path itself.
   cache: "none",
@@ -73,8 +68,7 @@ describe("Bedrock Converse route", () => {
     const prepared = yield* LLMClient.prepare(baseRequest)
 
     expect(prepared.body).toEqual({
-      modelId: "anthropic.claude-3-5-sonnet-20240620-v1:0",
-      system: [{ text: "You are concise." }],
+      modelId: "anthropic.claude-3-5-sonnet-20240620-v1:0", system: [{ text: "You are concise." }],
       messages: [{ role: "user", content: [{ text: "Say hello." }] }],
       inferenceConfig: { maxTokens: 64, temperature: 0 },
     })
@@ -85,8 +79,7 @@ describe("Bedrock Converse route", () => {
       LLM.updateRequest(baseRequest, {
         tools: [
           {
-            name: "lookup",
-            description: "Lookup data",
+            name: "lookup", description: "Lookup data",
             inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
           },
         ],
@@ -99,11 +92,8 @@ describe("Bedrock Converse route", () => {
         tools: [
           {
             toolSpec: {
-              name: "lookup",
-              description: "Lookup data",
-              inputSchema: {
-                json: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
-              },
+              name: "lookup", description: "Lookup data",
+              inputSchema: { json: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
             },
           },
         ],
@@ -115,8 +105,7 @@ describe("Bedrock Converse route", () => {
   it.effect("lowers assistant tool-call + tool-result message history", function* () {
     const prepared = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_history",
-        model,
+        id: "req_history", model,
         messages: [
           Message.user("What is the weather?"),
           Message.assistant([ToolCallPart.make({ id: "tool_1", name: "lookup", input: { query: "weather" } })]),
@@ -136,13 +125,7 @@ describe("Bedrock Converse route", () => {
         {
           role: "user",
           content: [
-            {
-              toolResult: {
-                toolUseId: "tool_1",
-                content: [{ json: { forecast: "sunny" } }],
-                status: "success",
-              },
-            },
+            { toolResult: { toolUseId: "tool_1", content: [{ json: { forecast: "sunny" } }], status: "success" } },
           ],
         },
       ],
@@ -152,14 +135,12 @@ describe("Bedrock Converse route", () => {
   it.effect("lowers image content in tool-result messages", function* () {
     const prepared = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_tool_image",
-        model,
+        id: "req_tool_image", model,
         messages: [
           Message.user("Capture the screen."),
           Message.assistant([ToolCallPart.make({ id: "tool_1", name: "screenshot", input: {} })]),
           Message.tool({
-            id: "tool_1",
-            name: "screenshot",
+            id: "tool_1", name: "screenshot",
             result: {
               type: "content",
               value: [
@@ -176,10 +157,7 @@ describe("Bedrock Converse route", () => {
     expect(prepared.body).toMatchObject({
       messages: [
         { role: "user", content: [{ text: "Capture the screen." }] },
-        {
-          role: "assistant",
-          content: [{ toolUse: { toolUseId: "tool_1", name: "screenshot", input: {} } }],
-        },
+        { role: "assistant", content: [{ toolUse: { toolUseId: "tool_1", name: "screenshot", input: {} } }] },
         {
           role: "user",
           content: [
@@ -214,11 +192,7 @@ describe("Bedrock Converse route", () => {
     // terminal `finish` event with both.
     expect(finishes).toHaveLength(1)
     expect(finishes[0]).toMatchObject({ type: "finish", reason: "stop" })
-    expect(response.usage).toMatchObject({
-      inputTokens: 5,
-      outputTokens: 2,
-      totalTokens: 7,
-    })
+    expect(response.usage).toMatchObject({ inputTokens: 5, outputTokens: 2, totalTokens: 7 })
   })
 
   it.effect("assembles streamed tool call input", function* () {
@@ -226,10 +200,7 @@ describe("Bedrock Converse route", () => {
       ["messageStart", { role: "assistant" }],
       [
         "contentBlockStart",
-        {
-          contentBlockIndex: 0,
-          start: { toolUse: { toolUseId: "tool_1", name: "lookup" } },
-        },
+        { contentBlockIndex: 0, start: { toolUse: { toolUseId: "tool_1", name: "lookup" } } },
       ],
       ["contentBlockDelta", { contentBlockIndex: 0, delta: { toolUse: { input: '{"query"' } } }],
       ["contentBlockDelta", { contentBlockIndex: 0, delta: { toolUse: { input: ':"weather"}' } } }],
@@ -273,9 +244,7 @@ describe("Bedrock Converse route", () => {
     const response = yield* LLMClient.generate(baseRequest).pipe(Effect.provide(fixedBytes(body)))
 
     expect(response.events.find((event) => event.type === "provider-error")).toEqual({
-      type: "provider-error",
-      message: "Slow down",
-      retryable: true,
+      type: "provider-error", message: "Slow down", retryable: true,
     })
   })
 
@@ -295,8 +264,7 @@ describe("Bedrock Converse route", () => {
     const signed = AmazonBedrock.configure({
       baseURL: "https://bedrock-runtime.test",
       credentials: {
-        region: "us-east-1",
-        accessKeyId: "AKIAIOSFODNN7EXAMPLE",
+        region: "us-east-1", accessKeyId: "AKIAIOSFODNN7EXAMPLE",
         secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
       },
     }).model("anthropic.claude-3-5-sonnet-20240620-v1:0")
@@ -310,9 +278,7 @@ describe("Bedrock Converse route", () => {
     const cache = new CacheHint({ type: "ephemeral" })
     const prepared = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_cache",
-        model,
-        system: [{ type: "text", text: "System prefix.", cache }],
+        id: "req_cache", model, system: [{ type: "text", text: "System prefix.", cache }],
         messages: [
           Message.user([{ type: "text", text: "User prefix.", cache }]),
           Message.assistant([{ type: "text", text: "Assistant prefix.", cache }]),
@@ -325,30 +291,22 @@ describe("Bedrock Converse route", () => {
       // System: text block followed by cachePoint marker.
       system: [{ text: "System prefix." }, { cachePoint: { type: "default" } }],
       messages: [
-        {
-          role: "user",
-          content: [{ text: "User prefix." }, { cachePoint: { type: "default" } }],
-        },
-        {
-          role: "assistant",
-          content: [{ text: "Assistant prefix." }, { cachePoint: { type: "default" } }],
-        },
+        { role: "user", content: [{ text: "User prefix." }, { cachePoint: { type: "default" } }] },
+        { role: "assistant", content: [{ text: "Assistant prefix." }, { cachePoint: { type: "default" } }] },
       ],
     })
   })
 
   it.effect("does not emit cachePoint when no cache hint is set", function* () {
     expect((yield* LLMClient.prepare(baseRequest)).body).toMatchObject({
-      system: [{ text: "You are concise." }],
-      messages: [{ role: "user", content: [{ text: "Say hello." }] }],
+      system: [{ text: "You are concise." }], messages: [{ role: "user", content: [{ text: "Say hello." }] }],
     })
   })
 
   it.effect("lowers image media into Bedrock image blocks", function* () {
     const prepared = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_image",
-        model,
+        id: "req_image", model,
         messages: [
           Message.user([
             { type: "text", text: "What is in this image?" },
@@ -382,28 +340,21 @@ describe("Bedrock Converse route", () => {
   it.effect("base64-encodes Uint8Array image bytes", function* () {
     const prepared = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_image_bytes",
-        model,
+        id: "req_image_bytes", model,
         messages: [Message.user([{ type: "media", mediaType: "image/png", data: new Uint8Array([1, 2, 3, 4, 5]) }])],
       }),
     )
 
     // Buffer.from([1,2,3,4,5]).toString("base64") === "AQIDBAU="
     expect(prepared.body).toMatchObject({
-      messages: [
-        {
-          role: "user",
-          content: [{ image: { format: "png", source: { bytes: "AQIDBAU=" } } }],
-        },
-      ],
+      messages: [{ role: "user", content: [{ image: { format: "png", source: { bytes: "AQIDBAU=" } } }] }],
     })
   })
 
   it.effect("lowers document media into Bedrock document blocks with format and name", function* () {
     const prepared = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_doc",
-        model,
+        id: "req_doc", model,
         messages: [
           Message.user([
             { type: "media", mediaType: "application/pdf", data: "PDFDATA", filename: "report.pdf" },
@@ -431,8 +382,7 @@ describe("Bedrock Converse route", () => {
   it.effect("rejects unsupported image media types", function* () {
     const error = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_bad_image",
-        model,
+        id: "req_bad_image", model,
         messages: [Message.user([{ type: "media", mediaType: "image/svg+xml", data: "x" }])],
       }),
     ).pipe(Effect.flip)
@@ -443,8 +393,7 @@ describe("Bedrock Converse route", () => {
   it.effect("rejects unsupported document media types", function* () {
     const error = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_bad_doc",
-        model,
+        id: "req_bad_doc", model,
         messages: [Message.user([{ type: "media", mediaType: "application/x-tar", data: "x", filename: "a.tar" }])],
       }),
     ).pipe(Effect.flip)
@@ -455,11 +404,7 @@ describe("Bedrock Converse route", () => {
   it.effect("maps ttlSeconds >= 3600 to cachePoint ttl: '1h'", function* () {
     const cache = new CacheHint({ type: "ephemeral", ttlSeconds: 3600 })
     const prepared = yield* LLMClient.prepare(
-      LLM.request({
-        model,
-        system: [{ type: "text", text: "system", cache }],
-        prompt: "hi",
-      }),
+      LLM.request({ model, system: [{ type: "text", text: "system", cache }], prompt: "hi" }),
     )
 
     expect(prepared.body).toMatchObject({
@@ -483,16 +428,11 @@ describe("Bedrock Converse route", () => {
     )
 
     expect(prepared.body).toMatchObject({
-      toolConfig: {
-        tools: [{ toolSpec: { name: "lookup" } }, { cachePoint: { type: "default" } }],
-      },
+      toolConfig: { tools: [{ toolSpec: { name: "lookup" } }, { cachePoint: { type: "default" } }] },
       messages: [
         { role: "user", content: [{ text: "What's the weather?" }] },
         { role: "assistant", content: [{ toolUse: { toolUseId: "call_1" } }] },
-        {
-          role: "user",
-          content: [{ toolResult: { toolUseId: "call_1" } }, { cachePoint: { type: "default" } }],
-        },
+        { role: "user", content: [{ toolResult: { toolUseId: "call_1" } }, { cachePoint: { type: "default" } }] },
       ],
     })
   })
@@ -536,17 +476,14 @@ const recordedModel = () =>
     // profile (`us.` prefix). Nova does not require an Anthropic use-case form
     // and is on-demand-throughput accessible by default for most accounts.
     credentials: {
-      region: RECORDING_REGION,
-      accessKeyId: process.env.AWS_ACCESS_KEY_ID ?? "fixture",
+      region: RECORDING_REGION, accessKeyId: process.env.AWS_ACCESS_KEY_ID ?? "fixture",
       secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY ?? "fixture",
       sessionToken: process.env.AWS_SESSION_TOKEN,
     },
   }).model(process.env.BEDROCK_MODEL_ID ?? "us.amazon.nova-micro-v1:0")
 
 const recorded = recordedTests({
-  prefix: "bedrock-converse",
-  provider: "amazon-bedrock",
-  protocol: "bedrock-converse",
+  prefix: "bedrock-converse", provider: "amazon-bedrock", protocol: "bedrock-converse",
   requires: ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],
 })
 
@@ -555,12 +492,8 @@ describe("Bedrock Converse recorded", () => {
     Effect.gen(function* () {
       const response = yield* (yield* LLMClient.Service).generate(
         LLM.request({
-          id: "recorded_bedrock_text",
-          model: recordedModel(),
-          system: "Reply with the single word 'Hello'.",
-          prompt: "Say hello.",
-          cache: "none",
-          generation: { maxTokens: 16, temperature: 0 },
+          id: "recorded_bedrock_text", model: recordedModel(), system: "Reply with the single word 'Hello'.",
+          prompt: "Say hello.", cache: "none", generation: { maxTokens: 16, temperature: 0 },
         }),
       )
 
@@ -575,13 +508,9 @@ describe("Bedrock Converse recorded", () => {
     Effect.gen(function* () {
       const response = yield* (yield* LLMClient.Service).generate(
         LLM.request({
-          id: "recorded_bedrock_tool_call",
-          model: recordedModel(),
-          system: "Call tools exactly as requested.",
-          prompt: "Call get_weather with city exactly Paris.",
-          tools: [weatherTool],
-          toolChoice: ToolChoice.make(weatherTool),
-          cache: "none",
+          id: "recorded_bedrock_tool_call", model: recordedModel(), system: "Call tools exactly as requested.",
+          prompt: "Call get_weather with city exactly Paris.", tools: [weatherTool],
+          toolChoice: ToolChoice.make(weatherTool), cache: "none",
           generation: { maxTokens: 80, temperature: 0 },
         }),
       )
@@ -596,12 +525,7 @@ describe("Bedrock Converse recorded", () => {
   recorded.effect.with("drives a tool loop", { tags: ["tool", "tool-loop", "golden"] }, () =>
     Effect.gen(function* () {
       expectWeatherToolLoop(
-        yield* runWeatherToolLoop(
-          weatherToolLoopRequest({
-            id: "recorded_bedrock_tool_loop",
-            model: recordedModel(),
-          }),
-        ),
+        yield* runWeatherToolLoop(weatherToolLoopRequest({ id: "recorded_bedrock_tool_loop", model: recordedModel() })),
       )
     }),
   )

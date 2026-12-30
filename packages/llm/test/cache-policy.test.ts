@@ -31,11 +31,7 @@ const geminiModel = Gemini.route
 describe("applyCachePolicy", () => {
   it.effect("undefined cache resolves to 'auto' (the recommended default)", function* () {
     const prepared = yield* LLMClient.prepare(
-      LLM.request({
-        model: anthropicModel,
-        system: "You are concise.",
-        prompt: "hi",
-      }),
+      LLM.request({ model: anthropicModel, system: "You are concise.", prompt: "hi" }),
     )
 
     // No explicit cache field → auto policy fires → last system part + latest
@@ -49,8 +45,7 @@ describe("applyCachePolicy", () => {
   it.effect("'auto' marks the last tool, last system part, and latest user message on Anthropic", function* () {
     const prepared = yield* LLMClient.prepare(
       LLM.request({
-        model: anthropicModel,
-        system: "Sys A",
+        model: anthropicModel, system: "Sys A",
         tools: [{ name: "t1", description: "t1", inputSchema: { type: "object", properties: {} } }],
         messages: [
           Message.user("first user"),
@@ -77,12 +72,7 @@ describe("applyCachePolicy", () => {
 
   it.effect("'auto' is a no-op on OpenAI (implicit caching protocol)", function* () {
     const prepared = yield* LLMClient.prepare(
-      LLM.request({
-        model: openaiModel,
-        system: "Sys",
-        prompt: "hi",
-        cache: "auto",
-      }),
+      LLM.request({ model: openaiModel, system: "Sys", prompt: "hi", cache: "auto" }),
     )
 
     const body = prepared.body as { messages: Array<{ content: unknown }> }
@@ -94,12 +84,7 @@ describe("applyCachePolicy", () => {
 
   it.effect("'auto' is a no-op on Gemini (out-of-band caching protocol)", function* () {
     const prepared = yield* LLMClient.prepare(
-      LLM.request({
-        model: geminiModel,
-        system: "Sys",
-        prompt: "hi",
-        cache: "auto",
-      }),
+      LLM.request({ model: geminiModel, system: "Sys", prompt: "hi", cache: "auto" }),
     )
 
     const flat = JSON.stringify(prepared.body)
@@ -110,8 +95,7 @@ describe("applyCachePolicy", () => {
   it.effect("'auto' on Bedrock emits cachePoint markers in the right places", function* () {
     const prepared = yield* LLMClient.prepare(
       LLM.request({
-        model: bedrockModel,
-        system: "Sys",
+        model: bedrockModel, system: "Sys",
         tools: [{ name: "t1", description: "t1", inputSchema: { type: "object", properties: {} } }],
         messages: [Message.user("first user"), Message.assistant("reply"), Message.user("latest user")],
         cache: "auto",
@@ -119,9 +103,7 @@ describe("applyCachePolicy", () => {
     )
 
     expect(prepared.body).toMatchObject({
-      toolConfig: {
-        tools: [{ toolSpec: { name: "t1" } }, { cachePoint: { type: "default" } }],
-      },
+      toolConfig: { tools: [{ toolSpec: { name: "t1" } }, { cachePoint: { type: "default" } }] },
       system: [{ text: "Sys" }, { cachePoint: { type: "default" } }],
       messages: [
         { role: "user", content: [{ text: "first user" }] },
@@ -134,11 +116,9 @@ describe("applyCachePolicy", () => {
   it.effect("'none' disables auto placement even when manual hints exist", function* () {
     const prepared = yield* LLMClient.prepare(
       LLM.request({
-        model: anthropicModel,
-        system: "Sys",
+        model: anthropicModel, system: "Sys",
         tools: [{ name: "t1", description: "t1", inputSchema: { type: "object", properties: {} } }],
-        prompt: "hi",
-        cache: "none",
+        prompt: "hi", cache: "none",
       }),
     )
 
@@ -151,11 +131,9 @@ describe("applyCachePolicy", () => {
   it.effect("granular object form: tools-only marks just tools", function* () {
     const prepared = yield* LLMClient.prepare(
       LLM.request({
-        model: anthropicModel,
-        system: "Sys",
+        model: anthropicModel, system: "Sys",
         tools: [{ name: "t1", description: "t1", inputSchema: { type: "object", properties: {} } }],
-        prompt: "hi",
-        cache: { tools: true },
+        prompt: "hi", cache: { tools: true },
       }),
     )
 
@@ -173,8 +151,7 @@ describe("applyCachePolicy", () => {
           { type: "text", text: "first system", cache: new CacheHint({ type: "ephemeral", ttlSeconds: 3600 }) },
           { type: "text", text: "last system" },
         ],
-        prompt: "hi",
-        cache: "auto",
+        prompt: "hi", cache: "auto",
       }),
     )
 
@@ -185,12 +162,7 @@ describe("applyCachePolicy", () => {
 
   it.effect("ttlSeconds in the policy flows through to wire markers", function* () {
     const prepared = yield* LLMClient.prepare(
-      LLM.request({
-        model: anthropicModel,
-        system: "Sys",
-        prompt: "hi",
-        cache: { system: true, ttlSeconds: 3600 },
-      }),
+      LLM.request({ model: anthropicModel, system: "Sys", prompt: "hi", cache: { system: true, ttlSeconds: 3600 } }),
     )
 
     expect(prepared.body).toMatchObject({
@@ -230,11 +202,7 @@ describe("applyCachePolicy", () => {
   })
 
   test("returns the same request reference when policy is a no-op (pure function)", () => {
-    const request = LLM.request({
-      model: anthropicModel,
-      prompt: "hi",
-      cache: "none",
-    })
+    const request = LLM.request({ model: anthropicModel, prompt: "hi", cache: "none" })
     expect(applyCachePolicy(request)).toBe(request)
   })
 })

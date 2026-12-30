@@ -18,10 +18,7 @@ const model = OpenAIResponses.route
   .model({ id: "gpt-4.1-mini" })
 
 const request = LLM.request({
-  id: "req_1",
-  model,
-  system: "You are concise.",
-  prompt: "Say hello.",
+  id: "req_1", model, system: "You are concise.", prompt: "Say hello.",
   generation: { maxTokens: 20, temperature: 0 },
 })
 
@@ -45,8 +42,7 @@ describe("OpenAI Responses route", () => {
     const prepared = yield* LLMClient.prepare<OpenAIResponses.OpenAIResponsesBody>(
       LLM.updateRequest(request, {
         tools: [{
-          name: "task_status",
-          description: "Inspect a task",
+          name: "task_status", description: "Inspect a task",
           inputSchema: {
             type: "object",
             properties: { task_id: { type: "string" }, message: { type: "string" } },
@@ -56,10 +52,7 @@ describe("OpenAI Responses route", () => {
       }),
     )
     expect(prepared.body.tools).toEqual([{
-      type: "function",
-      name: "task_status",
-      description: "Inspect a task",
-      strict: false,
+      type: "function", name: "task_status", description: "Inspect a task", strict: false,
       parameters: {
         type: "object",
         properties: { task_id: { type: "string" }, message: { type: "string" } },
@@ -77,9 +70,7 @@ describe("OpenAI Responses route", () => {
         { role: "system", content: "You are concise." },
         { role: "user", content: [{ type: "input_text", text: "Say hello." }] },
       ],
-      stream: true,
-      max_output_tokens: 20,
-      temperature: 0,
+      stream: true, max_output_tokens: 20, temperature: 0,
     })
   })
 
@@ -105,9 +96,7 @@ describe("OpenAI Responses route", () => {
     const deps = Layer.mergeAll(
       Layer.succeed(
         RequestExecutor.Service,
-        RequestExecutor.Service.of({
-          execute: () => Effect.die("unexpected HTTP request"),
-        }),
+        RequestExecutor.Service.of({ execute: () => Effect.die("unexpected HTTP request") }),
       ),
       Layer.succeed(
         WebSocketExecutor.Service,
@@ -144,8 +133,7 @@ describe("OpenAI Responses route", () => {
     expect(closed).toBe(true)
     expect(sent).toHaveLength(1)
     expect(JSON.parse(sent[0])).toEqual({
-      type: "response.create",
-      model: "gpt-4.1-mini",
+      type: "response.create", model: "gpt-4.1-mini",
       input: [{ role: "user", content: [{ type: "input_text", text: "Say hello." }] }],
       store: false,
     })
@@ -185,8 +173,7 @@ describe("OpenAI Responses route", () => {
     yield* LLMClient.generate(
       LLM.updateRequest(request, {
         model: Azure.configure({
-          baseURL: "https://opencode-test.openai.azure.com/openai/v1/",
-          apiKey: "azure-key",
+          baseURL: "https://opencode-test.openai.azure.com/openai/v1/", apiKey: "azure-key",
           headers: { authorization: "Bearer stale" },
         }).responses("gpt-4.1-mini"),
       }),
@@ -232,8 +219,7 @@ describe("OpenAI Responses route", () => {
     LLMClient.generate(
       LLM.updateRequest(request, {
         model: OpenAI.configure({
-          baseURL: "https://api.openai.test/v1/",
-          auth: Auth.bearer("oauth-token"),
+          baseURL: "https://api.openai.test/v1/", auth: Auth.bearer("oauth-token"),
         }).responses("gpt-4.1-mini"),
       }),
     ).pipe(
@@ -254,8 +240,7 @@ describe("OpenAI Responses route", () => {
   it.effect("prepares function call and function output input items", function* () {
     const prepared = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_tool_result",
-        model,
+        id: "req_tool_result", model,
         messages: [
           Message.user("What is the weather?"),
           Message.assistant([ToolCallPart.make({ id: "call_1", name: "lookup", input: { query: "weather" } })]),
@@ -280,15 +265,12 @@ describe("OpenAI Responses route", () => {
   it.effect("lowers image tool-result content as structured input_image items", function* () {
     const prepared = yield* LLMClient.prepare<OpenAIResponses.OpenAIResponsesBody>(
       LLM.request({
-        id: "req_tool_result_image",
-        model,
+        id: "req_tool_result_image", model,
         messages: [
           Message.user("Show me the screenshot."),
           Message.assistant([ToolCallPart.make({ id: "call_1", name: "read", input: { filePath: "shot.png" } })]),
           Message.tool({
-            id: "call_1",
-            name: "read",
-            resultType: "content",
+            id: "call_1", name: "read", resultType: "content",
             result: [
               { type: "text", text: "Image read successfully" },
               { type: "media", mediaType: "image/png", data: "AAECAw==" },
@@ -307,14 +289,11 @@ describe("OpenAI Responses route", () => {
   it.effect("lowers single-image tool-result content as structured input_image array", function* () {
     const prepared = yield* LLMClient.prepare<OpenAIResponses.OpenAIResponsesBody>(
       LLM.request({
-        id: "req_tool_result_image_only",
-        model,
+        id: "req_tool_result_image_only", model,
         messages: [
           Message.assistant([ToolCallPart.make({ id: "call_1", name: "screenshot", input: {} })]),
           Message.tool({
-            id: "call_1",
-            name: "screenshot",
-            resultType: "content",
+            id: "call_1", name: "screenshot", resultType: "content",
             result: [{ type: "media", mediaType: "image/png", data: "AAECAw==" }],
           }),
         ],
@@ -329,14 +308,11 @@ describe("OpenAI Responses route", () => {
   it.effect("rejects non-image media in tool-result content with a clear error", function* () {
     const error = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_tool_result_unsupported_media",
-        model,
+        id: "req_tool_result_unsupported_media", model,
         messages: [
           Message.assistant([ToolCallPart.make({ id: "call_1", name: "fetch", input: {} })]),
           Message.tool({
-            id: "call_1",
-            name: "fetch",
-            resultType: "content",
+            id: "call_1", name: "fetch", resultType: "content",
             result: [{ type: "media", mediaType: "audio/mpeg", data: "AAECAw==" }],
           }),
         ],
@@ -349,11 +325,7 @@ describe("OpenAI Responses route", () => {
 
   it.effect("prepares the composed native continuation request", function* () {
     const prepared = yield* LLMClient.prepare<OpenAIResponses.OpenAIResponsesBody>(
-      continuationRequest({
-        id: "req_native_continuation_openai",
-        model,
-        features: nativeOpenAIResponsesContinuation,
-      }),
+      continuationRequest({ id: "req_native_continuation_openai", model, features: nativeOpenAIResponsesContinuation }),
     )
 
     expect(prepared.body).toMatchObject({
@@ -367,9 +339,7 @@ describe("OpenAI Responses route", () => {
           ],
         },
         {
-          type: "reasoning",
-          id: "rs_continuation_1",
-          encrypted_content: "encrypted-continuation-state",
+          type: "reasoning", id: "rs_continuation_1", encrypted_content: "encrypted-continuation-state",
           summary: [{ type: "summary_text", text: "I inspected the previous turn." }],
         },
         { role: "assistant", content: [{ type: "output_text", text: "It shows a small test image." }] },
@@ -382,8 +352,7 @@ describe("OpenAI Responses route", () => {
           content: [{ type: "input_text", text: "Continue from this conversation in one short sentence." }],
         },
       ],
-      include: ["reasoning.encrypted_content"],
-      store: false,
+      include: ["reasoning.encrypted_content"], store: false,
     })
     expect(prepared.body.tools).toEqual([expect.objectContaining({ type: "function", name: "get_weather" })])
   })
@@ -395,9 +364,7 @@ describe("OpenAI Responses route", () => {
         prompt: "think",
         providerOptions: {
           openai: {
-            promptCacheKey: "session_123",
-            reasoningEffort: "high",
-            reasoningSummary: "auto",
+            promptCacheKey: "session_123", reasoningEffort: "high", reasoningSummary: "auto",
             include: ["reasoning.encrypted_content"],
           },
         },
@@ -414,8 +381,7 @@ describe("OpenAI Responses route", () => {
   it.effect("accepts the full ResponseIncludable union", function* () {
     const prepared = yield* LLMClient.prepare<OpenAIResponses.OpenAIResponsesBody>(
       LLM.request({
-        model,
-        prompt: "hi",
+        model, prompt: "hi",
         providerOptions: {
           openai: {
             include: ["reasoning.encrypted_content", "code_interpreter_call.outputs", "web_search_call.results"],
@@ -434,8 +400,7 @@ describe("OpenAI Responses route", () => {
   it.effect("filters unknown includable values out of the include array", function* () {
     const prepared = yield* LLMClient.prepare<OpenAIResponses.OpenAIResponsesBody>(
       LLM.request({
-        model,
-        prompt: "hi",
+        model, prompt: "hi",
         // The user passed one invalid entry alongside a valid one. Keep the
         // valid one so the request still succeeds rather than failing on a
         // typo from upstream config.
@@ -491,8 +456,7 @@ describe("OpenAI Responses route", () => {
     const prepared = yield* LLMClient.prepare<OpenAIResponses.OpenAIResponsesBody>(
       LLM.request({
         model: OpenAI.configure({ baseURL: "https://api.openai.test/v1/", apiKey: "test" }).responses("gpt-5.2"),
-        prompt: "hi",
-        providerOptions: { openai: { include: [] } },
+        prompt: "hi", providerOptions: { openai: { include: [] } },
       }),
     )
 
@@ -503,8 +467,7 @@ describe("OpenAI Responses route", () => {
     const prepared = yield* LLMClient.prepare<OpenAIResponses.OpenAIResponsesBody>(
       LLM.request({
         model: OpenAI.configure({ baseURL: "https://api.openai.test/v1/", apiKey: "test" }).responses("gpt-5.2"),
-        prompt: "hi",
-        providerOptions: { openai: { includeEncryptedReasoning: false } },
+        prompt: "hi", providerOptions: { openai: { includeEncryptedReasoning: false } },
       }),
     )
 
@@ -524,8 +487,7 @@ describe("OpenAI Responses route", () => {
   it.effect("lets an explicit include array win over includeEncryptedReasoning", function* () {
     const prepared = yield* LLMClient.prepare<OpenAIResponses.OpenAIResponsesBody>(
       LLM.request({
-        model,
-        prompt: "hi",
+        model, prompt: "hi",
         providerOptions: { openai: { include: ["web_search_call.results"], includeEncryptedReasoning: true } },
       }),
     )
@@ -568,12 +530,10 @@ describe("OpenAI Responses route", () => {
     const prepared = yield* LLMClient.prepare<OpenAIResponses.OpenAIResponsesBody>(
       LLM.request({
         model: OpenAI.configure({
-          baseURL: "https://api.openai.test/v1/",
-          apiKey: "test",
+          baseURL: "https://api.openai.test/v1/", apiKey: "test",
           providerOptions: { openai: { promptCacheKey: "model_cache" } },
         }).model("gpt-4.1-mini"),
-        prompt: "no cache",
-        providerOptions: { openai: { promptCacheKey: "request_cache" } },
+        prompt: "no cache", providerOptions: { openai: { promptCacheKey: "request_cache" } },
       }),
     )
 
@@ -587,13 +547,9 @@ describe("OpenAI Responses route", () => {
       {
         type: "response.completed",
         response: {
-          id: "resp_1",
-          service_tier: "default",
+          id: "resp_1", service_tier: "default",
           usage: {
-            input_tokens: 5,
-            output_tokens: 2,
-            total_tokens: 7,
-            input_tokens_details: { cached_tokens: 1 },
+            input_tokens: 5, output_tokens: 2, total_tokens: 7, input_tokens_details: { cached_tokens: 1 },
             output_tokens_details: { reasoning_tokens: 0 },
           },
         },
@@ -601,18 +557,11 @@ describe("OpenAI Responses route", () => {
     )
     const response = yield* LLMClient.generate(request).pipe(Effect.provide(fixedResponse(body)))
     const usage = new Usage({
-      inputTokens: 5,
-      outputTokens: 2,
-      nonCachedInputTokens: 4,
-      cacheReadInputTokens: 1,
-      reasoningTokens: 0,
-      totalTokens: 7,
+      inputTokens: 5, outputTokens: 2, nonCachedInputTokens: 4, cacheReadInputTokens: 1,
+      reasoningTokens: 0, totalTokens: 7,
       providerMetadata: {
         openai: {
-          input_tokens: 5,
-          output_tokens: 2,
-          total_tokens: 7,
-          input_tokens_details: { cached_tokens: 1 },
+          input_tokens: 5, output_tokens: 2, total_tokens: 7, input_tokens_details: { cached_tokens: 1 },
           output_tokens_details: { reasoning_tokens: 0 },
         },
       },
@@ -626,15 +575,12 @@ describe("OpenAI Responses route", () => {
       { type: "text-delta", id: "msg_1", text: "!" },
       { type: "text-end", id: "msg_1" },
       {
-        type: "step-finish",
-        index: 0,
-        reason: "stop",
+        type: "step-finish", index: 0, reason: "stop",
         providerMetadata: { openai: { responseId: "resp_1", serviceTier: "default" } },
         usage,
       },
       {
-        type: "finish",
-        reason: "stop",
+        type: "finish", reason: "stop",
         providerMetadata: { openai: { responseId: "resp_1", serviceTier: "default" } },
         usage,
       },
@@ -649,9 +595,7 @@ describe("OpenAI Responses route", () => {
       response: {
         id: "resp_attr",
         usage: {
-          input_tokens: 4_446,
-          output_tokens: 5,
-          total_tokens: 4_451,
+          input_tokens: 4_446, output_tokens: 5, total_tokens: 4_451,
           input_tokens_details: { cached_tokens: 2_944, cache_write_tokens: 0 },
           attribution: {
             request_fields: {
@@ -666,9 +610,7 @@ describe("OpenAI Responses route", () => {
     expect(response.usage?.providerMetadata?.openai).toMatchObject({
       input_tokens_details: { cache_write_tokens: 0 },
       attribution: {
-        request_fields: {
-          instructions: { input_tokens: 1_222, cached_tokens: 0, cache_write_tokens: 0 },
-        },
+        request_fields: { instructions: { input_tokens: 1_222, cached_tokens: 0, cache_write_tokens: 0 } },
       },
     })
   })
@@ -679,9 +621,7 @@ describe("OpenAI Responses route", () => {
       response: {
         id: "resp_write",
         usage: {
-          input_tokens: 100,
-          output_tokens: 5,
-          total_tokens: 105,
+          input_tokens: 100, output_tokens: 5, total_tokens: 105,
           input_tokens_details: { cached_tokens: 40, cache_write_tokens: 50 },
         },
       },
@@ -727,9 +667,7 @@ describe("OpenAI Responses route", () => {
             {
               type: "response.output_item.done",
               item: {
-                type: "reasoning",
-                id: "rs_1",
-                encrypted_content: "encrypted-state",
+                type: "reasoning", id: "rs_1", encrypted_content: "encrypted-state",
                 summary: [{ type: "summary_text", text: "thinking" }],
               },
             },
@@ -741,8 +679,7 @@ describe("OpenAI Responses route", () => {
 
     expect(response.events).toContainEqual(
       expect.objectContaining({
-        type: "reasoning-end",
-        id: "rs_1",
+        type: "reasoning-end", id: "rs_1",
         providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: "encrypted-state" } },
       }),
     )
@@ -755,10 +692,7 @@ describe("OpenAI Responses route", () => {
       Effect.provide(
         fixedResponse(
           sseEvents(
-            {
-              type: "response.output_item.added",
-              item: { type: "reasoning", id: "rs_1", encrypted_content: null },
-            },
+            { type: "response.output_item.added", item: { type: "reasoning", id: "rs_1", encrypted_content: null } },
             { type: "response.reasoning_summary_part.added", item_id: "rs_1", summary_index: 0 },
             { type: "response.reasoning_summary_text.delta", item_id: "rs_1", summary_index: 0, delta: "First" },
             { type: "response.reasoning_summary_part.done", item_id: "rs_1", summary_index: 0 },
@@ -779,21 +713,18 @@ describe("OpenAI Responses route", () => {
     expect(response.events).toMatchObject([
       { type: "step-start", index: 0 },
       {
-        type: "reasoning-start",
-        id: "rs_1:0",
+        type: "reasoning-start", id: "rs_1:0",
         providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: null } },
       },
       { type: "reasoning-delta", id: "rs_1:0", text: "First" },
       { type: "reasoning-end", id: "rs_1:0", providerMetadata: { openai: { itemId: "rs_1" } } },
       {
-        type: "reasoning-start",
-        id: "rs_1:1",
+        type: "reasoning-start", id: "rs_1:1",
         providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: null } },
       },
       { type: "reasoning-delta", id: "rs_1:1", text: "Second" },
       {
-        type: "reasoning-end",
-        id: "rs_1:1",
+        type: "reasoning-end", id: "rs_1:1",
         providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: "encrypted-state" } },
       },
       { type: "step-finish", index: 0, reason: "stop" },
@@ -806,20 +737,14 @@ describe("OpenAI Responses route", () => {
       Effect.provide(
         fixedResponse(
           sseEvents(
-            {
-              type: "response.output_item.added",
-              item: { type: "reasoning", id: "rs_1", encrypted_content: null },
-            },
+            { type: "response.output_item.added", item: { type: "reasoning", id: "rs_1", encrypted_content: null } },
             { type: "response.reasoning_summary_part.added", item_id: "rs_1", summary_index: 0 },
             { type: "response.reasoning_summary_text.delta", item_id: "rs_1", summary_index: 0, delta: "First" },
             { type: "response.reasoning_summary_part.done", item_id: "rs_1", summary_index: 0 },
             { type: "response.reasoning_summary_part.added", item_id: "rs_1", summary_index: 1 },
             { type: "response.reasoning_summary_text.delta", item_id: "rs_1", summary_index: 1, delta: "Second" },
             { type: "response.reasoning_summary_part.done", item_id: "rs_1", summary_index: 1 },
-            {
-              type: "response.output_item.done",
-              item: { type: "reasoning", id: "rs_1", encrypted_content: null },
-            },
+            { type: "response.output_item.done", item: { type: "reasoning", id: "rs_1", encrypted_content: null } },
             { type: "response.completed", response: { id: "resp_1" } },
           ),
         ),
@@ -835,20 +760,13 @@ describe("OpenAI Responses route", () => {
   it.effect("continues a stateless reasoning conversation", function* () {
     const response = yield* LLMClient.generate(
       LLM.request({
-        id: "req_reasoning_continue",
-        model,
+        id: "req_reasoning_continue", model,
         messages: [
           Message.user("What changed?"),
           Message.assistant([
             {
-              type: "reasoning",
-              text: "Checked the previous diff.",
-              providerMetadata: {
-                openai: {
-                  itemId: "rs_1",
-                  reasoningEncryptedContent: "encrypted-state",
-                },
-              },
+              type: "reasoning", text: "Checked the previous diff.",
+              providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: "encrypted-state" } },
             },
             { type: "text", text: "The parser changed." },
           ]),
@@ -865,9 +783,7 @@ describe("OpenAI Responses route", () => {
               input: [
                 { role: "user", content: [{ type: "input_text", text: "What changed?" }] },
                 {
-                  type: "reasoning",
-                  id: "rs_1",
-                  encrypted_content: "encrypted-state",
+                  type: "reasoning", id: "rs_1", encrypted_content: "encrypted-state",
                   summary: [{ type: "summary_text", text: "Checked the previous diff." }],
                 },
                 { role: "assistant", content: [{ type: "output_text", text: "The parser changed." }] },
@@ -892,20 +808,13 @@ describe("OpenAI Responses route", () => {
   it.effect("preserves assistant content order around reasoning items", function* () {
     const prepared = yield* LLMClient.prepare<OpenAIResponses.OpenAIResponsesBody>(
       LLM.request({
-        id: "req_reasoning_order",
-        model,
+        id: "req_reasoning_order", model,
         messages: [
           Message.assistant([
             { type: "text", text: "Before." },
             {
-              type: "reasoning",
-              text: "Checked order.",
-              providerMetadata: {
-                openai: {
-                  itemId: "rs_1",
-                  reasoningEncryptedContent: "encrypted-state",
-                },
-              },
+              type: "reasoning", text: "Checked order.",
+              providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: "encrypted-state" } },
             },
             { type: "text", text: "After." },
           ]),
@@ -917,9 +826,7 @@ describe("OpenAI Responses route", () => {
     expect(prepared.body.input).toEqual([
       { role: "assistant", content: [{ type: "output_text", text: "Before." }] },
       {
-        type: "reasoning",
-        id: "rs_1",
-        encrypted_content: "encrypted-state",
+        type: "reasoning", id: "rs_1", encrypted_content: "encrypted-state",
         summary: [{ type: "summary_text", text: "Checked order." }],
       },
       { role: "assistant", content: [{ type: "output_text", text: "After." }] },
@@ -932,11 +839,7 @@ describe("OpenAI Responses route", () => {
         model,
         messages: [
           Message.assistant([
-            {
-              type: "reasoning",
-              text: "Checked the previous diff.",
-              providerMetadata: { openai: { itemId: "rs_1" } },
-            },
+            { type: "reasoning", text: "Checked the previous diff.", providerMetadata: { openai: { itemId: "rs_1" } } },
           ]),
         ],
         providerOptions: { openai: { store: true } },
@@ -949,18 +852,12 @@ describe("OpenAI Responses route", () => {
   it.effect("joins streamed summary blocks into one continuation reasoning item", function* () {
     const prepared = yield* LLMClient.prepare<OpenAIResponses.OpenAIResponsesBody>(
       LLM.request({
-        id: "req_multi_summary_continuation",
-        model,
+        id: "req_multi_summary_continuation", model,
         messages: [
           Message.assistant([
+            { type: "reasoning", text: "First", providerMetadata: { openai: { itemId: "rs_1" } } },
             {
-              type: "reasoning",
-              text: "First",
-              providerMetadata: { openai: { itemId: "rs_1" } },
-            },
-            {
-              type: "reasoning",
-              text: "Second",
+              type: "reasoning", text: "Second",
               providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: "encrypted-state" } },
             },
           ]),
@@ -971,9 +868,7 @@ describe("OpenAI Responses route", () => {
 
     expect(prepared.body.input).toEqual([
       {
-        type: "reasoning",
-        id: "rs_1",
-        encrypted_content: "encrypted-state",
+        type: "reasoning", id: "rs_1", encrypted_content: "encrypted-state",
         summary: [
           { type: "summary_text", text: "First" },
           { type: "summary_text", text: "Second" },
@@ -985,20 +880,13 @@ describe("OpenAI Responses route", () => {
   it.effect("skips non-persisted reasoning ids without encrypted state", function* () {
     const prepared = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_reasoning_without_encrypted_state",
-        model,
+        id: "req_reasoning_without_encrypted_state", model,
         messages: [
           Message.user("What changed?"),
           Message.assistant([
             {
-              type: "reasoning",
-              text: "Checked the previous diff.",
-              providerMetadata: {
-                openai: {
-                  itemId: "rs_1",
-                  reasoningEncryptedContent: null,
-                },
-              },
+              type: "reasoning", text: "Checked the previous diff.",
+              providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: null } },
             },
             { type: "text", text: "The parser changed." },
           ]),
@@ -1026,12 +914,9 @@ const incompleteBody = (reason: string | null, extra: ReadonlyArray<unknown> = [
     {
       type: "response.incomplete",
       response: {
-        id: "resp_inc",
-        incomplete_details: reason === null ? null : { reason },
+        id: "resp_inc", incomplete_details: reason === null ? null : { reason },
         usage: {
-          input_tokens: 12,
-          input_tokens_details: { cached_tokens: 4 },
-          output_tokens: 7,
+          input_tokens: 12, input_tokens_details: { cached_tokens: 4 }, output_tokens: 7,
           output_tokens_details: { reasoning_tokens: 2 },
         },
       },
@@ -1053,9 +938,7 @@ it.effect("surfaces terminal incomplete after the real usage", function* () {
 })
 
 it.effect("keeps interrupted incomplete continuable", function* () {
-  const response = yield* LLMClient.generate(request).pipe(
-    Effect.provide(fixedResponse(incompleteBody("interrupted"))),
-  )
+  const response = yield* LLMClient.generate(request).pipe(Effect.provide(fixedResponse(incompleteBody("interrupted"))))
   expect(response.events.at(-1)).toMatchObject({ type: "finish", reason: "unknown" })
   expect(response.events.some((event) => event.type === "provider-error")).toBe(false)
 })
@@ -1065,8 +948,7 @@ it.effect("bounds unknown incomplete reasons in the terminal error", function* (
     Effect.provide(fixedResponse(incompleteBody("some new reason!"))),
   )
   expect(response.events.at(-1)).toMatchObject({
-    type: "provider-error",
-    message: "OpenAI Responses response incomplete: unspecified",
+    type: "provider-error", message: "OpenAI Responses response incomplete: unspecified",
   })
 })
 
@@ -1083,10 +965,7 @@ it.effect("keeps a completed tool-call turn on the tool loop", function* () {
           {
             type: "response.output_item.done",
             item: {
-              type: "function_call",
-              id: "item_1",
-              call_id: "call_1",
-              name: "lookup",
+              type: "function_call", id: "item_1", call_id: "call_1", name: "lookup",
               arguments: '{"query":"weather"}',
             },
           },
@@ -1112,10 +991,7 @@ item: { type: "function_call", id: "item_1", call_id: "call_1", name: "lookup", 
     {
       type: "response.output_item.done",
       item: {
-        type: "function_call",
-        id: "item_1",
-        call_id: "call_1",
-        name: "lookup",
+        type: "function_call", id: "item_1", call_id: "call_1", name: "lookup",
         arguments: '{"query":"weather"}',
       },
     },
@@ -1127,65 +1003,29 @@ item: { type: "function_call", id: "item_1", call_id: "call_1", name: "lookup", 
     }),
   ).pipe(Effect.provide(fixedResponse(body)))
   const usage = new Usage({
-    inputTokens: 5,
-    outputTokens: 1,
-    nonCachedInputTokens: 5,
-    cacheReadInputTokens: undefined,
-    reasoningTokens: undefined,
-    totalTokens: 6,
+    inputTokens: 5, outputTokens: 1, nonCachedInputTokens: 5, cacheReadInputTokens: undefined,
+    reasoningTokens: undefined, totalTokens: 6,
     providerMetadata: { openai: { input_tokens: 5, output_tokens: 1 } },
   })
 
   expect(response.events).toEqual([
     { type: "step-start", index: 0 },
+    { type: "tool-input-start", id: "call_1", name: "lookup", providerMetadata: { openai: { itemId: "item_1" } } },
+    { type: "tool-input-delta", id: "call_1", name: "lookup", text: '{"query"' },
+    { type: "tool-input-delta", id: "call_1", name: "lookup", text: ':"weather"}' },
+    { type: "tool-input-end", id: "call_1", name: "lookup", providerMetadata: { openai: { itemId: "item_1" } } },
     {
-      type: "tool-input-start",
-      id: "call_1",
-      name: "lookup",
-      providerMetadata: { openai: { itemId: "item_1" } },
-    },
-    {
-      type: "tool-input-delta",
-      id: "call_1",
-      name: "lookup",
-      text: '{"query"',
-    },
-    {
-      type: "tool-input-delta",
-      id: "call_1",
-      name: "lookup",
-      text: ':"weather"}',
-    },
-    {
-      type: "tool-input-end",
-      id: "call_1",
-      name: "lookup",
-      providerMetadata: { openai: { itemId: "item_1" } },
-    },
-    {
-      type: "tool-call",
-      id: "call_1",
-      name: "lookup",
-      input: { query: "weather" },
-      providerExecuted: undefined,
-      providerMetadata: { openai: { itemId: "item_1" } },
+      type: "tool-call", id: "call_1", name: "lookup", input: { query: "weather" },
+      providerExecuted: undefined, providerMetadata: { openai: { itemId: "item_1" } },
     },
     { type: "step-finish", index: 0, reason: "tool-calls", usage, providerMetadata: undefined },
-    {
-      type: "finish",
-      reason: "tool-calls",
-      providerMetadata: undefined,
-      usage,
-    },
+    { type: "finish", reason: "tool-calls", providerMetadata: undefined, usage },
   ])
 })
 
   it.effect("decodes web_search_call as provider-executed tool-call + tool-result", function* () {
     const item = {
-      type: "web_search_call",
-      id: "ws_1",
-      status: "completed",
-      action: { type: "search", query: "effect 4" },
+      type: "web_search_call", id: "ws_1", status: "completed", action: { type: "search", query: "effect 4" },
     }
     const body = sseEvents(
       { type: "response.output_item.added", item },
@@ -1199,32 +1039,20 @@ item: { type: "function_call", id: "item_1", call_id: "call_1", name: "lookup", 
     )
     expect(callsAndResults).toEqual([
       {
-        type: "tool-call",
-        id: "ws_1",
-        name: "web_search",
-        input: { type: "search", query: "effect 4" },
-        providerExecuted: true,
-        providerMetadata: { openai: { itemId: "ws_1" } },
+        type: "tool-call", id: "ws_1", name: "web_search", input: { type: "search", query: "effect 4" },
+        providerExecuted: true, providerMetadata: { openai: { itemId: "ws_1" } },
       },
       {
-        type: "tool-result",
-        id: "ws_1",
-        name: "web_search",
-        result: { type: "json", value: item },
-        providerExecuted: true,
-        providerMetadata: { openai: { itemId: "ws_1" } },
+        type: "tool-result", id: "ws_1", name: "web_search", result: { type: "json", value: item },
+        providerExecuted: true, providerMetadata: { openai: { itemId: "ws_1" } },
       },
     ])
   })
 
   it.effect("decodes code_interpreter_call as provider-executed events with code input", function* () {
     const item = {
-      type: "code_interpreter_call",
-      id: "ci_1",
-      status: "completed",
-      code: "print(1+1)",
-      container_id: "cnt_xyz",
-      outputs: [{ type: "logs", logs: "2\n" }],
+      type: "code_interpreter_call", id: "ci_1", status: "completed", code: "print(1+1)",
+      container_id: "cnt_xyz", outputs: [{ type: "logs", logs: "2\n" }],
     }
     const body = sseEvents(
       { type: "response.output_item.done", item },
@@ -1234,46 +1062,34 @@ item: { type: "function_call", id: "item_1", call_id: "call_1", name: "lookup", 
 
     const toolCall = response.events.find((event) => event.type === "tool-call")
     expect(toolCall).toEqual({
-      type: "tool-call",
-      id: "ci_1",
-      name: "code_interpreter",
-      input: { code: "print(1+1)", container_id: "cnt_xyz" },
-      providerExecuted: true,
+      type: "tool-call", id: "ci_1", name: "code_interpreter",
+      input: { code: "print(1+1)", container_id: "cnt_xyz" }, providerExecuted: true,
       providerMetadata: { openai: { itemId: "ci_1" } },
     })
     const toolResult = response.events.find((event) => event.type === "tool-result")
     expect(toolResult).toEqual({
-      type: "tool-result",
-      id: "ci_1",
-      name: "code_interpreter",
-      result: { type: "json", value: item },
-      providerExecuted: true,
-      providerMetadata: { openai: { itemId: "ci_1" } },
+      type: "tool-result", id: "ci_1", name: "code_interpreter", result: { type: "json", value: item },
+      providerExecuted: true, providerMetadata: { openai: { itemId: "ci_1" } },
     })
   })
 
   it.effect("lowers user image content", function* () {
     const prepared = yield* LLMClient.prepare<OpenAIResponses.OpenAIResponsesBody>(
       LLM.request({
-        id: "req_media",
-        model,
+        id: "req_media", model,
         messages: [Message.user({ type: "media", mediaType: "image/png", data: "AAECAw==" })],
       }),
     )
 
     expect(prepared.body.input).toEqual([
-      {
-        role: "user",
-        content: [{ type: "input_image", image_url: "data:image/png;base64,AAECAw==" }],
-      },
+      { role: "user", content: [{ type: "input_image", image_url: "data:image/png;base64,AAECAw==" }] },
     ])
   })
 
   it.effect("rejects unsupported user media content", function* () {
     const error = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_media",
-        model,
+        id: "req_media", model,
         messages: [Message.user({ type: "media", mediaType: "application/pdf", data: "AAECAw==" })],
       }),
     ).pipe(Effect.flip)
@@ -1319,10 +1135,7 @@ item: { type: "function_call", id: "item_1", call_id: "call_1", name: "lookup", 
         fixedResponse(
           sseEvents({
             type: "response.failed",
-            response: {
-              id: "resp_failed_1",
-              error: { code: "server_error", message: "Upstream model unavailable" },
-            },
+            response: { id: "resp_failed_1", error: { code: "server_error", message: "Upstream model unavailable" } },
           }),
         ),
       ),
@@ -1335,10 +1148,7 @@ item: { type: "function_call", id: "item_1", call_id: "call_1", name: "lookup", 
     const response = yield* LLMClient.generate(request).pipe(
       Effect.provide(
         fixedResponse(
-          sseEvents({
-            type: "response.failed",
-            response: { id: "resp_failed_2", error: { code: "invalid_prompt" } },
-          }),
+          sseEvents({ type: "response.failed", response: { id: "resp_failed_2", error: { code: "invalid_prompt" } } }),
         ),
       ),
     )
@@ -1386,8 +1196,7 @@ item: { type: "function_call", id: "item_1", call_id: "call_1", name: "lookup", 
     const error = yield* LLMClient.generate(request).pipe(
       Effect.provide(
         fixedResponse('{"error":{"type":"invalid_request_error","message":"Bad request"}}', {
-          status: 400,
-          headers: { "content-type": "application/json" },
+          status: 400, headers: { "content-type": "application/json" },
         }),
       ),
       Effect.flip,

@@ -173,28 +173,19 @@ function recordedAdapter(input: {
   list?: () => Omit<WorkspaceInfo, "id">[] | Promise<Omit<WorkspaceInfo, "id">[]>
   remove?: (info: WorkspaceInfo) => Promise<void>
 }): RecordedAdapter {
-  const calls: RecordedAdapter["calls"] = {
-    configure: [],
-    create: [],
-    list: 0,
-    remove: [],
-    target: [],
-  }
+  const calls: RecordedAdapter["calls"] = { configure: [], create: [], list: 0, remove: [], target: [] }
 
   return {
     calls,
     adapter: {
-      name: "recorded",
-      description: "recorded",
+      name: "recorded", description: "recorded",
       configure(info) {
         calls.configure.push(structuredClone(info))
         return input.configure?.(info) ?? info
       },
       async create(info, env, from) {
         calls.create.push({
-          info: structuredClone(info),
-          env: { ...env },
-          from: from ? structuredClone(from) : undefined,
+          info: structuredClone(info), env: { ...env }, from: from ? structuredClone(from) : undefined,
         })
         await input.create?.(info, env, from)
       },
@@ -267,13 +258,8 @@ function serverUrl() {
 
 function workspaceInfo(projectID: ProjectID, type: string, input?: Partial<Workspace.Info>): Workspace.Info {
   return {
-    id: input?.id ?? WorkspaceID.ascending(),
-    type,
-    name: input?.name ?? unique("workspace"),
-    branch: input?.branch ?? null,
-    directory: input?.directory ?? null,
-    extra: input?.extra ?? null,
-    projectID,
+    id: input?.id ?? WorkspaceID.ascending(), type, name: input?.name ?? unique("workspace"),
+    branch: input?.branch ?? null, directory: input?.directory ?? null, extra: input?.extra ?? null, projectID,
     timeUsed: input?.timeUsed ?? Date.now(),
   }
 }
@@ -283,14 +269,8 @@ function insertWorkspace(info: Workspace.Info) {
     db
       .insert(WorkspaceTable)
       .values({
-        id: info.id,
-        type: info.type,
-        branch: info.branch,
-        name: info.name,
-        directory: info.directory,
-        extra: info.extra,
-        project_id: info.projectID,
-        time_used: info.timeUsed,
+        id: info.id, type: info.type, branch: info.branch, name: info.name,
+        directory: info.directory, extra: info.extra, project_id: info.projectID, time_used: info.timeUsed,
       })
       .run(),
   )
@@ -301,13 +281,8 @@ function insertProject(id: ProjectID, worktree: string) {
     db
       .insert(ProjectTable)
       .values({
-        id,
-        worktree,
-        vcs: null,
-        name: null,
-        time_created: Date.now(),
-        time_updated: Date.now(),
-        sandboxes: [],
+        id, worktree, vcs: null, name: null,
+        time_created: Date.now(), time_updated: Date.now(), sandboxes: [],
       })
       .run(),
   )
@@ -352,11 +327,8 @@ describe("workspace schemas and exports", () => {
 
   test("validates create input with workspace id, project id, branch, type, and extra", () => {
     const input = {
-      id: WorkspaceID.ascending("wrk_schema_create"),
-      type: "worktree",
-      branch: "feature/schema",
-      projectID: ProjectID.make("project-schema"),
-      extra: { nested: true },
+      id: WorkspaceID.ascending("wrk_schema_create"), type: "worktree", branch: "feature/schema",
+      projectID: ProjectID.make("project-schema"), extra: { nested: true },
     }
 
     const decode = Schema.decodeUnknownSync(Workspace.CreateInput)
@@ -378,16 +350,10 @@ describe("workspace CRUD", () => {
     const otherProjectID = ProjectID.make("project-other")
     insertProject(otherProjectID, "/tmp/other")
     const a = workspaceInfo(instance.project.id, "manual", {
-      id: WorkspaceID.ascending("wrk_a_list"),
-      branch: "a",
-      directory: "/a",
-      extra: { a: true },
+      id: WorkspaceID.ascending("wrk_a_list"), branch: "a", directory: "/a", extra: { a: true },
     })
     const b = workspaceInfo(instance.project.id, "manual", {
-      id: WorkspaceID.ascending("wrk_b_list"),
-      branch: "b",
-      directory: "/b",
-      extra: ["b"],
+      id: WorkspaceID.ascending("wrk_b_list"), branch: "b", directory: "/b", extra: ["b"],
     })
     const other = workspaceInfo(otherProjectID, "manual", { id: WorkspaceID.ascending("wrk_c_list") })
     insertWorkspace(b)
@@ -412,9 +378,7 @@ describe("workspace CRUD", () => {
       configure(info) {
         return {
           ...info,
-          branch: "configured-branch",
-          name: "Configured Name",
-          directory: targetDir,
+          branch: "configured-branch", name: "Configured Name", directory: targetDir,
           extra: { configured: true },
         }
       },
@@ -428,21 +392,13 @@ describe("workspace CRUD", () => {
     registerAdapter(instance.project.id, type, recorded.adapter)
 
     const info = yield* workspace.create({
-      id: workspaceID,
-      type,
-      branch: null,
-      projectID: instance.project.id,
+      id: workspaceID, type, branch: null, projectID: instance.project.id,
       extra: null,
     })
 
     expect(info).toEqual({
-      id: workspaceID,
-      type,
-      branch: "configured-branch",
-      name: "Configured Name",
-      directory: targetDir,
-      extra: { configured: true },
-      projectID: instance.project.id,
+      id: workspaceID, type, branch: "configured-branch", name: "Configured Name",
+      directory: targetDir, extra: { configured: true }, projectID: instance.project.id,
       timeUsed: info.timeUsed,
     })
     expect(yield* workspace.get(workspaceID)).toEqual(info)
@@ -451,13 +407,8 @@ describe("workspace CRUD", () => {
     expect(recorded.calls.configure[0]).toMatchObject({ id: workspaceID, type, directory: null })
     expect(recorded.calls.create).toHaveLength(1)
     expect(recorded.calls.create[0].info).toEqual({
-      id: workspaceID,
-      type,
-      branch: "configured-branch",
-      name: "Configured Name",
-      directory: targetDir,
-      extra: { configured: true },
-      projectID: instance.project.id,
+      id: workspaceID, type, branch: "configured-branch", name: "Configured Name",
+      directory: targetDir, extra: { configured: true }, projectID: instance.project.id,
     })
     expect(JSON.parse(recorded.calls.create[0].env.REDCODE_AUTH_CONTENT ?? "{}")).toEqual({
       test: { type: "api", key: "secret" },
@@ -512,9 +463,7 @@ describe("workspace CRUD", () => {
     registerAdapter(instance.project.id, type, recorded.adapter)
 
     expectExitContains(
-      yield* Effect.exit(
-        workspace.create({ type, branch: "branch", projectID: instance.project.id, extra: { x: 1 } }),
-      ),
+      yield* Effect.exit(workspace.create({ type, branch: "branch", projectID: instance.project.id, extra: { x: 1 } })),
       "create exploded",
     )
 
@@ -545,30 +494,22 @@ describe("workspace CRUD", () => {
     const workspace = yield* Workspace.Service
     const type = unique("list-sync")
     const existing = workspaceInfo(instance.project.id, type, {
-      id: WorkspaceID.ascending("wrk_list_sync_existing"),
-      name: "existing",
+      id: WorkspaceID.ascending("wrk_list_sync_existing"), name: "existing",
       directory: path.join(instance.directory, "existing"),
     })
     insertWorkspace(existing)
 
     const discovered = {
-      type,
-      name: "discovered",
-      branch: "feature/discovered",
-      directory: path.join(instance.directory, "discovered"),
-      extra: { source: "adapter" },
+      type, name: "discovered", branch: "feature/discovered",
+      directory: path.join(instance.directory, "discovered"), extra: { source: "adapter" },
       projectID: instance.project.id,
     }
     const recorded = recordedAdapter({
       list() {
         return [
           {
-            type,
-            name: existing.name,
-            branch: "ignored",
-            directory: path.join(instance.directory, "ignored"),
-            extra: null,
-            projectID: instance.project.id,
+            type, name: existing.name, branch: "ignored", directory: path.join(instance.directory, "ignored"),
+            extra: null, projectID: instance.project.id,
           },
           discovered,
         ]
@@ -601,12 +542,8 @@ describe("workspace CRUD", () => {
       list() {
         return [
           {
-            type: typeA,
-            name: "adapter-a",
-            branch: null,
-            directory: path.join(instance.directory, "adapter-a"),
-            extra: null,
-            projectID: instance.project.id,
+            type: typeA, name: "adapter-a", branch: null,
+            directory: path.join(instance.directory, "adapter-a"), extra: null, projectID: instance.project.id,
           },
         ]
       },
@@ -618,12 +555,8 @@ describe("workspace CRUD", () => {
       list() {
         return [
           {
-            type: typeB,
-            name: "adapter-b",
-            branch: null,
-            directory: path.join(instance.directory, "adapter-b"),
-            extra: null,
-            projectID: instance.project.id,
+            type: typeB, name: "adapter-b", branch: null,
+            directory: path.join(instance.directory, "adapter-b"), extra: null, projectID: instance.project.id,
           },
         ]
       },
@@ -662,11 +595,8 @@ describe("workspace CRUD", () => {
           const req = yield* HttpServerRequest.HttpServerRequest
           const bodyText = yield* req.text
           const call = {
-            url: new URL(req.url, "http://localhost"),
-            method: req.method,
-            headers: new Headers(req.headers),
-            bodyText,
-            json: bodyText ? JSON.parse(bodyText) : undefined,
+            url: new URL(req.url, "http://localhost"), method: req.method, headers: new Headers(req.headers),
+            bodyText, json: bodyText ? JSON.parse(bodyText) : undefined,
           }
           calls.push(call)
           if (call.url.pathname === "/base/global/event")
@@ -919,20 +849,15 @@ describe("workspace CRUD", () => {
           const req = yield* HttpServerRequest.HttpServerRequest
           const bodyText = yield* req.text
           const call = {
-            url: new URL(req.url, "http://localhost"),
-            method: req.method,
-            headers: new Headers(req.headers),
-            bodyText,
-            json: bodyText ? JSON.parse(bodyText) : undefined,
+            url: new URL(req.url, "http://localhost"), method: req.method, headers: new Headers(req.headers),
+            bodyText, json: bodyText ? JSON.parse(bodyText) : undefined,
           }
           calls.push(call)
           if (call.url.pathname === "/warp-source/sync/history") {
             return yield* HttpServerResponse.json([
               {
-                id: `evt_${unique("warp-source-history")}`,
-                aggregate_id: historySessionID!,
-                seq: historyNextSeq,
-                type: sessionUpdatedType(),
+                id: `evt_${unique("warp-source-history")}`, aggregate_id: historySessionID!,
+                seq: historyNextSeq, type: sessionUpdatedType(),
                 data: { sessionID: historySessionID!, info: { title: "from source history" } },
               },
             ])
@@ -981,15 +906,10 @@ describe("workspace CRUD", () => {
               directory: "remote-target-dir",
               events: [
                 {
-                  aggregateID: session.id,
-                  seq: 0,
+                  aggregateID: session.id, seq: 0,
                   type: SyncEvent.versionedType(SessionNs.Event.Created.type, SessionNs.Event.Created.version),
                 },
-                {
-                  aggregateID: session.id,
-                  seq: historyNextSeq,
-                  type: sessionUpdatedType(),
-                },
+                { aggregateID: session.id, seq: historyNextSeq, type: sessionUpdatedType() },
               ],
             })
             expect(calls[4].json).toEqual({ sessionID: session.id })
@@ -1120,11 +1040,8 @@ describe("workspace sync state", () => {
           const req = yield* HttpServerRequest.HttpServerRequest
           const bodyText = yield* req.text
           const call = {
-            url: new URL(req.url, "http://localhost"),
-            method: req.method,
-            headers: new Headers(req.headers),
-            bodyText,
-            json: bodyText ? JSON.parse(bodyText) : undefined,
+            url: new URL(req.url, "http://localhost"), method: req.method, headers: new Headers(req.headers),
+            bodyText, json: bodyText ? JSON.parse(bodyText) : undefined,
           }
           calls.push(call)
           if (call.url.pathname === "/sync/global/event") return HttpServerResponse.fromWeb(eventStreamResponse())
@@ -1269,9 +1186,7 @@ describe("workspace sync state", () => {
             return HttpServerResponse.fromWeb(
               Response.json([
                 {
-                  id: `evt_${unique("history")}`,
-                  aggregate_id: historySessionID!,
-                  seq: historyNextSeq,
+                  id: `evt_${unique("history")}`, aggregate_id: historySessionID!, seq: historyNextSeq,
                   type: sessionUpdatedType(),
                   data: { sessionID: historySessionID!, info: { title: "from history" } },
                 },
@@ -1336,8 +1251,7 @@ describe("workspace sync state", () => {
               [
                 { directory: "remote-dir", project: "remote-project", payload: { type: "server.heartbeat" } },
                 {
-                  directory: "remote-dir",
-                  project: "remote-project",
+                  directory: "remote-dir", project: "remote-project",
                   payload: { type: "custom.remote", properties: { ok: true } },
                 },
               ],
@@ -1382,9 +1296,7 @@ describe("workspace sync state", () => {
             expect(
               captured.events.find((event) => event.workspace === info.id && event.payload.type === "custom.remote"),
             ).toMatchObject({
-              directory: "remote-dir",
-              project: "remote-project",
-              payload: { properties: { ok: true } },
+              directory: "remote-dir", project: "remote-project", payload: { properties: { ok: true } },
             })
             yield* workspace.remove(info.id)
           } finally {
@@ -1408,14 +1320,11 @@ describe("workspace sync state", () => {
               eventStreamResponse(
                 [
                   {
-                    directory: "remote-dir",
-                    project: "remote-project",
+                    directory: "remote-dir", project: "remote-project",
                     payload: {
                       type: "sync",
                       syncEvent: {
-                        id: `evt_${unique("sse")}`,
-                        aggregateID: sseSessionID!,
-                        seq: sseNextSeq,
+                        id: `evt_${unique("sse")}`, aggregateID: sseSessionID!, seq: sseNextSeq,
                         type: sessionUpdatedType(),
                         data: { sessionID: sseSessionID!, info: { title: "from sse" } },
                       },
@@ -1485,9 +1394,7 @@ describe("workspace waitForSync", () => {
     Database.use((db) => db.insert(EventSequenceTable).values({ aggregate_id: sessionID, seq: 4 }).run())
 
     expect(yield* workspace.waitForSync(WorkspaceID.ascending("wrk_wait_done"), { [sessionID]: 4 })).toBeUndefined()
-    expect(
-      yield* workspace.waitForSync(WorkspaceID.ascending("wrk_wait_done_2"), { [sessionID]: 3 }),
-    ).toBeUndefined()
+    expect(yield* workspace.waitForSync(WorkspaceID.ascending("wrk_wait_done_2"), { [sessionID]: 3 })).toBeUndefined()
   }, { git: true })
 
   it.instance("waits until the database reaches the requested sequence and a workspace event arrives", function* () {
@@ -1534,8 +1441,7 @@ describe("workspace waitForSync", () => {
               .run(),
           )
           GlobalBus.emit("event", {
-            workspace: WorkspaceID.ascending("wrk_other_workspace"),
-            payload: { type: "sync" },
+            workspace: WorkspaceID.ascending("wrk_other_workspace"), payload: { type: "sync" },
           })
         }),
       ],

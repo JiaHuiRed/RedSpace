@@ -9,10 +9,7 @@ import { ImageBackendError, makeImageResolver } from "@/provider/image-backend"
 
 // 真实可解码的 1×1 PNG；12 字节截断头会被 image wire 的完整容器校验拒绝。
 const PNG = new Uint8Array(
-  Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
-    "base64",
-  ),
+  Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64"),
 )
 
 function b64(bytes: Uint8Array) {
@@ -34,8 +31,7 @@ function imagePlugin(
 ): Hooks {
   return {
     auth: {
-      provider,
-      methods: [],
+      provider, methods: [],
       image: {
         defaultModel: options.defaultModel ?? `${provider}-image-1`,
         generate: options.generate ?? (async () => ({ bytes: PNG, mime: "image/png" })),
@@ -80,15 +76,13 @@ describe("provider.image-backend", () => {
     const requests: { path: string; authorization: string | null; body: Record<string, unknown> }[] = []
     const server = serve(async (request, url) => {
       requests.push({
-        path: url.pathname,
-        authorization: request.headers.get("authorization"),
+        path: url.pathname, authorization: request.headers.get("authorization"),
         body: (await request.json()) as Record<string, unknown>,
       })
       return Response.json({ data: [{ b64_json: b64(PNG) }] })
     })
     const auths: Record<string, Auth.Info> = {
-      studio: { type: "api", key: "studio-stored-key" },
-      openai: { type: "api", key: "openai-secret" },
+      studio: { type: "api", key: "studio-stored-key" }, openai: { type: "api", key: "openai-secret" },
     }
     try {
       const backend = await run(resolveEffect(), {
@@ -101,17 +95,14 @@ describe("provider.image-backend", () => {
 
       expect(backend).toMatchObject({ provider: "studio", model: "paint-v1" })
       const result = await backend.generate({
-        prompt: "a cat",
-        background: "transparent",
-        output_format: "webp",
+        prompt: "a cat", background: "transparent", output_format: "webp",
         signal: new AbortController().signal,
       })
       expect(result.mime).toBe("image/png")
       expect(new Uint8Array(result.bytes)).toEqual(PNG)
       expect(requests).toEqual([
         {
-          path: "/v1/images/generations",
-          authorization: "Bearer studio-stored-key",
+          path: "/v1/images/generations", authorization: "Bearer studio-stored-key",
           body: { model: "paint-v1", prompt: "a cat", background: "transparent", output_format: "webp" },
         },
       ])
@@ -138,9 +129,7 @@ describe("provider.image-backend", () => {
         image_generation: { provider: "acme-images", model: "acme/v2/paint", auth: "api" as const },
         provider: { "acme-images": { api: new URL("v1", server.url).toString(), options: { apiKey: "acme-key" } } },
       }
-      const auths: Record<string, Auth.Info> = {
-        openai: { type: "api", key: "openai-secret" },
-      }
+      const auths: Record<string, Auth.Info> = { openai: { type: "api", key: "openai-secret" } }
 
       const declared = await run(resolveEffect(), { config, auth: () => auths })
       expect(declared).toMatchObject({ provider: "acme-images", model: "acme/v2/paint" })
@@ -193,9 +182,7 @@ describe("provider.image-backend", () => {
       generate: async (input, getAuth) => {
         const auth = await getAuth()
         calls.push({
-          model: input.model,
-          type: auth.type,
-          background: input.background,
+          model: input.model, type: auth.type, background: input.background,
           output_format: input.output_format,
         })
         return { bytes: PNG, mime: "image/png" }
@@ -205,14 +192,9 @@ describe("provider.image-backend", () => {
     const backend = await run(resolveEffect(), { config: {}, plugins: [plugin], auth: () => auths })
     expect(backend).toMatchObject({ provider: "virtual", model: "virtual/image-1" })
     await backend.generate({
-      prompt: "cat",
-      background: "opaque",
-      output_format: "jpeg",
-      signal: new AbortController().signal,
+      prompt: "cat", background: "opaque", output_format: "jpeg", signal: new AbortController().signal,
     })
-    expect(calls).toEqual([
-      { model: "virtual/image-1", type: "oauth", background: "opaque", output_format: "jpeg" },
-    ])
+    expect(calls).toEqual([{ model: "virtual/image-1", type: "oauth", background: "opaque", output_format: "jpeg" }])
 
     // 运行中 auth 从 OAuth 改成 API key：插件只能拿到 oauth，必须拒绝而不是拿到别的 key。
     auths = { virtual: { type: "api", key: "swapped-key" } }
@@ -226,15 +208,13 @@ describe("provider.image-backend", () => {
     await expect(run(resolveEffect(), { config: {} })).rejects.toThrow(/No image generation backend is available/)
     await expect(
       run(resolveEffect(), {
-        config: {},
-        plugins: [imagePlugin("virtual")],
+        config: {}, plugins: [imagePlugin("virtual")],
         auth: () => ({ virtual: { type: "api", key: "not-oauth" } }),
       }),
     ).rejects.toThrow(/No image generation backend is available/)
     await expect(
       run(resolveEffect(), {
-        config: { disabled_providers: ["virtual"] },
-        plugins: [imagePlugin("virtual")],
+        config: { disabled_providers: ["virtual"] }, plugins: [imagePlugin("virtual")],
         auth: () => ({ virtual: OAUTH }),
       }),
     ).rejects.toThrow(/No image generation backend is available/)
@@ -243,8 +223,7 @@ describe("provider.image-backend", () => {
   test("refuses to pick automatically when multiple logged-in OAuth image providers exist", async () => {
     await expect(
       run(resolveEffect(), {
-        config: {},
-        plugins: [imagePlugin("provider-a"), imagePlugin("provider-b")],
+        config: {}, plugins: [imagePlugin("provider-a"), imagePlugin("provider-b")],
         auth: () => ({ "provider-a": OAUTH, "provider-b": OAUTH }),
       }),
     ).rejects.toThrow(/Multiple OAuth image providers are available \(provider-a, provider-b\)/)
@@ -263,8 +242,7 @@ describe("provider.image-backend", () => {
     const config = { image_generation: { provider: "virtual", model: "configured-image", auth: "oauth" as const } }
 
     const backend = await run(resolveEffect(), {
-      config,
-      plugins: [{ auth: { provider: "virtual", methods: [] } }, plugin],
+      config, plugins: [{ auth: { provider: "virtual", methods: [] } }, plugin],
       auth: () => auths,
     })
     expect(backend).toMatchObject({ provider: "virtual", model: "configured-image" })

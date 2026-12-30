@@ -64,9 +64,7 @@ describe("ToolStream", () => {
 
   it.effect("uses final input override without losing accumulated deltas", function* () {
     const tools = ToolStream.start(ToolStream.empty<string>(), "item_1", {
-      id: "call_1",
-      name: "lookup",
-      input: '{"query":"partial"}',
+      id: "call_1", name: "lookup", input: '{"query":"partial"}',
     })
     const finished = yield* ToolStream.finishWithInput(ADAPTER, tools, "item_1", '{"query":"final"}')
 
@@ -81,15 +79,10 @@ describe("ToolStream", () => {
 
   it.effect("preserves providerExecuted and clears all tools", function* () {
     const first: ToolStream.State<number> = ToolStream.start(ToolStream.empty<number>(), 0, {
-      id: "call_1",
-      name: "lookup",
-      input: "{}",
+      id: "call_1", name: "lookup", input: "{}",
     })
     const tools = ToolStream.start(first, 1, {
-      id: "call_2",
-      name: "web_search",
-      input: '{"query":"docs"}',
-      providerExecuted: true,
+      id: "call_2", name: "web_search", input: '{"query":"docs"}', providerExecuted: true,
     })
     const finished = yield* ToolStream.finishAll(ADAPTER, tools)
 
@@ -99,13 +92,7 @@ describe("ToolStream", () => {
         { type: "tool-input-end", id: "call_1", name: "lookup" },
         { type: "tool-call", id: "call_1", name: "lookup", input: {} },
         { type: "tool-input-end", id: "call_2", name: "web_search" },
-        {
-          type: "tool-call",
-          id: "call_2",
-          name: "web_search",
-          input: { query: "docs" },
-          providerExecuted: true,
-        },
+        { type: "tool-call", id: "call_2", name: "web_search", input: { query: "docs" }, providerExecuted: true },
       ],
     })
   })

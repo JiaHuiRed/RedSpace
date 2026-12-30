@@ -75,10 +75,7 @@ describe("POST /soul", () => {
     const response = yield* put(soulID, { content: "Edited body", displayName: "Updated" }, dir.path)
     expect(response.status).toBe(200)
     expect(yield* json(response)).toMatchObject({
-      id: soulID,
-      name: "Original",
-      avatar: "existing-avatar",
-      content: "Edited body",
+      id: soulID, name: "Original", avatar: "existing-avatar", content: "Edited body",
       path: alias,
     })
     expect(fs.existsSync(path.join(soulDirectory(), `${soulID}.md`))).toBe(false)
@@ -107,10 +104,7 @@ describe("POST /soul", () => {
 
     const response = yield* post(
       {
-        id: soulID,
-        name: "API: Soul #1",
-        displayName: 'Quoted "Name"',
-        description: "created by test",
+        id: soulID, name: "API: Soul #1", displayName: 'Quoted "Name"', description: "created by test",
         content: "# Body\n\nHello",
       },
       dir.path,
@@ -118,10 +112,7 @@ describe("POST /soul", () => {
 
     expect(response.status).toBe(200)
     expect(yield* json(response)).toMatchObject({
-      id: soulID,
-      name: "API: Soul #1",
-      displayName: 'Quoted "Name"',
-      description: "created by test",
+      id: soulID, name: "API: Soul #1", displayName: 'Quoted "Name"', description: "created by test",
     })
     const raw = yield* Effect.promise(() => Bun.file(file).text())
     expect(raw).toContain(`id: "${soulID}"`)
@@ -189,10 +180,7 @@ describe("POST /soul", () => {
     const response = yield* post({ markdown }, dir.path)
     expect(response.status).toBe(200)
     expect(yield* json(response)).toMatchObject({
-      id: soulID,
-      name: "Pasted: Soul #1",
-      commitPrefix: "Pasted",
-      description: "a: b # c",
+      id: soulID, name: "Pasted: Soul #1", commitPrefix: "Pasted", description: "a: b # c",
     })
     expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(markdown)
 

@@ -13,9 +13,7 @@ import { testEffect } from "../lib/effect"
 
 const stateLayer = Layer.effectDiscard(
   Effect.gen(function* () {
-    const original = {
-      REDCODE_EXPERIMENTAL_WORKSPACES: Flag.REDCODE_EXPERIMENTAL_WORKSPACES,
-    }
+    const original = { REDCODE_EXPERIMENTAL_WORKSPACES: Flag.REDCODE_EXPERIMENTAL_WORKSPACES }
 
     Flag.REDCODE_EXPERIMENTAL_WORKSPACES = true
 
@@ -97,8 +95,7 @@ function removeCreatedWorktree(input: {
       input.server,
       `${ExperimentalPaths.worktree}?directory=${encodeURIComponent(input.rootDirectory)}`,
       {
-        method: "DELETE",
-        headers: { "content-type": "application/json" },
+        method: "DELETE", headers: { "content-type": "application/json" },
         body: JSON.stringify({ directory: input.worktreeDirectory }),
       },
     )
@@ -137,9 +134,7 @@ function createWorktreeScoped(input: {
     }),
     (created) =>
       removeCreatedWorktree({
-        server: input.server,
-        rootDirectory: input.directory,
-        worktreeDirectory: created.directory,
+        server: input.server, rootDirectory: input.directory, worktreeDirectory: created.directory,
         ready: created.ready,
       }).pipe(Effect.orDie),
   ).pipe(Effect.map((created) => created.body))
@@ -154,8 +149,7 @@ function setProjectStartCommand(input: { server: TestServer; directory: string; 
       input.server,
       `/project/${project.id}?directory=${encodeURIComponent(input.directory)}`,
       {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
+        method: "PATCH", headers: { "content-type": "application/json" },
         body: JSON.stringify({ commands: { start: input.command } }),
       },
     )
@@ -176,11 +170,9 @@ describe("worktree endpoint reproduction", () => {
         Effect.gen(function* () {
           const test = yield* TestInstance
           const response = yield* createWorktreeScoped({
-            server: yield* serverScoped(),
-            directory: test.directory,
+            server: yield* serverScoped(), directory: test.directory,
             path: `${ExperimentalPaths.worktree}?directory=${encodeURIComponent(test.directory)}`,
-            init: { method: "POST", ...init },
-            timeoutLabel: `direct worktree create ${name}`,
+            init: { method: "POST", ...init }, timeoutLabel: `direct worktree create ${name}`,
           })
           expect(response).toMatchObject({ directory: expect.any(String) })
         }),
@@ -196,22 +188,16 @@ describe("worktree endpoint reproduction", () => {
         const server = yield* serverScoped()
 
         const response = yield* createWorktreeScoped({
-          server,
-          directory: test.directory,
+          server, directory: test.directory,
           path: `${WorkspacePaths.list}?directory=${encodeURIComponent(test.directory)}`,
           init: {
-            method: "POST",
-            headers: { "content-type": "application/json" },
+            method: "POST", headers: { "content-type": "application/json" },
             body: JSON.stringify({ type: "worktree", branch: null }),
           },
-          timeoutLabel: "workspace worktree create",
-          timeoutMs: 8_000,
+          timeoutLabel: "workspace worktree create", timeoutMs: 8_000,
         })
 
-        expect(response).toMatchObject({
-          type: "worktree",
-          directory: expect.any(String),
-        })
+        expect(response).toMatchObject({ type: "worktree", directory: expect.any(String) })
       }),
     { git: true },
   )
@@ -223,23 +209,19 @@ describe("worktree endpoint reproduction", () => {
         const test = yield* TestInstance
         const server = yield* serverScoped()
         yield* setProjectStartCommand({
-          server,
-          directory: test.directory,
+          server, directory: test.directory,
           command: 'bun -e "setTimeout(() => {}, 2000)"',
         })
 
         const started = Date.now()
         yield* createWorktreeScoped({
-          server,
-          directory: test.directory,
+          server, directory: test.directory,
           path: `${WorkspacePaths.list}?directory=${encodeURIComponent(test.directory)}`,
           init: {
-            method: "POST",
-            headers: { "content-type": "application/json" },
+            method: "POST", headers: { "content-type": "application/json" },
             body: JSON.stringify({ type: "worktree", branch: null }),
           },
-          timeoutLabel: "workspace worktree create with project start command",
-          timeoutMs: 6_000,
+          timeoutLabel: "workspace worktree create with project start command", timeoutMs: 6_000,
         })
 
         expect(Date.now() - started).toBeLessThan(1_500)

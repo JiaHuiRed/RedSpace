@@ -27,12 +27,7 @@ function turnsFor(rows: readonly SessionFeedRow[]) {
 
 function user(id: string, created: number, text = ""): SessionFeedRow {
   return {
-    info: {
-      id,
-      sessionID,
-      role: "user",
-      time: { created },
-    } as unknown as UserMessage,
+    info: { id, sessionID, role: "user", time: { created } } as unknown as UserMessage,
     parts: text
       ? [{ id: `${id}_text`, sessionID, messageID: id, type: "text", text } as Part]
       : [],
@@ -69,23 +64,14 @@ function assistant(input: {
             ? { status, input: {}, error: "boom", time: { start: 1, end: 2 } }
             : { status, input: {}, time: { start: 1 } }
     return {
-      id: tool.id,
-      sessionID,
-      messageID: input.id,
-      type: "tool",
-      callID: `${tool.id}_call`,
-      tool: tool.tool,
-      state,
+      id: tool.id, sessionID, messageID: input.id, type: "tool",
+      callID: `${tool.id}_call`, tool: tool.tool, state,
     } as unknown as ToolPart
   })
   return {
     info: {
-      id: input.id,
-      sessionID,
-      role: "assistant",
-      parentID: input.parentID,
-      modelID: input.modelID ?? "model-x",
-      providerID: input.providerID ?? "provider-x",
+      id: input.id, sessionID, role: "assistant", parentID: input.parentID,
+      modelID: input.modelID ?? "model-x", providerID: input.providerID ?? "provider-x",
       time: {
         created: input.created,
         ...(input.firstChunk === undefined ? {} : { firstChunk: input.firstChunk }),
@@ -93,14 +79,10 @@ function assistant(input: {
       },
       ...(input.finish === undefined ? {} : { finish: input.finish }),
       tokens: {
-        input: input.input ?? 0,
-        output: input.output ?? 0,
-        reasoning: input.reasoning ?? 0,
+        input: input.input ?? 0, output: input.output ?? 0, reasoning: input.reasoning ?? 0,
         ...(input.context === undefined ? {} : { context: input.context }),
         cache: {
-          read: input.read ?? 0,
-          covered: input.covered,
-          write: input.write ?? 0,
+          read: input.read ?? 0, covered: input.covered, write: input.write ?? 0,
           ...(input.miss === undefined ? {} : { miss: input.miss }),
         },
       },
@@ -112,11 +94,8 @@ function assistant(input: {
 
 function provider(context: number): Provider {
   return {
-    id: "provider-x",
-    name: "Provider X",
-    models: {
-      "model-x": { name: "Model X", limit: { context }, cost: { currency: "CNY" } },
-    },
+    id: "provider-x", name: "Provider X",
+    models: { "model-x": { name: "Model X", limit: { context }, cost: { currency: "CNY" } } },
   } as unknown as Provider
 }
 
@@ -180,10 +159,7 @@ test("turn duration and tools span all assistant steps, not only the last step",
   const rows = [
     user("msg_tools", 1_000, "do the thing"),
     assistant({
-      id: "asst_tools_1",
-      parentID: "msg_tools",
-      created: 1_100,
-      completed: 2_000,
+      id: "asst_tools_1", parentID: "msg_tools", created: 1_100, completed: 2_000,
       finish: "tool-calls",
       tools: [
         { id: "tool_read", tool: "read", title: "read file" },
@@ -191,12 +167,8 @@ test("turn duration and tools span all assistant steps, not only the last step",
       ],
     }),
     assistant({
-      id: "asst_tools_2",
-      parentID: "msg_tools",
-      created: 2_100,
-      completed: 4_500,
-      finish: "stop",
-      tools: [{ id: "tool_bash", tool: "bash", title: "run tests" }],
+      id: "asst_tools_2", parentID: "msg_tools", created: 2_100, completed: 4_500,
+      finish: "stop", tools: [{ id: "tool_bash", tool: "bash", title: "run tests" }],
     }),
   ]
   const turns = turnsFor(rows)
@@ -210,31 +182,14 @@ test("turn duration and tools span all assistant steps, not only the last step",
 test("the context ring uses the last recorded window/limit, not the cumulative total", () => {
   const rows = [
     assistant({
-      id: "asst_old",
-      parentID: "msg_old",
-      created: 1_000,
-      completed: 2_000,
-      firstChunk: 1_500,
-      finish: "stop",
-      input: 900_000,
-      output: 100,
-      context: 900_000,
-      read: 0,
-      miss: 900_000,
+      id: "asst_old", parentID: "msg_old", created: 1_000, completed: 2_000,
+      firstChunk: 1_500, finish: "stop", input: 900_000, output: 100,
+      context: 900_000, read: 0, miss: 900_000,
     }),
     assistant({
-      id: "asst_new",
-      parentID: "msg_new",
-      created: 3_000,
-      completed: 5_500,
-      firstChunk: 3_500,
-      finish: "stop",
-      input: 100_000,
-      output: 100,
-      reasoning: 0,
-      context: 100_000,
-      read: 90_000,
-      miss: 10_000,
+      id: "asst_new", parentID: "msg_new", created: 3_000, completed: 5_500,
+      firstChunk: 3_500, finish: "stop", input: 100_000, output: 100,
+      reasoning: 0, context: 100_000, read: 90_000, miss: 10_000,
     }),
   ]
   const view = readerContextView(rows, [provider(200_000)])
@@ -250,23 +205,12 @@ test("the context ring uses the last recorded window/limit, not the cumulative t
 test("cumulative usage comes from the session ledger and reports unknown subagents explicitly", () => {
   const session = {
     id: sessionID,
-    tokens: {
-      input: 1_000,
-      output: 500,
-      reasoning: 0,
-      cache: { read: 0, write: 0 },
-    },
-    costCny: 1,
-    costUsd: 0.5,
+    tokens: { input: 1_000, output: 500, reasoning: 0, cache: { read: 0, write: 0 } },
+    costCny: 1, costUsd: 0.5,
   } as unknown as Session
   const child = {
     id: "ses_child",
-    tokens: {
-      input: 100,
-      output: 50,
-      reasoning: 0,
-      cache: { read: 0, write: 0 },
-    },
+    tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 0, write: 0 } },
     costCny: 0.25,
   } as unknown as Session
 
@@ -290,9 +234,7 @@ test("cumulative usage comes from the session ledger and reports unknown subagen
 
 test("quota peak ignores missing usage without losing a reported zero", () => {
   const quota = {
-    providerID: "provider-x",
-    planType: "Plus",
-    capturedAt: 1,
+    providerID: "provider-x", planType: "Plus", capturedAt: 1,
     primary: { usedPercent: 10, windowMinutes: 300, resetAfterSeconds: 0, resetAt: 0 },
     secondary: { usedPercent: 72, windowMinutes: 10080, resetAfterSeconds: 0, resetAt: 0 },
   }
@@ -407,10 +349,7 @@ test("turn cost keeps the recorded currencies separate and never guesses a missi
     assistant({ id: "a", parentID: "request", created: 2, completed: 3, modelID: "cny" }),
     assistant({ id: "b", parentID: "request", created: 4, completed: 5, modelID: "usd", finish: "stop" }),
   ])
-  const paid = {
-    ...turn!,
-    assistants: turn!.assistants.map((step, i) => ({ ...step, cost: i + 1 })),
-  }
+  const paid = { ...turn!, assistants: turn!.assistants.map((step, i) => ({ ...step, cost: i + 1 })) }
   const catalog = [{ id: "provider-x", models: { usd: { cost: {} }, cny: { cost: { currency: "CNY" } } } }] as unknown as Provider[]
   expect(readerTurnCost(paid, catalog)).toEqual({ cny: 1, usd: 2 })
   expect(readerTurnCost({ ...paid, complete: false }, catalog)).toBeUndefined()

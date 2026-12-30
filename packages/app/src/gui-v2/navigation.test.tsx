@@ -17,28 +17,16 @@ const companion = { id: "comp_nav", name: "Nav companion", soulID: "nav-soul", d
 const createdAt = { created: 1700000000000, updated: 1700000000000 }
 const sessions = [
   {
-    id: "ses_alpha",
-    projectID: project.id,
-    directory: project.worktree,
-    mode: "code",
-    title: "Alpha notes",
-    time: createdAt,
+    id: "ses_alpha", projectID: project.id, directory: project.worktree, mode: "code",
+    title: "Alpha notes", time: createdAt,
   },
   {
-    id: "ses_beta",
-    projectID: project.id,
-    directory: project.worktree,
-    mode: "code",
-    title: "Beta plan",
-    time: createdAt,
+    id: "ses_beta", projectID: project.id, directory: project.worktree, mode: "code",
+    title: "Beta plan", time: createdAt,
   },
   {
-    id: "ses_gamma",
-    projectID: project.id,
-    directory: project.worktree,
-    mode: "code",
-    title: "Gamma log",
-    time: createdAt,
+    id: "ses_gamma", projectID: project.id, directory: project.worktree, mode: "code",
+    title: "Gamma log", time: createdAt,
   },
 ]
 
@@ -77,17 +65,10 @@ function clientFor(handle: (url: URL, request: Request) => Response | Promise<Re
 // 会让对应面板落成 role=alert，和真正的工作区缺失混在一起；这里统一回合法空值。
 const clearedGoal = { status: "cleared", text: "", tokens_used: 0, turn_count: 0 }
 const emptyUsage = {
-  range: "all",
-  sessions: 0,
-  messages: 0,
+  range: "all", sessions: 0, messages: 0,
   tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
-  cost: 0,
-  activeDays: 0,
-  currentStreak: 0,
-  longestStreak: 0,
-  daily: [],
-  models: [],
-  dailyByModel: [],
+  cost: 0, activeDays: 0, currentStreak: 0, longestStreak: 0,
+  daily: [], models: [], dailyByModel: [],
 }
 
 function emptyFallback(url: URL) {
@@ -106,9 +87,7 @@ async function waitFor(check: () => boolean, pending?: () => string) {
 }
 
 function renderShell(client: ReturnType<typeof clientFor>, key = serverKey) {
-  cleanups.push(
-    render(() => <GuiV2Shell connect={async () => client} serverKey={key} />, document.body),
-  )
+  cleanups.push(render(() => <GuiV2Shell connect={async () => client} serverKey={key} />, document.body))
 }
 
 function mainMode() {
@@ -426,9 +405,7 @@ test("a generated title updates the h1 and the island history row without remoun
             stream = controller
           },
         }),
-        {
-          headers: { "Content-Type": "text/event-stream" },
-        },
+        { headers: { "Content-Type": "text/event-stream" } },
       )
     }
     if (url.pathname === "/project") return Response.json([project])
@@ -446,13 +423,7 @@ test("a generated title updates the h1 and the island history row without remoun
   await waitFor(() => !!stream, () => "event stream did not open")
   const updated = { ...rows[0], title: "Generated title" }
   rows[0] = updated
-  const event = {
-    directory: project.worktree,
-    payload: {
-      type: "session.updated",
-      properties: { info: updated },
-    },
-  }
+  const event = { directory: project.worktree, payload: { type: "session.updated", properties: { info: updated } } }
   stream!.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`))
   await waitFor(() => heading() === "Generated title", () => `h1 still "${heading()}"`)
   // 标题更新不能替换 session 视图的 keyed row，编辑框必须还是同一个节点。
@@ -480,12 +451,8 @@ test("a generated title updates the h1 and the island history row without remoun
 test("a saved draft below a project remains reachable outside the recent window", async () => {
   const directory = companion.directory
   const old = {
-    id: "ses_saved",
-    companionID: companion.id,
-    directory,
-    mode: "chat",
-    title: "Saved draft",
-    time: { created: 1, updated: 1 },
+    id: "ses_saved", companionID: companion.id, directory, mode: "chat",
+    title: "Saved draft", time: { created: 1, updated: 1 },
   }
   const foreign = { ...old, id: "ses_moved", companionID: "comp_other" }
   for (const row of [old, foreign]) {
@@ -497,12 +464,8 @@ test("a saved draft below a project remains reachable outside the recent window"
     if (url.pathname === "/experimental/session")
       return Response.json(
         Array.from({ length: 100 }, (_, i) => ({
-          id: `ses_recent_${i}`,
-          companionID: companion.id,
-          directory,
-          mode: "chat",
-          title: `Recent ${i}`,
-          time: createdAt,
+          id: `ses_recent_${i}`, companionID: companion.id, directory, mode: "chat",
+          title: `Recent ${i}`, time: createdAt,
         })),
       )
     if (url.pathname === `/session/${old.id}`) return Response.json(old)
@@ -917,10 +880,7 @@ test("the header searches the project selected on Code home and releases its sho
   const other = { id: "proj_other", worktree: "/workspace/other", name: "Other project" }
   const otherRow = {
     ...sessions[0],
-    id: "ses_other",
-    projectID: other.id,
-    directory: other.worktree,
-    title: "Other notes",
+    id: "ses_other", projectID: other.id, directory: other.worktree, title: "Other notes",
   }
   const client = clientFor((url) => {
     if (url.pathname === "/project") return Response.json([project, other])
@@ -971,12 +931,8 @@ test("the home drafts in the project it shows, keeps each project's text, and cr
   const alpha = { id: "proj_alpha", worktree: "/workspace/alpha", name: "Alpha project" }
   const beta = { id: "proj_beta", worktree: "/workspace/beta", name: "Beta project" }
   const created = {
-    id: "ses_home_first",
-    projectID: alpha.id,
-    directory: alpha.worktree,
-    mode: "code",
-    title: "Home first",
-    time: createdAt,
+    id: "ses_home_first", projectID: alpha.id, directory: alpha.worktree, mode: "code",
+    title: "Home first", time: createdAt,
   }
   const creates: URL[] = []
   const prompts: Array<{ url: URL; body: { messageID: string; parts: Array<Record<string, unknown>> } }> = []

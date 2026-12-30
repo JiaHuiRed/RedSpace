@@ -25,19 +25,13 @@ describe("CatalogV2", () => {
 
     yield* load((catalog) =>
       catalog.provider.update(providerID, (provider) => {
-        provider.endpoint = {
-          type: "aisdk",
-          package: "@ai-sdk/openai-compatible",
-          url: "https://default.example.com",
-        }
+        provider.endpoint = { type: "aisdk", package: "@ai-sdk/openai-compatible", url: "https://default.example.com" }
         provider.options.aisdk.provider.baseURL = "https://override.example.com"
       }),
     )
 
     expect((yield* catalog.provider.get(providerID)).endpoint).toEqual({
-      type: "aisdk",
-      package: "@ai-sdk/openai-compatible",
-      url: "https://override.example.com",
+      type: "aisdk", package: "@ai-sdk/openai-compatible", url: "https://override.example.com",
     })
   })
 
@@ -49,11 +43,7 @@ describe("CatalogV2", () => {
 
     yield* load((catalog) => {
       catalog.provider.update(providerID, (provider) => {
-        provider.endpoint = {
-          type: "aisdk",
-          package: "@ai-sdk/openai-compatible",
-          url: "https://provider.example.com",
-        }
+        provider.endpoint = { type: "aisdk", package: "@ai-sdk/openai-compatible", url: "https://provider.example.com" }
       })
       catalog.model.update(providerID, modelID, (model) => {
         model.endpoint = { type: "aisdk", package: "@ai-sdk/openai-compatible", url: "https://model.example.com" }
@@ -62,9 +52,7 @@ describe("CatalogV2", () => {
     })
 
     expect((yield* catalog.model.get(providerID, modelID)).endpoint).toEqual({
-      type: "aisdk",
-      package: "@ai-sdk/openai-compatible",
-      url: "https://override.example.com",
+      type: "aisdk", package: "@ai-sdk/openai-compatible", url: "https://override.example.com",
     })
   })
 
@@ -76,19 +64,13 @@ describe("CatalogV2", () => {
 
     yield* load((catalog) => {
       catalog.provider.update(providerID, (provider) => {
-        provider.endpoint = {
-          type: "aisdk",
-          package: "@ai-sdk/openai-compatible",
-          url: "https://provider.example.com",
-        }
+        provider.endpoint = { type: "aisdk", package: "@ai-sdk/openai-compatible", url: "https://provider.example.com" }
       })
       catalog.model.update(providerID, modelID, () => {})
     })
 
     expect((yield* catalog.model.get(providerID, modelID)).endpoint).toEqual({
-      type: "aisdk",
-      package: "@ai-sdk/openai-compatible",
-      url: "https://provider.example.com",
+      type: "aisdk", package: "@ai-sdk/openai-compatible", url: "https://provider.example.com",
     })
   })
 

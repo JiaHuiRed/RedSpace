@@ -6,10 +6,7 @@ import type { Provider } from "../../src/provider/provider"
 //   reasoning_effort 仅 GLM-5.2 及以上支持；GLM-4.5~5.1 只有 thinking.type 二值开关。
 const glm = (id: string, npm = "@ai-sdk/openai-compatible", providerID = "opencode-go") =>
   ({
-    id,
-    providerID,
-    api: { id, npm },
-    capabilities: { reasoning: true, temperature: true },
+    id, providerID, api: { id, npm }, capabilities: { reasoning: true, temperature: true },
     limit: { context: 200_000, output: 16_000 },
   }) as unknown as Provider.Model
 
@@ -24,9 +21,7 @@ describe("GLM 推理强度变体", () => {
     for (const id of ["glm-5.3", "glm-5.3-flash"]) {
       expect(variantsOf(id)).toEqual(["low", "high", "max"])
     }
-    expect(ProviderTransform.variants(glm("glm-5.3-flash"))["max"]).toEqual({
-      reasoningEffort: "max",
-    })
+    expect(ProviderTransform.variants(glm("glm-5.3-flash"))["max"]).toEqual({ reasoningEffort: "max" })
   })
 
   test("档位发的是 reasoningEffort，值与档位名一致", () => {
@@ -128,8 +123,7 @@ describe("GLM thinking 参数注入", () => {
   test("zhipuai / zai 原有路径不受影响", () => {
     for (const p of ["zhipuai", "zai"]) {
       expect(options(glm("glm-4.6", "@ai-sdk/openai-compatible", p))["thinking"]).toEqual({
-        type: "enabled",
-        clear_thinking: false,
+        type: "enabled", clear_thinking: false,
       })
     }
   })
@@ -146,11 +140,8 @@ describe("GLM thinking 参数注入", () => {
 describe("deepseek-v4 走 openai-compatible 的档位", () => {
   const ds = (id: string, providerID: string) =>
     ({
-      id,
-      providerID,
-      api: { id, npm: "@ai-sdk/openai-compatible" },
-      capabilities: { reasoning: true, temperature: true },
-      limit: { context: 1_000_000, output: 64_000 },
+      id, providerID, api: { id, npm: "@ai-sdk/openai-compatible" },
+      capabilities: { reasoning: true, temperature: true }, limit: { context: 1_000_000, output: 64_000 },
     }) as Provider.Model
 
   test("官方 deepseek 的 deepseek-v4-pro 保留 max 档", () => {
@@ -175,12 +166,8 @@ describe("deepseek-v4 走 openai-compatible 的档位", () => {
 describe("reasoning_options 数据驱动档位", () => {
   const make = (id: string, reasoningOptions: unknown, npm = "@ai-sdk/openai-compatible", providerID = "opencode-go") =>
     ({
-      id,
-      providerID,
-      api: { id, npm },
-      capabilities: { reasoning: true, temperature: true },
-      limit: { context: 200_000, output: 16_000 },
-      reasoningOptions,
+      id, providerID, api: { id, npm }, capabilities: { reasoning: true, temperature: true },
+      limit: { context: 200_000, output: 16_000 }, reasoningOptions,
     }) as unknown as Provider.Model
 
   test("无特判家族 + effort 数据：数据压过 WIDELY 通用猜测", () => {

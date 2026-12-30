@@ -118,8 +118,7 @@ function layers(rec: Recorder, fixture: Fixture) {
     Layer.mock(Truncate.Service)({
       result: (input: { output: string; attachments?: Truncate.Attachment[] }) =>
         Effect.succeed({
-          output: input.output,
-          attachments: fixture.dropAttachments ? [] : input.attachments,
+          output: input.output, attachments: fixture.dropAttachments ? [] : input.attachments,
           metadata: fixture.catalog
             ? { truncated: true, outputPath: "/full.json" }
             : { truncated: fixture.dropAttachments === true },
@@ -131,16 +130,13 @@ function layers(rec: Recorder, fixture: Fixture) {
           fixture.catalog
             ? [
                 {
-                  id: "search_tools",
-                  description: "Discover",
+                  id: "search_tools", description: "Discover",
                   parameters: Schema.Struct({ query: Schema.String, enable: Schema.optional(Schema.String) }),
                   execute: (args: { query: string; enable?: string }, ctx) => {
                     const catalog = ctx.extra?.mcpCatalog as McpCatalog
                     return Effect.succeed(
                       (args.enable && catalog.activation(args.enable)) || {
-                        title: "match",
-                        output: catalog.search(args.query).join("\n"),
-                        metadata: {},
+                        title: "match", output: catalog.search(args.query).join("\n"), metadata: {},
                       },
                     )
                   },
@@ -156,9 +152,7 @@ function callTool(tools: Record<string, unknown>, name: string, args: unknown) {
   const execute = (tools[name] as { execute: (a: unknown, o: unknown) => Promise<unknown> }).execute
   return Effect.promise(() =>
     execute(args, {
-      toolCallId: "call-1",
-      abortSignal: new AbortController().signal,
-      messages: [],
+      toolCallId: "call-1", abortSignal: new AbortController().signal, messages: [],
     } as unknown as ToolExecutionOptions<Record<string, unknown>>),
   )
 }
@@ -216,10 +210,7 @@ describe("session.tools mcp resource tools", () => {
         }, { preconnect: () => undefined }),
       })
       await generateText({
-        model: provider.responses("gpt-6.1-sol"),
-        prompt: "offline fixture",
-        tools,
-        maxRetries: 0,
+        model: provider.responses("gpt-6.1-sol"), prompt: "offline fixture", tools, maxRetries: 0,
       }).catch((error: unknown) => {
         expect(String(error)).toContain("offline fixture")
       })
@@ -387,9 +378,7 @@ it.live("deferred MCP tools require discovery, keep permission and hook paths, a
       info: { role: "assistant" },
       parts: [
         {
-          type: "tool",
-          sessionID: input.session.id,
-          tool: "search_tools",
+          type: "tool", sessionID: input.session.id, tool: "search_tools",
           state: { status: "completed", metadata: response.metadata },
         },
       ],

@@ -44,10 +44,7 @@ function config(baseURL: string) {
     enabled_providers: ["test"],
     provider: {
       test: {
-        name: "Test",
-        env: [],
-        npm: "@ai-sdk/openai-compatible",
-        options: { baseURL, apiKey: "test-key" },
+        name: "Test", env: [], npm: "@ai-sdk/openai-compatible", options: { baseURL, apiKey: "test-key" },
         models: {
           "side-model": {
             name: "Side",
@@ -96,19 +93,11 @@ it.live("Code streams only visible text using the workspace or an explicitly cho
         yield* souls.update("main", { content: "Edited on disk" })
         yield* Effect.promise(() => Bun.write(path.join(dir, "MEMORY.md"), "Secret project fact"))
         const queued = yield* sessions.updateMessage({
-          id: MessageID.ascending(),
-          sessionID: source.id,
-          role: "user",
-          agent: "build",
-          delivery: "queued",
-          model,
-          time: { created: Date.now() },
+          id: MessageID.ascending(), sessionID: source.id, role: "user", agent: "build",
+          delivery: "queued", model, time: { created: Date.now() },
         })
         yield* sessions.updatePart({
-          id: PartID.ascending(),
-          messageID: queued.id,
-          sessionID: source.id,
-          type: "text",
+          id: PartID.ascending(), messageID: queued.id, sessionID: source.id, type: "text",
           text: "Secret pending instruction",
         })
         yield* status.set(source.id, { type: "busy", phase: "awaiting" })
@@ -123,12 +112,7 @@ it.live("Code streams only visible text using the workspace or an explicitly cho
           { question: "recent", answer: "kept".repeat(3_000) },
         ]
         expect(
-          yield* ask(source.id, {
-            ...input,
-            context: "Visible excerpt",
-            selection: "Selected test-key",
-            history,
-          }),
+          yield* ask(source.id, { ...input, context: "Visible excerpt", selection: "Selected test-key", history }),
         ).toEqual([{ type: "delta", text: "first" }, { type: "delta", text: " second" }, { type: "done" }])
         yield* llm.text("second perspective")
         yield* ask(source.id, { ...input, soul: "other", model: { ...model, variant: "high" } })
@@ -173,11 +157,7 @@ it.live("Chat validates both bindings and shares only the explicit selection acr
         const sessions = yield* Session.Service
         const status = yield* SessionStatus.Service
         const existing = (id: string) =>
-          seedCompanion({
-            id,
-            soul: "Voice of " + id,
-            files: { "MEMORY.md": "Private memory of " + id },
-          })
+          seedCompanion({ id, soul: "Voice of " + id, files: { "MEMORY.md": "Private memory of " + id } })
         const owner = yield* existing("owner")
         const guest = yield* existing("guest")
         yield* companions.update(guest.id, { name: "Guest nickname", userName: "Private user detail" })
@@ -301,8 +281,7 @@ it.live("closing a response body aborts the provider even without a request sign
   const server = yield* Effect.acquireRelease(
     Effect.sync(() =>
       Bun.serve({
-        port: 0,
-        hostname: "127.0.0.1",
+        port: 0, hostname: "127.0.0.1",
         fetch(req) {
           req.signal.addEventListener("abort", () => closed.resolve(), { once: true })
           return new Response(
@@ -327,10 +306,7 @@ it.live("closing a response body aborts the provider even without a request sign
         const stream = yield* SideChat.make
         const events = yield* stream(source.id, input)
         expect(yield* events.pipe(Stream.take(1), Stream.runCollect)).toEqual([{ type: "delta", text: "first" }])
-        yield* awaitWithTimeout(
-          Effect.promise(() => closed.promise),
-          "upstream request stayed open",
-        )
+        yield* awaitWithTimeout(Effect.promise(() => closed.promise), "upstream request stayed open")
         yield* sessions.remove(source.id)
       }).pipe(Effect.provideService(Soul.directory, path.join(dir, "souls"))),
     { config: config(`http://127.0.0.1:${server.port}/v1`) },

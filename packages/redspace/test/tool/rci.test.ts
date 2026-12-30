@@ -89,8 +89,7 @@ it.instance("checks dense declaration hints against current scope, ignores, perm
 }, {
   git: true,
   files: {
-    ".gitignore": "ignored.ts\n",
-    "src/ignored.ts": "export function chargeInvoice() {}",
+    ".gitignore": "ignored.ts\n", "src/ignored.ts": "export function chargeInvoice() {}",
     "outside.ts": "export function chargeInvoice() {}",
     ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`src/m${i}.ts`, "charge(invoice)"])),
   },
@@ -187,8 +186,7 @@ it.instance("scopes all RCI entry points to one package and keeps root-relative 
 }, {
   git: true,
   files: {
-    ".gitignore": "ignored.ts\n",
-    "packages/feature/inside.ts": "export function drawMarker() {}\n",
+    ".gitignore": "ignored.ts\n", "packages/feature/inside.ts": "export function drawMarker() {}\n",
     "packages/feature/ignored.ts": "export function drawMarker() {}\n",
     "packages/other/outside.ts": "export function drawMarker() {}\n",
   },
@@ -231,10 +229,8 @@ it.instance("accepts an exact file scope without broadening it, escaping ignores
 }, {
   git: true,
   files: {
-    ".gitignore": "ignored.ts\n",
-    "src/ignored.ts": "export function drawMarker() {}",
-    "file.PNG": "export function drawMarker() {}",
-    ".env": "secret=drawMarker",
+    ".gitignore": "ignored.ts\n", "src/ignored.ts": "export function drawMarker() {}",
+    "file.PNG": "export function drawMarker() {}", ".env": "secret=drawMarker",
     "node_modules/lib.ts": "export function drawMarker() {}",
     "src/icon.png/view.ts": [
       "export function drawMarker() {}",
@@ -257,12 +253,9 @@ it.instance("workspace scans skip binary media by name but keep text assets and 
   expect((yield* symbol.execute({ name }, ctx)).output).toContain("game.gd:1")
 }, {
   files: {
-    "game.gd": "func showBadge():\n    pass\n",
-    "view.tscn": '[connection signal="ready" method="showBadge"]',
-    "badge.svg": '<svg id="showBadge" />',
-    "model.gltf": '{"name":"showBadge"}',
-    "badge.gdshader": "void showBadge() {}",
-    "icon.png/route.ts": "showBadge()",
+    "game.gd": "func showBadge():\n    pass\n", "view.tscn": '[connection signal="ready" method="showBadge"]',
+    "badge.svg": '<svg id="showBadge" />', "model.gltf": '{"name":"showBadge"}',
+    "badge.gdshader": "void showBadge() {}", "icon.png/route.ts": "showBadge()",
     ...Object.fromEntries(["PNG", "WebP", "ogg", "glb", "blend"].map((ext) => [`binary-test.${ext}`, "showBadge"])),
   },
 })
@@ -330,9 +323,7 @@ it.instance("retains nearby calls just outside either edge of the definition exc
   expect(result.output).toContain("10: drawMarker()")
   expect(result.output).toContain("11: drawMarker()")
 }, {
-  files: {
-    "view.ts": "drawMarker()\n\n\n\nexport function drawMarker() {}\n\n\n\n\ndrawMarker()\ndrawMarker()\n",
-  },
+  files: { "view.ts": "drawMarker()\n\n\n\nexport function drawMarker() {}\n\n\n\n\ndrawMarker()\ndrawMarker()\n" },
 })
 
 it.instance("merges overlapping windows from the same file", function* () {
@@ -479,9 +470,7 @@ it.instance(
   {
     git: true,
     files: {
-      ".gitignore": "game/hidden.gd\n",
-      "project.godot": "",
-      "game/project.godot": "",
+      ".gitignore": "game/hidden.gd\n", "project.godot": "", "game/project.godot": "",
       "game/actors/hero.gd": [
         'extends "base.gd"',
         'const Spell := preload("res://spell.gd")',
@@ -493,12 +482,8 @@ it.instance(
         '"""',
         "func start_battle(): pass",
       ].join("\n"),
-      "game/actors/base.gd": 'extends "grandchild.gd"',
-      "game/actors/grandchild.gd": "extends Node",
-      "game/spell.gd": "extends Resource",
-      "game/hidden.gd": "",
-      "game/fake.gd": "",
-      "game/dynamic.gd": "",
+      "game/actors/base.gd": 'extends "grandchild.gd"', "game/actors/grandchild.gd": "extends Node",
+      "game/spell.gd": "extends Resource", "game/hidden.gd": "", "game/fake.gd": "", "game/dynamic.gd": "",
       "outside.gd": "",
     },
   },
@@ -530,8 +515,7 @@ it.instance("offers one hop of relative import candidates without ignored files 
     "src/view.ts":
       "import {item} from './item'\nimport './hidden'\nimport '../outside'\nexport function renderView(){return item}\n",
     "src/item.ts": "import './grandchild'\nexport const item = true",
-    "src/grandchild.ts": "export const value=1",
-    "src/hidden.ts": "export const value=2",
+    "src/grandchild.ts": "export const value=1", "src/hidden.ts": "export const value=2",
     "outside.ts": "export const value=3",
   },
 })
@@ -648,8 +632,7 @@ it.instance(
         "export function buildPendingQueue() {\n" +
         Array.from({ length: 70 }, (_, i) => `  queue.consume(${i}) // consumes a pending job`).join("\n") +
         "\n}",
-      "use.ts": "buildPendingQueue()\n",
-      "other.ts": "export const pending = queue.size",
+      "use.ts": "buildPendingQueue()\n", "other.ts": "export const pending = queue.size",
     },
   },
 )

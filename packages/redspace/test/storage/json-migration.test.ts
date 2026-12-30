@@ -15,35 +15,17 @@ import { SessionID, MessageID, PartID } from "../../src/session/schema"
 
 // Test fixtures
 const fixtures = {
-  project: {
-    id: "proj_test123abc",
-    name: "Test Project",
-    worktree: "/test/path",
-    vcs: "git" as const,
-    sandboxes: [],
-  },
+  project: { id: "proj_test123abc", name: "Test Project", worktree: "/test/path", vcs: "git" as const, sandboxes: [] },
   session: {
-    id: "ses_test456def",
-    projectID: "proj_test123abc",
-    slug: "test-session",
-    directory: "/test/path",
-    title: "Test Session",
-    version: "1.0.0",
-    time: { created: 1700000000000, updated: 1700000001000 },
+    id: "ses_test456def", projectID: "proj_test123abc", slug: "test-session", directory: "/test/path",
+    title: "Test Session", version: "1.0.0", time: { created: 1700000000000, updated: 1700000001000 },
   },
   message: {
-    id: "msg_test789ghi",
-    sessionID: "ses_test456def",
-    role: "user" as const,
-    agent: "default",
-    model: { providerID: "openai", modelID: "gpt-4" },
-    time: { created: 1700000000000 },
+    id: "msg_test789ghi", sessionID: "ses_test456def", role: "user" as const, agent: "default",
+    model: { providerID: "openai", modelID: "gpt-4" }, time: { created: 1700000000000 },
   },
   part: {
-    id: "prt_testabc123",
-    messageID: "msg_test789ghi",
-    sessionID: "ses_test456def",
-    type: "text" as const,
+    id: "prt_testabc123", messageID: "msg_test789ghi", sessionID: "ses_test456def", type: "text" as const,
     text: "Hello, world!",
   },
 }
@@ -71,10 +53,7 @@ async function writeProject(storageDir: string, project: Record<string, unknown>
 
 function writeDefaultProject(storageDir: string) {
   return writeProject(storageDir, {
-    id: "proj_test123abc",
-    worktree: "/",
-    time: { created: Date.now(), updated: Date.now() },
-    sandboxes: [],
+    id: "proj_test123abc", worktree: "/", time: { created: Date.now(), updated: Date.now() }, sandboxes: [],
   })
 }
 
@@ -94,8 +73,7 @@ function createTestDb() {
     .filter((entry) => entry.isDirectory())
     .map((entry) => ({
       sql: readFileSync(path.join(dir, entry.name, "migration.sql"), "utf-8"),
-      timestamp: Number(entry.name.split("_")[0]),
-      name: entry.name,
+      timestamp: Number(entry.name.split("_")[0]), name: entry.name,
     }))
     .sort((a, b) => a.timestamp - b.timestamp)
 
@@ -122,12 +100,8 @@ describe("JSON to SQLite migration", () => {
 
   test("migrates project", async () => {
     await writeProject(storageDir, {
-      id: "proj_test123abc",
-      worktree: "/test/path",
-      vcs: "git",
-      name: "Test Project",
-      time: { created: 1700000000000, updated: 1700000001000 },
-      sandboxes: ["/test/sandbox"],
+      id: "proj_test123abc", worktree: "/test/path", vcs: "git", name: "Test Project",
+      time: { created: 1700000000000, updated: 1700000001000 }, sandboxes: ["/test/sandbox"],
     })
 
     const stats = await JsonMigration.run(db)
@@ -148,9 +122,7 @@ describe("JSON to SQLite migration", () => {
       JSON.stringify({
         id: "proj_different_in_json", // Stale! Should be ignored
         worktree: "/test/path",
-        vcs: "git",
-        name: "Test Project",
-        sandboxes: [],
+        vcs: "git", name: "Test Project", sandboxes: [],
       }),
     )
 
@@ -165,12 +137,8 @@ describe("JSON to SQLite migration", () => {
 
   test("migrates project with commands", async () => {
     await writeProject(storageDir, {
-      id: "proj_with_commands",
-      worktree: "/test/path",
-      vcs: "git",
-      name: "Project With Commands",
-      time: { created: 1700000000000, updated: 1700000001000 },
-      sandboxes: ["/test/sandbox"],
+      id: "proj_with_commands", worktree: "/test/path", vcs: "git", name: "Project With Commands",
+      time: { created: 1700000000000, updated: 1700000001000 }, sandboxes: ["/test/sandbox"],
       commands: { start: "npm run dev" },
     })
 
@@ -186,12 +154,8 @@ describe("JSON to SQLite migration", () => {
 
   test("migrates project without commands field", async () => {
     await writeProject(storageDir, {
-      id: "proj_no_commands",
-      worktree: "/test/path",
-      vcs: "git",
-      name: "Project Without Commands",
-      time: { created: 1700000000000, updated: 1700000001000 },
-      sandboxes: [],
+      id: "proj_no_commands", worktree: "/test/path", vcs: "git", name: "Project Without Commands",
+      time: { created: 1700000000000, updated: 1700000001000 }, sandboxes: [],
     })
 
     const stats = await JsonMigration.run(db)
@@ -206,22 +170,14 @@ describe("JSON to SQLite migration", () => {
 
   test("migrates session with individual columns", async () => {
     await writeProject(storageDir, {
-      id: "proj_test123abc",
-      worktree: "/test/path",
-      time: { created: Date.now(), updated: Date.now() },
+      id: "proj_test123abc", worktree: "/test/path", time: { created: Date.now(), updated: Date.now() },
       sandboxes: [],
     })
 
     await writeSession(storageDir, "proj_test123abc", {
-      id: "ses_test456def",
-      projectID: "proj_test123abc",
-      slug: "test-session",
-      directory: "/test/dir",
-      title: "Test Session Title",
-      version: "1.0.0",
-      time: { created: 1700000000000, updated: 1700000001000 },
-      summary: { additions: 10, deletions: 5, files: 3 },
-      share: { url: "https://example.com/share" },
+      id: "ses_test456def", projectID: "proj_test123abc", slug: "test-session", directory: "/test/dir",
+      title: "Test Session Title", version: "1.0.0", time: { created: 1700000000000, updated: 1700000001000 },
+      summary: { additions: 10, deletions: 5, files: 3 }, share: { url: "https://example.com/share" },
     })
 
     await JsonMigration.run(db)
@@ -269,18 +225,13 @@ describe("JSON to SQLite migration", () => {
     await Bun.write(
       path.join(storageDir, "message", "ses_test456def", "msg_test789ghi.json"),
       JSON.stringify({
-        role: "user",
-        agent: "default",
-        model: { providerID: "openai", modelID: "gpt-4" },
+        role: "user", agent: "default", model: { providerID: "openai", modelID: "gpt-4" },
         time: { created: 1700000000000 },
       }),
     )
     await Bun.write(
       path.join(storageDir, "part", "msg_test789ghi", "prt_testabc123.json"),
-      JSON.stringify({
-        type: "text",
-        text: "Hello, world!",
-      }),
+      JSON.stringify({ type: "text", text: "Hello, world!" }),
     )
 
     const stats = await JsonMigration.run(db)
@@ -313,9 +264,7 @@ describe("JSON to SQLite migration", () => {
       JSON.stringify({
         id: "msg_different_in_json", // Stale! Should be ignored
         sessionID: "ses_test456def",
-        role: "user",
-        agent: "default",
-        time: { created: 1700000000000 },
+        role: "user", agent: "default", time: { created: 1700000000000 },
       }),
     )
 
@@ -334,11 +283,7 @@ describe("JSON to SQLite migration", () => {
     await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
     await Bun.write(
       path.join(storageDir, "message", "ses_test456def", "msg_realmsgid.json"),
-      JSON.stringify({
-        role: "user",
-        agent: "default",
-        time: { created: 1700000000000 },
-      }),
+      JSON.stringify({ role: "user", agent: "default", time: { created: 1700000000000 } }),
     )
     await Bun.write(
       path.join(storageDir, "part", "msg_realmsgid", "prt_from_filename.json"),
@@ -346,8 +291,7 @@ describe("JSON to SQLite migration", () => {
         id: "prt_different_in_json", // Stale! Should be ignored
         messageID: "msg_different_in_json", // Stale! Should be ignored
         sessionID: "ses_test456def",
-        type: "text",
-        text: "Hello",
+        type: "text", text: "Hello",
       }),
     )
 
@@ -365,13 +309,8 @@ describe("JSON to SQLite migration", () => {
     await Bun.write(
       path.join(storageDir, "session", "proj_test123abc", "ses_orphan.json"),
       JSON.stringify({
-        id: "ses_orphan",
-        projectID: "proj_nonexistent",
-        slug: "orphan",
-        directory: "/",
-        title: "Orphan",
-        version: "1.0.0",
-        time: { created: Date.now(), updated: Date.now() },
+        id: "ses_orphan", projectID: "proj_nonexistent", slug: "orphan", directory: "/",
+        title: "Orphan", version: "1.0.0", time: { created: Date.now(), updated: Date.now() },
       }),
     )
 
@@ -385,21 +324,15 @@ describe("JSON to SQLite migration", () => {
     // git-based project directories but didn't update the projectID field
     const gitBasedProjectID = "abc123gitcommit"
     await writeProject(storageDir, {
-      id: gitBasedProjectID,
-      worktree: "/test/path",
-      vcs: "git",
-      time: { created: Date.now(), updated: Date.now() },
-      sandboxes: [],
+      id: gitBasedProjectID, worktree: "/test/path", vcs: "git",
+      time: { created: Date.now(), updated: Date.now() }, sandboxes: [],
     })
 
     // Session is in the git-based directory but JSON still has old projectID
     await writeSession(storageDir, gitBasedProjectID, {
-      id: "ses_migrated",
-      projectID: "old-project-name", // Stale! Should be ignored
+      id: "ses_migrated", projectID: "old-project-name", // Stale! Should be ignored
       slug: "migrated-session",
-      directory: "/test/path",
-      title: "Migrated Session",
-      version: "1.0.0",
+      directory: "/test/path", title: "Migrated Session", version: "1.0.0",
       time: { created: 1700000000000, updated: 1700000001000 },
     })
 
@@ -415,9 +348,7 @@ describe("JSON to SQLite migration", () => {
 
   test("uses filename for session id when JSON has different value", async () => {
     await writeProject(storageDir, {
-      id: "proj_test123abc",
-      worktree: "/test/path",
-      time: { created: Date.now(), updated: Date.now() },
+      id: "proj_test123abc", worktree: "/test/path", time: { created: Date.now(), updated: Date.now() },
       sandboxes: [],
     })
 
@@ -426,10 +357,7 @@ describe("JSON to SQLite migration", () => {
       JSON.stringify({
         id: "ses_different_in_json", // Stale! Should be ignored
         projectID: "proj_test123abc",
-        slug: "test-session",
-        directory: "/test/path",
-        title: "Test Session",
-        version: "1.0.0",
+        slug: "test-session", directory: "/test/path", title: "Test Session", version: "1.0.0",
         time: { created: 1700000000000, updated: 1700000001000 },
       }),
     )
@@ -461,18 +389,8 @@ describe("JSON to SQLite migration", () => {
     await Bun.write(
       path.join(storageDir, "todo", "ses_test456def.json"),
       JSON.stringify([
-        {
-          id: "todo_1",
-          content: "First todo",
-          status: "pending",
-          priority: "high",
-        },
-        {
-          id: "todo_2",
-          content: "Second todo",
-          status: "completed",
-          priority: "medium",
-        },
+        { id: "todo_1", content: "First todo", status: "pending", priority: "high" },
+        { id: "todo_2", content: "Second todo", status: "completed", priority: "medium" },
       ]),
     )
 
@@ -544,11 +462,7 @@ describe("JSON to SQLite migration", () => {
     // Create session share file (named by sessionID)
     await Bun.write(
       path.join(storageDir, "session_share", "ses_test456def.json"),
-      JSON.stringify({
-        id: "share_123",
-        secret: "supersecretkey",
-        url: "https://share.example.com/ses_test456def",
-      }),
+      JSON.stringify({ id: "share_123", secret: "supersecretkey", url: "https://share.example.com/ses_test456def" }),
     )
 
     const stats = await JsonMigration.run(db)
@@ -659,9 +573,7 @@ describe("JSON to SQLite migration", () => {
 
   test("handles mixed corruption and partial validity in one migration run", async () => {
     await writeProject(storageDir, {
-      id: "proj_test123abc",
-      worktree: "/ok",
-      time: { created: 1700000000000, updated: 1700000001000 },
+      id: "proj_test123abc", worktree: "/ok", time: { created: 1700000000000, updated: 1700000001000 },
       sandboxes: [],
     })
     await Bun.write(
@@ -671,33 +583,18 @@ describe("JSON to SQLite migration", () => {
     await Bun.write(path.join(storageDir, "project", "proj_broken.json"), "{ nope")
 
     await writeSession(storageDir, "proj_test123abc", {
-      id: "ses_test456def",
-      projectID: "proj_test123abc",
-      slug: "ok",
-      directory: "/ok",
-      title: "Ok",
-      version: "1",
-      time: { created: 1700000000000, updated: 1700000001000 },
+      id: "ses_test456def", projectID: "proj_test123abc", slug: "ok", directory: "/ok",
+      title: "Ok", version: "1", time: { created: 1700000000000, updated: 1700000001000 },
     })
     await Bun.write(
       path.join(storageDir, "session", "proj_test123abc", "ses_missing_project.json"),
-      JSON.stringify({
-        id: "ses_missing_project",
-        slug: "bad",
-        directory: "/bad",
-        title: "Bad",
-        version: "1",
-      }),
+      JSON.stringify({ id: "ses_missing_project", slug: "bad", directory: "/bad", title: "Bad", version: "1" }),
     )
     await Bun.write(
       path.join(storageDir, "session", "proj_test123abc", "ses_orphan.json"),
       JSON.stringify({
-        id: "ses_orphan",
-        projectID: "proj_missing",
-        slug: "orphan",
-        directory: "/bad",
-        title: "Orphan",
-        version: "1",
+        id: "ses_orphan", projectID: "proj_missing", slug: "orphan", directory: "/bad",
+        title: "Orphan", version: "1",
       }),
     )
 

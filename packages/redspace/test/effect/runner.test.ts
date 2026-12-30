@@ -347,9 +347,7 @@ describe("Runner", () => {
   it.live("onIdle fires when returning to idle from running", function* () {
     const s = yield* Scope.Scope
     const count = yield* Ref.make(0)
-    const runner = Runner.make<string>(s, {
-      onIdle: Ref.update(count, (n) => n + 1),
-    })
+    const runner = Runner.make<string>(s, { onIdle: Ref.update(count, (n) => n + 1) })
     yield* runner.ensureRunning(Effect.succeed("ok"))
     expect(yield* Ref.get(count)).toBe(1)
   })
@@ -357,9 +355,7 @@ describe("Runner", () => {
   it.live("onIdle fires on cancel", function* () {
     const s = yield* Scope.Scope
     const count = yield* Ref.make(0)
-    const runner = Runner.make<string>(s, {
-      onIdle: Ref.update(count, (n) => n + 1),
-    })
+    const runner = Runner.make<string>(s, { onIdle: Ref.update(count, (n) => n + 1) })
     const fiber = yield* runner.ensureRunning(Effect.never.pipe(Effect.as("x"))).pipe(Effect.forkChild)
     yield* waitForState(runner, "Running")
     yield* runner.cancel
@@ -370,9 +366,7 @@ describe("Runner", () => {
   it.live("onBusy fires when shell starts", function* () {
     const s = yield* Scope.Scope
     const count = yield* Ref.make(0)
-    const runner = Runner.make<string>(s, {
-      onBusy: Ref.update(count, (n) => n + 1),
-    })
+    const runner = Runner.make<string>(s, { onBusy: Ref.update(count, (n) => n + 1) })
     yield* runner.startShell(Effect.succeed("done"))
     expect(yield* Ref.get(count)).toBe(1)
   })

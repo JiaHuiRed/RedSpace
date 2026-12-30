@@ -28,34 +28,18 @@ import { createTuiResolvedConfig } from "../../../fixture/tui-runtime"
 
 const color = RGBA.fromHex("#eeeeee")
 const theme = {
-  text: color,
-  textMuted: color,
-  primary: color,
-  accent: color,
-  secondary: color,
-  error: color,
-  warning: color,
-  success: color,
-  border: color,
-  borderSubtle: color,
-  borderActive: color,
-  background: color,
-  backgroundPanel: color,
-  backgroundElement: color,
-  backgroundMessage: color,
-  selectedListItemText: color,
+  text: color, textMuted: color, primary: color, accent: color,
+  secondary: color, error: color, warning: color, success: color,
+  border: color, borderSubtle: color, borderActive: color, background: color,
+  backgroundPanel: color, backgroundElement: color, backgroundMessage: color, selectedListItemText: color,
 }
 
 const FIXED_NOW = new Date(2026, 10, 26, 12, 0, 0).getTime()
 
 function usageStats(patch: Partial<UsageStats> = {}): UsageStats {
   return {
-    samples: 0,
-    input: 0,
-    output: 0,
-    cacheRead: 0,
-    cacheWrite: 0,
-    cacheMiss: 0,
+    samples: 0, input: 0, output: 0, cacheRead: 0,
+    cacheWrite: 0, cacheMiss: 0,
     cache: { input: 0, read: 0, samples: 0, excluded: { invalid: 0, incomplete: 0 } },
     ...patch,
   }
@@ -63,10 +47,7 @@ function usageStats(patch: Partial<UsageStats> = {}): UsageStats {
 
 function cacheStats(hitRate: number, patch: Partial<CacheStats> = {}): CacheStats {
   return {
-    input: 1000,
-    read: Math.round(hitRate * 1000),
-    samples: 1,
-    hitRate,
+    input: 1000, read: Math.round(hitRate * 1000), samples: 1, hitRate,
     excluded: { invalid: 1, incomplete: 1 },
     ...patch,
   }
@@ -74,10 +55,7 @@ function cacheStats(hitRate: number, patch: Partial<CacheStats> = {}): CacheStat
 
 function stepSummary(patch: Partial<GlobalSummary["steps"]> = {}): GlobalSummary["steps"] {
   return {
-    samples: 0,
-    sessions: { main: 0, sub: 0 },
-    usage: usageStats(),
-    outcomes: { booked: 0, estimated: 0 },
+    samples: 0, sessions: { main: 0, sub: 0 }, usage: usageStats(), outcomes: { booked: 0, estimated: 0 },
     cost: [],
     ...patch,
   }
@@ -85,9 +63,7 @@ function stepSummary(patch: Partial<GlobalSummary["steps"]> = {}): GlobalSummary
 
 function requestSummary(patch: Partial<GlobalSummary["requests"]> = {}): GlobalSummary["requests"] {
   return {
-    samples: 0,
-    sessions: { main: 0, sub: 0 },
-    usage: usageStats(),
+    samples: 0, sessions: { main: 0, sub: 0 }, usage: usageStats(),
     outcomes: { completed: 0, failed: 0, cancelled: 0, unknown: 0 },
     latency: { samples: 0, durationMs: {}, firstEventMs: {} },
     ...patch,
@@ -96,22 +72,13 @@ function requestSummary(patch: Partial<GlobalSummary["requests"]> = {}): GlobalS
 
 function globalSummary(patch: Partial<GlobalSummary> = {}): GlobalSummary {
   return {
-    steps: stepSummary(),
-    requests: requestSummary(),
+    steps: stepSummary(), requests: requestSummary(),
     ownership: {
-      steps: { main: usageStats(), sub: usageStats() },
-      requests: { main: usageStats(), sub: usageStats() },
+      steps: { main: usageStats(), sub: usageStats() }, requests: { main: usageStats(), sub: usageStats() },
     },
-    models: [],
-    workspaces: [],
-    daily: [],
-    coverage: {
-      steps: { scanned: 0, truncated: false },
-      requests: { scanned: 0, truncated: false },
-    },
-    truncated: false,
-    breakdownsTruncated: false,
-    limits: { scan: 1000, groups: 50, trendDays: 60 },
+    models: [], workspaces: [], daily: [],
+    coverage: { steps: { scanned: 0, truncated: false }, requests: { scanned: 0, truncated: false } },
+    truncated: false, breakdownsTruncated: false, limits: { scan: 1000, groups: 50, trendDays: 60 },
     retention: { requestsPerSession: 128 },
     ...patch,
   }
@@ -119,14 +86,8 @@ function globalSummary(patch: Partial<GlobalSummary> = {}): GlobalSummary {
 
 function globalRow(patch: Partial<GlobalRow> = {}): GlobalRow {
   return {
-    id: "row_1",
-    messageID: "msg_1",
-    time: 1_700_000_000_000,
-    providerID: "openai",
-    modelID: "click-model",
-    outcome: "completed",
-    sessionID: "ses_alpha",
-    sub: false,
+    id: "row_1", messageID: "msg_1", time: 1_700_000_000_000, providerID: "openai",
+    modelID: "click-model", outcome: "completed", sessionID: "ses_alpha", sub: false,
     ...patch,
   }
 }
@@ -141,31 +102,20 @@ function globalPage(items: GlobalRow[], patch: Partial<GlobalPage> = {}): Global
 }
 
 const richSteps = stepSummary({
-  samples: 2,
-  sessions: { main: 1, sub: 1 },
+  samples: 2, sessions: { main: 1, sub: 1 },
   usage: usageStats({
-    samples: 2,
-    input: 1000,
-    output: 200,
-    cacheRead: 650,
-    cacheWrite: 100,
-    cacheMiss: 350,
-    cache: cacheStats(0.65),
+    samples: 2, input: 1000, output: 200, cacheRead: 650,
+    cacheWrite: 100, cacheMiss: 350, cache: cacheStats(0.65),
   }),
   outcomes: { booked: 1, estimated: 1 },
   cost: [{ currency: "USD", booked: 0.25, estimated: 0.1, samples: 2, missing: 1 }],
 })
 
 const richRequests = requestSummary({
-  samples: 3,
-  sessions: { main: 1, sub: 1 },
+  samples: 3, sessions: { main: 1, sub: 1 },
   usage: usageStats({
-    samples: 3,
-    input: 500,
-    output: 60,
-    cacheRead: 200,
-    cacheWrite: 0,
-    cacheMiss: 300,
+    samples: 3, input: 500, output: 60, cacheRead: 200,
+    cacheWrite: 0, cacheMiss: 300,
     cache: cacheStats(0.4, { input: 500, read: 200, excluded: { invalid: 0, incomplete: 2 } }),
   }),
   outcomes: { completed: 2, failed: 1, cancelled: 0, unknown: 0 },
@@ -173,8 +123,7 @@ const richRequests = requestSummary({
 })
 
 const richSummary = globalSummary({
-  steps: richSteps,
-  requests: richRequests,
+  steps: richSteps, requests: richRequests,
   ownership: {
     steps: { main: usageStats({ input: 800 }), sub: usageStats({ input: 200 }) },
     requests: { main: usageStats({ input: 400 }), sub: usageStats({ input: 100 }) },
@@ -192,9 +141,7 @@ const richSummary = globalSummary({
     steps: { from: 1_700_000_000_000, to: 1_700_000_100_000, scanned: 40, truncated: false },
     requests: { from: 1_700_000_000_000, to: 1_700_000_100_000, scanned: 1000, truncated: true },
   },
-  truncated: true,
-  breakdownsTruncated: true,
-  retention: { requestsPerSession: 128, totalRequests: 100_000 },
+  truncated: true, breakdownsTruncated: true, retention: { requestsPerSession: 128, totalRequests: 100_000 },
 })
 
 // 分页用例只需要一个短摘要，保证记录区在首屏可见。
@@ -239,17 +186,11 @@ function Bridge(props: {
 }) {
   const dialog = useDialog()
   const api = {
-    app: { version: "test" },
-    theme: { current: theme },
+    app: { version: "test" }, theme: { current: theme },
     ui: { dialog, toast: () => {} },
-    tuiConfig: props.config,
-    keymap: props.keymap,
-    state: {
-      path: { state: "", config: "", worktree: "D:/work", directory: "D:/work/redcode" },
-      vcs: undefined,
-    },
-    route: { navigate: props.onNavigate, current: { name: "home" } },
-    client: props.client,
+    tuiConfig: props.config, keymap: props.keymap,
+    state: { path: { state: "", config: "", worktree: "D:/work", directory: "D:/work/redcode" }, vcs: undefined },
+    route: { navigate: props.onNavigate, current: { name: "home" } }, client: props.client,
   } as unknown as TuiPluginApi
   return props.children(api)
 }
@@ -261,9 +202,7 @@ function PluginHost(props: { api: TuiPluginApi }) {
     props.api.keymap.registerLayer({
       commands: [
         {
-          name: "command.palette.show",
-          title: "Show command palette",
-          hidden: true,
+          name: "command.palette.show", title: "Show command palette", hidden: true,
           run() {
             props.api.ui.dialog.replace(() => <CommandPaletteDialog />)
           },
@@ -346,10 +285,7 @@ test("global entry is discoverable from the palette and survives a full click wi
       ? globalSummary({ steps: stepSummary({ samples: 1 }), requests: requestSummary({ samples: 1 }) })
       : globalPage([
           globalStepRow("req_global", {
-            modelID: "click-model",
-            cost: 0.25,
-            currency: "USD",
-            input: 100,
+            modelID: "click-model", cost: 0.25, currency: "USD", input: 100,
             cacheRead: 20,
           }),
         ]),
@@ -375,10 +311,7 @@ test("global entry is discoverable from the palette and survives a full click wi
     await modal.app.mockMouse.release(60, paletteRow)
     const frame = await modal.until(() => modal.app.captureCharFrame().includes("执行历史 · 全局"))
     expect(frame).toContain("当前服务器项目/工作区")
-    expect(calls.map((call) => call.url)).toEqual([
-      "/session/flight-recorder/summary",
-      "/session/flight-recorder/rows",
-    ])
+    expect(calls.map((call) => call.url)).toEqual(["/session/flight-recorder/summary", "/session/flight-recorder/rows"])
     expect(calls[0]!.query).toEqual({})
     expect(calls[1]!.query).toEqual({ source: "steps", limit: 30 })
 
@@ -400,10 +333,7 @@ test("global command opens the dialog and keeps clicks, detail and session jump 
       ? globalSummary({ steps: stepSummary({ samples: 1 }), requests: requestSummary({ samples: 1 }) })
       : globalPage([
           globalStepRow("req_global", {
-            modelID: "click-model",
-            cost: 0.25,
-            currency: "USD",
-            input: 100,
+            modelID: "click-model", cost: 0.25, currency: "USD", input: 100,
             cacheRead: 20,
           }),
         ]),
@@ -492,10 +422,7 @@ test("global dialog separates excess misses on appends from incomplete prefix gr
       { kind: "history", samples: 2, missing: 1, invalid: 1, missTokens: 0, compared: 0, excessMissTokens: 0 },
     ],
   })
-  const modal = await mountDialog({
-    summary: async () => ({ data }),
-    rows: async () => ({ data: globalPage([]) }),
-  })
+  const modal = await mountDialog({ summary: async () => ({ data }), rows: async () => ({ data: globalPage([]) }) })
   try {
     const frame = await modal.until(() => modal.app.captureCharFrame().includes("按前缀分组"))
     expect(frame).toContain("历史追加")
@@ -612,13 +539,7 @@ test("global rows page on demand, append older rows and stop at the end cursor",
       calls.push(input)
       if (input.before === undefined)
         return {
-          data: globalPage(
-            [
-              newest,
-              globalRow({ id: "mid", time: 2, modelID: "page-mid" }),
-            ],
-            { next: "cursor-1" },
-          ),
+          data: globalPage([newest, globalRow({ id: "mid", time: 2, modelID: "page-mid" })], { next: "cursor-1" }),
         }
       return { data: globalPage([globalRow({ id: "old", time: 1, modelID: "page-old" })]) }
     },
@@ -810,50 +731,30 @@ test("global time bounds, cost buckets and coverage keep missing values missing"
   expect(bounds.to).toBeUndefined()
   expect(flightRecorderTimeBounds({ key: "7d" }, FIXED_NOW).from).toBe(FIXED_NOW - 7 * 86_400_000)
   expect(flightRecorderTimeBounds({ key: "day", day: "2026-11-25" }, FIXED_NOW)).toMatchObject({
-    from: new Date(2026, 10, 25).getTime(),
-    to: new Date(2026, 10, 26).getTime(),
+    from: new Date(2026, 10, 25).getTime(), to: new Date(2026, 10, 26).getTime(),
   })
 
   // 纯估算桶不能冒充“0 已记账”；估算为 0 也必须显示，不能省略。
-  expect(formatGlobalCost([{ currency: "USD", booked: 0, estimated: 0, samples: 1, missing: 0 }])).toBe(
-    "US$0.00 估算",
-  )
-  expect(
-    formatGlobalCost([{ currency: "USD", booked: 0, estimated: 0.5, samples: 2, missing: 0 }]),
-  ).toBe("US$0.50 估算")
+  expect(formatGlobalCost([{ currency: "USD", booked: 0, estimated: 0, samples: 1, missing: 0 }])).toBe("US$0.00 估算")
+  expect(formatGlobalCost([{ currency: "USD", booked: 0, estimated: 0.5, samples: 2, missing: 0 }])).toBe("US$0.50 估算")
   expect(
     formatGlobalCost([{ currency: "USD", booked: 0.25, estimated: 0, samples: 1, missing: 0 }]),
   ).toBe("US$0.25 已记账")
   expect(
     formatGlobalCost([{ currency: "USD", booked: 0.25, estimated: 0.1, samples: 2, missing: 0 }]),
   ).toBe("US$0.25 已记账 · US$0.10 估算")
-  expect(
-    formatGlobalCost([{ booked: 0, estimated: 0, samples: 0, missing: 2 }]),
-  ).toContain("缺报 2")
+  expect(formatGlobalCost([{ booked: 0, estimated: 0, samples: 0, missing: 2 }])).toContain("缺报 2")
   expect(formatGlobalCost([])).toContain("缺报不等于 0")
 
-  expect(formatGlobalHitRate({ input: 0, read: 0, samples: 0, excluded: { invalid: 0, incomplete: 0 } })).toBe(
-    "无有效样本",
-  )
-  expect(
-    formatGlobalCoverage({ from: 0, to: 1000, scanned: 10, truncated: true }),
-  ).toContain("已截断")
+  expect(formatGlobalHitRate({ input: 0, read: 0, samples: 0, excluded: { invalid: 0, incomplete: 0 } })).toBe("无有效样本")
+  expect(formatGlobalCoverage({ from: 0, to: 1000, scanned: 10, truncated: true })).toContain("已截断")
 
   // 容量策略只认服务端给的值；缺失时说未知，不把默认值写成当前生效值。
   expect(formatRetentionPolicy(undefined)).toBe("服务端未提供（默认/未知）")
   expect(formatRetentionPolicy({ requestsPerSession: 128 })).toBe("每会话 128 条")
+  expect(formatRetentionPolicy({ requestsPerSession: 128, totalRequests: 100_000 })).toBe("全局 100,000 条 · 每会话 128 条")
   expect(
-    formatRetentionPolicy({
-      requestsPerSession: 128,
-      totalRequests: 100_000,
-    }),
-  ).toBe("全局 100,000 条 · 每会话 128 条")
-  expect(
-    formatRetentionPolicy({
-      requestsPerSession: 128,
-      totalRequests: 100_000,
-      retentionMs: 86_400_000,
-    }),
+    formatRetentionPolicy({ requestsPerSession: 128, totalRequests: 100_000, retentionMs: 86_400_000 }),
   ).toBe("全局 100,000 条 · 每会话 128 条 · 时间保留 1 天")
 
   const merged = mergeFlightRecorderGlobalRows(

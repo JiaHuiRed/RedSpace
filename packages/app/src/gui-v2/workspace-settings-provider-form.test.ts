@@ -24,41 +24,29 @@ const catalog = {
 }
 
 const existing = {
-  name: "Old name",
-  npm: "@ai-sdk/openai-compatible",
+  name: "Old name", npm: "@ai-sdk/openai-compatible",
   options: { baseURL: "https://old.example/v1", apiKey: "old-secret", headers: { "x-team": "red" } },
-  models: { "model-a": { name: "Old A", cost: { input: 1 } } },
-  limit: { context: 128000 },
+  models: { "model-a": { name: "Old A", cost: { input: 1 } } }, limit: { context: 128000 },
 }
 
 function form(overrides: Partial<Record<string, string>> = {}) {
   return {
-    providerID: "custom-a",
-    name: "Custom A",
-    baseURL: "https://new.example/v1",
-    apiKey: "",
+    providerID: "custom-a", name: "Custom A", baseURL: "https://new.example/v1", apiKey: "",
     models: [{ row: "r1", id: "model-a", name: "A", err: {} }],
-    headers: [{ row: "r2", key: "", value: "", err: {} }],
-    err: {},
+    headers: [{ row: "r2", key: "", value: "", err: {} }], err: {},
     ...overrides,
   }
 }
 
 test("editing a provider preserves fields the V2 form does not render", () => {
   const output = validateCustomProvider({
-    form: form({ apiKey: "sk-new" }),
-    t,
-    disabledProviders: [],
-    existingProviderIDs: new Set(["custom-a", "openai"]),
-    editProviderID: "custom-a",
+    form: form({ apiKey: "sk-new" }), t, disabledProviders: [],
+    existingProviderIDs: new Set(["custom-a", "openai"]), editProviderID: "custom-a",
   })
   expect(output.result).toBeDefined()
 
   const payload = buildProviderSave({
-    providerID: "custom-a",
-    existing,
-    config: output.result!.config,
-    disabledProviders: ["other"],
+    providerID: "custom-a", existing, config: output.result!.config, disabledProviders: ["other"],
     replacingKey: true,
   })
   const saved = payload.provider["custom-a"] as Record<string, unknown>
@@ -74,9 +62,7 @@ test("editing a provider preserves fields the V2 form does not render", () => {
 
 test("editing a native adapter keeps its npm, env placeholder and model extras", () => {
   const nativeConfig = {
-    name: "Anthropic",
-    npm: "@ai-sdk/anthropic",
-    env: ["ANTHROPIC_API_KEY"],
+    name: "Anthropic", npm: "@ai-sdk/anthropic", env: ["ANTHROPIC_API_KEY"],
     options: { apiKey: "{env:ANTHROPIC_API_KEY}", headers: { "x-api-key": "{env:ANTHROPIC_API_KEY}" } },
     models: { "claude-sonnet": { cost: { input: 3 }, limit: { context: 200000 } } },
   }
@@ -87,21 +73,14 @@ test("editing a native adapter keeps its npm, env placeholder and model extras",
   expect(prepared.omitBaseURL).toBe(true)
 
   const output = validateCustomProvider({
-    form: prepared.form,
-    t,
-    disabledProviders: [],
-    existingProviderIDs: new Set(["anthropic"]),
+    form: prepared.form, t, disabledProviders: [], existingProviderIDs: new Set(["anthropic"]),
     editProviderID: "anthropic",
   })
   expect(output.result).toBeDefined()
 
   const payload = buildProviderSave({
-    providerID: "anthropic",
-    existing: nativeConfig,
-    config: output.result!.config,
-    disabledProviders: [],
-    replacingKey: false,
-    omitBaseURL: prepared.omitBaseURL,
+    providerID: "anthropic", existing: nativeConfig, config: output.result!.config, disabledProviders: [],
+    replacingKey: false, omitBaseURL: prepared.omitBaseURL,
   })
   const saved = payload.provider.anthropic as Record<string, unknown>
   expect(saved.npm).toBe("@ai-sdk/anthropic")
@@ -116,28 +95,19 @@ test("editing a native adapter keeps its npm, env placeholder and model extras",
 test("a new provider does not reuse another provider's id and keeps env keys out of the key field", () => {
   const output = validateCustomProvider({
     form: form({ providerID: "custom-b", name: "Custom B", apiKey: "{env:MY_KEY}" }),
-    t,
-    disabledProviders: [],
-    existingProviderIDs: new Set(["custom-a", "openai"]),
-    editProviderID: undefined,
+    t, disabledProviders: [], existingProviderIDs: new Set(["custom-a", "openai"]), editProviderID: undefined,
   })
   expect(output.result).toBeDefined()
   const payload = buildProviderSave({
-    providerID: "custom-b",
-    existing: undefined,
-    config: output.result!.config,
-    disabledProviders: [],
+    providerID: "custom-b", existing: undefined, config: output.result!.config, disabledProviders: [],
   })
   expect(payload.provider["custom-b"]).toMatchObject({
-    env: ["MY_KEY"],
-    options: { baseURL: "https://new.example/v1" },
+    env: ["MY_KEY"], options: { baseURL: "https://new.example/v1" },
   })
   expect(output.result!.key).toBeUndefined()
 
   const duplicate = validateCustomProvider({
-    form: form({ providerID: "openai", name: "Dup" }),
-    t,
-    disabledProviders: [],
+    form: form({ providerID: "openai", name: "Dup" }), t, disabledProviders: [],
     existingProviderIDs: new Set(["custom-a", "openai"]),
   })
   expect(duplicate.result).toBeUndefined()

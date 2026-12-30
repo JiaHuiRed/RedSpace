@@ -33,10 +33,7 @@ function makeInput(opts?: { failSet?: boolean }) {
 }
 
 function makeServer(handler: (request: Request, url: URL) => Response | Promise<Response>) {
-  return Bun.serve({
-    port: 0,
-    fetch: (request) => handler(request, new URL(request.url)),
-  })
+  return Bun.serve({ port: 0, fetch: (request) => handler(request, new URL(request.url)) })
 }
 
 function serverOptions(server: ReturnType<typeof Bun.serve>) {
@@ -168,8 +165,7 @@ describe("plugin.xai", () => {
       )
 
       const objHeaders: Record<string, string> = {
-        Authorization: `Bearer ${OAUTH_DUMMY_KEY}`,
-        "x-trace": "plain-object",
+        Authorization: `Bearer ${OAUTH_DUMMY_KEY}`, "x-trace": "plain-object",
       }
       await opts.fetch!(new URL("/chat/completions", server.url), { headers: objHeaders })
       expect(objHeaders).toEqual({ Authorization: `Bearer ${OAUTH_DUMMY_KEY}`, "x-trace": "plain-object" })
@@ -211,8 +207,7 @@ describe("plugin.xai", () => {
       await opts.fetch!(
         new Request(new URL("/chat/completions", server.url), {
           headers: {
-            Authorization: `Bearer ${OAUTH_DUMMY_KEY}`,
-            "content-type": "application/json",
+            Authorization: `Bearer ${OAUTH_DUMMY_KEY}`, "content-type": "application/json",
             "x-trace": "request",
           },
         }),
@@ -292,9 +287,7 @@ describe("plugin.xai", () => {
           tokenRequests.push(refreshToken)
           await new Promise((resolve) => setTimeout(resolve, 20))
           return Response.json({
-            access_token: `access-${refreshToken}`,
-            refresh_token: `next-${refreshToken}`,
-            expires_in: 3600,
+            access_token: `access-${refreshToken}`, refresh_token: `next-${refreshToken}`, expires_in: 3600,
           })
         }
         apiRequests.push(request.headers.get("authorization")!)
@@ -327,9 +320,7 @@ describe("plugin.xai", () => {
           tokenRequests++
           if (tokenRequests === 2) return new Response("temporarily unavailable", { status: 503 })
           return Response.json({
-            access_token: `new-${tokenRequests}`,
-            refresh_token: `rt-${tokenRequests}`,
-            expires_in: 3600,
+            access_token: `new-${tokenRequests}`, refresh_token: `rt-${tokenRequests}`, expires_in: 3600,
           })
         }
         return new Response("{}", { status: 200 })
@@ -378,9 +369,7 @@ describe("plugin.xai", () => {
         await XaiAuthPlugin(input, serverOptions(server))
       ).auth!.loader!(
         async () => ({
-          type: "oauth",
-          access: makeJwt({ exp: Math.floor(Date.now() / 1000) + 24 * 3600 }),
-          refresh: "rt",
+          type: "oauth", access: makeJwt({ exp: Math.floor(Date.now() / 1000) + 24 * 3600 }), refresh: "rt",
           expires: Date.now() + 24 * 3600 * 1000,
         }),
         {} as any,
@@ -393,10 +382,7 @@ describe("plugin.xai", () => {
         await XaiAuthPlugin(input, serverOptions(server))
       ).auth!.loader!(
         async () => ({
-          type: "oauth",
-          access: expiringAccess,
-          refresh: "rt-old",
-          expires: Date.now() + 24 * 3600 * 1000,
+          type: "oauth", access: expiringAccess, refresh: "rt-old", expires: Date.now() + 24 * 3600 * 1000,
         }),
         {} as any,
       )
@@ -424,12 +410,8 @@ describe("plugin.xai", () => {
       using server = makeServer((_, url) => {
         if (url.pathname === "/oauth2/device/code") {
           return Response.json({
-            device_code: "DEVICE-1",
-            user_code: "ABCD-1234",
-            verification_uri: "https://x.ai/device",
-            verification_uri_complete: "https://x.ai/device?user_code=ABCD-1234",
-            expires_in: 600,
-            interval: 5,
+            device_code: "DEVICE-1", user_code: "ABCD-1234", verification_uri: "https://x.ai/device",
+            verification_uri_complete: "https://x.ai/device?user_code=ABCD-1234", expires_in: 600, interval: 5,
           })
         }
         if (url.pathname === "/oauth2/token") {
@@ -454,9 +436,7 @@ describe("plugin.xai", () => {
       using server = makeServer((_, url) => {
         if (url.pathname === "/oauth2/device/code") {
           return Response.json({
-            device_code: "DEVICE-2",
-            user_code: "WXYZ-9876",
-            verification_uri: "https://x.ai/device",
+            device_code: "DEVICE-2", user_code: "WXYZ-9876", verification_uri: "https://x.ai/device",
           })
         }
         return new Response("unexpected request", { status: 500 })
@@ -543,10 +523,7 @@ describe("plugin.xai", () => {
         await expect(
           pollDeviceCodeToken(
             {
-              device_code: "DC",
-              user_code: "UC",
-              verification_uri: "https://x.ai/device",
-              interval: 1,
+              device_code: "DC", user_code: "UC", verification_uri: "https://x.ai/device", interval: 1,
               expires_in: 600,
             },
             { sleep: async () => {}, tokenUrl: new URL("/oauth2/token", server.url).toString() },
@@ -580,11 +557,8 @@ describe("plugin.xai", () => {
         const sleeps: number[] = []
         await pollDeviceCodeToken(
           {
-            device_code: "DC",
-            user_code: "UC",
-            verification_uri: "https://x.ai/device",
-            interval: bad as number,
-            expires_in: 600,
+            device_code: "DC", user_code: "UC", verification_uri: "https://x.ai/device",
+            interval: bad as number, expires_in: 600,
           },
           { sleep: async (ms) => void sleeps.push(ms), tokenUrl: new URL("/oauth2/token", server.url).toString() },
         )
@@ -597,10 +571,7 @@ describe("plugin.xai", () => {
           (
             await pollDeviceCodeToken(
               {
-                device_code: "DC",
-                user_code: "UC",
-                verification_uri: "https://x.ai/device",
-                interval: 1,
+                device_code: "DC", user_code: "UC", verification_uri: "https://x.ai/device", interval: 1,
                 expires_in: bad as number,
               },
               { sleep: async () => {}, tokenUrl: new URL("/oauth2/token", server.url).toString() },
@@ -614,10 +585,7 @@ describe("plugin.xai", () => {
       using server = makeServer((_, url) => {
         if (url.pathname === "/oauth2/device/code") {
           return Response.json({
-            device_code: "DC",
-            user_code: "UC",
-            verification_uri: "https://x.ai/device",
-            interval: 0,
+            device_code: "DC", user_code: "UC", verification_uri: "https://x.ai/device", interval: 0,
             expires_in: 600,
           })
         }

@@ -13,12 +13,8 @@ const budgetIt = testEffect(
     Layer.mock(Truncate.Service)({
       result: (input) =>
         Effect.succeed({
-          output: `${input.output}\n[fit]`,
-          attachments: input.attachments,
-          metadata: {
-            truncated: true,
-            outputPath: input.outputPath ?? "spill.txt",
-          },
+          output: `${input.output}\n[fit]`, attachments: input.attachments,
+          metadata: { truncated: true, outputPath: input.outputPath ?? "spill.txt" },
         }),
     }),
     Agent.defaultLayer,
@@ -29,11 +25,8 @@ const params = Schema.Struct({ input: Schema.String })
 
 function makeCtx(): Tool.Context {
   return {
-    sessionID: SessionID.descending(),
-    messageID: MessageID.ascending(),
-    agent: "build",
-    abort: new AbortController().signal,
-    messages: [],
+    sessionID: SessionID.descending(), messageID: MessageID.ascending(), agent: "build",
+    abort: new AbortController().signal, messages: [],
     metadata() {
       return Effect.void
     },
@@ -45,8 +38,7 @@ function makeCtx(): Tool.Context {
 
 function makeTool(id: string, executeFn?: () => void) {
   return {
-    description: "test tool",
-    parameters: params,
+    description: "test tool", parameters: params,
     execute() {
       executeFn?.()
       return Effect.succeed({ title: "test", output: "ok", metadata: {} })
@@ -60,8 +52,7 @@ describe("Tool.define", () => {
     const info = yield* Tool.define(
       "tool-pretruncated",
       Effect.succeed({
-        description: "test tool",
-        parameters: params,
+        description: "test tool", parameters: params,
         execute() {
           return Effect.succeed({ title: "test", output: original, metadata: { truncated: false } })
         },
@@ -89,8 +80,7 @@ describe("Tool.define", () => {
       const info = yield* Tool.define(
         id,
         Effect.succeed({
-          description: "test tool",
-          parameters: params,
+          description: "test tool", parameters: params,
           execute() {
             return Effect.succeed({ title: id, output: "raw", metadata })
           },
@@ -119,10 +109,7 @@ describe("Tool.define", () => {
   })
 
   it.effect("effect-defined tool returns fresh objects and is unaffected", function* () {
-    const info = yield* Tool.define(
-      "test-fn-tool",
-      Effect.succeed(() => Effect.succeed(makeTool("test"))),
-    )
+    const info = yield* Tool.define("test-fn-tool", Effect.succeed(() => Effect.succeed(makeTool("test"))))
 
     const first = yield* info.init()
     const second = yield* info.init()
@@ -147,8 +134,7 @@ describe("Tool.define", () => {
     const info = yield* Tool.define(
       "test-decoded",
       Effect.succeed({
-        description: "test tool",
-        parameters,
+        description: "test tool", parameters,
         execute(args: Schema.Schema.Type<typeof parameters>) {
           calls.push(args)
           return Effect.succeed({ title: "test", output: "ok", metadata: { truncated: false } })
@@ -171,18 +157,12 @@ describe("Tool.define", () => {
   // `.message` is the actionable prose the AI SDK feeds back to the model.
   it.effect("invalid args surface as Tool.InvalidArgumentsError with friendly message and JSON path", function* () {
     const parameters = Schema.Struct({
-      questions: Schema.Array(
-        Schema.Struct({
-          question: Schema.String,
-          options: Schema.Array(Schema.String),
-        }),
-      ),
+      questions: Schema.Array(Schema.Struct({ question: Schema.String, options: Schema.Array(Schema.String) })),
     })
     const info = yield* Tool.define(
       "qtest",
       Effect.succeed({
-        description: "test tool",
-        parameters,
+        description: "test tool", parameters,
         execute() {
           return Effect.succeed({ title: "ok", output: "ok", metadata: { truncated: false } })
         },

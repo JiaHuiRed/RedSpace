@@ -41,17 +41,9 @@ describe("tool.repo_overview", () => {
       path.join(repo, "package.json"),
       JSON.stringify(
         {
-          name: "example-repo",
-          main: "dist/index.js",
-          module: "dist/index.mjs",
-          types: "dist/index.d.ts",
-          exports: {
-            ".": "./dist/index.js",
-            "./server": "./dist/server.js",
-          },
-          bin: {
-            example: "./bin/example.js",
-          },
+          name: "example-repo", main: "dist/index.js", module: "dist/index.mjs", types: "dist/index.d.ts",
+          exports: { ".": "./dist/index.js", "./server": "./dist/server.js" },
+          bin: { example: "./bin/example.js" },
         },
         null,
         2,

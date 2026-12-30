@@ -32,11 +32,7 @@ const rejectAll = (message?: string) =>
   Effect.gen(function* () {
     const permission = yield* Permission.Service
     for (const req of yield* permission.list()) {
-      yield* permission.reply({
-        requestID: req.id,
-        reply: "reject",
-        message,
-      })
+      yield* permission.reply({ requestID: req.id, reply: "reject", message })
     }
   })
 
@@ -88,10 +84,7 @@ const list = () =>
 
 it.instance("redline: sensitive edits and risky commands require their own approval, even under allow", function* () {
   const base = {
-    sessionID: SessionID.make("ses_one_shot"),
-    permission: "edit",
-    patterns: ["src/main.ts"],
-    always: ["*"],
+    sessionID: SessionID.make("ses_one_shot"), permission: "edit", patterns: ["src/main.ts"], always: ["*"],
     metadata: { diff: "not for the event", files: [{ patch: "private patch" }] },
     ruleset: [{ permission: "*", pattern: "*", action: "allow" }] as const,
   }
@@ -125,12 +118,8 @@ it.instance("redline: sensitive edits and risky commands require their own appro
 
 it.instance("redline: a concurrent or persisted wildcard grant cannot settle protected writes", function* () {
   const base = {
-    sessionID: SessionID.make("ses_wildcard"),
-    permission: "edit",
-    patterns: ["normal.txt"],
-    always: ["*"],
-    metadata: {},
-    ruleset: [],
+    sessionID: SessionID.make("ses_wildcard"), permission: "edit", patterns: ["normal.txt"], always: ["*"],
+    metadata: {}, ruleset: [],
   }
   const protectedEdit = { ...base, patterns: [".env.local"] }
   const first = yield* ask(base).pipe(Effect.forkScoped)
@@ -163,11 +152,7 @@ test("fromConfig - object value converts to rules array", () => {
 })
 
 test("fromConfig - mixed string and object values", () => {
-  const result = Permission.fromConfig({
-    bash: { "*": "allow", rm: "deny" },
-    edit: "allow",
-    webfetch: "ask",
-  })
+  const result = Permission.fromConfig({ bash: { "*": "allow", rm: "deny" }, edit: "allow", webfetch: "ask" })
   expect(result).toEqual([
     { permission: "bash", pattern: "*", action: "allow" },
     { permission: "bash", pattern: "rm", action: "deny" },
@@ -222,12 +207,7 @@ test("fromConfig - wildcard acts as fallback when it appears before specifics", 
 })
 
 test("fromConfig - top-level ordering is not sorted by wildcard specificity", () => {
-  const ruleset = Permission.fromConfig({
-    bash: "allow",
-    "*": "ask",
-    edit: "deny",
-    "mcp_*": "allow",
-  })
+  const ruleset = Permission.fromConfig({ bash: "allow", "*": "ask", edit: "deny", "mcp_*": "allow" })
   expect(ruleset.map((r) => r.permission)).toEqual(["bash", "*", "edit", "mcp_*"])
 })
 
@@ -583,11 +563,7 @@ test("disabled - wildcard permission denies all tools", () => {
 // 260810 cc audit R6: "始终允许"要落 PermissionTable，重启后不再全部重问
 it.instance("reply always - persists approved rules to permission table", function* () {
   const fiber = yield* ask(bashRequest(SessionID.make("session_persist"), {
-    always: ["ls"],
-    tool: {
-      messageID: MessageID.make("msg_test"),
-      callID: "call_test",
-    },
+    always: ["ls"], tool: { messageID: MessageID.make("msg_test"), callID: "call_test" },
   })).pipe(Effect.forkScoped)
 
   const items = yield* waitForPending(1)
@@ -602,12 +578,7 @@ it.instance("reply always - persists approved rules to permission table", functi
 
   // 再来一次 always（不同 pattern），验证 upsert 与去重
   const fiber2 = yield* ask(bashRequest(SessionID.make("session_persist"), {
-    patterns: ["pwd"],
-    always: ["pwd"],
-    tool: {
-      messageID: MessageID.make("msg_test2"),
-      callID: "call_test2",
-    },
+    patterns: ["pwd"], always: ["pwd"], tool: { messageID: MessageID.make("msg_test2"), callID: "call_test2" },
   })).pipe(Effect.forkScoped)
   const items2 = yield* waitForPending(1)
   yield* reply({ requestID: items2[0].id, reply: "always" })
@@ -635,12 +606,8 @@ it.instance("ask publishes the pending request and a one-time reply resolves it"
   yield* Effect.addFinalizer(() => Effect.sync(offReplied))
 
   const request = {
-    id: PermissionID.make("per_test1"),
-    sessionID: SessionID.make("session_test"),
-    permission: "bash",
-    patterns: ["ls"],
-    metadata: { cmd: "ls" },
-    always: ["ls"],
+    id: PermissionID.make("per_test1"), sessionID: SessionID.make("session_test"), permission: "bash",
+    patterns: ["ls"], metadata: { cmd: "ls" }, always: ["ls"],
     tool: { messageID: MessageID.make("msg_test"), callID: "call_test" },
   }
   const fiber = yield* ask({
@@ -681,11 +648,7 @@ it.instance("reply - reject with message throws CorrectedError", function* () {
   })).pipe(Effect.forkScoped)
 
   yield* waitForPending(1)
-  yield* reply({
-    requestID: PermissionID.make("per_test2b"),
-    reply: "reject",
-    message: "Use a safer command",
-  })
+  yield* reply({ requestID: PermissionID.make("per_test2b"), reply: "reject", message: "Use a safer command" })
 
   const exit = yield* Fiber.await(fiber)
   expect(Exit.isFailure(exit)).toBe(true)
@@ -698,8 +661,7 @@ it.instance("reply - reject with message throws CorrectedError", function* () {
 
 it.instance("reply - always persists approval and resolves", function* () {
   const fiber = yield* ask(bashRequest(SessionID.make("session_test"), {
-    id: PermissionID.make("per_test3"),
-    always: ["ls"],
+    id: PermissionID.make("per_test3"), always: ["ls"],
   })).pipe(Effect.forkScoped)
 
   yield* waitForPending(1)
@@ -715,13 +677,8 @@ it.instance("reply - reject cancels all pending for same session", function* () 
   })).pipe(Effect.forkScoped)
 
   const b = yield* ask({
-    id: PermissionID.make("per_test4b"),
-    sessionID: SessionID.make("session_same"),
-    permission: "edit",
-    patterns: ["foo.ts"],
-    metadata: {},
-    always: [],
-    ruleset: [],
+    id: PermissionID.make("per_test4b"), sessionID: SessionID.make("session_same"), permission: "edit",
+    patterns: ["foo.ts"], metadata: {}, always: [], ruleset: [],
   }).pipe(Effect.forkScoped)
 
   yield* waitForPending(2)
@@ -736,8 +693,7 @@ it.instance("reply - reject cancels all pending for same session", function* () 
 
 it.instance("reply - always resolves matching pending requests in same session", function* () {
   const a = yield* ask(bashRequest(SessionID.make("session_same"), {
-    id: PermissionID.make("per_test5a"),
-    always: ["ls"],
+    id: PermissionID.make("per_test5a"), always: ["ls"],
   })).pipe(Effect.forkScoped)
 
   const b = yield* ask(bashRequest(SessionID.make("session_same"), {
@@ -754,8 +710,7 @@ it.instance("reply - always resolves matching pending requests in same session",
 
 it.instance("reply - always keeps other session pending", function* () {
   const a = yield* ask(bashRequest(SessionID.make("session_a"), {
-    id: PermissionID.make("per_test6a"),
-    always: ["ls"],
+    id: PermissionID.make("per_test6a"), always: ["ls"],
   })).pipe(Effect.forkScoped)
 
   const b = yield* ask(bashRequest(SessionID.make("session_b"), {
@@ -886,8 +841,7 @@ it.instance("ask - abort should clear pending request", function* () {
   const store = yield* InstanceStore.Service
 
   const fiber = yield* ask(bashRequest(SessionID.make("session_reload"), {
-    id: PermissionID.make("per_reload"),
-    ruleset: [{ permission: "bash", pattern: "*", action: "ask" }],
+    id: PermissionID.make("per_reload"), ruleset: [{ permission: "bash", pattern: "*", action: "ask" }],
   })).pipe(Effect.forkScoped)
 
   expect(yield* waitForPending(1)).toHaveLength(1)
@@ -906,14 +860,8 @@ it.instance("real pending source read is the only mobile offer and rejection doe
     db
       .insert(SessionTable)
       .values({
-        id: sessionID,
-        project_id: ctx.project.id,
-        directory,
-        mode: "code",
-        slug: "mobile-approval",
-        title: "Mobile approval fixture",
-        version: "test",
-        time_created: Date.now(),
+        id: sessionID, project_id: ctx.project.id, directory, mode: "code",
+        slug: "mobile-approval", title: "Mobile approval fixture", version: "test", time_created: Date.now(),
         time_updated: Date.now(),
       })
       .run(),
@@ -922,19 +870,12 @@ it.instance("real pending source read is the only mobile offer and rejection doe
   yield* Effect.promise(() => writeFile(file, "export const multiplier = 2\nexport const stable = 1\n"))
   const svc = yield* Permission.Service
   const intent = {
-    directory,
-    file,
-    offset: 2,
-    limit: 1,
+    directory, file, offset: 2, limit: 1,
     approved: undefined as Parameters<typeof readMobileSnippet>[0] | undefined,
   }
   const req = (permission: string) => ({
-    sessionID,
-    permission,
-    patterns: ["example.ts"],
-    metadata: {},
-    always: ["*"],
-    ruleset: Permission.fromConfig({ "*": "ask" }),
+    sessionID, permission, patterns: ["example.ts"], metadata: {},
+    always: ["*"], ruleset: Permission.fromConfig({ "*": "ask" }),
     tool: { messageID: MessageID.ascending(), callID: "test-call" },
   })
   const mocked = yield* svc.ask(req("read")).pipe(Effect.forkScoped)
@@ -948,9 +889,7 @@ it.instance("real pending source read is the only mobile offer and rejection doe
   expect(yield* svc.mobileReply!({ ...payload, ticket: "wrong", decision: "once" })).toBe(false)
   expect(yield* svc.mobileReply!({ ...payload, decision: "once" })).toBe(true)
   yield* Fiber.join(native)
-  expect((yield* Effect.promise(() => readMobileSnippet(intent.approved!))).content).toBe(
-    "2: export const stable = 1",
-  )
+  expect((yield* Effect.promise(() => readMobileSnippet(intent.approved!))).content).toBe("2: export const stable = 1")
   expect(yield* svc.mobileReply!({ ...payload, decision: "once" })).toBe(false)
   const rejected = yield* svc
     .ask(markMobileRead(req("read"), { directory, file, offset: 1 }))
@@ -959,10 +898,7 @@ it.instance("real pending source read is the only mobile offer and rejection doe
   const other = (yield* svc.mobilePending!(sessionID))[0]!
   expect(
     yield* svc.mobileReply!({
-      sessionID,
-      requestID: other.requestID,
-      ticket: other.ticket,
-      expiresAt: other.expiresAt,
+      sessionID, requestID: other.requestID, ticket: other.ticket, expiresAt: other.expiresAt,
       decision: "reject",
     }),
   ).toBe(true)

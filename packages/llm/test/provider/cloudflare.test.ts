@@ -13,22 +13,17 @@ const decodeJson = Schema.decodeUnknownSync(Json)
 const withEnv = (env: Record<string, string>) => Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env })))
 
 const deltaChunk = (delta: object, finishReason: string | null = null) => ({
-  id: "chatcmpl_fixture",
-  choices: [{ delta, finish_reason: finishReason }],
-  usage: null,
+  id: "chatcmpl_fixture", choices: [{ delta, finish_reason: finishReason }], usage: null,
 })
 
 describe("Cloudflare", () => {
   it.effect("prepares AI Gateway models through the OpenAI-compatible Chat protocol", function* () {
     const model = CloudflareAIGateway.configure({
-      accountId: "test-account",
-      gatewayId: "test-gateway",
-      apiKey: "test-token",
+      accountId: "test-account", gatewayId: "test-gateway", apiKey: "test-token",
     }).model("workers-ai/@cf/meta/llama-3.3-70b-instruct")
 
     expect(model).toMatchObject({
-      id: "workers-ai/@cf/meta/llama-3.3-70b-instruct",
-      provider: "cloudflare-ai-gateway",
+      id: "workers-ai/@cf/meta/llama-3.3-70b-instruct", provider: "cloudflare-ai-gateway",
       route: { id: "cloudflare-ai-gateway" },
     })
     expect(model.route.endpoint.baseURL).toBe("https://gateway.ai.cloudflare.com/v1/test-account/test-gateway/compat")
@@ -37,8 +32,7 @@ describe("Cloudflare", () => {
 
     expect(prepared.route).toBe("cloudflare-ai-gateway")
     expect(prepared.body).toMatchObject({
-      model: "workers-ai/@cf/meta/llama-3.3-70b-instruct",
-      messages: [{ role: "user", content: "Say hello." }],
+      model: "workers-ai/@cf/meta/llama-3.3-70b-instruct", messages: [{ role: "user", content: "Say hello." }],
       stream: true,
     })
   })
@@ -47,9 +41,7 @@ describe("Cloudflare", () => {
     const response = yield* LLM.generate(
       LLM.request({
         model: CloudflareAIGateway.configure({
-          accountId: "test-account",
-          gatewayId: "test-gateway",
-          apiKey: "test-token",
+          accountId: "test-account", gatewayId: "test-gateway", apiKey: "test-token",
         }).model("openai/gpt-4o-mini"),
         prompt: "Say hello.",
       }),
@@ -63,9 +55,7 @@ describe("Cloudflare", () => {
             )
             expect(web.headers.get("authorization")).toBe("Bearer test-token")
             expect(decodeJson(input.text)).toMatchObject({
-              model: "openai/gpt-4o-mini",
-              stream: true,
-              messages: [{ role: "user", content: "Say hello." }],
+              model: "openai/gpt-4o-mini", stream: true, messages: [{ role: "user", content: "Say hello." }],
             })
             return input.respond(
               sseEvents(deltaChunk({ role: "assistant", content: "Hello" }), deltaChunk({}, "stop")),
@@ -82,9 +72,7 @@ describe("Cloudflare", () => {
   it.effect("defaults AI Gateway id to default when omitted or blank", function* () {
     expect(
       CloudflareAIGateway.configure({
-        accountId: "test-account",
-        gatewayId: "",
-        gatewayApiKey: "test-token",
+        accountId: "test-account", gatewayId: "", gatewayApiKey: "test-token",
       }).model("workers-ai/@cf/meta/llama-3.3-70b-instruct").route.endpoint.baseURL,
     ).toBe("https://gateway.ai.cloudflare.com/v1/test-account/default/compat")
   })
@@ -93,9 +81,7 @@ describe("Cloudflare", () => {
     yield* LLM.generate(
       LLM.request({
         model: CloudflareAIGateway.configure({
-          accountId: "test-account",
-          gatewayApiKey: "gateway-token",
-          apiKey: "provider-token",
+          accountId: "test-account", gatewayApiKey: "gateway-token", apiKey: "provider-token",
         }).model("openai/gpt-4o-mini"),
         prompt: "Say hello.",
       }),
@@ -121,8 +107,7 @@ describe("Cloudflare", () => {
     const prepared = yield* LLMClient.prepare(
       LLM.request({
         model: CloudflareAIGateway.configure({
-          baseURL: "https://gateway.proxy.test/v1/custom/compat",
-          apiKey: "test-token",
+          baseURL: "https://gateway.proxy.test/v1/custom/compat", apiKey: "test-token",
         }).model("openai/gpt-4o-mini"),
         prompt: "Say hello.",
       }),
@@ -133,13 +118,11 @@ describe("Cloudflare", () => {
 
   it.effect("prepares direct Workers AI models through the OpenAI-compatible Chat protocol", function* () {
     const model = CloudflareWorkersAI.configure({
-      accountId: "test-account",
-      apiKey: "test-token",
+      accountId: "test-account", apiKey: "test-token",
     }).model("@cf/meta/llama-3.1-8b-instruct")
 
     expect(model).toMatchObject({
-      id: "@cf/meta/llama-3.1-8b-instruct",
-      provider: "cloudflare-workers-ai",
+      id: "@cf/meta/llama-3.1-8b-instruct", provider: "cloudflare-workers-ai",
       route: { id: "cloudflare-workers-ai" },
     })
     expect(model.route.endpoint.baseURL).toBe("https://api.cloudflare.com/client/v4/accounts/test-account/ai/v1")
@@ -148,8 +131,7 @@ describe("Cloudflare", () => {
 
     expect(prepared.route).toBe("cloudflare-workers-ai")
     expect(prepared.body).toMatchObject({
-      model: "@cf/meta/llama-3.1-8b-instruct",
-      messages: [{ role: "user", content: "Say hello." }],
+      model: "@cf/meta/llama-3.1-8b-instruct", messages: [{ role: "user", content: "Say hello." }],
       stream: true,
     })
   })
@@ -158,8 +140,7 @@ describe("Cloudflare", () => {
     const response = yield* LLM.generate(
       LLM.request({
         model: CloudflareWorkersAI.configure({
-          accountId: "test-account",
-          apiKey: "test-token",
+          accountId: "test-account", apiKey: "test-token",
         }).model("@cf/meta/llama-3.1-8b-instruct"),
         prompt: "Say hello.",
       }),
@@ -171,8 +152,7 @@ describe("Cloudflare", () => {
             expect(web.url).toBe("https://api.cloudflare.com/client/v4/accounts/test-account/ai/v1/chat/completions")
             expect(web.headers.get("authorization")).toBe("Bearer test-token")
             expect(decodeJson(input.text)).toMatchObject({
-              model: "@cf/meta/llama-3.1-8b-instruct",
-              stream: true,
+              model: "@cf/meta/llama-3.1-8b-instruct", stream: true,
               messages: [{ role: "user", content: "Say hello." }],
             })
             return input.respond(
@@ -190,9 +170,7 @@ describe("Cloudflare", () => {
   it.effect("supports direct Workers AI token aliases through auth config", function* () {
     yield* LLM.generate(
       LLM.request({
-        model: CloudflareWorkersAI.configure({
-          accountId: "test-account",
-        }).model("@cf/meta/llama-3.1-8b-instruct"),
+        model: CloudflareWorkersAI.configure({ accountId: "test-account" }).model("@cf/meta/llama-3.1-8b-instruct"),
         prompt: "Say hello.",
       }),
     ).pipe(

@@ -21,24 +21,15 @@ const model = OpenAICompatibleChat.route
   .model({ id: "deepseek-chat" })
 
 const request = LLM.request({
-  id: "req_1",
-  model,
-  system: "You are concise.",
-  prompt: "Say hello.",
+  id: "req_1", model, system: "You are concise.", prompt: "Say hello.",
   generation: { maxTokens: 20, temperature: 0 },
 })
 
 const deltaChunk = (delta: object, finishReason: string | null = null) => ({
-  id: "chatcmpl_fixture",
-  choices: [{ delta, finish_reason: finishReason }],
-  usage: null,
+  id: "chatcmpl_fixture", choices: [{ delta, finish_reason: finishReason }], usage: null,
 })
 
-const usageChunk = (usage: object) => ({
-  id: "chatcmpl_fixture",
-  choices: [],
-  usage,
-})
+const usageChunk = (usage: object) => ({ id: "chatcmpl_fixture", choices: [], usage })
 
 const providerFamilies = [
   ["baseten", OpenAICompatible.baseten, "https://inference.baseten.co/v1"],
@@ -60,13 +51,10 @@ describe("OpenAI-compatible Chat route", () => {
 
     expect(prepared.route).toBe("openai-compatible-chat")
     expect(prepared.model).toMatchObject({
-      id: "deepseek-chat",
-      provider: "deepseek",
-      route: { id: "openai-compatible-chat" },
+      id: "deepseek-chat", provider: "deepseek", route: { id: "openai-compatible-chat" },
     })
     expect(prepared.model.route.endpoint).toMatchObject({
-      baseURL: "https://api.deepseek.test/v1/",
-      query: { "api-version": "2026-01-01" },
+      baseURL: "https://api.deepseek.test/v1/", query: { "api-version": "2026-01-01" },
     })
     expect(prepared.body).toEqual({
       model: "deepseek-chat",
@@ -75,15 +63,9 @@ describe("OpenAI-compatible Chat route", () => {
         { role: "user", content: "Say hello." },
       ],
       tools: [
-        {
-          type: "function",
-          function: { name: "lookup", description: "Lookup data", parameters: { type: "object" } },
-        },
+        { type: "function", function: { name: "lookup", description: "Lookup data", parameters: { type: "object" } } },
       ],
-      tool_choice: "required",
-      stream: true,
-      stream_options: { include_usage: true },
-      max_tokens: 20,
+      tool_choice: "required", stream: true, stream_options: { include_usage: true }, max_tokens: 20,
       temperature: 0,
     })
   })
@@ -93,31 +75,20 @@ describe("OpenAI-compatible Chat route", () => {
       providerFamilies.map(([provider, family]) => {
         const model = family.configure({ apiKey: "test-key" }).model(`${provider}-model`)
         return {
-          id: String(model.id),
-          provider: String(model.provider),
-          route: model.route.id,
+          id: String(model.id), provider: String(model.provider), route: model.route.id,
           baseURL: model.route.endpoint.baseURL,
         }
       }),
     ).toEqual(
       providerFamilies.map(([provider, _, baseURL]) => ({
-        id: `${provider}-model`,
-        provider,
-        route: "openai-compatible-chat",
-        baseURL,
+        id: `${provider}-model`, provider, route: "openai-compatible-chat", baseURL,
       })),
     )
 
     const custom = OpenAICompatible.deepseek
-      .configure({
-        apiKey: "test-key",
-        baseURL: "https://custom.deepseek.test/v1",
-      })
+      .configure({ apiKey: "test-key", baseURL: "https://custom.deepseek.test/v1" })
       .model("deepseek-chat")
-    expect(custom).toMatchObject({
-      provider: "deepseek",
-      route: { id: "openai-compatible-chat" },
-    })
+    expect(custom).toMatchObject({ provider: "deepseek", route: { id: "openai-compatible-chat" } })
     expect(custom.route.endpoint.baseURL).toBe("https://custom.deepseek.test/v1")
   })
 
@@ -130,22 +101,17 @@ describe("OpenAI-compatible Chat route", () => {
         { role: "system", content: "You are concise." },
         { role: "user", content: "Say hello." },
       ],
-      stream: true,
-      stream_options: { include_usage: true },
-      max_tokens: 20,
-      temperature: 0,
+      stream: true, stream_options: { include_usage: true }, max_tokens: 20, temperature: 0,
     })
   })
 
   it.effect("matches AI SDK compatible tool request body fixture", function* () {
     const prepared = yield* LLMClient.prepare(
       LLM.request({
-        id: "req_tool_parity",
-        model,
+        id: "req_tool_parity", model,
         tools: [
           {
-            name: "lookup",
-            description: "Lookup data",
+            name: "lookup", description: "Lookup data",
             inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
           },
         ],
@@ -163,14 +129,9 @@ describe("OpenAI-compatible Chat route", () => {
       messages: [
         { role: "user", content: "What is the weather?" },
         {
-          role: "assistant",
-          content: null,
+          role: "assistant", content: null,
           tool_calls: [
-            {
-              id: "call_1",
-              type: "function",
-              function: { name: "lookup", arguments: '{"query":"weather"}' },
-            },
+            { id: "call_1", type: "function", function: { name: "lookup", arguments: '{"query":"weather"}' } },
           ],
         },
         { role: "tool", tool_call_id: "call_1", content: '{"forecast":"sunny"}' },
@@ -179,14 +140,12 @@ describe("OpenAI-compatible Chat route", () => {
         {
           type: "function",
           function: {
-            name: "lookup",
-            description: "Lookup data",
+            name: "lookup", description: "Lookup data",
             parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
           },
         },
       ],
-      tool_choice: { type: "function", function: { name: "lookup" } },
-      stream: true,
+      tool_choice: { type: "function", function: { name: "lookup" } }, stream: true,
       stream_options: { include_usage: true },
     })
   })
@@ -200,8 +159,7 @@ describe("OpenAI-compatible Chat route", () => {
             expect(web.url).toBe("https://api.deepseek.test/v1/chat/completions?api-version=2026-01-01")
             expect(web.headers.get("authorization")).toBe("Bearer test-key")
             expect(decodeJson(input.text)).toMatchObject({
-              model: "deepseek-chat",
-              stream: true,
+              model: "deepseek-chat", stream: true,
               messages: [
                 { role: "system", content: "You are concise." },
                 { role: "user", content: "Say hello." },

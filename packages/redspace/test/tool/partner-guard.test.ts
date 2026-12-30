@@ -51,18 +51,12 @@ const it = testEffect(
 const turn = Effect.fnUntraced(function* (sessionID: SessionID) {
   const sessions = yield* Session.Service
   yield* sessions.updateMessage({
-    id: MessageID.ascending(),
-    sessionID,
-    role: "user",
-    agent: "build",
+    id: MessageID.ascending(), sessionID, role: "user", agent: "build",
     time: { created: Date.now() },
     model: { modelID: ModelID.make("test"), providerID: ProviderID.make("test") },
   })
   return {
-    sessionID,
-    messageID: MessageID.ascending(),
-    agent: "build",
-    abort: AbortSignal.any([]),
+    sessionID, messageID: MessageID.ascending(), agent: "build", abort: AbortSignal.any([]),
     messages: yield* sessions.messages({ sessionID }),
     ask: () => Effect.void,
     metadata: () => Effect.void,
@@ -254,10 +248,7 @@ describe("workspace partner built-in file tools", () => {
     yield* w.read.execute({ filePath: w.filePath }, w.ctx)
     const sessions = yield* Session.Service
     const user = yield* sessions.updateMessage({
-      id: MessageID.ascending(),
-      sessionID: w.ctx.sessionID,
-      role: "user",
-      agent: "build",
+      id: MessageID.ascending(), sessionID: w.ctx.sessionID, role: "user", agent: "build",
       time: { created: Date.now() },
       model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
     })

@@ -51,10 +51,7 @@ describe("parseAPICallError request-body limit", () => {
     parseAPICallError({
       providerID: ProviderID.make("openai"),
       error: new APICallError({
-        message,
-        url: "https://example.com/v1/chat",
-        requestBodyValues: {},
-        statusCode: 413,
+        message, url: "https://example.com/v1/chat", requestBodyValues: {}, statusCode: 413,
         responseBody,
       }),
     })
@@ -100,28 +97,19 @@ describe("parseAPICallError subscription usage limits", () => {
     parseAPICallError({
       providerID: ProviderID.make(opts.providerID ?? "openai"),
       error: new APICallError({
-        message: opts.message ?? "The usage limit has been reached",
-        url: "https://example.com/v1/responses",
-        requestBodyValues: {},
-        statusCode: opts.statusCode,
-        isRetryable: opts.isRetryable,
-        responseBody: opts.responseBody,
-        responseHeaders: opts.responseHeaders,
+        message: opts.message ?? "The usage limit has been reached", url: "https://example.com/v1/responses",
+        requestBodyValues: {}, statusCode: opts.statusCode, isRetryable: opts.isRetryable,
+        responseBody: opts.responseBody, responseHeaders: opts.responseHeaders,
       }),
     })
 
   test("codex usage_limit_reached is terminal and carries the reset window", () => {
     const result = parseBody({
-      statusCode: 429,
-      isRetryable: true,
+      statusCode: 429, isRetryable: true,
       responseBody: JSON.stringify({
         error: {
-          type: "usage_limit_reached",
-          message: "The usage limit has been reached",
-          plan_type: "plus",
-          limit_window_minutes: 300,
-          resets_at: 1793423554,
-          resets_in_seconds: 12640,
+          type: "usage_limit_reached", message: "The usage limit has been reached", plan_type: "plus",
+          limit_window_minutes: 300, resets_at: 1793423554, resets_in_seconds: 12640,
         },
       }),
       responseHeaders: { "x-codex-primary-window-minutes": "300" },
@@ -138,10 +126,7 @@ describe("parseAPICallError subscription usage limits", () => {
   test("zhipu coding-plan usage-limit codes are terminal", () => {
     for (const code of ["1113", "1308", "1310", "1316", "1317", "1318", "1319", "1320", "1321"]) {
       const result = parseBody({
-        providerID: "zhipuai-coding-plan",
-        message: "您已达到使用上限",
-        statusCode: 429,
-        isRetryable: true,
+        providerID: "zhipuai-coding-plan", message: "您已达到使用上限", statusCode: 429, isRetryable: true,
         responseBody: JSON.stringify({ error: { code, message: "您已达到使用上限" } }),
       })
       expect(result.type).toBe("api_error")
@@ -158,49 +143,33 @@ describe("parseAPICallError subscription usage limits", () => {
       metadata: { limitName: "5 hour" },
     }
     const http = parseBody({
-      statusCode: 429,
-      isRetryable: true,
-      responseBody: JSON.stringify(body),
+      statusCode: 429, isRetryable: true, responseBody: JSON.stringify(body),
       responseHeaders: { "retry-after": "19380" },
     })
     expect(http).toMatchObject({
-      type: "api_error",
-      isRetryable: false,
-      message: expect.stringContaining("5 小时 23 分钟"),
+      type: "api_error", isRetryable: false, message: expect.stringContaining("5 小时 23 分钟"),
     })
     expect(parseBody({
-      statusCode: 429,
-      responseBody: JSON.stringify(body),
+      statusCode: 429, responseBody: JSON.stringify(body),
       responseHeaders: { "Retry-After-Ms": "120000", "Retry-After": "19380" },
     })).toMatchObject({ isRetryable: false, message: expect.stringContaining("2 分钟后重置") })
     expect(parseStreamError(body)).toMatchObject({
-      type: "api_error",
-      isRetryable: false,
-      message: expect.stringContaining("5 hour 额度已用尽"),
+      type: "api_error", isRetryable: false, message: expect.stringContaining("5 hour 额度已用尽"),
     })
     expect(parseStreamError({ type: "error", error: { type: "FreeUsageLimitError" } })).toMatchObject({
-      type: "api_error",
-      isRetryable: false,
-      message: expect.stringContaining("免费额度已用尽"),
+      type: "api_error", isRetryable: false, message: expect.stringContaining("免费额度已用尽"),
     })
   })
 
   test.each(["1302", 1305])("GLM code %s is retryable even when SDK marks the HTTP error terminal", (code) => {
     const responseBody = JSON.stringify({ error: { code, message: "Temporary upstream capacity" } })
     const result = parseBody({
-      providerID: "zhipuai-coding-plan",
-      message: "Temporary upstream capacity",
-      statusCode: 400,
-      isRetryable: false,
-      responseBody,
-      responseHeaders: { "retry-after": "4" },
+      providerID: "zhipuai-coding-plan", message: "Temporary upstream capacity", statusCode: 400,
+      isRetryable: false, responseBody, responseHeaders: { "retry-after": "4" },
     })
 
     expect(result).toMatchObject({
-      type: "api_error",
-      isRetryable: true,
-      statusCode: 400,
-      responseBody,
+      type: "api_error", isRetryable: true, statusCode: 400, responseBody,
       responseHeaders: { "retry-after": "4" },
     })
     expect(parseBody({ providerID: "openai-compatible", statusCode: 400, isRetryable: false, responseBody })).toMatchObject({
@@ -210,8 +179,7 @@ describe("parseAPICallError subscription usage limits", () => {
 
   test("plain usage-limit wording on a 429 is terminal even without a code", () => {
     const result = parseBody({
-      statusCode: 429,
-      isRetryable: true,
+      statusCode: 429, isRetryable: true,
       responseBody: JSON.stringify({ error: { message: "Usage limit reached for the past 5 hours" } }),
     })
 
@@ -224,8 +192,7 @@ describe("parseAPICallError subscription usage limits", () => {
 test.each([1302, "1305"])("GLM stream code %s survives SDK parsing and reaches the retry policy", async (code) => {
   const message = "Temporary upstream capacity"
   const provider = createOpenAICompatible({
-    name: "zai",
-    baseURL: "https://example.com/v1",
+    name: "zai", baseURL: "https://example.com/v1",
     fetch: Object.assign(
       async () =>
         new Response(`data: ${JSON.stringify({ error: { code, message } })}\n\ndata: [DONE]\n\n`, {
@@ -235,9 +202,7 @@ test.each([1302, "1305"])("GLM stream code %s survives SDK parsing and reaches t
     ),
   })
   const stream = streamText({
-    model: provider.chatModel("glm-fixture"),
-    prompt: "hello",
-    maxRetries: 0,
+    model: provider.chatModel("glm-fixture"), prompt: "hello", maxRetries: 0,
     onError: () => undefined,
   })
   for await (const event of stream.fullStream) {
@@ -258,15 +223,9 @@ describe("parseAPICallError transient capacity refusals", () => {
       providerID: ProviderID.make("openai"),
       error: new APICallError({
         message: "Upstream request failed: [prefill_cap_refused] the cell is at capacity; retry shortly",
-        url: "https://example.com/v1/chat",
-        requestBodyValues: {},
-        statusCode: 429,
-        isRetryable: true,
+        url: "https://example.com/v1/chat", requestBodyValues: {}, statusCode: 429, isRetryable: true,
         responseBody: JSON.stringify({
-          error: {
-            code: "prefill_cap_refused",
-            message: "the cell is at capacity; retry shortly",
-          },
+          error: { code: "prefill_cap_refused", message: "the cell is at capacity; retry shortly" },
         }),
       }),
     })
@@ -281,16 +240,11 @@ describe("parseAPICallError transient capacity refusals", () => {
   test("preserves transient retry behavior for matching stream errors", () => {
     const result = parseStreamError({
       type: "error",
-      error: {
-        code: "prefill_cap_refused",
-        message: "the cell is at capacity; retry shortly",
-      },
+      error: { code: "prefill_cap_refused", message: "the cell is at capacity; retry shortly" },
     })
 
     expect(result).toMatchObject({
-      type: "api_error",
-      isRetryable: true,
-      message: "Upstream model prefill capacity is temporarily full.",
+      type: "api_error", isRetryable: true, message: "Upstream model prefill capacity is temporarily full.",
     })
   })
 })
@@ -379,8 +333,7 @@ describe("terminalRateLimitGuidance", () => {
     expect(
       terminalRateLimitGuidance(
         {
-          message: "ChatGPT 订阅 5 小时窗口额度已用完。已停止自动重试，请切换模型或等待重置后继续。",
-          statusCode: 429,
+          message: "ChatGPT 订阅 5 小时窗口额度已用完。已停止自动重试，请切换模型或等待重置后继续。", statusCode: 429,
           responseHeaders: { "retry-after": "60" },
         },
         now,

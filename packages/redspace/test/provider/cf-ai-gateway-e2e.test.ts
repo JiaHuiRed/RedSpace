@@ -34,10 +34,7 @@ beforeEach(() => {
       captured = { url, outerBody: bodyText ? JSON.parse(bodyText) : null }
       return new Response(
         JSON.stringify({
-          id: "chatcmpl-test",
-          object: "chat.completion",
-          created: 0,
-          model: "openai/gpt-5.4",
+          id: "chatcmpl-test", object: "chat.completion", created: 0, model: "openai/gpt-5.4",
           choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
           usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
         }),
@@ -56,25 +53,17 @@ afterEach(() => {
 })
 
 const cfModel = (apiId: string, releaseDate = "2026-03-05"): Provider.Model => ({
-  id: ModelID.make(`cloudflare-ai-gateway/${apiId}`),
-  providerID: ProviderID.make("cloudflare-ai-gateway"),
+  id: ModelID.make(`cloudflare-ai-gateway/${apiId}`), providerID: ProviderID.make("cloudflare-ai-gateway"),
   name: apiId,
   api: { id: apiId, url: "https://gateway.ai.cloudflare.com/v1/compat", npm: "ai-gateway-provider" },
   capabilities: {
-    reasoning: true,
-    temperature: false,
-    attachment: true,
-    toolcall: true,
+    reasoning: true, temperature: false, attachment: true, toolcall: true,
     input: { text: true, audio: false, image: true, video: false, pdf: true },
     output: { text: true, audio: false, image: false, video: false, pdf: false },
     interleaved: false,
   },
-  cost: { input: 1, output: 1, cache: { read: 0, write: 0 } },
-  limit: { context: 1_000_000, output: 128_000 },
-  status: "active",
-  options: {},
-  headers: {},
-  release_date: releaseDate,
+  cost: { input: 1, output: 1, cache: { read: 0, write: 0 } }, limit: { context: 1_000_000, output: 128_000 },
+  status: "active", options: {}, headers: {}, release_date: releaseDate,
 })
 
 // ai-gateway-provider sends an array of step descriptors; each entry's `query`

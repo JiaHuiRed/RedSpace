@@ -2,9 +2,7 @@ import { describe, expect, test } from "bun:test"
 import type { ServerConnection } from "@/context/server"
 import { checkServerHealth } from "./server-health"
 
-const server: ServerConnection.HttpBase = {
-  url: "http://localhost:4096",
-}
+const server: ServerConnection.HttpBase = { url: "http://localhost:4096" }
 
 function abortFromInput(input: RequestInfo | URL, init?: RequestInit) {
   if (init?.signal) return init.signal
@@ -16,8 +14,7 @@ describe("checkServerHealth", () => {
   test("returns healthy response with version", async () => {
     const fetch = (async () =>
       new Response(JSON.stringify({ healthy: true, version: "1.2.3" }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
+        status: 200, headers: { "content-type": "application/json" },
       })) as unknown as typeof globalThis.fetch
 
     const result = await checkServerHealth(server, fetch)
@@ -37,10 +34,7 @@ describe("checkServerHealth", () => {
 
   test("uses timeout fallback when AbortSignal.timeout is unavailable", async () => {
     const timeout = Object.getOwnPropertyDescriptor(AbortSignal, "timeout")
-    Object.defineProperty(AbortSignal, "timeout", {
-      configurable: true,
-      value: undefined,
-    })
+    Object.defineProperty(AbortSignal, "timeout", { configurable: true, value: undefined })
 
     let aborted = false
     const fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
@@ -56,9 +50,7 @@ describe("checkServerHealth", () => {
         )
       })) as unknown as typeof globalThis.fetch
 
-    const result = await checkServerHealth(server, fetch, {
-      timeoutMs: 10,
-    }).finally(() => {
+    const result = await checkServerHealth(server, fetch, { timeoutMs: 10 }).finally(() => {
       if (timeout) Object.defineProperty(AbortSignal, "timeout", timeout)
       if (!timeout) Reflect.deleteProperty(AbortSignal, "timeout")
     })
@@ -72,15 +64,12 @@ describe("checkServerHealth", () => {
     const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       signal = abortFromInput(input, init)
       return new Response(JSON.stringify({ healthy: true, version: "1.2.3" }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
+        status: 200, headers: { "content-type": "application/json" },
       })
     }) as unknown as typeof globalThis.fetch
 
     const abort = new AbortController()
-    await checkServerHealth(server, fetch, {
-      signal: abort.signal,
-    })
+    await checkServerHealth(server, fetch, { signal: abort.signal })
 
     expect(signal?.aborted).toBe(false)
     const reason = new Error("health check cancelled")
@@ -95,15 +84,11 @@ describe("checkServerHealth", () => {
       count += 1
       if (count < 3) throw new TypeError("network")
       return new Response(JSON.stringify({ healthy: true, version: "1.2.3" }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
+        status: 200, headers: { "content-type": "application/json" },
       })
     }) as unknown as typeof globalThis.fetch
 
-    const result = await checkServerHealth(server, fetch, {
-      retryCount: 2,
-      retryDelayMs: 1,
-    })
+    const result = await checkServerHealth(server, fetch, { retryCount: 2, retryDelayMs: 1 })
 
     expect(count).toBe(3)
     expect(result).toEqual({ healthy: true, version: "1.2.3" })
@@ -116,10 +101,7 @@ describe("checkServerHealth", () => {
       throw new TypeError("network")
     }) as unknown as typeof globalThis.fetch
 
-    const result = await checkServerHealth(server, fetch, {
-      retryCount: 2,
-      retryDelayMs: 1,
-    })
+    const result = await checkServerHealth(server, fetch, { retryCount: 2, retryDelayMs: 1 })
 
     expect(count).toBe(3)
     expect(result).toEqual({ healthy: false })

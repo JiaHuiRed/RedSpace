@@ -71,22 +71,14 @@ const seedMarkers = (sessionID: string, entries: Array<{ seq: number; id: string
   Database.transaction((tx) => {
     for (const entry of entries) {
       SessionChanges.record({
-        tx,
-        sessionID,
-        seq: entry.seq,
-        id: entry.id,
-        kind: "session",
-        time: entry.time,
-        config: SessionChanges.resolve(),
+        tx, sessionID, seq: entry.seq, id: entry.id,
+        kind: "session", time: entry.time, config: SessionChanges.resolve(),
       })
     }
     if (entries.length) {
       tx.insert(EventSequenceTable)
         .values({ aggregate_id: sessionID as SessionID, seq: entries.at(-1)!.seq })
-        .onConflictDoUpdate({
-          target: EventSequenceTable.aggregate_id,
-          set: { seq: entries.at(-1)!.seq },
-        })
+        .onConflictDoUpdate({ target: EventSequenceTable.aggregate_id, set: { seq: entries.at(-1)!.seq } })
         .run()
     }
   })
@@ -120,9 +112,7 @@ describe("session change journal", () => {
     const event = {
       id: "replay-once",
       type: SyncEvent.versionedType(SessionNS.Event.Updated.type, SessionNS.Event.Updated.version),
-      seq: 1,
-      aggregateID: session.id,
-      data: { sessionID: session.id, info: { title: "replayed" } },
+      seq: 1, aggregateID: session.id, data: { sessionID: session.id, info: { title: "replayed" } },
     }
 
     yield* SyncEvent.use.replay(event, { publish: false })
@@ -136,13 +126,8 @@ describe("session change journal", () => {
     const session = yield* createSession
     SyncEvent.reset()
     const Broken = SyncEvent.define({
-      type: "session.test.projector.failure",
-      version: 1,
-      aggregate: "sessionID",
-      schema: Schema.Struct({
-        sessionID: SessionID,
-        title: Schema.String,
-      }),
+      type: "session.test.projector.failure", version: 1, aggregate: "sessionID",
+      schema: Schema.Struct({ sessionID: SessionID, title: Schema.String }),
     })
     SyncEvent.init({
       projectors: [
@@ -179,14 +164,10 @@ describe("session change journal", () => {
     const session = yield* createSession
     const messageID = MessageID.ascending()
     const message = {
-      id: messageID,
-      sessionID: session.id,
-      role: "user" as const,
-      time: { created: now() },
+      id: messageID, sessionID: session.id, role: "user" as const, time: { created: now() },
       agent: "user",
       model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
-      tools: {},
-      mode: "",
+      tools: {}, mode: "",
     } as MessageV2.Info
     yield* SyncEvent.use.run(MessageV2.Event.Updated, { sessionID: session.id, info: message }, { publish: false })
 
@@ -194,15 +175,8 @@ describe("session change journal", () => {
     yield* SyncEvent.use.run(
       MessageV2.Event.PartUpdated,
       {
-        part: {
-          id: partID,
-          messageID,
-          sessionID: session.id,
-          type: "text",
-          text: "journal marker",
-        },
-        sessionID: session.id,
-        time: now(),
+        part: { id: partID, messageID, sessionID: session.id, type: "text", text: "journal marker" },
+        sessionID: session.id, time: now(),
       },
       { publish: false },
     )
@@ -233,14 +207,10 @@ describe("session change journal", () => {
       {
         sessionID: session.id,
         info: {
-          id: messageID,
-          sessionID: session.id,
-          role: "user",
-          time: { created: now() },
+          id: messageID, sessionID: session.id, role: "user", time: { created: now() },
           agent: "user",
           model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
-          tools: {},
-          mode: "",
+          tools: {}, mode: "",
         } as MessageV2.Info,
       },
       { publish: false },
@@ -251,16 +221,10 @@ describe("session change journal", () => {
       MessageV2.Event.PartUpdated,
       {
         part: {
-          id: partID,
-          messageID,
-          sessionID: session.id,
-          type: "file",
-          mime: "image/png",
-          url: `data:image/png;base64,${payload}`,
-          filename: "large.png",
+          id: partID, messageID, sessionID: session.id, type: "file",
+          mime: "image/png", url: `data:image/png;base64,${payload}`, filename: "large.png",
         },
-        sessionID: session.id,
-        time: now(),
+        sessionID: session.id, time: now(),
       },
       { publish: false },
     )
@@ -281,23 +245,16 @@ describe("session change journal", () => {
     for (let i = 0; i < 4; i++) {
       yield* SyncEvent.use.run(
         SessionNS.Event.Updated,
-        {
-          sessionID: session.id,
-          info: { title: `page-${i}` },
-        },
+        { sessionID: session.id, info: { title: `page-${i}` } },
         { publish: false },
       )
     }
     const before = Database.use((db) =>
       db
         .select({
-          cost: SessionTable.cost,
-          costCny: SessionTable.cost_cny,
-          costUsd: SessionTable.cost_usd,
-          input: SessionTable.tokens_input,
-          output: SessionTable.tokens_output,
-          reasoning: SessionTable.tokens_reasoning,
-          cacheRead: SessionTable.tokens_cache_read,
+          cost: SessionTable.cost, costCny: SessionTable.cost_cny, costUsd: SessionTable.cost_usd,
+          input: SessionTable.tokens_input, output: SessionTable.tokens_output,
+          reasoning: SessionTable.tokens_reasoning, cacheRead: SessionTable.tokens_cache_read,
           cacheWrite: SessionTable.tokens_cache_write,
         })
         .from(SessionTable)
@@ -305,32 +262,17 @@ describe("session change journal", () => {
         .get(),
     )
 
-    const first = SessionChanges.page({
-      sessionID: session.id,
-      after: -1,
-      limit: 1,
-      now: now(),
-      until: 2,
-      config,
-    })
+    const first = SessionChanges.page({ sessionID: session.id, after: -1, limit: 1, now: now(), until: 2, config })
     const second = SessionChanges.page({
-      sessionID: session.id,
-      after: first.cursor,
-      limit: 10,
-      now: now(),
-      until: 2,
-      config,
+      sessionID: session.id, after: first.cursor, limit: 10, now: now(),
+      until: 2, config,
     })
     const after = Database.use((db) =>
       db
         .select({
-          cost: SessionTable.cost,
-          costCny: SessionTable.cost_cny,
-          costUsd: SessionTable.cost_usd,
-          input: SessionTable.tokens_input,
-          output: SessionTable.tokens_output,
-          reasoning: SessionTable.tokens_reasoning,
-          cacheRead: SessionTable.tokens_cache_read,
+          cost: SessionTable.cost, costCny: SessionTable.cost_cny, costUsd: SessionTable.cost_usd,
+          input: SessionTable.tokens_input, output: SessionTable.tokens_output,
+          reasoning: SessionTable.tokens_reasoning, cacheRead: SessionTable.tokens_cache_read,
           cacheWrite: SessionTable.tokens_cache_write,
         })
         .from(SessionTable)
@@ -354,44 +296,27 @@ describe("session change journal", () => {
     for (let i = 0; i < 3; i++) {
       yield* SyncEvent.use.run(
         SessionNS.Event.Updated,
-        {
-          sessionID: session.id,
-          info: { title: `bounded-${i}` },
-        },
+        { sessionID: session.id, info: { title: `bounded-${i}` } },
         { publish: false },
       )
     }
     expect(rows(session.id).map((item) => item.seq)).toEqual([2, 3])
     expect(
       SessionChanges.page({
-        sessionID: session.id,
-        after: -1,
-        limit: 10,
-        now: now(),
+        sessionID: session.id, after: -1, limit: 10, now: now(),
         config: SessionChanges.resolve({ page_size: 10 }),
       }).reset,
     ).toBe(true)
   }, {
     config: {
-      session_changes: {
-        max_events_per_session: 2,
-        max_total_events: 100,
-        retention_ms: 10_000,
-        page_size: 1,
-      },
+      session_changes: { max_events_per_session: 2, max_total_events: 100, retention_ms: 10_000, page_size: 1 },
     },
   })
 
   it.live("returns reset for legacy cursors, pruned heads, and ahead cursors", inDirectory(function* () {
     const session = yield* createSession
     const query = (after: number) =>
-      SessionChanges.page({
-        sessionID: session.id,
-        after,
-        limit: 10,
-        now: now(),
-        config: SessionChanges.resolve(),
-      })
+      SessionChanges.page({ sessionID: session.id, after, limit: 10, now: now(), config: SessionChanges.resolve() })
 
     expect(query(-1).reset).toBe(false)
     expect(query(0).reset).toBe(false)
@@ -430,13 +355,7 @@ describe("session change journal", () => {
       { seq: 3, id: "tail", time: now() },
     ])
     const page = (after: number) =>
-      SessionChanges.page({
-        sessionID: session.id,
-        after,
-        limit: 10,
-        now: now(),
-        config: SessionChanges.resolve(),
-      })
+      SessionChanges.page({ sessionID: session.id, after, limit: 10, now: now(), config: SessionChanges.resolve() })
 
     expect(page(0).reset).toBe(true)
     Database.transaction((tx) => {
@@ -456,20 +375,15 @@ describe("session change journal", () => {
         { seq: 52, id: "fresh", time: at },
       ]) {
         SessionChanges.record({
-          tx,
-          sessionID: session.id,
+          tx, sessionID: session.id,
           ...marker,
-          kind: "session",
-          config: SessionChanges.resolve({ retention_ms: 10 }),
+          kind: "session", config: SessionChanges.resolve({ retention_ms: 10 }),
         })
       }
     })
     expect(rows(session.id).map((row) => row.id)).toEqual(["boundary", "fresh"])
     const result = SessionChanges.page({
-      sessionID: session.id,
-      after: 49,
-      limit: 10,
-      now: at,
+      sessionID: session.id, after: 49, limit: 10, now: at,
       config: SessionChanges.resolve({ retention_ms: 10 }),
     })
     expect(result.reset).toBe(true)
@@ -483,31 +397,16 @@ describe("session change journal", () => {
     Database.transaction((tx) => {
       tx.delete(SessionChangeTable).run()
       SessionChanges.record({
-        tx,
-        sessionID: first.id,
-        seq: 50,
-        id: "shared-event-id",
-        kind: "session",
-        time: at,
-        config: SessionChanges.resolve({ max_total_events: 2 }),
+        tx, sessionID: first.id, seq: 50, id: "shared-event-id",
+        kind: "session", time: at, config: SessionChanges.resolve({ max_total_events: 2 }),
       })
       SessionChanges.record({
-        tx,
-        sessionID: second.id,
-        seq: 50,
-        id: "shared-event-id",
-        kind: "session",
-        time: at,
-        config: SessionChanges.resolve({ max_total_events: 2 }),
+        tx, sessionID: second.id, seq: 50, id: "shared-event-id",
+        kind: "session", time: at, config: SessionChanges.resolve({ max_total_events: 2 }),
       })
       SessionChanges.record({
-        tx,
-        sessionID: third.id,
-        seq: 50,
-        id: "zzz-new-event",
-        kind: "session",
-        time: at,
-        config: SessionChanges.resolve({ max_total_events: 2 }),
+        tx, sessionID: third.id, seq: 50, id: "zzz-new-event",
+        kind: "session", time: at, config: SessionChanges.resolve({ max_total_events: 2 }),
       })
     })
     expect(rows(first.id).length + rows(second.id).length).toBe(1)
@@ -518,26 +417,13 @@ describe("session change journal", () => {
     const session = yield* createSession
     expect(rows(session.id)).toEqual([])
     const config = SessionChanges.resolve((yield* Config.use.get()).session_changes)
-    expect(
-      SessionChanges.page({
-        sessionID: session.id,
-        after: -1,
-        limit: 10,
-        now: now(),
-        config,
-      }).reset,
-    ).toBe(true)
+    expect(SessionChanges.page({ sessionID: session.id, after: -1, limit: 10, now: now(), config }).reset).toBe(true)
     const sessionService = yield* SessionNS.Service
     yield* sessionService.remove(session.id)
     Database.transaction((tx) =>
       SessionChanges.record({
-        tx,
-        sessionID: session.id,
-        seq: 100,
-        id: "late-after-delete",
-        kind: "session",
-        time: now(),
-        config: SessionChanges.resolve(),
+        tx, sessionID: session.id, seq: 100, id: "late-after-delete",
+        kind: "session", time: now(), config: SessionChanges.resolve(),
       }),
     )
     expect(rows(session.id)).toEqual([])
@@ -562,13 +448,8 @@ describe("session change journal", () => {
 
     Database.transaction((tx) =>
       SessionChanges.record({
-        tx,
-        sessionID: session.id,
-        seq: 100,
-        id: "late-after-cascade",
-        kind: "session",
-        time: now(),
-        config: SessionChanges.resolve(),
+        tx, sessionID: session.id, seq: 100, id: "late-after-cascade",
+        kind: "session", time: now(), config: SessionChanges.resolve(),
       }),
     )
 

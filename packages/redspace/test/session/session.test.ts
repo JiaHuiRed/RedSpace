@@ -130,14 +130,8 @@ describe("step-finish token propagation via Bus event", () => {
 
     const messageID = MessageID.ascending()
     yield* session.updateMessage({
-      id: messageID,
-      sessionID: info.id,
-      role: "user",
-      time: { created: Date.now() },
-      agent: "user",
-      model: { providerID: "test", modelID: "test" },
-      tools: {},
-      mode: "",
+      id: messageID, sessionID: info.id, role: "user", time: { created: Date.now() },
+      agent: "user", model: { providerID: "test", modelID: "test" }, tools: {}, mode: "",
     } as unknown as MessageV2.Info)
 
     // Bus subscribers receive readonly Schema.Type payloads; `MessageV2.Part`
@@ -149,22 +143,11 @@ describe("step-finish token propagation via Bus event", () => {
     })
     yield* Effect.addFinalizer(() => Effect.sync(unsub))
 
-    const tokens = {
-      total: 1500,
-      input: 500,
-      output: 800,
-      reasoning: 200,
-      cache: { read: 100, write: 50, miss: 0 },
-    }
+    const tokens = { total: 1500, input: 500, output: 800, reasoning: 200, cache: { read: 100, write: 50, miss: 0 } }
 
     const partInput = {
-      id: PartID.ascending(),
-      messageID,
-      sessionID: info.id,
-      type: "step-finish" as const,
-      reason: "stop",
-      cost: 0.005,
-      tokens,
+      id: PartID.ascending(), messageID, sessionID: info.id, type: "step-finish" as const,
+      reason: "stop", cost: 0.005, tokens,
     }
 
     yield* session.updatePart(partInput)
@@ -191,33 +174,17 @@ describe("edit part storage", () => {
     const info = yield* session.create({})
     const messageID = MessageID.ascending()
     yield* session.updateMessage({
-      id: messageID,
-      sessionID: info.id,
-      role: "user",
-      time: { created: Date.now() },
-      agent: "user",
-      model: { providerID: "test", modelID: "test" },
-      tools: {},
-      mode: "",
+      id: messageID, sessionID: info.id, role: "user", time: { created: Date.now() },
+      agent: "user", model: { providerID: "test", modelID: "test" }, tools: {}, mode: "",
     } as unknown as MessageV2.Info)
 
     const patch = "UNIQUE-PERSISTED-EDIT-PATCH"
     const part: MessageV2.ToolPart = {
-      id: PartID.ascending(),
-      sessionID: info.id,
-      messageID,
-      type: "tool",
-      callID: "call_edit",
-      tool: "edit",
+      id: PartID.ascending(), sessionID: info.id, messageID, type: "tool",
+      callID: "call_edit", tool: "edit",
       state: {
-        status: "completed",
-        input: {},
-        output: "Edit applied successfully.",
-        title: "file.ts",
-        metadata: {
-          diff: patch,
-          filediff: { file: "file.ts", patch, additions: 1, deletions: 0 },
-        },
+        status: "completed", input: {}, output: "Edit applied successfully.", title: "file.ts",
+        metadata: { diff: patch, filediff: { file: "file.ts", patch, additions: 1, deletions: 0 } },
         time: { start: 1, end: 2 },
       },
     }
@@ -266,8 +233,7 @@ describe("Session", () => {
     PromptPin.save({
       sessionID: info.id,
       tools: new Map([["bash", { description: "run shell", inputSchema: {} }]]),
-      mcpGuide: undefined,
-      messages: new Map([["msg_a", [{ type: "text", text: "private" }]]]),
+      mcpGuide: undefined, messages: new Map([["msg_a", [{ type: "text", text: "private" }]]]),
     })
     yield* Effect.promise(() => PromptPin.flush())
     const pinPath = path.join(sandbox, "prompt-pin", `${info.id.replace(/[^a-zA-Z0-9_-]/g, "_")}.json`)

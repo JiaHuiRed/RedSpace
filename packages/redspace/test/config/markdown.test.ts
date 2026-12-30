@@ -92,19 +92,12 @@ test("ConfigMarkdown parses frontmatter values and leaves Markdown content intac
   const parsed = await ConfigMarkdown.parse(import.meta.dir + "/fixtures/frontmatter.md")
   expect(parsed.data).toEqual({
     description: "This is a description wrapped in quotes",
-    occupation: "This man has the following occupation: Software Engineer",
-    title: "Hello World",
-    name: 'John "Doe"',
-    family: "He has no 'family'",
-    summary: "This is a summary\n",
-    url: "https://example.com:8080/path?query=value",
-    time: "The time is 12:30:00 PM",
-    nested: "First: Second: Third: Fourth",
-    quoted_colon: "Already quoted: no change needed",
-    single_quoted_colon: "Single quoted: also fine",
-    mixed: 'He said "hello: world" and then left',
-    empty: null,
-    dollar: "Use $' and $& for special patterns",
+    occupation: "This man has the following occupation: Software Engineer", title: "Hello World",
+    name: 'John "Doe"', family: "He has no 'family'", summary: "This is a summary\n",
+    url: "https://example.com:8080/path?query=value", time: "The time is 12:30:00 PM",
+    nested: "First: Second: Third: Fourth", quoted_colon: "Already quoted: no change needed",
+    single_quoted_colon: "Single quoted: also fine", mixed: 'He said "hello: world" and then left',
+    empty: null, dollar: "Use $' and $& for special patterns",
   })
   expect(parsed.content).toContain("Content that should not be parsed:")
   expect(parsed.content).toContain("fake_field: this is not yaml")

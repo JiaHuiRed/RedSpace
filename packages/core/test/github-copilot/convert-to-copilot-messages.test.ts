@@ -4,29 +4,16 @@ import { describe, test, expect } from "bun:test"
 describe("system messages", () => {
   test("should convert system message content to string", () => {
     const result = convertToCopilotMessages([
-      {
-        role: "system",
-        content: "You are a helpful assistant with AGENTS.md instructions.",
-      },
+      { role: "system", content: "You are a helpful assistant with AGENTS.md instructions." },
     ])
 
-    expect(result).toEqual([
-      {
-        role: "system",
-        content: "You are a helpful assistant with AGENTS.md instructions.",
-      },
-    ])
+    expect(result).toEqual([{ role: "system", content: "You are a helpful assistant with AGENTS.md instructions." }])
   })
 })
 
 describe("user messages", () => {
   test("should convert messages with only a text part to a string content", () => {
-    const result = convertToCopilotMessages([
-      {
-        role: "user",
-        content: [{ type: "text", text: "Hello" }],
-      },
-    ])
+    const result = convertToCopilotMessages([{ role: "user", content: [{ type: "text", text: "Hello" }] }])
 
     expect(result).toEqual([{ role: "user", content: "Hello" }])
   })
@@ -37,11 +24,7 @@ describe("user messages", () => {
         role: "user",
         content: [
           { type: "text", text: "Hello" },
-          {
-            type: "file",
-            data: Buffer.from([0, 1, 2, 3]).toString("base64"),
-            mediaType: "image/png",
-          },
+          { type: "file", data: Buffer.from([0, 1, 2, 3]).toString("base64"), mediaType: "image/png" },
         ],
       },
     ])
@@ -51,10 +34,7 @@ describe("user messages", () => {
         role: "user",
         content: [
           { type: "text", text: "Hello" },
-          {
-            type: "image_url",
-            image_url: { url: "data:image/png;base64,AAECAw==" },
-          },
+          { type: "image_url", image_url: { url: "data:image/png;base64,AAECAw==" } },
         ],
       },
     ])
@@ -66,11 +46,7 @@ describe("user messages", () => {
         role: "user",
         content: [
           { type: "text", text: "Hi" },
-          {
-            type: "file",
-            data: new Uint8Array([0, 1, 2, 3]),
-            mediaType: "image/png",
-          },
+          { type: "file", data: new Uint8Array([0, 1, 2, 3]), mediaType: "image/png" },
         ],
       },
     ])
@@ -80,10 +56,7 @@ describe("user messages", () => {
         role: "user",
         content: [
           { type: "text", text: "Hi" },
-          {
-            type: "image_url",
-            image_url: { url: "data:image/png;base64,AAECAw==" },
-          },
+          { type: "image_url", image_url: { url: "data:image/png;base64,AAECAw==" } },
         ],
       },
     ])
@@ -95,8 +68,7 @@ describe("user messages", () => {
         role: "user",
         content: [
           {
-            type: "file",
-            data: new URL("https://example.com/image.jpg"),
+            type: "file", data: new URL("https://example.com/image.jpg"),
             mediaType: "image/*",
           },
         ],
@@ -104,15 +76,7 @@ describe("user messages", () => {
     ])
 
     expect(result).toEqual([
-      {
-        role: "user",
-        content: [
-          {
-            type: "image_url",
-            image_url: { url: "https://example.com/image.jpg" },
-          },
-        ],
-      },
+      { role: "user", content: [{ type: "image_url", image_url: { url: "https://example.com/image.jpg" } }] },
     ])
   })
 
@@ -141,19 +105,11 @@ describe("user messages", () => {
 
 describe("assistant messages", () => {
   test("should convert assistant text messages", () => {
-    const result = convertToCopilotMessages([
-      {
-        role: "assistant",
-        content: [{ type: "text", text: "Hello back!" }],
-      },
-    ])
+    const result = convertToCopilotMessages([{ role: "assistant", content: [{ type: "text", text: "Hello back!" }] }])
 
     expect(result).toEqual([
       {
-        role: "assistant",
-        content: "Hello back!",
-        tool_calls: undefined,
-        reasoning_text: undefined,
+        role: "assistant", content: "Hello back!", tool_calls: undefined, reasoning_text: undefined,
         reasoning_opaque: undefined,
       },
     ])
@@ -163,33 +119,20 @@ describe("assistant messages", () => {
     const result = convertToCopilotMessages([
       {
         role: "assistant",
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: "call1",
-            toolName: "calculator",
-            input: { a: 1, b: 2 },
-          },
-        ],
+        content: [{ type: "tool-call", toolCallId: "call1", toolName: "calculator", input: { a: 1, b: 2 } }],
       },
     ])
 
     expect(result).toEqual([
       {
-        role: "assistant",
-        content: null,
+        role: "assistant", content: null,
         tool_calls: [
           {
-            id: "call1",
-            type: "function",
-            function: {
-              name: "calculator",
-              arguments: JSON.stringify({ a: 1, b: 2 }),
-            },
+            id: "call1", type: "function",
+            function: { name: "calculator", arguments: JSON.stringify({ a: 1, b: 2 }) },
           },
         ],
-        reasoning_text: undefined,
-        reasoning_opaque: undefined,
+        reasoning_text: undefined, reasoning_opaque: undefined,
       },
     ])
   })
@@ -214,22 +157,13 @@ describe("tool calls", () => {
     const result = convertToCopilotMessages([
       {
         role: "assistant",
-        content: [
-          {
-            type: "tool-call",
-            input: { foo: "bar123" },
-            toolCallId: "quux",
-            toolName: "thwomp",
-          },
-        ],
+        content: [{ type: "tool-call", input: { foo: "bar123" }, toolCallId: "quux", toolName: "thwomp" }],
       },
       {
         role: "tool",
         content: [
           {
-            type: "tool-result",
-            toolCallId: "quux",
-            toolName: "thwomp",
+            type: "tool-result", toolCallId: "quux", toolName: "thwomp",
             output: { type: "json", value: { oof: "321rab" } },
           },
         ],
@@ -238,26 +172,13 @@ describe("tool calls", () => {
 
     expect(result).toEqual([
       {
-        role: "assistant",
-        content: null,
+        role: "assistant", content: null,
         tool_calls: [
-          {
-            id: "quux",
-            type: "function",
-            function: {
-              name: "thwomp",
-              arguments: JSON.stringify({ foo: "bar123" }),
-            },
-          },
+          { id: "quux", type: "function", function: { name: "thwomp", arguments: JSON.stringify({ foo: "bar123" }) } },
         ],
-        reasoning_text: undefined,
-        reasoning_opaque: undefined,
+        reasoning_text: undefined, reasoning_opaque: undefined,
       },
-      {
-        role: "tool",
-        tool_call_id: "quux",
-        content: JSON.stringify({ oof: "321rab" }),
-      },
+      { role: "tool", tool_call_id: "quux", content: JSON.stringify({ oof: "321rab" }) },
     ])
   })
 
@@ -267,22 +188,14 @@ describe("tool calls", () => {
         role: "tool",
         content: [
           {
-            type: "tool-result",
-            toolCallId: "call-1",
-            toolName: "getWeather",
+            type: "tool-result", toolCallId: "call-1", toolName: "getWeather",
             output: { type: "text", value: "It is sunny today" },
           },
         ],
       },
     ])
 
-    expect(result).toEqual([
-      {
-        role: "tool",
-        tool_call_id: "call-1",
-        content: "It is sunny today",
-      },
-    ])
+    expect(result).toEqual([{ role: "tool", tool_call_id: "call-1", content: "It is sunny today" }])
   })
 
   test("should handle multiple tool results as separate messages", () => {
@@ -290,33 +203,15 @@ describe("tool calls", () => {
       {
         role: "tool",
         content: [
-          {
-            type: "tool-result",
-            toolCallId: "call1",
-            toolName: "api1",
-            output: { type: "text", value: "Result 1" },
-          },
-          {
-            type: "tool-result",
-            toolCallId: "call2",
-            toolName: "api2",
-            output: { type: "text", value: "Result 2" },
-          },
+          { type: "tool-result", toolCallId: "call1", toolName: "api1", output: { type: "text", value: "Result 1" } },
+          { type: "tool-result", toolCallId: "call2", toolName: "api2", output: { type: "text", value: "Result 2" } },
         ],
       },
     ])
 
     expect(result).toHaveLength(2)
-    expect(result[0]).toEqual({
-      role: "tool",
-      tool_call_id: "call1",
-      content: "Result 1",
-    })
-    expect(result[1]).toEqual({
-      role: "tool",
-      tool_call_id: "call2",
-      content: "Result 2",
-    })
+    expect(result[0]).toEqual({ role: "tool", tool_call_id: "call1", content: "Result 1" })
+    expect(result[1]).toEqual({ role: "tool", tool_call_id: "call2", content: "Result 2" })
   })
 
   test("should handle text plus multiple tool calls", () => {
@@ -325,47 +220,27 @@ describe("tool calls", () => {
         role: "assistant",
         content: [
           { type: "text", text: "Checking... " },
-          {
-            type: "tool-call",
-            toolCallId: "call1",
-            toolName: "searchTool",
-            input: { query: "Weather" },
-          },
+          { type: "tool-call", toolCallId: "call1", toolName: "searchTool", input: { query: "Weather" } },
           { type: "text", text: "Almost there..." },
-          {
-            type: "tool-call",
-            toolCallId: "call2",
-            toolName: "mapsTool",
-            input: { location: "Paris" },
-          },
+          { type: "tool-call", toolCallId: "call2", toolName: "mapsTool", input: { location: "Paris" } },
         ],
       },
     ])
 
     expect(result).toEqual([
       {
-        role: "assistant",
-        content: "Checking... Almost there...",
+        role: "assistant", content: "Checking... Almost there...",
         tool_calls: [
           {
-            id: "call1",
-            type: "function",
-            function: {
-              name: "searchTool",
-              arguments: JSON.stringify({ query: "Weather" }),
-            },
+            id: "call1", type: "function",
+            function: { name: "searchTool", arguments: JSON.stringify({ query: "Weather" }) },
           },
           {
-            id: "call2",
-            type: "function",
-            function: {
-              name: "mapsTool",
-              arguments: JSON.stringify({ location: "Paris" }),
-            },
+            id: "call2", type: "function",
+            function: { name: "mapsTool", arguments: JSON.stringify({ location: "Paris" }) },
           },
         ],
-        reasoning_text: undefined,
-        reasoning_opaque: undefined,
+        reasoning_text: undefined, reasoning_opaque: undefined,
       },
     ])
   })
@@ -385,10 +260,7 @@ describe("reasoning (copilot-specific)", () => {
 
     expect(result).toEqual([
       {
-        role: "assistant",
-        content: "The answer is 42.",
-        tool_calls: undefined,
-        reasoning_text: undefined,
+        role: "assistant", content: "The answer is 42.", tool_calls: undefined, reasoning_text: undefined,
         reasoning_opaque: undefined,
       },
     ])
@@ -400,11 +272,8 @@ describe("reasoning (copilot-specific)", () => {
         role: "assistant",
         content: [
           {
-            type: "reasoning",
-            text: "Thinking...",
-            providerOptions: {
-              copilot: { reasoningOpaque: "opaque-signature-123" },
-            },
+            type: "reasoning", text: "Thinking...",
+            providerOptions: { copilot: { reasoningOpaque: "opaque-signature-123" } },
           },
           { type: "text", text: "Done!" },
         ],
@@ -413,10 +282,7 @@ describe("reasoning (copilot-specific)", () => {
 
     expect(result).toEqual([
       {
-        role: "assistant",
-        content: "Done!",
-        tool_calls: undefined,
-        reasoning_text: "Thinking...",
+        role: "assistant", content: "Done!", tool_calls: undefined, reasoning_text: "Thinking...",
         reasoning_opaque: "opaque-signature-123",
       },
     ])
@@ -427,23 +293,14 @@ describe("reasoning (copilot-specific)", () => {
       {
         role: "assistant",
         content: [
-          {
-            type: "text",
-            text: "Done!",
-            providerOptions: {
-              copilot: { reasoningOpaque: "opaque-text-456" },
-            },
-          },
+          { type: "text", text: "Done!", providerOptions: { copilot: { reasoningOpaque: "opaque-text-456" } } },
         ],
       },
     ])
 
     expect(result).toEqual([
       {
-        role: "assistant",
-        content: "Done!",
-        tool_calls: undefined,
-        reasoning_text: undefined,
+        role: "assistant", content: "Done!", tool_calls: undefined, reasoning_text: undefined,
         reasoning_opaque: "opaque-text-456",
       },
     ])
@@ -455,11 +312,8 @@ describe("reasoning (copilot-specific)", () => {
         role: "assistant",
         content: [
           {
-            type: "reasoning",
-            text: "Just thinking, no response yet",
-            providerOptions: {
-              copilot: { reasoningOpaque: "sig-abc" },
-            },
+            type: "reasoning", text: "Just thinking, no response yet",
+            providerOptions: { copilot: { reasoningOpaque: "sig-abc" } },
           },
         ],
       },
@@ -467,11 +321,8 @@ describe("reasoning (copilot-specific)", () => {
 
     expect(result).toEqual([
       {
-        role: "assistant",
-        content: null,
-        tool_calls: undefined,
-        reasoning_text: "Just thinking, no response yet",
-        reasoning_opaque: "sig-abc",
+        role: "assistant", content: null, tool_calls: undefined,
+        reasoning_text: "Just thinking, no response yet", reasoning_opaque: "sig-abc",
       },
     ])
   })
@@ -480,31 +331,19 @@ describe("reasoning (copilot-specific)", () => {
 describe("full conversation", () => {
   test("should convert a multi-turn conversation with reasoning", () => {
     const result = convertToCopilotMessages([
-      {
-        role: "system",
-        content: "You are a helpful assistant.",
-      },
-      {
-        role: "user",
-        content: [{ type: "text", text: "What is 2+2?" }],
-      },
+      { role: "system", content: "You are a helpful assistant." },
+      { role: "user", content: [{ type: "text", text: "What is 2+2?" }] },
       {
         role: "assistant",
         content: [
           {
-            type: "reasoning",
-            text: "Let me calculate 2+2...",
-            providerOptions: {
-              copilot: { reasoningOpaque: "sig-abc" },
-            },
+            type: "reasoning", text: "Let me calculate 2+2...",
+            providerOptions: { copilot: { reasoningOpaque: "sig-abc" } },
           },
           { type: "text", text: "2+2 equals 4." },
         ],
       },
-      {
-        role: "user",
-        content: [{ type: "text", text: "What about 3+3?" }],
-      },
+      { role: "user", content: [{ type: "text", text: "What about 3+3?" }] },
     ])
 
     expect(result).toHaveLength(4)

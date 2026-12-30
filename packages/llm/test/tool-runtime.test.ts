@@ -19,16 +19,11 @@ const model = OpenAIChat.route
 const Json = Schema.fromJsonString(Schema.Unknown)
 const decodeJson = Schema.decodeUnknownSync(Json)
 
-const baseRequest = LLM.request({
-  id: "req_1",
-  model,
-  prompt: "Use the tool.",
-})
+const baseRequest = LLM.request({ id: "req_1", model, prompt: "Use the tool." })
 const weatherFailureCause = new Error("weather lookup denied")
 
 const get_weather = tool({
-  description: "Get current weather for a city.",
-  parameters: Schema.Struct({ city: Schema.String }),
+  description: "Get current weather for a city.", parameters: Schema.Struct({ city: Schema.String }),
   success: Schema.Struct({ temperature: Schema.Number, condition: Schema.String }),
   execute: ({ city }) =>
     Effect.gen(function* () {
@@ -39,8 +34,7 @@ const get_weather = tool({
 })
 
 const schema_only_weather = tool({
-  description: "Get current weather for a city.",
-  parameters: Schema.Struct({ city: Schema.String }),
+  description: "Get current weather for a city.", parameters: Schema.Struct({ city: Schema.String }),
   success: Schema.Struct({ temperature: Schema.Number, condition: Schema.String }),
 })
 
@@ -77,8 +71,7 @@ describe("LLMClient tools", () => {
 
     yield* TestToolRuntime.runTools({
       request: LLMRequest.update(baseRequest, {
-        generation: GenerationOptions.make({ maxTokens: 50 }),
-        toolChoice: ToolChoice.make("auto"),
+        generation: GenerationOptions.make({ maxTokens: 50 }), toolChoice: ToolChoice.make("auto"),
       }),
       tools: { get_weather },
     }).pipe(Stream.runCollect, Effect.provide(layer))
@@ -99,14 +92,11 @@ describe("LLMClient tools", () => {
         : undefined,
     ).toEqual(["user", "assistant", "tool"])
     expect(Array.isArray(messages) ? messages[1] : undefined).toMatchObject({
-      role: "assistant",
-      content: null,
+      role: "assistant", content: null,
       tool_calls: [{ id: "call_1", type: "function", function: { name: "get_weather" } }],
     })
     expect(Array.isArray(messages) ? messages[2] : undefined).toMatchObject({
-      role: "tool",
-      tool_call_id: "call_1",
-      content: '{"temperature":22,"condition":"sunny"}',
+      role: "tool", tool_call_id: "call_1", content: '{"temperature":22,"condition":"sunny"}',
     })
   })
 
@@ -125,9 +115,7 @@ describe("LLMClient tools", () => {
 
     const result = events.find(LLMEvent.is.toolResult)
     expect(result).toMatchObject({
-      type: "tool-result",
-      id: "call_1",
-      name: "get_weather",
+      type: "tool-result", id: "call_1", name: "get_weather",
       result: { type: "json", value: { temperature: 22, condition: "sunny" } },
     })
     expect(events.at(-1)?.type).toBe("finish")
@@ -136,8 +124,7 @@ describe("LLMClient tools", () => {
 
   it.effect("preserves content tool results from dynamic tools", function* () {
     const screenshot = tool({
-      description: "Capture a screenshot.",
-      jsonSchema: { type: "object", properties: {} },
+      description: "Capture a screenshot.", jsonSchema: { type: "object", properties: {} },
       execute: () =>
         Effect.succeed({
           type: "content" as const,
@@ -158,9 +145,7 @@ describe("LLMClient tools", () => {
     )
 
     expect(events.find(LLMEvent.is.toolResult)).toMatchObject({
-      type: "tool-result",
-      id: "call_1",
-      name: "screenshot",
+      type: "tool-result", id: "call_1", name: "screenshot",
       result: {
         type: "content",
         value: [
@@ -191,8 +176,7 @@ describe("LLMClient tools", () => {
   it.effect("passes tool call context to execute", function* () {
     let context: ToolExecuteContext | undefined
     const contextual = tool({
-      description: "Capture tool context.",
-      parameters: Schema.Struct({ value: Schema.String }),
+      description: "Capture tool context.", parameters: Schema.Struct({ value: Schema.String }),
       success: Schema.Struct({ ok: Schema.Boolean }),
       execute: (_params, ctx) =>
         Effect.sync(() => {
@@ -222,9 +206,7 @@ describe("LLMClient tools", () => {
 
     const events = Array.from(
       yield* LLMClient.stream({
-        request: baseRequest,
-        tools: { get_weather: schema_only_weather },
-        toolExecution: "none",
+        request: baseRequest, tools: { get_weather: schema_only_weather }, toolExecution: "none",
       }).pipe(Stream.runCollect, Effect.provide(layer)),
     )
 
@@ -246,13 +228,11 @@ describe("LLMClient tools", () => {
                 { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig_1" } },
                 { type: "content_block_stop", index: 0 },
                 {
-                  type: "content_block_start",
-                  index: 1,
+                  type: "content_block_start", index: 1,
                   content_block: { type: "tool_use", id: "call_1", name: "get_weather" },
                 },
                 {
-                  type: "content_block_delta",
-                  index: 1,
+                  type: "content_block_delta", index: 1,
                   delta: { type: "input_json_delta", partial_json: '{"city":"Paris"}' },
                 },
                 { type: "content_block_stop", index: 1 },
@@ -311,9 +291,7 @@ describe("LLMClient tools", () => {
     expect(toolError).toMatchObject({ type: "tool-error", id: "call_1", name: "missing_tool" })
     expect(toolError?.message).toContain("Unknown tool")
     expect(events.find(LLMEvent.is.toolResult)).toMatchObject({
-      type: "tool-result",
-      id: "call_1",
-      name: "missing_tool",
+      type: "tool-result", id: "call_1", name: "missing_tool",
       result: { type: "error", value: "Unknown tool: missing_tool" },
     })
   })
@@ -404,9 +382,7 @@ describe("LLMClient tools", () => {
     let calls = 0
     const events = Array.from(
       yield* ToolRuntime.stream({
-        request: baseRequest,
-        tools: { get_weather },
-        stopWhen: ToolRuntime.stepCountIs(2),
+        request: baseRequest, tools: { get_weather }, stopWhen: ToolRuntime.stepCountIs(2),
         stream: () =>
           Stream.fromIterable<LLMEvent>(
             calls++ === 0
@@ -414,22 +390,15 @@ describe("LLMClient tools", () => {
                   LLMEvent.stepStart({ index: 0 }),
                   LLMEvent.toolCall({ id: "call_1", name: "get_weather", input: { city: "Paris" } }),
                   LLMEvent.stepFinish({
-                    index: 0,
-                    reason: "tool-calls",
-                    usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 },
+                    index: 0, reason: "tool-calls", usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 },
                   }),
-                  LLMEvent.finish({
-                    reason: "tool-calls",
-                    usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 },
-                  }),
+                  LLMEvent.finish({ reason: "tool-calls", usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 } }),
                 ]
               : [
                   LLMEvent.stepStart({ index: 0 }),
                   LLMEvent.textDelta({ id: "text_1", text: "Done." }),
                   LLMEvent.stepFinish({
-                    index: 0,
-                    reason: "stop",
-                    usage: { inputTokens: 4, outputTokens: 5, totalTokens: 9 },
+                    index: 0, reason: "stop", usage: { inputTokens: 4, outputTokens: 5, totalTokens: 9 },
                   }),
                   LLMEvent.finish({ reason: "stop", usage: { inputTokens: 4, outputTokens: 5, totalTokens: 9 } }),
                 ],
@@ -439,11 +408,7 @@ describe("LLMClient tools", () => {
 
     expect(events.filter(LLMEvent.is.stepFinish).map((event) => event.index)).toEqual([0, 1])
     expect(events.filter(LLMEvent.is.finish)).toHaveLength(1)
-    expect(events.find(LLMEvent.is.finish)?.usage).toMatchObject({
-      inputTokens: 5,
-      outputTokens: 7,
-      totalTokens: 12,
-    })
+    expect(events.find(LLMEvent.is.finish)?.usage).toMatchObject({ inputTokens: 5, outputTokens: 7, totalTokens: 12 })
   })
 
   it.effect("stops follow-up when stopWhen returns true after the first step", function* () {
@@ -454,8 +419,7 @@ describe("LLMClient tools", () => {
 
     const events = Array.from(
       yield* TestToolRuntime.runTools({
-        request: baseRequest,
-        tools: { get_weather },
+        request: baseRequest, tools: { get_weather },
         stopWhen: (state) => state.step >= 0,
       }).pipe(Stream.runCollect, Effect.provide(layer)),
     )
@@ -473,22 +437,18 @@ describe("LLMClient tools", () => {
           sseEvents(
             { type: "message_start", message: { usage: { input_tokens: 5 } } },
             {
-              type: "content_block_start",
-              index: 0,
+              type: "content_block_start", index: 0,
               content_block: { type: "server_tool_use", id: "srvtoolu_abc", name: "web_search" },
             },
             {
-              type: "content_block_delta",
-              index: 0,
+              type: "content_block_delta", index: 0,
               delta: { type: "input_json_delta", partial_json: '{"query":"x"}' },
             },
             { type: "content_block_stop", index: 0 },
             {
-              type: "content_block_start",
-              index: 1,
+              type: "content_block_start", index: 1,
               content_block: {
-                type: "web_search_tool_result",
-                tool_use_id: "srvtoolu_abc",
+                type: "web_search_tool_result", tool_use_id: "srvtoolu_abc",
                 content: [{ type: "web_search_result", url: "https://example.com", title: "Example" }],
               },
             },
@@ -516,13 +476,7 @@ describe("LLMClient tools", () => {
     expect(streams).toBe(1)
     expect(events.find(LLMEvent.is.toolError)).toBeUndefined()
     expect(events.filter(LLMEvent.is.toolCall)).toEqual([
-      {
-        type: "tool-call",
-        id: "srvtoolu_abc",
-        name: "web_search",
-        input: { query: "x" },
-        providerExecuted: true,
-      },
+      { type: "tool-call", id: "srvtoolu_abc", name: "web_search", input: { query: "x" }, providerExecuted: true },
     ])
     expect(LLMResponse.text({ events })).toBe("Done.")
   })
@@ -530,8 +484,7 @@ describe("LLMClient tools", () => {
   it.effect("emits an estimated step-finish when the model stream fails mid-stream", function* () {
     const seen: LLMEvent[] = []
     const outcome = yield* ToolRuntime.stream({
-      request: baseRequest,
-      tools: {},
+      request: baseRequest, tools: {},
       stream: () =>
         Stream.fromIterable<LLMEvent>([
           LLMEvent.stepStart({ index: 0 }),
@@ -542,8 +495,7 @@ describe("LLMClient tools", () => {
             Stream.failCause(
               Cause.fail(
                 new LLMError({
-                  module: "test",
-                  method: "stream",
+                  module: "test", method: "stream",
                   reason: new TransportReason({ message: "connection reset" }),
                 }),
               ),
@@ -569,8 +521,7 @@ describe("LLMClient tools", () => {
   it.effect("passes interruption through without an estimated step-finish", function* () {
     const seen: LLMEvent[] = []
     const outcome = yield* ToolRuntime.stream({
-      request: baseRequest,
-      tools: {},
+      request: baseRequest, tools: {},
       stream: () =>
         Stream.fromIterable<LLMEvent>([
           LLMEvent.stepStart({ index: 0 }),

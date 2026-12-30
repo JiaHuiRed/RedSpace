@@ -62,8 +62,7 @@ describe("tool.webfetch", () => {
       withFetch(
         () =>
           new Response('<svg xmlns="http://www.w3.org/2000/svg"><text>hello</text></svg>', {
-            status: 200,
-            headers: { "content-type": "image/svg+xml; charset=UTF-8" },
+            status: 200, headers: { "content-type": "image/svg+xml; charset=UTF-8" },
           }),
         (url) =>
           Effect.gen(function* () {
@@ -81,8 +80,7 @@ describe("tool.webfetch", () => {
       withFetch(
         () =>
           new Response("hello from webfetch", {
-            status: 200,
-            headers: { "content-type": "text/plain; charset=utf-8" },
+            status: 200, headers: { "content-type": "text/plain; charset=utf-8" },
           }),
         (url) =>
           Effect.gen(function* () {
@@ -101,10 +99,7 @@ describe("tool.webfetch", () => {
         () =>
           new Response(
             "<html><head><style>.hidden{}</style><script>alert('x')</script></head><body>Hello <b>world</b></body></html>",
-            {
-              status: 200,
-              headers: { "content-type": "text/html; charset=utf-8" },
-            },
+            { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
           ),
         (url) =>
           Effect.gen(function* () {

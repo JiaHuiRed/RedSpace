@@ -4,8 +4,7 @@ import { ConfigService } from "../../src/effect/config-service"
 import { it } from "../lib/effect"
 
 class TestConfig extends ConfigService.Service<TestConfig>()("@test/ConfigService", {
-  name: Config.String("NAME"),
-  token: Config.String("TOKEN").pipe(Config.option),
+  name: Config.String("NAME"), token: Config.String("TOKEN").pipe(Config.option),
   port: Config.Number("PORT").pipe(Config.withDefault(3000)),
 }) {}
 
@@ -16,15 +15,7 @@ const readConfig = TestConfig.useSync((config) => config)
 
 describe("ConfigService", () => {
   it.effect("defaultLayer parses values from the active ConfigProvider", function* () {
-    const config = yield* readConfig.pipe(
-      Effect.provide(
-        fromConfig({
-          NAME: "kit",
-          TOKEN: "secret",
-          PORT: "4096",
-        }),
-      ),
-    )
+    const config = yield* readConfig.pipe(Effect.provide(fromConfig({ NAME: "kit", TOKEN: "secret", PORT: "4096" })))
 
     expect(config.name).toBe("kit")
     expect(config.token).toEqual(Option.some("secret"))
@@ -41,19 +32,11 @@ describe("ConfigService", () => {
 
   it.effect("layer provides an already parsed service value", function* () {
     const config = yield* readConfig.pipe(
-      Effect.provide(
-        TestConfig.layer({
-          name: "direct",
-          token: Option.some("parsed"),
-          port: 9000,
-        }),
-      ),
+      Effect.provide(TestConfig.layer({ name: "direct", token: Option.some("parsed"), port: 9000 })),
     )
 
     expect(config).toEqual({
-      name: "direct",
-      token: Option.some("parsed"),
-      port: 9000,
+      name: "direct", token: Option.some("parsed"), port: 9000,
     } satisfies Context.Service.Shape<typeof TestConfig>)
   })
 })

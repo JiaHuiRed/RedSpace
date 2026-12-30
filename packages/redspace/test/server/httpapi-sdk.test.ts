@@ -36,8 +36,7 @@ const it = testEffect(
 )
 
 const original = {
-  REDCODE_SERVER_PASSWORD: Flag.REDCODE_SERVER_PASSWORD,
-  REDCODE_SERVER_USERNAME: Flag.REDCODE_SERVER_USERNAME,
+  REDCODE_SERVER_PASSWORD: Flag.REDCODE_SERVER_PASSWORD, REDCODE_SERVER_USERNAME: Flag.REDCODE_SERVER_USERNAME,
 }
 
 type ServerPath = "default" | "raw"
@@ -59,8 +58,7 @@ function app(serverPath: ServerPath, input?: { password?: string; username?: str
       Layer.provide(
         ConfigProvider.layer(
           ConfigProvider.fromUnknown({
-            REDCODE_SERVER_PASSWORD: input?.password,
-            REDCODE_SERVER_USERNAME: input?.username,
+            REDCODE_SERVER_PASSWORD: input?.password, REDCODE_SERVER_USERNAME: input?.username,
           }),
         ),
       ),
@@ -81,10 +79,7 @@ function client(
   input?: { password?: string; username?: string; headers?: Record<string, string> },
 ) {
   return createOpencodeClient({
-    baseUrl: "http://localhost",
-    directory,
-    headers: input?.headers,
-    fetch: serverFetch(serverPath, input),
+    baseUrl: "http://localhost", directory, headers: input?.headers, fetch: serverFetch(serverPath, input),
   })
 }
 
@@ -107,11 +102,7 @@ function call<T>(request: () => Promise<T>) {
 
 function capture(request: () => Promise<SdkResult>) {
   return call(request).pipe(
-    Effect.map((result) => ({
-      status: result.response.status,
-      data: result.data,
-      error: result.error,
-    })),
+    Effect.map((result) => ({ status: result.response.status, data: result.data, error: result.error })),
   )
 }
 
@@ -228,8 +219,7 @@ function withProject<A, E, E2 = never>(
 ) {
   return Effect.gen(function* () {
     const directory = yield* tmpdirScoped({
-      git: options.git ?? false,
-      bare: options.bare ?? false,
+      git: options.git ?? false, bare: options.bare ?? false,
       config: { formatter: false, lsp: false, ...options.config },
     })
     yield* options.setup?.(directory) ?? Effect.void
@@ -260,10 +250,7 @@ function withFakeLlmProject<A, E>(
     const llm = yield* TestLLMServer
     return yield* withProject(
       serverPath,
-      {
-        config: testProviderConfig(llm.url),
-        setup: options.setup,
-      },
+      { config: testProviderConfig(llm.url), setup: options.setup },
       (input) => run({ ...input, llm }),
     )
   }).pipe(Effect.provide(TestLLMServer.layer))
@@ -301,19 +288,13 @@ function seedMessage(directory: string, sessionID: string) {
       SessionNs.Service.use((svc) =>
         Effect.gen(function* () {
           const message = yield* svc.updateMessage({
-            id: MessageID.ascending(),
-            sessionID: id,
-            role: "user",
-            time: { created: Date.now() },
+            id: MessageID.ascending(), sessionID: id, role: "user", time: { created: Date.now() },
             agent: "test",
             model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
             tools: {},
           } satisfies MessageV2.User)
           const part = yield* svc.updatePart({
-            id: PartID.ascending(),
-            sessionID: id,
-            messageID: message.id,
-            type: "text",
+            id: PartID.ascending(), sessionID: id, messageID: message.id, type: "text",
             text: "seeded message",
           })
           return { message, part }
@@ -387,8 +368,7 @@ describe("HttpApi SDK", () => {
       const invalidAuth = yield* capture(() => sdk.auth.set({ providerID: "test" }))
 
       return {
-        statuses: statuses({ health, stats, log, invalidAuth }),
-        health: record(health.data).healthy,
+        statuses: statuses({ health, stats, log, invalidAuth }), health: record(health.data).healthy,
         log: log.data,
       }
     }),
@@ -412,10 +392,7 @@ describe("HttpApi SDK", () => {
     withStandardProject(serverPath, ({ sdk }) =>
       Effect.gen(function* () {
         const sessionID = "ses_missing"
-        const expected = {
-          name: "NotFoundError",
-          data: { message: `Session not found: ${sessionID}` },
-        }
+        const expected = { name: "NotFoundError", data: { message: `Session not found: ${sessionID}` } }
         const missing = yield* capture(() => sdk.session.get({ sessionID }))
         const thrown = yield* captureThrown(() => sdk.session.get({ sessionID }, { throwOnError: true }))
 
@@ -429,11 +406,7 @@ describe("HttpApi SDK", () => {
         expect(thrown).toBeInstanceOf(Error)
         expect((thrown as Error).message).toBe(expected.data.message)
         expect(((thrown as Error).cause as { body: unknown }).body).toEqual(expected)
-        return {
-          status: missing.status,
-          error: missing.error,
-          thrown,
-        }
+        return { status: missing.status, error: missing.error, thrown }
       }),
     ),
   )
@@ -443,12 +416,7 @@ describe("HttpApi SDK", () => {
       Effect.gen(function* () {
         const sessionID = "ses_206f84f18ffeZ6hhD7pFYAiW5T"
         const thrown = yield* captureThrown(() =>
-          validateSession({
-            url: "http://localhost",
-            directory,
-            sessionID,
-            fetch: serverFetch(serverPath),
-          }),
+          validateSession({ url: "http://localhost", directory, sessionID, fetch: serverFetch(serverPath) }),
         )
         expect(errorMessage(thrown)).toBe(`Session not found: ${sessionID}`)
         return errorMessage(thrown)
@@ -466,21 +434,16 @@ describe("HttpApi SDK", () => {
         )
         const bad = yield* capture(() =>
           client("raw", directory, {
-            password: "secret",
-            headers: { authorization: authorization("redcode", "wrong") },
+            password: "secret", headers: { authorization: authorization("redcode", "wrong") },
           }).file.read({ path: "hello.txt" }),
         )
         const good = yield* capture(() =>
           client("raw", directory, {
-            password: "secret",
-            headers: { authorization: authorization("redcode", "secret") },
+            password: "secret", headers: { authorization: authorization("redcode", "secret") },
           }).file.read({ path: "hello.txt" }),
         )
 
-        return {
-          statuses: statuses({ missing, bad, good }),
-          content: record(good.data).content,
-        }
+        return { statuses: statuses({ missing, bad, good }), content: record(good.data).content }
       }),
   )
 
@@ -507,28 +470,15 @@ describe("HttpApi SDK", () => {
 
         return {
           statuses: statuses({
-            project,
-            projects,
-            paths,
-            config,
-            providers,
-            file,
-            files,
-            fileStatus,
-            findFiles,
-            findText,
-            agents,
-            skills,
-            instructions,
-            tools,
-            vcs,
-            formatter,
+            project, projects, paths, config,
+            providers, file, files, fileStatus,
+            findFiles, findText, agents, skills,
+            instructions, tools, vcs, formatter,
             lsp,
           }),
           project: { worktreeSelected: record(project.data).worktree === directory },
           paths: { directorySelected: record(paths.data).directory === directory },
-          file: record(file.data).content,
-          hasProject: array(projects.data).length > 0,
+          file: record(file.data).content, hasProject: array(projects.data).length > 0,
           foundFile: JSON.stringify(findFiles.data).includes("hello.txt"),
           foundText: JSON.stringify(findText.data ?? null).includes("sdk-parity"),
           listedFile: JSON.stringify(files.data).includes("hello.txt"),
@@ -563,28 +513,14 @@ describe("HttpApi SDK", () => {
 
         return {
           statuses: statuses({
-            parent,
-            child,
-            get,
-            update,
-            roots,
-            all,
-            children,
-            todo,
-            status,
-            messages,
-            missingGet,
-            missingMessages,
-            invalidCursor,
-            deleted,
-            getDeleted,
+            parent, child, get, update,
+            roots, all, children, todo,
+            status, messages, missingGet, missingMessages,
+            invalidCursor, deleted, getDeleted,
           }),
-          getTitle: record(get.data).title,
-          updatedTitle: record(update.data).title,
-          rootTitles: sessionTitles(roots.data),
-          allTitles: sessionTitles(all.data),
-          childCount: array(children.data).length,
-          todoCount: array(todo.data).length,
+          getTitle: record(get.data).title, updatedTitle: record(update.data).title,
+          rootTitles: sessionTitles(roots.data), allTitles: sessionTitles(all.data),
+          childCount: array(children.data).length, todoCount: array(todo.data).length,
           messageCount: array(messages.data).length,
         }
       }),
@@ -649,9 +585,7 @@ describe("HttpApi SDK", () => {
         const message = yield* capture(() => sdk.session.message({ sessionID, messageID: seeded.message.id }))
         const partUpdate = yield* capture(() =>
           sdk.part.update({
-            sessionID,
-            messageID: seeded.message.id,
-            partID: seeded.part.id,
+            sessionID, messageID: seeded.message.id, partID: seeded.part.id,
             part: { ...seeded.part, text: "updated message" } as NonNullable<
               Parameters<Sdk["part"]["update"]>[0]["part"]
             >,
@@ -669,21 +603,12 @@ describe("HttpApi SDK", () => {
 
         return {
           statuses: statuses({
-            session,
-            list,
-            page,
-            message,
-            partUpdate,
-            updated,
-            partDelete,
-            withoutPart,
-            deleteMessage,
-            missingMessage,
+            session, list, page, message,
+            partUpdate, updated, partDelete, withoutPart,
+            deleteMessage, missingMessage,
           }),
-          listCount: array(list.data).length,
-          pageCount: array(page.data).length,
-          initialText: firstPartText(message.data),
-          updatedText: firstPartText(updated.data),
+          listCount: array(list.data).length, pageCount: array(page.data).length,
+          initialText: firstPartText(message.data), updatedText: firstPartText(updated.data),
           partCountAfterDelete: array(record(withoutPart.data).parts).length,
         }
       }),
@@ -705,19 +630,11 @@ describe("HttpApi SDK", () => {
         diagnostics[filePath] = [{ severity: 2, message: "warning" }, ...errors]
         const partID = PartID.ascending()
         const tool = {
-          type: "tool" as const,
-          tool: "edit",
-          callID: "fixture",
-          id: partID,
-          sessionID,
-          messageID: message.id,
+          type: "tool" as const, tool: "edit", callID: "fixture", id: partID,
+          sessionID, messageID: message.id,
           state: {
-            status: "completed" as const,
-            input: { filePath },
-            title: "edit",
-            output: "done",
-            time: { start: 1, end: 2 },
-            metadata: { diagnostics, extra: "preserved" },
+            status: "completed" as const, input: { filePath }, title: "edit", output: "done",
+            time: { start: 1, end: 2 }, metadata: { diagnostics, extra: "preserved" },
           },
         }
         yield* call(() =>
@@ -795,9 +712,7 @@ describe("HttpApi SDK", () => {
 
         const updated = yield* capture(() =>
           sdk.part.update({
-            sessionID,
-            messageID: seeded.message.id,
-            partID: seeded.part.id,
+            sessionID, messageID: seeded.message.id, partID: seeded.part.id,
             part: { ...seeded.part, text: "updated via sync" } as NonNullable<
               Parameters<Sdk["part"]["update"]>[0]["part"]
             >,
@@ -823,27 +738,18 @@ describe("HttpApi SDK", () => {
         const session = yield* capture(() => sdk.session.create({ title: "prompt" }))
         const sessionID = String(record(session.data).id)
         const prompt = yield* capture(() =>
-          sdk.session.prompt({
-            sessionID,
-            agent: "build",
-            noReply: true,
-            parts: [{ type: "text", text: "hello" }],
-          }),
+          sdk.session.prompt({ sessionID, agent: "build", noReply: true, parts: [{ type: "text", text: "hello" }] }),
         )
         const asyncPrompt = yield* capture(() =>
           sdk.session.promptAsync({
-            sessionID,
-            agent: "build",
-            noReply: true,
-            parts: [{ type: "text", text: "async hello" }],
+            sessionID, agent: "build", noReply: true, parts: [{ type: "text", text: "async hello" }],
           }),
         )
         const messages = yield* capture(() => sdk.session.messages({ sessionID }))
 
         return {
           statuses: statuses({ session, prompt, asyncPrompt, messages }),
-          promptRole: record(record(prompt.data).info).role,
-          messageCount: array(messages.data).length,
+          promptRole: record(record(prompt.data).info).role, messageCount: array(messages.data).length,
           messageTexts: array(messages.data)
             .flatMap((item) => array(record(item).parts))
             .map((part) => record(part).text)
@@ -863,9 +769,7 @@ describe("HttpApi SDK", () => {
         ...provider.models,
         "summary-model": {
           ...provider.models["test-model"],
-          id: "summary-model",
-          name: "Summary Model",
-          reasoning: true,
+          id: "summary-model", name: "Summary Model", reasoning: true,
           variants: { high: { reasoningEffort: "high" } },
         },
       }
@@ -919,9 +823,7 @@ describe("HttpApi SDK", () => {
           yield* call(() =>
             sdk.session.prompt(
               {
-                sessionID,
-                agent: "build",
-                model,
+                sessionID, agent: "build", model,
                 parts: [{ type: "text", text: "Prepare this conversation for compaction." }],
               },
               { throwOnError: true },
@@ -1019,17 +921,12 @@ describe("HttpApi SDK", () => {
       Effect.gen(function* () {
         yield* llm.text("fake world", { usage: { input: 11, output: 7 } })
         const session = yield* capture(() =>
-          sdk.session.create({
-            title: "llm prompt",
-            permission: [{ permission: "*", pattern: "*", action: "allow" }],
-          }),
+          sdk.session.create({ title: "llm prompt", permission: [{ permission: "*", pattern: "*", action: "allow" }] }),
         )
         const sessionID = String(record(session.data).id)
         const prompt = yield* capture(() =>
           sdk.session.prompt({
-            sessionID,
-            agent: "build",
-            model: { providerID: "test", modelID: "test-model" },
+            sessionID, agent: "build", model: { providerID: "test", modelID: "test-model" },
             parts: [{ type: "text", text: "hello llm" }],
           }),
         )
@@ -1037,10 +934,8 @@ describe("HttpApi SDK", () => {
         const inputs = yield* llm.inputs
 
         return {
-          statuses: statuses({ session, prompt, messages }),
-          calls: inputs.length,
-          requestedModel: inputs[0]?.model,
-          responseText: JSON.stringify(prompt.data).includes("fake world"),
+          statuses: statuses({ session, prompt, messages }), calls: inputs.length,
+          requestedModel: inputs[0]?.model, responseText: JSON.stringify(prompt.data).includes("fake world"),
           persistedText: JSON.stringify(messages.data).includes("fake world"),
           userText: JSON.stringify(messages.data).includes("hello llm"),
         }
@@ -1055,16 +950,13 @@ describe("HttpApi SDK", () => {
         yield* llm.text("skill context ok", { usage: { input: 11, output: 7 } })
         const session = yield* capture(() =>
           sdk.session.create({
-            title: "project skill prompt",
-            permission: [{ permission: "*", pattern: "*", action: "allow" }],
+            title: "project skill prompt", permission: [{ permission: "*", pattern: "*", action: "allow" }],
           }),
         )
         const sessionID = String(record(session.data).id)
         const prompt = yield* capture(() =>
           sdk.session.prompt({
-            sessionID,
-            agent: "build",
-            model: { providerID: "test", modelID: "test-model" },
+            sessionID, agent: "build", model: { providerID: "test", modelID: "test-model" },
             parts: [{ type: "text", text: "hello skill context" }],
           }),
         )
@@ -1097,30 +989,15 @@ describe("HttpApi SDK", () => {
 
         return {
           statuses: statuses({
-            session,
-            appendPrompt,
-            openHelp,
-            openSessions,
-            openThemes,
-            openModels,
-            submitPrompt,
-            clearPrompt,
-            executeCommand,
-            showToast,
-            selectSession,
-            missingSession,
+            session, appendPrompt, openHelp, openSessions,
+            openThemes, openModels, submitPrompt, clearPrompt,
+            executeCommand, showToast, selectSession, missingSession,
             invalidSession,
           }),
           data: {
-            appendPrompt: appendPrompt.data,
-            openHelp: openHelp.data,
-            openSessions: openSessions.data,
-            openThemes: openThemes.data,
-            openModels: openModels.data,
-            submitPrompt: submitPrompt.data,
-            clearPrompt: clearPrompt.data,
-            executeCommand: executeCommand.data,
-            showToast: showToast.data,
+            appendPrompt: appendPrompt.data, openHelp: openHelp.data, openSessions: openSessions.data,
+            openThemes: openThemes.data, openModels: openModels.data, submitPrompt: submitPrompt.data,
+            clearPrompt: clearPrompt.data, executeCommand: executeCommand.data, showToast: showToast.data,
             selectSession: selectSession.data,
           },
         }
@@ -1138,18 +1015,9 @@ describe("HttpApi SDK", () => {
 
         return {
           statuses: statuses({ before, init, after }),
-          before: {
-            vcs: record(before.data).vcs ?? null,
-            worktree: record(before.data).worktree,
-          },
-          init: {
-            vcs: record(init.data).vcs,
-            worktreeSelected: record(init.data).worktree === directory,
-          },
-          after: {
-            vcs: record(after.data).vcs,
-            worktreeSelected: record(after.data).worktree === directory,
-          },
+          before: { vcs: record(before.data).vcs ?? null, worktree: record(before.data).worktree },
+          init: { vcs: record(init.data).vcs, worktreeSelected: record(init.data).worktree === directory },
+          after: { vcs: record(after.data).vcs, worktreeSelected: record(after.data).worktree === directory },
         }
       }),
     ),

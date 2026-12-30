@@ -27,19 +27,13 @@ function message(text: string, record = false): MessageV2.WithParts {
   const id = MessageID.ascending()
   return {
     info: {
-      id,
-      sessionID,
-      role: "user",
-      agent: "redmind",
+      id, sessionID, role: "user", agent: "redmind",
       time: { created: Date.now() },
       model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
     },
     parts: [
       {
-        id: PartID.ascending(),
-        sessionID,
-        messageID: id,
-        type: "text",
+        id: PartID.ascending(), sessionID, messageID: id, type: "text",
         text,
         ...(record ? { synthetic: true, metadata: { task_steer_record: { state: "queued" } } } : {}),
       },
@@ -50,17 +44,9 @@ function message(text: string, record = false): MessageV2.WithParts {
 function reply(parent: MessageV2.WithParts, overrides?: Partial<MessageV2.Assistant>): MessageV2.WithParts {
   return {
     info: {
-      id: MessageID.ascending(),
-      role: "assistant",
-      parentID: parent.info.id,
-      sessionID,
-      agent: "redmind",
-      mode: "redmind",
-      modelID: ModelID.make("test"),
-      providerID: ProviderID.make("test"),
-      time: { created: Date.now(), completed: Date.now() },
-      path: { cwd: ".", root: "." },
-      cost: 0,
+      id: MessageID.ascending(), role: "assistant", parentID: parent.info.id, sessionID,
+      agent: "redmind", mode: "redmind", modelID: ModelID.make("test"), providerID: ProviderID.make("test"),
+      time: { created: Date.now(), completed: Date.now() }, path: { cwd: ".", root: "." }, cost: 0,
       tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
       finish: "stop",
       ...overrides,
@@ -212,14 +198,11 @@ it.live("plan reminders belong to the current user turn, leaving the visible tra
   const original = message("original task")
   const trace = message("user steered child", true)
   yield* SessionReminders.apply({ messages: [original, trace], agent: { name: "plan" } as Agent.Info, session }).pipe(
-    Effect.provide(
-      Layer.mergeAll(RuntimeFlags.layer({}), AppFileSystem.defaultLayer, Layer.mock(Session.Service, {})),
-    ),
+    Effect.provide(Layer.mergeAll(RuntimeFlags.layer({}), AppFileSystem.defaultLayer, Layer.mock(Session.Service, {}))),
   )
   expect(original.parts.length).toBe(2)
   expect(trace.parts.length).toBe(1)
   expect(trace.parts[0]).toMatchObject({
-    text: "user steered child",
-    metadata: { task_steer_record: { state: "queued" } },
+    text: "user steered child", metadata: { task_steer_record: { state: "queued" } },
   })
 })

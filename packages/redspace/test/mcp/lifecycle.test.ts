@@ -61,25 +61,14 @@ function getOrCreateClientState(name?: string): MockClientState {
     state = {
       tools: [
         {
-          name: "test_tool",
-          description: "A test tool",
-          inputSchema: { type: "object", properties: {} },
+          name: "test_tool", description: "A test tool", inputSchema: { type: "object", properties: {} },
           // 261128 Red 显式只读提示：既有「断线可重试并能取消」用例依赖失败后的自动重放。
           annotations: { readOnlyHint: true },
         },
       ],
-      listToolsCalls: 0,
-      requestCalls: 0,
-      listToolsShouldFail: false,
-      listToolsError: "listTools failed",
-      listPromptsShouldFail: false,
-      listResourcesShouldFail: false,
-      callToolCalls: 0,
-      callToolSignals: [],
-      callToolShouldFail: false,
-      prompts: [],
-      resources: [],
-      closed: false,
+      listToolsCalls: 0, requestCalls: 0, listToolsShouldFail: false, listToolsError: "listTools failed",
+      listPromptsShouldFail: false, listResourcesShouldFail: false, callToolCalls: 0, callToolSignals: [],
+      callToolShouldFail: false, prompts: [], resources: [], closed: false,
       notificationHandlers: new Map(),
     }
     clientStates.set(key, state)
@@ -138,9 +127,7 @@ void mock.module("@modelcontextprotocol/sdk/client/streamableHttp.js", () => ({
   StreamableHTTPClientTransport: MockStreamableHTTP,
 }))
 
-void mock.module("@modelcontextprotocol/sdk/client/sse.js", () => ({
-  SSEClientTransport: MockSSE,
-}))
+void mock.module("@modelcontextprotocol/sdk/client/sse.js", () => ({ SSEClientTransport: MockSSE }))
 
 void mock.module("@modelcontextprotocol/sdk/client/auth.js", () => ({
   UnauthorizedError: class extends Error {
@@ -544,10 +531,7 @@ it.instance("aborting during MCP reconnect interrupts the reconnect fiber", func
     Effect.sync(() => (serverState.callToolCalls >= 1 ? true : undefined)),
     "MCP tool call did not start",
   )
-  yield* pollWithTimeout(
-    Effect.sync(() => (clientCreateCount >= 3 ? true : undefined)),
-    "MCP reconnect did not start",
-  )
+  yield* pollWithTimeout(Effect.sync(() => (clientCreateCount >= 3 ? true : undefined)), "MCP reconnect did not start")
   controller.abort(reason)
   const completed = yield* Effect.exit(Fiber.join(call)).pipe(Effect.timeoutOption("1 second"))
 
@@ -556,16 +540,7 @@ it.instance("aborting during MCP reconnect interrupts the reconnect fiber", func
   expect(Exit.isFailure(completed.value)).toBe(true)
   expect(serverState.callToolCalls).toBe(1)
 }, {
-  config: {
-    mcp: {
-      "abort-server": {
-        type: "local",
-        command: ["echo", "test"],
-        enabled: true,
-        retry: "default",
-      },
-    },
-  },
+  config: { mcp: { "abort-server": { type: "local", command: ["echo", "test"], enabled: true, retry: "default" } } },
 })
 
 it.instance("malformed handshakes are safe in local and remote status", function* () {
@@ -641,13 +616,7 @@ it.instance("a lost response on an unannotated tool executes once and the next c
   yield* Effect.promise(() => tool.execute!({}, options))
   expect(serverState.callToolCalls).toBe(2)
   expect(clientCreateCount).toBe(before + 1)
-}, {
-  config: {
-    mcp: {
-      "side-effect-server": localServer(true),
-    },
-  },
-})
+}, { config: { mcp: { "side-effect-server": localServer(true) } } })
 
 // ========================================================================
 // Test: cached stub waits for a connecting server instead of failing (261008)
@@ -702,13 +671,7 @@ it.instance("cached stub waits for a slow-connecting server and executes live", 
   const result = yield* Effect.promise(async () => request)
   expect(serverState.callToolCalls).toBe(1)
   expect(result).toBeDefined()
-}, {
-  config: {
-    mcp: {
-      "slow-server": localServer(true),
-    },
-  },
-})
+}, { config: { mcp: { "slow-server": localServer(true) } } })
 
 // ========================================================================
 // Test: startup:"lazy" 真懒启动（261111）
@@ -721,10 +684,7 @@ it.instance("a legacy same-name catalog cannot defer a different command or supp
   fs.mkdirSync(dir, { recursive: true })
   fs.writeFileSync(
     path.join(dir, "replaced.json"),
-    JSON.stringify({
-      tools: [{ name: "old", inputSchema: { type: "object" } }],
-      instructions: "stale instructions",
-    }),
+    JSON.stringify({ tools: [{ name: "old", inputSchema: { type: "object" } }], instructions: "stale instructions" }),
   )
   expect((yield* mcp.status()).replaced?.status).toBe("connected")
   expect((yield* mcp.tools()).replaced_old).toBeUndefined()
@@ -744,8 +704,7 @@ it.instance("local catalogs separate projects, arguments and environment, and re
   expect(localCatalog("upgrade", { ...cfg, environment: { A: "c" } }, directory).file).not.toBe(first.file)
   fs.mkdirSync(path.dirname(first.file), { recursive: true })
   fs.writeFileSync(first.file, JSON.stringify({
-    revision: first.revision,
-    tools: [{ name: "stale", inputSchema: { type: "object" } }],
+    revision: first.revision, tools: [{ name: "stale", inputSchema: { type: "object" } }],
   }))
   fs.writeFileSync(script, "version 2")
   const second = localCatalog("upgrade", cfg, directory)
@@ -818,13 +777,7 @@ it.instance("startup:lazy with a seeded cache stays deferred and never creates a
   // 没有 spawn：mock client 一个都没创建
   expect(clientCreateCount).toBe(0)
   expect((yield* mcp.clients())["lazy-server"]).toBeUndefined()
-}, {
-  config: {
-    mcp: {
-      "lazy-server": { type: "local", command: ["echo", "test"], startup: "lazy" },
-    },
-  },
-})
+}, { config: { mcp: { "lazy-server": { type: "local", command: ["echo", "test"], startup: "lazy" } } } })
 
 it.instance("startup:lazy falls back to eager when no tool cache exists", function* () {
   const mcp = yield* MCP.Service
@@ -832,13 +785,7 @@ it.instance("startup:lazy falls back to eager when no tool cache exists", functi
   const status = yield* mcp.status()
   expect(status["lazy-nocache"]?.status).not.toBe("deferred")
   expect(clientCreateCount).toBeGreaterThan(0)
-}, {
-  config: {
-    mcp: {
-      "lazy-nocache": { type: "local", command: ["echo", "test"], startup: "lazy" },
-    },
-  },
-})
+}, { config: { mcp: { "lazy-nocache": { type: "local", command: ["echo", "test"], startup: "lazy" } } } })
 
 it.instance("a stale deferred tool cannot start a new instance after disposal", function* () {
   const mcp = yield* MCP.Service
@@ -874,13 +821,7 @@ it.instance("first call on a deferred server creates the client on demand", func
 
   expect(clientCreateCount).toBe(1)
   expect((yield* mcp.status())["lazy-ondemand"]?.status).toBe("connected")
-}, {
-  config: {
-    mcp: {
-      "lazy-ondemand": { type: "local", command: ["echo", "test"], startup: "lazy" },
-    },
-  },
-})
+}, { config: { mcp: { "lazy-ondemand": { type: "local", command: ["echo", "test"], startup: "lazy" } } } })
 
 it.instance("cached stub fails fast when the server errors", function* () {
   const mcp = yield* MCP.Service
@@ -903,13 +844,7 @@ it.instance("cached stub fails fast when the server errors", function* () {
     expect(Option.isSome(failure)).toBe(true)
     if (Option.isSome(failure)) expect(failure.value.message).toContain("read-only")
   }
-}, {
-  config: {
-    mcp: {
-      "broken-server": localServer(true),
-    },
-  },
-})
+}, { config: { mcp: { "broken-server": localServer(true) } } })
 
 it.instance("cached stub gives up after the server timeout", function* () {
   const mcp = yield* MCP.Service
@@ -932,13 +867,7 @@ it.instance("cached stub gives up after the server timeout", function* () {
     expect(Option.isSome(failure)).toBe(true)
     if (Option.isSome(failure)) expect(failure.value.message).toContain("read-only")
   }
-}, {
-  config: {
-    mcp: {
-      "hung-server": { type: "local", command: ["echo", "test"], enabled: true, timeout: 800 },
-    },
-  },
-})
+}, { config: { mcp: { "hung-server": { type: "local", command: ["echo", "test"], enabled: true, timeout: 800 } } } })
 
 // ========================================================================
 // Test: tool change notifications refresh the cache
@@ -954,9 +883,7 @@ it.instance("tool change notifications refresh cached tool definitions", functio
   expect(Object.keys(yield* mcp.tools()).some((key) => key.includes("test_tool"))).toBe(true)
   expect(serverState.listToolsCalls).toBe(1)
 
-  serverState.tools = [
-    { name: "next_tool", description: "next", inputSchema: { type: "object", properties: {} } },
-  ]
+  serverState.tools = [{ name: "next_tool", description: "next", inputSchema: { type: "object", properties: {} } }]
 
   const handler = Array.from(serverState.notificationHandlers.values())[0]
   expect(handler).toBeDefined()
@@ -987,21 +914,13 @@ it.instance("disconnect sets status to disabled and removes client", function* (
 
   const serverTools = Object.keys(yield* mcp.tools()).filter((k) => k.startsWith("disc-server"))
   expect(serverTools.length).toBe(0)
-}, {
-  config: {
-    mcp: {
-      "disc-server": localServer(),
-    },
-  },
-})
+}, { config: { mcp: { "disc-server": localServer() } } })
 
 it.instance("connect() after disconnect() re-establishes the server", function* () {
   const mcp = yield* MCP.Service
   lastCreatedClientName = "reconn-server"
   const serverState = getOrCreateClientState("reconn-server")
-  serverState.tools = [
-    { name: "my_tool", description: "a tool", inputSchema: { type: "object", properties: {} } },
-  ]
+  serverState.tools = [{ name: "my_tool", description: "a tool", inputSchema: { type: "object", properties: {} } }]
 
   yield* mcp.add("reconn-server", localServer())
 
@@ -1012,13 +931,7 @@ it.instance("connect() after disconnect() re-establishes the server", function* 
   expect((yield* mcp.status())["reconn-server"]?.status).toBe("connected")
 
   expect(Object.keys(yield* mcp.tools()).some((k) => k.includes("my_tool"))).toBe(true)
-}, {
-  config: {
-    mcp: {
-      "reconn-server": localServer(),
-    },
-  },
-})
+}, { config: { mcp: { "reconn-server": localServer() } } })
 
 // ========================================================================
 // Test: add() closes existing client before replacing
@@ -1068,17 +981,11 @@ it.instance("init connects available servers even when one fails", function* () 
 
   // Add good server first
   lastCreatedClientName = "good-server"
-  yield* mcp.add("good-server", {
-    type: "local",
-    command: ["echo", "good"],
-  })
+  yield* mcp.add("good-server", { type: "local", command: ["echo", "good"] })
 
   // Add bad server - should fail but not affect good server
   lastCreatedClientName = "bad-server"
-  yield* mcp.add("bad-server", {
-    type: "local",
-    command: ["echo", "bad"],
-  })
+  yield* mcp.add("bad-server", { type: "local", command: ["echo", "bad"] })
 
   const status = yield* mcp.status()
   expect(status["good-server"]?.status).toBe("connected")
@@ -1090,14 +997,8 @@ it.instance("init connects available servers even when one fails", function* () 
 }, {
   config: {
     mcp: {
-      "good-server": {
-        type: "local",
-        command: ["echo", "good"],
-      },
-      "bad-server": {
-        type: "local",
-        command: ["echo", "bad"],
-      },
+      "good-server": { type: "local", command: ["echo", "good"] },
+      "bad-server": { type: "local", command: ["echo", "bad"] },
     },
   },
 })
@@ -1110,8 +1011,7 @@ it.instance("falls back when MCP output schema refs fail SDK tool discovery", fu
   serverState.listToolsError = "can't resolve reference #/$defs/ScreenInstance from id #"
   serverState.tools = [
     {
-      name: "render_screen",
-      description: "renders a screen",
+      name: "render_screen", description: "renders a screen",
       inputSchema: { type: "object", properties: { prompt: { type: "string" } }, required: ["prompt"] },
       outputSchema: { type: "object", properties: { screen: { $ref: "#/$defs/ScreenInstance" } } },
     },
@@ -1155,13 +1055,7 @@ it.instance("disabled server is marked as disabled without attempting connection
 
   const status = yield* mcp.status()
   expect(status["disabled-server"]?.status).toBe("disabled")
-}, {
-  config: {
-    mcp: {
-      "disabled-server": localServer(false),
-    },
-  },
-})
+}, { config: { mcp: { "disabled-server": localServer(false) } } })
 
 // ========================================================================
 // Test: prompts() and resources()
@@ -1180,13 +1074,7 @@ it.instance("prompts() returns prompts from connected servers", function* () {
   const key = Object.keys(prompts)[0]
   expect(key).toContain("prompt-server")
   expect(key).toContain("my-prompt")
-}, {
-  config: {
-    mcp: {
-      "prompt-server": localServer(),
-    },
-  },
-})
+}, { config: { mcp: { "prompt-server": localServer() } } })
 
 it.instance("resources() returns resources from connected servers", function* () {
   const mcp = yield* MCP.Service
@@ -1201,13 +1089,7 @@ it.instance("resources() returns resources from connected servers", function* ()
   const key = Object.keys(resources)[0]
   expect(key).toContain("resource-server")
   expect(key).toContain("my-resource")
-}, {
-  config: {
-    mcp: {
-      "resource-server": localServer(),
-    },
-  },
-})
+}, { config: { mcp: { "resource-server": localServer() } } })
 
 it.instance("prompts() skips disconnected servers", function* () {
   const mcp = yield* MCP.Service
@@ -1220,13 +1102,7 @@ it.instance("prompts() skips disconnected servers", function* () {
   yield* mcp.disconnect("prompt-disc-server")
 
   expect(Object.keys(yield* mcp.prompts()).length).toBe(0)
-}, {
-  config: {
-    mcp: {
-      "prompt-disc-server": localServer(),
-    },
-  },
-})
+}, { config: { mcp: { "prompt-disc-server": localServer() } } })
 
 // ========================================================================
 // Test: connect() on nonexistent server
@@ -1279,13 +1155,7 @@ it.instance("server that fails to connect is marked as failed", function* () {
   // No tools should be available
   const tools = yield* mcp.tools()
   expect(Object.keys(tools).length).toBe(0)
-}, {
-  config: {
-    mcp: {
-      "fail-connect": localServer(),
-    },
-  },
-})
+}, { config: { mcp: { "fail-connect": localServer() } } })
 
 // ========================================================================
 // Bug #5: McpOAuthCallback.cancelPending uses wrong key
@@ -1337,13 +1207,7 @@ it.instance("tools() prefixes tool names with sanitized server name", function* 
   // Tool name dots should be replaced with underscores
   expect(keys.some((k) => k.endsWith("tool_b"))).toBe(true)
   expect(keys.length).toBe(2)
-}, {
-  config: {
-    mcp: {
-      "my.special-server": localServer(),
-    },
-  },
-})
+}, { config: { mcp: { "my.special-server": localServer() } } })
 
 // ========================================================================
 // Test: transport leak — local stdio timeout (#19168)
@@ -1355,11 +1219,7 @@ it.instance("local stdio transport is closed when connect times out (no process 
   getOrCreateClientState("hanging-server")
   connectShouldHang = true
 
-  const addResult = yield* mcp.add("hanging-server", {
-    type: "local",
-    command: ["node", "fake.js"],
-    timeout: 100,
-  })
+  const addResult = yield* mcp.add("hanging-server", { type: "local", command: ["node", "fake.js"], timeout: 100 })
 
   const serverStatus = (addResult.status as any)["hanging-server"] ?? addResult.status
   expect(serverStatus.status).toBe("failed")
@@ -1379,10 +1239,7 @@ it.instance("remote transport is closed when connect times out", function* () {
   connectShouldHang = true
 
   const addResult = yield* mcp.add("hanging-remote", {
-    type: "remote",
-    url: "http://localhost:9999/mcp",
-    timeout: 100,
-    oauth: false,
+    type: "remote", url: "http://localhost:9999/mcp", timeout: 100, oauth: false,
   })
 
   const serverStatus = (addResult.status as any)["hanging-remote"] ?? addResult.status
@@ -1403,10 +1260,7 @@ it.instance("failed remote transport is closed before trying next transport", fu
   connectError = new Error("Connection refused")
 
   const addResult = yield* mcp.add("fail-remote", {
-    type: "remote",
-    url: "http://localhost:9999/mcp",
-    timeout: 5000,
-    oauth: false,
+    type: "remote", url: "http://localhost:9999/mcp", timeout: 5000, oauth: false,
   })
 
   const serverStatus = (addResult.status as any)["fail-remote"] ?? addResult.status

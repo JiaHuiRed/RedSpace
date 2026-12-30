@@ -14,10 +14,8 @@ const it = testEffect(CrossSpawnSpawner.defaultLayer)
 
 function check(loggers: ReadonlySet<Logger.Logger<unknown, any>>) {
   return {
-    defaultLogger: loggers.has(Logger.defaultLogger),
-    tracerLogger: loggers.has(Logger.tracerLogger),
-    effectLogger: loggers.has(EffectLogger.logger),
-    size: loggers.size,
+    defaultLogger: loggers.has(Logger.defaultLogger), tracerLogger: loggers.has(Logger.tracerLogger),
+    effectLogger: loggers.has(EffectLogger.logger), size: loggers.size,
   }
 }
 
@@ -29,9 +27,7 @@ it.live("makeRuntime installs EffectLogger through Observability.layer", functio
   const layer = Layer.effect(
     Dummy,
     Effect.gen(function* () {
-      return Dummy.of({
-        current: () => Effect.map(Effect.service(Logger.CurrentLoggers), check),
-      })
+      return Dummy.of({ current: () => Effect.map(Effect.service(Logger.CurrentLoggers), check) })
     }),
   )
 

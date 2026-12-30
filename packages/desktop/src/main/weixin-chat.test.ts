@@ -3,9 +3,7 @@ import type { WeixinChatStatus, WeixinChatTarget } from "@redcode-ai/app/weixin-
 import { createWeixinChat, type WeixinChatDeps } from "./weixin-chat"
 
 const target = (suffix = ""): WeixinChatTarget => ({
-  directory: `D:/work${suffix}`,
-  sessionID: `ses_test${suffix}`,
-  companionID: "qiuqiu",
+  directory: `D:/work${suffix}`, sessionID: `ses_test${suffix}`, companionID: "qiuqiu",
 })
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
@@ -39,10 +37,7 @@ async function waitFor(match: () => boolean) {
 const header = (call: Call, name: string) => new Headers(call.init.headers).get(name)
 const body = (call: Call) => JSON.parse(String(call.init.body))
 const confirmedBody = {
-  status: "confirmed",
-  bot_token: "bot-token",
-  ilink_bot_id: "bot-id",
-  ilink_user_id: "scanner-id",
+  status: "confirmed", bot_token: "bot-token", ilink_bot_id: "bot-id", ilink_user_id: "scanner-id",
   baseurl: "https://ilinkai.weixin.qq.com",
 }
 function directServer(firstUpdates: () => Response, send: () => Response = () => json({ ret: 0 })) {
@@ -56,14 +51,8 @@ function directServer(firstUpdates: () => Response, send: () => Response = () =>
   })
 }
 const inbound = (text: string, extra: Record<string, unknown> = {}) => ({
-  message_id: "1001",
-  from_user_id: "scanner-id",
-  to_user_id: "bot-id",
-  client_id: "client-1",
-  create_time_ms: Date.now() + 60_000,
-  message_type: 1,
-  message_state: 2,
-  context_token: "context-token",
+  message_id: "1001", from_user_id: "scanner-id", to_user_id: "bot-id", client_id: "client-1",
+  create_time_ms: Date.now() + 60_000, message_type: 1, message_state: 2, context_token: "context-token",
   item_list: [{ type: 1, is_completed: true, text_item: { text } }],
   ...extra,
 })
@@ -150,10 +139,7 @@ describe("weixin chat bridge", () => {
     const send = srv.at("/ilink/bot/sendmessage")[0]!
     expect(header(send, "Authorization")).toBe("Bearer bot-token")
     expect(body(send).msg).toMatchObject({
-      to_user_id: "scanner-id",
-      message_type: 2,
-      message_state: 2,
-      context_token: "context-token",
+      to_user_id: "scanner-id", message_type: 2, message_state: 2, context_token: "context-token",
       item_list: [{ type: 1, text_item: { text: "秋秋的答" } }],
     })
     expect(body(send).base_info).toEqual({ channel_version: "3.0.0-beta-1", bot_agent: "RedSpace" })

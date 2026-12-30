@@ -19,10 +19,7 @@ const fingerprint = (value: number) => Buffer.alloc(3072, value).toString("base6
 const sample: Frame = {
   fingerprint: fingerprint(0),
   data: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAFElEQVR4AQEJAPb/AAwZKP8MGSgAB84BmnnKnxUAAAAASUVORK5CYII=",
-  width: 2,
-  height: 1,
-  mime: "image/png",
-  bounds: "0,0,2,1",
+  width: 2, height: 1, mime: "image/png", bounds: "0,0,2,1",
 }
 const line = { kind: "type", text: "hello-private", purpose: "draft" } as const
 const sessionID = "ses_main"
@@ -122,14 +119,8 @@ function rig(
     return { kind: "click" as const, observationID: output.split(" ")[1], x: 999, y: 999, purpose: "inspect" }
   }
   return {
-    c,
-    events,
-    command,
-    access,
-    start,
-    mode,
-    elevate,
-    request,
+    c, events, command, access,
+    start, mode, elevate, request,
     state: () => state,
     disconnect: () => disconnect(),
     intervene: () => intervene("user"),
@@ -538,18 +529,10 @@ test("a turn grant covers one identified edit field, not submission or another f
     expect(prompts).toHaveLength(1)
     field = { ...field, id: "3/4" }
     const next = await r.access().run(signal, {
-      kind: "type",
-      observationID: record!.afterID!,
-      text: "hi",
-      purpose: "draft",
+      kind: "type", observationID: record!.afterID!, text: "hi", purpose: "draft",
     })
     expect(next.record?.approval).toBe("approved")
-    await r.access().run(signal, {
-      kind: "key",
-      observationID: next.record!.afterID!,
-      key: "Enter",
-      purpose: "draft",
-    })
+    await r.access().run(signal, { kind: "key", observationID: next.record!.afterID!, key: "Enter", purpose: "draft" })
     expect(prompts.map((options) => options.length)).toEqual([3, 3, 2])
   }
 })
@@ -568,10 +551,7 @@ test("Auto's ordinary text entry preserves the grant for clicks in the same fiel
   const click = await r.request()
   const first = await r.access().run(signal, click)
   const typed = await r.access().run(signal, {
-    kind: "type",
-    observationID: first.record!.afterID!,
-    text: "hello",
-    purpose: "search",
+    kind: "type", observationID: first.record!.afterID!, text: "hello", purpose: "search",
   })
   const next = await r.access().run(signal, { ...click, observationID: typed.record!.afterID! })
   expect(next.record?.approval).toBe("auto")
@@ -629,11 +609,7 @@ test("a batch answer is invalid for sensitive or ambiguous operations even after
     })
     await r.start()
     const first = await r.access().run(signal, await r.request())
-    const result = await r.access().run(signal, {
-      purpose: "draft",
-      observationID: first.record!.afterID!,
-      ...action,
-    })
+    const result = await r.access().run(signal, { purpose: "draft", observationID: first.record!.afterID!, ...action })
     expect(prompts).toEqual([3, 2])
     expect(result.record?.approval).toBe("denied")
     expect(r.state().phase).toBe("paused")
@@ -713,17 +689,9 @@ test("delayed navigation samples until stable and only bills the returned image"
   const result = await r.access().run(signal, click)
   expect(delays).toEqual([100, 200, 350])
   expect(result.record).toMatchObject({
-    version: 1,
-    action: "click",
-    beforeID: click.observationID,
-    approval: "auto",
-    mode: "redmind",
-    elapsedMs: 650,
-    samples: 3,
-    bytes: sample.data.length,
-    outcome: "changed",
-    point: { x: 999, y: 999 },
-    role: "Button",
+    version: 1, action: "click", beforeID: click.observationID, approval: "auto",
+    mode: "redmind", elapsedMs: 650, samples: 3, bytes: sample.data.length,
+    outcome: "changed", point: { x: 999, y: 999 }, role: "Button",
   })
   expect(result.output).toContain("Observation " + result.record?.afterID)
   expect(result.output).toContain("2/8")
@@ -776,9 +744,7 @@ test("stale input records preserve only whitelisted gestures for history", async
     })
   }
   await expect(r.access().run(signal, { ...stale, kind: "click", variant: "right", x: 1, y: 1 })).rejects.toMatchObject(
-    {
-      record: { outcome: "blocked", reason: "stale", variant: "right" },
-    },
+    { record: { outcome: "blocked", reason: "stale", variant: "right" } },
   )
 })
 
@@ -842,8 +808,7 @@ test("typed text evidence is local and masked, and unknown results never count a
       .access()
       .run(signal, { kind: "type", observationID: (await r.request()).observationID, text, purpose: text })
     expect(result.record).toMatchObject({
-      action: "type",
-      textLength: text.length,
+      action: "type", textLength: text.length,
       outcome: sent === "matched" ? "verified" : sent === true ? "uncertain" : "unchanged",
     })
     expect(JSON.stringify(result)).not.toContain(text)
@@ -876,8 +841,7 @@ test("pause between samples, changed bounds and unsupported captures never repla
       .catch((e: unknown) => e)
     expect(err).toMatchObject({
       record: {
-        outcome: "uncertain",
-        bytes: 0,
+        outcome: "uncertain", bytes: 0,
         reason: scenario === "pause" ? "interrupted" : scenario === "geometry" ? "target_changed" : "unsupported",
       },
     })
@@ -950,10 +914,7 @@ test("a different control, renamed target, disabled or protected hit can never t
     await r.start()
     const view = await r.access().run(signal, undefined, undefined, { controls: true })
     const result = await r.access().run(signal, {
-      kind: "click",
-      element: 2,
-      observationID: view.record!.afterID!,
-      purpose: "Next",
+      kind: "click", element: 2, observationID: view.record!.afterID!, purpose: "Next",
     })
     expect(result.record).toMatchObject({ outcome: "blocked", reason: "target_changed", approval: "none" })
     expect(r.events.some((e) => e.startsWith("click "))).toBe(false)
@@ -963,8 +924,7 @@ test("a different control, renamed target, disabled or protected hit can never t
 test("name search reports missing semantics separately from zero matches and bounds untrusted names by bytes", async () => {
   const items = Array.from({ length: 96 }, (_, i) => ({
     ...tree[1]!,
-    id: "12/" + i,
-    name: "内容\n\u202e" + "界".repeat(510),
+    id: "12/" + i, name: "内容\n\u202e" + "界".repeat(510),
   }))
   for (const controls of [undefined, items]) {
     const r = rig({ driver: { observe: async () => ({ ...sample, controls }) } })
@@ -1045,12 +1005,7 @@ test("application cap survives a role cycle; policy changes revoke an in-progres
 
 test("Plan points out a single page match locally without acting and clears it on expiry or a new view", async () => {
   let matches = tree.slice(0, 2)
-  const r = rig({
-    driver: {
-      observe: async () => ({ ...sample, controls: matches }),
-      preview: async () => sample,
-    },
-  })
+  const r = rig({ driver: { observe: async () => ({ ...sample, controls: matches }), preview: async () => sample } })
   await r.start("plan")
   const access = r.access("first", "plan")
   const find = () => access.run(signal, undefined, undefined, { find: "Next page" })
@@ -1082,10 +1037,7 @@ test("the local preview is single-flight, uncharged, ephemeral, and cannot repla
   expect(JSON.stringify(r.state())).not.toContain(sample.data)
   const result = await r.access().run(signal, { ...request, x: 1, y: 0, space: "pixel" })
   expect(result.record).toMatchObject({
-    point: { x: 1, y: 0 },
-    imageSize: { width: 2, height: 1 },
-    space: "pixel",
-    dispatch: "unconfirmed",
+    point: { x: 1, y: 0 }, imageSize: { width: 2, height: 1 }, space: "pixel", dispatch: "unconfirmed",
   })
   r.tick(650)
   const pending = preview()
@@ -1216,10 +1168,7 @@ test("whole-field replacement gets a one-shot approval and redacted audit even i
     .access()
     .run(signal, { kind: "type", observationID, purpose: "Find notes", text: "Draft", replace: true })
   expect(result.record).toMatchObject({
-    outcome: "verified",
-    replace: true,
-    textLength: 5,
-    approval: "approved",
+    outcome: "verified", replace: true, textLength: 5, approval: "approved",
     dispatch: "observed",
   })
   expect(JSON.stringify(result)).not.toContain("Draft")
@@ -1371,10 +1320,7 @@ async function submitAt(
   const first = await access.run(signal, undefined, undefined, { controls: true, offset: 48 })
   const input = {
     ...line,
-    focus,
-    enter: true,
-    resultRegion,
-    observationID: first.record!.afterID!,
+    focus, enter: true, resultRegion, observationID: first.record!.afterID!,
     readyControl: options.button ? 1 : undefined,
   }
   try {
@@ -1499,13 +1445,8 @@ test("one bounded call uses one final image, three native checks and separately 
   expect(prompts[1]).toContain("3/3")
   expect(prompts[1]).toContain("Enter")
   expect(record).toMatchObject({
-    action: "type",
-    beforeID: observationID,
-    outcome: "changed",
-    samples: 6,
-    bytes: sample.data.length,
-    dispatch: "observed",
-    textLength: line.text.length,
+    action: "type", beforeID: observationID, outcome: "changed", samples: 6,
+    bytes: sample.data.length, dispatch: "observed", textLength: line.text.length,
   })
   expect(record?.steps?.map(({ action, outcome, approval }) => [action, outcome, approval])).toEqual([
     ["click", "verified", "approved"],
@@ -1764,10 +1705,7 @@ test("computer_type gates every constituent tool before dispatch and projects on
     ).find((t) => t.id === "computer_type")!
     return Effect.runPromise(
       tool.execute(args, {
-        sessionID: SessionID.descending(),
-        messageID: MessageID.ascending(),
-        agent: "redmind",
-        messages: [],
+        sessionID: SessionID.descending(), messageID: MessageID.ascending(), agent: "redmind", messages: [],
         abort: signal,
         ask: ({ permission }) =>
           Effect.sync(() => {
@@ -1833,9 +1771,7 @@ test("a title change during the edit stops the sequence and records only the att
   const { observationID } = await r.request()
   await expect(r.access().run(signal, { ...line, observationID, enter: true })).rejects.toMatchObject({
     record: {
-      dispatch: "unconfirmed",
-      outcome: "uncertain",
-      reason: "target_changed",
+      dispatch: "unconfirmed", outcome: "uncertain", reason: "target_changed",
       steps: [{ action: "type", dispatch: "unconfirmed", outcome: "uncertain" }],
     },
   })

@@ -9,9 +9,7 @@ import {
 
 const unbase64 = (value: string) => new Uint8Array(Buffer.from(value, "base64"))
 // 真实可解码的 1×1 图片；结构完整的截断头（旧的 12 字节常量）本身就是本文件的回归对象。
-const PNG = unbase64(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
-)
+const PNG = unbase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=")
 const JPEG = unbase64(
   "/9j/4AAQSkZJRgABAgAAAQABAAD//gAPTGF2YzYzLjEuMTAwAP/bAEMACAQEBAQEBQUFBQUFBgYGBgYGBgYGBgYGBgcHBwgICAcHBwYGBwcICAgICQkJCAgICAkJCgoKDAwLCw4ODhERFP/EAEwAAQEAAAAAAAAAAAAAAAAAAAAGAQEBAAAAAAAAAAAAAAAAAAAGBxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIAAEAAQMBIgACEQADEQD/2gAMAwEAAhEDEQA/AIsATX9//9k=",
 )
@@ -29,12 +27,9 @@ function serve(handler: (request: Request, url: URL) => Response | Promise<Respo
 
 function input(server: ReturnType<typeof Bun.serve>, overrides: Partial<RequestImageInput> = {}): RequestImageInput {
   return {
-    baseURL: new URL("v1", server.url).toString(),
-    protocol: "openai",
+    baseURL: new URL("v1", server.url).toString(), protocol: "openai",
     fetch: (url, init) => fetch(url, init),
-    model: "gpt-image-1",
-    prompt: "a cat",
-    signal: new AbortController().signal,
+    model: "gpt-image-1", prompt: "a cat", signal: new AbortController().signal,
     ...overrides,
   }
 }
@@ -107,9 +102,7 @@ describe("provider.image-wire", () => {
       const inits: RequestInit[] = []
       const result = await requestImage(
         input(server, {
-          headers: { authorization: "Bearer test-key" },
-          size: "1024x1024",
-          signal: controller.signal,
+          headers: { authorization: "Bearer test-key" }, size: "1024x1024", signal: controller.signal,
           fetch: (url, init) => {
             inits.push(init)
             return fetch(url, init)
@@ -145,16 +138,11 @@ describe("provider.image-wire", () => {
       // Buffer.slice() 是视图；用带前后缀的 Buffer 视图验证 multipart 只上传视图范围内的 PNG
       const padded = Buffer.concat([Buffer.from("prefix"), Buffer.from(PNG), Buffer.from("suffix")])
       const paddedSource: ImageSource = {
-        bytes: padded.subarray(6, 6 + PNG.length),
-        mime: "image/png",
-        filename: "cat.png",
+        bytes: padded.subarray(6, 6 + PNG.length), mime: "image/png", filename: "cat.png",
       }
       const result = await requestImage(
         input(server, {
-          prompt: "add a hat",
-          size: "1024x1024",
-          background: "opaque",
-          output_format: "jpeg",
+          prompt: "add a hat", size: "1024x1024", background: "opaque", output_format: "jpeg",
           source: paddedSource,
         }),
       )
@@ -193,17 +181,11 @@ describe("provider.image-wire", () => {
       expect(first.mime).toBe("image/png")
       expect(second.mime).toBe("image/png")
       expect(bodies[0]).toEqual({
-        model: "gpt-5-codex",
-        prompt: "a cat",
-        size: "1024x1024",
-        quality: "auto",
+        model: "gpt-5-codex", prompt: "a cat", size: "1024x1024", quality: "auto",
         background: "auto",
       })
       expect(bodies[1]).toEqual({
-        model: "gpt-5-codex",
-        prompt: "a cat",
-        size: "auto",
-        quality: "auto",
+        model: "gpt-5-codex", prompt: "a cat", size: "auto", quality: "auto",
         background: "auto",
       })
       expect(turnIds[0]).toMatch(UUID)
@@ -230,12 +212,8 @@ describe("provider.image-wire", () => {
       expect(path).toBe("/v1/images/edits")
       expect(turnId).toMatch(UUID)
       expect(body).toEqual({
-        model: "gpt-image-1",
-        prompt: "add a hat",
-        size: "auto",
-        images: [{ image_url: `data:image/png;base64,${b64(PNG)}` }],
-        quality: "auto",
-        background: "auto",
+        model: "gpt-image-1", prompt: "add a hat", size: "auto",
+        images: [{ image_url: `data:image/png;base64,${b64(PNG)}` }], quality: "auto", background: "auto",
       })
       expect(result.mime).toBe("image/webp")
       expect(new Uint8Array(result.bytes)).toEqual(WEBP)
@@ -380,12 +358,9 @@ describe("provider.image-wire", () => {
 
     await expect(
       requestImage({
-        baseURL: "http://127.0.0.1:1/v1",
-        protocol: "openai",
+        baseURL: "http://127.0.0.1:1/v1", protocol: "openai",
         fetch: () => Promise.resolve(response),
-        model: "gpt-image-1",
-        prompt: "a cat",
-        signal: new AbortController().signal,
+        model: "gpt-image-1", prompt: "a cat", signal: new AbortController().signal,
       }),
     ).rejects.toThrow(`response body exceeds ${MAX_RESPONSE_BYTES} bytes`)
     await expectCancelled(cancelled.promise)

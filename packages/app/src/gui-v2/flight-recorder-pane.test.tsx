@@ -46,32 +46,22 @@ function click(selector: string) {
 }
 
 const usage = (overrides: Partial<FlightRecorderGlobalUsage> = {}): FlightRecorderGlobalUsage => ({
-  samples: 1,
-  input: 100,
-  output: 10,
-  cacheRead: 90,
-  cacheWrite: 0,
-  cacheMiss: 10,
+  samples: 1, input: 100, output: 10, cacheRead: 90,
+  cacheWrite: 0, cacheMiss: 10,
   cache: { input: 100, read: 90, samples: 1, excluded: { invalid: 0, incomplete: 0 } },
   ...overrides,
 })
 
 const steps = (overrides: Partial<FlightRecorderGlobalStepSummary> = {}): FlightRecorderGlobalStepSummary => ({
-  samples: 1,
-  sessions: { main: 1, sub: 0 },
-  usage: usage(),
-  outcomes: { booked: 1, estimated: 0 },
+  samples: 1, sessions: { main: 1, sub: 0 }, usage: usage(), outcomes: { booked: 1, estimated: 0 },
   cost: [{ currency: "USD", booked: 0.25, estimated: 0.1, samples: 2, missing: 1 }],
   ...overrides,
 })
 
 const requests = (overrides: Partial<FlightRecorderGlobalRequestSummary> = {}): FlightRecorderGlobalRequestSummary => ({
-  samples: 1,
-  sessions: { main: 1, sub: 0 },
+  samples: 1, sessions: { main: 1, sub: 0 },
   usage: usage({
-    input: 200,
-    cacheRead: 40,
-    cacheMiss: 160,
+    input: 200, cacheRead: 40, cacheMiss: 160,
     cache: { input: 200, read: 40, samples: 1, excluded: { invalid: 0, incomplete: 0 } },
   }),
   outcomes: { completed: 1, failed: 1, cancelled: 0, unknown: 0 },
@@ -90,36 +80,22 @@ function summary(): FlightRecorderGlobalSummary {
       requests: { main: usage({ samples: 1, output: 8 }), sub: usage({ samples: 1, output: 2 }) },
     },
     models: [{ providerID: "test-provider", modelID: "test-model", ...group() }],
-    workspaces: [{ workspaceID: "", ...group() }],
-    daily: [{ day: "2026-12-06", ...group() }],
+    workspaces: [{ workspaceID: "", ...group() }], daily: [{ day: "2026-12-06", ...group() }],
     coverage: {
       steps: { from: NOW - 1000, to: NOW, scanned: 4, truncated: false },
       requests: { from: NOW - 900, to: NOW, scanned: 3, truncated: false },
     },
-    truncated: false,
-    breakdownsTruncated: false,
-    limits: { scan: 5000, pageScan: 1000, groups: 50, trendDays: 60 },
-    retention: { requestsPerSession: 128 },
+    truncated: false, breakdownsTruncated: false,
+    limits: { scan: 5000, pageScan: 1000, groups: 50, trendDays: 60 }, retention: { requestsPerSession: 128 },
   }
 }
 
 function row(): FlightRecorderGlobalRow {
   return {
-    id: "row-1",
-    sessionID: "ses_main",
-    messageID: "msg-1",
-    time: NOW - 1000,
-    providerID: "test-provider",
-    modelID: "test-model",
-    outcome: "completed",
-    input: 100,
-    output: 10,
-    cacheRead: 50,
-    cacheWrite: 0,
-    cacheMiss: 50,
-    durationMs: 1200,
-    firstEventMs: 300,
-    sub: false,
+    id: "row-1", sessionID: "ses_main", messageID: "msg-1", time: NOW - 1000,
+    providerID: "test-provider", modelID: "test-model", outcome: "completed", input: 100,
+    output: 10, cacheRead: 50, cacheWrite: 0, cacheMiss: 50,
+    durationMs: 1200, firstEventMs: 300, sub: false,
   }
 }
 
@@ -203,11 +179,7 @@ test("uses the current directory on mount and after changing filters, without po
   const fake = fakeClient()
   await mounted(fake)
   expect(fake.calls.summary[0]).toEqual({ directory: DIRECTORY })
-  expect(fake.calls.rows[0]).toEqual({
-    directory: DIRECTORY,
-    source: "steps",
-    limit: FLIGHT_RECORDER_GLOBAL_PAGE_SIZE,
-  })
+  expect(fake.calls.rows[0]).toEqual({ directory: DIRECTORY, source: "steps", limit: FLIGHT_RECORDER_GLOBAL_PAGE_SIZE })
   expect(fake.calls.workspaces[0]).toEqual({ directory: DIRECTORY })
   await Bun.sleep(30)
   expect(fake.calls.summary.length).toBe(1)
@@ -289,9 +261,7 @@ test("same scope keeps filters, a directory change resets and reloads all three 
   await waitFor(() => fake.calls.workspaces.length === 2)
   expect(fake.calls.summary.at(-1)).toEqual({ directory: REAL_DIRECTORY })
   expect(fake.calls.rows.at(-1)).toEqual({
-    directory: REAL_DIRECTORY,
-    source: "steps",
-    limit: FLIGHT_RECORDER_GLOBAL_PAGE_SIZE,
+    directory: REAL_DIRECTORY, source: "steps", limit: FLIGHT_RECORDER_GLOBAL_PAGE_SIZE,
   })
   expect(fake.calls.workspaces.at(-1)).toEqual({ directory: REAL_DIRECTORY })
   expect(fake.signals.slice(0, 5).every((signal) => signal.aborted)).toBe(true)

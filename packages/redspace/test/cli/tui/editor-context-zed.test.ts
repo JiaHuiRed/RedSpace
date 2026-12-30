@@ -73,13 +73,9 @@ test("offsetToPosition converts Zed offsets to 1-based editor positions", () => 
   expect(offsetToPosition("one\ntwo\nthree", 4)).toEqual({ line: 2, character: 1 })
   expect(offsetToPosition("one\ntwo\nthree", 6)).toEqual({ line: 2, character: 3 })
   expect(offsetToPosition("one\ntwo\nthree", 100)).toEqual({ line: 3, character: 6 })
-  expect(offsetToPosition("Ж\nabc", utf8ByteOffset("Ж\nabc", "Ж\nabc".indexOf("a")))).toEqual({
-    line: 2,
-    character: 1,
-  })
+  expect(offsetToPosition("Ж\nabc", utf8ByteOffset("Ж\nabc", "Ж\nabc".indexOf("a")))).toEqual({ line: 2, character: 1 })
   expect(offsetToPosition("😀\nabc", utf8ByteOffset("😀\nabc", "😀\nabc".indexOf("a")))).toEqual({
-    line: 2,
-    character: 1,
+    line: 2, character: 1,
   })
 })
 
@@ -120,17 +116,8 @@ test("resolveZedSelection returns active editor selection", async () => {
   expect(await resolveZedSelection(fixture.dbPath, tmp.path)).toEqual({
     type: "selection",
     selection: {
-      filePath: fixture.filePath,
-      source: "zed",
-      ranges: [
-        {
-          text: "two",
-          selection: {
-            start: { line: 2, character: 1 },
-            end: { line: 2, character: 4 },
-          },
-        },
-      ],
+      filePath: fixture.filePath, source: "zed",
+      ranges: [{ text: "two", selection: { start: { line: 2, character: 1 }, end: { line: 2, character: 4 } } }],
     },
   })
 })
@@ -155,23 +142,10 @@ test("resolveZedSelection returns all active editor selections sorted by offset"
   expect(await resolveZedSelection(fixture.dbPath, tmp.path)).toEqual({
     type: "selection",
     selection: {
-      filePath: fixture.filePath,
-      source: "zed",
+      filePath: fixture.filePath, source: "zed",
       ranges: [
-        {
-          text: "two",
-          selection: {
-            start: { line: 2, character: 1 },
-            end: { line: 2, character: 4 },
-          },
-        },
-        {
-          text: "four",
-          selection: {
-            start: { line: 4, character: 1 },
-            end: { line: 4, character: 5 },
-          },
-        },
+        { text: "two", selection: { start: { line: 2, character: 1 }, end: { line: 2, character: 4 } } },
+        { text: "four", selection: { start: { line: 4, character: 1 }, end: { line: 4, character: 5 } } },
       ],
     },
   })
@@ -188,16 +162,13 @@ test.each([
   const first = utf8ByteOffset(contents, index)
   const last = utf8ByteOffset(contents, index + text.length)
   const fixture = await writeZedFixture(tmp.path, {
-    contents,
-    selectionStart: reversed ? last : first,
-    selectionEnd: reversed ? first : last,
+    contents, selectionStart: reversed ? last : first, selectionEnd: reversed ? first : last,
   })
 
   expect(await resolveZedSelection(fixture.dbPath, tmp.path)).toEqual({
     type: "selection",
     selection: {
-      filePath: fixture.filePath,
-      source: "zed",
+      filePath: fixture.filePath, source: "zed",
       ranges: [{ text, selection: { start: { line, character: 1 }, end: { line, character: end } } }],
     },
   })
@@ -219,17 +190,8 @@ test("resolveZedSelection matches a Zed workspace that contains the session dire
   expect(await resolveZedSelection(fixture.dbPath, path.join(tmp.path, "packages", "app"))).toEqual({
     type: "selection",
     selection: {
-      filePath: fixture.filePath,
-      source: "zed",
-      ranges: [
-        {
-          text: "two",
-          selection: {
-            start: { line: 2, character: 1 },
-            end: { line: 2, character: 4 },
-          },
-        },
-      ],
+      filePath: fixture.filePath, source: "zed",
+      ranges: [{ text: "two", selection: { start: { line: 2, character: 1 }, end: { line: 2, character: 4 } } }],
     },
   })
 })
@@ -253,17 +215,8 @@ test("resolveZedSelection prefers the most specific containing Zed workspace", a
   expect(await resolveZedSelection(fixture.dbPath, path.join(child, "app"))).toEqual({
     type: "selection",
     selection: {
-      filePath: childFile,
-      source: "zed",
-      ranges: [
-        {
-          text: "child",
-          selection: {
-            start: { line: 1, character: 1 },
-            end: { line: 1, character: 6 },
-          },
-        },
-      ],
+      filePath: childFile, source: "zed",
+      ranges: [{ text: "child", selection: { start: { line: 1, character: 1 }, end: { line: 1, character: 6 } } }],
     },
   })
 })

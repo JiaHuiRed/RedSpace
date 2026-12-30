@@ -46,10 +46,7 @@ test("does not retry permanent file plugin load errors", async () => {
 
   expect(plugins).toEqual([])
   expect(waited).toBe(false)
-  expect(calls).toEqual([
-    ["start", false],
-    ["error", false, "load"],
-  ])
+  expect(calls).toEqual([["start", false], ["error", false, "load"]])
 })
 
 test("does not retry file plugin load errors caused by missing modules", async () => {
@@ -76,10 +73,7 @@ export default { id: "demo.retry.load", tui: async () => {}, value }
       waited = true
       await Bun.write(tmp.extra.dep, `export default "ready"\n`)
     },
-    finish: async (loaded, _origin, retry) => ({
-      retry,
-      value: (loaded.mod.default as { value: string }).value,
-    }),
+    finish: async (loaded, _origin, retry) => ({ retry, value: (loaded.mod.default as { value: string }).value }),
     report: {
       start(_candidate, retry) {
         calls.push(["start", retry])
@@ -91,10 +85,7 @@ export default { id: "demo.retry.load", tui: async () => {}, value }
   })
 
   expect(waited).toBe(false)
-  expect(calls).toEqual([
-    ["start", false],
-    ["error", false, "load"],
-  ])
+  expect(calls).toEqual([["start", false], ["error", false, "load"]])
   expect(plugins).toEqual([])
 })
 
@@ -375,34 +366,19 @@ export default {
               [
                 localSpec,
                 {
-                  fn_marker: fnMarker,
-                  marker: localMarker,
-                  source: localThemePath,
-                  dest: localDest,
-                  theme_path: `./${localThemeFile}`,
-                  theme_name: localThemeName,
-                  kv_key: "plugin_state_key",
-                  session_id: "ses_test",
-                  keybinds: {
-                    modal: "ctrl+alt+m",
-                    close: "q",
-                  },
+                  fn_marker: fnMarker, marker: localMarker, source: localThemePath, dest: localDest,
+                  theme_path: `./${localThemeFile}`, theme_name: localThemeName, kv_key: "plugin_state_key",
+                  session_id: "ses_test", keybinds: { modal: "ctrl+alt+m", close: "q" },
                 },
               ],
               [
                 invalidSpec,
-                {
-                  marker: invalidMarker,
-                  theme_path: `./${invalidThemeFile}`,
-                  theme_name: invalidThemeName,
-                },
+                { marker: invalidMarker, theme_path: `./${invalidThemeFile}`, theme_name: invalidThemeName },
               ],
               [
                 preloadedSpec,
                 {
-                  marker: preloadedMarker,
-                  dest: preloadedDest,
-                  theme_path: `./${preloadedThemeFile}`,
+                  marker: preloadedMarker, dest: preloadedDest, theme_path: `./${preloadedThemeFile}`,
                   theme_name: preloadedThemeName,
                 },
               ],
@@ -414,30 +390,12 @@ export default {
       )
 
       return {
-        localThemeFile,
-        invalidThemeFile,
-        globalThemeFile,
-        preloadedThemeFile,
-        localThemeName,
-        invalidThemeName,
-        globalThemeName,
-        preloadedThemeName,
-        localDest,
-        globalDest,
-        preloadedDest,
-        localPluginPath,
-        invalidPluginPath,
-        globalPluginPath,
-        preloadedPluginPath,
-        localSpec,
-        invalidSpec,
-        globalSpec,
-        preloadedSpec,
-        fnMarker,
-        localMarker,
-        invalidMarker,
-        globalMarker,
-        preloadedMarker,
+        localThemeFile, invalidThemeFile, globalThemeFile, preloadedThemeFile,
+        localThemeName, invalidThemeName, globalThemeName, preloadedThemeName,
+        localDest, globalDest, preloadedDest, localPluginPath,
+        invalidPluginPath, globalPluginPath, preloadedPluginPath, localSpec,
+        invalidSpec, globalSpec, preloadedSpec, fnMarker,
+        localMarker, invalidMarker, globalMarker, preloadedMarker,
       }
     },
   })
@@ -448,33 +406,22 @@ export default {
     expect(addTheme(tmp.extra.preloadedThemeName, { theme: { primary: "#303030" } })).toBe(true)
 
     const localOpts = {
-      fn_marker: tmp.extra.fnMarker,
-      marker: tmp.extra.localMarker,
-      source: path.join(tmp.path, tmp.extra.localThemeFile),
-      dest: tmp.extra.localDest,
-      theme_path: `./${tmp.extra.localThemeFile}`,
-      theme_name: tmp.extra.localThemeName,
-      kv_key: "plugin_state_key",
-      session_id: "ses_test",
-      keybinds: {
-        "plugin.loader.local": "ctrl+alt+m",
-        "plugin.loader.close": "q",
-      },
+      fn_marker: tmp.extra.fnMarker, marker: tmp.extra.localMarker,
+      source: path.join(tmp.path, tmp.extra.localThemeFile), dest: tmp.extra.localDest,
+      theme_path: `./${tmp.extra.localThemeFile}`, theme_name: tmp.extra.localThemeName,
+      kv_key: "plugin_state_key", session_id: "ses_test",
+      keybinds: { "plugin.loader.local": "ctrl+alt+m", "plugin.loader.close": "q" },
     }
     const invalidOpts = {
-      marker: tmp.extra.invalidMarker,
-      theme_path: `./${tmp.extra.invalidThemeFile}`,
+      marker: tmp.extra.invalidMarker, theme_path: `./${tmp.extra.invalidThemeFile}`,
       theme_name: tmp.extra.invalidThemeName,
     }
     const preloadedOpts = {
-      marker: tmp.extra.preloadedMarker,
-      dest: tmp.extra.preloadedDest,
-      theme_path: `./${tmp.extra.preloadedThemeFile}`,
-      theme_name: tmp.extra.preloadedThemeName,
+      marker: tmp.extra.preloadedMarker, dest: tmp.extra.preloadedDest,
+      theme_path: `./${tmp.extra.preloadedThemeFile}`, theme_name: tmp.extra.preloadedThemeName,
     }
     const globalOpts = {
-      marker: tmp.extra.globalMarker,
-      theme_path: `./${tmp.extra.globalThemeFile}`,
+      marker: tmp.extra.globalMarker, theme_path: `./${tmp.extra.globalThemeFile}`,
       theme_name: tmp.extra.globalThemeName,
     }
 
@@ -490,8 +437,7 @@ export default {
         { spec: [tmp.extra.invalidSpec, invalidOpts], scope: "local", source: path.join(tmp.path, "tui.json") },
         { spec: [tmp.extra.preloadedSpec, preloadedOpts], scope: "local", source: path.join(tmp.path, "tui.json") },
         {
-          spec: [tmp.extra.globalSpec, globalOpts],
-          scope: "global",
+          spec: [tmp.extra.globalSpec, globalOpts], scope: "global",
           source: path.join(Global.Path.config, "tui.json"),
         },
       ],
@@ -499,12 +445,7 @@ export default {
 
     await TuiPluginRuntime.init({
       api: createTuiPluginApi({
-        tuiConfig: {
-          theme: "smoke",
-          diff_style: "stacked",
-          scroll_speed: 1.5,
-          scroll_acceleration: { enabled: true },
-        },
+        tuiConfig: { theme: "smoke", diff_style: "stacked", scroll_speed: 1.5, scroll_acceleration: { enabled: true } },
         state: {
           session: {
             diff(sessionID) {
@@ -552,17 +493,9 @@ export default {
       .catch(() => false)
 
     return {
-      local,
-      global,
-      invalid,
-      preloaded,
-      fn_called,
-      local_installed,
-      global_installed,
-      preloaded_installed,
-      leaked_local_to_global,
-      leaked_global_to_local,
-      local_theme: tmp.extra.localThemeName,
+      local, global, invalid, preloaded,
+      fn_called, local_installed, global_installed, preloaded_installed,
+      leaked_local_to_global, leaked_global_to_local, local_theme: tmp.extra.localThemeName,
       global_theme: tmp.extra.globalThemeName,
     }
   } finally {
@@ -590,10 +523,7 @@ test("continues loading when a plugin is missing config metadata", async () => {
       const goodMarker = path.join(dir, "next-called.txt")
       const bareMarker = path.join(dir, "plain-called.txt")
 
-      for (const [file, id] of [
-        [bad, "demo.missing-meta"],
-        [good, "demo.next"],
-      ] as const) {
+      for (const [file, id] of [[bad, "demo.missing-meta"], [good, "demo.next"]] as const) {
         await Bun.write(
           file,
           `export default {
@@ -631,15 +561,10 @@ test("continues loading when a plugin is missing config metadata", async () => {
     ],
     plugin_origins: [
       {
-        spec: [tmp.extra.goodSpec, { marker: tmp.extra.goodMarker }],
-        scope: "local",
+        spec: [tmp.extra.goodSpec, { marker: tmp.extra.goodMarker }], scope: "local",
         source: path.join(tmp.path, "tui.json"),
       },
-      {
-        spec: tmp.extra.bareSpec,
-        scope: "local",
-        source: path.join(tmp.path, "tui.json"),
-      },
+      { spec: tmp.extra.bareSpec, scope: "local", source: path.join(tmp.path, "tui.json") },
     ],
   })
   const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
@@ -685,11 +610,8 @@ test("does not wait on permanent tui plugin startup failures", async () => {
       )
 
       return {
-        binarySpec: pathToFileURL(binary).href,
-        invalidShapeSpec: pathToFileURL(invalidShape).href,
-        missingIDSpec: pathToFileURL(missingID).href,
-        goodSpec: pathToFileURL(good).href,
-        marker,
+        binarySpec: pathToFileURL(binary).href, invalidShapeSpec: pathToFileURL(invalidShape).href,
+        missingIDSpec: pathToFileURL(missingID).href, goodSpec: pathToFileURL(good).href, marker,
       }
     },
   })
@@ -1134,10 +1056,8 @@ test("auto-disposes plugin keymap transformers", async () => {
   }
   const keymap = {
     registerLayer: () => () => {},
-    prependLayerBindingsTransformer: track,
-    appendLayerBindingsTransformer: track,
-    prependCommandTransformer: track,
-    appendCommandTransformer: track,
+    prependLayerBindingsTransformer: track, appendLayerBindingsTransformer: track,
+    prependCommandTransformer: track, appendCommandTransformer: track,
   } as unknown as NonNullable<Parameters<typeof createTuiPluginApi>[0]>["keymap"]
   const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
   const cwd = spyOn(process, "cwd").mockImplementation(() => tmp.path)
@@ -1244,24 +1164,9 @@ test("updates installed theme when plugin metadata changes", async () => {
 }
 `,
       )
-      await Bun.write(
-        configPath,
-        JSON.stringify(
-          {
-            plugin: [[spec, { theme_path: `./${themeFile}` }]],
-          },
-          null,
-          2,
-        ),
-      )
+      await Bun.write(configPath, JSON.stringify({ plugin: [[spec, { theme_path: `./${themeFile}` }]] }, null, 2))
 
-      return {
-        spec,
-        pluginPath,
-        themePath,
-        dest,
-        themeName,
-      }
+      return { spec, pluginPath, themePath, dest, themeName }
     },
   })
 
@@ -1283,8 +1188,7 @@ test("updates installed theme when plugin metadata changes", async () => {
       plugin: [[tmp.extra.spec, { theme_path: `./theme-update.json` }]],
       plugin_origins: [
         {
-          spec: [tmp.extra.spec, { theme_path: `./theme-update.json` }],
-          scope: "local",
+          spec: [tmp.extra.spec, { theme_path: `./theme-update.json` }], scope: "local",
           source: path.join(tmp.path, "tui.json"),
         },
       ],

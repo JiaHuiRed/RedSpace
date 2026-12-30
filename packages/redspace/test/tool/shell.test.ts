@@ -359,10 +359,7 @@ describe("tool.shell", () => {
     runIn(
       projectRoot,
       Effect.gen(function* () {
-        const result = yield* run({
-          command: "echo test",
-          description: "Echo test message",
-        })
+        const result = yield* run({ command: "echo test", description: "Echo test message" })
         expect(result.metadata.exit).toBe(0)
         expect(result.metadata.output).toContain("test")
       }),
@@ -379,13 +376,7 @@ describe("tool.shell", () => {
         expect(fallback).not.toBe("fish")
         expect(bash.description).toContain(fallback)
 
-        const result = yield* bash.execute(
-          {
-            command: "echo fallback",
-            description: "Echo fallback text",
-          },
-          ctx,
-        )
+        const result = yield* bash.execute({ command: "echo fallback", description: "Echo fallback text" }, ctx)
         expect(result.metadata.exit).toBe(0)
         expect(result.output).toContain("fallback")
       }),
@@ -401,13 +392,7 @@ describe("tool.shell permissions", () => {
         tmp,
         Effect.gen(function* () {
           const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-          yield* run(
-            {
-              command: "echo hello",
-              description: "Echo hello",
-            },
-            capture(requests),
-          )
+          yield* run({ command: "echo hello", description: "Echo hello" }, capture(requests))
           expect(requests.length).toBe(1)
           expect(requests[0].permission).toBe("bash")
           expect(requests[0].patterns).toContain("echo hello")
@@ -423,13 +408,7 @@ describe("tool.shell permissions", () => {
         tmp,
         Effect.gen(function* () {
           const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-          yield* run(
-            {
-              command: "echo foo && echo bar",
-              description: "Echo twice",
-            },
-            capture(requests),
-          )
+          yield* run({ command: "echo foo && echo bar", description: "Echo twice" }, capture(requests))
           expect(requests.length).toBe(1)
           expect(requests[0].permission).toBe("bash")
           expect(requests[0].patterns).toContain("echo foo")
@@ -448,10 +427,7 @@ describe("tool.shell permissions", () => {
           Effect.gen(function* () {
             const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
             yield* run(
-              {
-                command: "Write-Host foo; if ($?) { Write-Host bar }",
-                description: "Check PowerShell conditional",
-              },
+              { command: "Write-Host foo; if ($?) { Write-Host bar }", description: "Check PowerShell conditional" },
               capture(requests),
             )
             const bashReq = requests.find((r) => r.permission === "bash")
@@ -585,8 +561,7 @@ describe("tool.shell permissions", () => {
             const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
             yield* fail({ command, description: "write git" }, capture(requests, err))
             expect({ command, gated: requests.some((r) => r.permission === "destructive") }).toEqual({
-              command,
-              gated: true,
+              command, gated: true,
             })
           }
         }),
@@ -676,10 +651,7 @@ describe("tool.shell permissions", () => {
               const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
               expect(
                 yield* fail(
-                  {
-                    command: "Remove-Item -Recurse tmp",
-                    description: "Remove a temp directory",
-                  },
+                  { command: "Remove-Item -Recurse tmp", description: "Remove a temp directory" },
                   capture(requests, err),
                 ),
               ).toMatchObject({ message: err.message })
@@ -704,13 +676,7 @@ describe("tool.shell permissions", () => {
         const file = process.platform === "win32" ? `${process.env.WINDIR!.replaceAll("\\", "/")}/*` : "/etc/*"
         const want = process.platform === "win32" ? glob(path.join(process.env.WINDIR!, "*")) : "/etc/*"
         expect(
-          yield* fail(
-            {
-              command: `cat ${file}`,
-              description: "Read wildcard path",
-            },
-            capture(requests, err),
-          ),
+          yield* fail({ command: `cat ${file}`, description: "Read wildcard path" }, capture(requests, err)),
         ).toMatchObject({ message: err.message })
         const extDirReq = requests.find((r) => r.permission === "external_directory")
         expect(extDirReq?.patterns).toContain(want)
@@ -732,10 +698,7 @@ describe("tool.shell permissions", () => {
                 const file = path.join(outerTmp, "outside.txt").replaceAll("\\", "/")
                 const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
                 yield* run(
-                  {
-                    command: `echo $(cat "${file}")`,
-                    description: "Read nested bash file",
-                  },
+                  { command: `echo $(cat "${file}")`, description: "Read nested bash file" },
                   capture(requests),
                 )
                 const extDirReq = requests.find((r) => r.permission === "external_directory")
@@ -785,10 +748,7 @@ describe("tool.shell permissions", () => {
               const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
               const file = `${process.env.WINDIR!.replaceAll("\\", "/")}/win.ini`
               yield* run(
-                {
-                  command: `Write-Output $(Get-Content ${file})`,
-                  description: "Read nested PowerShell file",
-                },
+                { command: `Write-Output $(Get-Content ${file})`, description: "Read nested PowerShell file" },
                 capture(requests),
               )
               const extDirReq = requests.find((r) => r.permission === "external_directory")
@@ -814,10 +774,7 @@ describe("tool.shell permissions", () => {
                 const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
                 expect(
                   yield* fail(
-                    {
-                      command: 'Get-Content "C:../outside.txt"',
-                      description: "Read drive-relative file",
-                    },
+                    { command: 'Get-Content "C:../outside.txt"', description: "Read drive-relative file" },
                     capture(requests, err),
                   ),
                 ).toMatchObject({ message: err.message })
@@ -842,10 +799,7 @@ describe("tool.shell permissions", () => {
               const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
               expect(
                 yield* fail(
-                  {
-                    command: 'Get-Content "$HOME/.ssh/config"',
-                    description: "Read home config",
-                  },
+                  { command: 'Get-Content "$HOME/.ssh/config"', description: "Read home config" },
                   capture(requests, err),
                 ),
               ).toMatchObject({ message: err.message })
@@ -871,10 +825,7 @@ describe("tool.shell permissions", () => {
                 const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
                 expect(
                   yield* fail(
-                    {
-                      command: 'Get-Content "$PWD/../outside.txt"',
-                      description: "Read pwd-relative file",
-                    },
+                    { command: 'Get-Content "$PWD/../outside.txt"', description: "Read pwd-relative file" },
                     capture(requests, err),
                   ),
                 ).toMatchObject({ message: err.message })
@@ -899,10 +850,7 @@ describe("tool.shell permissions", () => {
               const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
               expect(
                 yield* fail(
-                  {
-                    command: 'Get-Content "$PSHOME/outside.txt"',
-                    description: "Read pshome file",
-                  },
+                  { command: 'Get-Content "$PSHOME/outside.txt"', description: "Read pshome file" },
                   capture(requests, err),
                 ),
               ).toMatchObject({ message: err.message })
@@ -965,10 +913,7 @@ describe("tool.shell permissions", () => {
             Effect.gen(function* () {
               const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
               yield* run(
-                {
-                  command: "Get-Content $env:WINDIR/win.ini",
-                  description: "Read Windows ini from env",
-                },
+                { command: "Get-Content $env:WINDIR/win.ini", description: "Read Windows ini from env" },
                 capture(requests),
               )
               const extDirReq = requests.find((r) => r.permission === "external_directory")
@@ -1021,10 +966,7 @@ describe("tool.shell permissions", () => {
               const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
               expect(
                 yield* fail(
-                  {
-                    command: "Get-Content ${env:WINDIR}/win.ini",
-                    description: "Read Windows ini from braced env",
-                  },
+                  { command: "Get-Content ${env:WINDIR}/win.ini", description: "Read Windows ini from braced env" },
                   capture(requests, err),
                 ),
               ).toMatchObject({ message: err.message })
@@ -1047,13 +989,7 @@ describe("tool.shell permissions", () => {
             projectRoot,
             Effect.gen(function* () {
               const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-              yield* run(
-                {
-                  command: "Set-Location C:/Windows",
-                  description: "Change location",
-                },
-                capture(requests),
-              )
+              yield* run({ command: "Set-Location C:/Windows", description: "Change location" }, capture(requests))
               const extDirReq = requests.find((r) => r.permission === "external_directory")
               const bashReq = requests.find((r) => r.permission === "bash")
               expect(extDirReq?.patterns).toContain(
@@ -1074,13 +1010,7 @@ describe("tool.shell permissions", () => {
             projectRoot,
             Effect.gen(function* () {
               const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-              yield* run(
-                {
-                  command: "Write-Output ('a' * 3)",
-                  description: "Write repeated text",
-                },
-                capture(requests),
-              )
+              yield* run({ command: "Write-Output ('a' * 3)", description: "Write repeated text" }, capture(requests))
               const bashReq = requests.find((r) => r.permission === "bash")
               expect(bashReq).toBeDefined()
               expect(bashReq!.patterns).not.toContain("a * 3")
@@ -1124,13 +1054,7 @@ describe("tool.shell permissions", () => {
           const err = new Error("stop after permission")
           const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
           expect(
-            yield* fail(
-              {
-                command: "cd ../",
-                description: "Change to parent directory",
-              },
-              capture(requests, err),
-            ),
+            yield* fail({ command: "cd ../", description: "Change to parent directory" }, capture(requests, err)),
           ).toMatchObject({ message: err.message })
           const extDirReq = requests.find((r) => r.permission === "external_directory")
           expect(extDirReq).toBeDefined()
@@ -1149,11 +1073,7 @@ describe("tool.shell permissions", () => {
           const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
           expect(
             yield* fail(
-              {
-                command: "echo ok",
-                workdir: os.tmpdir(),
-                description: "Echo from temp dir",
-              },
+              { command: "echo ok", workdir: os.tmpdir(), description: "Echo from temp dir" },
               capture(requests, err),
             ),
           ).toMatchObject({ message: err.message })
@@ -1180,20 +1100,14 @@ describe("tool.shell permissions", () => {
               const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
               expect(
                 yield* fail(
-                  {
-                    command: "echo ok",
-                    workdir: dir,
-                    description: "Echo from external dir",
-                  },
+                  { command: "echo ok", workdir: dir, description: "Echo from external dir" },
                   capture(requests, err),
                 ),
               ).toMatchObject({ message: err.message })
 
               const extDirReq = requests.find((r) => r.permission === "external_directory")
               expect({ dir, patterns: extDirReq?.patterns, always: extDirReq?.always }).toEqual({
-                dir,
-                patterns: [want],
-                always: [want],
+                dir, patterns: [want], always: [want],
               })
             }
           }),
@@ -1213,19 +1127,11 @@ describe("tool.shell permissions", () => {
               const want = glob(path.join(os.tmpdir(), "*"))
               expect(
                 yield* fail(
-                  {
-                    command: "echo ok",
-                    workdir: "/tmp",
-                    description: "Echo from Git Bash tmp",
-                  },
+                  { command: "echo ok", workdir: "/tmp", description: "Echo from Git Bash tmp" },
                   capture(requests, err),
                 ),
               ).toMatchObject({ message: err.message })
-              expect(requests[0]).toMatchObject({
-                permission: "external_directory",
-                patterns: [want],
-                always: [want],
-              })
+              expect(requests[0]).toMatchObject({ permission: "external_directory", patterns: [want], always: [want] })
             }),
           ),
         ),
@@ -1242,18 +1148,11 @@ describe("tool.shell permissions", () => {
               const want = glob(path.join(os.tmpdir(), "*"))
               expect(
                 yield* fail(
-                  {
-                    command: "cat /tmp/redcode-does-not-exist",
-                    description: "Read Git Bash tmp file",
-                  },
+                  { command: "cat /tmp/redcode-does-not-exist", description: "Read Git Bash tmp file" },
                   capture(requests, err),
                 ),
               ).toMatchObject({ message: err.message })
-              expect(requests[0]).toMatchObject({
-                permission: "external_directory",
-                patterns: [want],
-                always: [want],
-              })
+              expect(requests[0]).toMatchObject({ permission: "external_directory", patterns: [want], always: [want] })
             }),
           ),
         ),
@@ -1273,13 +1172,7 @@ describe("tool.shell permissions", () => {
           const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
           const filepath = path.join(outerTmp, "outside.txt")
           expect(
-            yield* fail(
-              {
-                command: `cat ${filepath}`,
-                description: "Read external file",
-              },
-              capture(requests, err),
-            ),
+            yield* fail({ command: `cat ${filepath}`, description: "Read external file" }, capture(requests, err)),
           ).toMatchObject({ message: err.message })
           const extDirReq = requests.find((r) => r.permission === "external_directory")
           const expected = glob(path.join(outerTmp, "*"))
@@ -1299,10 +1192,7 @@ describe("tool.shell permissions", () => {
         Effect.gen(function* () {
           const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
           yield* run(
-            {
-              command: `rm -rf ${path.join(tmp, "nested")}`,
-              description: "Remove nested dir",
-            },
+            { command: `rm -rf ${path.join(tmp, "nested")}`, description: "Remove nested dir" },
             capture(requests),
           )
           const extDirReq = requests.find((r) => r.permission === "external_directory")
@@ -1319,13 +1209,7 @@ describe("tool.shell permissions", () => {
         tmp,
         Effect.gen(function* () {
           const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-          yield* run(
-            {
-              command: "git log --oneline -5",
-              description: "Git log",
-            },
-            capture(requests),
-          )
+          yield* run({ command: "git log --oneline -5", description: "Git log" }, capture(requests))
           expect(requests.length).toBe(1)
           expect(requests[0].always.length).toBeGreaterThan(0)
           expect(requests[0].always.some((item) => item.endsWith("*"))).toBe(true)
@@ -1341,13 +1225,7 @@ describe("tool.shell permissions", () => {
         tmp,
         Effect.gen(function* () {
           const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-          yield* run(
-            {
-              command: "cd .",
-              description: "Stay in current directory",
-            },
-            capture(requests),
-          )
+          yield* run({ command: "cd .", description: "Stay in current directory" }, capture(requests))
           const bashReq = requests.find((r) => r.permission === "bash")
           expect(bashReq).toBeUndefined()
         }),
@@ -1446,10 +1324,7 @@ describe("tool.shell abort", () => {
           const controller = new AbortController()
           const collected: string[] = []
           const res = yield* run(
-            {
-              command: `echo before && sleep 30`,
-              description: "Long running command",
-            },
+            { command: `echo before && sleep 30`, description: "Long running command" },
             {
               ...ctx,
               abort: controller.signal,
@@ -1477,11 +1352,7 @@ describe("tool.shell abort", () => {
       runIn(
         projectRoot,
         Effect.gen(function* () {
-          const result = yield* run({
-            command: `echo started; sleep 60`,
-            description: "Timeout test",
-            timeout: 500,
-          })
+          const result = yield* run({ command: `echo started; sleep 60`, description: "Timeout test", timeout: 500 })
           expect(result.output).toContain("started")
           expect(result.output).toContain("shell tool terminated command after exceeding timeout")
           expect(result.output).toContain("retry with a larger timeout value in milliseconds")
@@ -1504,8 +1375,7 @@ describe("tool.shell abort", () => {
             const result = yield* run({
               shell: "powershell",
               command: `$p = Start-Process -FilePath cmd.exe -ArgumentList '/c ping -n 10 127.0.0.1 > nul' -PassThru -WindowStyle Hidden -RedirectStandardOutput "$env:TEMP\\rc-shell-timeout.out"; "PID=$($p.Id)"`,
-              description: "grandchild holds stdout",
-              timeout: 2000,
+              description: "grandchild holds stdout", timeout: 2000,
             })
             expect(Date.now() - started).toBeLessThan(5000)
             expect(result.output).toContain("PID=")
@@ -1521,10 +1391,7 @@ describe("tool.shell abort", () => {
       runIn(
         projectRoot,
         Effect.gen(function* () {
-          const result = yield* run({
-            command: `echo started; sleep 60`,
-            description: "Default timeout test",
-          })
+          const result = yield* run({ command: `echo started; sleep 60`, description: "Default timeout test" })
           expect(result.output).toContain("started")
           expect(result.output).toContain("exceeding timeout 500 ms")
         }),
@@ -1550,10 +1417,7 @@ describe("tool.shell abort", () => {
       runIn(
         projectRoot,
         Effect.gen(function* () {
-          const result = yield* run({
-            command: `echo stdout_msg && echo stderr_msg >&2`,
-            description: "Stderr test",
-          })
+          const result = yield* run({ command: `echo stdout_msg && echo stderr_msg >&2`, description: "Stderr test" })
           expect(result.output).toContain("stdout_msg")
           expect(result.output).toContain("stderr_msg")
           expect(result.metadata.exit).toBe(0)
@@ -1566,10 +1430,7 @@ describe("tool.shell abort", () => {
     runIn(
       projectRoot,
       Effect.gen(function* () {
-        const result = yield* run({
-          command: `exit 42`,
-          description: "Non-zero exit",
-        })
+        const result = yield* run({ command: `exit 42`, description: "Non-zero exit" })
         expect(result.metadata.exit).toBe(42)
         expect(result.output).toContain("<shell_metadata>\nExit code 42\n</shell_metadata>")
       }),
@@ -1582,10 +1443,7 @@ describe("tool.shell abort", () => {
       Effect.gen(function* () {
         const updates: string[] = []
         const result = yield* run(
-          {
-            command: `echo first; sleep 0.1; echo second`,
-            description: "Streaming test",
-          },
+          { command: `echo first; sleep 0.1; echo second`, description: "Streaming test" },
           {
             ...ctx,
             metadata: (input) =>
@@ -1637,10 +1495,7 @@ describe("tool.shell truncation", () => {
       projectRoot,
       Effect.gen(function* () {
         const lineCount = Truncate.MAX_LINES + 500
-        const result = yield* run({
-          command: fill("lines", lineCount),
-          description: "Generate lines exceeding limit",
-        })
+        const result = yield* run({ command: fill("lines", lineCount), description: "Generate lines exceeding limit" })
         const saved = yield* (yield* AppFileSystem.Service).readFileString(mustTruncate(result))
         const lines = saved.trim().split(/\r?\n/)
         expect(lines.length).toBe(lineCount)
@@ -1654,10 +1509,7 @@ describe("tool.shell truncation", () => {
     runIn(
       projectRoot,
       Effect.gen(function* () {
-        const result = yield* run({
-          command: fill("lines", 1),
-          description: "Generate one line",
-        })
+        const result = yield* run({ command: fill("lines", 1), description: "Generate one line" })
         expect((result.metadata as { truncated?: boolean }).truncated).toBe(false)
         expect(result.output).toContain("1")
       }),
@@ -1704,11 +1556,7 @@ describe("tool.shell reserved env", () => {
       trigger: ((name: string, _input: unknown, output: { env: Record<string, string> }) =>
         name === "shell.env"
           ? Effect.succeed({
-              env: {
-                REDCODE_SESSION_ID: "ses_hijacked",
-                REDCODE_PROJECT_ROOT: "/hijacked",
-                KEEP_ME: "ok",
-              },
+              env: { REDCODE_SESSION_ID: "ses_hijacked", REDCODE_PROJECT_ROOT: "/hijacked", KEEP_ME: "ok" },
             })
           : Effect.succeed(output)) as Plugin.Interface["trigger"],
     }),
@@ -1751,12 +1599,8 @@ const backgroundFields = (output: string) => {
   const shell = field("  shell")
   if (shell !== "default" && shell !== "bash" && shell !== "powershell") throw new Error(`Invalid poll shell: ${shell}`)
   return {
-    jobDir: field("job dir"),
-    log: field("log"),
-    status: field("status"),
-    workdir: field("  workdir"),
-    command: field("  command"),
-    shell,
+    jobDir: field("job dir"), log: field("log"), status: field("status"), workdir: field("  workdir"),
+    command: field("  command"), shell,
   } as const
 }
 
@@ -1812,11 +1656,8 @@ describe("shell job ownership", () => {
     let receipt: Promise<Tool.BackgroundShellReceipt> | undefined
     const result = yield* run(
       {
-        description: "Start a background test shell",
-        command: "echo job-ready; sleep 25",
-        background: true,
-        shell: "bash",
-        keep_alive_on_exit: keep,
+        description: "Start a background test shell", command: "echo job-ready; sleep 25", background: true,
+        shell: "bash", keep_alive_on_exit: keep,
       },
       { ...ctx, sessionID, trackBackgroundShell: (value) => { receipt = value } },
     )
@@ -1925,9 +1766,7 @@ describe("shell job ownership", () => {
     const receipts = new ShellReceipts(ctx.sessionID)
     const job = yield* run({
       command: "echo first; while [ ! -f release ]; do sleep 0.05; done; echo last; exit 7",
-      shell: "bash",
-      description: "Wait for the verification input",
-      background: true,
+      shell: "bash", description: "Wait for the verification input", background: true,
       keep_alive_on_exit: false,
     }).pipe(Effect.provideService(CurrentShellReceipts, receipts))
     const { command, workdir, status } = backgroundFields(job.output)
@@ -1985,8 +1824,7 @@ describe("shell job ownership", () => {
               "echo child-late > child.txt' | cat",
               "echo late > late.txt",
             ].join("; "),
-            timeout: reason === "timeout" ? 3000 : 10000,
-            description: "Cancel a nested Git Bash pipeline",
+            timeout: reason === "timeout" ? 3000 : 10000, description: "Cancel a nested Git Bash pipeline",
           },
           {
             ...ctx,
@@ -2260,10 +2098,7 @@ if (process.platform === "win32") {
       const trace = path.join(tmp, "trace.txt")
       const pty = yield* Effect.promise(() => import("#pty"))
       const handle = pty.spawn(process.execPath, [consoleFixture, mode, shell, log, status, done, marker, trace], {
-        cwd: projectRoot,
-        cols: 100,
-        rows: 30,
-        name: "xterm",
+        cwd: projectRoot, cols: 100, rows: 30, name: "xterm",
       })
       const chunks: string[] = []
       handle.onData((data) => chunks.push(data))

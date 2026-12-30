@@ -25,11 +25,8 @@ const it = testEffect(
   Layer.mergeAll(AppFileSystem.defaultLayer, Truncate.defaultLayer, Agent.defaultLayer, CrossSpawnSpawner.defaultLayer),
 )
 const ctx: Tool.Context = {
-  sessionID: SessionID.make("ses_image"),
-  messageID: MessageID.make("msg_image"),
-  agent: "redmind",
-  abort: new AbortController().signal,
-  messages: [],
+  sessionID: SessionID.make("ses_image"), messageID: MessageID.make("msg_image"), agent: "redmind",
+  abort: new AbortController().signal, messages: [],
   metadata: () => Effect.void,
   ask: () => Effect.void,
 }
@@ -42,8 +39,7 @@ const fixture = Effect.fn("test.image.fixture")(function* (
   const server = yield* Effect.acquireRelease(
     Effect.sync(() =>
       Bun.serve({
-        hostname: "127.0.0.1",
-        port: 0,
+        hostname: "127.0.0.1", port: 0,
         async fetch(req) {
           const route = new URL(req.url).pathname
           calls.push(route)
@@ -109,10 +105,7 @@ describe("tool.image", () => {
       const result = yield* Effect.exit(
         run(
           { prompt: "edit", image },
-          {
-            ...ctx,
-            ask: (req) => (req.permission === permission ? Effect.die(new Error("denied")) : Effect.void),
-          },
+          { ...ctx, ask: (req) => (req.permission === permission ? Effect.die(new Error("denied")) : Effect.void) },
         ),
       )
       expect(Exit.isFailure(result)).toBe(true)
@@ -197,10 +190,7 @@ describe("tool.image", () => {
     const { run, calls } = yield* fixture()
     const first = yield* run({ prompt: "portrait", background: "transparent", output_format: "png" })
     const next = yield* run({
-      prompt: "blue scarf",
-      image: first.metadata.filepath,
-      output: "art/unit.webp",
-      background: "transparent",
+      prompt: "blue scarf", image: first.metadata.filepath, output: "art/unit.webp", background: "transparent",
       output_format: "webp",
     })
     expect(calls).toEqual(["/images/generations", "/images/edits"])
@@ -219,13 +209,7 @@ describe("tool.image", () => {
   it.instance("keeps a rejected opaque original separate from the requested asset, without retry", function* () {
     const { directory } = yield* TestInstance
     const { run, calls } = yield* fixture({ payload: opaque })
-    const exit = yield* Effect.exit(
-      run({
-        prompt: "portrait",
-        background: "transparent",
-        output: "art/unit.png",
-      }),
-    )
+    const exit = yield* Effect.exit(run({ prompt: "portrait", background: "transparent", output: "art/unit.png" }))
     const files = yield* Effect.promise(() => fs.readdir(path.join(directory, "art")))
     expect(files).toHaveLength(1)
     expect(files[0]).not.toBe("unit.png")

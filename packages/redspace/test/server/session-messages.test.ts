@@ -13,10 +13,7 @@ void Log.init({ print: false })
 
 const it = testEffect(SessionNs.defaultLayer)
 
-const model = {
-  providerID: ProviderID.make("test"),
-  modelID: ModelID.make("test"),
-}
+const model = { providerID: ProviderID.make("test"), modelID: ModelID.make("test") }
 
 afterEach(async () => {
   await disposeAllInstances()
@@ -55,19 +52,11 @@ const fill = Effect.fn("SessionMessagesTest.fill")(function* (
       Effect.gen(function* () {
         const id = MessageID.ascending()
         yield* session.updateMessage({
-          id,
-          sessionID,
-          role: "user",
-          time: { created: time(i) },
-          agent: "test",
-          model,
-          tools: {},
+          id, sessionID, role: "user", time: { created: time(i) },
+          agent: "test", model, tools: {},
         } satisfies MessageV2.User)
         yield* session.updatePart({
-          id: PartID.ascending(),
-          sessionID,
-          messageID: id,
-          type: "text",
+          id: PartID.ascending(), sessionID, messageID: id, type: "text",
           text: `m${i}`,
         } satisfies MessageV2.TextPart)
         return id
@@ -116,14 +105,10 @@ describe("session messages endpoint", () => {
         const ids = yield* fill(session.id, 7)
         const first = yield* request(`/session/${session.id}/message?limit=2`)
         const cursor = first.headers.get("x-next-cursor")!
-        const older = yield* request(
-          `/session/${session.id}/message?limit=2&before=${encodeURIComponent(cursor)}`,
-        )
+        const older = yield* request(`/session/${session.id}/message?limit=2&before=${encodeURIComponent(cursor)}`)
         const olderCursor = older.headers.get("x-next-cursor")!
 
-        const newer = yield* request(
-          `/session/${session.id}/message?limit=2&after=${encodeURIComponent(olderCursor)}`,
-        )
+        const newer = yield* request(`/session/${session.id}/message?limit=2&after=${encodeURIComponent(olderCursor)}`)
         expect(newer.status).toBe(200)
         const body = yield* json<MessageV2.WithParts[]>(newer)
         expect(body.map((item) => item.info.id)).toEqual(ids.slice(4, 6))

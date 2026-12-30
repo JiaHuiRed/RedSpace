@@ -79,11 +79,7 @@ describe("pty", () => {
       Effect.gen(function* () {
         const pty = yield* Pty.Service
         const events = yield* subscribePtyEvents()
-        const info = yield* createPty({
-          command: "/usr/bin/env",
-          args: ["sh", "-c", "sleep 0.1"],
-          title: "sleep",
-        })
+        const info = yield* createPty({ command: "/usr/bin/env", args: ["sh", "-c", "sleep 0.1"], title: "sleep" })
 
         expect(yield* waitForEvents(events, info.id, 2)).toEqual(["created", "exited"])
         // 261116 Red 短命令结束后保留有界 exited Info/尾部，显式 remove 才清掉。

@@ -31,10 +31,7 @@ const it = testEffect(env)
 const json = (req: Parameters<typeof HttpClientResponse.fromWeb>[0], body: unknown, status = 200) =>
   HttpClientResponse.fromWeb(
     req,
-    new Response(JSON.stringify(body), {
-      status,
-      headers: { "content-type": "application/json" },
-    }),
+    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }),
   )
 
 const none = HttpClient.make(() => Effect.die("unexpected http call"))
@@ -75,13 +72,9 @@ const share = (id: SessionID) =>
 const seed = (url: string, org?: string) =>
   AccountRepo.Service.use((repo) =>
     repo.persistAccount({
-      id: AccountID.make("account-1"),
-      email: "user@example.com",
-      url,
-      accessToken: AccessToken.make("st_test_token"),
-      refreshToken: RefreshToken.make("rt_test_token"),
-      expiry: Date.now() + 10 * 60_000,
-      orgID: org ? Option.some(OrgID.make(org)) : Option.none(),
+      id: AccountID.make("account-1"), email: "user@example.com", url,
+      accessToken: AccessToken.make("st_test_token"), refreshToken: RefreshToken.make("rt_test_token"),
+      expiry: Date.now() + 10 * 60_000, orgID: org ? Option.some(OrgID.make(org)) : Option.none(),
     }),
   )
 
@@ -133,10 +126,7 @@ describe("ShareNext", () => {
     expect(req.api.remove("shr_123")).toBe("/api/shares/shr_123")
     expect(req.api.data("shr_123")).toBe("/api/shares/shr_123/data")
     expect(req.baseUrl).toBe("https://control.example.com")
-    expect(req.headers).toEqual({
-      authorization: "Bearer st_test_token",
-      "x-org-id": "org-1",
-    })
+    expect(req.headers).toEqual({ authorization: "Bearer st_test_token", "x-org-id": "org-1" })
   }))
 
   it.live("create posts share, persists it, and returns the result", inDirectory(function* () {
@@ -146,11 +136,7 @@ describe("ShareNext", () => {
       seen.push(req)
       if (req.url.endsWith("/api/share")) {
         return Effect.succeed(
-          json(req, {
-            id: "shr_abc",
-            url: "https://legacy-share.example.com/share/abc",
-            secret: "sec_123",
-          }),
+          json(req, { id: "shr_abc", url: "https://legacy-share.example.com/share/abc", secret: "sec_123" }),
         )
       }
       return Effect.succeed(json(req, { ok: true }))
@@ -179,11 +165,7 @@ describe("ShareNext", () => {
       seen.push(req)
       if (req.method === "POST") {
         return Effect.succeed(
-          json(req, {
-            id: "shr_abc",
-            url: "https://legacy-share.example.com/share/abc",
-            secret: "sec_123",
-          }),
+          json(req, { id: "shr_abc", url: "https://legacy-share.example.com/share/abc", secret: "sec_123" }),
         )
       }
       return Effect.succeed(HttpClientResponse.fromWeb(req, new Response(null, { status: 200 })))
@@ -237,9 +219,7 @@ describe("ShareNext", () => {
               db
                 .insert(SessionShareTable)
                 .values({
-                  session_id: info.id,
-                  id: "shr_abc",
-                  url: "https://legacy-share.example.com/share/abc",
+                  session_id: info.id, id: "shr_abc", url: "https://legacy-share.example.com/share/abc",
                   secret: "sec_123",
                 })
                 .run(),
@@ -253,9 +233,7 @@ describe("ShareNext", () => {
                 file: "a.ts",
                 patch:
                   "Index: a.ts\n===================================================================\n--- a.ts\t\n+++ a.ts\t\n@@ -1,1 +1,1 @@\n-one\n\\ No newline at end of file\n+two\n\\ No newline at end of file\n",
-                additions: 1,
-                deletions: 1,
-                status: "modified",
+                additions: 1, deletions: 1, status: "modified",
               },
             ],
           })
@@ -266,9 +244,7 @@ describe("ShareNext", () => {
                 file: "b.ts",
                 patch:
                   "Index: b.ts\n===================================================================\n--- b.ts\t\n+++ b.ts\t\n@@ -1,1 +1,1 @@\n-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n",
-                additions: 2,
-                deletions: 0,
-                status: "modified",
+                additions: 2, deletions: 0, status: "modified",
               },
             ],
           })
@@ -298,9 +274,7 @@ describe("ShareNext", () => {
               file: "b.ts",
               patch:
                 "Index: b.ts\n===================================================================\n--- b.ts\t\n+++ b.ts\t\n@@ -1,1 +1,1 @@\n-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n",
-              additions: 2,
-              deletions: 0,
-              status: "modified",
+              additions: 2, deletions: 0, status: "modified",
             },
           ])
         }).pipe(Effect.provide(wired(client)))

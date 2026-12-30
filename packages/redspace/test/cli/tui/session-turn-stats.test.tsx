@@ -19,12 +19,8 @@ function assistant(input: {
   finish?: string
 }) {
   return {
-    id: input.id,
-    role: "assistant",
-    sessionID: "ses",
-    parentID: input.parentID,
-    finish: input.finish,
-    time: { created: input.created, completed: input.completed },
+    id: input.id, role: "assistant", sessionID: "ses", parentID: input.parentID,
+    finish: input.finish, time: { created: input.created, completed: input.completed },
   } as AssistantMessageInfo
 }
 
@@ -60,20 +56,14 @@ describe("turnStats", () => {
     assistant({ id: "other", parentID: "u2", created: 3_100 }),
   ]
   const parts: Record<string, Part[]> = {
-    s1: [tool("same"), tool("same"), tool("other")],
-    s2: [tool("same")],
-    reply: [text("t1")],
-    late: [tool("later")],
-    other: [tool("unrelated")],
+    s1: [tool("same"), tool("same"), tool("other")], s2: [tool("same")], reply: [text("t1")],
+    late: [tool("later")], other: [tool("unrelated")],
   }
   const readPart = (id: string) => parts[id]
 
   test("耗时覆盖整个 user turn，工具数跨 step 去重并按完成时间截断", () => {
     const reply = messages().find((x) => x.id === "reply") as AssistantMessageInfo
-    expect(turnStats(indexTurns(messages()).get("u1"), readPart, reply)).toEqual({
-      duration: 1_000,
-      toolCalls: 3,
-    })
+    expect(turnStats(indexTurns(messages()).get("u1"), readPart, reply)).toEqual({ duration: 1_000, toolCalls: 3 })
   })
 
   test("完成时间之后的同轮 step 不计入工具数", () => {
@@ -87,8 +77,7 @@ describe("turnStats", () => {
     expect(turnStats(indexTurns(messages()).get("u1"), readPart, step)).toEqual({ duration: 0, toolCalls: 0 })
     const unfinished = assistant({ id: "unfinished", parentID: "u1", created: 1_300, finish: "stop" })
     expect(turnStats({ user: user("u1", 1_000), assistants: [unfinished] }, readPart, unfinished)).toEqual({
-      duration: 0,
-      toolCalls: 0,
+      duration: 0, toolCalls: 0,
     })
     expect(turnStats(undefined, readPart, unfinished)).toEqual({ duration: 0, toolCalls: 0 })
   })
@@ -103,16 +92,9 @@ describe("turnStats", () => {
 
 describe("AssistantMessage 使用 Session 预建索引", () => {
   const reply = {
-    id: "msg_reply",
-    role: "assistant",
-    sessionID: "ses_snapshot",
-    modelID: "deepseek-v4-flash",
-    providerID: "deepseek",
-    agent: "build",
-    mode: "build",
-    parentID: "msg_user",
-    finish: "stop",
-    time: { created: 1_756_000_001_000, completed: 1_756_000_004_000 },
+    id: "msg_reply", role: "assistant", sessionID: "ses_snapshot", modelID: "deepseek-v4-flash",
+    providerID: "deepseek", agent: "build", mode: "build", parentID: "msg_user",
+    finish: "stop", time: { created: 1_756_000_001_000, completed: 1_756_000_004_000 },
   } as never
   const messages = [
     user("msg_user", 1_756_000_000_000),
@@ -122,10 +104,8 @@ describe("AssistantMessage 使用 Session 预建索引", () => {
     { id: "msg_later", role: "assistant", parentID: "msg_user", time: { created: 1_756_000_005_000 } },
   ] as never as Message[]
   const parts = {
-    msg_step: [tool("same"), tool("same"), tool("other")],
-    msg_reply: [tool("same")],
-    msg_other: [tool("unrelated")],
-    msg_later: [tool("later")],
+    msg_step: [tool("same"), tool("same"), tool("other")], msg_reply: [tool("same")],
+    msg_other: [tool("unrelated")], msg_later: [tool("later")],
   }
 
   test("传入 turn 与缺省现建索引渲染同一组统计", async () => {
@@ -138,11 +118,7 @@ describe("AssistantMessage 使用 Session 预建索引", () => {
           turn={indexTurns(messages).get("msg_user")}
         />
       ),
-      {
-        width: 72,
-        height: 14,
-        sync: { data: { config: {}, message: { ses_snapshot: messages }, part: parts } },
-      },
+      { width: 72, height: 14, sync: { data: { config: {}, message: { ses_snapshot: messages }, part: parts } } },
     )
     expect(frame).toContain("4.0s")
     expect(frame).toContain("3 toolcalls")

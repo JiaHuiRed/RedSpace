@@ -7,9 +7,7 @@ describe("validateCustomProvider", () => {
   test("builds trimmed config payload", () => {
     const result = validateCustomProvider({
       form: {
-        providerID: "custom-provider",
-        name: " Custom Provider ",
-        baseURL: "https://api.example.com ",
+        providerID: "custom-provider", name: " Custom Provider ", baseURL: "https://api.example.com ",
         apiKey: " {env: CUSTOM_PROVIDER_KEY} ",
         models: [{ row: "m0", id: " model-a ", name: " Model A ", err: {} }],
         headers: [
@@ -18,28 +16,15 @@ describe("validateCustomProvider", () => {
         ],
         err: {},
       },
-      t,
-      disabledProviders: [],
-      existingProviderIDs: new Set(),
+      t, disabledProviders: [], existingProviderIDs: new Set(),
     })
 
     expect(result.result).toEqual({
-      providerID: "custom-provider",
-      name: "Custom Provider",
-      key: undefined,
+      providerID: "custom-provider", name: "Custom Provider", key: undefined,
       config: {
-        npm: "@ai-sdk/openai-compatible",
-        name: "Custom Provider",
-        env: ["CUSTOM_PROVIDER_KEY"],
-        options: {
-          baseURL: "https://api.example.com",
-          headers: {
-            "X-Test": "enabled",
-          },
-        },
-        models: {
-          "model-a": { name: "Model A" },
-        },
+        npm: "@ai-sdk/openai-compatible", name: "Custom Provider", env: ["CUSTOM_PROVIDER_KEY"],
+        options: { baseURL: "https://api.example.com", headers: { "X-Test": "enabled" } },
+        models: { "model-a": { name: "Model A" } },
       },
     })
   })
@@ -47,10 +32,7 @@ describe("validateCustomProvider", () => {
   test("flags duplicate rows and allows reconnecting disabled providers", () => {
     const result = validateCustomProvider({
       form: {
-        providerID: "custom-provider",
-        name: "Provider",
-        baseURL: "https://api.example.com",
-        apiKey: "secret",
+        providerID: "custom-provider", name: "Provider", baseURL: "https://api.example.com", apiKey: "secret",
         models: [
           { row: "m0", id: "model-a", name: "Model A", err: {} },
           { row: "m1", id: "model-a", name: "Model A 2", err: {} },
@@ -61,21 +43,13 @@ describe("validateCustomProvider", () => {
         ],
         err: {},
       },
-      t,
-      disabledProviders: ["custom-provider"],
-      existingProviderIDs: new Set(["custom-provider"]),
+      t, disabledProviders: ["custom-provider"], existingProviderIDs: new Set(["custom-provider"]),
     })
 
     expect(result.result).toBeUndefined()
     expect(result.err.providerID).toBeUndefined()
-    expect(result.models[1]).toEqual({
-      id: "provider.custom.error.duplicate",
-      name: undefined,
-    })
-    expect(result.headers[1]).toEqual({
-      key: "provider.custom.error.duplicate",
-      value: undefined,
-    })
+    expect(result.models[1]).toEqual({ id: "provider.custom.error.duplicate", name: undefined })
+    expect(result.headers[1]).toEqual({ key: "provider.custom.error.duplicate", value: undefined })
   })
 
   test("mergeProviderOptions strips stale config apiKey but keeps other fields", () => {

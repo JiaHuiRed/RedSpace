@@ -39,9 +39,7 @@ describe("parseEnvAuthContent", () => {
   test("取值类型非法：整体拒绝，不做半套应用", () => {
     expect(Auth.parseEnvAuthContent(JSON.stringify({ openai: 1 }))).toBeUndefined()
     expect(Auth.parseEnvAuthContent(JSON.stringify({ openai: { type: "nope" } }))).toBeUndefined()
-    expect(
-      Auth.parseEnvAuthContent(JSON.stringify({ openai: { type: "api", key: "sk" }, bad: 1 })),
-    ).toBeUndefined()
+    expect(Auth.parseEnvAuthContent(JSON.stringify({ openai: { type: "api", key: "sk" }, bad: 1 }))).toBeUndefined()
   })
 
   test("空对象合法（等于不提供凭据）", () => {
@@ -112,11 +110,7 @@ describe("Auth", () => {
 
   it.live("set normalizes trailing slashes in keys", inDirectory(function* () {
     const auth = yield* Auth.Service
-    yield* auth.set("https://example.com/", {
-      type: "wellknown",
-      key: "TOKEN",
-      token: "abc",
-    })
+    yield* auth.set("https://example.com/", { type: "wellknown", key: "TOKEN", token: "abc" })
     const data = yield* auth.all()
     expect(data["https://example.com"]).toBeDefined()
     expect(data["https://example.com/"]).toBeUndefined()
@@ -124,16 +118,8 @@ describe("Auth", () => {
 
   it.live("set cleans up pre-existing trailing-slash entry", inDirectory(function* () {
     const auth = yield* Auth.Service
-    yield* auth.set("https://example.com/", {
-      type: "wellknown",
-      key: "TOKEN",
-      token: "old",
-    })
-    yield* auth.set("https://example.com", {
-      type: "wellknown",
-      key: "TOKEN",
-      token: "new",
-    })
+    yield* auth.set("https://example.com/", { type: "wellknown", key: "TOKEN", token: "old" })
+    yield* auth.set("https://example.com", { type: "wellknown", key: "TOKEN", token: "new" })
     const data = yield* auth.all()
     const keys = Object.keys(data).filter((key) => key.includes("example.com"))
     expect(keys).toEqual(["https://example.com"])
@@ -144,11 +130,7 @@ describe("Auth", () => {
 
   it.live("remove deletes both trailing-slash and normalized keys", inDirectory(function* () {
     const auth = yield* Auth.Service
-    yield* auth.set("https://example.com", {
-      type: "wellknown",
-      key: "TOKEN",
-      token: "abc",
-    })
+    yield* auth.set("https://example.com", { type: "wellknown", key: "TOKEN", token: "abc" })
     yield* auth.remove("https://example.com/")
     const data = yield* auth.all()
     expect(data["https://example.com"]).toBeUndefined()
@@ -157,10 +139,7 @@ describe("Auth", () => {
 
   it.live("set and remove are no-ops on keys without trailing slashes", inDirectory(function* () {
     const auth = yield* Auth.Service
-    yield* auth.set("anthropic", {
-      type: "api",
-      key: "sk-test",
-    })
+    yield* auth.set("anthropic", { type: "api", key: "sk-test" })
     expect((yield* auth.all())["anthropic"]).toBeDefined()
     yield* auth.remove("anthropic")
     expect((yield* auth.all())["anthropic"]).toBeUndefined()

@@ -56,11 +56,7 @@ const fingerprint = Buffer.alloc(32 * 32 * 3, 128).toString("base64")
 const frame = `frame|${row}|0,0,600,800|600|800|${fingerprint}|${png}|wgc`
 
 type Exchange = [string, string]
-const setup: Exchange[] = [
-  ["ready", "ready"],
-  ["apps", apps],
-  ["list 11", list],
-]
+const setup: Exchange[] = [["ready", "ready"], ["apps", apps], ["list 11", list]]
 
 function helper(...replies: Exchange[]) {
   return transcript("capture", ...replies)
@@ -185,10 +181,7 @@ test("local Export search resolves duplicates, rechecks the chosen control and c
     }
     const result = await find()
     const choices = result.guide?.candidates ?? []
-    expect(choices.map(({ label, x, y }) => [label, x, y])).toEqual([
-      ["Export", 250, 375],
-      ["Export", 800, 900],
-    ])
+    expect(choices.map(({ label, x, y }) => [label, x, y])).toEqual([["Export", 250, 375], ["Export", 800, 900]])
     expect(JSON.stringify(choices)).not.toContain("7/2")
     expect(result.preview).toBeUndefined()
     expect((await controller.command({ type: "guide-show", sessionID, candidate: choices[1]!.id })).guide?.marked).toBe(
@@ -310,18 +303,12 @@ test("desktop session through both JSONL children: scoped preview, numbered invo
     const access = c.access(sessionID, "turn", "auto")!
     const page = await access.run(signal, undefined, undefined, { find: "Next" })
     const click = {
-      kind: "click",
-      element: 1,
-      variant: "invoke",
-      purpose: "Next page",
+      kind: "click", element: 1, variant: "invoke", purpose: "Next page",
       observationID: page.record!.afterID!,
     } as const
     const result = await access.run(signal, click)
     expect(result.record).toMatchObject({
-      capture: "wgc",
-      dispatch: "observed",
-      outcome: "changed",
-      approval: "approved",
+      capture: "wgc", dispatch: "observed", outcome: "changed", approval: "approved",
       samples: 2,
     })
     expect(prompts).toHaveLength(1)
@@ -412,16 +399,13 @@ function captureWindow() {
   const cwd = win32.join(process.env.SystemRoot!, "System32")
   const exe = win32.join(cwd, "WindowsPowerShell", "v1.0", "powershell.exe")
   const child = spawn(exe, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Sta", "-Command", fixture], {
-    cwd,
-    windowsHide: false,
-    stdio: "pipe",
+    cwd, windowsHide: false, stdio: "pipe",
   })
   const lines = createInterface({ input: child.stdout })
   const events = lines[Symbol.asyncIterator]()
   const timer = setTimeout(() => child.kill(), 22_000)
   return {
-    child,
-    events,
+    child, events,
     close() {
       clearTimeout(timer)
       lines.close()
@@ -463,10 +447,7 @@ describe("native window capture", () => {
       await driver.observe("123", signal)
       await rejects(driver.probe!("124", signal))
       expect(await driver.probe!("123", signal)).toEqual({
-        bounds,
-        width: 600,
-        height: 800,
-        capture: "wgc",
+        bounds, width: 600, height: 800, capture: "wgc",
         fingerprint,
       })
       for (let i = 0; i < 5; i++) await rejects(driver.probe!("123", signal))
@@ -567,13 +548,7 @@ describe("native window capture", () => {
     ]
     const driver = await connectNative(
       () =>
-        helper(
-          ...setup,
-          ...missing.flatMap((value): Exchange[] => [
-            [controls, value],
-            [observe, frame],
-          ]),
-        ),
+        helper(...setup, ...missing.flatMap((value): Exchange[] => [[controls, value], [observe, frame]])),
       () => {},
       signal,
     )
@@ -687,13 +662,8 @@ describe("native window capture", () => {
       await choose(driver)
       await rejects(driver.observe("123\nlist", signal), /窗口/)
       expect(await driver.observe("123", signal)).toEqual({
-        bounds: bounds.replace("-99,", "231,"),
-        capture: "wgc",
-        width: 600,
-        height: 800,
-        fingerprint,
-        mime: "image/png",
-        data: png,
+        bounds: bounds.replace("-99,", "231,"), capture: "wgc", width: 600, height: 800,
+        fingerprint, mime: "image/png", data: png,
       })
       await rejects(driver.observe("124", signal), /窗口/)
       await rejects(driver.apps(signal), /窗口/)
@@ -955,10 +925,7 @@ describe("native window capture", () => {
           expect(image.bounds).toBe(target!.bounds)
           const probe = await driver.probe!(id, signal)
           expect(probe).toMatchObject({
-            width: image.width,
-            height: image.height,
-            bounds: image.bounds,
-            capture: image.capture,
+            width: image.width, height: image.height, bounds: image.bounds, capture: image.capture,
           })
           expect(probe.fingerprint.length).toBe(4096)
           expect("data" in probe).toBe(false)

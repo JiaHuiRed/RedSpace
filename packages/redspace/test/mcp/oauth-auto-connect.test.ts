@@ -34,11 +34,7 @@ void mock.module("@modelcontextprotocol/sdk/client/streamableHttp.js", () => ({
       | undefined
     constructor(url: URL, options?: { authProvider?: unknown }) {
       this.authProvider = options?.authProvider as typeof this.authProvider
-      transportCalls.push({
-        type: "streamable",
-        url: url.toString(),
-        options: options ?? {},
-      })
+      transportCalls.push({ type: "streamable", url: url.toString(), options: options ?? {} })
     }
     async start() {
       if (connectSucceedsImmediately) return
@@ -70,11 +66,7 @@ void mock.module("@modelcontextprotocol/sdk/client/streamableHttp.js", () => ({
 void mock.module("@modelcontextprotocol/sdk/client/sse.js", () => ({
   SSEClientTransport: class MockSSE {
     constructor(url: URL, options?: { authProvider?: unknown }) {
-      transportCalls.push({
-        type: "sse",
-        url: url.toString(),
-        options: options ?? {},
-      })
+      transportCalls.push({ type: "sse", url: url.toString(), options: options ?? {} })
     }
     async start() {
       throw new Error("Mock SSE transport cannot connect")
@@ -105,9 +97,7 @@ void mock.module("@modelcontextprotocol/sdk/client/index.js", () => ({
 }))
 
 // Mock UnauthorizedError in the auth module so instanceof checks work
-void mock.module("@modelcontextprotocol/sdk/client/auth.js", () => ({
-  UnauthorizedError: MockUnauthorizedError,
-}))
+void mock.module("@modelcontextprotocol/sdk/client/auth.js", () => ({ UnauthorizedError: MockUnauthorizedError }))
 
 beforeEach(() => {
   transportCalls.length = 0
@@ -137,21 +127,11 @@ const mcpTest = testEffect(
   ),
 )
 
-const config = (name: string) => ({
-  mcp: {
-    [name]: {
-      type: "remote" as const,
-      url: "https://example.com/mcp",
-    },
-  },
-})
+const config = (name: string) => ({ mcp: { [name]: { type: "remote" as const, url: "https://example.com/mcp" } } })
 
 mcpTest.instance("first connect to OAuth server shows needs_auth instead of failed", function* () {
   const mcp = yield* MCP.Service
-  const result = yield* mcp.add("test-oauth", {
-    type: "remote",
-    url: "https://example.com/mcp",
-  })
+  const result = yield* mcp.add("test-oauth", { type: "remote", url: "https://example.com/mcp" })
 
   const serverStatus = result.status as Record<string, { status: string; error?: string }>
 
@@ -206,10 +186,7 @@ mcpTest.instance("state() returns existing state when one is saved", function* (
 
 mcpTest.instance("authenticate() stores a connected client when auth completes without redirect", function* () {
   const mcp = yield* MCP.Service
-  const added = yield* mcp.add("test-oauth-connect", {
-    type: "remote",
-    url: "https://example.com/mcp",
-  })
+  const added = yield* mcp.add("test-oauth-connect", { type: "remote", url: "https://example.com/mcp" })
   const before = added.status as Record<string, { status: string; error?: string }>
   expect(before["test-oauth-connect"]?.status).toBe("needs_auth")
 

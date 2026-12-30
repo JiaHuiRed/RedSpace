@@ -23,14 +23,8 @@ const user = Effect.fn("Test.user")(function* (
   const session = yield* SessionNs.Service
   const id = MessageID.ascending()
   yield* session.updateMessage({
-    id,
-    sessionID,
-    role: "user",
-    delivery,
-    time: { created },
-    agent: "test",
-    model: { providerID: "test", modelID: "test" },
-    tools: {},
+    id, sessionID, role: "user", delivery,
+    time: { created }, agent: "test", model: { providerID: "test", modelID: "test" }, tools: {},
     mode: "",
     summary: { diffs: [{ file: "x.ts", patch: "+".repeat(4096), additions: 1, deletions: 0 }] },
   } as unknown as MessageV2.Info)
@@ -44,17 +38,9 @@ const assistant = Effect.fn("Test.assistant")(function* (
   id = MessageID.ascending(),
 ) {
   yield* (yield* SessionNs.Service).updateMessage({
-    id,
-    sessionID,
-    parentID,
-    role: "assistant",
-    time: { created },
-    agent: "test",
-    mode: "",
-    modelID: "test",
-    providerID: "test",
-    path: { cwd: "/", root: "/" },
-    cost: 0,
+    id, sessionID, parentID, role: "assistant",
+    time: { created }, agent: "test", mode: "", modelID: "test",
+    providerID: "test", path: { cwd: "/", root: "/" }, cost: 0,
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
   } as unknown as MessageV2.Info)
   return id
@@ -68,15 +54,11 @@ const step = Effect.fn("Test.step")(function* (
   id = PartID.ascending(),
 ) {
   yield* (yield* SessionNs.Service).updatePart({
-    id,
-    sessionID,
-    messageID,
-    type,
+    id, sessionID, messageID, type,
     ...(snapshot === undefined ? {} : { snapshot }),
     ...(type === "step-finish"
       ? {
-          reason: "stop",
-          cost: 0,
+          reason: "stop", cost: 0,
           tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
         }
       : {}),
@@ -102,11 +84,7 @@ sessionTest("follows the selected turn for summary refresh and stops at cycles o
   const visible = (messageID: MessageID) => MessageV2.getVisibleInfo({ sessionID, messageID })
   expect(visible(queued)?.id).toBe(queued)
 
-  for (const [messageID, selectedChildID] of [
-    [root, first],
-    [first, second],
-    [second, first],
-  ] as const) {
+  for (const [messageID, selectedChildID] of [[root, first], [first, second], [second, first]] as const) {
     const { info } = yield* MessageV2.get({ sessionID, messageID })
     yield* session.updateMessage({ ...info, selectedChildID })
   }
@@ -124,10 +102,7 @@ describe("MessageV2.snapshotSpans", () => {
     const a1 = yield* assistant(sessionID, u1, 1_001)
     yield* step(sessionID, a1, "step-start", "s1")
     yield* session.updatePart({
-      id: PartID.ascending(),
-      sessionID,
-      messageID: a1,
-      type: "text",
+      id: PartID.ascending(), sessionID, messageID: a1, type: "text",
       text: "noise",
     } as unknown as MessageV2.Part)
     yield* step(sessionID, a1, "step-finish", "s2")
@@ -143,16 +118,13 @@ describe("MessageV2.snapshotSpans", () => {
     markIslandRows([{ info: { id: a2, sessionID } }])
 
     expect(yield* MessageV2.snapshotSpans({ sessionID, messageID: u1 })).toEqual({
-      session: { from: "s1", to: "s4" },
-      turn: { from: "s1", to: "s3" },
+      session: { from: "s1", to: "s4" }, turn: { from: "s1", to: "s3" },
     })
     expect(yield* MessageV2.snapshotSpans({ sessionID, messageID: u2 })).toEqual({
-      session: { from: "s1", to: "s4" },
-      turn: { from: "s3", to: "s4" },
+      session: { from: "s1", to: "s4" }, turn: { from: "s3", to: "s4" },
     })
     expect(yield* MessageV2.snapshotSpans({ sessionID: SessionID.descending(), messageID: u1 })).toEqual({
-      session: undefined,
-      turn: undefined,
+      session: undefined, turn: undefined,
     })
   })
 
@@ -187,16 +159,14 @@ describe("MessageV2.snapshotSpans", () => {
     }
 
     expect(yield* MessageV2.snapshotSpans({ sessionID, messageID: target })).toEqual({
-      session: { from: "first", to: "last" },
-      turn: { from: "first", to: "last" },
+      session: { from: "first", to: "last" }, turn: { from: "first", to: "last" },
     })
   })
 
   sessionTest("ignores empty snapshots, preserves string zero, and requires both endpoints for each span", function* ({ sessionID }) {
     const u1 = yield* user(sessionID, 1_000)
     expect(yield* MessageV2.snapshotSpans({ sessionID, messageID: u1 })).toEqual({
-      session: undefined,
-      turn: undefined,
+      session: undefined, turn: undefined,
     })
 
     const a1 = yield* assistant(sessionID, u1, 1_001)
@@ -204,8 +174,7 @@ describe("MessageV2.snapshotSpans", () => {
     yield* step(sessionID, a1, "step-finish")
     yield* step(sessionID, a1, "step-start", "0")
     expect(yield* MessageV2.snapshotSpans({ sessionID, messageID: u1 })).toEqual({
-      session: undefined,
-      turn: undefined,
+      session: undefined, turn: undefined,
     })
 
     const u2 = yield* user(sessionID, 2_000)
@@ -214,18 +183,15 @@ describe("MessageV2.snapshotSpans", () => {
     yield* step(sessionID, a2, "step-finish", "end")
     yield* step(sessionID, a2, "step-finish", "")
     expect(yield* MessageV2.snapshotSpans({ sessionID, messageID: u1 })).toEqual({
-      session: { from: "0", to: "end" },
-      turn: undefined,
+      session: { from: "0", to: "end" }, turn: undefined,
     })
     expect(yield* MessageV2.snapshotSpans({ sessionID, messageID: u2 })).toEqual({
-      session: { from: "0", to: "end" },
-      turn: undefined,
+      session: { from: "0", to: "end" }, turn: undefined,
     })
 
     yield* step(sessionID, a1, "step-finish", "0")
     expect(yield* MessageV2.snapshotSpans({ sessionID, messageID: u1 })).toEqual({
-      session: { from: "0", to: "end" },
-      turn: { from: "0", to: "0" },
+      session: { from: "0", to: "end" }, turn: { from: "0", to: "0" },
     })
   })
 })

@@ -21,18 +21,12 @@ async function plugin(
   const exports: Record<string, unknown> = {}
   if (server) {
     exports["./server"] = opts?.server
-      ? {
-          import: "./server.js",
-          config: opts.server,
-        }
+      ? { import: "./server.js", config: opts.server }
       : "./server.js"
   }
   if (tui) {
     exports["./tui"] = opts?.tui
-      ? {
-          import: "./tui.js",
-          config: opts.tui,
-        }
+      ? { import: "./tui.js", config: opts.tui }
       : "./tui.js"
   }
   await fs.mkdir(p, { recursive: true })
@@ -40,8 +34,7 @@ async function plugin(
     path.join(p, "package.json"),
     JSON.stringify(
       {
-        name: "acme",
-        version: "1.0.0",
+        name: "acme", version: "1.0.0",
         ...(server ? { main: "./server.js" } : {}),
         ...(Object.keys(exports).length ? { exports } : {}),
         ...(themes?.length ? { "oc-themes": themes } : {}),
@@ -74,8 +67,7 @@ describe("plugin.install", () => {
   test("writes default options from exports config metadata", async () => {
     await using tmp = await tmpdir()
     const target = await plugin(tmp.path, ["server", "tui"], {
-      server: { custom: true, other: false },
-      tui: { compact: true },
+      server: { custom: true, other: false }, tui: { compact: true },
     })
     expect((await installFixture(tmp.path, target, "acme@1.2.3")).ok).toBe(true)
 
@@ -210,13 +202,7 @@ describe("plugin.install", () => {
     await fs.mkdir(path.dirname(cfg), { recursive: true })
     await Bun.write(
       cfg,
-      JSON.stringify(
-        {
-          plugin: [["acme@1.0.0", { mode: "safe" }], "acme@1.1.0", "other@1.0.0"],
-        },
-        null,
-        2,
-      ),
+      JSON.stringify({ plugin: [["acme@1.0.0", { mode: "safe" }], "acme@1.1.0", "other@1.0.0"] }, null, 2),
     )
 
     const result = await installFixture(tmp.path, target, "acme@2.0.0", { force: true })

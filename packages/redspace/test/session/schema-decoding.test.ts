@@ -35,61 +35,33 @@ describe("Session.Info", () => {
 
   test("accepts minimal session", () => {
     const input = {
-      id: sessionID,
-      slug: "hello",
-      projectID,
-      directory: "/tmp/proj",
-      title: "First session",
-      version: "0.1.0",
-      time: { created: 1, updated: 2 },
+      id: sessionID, slug: "hello", projectID, directory: "/tmp/proj",
+      title: "First session", version: "0.1.0", time: { created: 1, updated: 2 },
     }
     expect(decode(input)).toEqual(input)
   })
 
   test("round-trips every optional field", () => {
     const input = {
-      id: sessionID,
-      slug: "fullshape",
-      projectID,
-      workspaceID,
-      directory: "/tmp/proj",
-      path: "packages/redcode",
-      parentID: sessionIDChild,
+      id: sessionID, slug: "fullshape", projectID, workspaceID,
+      directory: "/tmp/proj", path: "packages/redcode", parentID: sessionIDChild,
       summary: {
-        additions: 10,
-        deletions: 5,
-        files: 2,
+        additions: 10, deletions: 5, files: 2,
         diffs: [{ additions: 1, deletions: 0, file: "a.ts", patch: "--- a/a.ts" }],
       },
-      share: { url: "https://share.example.com/s/1" },
-      title: "Full session",
-      version: "1.0.0",
+      share: { url: "https://share.example.com/s/1" }, title: "Full session", version: "1.0.0",
       time: { created: 100, updated: 200, compacting: 150, archived: 300 },
       permission: [{ action: "allow" as const, pattern: "*", permission: "read" }],
-      revert: {
-        messageID,
-        partID,
-        snapshot: "snap-1",
-        diff: "diff-1",
-      },
+      revert: { messageID, partID, snapshot: "snap-1", diff: "diff-1" },
     }
     expect(decode(input)).toEqual(input)
   })
 
   test("accepts migrated summary diffs without file details", () => {
     const input = {
-      id: sessionID,
-      slug: "legacy-diff",
-      projectID,
-      directory: "/tmp/proj",
-      title: "Legacy diff",
-      version: "0.1.0",
-      summary: {
-        additions: 1,
-        deletions: 0,
-        files: 1,
-        diffs: [{ additions: 1, deletions: 0 }],
-      },
+      id: sessionID, slug: "legacy-diff", projectID, directory: "/tmp/proj",
+      title: "Legacy diff", version: "0.1.0",
+      summary: { additions: 1, deletions: 0, files: 1, diffs: [{ additions: 1, deletions: 0 }] },
       time: { created: 1, updated: 2 },
     }
     expect(decode(input)).toEqual(input)
@@ -122,27 +94,16 @@ describe("Session.GlobalInfo", () => {
 
   test("accepts null project", () => {
     const input = {
-      id: sessionID,
-      slug: "global",
-      projectID,
-      directory: "/tmp/proj",
-      title: "global",
-      version: "0",
-      time: { created: 0, updated: 0 },
-      project: null,
+      id: sessionID, slug: "global", projectID, directory: "/tmp/proj",
+      title: "global", version: "0", time: { created: 0, updated: 0 }, project: null,
     }
     expect(decode(input)).toEqual(input)
   })
 
   test("accepts populated project", () => {
     const input = {
-      id: sessionID,
-      slug: "global",
-      projectID,
-      directory: "/tmp/proj",
-      title: "global",
-      version: "0",
-      time: { created: 0, updated: 0 },
+      id: sessionID, slug: "global", projectID, directory: "/tmp/proj",
+      title: "global", version: "0", time: { created: 0, updated: 0 },
       project: { id: projectID, worktree: "/tmp/wt", name: "alpha" },
     }
     expect(decode(input)).toEqual(input)
@@ -155,8 +116,7 @@ describe("Session input schemas", () => {
     expect(decode(undefined)).toBeUndefined()
 
     const populated = {
-      parentID: sessionID,
-      title: "child",
+      parentID: sessionID, title: "child",
       permission: [{ action: "ask" as const, pattern: "*", permission: "bash" }],
       workspaceID,
     }
@@ -229,16 +189,10 @@ describe("SessionStatus.Info", () => {
 
   test("retry carries attempt/message/action/next", () => {
     const input = {
-      type: "retry" as const,
-      attempt: 1,
-      message: "transient",
+      type: "retry" as const, attempt: 1, message: "transient",
       action: {
-        reason: "free_tier_limit",
-        provider: "redcode",
-        title: "Free limit reached",
-        message: "Subscribe to RedCode Go.",
-        label: "subscribe",
-        link: "https://redcode.dev/go",
+        reason: "free_tier_limit", provider: "redcode", title: "Free limit reached",
+        message: "Subscribe to RedCode Go.", label: "subscribe", link: "https://redcode.dev/go",
       },
       next: 500,
     }
@@ -291,20 +245,13 @@ describe("SessionPrompt input schemas", () => {
 
   test("PromptInput rejects unknown part type", () => {
     const decode = decodeUnknown(SessionPrompt.PromptInput)
-    const bad = {
-      sessionID,
-      parts: [{ type: "nonsense", payload: 42 }],
-    }
+    const bad = { sessionID, parts: [{ type: "nonsense", payload: 42 }] }
     expect(() => decode(bad)).toThrow()
   })
 
   test("CommandInput round-trips core fields", () => {
     const decode = decodeUnknown(SessionPrompt.CommandInput)
-    const expected = {
-      sessionID,
-      arguments: "--flag",
-      command: "deploy",
-    }
+    const expected = { sessionID, arguments: "--flag", command: "deploy" }
     const input: unknown = expected
     expect(decode(input)).toEqual(expected)
   })

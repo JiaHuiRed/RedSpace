@@ -13,16 +13,9 @@ import {
 import { Schema } from "effect"
 
 const validPacket = {
-  version: 1,
-  goal: "Inspect the provider resolution path",
-  profile: "explore",
-  scope: {
-    directories: ["packages/redspace/src/provider"],
-    files: [],
-  },
-  constraints: ["Do not modify files"],
-  acceptance: ["Explain why the model is not listed"],
-  verification: ["Run a read-only model listing"],
+  version: 1, goal: "Inspect the provider resolution path", profile: "explore",
+  scope: { directories: ["packages/redspace/src/provider"], files: [] }, constraints: ["Do not modify files"],
+  acceptance: ["Explain why the model is not listed"], verification: ["Run a read-only model listing"],
   return: "Return file references and evidence",
 } as const
 
@@ -33,24 +26,13 @@ describe("child task runtime contract", () => {
 
   test("compiles the first explore profile with a bounded directory scope", () => {
     expect(compileExploreTaskPacket({ goal: validPacket.goal, directory: "packages/redspace" })).toMatchObject({
-      profile: "explore",
-      scope: { directories: ["packages/redspace"], files: [] },
+      profile: "explore", scope: { directories: ["packages/redspace"], files: [] },
     })
   })
 
   test("rejects packets without bounded scope or acceptance", () => {
-    expect(
-      decodeTaskPacket({
-        ...validPacket,
-        scope: { directories: [], files: [] },
-      }),
-    ).toBeUndefined()
-    expect(
-      decodeTaskPacket({
-        ...validPacket,
-        acceptance: [],
-      }),
-    ).toBeUndefined()
+    expect(decodeTaskPacket({ ...validPacket, scope: { directories: [], files: [] } })).toBeUndefined()
+    expect(decodeTaskPacket({ ...validPacket, acceptance: [] })).toBeUndefined()
   })
 
   test("rejects an unknown profile and a blank goal", () => {
@@ -60,10 +42,7 @@ describe("child task runtime contract", () => {
 
   test("creates an honest result without fabricated verification rows", () => {
     const result = createChildResultPacket({
-      packet: validPacket,
-      status: "ready_for_review",
-      summary: "Inspected the provider path",
-      elapsedMs: 1200,
+      packet: validPacket, status: "ready_for_review", summary: "Inspected the provider path", elapsedMs: 1200,
       termination: "normal",
     })
 
@@ -107,10 +86,7 @@ test("only quick investigations shorten the first handoff, retaining the source 
 })
 
 describe("cancelled subagent handoff", () => {
-  const message = (role: string, parts: ReadonlyArray<{ type: string; text?: string }>) => ({
-    info: { role },
-    parts,
-  })
+  const message = (role: string, parts: ReadonlyArray<{ type: string; text?: string }>) => ({ info: { role }, parts })
 
   test("keeps the latest non-empty assistant text and ignores user or empty parts", () => {
     const messages = [
@@ -120,9 +96,7 @@ describe("cancelled subagent handoff", () => {
       message("assistant", [{ type: "text", text: "  latest partial finding  " }]),
     ]
     expect(partialSubagentFindings(messages)).toBe("latest partial finding")
-    expect(cancelledSubagentSummary(messages, "fallback")).toBe(
-      `${PARTIAL_HANDOFF_NOTICE}\n\nlatest partial finding`,
-    )
+    expect(cancelledSubagentSummary(messages, "fallback")).toBe(`${PARTIAL_HANDOFF_NOTICE}\n\nlatest partial finding`)
   })
 
   test("falls back when no assistant text was produced", () => {

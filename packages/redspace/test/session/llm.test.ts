@@ -28,22 +28,14 @@ type ConfigModel = NonNullable<NonNullable<Config.Info["provider"]>[string]["mod
 
 function emptyPerformance() {
   return {
-    responseTimeMs: 0,
-    effectiveOutputTokensPerSecond: 0,
-    outputTokensPerSecond: 0,
-    inputTokensPerSecond: 0,
-    effectiveTotalTokensPerSecond: 0,
-    stepTimeMs: 0,
-    toolExecutionMs: {},
-    timeToFirstOutputMs: 0,
+    responseTimeMs: 0, effectiveOutputTokensPerSecond: 0, outputTokensPerSecond: 0, inputTokensPerSecond: 0,
+    effectiveTotalTokensPerSecond: 0, stepTimeMs: 0, toolExecutionMs: {}, timeToFirstOutputMs: 0,
   }
 }
 
 function primaryAgent(): Agent.Info {
   return {
-    name: "test",
-    mode: "primary",
-    options: {},
+    name: "test", mode: "primary", options: {},
     permission: [{ permission: "*", pattern: "*", action: "allow" }],
   }
 }
@@ -53,12 +45,7 @@ function completedResponse() {
     type: "response.completed",
     response: {
       incomplete_details: null,
-      usage: {
-        input_tokens: 1,
-        input_tokens_details: null,
-        output_tokens: 1,
-        output_tokens_details: null,
-      },
+      usage: { input_tokens: 1, input_tokens_details: null, output_tokens: 1, output_tokens_details: null },
       service_tier: null,
     },
   }
@@ -70,17 +57,9 @@ const openAIConfig = (model: ModelsDev.Provider["models"][string], baseURL: stri
     enabled_providers: ["openai"],
     provider: {
       openai: {
-        name: "OpenAI",
-        env: ["OPENAI_API_KEY"],
-        npm: "@ai-sdk/openai",
-        api: "https://api.openai.com/v1",
-        models: {
-          [model.id]: JSON.parse(JSON.stringify(configModel)) as ConfigModel,
-        },
-        options: {
-          apiKey: "test-openai-key",
-          baseURL,
-        },
+        name: "OpenAI", env: ["OPENAI_API_KEY"], npm: "@ai-sdk/openai", api: "https://api.openai.com/v1",
+        models: { [model.id]: JSON.parse(JSON.stringify(configModel)) as ConfigModel },
+        options: { apiKey: "test-openai-key", baseURL },
       },
     },
   }
@@ -127,64 +106,31 @@ describe("session.llm.hasToolCalls", () => {
 
   test("returns false for messages with only text content", () => {
     const messages: ModelMessage[] = [
-      {
-        role: "user",
-        content: [{ type: "text", text: "Hello" }],
-      },
-      {
-        role: "assistant",
-        content: [{ type: "text", text: "Hi there" }],
-      },
+      { role: "user", content: [{ type: "text", text: "Hello" }] },
+      { role: "assistant", content: [{ type: "text", text: "Hi there" }] },
     ]
     expect(LLM.hasToolCalls(messages)).toBe(false)
   })
 
   test("returns true when messages contain tool-call", () => {
     const messages = [
-      {
-        role: "user",
-        content: [{ type: "text", text: "Run a command" }],
-      },
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: "call-123",
-            toolName: "bash",
-          },
-        ],
-      },
+      { role: "user", content: [{ type: "text", text: "Run a command" }] },
+      { role: "assistant", content: [{ type: "tool-call", toolCallId: "call-123", toolName: "bash" }] },
     ] as ModelMessage[]
     expect(LLM.hasToolCalls(messages)).toBe(true)
   })
 
   test("returns true when messages contain tool-result", () => {
     const messages = [
-      {
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: "call-123",
-            toolName: "bash",
-          },
-        ],
-      },
+      { role: "tool", content: [{ type: "tool-result", toolCallId: "call-123", toolName: "bash" }] },
     ] as ModelMessage[]
     expect(LLM.hasToolCalls(messages)).toBe(true)
   })
 
   test("returns false for messages with string content", () => {
     const messages: ModelMessage[] = [
-      {
-        role: "user",
-        content: "Hello world",
-      },
-      {
-        role: "assistant",
-        content: "Hi there",
-      },
+      { role: "user", content: "Hello world" },
+      { role: "assistant", content: "Hi there" },
     ]
     expect(LLM.hasToolCalls(messages)).toBe(false)
   })
@@ -195,11 +141,7 @@ describe("session.llm.hasToolCalls", () => {
         role: "assistant",
         content: [
           { type: "text", text: "Let me run that command" },
-          {
-            type: "tool-call",
-            toolCallId: "call-456",
-            toolName: "read",
-          },
+          { type: "tool-call", toolCallId: "call-456", toolName: "read" },
         ],
       },
     ] as ModelMessage[]
@@ -238,9 +180,7 @@ describe("session.llm.estimatedFinishEvents", () => {
   // （n-gram 重复）共用。只估 output/reasoning，input 与缓存无从得知、保持 0。
   test("estimates output and reasoning tokens from bytes, never input or cache", () => {
     expect(LLM.estimatedCompletionUsage({ textBytes: 400, reasoningBytes: 200 })).toEqual({
-      outputTokens: 150,
-      reasoningTokens: 50,
-      totalTokens: 150,
+      outputTokens: 150, reasoningTokens: 50, totalTokens: 150,
     })
     expect(LLM.estimatedCompletionUsage({ textBytes: 0, reasoningBytes: 0 })).toBeUndefined()
   })
@@ -277,12 +217,9 @@ describe("session.llm.ai-sdk adapter", () => {
   // promptMetadata.deepseek 是 @ai-sdk/deepseek 的同名字段。
   const deepSeekFinishStep = (usage: Record<string, unknown>, providerMetadata?: Record<string, unknown>) =>
     uncheckedAdapterEvent({
-      type: "finish-step",
-      performance: emptyPerformance(),
+      type: "finish-step", performance: emptyPerformance(),
       response: { id: "deepseek-finish", timestamp: new Date(0), modelId: "deepseek-chat" },
-      finishReason: "stop",
-      rawFinishReason: "stop",
-      usage,
+      finishReason: "stop", rawFinishReason: "stop", usage,
       ...(providerMetadata ? { providerMetadata } : {}),
     })
 
@@ -332,45 +269,29 @@ describe("session.llm.ai-sdk adapter", () => {
       { type: "tool-input-delta", id: "call-1", delta: '"weather"}' },
       { type: "tool-input-end", id: "call-1", providerMetadata: { openai: { inputDone: true } } },
       {
-        type: "tool-call",
-        toolCallId: "call-1",
-        toolName: "lookup",
-        input: { query: "weather" },
-        providerExecuted: true,
-        providerMetadata: { openai: { called: true } },
+        type: "tool-call", toolCallId: "call-1", toolName: "lookup", input: { query: "weather" },
+        providerExecuted: true, providerMetadata: { openai: { called: true } },
       },
       {
-        type: "tool-result",
-        toolCallId: "call-1",
-        toolName: "lookup",
-        input: { query: "weather" },
-        output: { title: "Lookup", output: "sunny", metadata: { ok: true } },
-        providerExecuted: true,
+        type: "tool-result", toolCallId: "call-1", toolName: "lookup", input: { query: "weather" },
+        output: { title: "Lookup", output: "sunny", metadata: { ok: true } }, providerExecuted: true,
         providerMetadata: { openai: { result: true } },
       },
       {
-        type: "finish-step",
-        performance: emptyPerformance(),
+        type: "finish-step", performance: emptyPerformance(),
         response: { id: "response-1", timestamp: new Date(0), modelId: "gpt-test" },
-        finishReason: "other",
-        rawFinishReason: "other",
+        finishReason: "other", rawFinishReason: "other",
         usage: {
-          inputTokens: 10,
-          outputTokens: 5,
-          totalTokens: 15,
+          inputTokens: 10, outputTokens: 5, totalTokens: 15,
           inputTokenDetails: { noCacheTokens: 5, cacheReadTokens: 3, cacheWriteTokens: 2 },
           outputTokenDetails: { textTokens: 4, reasoningTokens: 1 },
         },
         providerMetadata: { openai: { step: true } },
       },
       {
-        type: "finish",
-        finishReason: "other",
-        rawFinishReason: "other",
+        type: "finish", finishReason: "other", rawFinishReason: "other",
         totalUsage: {
-          inputTokens: 11,
-          outputTokens: 6,
-          totalTokens: 17,
+          inputTokens: 11, outputTokens: 6, totalTokens: 17,
           inputTokenDetails: { noCacheTokens: 7, cacheReadTokens: 4, cacheWriteTokens: undefined },
           outputTokenDetails: { textTokens: 4, reasoningTokens: 2 },
         },
@@ -391,45 +312,25 @@ describe("session.llm.ai-sdk adapter", () => {
       { type: "tool-input-delta", id: "call-1", name: "lookup", text: '"weather"}' },
       { type: "tool-input-end", id: "call-1", name: "lookup", providerMetadata: { openai: { inputDone: true } } },
       {
-        type: "tool-call",
-        id: "call-1",
-        name: "lookup",
-        input: { query: "weather" },
-        providerExecuted: true,
-        providerMetadata: { openai: { called: true } },
+        type: "tool-call", id: "call-1", name: "lookup", input: { query: "weather" },
+        providerExecuted: true, providerMetadata: { openai: { called: true } },
       },
       {
-        type: "tool-result",
-        id: "call-1",
-        name: "lookup",
+        type: "tool-result", id: "call-1", name: "lookup",
         result: { type: "json", value: { title: "Lookup", output: "sunny", metadata: { ok: true } } },
-        providerExecuted: true,
-        providerMetadata: { openai: { result: true } },
+        providerExecuted: true, providerMetadata: { openai: { result: true } },
       },
       {
-        type: "step-finish",
-        index: 0,
-        reason: "unknown",
+        type: "step-finish", index: 0, reason: "unknown",
         usage: {
-          inputTokens: 10,
-          outputTokens: 5,
-          totalTokens: 15,
-          reasoningTokens: 1,
-          cacheReadInputTokens: 3,
-          cacheWriteInputTokens: 2,
+          inputTokens: 10, outputTokens: 5, totalTokens: 15, reasoningTokens: 1,
+          cacheReadInputTokens: 3, cacheWriteInputTokens: 2,
         },
         providerMetadata: { openai: { step: true } },
       },
       {
-        type: "finish",
-        reason: "unknown",
-        usage: {
-          inputTokens: 11,
-          outputTokens: 6,
-          totalTokens: 17,
-          reasoningTokens: 2,
-          cacheReadInputTokens: 4,
-        },
+        type: "finish", reason: "unknown",
+        usage: { inputTokens: 11, outputTokens: 6, totalTokens: 17, reasoningTokens: 2, cacheReadInputTokens: 4 },
       },
     ])
   })
@@ -490,11 +391,9 @@ describe("session.llm.ai-sdk adapter", () => {
       { type: "start" },
       { type: "start-step", request: {}, warnings: [] },
       {
-        type: "finish-step",
-        performance: emptyPerformance(),
+        type: "finish-step", performance: emptyPerformance(),
         response: { id: "resp-inc", timestamp: new Date(0), modelId: "gpt-test" },
-        finishReason: "length",
-        rawFinishReason: "max_output_tokens",
+        finishReason: "length", rawFinishReason: "max_output_tokens",
         providerMetadata: { openai: { step: true } },
         usage: {
           inputTokens: 12, outputTokens: 7, totalTokens: 19,
@@ -524,12 +423,9 @@ describe("session.llm.ai-sdk adapter", () => {
       { type: "start" },
       { type: "start-step", request: {}, warnings: [] },
       {
-        type: "finish-step",
-        performance: emptyPerformance(),
+        type: "finish-step", performance: emptyPerformance(),
         response: { id: "resp-int", timestamp: new Date(0), modelId: "gpt-test" },
-        finishReason: "other",
-        rawFinishReason: "interrupted",
-        providerMetadata: { openai: { step: true } },
+        finishReason: "other", rawFinishReason: "interrupted", providerMetadata: { openai: { step: true } },
         usage: {
           inputTokens: 3, outputTokens: 1, totalTokens: 4,
           inputTokenDetails: { noCacheTokens: 3, cacheReadTokens: 0, cacheWriteTokens: 0 },
@@ -553,22 +449,13 @@ describe("session.llm.ai-sdk adapter", () => {
     const error = new Permission.RejectedError()
     const events = await Effect.runPromise(
       LLMAISDK.toLLMEvents(LLMAISDK.adapterState(), {
-        type: "tool-error",
-        toolCallId: "call_123",
-        toolName: "bash",
-        input: {},
+        type: "tool-error", toolCallId: "call_123", toolName: "bash", input: {},
         error,
       }),
     )
 
     expect(events).toHaveLength(1)
-    expect(events[0]).toMatchObject({
-      type: "tool-error",
-      id: "call_123",
-      name: "bash",
-      message: error.message,
-      error,
-    })
+    expect(events[0]).toMatchObject({ type: "tool-error", id: "call_123", name: "bash", message: error.message, error })
   })
 
   test("translates an unparsed tool call into an actionable error", async () => {
@@ -582,10 +469,7 @@ describe("session.llm.ai-sdk adapter", () => {
     const events = await adapt([
       uncheckedAdapterEvent({ type: "tool-input-start", id: "call_bad", toolName: "fff_multi_grep" }),
       uncheckedAdapterEvent({
-        type: "tool-error",
-        toolCallId: "call_bad",
-        toolName: LLMAISDK.INVALID_TOOL_CALL,
-        input: {},
+        type: "tool-error", toolCallId: "call_bad", toolName: LLMAISDK.INVALID_TOOL_CALL, input: {},
         error: new Error("Model tried to call unavailable tool 'invalid'. Available tools: bash, read, edit"),
       }),
     ], adapter)
@@ -610,16 +494,11 @@ describe("session.llm.ai-sdk adapter", () => {
     // false positives ("usage was tracked, just empty") instead of correct nulls.
     const events = await adapt([
       {
-        type: "finish-step",
-        performance: emptyPerformance(),
+        type: "finish-step", performance: emptyPerformance(),
         response: { id: "response-1", timestamp: new Date(0), modelId: "gpt-test" },
-        finishReason: "stop",
-        rawFinishReason: "stop",
-        providerMetadata: undefined,
+        finishReason: "stop", rawFinishReason: "stop", providerMetadata: undefined,
         usage: {
-          inputTokens: undefined,
-          outputTokens: undefined,
-          totalTokens: undefined,
+          inputTokens: undefined, outputTokens: undefined, totalTokens: undefined,
           inputTokenDetails: { noCacheTokens: undefined, cacheReadTokens: undefined, cacheWriteTokens: undefined },
           outputTokenDetails: { textTokens: undefined, reasoningTokens: undefined },
         },
@@ -651,28 +530,19 @@ describe("session.llm.ai-sdk adapter", () => {
       uncheckedAdapterEvent({ type: "reasoning-delta", text: "first reasoning" }),
       uncheckedAdapterEvent({ type: "reasoning-end" }),
       {
-        type: "finish-step",
-        performance: emptyPerformance(),
-        response: { id: "r1", timestamp: new Date(0), modelId: "gpt-test" },
-        finishReason: "stop",
-        rawFinishReason: "stop",
-        providerMetadata: undefined,
+        type: "finish-step", performance: emptyPerformance(),
+        response: { id: "r1", timestamp: new Date(0), modelId: "gpt-test" }, finishReason: "stop",
+        rawFinishReason: "stop", providerMetadata: undefined,
         usage: {
-          inputTokens: 1,
-          outputTokens: 1,
-          totalTokens: 2,
+          inputTokens: 1, outputTokens: 1, totalTokens: 2,
           inputTokenDetails: { noCacheTokens: undefined, cacheReadTokens: undefined, cacheWriteTokens: undefined },
           outputTokenDetails: { textTokens: undefined, reasoningTokens: undefined },
         },
       },
       {
-        type: "finish",
-        finishReason: "stop",
-        rawFinishReason: "stop",
+        type: "finish", finishReason: "stop", rawFinishReason: "stop",
         totalUsage: {
-          inputTokens: 1,
-          outputTokens: 1,
-          totalTokens: 2,
+          inputTokens: 1, outputTokens: 1, totalTokens: 2,
           inputTokenDetails: { noCacheTokens: undefined, cacheReadTokens: undefined, cacheWriteTokens: undefined },
           outputTokenDetails: { textTokens: undefined, reasoningTokens: undefined },
         },
@@ -702,16 +572,12 @@ describe("session.llm.ai-sdk adapter", () => {
   test("preserves providerMetadata on step-finish so Anthropic cache writes survive getUsage", async () => {
     const events = await adapt([
       {
-        type: "finish-step",
-        performance: emptyPerformance(),
+        type: "finish-step", performance: emptyPerformance(),
         response: { id: "msg_test", timestamp: new Date(0), modelId: "claude-3-5-sonnet" },
-        finishReason: "stop",
-        rawFinishReason: "stop",
+        finishReason: "stop", rawFinishReason: "stop",
         // Anthropic's AI SDK shape: cacheWriteTokens is NOT in usage, it arrives via providerMetadata.
         usage: {
-          inputTokens: 1000,
-          outputTokens: 500,
-          totalTokens: 1500,
+          inputTokens: 1000, outputTokens: 500, totalTokens: 1500,
           inputTokenDetails: { noCacheTokens: 800, cacheReadTokens: 200, cacheWriteTokens: undefined },
           outputTokenDetails: { textTokens: 500, reasoningTokens: undefined },
         },
@@ -729,24 +595,17 @@ describe("session.llm.ai-sdk adapter", () => {
     // End-to-end: with the metadata preserved, getUsage extracts cache.write from the fallback path.
     const result = SessionNs.getUsage({
       model: {
-        id: "claude-3-5-sonnet",
-        providerID: "anthropic",
-        name: "Claude",
+        id: "claude-3-5-sonnet", providerID: "anthropic", name: "Claude",
         limit: { context: 200_000, output: 8_000 },
         cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
         capabilities: {
-          toolcall: true,
-          attachment: false,
-          reasoning: false,
-          temperature: true,
+          toolcall: true, attachment: false, reasoning: false, temperature: true,
           input: { text: true, image: false, audio: false, video: false },
           output: { text: true, image: false, audio: false, video: false },
         },
-        api: { npm: "@ai-sdk/anthropic" },
-        options: {},
+        api: { npm: "@ai-sdk/anthropic" }, options: {},
       } as never,
-      usage: stepFinish.usage!,
-      metadata: stepFinish.providerMetadata,
+      usage: stepFinish.usage!, metadata: stepFinish.providerMetadata,
     })
     expect(result.tokens.cache.write).toBe(300)
     expect(result.tokens.cache.read).toBe(200)
@@ -759,16 +618,11 @@ describe("session.llm.ai-sdk adapter", () => {
     const events = await adapt([
       deepSeekFinishStep(
         {
-          inputTokens: 100,
-          outputTokens: 20,
-          totalTokens: 120,
+          inputTokens: 100, outputTokens: 20, totalTokens: 120,
           inputTokenDetails: { noCacheTokens: 68, cacheReadTokens: 32, cacheWriteTokens: undefined },
           outputTokenDetails: { textTokens: 20, reasoningTokens: undefined },
           raw: {
-            prompt_tokens: 100,
-            completion_tokens: 20,
-            total_tokens: 120,
-            prompt_cache_hit_tokens: 32,
+            prompt_tokens: 100, completion_tokens: 20, total_tokens: 120, prompt_cache_hit_tokens: 32,
             prompt_cache_miss_tokens: 68,
           },
         },
@@ -783,17 +637,12 @@ describe("session.llm.ai-sdk adapter", () => {
 
     const result = SessionNs.getUsage({
       model: {
-        id: "deepseek-chat",
-        providerID: "deepseek",
-        name: "DeepSeek",
+        id: "deepseek-chat", providerID: "deepseek", name: "DeepSeek",
         limit: { context: 100_000, output: 32_000 },
-        cost: { input: 3, output: 15, cache: { read: 0.3, write: 9 } },
-        capabilities: {},
-        api: { npm: "@ai-sdk/openai-compatible" },
-        options: {},
+        cost: { input: 3, output: 15, cache: { read: 0.3, write: 9 } }, capabilities: {},
+        api: { npm: "@ai-sdk/openai-compatible" }, options: {},
       } as never,
-      usage: stepFinish.usage!,
-      metadata: stepFinish.providerMetadata,
+      usage: stepFinish.usage!, metadata: stepFinish.providerMetadata,
     })
     expect(result.tokens.input).toBe(68)
     expect(result.tokens.cache).toEqual({ read: 32, write: 0, miss: 68, covered: 100 })
@@ -803,9 +652,7 @@ describe("session.llm.ai-sdk adapter", () => {
   test("keeps a real cache write instead of replacing it with DeepSeek miss tokens", async () => {
     const events = await adapt([
       deepSeekFinishStep({
-        inputTokens: 100,
-        outputTokens: 0,
-        totalTokens: 100,
+        inputTokens: 100, outputTokens: 0, totalTokens: 100,
         inputTokenDetails: { noCacheTokens: 58, cacheReadTokens: 32, cacheWriteTokens: 10 },
         outputTokenDetails: { textTokens: 0, reasoningTokens: undefined },
         raw: { prompt_tokens: 100, prompt_cache_hit_tokens: 32, prompt_cache_miss_tokens: 68 },
@@ -817,9 +664,7 @@ describe("session.llm.ai-sdk adapter", () => {
   test("keeps explicit zero cache writes and missing miss counts out of cache write", async () => {
     const explicitZero = await adapt([
       deepSeekFinishStep({
-        inputTokens: 100,
-        outputTokens: 0,
-        totalTokens: 100,
+        inputTokens: 100, outputTokens: 0, totalTokens: 100,
         inputTokenDetails: { noCacheTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0 },
         outputTokenDetails: { textTokens: 0, reasoningTokens: undefined },
         raw: { prompt_tokens: 100, prompt_cache_hit_tokens: 32, prompt_cache_miss_tokens: 68 },
@@ -829,9 +674,7 @@ describe("session.llm.ai-sdk adapter", () => {
 
     const missing = await adapt([
       deepSeekFinishStep({
-        inputTokens: 100,
-        outputTokens: 0,
-        totalTokens: 100,
+        inputTokens: 100, outputTokens: 0, totalTokens: 100,
         inputTokenDetails: { noCacheTokens: 68, cacheReadTokens: 32, cacheWriteTokens: undefined },
         raw: { prompt_tokens: 100, prompt_cache_hit_tokens: 32 },
       }),
@@ -840,9 +683,7 @@ describe("session.llm.ai-sdk adapter", () => {
 
     const zeroMiss = await adapt([
       deepSeekFinishStep({
-        inputTokens: 100,
-        outputTokens: 0,
-        totalTokens: 100,
+        inputTokens: 100, outputTokens: 0, totalTokens: 100,
         inputTokenDetails: { noCacheTokens: 0, cacheReadTokens: 100, cacheWriteTokens: undefined },
         raw: { prompt_tokens: 100, prompt_cache_hit_tokens: 100, prompt_cache_miss_tokens: 0 },
       }),
@@ -853,15 +694,11 @@ describe("session.llm.ai-sdk adapter", () => {
   test("reads Moonshot chat cache writes from raw usage when the adapter omits them", async () => {
     const events = await adapt([
       deepSeekFinishStep({
-        inputTokens: 2609,
-        outputTokens: 20,
-        totalTokens: 2629,
+        inputTokens: 2609, outputTokens: 20, totalTokens: 2629,
         inputTokenDetails: { noCacheTokens: 2609, cacheReadTokens: 0, cacheWriteTokens: undefined },
         outputTokenDetails: { textTokens: 20, reasoningTokens: undefined },
         raw: {
-          prompt_tokens: 2609,
-          completion_tokens: 20,
-          total_tokens: 2629,
+          prompt_tokens: 2609, completion_tokens: 20, total_tokens: 2629,
           prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 2560 },
         },
       }),
@@ -872,26 +709,19 @@ describe("session.llm.ai-sdk adapter", () => {
     if (stepFinish?.type !== "step-finish") throw new Error("expected step-finish")
     const result = SessionNs.getUsage({
       model: {
-        id: "kimi-k3.2-flash",
-        providerID: "opencode-go",
-        name: "Kimi K3.2 Flash",
+        id: "kimi-k3.2-flash", providerID: "opencode-go", name: "Kimi K3.2 Flash",
         limit: { context: 256_000, output: 32_000 },
-        cost: { input: 3, output: 15, cache: { read: 0.3, write: 9 } },
-        capabilities: {},
-        api: { npm: "@ai-sdk/openai-compatible" },
-        options: {},
+        cost: { input: 3, output: 15, cache: { read: 0.3, write: 9 } }, capabilities: {},
+        api: { npm: "@ai-sdk/openai-compatible" }, options: {},
       } as never,
-      usage: stepFinish.usage!,
-      metadata: stepFinish.providerMetadata,
+      usage: stepFinish.usage!, metadata: stepFinish.providerMetadata,
     })
     expect(result.tokens.input).toBe(49)
     expect(result.tokens.cache).toEqual({ read: 0, write: 2560, miss: 49, covered: 2609 })
 
     const oversized = await adapt([
       deepSeekFinishStep({
-        inputTokens: 100,
-        outputTokens: 0,
-        totalTokens: 100,
+        inputTokens: 100, outputTokens: 0, totalTokens: 100,
         inputTokenDetails: { noCacheTokens: 100, cacheReadTokens: 0, cacheWriteTokens: undefined },
         outputTokenDetails: { textTokens: 0, reasoningTokens: undefined },
         raw: { prompt_tokens: 100, prompt_tokens_details: { cache_write_tokens: 200 } },
@@ -943,8 +773,7 @@ function waitStreamingRequest(pathname: string) {
   const encoder = new TextEncoder()
 
   state.queue.push({
-    path: pathname,
-    resolve: request.resolve,
+    path: pathname, resolve: request.resolve,
     response(req: Request) {
       req.signal.addEventListener("abort", () => requestAborted.resolve(), { once: true })
 
@@ -955,8 +784,7 @@ function waitStreamingRequest(pathname: string) {
               encoder.encode(
                 [
                   `data: ${JSON.stringify({
-                    id: "chatcmpl-abort",
-                    object: "chat.completion.chunk",
+                    id: "chatcmpl-abort", object: "chat.completion.chunk",
                     choices: [{ delta: { role: "assistant" } }],
                   })}`,
                 ].join("\n\n") + "\n\n",
@@ -967,17 +795,13 @@ function waitStreamingRequest(pathname: string) {
             responseCanceled.resolve()
           },
         }),
-        {
-          status: 200,
-          headers: { "Content-Type": "text/event-stream" },
-        },
+        { status: 200, headers: { "Content-Type": "text/event-stream" } },
       )
     },
   })
 
   return {
-    request: request.promise,
-    requestAborted: requestAborted.promise,
+    request: request.promise, requestAborted: requestAborted.promise,
     responseCanceled: responseCanceled.promise,
   }
 }
@@ -1018,19 +842,13 @@ function createChatStream(text: string) {
   const payload =
     [
       `data: ${JSON.stringify({
-        id: "chatcmpl-1",
-        object: "chat.completion.chunk",
-        choices: [{ delta: { role: "assistant" } }],
+        id: "chatcmpl-1", object: "chat.completion.chunk", choices: [{ delta: { role: "assistant" } }],
       })}`,
       `data: ${JSON.stringify({
-        id: "chatcmpl-1",
-        object: "chat.completion.chunk",
-        choices: [{ delta: { content: text } }],
+        id: "chatcmpl-1", object: "chat.completion.chunk", choices: [{ delta: { content: text } }],
       })}`,
       `data: ${JSON.stringify({
-        id: "chatcmpl-1",
-        object: "chat.completion.chunk",
-        choices: [{ delta: {}, finish_reason: "stop" }],
+        id: "chatcmpl-1", object: "chat.completion.chunk", choices: [{ delta: {}, finish_reason: "stop" }],
       })}`,
       "data: [DONE]",
     ].join("\n\n") + "\n\n"
@@ -1058,20 +876,11 @@ function loadFixture(providerID: string, modelID: string) {
 
 function configModel(model: ModelsDev.Model) {
   return {
-    id: model.id,
-    name: model.name,
-    family: model.family,
-    release_date: model.release_date,
-    attachment: model.attachment,
-    reasoning: model.reasoning,
-    temperature: model.temperature,
-    tool_call: model.tool_call,
-    interleaved: model.interleaved,
-    cost: model.cost ? { ...model.cost, tiers: undefined } : undefined,
-    limit: model.limit,
-    modalities: model.modalities,
-    status: model.status,
-    provider: model.provider,
+    id: model.id, name: model.name, family: model.family, release_date: model.release_date,
+    attachment: model.attachment, reasoning: model.reasoning, temperature: model.temperature,
+    tool_call: model.tool_call, interleaved: model.interleaved,
+    cost: model.cost ? { ...model.cost, tiers: undefined } : undefined, limit: model.limit,
+    modalities: model.modalities, status: model.status, provider: model.provider,
   }
 }
 
@@ -1092,8 +901,7 @@ function createEventStream(chunks: unknown[], includeDone = false) {
 
 function createEventResponse(chunks: unknown[], includeDone = false) {
   return new Response(createEventStream(chunks, includeDone), {
-    status: 200,
-    headers: { "Content-Type": "text/event-stream" },
+    status: 200, headers: { "Content-Type": "text/event-stream" },
   })
 }
 
@@ -1105,10 +913,7 @@ describe("session.llm.stream", () => {
     const fixture = loadFixture(vivgridFixture.providerID, vivgridFixture.modelID)
     const request = waitRequest(
       "/chat/completions",
-      new Response(createChatStream("Hello"), {
-        status: 200,
-        headers: { "Content-Type": "text/event-stream" },
-      }),
+      new Response(createChatStream("Hello"), { status: 200, headers: { "Content-Type": "text/event-stream" } }),
     )
 
     const resolved = yield* Provider.use.getModel(
@@ -1117,43 +922,29 @@ describe("session.llm.stream", () => {
     )
     const sessionID = SessionID.make("session-test-1")
     const agent = {
-      name: "test",
-      mode: "primary",
-      options: {},
-      permission: [{ permission: "*", pattern: "*", action: "allow" }],
-      temperature: 0.4,
-      topP: 0.8,
+      name: "test", mode: "primary", options: {},
+      permission: [{ permission: "*", pattern: "*", action: "allow" }], temperature: 0.4, topP: 0.8,
     } satisfies Agent.Info
 
     const user = {
-      id: MessageID.make("msg_user-1"),
-      sessionID,
-      role: "user",
-      time: { created: Date.now() },
+      id: MessageID.make("msg_user-1"), sessionID, role: "user", time: { created: Date.now() },
       agent: agent.name,
       model: { providerID: ProviderID.make(vivgridFixture.providerID), modelID: resolved.id, variant: "high" },
     } satisfies MessageV2.User
 
     yield* drain({
-      user,
-      sessionID,
-      model: resolved,
-      agent,
+      user, sessionID, model: resolved, agent,
       system: [`System note: ${otherKey}`],
       messages: [
         {
           role: "assistant",
-          content: [
-            { type: "tool-call", toolCallId: "call_fixture", toolName: "read", input: { filePath: "notes" } },
-          ],
+          content: [{ type: "tool-call", toolCallId: "call_fixture", toolName: "read", input: { filePath: "notes" } }],
         },
         {
           role: "tool",
           content: [
             {
-              type: "tool-result",
-              toolCallId: "call_fixture",
-              toolName: "read",
+              type: "tool-result", toolCallId: "call_fixture", toolName: "read",
               output: { type: "json", value: { contents: `Tool output: ${transportKey}` } },
             },
           ],
@@ -1193,9 +984,7 @@ describe("session.llm.stream", () => {
     config: () => ({
       enabled_providers: [vivgridFixture.providerID],
       provider: {
-        [vivgridFixture.providerID]: {
-          options: { apiKey: transportKey, baseURL: `${state.server!.url.origin}/v1` },
-        },
+        [vivgridFixture.providerID]: { options: { apiKey: transportKey, baseURL: `${state.server!.url.origin}/v1` } },
         "other-fixture-provider": { options: { apiKey: otherKey } },
       },
     }),
@@ -1213,22 +1002,14 @@ describe("session.llm.stream", () => {
     const sessionID = SessionID.make("session-test-service-abort")
     const agent = primaryAgent()
     const user = {
-      id: MessageID.make("msg_user-service-abort"),
-      sessionID,
-      role: "user",
-      time: { created: Date.now() },
+      id: MessageID.make("msg_user-service-abort"), sessionID, role: "user", time: { created: Date.now() },
       agent: agent.name,
       model: { providerID: ProviderID.make(alibabaQwenFixture.providerID), modelID: resolved.id },
     } satisfies MessageV2.User
 
     const fiber = yield* drain({
-      user,
-      sessionID,
-      model: resolved,
-      agent,
-      system: ["You are a helpful assistant."],
-      messages: [{ role: "user", content: "Hello" }],
-      tools: {},
+      user, sessionID, model: resolved, agent,
+      system: ["You are a helpful assistant."], messages: [{ role: "user", content: "Hello" }], tools: {},
     }).pipe(Effect.exit, Effect.forkScoped)
 
     yield* Effect.promise(() => pending.request)
@@ -1247,9 +1028,7 @@ describe("session.llm.stream", () => {
     config: () => ({
       enabled_providers: [alibabaQwenFixture.providerID],
       provider: {
-        [alibabaQwenFixture.providerID]: {
-          options: { apiKey: "test-key", baseURL: `${state.server!.url.origin}/v1` },
-        },
+        [alibabaQwenFixture.providerID]: { options: { apiKey: "test-key", baseURL: `${state.server!.url.origin}/v1` } },
       },
     }),
   })
@@ -1258,10 +1037,7 @@ describe("session.llm.stream", () => {
     const fixture = loadFixture(alibabaQwenFixture.providerID, alibabaQwenFixture.modelID)
     const request = waitRequest(
       "/chat/completions",
-      new Response(createChatStream("Hello"), {
-        status: 200,
-        headers: { "Content-Type": "text/event-stream" },
-      }),
+      new Response(createChatStream("Hello"), { status: 200, headers: { "Content-Type": "text/event-stream" } }),
     )
 
     const resolved = yield* Provider.use.getModel(
@@ -1270,34 +1046,24 @@ describe("session.llm.stream", () => {
     )
     const sessionID = SessionID.make("session-test-tools")
     const agent = {
-      name: "test",
-      mode: "primary",
-      options: {},
+      name: "test", mode: "primary", options: {},
       permission: [{ permission: "question", pattern: "*", action: "deny" }],
     } satisfies Agent.Info
 
     const user = {
-      id: MessageID.make("msg_user-tools"),
-      sessionID,
-      role: "user",
-      time: { created: Date.now() },
+      id: MessageID.make("msg_user-tools"), sessionID, role: "user", time: { created: Date.now() },
       agent: agent.name,
       model: { providerID: ProviderID.make(alibabaQwenFixture.providerID), modelID: resolved.id },
       tools: { question: true },
     } satisfies MessageV2.User
 
     yield* drain({
-      user,
-      sessionID,
-      model: resolved,
-      agent,
+      user, sessionID, model: resolved, agent,
       permission: [{ permission: "question", pattern: "*", action: "allow" }],
-      system: ["You are a helpful assistant."],
-      messages: [{ role: "user", content: "Hello" }],
+      system: ["You are a helpful assistant."], messages: [{ role: "user", content: "Hello" }],
       tools: {
         question: tool({
-          description: "Ask a question",
-          inputSchema: z.object({}),
+          description: "Ask a question", inputSchema: z.object({}),
           execute: async () => ({ output: "" }),
         }),
       },
@@ -1310,9 +1076,7 @@ describe("session.llm.stream", () => {
     config: () => ({
       enabled_providers: [alibabaQwenFixture.providerID],
       provider: {
-        [alibabaQwenFixture.providerID]: {
-          options: { apiKey: "test-key", baseURL: `${state.server!.url.origin}/v1` },
-        },
+        [alibabaQwenFixture.providerID]: { options: { apiKey: "test-key", baseURL: `${state.server!.url.origin}/v1` } },
       },
     }),
   })
@@ -1323,31 +1087,17 @@ describe("session.llm.stream", () => {
     const responseChunks = [
       {
         type: "response.created",
-        response: {
-          id: "resp-1",
-          created_at: Math.floor(Date.now() / 1000),
-          model: model.id,
-          service_tier: null,
-        },
+        response: { id: "resp-1", created_at: Math.floor(Date.now() / 1000), model: model.id, service_tier: null },
       },
       {
-        type: "response.output_item.added",
-        output_index: 0,
+        type: "response.output_item.added", output_index: 0,
         item: { type: "message", id: "item-1", status: "in_progress", role: "assistant", content: [] },
       },
       {
-        type: "response.content_part.added",
-        item_id: "item-1",
-        output_index: 0,
-        content_index: 0,
+        type: "response.content_part.added", item_id: "item-1", output_index: 0, content_index: 0,
         part: { type: "output_text", text: "", annotations: [] },
       },
-      {
-        type: "response.output_text.delta",
-        item_id: "item-1",
-        delta: "Hello",
-        logprobs: null,
-      },
+      { type: "response.output_text.delta", item_id: "item-1", delta: "Hello", logprobs: null },
       completedResponse(),
     ]
     const request = waitRequest("/responses", createEventResponse(responseChunks, true))
@@ -1355,30 +1105,19 @@ describe("session.llm.stream", () => {
     const resolved = yield* Provider.use.getModel(ProviderID.openai, ModelID.make(model.id))
     const sessionID = SessionID.make("session-test-2")
     const agent = {
-      name: "test",
-      mode: "primary",
-      options: {},
-      permission: [{ permission: "*", pattern: "*", action: "allow" }],
-      temperature: 0.2,
+      name: "test", mode: "primary", options: {},
+      permission: [{ permission: "*", pattern: "*", action: "allow" }], temperature: 0.2,
     } satisfies Agent.Info
 
     const user = {
-      id: MessageID.make("msg_user-2"),
-      sessionID,
-      role: "user",
-      time: { created: Date.now() },
+      id: MessageID.make("msg_user-2"), sessionID, role: "user", time: { created: Date.now() },
       agent: agent.name,
       model: { providerID: ProviderID.make("openai"), modelID: resolved.id, variant: "high" },
     } satisfies MessageV2.User
 
     yield* drain({
-      user,
-      sessionID,
-      model: resolved,
-      agent,
-      system: ["You are a helpful assistant."],
-      messages: [{ role: "user", content: "Hello" }],
-      tools: {},
+      user, sessionID, model: resolved, agent,
+      system: ["You are a helpful assistant."], messages: [{ role: "user", content: "Hello" }], tools: {},
     })
 
     const capture = yield* Effect.promise(() => request)
@@ -1402,30 +1141,19 @@ describe("session.llm.stream", () => {
           {
             type: "response.created",
             response: {
-              id: "resp-flag-off",
-              created_at: Math.floor(Date.now() / 1000),
-              model: model.id,
+              id: "resp-flag-off", created_at: Math.floor(Date.now() / 1000), model: model.id,
               service_tier: null,
             },
           },
           {
-            type: "response.output_item.added",
-            output_index: 0,
+            type: "response.output_item.added", output_index: 0,
             item: { type: "message", id: "item-flag-off", status: "in_progress", role: "assistant", content: [] },
           },
           {
-            type: "response.content_part.added",
-            item_id: "item-flag-off",
-            output_index: 0,
-            content_index: 0,
+            type: "response.content_part.added", item_id: "item-flag-off", output_index: 0, content_index: 0,
             part: { type: "output_text", text: "", annotations: [] },
           },
-          {
-            type: "response.output_text.delta",
-            item_id: "item-flag-off",
-            delta: "Flag off",
-            logprobs: null,
-          },
+          { type: "response.output_text.delta", item_id: "item-flag-off", delta: "Flag off", logprobs: null },
           completedResponse(),
         ],
         true,
@@ -1455,19 +1183,12 @@ describe("session.llm.stream", () => {
       ),
       {
         user: {
-          id: MessageID.make("msg_user-native-flag-off"),
-          sessionID,
-          role: "user",
-          time: { created: Date.now() },
-          agent: agent.name,
+          id: MessageID.make("msg_user-native-flag-off"), sessionID, role: "user",
+          time: { created: Date.now() }, agent: agent.name,
           model: { providerID: ProviderID.make("openai"), modelID: resolved.id, variant: "high" },
         } satisfies MessageV2.User,
-        sessionID,
-        model: resolved,
-        agent,
-        system: ["You are a helpful assistant."],
-        messages: [{ role: "user", content: "Hello" }],
-        tools: {},
+        sessionID, model: resolved, agent, system: ["You are a helpful assistant."],
+        messages: [{ role: "user", content: "Hello" }], tools: {},
       },
     )
 
@@ -1480,21 +1201,13 @@ describe("session.llm.stream", () => {
     const model = loadFixture("openai", "gpt-5.2").model
     const chunks = [
       { type: "response.created", response: { id: "resp-native" } },
-      {
-        type: "response.output_item.added",
-        item: { type: "message", id: "item-native", status: "in_progress" },
-      },
+      { type: "response.output_item.added", item: { type: "message", id: "item-native", status: "in_progress" } },
       { type: "response.output_text.delta", item_id: "item-native", delta: "Hello native" },
       {
         type: "response.completed",
         response: {
           incomplete_details: null,
-          usage: {
-            input_tokens: 1,
-            input_tokens_details: null,
-            output_tokens: 1,
-            output_tokens_details: null,
-          },
+          usage: { input_tokens: 1, input_tokens_details: null, output_tokens: 1, output_tokens_details: null },
         },
       },
     ]
@@ -1503,28 +1216,18 @@ describe("session.llm.stream", () => {
     const resolved = yield* Provider.use.getModel(ProviderID.openai, ModelID.make(model.id))
     const sessionID = SessionID.make("session-test-native")
     const agent = {
-      name: "test",
-      mode: "primary",
-      options: {},
-      permission: [{ permission: "*", pattern: "*", action: "allow" }],
-      temperature: 0.2,
+      name: "test", mode: "primary", options: {},
+      permission: [{ permission: "*", pattern: "*", action: "allow" }], temperature: 0.2,
     } satisfies Agent.Info
 
     yield* drainWith(llmLayerWithExecutor(RequestExecutor.defaultLayer, { experimentalNativeLlm: true }), {
       user: {
-        id: MessageID.make("msg_user-native"),
-        sessionID,
-        role: "user",
-        time: { created: Date.now() },
+        id: MessageID.make("msg_user-native"), sessionID, role: "user", time: { created: Date.now() },
         agent: agent.name,
         model: { providerID: ProviderID.make("openai"), modelID: resolved.id, variant: "high" },
       } satisfies MessageV2.User,
-      sessionID,
-      model: resolved,
-      agent,
-      system: ["You are a helpful assistant."],
-      messages: [{ role: "user", content: "Hello test-openai-key" }],
-      tools: {},
+      sessionID, model: resolved, agent, system: ["You are a helpful assistant."],
+      messages: [{ role: "user", content: "Hello test-openai-key" }], tools: {},
     })
 
     const capture = yield* Effect.promise(() => request)
@@ -1536,8 +1239,7 @@ describe("session.llm.stream", () => {
     expect((capture.body.reasoning as { effort?: string } | undefined)?.effort).toBe("high")
     expect(JSON.stringify(capture.body.input)).toContain("You are a helpful assistant.")
     expect(capture.body.input).toContainEqual({
-      role: "user",
-      content: [{ type: "input_text", text: "Hello [REDACTED]" }],
+      role: "user", content: [{ type: "input_text", text: "Hello [REDACTED]" }],
     })
   }, { config: () => openAIConfig(loadFixture("openai", "gpt-5.2").model, `${state.server!.url.origin}/v1`) })
 
@@ -1548,18 +1250,11 @@ describe("session.llm.stream", () => {
         type: "response.output_item.added",
         item: { type: "function_call", id: "item-injected-tool", call_id: "call-injected-tool", name: "lookup" },
       },
-      {
-        type: "response.function_call_arguments.delta",
-        item_id: "item-injected-tool",
-        delta: '{"query":"weather"}',
-      },
+      { type: "response.function_call_arguments.delta", item_id: "item-injected-tool", delta: '{"query":"weather"}' },
       {
         type: "response.output_item.done",
         item: {
-          type: "function_call",
-          id: "item-injected-tool",
-          call_id: "call-injected-tool",
-          name: "lookup",
+          type: "function_call", id: "item-injected-tool", call_id: "call-injected-tool", name: "lookup",
           arguments: '{"query":"weather"}',
         },
       },
@@ -1588,22 +1283,15 @@ describe("session.llm.stream", () => {
 
     yield* drainWith(llmLayerWithExecutor(executor, { experimentalNativeLlm: true }), {
       user: {
-        id: MessageID.make("msg_user-native-injected-tool"),
-        sessionID,
-        role: "user",
-        time: { created: Date.now() },
-        agent: agent.name,
+        id: MessageID.make("msg_user-native-injected-tool"), sessionID, role: "user",
+        time: { created: Date.now() }, agent: agent.name,
         model: { providerID: ProviderID.make("openai"), modelID: resolved.id },
       } satisfies MessageV2.User,
-      sessionID,
-      model: resolved,
-      agent,
-      system: [],
+      sessionID, model: resolved, agent, system: [],
       messages: [{ role: "user", content: "Use lookup" }],
       tools: {
         lookup: tool({
-          description: "Lookup data",
-          inputSchema: z.object({ query: z.string() }),
+          description: "Lookup data", inputSchema: z.object({ query: z.string() }),
           execute: async (args, options) => {
             executed = { args, toolCallId: options.toolCallId }
             return { output: "looked up" }
@@ -1615,15 +1303,10 @@ describe("session.llm.stream", () => {
     expect(captured?.model).toBe(model.id)
     expect(captured?.tools).toEqual([
       {
-        type: "function",
-        name: "lookup",
-        description: "Lookup data",
+        type: "function", name: "lookup", description: "Lookup data",
         parameters: {
-          type: "object",
-          properties: { query: { type: "string" } },
-          required: ["query"],
-          additionalProperties: false,
-          $schema: "http://json-schema.org/draft-07/schema#",
+          type: "object", properties: { query: { type: "string" } }, required: ["query"],
+          additionalProperties: false, $schema: "http://json-schema.org/draft-07/schema#",
         },
         strict: false,
       },
@@ -1638,18 +1321,11 @@ describe("session.llm.stream", () => {
         type: "response.output_item.added",
         item: { type: "function_call", id: "item-native-tool", call_id: "call-native-tool", name: "lookup" },
       },
-      {
-        type: "response.function_call_arguments.delta",
-        item_id: "item-native-tool",
-        delta: '{"query":"weather"}',
-      },
+      { type: "response.function_call_arguments.delta", item_id: "item-native-tool", delta: '{"query":"weather"}' },
       {
         type: "response.output_item.done",
         item: {
-          type: "function_call",
-          id: "item-native-tool",
-          call_id: "call-native-tool",
-          name: "lookup",
+          type: "function_call", id: "item-native-tool", call_id: "call-native-tool", name: "lookup",
           arguments: '{"query":"weather"}',
         },
       },
@@ -1667,22 +1343,14 @@ describe("session.llm.stream", () => {
 
     yield* drainWith(llmLayerWithExecutor(RequestExecutor.defaultLayer, { experimentalNativeLlm: true }), {
       user: {
-        id: MessageID.make("msg_user-native-tool"),
-        sessionID,
-        role: "user",
-        time: { created: Date.now() },
-        agent: agent.name,
-        model: { providerID: ProviderID.make("openai"), modelID: resolved.id },
+        id: MessageID.make("msg_user-native-tool"), sessionID, role: "user", time: { created: Date.now() },
+        agent: agent.name, model: { providerID: ProviderID.make("openai"), modelID: resolved.id },
       } satisfies MessageV2.User,
-      sessionID,
-      model: resolved,
-      agent,
-      system: [],
+      sessionID, model: resolved, agent, system: [],
       messages: [{ role: "user", content: "Use lookup" }],
       tools: {
         lookup: tool({
-          description: "Lookup data",
-          inputSchema: z.object({ query: z.string() }),
+          description: "Lookup data", inputSchema: z.object({ query: z.string() }),
           execute: async (args, options) => {
             executed = { args, toolCallId: options.toolCallId }
             return { output: "looked up" }
@@ -1694,15 +1362,10 @@ describe("session.llm.stream", () => {
     const capture = yield* Effect.promise(() => request)
     expect(capture.body.tools).toEqual([
       {
-        type: "function",
-        name: "lookup",
-        description: "Lookup data",
+        type: "function", name: "lookup", description: "Lookup data",
         parameters: {
-          type: "object",
-          properties: { query: { type: "string" } },
-          required: ["query"],
-          additionalProperties: false,
-          $schema: "http://json-schema.org/draft-07/schema#",
+          type: "object", properties: { query: { type: "string" } }, required: ["query"],
+          additionalProperties: false, $schema: "http://json-schema.org/draft-07/schema#",
         },
         strict: false,
       },
@@ -1715,10 +1378,7 @@ describe("session.llm.stream", () => {
         enabled_providers: ["openai"],
         provider: {
           openai: {
-            name: "OpenAI",
-            env: ["OPENAI_API_KEY"],
-            npm: "@ai-sdk/openai",
-            api: "https://api.openai.com/v1",
+            name: "OpenAI", env: ["OPENAI_API_KEY"], npm: "@ai-sdk/openai", api: "https://api.openai.com/v1",
             models: { [model.id]: JSON.parse(JSON.stringify(model)) as ConfigModel },
             options: { apiKey: "test-openai-key", baseURL: `${state.server!.url.origin}/v1` },
           },
@@ -1773,8 +1433,7 @@ describe("session.llm.stream", () => {
     expect(JSON.stringify(body)).not.toContain("input_file")
   }, { config: () => openAIConfig({
     ...loadFixture("openai", "gpt-5.2").model,
-    id: "gpt-6.3-astra",
-    modalities: { input: ["text", "audio", "image"], output: ["text"] },
+    id: "gpt-6.3-astra", modalities: { input: ["text", "audio", "image"], output: ["text"] },
   }, `${state.server!.url.origin}/v1`) })
 
   it.instance("accepts user image attachments as data URLs for OpenAI models", function* () {
@@ -1783,30 +1442,18 @@ describe("session.llm.stream", () => {
       {
         type: "response.created",
         response: {
-          id: "resp-data-url",
-          created_at: Math.floor(Date.now() / 1000),
-          model: model.id,
-          service_tier: null,
+          id: "resp-data-url", created_at: Math.floor(Date.now() / 1000), model: model.id, service_tier: null,
         },
       },
       {
-        type: "response.output_item.added",
-        output_index: 0,
+        type: "response.output_item.added", output_index: 0,
         item: { type: "message", id: "item-data-url", status: "in_progress", role: "assistant", content: [] },
       },
       {
-        type: "response.content_part.added",
-        item_id: "item-data-url",
-        output_index: 0,
-        content_index: 0,
+        type: "response.content_part.added", item_id: "item-data-url", output_index: 0, content_index: 0,
         part: { type: "output_text", text: "", annotations: [] },
       },
-      {
-        type: "response.output_text.delta",
-        item_id: "item-data-url",
-        delta: "Looks good",
-        logprobs: null,
-      },
+      { type: "response.output_text.delta", item_id: "item-data-url", delta: "Looks good", logprobs: null },
       completedResponse(),
     ]
     const request = waitRequest("/responses", createEventResponse(chunks, true))
@@ -1821,19 +1468,12 @@ describe("session.llm.stream", () => {
     const agent = primaryAgent()
 
     const user = {
-      id: MessageID.make("msg_user-data-url"),
-      sessionID,
-      role: "user",
-      time: { created: Date.now() },
-      agent: agent.name,
-      model: { providerID: ProviderID.make("openai"), modelID: resolved.id },
+      id: MessageID.make("msg_user-data-url"), sessionID, role: "user", time: { created: Date.now() },
+      agent: agent.name, model: { providerID: ProviderID.make("openai"), modelID: resolved.id },
     } satisfies MessageV2.User
 
     yield* drain({
-      user,
-      sessionID,
-      model: resolved,
-      agent,
+      user, sessionID, model: resolved, agent,
       system: ["You are a helpful assistant."],
       messages: [
         {
@@ -1859,71 +1499,38 @@ describe("session.llm.stream", () => {
       {
         type: "message_start",
         message: {
-          id: "msg-1",
-          model: model.id,
-          usage: {
-            input_tokens: 3,
-            cache_creation_input_tokens: null,
-            cache_read_input_tokens: null,
-          },
+          id: "msg-1", model: model.id,
+          usage: { input_tokens: 3, cache_creation_input_tokens: null, cache_read_input_tokens: null },
         },
       },
-      {
-        type: "content_block_start",
-        index: 0,
-        content_block: { type: "text", text: "" },
-      },
-      {
-        type: "content_block_delta",
-        index: 0,
-        delta: { type: "text_delta", text: "Hello" },
-      },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hello" } },
       { type: "content_block_stop", index: 0 },
       {
         type: "message_delta",
         delta: { stop_reason: "end_turn", stop_sequence: null, container: null },
-        usage: {
-          input_tokens: 3,
-          output_tokens: 2,
-          cache_creation_input_tokens: null,
-          cache_read_input_tokens: null,
-        },
+        usage: { input_tokens: 3, output_tokens: 2, cache_creation_input_tokens: null, cache_read_input_tokens: null },
       },
       { type: "message_stop" },
     ]
     const request = waitRequest("/messages", createEventResponse(chunks))
 
-    const resolved = yield* Provider.use.getModel(
-      ProviderID.make(minimaxFixture.providerID),
-      ModelID.make(model.id),
-    )
+    const resolved = yield* Provider.use.getModel(ProviderID.make(minimaxFixture.providerID), ModelID.make(model.id))
     const sessionID = SessionID.make("session-test-3")
     const agent = {
-      name: "test",
-      mode: "primary",
-      options: {},
-      permission: [{ permission: "*", pattern: "*", action: "allow" }],
-      temperature: 0.4,
-      topP: 0.9,
+      name: "test", mode: "primary", options: {},
+      permission: [{ permission: "*", pattern: "*", action: "allow" }], temperature: 0.4, topP: 0.9,
     } satisfies Agent.Info
 
     const user = {
-      id: MessageID.make("msg_user-3"),
-      sessionID,
-      role: "user",
-      time: { created: Date.now() },
+      id: MessageID.make("msg_user-3"), sessionID, role: "user", time: { created: Date.now() },
       agent: agent.name,
       model: { providerID: ProviderID.make("minimax"), modelID: ModelID.make("MiniMax-M2.5") },
     } satisfies MessageV2.User
 
     yield* drain({
-      user,
-      sessionID,
-      model: resolved,
-      agent,
-      system: ["You are a helpful assistant."],
-      messages: [{ role: "user", content: "Hello" }],
-      tools: {},
+      user, sessionID, model: resolved, agent,
+      system: ["You are a helpful assistant."], messages: [{ role: "user", content: "Hello" }], tools: {},
     })
 
     const capture = yield* Effect.promise(() => request)
@@ -1951,35 +1558,17 @@ describe("session.llm.stream", () => {
       {
         type: "message_start",
         message: {
-          id: "msg-tool-order",
-          model: model.id,
-          usage: {
-            input_tokens: 3,
-            cache_creation_input_tokens: null,
-            cache_read_input_tokens: null,
-          },
+          id: "msg-tool-order", model: model.id,
+          usage: { input_tokens: 3, cache_creation_input_tokens: null, cache_read_input_tokens: null },
         },
       },
-      {
-        type: "content_block_start",
-        index: 0,
-        content_block: { type: "text", text: "" },
-      },
-      {
-        type: "content_block_delta",
-        index: 0,
-        delta: { type: "text_delta", text: "ok" },
-      },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
       { type: "content_block_stop", index: 0 },
       {
         type: "message_delta",
         delta: { stop_reason: "end_turn", stop_sequence: null, container: null },
-        usage: {
-          input_tokens: 3,
-          output_tokens: 2,
-          cache_creation_input_tokens: null,
-          cache_read_input_tokens: null,
-        },
+        usage: { input_tokens: 3, output_tokens: 2, cache_creation_input_tokens: null, cache_read_input_tokens: null },
       },
       { type: "message_stop" },
     ]
@@ -1989,10 +1578,7 @@ describe("session.llm.stream", () => {
     const sessionID = SessionID.make("session-test-anthropic-tools")
     const agent = primaryAgent()
     const user = {
-      id: MessageID.make("msg_user-anthropic-tools"),
-      sessionID,
-      role: "user",
-      time: { created: Date.now() },
+      id: MessageID.make("msg_user-anthropic-tools"), sessionID, role: "user", time: { created: Date.now() },
       agent: agent.name,
       model: { providerID: ProviderID.make("anthropic"), modelID: resolved.id, variant: "max" },
     } satisfies MessageV2.User
@@ -2000,86 +1586,48 @@ describe("session.llm.stream", () => {
     const input = [
       {
         info: {
-          id: "msg_user",
-          sessionID,
-          role: "user",
-          time: { created: 1 },
+          id: "msg_user", sessionID, role: "user", time: { created: 1 },
           agent: "gentleman",
           model: { providerID: "anthropic", modelID: "claude-opus-4-6", variant: "max" },
         },
         parts: [
           {
-            id: "p_user",
-            sessionID,
-            messageID: "msg_user",
-            type: "text",
+            id: "p_user", sessionID, messageID: "msg_user", type: "text",
             text: "Can you check whether there are any PDF files in my home directory?",
           },
         ],
       },
       {
         info: {
-          id: "msg_call",
-          sessionID,
-          parentID: "msg_user",
-          role: "assistant",
-          mode: "gentleman",
-          agent: "gentleman",
-          variant: "max",
-          path: { cwd: "/root", root: "/" },
+          id: "msg_call", sessionID, parentID: "msg_user", role: "assistant",
+          mode: "gentleman", agent: "gentleman", variant: "max", path: { cwd: "/root", root: "/" },
           cost: 0,
           tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-          modelID: "claude-opus-4-6",
-          providerID: "anthropic",
-          time: { created: 2, completed: 3 },
+          modelID: "claude-opus-4-6", providerID: "anthropic", time: { created: 2, completed: 3 },
           finish: "tool-calls",
         },
         parts: [
+          { id: "p_step", sessionID, messageID: "msg_call", type: "step-start" },
           {
-            id: "p_step",
-            sessionID,
-            messageID: "msg_call",
-            type: "step-start",
-          },
-          {
-            id: "p_read",
-            sessionID,
-            messageID: "msg_call",
-            type: "tool",
-            tool: "read",
-            callID: "toolu_01N8mDEzG8DSTs7UPHFtmgCT",
+            id: "p_read", sessionID, messageID: "msg_call", type: "tool",
+            tool: "read", callID: "toolu_01N8mDEzG8DSTs7UPHFtmgCT",
             state: {
-              status: "completed",
-              input: { filePath: "/root" },
-              output: "<path>/root</path>",
-              metadata: {},
-              title: "root",
-              time: { start: 10, end: 11 },
+              status: "completed", input: { filePath: "/root" }, output: "<path>/root</path>", metadata: {},
+              title: "root", time: { start: 10, end: 11 },
             },
           },
           {
-            id: "p_glob",
-            sessionID,
-            messageID: "msg_call",
-            type: "tool",
-            tool: "glob",
-            callID: "toolu_01APxrADs7VozN8uWzw9WwHr",
+            id: "p_glob", sessionID, messageID: "msg_call", type: "tool",
+            tool: "glob", callID: "toolu_01APxrADs7VozN8uWzw9WwHr",
             state: {
               status: "completed",
               input: { pattern: "**/*.pdf", path: "/root" },
-              output: "No files found",
-              metadata: {},
-              title: "root",
-              time: { start: 12, end: 13 },
+              output: "No files found", metadata: {}, title: "root", time: { start: 12, end: 13 },
             },
           },
           {
-            id: "p_text",
-            sessionID,
-            messageID: "msg_call",
-            type: "text",
-            text: "I checked your home directory and looked for PDF files.",
-            time: { start: 14, end: 15 },
+            id: "p_text", sessionID, messageID: "msg_call", type: "text",
+            text: "I checked your home directory and looked for PDF files.", time: { start: 14, end: 15 },
           },
         ],
       },
@@ -2087,16 +1635,11 @@ describe("session.llm.stream", () => {
 
     const modelMessages = yield* Effect.promise(() => MessageV2.toModelMessages(input as any, resolved))
     yield* drain({
-      user,
-      sessionID,
-      model: resolved,
-      agent,
-      system: [],
-      messages: modelMessages,
+      user, sessionID, model: resolved, agent,
+      system: [], messages: modelMessages,
       tools: {
         read: tool({
-          description: "Stub read tool",
-          inputSchema: z.object({ filePath: z.string() }),
+          description: "Stub read tool", inputSchema: z.object({ filePath: z.string() }),
           execute: async () => ({ output: "stub" }),
         }),
         glob: tool({
@@ -2122,16 +1665,9 @@ describe("session.llm.stream", () => {
     expect(toolUseIndex).toBeGreaterThan(0)
     expect(messages[toolUseIndex].role).toBe("assistant")
     expect(messages[toolUseIndex].content.filter((part) => part.type === "tool_use")).toMatchObject([
+      { type: "tool_use", id: "toolu_01N8mDEzG8DSTs7UPHFtmgCT", name: "read", input: { filePath: "/root" } },
       {
-        type: "tool_use",
-        id: "toolu_01N8mDEzG8DSTs7UPHFtmgCT",
-        name: "read",
-        input: { filePath: "/root" },
-      },
-      {
-        type: "tool_use",
-        id: "toolu_01APxrADs7VozN8uWzw9WwHr",
-        name: "glob",
+        type: "tool_use", id: "toolu_01APxrADs7VozN8uWzw9WwHr", name: "glob",
         input: { pattern: "**/*.pdf", path: "/root" },
       },
     ])
@@ -2149,11 +1685,8 @@ describe("session.llm.stream", () => {
         enabled_providers: ["anthropic"],
         provider: {
           anthropic: {
-            name: "Anthropic",
-            env: ["ANTHROPIC_API_KEY"],
-            npm: "@ai-sdk/anthropic",
-            api: "https://api.anthropic.com/v1",
-            models: { [model.id]: configModel(model) as ConfigModel },
+            name: "Anthropic", env: ["ANTHROPIC_API_KEY"], npm: "@ai-sdk/anthropic",
+            api: "https://api.anthropic.com/v1", models: { [model.id]: configModel(model) as ConfigModel },
             options: { apiKey: "test-anthropic-key", baseURL: `${state.server!.url.origin}/v1` },
           },
         },
@@ -2177,31 +1710,19 @@ describe("session.llm.stream", () => {
     const resolved = yield* Provider.use.getModel(ProviderID.make(geminiFixture.providerID), ModelID.make(model.id))
     const sessionID = SessionID.make("session-test-4")
     const agent = {
-      name: "test",
-      mode: "primary",
-      options: {},
-      permission: [{ permission: "*", pattern: "*", action: "allow" }],
-      temperature: 0.3,
-      topP: 0.8,
+      name: "test", mode: "primary", options: {},
+      permission: [{ permission: "*", pattern: "*", action: "allow" }], temperature: 0.3, topP: 0.8,
     } satisfies Agent.Info
 
     const user = {
-      id: MessageID.make("msg_user-4"),
-      sessionID,
-      role: "user",
-      time: { created: Date.now() },
+      id: MessageID.make("msg_user-4"), sessionID, role: "user", time: { created: Date.now() },
       agent: agent.name,
       model: { providerID: ProviderID.make(geminiFixture.providerID), modelID: resolved.id },
     } satisfies MessageV2.User
 
     yield* drain({
-      user,
-      sessionID,
-      model: resolved,
-      agent,
-      system: ["You are a helpful assistant."],
-      messages: [{ role: "user", content: "Hello" }],
-      tools: {},
+      user, sessionID, model: resolved, agent,
+      system: ["You are a helpful assistant."], messages: [{ role: "user", content: "Hello" }], tools: {},
     })
 
     const capture = yield* Effect.promise(() => request)

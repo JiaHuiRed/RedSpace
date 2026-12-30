@@ -19,18 +19,12 @@ type Observer = ReturnType<typeof RequestEvidence.create>
 type FetchInit = Parameters<typeof fetch>[1]
 
 const chatChunk = (delta: object, finishReason: string | null = null) => ({
-  id: "chatcmpl_fixture",
-  choices: [{ index: 0, delta, finish_reason: finishReason }],
-  usage: null,
+  id: "chatcmpl_fixture", choices: [{ index: 0, delta, finish_reason: finishReason }], usage: null,
 })
 
 const sse = (chunks: ReadonlyArray<unknown>, headers: Record<string, string> = {}) =>
   new Response(
-    [
-      ...chunks.flatMap((chunk) => [`data: ${JSON.stringify(chunk)}`, ""]),
-      "data: [DONE]",
-      "",
-    ].join("\n"),
+    [...chunks.flatMap((chunk) => [`data: ${JSON.stringify(chunk)}`, ""]), "data: [DONE]", ""].join("\n"),
     { headers: { "content-type": "text/event-stream", ...headers } },
   )
 
@@ -60,10 +54,7 @@ const observer = (ids: string[]) =>
 
 const modelWith = (fetch: typeof globalThis.fetch, middleware: LanguageModelMiddleware[]) => {
   const compatible = createOpenAICompatible({
-    name: "ai-sdk-correlation-test",
-    baseURL: "https://correlation.test/v1",
-    apiKey: "test-key",
-    fetch,
+    name: "ai-sdk-correlation-test", baseURL: "https://correlation.test/v1", apiKey: "test-key", fetch,
   })
   return wrapLanguageModel({ model: compatible.chatModel("fixture-model"), middleware })
 }
@@ -85,9 +76,7 @@ const drive = async (
 ): Promise<Driven> => {
   const state = LLMAISDK.adapterState()
   const result = streamText({
-    model,
-    messages: options.messages ?? [{ role: "user", content: "hello" }],
-    allowSystemInMessages: true,
+    model, messages: options.messages ?? [{ role: "user", content: "hello" }], allowSystemInMessages: true,
     maxRetries: options.maxRetries ?? 0,
   })
   const events: LLMEvent[] = []
@@ -110,24 +99,17 @@ const finishSteps = (parts: ReadonlyArray<AdapterPart>) =>
 const unchecked = (input: unknown) => input as AdapterPart
 
 const deepSeekModel: Provider.Model = {
-  id: ModelID.make("deepseek-chat"),
-  providerID: ProviderID.make("deepseek"),
+  id: ModelID.make("deepseek-chat"), providerID: ProviderID.make("deepseek"),
   api: { id: "deepseek-chat", url: "https://correlation.test/v1", npm: "@ai-sdk/openai-compatible" },
   name: "DeepSeek Chat",
   capabilities: {
-    temperature: true,
-    reasoning: false,
-    attachment: false,
-    toolcall: true,
+    temperature: true, reasoning: false, attachment: false, toolcall: true,
     input: { text: true, audio: false, image: false, video: false, pdf: false },
     output: { text: true, audio: false, image: false, video: false, pdf: false },
     interleaved: false,
   },
   cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-  limit: { context: 128_000, input: 128_000, output: 32_000 },
-  status: "active",
-  options: {},
-  headers: {},
+  limit: { context: 128_000, input: 128_000, output: 32_000 }, status: "active", options: {}, headers: {},
   release_date: "2026-01-01",
 }
 
@@ -150,10 +132,7 @@ describe("AI SDK request correlation", () => {
     const control = await drive(
       // Control run without diagnostics: same provider, same messages, no middleware.
       createOpenAICompatible({
-        name: "ai-sdk-correlation-test",
-        baseURL: "https://correlation.test/v1",
-        apiKey: "test-key",
-        fetch,
+        name: "ai-sdk-correlation-test", baseURL: "https://correlation.test/v1", apiKey: "test-key", fetch,
       }).chatModel("fixture-model"),
       { messages: [{ role: "system", content: "stable system" }, { role: "user", content: "hello" }] },
     )
@@ -298,10 +277,7 @@ describe("AI SDK request correlation", () => {
         const result = await doStream()
         const response = (result as { response?: { headers?: Record<string, string> } }).response
         if (!response?.headers) return result
-        return {
-          ...(result as object),
-          response: { ...response, headers: { ...response.headers } },
-        } as typeof result
+        return { ...(result as object), response: { ...response, headers: { ...response.headers } } } as typeof result
       },
     }
     const received: Array<Record<string, string>> = []
@@ -368,11 +344,8 @@ describe("AI SDK request correlation", () => {
       LLMAISDK.toLLMEvents(
         state,
         unchecked({
-          type: "finish-step",
-          finishReason: "stop",
-          rawFinishReason: "stop",
-          usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
-          providerMetadata: undefined,
+          type: "finish-step", finishReason: "stop", rawFinishReason: "stop",
+          usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, providerMetadata: undefined,
         }),
       ),
     )

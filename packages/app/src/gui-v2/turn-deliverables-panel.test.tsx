@@ -23,10 +23,7 @@ function mount(props: Parameters<typeof TurnDeliverablesPanel>[0]) {
 }
 
 function stubOpenPath(openPath: (path: string) => Promise<void>) {
-  Object.defineProperty(window, "api", {
-    configurable: true,
-    value: { openPath },
-  })
+  Object.defineProperty(window, "api", { configurable: true, value: { openPath } })
 }
 
 afterEach(() => {
@@ -104,9 +101,7 @@ test("source code is viewed in-app, without changing the system-open behavior of
   stubOpenPath(openPath)
   const onViewFile = vi.fn()
   const root = mount({
-    files: [file("src/panel.tsx"), file("docs/brief.pdf", "document")],
-    directory: "D:/work",
-    onViewFile,
+    files: [file("src/panel.tsx"), file("docs/brief.pdf", "document")], directory: "D:/work", onViewFile,
     onSource: () => {},
   })
   const [code, pdf] = root.querySelectorAll<HTMLButtonElement>('[data-action="open-deliverable"]')
@@ -145,23 +140,15 @@ const readerSession = "ses_deliverables_test"
 function readerFeed(): SessionFeed {
   const info = (id: string, role: "user" | "assistant", extra: Record<string, unknown> = {}) =>
     ({
-      id,
-      sessionID: readerSession,
-      role,
+      id, sessionID: readerSession, role,
       time: { created: 1, ...(role === "assistant" ? { completed: 2 } : {}) },
       ...extra,
     }) as unknown as Message
   const write: Part = {
-    id: "part_write",
-    sessionID: readerSession,
-    messageID: "msg_assistant",
-    type: "tool",
-    callID: "call_write",
-    tool: "write",
+    id: "part_write", sessionID: readerSession, messageID: "msg_assistant", type: "tool",
+    callID: "call_write", tool: "write",
     state: {
-      status: "completed",
-      input: { filePath: `${readerDirectory}/site/index.html` },
-      output: "",
+      status: "completed", input: { filePath: `${readerDirectory}/site/index.html` }, output: "",
       title: "write",
       metadata: { filepath: `${readerDirectory}/site/index.html`, exists: false },
       time: { start: 1, end: 2 },
@@ -172,12 +159,8 @@ function readerFeed(): SessionFeed {
     { info: info("msg_assistant", "assistant", { parentID: "msg_user", finish: "stop" }), parts: [write] },
   ]
   return {
-    rows,
-    status: "ready",
-    more: false,
-    loadingOlder: false,
-    newer: false,
-    lastError: undefined,
+    rows, status: "ready", more: false, loadingOlder: false,
+    newer: false, lastError: undefined,
     loadOlder: async () => {},
     loadLatest: async () => {},
     loadAround: async () => false,
@@ -188,10 +171,7 @@ function readerFeed(): SessionFeed {
 
 function readerClient() {
   return {
-    session: {
-      status: async () => ({ data: {} }),
-      messageVersions: async () => ({ data: [] }),
-    },
+    session: { status: async () => ({ data: {} }), messageVersions: async () => ({ data: [] }) },
     permission: { list: async () => ({ data: [] }) },
     question: { list: async () => ({ data: [] }) },
     command: { list: async () => ({ data: [] }) },
