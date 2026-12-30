@@ -1,3 +1,4 @@
+import { windowPreference } from "./window-preference"
 import type { Event, OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js"
 import { pathKey } from "@/utils/path-key"
@@ -433,7 +434,13 @@ export default function OfficePreview(props: Props) {
     })
   })
 
-  const [byWorkspace, setByWorkspace] = createSignal(false)
+  const grouping = windowPreference("office-group")
+  const [byWorkspace, setByWorkspace] = createSignal(grouping.get() === "workspace")
+  function toggleGrouping() {
+    const next = !byWorkspace()
+    setByWorkspace(next)
+    grouping.set(next ? "workspace" : "desk")
+  }
   const roster = () => byWorkspace() ? [] : data().desks
   const codeIDs = createMemo(() => new Set(roster().map((desk) => desk.id)))
   // 初生会话按项目和工作树入座。同名目录、不同项目或不同工作树各有自己的工位。
@@ -682,7 +689,7 @@ export default function OfficePreview(props: Props) {
       <div class="office-sessions">
         <div class="office-session-controls">
           <Show when={data().desks.length}>
-            <button type="button" class="office-control" aria-pressed={byWorkspace()} onClick={() => setByWorkspace(!byWorkspace())}>
+            <button type="button" class="office-control" aria-pressed={byWorkspace()} onClick={toggleGrouping}>
               按工作区
             </button>
           </Show>
