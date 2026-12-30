@@ -1,4 +1,6 @@
 import type { ComputerCommand } from "@redcode-ai/core/computer-use"
+import type { BrowserCommand } from "@redcode-ai/core/project-browser"
+import { projectHost, discardBrowser } from "./project-browser"
 import { computerSupported } from "./computer-channel"
 import { localComputerPage, validComputerCommand } from "./computer-control"
 import { answerComputerPrompt, computerUse } from "./computer-use"
@@ -142,6 +144,10 @@ export function registerIpcHandlers(deps: Deps) {
     const source = BrowserWindow.fromWebContents(event.sender)
     return !!source && getMainWindows().includes(source) && localComputerPage(event.senderFrame.url)
   }
+  ipcMain.handle("project-browser:command", (event, binding: string, command: BrowserCommand) => {
+    if (!isLocalWorkbench(event) || !initialized.get(event.sender)?.ready) throw Error("Local workbench required")
+    return projectHost(BrowserWindow.fromWebContents(event.sender)!).command(binding, command)
+  })
   const voice = voiceHost(voiceWorker, process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "RedSpace", "voice") : "")
   if (process.platform === "win32") {
     void app.whenReady().then(() => {
@@ -255,6 +261,7 @@ export function registerIpcHandlers(deps: Deps) {
       initialized.set(client, { ready: false })
       const owner = client.id
       const reset = () => {
+        discardBrowser(owner)
         voice.cancel(owner)
         initialized.delete(client)
         client.off("did-start-navigation", navigate)

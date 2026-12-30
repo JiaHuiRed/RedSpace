@@ -1,5 +1,6 @@
 import { startupFailure, trackStartup, type StageEvent } from "./sidecar-startup"
 import { bindComputerUse } from "./computer-use"
+import { reserveServerPort } from "./project-browser"
 import { bundledResources } from "@redcode-ai/core/profile"
 import type { ChildEvent } from "@redcode-ai/core/sidecar-child"
 import { stopSidecarRoot } from "./sidecar-process"
@@ -101,6 +102,7 @@ export async function spawnLocalServer(
     serviceName: SIDECAR_SERVICE_NAME,
     stdio: "pipe",
   })
+  const releasePort = reserveServerPort(port)
   let tree: Tree | undefined
   if (process.platform === "win32") {
     // Electron only guarantees pid from the spawn event until exit.
@@ -135,6 +137,7 @@ export async function spawnLocalServer(
 
   app.on("child-process-gone", onProcessGone)
   child.once("exit", (code) => {
+    releasePort()
     stopDreamPower()
     exited = true
     lifetime.abort(new Error("Sidecar exited with code " + code))

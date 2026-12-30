@@ -85,6 +85,10 @@ const api: ElectronAPI = {
       ipcRenderer.send("voice:cancel", id)
     },
   } : undefined,
+  projectBrowser: local ? {
+    send: (binding, command) => ipcRenderer.invoke("project-browser:command", binding, command),
+    listen: (listener) => subscribe("project-browser:state", listener),
+  } : undefined,
   computerUse: local && process.argv.includes("--redspace-computer-use") ? {
     command: (command) => ipcRenderer.invoke("computer:command", command),
     subscribe: (listener) => {

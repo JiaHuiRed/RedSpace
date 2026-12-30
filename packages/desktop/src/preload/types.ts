@@ -1,4 +1,5 @@
 import type { ComputerBridge } from "@redcode-ai/core/computer-use"
+import type { ProjectBrowser } from "@redcode-ai/core/project-browser"
 import type { DesktopRuntimeSnapshot } from "../../../app/src/gui-v2/flight-runtime"
 import type { Locale } from "../../../app/src/i18n/locale"
 import type { MusicLibrary } from "@redcode-ai/app/music-files"
@@ -70,6 +71,7 @@ export type ElectronAPI = {
   readonly initialLocale?: Locale
   voice?: VoiceBridge
   computerUse?: ComputerBridge
+  projectBrowser?: ProjectBrowser
   getRuntimeSnapshot?: (mode: DesktopRuntimeSnapshot["scope"]) => Promise<DesktopRuntimeSnapshot>
   appVersion: string
   desktopPet: DesktopPetBridge
