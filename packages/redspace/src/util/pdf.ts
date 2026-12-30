@@ -1,8 +1,8 @@
-import { attachmentInlineBytesExceeded } from "@/session/image-tokens"
+import { attachmentInlineBytesExceeded, PDF_PAGE_LIMIT } from "@/session/image-tokens"
 import { fileURLToPath } from "node:url"
 import { DOCUMENT_REFERENCE_NAME_BYTES, DOCUMENT_REFERENCE_PATH_BYTES } from "@redcode-ai/core/util/document-reference"
 
-export const PDF_PAGE_LIMIT = 10
+export { PDF_PAGE_LIMIT }
 // Explicit page reads can open a larger source, never return a larger attachment.
 export const PDF_SOURCE_BYTES = 32 * 1024 * 1024
 
@@ -36,7 +36,8 @@ export function pdfUpload(url: string) {
   if (bytes.length <= PDF_SOURCE_BYTES) return bytes
 }
 
-// Only project references; never dereference a file URL while replaying history.
+// Return the known page count for inline PDFs, or a short reference instead of the file.
+// Never dereference a file URL while replaying history.
 export async function pdfReference(part: { id: string; url: string; filename?: string; metadata?: Record<string, unknown> }) {
   const invalid = "[PDF unavailable: invalid reference or source exceeds 32 MiB.]"
   if (part.url.startsWith("file:")) {
@@ -58,7 +59,7 @@ export async function pdfReference(part: { id: string; url: string; filename?: s
   const bytes = pdfUpload(part.url)
   if (!bytes) return invalid
   const pages = await pdfCount(bytes)
-  if ((!pages || pages <= PDF_PAGE_LIMIT) && !attachmentInlineBytesExceeded(bytes.length)) return
+  if ((!pages || pages <= PDF_PAGE_LIMIT) && !attachmentInlineBytesExceeded(bytes.length)) return pages
   if (!/^prt[\w-]{1,96}$/.test(part.id)) return invalid
   const name = part.filename && Buffer.byteLength(part.filename) <= DOCUMENT_REFERENCE_NAME_BYTES ? part.filename : undefined
   return `[PDF: ${JSON.stringify({ name, filePath: `pdf:${part.id}`, pages })}. Use read with pages, up to ${PDF_PAGE_LIMIT} at a time.]`
@@ -66,7 +67,8 @@ export async function pdfReference(part: { id: string; url: string; filename?: s
 
 export async function readPdf(bytes: Uint8Array, range?: ReturnType<typeof pdfRange>) {
   const document = await open(bytes)
-  if (!range && (!document || document.count <= PDF_PAGE_LIMIT)) return { bytes, message: "PDF read successfully" }
+  if (!range && (!document || document.count <= PDF_PAGE_LIMIT))
+    return { bytes, pages: document?.count, message: "PDF read successfully" }
   if (!document) throw new Error("Cannot extract PDF pages: unreadable or encrypted document.")
   const { source, count } = document
   const { start, end } = range ?? { start: 1, end: PDF_PAGE_LIMIT }
@@ -80,5 +82,5 @@ export async function readPdf(bytes: Uint8Array, range?: ReturnType<typeof pdfRa
   const selected = await output.save()
   if (attachmentInlineBytesExceeded(selected.byteLength))
     throw new Error("Selected PDF pages exceed the attachment byte budget. Request fewer pages.")
-  return { bytes: selected, message: `PDF pages ${start}-${end} of ${count}.` }
+  return { bytes: selected, pages: indices.length, message: `PDF pages ${start}-${end} of ${count}.` }
 }

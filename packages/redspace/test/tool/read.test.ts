@@ -634,6 +634,7 @@ describe("tool.read truncation", () => {
         const selected = yield* Effect.promise(() => PDFDocument.load(Buffer.from(url.split(",")[1], "base64")))
         const expected = pages === "11" ? [11] : Array.from({ length: 10 }, (_, i) => i + (pages ? 3 : 1))
         expect(selected.getPages().map((p) => p.getWidth() / 100)).toEqual(expected)
+        expect(result.attachments?.[0]?.metadata?.pdfPages).toBe(expected.length)
         expect(result.output).toContain("of 12")
       }
       for (const pages of ["1-11", "0", "2-1", "1-", "1,2", "13"]) {

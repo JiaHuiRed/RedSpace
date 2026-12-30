@@ -24,10 +24,9 @@ import { NotFoundError } from "@/storage/storage"
 import { and, asc, desc, eq, getTableColumns, inArray, sql, type SQL } from "drizzle-orm"
 import { MessageTable, PartTable, SessionTable } from "./session.sql"
 import * as ProviderError from "@/provider/error"
-import { iife } from "@/util/iife"
 import { errorMessage } from "@/util/error"
 import { isMedia } from "@/util/media"
-import { pdfReference } from "@/util/pdf"
+import { pdfRange, pdfReference } from "@/util/pdf"
 import { isCompleteSummary } from "./summary-complete"
 import { visiblePath } from "./message-tree"
 import { withHistoryReader, type HistoryParts } from "./history-parts"
@@ -1002,6 +1001,8 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
 ) {
   const result: UIMessage[] = []
   const toolNames = new Set<string>()
+  // Only used during this conversion. The SDK strips attachment metadata from both file shapes.
+  const pdfPages = new Map<string, number>()
   const clips = supportsMediaClips(model)
   let previousAssistant: Pick<Assistant, "providerID" | "modelID"> | undefined
   // Track media from tool results that need to be injected as user messages
@@ -1047,16 +1048,17 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
         type: "content",
         value: [
           ...(outputObject.text ? [{ type: "text", text: outputObject.text }] : []),
-          ...attachments.map((attachment) => ({
+          ...attachments.map((attachment) => {
             // 260807 Red v7: 工具结果内容的 "media" 变体并入 file 族，内联 base64 用 "file-data"
             // （data 字段是纯 base64；"file" 变体收 URL，会把 base64 当 URL 解析直接抛错）
-            type: "file-data",
-            mediaType: attachment.mime,
-            data: iife(() => {
-              const commaIndex = attachment.url.indexOf(",")
-              return commaIndex === -1 ? attachment.url : attachment.url.slice(commaIndex + 1)
-            }),
-          })),
+            const file = {
+              type: "file-data",
+              mediaType: attachment.mime,
+              data: attachment.url.slice(attachment.url.indexOf(",") + 1),
+            }
+            if (attachment.mime === "application/pdf") ImageTokens.notePdfPages(file, pdfPages.get(attachment.url))
+            return file
+          }),
         ],
       }
     }
@@ -1106,7 +1108,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
         if (part.type === "file" && part.mime !== "text/plain" && part.mime !== "application/x-directory") {
           // Provider-facing output is a short path hint, never a fetchable file part.
           const pdf = part.mime === "application/pdf" ? yield* Effect.promise(() => pdfReference(part)) : undefined
-          if (pdf) {
+          if (typeof pdf === "string") {
             userMessage.parts.push({ type: "text", text: pdf })
           } else if (isMediaReferenceMime(part.mime)) {
             const ref = mediaReference(part)
@@ -1141,6 +1143,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
               text: `[Attached ${part.mime}: ${part.filename ?? "file"}]`,
             })
           } else {
+            if (typeof pdf === "number") pdfPages.set(part.url, pdf)
             userMessage.parts.push({
               type: "file",
               // 260808 Red：原来是 stripDataUrlPrefix(part.url)，剥掉 data: 前缀留下裸 base64——
@@ -1329,6 +1332,14 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
             }
             const outputText = explain(fitted.truncated ? `${fitted.text}${BUDGET_NOTICE}` : fitted.text)
             const attachments = fitted.attachments
+            const pdf = attachments.length === 1 ? attachments[0] : undefined
+            if (pdf?.mime === "application/pdf" && part.tool === "read") {
+              // Older reads persisted the requested range but not the extracted page count.
+              const pages = pdf.metadata?.pdfPages
+              const range = typeof part.state.input.pages === "string" ? pdfRange(part.state.input.pages) : undefined
+              if (typeof pages === "number") pdfPages.set(pdf.url, pages)
+              else if (range) pdfPages.set(pdf.url, range.end - range.start + 1)
+            }
 
             // For providers that don't support media in tool results, extract media files
             // (images, PDFs) to be sent as a separate user message
@@ -1458,6 +1469,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
   if (pendingGoal) appendGoal(pendingGoal)
   return {
     messages: result,
+    pdfPages,
     tools: Object.fromEntries(Array.from(toolNames).map((toolName) => [toolName, { toModelOutput }])),
   }
 })
@@ -1507,15 +1519,27 @@ export const projectModelMessages = Effect.fnUntraced(function* (
   options?: ModelMessageOptions,
   anchor?: MessageID,
 ) {
-  const { messages, tools } = yield* toUIMessages(input, model, options)
+  const { messages, tools, pdfPages } = yield* toUIMessages(input, model, options)
   yield* Effect.yieldNow
   const visible = messages.filter((msg) => msg.parts.some((part) => part.type !== "step-start"))
   const index = anchor ? visible.findLastIndex((msg) => msg.role === "assistant" && msg.id === anchor) : -1
-  const convert = (items: typeof visible) =>
-    convertToModelMessages(items, {
+  const convert = async (items: typeof visible) => {
+    const converted = await convertToModelMessages(items, {
       //@ts-expect-error (convertToModelMessages expects a ToolSet but only actually needs tools[name]?.toModelOutput)
       tools,
     })
+    // User uploads and extracted tool media become SDK { data: { type: "url", url } }.
+    if (!pdfPages.size) return converted
+    for (const message of converted) {
+      if (message.role !== "user" || typeof message.content === "string") continue
+      for (const part of message.content) {
+        if (part.type !== "file" || part.mediaType !== "application/pdf") continue
+        if (typeof part.data === "object" && "url" in part.data)
+          ImageTokens.notePdfPages(part.data, pdfPages.get(String(part.data.url)))
+      }
+    }
+    return converted
+  }
   if (index < 0) return { messages: yield* Effect.promise(() => convert(visible)), covered: undefined }
   const end = index + 1
   const head = yield* Effect.promise(() => convert(end === visible.length ? visible : visible.slice(0, end)))

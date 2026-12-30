@@ -416,6 +416,7 @@ export const ReadTool = Tool.define(
           attachments: [{
             type: "file" as const,
             mime: "application/pdf",
+            metadata: { pdfPages: pdf.pages },
             url: `data:application/pdf;base64,${Buffer.from(pdf.bytes).toString("base64")}`,
           }],
         }
@@ -625,6 +626,7 @@ export const ReadTool = Tool.define(
             {
               type: "file" as const,
               mime,
+              ...(pdf?.pages ? { metadata: { pdfPages: pdf.pages } } : {}),
               url: `data:${mime};base64,${Buffer.from(pdf?.bytes ?? bytes).toString("base64")}`,
             },
           ],

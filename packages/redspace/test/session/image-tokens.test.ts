@@ -135,12 +135,34 @@ describe("estimateModelMessages", () => {
     expect(estimateModelMessages(messages, model)).toBeGreaterThanOrEqual(1024)
   })
 
-  test("leaves non-image files priced by their serialized length", () => {
+  test("charges inline PDFs once, independently of encoding length, without discounting text or links", () => {
+    const mime = "application/pdf"
+    const data = "A".repeat(2_040_868)
+    const url = `data:${mime};base64,${data}`
+    const parts = [
+      { type: "file-data", mediaType: mime, data },
+      { type: "file", mediaType: mime, url },
+      { type: "file", mediaType: mime, data: { type: "url", url: new URL(url) } },
+    ]
+    for (const part of parts) {
+      const cost = estimateModelMessages([part], model)
+      expect(cost).toBeGreaterThan(1_000)
+      expect(cost).toBeLessThan(50_000)
+      expect(Math.abs(estimateModelMessages([part, part], model) - 2 * cost)).toBeLessThan(3)
+    }
+    const one = estimateModelMessages([parts[0]], model)
+    expect(estimateModelMessages([{ ...parts[0], data: "AAAA" }], model)).toBe(one)
+    expect(estimateModelMessages([parts[0], { type: "text", text: "x".repeat(4000) }], model)).toBeGreaterThan(one + 999)
+    const other = [{ type: "text", text: url }, { type: "file", mediaType: mime, url: "https://example.org/a.pdf" }]
+    expect(estimateModelMessages(other, model)).toBe(Token.estimate(JSON.stringify(other)))
+  })
+
+  test("leaves other non-image files priced by their serialized length", () => {
     const messages = [
       {
         role: "user",
         content: [
-          { type: "file", mediaType: "application/pdf", url: `data:application/pdf;base64,${"A".repeat(4000)}` },
+          { type: "file", mediaType: "application/zip", url: `data:application/zip;base64,${"A".repeat(4000)}` },
         ],
       },
     ]

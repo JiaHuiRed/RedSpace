@@ -11,6 +11,7 @@ import { LLMClient } from "@redcode-ai/llm/route"
 import { LLMNative } from "@/session/llm/native-request"
 import { MessageV2 } from "../../src/session/message-v2"
 import { ImageTokens } from "@/session/image-tokens"
+import * as NativePreflight from "@/session/native-preflight"
 import { ProviderTransform } from "@/provider/transform"
 import type { Provider } from "@/provider/provider"
 import { ModelID, ProviderID } from "../../src/provider/schema"
@@ -1004,6 +1005,59 @@ describe("session.message-v2.toModelMessage", () => {
     })
   })
 
+  test("PDF read preflight counts the selected pages, not the base64, on warm and cold history", async () => {
+    const user = userInfo("msg_pdf_user")
+    const assistant = assistantInfo("msg_pdf_assistant", user.id)
+    const costs: number[] = []
+    // Two observed trigger shapes. Use synthetic payloads; old read results have no page metadata.
+    for (const [pages, length, step] of [["16-17", 2_343_756, 215_321], ["1-10", 2_040_868, 83_680]] as const) {
+      const data = "A".repeat(length)
+      const history: MessageV2.WithParts[] = [
+        { info: user, parts: [{ ...basePart(user.id, "q"), type: "text", text: "read" }] },
+        { info: assistant, parts: [{
+          ...basePart(assistant.id, "read"), type: "tool", tool: "read", callID: "read_pdf",
+          state: {
+            status: "completed", input: { filePath: "sample.pdf", pages }, time: { start: 1, end: 2 },
+            output: "PDF read successfully", title: "read", metadata: {},
+            attachments: [{
+              ...basePart(assistant.id, "pdf"), type: "file", mime: "application/pdf",
+              url: `data:application/pdf;base64,${data}`,
+            }],
+          },
+        }] },
+      ]
+      const projected = await Effect.runPromise(MessageV2.projectModelMessages(history, model, {}, assistant.id))
+      const input = { ...projected, model, tools: {}, system: [], limit: 400_000, prefixTokens: 200 }
+      const anchor = { id: assistant.id, context: step, step, prefixTokens: 200, completed: false, legacy: false }
+      const warm = NativePreflight.check({ ...input, anchor })
+      expect(warm.count).toBeLessThan(input.limit)
+      expect(warm.count).toBeGreaterThan(step + 1_000)
+      expect(warm.tool_tokens).toBe(warm.count - step)
+      costs.push(warm.count - step)
+      expect(NativePreflight.check({ ...input, anchor: undefined }).count).toBeLessThan(input.limit)
+      expect(NativePreflight.check({ ...input, anchor: { ...anchor, step: 399_500 } }).count).toBeGreaterThan(input.limit)
+      expect(JSON.stringify(projected.messages).includes(data)).toBe(true)
+    }
+    expect(costs[1]).toBeGreaterThan(4 * costs[0])
+  })
+
+  test("an inline PDF upload uses its parsed page count without adding request fields", async () => {
+    const { PDFDocument } = await import("pdf-lib")
+    const doc = await PDFDocument.create()
+    doc.addPage()
+    const url = `data:application/pdf;base64,${await doc.saveAsBase64()}`
+    const info = userInfo("msg_pdf_upload")
+    const messages = await MessageV2.toModelMessages([{
+      info,
+      parts: [{ ...basePart(info.id, "upload"), type: "file", mime: "application/pdf", url }],
+    }], model)
+    const cost = ImageTokens.estimateModelMessages(messages, model)
+    expect(cost).toBeGreaterThan(1_000)
+    expect(cost).toBeLessThan(5_000)
+    expect(JSON.stringify(messages)).toContain(url)
+    expect(JSON.stringify(messages)).not.toContain("pdfPages")
+  })
+
   test("moves bedrock pdf tool-result media into a separate user message", async () => {
     const bedrockModel: Provider.Model = {
       ...model,
@@ -1058,6 +1112,7 @@ describe("session.message-v2.toModelMessage", () => {
                   ...basePart(assistantID, "file-bedrock-pdf-1"),
                   type: "file",
                   mime: "application/pdf",
+                  metadata: { pdfPages: 2 },
                   filename: "example.pdf",
                   url: `data:application/pdf;base64,${pdf}`,
                 },
@@ -1068,7 +1123,11 @@ describe("session.message-v2.toModelMessage", () => {
       },
     ]
 
-    expect(await MessageV2.toModelMessages(input, bedrockModel)).toStrictEqual([
+    const projected = await MessageV2.toModelMessages(input, bedrockModel)
+    const cost = ImageTokens.estimateModelMessages(projected, bedrockModel)
+    expect(cost).toBeGreaterThan(5_000)
+    expect(cost).toBeLessThan(10_000)
+    expect(projected).toStrictEqual([
       {
         role: "user",
         content: [{ type: "text", text: "run tool" }],

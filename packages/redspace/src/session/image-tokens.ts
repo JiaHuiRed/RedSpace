@@ -55,6 +55,27 @@ export function imageRequestTokens(model: Route, size?: Size) {
 // （type/mediaType/filename）本来就要占位置，占位串本身的贡献可以忽略。
 const PLACEHOLDER = "data:image/*;base64,<image>"
 
+// 261230 Red&Qiu PDF 的编码长度不是模型输入长度。按每页图像及正文预留上下文，
+// 不明页数按一次 read 的整批预算估算。实际用量仍以上游回执为准。
+export const PDF_PAGE_LIMIT = 10
+const PDF_PAGE_TOKENS = 4096
+const pdfPages = new WeakMap<object, number>()
+
+// Only annotate the SDK projection. Never put accounting fields in the request or retain the file.
+export function notePdfPages(part: object, pages: number | undefined) {
+  if (pages !== undefined && Number.isSafeInteger(pages) && pages > 0 && pages <= PDF_PAGE_LIMIT)
+    pdfPages.set(part, pages)
+}
+
+function inlinePdf(part: object, key: string, value: string) {
+  if (key !== "url" && key !== "data") return false
+  if (!("type" in part) || (part.type !== "file" && part.type !== "file-data" && part.type !== "url")) return false
+  if (/^data:application\/pdf(?:;[^,]*)?;base64,/i.test(value.slice(0, 256))) return true
+  // SDK tool outputs use bare base64. Links and references are ordinary strings.
+  return key === "data" && "mediaType" in part && part.mediaType === "application/pdf" &&
+    !/^[a-z][a-z0-9+.-]*:/i.test(value.slice(0, 64))
+}
+
 // Local clips are mono 16 kHz PCM16. Count 10 context tokens/s rather
 // than treating every four characters of the encoded WAV as a text token.
 function clipTokens(value: string) {
@@ -82,8 +103,8 @@ function isImagePayload(container: unknown, key: string, value: string): boolean
  */
 export function countModelMessageContent(value: unknown) {
   const images: (Size | undefined)[] = []
-  let audio = 0
-  const text = JSON.stringify(value, function (this: unknown, key: string, item: unknown) {
+  let media = 0
+  const text = JSON.stringify(value, function (this: object, key: string, item: unknown) {
     if (typeof item !== "string") {
       // SDK v7 puts a URL object under data. Only the parent file part carries mediaType.
       // Inline data URLs are handled once below, when JSON visits the nested url string.
@@ -102,8 +123,12 @@ export function countModelMessageContent(value: unknown) {
       return item
     }
     if ((key === "url" || key === "data") && item.startsWith("data:audio/wav;base64,")) {
-      audio += clipTokens(item)
+      media += clipTokens(item)
       return "data:audio/wav;base64,<audio>"
+    }
+    if (inlinePdf(this, key, item)) {
+      media += (pdfPages.get(this) ?? PDF_PAGE_LIMIT) * PDF_PAGE_TOKENS
+      return "data:application/pdf;base64,<pdf>"
     }
     if (!isImagePayload(this, key, item)) return item
     images.push(sentSize(item))
@@ -112,7 +137,7 @@ export function countModelMessageContent(value: unknown) {
     const remote = /^https?:/i.test(item)
     return remote ? item : PLACEHOLDER
   })
-  return { text: Token.estimate(text ?? "") + audio, images }
+  return { text: Token.estimate(text ?? "") + media, images }
 }
 
 /** 按路由给模型消息估算 token：文本照旧 chars/4，图片按路由投影计价。 */
