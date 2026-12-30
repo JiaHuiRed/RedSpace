@@ -1,5 +1,5 @@
 import { windowPreference } from "./window-preference"
-import { bindShortcut, newDraftKey, prevProjectKey, nextProjectKey } from "./workspace-shortcuts"
+import { matchKeybind, parseKeybind } from "@/context/command"
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
@@ -23,10 +23,13 @@ import { assistantWorkspace } from "./workspace-settings-profile"
 import type { SettingsServersProps } from "./workspace-settings-servers"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
 import { projectT } from "./project-panel.strings"
-import { shortcutAria, terminalShortcut, workspaceBinding } from "./workspace-shortcuts"
+import {
+  approveKey, bindShortcut, isTypingKey, newDraftKey, prevProjectKey, nextProjectKey,
+  queueOnceKey, shortcutAria, terminalShortcut, workspaceBinding,
+} from "./workspace-shortcuts"
 import type { RailInspector } from "./workspace-split"
 import { guiV2Locale, t } from "./strings"
-import { createWorkspaceHistory, recentWorkspaceEntries, RECENT_PROJECTS, type WorkspaceHistory } from "./workspace-history"
+import { createWorkspaceHistory, recentWorkspaceEntries, RECENT_PROJECTS, MAX_PINNED_PROJECTS, type WorkspaceHistory } from "./workspace-history"
 import "./workspace-rail.css"
 
 // A desktop rail toggle can rewrap the transcript. The mounted reader, not
@@ -274,9 +277,15 @@ function RailBody(props: RailProps) {
   let delay: ReturnType<typeof setTimeout>
   const dismiss = () => { clearTimeout(delay); setPopup(undefined) }
   const leave = () => { if (popup() && !popup()?.pin) delay = setTimeout(dismiss, 180) }
-  const pinLabel = (id: string) => history.pinned().includes(id)
-    ? (guiV2Locale === "zh" ? "取消固定" : "Unpin project")
-    : (guiV2Locale === "zh" ? "固定项目" : "Pin project")
+  const pinLabel = (id: string) => {
+    const pinned = history.pinned()
+    const zh = guiV2Locale === "zh"
+    if (pinned.includes(id)) return zh ? "取消固定" : "Unpin project"
+    if (pinned.length < MAX_PINNED_PROJECTS) return zh ? "固定项目" : "Pin project"
+    const last = pinned.at(-1)!
+    const title = projects().find((item) => item.id === last)?.title ?? last
+    return zh ? `固定此项目并取消固定「${title}」` : `Pin this project and unpin “${title}”`
+  }
   createEffect(on([() => props.serverKey, () => props.expanded, openProject], dismiss))
   onCleanup(() => clearTimeout(delay))
   createEffect(() => {
@@ -285,7 +294,14 @@ function RailBody(props: RailProps) {
       if (!(e.target instanceof Element && e.target.closest(".gui-v2-project-flyout, [data-action=rail-workspaces]"))) dismiss()
     }
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !isImeKey(e)) { e.preventDefault(); dismiss() }
+      if (e.defaultPrevented || isTypingKey(e)) return
+      if (e.key === "Escape") { e.preventDefault(); dismiss(); return }
+      if (popup()?.pin || (e.target instanceof Element && e.target.closest(".gui-v2-project-flyout"))) return
+      if (["Shift", "Control", "Alt", "Meta", "Tab"].includes(e.key)) return
+      // Hover never took keyboard focus. Resume shortcuts but don't answer or queue through the flyout.
+      if (matchKeybind(parseKeybind("mod+shift+enter"), e) ||
+          [approveKey, queueOnceKey].some((key) => matchKeybind(parseKeybind(workspaceBinding(key)), e))) e.preventDefault()
+      dismiss()
     }
     window.addEventListener("keydown", key, true)
     window.addEventListener("pointerdown", outside)
@@ -724,7 +740,10 @@ function RailBody(props: RailProps) {
                         onContextMenu={(event) => {
                           event.preventDefault()
                           const rect = event.currentTarget.getBoundingClientRect()
-                          setPopup({ x: event.clientX || rect.left, y: Math.min(event.clientY || rect.top, innerHeight - 54), pin: item.id })
+                          setPopup({
+                            x: Math.min(event.clientX || rect.left, innerWidth - Math.min(310, innerWidth * 0.75) - 8),
+                            y: Math.min(event.clientY || rect.top, innerHeight - 92), pin: item.id,
+                          })
                           queueMicrotask(() => document.querySelector<HTMLElement>("[data-action=pin-project]")?.focus())
                         }}
                         aria-current={openProject() === item.id ? "location" : undefined} {...tip.trigger}>

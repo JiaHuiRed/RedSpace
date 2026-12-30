@@ -534,6 +534,12 @@
   cursor: pointer;
   border-radius: var(--v2-radius-control);
 }
+.gui-v2-project-flyout [data-action="pin-project"] {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: start;
+  white-space: normal;
+}
 .gui-v2-project-flyout :is(strong, small) { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .gui-v2-project-flyout small { color: var(--v2-text-text-muted); }
 .gui-v2-project-new:hover, .gui-v2-project-flyout :is(button, a):hover { background: var(--v2-surface-card); }

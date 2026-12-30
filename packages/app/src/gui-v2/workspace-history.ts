@@ -1,6 +1,7 @@
 import { createEffect, createSignal, on } from "solid-js"
 
 export const RECENT_PROJECTS = 5
+export const MAX_PINNED_PROJECTS = RECENT_PROJECTS - 1
 const MAX_WORKSPACE_HISTORY = 24
 const workspaceHistoryKey = (server: string) => `redspace.gui-v2.workspace-recents:${server}`
 
@@ -38,13 +39,13 @@ export function createWorkspaceHistory(serverKey: () => string) {
       // In-memory ordering still works if local storage is unavailable.
     }
   }
-  const readPins = () => (readWorkspaceHistory(serverKey(), true) ?? []).slice(0, RECENT_PROJECTS - 1)
+  const readPins = () => (readWorkspaceHistory(serverKey(), true) ?? []).slice(0, MAX_PINNED_PROJECTS)
   const [pinned, setPinned] = createSignal(readPins())
   createEffect(on(serverKey, () => setPinned(readPins()), { defer: true }))
   function togglePin(id: string) {
     const previous = pinned()
     const next = previous.includes(id) ? previous.filter((item) => item !== id) :
-      [id, ...previous].slice(0, RECENT_PROJECTS - 1)
+      [id, ...previous].slice(0, MAX_PINNED_PROJECTS)
     setPinned(next)
     try {
       localStorage.setItem(workspaceHistoryKey(serverKey()) + ":pins", JSON.stringify(next))
