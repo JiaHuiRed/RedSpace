@@ -49,6 +49,17 @@ describe("turn deliverables", () => {
     expect(result[0]?.partID).toBe("write")
   })
 
+  test("replays only the file's own recorded patches and never fills a missing receipt", () => {
+    const one = "@@ -1 +1 @@\n-old\n+new"
+    const two = "@@ -1 +1 @@\n-new\n+final"
+    const patch = tool("1", "apply_patch", {}, { diff: "all", files: [
+      { filePath: "/project/a.ts", patch: one }, { filePath: "/project/b.ts", patch: two },
+    ] })
+    const edit = tool("2", "edit", {}, { filediff: { file: "a.ts", patch: two } })
+    expect(collect([patch, edit]).map((f) => f.patches)).toEqual([[one, two], [two]])
+    expect(collect([patch, tool("3", "write", { filePath: "a.ts" })])[0].patches).toBeUndefined()
+  })
+
   test("four tool families: write/edit/image/apply_patch", () => {
     const result = collect([
       tool("write", "write", { filePath: "/project/new.md" }, { exists: false }),

@@ -64,6 +64,27 @@ function openLabel() {
   return hasSystemOpener() ? turnDeliverablesT("open") : turnDeliverablesT("copyPath")
 }
 
+function TurnPatch(props: { file: TurnFile }) {
+  let dialog!: HTMLDialogElement
+  const [open, setOpen] = createSignal(false)
+  const title = zh ? "看这轮差异" : "View turn changes"
+  return <Show when={props.file.patches}>
+    {(patches) => <>
+      <button type="button" class="gui-v2-turn-deliverable-compact-source" data-action="turn-patch"
+        aria-haspopup="dialog" onClick={() => { setOpen(true); dialog.showModal() }}>{title}</button>
+      <dialog ref={dialog} class="gui-v2-turn-patch" aria-label={title + " · " + props.file.path}
+        onClose={() => setOpen(false)}>
+        <header>
+          <strong>{props.file.path}</strong>
+          <button type="button" class="gui-v2-button" onClick={() => dialog.close()}>{zh ? "关闭" : "Close"}</button>
+        </header>
+        <small>{zh ? "本轮工具记录的补丁，按执行顺序显示" : "Patches recorded in this turn, in execution order"}</small>
+        <Show when={open()}><For each={patches()}>{(patch) => <pre dir="ltr">{patch}</pre>}</For></Show>
+      </dialog>
+    </>}
+  </Show>
+}
+
 function CompactDeliverable(props: { file: TurnFile; action: string; onOpen: () => void; onSource: () => void }) {
   const directory = () => directoryOf(props.file.path)
   return (
@@ -91,6 +112,7 @@ function CompactDeliverable(props: { file: TurnFile; action: string; onOpen: () 
           )}
         </Show>
         <span>{turnDeliverablesT(`change.${props.file.change}`)}</span>
+        <TurnPatch file={props.file} />
         <button
           type="button"
           class="gui-v2-turn-deliverable-compact-source"
@@ -210,6 +232,7 @@ export function TurnDeliverablesPanel(props: {
               {page() ? (zh ? "引用此页" : "Quote page") : (zh ? "引用文件" : "Quote file")}
             </button>
           </Show>
+          <TurnPatch file={entry} />
           <button type="button" data-action="deliverable-source" onClick={() => props.onSource(entry)}>{turnDeliverablesT("source")}</button>
         </footer>
       </article>
@@ -298,6 +321,7 @@ export function TurnDeliverablesPanel(props: {
                     </button>
                     <footer class="gui-v2-turn-deliverable-footer">
                       <span>{turnDeliverablesT(`change.${entry.change}`)}</span>
+                      <TurnPatch file={entry} />
                       <button
                         type="button"
                         data-action="deliverable-source"

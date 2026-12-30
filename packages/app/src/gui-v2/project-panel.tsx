@@ -334,6 +334,28 @@ function ChangesView(
     props.hasBranch ? ["worktree", "branch", "session", "latest"] : ["worktree", "session", "latest"]
   const activeScope = () => props.scope === "branch" && !props.hasBranch ? "worktree" : props.scope
   const selected = createMemo(() => props.changes.items.find((item) => item.file === props.changes.selected))
+  let list!: HTMLUListElement
+  const index = () => props.changes.items.findIndex((item) => item.file === props.changes.selected)
+  function choose(path: string) {
+    if (path === props.changes.selected) return
+    const editor = list.parentElement?.querySelector<HTMLElement>(".gui-v2-review-editor :is(textarea,input,[contenteditable=true])")
+    if (editor) {
+      editor.focus()
+      return
+    }
+    props.onSelect(path)
+  }
+  function moveFocus(event: KeyboardEvent) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || isImeKey(event)) return
+    const rows = Array.from(list.querySelectorAll("button"))
+    const at = rows.findIndex((row) => row === event.target)
+    if (at < 0) return
+    const next = event.key === "ArrowUp" ? at - 1 : event.key === "ArrowDown" ? at + 1 :
+      event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1 : undefined
+    if (next === undefined) return
+    event.preventDefault()
+    rows[next]?.focus()
+  }
   // 首次加载才显示加载态；刷新与刷新失败时旧列表留在原处，状态提示在它上方。
   const initialLoad = () =>
     props.changes.status === "idle" || (props.changes.status === "loading" && props.changes.items.length === 0)
@@ -399,7 +421,7 @@ function ChangesView(
       </Switch>
       <Show when={props.changes.status !== "idle" && props.changes.items.length > 0}>
         <div class="gui-v2-project-changes" data-slot="changes-list">
-          <ul class="gui-v2-project-changelist">
+          <ul ref={list} class="gui-v2-project-changelist" onKeyDown={moveFocus}>
             <For each={props.changes.items}>
               {(item) => (
                 <li>
@@ -410,7 +432,7 @@ function ChangesView(
                     data-path={item.file}
                     data-status={item.status}
                     aria-current={props.changes.selected === item.file ? "true" : undefined}
-                    onClick={() => props.onSelect(item.file)}
+                    onClick={() => choose(item.file)}
                   >
                     <span class="gui-v2-project-change-path" data-v2-tooltip={item.file}>
                       {item.file}
@@ -424,6 +446,18 @@ function ChangesView(
             </For>
           </ul>
           <div class="gui-v2-project-diffpane" data-clipboard-file={props.changes.selected} data-clipboard-source={props.scope}>
+            <Show when={index() >= 0 && props.changes.items.length > 1}>
+              <div class="gui-v2-project-diffnav" data-slot="file-navigation">
+                <button type="button" disabled={index() <= 0} onClick={() => choose(props.changes.items[index() - 1].file)}>
+                  ‹ {projectT("changes.prevFile")}
+                </button>
+                <span aria-live="polite">{index() + 1} / {props.changes.items.length}</span>
+                <button type="button" disabled={index() >= props.changes.items.length - 1}
+                  onClick={() => choose(props.changes.items[index() + 1].file)}>
+                  {projectT("changes.nextFile")} ›
+                </button>
+              </div>
+            </Show>
             <Show
               when={selected()}
               keyed
