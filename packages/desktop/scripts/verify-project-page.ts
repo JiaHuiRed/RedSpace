@@ -186,6 +186,7 @@ async function main() {
   assert.deepEqual(latest(), [[pageKey(scope), "shared"]])
   await command({ action: "hide" })
   assert.deepEqual(latest(), [[pageKey(scope), "hidden"]])
+  await js("history.replaceState(null, '', '#summary')")
   await command({ action: "unbind" })
   await command({ action: "bind", scope: { ...scope, sessionID: "ses_other" } })
   assert.deepEqual(latest(), [])
@@ -197,6 +198,45 @@ async function main() {
   await perform([click])
   assert.equal(await js("n"), 3)
   assert.equal(visits, 1)
+
+  // Reloading even the same URL replaces the document, unlike the hash change above.
+  await command({ action: "hide" })
+  const reloaded = once(tab.page, "did-finish-load", { signal: AbortSignal.timeout(3000) })
+  tab.page.reload()
+  await reloaded
+  await mount()
+  assert.deepEqual(latest(), [[pageKey(scope), "manual"]])
+  await assert.rejects(perform([{ action: "observe" }]), /manual control/)
+
+  // Hold the next project's response until the preview has been covered and restored.
+  await share()
+  const second = createServer()
+  await new Promise<void>((done) => second.listen(0, "127.0.0.1", done))
+  const target = second.address()
+  assert(target && typeof target === "object")
+  const requested = once(second, "request", { signal: AbortSignal.timeout(3000) })
+  const loading = tab.page.loadURL(`http://127.0.0.1:${target.port}/`)
+  const [, response] = await requested
+  await command({ action: "bounds" })
+  await mount()
+  const ready = once(tab.page, "dom-ready", { signal: AbortSignal.timeout(3000) })
+  const resource = once(second, "request", { signal: AbortSignal.timeout(3000) })
+  response.setHeader("Content-Type", "text/html")
+  response.end('<title>Second project</title><img src="/slow">')
+  const [image, data] = await resource
+  assert.equal(image.url, "/slow")
+  await ready
+  assert.deepEqual(latest(), [[pageKey(scope), "manual"]])
+  await assert.rejects(perform([{ action: "observe" }]), /manual control/)
+
+  // This document is already committed. A pending image is not a pending navigation.
+  await share()
+  await command({ action: "hide" })
+  await mount()
+  assert.deepEqual(latest(), [[pageKey(scope), "shared"]])
+  data.end()
+  await loading
+  second.close()
   await command({ action: "destroy" })
   assert.deepEqual(latest(), [])
   lifetime.abort()

@@ -26,6 +26,7 @@ export class ProjectTab {
   private viewport?: { width: number; height: number }
   private error?: string
   private requested = ""
+  private navigating = false
   private revision = 0
   private closed = false
   private scale = 1
@@ -83,17 +84,28 @@ export class ProjectTab {
     })
     wc.on("did-start-navigation", (event) => {
       if (!event.isMainFrame) return
-      this.epoch++
+      if (!event.isSameDocument && !this.visible) this.release()
+      else this.epoch++
       this.error = undefined
-      if (!event.isSameDocument) this.errors.length = 0
+      if (!event.isSameDocument) {
+        this.navigating = true
+        this.errors.length = 0
+      }
       this.notify()
+    })
+    // The new document is committed before its images and other resources finish loading.
+    wc.on("did-navigate", () => {
+      this.navigating = false
     })
     wc.on("did-fail-load", (_, code, _description, _url, main) => {
       if (!main || code === -3) return
       this.error = "load"
       this.notify()
     })
-    wc.on("did-stop-loading", () => this.notify())
+    wc.on("did-stop-loading", () => {
+      this.navigating = false // Cancelled navigations may never commit.
+      this.notify()
+    })
     wc.on("did-navigate-in-page", () => this.notify())
     wc.on("page-title-updated", () => this.notify())
     wc.on("render-process-gone", () => {
@@ -241,7 +253,9 @@ export class ProjectTab {
     const visible = this.visible
     if (!rect) {
       if (!visible) return
-      this.interrupt()
+      // Navigation can span the entire hide/restore interval.
+      if (this.navigating) this.release()
+      else this.interrupt()
       this.view.setVisible(false)
       this.notify()
       return
