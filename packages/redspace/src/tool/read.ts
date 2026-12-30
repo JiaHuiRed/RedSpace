@@ -19,6 +19,7 @@ import { PDF_SOURCE_BYTES, pdfRange, pdfUpload, readPdf } from "@/util/pdf"
 import { Reference } from "@/reference/reference"
 import { Hash } from "@redcode-ai/core/util/hash"
 import * as Bom from "@/util/bom"
+import { Filesystem } from "@/util/filesystem"
 import { Service as SnippetService, type Snippet } from "@/session/snippet"
 import { FileTime } from "@/file/time"
 import { ToolJsonSchema } from "./json-schema"
@@ -341,53 +342,6 @@ export const ReadTool = Tool.define(
       return hasher.digest()
     })
 
-    const isBinaryFile = (filepath: string, bytes: Uint8Array) => {
-      const ext = path.extname(filepath).toLowerCase()
-      switch (ext) {
-        case ".zip":
-        case ".tar":
-        case ".gz":
-        case ".exe":
-        case ".dll":
-        case ".so":
-        case ".class":
-        case ".jar":
-        case ".war":
-        case ".7z":
-        case ".doc":
-        case ".docx":
-        case ".xls":
-        case ".xlsx":
-        case ".ppt":
-        case ".pptx":
-        case ".odt":
-        case ".ods":
-        case ".odp":
-        case ".bin":
-        case ".dat":
-        case ".obj":
-        case ".o":
-        case ".a":
-        case ".lib":
-        case ".wasm":
-        case ".pyc":
-        case ".pyo":
-          return true
-      }
-
-      if (bytes.length === 0) return false
-
-      let nonPrintableCount = 0
-      for (let i = 0; i < bytes.length; i++) {
-        if (bytes[i] === 0) return true
-        if (bytes[i] < 9 || (bytes[i] > 13 && bytes[i] < 32)) {
-          nonPrintableCount++
-        }
-      }
-
-      return nonPrintableCount / bytes.length > 0.3
-    }
-
     const run = Effect.fn("ReadTool.execute")(function* (
       params: Schema.Schema.Type<typeof Parameters>,
       ctx: Tool.Context,
@@ -507,7 +461,7 @@ export const ReadTool = Tool.define(
         const bytes = Buffer.concat(chunks)
         if (
           bytes.length !== Number(stat.size) || bytes.includes(0) || !isUtf8(bytes) ||
-          isBinaryFile(filepath, bytes.subarray(0, SAMPLE_BYTES)) || path.relative(filepath, yield* fs.realPath(filepath))
+          Filesystem.isBinaryFile(filepath, bytes.subarray(0, SAMPLE_BYTES)) || path.relative(filepath, yield* fs.realPath(filepath))
         ) return skip
         const output = editExcerpt(filepath, Bom.decode(bytes).text, editTarget)
         if (!output) return skip
@@ -643,7 +597,7 @@ export const ReadTool = Tool.define(
         return { title, output, metadata: { preview: output.slice(0, 2048), truncated: !!doc.next, loaded: [] as string[] } }
       }
 
-      if (isBinaryFile(filepath, sample)) {
+      if (Filesystem.isBinaryFile(filepath, sample)) {
         return yield* Effect.fail(new Error(`Cannot read binary file: ${filepath}`))
       }
 

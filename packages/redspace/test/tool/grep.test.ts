@@ -239,6 +239,28 @@ describe("tool.grep", () => {
     expect(result.metadata.matches).toBe(1)
   })
 
+  it.instance("recovers one bounded UTF-8 fragment for an oversized literal in an authorized file", function* () {
+    const { directory } = yield* TestInstance
+    const file = path.join(directory, "index.jsonl")
+    const prefix = "same.field\n" + "云🌱".repeat(40_000)
+    const source = prefix + "same.field" + "🌱".repeat(100) + "\nsame.field after"
+    yield* Effect.promise(() => fs.writeFile(file, source))
+    const grep = yield* (yield* GrepTool).init()
+    const input = { path: file, pattern: "same.field", literal: true }
+    const result = yield* grep.execute(input, ctx)
+    expect(result.output).toContain("Line 2 (fragment")
+    expect(result.output).toContain("same.field🌱")
+    expect(result.output).toContain("Line 3: same.field after")
+    expect(result.output).not.toContain("�")
+    expect(result.metadata).toMatchObject({ matches: 3, truncated: true })
+    expect(Buffer.byteLength(result.output)).toBeLessThan(1024)
+    const stale = yield* grep.execute(input, {
+      ...ctx, ask: (req) => req.permission === "read" ? Effect.promise(() => fs.writeFile(file, source + "!")) : Effect.void,
+    })
+    expect(stale.output).not.toContain("fragment")
+    expect(stale.output).toContain("oversized")
+  })
+
   it.live("basic search", function* () {
     const grep = yield* (yield* GrepTool).init()
     const result = yield* provideInstance(root)(

@@ -1,11 +1,28 @@
 import { chmod, mkdir, readFile, stat as statFile, writeFile } from "fs/promises"
 import { createWriteStream, existsSync, statSync } from "fs"
 import { realpathSync } from "fs"
-import { dirname, isAbsolute, join, parse, relative, resolve as pathResolve, win32 } from "path"
+import { dirname, extname, isAbsolute, join, parse, relative, resolve as pathResolve, win32 } from "path"
 import { Readable } from "stream"
 import { pipeline } from "stream/promises"
 import { Glob } from "@redcode-ai/core/util/glob"
 import { fileURLToPath } from "url"
+
+const binaryExtensions = new Set([
+  ".zip", ".tar", ".gz", ".exe", ".dll", ".so", ".class", ".jar", ".war", ".7z",
+  ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp", ".bin",
+  ".dat", ".obj", ".o", ".a", ".lib", ".wasm", ".pyc", ".pyo",
+])
+
+export function isBinaryFile(filepath: string, bytes: Uint8Array) {
+  if (binaryExtensions.has(extname(filepath).toLowerCase())) return true
+  if (!bytes.length) return false
+  let nonPrintable = 0
+  for (const byte of bytes) {
+    if (byte === 0) return true
+    if (byte < 9 || (byte > 13 && byte < 32)) nonPrintable++
+  }
+  return nonPrintable / bytes.length > 0.3
+}
 
 // Fast sync version for metadata checks
 export async function exists(p: string): Promise<boolean> {
