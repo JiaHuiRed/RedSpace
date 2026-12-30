@@ -251,6 +251,18 @@ describe("run_code program execution", () => {
     expect(outcome.output.trim()).toBe("")
   }, 30_000)
 
+  it("keeps structured return fields and a valid JSON body when logs crowd the result", async () => {
+    const program = 'const log = "🌱".repeat(18000); return { log, exit: 1, failed: "badge(-1)", more: { log } }'
+    const result = await runProgram(options(program, async () => ({ output: "" })))
+    expect(JSON.parse(result.output)).toMatchObject({ exit: 1, failed: "badge(-1)" })
+    expect(result.output).not.toContain("�")
+    expect(result.truncated).toBe(true)
+    expect(result.isError).toBeUndefined()
+    const mixed = await runProgram(options('console.log("x".repeat(90_000)); return { exit: 2 }', async () => ({ output: "" })))
+    expect(mixed.output).toEndWith('{"exit":2}')
+    expect(Buffer.byteLength(mixed.output)).toBeLessThanOrEqual(64 * 1024)
+  })
+
   it("caps combined printed, returned, stderr and diagnostic output at 64 KiB", async () => {
     const samples = [
       options(`console.log("x".repeat(100_000))`, async () => ({ output: "" })),
