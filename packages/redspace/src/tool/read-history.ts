@@ -19,7 +19,7 @@ const COLLAPSE_MIN_SAVING = 0.3 // 至少省下三成才折，否则原样发全
 
 // Only trust contiguous numbered rows with a complete, consistent read footer.
 // Snippets, instructions and file content may themselves contain read-like text.
-function recoverWindow(output: string) {
+export function recoverWindow(output: string) {
   const marker = "<content>\n"
   const start = output.indexOf(marker)
   if (start < 0) return
@@ -28,12 +28,14 @@ function recoverWindow(output: string) {
   const footer = output.slice(end + 2, end + 180)
   const eof = /^\(End of file - total (\d+) lines\)\n<\/content>/.exec(footer)
   const page = /^\(Showing lines (\d+)-(\d+) of (\d+)\. Use offset=(\d+) to continue\.\)\n<\/content>/.exec(footer)
-  if (!eof && !page) return
-  const last = Number(eof?.[1] ?? page?.[2])
+  const capped = /^\(Output capped at \d+ KB\. Showing lines (\d+)-(\d+)\. Use offset=(\d+) to continue\.\)\n<\/content>/.exec(footer)
+  if (!eof && !page && !capped) return
+  const last = Number(eof?.[1] ?? page?.[2] ?? capped?.[2])
+  if (capped && last + 1 !== Number(capped[3])) return
   if (!Number.isSafeInteger(last) || (page && (last >= Number(page[3]) || last + 1 !== Number(page[4])))) return
   const raw = output.slice(start + marker.length, end).split("\n")
   const first = last - raw.length + 1
-  if (first < 1 || (page && first !== Number(page[1]))) return
+  if (first < 1 || (!eof && first !== Number(page?.[1] ?? capped?.[1]))) return
   const lines: string[] = []
   for (const row of raw) {
     const prefix = `${first + lines.length}: `

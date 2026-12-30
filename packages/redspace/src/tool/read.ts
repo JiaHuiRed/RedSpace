@@ -242,7 +242,7 @@ export const ReadTool = Tool.define(
 
     const lines = Effect.fn("ReadTool.lines")(function* (
       filepath: string,
-      opts: { limit: number; offset: number; encoding: string; size: number },
+      opts: { limit: number; offset: number; encoding: string; size: number; rule: boolean },
     ) {
       const start = opts.offset - 1
       const raw: string[] = []
@@ -290,11 +290,15 @@ export const ReadTool = Tool.define(
               return
             }
 
-            const line = text.length > MAX_LINE_LENGTH ? text.substring(0, MAX_LINE_LENGTH) + MAX_LINE_SUFFIX : text
+            // Explicitly expanded rules must remain verifiable. Keep room for
+            // line numbers and the read footer within the tool result budget.
+            const line = !opts.rule && text.length > MAX_LINE_LENGTH ? text.substring(0, MAX_LINE_LENGTH) + MAX_LINE_SUFFIX : text
             const size = Buffer.byteLength(line, "utf-8") + (raw.length > 0 ? 1 : 0)
-            if (flags.bytes + size <= MAX_BYTES) {
+            if (opts.rule && !raw.length && size > MAX_BYTES - 1024)
+              return yield* Effect.die(new Error("Project rule line " + flags.count + " exceeds the read budget. Split this line before retrying."))
+            if (flags.bytes + size <= (opts.rule ? MAX_BYTES - 1024 : MAX_BYTES)) {
               raw.push(line)
-              flags.bytes += size
+              flags.bytes += size + (opts.rule ? String(flags.count).length + 2 : 0)
               return
             }
 
@@ -647,8 +651,10 @@ export const ReadTool = Tool.define(
       // 判定规则与 Bom.sniff 共用 —— read 产 [path#TAG]、edit 用 Bom.decode 算
       // currentHash，两边解码方式只要不一致，非 UTF-8 文件就会次次 hash mismatch。
       const encoding = Bom.sniff(sample)
+      const rule = !!params.expand && Instruction.isRuleFile(filepath)
       const file = yield* lines(filepath, {
-        limit: params.limit ?? DEFAULT_READ_LIMIT,
+        rule,
+        limit: rule ? Math.min(params.limit ?? DEFAULT_READ_LIMIT, 1000) : params.limit ?? DEFAULT_READ_LIMIT,
         offset: params.offset || 1,
         encoding,
         size: Number(stat.size),

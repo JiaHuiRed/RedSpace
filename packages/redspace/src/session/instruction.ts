@@ -13,7 +13,7 @@ import * as Log from "@redcode-ai/core/util/log"
 import { projectRoot } from "@/project/root"
 import { WorkspacePartner } from "./workspace-partner"
 import type { MessageV2 } from "./message-v2"
-import { recoverPriorLines } from "../tool/read-history"
+import { recoverWindow } from "../tool/read-history"
 import type { Tool } from "../tool/tool"
 import type { MessageID } from "./schema"
 import type { DeepMutable } from "@redcode-ai/core/schema"
@@ -90,13 +90,20 @@ export const isWithinRoot = (root: string, candidate: string) => {
   }
 }
 
+export const isRuleFile = (file: string) => /[\\/](AGENTS|CLAUDE|CONTEXT)\.md$/i.test(file)
+
 type Nearby = { filepath: string; content: string }
 type History = Pick<Tool.Context, "messages" | "messageID" | "sessionID">
 
 // Claims avoid duplicate reads in a parallel batch. Only results from earlier
 // requests can prove the model saw a rule before it decided to write.
 function receipts(messages: MessageV2.WithParts[], writer?: History) {
-  const delivered = new Map<string, string>()
+  const delivered = new Map<string, string[]>()
+  const remember = (file: string, output: string) => {
+    const previous = delivered.get(file)
+    if (previous) previous.push(output)
+    else delivered.set(file, [output])
+  }
   for (const msg of messages) {
     if (writer && (msg.info.id === writer.messageID || msg.info.sessionID !== writer.sessionID)) continue
     for (const part of msg.parts) {
@@ -105,26 +112,37 @@ function receipts(messages: MessageV2.WithParts[], writer?: History) {
       const meta = part.state.metadata
       if (tool !== "read" && tool !== "code_symbol" &&
         !(meta?.blocked === true && (tool === "edit" || tool === "write" || tool === "apply_patch"))) continue
-      if (writer && tool === "read" && typeof meta?.readPath === "string" &&
-          /[\\/](AGENTS|CLAUDE|CONTEXT)\.md$/i.test(meta.readPath) && !meta.truncated) {
-        delivered.set(meta.readPath, part.state.output)
+      if (writer && tool === "read" && typeof meta?.readPath === "string" && isRuleFile(meta.readPath)) {
+        remember(meta.readPath, part.state.output)
       }
       if (!Array.isArray(meta?.loaded)) continue
       for (const file of meta.loaded) {
-        if (typeof file === "string") delivered.set(file, part.state.output)
+        if (typeof file === "string") remember(file, part.state.output)
       }
     }
   }
   return delivered
 }
 
-function delivered(output: string | undefined, formatted: string, file: string, content: string) {
-  if (!output) return false
-  if (output.startsWith(`<path>${file}</path>`)) {
-    return recoverPriorLines(output)?.join("\n") === content.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n").replace(/\n$/, "")
+// A read can span pages. Only count visible rows matching the current file,
+// never just a readPath, a truncated marker or a page from another session.
+function unreadLine(outputs: string[] | undefined, formatted: string, file: string, content: string) {
+  if (!outputs?.length) return 1
+  if (outputs.some((text) => text.includes(formatted + "\n</system-reminder>") ||
+    text.includes(formatted + "\n\nInstructions from: "))) return
+  const lines = content.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n").replace(/\n$/, "").split("\n")
+  const seen = new Set<number>()
+  for (const output of outputs) {
+    if (!output.startsWith("<path>" + file + "</path>")) continue
+    const page = recoverWindow(output)
+    if (!page) continue
+    page.lines.forEach((line, index) => {
+      const row = page.first - 1 + index
+      if (line === lines[row]) seen.add(row)
+    })
   }
-  return output.includes(formatted + "\n</system-reminder>") ||
-    output.includes(formatted + "\n\nInstructions from: ")
+  const missing = lines.findIndex((_, index) => !seen.has(index))
+  if (missing !== -1) return missing + 1
 }
 
 export function attach(output: string, items: Nearby[]) {
@@ -460,7 +478,8 @@ export const layer: Layer.Layer<
       messageID: MessageID,
       writer?: History,
     ) {
-      if (Flag.REDCODE_DISABLE_PROJECT_CONFIG) return []
+      const batch: { items: Nearby[]; deferred?: { file: string; reason: string; offset: number } } = { items: [] }
+      if (Flag.REDCODE_DISABLE_PROJECT_CONFIG) return batch
       const root = path.resolve(yield* InstanceState.directory)
       const dirs = new Set<string>()
       for (const file of paths) {
@@ -470,7 +489,7 @@ export const layer: Layer.Layer<
           dir = path.dirname(dir)
         }
       }
-      if (!dirs.size) return []
+      if (!dirs.size) return batch
       const config = yield* cfg.get()
       const maxSourceBytes = config.instruction_budget?.max_source_bytes ?? DEFAULT_INSTRUCTION_BUDGET.maxSourceBytes
       const maxResolvedBytes =
@@ -478,7 +497,6 @@ export const layer: Layer.Layer<
       // The root is excluded above. Only explicit globs can pin a descendant.
       const sys = config.instructions?.length ? yield* systemPaths(config) : undefined
       const prior = receipts(messages, writer)
-      const results: Nearby[] = []
       let resolvedBytes = 0
       const s = yield* InstanceState.get(state)
       for (const dir of dirs) {
@@ -487,20 +505,21 @@ export const layer: Layer.Layer<
         if (!writer && (found === path.resolve(paths[0]) || prior.has(found) || s.claims.get(messageID)?.has(found))) continue
         const content = yield* read(found, true)
         if (!content) continue
-        const rawBytes = bytes(content)
-        if (rawBytes > maxSourceBytes) {
-          Log.Default.warn(
-            `Nearby instruction skipped, over instruction_budget.max_source_bytes (${maxSourceBytes}): ${rawBytes} bytes: ${found}`,
-          )
-          continue
-        }
-        const formatted = `Instructions from: ${found}\n${content}`
-        if (writer && delivered(prior.get(found), formatted, found, content)) continue
+        const formatted = "Instructions from: " + found + "\n" + content
+        const offset = writer ? unreadLine(prior.get(found), formatted, found, content) : 1
+        if (offset === undefined) continue
         const size = bytes(formatted)
-        if (resolvedBytes + size > maxResolvedBytes) {
-          Log.Default.warn(
-            `Nearby instruction skipped, over instruction_budget.max_resolved_bytes (${maxResolvedBytes}): ${size} bytes: ${found}`,
-          )
+        const rawBytes = bytes(content)
+        const reason = rawBytes > maxSourceBytes ? "max_source_bytes"
+          : resolvedBytes + size > maxResolvedBytes ? "max_resolved_bytes" : undefined
+        if (reason) {
+          const single = reason === "max_source_bytes"
+          Log.Default.warn("Nearby instruction skipped, over instruction_budget." + reason, {
+            path: found, bytes: single ? rawBytes : size, limit: single ? maxSourceBytes : maxResolvedBytes,
+          })
+          // A batch may span many directories. Report one missing source at a
+          // time and never mark a path as loaded just for showing its name.
+          if (writer && !batch.deferred) batch.deferred = { file: found, reason, offset }
           continue
         }
         if (!writer) {
@@ -510,9 +529,9 @@ export const layer: Layer.Layer<
           s.claims.set(messageID, claims)
         }
         resolvedBytes += size
-        results.push({ filepath: found, content: formatted })
+        batch.items.push({ filepath: found, content: formatted })
       }
-      return results
+      return batch
     })
 
     const resolve = Effect.fn("Instruction.resolve")(function* (
@@ -520,14 +539,21 @@ export const layer: Layer.Layer<
       filepath: string,
       messageID: MessageID,
     ) {
-      return yield* nearby([filepath], messages, messageID)
+      return (yield* nearby([filepath], messages, messageID)).items
     })
 
     const beforeWrite: Interface["beforeWrite"] = Effect.fn("Instruction.beforeWrite")(function* (ctx: Tool.Context, paths: string[]) {
-      const items = yield* nearby(paths, ctx.messages, ctx.messageID, ctx).pipe(Effect.orDie)
-      if (!items.length) return
-      yield* ctx.ask({ permission: "read", patterns: items.map((item) => item.filepath), always: [], metadata: {} })
-      const notice = attach("No files changed. Review these project instructions, then revise or retry the edit.", items)
+      const { items, deferred } = yield* nearby(paths, ctx.messages, ctx.messageID, ctx).pipe(Effect.orDie)
+      if (!items.length && !deferred) return
+      const patterns = items.map((item) => item.filepath)
+      if (deferred) patterns.push(deferred.file)
+      yield* ctx.ask({ permission: "read", patterns, always: [], metadata: {} })
+      const reason = deferred
+        ? "No files changed. Project instructions exceed instruction_budget." + deferred.reason +
+          ". Before retrying, read " + JSON.stringify(deferred.file) + " with expand=true, offset=" +
+          deferred.offset + " and continue through the remaining pages."
+        : "No files changed. Review these project instructions, then revise or retry the edit."
+      const notice = attach(reason, items)
       return {
         title: "Review project instructions",
         output: notice.output,

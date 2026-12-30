@@ -1036,6 +1036,32 @@ editing.instance("write and edit wait for a visible rule, then accept the same r
   }),
 )
 
+editing.instance("a write waits for all visible pages of an oversized directory rule", () =>
+  Effect.gen(function* () {
+    const dir = path.join((yield* TestInstance).directory, "pkg")
+    const filePath = path.join(dir, "new.txt")
+    const rules = path.join(dir, "AGENTS.md")
+    const body = "Keep the license.\n" + "a".repeat(33_000) + "\n" + "b".repeat(20_000)
+    yield* put(rules, body)
+    const write = yield* (yield* WriteTool).init()
+    const args = { filePath, content: "ok" }
+    const first = yield* write.execute(args, ctx)
+    expect(first.metadata.loaded).toEqual([])
+    expect(first.output).toContain("max_resolved_bytes")
+    expect(first.output).toContain(JSON.stringify(rules))
+    const head = yield* run({ filePath: rules, expand: true })
+    const pending = yield* write.execute(args, after("read", head))
+    expect(pending.output).toContain("offset=3")
+    expect(yield* Effect.promise(() => Bun.file(filePath).exists())).toBe(false)
+    const tail = yield* run({ filePath: rules, offset: 3, expand: true })
+    const prior = { ...ctx, messages: history(head, tail) }
+    yield* write.execute(args, prior)
+    expect(yield* Effect.promise(() => Bun.file(filePath).text())).toBe("ok")
+    yield* put(rules, body.replace("Keep", "Change"))
+    expect((yield* write.execute(args, prior)).output).toContain("offset=1")
+  }),
+)
+
 const rows = Array.from({ length: 100 }, (_, i) => `第 ${i + 1} 行 contains unique data for the test case`)
 
 it.instance("folds overlapping visible pages by absolute line and still allows an exact reread", () =>
