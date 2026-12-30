@@ -1,7 +1,7 @@
 import { describe, expect } from "bun:test"
 import path from "path"
 import { symlink } from "node:fs/promises"
-import { Cause, Effect, Exit } from "effect"
+import { Cause, Effect, Exit, Stream } from "effect"
 import { GlobTool } from "../../src/tool/glob"
 import { Ripgrep } from "../../src/file/ripgrep"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
@@ -43,6 +43,23 @@ describe("tool.glob", () => {
       expect(found.output).toContain("1 match")
     }
   }, { files: { "AccountService.ts": "", "AccountService2.ts": "" } })
+
+  it.instance("distinguishes display limits, candidate limits and partial enumeration", function* () {
+    const rg = yield* Ripgrep.Service
+    for (const n of [1, 2, 101]) {
+      const glob = yield* GlobTool.pipe(Effect.provideService(Ripgrep.Service, {
+        ...rg,
+        files: ({ onPartial }) => {
+          if (n === 1) onPartial?.()
+          return Stream.fromIterable(Array<string>(n).fill("a.ts"))
+        },
+      }))
+      const result = yield* (yield* glob.init()).execute({ pattern: "*.ts", maxResults: 1 }, ctx)
+      expect(result.output.includes("first 100")).toBe(n > 100)
+      expect(result.output.includes("Incomplete search")).toBe(n === 1)
+      expect(result.metadata).toMatchObject({ count: 1, truncated: true })
+    }
+  }, { files: { "a.ts": "" } })
 
   it.instance("matches files from a directory path", function* () {
     const test = yield* TestInstance

@@ -132,6 +132,8 @@ export interface SearchResult {
 
 export interface FilesInput {
   cwd: string
+  /** Opt in only when the caller can report incomplete enumeration alongside the paths. */
+  onPartial?: () => void
   /** A relative path that must appear in the normal, ignore-aware file list. */
   exact?: string
   glob?: string[]
@@ -458,10 +460,15 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
             yield* check(input.cwd)
             const handle = yield* spawner.spawn(yield* command(input.cwd, filesArgs(input)))
             const stderr = yield* diagnostics(handle.stderr).pipe(Effect.forkScoped)
+            let emitted = false
             const finish = Effect.gen(function* () {
               const status = yield* handle.exitStatus
               if (status._tag === "Signaled") return yield* Effect.fail(error(yield* Fiber.join(stderr), status.signal))
               const code = status.code
+              if (code === 2 && emitted && input.onPartial) {
+                yield* Fiber.join(stderr)
+                return input.onPartial()
+              }
               if (code !== 0 && code !== 1) return yield* Effect.fail(error(yield* Fiber.join(stderr), code))
             })
             if (input.exact) {
@@ -482,7 +489,10 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
             return Stream.decodeText(handle.stdout).pipe(
               Stream.splitLines,
               Stream.filter((line) => line.length > 0),
-              Stream.map(clean),
+              Stream.map((line) => {
+                emitted = true
+                return clean(line)
+              }),
               Stream.concat(Stream.fromEffectDrain(finish)),
             )
           }),
