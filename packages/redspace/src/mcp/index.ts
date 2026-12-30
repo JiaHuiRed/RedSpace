@@ -476,6 +476,12 @@ function mcpToolExecute(
         const owner = serverName === "webqa" && localPreviewTransports.has(client.transport) &&
           (mcpTool.name === "webqa_interact" || mcpTool.name === "webqa_screenshot") ? WebQaPreview.current() : undefined
         const preview = owner?.live === false ? undefined : owner
+        if (preview && mcpTool.name === "webqa_interact") {
+          // A dispatched page action is never safe to replay on a different browser.
+          replaySafe = false
+          const shared = await WebQaPreview.projectPage(preview, args, toolOptions?.abortSignal)
+          if (shared) return shared
+        }
         const observation = owner && mcpTool.name === "webqa_interact" ? WebQaPreview.beginObservation(owner) : undefined
         const result = await client.callTool(
           {

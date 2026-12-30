@@ -15,15 +15,25 @@ export function reserveServerPort(port: number) {
   return () => serverPorts.delete(port)
 }
 
-export function projectAddress(raw: string) {
-  const url = localPage(raw)
-  if (!url) return false
+function reserved(url: URL) {
   const port = Number(url.port || (url.protocol === "https:" ? 443 : 80))
   const renderer = localPage(process.env.ELECTRON_RENDERER_URL ?? "")
   return (
-    !serverPorts.has(port) &&
-    (!renderer || port !== Number(renderer.port || (renderer.protocol === "https:" ? 443 : 80)))
+    serverPorts.has(port) ||
+    (!!renderer && port === Number(renderer.port || (renderer.protocol === "https:" ? 443 : 80)))
   )
+}
+
+export function projectAddress(raw: string) {
+  const url = localPage(raw)
+  return !!url && !reserved(url)
+}
+
+function projectResource(raw: string) {
+  if (/^(data|blob):/.test(raw)) return true
+  if (!/^https?:/.test(raw) || !URL.canParse(raw)) return false
+  // Filter the port even when a host alias or another loopback spelling is used.
+  return !reserved(new URL(raw))
 }
 
 export function projectHost(win: BrowserWindow) {
@@ -48,7 +58,7 @@ export class ProjectBrowserHost {
   private tabs = new Map<string, ProjectTab>()
   private current?: ProjectTab
   private dismissed = new Map<string, string | undefined>()
-  private lastRun?: string
+  private lastRun = new WeakMap<ProjectTab, string>()
   private bounds?: Extract<BrowserCommand, { action: "bounds" }>["bounds"]
   constructor(readonly win: BrowserWindow) {}
 
@@ -59,7 +69,7 @@ export class ProjectBrowserHost {
 
   private open() {
     if (!this.current) {
-      const tab: ProjectTab = new ProjectTab(this.win, projectAddress, (event) => {
+      const tab: ProjectTab = new ProjectTab(this.win, projectAddress, projectResource, (event) => {
         if (tab === this.current) this.publish(event)
       })
       this.current = tab
@@ -76,7 +86,7 @@ export class ProjectBrowserHost {
     this.tabs.delete(key)
     if (this.current === tab) this.current = undefined
     tab.dispose()
-    this.dismissed.set(key, this.lastRun)
+    this.dismissed.set(key, this.lastRun.get(tab))
     if (this.dismissed.size > 48) this.dismissed.delete(this.dismissed.keys().next().value!)
   }
 
@@ -85,7 +95,6 @@ export class ProjectBrowserHost {
     this.current = undefined
     this.key = this.binding = ""
     this.bounds = undefined
-    this.lastRun = undefined
     tab?.hide()
   }
 
@@ -171,14 +180,21 @@ export class ProjectBrowserHost {
     return this.tabs.has(key) || this.dismissed.has(key)
   }
 
+  hasPage(key: string) {
+    return this.tabs.has(key)
+  }
+  clearDismissal(key: string) {
+    this.dismissed.delete(key)
+  }
+
   target(request: PageRequest, address?: string) {
     if (!this.active(pageKey(request))) return
     const previous = this.current
     if (!previous) {
-      if (!address || this.dismissed.get(this.key) === request.run) return
+      if (!address || !projectAddress(address) || this.dismissed.get(this.key) === request.run) return
       this.open().shared = true
     }
-    this.lastRun = request.run
+    if (this.current) this.lastRun.set(this.current, request.run)
     if (!previous) this.publish({ reveal: true })
     return this.current
   }
@@ -190,10 +206,14 @@ export class ProjectBrowserHost {
   }
 }
 
-export function projectTarget(request: PageRequest, address?: string) {
+export function projectTarget(request: PageRequest, address?: string, independent = false) {
   const key = pageKey(request)
   const hosts = [...windows.values()]
   const candidates = hosts.filter((host) => host.active(key))
+  if (independent && !hosts.some((host) => host.hasPage(key))) {
+    for (const host of hosts) host.clearDismissal(key)
+    return
+  }
   // There is no window identity on a sidecar tool invocation. Never guess between two owners.
   if (candidates.length > 1)
     throw Error("This session is open in multiple workbenches. Close the duplicate before sharing.")

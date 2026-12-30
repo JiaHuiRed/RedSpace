@@ -245,9 +245,57 @@ beforeEach(() => {
 
 // Import after mocks
 const { MCP } = await import("../../src/mcp/index")
+const WebQaPreview = await import("../../src/session/webqa-preview")
 const { McpOAuthCallback } = await import("../../src/mcp/oauth-callback")
 
 const it = testEffect(MCP.defaultLayer)
+
+it.instance(
+  "local WebQA uses the live owner, declines before dispatch only, and never replays a shared failure",
+  () => Effect.gen(function* () {
+    const mcp = yield* MCP.Service
+    lastCreatedClientName = "webqa"
+    const server = getOrCreateClientState("webqa")
+    server.tools = ["webqa_interact", "webqa_screenshot"].map((name) => ({
+      name, inputSchema: { type: "object", properties: {} }, annotations: { idempotentHint: true },
+    }))
+    yield* mcp.add("webqa", { type: "local", command: ["echo", "webqa"] })
+    const tools = yield* mcp.tools()
+    const interact = tools.webqa_webqa_interact.execute!
+    const screenshot = tools.webqa_webqa_screenshot.execute!
+    const abortSignal = new AbortController().signal
+    const options = { abortSignal } as Parameters<typeof interact>[1]
+    const args = { steps: [{ action: "observe" }], sessionID: "forged" }
+    const owner = { directory: "/here", sessionID: "ses_here", run: "run", call: "call" }
+    yield* Effect.promise(async () => {
+      let calls = 0
+      const remove = WebQaPreview.installProjectPage(async (request, signal) => {
+        expect(request.sessionID).toBe("ses_here")
+        expect(signal).toBe(abortSignal)
+        calls++
+        if (calls === 1) return { content: [{type: "text", text: "shared"}] }
+        if (calls === 2) return
+        throw Error("interrupted")
+      })
+      try {
+        const run = () => WebQaPreview.withPreview(owner, async () => interact(args, options))
+        expect(await run()).toMatchObject({content: [{text:"shared"}]})
+        expect(server.callToolCalls).toBe(0)
+        await run()
+        await interact(args, options)
+        await WebQaPreview.withPreview({...owner, live:false}, async () => interact(args, options))
+        await WebQaPreview.withPreview(owner, async () => screenshot({}, options))
+        expect(server.callToolCalls).toBe(4)
+        await expect(run()).rejects.toThrow("interrupted")
+        expect(server.callToolCalls).toBe(4)
+        expect(calls).toBe(3)
+      } finally {
+        remove()
+      }
+    })
+  }),
+  { config: { mcp: {} } },
+)
 
 it.instance("passes a long startup timeout through to SDK initialize for local and remote servers", () =>
   Effect.gen(function* () {

@@ -319,7 +319,7 @@ const MAX_TABS = 10
 
 server.tool(
   "webqa_interact",
-  "Control a browser across calls. Start with goto or newpage. Use observe after navigation and major DOM changes to refresh refs.",
+  "Control a browser across calls. For a shared desktop page start with observe. Otherwise start with goto or newpage. Observe again after handover, navigation or major DOM changes to refresh refs.",
   {
     steps: z.array(stepSchema).min(1).describe(
       "按序执行。先 observe 取 [ref=eN]，用 aria-ref=eN 操作，再用 waitFor 或 observe 验证。看布局或画布时 screenshot，自绘控件用视口截图坐标 clickAt。"

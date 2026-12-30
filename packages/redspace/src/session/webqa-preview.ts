@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { randomUUID } from "node:crypto"
+import type { PageDriver } from "@redcode-ai/core/project-browser"
 
 export const PREFIX = "redspace:webqa:"
 const TTL = 90_000
@@ -18,6 +19,30 @@ const key = ({ directory, sessionID }: Pick<Owner, "directory" | "sessionID">) =
 type Observation = { token: string; complete: boolean }
 const observations = new Map<string, Observation>()
 const pending = new WeakMap<object, { observation: Observation; text: string }>()
+
+let desktop: PageDriver | undefined
+
+// Only installed by the desktop utility process. No HTTP endpoint or renderer-supplied owner.
+export function installProjectPage(driver: PageDriver) {
+  desktop = driver
+  return () => {
+    if (desktop === driver) desktop = undefined
+  }
+}
+
+export async function projectPage(owner: Owner, args: unknown, signal?: AbortSignal) {
+  if (!desktop || owner.live === false || !liveCalls.has(owner) || current() !== owner) return
+  signal?.throwIfAborted()
+  if (!args || typeof args !== "object" || !("steps" in args) || !Array.isArray(args.steps) || !args.steps.length)
+    throw Error("WebQA needs a non-empty list of steps")
+  const { directory, sessionID, run, vision } = owner
+  const result = await desktop({ directory, sessionID, run, vision, steps: args.steps }, signal)
+  if (result) {
+    observations.delete(key(owner))
+    entries.delete(key(owner))
+  }
+  return result
+}
 
 // A local WebQA server can serve several sessions in the same directory. Only
 // reuse its baseline after the original text has survived hooks and fitting.

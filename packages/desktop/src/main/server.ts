@@ -6,6 +6,9 @@ import type { ChildEvent } from "@redcode-ai/core/sidecar-child"
 import { stopSidecarRoot } from "./sidecar-process"
 import { recordChild, rememberSidecarTree, type Tree } from "./sidecar-registry"
 import { waitForSidecarHealth } from "./server-health"
+import type { PageCall } from "@redcode-ai/core/project-browser"
+import { projectReceiver } from "./project-channel"
+import { driveProject } from "./project-driver"
 import { selectModelSystemProxy } from "./model-system-proxy"
 
 import { dirname, join } from "node:path"
@@ -24,6 +27,7 @@ export type HealthCheck = {
 }
 
 type SidecarMessage =
+  | PageCall
   | StageEvent
   | ChildEvent
   | { type: "sqlite"; progress: SqliteMigrationProgress }
@@ -147,8 +151,12 @@ export async function spawnLocalServer(
     exit.resolve(code)
   })
   child.on("error", (error) => options.onStderr?.(`utility process error: ${serializeError(error).message}`))
+  const project = projectReceiver(driveProject, lifetime.signal, (reply) => {
+    if (!exited) child.postMessage(reply)
+  })
   // Permanent listener for runtime errors (survives cleanup after "ready")
   child.on("message", (message: SidecarMessage) => {
+    if (message.type === "project-page" || message.type === "project-cancel") return project(message)
     if (!exited && tree && message.type === "sidecar-child") recordChild(tree, message)
     if (message.type === "error") options.onStderr?.(`sidecar runtime error: ${message.error.message}`)
     if (message.type === "model-system-proxy") {

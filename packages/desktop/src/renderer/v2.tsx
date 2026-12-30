@@ -295,7 +295,7 @@ function App() {
           desktopSampler={["desktop:local", "sidecar"].includes(activeKey()) ? window.api.getRuntimeSnapshot : undefined}
           mobileGateway={mobileGatewayForWindow(activeKey(), window.api)}
           desktopPet={window.api.desktopPet}
-          projectBrowser={active()?.type === "http" ? undefined : window.api.projectBrowser}
+          projectBrowser={["desktop:local", "sidecar"].includes(activeKey()) ? window.api.projectBrowser : undefined}
           musicLibrary={window.api.musicLibrary}
           pathForSelectedFile={window.api.pathForSelectedFile}
           writeAttachment={(directory, filename, data) => window.api.writeAttachment(directory, filename, data)}

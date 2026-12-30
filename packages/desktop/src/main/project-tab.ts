@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto"
-import { BrowserWindow, Menu, WebContentsView, session } from "electron"
+import { BrowserWindow, Menu, WebContentsView, session, type WebContents } from "electron"
 import {
   fitBrowser,
-  localPage,
   pageLocation,
   type BrowserBounds,
   type BrowserState,
@@ -21,6 +20,7 @@ export function viewportSize(width: number, height: number) {
 // A single guest is reparented when popped out. Neither layout nor ownership changes navigate it.
 export class ProjectTab {
   readonly view: WebContentsView
+  readonly page: WebContents
   private popup?: BrowserWindow
   private bounds?: BrowserBounds
   private viewport?: { width: number; height: number }
@@ -30,6 +30,8 @@ export class ProjectTab {
   private closed = false
   private scale = 1
   private owner?: AbortController
+  private pending = new Set<number>()
+  private settled = 0
   readonly errors: string[] = []
   shared = false
   epoch = 0
@@ -37,6 +39,7 @@ export class ProjectTab {
   constructor(
     private win: BrowserWindow,
     private allowed: (url: string) => boolean,
+    resource: (url: string) => boolean,
     private notify: (event?: Notice) => void,
   ) {
     const partition = session.fromPartition("project-" + randomUUID(), { cache: false })
@@ -47,12 +50,8 @@ export class ProjectTab {
     // Guard redirects and subresource requests to the workbench itself as well.
     partition.webRequest.onBeforeRequest((details, answer) => {
       const source = details.url.replace(/^ws(s?):/, "http$1:")
-      const cancel =
-        details.resourceType === "mainFrame"
-          ? !allowed(source)
-          : !!localPage(source)
-            ? !allowed(source)
-            : !/^(https?|data|blob|wss?):/.test(details.url)
+      const cancel = details.resourceType === "mainFrame" ? !allowed(source) : !resource(source)
+      if (!cancel && !details.url.startsWith("ws") && /^https?:/.test(details.url)) this.pending.add(details.id)
       answer({ cancel })
     })
     this.view = new WebContentsView({
@@ -71,6 +70,8 @@ export class ProjectTab {
     this.view.setBackgroundColor(quiet)
     this.view.setVisible(false)
     win.contentView.addChildView(this.view)
+    // view.webContents becomes undefined after close. Late callbacks still need isDestroyed().
+    this.page = this.view.webContents
     const wc = this.page
     wc.setWindowOpenHandler(() => ({ action: "deny" }))
     wc.on("will-attach-webview", (event) => event.preventDefault())
@@ -104,7 +105,12 @@ export class ProjectTab {
       this.errors.push(line)
       if (this.errors.length > 12) this.errors.shift()
     }
+    const finish = (details: { id: number }) => {
+      if (this.pending.delete(details.id)) this.settled = Date.now()
+    }
+    partition.webRequest.onErrorOccurred(finish)
     partition.webRequest.onCompleted((details) => {
+      finish(details)
       if (details.statusCode >= 400)
         record("HTTP " + details.statusCode + " " + (pageLocation(details.url) || details.resourceType))
     })
@@ -114,11 +120,14 @@ export class ProjectTab {
     wc.on("context-menu", (event, point) => {
       event.preventDefault()
       if (this.closed || !allowed(wc.getURL())) return
-      const epoch = this.epoch
+      const opened = this.epoch
+      const scale = this.scale
       const inspect = async () => {
+        if (this.closed || opened !== this.epoch || !this.visible || scale !== this.scale) return
         this.release()
+        const epoch = this.epoch
         this.notify()
-        const note = await describeElement(wc, point.x, point.y, this.errors)
+        const note = await describeElement(wc, point.x / scale, point.y / scale, this.errors)
         if (note && this.epoch === epoch && !this.closed) this.notify({ note })
       }
       Menu.buildFromTemplate([
@@ -132,11 +141,15 @@ export class ProjectTab {
     win.on("resize", this.reflow)
   }
 
-  get page() {
-    return this.view.webContents
-  }
   get visible() {
     return !this.closed && this.view.getVisible()
+  }
+  get networkIdle() {
+    return !this.pending.size && Date.now() - this.settled >= 500
+  }
+  // Electron emulates CSS dimensions inside a scaled native view. CDP input uses view points.
+  get inputScale() {
+    return this.scale
   }
   get state(): BrowserState {
     const wc = this.page
@@ -168,6 +181,9 @@ export class ProjectTab {
     this.notify()
     try {
       return await run(AbortSignal.any([signal, owner.signal]))
+    } catch (error) {
+      this.release()
+      throw error
     } finally {
       this.owner = undefined
       if (!this.closed) this.notify()
@@ -212,6 +228,10 @@ export class ProjectTab {
       ? { ...this.popup.getContentBounds(), x: 0, y: 0 }
       : this.bounds && fitBrowser(this.bounds, this.win.webContents.getZoomFactor(), this.win.getContentBounds())
     if (!rect) {
+      if (this.visible && this.shared) {
+        this.release()
+        this.notify()
+      }
       this.view.setVisible(false)
       return
     }
@@ -310,6 +330,7 @@ export class ProjectTab {
       const partition = this.page.session
       partition.webRequest.onBeforeRequest(null)
       partition.webRequest.onCompleted(null)
+      partition.webRequest.onErrorOccurred(null)
       this.page.close({ waitForBeforeUnload: false })
       void partition.clearStorageData().catch(() => {})
     }
