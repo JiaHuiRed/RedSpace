@@ -117,7 +117,7 @@ import {
 import { setSessionArchived } from "./session-archive"
 import {
   isTypingKey,
-  matchesSendShortcut,
+  matchesSendShortcut, matchesWorkspaceShortcut, queueOnceKey, shortcutTooltip,
   shortcutAria,
   shortcutLabel,
   workspaceSendBinding,
@@ -2283,9 +2283,12 @@ export function SessionReader(props: SessionReaderProps) {
     }
   }
 
-  async function send(intent: "normal" | "interrupt" | "confirmed-shell" = "normal") {
+  let awaitingDecision = true
+  async function send(intent: "queue" | "normal" | "interrupt" | "confirmed-shell" = "normal") {
     if (inFlight || pendingRoute() || composing()) return
     const interrupt = intent === "interrupt"
+    if (intent === "queue" && (!liveSessionID || props.session?.parentID || awaitingDecision ||
+      !running() || stopping() || direct() || completion() || sending() || unconfirmed())) return
     if (interrupt && (!liveSessionID || !running() || stopping())) return
     // 未处理的 A 不能被 B 的 attempt 直接覆盖：先取回或明确放弃。
     const blocked = unconfirmed() ?? readUnconfirmed(unconfirmedKey, props.directory)
@@ -2340,7 +2343,7 @@ export function SessionReader(props: SessionReaderProps) {
     const selection: SendSelection = {
       ...identity(),
       agent: agent(),
-      ...(liveSessionID && running() && !interrupt ? { delivery: action.queued ? "queue" : "steer" } : {}),
+      ...(liveSessionID && running() && !interrupt ? { delivery: intent === "queue" || action.queued ? "queue" : "steer" } : {}),
     }
     if (text.includes(VISUAL_PROTOTYPE_REQUEST) && files.some((file) => file.filename === "webqa-before.jpg"))
       setVisualPrototypeTurn(attempt.messageID)
@@ -3180,6 +3183,7 @@ export function SessionReader(props: SessionReaderProps) {
         </Show>
         <Show when={!props.compact && props.session && liveSessionID && !archived()}>
           <ReaderCapsules
+            serverKey={props.serverKey}
             titleRow={props.titleRow}
             dockFits={dockFits()}
             sideChatOpen={sideChatOpen()}
@@ -3245,6 +3249,7 @@ export function SessionReader(props: SessionReaderProps) {
           feed={feed}
           onRunningChange={setRunning}
           onSuggestionBlocked={setSuggestionBlocked}
+          onAwaitingDecision={(value) => { awaitingDecision = value }}
           onStoppingChange={setStopping}
           onRequestResolved={() => {
             if (props.desktop?.displayActive !== false) void jumpLatest()
@@ -3494,6 +3499,11 @@ export function SessionReader(props: SessionReaderProps) {
                 return
               }
               if (completionKey(event)) return
+              if (matchesWorkspaceShortcut(queueOnceKey, event)) {
+                event.preventDefault()
+                void send("queue")
+                return
+              }
               if (event.key === "Escape" && suggestions.text()) {
                 event.preventDefault()
                 suggestions.dismiss()
@@ -3595,7 +3605,7 @@ export function SessionReader(props: SessionReaderProps) {
                   </Show>
                 </button>
                 <Show when={running() && !props.session?.parentID && !direct() && !completion()}>
-                  <select aria-label={t("compose.timing")} data-action="send-timing" title={t("compose.timingHint")}
+                  <select aria-label={t("compose.timing")} data-action="send-timing" title={shortcutTooltip(t("compose.timingHint"), queueOnceKey)}
                     value={action.queued ? "queue" : "steer"}
                     onChange={(event) => setAction("queued", event.currentTarget.value === "queue")}>
                     <option value="steer">{t("compose.steer")}</option>

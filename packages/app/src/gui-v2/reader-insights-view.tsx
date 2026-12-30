@@ -81,6 +81,7 @@ export type ReaderContextUsageProps = {
 }
 
 export type ReaderCapsulesProps = {
+  serverKey?: string
   titleRow?: HTMLElement
   sideChatOpen?: boolean
   dockFits?: boolean
@@ -824,6 +825,8 @@ function ContextComposition(props: Pick<ReaderCapsulesProps, "client" | "directo
   )
 }
 
+// Keep navigation state only. A hidden narrow overlay must never reopen on return.
+const capsuleHistory = new Map<string, { tab: CapsuleTab; docked: boolean }>()
 type McpStatusLike = { status: string }
 type LspStatusLike = { id: string; name: string; status: string }
 
@@ -833,9 +836,17 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   const wide = () => (props.dockFits ?? wideViewport()) && !inspector?.isOpen?.() && !props.sideChatOpen
   const entryTip = createV2Tooltip({ label: () => readerText("capsules.open") })
   const collapseTip = createV2Tooltip({ label: () => readerText("capsules.close") })
-  const [tab, setTab] = createSignal<CapsuleTab>("context")
+  const key = props.serverKey && JSON.stringify([props.serverKey, props.directory, props.sessionID])
+  const previous = key ? capsuleHistory.get(key) : undefined
+  const [tab, setTab] = createSignal<CapsuleTab>(previous?.tab ?? "context")
   // The compact overlay has its own toggle. Resizing the reading area preserves the wide layout preference.
-  const [docked, setDocked] = createSignal(true)
+  const [docked, setDocked] = createSignal(previous?.docked ?? true)
+  createEffect(() => {
+    if (!key) return
+    capsuleHistory.delete(key)
+    capsuleHistory.set(key, { tab: tab(), docked: docked() })
+    if (capsuleHistory.size > 100) capsuleHistory.delete(capsuleHistory.keys().next().value!)
+  })
   const [overlay, setOverlay] = createSignal(false)
   const open = () => wide() ? docked() : overlay()
   const setOpen = (value: boolean) => wide() ? setDocked(value) : setOverlay(value)

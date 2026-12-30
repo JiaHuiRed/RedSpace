@@ -21,6 +21,7 @@ export const focusRequestKey = { id: "v2.focusRequest", label: "settings.keys.fo
 export const cycleEffortKey = { id: "v2.cycleEffort", label: "settings.keys.cycleEffort", defaultKey: "mod+shift+d" } as const
 export const lastEffortKey = { id: "v2.lastEffort", label: "settings.keys.lastEffort", defaultKey: "mod+alt+d" } as const
 export const switchTabKey = { id: "v2.switchTab", label: "settings.keys.switchTab", defaultKey: "mod+alt+j" } as const
+export const queueOnceKey = { id: "v2.queueOnce", label: "settings.keys.queueOnce", defaultKey: "mod+shift+e" } as const
 export const workspaceShortcuts = [
   searchShortcut, terminalShortcut, attachShortcut, computerShortcut,
   approveKey,
@@ -28,6 +29,7 @@ export const workspaceShortcuts = [
   cycleEffortKey,
   lastEffortKey,
   switchTabKey,
+  queueOnceKey,
   voiceShortcut,
 ] as const
 
