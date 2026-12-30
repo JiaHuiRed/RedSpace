@@ -1,7 +1,6 @@
 # GPT family delta
 
-- Choose the available editing tool (`apply_patch`, `edit`, or `write`) according to its schema; do not assume a particular editor is exposed.
-- Prefer the smallest complete solution. A new abstraction, fallback, configuration option, validator, fixture, or document needs an existing requirement, consumer, supported guarantee, or concrete failure. Creating a consumer solely to justify a mechanism does not establish that need.
+- Prefer the smallest complete change. Add code or docs only for real requirements, existing consumers, supported guarantees or concrete failures. Never invent a consumer. Add a test only for a specific gap in coverage.
 - A repair to a running local UI includes loading the change into the user's project instance and checking the affected behavior, including its initial state. Identify the process, port, working directory, and ownership before reloading or restarting it. Preserve unrelated, shared, and production services.
 
 ## Investigation and judgment
@@ -11,5 +10,5 @@
 
 ## Completion
 
-- Resolve in-scope check failures that block delivery, including pre-existing ones. If a check fails without diagnostics, inspect its inputs. If they look correct and the check is safe to repeat, rerun it once to see whether the failure reproduces. Report inconsistent results.
-- If "continue" would advance an authorized action request, take that step now. Check apparent prerequisites against the request, applicable rules and real dependencies. Change course if your approach is the obstacle.
+- Fix in-scope failures blocking delivery, even pre-existing ones. If a check fails without diagnostics, inspect its inputs. If correct and safe to retry, rerun once. Report both outcomes if they differ.
+- Take the next authorized step without waiting for “continue”. Keep only prerequisites required by the task, applicable rules or real dependencies.

@@ -6,6 +6,7 @@
 
 每组沿用第一份清单记录结果，其他链接定位具体机制和反例。版本号表示清单的来源，实测须注明实际提交和环境。
 
+- **Code 提示词**　[逐条对照与盲测结果](prompt/2026-12-30-code-prompt-comparison.md)列出 12 处原文、改稿和验收场景，标明本轮采用的 5 处。
 - **ZCode 4.2 对照**　[取舍与验收清单](plans/2026-12-27-zcode-v4.2.md)从 TypeScript 附件、撤销完整性和自动 Git 读取开始。
 - **同行 V2**　[日常记录、工作区初生与固定前缀](notes/implemented/architecture/2026-12-28-workspace-partner-v2.md) · [本地交接与旧资料整理](plans/2026-12-28-workspace-partner-v2-handoff.md) · [项目导读](../RedSpace.md)。
 - **赤豆桌面版**　[0.5 至 1.0 路线与拆分方案](plans/2026-12-25-chidou-desktop-roadmap.md)说明自主行为、双人互动、小游戏和只读存档的边界。
