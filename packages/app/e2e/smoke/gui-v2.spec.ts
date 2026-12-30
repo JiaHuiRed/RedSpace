@@ -748,6 +748,10 @@ test("reading a historical row stays anchored when content above it expands", as
 test("inline review carries source ranges and the selected snapshot into the originating conversation", async ({
   page,
 }, info) => {
+  const warnings: string[] = []
+  page.on("console", (message) => {
+    if (message.text().includes("computations created outside")) warnings.push(message.text())
+  })
   const session = fixture.sourceID
   const path = "main.ts"
   const url = `/v2.html#code/${fixture.project.id}/${session}`
@@ -865,4 +869,5 @@ test("inline review carries source ranges and the selected snapshot into the ori
   await page.reload()
   await expect(page.locator('[data-slot="sent-review-comment"]')).toHaveCount(2)
   await expect(page.locator('[data-slot="sent-review-comment"]').last()).toContainText("retain the historical value")
+  expect(warnings).toEqual([])
 })
