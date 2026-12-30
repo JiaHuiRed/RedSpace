@@ -145,7 +145,10 @@ test("both home targets use the same wallpaper and sessions keep their own large
   using createURL = spyOn(URL, "createObjectURL")
   using revokeURL = spyOn(URL, "revokeObjectURL")
   resetHash("#code/proj_nav/ses_alpha")
+  // Persisted settings can hydrate after the shell mounts. Wait for this shell's write handler.
+  const beforeMount = workspaceSettingsActions.setChatBackground
   renderShell(clientFor(emptyFallback))
+  await waitFor(() => workspaceSettingsActions.setChatBackground !== beforeMount)
   const previous = workspaceAppearance()
   workspaceSettingsActions.setChatBackground(`data:image/png;base64,${"AQID".repeat(750_000)}`)
   workspaceSettingsActions.setHomeBackground("data:image/webp;base64,ZGV2")
