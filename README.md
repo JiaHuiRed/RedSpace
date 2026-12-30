@@ -2,7 +2,7 @@
 
 简体中文 · [English](README.en.md)
 
-[![版本](https://badgen.net/badge/版本/1.4.2/blue)](CHANGELOG.md)
+[![版本](https://badgen.net/badge/版本/1.4.3/blue)](CHANGELOG.md)
 [![平台](https://badgen.net/badge/平台/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
@@ -38,6 +38,8 @@
 
 收尾时，若只有一项检查失败，且编译器把错误定位到本轮改过的文件，Code 主会话可以在权限范围内补改一次。文件内容变了才重跑失败项。你可以在「本轮验证」查看结果。若有一条能单独重跑的失败用例，空输入框里可能会出现重跑建议。按 `Tab` 只填入草稿，发不发由你决定。
 
+工作台也支持键盘操作：按 `Ctrl+Shift+P` 打开命令面板，按 `Ctrl+'` 搜索供应商或模型，按 `Ctrl+Shift+K` 查找正文。方向键可巡看会话和轮次，`Ctrl+Alt+N` 打开同项目的新草稿。侧栏可固定最多四个常用项目，点项目行的加号直接准备草稿；提问卡和授权卡也能用键盘作答或确认。
+
 Windows 10 22H2（19045）和 Windows 11 的 x64 桌面版内置[电脑操作](MANUAL.md#48-授权助手操作一个窗口)（实验）。点本机主会话输入框上方的显示器图标，选应用、核对窗口后点「授权此窗口」。在 Plan 模式下，再点同一图标，选「在窗口里找控件」，就能在本机搜索并标出按钮，自己动手点。这个查找过程不截图、不调用模型。让助手查看窗口时，截图和可见控件的名称可能发送给模型并存入会话，请先隐藏敏感内容。按 `Ctrl+Alt+F10` 暂停。
 
 想在手机上接着看回复？在 Windows 桌面版打开「设置 → [局域网互联](docs/plans/lan-relay-v0.1.md)」，用同一可信局域网里的 Android 版 RedSpace Mobile 扫码，就能在选定的会话里读消息、发文字或中止任务。Code 主会话还可把[源码读取审批](docs/plans/lan-relay-v0.2.md)委托给一台手机 5 分钟，每次读取单独决定。命令、写入和电脑操作仍在电脑上审批。
@@ -55,6 +57,8 @@ Windows 10 22H2（19045）和 Windows 11 的 x64 桌面版内置[电脑操作](M
 > 叫我小林吧。今天想和你聊聊我在写的故事，先听我讲完，别急着帮我改。
 
 每位伙伴都有自己的名字、说话方式、日记和长期记忆。新开一条会话，还是熟悉的那位伙伴。伙伴的日记和项目里的工程记忆分开保存。
+
+在 Windows 桌面版和伙伴聊天，使用支持音频的 GPT-6.3 Astra 或 Fast 时，可以录音后试听原声，或等本机转写后修改再发送；已发送的语音可在聊天记录里回听。
 
 在 Windows 上右键托盘图标，选「[交给日常伙伴](docs/notes/implemented/feature/2026-12-29-daily-handoff.md)」，把文字、截图或文件放进草稿。比如选一份 PPTX，告诉秋秋「把第 5 页的 100 吨改成 118 吨，另存一份」。她也能看 Word 批注、核对 Excel 公式，[局部改稿](docs/notes/implemented/feature/2026-12-29-office-edit.md)时保留原件。
 

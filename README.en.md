@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-[![Version](https://badgen.net/badge/Version/1.4.2/blue)](CHANGELOG.md)
+[![Version](https://badgen.net/badge/Version/1.4.3/blue)](CHANGELOG.md)
 [![Platform](https://badgen.net/badge/Platform/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
@@ -54,7 +54,11 @@ On Windows, right-click the [RedSpace tray icon](docs/notes/implemented/feature/
 
 Try “Remind me to send my weekly report every Friday at 4 pm.” Check the time and time zone below the message, then open the reminder to adjust or pause it.
 
+In Chat on Windows, with an audio-capable GPT-6.3 Astra or Fast model, record a message to preview the original audio or review the local transcript before sending. Sent voice messages can be played back from the conversation history.
+
 In a project, you can review sessions and usage, inspect the file tree and diffs, or preview HTML alongside your conversation.
+
+The workbench also works from the keyboard: press `Ctrl+Shift+P` for the command palette, `Ctrl+'` to search providers or models, or `Ctrl+Shift+K` to search the transcript. Arrow keys move through sessions and turns, and `Ctrl+Alt+N` opens a new draft in the current project. Pin up to four frequently used projects in the sidebar, or click the plus beside a project to prepare its draft. Question and approval cards accept keyboard input while keeping explicit confirmation.
 
 While tests run, open [**Side chat**](MANUAL.md#24-在主会话旁侧聊) to continue the conversation from Home. Ask “How far along are we?” and your companion can check the workspace session you had open when you sent the question. For a separate discussion, select a passage and open a **Temporary** tab.
 
