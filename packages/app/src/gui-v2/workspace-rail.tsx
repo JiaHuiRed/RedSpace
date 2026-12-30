@@ -1,3 +1,4 @@
+import { windowPreference } from "./window-preference"
 import { bindShortcut, newDraftKey, prevProjectKey, nextProjectKey } from "./workspace-shortcuts"
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
@@ -245,6 +246,7 @@ function BabyBookButton(props: { controller: BabyController; onOpen: () => void 
 }
 
 function RailBody(props: RailProps) {
+  const tools = windowPreference("rail-tools")
   const baby = useContext(WorkspacePetContext)?.baby
   const [bookOpen, setBookOpen] = createSignal(false)
   const language = useLanguage()
@@ -758,7 +760,8 @@ function RailBody(props: RailProps) {
                 </Show>
               </section>
             </Show>
-            <details class="daily-tools gui-v2-rail-tools">
+            <details class="daily-tools gui-v2-rail-tools" open={tools.get() === "open"}
+              onToggle={(event) => tools.set(event.currentTarget.open ? "open" : "closed")}>
               <summary>{t("rail.tools")}</summary>
               <ToolControls />
             </details>

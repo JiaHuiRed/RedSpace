@@ -25,6 +25,23 @@ export function SessionBackground(props: {
   const [jobs, setJobs] = createSignal<BackgroundListResponse>()
   const [failed, setFailed] = createSignal(false)
   const running = () => jobs()?.filter((job) => job.status === "running").length ?? 0
+  type Job = BackgroundListResponse[number]
+  const child = (job: Job) => inspector && props.source && job.parentSessionID === props.sessionID &&
+    job.sessionID && job.sessionID !== props.sessionID
+  const direct = () => !failed() && running() === 1
+    ? jobs()?.find((job) => job.status === "running" && child(job)) : undefined
+  function inspect(job: Job) {
+    if (!child(job)) return
+    setOpen(false)
+    trigger?.focus({ preventScroll: true })
+    inspector!.child({
+      directory: props.directory,
+      parentID: props.sessionID,
+      childID: job.sessionID!,
+      source: props.source!,
+      title: job.title,
+    })
+  }
   const live = createMemo(() => open() || props.busy || running() > 0)
   const [visible, setVisible] = createSignal(!document.hidden)
   const visibility = () => setVisible(!document.hidden)
@@ -109,6 +126,7 @@ export function SessionBackground(props: {
 
   return (
     <div ref={root} class="session-reader-background">
+      <div class="reader-background-trigger">
       <button
         ref={trigger}
         type="button"
@@ -121,8 +139,18 @@ export function SessionBackground(props: {
         onClick={() => setOpen(!open())}
       >
         <Icon name="brain" size="small" />
-        <Show when={running() > 0}><span class="reader-background-count" aria-hidden="true">{running()}</span></Show>
       </button>
+      <Show when={running() > 0}>
+        <button type="button" class="reader-background-count" data-action="session-background-count"
+          aria-label={(direct() ? copy.open : copy.title) + " · " + running()}
+          data-v2-tooltip={direct()?.title || copy.title}
+          onClick={() => {
+            const job = direct()
+            if (job) inspect(job)
+            else setOpen(!open())
+          }}>{running()}</button>
+      </Show>
+      </div>
       <Show when={open()}>
         <section class="reader-context-popover reader-background-panel" role="dialog" aria-label={copy.title}>
           <strong>{copy.title}</strong>
@@ -142,18 +170,8 @@ export function SessionBackground(props: {
                         <Show when={job.modelFallback === "quota_exhausted"}> · {copy.quotaFallback}</Show>
                       </span>}
                     </Show>
-                    <Show when={inspector && props.source && job.parentSessionID === props.sessionID && job.sessionID && job.sessionID !== props.sessionID}>
-                      <button type="button" class="gui-v2-button" onClick={() => {
-                        setOpen(false)
-                        trigger?.focus({ preventScroll: true })
-                        inspector!.child({
-                          directory: props.directory,
-                          parentID: props.sessionID,
-                          childID: job.sessionID!,
-                          source: props.source!,
-                          title: job.title,
-                        })
-                      }}>{copy.open}</button>
+                    <Show when={child(job)}>
+                      <button type="button" class="gui-v2-button" onClick={() => inspect(job)}>{copy.open}</button>
                     </Show>
                   </li>
                 )}
