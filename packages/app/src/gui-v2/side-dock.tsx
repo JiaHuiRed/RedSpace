@@ -46,7 +46,21 @@ export function createSideDock(
     timer = setTimeout(() => set("notice", ""), 2600)
   }
 
+  let last: { store: SideChat; id: string; recipient?: string } | undefined
+  function resume() {
+    const chat = store()
+    const thread = chat?.active()
+    const restore = last && chat === last.store && last.recipient === recipient()?.id &&
+      thread && !thread.archived && last.id === thread.id
+    return show(restore ? "temporary" : "daily")
+  }
+
   function close() {
+    const chat = store()
+    const thread = chat?.active()
+    last = state.active === "temporary" && chat && thread
+      ? { store: chat, id: thread.id, recipient: recipient()?.id }
+      : undefined
     pending = []
     preserve(() => {
       if (store()?.visible()) store()?.hide()
@@ -126,7 +140,7 @@ export function createSideDock(
   }
 
   return {
-    state, name, recipient, workspace, temporary, store, show, close, toggleSplit, toDaily, toWorkspace, notice,
+    state, name, recipient, workspace, temporary, store, show, resume, close, toggleSplit, toDaily, toWorkspace, notice,
     focus() {
       const target = selection()
       if (!target) return

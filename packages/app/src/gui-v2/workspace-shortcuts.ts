@@ -20,12 +20,14 @@ export const approveKey = { id: "v2.approve", label: "settings.keys.approve", de
 export const focusRequestKey = { id: "v2.focusRequest", label: "settings.keys.focusRequest", defaultKey: "mod+shift+y" } as const
 export const cycleEffortKey = { id: "v2.cycleEffort", label: "settings.keys.cycleEffort", defaultKey: "mod+shift+d" } as const
 export const lastEffortKey = { id: "v2.lastEffort", label: "settings.keys.lastEffort", defaultKey: "mod+alt+d" } as const
+export const switchTabKey = { id: "v2.switchTab", label: "settings.keys.switchTab", defaultKey: "mod+alt+j" } as const
 export const workspaceShortcuts = [
   searchShortcut, terminalShortcut, attachShortcut, computerShortcut,
   approveKey,
   focusRequestKey,
   cycleEffortKey,
   lastEffortKey,
+  switchTabKey,
   voiceShortcut,
 ] as const
 

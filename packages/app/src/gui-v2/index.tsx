@@ -65,7 +65,7 @@ import { WorkbenchSessionIsland } from "./workbench-session-island"
 import { SessionTabDock } from "./session-tab-dock"
 import { ComputerContext, ComputerDialogs, createComputerUse } from "./computer-use"
 import {
-  readSessionTabs, recentSessionTab, rememberSessionTab, SessionTabs, SessionTabShortcut,
+  readSessionTabs, recentSessionTab, rememberSessionTab, SessionTabs, SessionTabShortcut, RecentTabSwitcher,
   sessionTabKey, writeSessionTabs, type SessionTab,
 } from "./session-tabs"
 import type { WorkbenchSelection } from "./workbench-home"
@@ -476,7 +476,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     const next = before.filter((_, i) => i !== index)
     updateTabs(next)
     if (id !== currentTab()) return
-    const target = next[index] ?? next[index - 1]
+    const target = recentSessionTab(next.filter((item) => item.visit !== undefined)) ?? next[index] ?? next[index - 1]
     location.hash = target ? workspaceHref("code", target.ownerID, target.sessionID) : workspaceHref("code", tab.ownerID)
   }
   const mode = () => route().mode
@@ -1283,6 +1283,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             </Show>
             <span class="gui-v2-header-context">{title()}</span>
           </div>
+          <RecentTabSwitcher tabs={tabs()} active={currentTab()} server={props.serverKey} />
           <Show when={clipboard()} keyed>{(value) => <WorkbenchSessionIsland
             serverKey={props.serverKey}
             approvals={islandApprovals()}
@@ -1300,10 +1301,15 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             <Show when={hasDock()}>
               <button class="gui-v2-button daily-toggle" data-action="daily-toggle" type="button"
                 aria-label={guiV2Locale === "zh" ? "侧聊" : "Side chat"} aria-pressed={dock.state.open} aria-controls="daily-dock"
-                onClick={() => dock.state.open ? dock.close() : dock.show("daily")}>
+                onClick={() => dock.state.open ? dock.close() : dock.resume()}>
+                <span onClick={(event) => {
+                  event.stopPropagation()
+                  dock.show("daily")
+                }}>
                 <Show when={dailyOwner()} keyed fallback={<Icon name="speech-bubble" size="small" />}>
                   {(person) => <CompanionAvatar client={client()} companionID={person.id} soulID={person.detail} name={person.title} />}
                 </Show>
+                </span>
                 <span>{guiV2Locale === "zh" ? "侧聊" : "Side chat"}</span>
                 <SideBadge store={dock.store()} />
               </button>
