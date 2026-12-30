@@ -294,7 +294,10 @@ describe("HttpApi Server.listen", () => {
       return true
     }) as typeof process.stderr.write
     try {
-      const response = await Server.Default().app.request("/global/health")
+      // The shared in-process handler can already be bound to the listener's test credentials.
+      const response = await Server.Default().app.request("/global/health", {
+        headers: { authorization: authorization() },
+      })
       expect(response.status).toBe(200)
     } finally {
       process.stderr.write = original
@@ -303,29 +306,22 @@ describe("HttpApi Server.listen", () => {
     expect(output).not.toContain("Sent HTTP response")
   })
 
-  test("port 0 prefers 4096 when free", async () => {
-    if (!(await isPortFree(4096))) return
-    const listener = await startListener()
+  test("port 0 prefers a free 4096 and falls back to a different port when occupied", async () => {
+    const free = await isPortFree(4096)
+    const first = await startListener()
     try {
-      expect(listener.port).toBe(4096)
-    } finally {
-      await stop(listener, "timed out cleaning up port-0 prefers-4096 listener")
-    }
-  })
-
-  test("port 0 falls back when 4096 is taken", async () => {
-    const blocker = await occupyPort(4096)
-    if (!blocker) return
-    try {
-      const listener = await startListener()
+      if (free) expect(first.port).toBe(4096)
+      else expect(first.port).not.toBe(4096)
+      const second = await startListener()
       try {
-        expect(listener.port).not.toBe(4096)
-        expect(listener.port).toBeGreaterThan(0)
+        expect(second.port).not.toBe(4096)
+        expect(second.port).not.toBe(first.port)
+        expect(second.port).toBeGreaterThan(0)
       } finally {
-        await stop(listener, "timed out cleaning up port-0 fallback listener")
+        await stop(second, "timed out cleaning up fallback listener")
       }
     } finally {
-      await new Promise<void>((resolve) => blocker.close(() => resolve()))
+      await stop(first, "timed out cleaning up first listener")
     }
   })
 
@@ -403,13 +399,5 @@ function isPortFree(port: number) {
     probe.once("error", () => resolve(false))
     probe.once("listening", () => probe.close(() => resolve(true)))
     probe.listen(port, "127.0.0.1")
-  })
-}
-
-function occupyPort(port: number) {
-  return new Promise<net.Server | undefined>((resolve) => {
-    const server = net.createServer()
-    server.once("error", () => resolve(undefined))
-    server.listen(port, "127.0.0.1", () => resolve(server))
   })
 }

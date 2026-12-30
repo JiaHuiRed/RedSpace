@@ -1163,10 +1163,9 @@ it.instance("gets config directories", () =>
   }),
 )
 
-it.effect("does not try to install dependencies in read-only REDCODE_CONFIG_DIR", () =>
+const posixTest = process.platform === "win32" ? it.effect.skip : it.effect
+posixTest("does not try to install dependencies in read-only REDCODE_CONFIG_DIR", () =>
   Effect.gen(function* () {
-    if (process.platform === "win32") return
-
     const dir = yield* tmpdirScoped()
     const readonly = path.join(dir, "readonly")
     yield* AppFileSystem.use.ensureDir(readonly)
@@ -1964,9 +1963,7 @@ describe("resolvePluginSpec", () => {
     expect(await ConfigPlugin.resolvePluginSpec("@scope/pkg", file)).toBe("@scope/pkg")
   })
 
-  test("resolves windows-style relative plugin directory specs", async () => {
-    if (process.platform !== "win32") return
-
+  test.skipIf(process.platform !== "win32")("resolves windows-style relative plugin directory specs", async () => {
     await using tmp = await tmpdir({
       init: async (dir) => {
         const plugin = path.join(dir, "plugin")

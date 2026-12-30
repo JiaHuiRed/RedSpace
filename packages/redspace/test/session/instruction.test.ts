@@ -336,19 +336,16 @@ describe("Instruction.isWithinRoot", () => {
     expect(isWithinRoot(root, path.join(root, ".."))).toBe(false)
   })
 
-  test("compares case-insensitively on Windows", () => {
-    if (process.platform !== "win32") return
+  test.skipIf(process.platform !== "win32")("compares case-insensitively on Windows", () => {
     expect(isWithinRoot(root, path.join(root.toUpperCase(), "src"))).toBe(true)
   })
 
-  test("rejects a path on another drive", () => {
-    if (process.platform !== "win32") return
+  test.skipIf(process.platform !== "win32")("rejects a path on another drive", () => {
     const other = path.parse(root).root === "C:\\" ? "D:\\work\\RedCode" : "C:\\work\\RedCode"
     expect(isWithinRoot(root, other)).toBe(false)
   })
 
-  test("handles UNC paths on Windows", () => {
-    if (process.platform !== "win32") return
+  test.skipIf(process.platform !== "win32")("handles UNC paths on Windows", () => {
     // 同一共享下的子目录算项目内，同前缀兄弟目录与别的共享都不算
     expect(isWithinRoot("\\\\server\\share\\proj", "\\\\server\\share\\proj\\src")).toBe(true)
     expect(isWithinRoot("\\\\server\\share\\proj", "\\\\server\\share\\proj-backup")).toBe(false)

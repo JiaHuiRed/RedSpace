@@ -25,11 +25,11 @@ const root = path.join(__dirname, "../..")
 const full = (p: string) => (process.platform === "win32" ? Filesystem.normalizePath(p) : p)
 
 describe("tool.grep", () => {
-  it.instance(
+  const nativeTest = process.platform !== "win32" || process.arch !== "x64" ? it.instance.skip : it.instance
+  nativeTest(
     "uses native single-literal declarations inside the requested directory only",
     () =>
       Effect.gen(function* () {
-        if (process.platform !== "win32" || process.arch !== "x64") return
         const { directory } = yield* TestInstance
         const rg = yield* Ripgrep.Service
         const input = { cwd: path.join(directory, "src"), words: ["lookupItem"], literal: true, signal: ctx.abort }
@@ -388,10 +388,9 @@ describe("tool.grep", () => {
     }),
   )
 
-  it.instance("does not ask for external_directory when alias path is allowed", () =>
+  const posixTest = process.platform === "win32" ? it.instance.skip : it.instance
+  posixTest("does not ask for external_directory when alias path is allowed", () =>
     Effect.gen(function* () {
-      if (process.platform === "win32") return
-
       yield* TestInstance
       const tmp = yield* Effect.acquireRelease(
         Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "redcode-grep-alias-"))),

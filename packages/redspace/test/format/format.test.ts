@@ -124,8 +124,6 @@ describe("Format", () => {
     ),
   )
 
-  it.live("service initializes without error", () => provideTmpdirInstance(() => Format.Service.use(() => Effect.void)))
-
   it.live("file() returns false when no formatter runs", () =>
     provideTmpdirInstance(
       (dir) =>

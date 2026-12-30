@@ -4,14 +4,25 @@ import { render } from "solid-js/web"
 import { MarkedProvider } from "@redcode-ai/ui/context/marked"
 import { MarkdownDocument } from "./markdown-document"
 
-const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
-
-async function waitFor(check: () => boolean) {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    if (check()) return
-    await new Promise<void>((resolve) => setTimeout(resolve, 5))
-  }
-  throw new Error("Timed out waiting for Markdown DOM")
+// Syntax highlighting can finish after the first render. Wait for the same
+// outline buttons a reader can interact with, including on document replacement.
+function waitForOutline(root: HTMLElement, count: number, first?: string) {
+  return new Promise<void>((resolve, reject) => {
+    function check() {
+      const items = root.querySelectorAll("[data-heading-id]")
+      if (items.length !== count || (first && items[0]?.textContent !== first)) return
+      observer.disconnect()
+      clearTimeout(timeout)
+      resolve()
+    }
+    const observer = new MutationObserver(check)
+    const timeout = setTimeout(() => {
+      observer.disconnect()
+      reject(new Error("Markdown outline did not render " + count + " entries"))
+    }, 4000)
+    observer.observe(root, { childList: true, characterData: true, subtree: true })
+    check()
+  })
 }
 
 function mount(getText: () => string) {
@@ -53,8 +64,7 @@ test("the outline follows rendered headings and ignores fenced code", async () =
   ].join("\n")
   const view = mount(() => source)
   try {
-    await waitFor(() => view.root.querySelectorAll("h2, h3, h4").length === 4)
-    await flush()
+    await waitForOutline(view.root, 4)
     const headings = Array.from(view.root.querySelectorAll<HTMLHeadingElement>("h2, h3, h4"))
     headings[0]!.getBoundingClientRect = () => ({ top: 0, bottom: 24 }) as DOMRect
     headings[1]!.getBoundingClientRect = () => ({ top: 80, bottom: 104 }) as DOMRect
@@ -74,8 +84,7 @@ test("the outline follows rendered headings and ignores fenced code", async () =
 test("clicking an outline entry scrolls its heading into view", async () => {
   const view = mount(() => "Lead\n\n## First\n\n### Second\n\n#### Third")
   try {
-    await waitFor(() => view.root.querySelectorAll("[data-heading-id]").length === 3)
-    await flush()
+    await waitForOutline(view.root, 3)
     const scroller = view.root.querySelector<HTMLDivElement>(".gui-v2-markdown-document")!
     const headings = Array.from(view.root.querySelectorAll<HTMLHeadingElement>("h2, h3, h4"))
     headings[0]!.getBoundingClientRect = () => ({ top: -100, bottom: -70 }) as DOMRect
@@ -98,8 +107,7 @@ test("clicking an outline entry scrolls its heading into view", async () => {
 test("scrolling updates the active heading", async () => {
   const view = mount(() => "Lead\n\n## First\n\n### Second\n\n#### Third")
   try {
-    await waitFor(() => view.root.querySelectorAll("[data-heading-id]").length === 3)
-    await flush()
+    await waitForOutline(view.root, 3)
     const scroller = view.root.querySelector<HTMLDivElement>(".gui-v2-markdown-document")!
     const headings = Array.from(view.root.querySelectorAll<HTMLHeadingElement>("h2, h3, h4"))
     headings[0]!.getBoundingClientRect = () => ({ top: -100, bottom: -70 }) as DOMRect
@@ -117,10 +125,9 @@ test("changing the document replaces stale outline entries", async () => {
   const [state, setState] = createStore({ text: "Lead\n\n## Old\n\n### Removed" })
   const view = mount(() => state.text)
   try {
-    await waitFor(() => view.root.querySelectorAll("[data-heading-id]").length === 2)
+    await waitForOutline(view.root, 2)
     setState("text", "Lead\n\n## New\n\n### Current")
-    await waitFor(() => view.root.textContent?.includes("Current") && !view.root.textContent?.includes("Removed"))
-    await flush()
+    await waitForOutline(view.root, 2, "New")
     const buttons = Array.from(view.root.querySelectorAll<HTMLButtonElement>("[data-heading-id]"))
     expect(buttons.map((button) => button.textContent)).toEqual(["New", "Current"])
   } finally {

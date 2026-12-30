@@ -91,11 +91,11 @@ afterEach(async () => {
 })
 
 describe("session.list", () => {
-  it.instance(
+  const windowsTest = process.platform !== "win32" ? it.instance.skip : it.instance
+  windowsTest(
     "matches Windows directory separators when listing sessions",
     () =>
       Effect.gen(function* () {
-        if (process.platform !== "win32") return
         const test = yield* TestInstance
         const session = yield* withSession({ title: "separator-check" })
         const forward = test.directory.replaceAll("\\", "/")

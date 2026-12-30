@@ -16,11 +16,11 @@ const it = testEffect(searchLayer)
 
 const ctx = toolContext({ sessionID: SessionID.make("ses_rci"), messageID: MessageID.make("msg_rci") })
 
-it.instance(
+const nativeTest = process.platform !== "win32" || process.arch !== "x64" ? it.instance.skip : it.instance
+nativeTest(
   "uses the installed native engine and keeps directory handles isolated",
   () =>
     Effect.gen(function* () {
-      if (process.platform !== "win32" || process.arch !== "x64") return
       const { directory } = yield* TestInstance
       const rg = yield* Ripgrep.Service
       const input = { cwd: path.join(directory, "src"), words: ["invoice", "charge"], signal: ctx.abort }

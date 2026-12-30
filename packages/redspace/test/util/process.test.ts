@@ -47,9 +47,7 @@ describe("util.process", () => {
     expect(out.stderrTruncated).toBe(true)
   })
 
-  test("resolves bare commands through PATH on Windows", async () => {
-    if (process.platform !== "win32") return
-
+  test.skipIf(process.platform !== "win32")("resolves bare commands through PATH on Windows", async () => {
     const out = await Process.run(["node", "-e", 'process.stdout.write("path")'])
     expect(out.stdout.toString()).toBe("path")
   })
@@ -92,9 +90,7 @@ describe("util.process", () => {
     expect(Date.now() - started).toBeLessThan(1000)
   }, 3000)
 
-  test("kills after timeout when process ignores terminate signal", async () => {
-    if (process.platform === "win32") return
-
+  test.skipIf(process.platform === "win32")("kills after timeout when process ignores terminate signal", async () => {
     const abort = new AbortController()
     const started = Date.now()
     setTimeout(() => abort.abort(), 25)
@@ -126,9 +122,7 @@ describe("util.process", () => {
     expect(out.stdout.toString()).toBe("set")
   })
 
-  test("uses shell in run on Windows", async () => {
-    if (process.platform !== "win32") return
-
+  test.skipIf(process.platform !== "win32")("uses shell in run on Windows", async () => {
     const out = await Process.run(["set", "REDCODE_TEST_SHELL"], {
       shell: true,
       env: {
@@ -140,9 +134,7 @@ describe("util.process", () => {
     expect(out.stdout.toString()).toContain("REDCODE_TEST_SHELL=ok")
   })
 
-  test("runs cmd scripts with spaces on Windows without shell", async () => {
-    if (process.platform !== "win32") return
-
+  test.skipIf(process.platform !== "win32")("runs cmd scripts with spaces on Windows without shell", async () => {
     await using tmp = await tmpdir()
     const dir = path.join(tmp.path, "with space")
     const file = path.join(dir, "echo cmd.cmd")
@@ -159,9 +151,7 @@ describe("util.process", () => {
     expect(await proc.exited).toBe(0)
   })
 
-  test("contains detached descendants in a Windows Job", async () => {
-    if (process.platform !== "win32") return
-
+  test.skipIf(process.platform !== "win32")("contains detached descendants in a Windows Job", async () => {
     let descendant = 0
     const proc = Process.spawn(
       node(

@@ -96,48 +96,18 @@ describe("extractResponseText", () => {
     expect(extractResponseText(parts)).toBe("I'll help with that.")
   })
 
-  test("returns null for reasoning-only response (signals summary needed)", () => {
-    const parts = [createReasoningPart("Let me think about this...")]
-    expect(extractResponseText(parts)).toBeNull()
-  })
-
-  test("returns null for tool-only response (signals summary needed)", () => {
-    // This is the exact scenario from the bug report - todowrite with no text
-    const parts = [createToolPart("todowrite", "8 todos")]
-    expect(extractResponseText(parts)).toBeNull()
-  })
-
-  test("returns null for multiple completed tools", () => {
-    const parts = [
-      createToolPart("read", "src/file.ts"),
-      createToolPart("edit", "src/file.ts"),
-      createToolPart("bash", "bun test"),
-    ]
-    expect(extractResponseText(parts)).toBeNull()
-  })
-
-  test("returns null for running tool parts (signals summary needed)", () => {
-    const parts = [createToolPart("bash", "", "running")]
-    expect(extractResponseText(parts)).toBeNull()
+  test("nonempty responses without text need a summary", () => {
+    // The original regression was a completed todowrite with no assistant text.
+    for (const parts of [
+      [createToolPart("todowrite", "8 todos")],
+      [createReasoningPart("Thinking")],
+      [createToolPart("bash", "", "running")],
+      [createStepStartPart(), createStepFinishPart()],
+    ]) expect(extractResponseText(parts)).toBeNull()
   })
 
   test("throws on empty array", () => {
     expect(() => extractResponseText([])).toThrow("no parts returned")
-  })
-
-  test("returns null for step-start only", () => {
-    const parts = [createStepStartPart()]
-    expect(extractResponseText(parts)).toBeNull()
-  })
-
-  test("returns null for step-finish only", () => {
-    const parts = [createStepFinishPart()]
-    expect(extractResponseText(parts)).toBeNull()
-  })
-
-  test("returns null for step-start and step-finish", () => {
-    const parts = [createStepStartPart(), createStepFinishPart()]
-    expect(extractResponseText(parts)).toBeNull()
   })
 
   test("returns text from multi-step response", () => {

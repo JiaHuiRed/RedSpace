@@ -257,11 +257,10 @@ describe("cross-spawn spawner", () => {
       }),
     )
 
-    fx.effect(
+    const posixTest = process.platform === "win32" ? fx.effect.skip : fx.effect
+    posixTest(
       "forceKillAfter escalates for stubborn processes",
       Effect.gen(function* () {
-        if (process.platform === "win32") return
-
         const started = Date.now()
         const exit = yield* Effect.exit(
           Effect.gen(function* () {
@@ -377,11 +376,10 @@ describe("cross-spawn spawner", () => {
   })
 
   describe("Windows-specific", () => {
-    fx.effect(
+    const windowsTest = process.platform !== "win32" ? fx.effect.skip : fx.effect
+    windowsTest(
       "uses shell routing on Windows",
       Effect.gen(function* () {
-        if (process.platform !== "win32") return
-
         const out = yield* ChildProcessSpawner.ChildProcessSpawner.use((svc) =>
           svc.string(
             ChildProcess.make("set", ["REDCODE_TEST_SHELL"], {
@@ -395,11 +393,9 @@ describe("cross-spawn spawner", () => {
       }),
     )
 
-    fx.effect(
+    windowsTest(
       "runs cmd scripts with spaces on Windows without shell",
       Effect.gen(function* () {
-        if (process.platform !== "win32") return
-
         const tmp = yield* Effect.acquireRelease(
           Effect.promise(() => tmpdir()),
           (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),

@@ -286,10 +286,10 @@ describe("util.effect-flock", () => {
     }),
   )
 
-  it.live(
+  const posixTest = process.platform === "win32" ? it.live.skip : it.live
+  posixTest(
     "fails on unwritable lock roots",
     Effect.gen(function* () {
-      if (process.platform === "win32") return
       const flock = yield* EffectFlock.Service
       const tmp = yield* Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "eflock-test-")))
       const dir = path.join(tmp, "locks")

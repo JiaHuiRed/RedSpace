@@ -264,12 +264,11 @@ describe("Vcs diff", () => {
     { git: true },
   )
 
-  it.instance(
+  const posixTest = process.platform === "win32" ? it.instance.skip : it.instance
+  posixTest(
     "diff('git') keeps batched patches aligned for type changes",
     () =>
       Effect.gen(function* () {
-        if (process.platform === "win32") return
-
         const test = yield* TestInstance
         yield* write(path.join(test.directory, "a.txt"), "old\n")
         yield* write(path.join(test.directory, "b.txt"), "old\n")

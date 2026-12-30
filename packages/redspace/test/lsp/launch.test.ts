@@ -5,9 +5,7 @@ import { spawn } from "../../src/lsp/launch"
 import { tmpdir } from "../fixture/fixture"
 
 describe("lsp.launch", () => {
-  test("spawns cmd scripts with spaces on Windows", async () => {
-    if (process.platform !== "win32") return
-
+  test.skipIf(process.platform !== "win32")("spawns cmd scripts with spaces on Windows", async () => {
     await using tmp = await tmpdir()
     const dir = path.join(tmp.path, "with space")
     const file = path.join(dir, "echo cmd.cmd")

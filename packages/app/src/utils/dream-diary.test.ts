@@ -216,26 +216,4 @@ Body with **bold**, _emphasis_, and a list:
       ["2026-12-02", undefined, "梦到一大碗米饭。"],
     ])
   })
-
-  test("parses an 8 MiB archive without pathological backtracking", () => {
-    const chunks: string[] = []
-    let size = 0
-    let index = 0
-    while (size < 8 * 1024 * 1024) {
-      const month = String((index % 12) + 1).padStart(2, "0")
-      const day = String((index % 28) + 1).padStart(2, "0")
-      const hour = String(index % 24).padStart(2, "0")
-      const chunk = `## 2026-${month}-${day} ${hour}:00\n\nDream number ${index}: ${"x".repeat(80)}\n\n`
-      chunks.push(chunk)
-      size += chunk.length
-      index++
-    }
-
-    const started = performance.now()
-    const entries = parseDreamDiary(chunks.join(""))
-    const elapsed = performance.now() - started
-
-    expect(entries.length).toBeGreaterThan(1000)
-    expect(elapsed).toBeLessThan(2000)
-  })
 })

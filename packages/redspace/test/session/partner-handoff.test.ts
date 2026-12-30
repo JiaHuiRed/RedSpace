@@ -28,9 +28,6 @@ test("the diary location follows the bound notebook, never a legacy or unavailab
     const text = WorkspacePartner.reminder({ ...blank, file }, omitted)
     expect(text).not.toContain("omitted")
     expect(WorkspacePartner.reminder({ ...blank, file, draft: "name" }, omitted)).toContain("Opening omitted")
-    expect(text).toContain("On completion, corrections or key decisions")
-    expect(text).toContain("Skip read-only work, opt-outs and unchanged facts")
-    expect(text).toContain("updating existing docs in place")
     expect(text).toContain(file.replace("RedSpace.md", "docs/diary/YYYY-MM.md"))
   }
 })

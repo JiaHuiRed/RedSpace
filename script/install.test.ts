@@ -82,6 +82,9 @@ async function expectInstalledName(os: string, mode: "--binary" | "download", na
   expect(result.exitCode, `${result.stdout.toString()}\n${result.stderr.toString()}`).toBe(0)
   expect(await Bun.file(path.join(bin, name)).exists()).toBe(true)
   expect(await Bun.file(path.join(bin, name === "redcode" ? "redcode.exe" : "redcode")).exists()).toBe(false)
-  const command = Bun.spawnSync([bash, "-c", "PATH=\"$HOME/.redcode/bin:$PATH\"; command -v redcode"], { cwd: projectRoot, env })
+  // Only Git Bash resolves a .exe implicitly. A mocked uname cannot give
+  // a POSIX shell that behavior, so look up the installed filename there.
+  const lookup = process.platform === "win32" ? "redcode" : name
+  const command = Bun.spawnSync([bash, "-c", 'PATH="$HOME/.redcode/bin:$PATH"; command -v "$1"', "bash", lookup], { cwd: projectRoot, env })
   expect(command.exitCode, command.stderr.toString()).toBe(0)
 }

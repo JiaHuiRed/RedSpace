@@ -1235,8 +1235,7 @@ describe("createSessionFeed", () => {
     await snapshot.started
     const removed = { info: message("ses_feed", "msg_removed", "assistant", 100), parts: [] }
     const kept = { info: message("ses_feed", "msg_kept", "assistant", 200), parts: [] }
-    harness.stream()!.push("/gui-v2/session-feed", messageRemoved("msg_removed"))
-    await settleMicrotasks()
+    await harness.stream()!.pushAndWait("/gui-v2/session-feed", messageRemoved("msg_removed"))
     snapshot.resolve(page([removed, kept]))
     await waitFor(() => harness.feed.status === "ready")
 
@@ -1249,8 +1248,7 @@ describe("createSessionFeed", () => {
     const harness = setup({ changes: createJournal().page, messages: () => snapshot.read() })
     await snapshot.started
     const info = message("ses_feed", "msg_1", "assistant", 100)
-    harness.stream()!.push("/gui-v2/session-feed", partRemoved("msg_1", "prt_gone"))
-    await settleMicrotasks()
+    await harness.stream()!.pushAndWait("/gui-v2/session-feed", partRemoved("msg_1", "prt_gone"))
     snapshot.resolve(
       page([
         {
@@ -1277,8 +1275,7 @@ describe("createSessionFeed", () => {
       .slice(20, 61)
       .map((row) => (row.info.id === "msg_021" ? { info: row.info, parts: [gone, kept] } : row))
     harness.stream()!.push("/gui-v2/session-feed", messageRemoved("msg_040"))
-    harness.stream()!.push("/gui-v2/session-feed", partRemoved("msg_021", "prt_gone"))
-    await settleMicrotasks()
+    await harness.stream()!.pushAndWait("/gui-v2/session-feed", partRemoved("msg_021", "prt_gone"))
     older.resolve(page(olderRows, "older2"))
     await loading
 
@@ -1335,8 +1332,7 @@ describe("createSessionFeed", () => {
     harness.stream()!.push("/gui-v2/session-feed", messageRemoved("msg_1"))
     harness.stream()!.push("/gui-v2/session-feed", messageUpdated(info))
     harness.stream()!.push("/gui-v2/session-feed", partRemoved("msg_1", "prt_1"))
-    harness.stream()!.push("/gui-v2/session-feed", partUpdated(part))
-    await settleMicrotasks()
+    await harness.stream()!.pushAndWait("/gui-v2/session-feed", partUpdated(part))
     snapshot.resolve(page([{ info, parts: [part] }]))
     await waitFor(() => harness.feed.status === "ready")
 
@@ -2160,8 +2156,7 @@ describe("createSessionFeed", () => {
         const loading = harness.feed.loadAround("msg_210", new AbortController().signal)
         await forward.started
 
-        harness.stream()!.push("/gui-v2/session-feed", messageRemoved("msg_210"))
-        await settleMicrotasks()
+        await harness.stream()!.pushAndWait("/gui-v2/session-feed", messageRemoved("msg_210"))
         forward.resolve(page(history.slice(209, 229), "newer-more"))
 
         expect(await loading).toBe(false)
