@@ -152,3 +152,36 @@ test("F2 cancels cleanly and pinned workspaces stay reachable with the rail coll
   await expect(page).toHaveURL(/#code\/proj_6$/)
   await expect(toggle).toHaveAttribute("aria-expanded", "false")
 })
+
+test("Escape closes the last open tool without rejecting the request behind the draft", async ({ page }) => {
+  const replies: unknown[] = []
+  await page.route(apiPath("/permission"), (r) => json(r, [{
+    id: "per_esc", sessionID: source.id, permission: "edit", patterns: ["file"], always: [], metadata: {},
+  }]))
+  await page.route(apiPath("/permission/per_esc/reply"), (r) => {
+    replies.push(r.request().postDataJSON())
+    return json(r, true)
+  })
+  const field = await open(page)
+  const card = page.locator('[data-request-id="per_esc"]')
+  await expect(card).toBeVisible()
+  const more = page.locator("main [data-action=reply-more]").last()
+  await more.locator("..").hover()
+  await more.click()
+  await expect(more).toHaveAttribute("aria-expanded", "true")
+  await page.keyboard.press("Escape")
+  await expect(more).toHaveAttribute("aria-expanded", "false")
+  for (const [key, slot] of [["Control+Shift+k", "session-search-input"], ["Control+Alt+p", "quick-file"]] as const) {
+    await field.press(key)
+    const input = page.locator(`[data-slot=${slot}]`).first()
+    await input.fill("index")
+    await field.click()
+    await page.keyboard.press("Escape")
+    await expect(input).toBeHidden()
+    await expect(card).toBeVisible()
+    await expect(field).toBeFocused()
+  }
+  expect(replies).toEqual([])
+  await page.keyboard.press("Escape")
+  await expect.poll(() => replies).toEqual([{ reply: "reject" }])
+})

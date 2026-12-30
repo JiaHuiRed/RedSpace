@@ -3,6 +3,7 @@ import type { QuoteTarget } from "./side-dock"
 import { toolAttachmentIndex } from "@redcode-ai/core/util/tool-attachment"
 import { toolReceipt } from "@redcode-ai/core/util/tool-receipt"
 import { SessionConfirm } from "./session-confirm"
+import { bindDraftEscape } from "./workspace-shortcuts"
 import { ImageDialog } from "./image-dialog"
 import { errorDetail } from "./session-error"
 import { formatElapsed } from "@redcode-ai/core/util/session-format"
@@ -1156,6 +1157,9 @@ function ReplyActions(props: {
 }) {
   const [result, setResult] = createSignal<"ok" | "failed">()
   const [more, setMore] = createSignal(false)
+  createEffect(() => {
+    if (more()) bindDraftEscape(props.body, () => setMore(false))
+  })
   let timer: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => clearTimeout(timer))
   function reply(selection = false) {
@@ -1192,7 +1196,7 @@ function ReplyActions(props: {
       onMouseDown={(event) => event.preventDefault()}
       onMouseLeave={() => setMore(false)}
       onFocusOut={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setMore(false) }}
-      onKeyDown={(event) => { if (event.key === "Escape") setMore(false) }}>
+      onKeyDown={(event) => { if (event.key === "Escape" && more()) { event.preventDefault(); setMore(false) } }}>
       <button type="button" class="session-reader-row-action" data-action="copy-reply"
         data-v2-tooltip={t("compose.copy") + " · Shift + " + (guiV2Locale === "zh" ? "点击复制 Markdown" : "click for Markdown")}
         onClick={(event) => {

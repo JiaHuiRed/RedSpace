@@ -7,6 +7,7 @@ import type { SearchState, SessionSearchHit } from "@/pages/session/search-scope
 import { pathKey } from "@/utils/path-key"
 import { createTranslator, guiV2Locale, t } from "./strings"
 import { errorDetail } from "./session-error"
+import { bindDraftEscape } from "./workspace-shortcuts"
 import "./session-search.css"
 
 // 这些文案只服务 V2 搜索面，沿用 reader-insights.strings 的独立入口，不扩通用字典。
@@ -340,6 +341,10 @@ export function SessionSearch(props: SessionSearchProps) {
     }
     queueMicrotask(() => field?.focus({ preventScroll: true }))
   }))
+
+  createEffect(() => {
+    if (collapsible() && open()) bindDraftEscape(() => field, toggle)
+  })
 
   function toggle() {
     const next = !open()

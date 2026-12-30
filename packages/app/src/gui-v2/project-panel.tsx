@@ -1,4 +1,4 @@
-import { bindShortcut, quickFileKey, shortcutTooltip } from "./workspace-shortcuts"
+import { bindDraftEscape, bindShortcut, quickFileKey, shortcutTooltip } from "./workspace-shortcuts"
 import { RecentChecks, ReferenceFile } from "./reader-actions"
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import type { Event as WorkspaceEvent, FileNode, OpencodeClient, VcsFileDiff, VcsInfo } from "@redcode-ai/sdk/v2/client"
@@ -823,6 +823,9 @@ export function ProjectPanel(props: ProjectPanelProps) {
     if (note) openReview(note)
   }))
   let quick: HTMLInputElement | undefined
+  createEffect(() => {
+    if (files() && state.open && !props.embedded) bindDraftEscape(() => quick, () => closePanel())
+  })
   if (files()) bindShortcut(quickFileKey, () => {
     openPanel()
     queueMicrotask(() => { quick?.focus(); quick?.select() })

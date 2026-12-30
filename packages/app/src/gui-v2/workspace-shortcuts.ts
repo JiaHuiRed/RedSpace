@@ -160,6 +160,37 @@ export function overlayOpen() {
   return !!document.querySelector('dialog[open], [aria-modal="true"], [role="alertdialog"], [role="menu"]:not([hidden]), .gui-v2-choice-popover')
 }
 
+// A non-modal search or reply menu can outlive focus in its own controls.
+// Consume one Escape at document level, before the window's permission handler.
+const draftLayers: (() => boolean)[] = []
+function dismissFromDraft(event: KeyboardEvent) {
+  if (event.key !== "Escape" || !canDispatch(event) || overlayOpen()) return
+  const target = document.activeElement
+  if (target !== document.body && !target?.matches('textarea[data-slot="draft"]:not([data-composing])')) return
+  for (let i = draftLayers.length - 1; i >= 0; i--) {
+    if (!draftLayers[i]!()) continue
+    event.preventDefault()
+    break
+  }
+}
+
+export function bindDraftEscape(element: () => HTMLElement | undefined, close: () => void) {
+  const dismiss = () => {
+    const node = element()
+    if (!node?.getClientRects().length) return false
+    const reader = node.closest('[data-component="session-reader"]')
+    if (reader && document.activeElement !== document.body && !reader.contains(document.activeElement)) return false
+    close()
+    return true
+  }
+  if (!draftLayers.length) document.addEventListener("keydown", dismissFromDraft)
+  draftLayers.push(dismiss)
+  onCleanup(() => {
+    draftLayers.splice(draftLayers.indexOf(dismiss), 1)
+    if (!draftLayers.length) document.removeEventListener("keydown", dismissFromDraft)
+  })
+}
+
 type Action = () => boolean | void
 const active = new Map<Shortcut, Set<Action>>()
 
