@@ -25,6 +25,11 @@ import {
   readQuestionDraft,
   writeQuestionDraft,
 } from "./session-question-draft"
+import { matchKeybind, parseKeybind } from "@/context/command"
+import {
+  approveKey, bindShortcut, canDispatch, focusRequestKey, matchesWorkspaceShortcut,
+  overlayOpen, shortcutAria, shortcutLabel, workspaceBinding,
+} from "./workspace-shortcuts"
 import "./session-controls.css"
 
 // GUI V2 的运行控制面：只做权限/提问回写和显式停止，不拥有调度也不自动答复。
@@ -615,6 +620,16 @@ export function SessionControls(props: SessionControlsProps) {
   const showStop = () => status()?.type === "busy" || status()?.type === "retry" || stopping()
   const visible = () =>
     showStop() || requests.permissions.length > 0 || requests.questions.length > 0 || listError() || !!stopError()
+  let controls: HTMLElement | undefined
+  bindShortcut(focusRequestKey, () => {
+    if (!controls?.getClientRects().length || !requestFocus(controls)) return false
+    const cards = Array.from(controls.querySelectorAll<HTMLElement>(".session-controls-card"))
+    const target = cards[(cards.findIndex((item) => item.contains(document.activeElement)) + 1) % cards.length]
+    if (!target) return false
+    const first = target.querySelector<HTMLElement>('[data-slot="question-option"], [data-slot="question-custom"]')
+    ;(first ?? target).focus()
+  })
+
   const stopButton = () => (
     <button
       type="button"
@@ -631,7 +646,7 @@ export function SessionControls(props: SessionControlsProps) {
 
   return (
     <Show when={visible()}>
-      <section data-component="session-controls">
+      <section ref={controls} data-component="session-controls">
         <Show when={showStop()}>
           <div class="session-controls-stop" data-slot="stop">
             <span class="session-controls-status" data-state={status()?.type}>
@@ -704,6 +719,27 @@ function SubagentBadge(props: { label?: string }) {
   )
 }
 
+function visibleRequest(card: HTMLElement) {
+  if (!card.isConnected || card.closest("[hidden], [inert]")) return false
+  const rect = card.getBoundingClientRect()
+  if (!rect.width || !rect.height) return false
+  const top = Math.max(0, rect.top)
+  const bottom = Math.min(innerHeight, rect.bottom)
+  return bottom > top && card.contains(document.elementFromPoint(rect.left + rect.width / 2, (top + bottom) / 2))
+}
+
+function requestFocus(card: HTMLElement) {
+  const reader = card.closest('[data-component="session-reader"]')
+  const target = document.activeElement
+  if (!target || (target !== document.body && !reader?.contains(target))) return false
+  return !target.closest('[data-slot="terminal"], [data-composing], [data-slot="queue-editor"]') &&
+    !reader?.querySelector('[data-slot="composer-completion"]')
+}
+
+const alwaysKey = "mod+shift+enter"
+const alwaysKeys = parseKeybind(alwaysKey)
+const rejectKeys = parseKeybind("escape")
+
 function PermissionCard(props: {
   request: PermissionRequest
   subagent?: string
@@ -711,8 +747,33 @@ function PermissionCard(props: {
   error: string | undefined
   onDecide: (reply: PermissionReply) => void
 }) {
+  let card!: HTMLElement
+  const onceKey = () => workspaceBinding(approveKey)
+  const keydown = (event: KeyboardEvent) => {
+    if (!canDispatch(event)) return
+    const reply = matchKeybind(rejectKeys, event) ? "reject" :
+      matchKeybind(alwaysKeys, event) ? "always" :
+      matchesWorkspaceShortcut(approveKey, event) ? "once" : undefined
+    if (!reply || overlayOpen() || !requestFocus(card)) return
+    const focused = card.contains(document.activeElement)
+    if (!focused) {
+      if (document.activeElement !== document.body && !document.activeElement?.matches('textarea[data-slot="draft"]')) return
+      const cards = document.querySelectorAll<HTMLElement>(".session-controls-card")
+      if (Array.from(cards).filter((item) => item.getClientRects().length).length !== 1) return
+    }
+    if (!visibleRequest(card)) return
+    event.preventDefault()
+    if (props.busy) return
+    if (reply === "always") {
+      const scope = card.querySelector<HTMLElement>('[data-slot="always-patterns"]')
+      if (!scope || !focused || !visibleRequest(scope)) return
+    }
+    props.onDecide(reply)
+  }
+  window.addEventListener("keydown", keydown)
+  onCleanup(() => window.removeEventListener("keydown", keydown))
   return (
-    <article class="session-controls-card" data-slot="permission" data-request-id={props.request.id}>
+    <article ref={card} tabIndex={-1} class="session-controls-card" data-slot="permission" data-request-id={props.request.id}>
       <header class="session-controls-head">
         <h3 class="session-controls-title">{sessionControlsT("permission.title")}</h3>
         <code class="session-controls-name">{props.request.permission}</code>
@@ -751,10 +812,11 @@ function PermissionCard(props: {
           type="button"
           class="session-controls-button"
           data-action="permission-reject"
+          aria-keyshortcuts="Escape"
           disabled={props.busy}
           onClick={() => props.onDecide("reject")}
         >
-          {sessionControlsT("permission.reject")}
+          {sessionControlsT("permission.reject")}<kbd>Esc</kbd>
         </button>
         {/* 没有可持久化的 always 范围时不提供「始终允许」，避免用户误以为只放行本次路径。 */}
         <Show when={props.request.always.length > 0}>
@@ -762,21 +824,24 @@ function PermissionCard(props: {
             type="button"
             class="session-controls-button"
             data-action="permission-always"
+            aria-keyshortcuts={shortcutAria(alwaysKey)}
+            data-v2-tooltip={sessionControlsT("permission.focusAlways")}
             disabled={props.busy}
             onClick={() => props.onDecide("always")}
           >
-            {sessionControlsT("permission.always")}
+            {sessionControlsT("permission.always")}<kbd>{shortcutLabel(alwaysKey)}</kbd>
           </button>
         </Show>
         <button
           type="button"
           class="session-controls-button"
           data-action="permission-once"
+          aria-keyshortcuts={shortcutAria(onceKey())}
           data-tone="primary"
           disabled={props.busy}
           onClick={() => props.onDecide("once")}
         >
-          {sessionControlsT("permission.once")}
+          {sessionControlsT("permission.once")}<kbd>{shortcutLabel(onceKey())}</kbd>
         </button>
       </div>
     </article>

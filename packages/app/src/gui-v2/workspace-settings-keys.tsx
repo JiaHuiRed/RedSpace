@@ -24,6 +24,7 @@ import {
 } from "./workspace-settings-ui"
 
 const FIXED_KEYS = [
+  { keys: formatKeybind("mod+shift+enter"), label: "settings.keys.always" },
   { keys: "Esc", label: "settings.keys.escape" },
   { keys: "/", label: "settings.keys.command" },
   { keys: "!", label: "settings.keys.shell" },

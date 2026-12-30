@@ -3433,6 +3433,7 @@ export function SessionReader(props: SessionReaderProps) {
           <textarea
             class="session-reader-draft"
             data-slot="draft"
+            data-composing={composing() || undefined}
             ref={draftElement}
             aria-label={t("reader.draft.label")}
             aria-describedby={suggestions.text() ? suggestionHint : undefined}

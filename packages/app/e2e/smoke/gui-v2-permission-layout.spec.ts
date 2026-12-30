@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test"
 import { mockRedCodeServer } from "../utils/mock-server"
-import { fixture } from "./session-timeline.fixture"
+import { fixture, pageMessages } from "./session-timeline.fixture"
 
 test("a long running transcript leaves the complete external-directory decision visible", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 780 })
@@ -86,3 +86,42 @@ test("a long running transcript leaves the complete external-directory decision 
   await expect.poll(() => viewport.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2)
   await expect(editor).toHaveValue("保留这条草稿，先处理权限。")
 })
+
+for (const mode of ["once", "always", "reject", "custom-send", "multiple"]) {
+  test(`permission keys only answer the intended request · ${mode}`, async ({ page }) => {
+    const pending = (id: string) => ({
+      id, sessionID: fixture.sourceID, permission: "destructive", metadata: {},
+      patterns: ["example"], always: ["example *"],
+    })
+    const requests = [pending("per_a")]
+    if (mode === "multiple") requests.push(pending("per_b"))
+    if (mode === "custom-send") await page.addInitScript(() => {
+      localStorage.setItem("settings.v3", JSON.stringify({ keybinds: { "v2.prompt.send": "mod+enter" } }))
+    })
+    const replies: unknown[] = []
+    await mockRedCodeServer(page, { ...fixture, pageMessages })
+    await page.route(/\/permission(\?|$)/, (route) => route.fulfill({ json: requests }))
+    await page.route(/\/permission\/per_.*\/reply/, (route) => {
+      replies.push(route.request().postDataJSON())
+      return route.fulfill({ json: true })
+    })
+    await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+    const editor = page.locator('main textarea[data-slot="draft"]')
+    const once = page.locator('[data-action="permission-once"]').first()
+    await expect(once).toBeVisible()
+    await editor.fill("keep my draft")
+    await editor.dispatchEvent("keydown", { key: "Enter", ctrlKey: true, isComposing: true })
+    await editor.press("Control+Shift+Enter")
+    if (mode === "always" || mode === "multiple") {
+      if (mode === "multiple") await editor.press("Control+Enter")
+      await editor.press("Control+Shift+y")
+      await expect(page.locator(".session-controls-card").first()).toBeFocused()
+    }
+    expect(replies).toEqual([])
+    const key = mode === "always" ? "Control+Shift+Enter" : mode === "reject" ? "Escape"
+      : mode === "custom-send" ? "Control+Alt+Enter" : "Control+Enter"
+    await page.keyboard.press(key)
+    await expect.poll(() => replies).toEqual([{ reply: mode === "always" || mode === "reject" ? mode : "once" }])
+    await expect(editor).toHaveValue("keep my draft")
+  })
+}

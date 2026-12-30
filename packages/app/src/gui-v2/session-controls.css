@@ -301,6 +301,22 @@
   outline-offset: -2px;
 }
 
+.session-controls-card:focus-visible {
+  outline: 2px solid var(--v2-text-text-base);
+  outline-offset: -2px;
+}
+
+.session-controls-actions kbd:not(:empty) {
+  margin-inline-start: 6px;
+  font: inherit;
+  font-size: .88em;
+  opacity: .78;
+}
+
+@media (max-width: 660px) {
+  .session-controls-actions kbd { display: none; }
+}
+
 .session-controls-actions {
   display: flex;
   align-items: center;

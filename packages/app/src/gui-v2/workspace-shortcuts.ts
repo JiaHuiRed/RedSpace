@@ -16,7 +16,14 @@ export const terminalShortcut = {
 export const attachShortcut = { id: "file.attach", label: "settings.keys.attach", defaultKey: "mod+u" } as const
 export const computerShortcut = { id: "v2.computer.open", label: "settings.keys.computer", defaultKey: "mod+shift+u" } as const
 export const voiceShortcut = { id: "v2.voice.toggle", label: "settings.keys.voice", defaultKey: "mod+shift+m" } as const
-export const workspaceShortcuts = [searchShortcut, terminalShortcut, attachShortcut, computerShortcut, voiceShortcut] as const
+export const approveKey = { id: "v2.approve", label: "settings.keys.approve", defaultKey: "mod+enter" } as const
+export const focusRequestKey = { id: "v2.focusRequest", label: "settings.keys.focusRequest", defaultKey: "mod+shift+y" } as const
+export const workspaceShortcuts = [
+  searchShortcut, terminalShortcut, attachShortcut, computerShortcut,
+  approveKey,
+  focusRequestKey,
+  voiceShortcut,
+] as const
 
 export const sendShortcutID = "v2.prompt.send"
 
@@ -34,19 +41,19 @@ const reserved = parseKeybind(
     "mod+a,mod+c,mod+v,mod+x,mod+z,mod+shift+z,mod+y",
     "mod+w,mod+q,mod+n,mod+shift+n,mod+r,mod+shift+r,mod+l,mod+f,mod+p,mod+s,mod+t,mod+shift+t",
     "mod+0,mod+plus,mod+shift+plus,mod+=,mod+-",
-    "alt+space,ctrl+space",
+    "alt+space,ctrl+space,mod+enter,mod+shift+enter",
     "mod+shift+i,mod+shift+j,mod+shift+c",
   ].join(","),
 )
 
 export function isWorkspaceBinding(value: string) {
-  if (value === "none") return true
+  if (value === "none" || value === "mod+alt+enter") return true
   return (
     !!value &&
     parseKeybind(value).every(
       (key) =>
         (key.ctrl || key.meta || key.alt) &&
-        (key.key.length === 1 || ["comma", "plus", "space"].includes(key.key)) &&
+        (key.key.length === 1 || ["comma", "plus", "space", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key.key)) &&
         !reserved.some((item) => sameKey(key, item)),
     )
   )
@@ -60,13 +67,16 @@ function override(id: string) {
 export function workspaceBinding(shortcut: Shortcut) {
   const value = override(shortcut.id)
   if (typeof value === "string" && isWorkspaceBinding(value)) return value
-  // A previously customized key must not start the microphone or open a new panel on upgrade.
-  if (shortcut === voiceShortcut || shortcut === computerShortcut) {
-    const [key] = parseKeybind(shortcut.defaultKey)
+  // An existing custom binding always wins over a newly introduced default.
+  const fallback = shortcut === approveKey && workspaceSendBinding() === "mod+enter"
+    ? "mod+alt+enter"
+    : shortcut.defaultKey
+  if (shortcut !== searchShortcut && shortcut !== terminalShortcut && shortcut !== attachShortcut) {
+    const [key] = parseKeybind(fallback)
     if (key && workspaceShortcuts.some((item) => parseKeybind(override(item.id) ?? "").some((k) => sameKey(k, key))))
       return "none"
   }
-  return shortcut.defaultKey
+  return fallback
 }
 
 export function workspaceBindingConflict(shortcut: Shortcut, value: string) {
@@ -86,18 +96,31 @@ export function isTypingKey(event: KeyboardEvent) {
   return isImeKey(event) || event.getModifierState("AltGraph")
 }
 
-function canDispatch(event: KeyboardEvent) {
-  return keybinds() !== "loading" && !event.defaultPrevented && !event.repeat && !isTypingKey(event)
+export function canDispatch(event: KeyboardEvent) {
+  return keybinds() !== "loading" && document.hasFocus() && !event.defaultPrevented && !event.repeat && !isTypingKey(event)
 }
 
 export function matchesSendShortcut(event: KeyboardEvent) {
   return event.key === "Enter" && canDispatch(event) && matchKeybind(parseKeybind(workspaceSendBinding()), event)
 }
 
+export function overlayOpen() {
+  return !!document.querySelector('dialog[open], [aria-modal="true"], [role="alertdialog"], [role="menu"]:not([hidden]), .gui-v2-choice-popover')
+}
+
+export function bindShortcut(shortcut: Shortcut, run: (event: KeyboardEvent) => boolean | void) {
+  const keydown = (event: KeyboardEvent) => {
+    if (!matchesWorkspaceShortcut(shortcut, event)) return
+    if (run(event) !== false) event.preventDefault()
+  }
+  window.addEventListener("keydown", keydown)
+  onCleanup(() => window.removeEventListener("keydown", keydown))
+}
+
 export function matchesWorkspaceShortcut(shortcut: Shortcut, event: KeyboardEvent) {
   if (!(event.ctrlKey || event.altKey || event.metaKey) || !canDispatch(event)) return false
   if (!matchKeybind(parseKeybind(workspaceBinding(shortcut)), event)) return false
-  if (document.querySelector('dialog[open], [aria-modal="true"], [role="alertdialog"]')) return false
+  if (overlayOpen()) return false
   return (
     shortcut.id === terminalShortcut.id ||
     !(event.target instanceof Element && event.target.closest('[data-slot="terminal"]'))
