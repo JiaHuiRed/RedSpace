@@ -592,6 +592,93 @@ describe("companion profiles and memories", () => {
     ).toBe("CompanionConflict")
   })
 
+  profileTest("retains quotes below the title, newest first, without displacing imported notes or their source index", function* () {
+    const service = yield* Companion.Service
+    const header = "\uFEFF---\r\ntitle: 档案\r\n---\r\n\r\n# Maple 的长期记忆\r\n"
+    const notes = "\r\n## 我是谁\r\n\r\n第一天。\r\n" + "旧文。".repeat(3000)
+    const profile = yield* maple({ "MEMORY.md": header + notes })
+    const read = () => Effect.promise(() => fs.readFile(path.join(profile.directory, "MEMORY.md"), "utf8"))
+    const input = {
+      id: "maple", durable: true, idempotencyKey: "first", source: "session:one/message:first",
+      text: '[2026-12-29] "不要剪掉故事。"',
+    }
+    yield* service.remember(input)
+    yield* service.remember({
+      ...input, idempotencyKey: "second", source: "session:one/message:second",
+      text: '[2026-12-30] "叫我 \\"小蓝\\"。\\n第二行。"',
+    })
+    const written = yield* read()
+    expect(written.startsWith(header + '\r\n> **2026-12-30 · 用户原话**\r\n>\r\n> 「叫我 "小蓝"。\r\n> 第二行。」')).toBe(true)
+    expect(written).toContain("> 「不要剪掉故事。」\r\n" + notes)
+    expect(written).not.toMatch(/(?<!\r)\n/)
+    const index = written.slice(written.indexOf(notes) + notes.length)
+    expect(index).toContain("session:one/message:first")
+    expect(index).toContain("session:one/message:second")
+    expect(index.match(/<!-- companion-entry:[0-9a-f]{64} -->/g)).toHaveLength(2)
+    expect((yield* service.bootstrap("maple")).text).toContain("第二行。")
+    expect((yield* service.remember(input)).created).toBe(false)
+    expect(yield* read()).toBe(written)
+  })
+
+  profileTest("reflows only the old generated prefix on retain and still recognizes its retry key", function* () {
+    const service = yield* Companion.Service
+    const input = {
+      id: "maple", durable: true, text: '[2026-12-28] "原话一。"', source: "session:first/message:first",
+      idempotencyKey: "old-quote",
+    }
+    const profile = yield* maple()
+    yield* service.remember(input)
+    const file = path.join(profile.directory, "MEMORY.md")
+    const read = () => Effect.promise(() => fs.readFile(file, "utf8"))
+    const marker = (yield* read()).match(/<!-- companion-entry:[a-f0-9]{64} -->/)?.[0]
+    if (!marker) throw new Error("Missing retry marker")
+    const prefix = `\n\nSource: ${input.source}\n\n${input.text}\n${marker}\n`
+    const notes = "## 我是谁\n\n```md\nSource: do not move\n# Example\n```\n"
+    const old = prefix + "# Maple\n\n" + notes
+    yield* Effect.promise(() => fs.writeFile(file, old))
+    yield* service.remember(input)
+    expect(yield* read()).toBe(old)
+    yield* service.remember({ ...input, idempotencyKey: "new-quote", text: '[2026-12-29] "原话二。"' })
+    const updated = yield* read()
+    expect(updated.startsWith("# Maple\n\n> **2026-12-29")).toBe(true)
+    expect(updated).toContain("> 「原话一。」\n\n" + notes)
+    expect(updated.split(marker)).toHaveLength(2)
+    yield* service.remember(input)
+    expect(yield* read()).toBe(updated)
+  })
+
+  profileTest("keeps front matter closed even when the import ends at its delimiter", function* () {
+    const service = yield* Companion.Service
+    const yaml = "---\ntitle: Maple\n---"
+    yield* maple({ "MEMORY.md": yaml })
+    yield* service.remember({ id: "maple", durable: true, text: '[2026-12-30] "手记。"' })
+    expect((yield* service.read({ id: "maple", path: "MEMORY.md" })).text.startsWith(yaml + "\n")).toBe(true)
+  })
+
+  profileTest("keeps machine provenance out of new memory and diary excerpts while preserving raw readback", function* () {
+    const service = yield* Companion.Service
+    yield* maple({ "MEMORY.md": "" })
+    const common = { id: "maple", time: Date.UTC(2026, 11, 30), source: "session:demo/message:one" }
+    yield* service.remember({ ...common, durable: true, text: '[2026-12-30] "少糖。"' })
+    const day = yield* service.remember({ ...common, text: "第一段日记。" })
+    yield* service.remember({ ...common, text: "第二段日记。" })
+    const longTerm = (yield* service.read({ id: "maple", path: "MEMORY.md" })).text
+    expect(longTerm.startsWith("# 长期记忆\n\n> **2026-12-30 · 用户原话**\n>\n> 「少糖。」")).toBe(true)
+    const diary = (yield* service.read({ id: "maple", path: day.path })).text
+    expect(diary.startsWith("第一段日记。")).toBe(true)
+    expect(diary.indexOf("第二段日记。")).toBeGreaterThan(0)
+    for (const text of [longTerm, diary]) {
+      expect(text).toContain(common.source)
+      expect(text).toContain("<!-- companion-entry:")
+      expect(text).not.toMatch(/^Source:|^<!-- companion-entry:/m)
+    }
+    const { text } = yield* service.bootstrap("maple")
+    expect(text).toContain("少糖。")
+    expect(text).toContain("第二段日记。")
+    expect(text).not.toContain(common.source)
+    expect(text).not.toContain("companion-entry:")
+  })
+
   profileTest("returns line-based source excerpts, bounds serialized search, and refuses reads outside the archive", function* (value) {
     const service = yield* Companion.Service
     const profile = yield* maple({ "MEMORY.md": "Header\n" + ("RedGarden " + "内容".repeat(1500) + "\n").repeat(5) })

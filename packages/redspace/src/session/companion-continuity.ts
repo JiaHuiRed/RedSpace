@@ -4,6 +4,7 @@ import { workspaceFocus } from "@redcode-ai/core/util/workspace-focus"
 import { Effect } from "effect"
 import path from "node:path"
 import { Companion } from "@/companion/companion"
+import { withoutReferences } from "@/companion/memory-markdown"
 import { Permission } from "@/permission"
 import { and, desc, eq, exists, isNull, ne } from "@/storage/db"
 import * as Database from "@/storage/db"
@@ -55,7 +56,7 @@ function relatedLine(query: string, text: string) {
   const words = terms(query)
   if (!words.size) return
   let best: { text: string; score: number } | undefined
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of withoutReferences(text).split(/\r?\n/)) {
     const trimmed = line.trim()
     if (!trimmed || /^(?:#|<!--|Source:)/.test(trimmed)) continue
     const candidate = terms(trimmed)

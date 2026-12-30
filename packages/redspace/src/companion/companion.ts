@@ -11,6 +11,7 @@ import { Soul } from "@/soul"
 import { ID_PATTERN } from "@/soul/schema"
 import { makeRuntime } from "@/effect/run-service"
 import { decode, digest, safePath } from "./archive"
+import { diaryAddition, retainInMarkdown, sourceReference, withoutReferences } from "./memory-markdown"
 import { profileField, withProfileField } from "./profile"
 import { configureDream, dreamStatus } from "./dream-state"
 import {
@@ -416,9 +417,10 @@ export const layer = Layer.effect(
           const cap =
             file === "MEMORY.md" ? Limits.longTerm : file.startsWith("memory/") ? Limits.recent : Limits.identity
           sources.push(file)
+          const content = file === "MEMORY.md" || file.startsWith("memory/") ? withoutReferences(text) : text
           const excerpt = file.startsWith("memory/")
-            ? tail(text, cap)
-            : bounded(text, cap, "\n[Excerpt truncated; use companion memory read for the source.]")
+            ? tail(content, cap)
+            : bounded(content, cap, "\n[Excerpt truncated; use companion memory read for the source.]")
           sections.push(`### ${file}\n${excerpt}`)
         }
         return new Bootstrap({
@@ -658,27 +660,24 @@ export const layer = Layer.effect(
               message: "Personal memory must be a regular file of at most 4 MiB; symbolic links are not writable.",
             })
           if (stat) await containedPath(profile.directory, target)
-          const marker = `<!-- companion-entry:${key} -->`
+          const { marker, line } = sourceReference(key, saved.source)
           const current = await fs.readFile(target).catch((error: NodeJS.ErrnoException) => {
             if (error.code === "ENOENT") return new Uint8Array()
             throw error
           })
           const decoded = decode(current, saved.path)
           if (!decoded.includes(marker)) {
-            const addition = `\n\n${saved.source ? `Source: ${saved.source}\n\n` : ""}${saved.text}\n${marker}\n`
-            if (current.byteLength + Buffer.byteLength(addition) > Limits.diary)
+            // decode validates UTF-8 and removes a leading BOM. Preserve it on atomic replacement.
+            const bom = current.byteLength === Buffer.byteLength(decoded) ? "" : "\uFEFF"
+            const output = input.durable
+              ? bom + retainInMarkdown(decoded, saved.text, line)
+              : diaryAddition(decoded, saved.text, line)
+            if ((input.durable ? 0 : current.byteLength) + Buffer.byteLength(output) > Limits.diary)
               throw new CompanionInvalidInput({
                 message: "Personal memory exceeds 4 MiB. The entry is preserved; consolidate the file before retrying.",
               })
-            if (input.durable) {
-              // 261118 Red Put the newest user correction inside the bounded startup excerpt.
-              // Imported Markdown can start with a BOM and YAML metadata which must remain at byte zero.
-              const metadata = /^(?:\uFEFF)?(?:---\r?\n[\s\S]*?^---[ \t]*(?:\r?\n|$))?/m.exec(Buffer.from(current).toString("utf8"))
-              const offset = Buffer.byteLength(metadata?.[0] ?? "")
-              await AppFileSystem.writeFileAtomic(
-                target, Buffer.concat([current.subarray(0, offset), Buffer.from(addition), current.subarray(offset)]), 0o600,
-              )
-            } else await fs.appendFile(target, addition, { mode: 0o600 })
+            if (input.durable) await AppFileSystem.writeFileAtomic(target, output, 0o600)
+            else await fs.appendFile(target, output, { mode: 0o600 })
           }
           return new RememberResult({ path: saved.path, created: existing === undefined })
         }),
