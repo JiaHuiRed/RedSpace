@@ -415,15 +415,18 @@
 }
 .gui-v2-rail-owner-line,
 .gui-v2-rail-contact-line {
-  display: flex;
   align-items: center;
   gap: 2px;
 }
-.gui-v2-rail-owner-line > a,
+.gui-v2-rail-contact-line {
+  display: flex;
+}
 .gui-v2-rail-contact-line > a {
   flex: 1;
 }
 .gui-v2-rail-owner-line {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 3fr);
   padding-block: 4px;
 }
 .gui-v2-rail-owner-line b {
@@ -500,7 +503,6 @@
 .gui-v2-project-new {
   display: grid;
   place-items: center;
-  width: 24px;
   height: 25px;
   color: var(--v2-text-text-muted);
   text-decoration: none;

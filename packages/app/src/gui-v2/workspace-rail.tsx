@@ -779,7 +779,7 @@ function RailBody(props: RailProps) {
                 </Show>
               </section>
             </Show>
-            <details class="daily-tools gui-v2-rail-tools" open={tools.get() === "open"}
+            <details class="daily-tools gui-v2-rail-tools" open={tools.get() !== "closed"}
               onToggle={(event) => tools.set(event.currentTarget.open ? "open" : "closed")}>
               <summary>{t("rail.tools")}</summary>
               <ToolControls />
