@@ -946,7 +946,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         const endTool = input.processor.beginTool?.()
         try {
           signal?.throwIfAborted()
-          if (guard) await run.promise(guard(options.toolCallId, target, Freeform.normalizeInput(target, params) ?? params))
+          if (guard) await run.promise(guard(options.toolCallId, target, Freeform.normalizeInput(target, params) ?? params, kind === "read"))
           signal?.throwIfAborted()
           if (children) nestedBatches.set(options, children)
           if (call) records.set(options, call)

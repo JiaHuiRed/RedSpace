@@ -877,14 +877,21 @@ function publicStoredPart(part: Part): Part {
 
 type StoredRow = typeof PartTable.$inferSelect
 
-function partsFromRows(rows: (Omit<StoredRow, "data"> & { data: StoredRow["data"] | string })[]) {
-  const parts = rows.map((row) => ({
-    ...(typeof row.data === "string" ? JSON.parse(row.data) : row.data),
-    id: row.id,
-    sessionID: row.session_id,
-    messageID: row.message_id,
-  } as Part))
-  return Attachment.restore(parts).map(publicStoredPart)
+type PartRow = Omit<StoredRow, "data"> & { data: StoredRow["data"] | string }
+
+function readParts(select: (db: Database.TxOrDb) => PartRow[]) {
+  function read(db: Database.TxOrDb) {
+    const parts = select(db).map((row) => ({
+      ...(typeof row.data === "string" ? JSON.parse(row.data) : row.data),
+      id: row.id,
+      sessionID: row.session_id,
+      messageID: row.message_id,
+    } as Part))
+    return Attachment.restore(parts).map(publicStoredPart)
+  }
+  // A plain Database.use context isn't a transaction, but Database.transaction
+  // would reuse it. Pin the part SELECT and restore's raw SELECT on the same client.
+  return Database.use((db) => db === Database.Client() ? db.transaction(read) : read(db))
 }
 
 // Keep the cursor predicate in the same order as the session/time/id index.
@@ -915,7 +922,7 @@ function hydrate(rows: (typeof MessageTable.$inferSelect)[], reader?: HistoryPar
         THEN json_remove(${raw}, '$.state.metadata.diff', '$.state.metadata.filediff', '$.state.metadata.diagnostics')
         ELSE ${raw} END`
       : raw
-    const partRows = Database.use((db) =>
+    const loaded = readParts((db) =>
       db
         .select({ ...getTableColumns(PartTable), data })
         .from(PartTable)
@@ -923,7 +930,7 @@ function hydrate(rows: (typeof MessageTable.$inferSelect)[], reader?: HistoryPar
         .orderBy(PartTable.message_id, PartTable.id)
         .all(),
     )
-    for (const next of partsFromRows(partRows)) {
+    for (const next of loaded) {
       const list = partByMessage.get(next.messageID)
       if (list) list.push(next)
       else partByMessage.set(next.messageID, [next])
@@ -1889,10 +1896,9 @@ export function* stream(
 }
 
 export function parts(message_id: MessageID) {
-  const rows = Database.use((db) =>
+  return readParts((db) =>
     db.select().from(PartTable).where(eq(PartTable.message_id, message_id)).orderBy(PartTable.id).all(),
   )
-  return partsFromRows(rows)
 }
 
 export function hasTaskSteerTrace(input: { sessionID: SessionID; taskSessionID: SessionID; requestID: string }) {
@@ -1917,9 +1923,9 @@ export function hasTaskSteerTrace(input: { sessionID: SessionID; taskSessionID: 
 }
 
 export function getPart(input: { sessionID: SessionID; messageID: MessageID; partID: PartID }) {
-  return Database.use((db) => {
-    const row = db
-      .select({ part: PartTable })
+  return readParts((db) =>
+    db
+      .select(getTableColumns(PartTable))
       .from(PartTable)
       .innerJoin(MessageTable, eq(MessageTable.id, PartTable.message_id))
       .where(
@@ -1930,9 +1936,8 @@ export function getPart(input: { sessionID: SessionID; messageID: MessageID; par
           eq(MessageTable.session_id, input.sessionID),
         ),
       )
-      .get()
-    return row ? partsFromRows([row.part])[0] : undefined
-  })
+      .all(),
+  ).at(0)
 }
 
 // 260806 Red 会话级最近工具分片（按时间正序返回）。空转检测原本只看当前助手消息内部的
@@ -2028,9 +2033,9 @@ export function toolOutputKeys(sessionID: SessionID, ids: readonly PartID[]): Ma
 // "Duplicate value for 'tool_call_id' of … in message[N]"（ses_ffe5ea3f9fc6affeVuOAbr0ti96vsW 实证）。
 // 决策：docs/notes/implemented/bug-fix/2026-10-21-duplicate-tool-call-id.md
 export function findToolPartByCallID(messageID: MessageID, callID: string): ToolPart | undefined {
-  const row = Database.use((db) =>
+  const item = readParts((db) =>
     db
-      .select({ part: PartTable })
+      .select()
       .from(PartTable)
       .where(
         and(
@@ -2041,11 +2046,9 @@ export function findToolPartByCallID(messageID: MessageID, callID: string): Tool
       )
       .orderBy(PartTable.id)
       .limit(1)
-      .get(),
-  )
-  if (!row) return undefined
-  const item = partsFromRows([row.part])[0]
-  return item.type === "tool" ? item : undefined
+      .all(),
+  ).at(0)
+  return item?.type === "tool" ? item : undefined
 }
 
 // 摘要只需要会话与本轮的首个 start、最后一个 finish。先归并每条消息的首末分片 ID，

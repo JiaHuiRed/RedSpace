@@ -135,9 +135,8 @@ export function policy(opts: {
     input: { attempt: number; message: string; action?: Retryable["action"]; next: number },
     error: unknown,
   ) => Effect.Effect<void>
-  // 261017 Red 本轮已经出现工具调用时不再自动重试。重试会删掉本轮新建的 part 并重放
-  // 同一份请求，模型看不到刚才的调用结果、会再发一次同样的调用——对追加写/执行命令
-  // 这类非幂等操作就是执行两遍。工具尚未出现时的失败照旧重试。
+  // 重试会撤回本次输出并重放请求。由 processor 核实整步是否可能已经派发工具；
+  // 只有确认未派发的参数草稿可以撤回，已执行的工具不在这里重放。
   // 决策见 docs/notes/implemented/bug-fix/2026-10-17-retry-after-tool-execution.md
   toolsStarted?: (error: unknown) => boolean
 }) {

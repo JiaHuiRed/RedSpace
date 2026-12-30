@@ -536,17 +536,14 @@ const onContentBlockStart = (state: ParserState, event: AnthropicEvent): StepRes
   if ((block.type === "tool_use" || block.type === "server_tool_use") && event.index !== undefined) {
     const events: LLMEvent[] = []
     const lifecycle = Lifecycle.stepStart(state.lifecycle, events)
+    const call = {
+      id: block.id ?? String(event.index),
+      name: block.name ?? "",
+      ...(block.type === "server_tool_use" ? { providerExecuted: true } : {}),
+    }
     return [
-      {
-        ...state,
-        lifecycle,
-        tools: ToolStream.start(state.tools, event.index, {
-          id: block.id ?? String(event.index),
-          name: block.name ?? "",
-          providerExecuted: block.type === "server_tool_use",
-        }),
-      },
-      [...events, LLMEvent.toolInputStart({ id: block.id ?? String(event.index), name: block.name ?? "" })],
+      { ...state, lifecycle, tools: ToolStream.start(state.tools, event.index, call) },
+      [...events, LLMEvent.toolInputStart(call)],
     ]
   }
 

@@ -1106,6 +1106,8 @@ it.live("companion continuity keeps the half of a turn that a memory call did no
       expect(toolDescription(on, "session_query")).toContain("Search stored history")
       expect(JSON.stringify(on.messages)).toContain("left-pane-test")
       expect(on.messages[0]).toEqual(off.messages[0])
+      expect(String(off.messages[0].content)).toContain("Let your bound Soul shape your personality")
+      expect(String(off.messages[0].content)).not.toContain("## 技术交接")
       const denied = yield* sessions.create({
         mode: "chat", companionID: profile.id, title: "Private",
         permission: [{ permission: "session_query", pattern: "*", action: "deny" }],
@@ -1394,10 +1396,12 @@ it.instance("sends the pinned workspace opening through each active model route"
     path.join(dir, "AGENTS.md"),
     agentsFile ? yield* Effect.promise(() => Bun.file(agentsFile).text()) : "Use focused checks for this project.",
   )
-  yield* writeText(
-    path.join(dir, WorkspacePartner.brief),
-    "我是小麦（Wheat）。Engineering lesson sentinel: inspect the parser before changing it.",
-  )
+  const opening = [
+    "我是小麦（Wheat）。",
+    "小麦：你说这次肯定是缓存，那我赌半块饼干。先看看日志？",
+    "Engineering lesson sentinel: inspect the parser before changing it.",
+  ].join("\n")
+  yield* writeText(path.join(dir, WorkspacePartner.brief), `${opening}\n\n## 技术交接\n### 发版\nrelease-only-sentinel`)
   yield* writeText(path.join(dir, "probe.txt"), "The requested file is available.")
   yield* Effect.gen(function* () {
     const sessions = yield* Session.Service
@@ -1418,10 +1422,11 @@ it.instance("sends the pinned workspace opening through each active model route"
       expect(prefix.content).toContain("You operate through RedSpace")
       expect(prefix.content).toContain("Client: RedSpace Terminal TUI")
       expect(prefix.content.split("Commit attribution:")).toHaveLength(2)
-      expect(prefix.content).toContain("我是小麦（Wheat）")
+      expectSystemOrder(prefix.content, opening, CONVERSATION, "First turn date:")
+      expect(prefix.content).not.toContain("release-only-sentinel")
       expect(prefix.content).toContain("prefer your Latin alias, preserve case")
       expect(prefix.content).toContain("If your name is missing or ambiguous, use Red.")
-      expect(prefix.content.split(CONVERSATION)).toHaveLength(2)
+      expect(prefix.content).toContain("even after tool calls")
       expect(prefix.content).toContain("Engineering memory from:")
       expect(prefix.content).toContain("Engineering lesson sentinel")
       expect((requests[1].messages as unknown[])[0]).toEqual(prefix)
@@ -2542,7 +2547,7 @@ it.instance("RCI guidance follows each fresh Code request's visible search tools
     if (enabled) expect(guide).toContain("code_context")
     expect(guide ?? "").not.toContain("Before edit")
     expect(guide ?? "").not.toContain("Known paths: read")
-    expect(String(body.messages[0].content)).not.toContain("proactively merge reusable changes")
+    expect(String(body.messages[0].content)).not.toContain("reread and merge")
     for (const id of ["code_symbol", "code_refs"]) {
       expect(toolDescription(body, id)).toBeFalsy()
       expect(guide ?? "").not.toContain(id)
@@ -7234,9 +7239,14 @@ it.instance("a failed notebook binding stays explicit after the file recovers, u
   expect(next).toMatch(/existing docs/i)
   const readOnly = yield* ask(fresh, { edit: false, write: false, apply_patch: false })
   expect(readOnly).toContain(WorkspacePartner.brief)
-  expect(readOnly).toMatch(/skip notebook and diary/i)
+  expect(readOnly).toContain("Skip notebook and diary updates this turn")
+  expect(readOnly).toContain("repaired-opening")
+  expect(readOnly).toContain("even after tool calls")
+  expect(readOnly).not.toContain("reread and merge")
   expect(readOnly).not.toContain(diary)
-  expect(yield* ask(fresh)).toContain(diary)
+  const restored = yield* ask(fresh)
+  expect(restored).toContain(diary)
+  expect(restored).toContain("reread and merge")
 }, { git: true })
 
 it.instance("workspace partner starts blank, keeps legacy data in place and carries edits into the next Code session", function* () {
@@ -7279,14 +7289,16 @@ it.instance("workspace partner starts blank, keeps legacy data in place and carr
   const first = yield* create("sky")
   const initial = yield* Effect.promise(() => fs.readFile(draft, "utf8"))
   expect(initial).toBe(projectScaffold["RedSpace.md"])
-  const revision = "你叫我小麦。\n\n## 技术交接\n### 河湾村麦穗风向\n[风向复盘](../docs/wind.md)"
+  const opening = "# RedSpace\n\n## 我是谁\n\n你叫我小麦。"
+  const revision = `${opening}\n\n## 技术交接\n### 河湾村麦穗风向\n[风向复盘](../docs/wind.md)`
   yield* llm.tool("read", { filePath: draft })
   yield* llm.tool("write", { filePath: draft, content: revision })
   const prefix = yield* ask(first)
   expect(prefix).toContain("project-rule-sentinel")
+  expect(prefix).not.toContain("# RedSpace\n\n## 我是谁")
   expect(prefix).toContain("Commit attribution: Red.")
   expect(prefix).toContain("maintain the whole .redcode/RedSpace.md")
-  expect(prefix).toContain("proactively merge reusable changes")
+  expect(prefix).toContain("reread and merge only what changes how you work together next time")
   expect(prefix).toContain("updating existing docs in place")
   expect(prefix).toContain(".redcode/docs/diary/YYYY-MM.md")
   const requests = yield* llm.inputs
@@ -7298,7 +7310,7 @@ it.instance("workspace partner starts blank, keeps legacy data in place and carr
   expect(yield* Effect.promise(() => fs.readFile(path.join(dir, WorkspacePartner.legacyIndex), "utf8"))).toBe("retired-index-sentinel")
   const fresh = yield* create("lake")
   const next = yield* ask(fresh)
-  expect(next).toContain("你叫我小麦")
+  expect(next).toContain(opening)
   expect(next).toContain("Commit attribution: Use your own name from the workspace RedSpace.md opening")
   expect(next).not.toContain("风向复盘")
   expect(JSON.stringify((yield* llm.inputs).at(-1)?.messages)).toContain("docs/wind.md")
@@ -7318,7 +7330,7 @@ it.instance("workspace partner recalls only relevant frozen technical topics onc
   const prompt = yield* SessionPrompt.Service
   const draft = path.join(dir, WorkspacePartner.brief)
   yield* WorkspacePartner.enable(dir)
-  expect(yield* Effect.promise(() => fs.readFile(draft, "utf8"))).toBe("# RedSpace\n\n## 技术交接\n")
+  expect(yield* Effect.promise(() => fs.readFile(draft, "utf8"))).toBe(projectScaffold["RedSpace.md"])
   const head = "开窗寄语\n\n## 技术交接\n"
   yield* writeText(draft, head + "### 中断\nFROZEN_MARKER\n### 打包流程\nUNRELATED_MARKER\n")
   const session = yield* sessions.create({ title: "Split handoff" })

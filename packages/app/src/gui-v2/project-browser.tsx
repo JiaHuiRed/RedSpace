@@ -12,6 +12,7 @@ import {
 } from "@redcode-ai/core/project-browser"
 import { WebQaAnnotation, type WebQaNote } from "./webqa-annotation"
 import { guiV2Locale } from "./strings"
+import { matchesWorkspaceShortcut, paletteKey } from "./workspace-shortcuts"
 import "./project-browser.css"
 
 const zh = guiV2Locale === "zh"
@@ -303,7 +304,10 @@ export function ProjectBrowserPane(props: {
     void c.send({ action: "hide" })
   })
   return (
-    <section class="project-page" data-component="project-browser" onKeyDown={(e) => e.stopPropagation()}>
+    <section class="project-page" data-component="project-browser" onKeyDown={(e) => {
+      // Keep navigation, submission and permission decisions local to their own controls.
+      if (!matchesWorkspaceShortcut(paletteKey, e)) e.stopPropagation()
+    }}>
       <header class="project-page-head">
         <strong>{labels.title}</strong>
         <Show

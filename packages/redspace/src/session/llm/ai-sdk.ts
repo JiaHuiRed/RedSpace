@@ -365,10 +365,12 @@ export function toLLMEvents(
     case "tool-input-start":
       return Effect.sync(() => {
         state.toolNames[event.id] = event.toolName
+        if (event.providerExecuted) state.sawRunnableToolCall = true
         return [
           LLMEvent.toolInputStart({
             id: event.id,
             name: event.toolName,
+            providerExecuted: event.providerExecuted,
             providerMetadata: providerMetadata(event.providerMetadata),
           }),
         ]

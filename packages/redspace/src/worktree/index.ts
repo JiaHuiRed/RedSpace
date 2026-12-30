@@ -537,6 +537,7 @@ export const layer: Layer.Layer<
           if (!info.isFile() || info.size > 4096) return false
           const text = yield* fs.readFileString(file)
           if (text === expected) continue
+          if (expected === projectScaffold["RedSpace.md"] && text === legacyScaffold["RedSpace.md"]) continue
           if (!manifest || Option.isNone(pluginManifest(text))) return false
         }
         return true

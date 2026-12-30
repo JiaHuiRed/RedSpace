@@ -2,7 +2,7 @@
 
 - 日期：2026-10-17
 - 状态：implemented
-- 相关：`packages/opencode/src/session/retry.ts`、`packages/opencode/src/session/processor.ts`
+- 相关：`packages/redspace/src/session/retry.ts`、`packages/redspace/src/session/processor.ts`
 
 ## 背景
 
@@ -12,7 +12,7 @@ AI SDK 会在 `tool-call` 事件之前就启动 `execute`（`processor.ts` 的 `
 
 重放后模型看到的是原始请求，看不到刚才的调用结果，于是再发一次同样的调用——对非幂等操作就是执行两遍。
 
-## 决策
+## 初版决策
 
 只要本 step 已经产生过 tool part（`ctx.toolsStarted`），重试策略就返回 `Cause.done`，停止自动重试。错误走原有的 `halt` 路径：本轮以错误结束，已落库的工具记录**保留**，用户重发下一条消息时模型能读到这些结果继续。
 
@@ -38,3 +38,13 @@ AI SDK 会在 `tool-call` 事件之前就启动 `execute`（`processor.ts` 的 `
 同一模型的两个并行会话中，一个连续收到正常响应，另一个三次在首分片之后收到 `Response stream ended without a finish reason.`。三次失败与该会话上一条成功请求的 system、tools 指纹相同。两次只有参数未通过 SDK 校验的工具记录；这不是执行失败，也不能据对照确定是链路哪一跳结束了流。
 
 对这一个 SDK 错误最多重试一次。没有工具分片时可以重放；有工具分片时，只有本次新增的每条记录都能对账为 SDK 显式拒绝、未派发的调用才重放。有效调用、未确认的参数流和供应商执行的工具仍禁止重放，保留原记录。未改变其它错误的重试策略。
+
+## 2026-12-30：传输中断时区分参数草稿和已执行的工具
+
+本地 HTTP 回归先等到 `write` 进入 `pending`，再断开连接。此时界面已有工具记录，执行器却还没收到完整参数。针对可重试的流式传输错误和流静默超时，按整步判断：
+
+- **撤回草稿，最多重试一次**：本次新增的工具全部是已注册的本地参数预览，无输入回调，且 SDK、并发队列和实际执行入口都没有派发迹象。撤回前再次核对。原有的缺少结束标记、循环和中断保护不放宽。
+- **带结果进入下一步**：执行入口、调用声明和已保存记录逐一对应，且每个工具都有成功回执或是中断的内置只读操作。保留回执，由正常会话循环组装下一次请求。只读身份来自内置执行器，不按名字猜；可能上传视频的读取不算。
+- **保留记录并停止**：正在写入、结果不明、远端执行、失败回执、已派发与未完成参数混杂等情况。不要因最后一个工具还在生成参数，就重放前面的操作。
+
+回归入口：`packages/redspace/test/session/processor-effect.test.ts` 中的 `broken HTTP stream` 和 `stream interruption`。仅改变本次执行中的恢复策略，不会重启已结束的后台任务。

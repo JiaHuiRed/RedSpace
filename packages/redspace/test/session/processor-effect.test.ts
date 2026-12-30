@@ -12,6 +12,7 @@ import { Session } from "@/session/session"
 import * as Flight from "@/session/flight-recorder"
 import * as FlightRequestWriter from "@/session/flight-request-writer"
 import { LLM } from "../../src/session/llm"
+import { LLMAISDK } from "../../src/session/llm/ai-sdk"
 import { MessageV2 } from "../../src/session/message-v2"
 import { SessionProcessor } from "../../src/session/processor"
 import { SessionRetry } from "../../src/session/retry"
@@ -1532,6 +1533,102 @@ const skipFirstRetryDelay = Effect.updateService(Clock.Clock, (live) => {
     Duration.toMillis(duration) === SessionRetry.RETRY_INITIAL_DELAY ? Effect.yieldNow : live.sleep(duration)
   return clock
 })
+
+it.live("retries a broken HTTP stream during write arguments and executes the replacement only once", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) =>
+      Effect.gen(function* () {
+        const { msg, handle, input } = yield* processorTurn(dir, "write once")
+        const writes: string[] = []
+        input.tools.write = tool({
+          inputSchema: z.object({ value: z.string() }),
+          execute: async ({ value }) => {
+            writes.push(value)
+            return { title: "write", output: "done", metadata: {} }
+          },
+        })
+        const gate = Promise.withResolvers<void>()
+        const partial = reply().pendingTool("write", { value: "unfinished" }).reset().item()
+        if (partial.type !== "sse") throw new Error("Expected a streaming tool call")
+        yield* llm.push(raw({ head: [...partial.head, ...partial.tail], wait: gate.promise, reset: true }))
+        yield* llm.tool("write", { value: "final" })
+        const run = yield* handle.process(input).pipe(skipFirstRetryDelay, Effect.forkScoped)
+        yield* pollWithTimeout(
+          Effect.sync(() => MessageV2.parts(msg.id).find((p) => p.type === "tool" && p.state.status === "pending")),
+          "write arguments did not reach the processor", "5 seconds",
+        ).pipe(Effect.ensuring(Effect.sync(() => gate.resolve())))
+        const result = yield* Fiber.join(run)
+        expect(result).toBe("continue")
+        expect(handle.message.error).toBeUndefined()
+        expect(yield* llm.calls).toBe(2)
+        expect(writes).toEqual(["final"])
+        expect(MessageV2.parts(msg.id).filter((part) => part.type === "tool")).toMatchObject([
+          { tool: "write", state: { status: "completed", input: { value: "final" } } },
+        ])
+      }),
+    { config: providerCfg },
+  ),
+)
+
+const draft = LLMEvent.toolInputStart({ id: "draft", name: "write" })
+const saved = LLMEvent.toolCall({ id: "saved", name: "write", input: { value: "kept" } })
+const receipt = (isError = false) => LLMEvent.toolResult({
+  id: "saved", name: "write", result: { type: "json", value: { output: "written", metadata: { isError } } },
+})
+const remote = Effect.runSync(LLMAISDK.toLLMEvents(LLMAISDK.adapterState(), {
+  type: "tool-input-start", id: "remote", toolName: "write", providerExecuted: true,
+}))
+for (const [scenario, events, action] of [
+  ["draft", [draft], "replay"],
+  ["input ended", [draft, LLMEvent.toolInputEnd({ id: "draft", name: "write" })], "replay"],
+  ["second interruption", [draft], "exhausted"],
+  ["unknown", [draft], "stop"],
+  ["input hook", [draft], "stop"],
+  ["provider", remote, "stop"],
+  ["SDK ahead", [draft], "stop"],
+  ["dispatch ahead", [draft], "stop"],
+  ["running write", [saved], "stop"],
+  ["mixed", [saved, receipt(), draft], "stop"],
+  ["failed receipt", [saved, receipt(true)], "stop"],
+  ["completed", [saved, receipt()], "advance"],
+  ["read", [readCall("lookup", "a.txt")], "advance"],
+  ["read impostor", [readCall("lookup", "a.txt")], "stop"],
+] as const) {
+  let requests = 0
+  let dispatch = Effect.void
+  const llm = Layer.mock(LLM.Service, {
+    stream: (request) => {
+      if (++requests > (action === "exhausted" ? 2 : 1)) return Stream.make(LLMEvent.stepFinish({ index: 0, reason: "stop" }))
+      if (scenario === "SDK ahead") request.onToolExecutionStart?.("other")
+      return Stream.make(LLMEvent.stepStart({ index: 0 }), ...events).pipe(
+        Stream.concat(Stream.fromEffect(dispatch.pipe(Effect.andThen(Effect.fail(new LLM.StreamIdleTimeoutError(1000)))))),
+      )
+    },
+  })
+  testEffect(processorLayer.pipe(Layer.provide(llm))).instance(`stream interruption: ${scenario}`, Effect.gen(function* () {
+    const { handle, msg, input } = yield* processorTurn((yield* TestInstance).directory, "retry")
+    if (scenario !== "unknown") input.tools.write = tool({
+      inputSchema: z.object({}), execute: async () => "ok",
+      onInputStart: scenario === "input hook" ? () => {} : undefined,
+    })
+    if (!handle.guardToolCall) throw new Error("Missing dispatch guard")
+    if (scenario === "read" || scenario === "read impostor")
+      dispatch = handle.guardToolCall("lookup", "read", {}, scenario === "read")
+    if (scenario === "dispatch ahead") dispatch = handle.guardToolCall("other", "write", {})
+    if (events[0] === saved)
+      dispatch = handle.guardToolCall("saved", "write", {})
+    const outcome = yield* handle.process(input).pipe(skipFirstRetryDelay)
+    const calls = MessageV2.parts(msg.id).filter((part) => part.type === "tool")
+    expect(requests).toBe(action === "replay" || action === "exhausted" ? 2 : 1)
+    expect(outcome).toBe(action === "replay" || action === "advance" ? "continue" : "stop")
+    if (action === "replay") expect(calls).toHaveLength(0)
+    if (action === "advance") expect(handle.message.finish).toBe("tool-calls")
+    if (scenario === "mixed" || scenario === "completed")
+      expect(calls[0]?.state).toMatchObject({ status: "completed", output: "written" })
+    if (outcome === "stop") expect(handle.message.error).toBeDefined()
+    else expect(handle.message.error).toBeUndefined()
+  }), { config: cfg })
+}
 
 it.live("session.processor effect tests reset reasoning state across retries", () =>
   provideTmpdirServer(

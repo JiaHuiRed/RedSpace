@@ -367,7 +367,7 @@ test("agent descriptions stay inside their own rows at large text sizes and narr
   }
 })
 
-test("subagent menus stay next to their own button when settings scroll or resize", async ({ page }) => {
+test("subagent menus stay next to their own button when settings scroll or resize", async ({ page }, info) => {
   await mockRedCodeServer(page, { ...fixture, pageMessages })
   await page.route((url) => url.port === PORT && url.pathname === "/agent", (route) =>
     json(route, Array.from({ length: 12 }, (_, i) => ({ name: `agent-${i}`, mode: "subagent" }))),
@@ -380,6 +380,8 @@ test("subagent menus stay next to their own button when settings scroll or resiz
   const menu = page.locator(".tier-popover:popover-open")
   const search = menu.getByRole("searchbox")
   const content = page.locator(".gui-v2-settings-content")
+  // The async agent list above the tiers shifts the buttons when it fills in.
+  await expect(content.locator('[data-group="agents"] [data-agent]')).toHaveCount(12)
   for (const tier of ["explore-light", "execute-strong"]) {
     await page.setViewportSize({ width: 1600, height: 960 })
     const button = page.locator(`[data-subagent-tier="${tier}"]`)
@@ -396,8 +398,10 @@ test("subagent menus stay next to their own button when settings scroll or resiz
     await content.evaluate((el) => el.scrollBy(0, -48))
     await expect.poll(anchored).toBe(true)
     await page.setViewportSize({ width: 1280, height: 720 })
+    await expect(button).toBeInViewport({ ratio: 1 })
     await expect.poll(anchored).toBe(true)
     await expect(menu).toBeInViewport({ ratio: 1 })
+    await captureVisual(page, info, `tier-${tier}.png`)
     await search.fill("opus")
     await expect.poll(anchored).toBe(true)
     expect((await menu.boundingBox())!.y).toBeLessThan((await button.boundingBox())!.y)

@@ -230,7 +230,7 @@ export function reminder(partner: Snapshot, options?: { openingVisible: boolean;
   const missing = options?.openingVisible === false && opening(partner) ? " Opening omitted by budget." : ""
   if (options?.canUpdate === false)
     return `▸ MEMORY: Bound notebook: ${partner.file}.${missing} Skip notebook and diary updates this turn. Leave any necessary handoff in the reply.`
-  return `▸ MEMORY: You and the user maintain the whole ${partner.file} together.${missing} On completion, corrections or key decisions, proactively merge reusable changes after rereading. Skip read-only work, opt-outs and unchanged facts. Keep voice, names and habits in the opening. Personal stories go in ${diary} (local month, read on demand). Follow project rules for shared decisions, updating existing docs in place. Under ## 技术交接 keep ### topics with conditions, rationale, verification gaps and relative links.`
+  return `▸ MEMORY: You and the user maintain the whole ${partner.file} together.${missing} New sessions read the opening (我是谁 in new notebooks). Let it grow from real interactions here; leave it blank rather than invent a persona. Preserve your voice, names, examples and shared expectations, not a progress log. On completion, corrections or key decisions, reread and merge only what changes how you work together next time. Skip read-only work, opt-outs and unchanged facts. Personal stories go in ${diary} (local month, read on demand). Under ## 技术交接 use ### topics for lessons, reasons and gaps. Link to shared decisions in project docs, updating existing docs in place.`
 }
 
 export * as WorkspacePartner from "./workspace-partner"
