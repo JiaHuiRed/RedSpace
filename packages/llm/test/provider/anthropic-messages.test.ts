@@ -301,6 +301,9 @@ describe("Anthropic Messages route", () => {
         }),
       ).pipe(Effect.provide(fixedResponse(body)))
 
+      expect(response.events.find((event) => event.type === "tool-input-start")).toMatchObject({
+        id: "srvtoolu_abc", providerExecuted: true,
+      })
       const toolCall = response.events.find((event) => event.type === "tool-call")
       expect(toolCall).toEqual({
         type: "tool-call",

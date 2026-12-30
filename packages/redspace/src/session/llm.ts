@@ -79,6 +79,8 @@ export type StreamInput = {
   prefixRoute?: LLMRequestPrep.PrefixRoute
   onPrefixMismatch?: () => void
   onPreparedTools?: (prepared: LLMRequestPrep.PreparedTools) => void
+  // The SDK can start execution before the processor consumes the corresponding tool-call.
+  onToolExecutionStart?: (id: string) => void
   retries?: number
   // The processor is replaying this step; distinct from the SDK's configured retry limit.
   sessionRetry?: boolean
@@ -555,6 +557,8 @@ const live: Layer.Layer<
         return streamText({
           include: { rawChunks: trigger },
           onToolExecutionStart({ toolCall }) {
+            input.abort.throwIfAborted()
+            input.onToolExecutionStart?.(toolCall.toolCallId)
             declareTool(prepared.tools[toolCall.toolName]?.execute, toolCall.toolCallId, toolCall.input, input.abort)
           },
           onError(event) {

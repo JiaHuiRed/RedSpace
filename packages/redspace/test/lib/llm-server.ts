@@ -476,6 +476,10 @@ const reset = Effect.fn("TestLLMServer.reset")(function* (item: Sse) {
   yield* Effect.sync(() => {
     res.writeHead(200, { "content-type": "text/event-stream" })
     for (const part of item.head) res.write(line(part))
+  })
+  const wait = item.wait
+  if (wait) yield* Effect.promise(() => wait)
+  yield* Effect.sync(() => {
     for (const part of item.tail) res.write(line(part))
     res.destroy(new Error("connection reset"))
   })

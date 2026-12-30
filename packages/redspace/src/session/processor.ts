@@ -45,6 +45,7 @@ import * as ToolFailureGuard from "./tool-failure-guard"
 import { NestedReceipts } from "./nested-receipts"
 import { bookOutput, ToolClock } from "./step-timing"
 import type { ToolBatch } from "./tool-batch"
+import { toolReceipt } from "./tool-receipt"
 import * as ConfigToolFailure from "@/config/tool-failure"
 import { ConfigReasoningStall } from "@/config/reasoning-stall"
 import { computerNames } from "@/computer-use/tools"
@@ -85,7 +86,7 @@ export interface Handle {
   // 流内重复检测命中并停止本轮（正文、reasoning 或工具参数）：prompt.ts 据此把
   // 停止原因落成消息 error（task 子代理回执与通知靠它判失败），processor 自己不写 error。
   readonly stoppedByRepeatLoop?: boolean
-  readonly guardToolCall?: (callID: string, name: string, input: unknown) => Effect.Effect<void>
+  readonly guardToolCall?: (callID: string, name: string, input: unknown, builtinRead?: boolean) => Effect.Effect<void>
   readonly trackBackgroundShell?: (callID: string, receipt: Promise<BackgroundShellReceipt>) => void
   readonly beginTool?: () => () => void
   readonly updateToolCall: (
@@ -215,9 +216,7 @@ interface ProcessorContext extends Input {
   // 260728 Red 文本态工具调用打捞：本 step 注册的工具名（防误判）+ 打捞结果
   toolNames: ReadonlySet<string>
   salvaged: XmlToolCall.ParsedCall[]
-  // 261017 Red 本 step 是否已经产生过工具调用。AI SDK 会在 tool-call 事件之前就启动
-  // execute（见 updateToolCall 里的注释），所以只要 part 建出来就算"可能已有副作用"。
-  // 重试策略据此放弃自动重放，见 SessionRetry.policy 的 toolsStarted。
+  // 创建参数预览也会置位。是否能重放还要核对 SDK、执行入口和整步的工具记录。
   toolsStarted: boolean
   // 260811 cc TTFT：首个分片时刻。必须挂在 ctx 上而不是 assistantMessage.time 上——
   // 消息对象在事件之间会被替换成新对象，写在它上面的守卫会失效、导致重复记录（实测同一条
@@ -359,6 +358,7 @@ export const layer = Layer.effect(
       // SDK execution may precede the stream declaration. Claim each ID once per
       // entry point and assistant message, even after settleToolCall forgets it.
       const dispatched = new Set<string>()
+      const builtinReads = new Set<string>()
       const declared = new Set<string>()
       let previousFailures: ReturnType<typeof ToolFailureGuard.history> | undefined
       const failures = () =>
@@ -591,9 +591,10 @@ export const layer = Layer.effect(
 
       // 261130 Red 补读同一个文件能解除写前条件，工具执行时仍会在写锁内再次校验。
       // 失败预算见 docs/notes/implemented/bug-fix/2026-10-15-tool-failure-budget.md。
-      const guardToolCall = Effect.fn("SessionProcessor.guardToolCall")(function* (callID: string, name: string, input: unknown) {
+      const guardToolCall = Effect.fn("SessionProcessor.guardToolCall")(function* (callID: string, name: string, input: unknown, builtinRead = false) {
         if (dispatched.has(callID)) return yield* Effect.die(new Error(DUPLICATE_TOOL_CALL))
         dispatched.add(callID)
+        if (builtinRead) builtinReads.add(callID)
         // The SDK can dispatch before the processor receives even the first
         // delta. Check the complete local input independently before writing.
         if (!ComputerPrivacy.isTyping(name)) {
@@ -1585,15 +1586,48 @@ export const layer = Layer.effect(
         ctx.salvaged = []
         ctx.toolsStarted = false
 
-        // 260625 Red 基线快照：进入本 step 前已存在的 part。重试时据此删掉失败那次新建的所有 part。
-        // 一次 process() = 一个 step = 一条流（见 prompt.ts），断流必发生在 step-finish 之前，
-        // 故失败那次不会改 message.cost/tokens，无需回滚计费；仅需清掉它落库的 part 与在途追踪。
+        // 重放只撤回本次尝试的草稿。断流可能已有估算消耗，消息级记账仍累计。
         const baseline = new Set<PartID>()
         for (const part of MessageV2.parts(ctx.assistantMessage.id)) {
           baseline.add(part.id)
           if (part.type === "tool") dispatched.add(part.callID)
         }
         const dispatchBaseline = dispatched.size
+        const sdkStarted = new Set<string>()
+        const hasDispatch = () => sdkStarted.size > 0 || dispatched.size > dispatchBaseline || !!input.batch?.dispatched
+        const stepCalls = () => MessageV2.parts(ctx.assistantMessage.id).filter(
+          (part): part is MessageV2.ToolPart => part.type === "tool" && !baseline.has(part.id),
+        )
+        const interruptedStream = (error: unknown) => {
+          if (error instanceof LLM.StreamIdleTimeoutError) return true
+          const parsed = parse(error)
+          return MessageV2.APIError.isInstance(parsed) && parsed.data.isRetryable &&
+            (parsed.data.statusCode === undefined || parsed.data.statusCode === 200) &&
+            !isQuotaExhausted(parsed.data)
+        }
+        // Only discard local argument previews. A running call, even a read, must keep its history.
+        let retriedDraft = false
+        const draftOnly = () => {
+          if (retriedDraft || declared.size) return false
+          const calls = stepCalls()
+          return calls.length > 0 && calls.every((part) => {
+            if (part.state.status !== "pending" || part.metadata?.providerExecuted ||
+              ctx.toolcalls[part.callID]?.partID !== part.id || !Object.hasOwn(streamInput.tools, part.tool)) return false
+            const tool = streamInput.tools[part.tool]
+            return tool.type !== "provider" && !!tool.execute && !tool.onInputStart && !tool.onInputDelta && !tool.onInputAvailable
+          })
+        }
+        // Let the normal prompt loop project saved receipts into the NEXT request, never replay this one.
+        const canAdvance = () => {
+          const calls = stepCalls()
+          if (!calls.length || ctx.salvaged.length || calls.length !== dispatched.size - dispatchBaseline ||
+            calls.length !== declared.size || [...sdkStarted].some((id) => !declared.has(id))) return false
+          return calls.every((part) => {
+            if (part.metadata?.providerExecuted || !declared.has(part.callID) || !dispatched.has(part.callID)) return false
+            if (part.state.status === "completed") return toolReceipt(part.state.metadata) === "completed"
+            return part.state.status === "running" && builtinReads.has(part.callID)
+          })
+        }
         // 重试会重跑整个请求。SDK 重放只撤回最近 step-start 之后尚未结算的内容。
         const discardOutput = Effect.fnUntraced(function* (scope: "attempt" | "step") {
           const parts = MessageV2.parts(ctx.assistantMessage.id)
@@ -1601,8 +1635,7 @@ export const layer = Layer.effect(
             ? parts.findLastIndex((part) => part.type === "step-start" || part.type === "step-finish") + 1
             : 0
           // SDK 可能先启动 execute，后送达 tool-call。已派发的工具不能撤回重跑。
-          if (scope === "step" && (dispatched.size > dispatchBaseline || input.batch?.dispatched))
-            return yield* Effect.fail(new Error("工具已派发，无法重放当前步骤。"))
+          if (hasDispatch()) return yield* Effect.fail(new Error("工具已派发，无法重放当前步骤。"))
           for (const part of parts.slice(start)) {
             if (baseline.has(part.id)) continue
             yield* session.removePart({ sessionID: ctx.sessionID, messageID: ctx.assistantMessage.id, partID: part.id })
@@ -1674,6 +1707,7 @@ export const layer = Layer.effect(
               let generating = false
               const stream = llm.stream({
                 ...streamInput,
+                onToolExecutionStart: (id) => sdkStarted.add(id),
                 compaction: ctx.assistantMessage.summary,
                 sessionRetry,
                 // A portable retry or late route switch no longer matches the
@@ -1816,15 +1850,14 @@ export const layer = Layer.effect(
                 provider: input.model.providerID,
                 parse,
                 toolsStarted: (error) => {
-                  if (inputLoop || input.batch?.dispatched) return true
-                  if (!(error instanceof MissingFinishReasonError)) return ctx.toolsStarted
+                  if (inputLoop || hasDispatch() || ctx.blocked || ctx.toolFailureStopped) return true
+                  if (!(error instanceof MissingFinishReasonError))
+                    return ctx.toolsStarted && !(interruptedStream(error) && draftOnly())
                   const unexecuted = error.unexecutedCalls
                   if (!unexecuted) return true
                   if (!ctx.toolsStarted) return false
-                  // Only calls the SDK rejected before dispatch can override the tool-part guard.
-                  const calls = MessageV2.parts(ctx.assistantMessage.id).filter(
-                    (part): part is MessageV2.ToolPart => part.type === "tool" && !baseline.has(part.id),
-                  )
+                  // A missing finish reason still needs the SDK's explicit invalid-call proof.
+                  const calls = stepCalls()
                   return (
                     calls.length === 0 ||
                     calls.some(
@@ -1837,6 +1870,7 @@ export const layer = Layer.effect(
                 },
                 set: (info, error) => {
                   // Called only after the replay guard and retry limit accept this error.
+                  if (ctx.toolsStarted) retriedDraft = true
                   smallerWriteRetry =
                     canWrite &&
                     wantsStepAnchor(streamInput.model.api.id, streamInput.model.providerID) &&
@@ -1852,7 +1886,14 @@ export const layer = Layer.effect(
                 },
               }),
             ),
-            Effect.catch(halt),
+            Effect.catch((error) => {
+              if (!aborted && !inputLoop && !ctx.blocked && !ctx.toolFailureStopped && ctx.toolsStarted &&
+                interruptedStream(error) && canAdvance()) {
+                ctx.assistantMessage.finish = "tool-calls"
+                return Effect.void
+              }
+              return halt(error)
+            }),
             Effect.ensuring(cleanup()),
           )
 
