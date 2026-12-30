@@ -56,7 +56,7 @@ import type { DesktopSampler } from "./flight-runtime"
 import type { IslandApproval } from "./workbench-activity-island"
 import { subscribeTaskNotifications } from "./workspace-task-notifications"
 import { workspaceAppearance, workspaceSettingsActions } from "./workspace-settings-state"
-import { matchesWorkspaceShortcut, terminalShortcut } from "./workspace-shortcuts"
+import { bindShortcut, matchesWorkspaceShortcut, terminalShortcut, musicToggleKey, musicPrevKey, musicNextKey } from "./workspace-shortcuts"
 import { createMusicPlayer } from "./music-player"
 import { createIslandClipboard, IslandClipboardContext } from "./island-clipboard"
 import { isReviewSource } from "@/utils/comment-note"
@@ -383,6 +383,17 @@ const OfficePreview = lazy(() => import("./office-preview"))
 export function GuiV2Shell(props: GuiV2ShellProps) {
   const computer = props.computerUse && createComputerUse(props.computerUse)
   const music = createMusicPlayer(props.musicLibrary)
+  // Leave system media keys with the host. User-assigned keys only control this window's loaded queue.
+  function transport(direction: -1 | 0 | 1) {
+    const track = music.current()
+    if (!track || !(track.file || track.url) || music.state.linking || music.state.picking) return false
+    if (!direction) return music.toggle()
+    if (music.tracks().length < 2) return false
+    music.step(direction)
+  }
+  bindShortcut(musicToggleKey, () => transport(0))
+  bindShortcut(musicPrevKey, () => transport(-1))
+  bindShortcut(musicNextKey, () => transport(1))
   const [officeOpen, setOfficeOpen] = createSignal(false)
   let officeTrigger!: HTMLButtonElement
   const closeOffice = () => {

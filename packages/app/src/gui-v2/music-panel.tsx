@@ -1,3 +1,4 @@
+import { shortcutTooltip, musicToggleKey, musicPrevKey, musicNextKey } from "./workspace-shortcuts"
 import { Icon } from "@redcode-ai/ui/icon"
 import { onMount, createMemo, createSignal, onCleanup, For, Show } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -175,9 +176,9 @@ export function MusicPanel(props: { player: MusicPlayer }) {
     },
   })
   const modeTip = createV2Tooltip({ label: () => l[p.state.mode] })
-  const prevTip = createV2Tooltip({ label: () => l.previous })
-  const playTip = createV2Tooltip({ label: () => (paused() ? l.play : l.pause) })
-  const nextTip = createV2Tooltip({ label: () => l.next })
+  const prevTip = createV2Tooltip({ label: () => shortcutTooltip(l.previous, musicPrevKey) })
+  const playTip = createV2Tooltip({ label: () => shortcutTooltip(paused() ? l.play : l.pause, musicToggleKey) })
+  const nextTip = createV2Tooltip({ label: () => shortcutTooltip(l.next, musicNextKey) })
   const volumeTip = createV2Tooltip({ label: () => l.volume })
   function add() {
     void p.add()

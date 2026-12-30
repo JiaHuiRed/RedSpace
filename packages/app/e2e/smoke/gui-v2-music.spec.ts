@@ -27,6 +27,9 @@ test("a local song keeps playing through session and Chat views while the island
   page,
 }, info) => {
   await page.emulateMedia({ colorScheme: "light" })
+  await page.addInitScript(() => localStorage.setItem("settings.v3", JSON.stringify({
+    keybinds: { "v2.musicToggle": "mod+alt+b", "v2.musicNext": "mod+alt+v", "v2.musicPrev": "mod+alt+g" },
+  })))
   const folder = info.outputPath("Local music")
   await mkdir(join(folder, "Disc 1"), { recursive: true })
   const wav = silentWav(24)
@@ -74,6 +77,11 @@ test("a local song keeps playing through session and Chat views while the island
   await openV2RailTool(page, "music")
   await expect(island.locator("[data-island-tab=idle]")).toBeVisible()
   await expect(caption).toHaveCount(0)
+  await page.keyboard.press("Control+Alt+b")
+  await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.paused)).toBe(true)
+  await page.keyboard.press("Control+Alt+b")
+  await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.paused)).toBe(false)
+  await expect(island.locator("[data-island-tab=idle]")).toBeVisible()
   await page.locator(".gui-v2-rail [data-mode=chat]").click()
   await expect(page.locator("main")).toHaveAttribute("data-workspace", "chat")
   expect(await audio.evaluate((el: HTMLAudioElement) => [el.currentSrc, el.paused, el.currentTime >= 12])).toEqual([

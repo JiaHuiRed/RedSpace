@@ -41,6 +41,9 @@ export const quickFileKey = { id: "v2.quickFile", label: "settings.keys.quickFil
 export const paletteKey = { id: "v2.palette", label: "settings.keys.palette", defaultKey: "mod+shift+p" } as const
 export const previousImageKey = { id: "v2.previousImage", label: "settings.keys.previousImage", defaultKey: "mod+alt+arrowleft" } as const
 export const nextImageKey = { id: "v2.nextImage", label: "settings.keys.nextImage", defaultKey: "mod+alt+arrowright" } as const
+export const musicToggleKey = { id: "v2.musicToggle", label: "settings.keys.musicToggle", defaultKey: "none" } as const
+export const musicPrevKey = { id: "v2.musicPrev", label: "settings.keys.musicPrev", defaultKey: "none" } as const
+export const musicNextKey = { id: "v2.musicNext", label: "settings.keys.musicNext", defaultKey: "none" } as const
 export const workspaceShortcuts = [
   searchShortcut, terminalShortcut, attachShortcut, computerShortcut,
   approveKey,
@@ -68,6 +71,9 @@ export const workspaceShortcuts = [
   paletteKey,
   previousImageKey,
   nextImageKey,
+  musicToggleKey,
+  musicPrevKey,
+  musicNextKey,
   voiceShortcut,
 ] as const
 
