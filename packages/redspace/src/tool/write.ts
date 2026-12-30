@@ -16,6 +16,7 @@ import { trimDiff } from "./edit"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import * as Bom from "@/util/bom"
 import { fileVersion, withFileLock, writeLockedFile } from "./file-lock"
+import { Instruction } from "@/session/instruction"
 import { FileTime } from "@/file/time"
 
 const MAX_PROJECT_DIAGNOSTICS_FILES = 5
@@ -30,6 +31,7 @@ export const Parameters = Schema.Struct({
 export const WriteTool = Tool.define(
   "write",
   Effect.gen(function* () {
+    const instruction = yield* Instruction.Service
     const lsp = yield* LSP.Service
     const flags = yield* RuntimeFlags.Service
     const fs = yield* AppFileSystem.Service
@@ -45,6 +47,8 @@ export const WriteTool = Tool.define(
           // 260810 cc: isAbsolute 对 "\users\foo" 有根无盘符路径返回 true，见 AppFileSystem.resolveFrom
           const filepath = AppFileSystem.resolveFrom(instance.directory, params.filePath)
           yield* assertExternalDirectoryEffect(ctx, filepath, { write: true })
+          const pending = yield* instruction.beforeWrite(ctx, [filepath])
+          if (pending) return pending
 
           const original = fileVersion(filepath)
           const exists = yield* fs.existsSafe(filepath)

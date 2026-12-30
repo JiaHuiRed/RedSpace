@@ -1,3 +1,4 @@
+import { Instruction } from "@/session/instruction"
 import { describe, expect } from "bun:test"
 import path from "path"
 import * as fs from "fs/promises"
@@ -26,6 +27,7 @@ const it = testEffect(
     Permission.defaultLayer,
     Truncate.defaultLayer,
     Agent.defaultLayer,
+    Instruction.defaultLayer,
   ),
 )
 

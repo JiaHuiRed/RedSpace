@@ -16,6 +16,12 @@ import { ModelID, ProviderID } from "../../src/provider/schema"
 import { Instruction } from "../../src/session/instruction"
 import { collapseUnchanged, ReadTool, recoverPriorLines } from "../../src/tool/read"
 import { Truncate } from "@/tool/truncate"
+import { ApplyPatchTool } from "@/tool/apply_patch"
+import { WriteTool } from "@/tool/write"
+import { EditTool } from "@/tool/edit"
+import { Bus } from "@/bus"
+import { Format } from "@/format"
+import { LSP } from "@/lsp/lsp"
 import { CodeSymbolTool } from "@/tool/rci"
 import { Ripgrep } from "@/file/ripgrep"
 import { FileTime } from "@/file/time"
@@ -941,6 +947,94 @@ function history(...results: Tool.ExecuteResult[]): Tool.Context["messages"] {
     }
   })
 }
+
+const editing = testEffect(Layer.mergeAll(
+  readLayer(), Ripgrep.defaultLayer, Bus.layer, LSP.defaultLayer, Format.defaultLayer, RuntimeFlags.defaultLayer,
+))
+
+function after(tool: string, result: Tool.ExecuteResult) {
+  const messages = history(result)
+  const part = messages[0].parts[0]
+  if (part.type !== "tool" || part.state.status !== "completed") throw new Error("Expected a completed tool")
+  part.tool = tool
+  return { ...ctx, messages, receipt: part.state }
+}
+
+editing.instance("code_symbol carries current package rules before a patch, without granting a file read", () =>
+  Effect.gen(function* () {
+    const dir = (yield* TestInstance).directory
+    const file = path.join(dir, "pkg", "entry.ts")
+    const rules = path.join(dir, "pkg", "AGENTS.md")
+    yield* put(rules, "Return 402.")
+    yield* put(file, "export function bill() { return 401 }\n")
+    const symbol = yield* (yield* CodeSymbolTool).init()
+    const patch = yield* (yield* ApplyPatchTool).init()
+    const args = { input: "*** Begin Patch\n*** Update File: pkg/entry.ts\n@@\n-export function bill() { return 401 }\n+export function bill() { return 402 }\n*** End Patch" }
+    const lookup = yield* symbol.execute({ name: "bill", file }, ctx)
+    expect(lookup.output).toContain("Return 402.")
+    expect(Exit.isFailure(yield* Effect.exit(FileTime.assert(ctx.sessionID, file)))).toBe(true)
+    const prior = after("code_symbol", lookup)
+    // A concurrent lookup or a compacted or truncated result cannot unlock a write.
+    const service = yield* Instruction.Service
+    expect(yield* service.beforeWrite(ctx, [file])).toBeDefined()
+    prior.receipt.time.compacted = 1
+    expect(yield* service.beforeWrite(prior, [file])).toBeDefined()
+    delete prior.receipt.time.compacted
+    prior.receipt.output = lookup.output.slice(0, -20)
+    expect(yield* service.beforeWrite(prior, [file])).toBeDefined()
+    prior.receipt.output = lookup.output
+    expect((yield* patch.execute(args, prior)).output).toContain("Success")
+    yield* put(rules, "Return 403.")
+    expect((yield* service.beforeWrite(prior, [file]))?.output).toContain("Return 403.")
+    const read = yield* run({ filePath: rules })
+    expect(yield* service.beforeWrite(after("read", read), [file])).toBeUndefined()
+  }),
+)
+
+editing.instance("one preflight covers both ends of a move and defers the entire patch", () =>
+  Effect.gen(function* () {
+    const dir = (yield* TestInstance).directory
+    const source = path.join(dir, "a", "entry.txt")
+    const dest = path.join(dir, "b", "sub", "new.txt")
+    const extra = path.join(dir, "b", "other.txt")
+    yield* put(path.join(dir, "a", "AGENTS.md"), "Old scope")
+    yield* put(path.join(dir, "b", "AGENTS.md"), "New scope")
+    yield* put(source, "old\n")
+    const patch = yield* (yield* ApplyPatchTool).init()
+    const args = { input: "*** Begin Patch\n*** Add File: b/other.txt\n+extra\n*** Update File: a/entry.txt\n*** Move to: b/sub/new.txt\n@@\n-old\n+new\n*** End Patch" }
+    const ask = asks()
+    const first = yield* patch.execute(args, ask.next)
+    expect(first.metadata.blocked).toBe(true)
+    expect(first.output).toContain("Old scope")
+    expect(first.output.match(/New scope/g)).toHaveLength(1)
+    expect(ask.items.some((item) => item.permission === "edit")).toBe(false)
+    expect(yield* Effect.promise(() => Bun.file(source).text())).toBe("old\n")
+    expect(yield* Effect.promise(() => Bun.file(extra).exists())).toBe(false)
+    expect((yield* patch.execute(args, after("apply_patch", first))).output).toContain("Success")
+    expect(yield* Effect.promise(() => Bun.file(dest).text())).toBe("new\n")
+    expect(yield* Effect.promise(() => Bun.file(extra).text())).toBe("extra\n")
+  }),
+)
+
+editing.instance("write and edit wait for a visible rule, then accept the same read receipt", () =>
+  Effect.gen(function* () {
+    const dir = (yield* TestInstance).directory
+    const filePath = path.join(dir, "src", "new.txt")
+    yield* put(path.join(dir, "src", "AGENTS.md"), "Use short names.")
+    const write = yield* (yield* WriteTool).init()
+    const edit = yield* (yield* EditTool).init()
+    const args = { filePath, content: "first" }
+    const change = { filePath, oldString: "first", newString: "second" }
+    const first = yield* write.execute(args, ctx)
+    expect(first.metadata.blocked).toBe(true)
+    expect(yield* Effect.promise(() => Bun.file(filePath).exists())).toBe(false)
+    yield* write.execute(args, after("write", first))
+    const read = yield* run({ filePath })
+    expect((yield* edit.execute(change, ctx)).metadata.blocked).toBe(true)
+    yield* edit.execute(change, after("read", read))
+    expect(yield* Effect.promise(() => Bun.file(filePath).text())).toBe("second")
+  }),
+)
 
 const rows = Array.from({ length: 100 }, (_, i) => `第 ${i + 1} 行 contains unique data for the test case`)
 

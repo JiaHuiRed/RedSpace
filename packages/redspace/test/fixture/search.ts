@@ -1,3 +1,4 @@
+import { Instruction } from "@/session/instruction"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Layer } from "effect"
@@ -23,6 +24,7 @@ export const searchLayer = Layer.mergeAll(
   Ripgrep.defaultLayer,
   Truncate.defaultLayer,
   Agent.defaultLayer,
+  Instruction.defaultLayer,
 )
 
 export const referenceSearchLayer = (flags: Partial<RuntimeFlags.Info> = {}) =>

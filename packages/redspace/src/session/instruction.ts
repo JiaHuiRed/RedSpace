@@ -13,6 +13,8 @@ import * as Log from "@redcode-ai/core/util/log"
 import { projectRoot } from "@/project/root"
 import { WorkspacePartner } from "./workspace-partner"
 import type { MessageV2 } from "./message-v2"
+import { recoverPriorLines } from "../tool/read-history"
+import type { Tool } from "../tool/tool"
 import type { MessageID } from "./schema"
 import type { DeepMutable } from "@redcode-ai/core/schema"
 
@@ -88,21 +90,50 @@ export const isWithinRoot = (root: string, candidate: string) => {
   }
 }
 
-function extract(messages: MessageV2.WithParts[]) {
-  const paths = new Set<string>()
+type Nearby = { filepath: string; content: string }
+type History = Pick<Tool.Context, "messages" | "messageID" | "sessionID">
+
+// Claims avoid duplicate reads in a parallel batch. Only results from earlier
+// requests can prove the model saw a rule before it decided to write.
+function receipts(messages: MessageV2.WithParts[], writer?: History) {
+  const delivered = new Map<string, string>()
   for (const msg of messages) {
+    if (writer && (msg.info.id === writer.messageID || msg.info.sessionID !== writer.sessionID)) continue
     for (const part of msg.parts) {
-      if (part.type === "tool" && part.tool === "read" && part.state.status === "completed") {
-        if (part.state.time.compacted) continue
-        const loaded = part.state.metadata?.loaded
-        if (!Array.isArray(loaded)) continue
-        for (const p of loaded) {
-          if (typeof p === "string") paths.add(p)
-        }
+      if (part.type !== "tool" || part.state.status !== "completed" || part.state.time.compacted !== undefined) continue
+      const tool = part.tool === "call_tool" ? part.state.input?.name : part.tool
+      const meta = part.state.metadata
+      if (tool !== "read" && tool !== "code_symbol" &&
+        !(meta?.blocked === true && (tool === "edit" || tool === "write" || tool === "apply_patch"))) continue
+      if (writer && tool === "read" && typeof meta?.readPath === "string" &&
+          /[\\/](AGENTS|CLAUDE|CONTEXT)\.md$/i.test(meta.readPath) && !meta.truncated) {
+        delivered.set(meta.readPath, part.state.output)
+      }
+      if (!Array.isArray(meta?.loaded)) continue
+      for (const file of meta.loaded) {
+        if (typeof file === "string") delivered.set(file, part.state.output)
       }
     }
   }
-  return paths
+  return delivered
+}
+
+function delivered(output: string | undefined, formatted: string, file: string, content: string) {
+  if (!output) return false
+  if (output.startsWith(`<path>${file}</path>`)) {
+    return recoverPriorLines(output)?.join("\n") === content.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n").replace(/\n$/, "")
+  }
+  return output.includes(formatted + "\n</system-reminder>") ||
+    output.includes(formatted + "\n\nInstructions from: ")
+}
+
+export function attach(output: string, items: Nearby[]) {
+  return {
+    output: items.length
+      ? output + "\n\n<system-reminder>\n" + items.map((item) => item.content).join("\n\n") + "\n</system-reminder>"
+      : output,
+    loaded: items.map((item) => item.filepath),
+  }
 }
 
 type Options = { memory?: boolean; agents?: boolean; partner?: WorkspacePartner.Snapshot | false }
@@ -113,6 +144,7 @@ export interface Interface {
   readonly system: (options?: Options) => Effect.Effect<string[], AppFileSystem.Error>
   readonly describe: (options?: Options) => Effect.Effect<Inventory, AppFileSystem.Error>
   readonly find: (dir: string) => Effect.Effect<string | undefined, AppFileSystem.Error>
+  readonly beforeWrite: (ctx: Tool.Context, paths: string[]) => Effect.Effect<Tool.ExecuteResult | undefined>
   readonly resolve: (
     messages: MessageV2.WithParts[],
     filepath: string,
@@ -422,72 +454,88 @@ export const layer: Layer.Layer<
       return undefined
     })
 
-    const resolve = Effect.fn("Instruction.resolve")(function* (
+    const nearby = Effect.fnUntraced(function* (
+      paths: string[],
       messages: MessageV2.WithParts[],
-      filepath: string,
       messageID: MessageID,
+      writer?: History,
     ) {
+      if (Flag.REDCODE_DISABLE_PROJECT_CONFIG) return []
+      const root = path.resolve(yield* InstanceState.directory)
+      const dirs = new Set<string>()
+      for (const file of paths) {
+        let dir = path.dirname(path.resolve(file))
+        while (!dirs.has(dir) && isWithinRoot(root, dir)) {
+          dirs.add(dir)
+          dir = path.dirname(dir)
+        }
+      }
+      if (!dirs.size) return []
       const config = yield* cfg.get()
       const maxSourceBytes = config.instruction_budget?.max_source_bytes ?? DEFAULT_INSTRUCTION_BUDGET.maxSourceBytes
       const maxResolvedBytes =
         config.instruction_budget?.max_resolved_bytes ?? DEFAULT_INSTRUCTION_BUDGET.maxResolvedBytes
-      const sys = yield* systemPaths(config)
-      const already = extract(messages)
-      const results: { filepath: string; content: string }[] = []
+      // The root is excluded above. Only explicit globs can pin a descendant.
+      const sys = config.instructions?.length ? yield* systemPaths(config) : undefined
+      const prior = receipts(messages, writer)
+      const results: Nearby[] = []
       let resolvedBytes = 0
       const s = yield* InstanceState.get(state)
-      const root = path.resolve(yield* InstanceState.directory)
-
-      const target = path.resolve(filepath)
-      let current = path.dirname(target)
-
-      // Walk upward from the file being read and attach nearby instruction files once per message.
-      while (isWithinRoot(root, current)) {
-        const found = yield* find(current)
-        if (!found || found === target || sys.has(found) || already.has(found)) {
-          current = path.dirname(current)
-          continue
-        }
-
-        let set = s.claims.get(messageID)
-        if (!set) {
-          set = new Set()
-          s.claims.set(messageID, set)
-        }
-        if (set.has(found)) {
-          current = path.dirname(current)
-          continue
-        }
-
+      for (const dir of dirs) {
+        const found = yield* find(dir)
+        if (!found || sys?.has(found) || !isWithinRoot(root, found)) continue
+        if (!writer && (found === path.resolve(paths[0]) || prior.has(found) || s.claims.get(messageID)?.has(found))) continue
         const content = yield* read(found, true)
+        if (!content) continue
         const rawBytes = bytes(content)
         if (rawBytes > maxSourceBytes) {
           Log.Default.warn(
             `Nearby instruction skipped, over instruction_budget.max_source_bytes (${maxSourceBytes}): ${rawBytes} bytes: ${found}`,
           )
-        } else if (content) {
-          const formatted = `Instructions from: ${found}\n${content}`
-          const size = bytes(formatted)
-          if (resolvedBytes + size > maxResolvedBytes) {
-            Log.Default.warn(
-              `Nearby instruction skipped, over instruction_budget.max_resolved_bytes (${maxResolvedBytes}): ${size} bytes: ${found}`,
-            )
-          } else if (!set.has(found)) {
-            // A concurrent sibling may have delivered it during read(). Skipping a
-            // file for lack of room must leave it available to a sibling with room.
-            set.add(found)
-            resolvedBytes += size
-            results.push({ filepath: found, content: formatted })
-          }
+          continue
         }
-
-        current = path.dirname(current)
+        const formatted = `Instructions from: ${found}\n${content}`
+        if (writer && delivered(prior.get(found), formatted, found, content)) continue
+        const size = bytes(formatted)
+        if (resolvedBytes + size > maxResolvedBytes) {
+          Log.Default.warn(
+            `Nearby instruction skipped, over instruction_budget.max_resolved_bytes (${maxResolvedBytes}): ${size} bytes: ${found}`,
+          )
+          continue
+        }
+        if (!writer) {
+          const claims = s.claims.get(messageID) ?? new Set<string>()
+          if (claims.has(found)) continue
+          claims.add(found)
+          s.claims.set(messageID, claims)
+        }
+        resolvedBytes += size
+        results.push({ filepath: found, content: formatted })
       }
-
       return results
     })
 
-    return Service.of({ clear, systemPaths, system, describe, find, resolve })
+    const resolve = Effect.fn("Instruction.resolve")(function* (
+      messages: MessageV2.WithParts[],
+      filepath: string,
+      messageID: MessageID,
+    ) {
+      return yield* nearby([filepath], messages, messageID)
+    })
+
+    const beforeWrite: Interface["beforeWrite"] = Effect.fn("Instruction.beforeWrite")(function* (ctx: Tool.Context, paths: string[]) {
+      const items = yield* nearby(paths, ctx.messages, ctx.messageID, ctx).pipe(Effect.orDie)
+      if (!items.length) return
+      yield* ctx.ask({ permission: "read", patterns: items.map((item) => item.filepath), always: [], metadata: {} })
+      const notice = attach("No files changed. Review these project instructions, then revise or retry the edit.", items)
+      return {
+        title: "Review project instructions",
+        output: notice.output,
+        metadata: { blocked: true, loaded: notice.loaded },
+      }
+    })
+
+    return Service.of({ clear, systemPaths, system, describe, find, resolve, beforeWrite })
   }),
 )
 
@@ -500,7 +548,7 @@ export const defaultLayer = layer.pipe(
 )
 
 export function loaded(messages: MessageV2.WithParts[]) {
-  return extract(messages)
+  return new Set(receipts(messages).keys())
 }
 
 export * as Instruction from "./instruction"

@@ -93,6 +93,10 @@ function symbolWindow(output: string, meta: Record<string, unknown>) {
   const count = meta.sourceRows
   if (typeof first !== "number" || !Number.isSafeInteger(first) || first < 1) return
   if (typeof count !== "number" || !Number.isSafeInteger(count) || count < COLLAPSE_MIN_RUN || count > 120) return
+  if (Array.isArray(meta.loaded) && meta.loaded.length) {
+    const suffix = output.lastIndexOf("\n\n<system-reminder>\nInstructions from: ")
+    if (suffix >= 0) output = output.slice(0, suffix)
+  }
   if (output.length > 16384 || Buffer.byteLength(output) !== meta.sourceBytes) return
   const rows = output.split("\n")
   if (rows.length !== count + 1) return

@@ -546,12 +546,7 @@ export const ReadTool = Tool.define(
       // file or a rejected attachment must not suppress a later successful read.
       const withInstructions = Effect.fnUntraced(function* (text: string) {
         const items = yield* instruction.resolve(ctx.messages, filepath, ctx.messageID)
-        return {
-          output: items.length
-            ? text + "\n\n<system-reminder>\n" + items.map((item) => item.content).join("\n\n") + "\n</system-reminder>"
-            : text,
-          loaded: items.map((item) => item.filepath),
-        }
+        return Instruction.attach(text, items)
       })
       if (recording) {
         // Approval can outlive the link that was checked. Decode only the approved physical file.

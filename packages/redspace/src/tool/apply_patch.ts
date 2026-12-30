@@ -15,6 +15,7 @@ import DESCRIPTION from "./apply_patch.md" with { type: "text" }
 import { File } from "../file"
 import { Format } from "../format"
 import * as Bom from "@/util/bom"
+import { Instruction } from "@/session/instruction"
 import { FileTime } from "@/file/time"
 import { identity } from "@/session/recovery-proof"
 import { fileVersion, verifyFile, withFileLocks } from "./file-lock"
@@ -29,6 +30,7 @@ export const Parameters = Schema.Struct({
 export const ApplyPatchTool = Tool.define(
   "apply_patch",
   Effect.gen(function* () {
+    const instruction = yield* Instruction.Service
     const lsp = yield* LSP.Service
     const flags = yield* RuntimeFlags.Service
     const afs = yield* AppFileSystem.Service
@@ -230,6 +232,9 @@ export const ApplyPatchTool = Tool.define(
           }
         }
       }
+
+      const pending = yield* instruction.beforeWrite(ctx, [...inputs.keys()])
+      if (pending) return pending
 
       // Build per-file metadata for UI rendering (used for both permission and result)
       const files = fileChanges.map((change) => ({

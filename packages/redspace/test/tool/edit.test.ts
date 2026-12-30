@@ -1,3 +1,4 @@
+import { Instruction } from "@/session/instruction"
 import { afterEach, describe, expect, test } from "bun:test"
 import path from "path"
 import fs from "fs/promises"
@@ -42,6 +43,7 @@ const layer = Layer.mergeAll(
   Bus.layer,
   Truncate.defaultLayer,
   Agent.defaultLayer,
+  Instruction.defaultLayer,
 )
 
 const it = testEffect(layer)
@@ -1253,6 +1255,7 @@ describe("tool.edit diagnostics flag", () => {
       Bus.layer,
       Truncate.defaultLayer,
       Agent.defaultLayer,
+      Instruction.defaultLayer,
       flagLayer,
     )
 

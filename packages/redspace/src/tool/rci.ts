@@ -1,6 +1,7 @@
 import path from "node:path"
 import { Effect, Schema } from "effect"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
+import { Instruction } from "@/session/instruction"
 import { Ripgrep } from "@/file/ripgrep"
 import { Filesystem } from "@/util/filesystem"
 import { Scope, sourceFilter, untilCancelled, workspace } from "./rci-workspace"
@@ -494,6 +495,7 @@ export const CodeContextTool = Tool.define(
 export const CodeSymbolTool = Tool.define(
   "code_symbol",
   Effect.gen(function* () {
+    const instruction = yield* Instruction.Service
     const fs = yield* AppFileSystem.Service
     const rg = yield* Ripgrep.Service
     return {
@@ -507,7 +509,7 @@ export const CodeSymbolTool = Tool.define(
           if (name && params.offset !== undefined) throw new Error("offset is for file outlines without a name")
           const data = yield* sources(fs, rg, ctx, name ? [name] : [], params.file, true, params.scope)
           const view = yield* outline(data, ctx, params, name, parts?.join("."), Buffer.byteLength(notice))
-          return result(name || params.file || "Outline", view.blocks, view.partial, params.maxBytes, {
+          const answer = result(name || params.file || "Outline", view.blocks, view.partial, params.maxBytes, {
             scope: data.scope,
             ...(data.timedOut && { timedOut: true }),
             matches: view.count,
@@ -515,6 +517,13 @@ export const CodeSymbolTool = Tool.define(
             ...view.location,
             ...view.source,
           })
+          const file = view.location?.symbolFile ?? (data.loaded.size === 1 ? data.loaded.keys().next().value : undefined)
+          if (!file || !view.count || ctx.extra?.programmaticRead) return answer
+          const items = yield* instruction.resolve(ctx.messages, path.resolve(data.root, file), ctx.messageID)
+          if (!items.length) return answer
+          yield* ctx.ask({ permission: "read", patterns: items.map((item) => item.filepath), always: [], metadata: {} })
+          const rules = Instruction.attach(answer.output, items)
+          return { ...answer, output: rules.output, metadata: { ...answer.metadata, loaded: rules.loaded } }
         }).pipe(untilCancelled(ctx.abort), Effect.orDie),
     }
   }),

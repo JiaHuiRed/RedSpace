@@ -1,3 +1,4 @@
+import { Instruction } from "@/session/instruction"
 import { afterEach, describe, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import path from "path"
@@ -34,6 +35,7 @@ const it = testEffect(
     CrossSpawnSpawner.defaultLayer,
     Truncate.defaultLayer,
     Agent.defaultLayer,
+    Instruction.defaultLayer,
   ),
 )
 

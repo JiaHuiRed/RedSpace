@@ -22,6 +22,7 @@ import { assertExternalDirectoryEffect } from "./external-directory"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Hash } from "@redcode-ai/core/util/hash"
 import * as Bom from "@/util/bom"
+import { Instruction } from "@/session/instruction"
 import { FileTime } from "@/file/time"
 
 function normalizeLineEndings(text: string): string {
@@ -58,6 +59,7 @@ export const Parameters = Schema.Struct({
 export const EditTool = Tool.define(
   "edit",
   Effect.gen(function* () {
+    const instruction = yield* Instruction.Service
     const lsp = yield* LSP.Service
     const flags = yield* RuntimeFlags.Service
     const afs = yield* AppFileSystem.Service
@@ -71,7 +73,7 @@ export const EditTool = Tool.define(
         Effect.gen(function* () {
           // Hashline mode — self-contained [path#TAG] + operation format
           if (params.input) {
-            return yield* executeHashline(params.input, params.filePath, ctx, lsp, afs, format, bus, !flags.disableLspDiagnostics)
+            return yield* executeHashline(params.input, params.filePath, ctx, instruction, lsp, afs, format, bus, !flags.disableLspDiagnostics)
           }
 
           if (!params.filePath) {
@@ -90,6 +92,8 @@ export const EditTool = Tool.define(
           // 后续兜底 resolve 按 process.cwd() 补错盘；resolveFrom 对全绝对路径是透传
           const filePath = AppFileSystem.resolveFrom(instance.directory, params.filePath)
           yield* assertExternalDirectoryEffect(ctx, filePath, { write: true })
+          const pending = yield* instruction.beforeWrite(ctx, [filePath])
+          if (pending) return pending
 
           // Narrow optional params for TS inside nested callbacks
           const oldString: string = params.oldString
@@ -531,6 +535,7 @@ const executeHashline = (
   input: string,
   declaredPath: string | undefined,
   ctx: Tool.Context,
+  instruction: Instruction.Interface,
   lsp: LSP.Interface,
   afs: AppFileSystem.Interface,
   format: Format.Interface,
@@ -546,6 +551,8 @@ const executeHashline = (
       throw new Error(`Edit targets disagree: filePath is "${declaredPath}" but the patch header names "${filePath}". Copy the entire [absolute file path#TAG] line from the Read result into input, or use filePath with oldString and newString.`)
     }
     yield* assertExternalDirectoryEffect(ctx, resolvedPath, { write: true })
+    const pending = yield* instruction.beforeWrite(ctx, [resolvedPath])
+    if (pending) return pending
 
     let contentOld = ""
     let contentNew = ""

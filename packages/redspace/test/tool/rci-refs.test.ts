@@ -1,3 +1,4 @@
+import { Instruction } from "@/session/instruction"
 import { describe, expect } from "bun:test"
 import fs from "node:fs/promises"
 import path from "node:path"
@@ -22,6 +23,7 @@ const it = testEffect(
   Layer.mergeAll(
     CrossSpawnSpawner.defaultLayer,
     Agent.defaultLayer,
+    Instruction.defaultLayer,
     AppFileSystem.defaultLayer,
     Ripgrep.defaultLayer,
     Truncate.defaultLayer,
