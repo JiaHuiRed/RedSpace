@@ -345,7 +345,10 @@ export function SessionSearch(props: SessionSearchProps) {
     if (event.key !== "Escape" || isImeKey(event)) return
     if (collapsible() && open()) {
       event.preventDefault()
+      const reader = field?.closest('[data-component="session-reader"]')
+      const editor = reader?.querySelector<HTMLTextAreaElement>('textarea[data-slot="draft"]')
       toggle()
+      editor?.focus({ preventScroll: true })
     }
   }
 
