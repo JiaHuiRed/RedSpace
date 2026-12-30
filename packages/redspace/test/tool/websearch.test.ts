@@ -9,11 +9,13 @@ import { it } from "../lib/effect"
 const SESSION_ID = "ses_0196aabbccddeeff001122334455"
 
 describe("websearch provider", () => {
-  test("default routes reach both providers and explicit overrides win", () => {
+  test("default routes stay stable per session, reach both providers and respect overrides", () => {
     const original = process.env.REDCODE_WEBSEARCH_PROVIDER
     try {
       delete process.env.REDCODE_WEBSEARCH_PROVIDER
-      expect(selectWebSearchProvider("ses_route_0")).toBe("parallel")
+      const first = selectWebSearchProvider("ses_route_0")
+      expect(first).toBe("parallel")
+      expect(selectWebSearchProvider("ses_route_0")).toBe(first)
       expect(selectWebSearchProvider("ses_route_1")).toBe("exa")
       process.env.REDCODE_WEBSEARCH_PROVIDER = "parallel"
       expect(selectWebSearchProvider("ses_route_1")).toBe("parallel")
