@@ -25,8 +25,10 @@ export function splitDraft(text: string) {
   if (start < 0) return
   const positions = [after, ...topics]
   const intro = text.slice(0, start)
+  // Both generations of the notebook start blank, even when only the handoff has been filled in.
+  const empty = /^# RedSpace(?:[ \t]*\r?\n\s*## 我是谁)?$/.test(intro.trim())
   return {
-    opening: intro.trim() === "# RedSpace" ? "" : intro,
+    opening: empty ? "" : intro,
     topics: positions.map((offset, i) => text.slice(offset, positions[i + 1]).trim()).filter(Boolean),
   }
 }

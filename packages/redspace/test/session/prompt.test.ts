@@ -8954,11 +8954,13 @@ it.instance(
       const first = yield* create("sky")
       const initial = yield* Effect.promise(() => fs.readFile(draft, "utf8"))
       expect(initial).toBe(projectScaffold["RedSpace.md"])
-      const revision = "你叫我小麦。\n\n## 技术交接\n### 河湾村麦穗风向\n[风向复盘](../docs/wind.md)"
+      const opening = "# RedSpace\n\n## 我是谁\n\n你叫我小麦。"
+      const revision = `${opening}\n\n## 技术交接\n### 河湾村麦穗风向\n[风向复盘](../docs/wind.md)`
       yield* llm.tool("read", { filePath: draft })
       yield* llm.tool("write", { filePath: draft, content: revision })
       const prefix = yield* ask(first)
       expect(prefix).toContain("project-rule-sentinel")
+      expect(prefix).not.toContain("# RedSpace\n\n## 我是谁")
       expect(prefix).toContain("Commit attribution: Red.")
       expect(prefix).toContain("maintain the whole .redcode/RedSpace.md")
       expect(prefix).toContain("reread and merge only what changes how you work together next time")
@@ -8973,7 +8975,7 @@ it.instance(
       expect(yield* Effect.promise(() => fs.readFile(path.join(dir, WorkspacePartner.legacyIndex), "utf8"))).toBe("retired-index-sentinel")
       const fresh = yield* create("lake")
       const next = yield* ask(fresh)
-      expect(next).toContain("你叫我小麦")
+      expect(next).toContain(opening)
       expect(next).toContain("Commit attribution: Use your own name from the workspace RedSpace.md opening")
       expect(next).not.toContain("风向复盘")
       expect(JSON.stringify((yield* llm.inputs).at(-1)?.messages)).toContain("docs/wind.md")
@@ -8998,7 +9000,7 @@ it.instance(
       const prompt = yield* SessionPrompt.Service
       const draft = path.join(dir, WorkspacePartner.brief)
       yield* WorkspacePartner.enable(dir)
-      expect(yield* Effect.promise(() => fs.readFile(draft, "utf8"))).toBe("# RedSpace\n\n## 技术交接\n")
+      expect(yield* Effect.promise(() => fs.readFile(draft, "utf8"))).toBe(projectScaffold["RedSpace.md"])
       const head = "开窗寄语\n\n## 技术交接\n"
       yield* writeText(draft, head + "### 中断\nFROZEN_MARKER\n### 打包流程\nUNRELATED_MARKER\n")
       const session = yield* sessions.create({ title: "Split handoff" })

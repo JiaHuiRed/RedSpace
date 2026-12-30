@@ -17,6 +17,14 @@ test("draft boundaries ignore fenced and indented code, preserve CRLF and distin
   expect(topicKey("A", draft)).not.toBe(topicKey("A", draft + "x"))
 })
 
+test("an empty identity stays out of the opening even after technical notes are added", () => {
+  const head = "# RedSpace\r\n\r\n## 我是谁\r\n\r\n"
+  const handoff = "## 技术交接\r\n### 导入\r\n保留原件。\r\n"
+  expect(splitDraft(head + handoff)).toEqual({ opening: "", topics: ["### 导入\r\n保留原件。"] })
+  const written = head + "大家叫我小溪。\r\n\r\n"
+  expect(splitDraft(written + handoff)?.opening).toBe(written)
+})
+
 test("the diary location follows the bound notebook, never a legacy or unavailable workspace", () => {
   const blank = WorkspacePartner.blank("root")
   expect(WorkspacePartner.reminder(blank)).toContain("No workspace notebook bound")
@@ -29,6 +37,7 @@ test("the diary location follows the bound notebook, never a legacy or unavailab
     expect(text).not.toContain("omitted")
     expect(WorkspacePartner.reminder({ ...blank, file, draft: "name" }, omitted)).toContain("Opening omitted")
     expect(text).toContain("New sessions read the opening")
+    expect(text).toContain("我是谁")
     expect(text).toContain("voice, names, examples and shared expectations, not a progress log")
     expect(text).toContain("On completion, corrections or key decisions")
     expect(text).toContain("Skip read-only work, opt-outs and unchanged facts")

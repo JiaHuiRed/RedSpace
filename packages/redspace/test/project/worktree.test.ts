@@ -353,6 +353,8 @@ describe("Worktree", () => {
           yield* fs.writeWithDirs(manifest, JSON.stringify({ dependencies, scripts: { check: "bun check" } }))
           expect(yield* svc.removeIfSafe(info)).toBe(false)
           yield* fs.writeFileString(manifest, JSON.stringify({ dependencies }))
+          yield* fs.writeWithDirs(path.join(info.directory, ".redcode/RedSpace.md"), "# RedSpace\n\n## 技术交接\n")
+          yield* fs.writeWithDirs(path.join(info.directory, ".redspace/RedSpace.md"), "# RedSpace\n\n## 我是谁\n\n## 技术交接\n")
           expect(yield* svc.removeIfSafe(info)).toBe(true)
           expect(yield* fs.exists(info.directory)).toBe(false)
         }),

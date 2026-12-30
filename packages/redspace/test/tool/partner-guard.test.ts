@@ -9,6 +9,7 @@ import { Bus } from "@/bus"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Format } from "@/format"
 import { LSP } from "@/lsp/lsp"
+import { projectScaffold } from "@/project/scaffold"
 import { ModelID, ProviderID } from "@/provider/schema"
 import { Reference } from "@/reference/reference"
 import { Instruction } from "@/session/instruction"
@@ -133,7 +134,7 @@ describe("workspace partner built-in file tools", () => {
         fs.writeFileSync(ignore, "node_modules\n.gitignore")
         const snapshots = yield* Effect.all([WorkspacePartner.create(root), WorkspacePartner.create(root)], { concurrency: 2 })
         for (const snapshot of snapshots) expect(snapshot.file).toBe(WorkspacePartner.brief)
-        expect(fs.readFileSync(path.join(root, WorkspacePartner.brief), "utf8")).toBe("# RedSpace\n\n## 技术交接\n")
+        expect(fs.readFileSync(path.join(root, WorkspacePartner.brief), "utf8")).toBe(projectScaffold["RedSpace.md"])
         expect(yield* git(root, ["status", "--porcelain"])).toBe("")
         const local = fs.readFileSync(path.join(root, ".git/info/exclude"), "utf8")
         expect(local.split(/\r?\n/).filter((line) => line.startsWith("/.redcode/"))).toHaveLength(3)

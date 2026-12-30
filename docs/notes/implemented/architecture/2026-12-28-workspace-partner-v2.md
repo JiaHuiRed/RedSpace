@@ -64,18 +64,22 @@ V1 为工作区复制人设、区分共享稿和个人副本。12 月 28 日的[
 
 Git 以工作树根目录为准，普通目录取实际打开的目录。历史键来自真实绝对路径的 SHA-256。同一目录换分支仍共享，独立 worktree 各自起步。移动目录后要保留原路径对应的归档。仓库顶层的 [RedSpace.md](../../../../RedSpace.md) 是公开项目导读。
 
-[创建会话](../../../../packages/redspace/src/session/session.ts)时才调用 [WorkspacePartner](../../../../packages/redspace/src/session/workspace-partner.ts)。第一个 Code 主会话在可用的本地目录创建缺少的文件。`--partner` 可提前初始化并报告路径问题。新建文件只有两行标题。
+[创建会话](../../../../packages/redspace/src/session/session.ts)时才调用 [WorkspacePartner](../../../../packages/redspace/src/session/workspace-partner.ts)。第一个 Code 主会话在可用的本地目录创建缺少的文件。`--partner` 可提前初始化并报告路径问题。[新笔记](../../../../packages/redspace/src/project/scaffold.ts)只写入以下标题，不改已有笔记。
 
 ```markdown
 # RedSpace
+
+## 我是谁
 
 ## 技术交接
 ```
 
-开头留给每次见面都用得上的内容，如自己的说话方式、用户怎么叫我、希望我承担什么、已经养成的习惯。用户或者模型都可以改开头、整合段落、删去过时结论。这里没有预填称呼、关系、口吻和性格量表。把用户表达的期待与亲历所得分开写。
+「我是谁」留给每次见面都用得上的内容，如自己的说话方式、用户怎么叫我、希望我承担什么、已经养成的习惯。新旧模板的开头只有标题时都不进入固定前缀，即使已经写了技术交接。旧笔记不需要补标题。用户或者模型都可以改开头、整合段落、删去过时结论。把用户表达的期待与亲历所得分开写。
 
 ```markdown
 # RedSpace
+
+## 我是谁
 
 他叫我小满。希望我做决定前讲清影响范围。我习惯先和他看一行真实样本，
 再一起定格式。想起从前，翻[手记](docs/diary/)。

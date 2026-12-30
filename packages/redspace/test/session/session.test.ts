@@ -118,7 +118,7 @@ describe("workspace identity", () => {
       const root = (yield* TestInstance).directory
       const parent = yield* sessions.create({ soul: "old-client-default" })
       const file = path.join(root, ".redcode", "RedSpace.md")
-      expect(yield* Effect.promise(() => Bun.file(file).text())).toBe("# RedSpace\n\n## 技术交接\n")
+      expect(yield* Effect.promise(() => Bun.file(file).text())).toBe("# RedSpace\n\n## 我是谁\n\n## 技术交接\n")
       const child = yield* sessions.create({ parentID: parent.id })
       const fork = yield* sessions.fork({ sessionID: parent.id })
       for (const row of [parent, child, fork]) {
