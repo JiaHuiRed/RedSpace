@@ -1,6 +1,6 @@
 import { openReminders } from "./reminder-receipt"
 import { dailyHandoff } from "./daily-handoff"
-import { createSideDock, SideBadge, SideDock, SideDockPanel } from "./side-dock"
+import { createSideDock, SideInbox, SideDock, SideDockPanel } from "./side-dock"
 import { ReaderActions, createReaderActions } from "./reader-actions"
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import { responseStatus } from "./session-error"
@@ -1302,20 +1302,21 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           />}</Show>
           <div class="gui-v2-header-end">
             <Show when={hasDock()}>
-              <button class="gui-v2-button daily-toggle" data-action="daily-toggle" type="button"
-                aria-label={guiV2Locale === "zh" ? "侧聊" : "Side chat"} aria-pressed={dock.state.open} aria-controls="daily-dock"
-                onClick={() => dock.state.open ? dock.close() : dock.resume()}>
-                <span onClick={(event) => {
-                  event.stopPropagation()
-                  dock.show("daily")
-                }}>
-                <Show when={dailyOwner()} keyed fallback={<Icon name="speech-bubble" size="small" />}>
-                  {(person) => <CompanionAvatar client={client()} companionID={person.id} soulID={person.detail} name={person.title} />}
+              <div class="daily-toggle" data-open={dock.state.open}>
+                <Show when={dailyOwner()} keyed>
+                  {(person) => <button type="button" data-action="dock-daily-avatar" aria-label={person.title}
+                    onClick={() => dock.show("daily")}>
+                    <CompanionAvatar client={client()} companionID={person.id} soulID={person.detail} name={person.title} />
+                  </button>}
                 </Show>
-                </span>
-                <span>{guiV2Locale === "zh" ? "侧聊" : "Side chat"}</span>
-                <SideBadge store={dock.store()} />
-              </button>
+                <button data-action="daily-toggle" type="button"
+                  aria-label={guiV2Locale === "zh" ? "侧聊" : "Side chat"} aria-pressed={dock.state.open} aria-controls="daily-dock"
+                  onClick={() => dock.state.open ? dock.close() : dock.resume()}>
+                  <Icon name="speech-bubble" size="small" />
+                  <span>{guiV2Locale === "zh" ? "侧聊" : "Side chat"}</span>
+                </button>
+                <SideInbox dock={dock} />
+              </div>
             </Show>
             <Show when={import.meta.env.DEV}>
               <Suspense fallback={null}>

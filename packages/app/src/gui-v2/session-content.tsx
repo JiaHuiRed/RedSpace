@@ -1208,16 +1208,16 @@ function ReplyActions(props: {
           </button>
         )}
       </Show>
+      <Show when={props.onSideQuote}>
+        <button type="button" class="session-reader-row-action" data-action="quote-side"
+          onClick={() => props.onSideQuote?.(reply(true))}>{props.crossQuote ? t("compose.temporaryQuote") : t("compose.sideQuote")}</button>
+      </Show>
       <button type="button" class="session-reader-row-action" aria-label={t("compose.more")} aria-expanded={more()}
         data-action="reply-more" onClick={() => setMore(!more())}>⋯</button>
       <Show when={more()}>
         <button type="button" class="session-reader-row-action" data-action="copy-markdown" onClick={() => void copy(true)}>
           {t("compose.raw")}
         </button>
-        <Show when={props.onSideQuote}>
-          <button type="button" class="session-reader-row-action" data-action="quote-side"
-            onClick={() => props.onSideQuote?.(reply(true))}>{props.crossQuote ? t("compose.temporaryQuote") : t("compose.sideQuote")}</button>
-        </Show>
       </Show>
     </footer>
   )

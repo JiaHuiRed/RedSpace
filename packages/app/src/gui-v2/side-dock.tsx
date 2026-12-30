@@ -176,7 +176,36 @@ export function createSideDock(
 
 export const SideDock = createContext<ReturnType<typeof createSideDock>>()
 
-export function SideBadge(props: { store?: SideChat }) {
+export function SideInbox(props: { dock: ReturnType<typeof createSideDock> }) {
+  const store = props.dock.store
+  const unread = () => !!store()?.unread()
+  const targets = createMemo(() => store()?.threads().filter((item) => !item.archived &&
+    (unread() ? item.unread : item.messages.at(-1)?.status === "running")) ?? [])
+  const label = () => t(unread() ? "unread" : "running")
+  let dialog!: HTMLDialogElement
+  function visit(id: string) {
+    if (!targets().some((item) => item.id === id)) return
+    dialog.close()
+    store()?.select(id)
+    props.dock.show("temporary")
+  }
+  return <Show when={targets().length}>
+    <button type="button" data-action="dock-inbox" aria-label={label() + " " + targets().length}
+      onClick={() => targets().length === 1 ? visit(targets()[0].id) : dialog.showModal()}>
+      <SideBadge store={store()} />
+    </button>
+    <dialog class="gui-v2-side-inbox" ref={dialog} aria-label={label()}>
+      <header>{label()} · {targets().length}
+        <button type="button" class="gui-v2-button" onClick={() => dialog.close()}>{zh ? "关闭" : "Close"}</button>
+      </header>
+      <For each={targets()}>{(thread) => <button type="button" class="gui-v2-button" onClick={() => visit(thread.id)}>
+        {thread.title || (zh ? "临时讨论" : "Temporary chat")}
+      </button>}</For>
+    </dialog>
+  </Show>
+}
+
+function SideBadge(props: { store?: SideChat }) {
   const count = () => props.store?.unread() || props.store?.running()
   return (
     <Show when={count()}>
