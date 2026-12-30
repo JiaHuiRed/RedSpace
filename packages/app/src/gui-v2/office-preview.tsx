@@ -14,6 +14,7 @@ import {
   type OfficeDesk,
   type OfficeState,
 } from "./office-data"
+import { newPlay, OfficeLounge, type Play } from "./office-lounge"
 import { OfficeWorker } from "./office-worker"
 import { codeSoulRoster } from "./code-soul-roster"
 import type { WorkspaceEventSource } from "./session-event-source"
@@ -48,6 +49,7 @@ type OfficeData = {
 }
 type Entry = { row: Session; owner: Scope; state: OfficeState; desk: string | null; active: boolean; running: boolean }
 type Props = {
+  companionName?: string
   client?: OpencodeClient
   eventSource?: WorkspaceEventSource
   currentProject?: ProjectScope
@@ -127,8 +129,41 @@ function scopeReady(slice?: Slice) {
   return true
 }
 
+// Keep a book while the dialog is closed, never across clients or in chat/draft storage.
+const plays = new WeakMap<OpencodeClient, Play>()
+
 export default function OfficePreview(props: Props) {
+  const [work, setWork] = createSignal(false)
+  const current = createMemo(() => {
+    const client = props.client
+    const play = (client && plays.get(client)) ?? newPlay()
+    if (client) plays.set(client, play)
+    return { client, play }
+  })
+  return (
+    <Show when={!work()} fallback={<Workroom {...props} onBack={() => setWork(false)} />}>
+      <Show when={current()} keyed>
+        {({ client, play }) => (
+          <OfficeLounge
+            name={props.companionName || "秋秋"}
+            play={play}
+            onClose={props.onClose}
+            onDesks={() => setWork(true)}
+            generate={client && (async (prompt, signal) => {
+              const result = await client.experimental.generate({ generatePayload: { prompt } }, { signal })
+              return result.data?.text
+            })}
+          />
+        )}
+      </Show>
+    </Show>
+  )
+}
+
+function Workroom(props: Props & { onBack: () => void }) {
   let dialog!: HTMLDialogElement
+  const grouping = windowPreference("office-group")
+  const [byWorkspace, setByWorkspace] = createSignal(grouping.get() !== "desk")
   const [camera, setCamera] = createSignal<"room" | "fridge">("room")
   const [selected, select] = createSignal<string | null>()
   const [refresh, setRefresh] = createSignal<() => void>()
@@ -198,7 +233,7 @@ export default function OfficePreview(props: Props) {
           readSessionActivity(sdk, connection ?? controller.signal, !!connection)
             .then((data) => data && data !== "legacy" ? activityByDirectory(data) : data)
             .catch(() => undefined),
-          sdk.soul.list(options).then(({ data: souls }) => {
+          untrack(byWorkspace) ? false : sdk.soul.list(options).then(({ data: souls }) => {
             if (!owns() || !Array.isArray(souls)) return false
             const desks = officeDesks(codeSoulRoster(souls))
             setData((old) => ({ ...old, desks }))
@@ -434,12 +469,11 @@ export default function OfficePreview(props: Props) {
     })
   })
 
-  const grouping = windowPreference("office-group")
-  const [byWorkspace, setByWorkspace] = createSignal(grouping.get() === "workspace")
   function toggleGrouping() {
     const next = !byWorkspace()
     setByWorkspace(next)
     grouping.set(next ? "workspace" : "desk")
+    refresh()?.()
   }
   const roster = () => byWorkspace() ? [] : data().desks
   const codeIDs = createMemo(() => new Set(roster().map((desk) => desk.id)))
@@ -499,7 +533,8 @@ export default function OfficePreview(props: Props) {
   })
   const codeReady = createMemo(() => {
     const { rosterOK, catalogOK, scopes, slices } = data()
-    return !loading() && rosterOK && catalogOK && scopes.every((scope) => scope.chat || scopeReady(slices.get(scopeKey(scope))))
+    return !loading() && (byWorkspace() || rosterOK) && catalogOK &&
+      scopes.every((scope) => scope.chat || scopeReady(slices.get(scopeKey(scope))))
   })
   const ready = createMemo(() => {
     const { companionsOK, scopes, slices } = data()
@@ -592,6 +627,9 @@ export default function OfficePreview(props: Props) {
           <small>REDSPACE / 02</small>
           <h2 id="office-title">办公室</h2>
         </div>
+        <button type="button" class="office-control" style={{ "margin-inline-start": "auto" }} onClick={props.onBack}>
+          返回休息室
+        </button>
         <button type="button" class="office-control" aria-label="关闭办公室" autofocus onClick={props.onClose}>
           ×
         </button>
@@ -688,11 +726,9 @@ export default function OfficePreview(props: Props) {
       </div>
       <div class="office-sessions">
         <div class="office-session-controls">
-          <Show when={data().desks.length}>
-            <button type="button" class="office-control" aria-pressed={byWorkspace()} onClick={toggleGrouping}>
-              按工作区
-            </button>
-          </Show>
+          <button type="button" class="office-control" onClick={toggleGrouping}>
+            {byWorkspace() ? "旧版工位" : "按工作区"}
+          </button>
           <Show when={selectedDesk()?.workspace} keyed>
             {(workspace) => (
               <a class="office-control" href={workspaceHref("code", workspace.projectID)} onClick={props.onClose}>

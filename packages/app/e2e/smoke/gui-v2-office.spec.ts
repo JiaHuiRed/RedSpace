@@ -25,6 +25,7 @@ function silentWav() {
 
 test("Office shows the roster before the snapshot and reopens without waking inactive projects", async ({ page }) => {
   await page.addInitScript(() => {
+    sessionStorage.setItem("RedSpace.gui-v2.window.office-group", "desk")
     const original = window.fetch.bind(window)
     window.fetch = (request, init) => {
       const url = new URL(request instanceof Request ? request.url : request, location.href)
@@ -78,6 +79,7 @@ test("Office shows the roster before the snapshot and reopens without waking ina
   const sync = office.locator(".office-toolbar [role=status]")
   const desk = office.locator('[data-soul-id="one"]')
   await trigger.click()
+  await page.getByRole("button", { name: "工位总览" }).click()
   await expect(office.locator(".office-desk")).toHaveCount(3)
   await expect(desk).toHaveAttribute("data-state", "unknown")
   await expect(sync).toContainText("同步中")
@@ -90,6 +92,7 @@ test("Office shows the roster before the snapshot and reopens without waking ina
 
   pending = gate()
   await trigger.click()
+  await page.getByRole("button", { name: "工位总览" }).click()
   await expect.poll(() => reads).toBe(3)
   await desk.click()
   await expect(office.getByText(first.title)).toBeVisible()
@@ -118,6 +121,7 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   await page.emulateMedia({ reducedMotion: "reduce" })
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.addInitScript(() => {
+    sessionStorage.setItem("RedSpace.gui-v2.window.office-group", "desk")
     const original = window.fetch.bind(window)
     let emit: ReadableStreamDefaultController<Uint8Array> | undefined
     const test = window as Window & {
@@ -270,6 +274,7 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   const beforeOffice = activityReads
   const trigger = page.locator("[data-action=office]")
   await trigger.click()
+  await page.getByRole("button", { name: "工位总览" }).click()
   const office = page.getByRole("dialog", { name: "办公室" })
   await expect(office).toBeVisible()
   await expect(office.getByRole("button", { name: "关闭办公室" })).toBeFocused()
@@ -413,6 +418,7 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   await expect(office).toHaveCount(0)
   await expect(trigger).toBeFocused()
   await trigger.click()
+  await page.getByRole("button", { name: "工位总览" }).click()
   await office.getByRole("button", { name: /其他会话/ }).click()
   await expect(office.getByRole("link", { name: /小厨房排班/ })).toBeVisible()
   await expect(office.getByRole("link", { name: /旧身份会话/ })).toHaveCount(0)
@@ -426,4 +432,135 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   await office.getByRole("link", { name: /测试精灵跟随/ }).click()
   await expect(office).toHaveCount(0)
   await expect(page).toHaveURL(new RegExp(`#code/${otherProject.id}/ses_cross$`))
+})
+
+test("Office games run locally and a new story only sends its own pages to the text endpoint", async ({ page }, info) => {
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  const prompts: string[] = []
+  await page.route((url) => url.pathname === "/experimental/generate", async (r) => {
+    const body = r.request().postDataJSON()
+    expect(Object.keys(body)).toEqual(["prompt"])
+    prompts.push(body.prompt)
+    await r.fulfill({ json: { text: "江面起雾了。\n> 等船\n> 回去\n@ 纸船留在岸上" } })
+  })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sessions[0]!.id}`)
+  await page.locator("article").first().waitFor()
+  const writes: string[] = []
+  let rosters = 0
+  await page.route((url) => url.pathname === "/soul", async (route) => {
+    rosters++
+    await route.fulfill({ json: [{ id: "legacy", name: "旧角色", displayName: "旧角色", commitPrefix: "" }] })
+  })
+  page.on("request", (r) => {
+    if (r.method() === "POST" && /\/(session|memory|soul|companion)(\/|$)/.test(new URL(r.url()).pathname)) writes.push(r.url())
+  })
+  const trigger = page.locator("[data-action=office]")
+  const lounge = page.locator("dialog.studio")
+  const book = lounge.locator("[data-play=book]")
+  const back = lounge.getByRole("button", { name: "返回休息室" })
+  await trigger.click()
+  await expect(book).toBeVisible()
+  await captureVisual(lounge, info, "room.png")
+  await lounge.locator("[data-play=game]").click()
+  const board = lounge.getByRole("group", { name: "五子棋盘" })
+  await expect(board.getByLabel("H8 空位")).toBeFocused()
+  await page.keyboard.press("ArrowLeft")
+  await page.keyboard.press("Enter")
+  await expect(board.getByLabel("G8 黑子")).toBeVisible()
+  await expect(board.locator('[data-stone="2"]')).toHaveCount(1)
+  await captureVisual(lounge, info, "game.png")
+  await lounge.getByText("悔棋", { exact: true }).click()
+  await expect(board.locator('[data-stone="0"]')).toHaveCount(225)
+  await back.click()
+  await book.click()
+  await lounge.getByText("把整段发过去").click()
+  await lounge.locator(".studio-choice").first().click()
+  await expect(lounge.locator("article")).toContainText("破案了")
+  await captureVisual(lounge, info, "story.png")
+  expect(prompts).toEqual([])
+  await lounge.getByText("自由开篇").click()
+  const draft = lounge.getByLabel("故事内容")
+  await draft.fill("只在这本书里出现的码头")
+  await lounge.getByText("开篇", { exact: true }).click()
+  await lounge.getByText("等船").click()
+  await expect(lounge.getByText("第 2 页")).toBeVisible()
+  await lounge.getByText("上一页", { exact: true }).click()
+  await expect(lounge.getByText("第 1 页")).toBeVisible()
+  await expect(draft).toHaveCount(0)
+  await lounge.getByText("下一页", { exact: true }).click()
+  expect(prompts).toHaveLength(2)
+  expect(prompts[1]).toContain("纸船留在岸上")
+  expect(prompts[1]).not.toContain(fixture.directory)
+  expect(prompts[1]).not.toContain("江遥")
+  await page.keyboard.press("Escape")
+  await expect(trigger).toBeFocused()
+  await trigger.click()
+  await book.click()
+  await expect(lounge.getByText("第 2 页")).toBeVisible()
+  await lounge.getByText("清空故事").click()
+  await lounge.getByText("确认清空").click()
+  await draft.fill("翻开另一本书")
+  await lounge.getByText("开篇", { exact: true }).click()
+  await expect(lounge.getByText("等船")).toBeVisible()
+  expect(prompts[2]).not.toContain("码头")
+  expect(prompts[2]).not.toContain("纸船")
+  expect(writes).toEqual([])
+  const persisted = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
+  expect(persisted).not.toContain("只在这本书里出现的码头")
+  await back.click()
+  await lounge.getByRole("button", { name: "工位总览" }).click()
+  await expect(page.locator(".office-desk[data-workspace-id]").first()).toBeVisible()
+  await expect(page.locator(".office-desk[data-soul-id]")).toHaveCount(0)
+  expect(rosters).toBe(0)
+  await page.getByRole("button", { name: "旧版工位" }).click()
+  await expect(page.locator('.office-desk[data-soul-id="legacy"]')).toBeVisible()
+  expect(rosters).toBe(1)
+  await page.getByRole("button", { name: "返回休息室" }).click()
+  await expect(book).toBeVisible()
+})
+
+test("Closing the book stops a pending page without losing a local draft or delivering it to chat", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 780 })
+  await page.emulateMedia({ colorScheme: "light" })
+  await page.addInitScript(() => {
+    localStorage.setItem("redcode-theme-id", "yuqi")
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1" fill="lavender"/></svg>'
+    localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({
+      chatBackground: "data:image/svg+xml," + encodeURIComponent(svg),
+    }))
+  })
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  let release!: () => void
+  const delayed = new Promise<void>((resolve) => { release = resolve })
+  await page.route((url) => url.pathname === "/experimental/generate", async (r) => {
+    await delayed
+    await r.fulfill({ json: { text: "Cancelled page" } })
+  })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sessions[0]!.id}`)
+  await page.locator("article").first().waitFor()
+  const trigger = page.locator("[data-action=office]")
+  const lounge = page.locator("dialog.studio")
+  const book = lounge.locator("[data-play=book]")
+  await trigger.click()
+  await expect(book).toBeVisible()
+  await captureVisual(page, info, "room-narrow.png")
+  await book.click()
+  await lounge.getByText("自由开篇").click()
+  const draft = lounge.getByLabel("故事内容")
+  await draft.fill("不要写入主会话")
+  await captureVisual(page, info, "story-narrow.png")
+  expect(await lounge.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+  const route = (url: URL) => url.pathname === "/experimental/generate"
+  const started = page.waitForRequest((request) => route(new URL(request.url())))
+  const aborted = page.waitForEvent("requestfailed", (request) => route(new URL(request.url())))
+  await lounge.getByText("开篇", { exact: true }).click()
+  await started
+  await lounge.getByLabel("关闭办公室").click()
+  await aborted
+  release()
+  await trigger.click()
+  await book.click()
+  await expect(draft).toHaveValue("不要写入主会话")
+  await expect(lounge.locator("article")).not.toContainText("Cancelled page")
+  await expect(page.locator('main textarea[data-slot="draft"]').first()).not.toHaveValue("不要写入主会话")
 })

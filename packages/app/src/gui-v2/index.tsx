@@ -1370,6 +1370,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         <Show when={officeOpen()}>
           <Suspense fallback={<span role="status">办公室加载中…</span>}>
             <OfficePreview
+              companionName={dailyOwner()?.title}
               client={client()}
               eventSource={eventSource()}
               currentProject={mode() === "code" && islandScope()
