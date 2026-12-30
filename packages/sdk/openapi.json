@@ -9808,6 +9808,9 @@
                   "modelID": {
                     "type": "string"
                   },
+                  "variant": {
+                    "type": "string"
+                  },
                   "auto": {
                     "type": "boolean"
                   },
@@ -18627,6 +18630,26 @@
                 "type": "string",
                 "enum": ["retry"]
               },
+              "compaction": {
+                "type": "object",
+                "properties": {
+                  "modelID": {
+                    "type": "string"
+                  },
+                  "attempt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "timeoutMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": ["modelID", "attempt"],
+                "additionalProperties": false
+              },
               "attempt": {
                 "type": "integer",
                 "minimum": 0,
@@ -18683,7 +18706,27 @@
               },
               "phase": {
                 "type": "string",
-                "enum": ["preparing", "uploading", "awaiting"]
+                "enum": ["preparing", "uploading", "awaiting", "generating", "validating"]
+              },
+              "compaction": {
+                "type": "object",
+                "properties": {
+                  "modelID": {
+                    "type": "string"
+                  },
+                  "attempt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "timeoutMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": ["modelID", "attempt"],
+                "additionalProperties": false
               },
               "since": {
                 "type": "integer",

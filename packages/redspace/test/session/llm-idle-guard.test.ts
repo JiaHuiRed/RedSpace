@@ -11,6 +11,8 @@ import { describe, expect, test } from "bun:test"
 import { Effect, Duration, Logger, Stream } from "effect"
 import {
   AttemptClock,
+  COMPACTION_RESULT_TIMEOUT_MS,
+  FIRST_EVENT_TIMEOUT,
   FirstEventTimeoutError,
   StreamIdleTimeoutError,
   ToolInputGuardError,
@@ -26,6 +28,32 @@ const collect = <S, E>(s: Stream.Stream<S, E>, ctrl: AbortController) =>
 type Ev = { type: string; id: string; output?: string }
 
 describe("LLM 流看门狗", () => {
+  test.each([
+    { compaction: false, phase: "first", elapsed: 100_000, timeout: 90_000 },
+    { compaction: true, phase: "headers", elapsed: 100_000, timeout: 90_000 },
+    { compaction: true, phase: "first", elapsed: 100_000, timeout: undefined },
+    { compaction: true, phase: "first", elapsed: 301_000, timeout: 300_000 },
+  ])("post-header silence: %o", async ({ compaction, phase, elapsed, timeout }) => {
+    expect(COMPACTION_RESULT_TIMEOUT_MS).toBe(300_000)
+    const clock = new AttemptClock()
+    const hooks = clock.hooks()
+    hooks.started!("summary", Date.now() - elapsed - 500)
+    if (phase === "first") hooks.responded!("summary", Date.now() - elapsed, 200)
+    const ctrl = new AbortController()
+    // Codex emits step-start but no text before its checkpoint is accepted.
+    const src = Stream.concat(
+      Stream.make({ type: "step-start" }),
+      Stream.fromEffect(Effect.as(Effect.sleep(100), { type: "finish" })),
+    )
+    const out = await Stream.runCollect(
+      guardFirstEvent(src, ctrl, { ...OPTS, first: FIRST_EVENT_TIMEOUT }, { clock, compaction }),
+    ).pipe(Effect.scoped, Effect.result, Effect.runPromise)
+    expect(ctrl.signal.aborted).toBe(timeout !== undefined)
+    if (timeout === undefined) return expect(out._tag).toBe("Success")
+    expect(out._tag).toBe("Failure")
+    if (out._tag === "Failure") expect(out.failure).toMatchObject({ phase, ms: timeout })
+  })
+
   test("a retry owns its header timer and stale responses cannot move the UI", async () => {
     const phases: string[] = []
     const clock = new AttemptClock((phase) => phases.push(phase))

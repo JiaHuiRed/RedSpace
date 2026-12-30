@@ -200,6 +200,7 @@ export const InitPayload = Schema.Struct({
 export const SummarizePayload = Schema.Struct({
   providerID: ProviderID,
   modelID: ModelID,
+  variant: Schema.optional(Schema.String),
   auto: Schema.optional(Schema.Boolean),
   background: Schema.optional(
     described(Schema.Boolean, "Return after accepting the job. Observe session state and events for completion."),

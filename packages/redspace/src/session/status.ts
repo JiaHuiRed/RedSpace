@@ -6,12 +6,21 @@ import { SessionID } from "./schema"
 import { NonNegativeInt } from "@redcode-ai/core/schema"
 import { Clock, Effect, Layer, Context, Schema, ScopedCache } from "effect"
 
+// An accepted manual job can be queued behind an ordinary turn. Only the
+// processor running the summary knows which request and retry are on screen.
+const Compaction = Schema.Struct({
+  modelID: Schema.String,
+  attempt: NonNegativeInt,
+  timeoutMs: Schema.optional(NonNegativeInt),
+})
+
 export const Info = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("idle"),
   }),
   Schema.Struct({
     type: Schema.Literal("retry"),
+    compaction: Schema.optional(Compaction),
     attempt: NonNegativeInt,
     message: Schema.String,
     action: Schema.optional(
@@ -33,7 +42,8 @@ export const Info = Schema.Union([
     // 261129 Red 请求阶段：一个 60s 的「等待响应」里，本地准备、上传请求体、等上游首
     // token 是三件完全不同的事，界面此前只能显示一个转圈。phase 只描述当前在哪一段，
     // 不参与计费、不进入模型输入；由 processor 在 step 开始与出站中间件上更新。
-    phase: Schema.optional(Schema.Literals(["preparing", "uploading", "awaiting"])),
+    phase: Schema.optional(Schema.Literals(["preparing", "uploading", "awaiting", "generating", "validating"])),
+    compaction: Schema.optional(Compaction),
     since: Schema.optional(NonNegativeInt),
   }),
 ]).annotate({ identifier: "SessionStatus" })

@@ -862,6 +862,57 @@ describe("HttpApi SDK", () => {
     ),
   )
 
+  httpapi(
+    "background compaction uses the model and variant selected after the last turn",
+    Effect.gen(function* () {
+      const llm = yield* TestLLMServer
+      const provider = testProviderConfig(llm.url).provider.test
+      const models = {
+        ...provider.models,
+        "summary-model": {
+          ...provider.models["test-model"],
+          id: "summary-model",
+          name: "Summary Model",
+          reasoning: true,
+          variants: { high: { reasoningEffort: "high" } },
+        },
+      }
+      const config = { provider: { test: { ...provider, models } } }
+      return yield* withProject("default", { config }, ({ sdk }) =>
+        Effect.gen(function* () {
+          const options = { throwOnError: true } as const
+          const { data: session } = yield* call(() => sdk.session.create({ title: "Switch before compaction" }, options))
+          const sessionID = session.id
+          const model = { providerID: "test", modelID: "test-model" }
+          yield* llm.text("Initial reply.")
+          const turn = yield* call(() =>
+            sdk.session.prompt({ sessionID, agent: "build", model, parts: [{ type: "text", text: "Start." }] }, options),
+          )
+          expect(turn.data.info).toMatchObject(model)
+          expect(turn.data.info.error).toBeUndefined()
+
+          const selected = { providerID: "test", modelID: "summary-model", variant: "high" }
+          yield* llm.text("## Goal\nPreserve the initial reply.")
+          yield* call(() => sdk.session.summarize({ sessionID, ...selected, background: true }, options))
+          yield* llm.wait(2).pipe(Effect.timeout("10 seconds"))
+          yield* call(() => sdk.session.get({ sessionID }, options)).pipe(
+            Effect.repeat({ while: (value) => !!value.data.time.compacting, schedule: Schedule.spaced(25) }),
+            Effect.timeout("10 seconds"),
+          )
+          const requests = yield* llm.inputs
+          expect(requests.map((input) => input.model)).toEqual([model.modelID, selected.modelID])
+          expect(requests[1]).toMatchObject({ reasoning_effort: selected.variant })
+          const { data: messages } = yield* call(() => sdk.session.messages({ sessionID }, options))
+          const parent = messages.find(({ parts }) => parts.some((part) => part.type === "compaction"))
+          const summary = messages.find(({ info }) => info.role === "assistant" && info.summary)
+          expect(parent?.info).toMatchObject({ role: "user", parentID: turn.data.info.id, model: selected })
+          expect(summary?.info).toMatchObject({ parentID: parent?.info.id, ...selected })
+          expect(parent?.parts.find((part) => part.type === "compaction")?.tokens_after).toBeDefined()
+        }),
+      )
+    }).pipe(Effect.provide(TestLLMServer.layer)),
+  )
+
   for (const outcome of ["success", "failure", "cancel"] as const) {
     httpapi(
       `background compaction survives disconnect and reports ${outcome}`,

@@ -37,6 +37,7 @@ import {
 } from "./reader-insights"
 import { readerText, type ReaderInsightsKey } from "./reader-insights.strings"
 import type { SessionFeed, SessionFeedRow } from "./session-feed"
+import type { ModelSelection } from "./session-model"
 import { createSessionQuota, quotaRows, type SessionQuota } from "./session-quota"
 import { errorDetail } from "./session-error"
 import { SessionSearch, type SessionSearchProps, type SessionSearchLocate } from "./session-search"
@@ -76,6 +77,7 @@ export type ReaderContextUsageProps = {
   rows?: readonly SessionFeedRow[]
   feed?: Pick<SessionFeed, "rows"> & Partial<Pick<SessionFeed, "newer">>
   session?: Session
+  selection?: { model?: ModelSelection; variant?: string }
   /** reader 的当前运行态；只影响提示，不把累计账本混进本轮窗口。 */
   busy?: boolean
 }
@@ -292,7 +294,17 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
     placement: "top",
   })
   const compacting = () => submitting() || !!props.session?.time.compacting
-  const canCompact = () => !!context().message && !compacting()
+  // The meter describes the last measured turn. A manual request follows the
+  // composer, including an effort change that has not been sent in a prompt.
+  const target = createMemo(() => {
+    const last = context().message
+    if (!last) return
+    const selection = props.selection
+    const { providerID, modelID } = selection?.model ?? last
+    const variant = selection?.model ? selection.variant : last.variant
+    return { providerID, modelID, ...(variant ? { variant } : {}) }
+  })
+  const canCompact = () => !!target() && !compacting()
 
   dialogDismiss(
     () => (open() ? root : undefined),
@@ -309,8 +321,8 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
   }
 
   async function compact() {
-    const message = context().message
-    if (!message || submitting()) return
+    const model = target()
+    if (!model || compacting()) return
     setSubmitting(true)
     setError(undefined)
     try {
@@ -318,8 +330,7 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
         {
           sessionID: props.sessionID,
           directory: props.directory,
-          providerID: message.providerID,
-          modelID: message.modelID,
+          ...model,
           background: true,
         },
         { throwOnError: true, signal: abort.signal },
@@ -385,9 +396,11 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
         >
           <div class="reader-context-head">
             <span class="reader-context-weather-title">{readerText("context.panelTitle")}</span>
-            <span class="reader-context-model">
-              {context().modelLabel ?? context().message?.modelID ?? readerText("none")}
-            </span>
+            <Show when={!confirm()}>
+              <span class="reader-context-model">
+                {context().modelLabel ?? context().message?.modelID ?? readerText("none")}
+              </span>
+            </Show>
             <button
               type="button"
               class="reader-context-close"
@@ -462,7 +475,7 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
               }}</For>
             </dl>
             <p class="reader-context-note">{readerText("context.note")}</p>
-            <Show when={props.busy}>
+            <Show when={props.busy && !compacting()}>
               <p class="reader-context-note" data-slot="context-busy">
                 {readerText("turn.running")}
               </p>
@@ -490,10 +503,18 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
                 {compacting() ? readerText("context.compacting") : readerText("context.compact")}
               </button>
             </Show>
-            <p class="reader-context-hint">{readerText("context.confirmHint")}</p>
+            <Show when={!compacting()}><p class="reader-context-hint">{readerText("context.confirmHint")}</p></Show>
           </Show>
           <Show when={confirm()}>
-            <p class="reader-context-confirm">{readerText("context.compactBody")}</p>
+            <Show when={target()}>
+              {(model) => (
+                <p class="reader-context-confirm">
+                  {readerText("context.compactBody", {
+                    model: modelWithEffort(`${model().providerID}/${model().modelID}`, model().variant),
+                  })}
+                </p>
+              )}
+            </Show>
             <div class="reader-context-actions">
               <button
                 type="button"
@@ -511,7 +532,7 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
                 disabled={submitting() || !canCompact()}
                 onClick={() => void compact()}
               >
-                {submitting() ? readerText("context.compacting") : readerText("context.confirm")}
+                {submitting() ? readerText("context.submitting") : readerText("context.confirm")}
               </button>
             </div>
           </Show>

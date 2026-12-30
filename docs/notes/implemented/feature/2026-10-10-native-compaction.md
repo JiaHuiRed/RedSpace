@@ -18,7 +18,7 @@
 
 - **持久化账本** `session/context-compaction.sql.ts`（表 `context_compaction_block`，data JSON 存 Block）+ `session/context-compaction.ts`（同步内核：`commit`/`list`/`project`/`render`/`deactivate`/`invalidate`/`clone`/`read`/`search`）。原始 message/part 记录零改动——投影是查询期视图，摘要永远"历史交接、非新授权"，`deactivate`/`context_restore` 可完整回退。
 - **模型生产者**：内建工具 `compress`/`context_read`/`context_search`/`context_restore`（`tool/context.ts`），沿用 DCP 的选段+保护语义（用户原文、受保护工具输出机械保留，`{{block:<id>}}` 嵌套拼接或 `condensedSummaries` 显式收束），回执走 `metadata.nativeCompression`，与既有 `request-evidence.ts` 的 DCP 回执同管道记账。
-- **引擎生产者**：`compaction.ts` 的 `processNative`——预采样选段（保护最新真实用户请求）、使用触发压缩的用户轮次模型与 variant 生成摘要、走同一个 `commit`；失败/取消不落投影。自动触发的重试豁免防循环（见后果）。
+- **引擎生产者**：`compaction.ts` 的 `processNative`——预采样选段（保护最新真实用户请求），按压缩父消息中的模型与 variant 生成摘要，走同一个 `commit`；失败/取消不落投影。自动触发的重试豁免防循环（见后果）。
 - **预算**：`config/native-compaction.ts`，`compaction.native.enabled` 默认 false——不打开时 legacy 路径逐字节不变。当前 `trigger 400k / target 120k / reminder 220k`，小窗口按配置比例夹取；`overflow.ts` 的 `ceiling`/`isOverflow` native 打开时改看 trigger，legacy threshold 退位不叠加。预警比例为 0.8/0.9，TUI/GUI 档位统一为 320k 黄、360k 橙、400k 红。
 - **缓存结算**：账本修订版（活跃块 ID 的 sha256）挂在 `msgPin.nativeRevision`，修订变化时结算一次 msgPin/modelMsgs——不是每轮重置。压缩后第一次请求缓存命中率下降是正常成本（用户确认），长任务趋势收益为正。
 - **互斥**：native 与 DCP 不能同管一个会话（`assertExclusive` 检查插件工具名冲突）；旧 DCP 状态用 `session/context-import.ts` 显式导入（严格校验当前持久化格式、活跃块、端点可证实，歧义/缺源/超预算全拒绝，幂等按内容指纹）。
@@ -88,6 +88,8 @@
 ### 决策
 
 legacy 与 native 压缩都从触发压缩的父 user 消息读取 provider/model。`SessionCompaction.create` 保留 user model variant，native 与 legacy 摘要记录同一 variant。`agent.compaction.model/variant` 不再参与模型选择，live 与 seed 配置移除固定 Step 5 覆盖。当前预算为 trigger 400000、target 120000、reminder 220000；TUI/GUI 预警线为 320k/360k/400k，native 比例 0.8/0.9。
+
+自动压缩沿用触发轮的选择。手动压缩在确认时取输入框选中的提供商、模型和思考档位，随 `session.summarize` 一起提交；后台排队不再重选。用量环仍报告上一步实测，只有选择框没有指定模型时才沿用那一步的模型。这样慢请求被停止后可以直接换模型压缩，不用先发一条消息刷新读数。
 
 ### 备选与否决理由
 
@@ -372,3 +374,10 @@ native 与 legacy 共用 `hasUnfinishedTurn()`：排除当前标记、旧压缩�
 2. 固定前缀净增 0 token。每段可读摘录最多 4096 个 UTF-16 代码单元，并受摘要上限约束。检查点受摘要 token 上限、512 KiB 和活跃预算限制，用供应商输出量保守预留，缺失时按摘要上限估算。
 3. 成功提交后账本版本变更一次。对两轮本地模拟 OAuth 请求逐项比较，触发前输入与上一步公共部分一致，第二轮只回放一个检查点。实测需另核对服务端缓存和额度。
 4. 密文只在出站 SDK 边界还原，不进入文本摘要、插件消息历史或检索结果。提交仍回验原文及旧块，改写或删除来源会停用依赖它的块。旧账本无需迁移。
+
+## 2026-12-30　摘要等待和压缩回执
+
+一次自动压缩连续六次收到 HTTP 200，响应头后 92～94 秒仍只有开始事件，均被首内容计时器中断。V2 在收齐检查点前不向通用处理器转发中间推理；没有可见分片不足以证明断流。日志里的 `engine=codex-v2` 依赖最终接收检查点，失败时不能反过来用 `engine=text` 判断实际请求协议。
+
+- 处理器按 `assistant.summary` 标识摘要，而不是按 agent 名或是否回放检查点。摘要和普通请求都给响应头 90 秒。收到响应头后，摘要单独等 300 秒，普通请求仍等 90 秒。摘要只有推理时也由流看门狗管静默，不再和普通回复的 `reasoningStall` 计时器竞争；开始出正文后仍按流间隔判断。重试从新请求重新计时。
+- `session.status` 只在摘要实际执行时携带压缩模型、尝试序号和当前等待上限。受理、等待、生成和校验都不是成功。提交后回填的 `tokens_after` 才能点亮成功标记（含 0）；失败和取消按同一父消息下的摘要错误显示，不拿会话当前忙闲覆盖旧结果。

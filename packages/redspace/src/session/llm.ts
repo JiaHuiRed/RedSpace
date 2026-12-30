@@ -64,6 +64,8 @@ export type StreamInput = {
   // 261126 Red Flight Recorder 的本地压缩标记（最近 native compaction committedAt）。
   // 只用于同桶前后比较，不进入 wire、不改变模型可见输入。
   lastCompactionAt?: number
+  /** Summary requests can reuse the main agent; neither agent.name nor checkpoint replay identifies them. */
+  compaction?: boolean
   codexTrigger?: CodexCompaction.Trigger
   codexReplay?: CodexCompaction.Replay
   voiceRoute?: string
@@ -683,7 +685,7 @@ const live: Layer.Layer<
             const clock = new AttemptClock(input.onRequestPhase)
             const result = yield* run({ ...input, abort: ctrl.signal, clock })
 
-            const guardLimits = { toolInput: result.toolInputGuard, clock }
+            const guardLimits = { toolInput: result.toolInputGuard, clock, compaction: input.compaction }
             if (result.type === "native")
               return conclude(guardFirstEvent(result.stream, ctrl, undefined, guardLimits), result.flight)
 
@@ -762,6 +764,9 @@ export const defaultLayer = Layer.suspend(() =>
 // 原门限把本可以成功的请求判死；90 秒仍远小于 reasoningStall 默认 300 秒。
 export const FIRST_EVENT_TIMEOUT_MS = 90_000
 export const FIRST_EVENT_TIMEOUT = Duration.millis(FIRST_EVENT_TIMEOUT_MS)
+// Codex V2 can withhold all content until the validated checkpoint. Only extend the
+// post-header wait for summaries, not uploads or ordinary turns replaying a checkpoint.
+export const COMPACTION_RESULT_TIMEOUT_MS = 300_000
 
 // 首事件之后，两个事件之间允许的最大静默。推理模型在思考段可能长时间不吐字，
 // 所以给得比首事件更宽；它要挡的是"永远不再来"，不是"来得慢"。
@@ -774,8 +779,8 @@ const WATCHDOG_TICK = Duration.seconds(5)
 
 export class FirstEventTimeoutError extends Error {
   readonly _tag = "FirstEventTimeoutError"
-  constructor(readonly phase: "headers" | "first" = "first", ms = FIRST_EVENT_TIMEOUT_MS) {
-    super(`LLM 请求 ${ms / 1000} 秒内未收到${phase === "headers" ? "响应头" : "首个响应事件"}，已中断`)
+  constructor(readonly phase: "headers" | "first" = "first", readonly ms = FIRST_EVENT_TIMEOUT_MS) {
+    super(`LLM 请求 ${ms / 1000} 秒内未收到${phase === "headers" ? "响应头" : "首个有效响应"}，已中断`)
     this.name = "FirstEventTimeoutError"
   }
 }
@@ -819,7 +824,7 @@ export function guardFirstEvent<S, E>(
     idle: IDLE_EVENT_TIMEOUT,
     tick: WATCHDOG_TICK,
   },
-  options: { clock?: AttemptClock; toolInput?: { idleMs: number; maxPendingCalls: number } } = {},
+  options: { clock?: AttemptClock; compaction?: boolean; toolInput?: { idleMs: number; maxPendingCalls: number } } = {},
 ): Stream.Stream<S, E | FirstEventTimeoutError | StreamIdleTimeoutError | ToolInputGuardError> {
   return Stream.unwrap(
     Effect.gen(function* () {
@@ -950,10 +955,13 @@ export function guardFirstEvent<S, E>(
             // promoteReasoning 收尾）永远轮不到，261020 的静默兜底成了死配置。让位后该
             // 场景由外层唯一裁决；本层保留 first 档与非思考 idle 档。
             const wait = options.clock?.waiting()
-            if (!wait && state.reasoningSeen && !state.produced) continue
+            const reasoningOnly = !wait && state.reasoningSeen && !state.produced
+            if (reasoningOnly && !options.compaction) continue
             const streaming = !wait && state.seen
             const idle = Date.now() - (wait?.since ?? state.last)
-            const limit = Duration.toMillis(streaming ? limits.idle : limits.first)
+            const limit = options.compaction && (wait?.phase === "first" || reasoningOnly)
+              ? COMPACTION_RESULT_TIMEOUT_MS
+              : Duration.toMillis(streaming ? limits.idle : limits.first)
             if (idle < limit) continue
             ctrl.abort()
             // 260916 Red 诊断埋点：把"这个看门狗实例自己活了多久"与"最后事件距今多久"分开记。

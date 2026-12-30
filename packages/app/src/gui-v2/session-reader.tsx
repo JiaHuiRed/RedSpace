@@ -3148,6 +3148,7 @@ export function SessionReader(props: SessionReaderProps) {
                             <SessionMessageContent
                               row={row}
                               rows={feed.rows}
+                              compactingSince={latestSession()?.time.compacting}
                               client={props.client}
                               directory={props.directory}
                               sessionID={liveSessionID!}
@@ -3312,6 +3313,8 @@ export function SessionReader(props: SessionReaderProps) {
           directory={props.directory}
           sessionID={liveSessionID!}
           feed={feed}
+          compactingSince={latestSession()?.time.compacting}
+          timingNow={timingNow}
           onRunningChange={setRunning}
           onSuggestionBlocked={setSuggestionBlocked}
           onAwaitingDecision={(value) => { awaitingDecision = value }}
@@ -3344,6 +3347,7 @@ export function SessionReader(props: SessionReaderProps) {
                   directory={props.directory}
                   sessionID={liveSessionID!}
                   session={latestSession()}
+                  selection={identity()}
                   feed={feed}
                   busy={running()}
                 />

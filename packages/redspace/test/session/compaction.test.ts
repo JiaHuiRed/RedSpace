@@ -2207,6 +2207,37 @@ describe("session.compaction.process", () => {
   )
 
   itCompaction.instance(
+    "tags summary requests and reports generation and validation separately from success",
+    () => {
+      const stub = llm()
+      let compaction: boolean | undefined
+      stub.push(reply("summary", (input) => { compaction = input.compaction }))
+      return Effect.gen(function* () {
+        const sessions = yield* SessionNs.Service
+        const bus = yield* Bus.Service
+        const session = yield* sessions.create({})
+        const msg = yield* createUserMessage(session.id, "hello")
+        const phases: string[] = []
+        const validated = yield* Deferred.make<void>()
+        const off = yield* bus.subscribeCallback(SessionStatus.Event.Status, ({ properties }) => {
+          const status = properties.status
+          if (properties.sessionID !== session.id || status.type !== "busy" || !status.compaction || !status.phase) return
+          phases.push(status.phase)
+          if (status.phase === "validating") Deferred.doneUnsafe(validated, Effect.void)
+        })
+        yield* Effect.addFinalizer(() => Effect.sync(off))
+        yield* SessionCompaction.use.process({
+          parentID: msg.id, messages: yield* sessions.messages({ sessionID: session.id }),
+          sessionID: session.id, auto: false,
+        })
+        expect(compaction).toBe(true)
+        yield* Deferred.await(validated).pipe(Effect.timeout("1 second"))
+        expect(phases).toEqual(["preparing", "generating", "validating"])
+      }).pipe(withCompaction({ llm: stub.layer }))
+    },
+  )
+
+  itCompaction.instance(
     "stops quickly when aborted during retry backoff",
     () => {
       const stub = llm()
@@ -2233,14 +2264,14 @@ describe("session.compaction.process", () => {
       return Effect.gen(function* () {
         const ssn = yield* SessionNs.Service
         const bus = yield* Bus.Service
-        const ready = yield* Deferred.make<void>()
+        const ready = yield* Deferred.make<SessionStatus.Info>()
         const session = yield* ssn.create({})
         const msg = yield* createUserMessage(session.id, "hello")
         const msgs = yield* ssn.messages({ sessionID: session.id })
         const off = yield* bus.subscribeCallback(SessionStatus.Event.Status, (evt) => {
           if (evt.properties.sessionID !== session.id) return
           if (evt.properties.status.type !== "retry") return
-          Deferred.doneUnsafe(ready, Effect.void)
+          Deferred.doneUnsafe(ready, Effect.succeed(evt.properties.status))
         })
         yield* Effect.addFinalizer(() => Effect.sync(off))
 
@@ -2253,7 +2284,8 @@ describe("session.compaction.process", () => {
           })
           .pipe(Effect.forkChild)
 
-        yield* Deferred.await(ready).pipe(Effect.timeout("1 second"))
+        const retry = yield* Deferred.await(ready).pipe(Effect.timeout("1 second"))
+        expect(retry).toMatchObject({ type: "retry", compaction: { modelID: msg.model.modelID, attempt: 1 } })
         const start = Date.now()
         yield* Fiber.interrupt(fiber)
         const exit = yield* Fiber.await(fiber).pipe(Effect.timeout("1 second"))

@@ -1,7 +1,7 @@
 import type { BabyObserver } from "./token-baby"
 import { cacheBuckets } from "@redcode-ai/core/util/cache-rate"
 import { Image } from "@/image/image"
-import { Cause, Deferred, Effect, Exit, Layer, Context, Scope, Schema } from "effect"
+import { Cause, Deferred, Duration, Effect, Exit, Layer, Context, Scope, Schema } from "effect"
 import * as Stream from "effect/Stream"
 import { Agent } from "@/agent/agent"
 import { Bus } from "@/bus"
@@ -1574,6 +1574,9 @@ export const layer = Layer.effect(
         let messages = streamInput.messages
         let smallerWriteRetry = false
         let sessionRetry = false
+        const progress = (timeoutMs?: number) => compactionTiming
+          ? { compaction: { modelID: input.model.id, attempt: compactionTiming.attempts, timeoutMs } }
+          : {}
         const canWrite = ["write", "edit", "apply_patch"].some((name) => Object.hasOwn(streamInput.tools ?? {}, name))
         ctx.shouldBreak = (yield* config.get()).experimental?.continue_loop_on_deny !== true
         // 260728 Red 打捞只认本 step 真实注册的工具名，避免把讨论/日志里出现的
@@ -1645,8 +1648,8 @@ export const layer = Layer.effect(
             // 261129 Red 出站阶段回调来自 AI SDK 中间件的 Promise 上下文，经 bridge
             // 回到带 instance/workspace 的 Effect 运行时再写 session_status。
             const bridge = yield* EffectBridge.make()
-            yield* status.set(ctx.sessionID, { type: "busy", phase: "preparing" })
             if (compactionTiming) compactionTiming.attempts++
+            yield* status.set(ctx.sessionID, { type: "busy", phase: "preparing", ...progress() })
             for (let attempt = 0; attempt < 2; attempt++) {
               declared.clear()
               budgetChecks.clear()
@@ -1668,8 +1671,10 @@ export const layer = Layer.effect(
               ctx.bookingEstimatedUsage = false
               stepFinishSeen = yield* Deferred.make<void>()
               // 261126 Red 普通回复与压缩摘要的实际请求都归属这个助手消息；重试不另建消息。
+              let generating = false
               const stream = llm.stream({
                 ...streamInput,
+                compaction: ctx.assistantMessage.summary,
                 sessionRetry,
                 // A portable retry or late route switch no longer matches the
                 // preflight estimate. Do not subtract it from the next step.
@@ -1693,7 +1698,10 @@ export const layer = Layer.effect(
                 messageID: ctx.assistantMessage.id,
                 // 261129 Red uploading = 请求体开始上传（大请求在窄带上行时就是几十秒），
                 // awaiting = 响应头已到、等上游首 token。两者都只更新 phase，不碰计费。
-                onRequestPhase: (phase) => bridge.fork(status.set(ctx.sessionID, { type: "busy", phase })),
+                onRequestPhase: (phase) => bridge.fork(status.set(ctx.sessionID, {
+                  type: "busy", phase,
+                  ...progress(phase === "awaiting" ? LLM.COMPACTION_RESULT_TIMEOUT_MS : LLM.FIRST_EVENT_TIMEOUT_MS),
+                })),
               })
               sessionRetry = true
               // 261104 Red 网关收尾挂起兜底：GLM 实测吐完 usage（step-finish 已到）后不关流，
@@ -1712,7 +1720,9 @@ export const layer = Layer.effect(
               // 长工具不会被误判成静默。有思考无正文 → 提升收尾；纯静默无思考 → 只结束流，
               // 交给 prompt.ts 的 producedNothing 恢复链（260808）出可见说明。
               Stream.timeoutOrElse({
-                duration: stall.idleMs,
+                // Summary silence is bounded by the request watchdog. This outer timer
+                // starts before headers and must not turn an overdue summary into an empty success.
+                duration: compactionTiming ? Duration.infinity : stall.idleMs,
                 orElse: () =>
                   Stream.unwrap(
                     Effect.gen(function* () {
@@ -1724,6 +1734,14 @@ export const layer = Layer.effect(
               Stream.tap((event) =>
                 Effect.gen(function* () {
                   if (event.type === "step-reset") return yield* discardOutput("step")
+                  if (compactionTiming && !generating && (event.type === "reasoning-start" ||
+                      event.type === "reasoning-delta" || event.type === "text-delta")) {
+                    generating = true
+                    yield* status.set(ctx.sessionID, { type: "busy", phase: "generating", ...progress() })
+                  }
+                  if (compactionTiming && event.type === "step-finish" && event.reason === "stop") {
+                    yield* status.set(ctx.sessionID, { type: "busy", phase: "validating", ...progress() })
+                  }
                   if (onResponse && !responseReceived && isModelResponse(event)) {
                     responseReceived = true
                     yield* onResponse
@@ -1825,6 +1843,7 @@ export const layer = Layer.effect(
                     error instanceof MissingFinishReasonError
                   return status.set(ctx.sessionID, {
                     type: "retry",
+                    ...progress(error instanceof LLM.FirstEventTimeoutError ? error.ms : undefined),
                     attempt: info.attempt,
                     message: info.message,
                     action: info.action,

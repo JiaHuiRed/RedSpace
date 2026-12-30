@@ -539,6 +539,35 @@ test("question replies preserve multi-select and custom answers, and reject stay
   }
 })
 
+test("compaction reports its phase, limit and retry across updates, then returns to normal", async () => {
+  const feed = createFeed()
+  const compaction = { modelID: "selected-model", attempt: 1, timeoutMs: 300_000 }
+  const harness = createClient({ status: { [sessionID]: { type: "busy", compaction, phase: "awaiting" } } })
+  const view = mount(harness.client, feed.feed)
+  const label = () => view.root.querySelector(".session-controls-status")?.textContent
+  try {
+    await waitFor(() => !!label()?.includes("selected-model"), "initial compaction")
+    expect(label()).toMatch(/Waiting for the summary|等待压缩结果/)
+    expect(label()).toContain("300")
+    feed.push(statusEvent(sessionID, { type: "retry", attempt: 1, message: "slow", next: Date.now() + 5000, compaction }))
+    expect(label()).toMatch(/Timed out|超时/)
+    expect(label()).toMatch(/Retry 1|第 1 次重试/)
+    feed.push(statusEvent(sessionID, { type: "busy", phase: "uploading", compaction: { ...compaction, attempt: 2, timeoutMs: 90_000 } }))
+    expect(label()).toMatch(/headers|响应头/)
+    expect(label()).toContain("90")
+    expect(label()).toMatch(/Retry 1|第 1 次重试/)
+    feed.push(statusEvent(sessionID, { type: "busy", phase: "generating", compaction: { modelID: "selected-model", attempt: 2 } }))
+    expect(label()).toMatch(/Generating summary|生成摘要/)
+    expect(label()).not.toContain("300")
+    feed.push(statusEvent(sessionID, { type: "busy", phase: "preparing" }))
+    expect(label()).toMatch(/^Running$|^正在运行$/)
+    feed.push(statusEvent(sessionID, { type: "idle" }))
+    expect(label()).toBeUndefined()
+  } finally {
+    view.dispose()
+  }
+})
+
 test("stop is sent once and only clears after the server reports idle", async () => {
   const feed = createFeed()
   const harness = createClient({ status: { [sessionID]: { type: "busy", since: 1 } } })

@@ -1770,6 +1770,40 @@ test("an explicit model pick overrides the session model and drops its variant",
   }
 })
 
+test("manual compaction uses the unsent model and effort without sending or consuming the draft", async () => {
+  resetReaderStorage()
+  const previous = { providerID: "old", modelID: "slow" }
+  const answer = row("msg_answer", "assistant", "Previous answer")
+  Object.assign(answer.info, {
+    ...previous, variant: "high", parentID: "msg_user", finish: "stop", time: { created: 2, completed: 3 },
+    tokens: { input: 10, output: 1, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0,
+  })
+  const { client, prompts } = sendClient({ providers: () => ({ data: { providers: [draftProvider] } }) })
+  const summaries: unknown[] = []
+  Object.assign(client.session, { summarize: async (params: unknown) => { summaries.push(params); return { data: true } } })
+  const view = await mount(fakeFeed({ rows: [rows[0]!, answer] }), client, {
+    session: rewindSession(), model: previous, variant: "high", mode: "code",
+  })
+  try {
+    typeDraft(view.root, "Keep this draft")
+    await chooseSessionModel(view.root, "prov", "m1")
+    await chooseDraftEffort(view.root, "End")
+    const click = (action: string) => view.root.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!.click()
+    click("open-context-usage")
+    click("compact-context")
+    expect(view.root.querySelector(".reader-context-confirm")?.textContent).toContain("prov/m1 · max")
+    expect(view.root.querySelector(".reader-context-popover")?.textContent).not.toContain("slow")
+    click("confirm-compact-context")
+    await waitFor(() => summaries.length === 1, "manual compaction")
+    expect(summaries).toEqual([{ sessionID, directory, providerID: "prov", modelID: "m1", variant: "max", background: true }])
+    expect(prompts).toHaveLength(0)
+    expect(draftField(view.root).value).toBe("Keep this draft")
+  } finally {
+    view.dispose()
+    resetReaderStorage()
+  }
+})
+
 test("restored media submits an encoded file URL only while the local Code guard is active", async () => {
   resetReaderStorage()
   const filename = "录音 #1%.wav"
