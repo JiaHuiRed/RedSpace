@@ -130,7 +130,8 @@ test("the changes tab offers a default-branch comparison only off the default br
 
   const panel = page.locator('[data-component="project-panel"]')
   const scope = panel.locator('[data-slot="change-scope"]')
-  await expect(panel.locator('[data-action="project-panel-change"][data-path="worktree.ts"]')).toBeVisible()
+  await expect(panel.locator('[data-action="project-panel-change"][data-path="worktree.ts"]')).toHaveAttribute("aria-current", "true")
+  await expect.poll(() => requests.some((url) => url.searchParams.get("file") === "worktree.ts")).toBe(true)
   await expect(scope.locator('input[value="branch"]')).toHaveCount(1)
   await expect(panel.locator('[data-action="project-panel-change"][data-path="branch.ts"]')).toHaveCount(0)
 
@@ -144,7 +145,7 @@ test("the changes tab offers a default-branch comparison only off the default br
   await panel.locator('[data-action="project-panel-change"][data-path="branch.ts"]').click()
   await expect(panel.locator('[data-slot="diff"]')).toContainText("branch line")
 
-  // 两次只读列表；选中分支行之后才读取该文件的 patch。
+  // 主动进入审查时，唯一的小改动只请求一次。切换比较范围仍等用户点选。
   expect(requests.find((url) => url.pathname === "/vcs")!.searchParams.get("directory")).toBe(fixture.directory)
   const diffs = requests.filter((url) => url.pathname === "/vcs/diff")
   expect(diffs.map((url) => [
@@ -153,6 +154,7 @@ test("the changes tab offers a default-branch comparison only off the default br
     url.searchParams.get("file"),
   ])).toEqual([
     ["git", "false", null],
+    ["git", null, "worktree.ts"],
     ["branch", "false", null],
     ["branch", null, "branch.ts"],
   ])

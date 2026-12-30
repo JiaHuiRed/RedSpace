@@ -595,6 +595,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
   let fileSeq = 0
   let changesSeq = 0
   let vcsSeq = 0
+  let vcsKnown = false
   const [focus, setFocus] = createSignal<ReviewAnchor>()
   const cache = createProjectReadingCache()
   const [revision, setRevision] = createSignal(0)
@@ -718,10 +719,12 @@ export function ProjectPanel(props: ProjectPanelProps) {
 
   // 默认分支只在 git 项目里可用；取不到信息（非 git、失败）就当没有这个来源。
   function applyVcs(info: VcsInfo | undefined) {
-    if (state.vcs?.branch !== info?.branch || state.vcs?.default_branch !== info?.default_branch) {
+    // The initial branch lookup races the first stats response. It is not a branch change.
+    if (vcsKnown && (state.vcs?.branch !== info?.branch || state.vcs?.default_branch !== info?.default_branch)) {
       cache.invalidate()
       setRevision((value) => value + 1)
     }
+    vcsKnown = true
     setState("vcs", info)
     if (branchAvailable() || state.scope !== "branch") return
     // 分支来源失效（切回默认分支或换了项目）：退回工作树并按当前视图重取，不留在空列表上。
@@ -921,6 +924,8 @@ export function ProjectPanel(props: ProjectPanelProps) {
         clearTimeout(refreshTimer)
         releaseContent()
         cache.clear()
+        vcsKnown = false
+        setState("vcs", undefined)
         setRevision((value) => value + 1)
         setState("expanded", reconcile({}))
         setState("file", "path", undefined)

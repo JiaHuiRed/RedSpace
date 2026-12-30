@@ -855,7 +855,10 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   const [reviewVisited, setReviewVisited] = createSignal(false)
   let explicitReview = false
   const reviewActive = () => open() && tab() === "review"
-  createEffect(() => { if (reviewActive()) setReviewVisited(true) })
+  createEffect(() => {
+    if (reviewActive()) setReviewVisited(true)
+    else explicitReview = false
+  })
   // Own the review component outside the conditional tab DOM. Closing the
   // capsule releases its content via active(), while its bounded reading cache
   // and selection survive both closing the capsule and visiting another tab.
