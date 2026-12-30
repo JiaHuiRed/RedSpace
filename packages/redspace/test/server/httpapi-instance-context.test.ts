@@ -116,194 +116,178 @@ const serveDisposeProbe = () =>
   ).pipe(Layer.build)
 
 describe("HttpApi instance context middleware", () => {
-  it.live("provides instance context from the routed directory", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
-      const project = yield* Project.use.fromDirectory(dir)
-      yield* serveProbe()
+  it.live("provides instance context from the routed directory", function* () {
+    const dir = yield* tmpdirScoped({ git: true })
+    const project = yield* Project.use.fromDirectory(dir)
+    yield* serveProbe()
 
-      const response = yield* HttpClient.get(`/probe?directory=${encodeURIComponent(dir)}`)
+    const response = yield* HttpClient.get(`/probe?directory=${encodeURIComponent(dir)}`)
 
-      expect(response.status).toBe(200)
-      expect(yield* response.json).toEqual({
-        directory: dir,
-        worktree: dir,
-        projectID: project.project.id,
-      })
-    }),
-  )
+    expect(response.status).toBe(200)
+    expect(yield* response.json).toEqual({
+      directory: dir,
+      worktree: dir,
+      projectID: project.project.id,
+    })
+  })
 
-  it.live("falls back to the raw directory when URI decoding fails", () =>
-    Effect.gen(function* () {
-      yield* serveProbe()
+  it.live("falls back to the raw directory when URI decoding fails", function* () {
+    yield* serveProbe()
 
-      const response = yield* HttpClient.get("/probe?directory=%25E0%25A4%25A")
+    const response = yield* HttpClient.get("/probe?directory=%25E0%25A4%25A")
 
-      expect(response.status).toBe(200)
-      expect(yield* response.json).toMatchObject({
-        directory: path.join(process.cwd(), "%E0%A4%A"),
-      })
-    }),
-  )
+    expect(response.status).toBe(200)
+    expect(yield* response.json).toMatchObject({
+      directory: path.join(process.cwd(), "%E0%A4%A"),
+    })
+  })
 
-  it.live("provides selected workspace id on control-plane routes", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
-      const project = yield* Project.use.fromDirectory(dir)
-      const workspaceDir = path.join(dir, ".workspace-local")
-      const workspace = yield* createLocalWorkspace({
-        projectID: project.project.id,
-        type: "instance-context-workspace-ref",
-        directory: workspaceDir,
-      })
-      yield* serveProbe("/session")
+  it.live("provides selected workspace id on control-plane routes", function* () {
+    const dir = yield* tmpdirScoped({ git: true })
+    const project = yield* Project.use.fromDirectory(dir)
+    const workspaceDir = path.join(dir, ".workspace-local")
+    const workspace = yield* createLocalWorkspace({
+      projectID: project.project.id,
+      type: "instance-context-workspace-ref",
+      directory: workspaceDir,
+    })
+    yield* serveProbe("/session")
 
-      const response = yield* HttpClientRequest.get(`/session?workspace=${workspace.id}`).pipe(
-        HttpClientRequest.setHeader("x-redcode-directory", dir),
-        HttpClient.execute,
-      )
+    const response = yield* HttpClientRequest.get(`/session?workspace=${workspace.id}`).pipe(
+      HttpClientRequest.setHeader("x-redcode-directory", dir),
+      HttpClient.execute,
+    )
 
-      expect(response.status).toBe(200)
-      expect(yield* response.json).toMatchObject({
-        directory: dir,
-        workspaceID: workspace.id,
-      })
-    }),
-  )
+    expect(response.status).toBe(200)
+    expect(yield* response.json).toMatchObject({
+      directory: dir,
+      workspaceID: workspace.id,
+    })
+  })
 
-  it.live("uses workspace routing output instead of raw directory hints", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
-      const project = yield* Project.use.fromDirectory(dir)
-      const workspaceDir = path.join(dir, ".workspace-local")
-      const workspace = yield* createLocalWorkspace({
-        projectID: project.project.id,
-        type: "instance-context-routing-output",
-        directory: workspaceDir,
-      })
-      yield* serveProbe()
+  it.live("uses workspace routing output instead of raw directory hints", function* () {
+    const dir = yield* tmpdirScoped({ git: true })
+    const project = yield* Project.use.fromDirectory(dir)
+    const workspaceDir = path.join(dir, ".workspace-local")
+    const workspace = yield* createLocalWorkspace({
+      projectID: project.project.id,
+      type: "instance-context-routing-output",
+      directory: workspaceDir,
+    })
+    yield* serveProbe()
 
-      const response = yield* HttpClientRequest.get(`/probe?workspace=${workspace.id}`).pipe(
-        HttpClientRequest.setHeader("x-redcode-directory", dir),
-        HttpClient.execute,
-      )
+    const response = yield* HttpClientRequest.get(`/probe?workspace=${workspace.id}`).pipe(
+      HttpClientRequest.setHeader("x-redcode-directory", dir),
+      HttpClient.execute,
+    )
 
-      expect(response.status).toBe(200)
-      expect(yield* response.json).toMatchObject({
-        directory: workspaceDir,
-        workspaceID: workspace.id,
-      })
-    }),
-  )
+    expect(response.status).toBe(200)
+    expect(yield* response.json).toMatchObject({
+      directory: workspaceDir,
+      workspaceID: workspace.id,
+    })
+  })
 
-  it.live("uses configured workspace id instead of routing to the requested workspace", () =>
-    Effect.gen(function* () {
-      const fixedWorkspaceID = WorkspaceID.ascending()
-      yield* withFixedWorkspaceID(fixedWorkspaceID)
+  it.live("uses configured workspace id instead of routing to the requested workspace", function* () {
+    const fixedWorkspaceID = WorkspaceID.ascending()
+    yield* withFixedWorkspaceID(fixedWorkspaceID)
 
-      const dir = yield* tmpdirScoped({ git: true })
-      const project = yield* Project.use.fromDirectory(dir)
-      const workspaceDir = path.join(dir, ".workspace-local")
-      const workspace = yield* createLocalWorkspace({
-        projectID: project.project.id,
-        type: "instance-context-fixed-workspace-ref",
-        directory: workspaceDir,
-      })
-      yield* serveProbe()
+    const dir = yield* tmpdirScoped({ git: true })
+    const project = yield* Project.use.fromDirectory(dir)
+    const workspaceDir = path.join(dir, ".workspace-local")
+    const workspace = yield* createLocalWorkspace({
+      projectID: project.project.id,
+      type: "instance-context-fixed-workspace-ref",
+      directory: workspaceDir,
+    })
+    yield* serveProbe()
 
-      const response = yield* HttpClientRequest.get(`/probe?workspace=${workspace.id}`).pipe(
-        HttpClientRequest.setHeader("x-redcode-directory", dir),
-        HttpClient.execute,
-      )
+    const response = yield* HttpClientRequest.get(`/probe?workspace=${workspace.id}`).pipe(
+      HttpClientRequest.setHeader("x-redcode-directory", dir),
+      HttpClient.execute,
+    )
 
-      expect(response.status).toBe(200)
-      expect(yield* response.json).toMatchObject({
-        directory: dir,
-        workspaceID: fixedWorkspaceID,
-      })
-    }),
-  )
+    expect(response.status).toBe(200)
+    expect(yield* response.json).toMatchObject({
+      directory: dir,
+      workspaceID: fixedWorkspaceID,
+    })
+  })
 
-  it.live("falls through to local instead of MissingWorkspace when configured workspace id is set", () =>
-    Effect.gen(function* () {
-      const fixedWorkspaceID = WorkspaceID.ascending()
-      yield* withFixedWorkspaceID(fixedWorkspaceID)
+  it.live("falls through to local instead of MissingWorkspace when configured workspace id is set", function* () {
+    const fixedWorkspaceID = WorkspaceID.ascending()
+    yield* withFixedWorkspaceID(fixedWorkspaceID)
 
-      const dir = yield* tmpdirScoped({ git: true })
-      yield* Project.use.fromDirectory(dir)
-      yield* serveProbe()
+    const dir = yield* tmpdirScoped({ git: true })
+    yield* Project.use.fromDirectory(dir)
+    yield* serveProbe()
 
-      // Reference a workspace id that is not registered locally. Without the
-      // configured env override, this would short-circuit to a 500
-      // MissingWorkspace response. With the env set, planRequest must skip the
-      // MissingWorkspace branch and fall through to Local with the configured
-      // workspace id.
-      const unknownWorkspaceID = WorkspaceID.ascending()
-      const response = yield* HttpClientRequest.get(`/probe?workspace=${unknownWorkspaceID}`).pipe(
-        HttpClientRequest.setHeader("x-redcode-directory", dir),
-        HttpClient.execute,
-      )
+    // Reference a workspace id that is not registered locally. Without the
+    // configured env override, this would short-circuit to a 500
+    // MissingWorkspace response. With the env set, planRequest must skip the
+    // MissingWorkspace branch and fall through to Local with the configured
+    // workspace id.
+    const unknownWorkspaceID = WorkspaceID.ascending()
+    const response = yield* HttpClientRequest.get(`/probe?workspace=${unknownWorkspaceID}`).pipe(
+      HttpClientRequest.setHeader("x-redcode-directory", dir),
+      HttpClient.execute,
+    )
 
-      expect(response.status).toBe(200)
-      expect(yield* response.json).toMatchObject({
-        directory: dir,
-        workspaceID: fixedWorkspaceID,
-      })
-    }),
-  )
+    expect(response.status).toBe(200)
+    expect(yield* response.json).toMatchObject({
+      directory: dir,
+      workspaceID: fixedWorkspaceID,
+    })
+  })
 
-  it.live("keeps configured workspace id on control-plane routes without remote routing", () =>
-    Effect.gen(function* () {
-      const fixedWorkspaceID = WorkspaceID.ascending()
-      yield* withFixedWorkspaceID(fixedWorkspaceID)
+  it.live("keeps configured workspace id on control-plane routes without remote routing", function* () {
+    const fixedWorkspaceID = WorkspaceID.ascending()
+    yield* withFixedWorkspaceID(fixedWorkspaceID)
 
-      const dir = yield* tmpdirScoped({ git: true })
-      const project = yield* Project.use.fromDirectory(dir)
-      const workspaceDir = path.join(dir, ".workspace-local")
-      const workspace = yield* createLocalWorkspace({
-        projectID: project.project.id,
-        type: "instance-context-fixed-workspace-control-plane",
-        directory: workspaceDir,
-      })
-      // /session is matched by isLocalWorkspaceRoute, so shouldStayOnControlPlane
-      // is true. Combined with the env override, the route must stay Local with
-      // the configured workspace id (not divert to the requested workspace's
-      // local directory).
-      yield* serveProbe("/session")
+    const dir = yield* tmpdirScoped({ git: true })
+    const project = yield* Project.use.fromDirectory(dir)
+    const workspaceDir = path.join(dir, ".workspace-local")
+    const workspace = yield* createLocalWorkspace({
+      projectID: project.project.id,
+      type: "instance-context-fixed-workspace-control-plane",
+      directory: workspaceDir,
+    })
+    // /session is matched by isLocalWorkspaceRoute, so shouldStayOnControlPlane
+    // is true. Combined with the env override, the route must stay Local with
+    // the configured workspace id (not divert to the requested workspace's
+    // local directory).
+    yield* serveProbe("/session")
 
-      const response = yield* HttpClientRequest.get(`/session?workspace=${workspace.id}`).pipe(
-        HttpClientRequest.setHeader("x-redcode-directory", dir),
-        HttpClient.execute,
-      )
+    const response = yield* HttpClientRequest.get(`/session?workspace=${workspace.id}`).pipe(
+      HttpClientRequest.setHeader("x-redcode-directory", dir),
+      HttpClient.execute,
+    )
 
-      expect(response.status).toBe(200)
-      expect(yield* response.json).toMatchObject({
-        directory: dir,
-        workspaceID: fixedWorkspaceID,
-      })
-    }),
-  )
+    expect(response.status).toBe(200)
+    expect(yield* response.json).toMatchObject({
+      directory: dir,
+      workspaceID: fixedWorkspaceID,
+    })
+  })
 
-  it.live("preserves selected workspace id on instance disposal events", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
-      const project = yield* Project.use.fromDirectory(dir)
-      const workspaceDir = path.join(dir, ".workspace-local")
-      const workspace = yield* createLocalWorkspace({
-        projectID: project.project.id,
-        type: "instance-context-dispose-event",
-        directory: workspaceDir,
-      })
-      yield* serveDisposeProbe()
-      const disposed = yield* waitDisposedEvent.pipe(Effect.forkScoped)
+  it.live("preserves selected workspace id on instance disposal events", function* () {
+    const dir = yield* tmpdirScoped({ git: true })
+    const project = yield* Project.use.fromDirectory(dir)
+    const workspaceDir = path.join(dir, ".workspace-local")
+    const workspace = yield* createLocalWorkspace({
+      projectID: project.project.id,
+      type: "instance-context-dispose-event",
+      directory: workspaceDir,
+    })
+    yield* serveDisposeProbe()
+    const disposed = yield* waitDisposedEvent.pipe(Effect.forkScoped)
 
-      const response = yield* HttpClientRequest.post(`/dispose-probe?workspace=${workspace.id}`).pipe(
-        HttpClient.execute,
-      )
+    const response = yield* HttpClientRequest.post(`/dispose-probe?workspace=${workspace.id}`).pipe(
+      HttpClient.execute,
+    )
 
-      expect(response.status).toBe(200)
-      expect(yield* response.json).toBe(true)
-      expect(yield* Fiber.join(disposed)).toEqual({ directory: workspaceDir, workspace: workspace.id })
-    }),
-  )
+    expect(response.status).toBe(200)
+    expect(yield* response.json).toBe(true)
+    expect(yield* Fiber.join(disposed)).toEqual({ directory: workspaceDir, workspace: workspace.id })
+  })
 })

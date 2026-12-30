@@ -90,75 +90,53 @@ describe("Worktree", () => {
   afterEach(() => disposeAllInstances())
 
   describe("makeWorktreeInfo", () => {
-    it.instance(
-      "returns info with name, branch, and directory",
-      () =>
-        Effect.gen(function* () {
-          const svc = yield* Worktree.Service
-          const info = yield* svc.makeWorktreeInfo()
+    it.instance("returns info with name, branch, and directory", function* () {
+      const svc = yield* Worktree.Service
+      const info = yield* svc.makeWorktreeInfo()
 
-          expect(info.name).toBeDefined()
-          expect(typeof info.name).toBe("string")
-          expect(info.branch).toBe(`redcode/${info.name}`)
-          expect(info.directory).toContain(info.name)
-        }),
-      { git: true },
-    )
+      expect(info.name).toBeDefined()
+      expect(typeof info.name).toBe("string")
+      expect(info.branch).toBe(`redcode/${info.name}`)
+      expect(info.directory).toContain(info.name)
+    }, { git: true })
 
-    it.instance(
-      "uses provided name as base",
-      () =>
-        Effect.gen(function* () {
-          const svc = yield* Worktree.Service
-          const info = yield* svc.makeWorktreeInfo({ name: "my-feature" })
+    it.instance("uses provided name as base", function* () {
+      const svc = yield* Worktree.Service
+      const info = yield* svc.makeWorktreeInfo({ name: "my-feature" })
 
-          expect(info.name).toBe("my-feature")
-          expect(info.branch).toBe("redcode/my-feature")
-        }),
-      { git: true },
-    )
+      expect(info.name).toBe("my-feature")
+      expect(info.branch).toBe("redcode/my-feature")
+    }, { git: true })
 
-    it.instance(
-      "slugifies the provided name",
-      () =>
-        Effect.gen(function* () {
-          const svc = yield* Worktree.Service
-          const info = yield* svc.makeWorktreeInfo({ name: "My Feature Branch!" })
+    it.instance("slugifies the provided name", function* () {
+      const svc = yield* Worktree.Service
+      const info = yield* svc.makeWorktreeInfo({ name: "My Feature Branch!" })
 
-          expect(info.name).toBe("my-feature-branch")
-        }),
-      { git: true },
-    )
+      expect(info.name).toBe("my-feature-branch")
+    }, { git: true })
 
-    it.instance(
-      "omits branch for detached info",
-      () =>
-        Effect.gen(function* () {
-          const test = yield* TestInstance
-          const svc = yield* Worktree.Service
-          yield* git(test.directory, ["branch", "redcode/my-feature"])
+    it.instance("omits branch for detached info", function* () {
+      const test = yield* TestInstance
+      const svc = yield* Worktree.Service
+      yield* git(test.directory, ["branch", "redcode/my-feature"])
 
-          const info = yield* svc.makeWorktreeInfo({ name: "my-feature", detached: true })
+      const info = yield* svc.makeWorktreeInfo({ name: "my-feature", detached: true })
 
-          expect(info.name).toBe("my-feature")
-          expect(info.branch).toBeUndefined()
-        }),
-      { git: true },
-    )
+      expect(info.name).toBe("my-feature")
+      expect(info.branch).toBeUndefined()
+    }, { git: true })
 
-    it.instance("fails with NotGitError for non-git directories", () =>
-      Effect.gen(function* () {
-        const svc = yield* Worktree.Service
-        const exit = yield* Effect.exit(svc.makeWorktreeInfo())
+    it.instance("fails with NotGitError for non-git directories", function* () {
+      const svc = yield* Worktree.Service
+      const exit = yield* Effect.exit(svc.makeWorktreeInfo())
 
-        expect(Exit.isFailure(exit)).toBe(true)
-        if (Exit.isFailure(exit)) {
-          const error = Cause.squash(exit.cause)
-          expect(error).toBeInstanceOf(Worktree.NotGitError)
-          if (error instanceof Worktree.NotGitError) expect(error._tag).toBe("WorktreeNotGitError")
-        }
-      }),
-    )
+      expect(Exit.isFailure(exit)).toBe(true)
+      if (Exit.isFailure(exit)) {
+        const error = Cause.squash(exit.cause)
+        expect(error).toBeInstanceOf(Worktree.NotGitError)
+        if (error instanceof Worktree.NotGitError) expect(error._tag).toBe("WorktreeNotGitError")
+      }
+    })
 
     wintest(
       "creates detached git worktree when info has no branch",
@@ -270,215 +248,170 @@ describe("Worktree", () => {
       }
     })
 
-    it.instance(
-      "retains ignored plans but reaps disposable caches after the retention window",
-      () =>
-        Effect.gen(function* () {
-          const svc = yield* Worktree.Service
-          const fs = yield* AppFileSystem.Service
-          yield* ignoreLocalFiles("node_modules/", ".turbo/")
-          const kept = yield* checkout("a-ignored")
-          const cache = yield* checkout("z-cache")
-          const plan = path.join(kept.directory, ".redcode/plans/unfinished.md")
-          yield* fs.writeWithDirs(plan, "keep me")
-          yield* fs.writeWithDirs(path.join(cache.directory, "node_modules/example/index.js"), "dependency")
-          yield* fs.writeWithDirs(path.join(cache.directory, ".turbo/cache/build.log"), "cache")
-          yield* fs.ensureDir(path.join(cache.directory, ".redcode/temp"))
-          expect(yield* git(kept.directory, ["status", "--porcelain", "-uall"])).toBe("")
-          yield* expireAndReap(cache, kept)
-          expect(yield* fs.readFileString(plan)).toBe("keep me")
-          expect((yield* svc.list()).some((entry) => entry.branch === kept.branch)).toBe(true)
-          yield* svc.remove({ directory: kept.directory })
-          expect(yield* fs.exists(kept.directory)).toBe(false)
-        }),
-      { git: true },
-    )
+    it.instance("retains ignored plans but reaps disposable caches after the retention window", function* () {
+      const svc = yield* Worktree.Service
+      const fs = yield* AppFileSystem.Service
+      yield* ignoreLocalFiles("node_modules/", ".turbo/")
+      const kept = yield* checkout("a-ignored")
+      const cache = yield* checkout("z-cache")
+      const plan = path.join(kept.directory, ".redcode/plans/unfinished.md")
+      yield* fs.writeWithDirs(plan, "keep me")
+      yield* fs.writeWithDirs(path.join(cache.directory, "node_modules/example/index.js"), "dependency")
+      yield* fs.writeWithDirs(path.join(cache.directory, ".turbo/cache/build.log"), "cache")
+      yield* fs.ensureDir(path.join(cache.directory, ".redcode/temp"))
+      expect(yield* git(kept.directory, ["status", "--porcelain", "-uall"])).toBe("")
+      yield* expireAndReap(cache, kept)
+      expect(yield* fs.readFileString(plan)).toBe("keep me")
+      expect((yield* svc.list()).some((entry) => entry.branch === kept.branch)).toBe(true)
+      yield* svc.remove({ directory: kept.directory })
+      expect(yield* fs.exists(kept.directory)).toBe(false)
+    }, { git: true })
 
-    it.instance(
-      "does not treat an uninspected submodule as safe for automatic removal",
-      () =>
-        Effect.gen(function* () {
-          const { directory } = yield* TestInstance
-          const svc = yield* Worktree.Service
-          const fs = yield* AppFileSystem.Service
-          yield* ignoreLocalFiles()
-          const head = (yield* git(directory, ["rev-parse", "HEAD"])).trim()
-          yield* git(directory, ["update-index", "--add", "--cacheinfo", `160000,${head},vendor`])
-          yield* git(directory, ["commit", "-m", "gitlink"])
-          const info = yield* checkout("nested-work")
-          const local = path.join(info.directory, "vendor", "local.txt")
-          yield* fs.writeWithDirs(local, "local changes")
-          expect(yield* svc.removeIfSafe(info)).toBe(false)
-          expect(yield* fs.readFileString(local)).toBe("local changes")
-          yield* svc.remove(info)
-        }),
-      { git: true },
-    )
+    it.instance("does not treat an uninspected submodule as safe for automatic removal", function* () {
+      const { directory } = yield* TestInstance
+      const svc = yield* Worktree.Service
+      const fs = yield* AppFileSystem.Service
+      yield* ignoreLocalFiles()
+      const head = (yield* git(directory, ["rev-parse", "HEAD"])).trim()
+      yield* git(directory, ["update-index", "--add", "--cacheinfo", `160000,${head},vendor`])
+      yield* git(directory, ["commit", "-m", "gitlink"])
+      const info = yield* checkout("nested-work")
+      const local = path.join(info.directory, "vendor", "local.txt")
+      yield* fs.writeWithDirs(local, "local changes")
+      expect(yield* svc.removeIfSafe(info)).toBe(false)
+      expect(yield* fs.readFileString(local)).toBe("local changes")
+      yield* svc.remove(info)
+    }, { git: true })
 
-    it.instance(
-      "keeps ignored outputs and edited project templates even when Git reports a clean worktree",
-      () =>
-        Effect.gen(function* () {
-          const { directory } = yield* TestInstance
-          const svc = yield* Worktree.Service
-          const fs = yield* AppFileSystem.Service
-          // 用仓库自己的换行设置检出和查询。强制 LF 会把未改过的 CRLF 文件报告为修改。
-          yield* git(directory, ["config", "core.autocrlf", "true"])
-          yield* ignoreLocalFiles(".redspace/", "outputs/")
-          const info = yield* checkout("local-outputs")
-          for (const name of [
-            ".redspace/temp/result.png",
-            ".redspace/plans/plan.md",
-            ".redcode/temp/a.png",
-            ".redcode/RedSpace.md",
-            ".redspace/RedSpace.md",
-            ".redcode/MEMORY.md",
-            ".redcode/docs/README.md",
-            ".redcode/package.json",
-            ".redcode/package-lock.json",
-            "outputs/local report.html",
-          ]) {
-            const file = path.join(info.directory, name)
-            const original = yield* fs.readFileStringSafe(file)
-            yield* fs.writeWithDirs(file, "local work")
-            expect(yield* git(info.directory, ["status", "--porcelain", "-uall"])).toBe("")
-            expect(yield* svc.removeIfSafe(info)).toBe(false)
-            expect(yield* fs.readFileString(file)).toBe("local work")
-            if (original === undefined) yield* fs.remove(file)
-            else yield* fs.writeFileString(file, original)
-          }
-          const manifest = path.join(info.directory, ".redcode/package.json")
-          const dependencies = { "@opencode-ai/plugin": "1.0.0" }
-          yield* fs.writeWithDirs(path.join(info.directory, ".redcode/package-lock.json"), "{}")
-          yield* fs.writeWithDirs(manifest, JSON.stringify({ dependencies, scripts: { check: "bun check" } }))
-          expect(yield* svc.removeIfSafe(info)).toBe(false)
-          yield* fs.writeFileString(manifest, JSON.stringify({ dependencies }))
-          expect(yield* svc.removeIfSafe(info)).toBe(true)
-          expect(yield* fs.exists(info.directory)).toBe(false)
-        }),
-      { git: true },
-    )
+    it.instance("keeps ignored outputs and edited project templates even when Git reports a clean worktree", function* () {
+      const { directory } = yield* TestInstance
+      const svc = yield* Worktree.Service
+      const fs = yield* AppFileSystem.Service
+      // 用仓库自己的换行设置检出和查询。强制 LF 会把未改过的 CRLF 文件报告为修改。
+      yield* git(directory, ["config", "core.autocrlf", "true"])
+      yield* ignoreLocalFiles(".redspace/", "outputs/")
+      const info = yield* checkout("local-outputs")
+      for (const name of [
+        ".redspace/temp/result.png",
+        ".redspace/plans/plan.md",
+        ".redcode/temp/a.png",
+        ".redcode/RedSpace.md",
+        ".redspace/RedSpace.md",
+        ".redcode/MEMORY.md",
+        ".redcode/docs/README.md",
+        ".redcode/package.json",
+        ".redcode/package-lock.json",
+        "outputs/local report.html",
+      ]) {
+        const file = path.join(info.directory, name)
+        const original = yield* fs.readFileStringSafe(file)
+        yield* fs.writeWithDirs(file, "local work")
+        expect(yield* git(info.directory, ["status", "--porcelain", "-uall"])).toBe("")
+        expect(yield* svc.removeIfSafe(info)).toBe(false)
+        expect(yield* fs.readFileString(file)).toBe("local work")
+        if (original === undefined) yield* fs.remove(file)
+        else yield* fs.writeFileString(file, original)
+      }
+      const manifest = path.join(info.directory, ".redcode/package.json")
+      const dependencies = { "@opencode-ai/plugin": "1.0.0" }
+      yield* fs.writeWithDirs(path.join(info.directory, ".redcode/package-lock.json"), "{}")
+      yield* fs.writeWithDirs(manifest, JSON.stringify({ dependencies, scripts: { check: "bun check" } }))
+      expect(yield* svc.removeIfSafe(info)).toBe(false)
+      yield* fs.writeFileString(manifest, JSON.stringify({ dependencies }))
+      expect(yield* svc.removeIfSafe(info)).toBe(true)
+      expect(yield* fs.exists(info.directory)).toBe(false)
+    }, { git: true })
 
-    it.instance(
-      "keeps active sessions and locked worktrees until the checks clear",
-      () =>
-        Effect.gen(function* () {
-          const test = yield* TestInstance
-          const svc = yield* Worktree.Service
-          const fs = yield* AppFileSystem.Service
-          const statuses = yield* SessionStatus.Service
-          const info = yield* svc.makeWorktreeInfo({ name: "active" })
-          const ctx = yield* svc.createAndWait(info)
-          const sessionID = SessionID.make("ses_worktree")
-          const nested = path.join(info.directory, "src")
-          yield* fs.ensureDir(nested)
-          for (const [directory, status] of [
-            [info.directory, { type: "busy" }],
-            [nested, { type: "retry", attempt: 1, message: "waiting", next: 1 }],
-          ] as const) {
-            const provide = Effect.provideService(InstanceRef, { ...ctx, directory })
-            yield* statuses.set(sessionID, status).pipe(provide)
-            expect(yield* svc.removeIfSafe(info)).toBe(false)
-            yield* statuses.set(sessionID, { type: "idle" }).pipe(provide)
-          }
-          yield* git(test.directory, ["worktree", "lock", info.directory])
-          expect(Exit.isFailure(yield* Effect.exit(svc.removeIfSafe(info)))).toBe(true)
-          expect(yield* fs.exists(info.directory)).toBe(true)
-          yield* git(test.directory, ["worktree", "unlock", info.directory])
-          expect(yield* svc.removeIfSafe(info)).toBe(true)
-          expect(yield* fs.exists(info.directory)).toBe(false)
-          expect(
-            (yield* gitResult(test.directory, ["show-ref", "--verify", "--quiet", `refs/heads/${info.branch}`]))
-              .code,
-          ).toBe(1)
-        }),
-      { git: true },
-    )
+    it.instance("keeps active sessions and locked worktrees until the checks clear", function* () {
+      const test = yield* TestInstance
+      const svc = yield* Worktree.Service
+      const fs = yield* AppFileSystem.Service
+      const statuses = yield* SessionStatus.Service
+      const info = yield* svc.makeWorktreeInfo({ name: "active" })
+      const ctx = yield* svc.createAndWait(info)
+      const sessionID = SessionID.make("ses_worktree")
+      const nested = path.join(info.directory, "src")
+      yield* fs.ensureDir(nested)
+      for (const [directory, status] of [
+        [info.directory, { type: "busy" }],
+        [nested, { type: "retry", attempt: 1, message: "waiting", next: 1 }],
+      ] as const) {
+        const provide = Effect.provideService(InstanceRef, { ...ctx, directory })
+        yield* statuses.set(sessionID, status).pipe(provide)
+        expect(yield* svc.removeIfSafe(info)).toBe(false)
+        yield* statuses.set(sessionID, { type: "idle" }).pipe(provide)
+      }
+      yield* git(test.directory, ["worktree", "lock", info.directory])
+      expect(Exit.isFailure(yield* Effect.exit(svc.removeIfSafe(info)))).toBe(true)
+      expect(yield* fs.exists(info.directory)).toBe(true)
+      yield* git(test.directory, ["worktree", "unlock", info.directory])
+      expect(yield* svc.removeIfSafe(info)).toBe(true)
+      expect(yield* fs.exists(info.directory)).toBe(false)
+      expect(
+        (yield* gitResult(test.directory, ["show-ref", "--verify", "--quiet", `refs/heads/${info.branch}`]))
+          .code,
+      ).toBe(1)
+    }, { git: true })
 
-    it.instance(
-      "leaves unregistered managed directories for explicit removal",
-      () =>
-        Effect.gen(function* () {
-          const svc = yield* Worktree.Service
-          const fs = yield* AppFileSystem.Service
-          const info = yield* svc.makeWorktreeInfo({ name: "unregistered" })
-          const file = path.join(info.directory, "result.txt")
-          yield* fs.writeWithDirs(file, "unfinished")
-          expect(yield* svc.removeIfSafe(info)).toBe(false)
-          expect(yield* fs.readFileString(file)).toBe("unfinished")
-          expect(yield* svc.remove(info)).toBe(true)
-          expect(yield* fs.exists(info.directory)).toBe(false)
-        }),
-      { git: true },
-    )
+    it.instance("leaves unregistered managed directories for explicit removal", function* () {
+      const svc = yield* Worktree.Service
+      const fs = yield* AppFileSystem.Service
+      const info = yield* svc.makeWorktreeInfo({ name: "unregistered" })
+      const file = path.join(info.directory, "result.txt")
+      yield* fs.writeWithDirs(file, "unfinished")
+      expect(yield* svc.removeIfSafe(info)).toBe(false)
+      expect(yield* fs.readFileString(file)).toBe("unfinished")
+      expect(yield* svc.remove(info)).toBe(true)
+      expect(yield* fs.exists(info.directory)).toBe(false)
+    }, { git: true })
 
-    it.instance(
-      "reaps worktrees older than the retention window",
-      () =>
-        Effect.gen(function* () {
-          yield* ignoreLocalFiles()
-          yield* expireAndReap(yield* checkout("stale-one"))
-        }),
-      { git: true },
-    )
+    it.instance("reaps worktrees older than the retention window", function* () {
+      yield* ignoreLocalFiles()
+      yield* expireAndReap(yield* checkout("stale-one"))
+    }, { git: true })
 
-    it.instance(
-      "keeps worktrees inside the retention window",
-      () =>
-        Effect.gen(function* () {
-          const svc = yield* Worktree.Service
-          const fs = yield* AppFileSystem.Service
+    it.instance("keeps worktrees inside the retention window", function* () {
+      const svc = yield* Worktree.Service
+      const fs = yield* AppFileSystem.Service
 
-          const fresh = yield* svc.create({ name: "fresh-two" })
-          yield* svc.create({ name: "fresh-three" })
+      const fresh = yield* svc.create({ name: "fresh-two" })
+      yield* svc.create({ name: "fresh-three" })
 
-          expect(yield* fs.exists(fresh.directory)).toBe(true)
-        }),
-      { git: true },
-    )
+      expect(yield* fs.exists(fresh.directory)).toBe(true)
+    }, { git: true })
 
-    it.instance(
-      "keeps dirty worktrees out of automatic reap",
-      () =>
-        Effect.gen(function* () {
-          const svc = yield* Worktree.Service
-          const fs = yield* AppFileSystem.Service
-          yield* ignoreLocalFiles()
-          const clean = yield* checkout("stale-clean-signal")
-          const dirty = yield* checkout("stale-dirty")
-          yield* fs.writeFileString(path.join(dirty.directory, "dirty.txt"), "keep\n")
-          yield* expireAndReap(clean, dirty)
-          yield* svc.remove({ directory: dirty.directory })
-        }),
-      { git: true },
-    )
+    it.instance("keeps dirty worktrees out of automatic reap", function* () {
+      const svc = yield* Worktree.Service
+      const fs = yield* AppFileSystem.Service
+      yield* ignoreLocalFiles()
+      const clean = yield* checkout("stale-clean-signal")
+      const dirty = yield* checkout("stale-dirty")
+      yield* fs.writeFileString(path.join(dirty.directory, "dirty.txt"), "keep\n")
+      yield* expireAndReap(clean, dirty)
+      yield* svc.remove({ directory: dirty.directory })
+    }, { git: true })
 
-    it.instance(
-      "keeps worktrees whose HEAD is unique to their branch",
-      () =>
-        Effect.gen(function* () {
-          const test = yield* TestInstance
-          const svc = yield* Worktree.Service
-          const fs = yield* AppFileSystem.Service
-          yield* ignoreLocalFiles()
-          const clean = yield* checkout("stale-ref-signal")
-          const unique = yield* checkout("stale-unique")
-          yield* fs.writeFileString(path.join(unique.directory, "unique.txt"), "unique\n")
-          yield* git(unique.directory, ["add", "unique.txt"])
-          yield* git(unique.directory, ["commit", "-m", "unique worktree commit"])
+    it.instance("keeps worktrees whose HEAD is unique to their branch", function* () {
+      const test = yield* TestInstance
+      const svc = yield* Worktree.Service
+      const fs = yield* AppFileSystem.Service
+      yield* ignoreLocalFiles()
+      const clean = yield* checkout("stale-ref-signal")
+      const unique = yield* checkout("stale-unique")
+      yield* fs.writeFileString(path.join(unique.directory, "unique.txt"), "unique\n")
+      yield* git(unique.directory, ["add", "unique.txt"])
+      yield* git(unique.directory, ["commit", "-m", "unique worktree commit"])
 
-          yield* expireAndReap(clean, unique)
-          const branch = yield* gitResult(test.directory, [
-            "show-ref",
-            "--verify",
-            "--quiet",
-            `refs/heads/${unique.branch}`,
-          ])
-          expect(branch.code).toBe(0)
-          yield* svc.remove({ directory: unique.directory })
-        }),
-      { git: true },
-    )
+      yield* expireAndReap(clean, unique)
+      const branch = yield* gitResult(test.directory, [
+        "show-ref",
+        "--verify",
+        "--quiet",
+        `refs/heads/${unique.branch}`,
+      ])
+      expect(branch.code).toBe(0)
+      yield* svc.remove({ directory: unique.directory })
+    }, { git: true })
   })
   describe("createFromInfo", () => {
     wintest(
@@ -504,63 +437,51 @@ describe("Worktree", () => {
   })
 
   describe("list", () => {
-    it.instance(
-      "uses parent folder name when worktree basename matches the primary worktree",
-      () =>
-        Effect.gen(function* () {
-          const test = yield* TestInstance
-          const fs = yield* AppFileSystem.Service
-          const svc = yield* Worktree.Service
-          const parent = path.join(path.dirname(test.directory), `${path.basename(test.directory)}-parent`)
-          const target = path.join(parent, path.basename(test.directory))
-          const branch = `same-basename-list-${Date.now()}`
+    it.instance("uses parent folder name when worktree basename matches the primary worktree", function* () {
+      const test = yield* TestInstance
+      const fs = yield* AppFileSystem.Service
+      const svc = yield* Worktree.Service
+      const parent = path.join(path.dirname(test.directory), `${path.basename(test.directory)}-parent`)
+      const target = path.join(parent, path.basename(test.directory))
+      const branch = `same-basename-list-${Date.now()}`
 
-          yield* fs.ensureDir(parent)
-          yield* git(test.directory, ["worktree", "add", "-b", branch, target])
+      yield* fs.ensureDir(parent)
+      yield* git(test.directory, ["worktree", "add", "-b", branch, target])
 
-          const list = yield* svc.list()
-          const directory = yield* fs.realPath(target).pipe(Effect.catch(() => Effect.succeed(target)))
+      const list = yield* svc.list()
+      const directory = yield* fs.realPath(target).pipe(Effect.catch(() => Effect.succeed(target)))
 
-          expect(list.map((item) => ({ ...item, directory: normalize(item.directory) }))).toContainEqual({
-            name: path.basename(parent),
-            branch,
-            directory: normalize(directory),
-          })
+      expect(list.map((item) => ({ ...item, directory: normalize(item.directory) }))).toContainEqual({
+        name: path.basename(parent),
+        branch,
+        directory: normalize(directory),
+      })
 
-          yield* git(test.directory, ["worktree", "remove", "--force", target])
-          yield* git(test.directory, ["branch", "-D", branch])
-        }),
-      { git: true },
-    )
+      yield* git(test.directory, ["worktree", "remove", "--force", target])
+      yield* git(test.directory, ["branch", "-D", branch])
+    }, { git: true })
   })
 
   describe("remove edge cases", () => {
-    it.instance(
-      "remove non-existent directory succeeds silently",
-      () =>
-        Effect.gen(function* () {
-          const svc = yield* Worktree.Service
-          const info = yield* svc.makeWorktreeInfo({ name: "does-not-exist" })
-          const managedRoot = realpathSync.native(path.dirname(info.directory))
-          const ok = yield* svc.remove({ directory: path.join(managedRoot, info.name) })
-          expect(ok).toBe(true)
-        }),
-      { git: true },
-    )
+    it.instance("remove non-existent directory succeeds silently", function* () {
+      const svc = yield* Worktree.Service
+      const info = yield* svc.makeWorktreeInfo({ name: "does-not-exist" })
+      const managedRoot = realpathSync.native(path.dirname(info.directory))
+      const ok = yield* svc.remove({ directory: path.join(managedRoot, info.name) })
+      expect(ok).toBe(true)
+    }, { git: true })
 
-    it.instance("fails with NotGitError for non-git directories", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const svc = yield* Worktree.Service
-        const exit = yield* Effect.exit(svc.remove({ directory: path.join(test.directory, "fake") }))
+    it.instance("fails with NotGitError for non-git directories", function* () {
+      const test = yield* TestInstance
+      const svc = yield* Worktree.Service
+      const exit = yield* Effect.exit(svc.remove({ directory: path.join(test.directory, "fake") }))
 
-        expect(Exit.isFailure(exit)).toBe(true)
-        if (Exit.isFailure(exit)) {
-          const error = Cause.squash(exit.cause)
-          expect(error).toBeInstanceOf(Worktree.NotGitError)
-          if (error instanceof Worktree.NotGitError) expect(error._tag).toBe("WorktreeNotGitError")
-        }
-      }),
-    )
+      expect(Exit.isFailure(exit)).toBe(true)
+      if (Exit.isFailure(exit)) {
+        const error = Cause.squash(exit.cause)
+        expect(error).toBeInstanceOf(Worktree.NotGitError)
+        if (error instanceof Worktree.NotGitError) expect(error._tag).toBe("WorktreeNotGitError")
+      }
+    })
   })
 })

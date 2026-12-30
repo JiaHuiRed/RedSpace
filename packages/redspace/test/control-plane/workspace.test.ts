@@ -367,332 +367,292 @@ describe("workspace schemas and exports", () => {
 })
 
 describe("workspace CRUD", () => {
-  it.instance(
-    "get returns undefined for a missing workspace",
-    () =>
-      Effect.gen(function* () {
-        const workspace = yield* Workspace.Service
-        expect(yield* workspace.get(WorkspaceID.ascending("wrk_missing_get"))).toBeUndefined()
-      }),
-    { git: true },
-  )
+  it.instance("get returns undefined for a missing workspace", function* () {
+    const workspace = yield* Workspace.Service
+    expect(yield* workspace.get(WorkspaceID.ascending("wrk_missing_get"))).toBeUndefined()
+  }, { git: true })
 
-  it.instance(
-    "list maps database rows, filters by project, and sorts by id",
-    () =>
-      Effect.gen(function* () {
-        const instance = yield* requireInstance
-        const workspace = yield* Workspace.Service
-        const otherProjectID = ProjectID.make("project-other")
-        insertProject(otherProjectID, "/tmp/other")
-        const a = workspaceInfo(instance.project.id, "manual", {
-          id: WorkspaceID.ascending("wrk_a_list"),
-          branch: "a",
-          directory: "/a",
-          extra: { a: true },
-        })
-        const b = workspaceInfo(instance.project.id, "manual", {
-          id: WorkspaceID.ascending("wrk_b_list"),
-          branch: "b",
-          directory: "/b",
-          extra: ["b"],
-        })
-        const other = workspaceInfo(otherProjectID, "manual", { id: WorkspaceID.ascending("wrk_c_list") })
-        insertWorkspace(b)
-        insertWorkspace(other)
-        insertWorkspace(a)
+  it.instance("list maps database rows, filters by project, and sorts by id", function* () {
+    const instance = yield* requireInstance
+    const workspace = yield* Workspace.Service
+    const otherProjectID = ProjectID.make("project-other")
+    insertProject(otherProjectID, "/tmp/other")
+    const a = workspaceInfo(instance.project.id, "manual", {
+      id: WorkspaceID.ascending("wrk_a_list"),
+      branch: "a",
+      directory: "/a",
+      extra: { a: true },
+    })
+    const b = workspaceInfo(instance.project.id, "manual", {
+      id: WorkspaceID.ascending("wrk_b_list"),
+      branch: "b",
+      directory: "/b",
+      extra: ["b"],
+    })
+    const other = workspaceInfo(otherProjectID, "manual", { id: WorkspaceID.ascending("wrk_c_list") })
+    insertWorkspace(b)
+    insertWorkspace(other)
+    insertWorkspace(a)
 
-        expect(yield* workspace.list(instance.project)).toEqual([a, b])
-      }),
-    { git: true },
-  )
+    expect(yield* workspace.list(instance.project)).toEqual([a, b])
+  }, { git: true })
 
-  it.instance(
-    "create configures, persists, creates, starts local sync, and passes environment",
-    () =>
-      Effect.gen(function* () {
-        const instance = yield* requireInstance
-        const workspace = yield* Workspace.Service
-        process.env.REDCODE_AUTH_CONTENT = JSON.stringify({ test: { type: "api", key: "secret" } })
-        process.env.OTEL_EXPORTER_OTLP_HEADERS = "authorization=otel"
-        process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "https://otel.test"
-        process.env.OTEL_RESOURCE_ATTRIBUTES = "service.name=redcode-test"
+  it.instance("create configures, persists, creates, starts local sync, and passes environment", function* () {
+    const instance = yield* requireInstance
+    const workspace = yield* Workspace.Service
+    process.env.REDCODE_AUTH_CONTENT = JSON.stringify({ test: { type: "api", key: "secret" } })
+    process.env.OTEL_EXPORTER_OTLP_HEADERS = "authorization=otel"
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "https://otel.test"
+    process.env.OTEL_RESOURCE_ATTRIBUTES = "service.name=redcode-test"
 
-        const workspaceID = WorkspaceID.ascending("wrk_create_local")
-        const type = unique("create-local")
-        const targetDir = path.join(instance.directory, "created-local")
-        const recorded = recordedAdapter({
-          configure(info) {
-            return {
-              ...info,
-              branch: "configured-branch",
-              name: "Configured Name",
-              directory: targetDir,
-              extra: { configured: true },
-            }
-          },
-          async create() {
-            await fs.mkdir(targetDir, { recursive: true })
-          },
-          target() {
-            return { type: "local", directory: targetDir }
-          },
-        })
-        registerAdapter(instance.project.id, type, recorded.adapter)
-
-        const info = yield* workspace.create({
-          id: workspaceID,
-          type,
-          branch: null,
-          projectID: instance.project.id,
-          extra: null,
-        })
-
-        expect(info).toEqual({
-          id: workspaceID,
-          type,
+    const workspaceID = WorkspaceID.ascending("wrk_create_local")
+    const type = unique("create-local")
+    const targetDir = path.join(instance.directory, "created-local")
+    const recorded = recordedAdapter({
+      configure(info) {
+        return {
+          ...info,
           branch: "configured-branch",
           name: "Configured Name",
           directory: targetDir,
           extra: { configured: true },
-          projectID: instance.project.id,
-          timeUsed: info.timeUsed,
-        })
-        expect(yield* workspace.get(workspaceID)).toEqual(info)
-        expect(yield* workspace.list(instance.project)).toEqual([info])
-        expect(recorded.calls.configure).toHaveLength(1)
-        expect(recorded.calls.configure[0]).toMatchObject({ id: workspaceID, type, directory: null })
-        expect(recorded.calls.create).toHaveLength(1)
-        expect(recorded.calls.create[0].info).toEqual({
-          id: workspaceID,
-          type,
-          branch: "configured-branch",
-          name: "Configured Name",
-          directory: targetDir,
-          extra: { configured: true },
-          projectID: instance.project.id,
-        })
-        expect(JSON.parse(recorded.calls.create[0].env.REDCODE_AUTH_CONTENT ?? "{}")).toEqual({
-          test: { type: "api", key: "secret" },
-        })
-        expect(recorded.calls.create[0].env.REDCODE_WORKSPACE_ID).toBe(workspaceID)
-        expect(recorded.calls.create[0].env.REDCODE_EXPERIMENTAL_WORKSPACES).toBe("true")
-        expect(recorded.calls.create[0].env.OTEL_EXPORTER_OTLP_HEADERS).toBe("authorization=otel")
-        expect(recorded.calls.create[0].env.OTEL_EXPORTER_OTLP_ENDPOINT).toBe("https://otel.test")
-        expect(recorded.calls.create[0].env.OTEL_RESOURCE_ATTRIBUTES).toBe("service.name=redcode-test")
-        expect((yield* workspace.status()).find((item) => item.workspaceID === workspaceID)?.status).toBe("connected")
-
-        yield* workspace.remove(workspaceID)
-        expect((yield* workspace.status()).find((item) => item.workspaceID === workspaceID)?.status).toBeUndefined()
-      }),
-    { git: true },
-  )
-
-  it.instance(
-    "create propagates configure failures and does not insert a workspace",
-    () =>
-      Effect.gen(function* () {
-        const instance = yield* requireInstance
-        const workspace = yield* Workspace.Service
-        const type = unique("configure-failure")
-        registerAdapter(
-          instance.project.id,
-          type,
-          recordedAdapter({
-            configure() {
-              throw new Error("configure exploded")
-            },
-            target() {
-              return { type: "local", directory: "/unused" }
-            },
-          }).adapter,
-        )
-
-        expectExitContains(
-          yield* Effect.exit(workspace.create({ type, branch: null, projectID: instance.project.id, extra: null })),
-          "configure exploded",
-        )
-        expect(yield* workspace.list(instance.project)).toEqual([])
-      }),
-    { git: true },
-  )
-
-  it.instance(
-    "create leaves the inserted row when adapter create fails",
-    () =>
-      Effect.gen(function* () {
-        const instance = yield* requireInstance
-        const workspace = yield* Workspace.Service
-        const type = unique("create-failure")
-        const recorded = recordedAdapter({
-          async create() {
-            throw new Error("create exploded")
-          },
-          target() {
-            return { type: "local", directory: "/unused" }
-          },
-        })
-        registerAdapter(instance.project.id, type, recorded.adapter)
-
-        expectExitContains(
-          yield* Effect.exit(
-            workspace.create({ type, branch: "branch", projectID: instance.project.id, extra: { x: 1 } }),
-          ),
-          "create exploded",
-        )
-
-        const rows = yield* workspace.list(instance.project)
-        expect(rows).toHaveLength(1)
-        expect(rows[0]).toMatchObject({ type, branch: "branch", extra: { x: 1 } })
-        expect(recorded.calls.target).toHaveLength(0)
-        yield* workspace.remove(rows[0].id)
-      }),
-    { git: true },
-  )
-
-  it.instance(
-    "create returns after a local workspace reports error",
-    () =>
-      Effect.gen(function* () {
-        const instance = yield* requireInstance
-        const workspace = yield* Workspace.Service
-        const type = unique("local-error")
-        const missing = path.join(instance.directory, "missing-local-target")
-        const recorded = localAdapter(missing, { createDir: false })
-        registerAdapter(instance.project.id, type, recorded.adapter)
-
-        const info = yield* workspace.create({ type, branch: null, projectID: instance.project.id, extra: null })
-
-        expect(info.directory).toBe(missing)
-        expect((yield* workspace.status()).find((item) => item.workspaceID === info.id)?.status).toBe("error")
-        yield* workspace.remove(info.id)
-      }),
-    { git: true },
-  )
-
-  it.instance(
-    "syncList registers adapter-listed workspaces that are missing by name",
-    () =>
-      Effect.gen(function* () {
-        const instance = yield* requireInstance
-        const workspace = yield* Workspace.Service
-        const type = unique("list-sync")
-        const existing = workspaceInfo(instance.project.id, type, {
-          id: WorkspaceID.ascending("wrk_list_sync_existing"),
-          name: "existing",
-          directory: path.join(instance.directory, "existing"),
-        })
-        insertWorkspace(existing)
-
-        const discovered = {
-          type,
-          name: "discovered",
-          branch: "feature/discovered",
-          directory: path.join(instance.directory, "discovered"),
-          extra: { source: "adapter" },
-          projectID: instance.project.id,
         }
-        const recorded = recordedAdapter({
-          list() {
-            return [
-              {
-                type,
-                name: existing.name,
-                branch: "ignored",
-                directory: path.join(instance.directory, "ignored"),
-                extra: null,
-                projectID: instance.project.id,
-              },
-              discovered,
-            ]
-          },
-          target(info) {
-            return { type: "local", directory: info.directory ?? instance.directory }
-          },
-        })
-        registerAdapter(instance.project.id, type, recorded.adapter)
+      },
+      async create() {
+        await fs.mkdir(targetDir, { recursive: true })
+      },
+      target() {
+        return { type: "local", directory: targetDir }
+      },
+    })
+    registerAdapter(instance.project.id, type, recorded.adapter)
 
-        yield* workspace.syncList(instance.project)
-        const synced = (yield* workspace.list(instance.project)).filter((item) => item.name === discovered.name)
+    const info = yield* workspace.create({
+      id: workspaceID,
+      type,
+      branch: null,
+      projectID: instance.project.id,
+      extra: null,
+    })
 
-        expect(synced).toHaveLength(1)
-        expect(synced[0]).toMatchObject(discovered)
-        expect(synced[0]?.id).toStartWith("wrk_")
-        expect(yield* workspace.list(instance.project)).toEqual(expect.arrayContaining([existing, synced[0]]))
-        expect(recorded.calls.list).toBe(1)
-        expect(recorded.calls.configure).toHaveLength(0)
-        expect(recorded.calls.create).toHaveLength(0)
-        expect(recorded.calls.target).toHaveLength(1)
-      }),
-    { git: true },
-  )
+    expect(info).toEqual({
+      id: workspaceID,
+      type,
+      branch: "configured-branch",
+      name: "Configured Name",
+      directory: targetDir,
+      extra: { configured: true },
+      projectID: instance.project.id,
+      timeUsed: info.timeUsed,
+    })
+    expect(yield* workspace.get(workspaceID)).toEqual(info)
+    expect(yield* workspace.list(instance.project)).toEqual([info])
+    expect(recorded.calls.configure).toHaveLength(1)
+    expect(recorded.calls.configure[0]).toMatchObject({ id: workspaceID, type, directory: null })
+    expect(recorded.calls.create).toHaveLength(1)
+    expect(recorded.calls.create[0].info).toEqual({
+      id: workspaceID,
+      type,
+      branch: "configured-branch",
+      name: "Configured Name",
+      directory: targetDir,
+      extra: { configured: true },
+      projectID: instance.project.id,
+    })
+    expect(JSON.parse(recorded.calls.create[0].env.REDCODE_AUTH_CONTENT ?? "{}")).toEqual({
+      test: { type: "api", key: "secret" },
+    })
+    expect(recorded.calls.create[0].env.REDCODE_WORKSPACE_ID).toBe(workspaceID)
+    expect(recorded.calls.create[0].env.REDCODE_EXPERIMENTAL_WORKSPACES).toBe("true")
+    expect(recorded.calls.create[0].env.OTEL_EXPORTER_OTLP_HEADERS).toBe("authorization=otel")
+    expect(recorded.calls.create[0].env.OTEL_EXPORTER_OTLP_ENDPOINT).toBe("https://otel.test")
+    expect(recorded.calls.create[0].env.OTEL_RESOURCE_ATTRIBUTES).toBe("service.name=redcode-test")
+    expect((yield* workspace.status()).find((item) => item.workspaceID === workspaceID)?.status).toBe("connected")
 
-  it.instance(
-    "syncList calls every registered adapter with a list method",
-    () =>
-      Effect.gen(function* () {
-        const instance = yield* requireInstance
-        const workspace = yield* Workspace.Service
-        const typeA = unique("list-sync-a")
-        const typeB = unique("list-sync-b")
-        const adapterA = recordedAdapter({
-          list() {
-            return [
-              {
-                type: typeA,
-                name: "adapter-a",
-                branch: null,
-                directory: path.join(instance.directory, "adapter-a"),
-                extra: null,
-                projectID: instance.project.id,
-              },
-            ]
-          },
-          target(info) {
-            return { type: "local", directory: info.directory ?? instance.directory }
-          },
-        })
-        const adapterB = recordedAdapter({
-          list() {
-            return [
-              {
-                type: typeB,
-                name: "adapter-b",
-                branch: null,
-                directory: path.join(instance.directory, "adapter-b"),
-                extra: null,
-                projectID: instance.project.id,
-              },
-            ]
-          },
-          target(info) {
-            return { type: "local", directory: info.directory ?? instance.directory }
-          },
-        })
-        const noList = recordedAdapter({
-          target() {
-            return { type: "local", directory: instance.directory }
-          },
-        })
-        registerAdapter(instance.project.id, typeA, adapterA.adapter)
-        registerAdapter(instance.project.id, typeB, adapterB.adapter)
-        registerAdapter(instance.project.id, unique("list-sync-none"), noList.adapter)
+    yield* workspace.remove(workspaceID)
+    expect((yield* workspace.status()).find((item) => item.workspaceID === workspaceID)?.status).toBeUndefined()
+  }, { git: true })
 
-        yield* workspace.syncList(instance.project)
-        const synced = yield* workspace.list(instance.project)
+  it.instance("create propagates configure failures and does not insert a workspace", function* () {
+    const instance = yield* requireInstance
+    const workspace = yield* Workspace.Service
+    const type = unique("configure-failure")
+    registerAdapter(
+      instance.project.id,
+      type,
+      recordedAdapter({
+        configure() {
+          throw new Error("configure exploded")
+        },
+        target() {
+          return { type: "local", directory: "/unused" }
+        },
+      }).adapter,
+    )
 
-        expect(
-          synced
-            .filter((item) => item.type === typeA || item.type === typeB)
-            .map((item) => item.name)
-            .toSorted(),
-        ).toEqual(["adapter-a", "adapter-b"])
-        expect(adapterA.calls.list).toBe(1)
-        expect(adapterB.calls.list).toBe(1)
-        expect(noList.calls.list).toBe(0)
-      }),
-    { git: true },
-  )
+    expectExitContains(
+      yield* Effect.exit(workspace.create({ type, branch: null, projectID: instance.project.id, extra: null })),
+      "configure exploded",
+    )
+    expect(yield* workspace.list(instance.project)).toEqual([])
+  }, { git: true })
+
+  it.instance("create leaves the inserted row when adapter create fails", function* () {
+    const instance = yield* requireInstance
+    const workspace = yield* Workspace.Service
+    const type = unique("create-failure")
+    const recorded = recordedAdapter({
+      async create() {
+        throw new Error("create exploded")
+      },
+      target() {
+        return { type: "local", directory: "/unused" }
+      },
+    })
+    registerAdapter(instance.project.id, type, recorded.adapter)
+
+    expectExitContains(
+      yield* Effect.exit(
+        workspace.create({ type, branch: "branch", projectID: instance.project.id, extra: { x: 1 } }),
+      ),
+      "create exploded",
+    )
+
+    const rows = yield* workspace.list(instance.project)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ type, branch: "branch", extra: { x: 1 } })
+    expect(recorded.calls.target).toHaveLength(0)
+    yield* workspace.remove(rows[0].id)
+  }, { git: true })
+
+  it.instance("create returns after a local workspace reports error", function* () {
+    const instance = yield* requireInstance
+    const workspace = yield* Workspace.Service
+    const type = unique("local-error")
+    const missing = path.join(instance.directory, "missing-local-target")
+    const recorded = localAdapter(missing, { createDir: false })
+    registerAdapter(instance.project.id, type, recorded.adapter)
+
+    const info = yield* workspace.create({ type, branch: null, projectID: instance.project.id, extra: null })
+
+    expect(info.directory).toBe(missing)
+    expect((yield* workspace.status()).find((item) => item.workspaceID === info.id)?.status).toBe("error")
+    yield* workspace.remove(info.id)
+  }, { git: true })
+
+  it.instance("syncList registers adapter-listed workspaces that are missing by name", function* () {
+    const instance = yield* requireInstance
+    const workspace = yield* Workspace.Service
+    const type = unique("list-sync")
+    const existing = workspaceInfo(instance.project.id, type, {
+      id: WorkspaceID.ascending("wrk_list_sync_existing"),
+      name: "existing",
+      directory: path.join(instance.directory, "existing"),
+    })
+    insertWorkspace(existing)
+
+    const discovered = {
+      type,
+      name: "discovered",
+      branch: "feature/discovered",
+      directory: path.join(instance.directory, "discovered"),
+      extra: { source: "adapter" },
+      projectID: instance.project.id,
+    }
+    const recorded = recordedAdapter({
+      list() {
+        return [
+          {
+            type,
+            name: existing.name,
+            branch: "ignored",
+            directory: path.join(instance.directory, "ignored"),
+            extra: null,
+            projectID: instance.project.id,
+          },
+          discovered,
+        ]
+      },
+      target(info) {
+        return { type: "local", directory: info.directory ?? instance.directory }
+      },
+    })
+    registerAdapter(instance.project.id, type, recorded.adapter)
+
+    yield* workspace.syncList(instance.project)
+    const synced = (yield* workspace.list(instance.project)).filter((item) => item.name === discovered.name)
+
+    expect(synced).toHaveLength(1)
+    expect(synced[0]).toMatchObject(discovered)
+    expect(synced[0]?.id).toStartWith("wrk_")
+    expect(yield* workspace.list(instance.project)).toEqual(expect.arrayContaining([existing, synced[0]]))
+    expect(recorded.calls.list).toBe(1)
+    expect(recorded.calls.configure).toHaveLength(0)
+    expect(recorded.calls.create).toHaveLength(0)
+    expect(recorded.calls.target).toHaveLength(1)
+  }, { git: true })
+
+  it.instance("syncList calls every registered adapter with a list method", function* () {
+    const instance = yield* requireInstance
+    const workspace = yield* Workspace.Service
+    const typeA = unique("list-sync-a")
+    const typeB = unique("list-sync-b")
+    const adapterA = recordedAdapter({
+      list() {
+        return [
+          {
+            type: typeA,
+            name: "adapter-a",
+            branch: null,
+            directory: path.join(instance.directory, "adapter-a"),
+            extra: null,
+            projectID: instance.project.id,
+          },
+        ]
+      },
+      target(info) {
+        return { type: "local", directory: info.directory ?? instance.directory }
+      },
+    })
+    const adapterB = recordedAdapter({
+      list() {
+        return [
+          {
+            type: typeB,
+            name: "adapter-b",
+            branch: null,
+            directory: path.join(instance.directory, "adapter-b"),
+            extra: null,
+            projectID: instance.project.id,
+          },
+        ]
+      },
+      target(info) {
+        return { type: "local", directory: info.directory ?? instance.directory }
+      },
+    })
+    const noList = recordedAdapter({
+      target() {
+        return { type: "local", directory: instance.directory }
+      },
+    })
+    registerAdapter(instance.project.id, typeA, adapterA.adapter)
+    registerAdapter(instance.project.id, typeB, adapterB.adapter)
+    registerAdapter(instance.project.id, unique("list-sync-none"), noList.adapter)
+
+    yield* workspace.syncList(instance.project)
+    const synced = yield* workspace.list(instance.project)
+
+    expect(
+      synced
+        .filter((item) => item.type === typeA || item.type === typeB)
+        .map((item) => item.name)
+        .toSorted(),
+    ).toEqual(["adapter-a", "adapter-b"])
+    expect(adapterA.calls.list).toBe(1)
+    expect(adapterB.calls.list).toBe(1)
+    expect(noList.calls.list).toBe(0)
+  }, { git: true })
 
   it.live("remote create connects to routed event and history endpoints", () => {
     const calls: FetchCall[] = []
@@ -743,15 +703,10 @@ describe("workspace CRUD", () => {
     })
   })
 
-  it.instance(
-    "remove returns undefined for a missing workspace",
-    () =>
-      Effect.gen(function* () {
-        const workspace = yield* Workspace.Service
-        expect(yield* workspace.remove(WorkspaceID.ascending("wrk_missing_remove"))).toBeUndefined()
-      }),
-    { git: true },
-  )
+  it.instance("remove returns undefined for a missing workspace", function* () {
+    const workspace = yield* Workspace.Service
+    expect(yield* workspace.remove(WorkspaceID.ascending("wrk_missing_remove"))).toBeUndefined()
+  }, { git: true })
 
   it.instance(
     "remove deletes the workspace, associated sessions, adapter resources, and status",
@@ -786,33 +741,28 @@ describe("workspace CRUD", () => {
     { git: true },
   )
 
-  it.instance(
-    "remove still deletes the row when the adapter cannot remove resources",
-    () =>
-      Effect.gen(function* () {
-        const instance = yield* requireInstance
-        const workspace = yield* Workspace.Service
-        const type = unique("remove-throws")
-        const info = workspaceInfo(instance.project.id, type, { id: WorkspaceID.ascending("wrk_remove_throws") })
-        registerAdapter(
-          instance.project.id,
-          type,
-          recordedAdapter({
-            async remove() {
-              throw new Error("remove exploded")
-            },
-            target() {
-              return { type: "local", directory: "/unused" }
-            },
-          }).adapter,
-        )
-        insertWorkspace(info)
+  it.instance("remove still deletes the row when the adapter cannot remove resources", function* () {
+    const instance = yield* requireInstance
+    const workspace = yield* Workspace.Service
+    const type = unique("remove-throws")
+    const info = workspaceInfo(instance.project.id, type, { id: WorkspaceID.ascending("wrk_remove_throws") })
+    registerAdapter(
+      instance.project.id,
+      type,
+      recordedAdapter({
+        async remove() {
+          throw new Error("remove exploded")
+        },
+        target() {
+          return { type: "local", directory: "/unused" }
+        },
+      }).adapter,
+    )
+    insertWorkspace(info)
 
-        expect(yield* workspace.remove(info.id)).toEqual(info)
-        expect(yield* workspace.get(info.id)).toBeUndefined()
-      }),
-    { git: true },
-  )
+    expect(yield* workspace.remove(info.id)).toEqual(info)
+    expect(yield* workspace.get(info.id)).toBeUndefined()
+  }, { git: true })
 
   it.instance(
     "sessionWarp moves a session into a local workspace and claims ownership",
@@ -1053,134 +1003,114 @@ describe("workspace CRUD", () => {
 })
 
 describe("workspace sync state", () => {
-  it.instance(
-    "startWorkspaceSyncing is disabled by the experimental workspace flag",
-    () =>
+  it.instance("startWorkspaceSyncing is disabled by the experimental workspace flag", function* () {
+    const { directory: dir } = yield* TestInstance
+    const instance = yield* requireInstance
+    const workspace = yield* Workspace.Service
+    const sessionSvc = yield* SessionNs.Service
+    const type = unique("flag-disabled")
+    const info = workspaceInfo(instance.project.id, type)
+    const session = yield* sessionSvc.create({})
+    attachSessionToWorkspace(session.id, info.id)
+    insertWorkspace(info)
+    registerAdapter(instance.project.id, type, localAdapter(path.join(dir, "flag-disabled")).adapter)
+
+    yield* Effect.promise(() => startWorkspaceSyncingWithFlag(instance.project.id, false))
+    yield* Effect.sleep("25 millis")
+
+    expect((yield* workspace.status()).find((item) => item.workspaceID === info.id)?.status).toBeUndefined()
+  }, { git: true })
+
+  it.instance("startWorkspaceSyncing starts all workspaces", function* () {
+    const { directory: dir } = yield* TestInstance
+    const instance = yield* requireInstance
+    const workspace = yield* Workspace.Service
+    const projectID = instance.project.id
+    const firstType = unique("first")
+    const secondType = unique("second")
+    const first = workspaceInfo(projectID, firstType)
+    const second = workspaceInfo(projectID, secondType)
+    yield* Effect.promise(() => fs.mkdir(path.join(dir, "first"), { recursive: true }))
+    yield* Effect.promise(() => fs.mkdir(path.join(dir, "second"), { recursive: true }))
+    yield* Effect.sync(() => {
+      insertWorkspace(first)
+      insertWorkspace(second)
+      registerAdapter(projectID, firstType, localAdapter(path.join(dir, "first")).adapter)
+      registerAdapter(projectID, secondType, localAdapter(path.join(dir, "second")).adapter)
+    })
+    yield* Effect.addFinalizer(() =>
+      Effect.all([workspace.remove(first.id), workspace.remove(second.id)], { discard: true }).pipe(Effect.ignore),
+    )
+
+    yield* workspace.startWorkspaceSyncing(projectID)
+
+    yield* eventuallyEffect(
       Effect.gen(function* () {
-        const { directory: dir } = yield* TestInstance
-        const instance = yield* requireInstance
-        const workspace = yield* Workspace.Service
-        const sessionSvc = yield* SessionNs.Service
-        const type = unique("flag-disabled")
-        const info = workspaceInfo(instance.project.id, type)
-        const session = yield* sessionSvc.create({})
-        attachSessionToWorkspace(session.id, info.id)
-        insertWorkspace(info)
-        registerAdapter(instance.project.id, type, localAdapter(path.join(dir, "flag-disabled")).adapter)
-
-        yield* Effect.promise(() => startWorkspaceSyncingWithFlag(instance.project.id, false))
-        yield* Effect.sleep("25 millis")
-
-        expect((yield* workspace.status()).find((item) => item.workspaceID === info.id)?.status).toBeUndefined()
+        const status = yield* workspace.status()
+        expect(status.find((item) => item.workspaceID === first.id)?.status).toBe("connected")
+        expect(status.find((item) => item.workspaceID === second.id)?.status).toBe("connected")
       }),
-    { git: true },
-  )
+    )
+  }, { git: true })
 
-  it.instance(
-    "startWorkspaceSyncing starts all workspaces",
-    () =>
+  it.instance("local start reports error when the target directory is missing", function* () {
+    const { directory: dir } = yield* TestInstance
+    const instance = yield* requireInstance
+    const workspace = yield* Workspace.Service
+    const sessionSvc = yield* SessionNs.Service
+    const type = unique("missing-local")
+    const info = workspaceInfo(instance.project.id, type)
+    insertWorkspace(info)
+    registerAdapter(
+      instance.project.id,
+      type,
+      localAdapter(path.join(dir, "missing-target"), { createDir: false }).adapter,
+    )
+    attachSessionToWorkspace((yield* sessionSvc.create({})).id, info.id)
+
+    yield* workspace.startWorkspaceSyncing(instance.project.id)
+
+    yield* eventuallyEffect(
       Effect.gen(function* () {
-        const { directory: dir } = yield* TestInstance
-        const instance = yield* requireInstance
-        const workspace = yield* Workspace.Service
-        const projectID = instance.project.id
-        const firstType = unique("first")
-        const secondType = unique("second")
-        const first = workspaceInfo(projectID, firstType)
-        const second = workspaceInfo(projectID, secondType)
-        yield* Effect.promise(() => fs.mkdir(path.join(dir, "first"), { recursive: true }))
-        yield* Effect.promise(() => fs.mkdir(path.join(dir, "second"), { recursive: true }))
-        yield* Effect.sync(() => {
-          insertWorkspace(first)
-          insertWorkspace(second)
-          registerAdapter(projectID, firstType, localAdapter(path.join(dir, "first")).adapter)
-          registerAdapter(projectID, secondType, localAdapter(path.join(dir, "second")).adapter)
-        })
-        yield* Effect.addFinalizer(() =>
-          Effect.all([workspace.remove(first.id), workspace.remove(second.id)], { discard: true }).pipe(Effect.ignore),
-        )
-
-        yield* workspace.startWorkspaceSyncing(projectID)
-
-        yield* eventuallyEffect(
-          Effect.gen(function* () {
-            const status = yield* workspace.status()
-            expect(status.find((item) => item.workspaceID === first.id)?.status).toBe("connected")
-            expect(status.find((item) => item.workspaceID === second.id)?.status).toBe("connected")
-          }),
-        )
+        const status = yield* workspace.status()
+        expect(status.find((item) => item.workspaceID === info.id)?.status).toBe("error")
       }),
-    { git: true },
-  )
+    )
+    expect(yield* workspace.isSyncing(info.id)).toBe(false)
+    yield* workspace.remove(info.id)
+  }, { git: true })
 
-  it.instance(
-    "local start reports error when the target directory is missing",
-    () =>
+  it.instance("duplicate local status updates are suppressed", function* () {
+    const { directory: dir } = yield* TestInstance
+    const instance = yield* requireInstance
+    const workspace = yield* Workspace.Service
+    const sessionSvc = yield* SessionNs.Service
+    const captured = captureGlobalEvents()
+    yield* Effect.addFinalizer(() => Effect.sync(() => captured.dispose()))
+    const type = unique("dedupe-local")
+    const info = workspaceInfo(instance.project.id, type)
+    const target = path.join(dir, "dedupe-local")
+    yield* Effect.promise(() => fs.mkdir(target, { recursive: true }))
+    insertWorkspace(info)
+    registerAdapter(instance.project.id, type, localAdapter(target).adapter)
+    attachSessionToWorkspace((yield* sessionSvc.create({})).id, info.id)
+
+    yield* workspace.startWorkspaceSyncing(instance.project.id)
+    yield* workspace.startWorkspaceSyncing(instance.project.id)
+
+    yield* eventuallyEffect(
       Effect.gen(function* () {
-        const { directory: dir } = yield* TestInstance
-        const instance = yield* requireInstance
-        const workspace = yield* Workspace.Service
-        const sessionSvc = yield* SessionNs.Service
-        const type = unique("missing-local")
-        const info = workspaceInfo(instance.project.id, type)
-        insertWorkspace(info)
-        registerAdapter(
-          instance.project.id,
-          type,
-          localAdapter(path.join(dir, "missing-target"), { createDir: false }).adapter,
-        )
-        attachSessionToWorkspace((yield* sessionSvc.create({})).id, info.id)
-
-        yield* workspace.startWorkspaceSyncing(instance.project.id)
-
-        yield* eventuallyEffect(
-          Effect.gen(function* () {
-            const status = yield* workspace.status()
-            expect(status.find((item) => item.workspaceID === info.id)?.status).toBe("error")
-          }),
-        )
-        expect(yield* workspace.isSyncing(info.id)).toBe(false)
-        yield* workspace.remove(info.id)
+        const status = yield* workspace.status()
+        expect(status.find((item) => item.workspaceID === info.id)?.status).toBe("connected")
       }),
-    { git: true },
-  )
-
-  it.instance(
-    "duplicate local status updates are suppressed",
-    () =>
-      Effect.gen(function* () {
-        const { directory: dir } = yield* TestInstance
-        const instance = yield* requireInstance
-        const workspace = yield* Workspace.Service
-        const sessionSvc = yield* SessionNs.Service
-        const captured = captureGlobalEvents()
-        yield* Effect.addFinalizer(() => Effect.sync(() => captured.dispose()))
-        const type = unique("dedupe-local")
-        const info = workspaceInfo(instance.project.id, type)
-        const target = path.join(dir, "dedupe-local")
-        yield* Effect.promise(() => fs.mkdir(target, { recursive: true }))
-        insertWorkspace(info)
-        registerAdapter(instance.project.id, type, localAdapter(target).adapter)
-        attachSessionToWorkspace((yield* sessionSvc.create({})).id, info.id)
-
-        yield* workspace.startWorkspaceSyncing(instance.project.id)
-        yield* workspace.startWorkspaceSyncing(instance.project.id)
-
-        yield* eventuallyEffect(
-          Effect.gen(function* () {
-            const status = yield* workspace.status()
-            expect(status.find((item) => item.workspaceID === info.id)?.status).toBe("connected")
-          }),
-        )
-        expect(
-          captured.events.filter(
-            (event) => event.workspace === info.id && event.payload.type === Workspace.Event.Status.type,
-          ),
-        ).toHaveLength(1)
-        yield* workspace.remove(info.id)
-      }),
-    { git: true },
-  )
+    )
+    expect(
+      captured.events.filter(
+        (event) => event.workspace === info.id && event.payload.type === Workspace.Event.Status.type,
+      ),
+    ).toHaveLength(1)
+    yield* workspace.remove(info.id)
+  }, { git: true })
 
   it.live("remote start emits disconnected, connecting, and connected then refuses duplicate listeners", () => {
     const calls: FetchCall[] = []
@@ -1248,84 +1178,80 @@ describe("workspace sync state", () => {
     })
   })
 
-  it.live("remote connection HTTP failures set error and clear syncing", () =>
-    Effect.gen(function* () {
-      yield* HttpServer.serveEffect()(
+  it.live("remote connection HTTP failures set error and clear syncing", function* () {
+    yield* HttpServer.serveEffect()(
+      Effect.gen(function* () {
+        const req = yield* HttpServerRequest.HttpServerRequest
+        if (new URL(req.url, "http://localhost").pathname === "/failed/global/event")
+          return HttpServerResponse.text("nope", { status: 503 })
+        return HttpServerResponse.fromWeb(Response.json([]))
+      }),
+    )
+    const url = yield* serverUrl()
+    yield* provideTmpdirInstance(
+      () =>
         Effect.gen(function* () {
-          const req = yield* HttpServerRequest.HttpServerRequest
-          if (new URL(req.url, "http://localhost").pathname === "/failed/global/event")
-            return HttpServerResponse.text("nope", { status: 503 })
-          return HttpServerResponse.fromWeb(Response.json([]))
+          const workspace = yield* Workspace.Service
+          const sessionSvc = yield* SessionNs.Service
+          const instance = yield* requireInstance
+          const type = unique("remote-connect-fail")
+          const info = workspaceInfo(instance.project.id, type)
+          insertWorkspace(info)
+          registerAdapter(instance.project.id, type, remoteAdapter(`${url}/failed`).adapter)
+          attachSessionToWorkspace((yield* sessionSvc.create({})).id, info.id)
+
+          yield* workspace.startWorkspaceSyncing(instance.project.id)
+
+          yield* eventuallyEffect(
+            Effect.gen(function* () {
+              expect((yield* workspace.status()).find((item) => item.workspaceID === info.id)?.status).toBe("error")
+            }),
+          )
+          expect(yield* workspace.isSyncing(info.id)).toBe(false)
+          yield* workspace.remove(info.id)
         }),
-      )
-      const url = yield* serverUrl()
-      yield* provideTmpdirInstance(
-        () =>
-          Effect.gen(function* () {
-            const workspace = yield* Workspace.Service
-            const sessionSvc = yield* SessionNs.Service
-            const instance = yield* requireInstance
-            const type = unique("remote-connect-fail")
-            const info = workspaceInfo(instance.project.id, type)
-            insertWorkspace(info)
-            registerAdapter(instance.project.id, type, remoteAdapter(`${url}/failed`).adapter)
-            attachSessionToWorkspace((yield* sessionSvc.create({})).id, info.id)
+      { git: true },
+    )
+  })
 
-            yield* workspace.startWorkspaceSyncing(instance.project.id)
-
-            yield* eventuallyEffect(
-              Effect.gen(function* () {
-                expect((yield* workspace.status()).find((item) => item.workspaceID === info.id)?.status).toBe("error")
-              }),
-            )
-            expect(yield* workspace.isSyncing(info.id)).toBe(false)
-            yield* workspace.remove(info.id)
-          }),
-        { git: true },
-      )
-    }),
-  )
-
-  it.live("remote history HTTP failures set error", () =>
-    Effect.gen(function* () {
-      yield* HttpServer.serveEffect()(
+  it.live("remote history HTTP failures set error", function* () {
+    yield* HttpServer.serveEffect()(
+      Effect.gen(function* () {
+        const req = yield* HttpServerRequest.HttpServerRequest
+        const url = new URL(req.url, "http://localhost")
+        if (url.pathname === "/history-failed/global/event")
+          return HttpServerResponse.fromWeb(eventStreamResponse([], false))
+        if (url.pathname === "/history-failed/sync/history")
+          return HttpServerResponse.text("history failed", { status: 500 })
+        return HttpServerResponse.fromWeb(Response.json([]))
+      }),
+    )
+    const url = yield* serverUrl()
+    yield* provideTmpdirInstance(
+      () =>
         Effect.gen(function* () {
-          const req = yield* HttpServerRequest.HttpServerRequest
-          const url = new URL(req.url, "http://localhost")
-          if (url.pathname === "/history-failed/global/event")
-            return HttpServerResponse.fromWeb(eventStreamResponse([], false))
-          if (url.pathname === "/history-failed/sync/history")
-            return HttpServerResponse.text("history failed", { status: 500 })
-          return HttpServerResponse.fromWeb(Response.json([]))
+          const workspace = yield* Workspace.Service
+          const sessionSvc = yield* SessionNs.Service
+          const instance = yield* requireInstance
+          const type = unique("remote-history-fail")
+          const info = workspaceInfo(instance.project.id, type)
+          insertWorkspace(info)
+          registerAdapter(instance.project.id, type, remoteAdapter(`${url}/history-failed`).adapter)
+          attachSessionToWorkspace((yield* sessionSvc.create({})).id, info.id)
+
+          yield* workspace.startWorkspaceSyncing(instance.project.id)
+
+          yield* eventuallyEffect(
+            Effect.gen(function* () {
+              expect((yield* workspace.status()).find((item) => item.workspaceID === info.id)?.status).toBe("error")
+            }),
+          )
+          expect(yield* workspace.isSyncing(info.id)).toBe(false)
+          yield* workspace.remove(info.id)
         }),
-      )
-      const url = yield* serverUrl()
-      yield* provideTmpdirInstance(
-        () =>
-          Effect.gen(function* () {
-            const workspace = yield* Workspace.Service
-            const sessionSvc = yield* SessionNs.Service
-            const instance = yield* requireInstance
-            const type = unique("remote-history-fail")
-            const info = workspaceInfo(instance.project.id, type)
-            insertWorkspace(info)
-            registerAdapter(instance.project.id, type, remoteAdapter(`${url}/history-failed`).adapter)
-            attachSessionToWorkspace((yield* sessionSvc.create({})).id, info.id)
-
-            yield* workspace.startWorkspaceSyncing(instance.project.id)
-
-            yield* eventuallyEffect(
-              Effect.gen(function* () {
-                expect((yield* workspace.status()).find((item) => item.workspaceID === info.id)?.status).toBe("error")
-              }),
-            )
-            expect(yield* workspace.isSyncing(info.id)).toBe(false)
-            yield* workspace.remove(info.id)
-          }),
-        { git: true },
-      )
-    }),
-  )
+      { git: true },
+    )
+  })
 
   it.live("sync history sends the local sequence fence and replays returned events in workspace context", () => {
     const historyBodies: unknown[] = []
@@ -1399,77 +1325,75 @@ describe("workspace sync state", () => {
     })
   })
 
-  it.live("SSE forwards non-heartbeat events and ignores heartbeats", () =>
-    Effect.gen(function* () {
-      yield* HttpServer.serveEffect()(
+  it.live("SSE forwards non-heartbeat events and ignores heartbeats", function* () {
+    yield* HttpServer.serveEffect()(
+      Effect.gen(function* () {
+        const req = yield* HttpServerRequest.HttpServerRequest
+        const url = new URL(req.url, "http://localhost")
+        if (url.pathname === "/sse-forward/global/event")
+          return HttpServerResponse.fromWeb(
+            eventStreamResponse(
+              [
+                { directory: "remote-dir", project: "remote-project", payload: { type: "server.heartbeat" } },
+                {
+                  directory: "remote-dir",
+                  project: "remote-project",
+                  payload: { type: "custom.remote", properties: { ok: true } },
+                },
+              ],
+              false,
+            ),
+          )
+        if (url.pathname === "/sse-forward/sync/history") return HttpServerResponse.fromWeb(Response.json([]))
+        return HttpServerResponse.text("unexpected", { status: 500 })
+      }),
+    )
+    const url = yield* serverUrl()
+    yield* provideTmpdirInstance(
+      () =>
         Effect.gen(function* () {
-          const req = yield* HttpServerRequest.HttpServerRequest
-          const url = new URL(req.url, "http://localhost")
-          if (url.pathname === "/sse-forward/global/event")
-            return HttpServerResponse.fromWeb(
-              eventStreamResponse(
-                [
-                  { directory: "remote-dir", project: "remote-project", payload: { type: "server.heartbeat" } },
-                  {
-                    directory: "remote-dir",
-                    project: "remote-project",
-                    payload: { type: "custom.remote", properties: { ok: true } },
-                  },
-                ],
-                false,
+          const workspace = yield* Workspace.Service
+          const sessionSvc = yield* SessionNs.Service
+          const instance = yield* requireInstance
+          const captured = captureGlobalEvents()
+          try {
+            const type = unique("sse-forward")
+            const info = workspaceInfo(instance.project.id, type)
+            insertWorkspace(info)
+            registerAdapter(instance.project.id, type, remoteAdapter(`${url}/sse-forward`).adapter)
+            attachSessionToWorkspace((yield* sessionSvc.create({})).id, info.id)
+
+            yield* workspace.startWorkspaceSyncing(instance.project.id)
+
+            yield* eventuallyEffect(
+              Effect.sync(() =>
+                expect(
+                  captured.events.some(
+                    (event) => event.workspace === info.id && event.payload.type === "custom.remote",
+                  ),
+                ).toBe(true),
               ),
             )
-          if (url.pathname === "/sse-forward/sync/history") return HttpServerResponse.fromWeb(Response.json([]))
-          return HttpServerResponse.text("unexpected", { status: 500 })
+            expect(
+              captured.events.some(
+                (event) => event.workspace === info.id && event.payload.type === "server.heartbeat",
+              ),
+            ).toBe(false)
+            expect(
+              captured.events.find((event) => event.workspace === info.id && event.payload.type === "custom.remote"),
+            ).toMatchObject({
+              directory: "remote-dir",
+              project: "remote-project",
+              payload: { properties: { ok: true } },
+            })
+            yield* workspace.remove(info.id)
+          } finally {
+            captured.dispose()
+          }
         }),
-      )
-      const url = yield* serverUrl()
-      yield* provideTmpdirInstance(
-        () =>
-          Effect.gen(function* () {
-            const workspace = yield* Workspace.Service
-            const sessionSvc = yield* SessionNs.Service
-            const instance = yield* requireInstance
-            const captured = captureGlobalEvents()
-            try {
-              const type = unique("sse-forward")
-              const info = workspaceInfo(instance.project.id, type)
-              insertWorkspace(info)
-              registerAdapter(instance.project.id, type, remoteAdapter(`${url}/sse-forward`).adapter)
-              attachSessionToWorkspace((yield* sessionSvc.create({})).id, info.id)
-
-              yield* workspace.startWorkspaceSyncing(instance.project.id)
-
-              yield* eventuallyEffect(
-                Effect.sync(() =>
-                  expect(
-                    captured.events.some(
-                      (event) => event.workspace === info.id && event.payload.type === "custom.remote",
-                    ),
-                  ).toBe(true),
-                ),
-              )
-              expect(
-                captured.events.some(
-                  (event) => event.workspace === info.id && event.payload.type === "server.heartbeat",
-                ),
-              ).toBe(false)
-              expect(
-                captured.events.find((event) => event.workspace === info.id && event.payload.type === "custom.remote"),
-              ).toMatchObject({
-                directory: "remote-dir",
-                project: "remote-project",
-                payload: { properties: { ok: true } },
-              })
-              yield* workspace.remove(info.id)
-            } finally {
-              captured.dispose()
-            }
-          }),
-        { git: true },
-      )
-    }),
-  )
+      { git: true },
+    )
+  })
 
   it.live("SSE sync events are replayed and forwarded", () => {
     let sseSessionID: SessionID | undefined
@@ -1550,130 +1474,99 @@ describe("workspace sync state", () => {
 })
 
 describe("workspace waitForSync", () => {
-  it.instance(
-    "returns immediately for an empty fence",
-    () =>
-      Effect.gen(function* () {
-        const workspace = yield* Workspace.Service
-        expect(yield* workspace.waitForSync(WorkspaceID.ascending("wrk_wait_empty"), {})).toBeUndefined()
-      }),
-    { git: true },
-  )
+  it.instance("returns immediately for an empty fence", function* () {
+    const workspace = yield* Workspace.Service
+    expect(yield* workspace.waitForSync(WorkspaceID.ascending("wrk_wait_empty"), {})).toBeUndefined()
+  }, { git: true })
 
-  it.instance(
-    "returns immediately when the stored sequence already satisfies the fence",
-    () =>
-      Effect.gen(function* () {
-        const workspace = yield* Workspace.Service
-        const sessionID = SessionID.descending("ses_wait_done")
-        Database.use((db) => db.insert(EventSequenceTable).values({ aggregate_id: sessionID, seq: 4 }).run())
+  it.instance("returns immediately when the stored sequence already satisfies the fence", function* () {
+    const workspace = yield* Workspace.Service
+    const sessionID = SessionID.descending("ses_wait_done")
+    Database.use((db) => db.insert(EventSequenceTable).values({ aggregate_id: sessionID, seq: 4 }).run())
 
-        expect(yield* workspace.waitForSync(WorkspaceID.ascending("wrk_wait_done"), { [sessionID]: 4 })).toBeUndefined()
-        expect(
-          yield* workspace.waitForSync(WorkspaceID.ascending("wrk_wait_done_2"), { [sessionID]: 3 }),
-        ).toBeUndefined()
-      }),
-    { git: true },
-  )
+    expect(yield* workspace.waitForSync(WorkspaceID.ascending("wrk_wait_done"), { [sessionID]: 4 })).toBeUndefined()
+    expect(
+      yield* workspace.waitForSync(WorkspaceID.ascending("wrk_wait_done_2"), { [sessionID]: 3 }),
+    ).toBeUndefined()
+  }, { git: true })
 
-  it.instance(
-    "waits until the database reaches the requested sequence and a workspace event arrives",
-    () =>
-      Effect.gen(function* () {
-        const workspace = yield* Workspace.Service
-        const workspaceID = WorkspaceID.ascending("wrk_wait_event")
-        const sessionID = SessionID.descending("ses_wait_event")
-        Database.use((db) => db.insert(EventSequenceTable).values({ aggregate_id: sessionID, seq: 1 }).run())
+  it.instance("waits until the database reaches the requested sequence and a workspace event arrives", function* () {
+    const workspace = yield* Workspace.Service
+    const workspaceID = WorkspaceID.ascending("wrk_wait_event")
+    const sessionID = SessionID.descending("ses_wait_event")
+    Database.use((db) => db.insert(EventSequenceTable).values({ aggregate_id: sessionID, seq: 1 }).run())
 
-        yield* Effect.all(
-          [
-            workspace.waitForSync(workspaceID, { [sessionID]: 2 }),
-            Effect.gen(function* () {
-              yield* Effect.sleep("10 millis")
-              Database.use((db) =>
-                db
-                  .update(EventSequenceTable)
-                  .set({ seq: 2 })
-                  .where(eq(EventSequenceTable.aggregate_id, sessionID))
-                  .run(),
-              )
-              GlobalBus.emit("event", { workspace: workspaceID, payload: { type: "anything" } })
-            }),
-          ],
-          { concurrency: "unbounded" },
-        )
-      }),
-    { git: true },
-  )
+    yield* Effect.all(
+      [
+        workspace.waitForSync(workspaceID, { [sessionID]: 2 }),
+        Effect.gen(function* () {
+          yield* Effect.sleep("10 millis")
+          Database.use((db) =>
+            db
+              .update(EventSequenceTable)
+              .set({ seq: 2 })
+              .where(eq(EventSequenceTable.aggregate_id, sessionID))
+              .run(),
+          )
+          GlobalBus.emit("event", { workspace: workspaceID, payload: { type: "anything" } })
+        }),
+      ],
+      { concurrency: "unbounded" },
+    )
+  }, { git: true })
 
-  it.instance(
-    "a sync event for a different workspace can also release the fence",
-    () =>
-      Effect.gen(function* () {
-        const workspace = yield* Workspace.Service
-        const workspaceID = WorkspaceID.ascending("wrk_wait_sync_any")
-        const sessionID = SessionID.descending("ses_wait_sync_any")
-        Database.use((db) => db.insert(EventSequenceTable).values({ aggregate_id: sessionID, seq: 0 }).run())
+  it.instance("a sync event for a different workspace can also release the fence", function* () {
+    const workspace = yield* Workspace.Service
+    const workspaceID = WorkspaceID.ascending("wrk_wait_sync_any")
+    const sessionID = SessionID.descending("ses_wait_sync_any")
+    Database.use((db) => db.insert(EventSequenceTable).values({ aggregate_id: sessionID, seq: 0 }).run())
 
-        yield* Effect.all(
-          [
-            workspace.waitForSync(workspaceID, { [sessionID]: 1 }),
-            Effect.gen(function* () {
-              yield* Effect.sleep("10 millis")
-              Database.use((db) =>
-                db
-                  .update(EventSequenceTable)
-                  .set({ seq: 1 })
-                  .where(eq(EventSequenceTable.aggregate_id, sessionID))
-                  .run(),
-              )
-              GlobalBus.emit("event", {
-                workspace: WorkspaceID.ascending("wrk_other_workspace"),
-                payload: { type: "sync" },
-              })
-            }),
-          ],
-          { concurrency: "unbounded" },
-        )
-      }),
-    { git: true },
-  )
+    yield* Effect.all(
+      [
+        workspace.waitForSync(workspaceID, { [sessionID]: 1 }),
+        Effect.gen(function* () {
+          yield* Effect.sleep("10 millis")
+          Database.use((db) =>
+            db
+              .update(EventSequenceTable)
+              .set({ seq: 1 })
+              .where(eq(EventSequenceTable.aggregate_id, sessionID))
+              .run(),
+          )
+          GlobalBus.emit("event", {
+            workspace: WorkspaceID.ascending("wrk_other_workspace"),
+            payload: { type: "sync" },
+          })
+        }),
+      ],
+      { concurrency: "unbounded" },
+    )
+  }, { git: true })
 
-  it.instance(
-    "rejects with the abort reason when aborted",
-    () =>
-      Effect.gen(function* () {
-        const workspace = yield* Workspace.Service
-        const abort = new AbortController()
-        const reason = new Error("caller aborted")
-        const fiber = yield* Effect.forkChild(
-          workspace.waitForSync(
-            WorkspaceID.ascending("wrk_wait_abort"),
-            { [SessionID.descending("ses_wait_abort")]: 1 },
-            abort.signal,
-          ),
-        )
-        abort.abort(reason)
+  it.instance("rejects with the abort reason when aborted", function* () {
+    const workspace = yield* Workspace.Service
+    const abort = new AbortController()
+    const reason = new Error("caller aborted")
+    const fiber = yield* Effect.forkChild(
+      workspace.waitForSync(
+        WorkspaceID.ascending("wrk_wait_abort"),
+        { [SessionID.descending("ses_wait_abort")]: 1 },
+        abort.signal,
+      ),
+    )
+    abort.abort(reason)
 
-        expectExitContains(yield* Fiber.await(fiber), "WorkspaceSyncAbortedError", reason.message)
-      }),
-    { git: true },
-  )
+    expectExitContains(yield* Fiber.await(fiber), "WorkspaceSyncAbortedError", reason.message)
+  }, { git: true })
 
-  it.instance(
-    "times out with the requested fence in the error message",
-    () =>
-      Effect.gen(function* () {
-        const workspace = yield* Workspace.Service
-        const sessionID = SessionID.descending("ses_wait_timeout")
-        expectExitContains(
-          yield* Effect.exit(
-            workspace.waitForSync(WorkspaceID.ascending("wrk_wait_timeout"), { [sessionID]: 1 }, undefined, 25),
-          ),
-          `Timed out waiting for sync fence: {"${sessionID}":1}`,
-        )
-      }),
-    { git: true },
-    7000,
-  )
+  it.instance("times out with the requested fence in the error message", function* () {
+    const workspace = yield* Workspace.Service
+    const sessionID = SessionID.descending("ses_wait_timeout")
+    expectExitContains(
+      yield* Effect.exit(
+        workspace.waitForSync(WorkspaceID.ascending("wrk_wait_timeout"), { [sessionID]: 1 }, undefined, 25),
+      ),
+      `Timed out waiting for sync fence: {"${sessionID}":1}`,
+    )
+  }, { git: true }, 7000)
 })

@@ -180,168 +180,141 @@ function ready(directory: string) {
 // ---------------------------------------------------------------------------
 
 describeWatcher("FileWatcher", () => {
-  it.instance(
-    "publishes root create, update, and delete events",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const fs = yield* AppFileSystem.Service
-        const file = path.join(test.directory, "watch.txt")
-        const cases = [
-          { event: "add" as const, trigger: fs.writeFileString(file, "a") },
-          { event: "change" as const, trigger: fs.writeFileString(file, "b") },
-          { event: "unlink" as const, trigger: fs.remove(file) },
-        ]
+  it.instance("publishes root create, update, and delete events", function* () {
+    const test = yield* TestInstance
+    const fs = yield* AppFileSystem.Service
+    const file = path.join(test.directory, "watch.txt")
+    const cases = [
+      { event: "add" as const, trigger: fs.writeFileString(file, "a") },
+      { event: "change" as const, trigger: fs.writeFileString(file, "b") },
+      { event: "unlink" as const, trigger: fs.remove(file) },
+    ]
 
-        yield* withWatcher(
-          test.directory,
-          Effect.forEach(cases, ({ event, trigger }) =>
-            nextUpdate(test.directory, (evt) => evt.file === file && evt.event === event, trigger).pipe(
-              Effect.tap((evt) => Effect.sync(() => expect(evt).toEqual({ file, event }))),
-            ),
-          ),
-        )
-      }),
-    { git: true },
-  )
-
-  it.instance("watches non-git roots", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const fs = yield* AppFileSystem.Service
-      const file = path.join(test.directory, "plain.txt")
-
-      yield* withWatcher(
-        test.directory,
-        nextUpdate(test.directory, (e) => e.file === file && e.event === "add", fs.writeFileString(file, "plain")).pipe(
-          Effect.tap((evt) => Effect.sync(() => expect(evt).toEqual({ file, event: "add" }))),
+    yield* withWatcher(
+      test.directory,
+      Effect.forEach(cases, ({ event, trigger }) =>
+        nextUpdate(test.directory, (evt) => evt.file === file && evt.event === event, trigger).pipe(
+          Effect.tap((evt) => Effect.sync(() => expect(evt).toEqual({ file, event }))),
         ),
-      )
-    }),
-  )
+      ),
+    )
+  }, { git: true })
 
-  it.instance(
-    "cleanup stops publishing events",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const fs = yield* AppFileSystem.Service
-        const file = path.join(test.directory, "after-dispose.txt")
+  it.instance("watches non-git roots", function* () {
+    const test = yield* TestInstance
+    const fs = yield* AppFileSystem.Service
+    const file = path.join(test.directory, "plain.txt")
 
-        // Start and immediately stop the watcher (withWatcher disposes on exit).
-        yield* withWatcher(test.directory, Effect.void)
+    yield* withWatcher(
+      test.directory,
+      nextUpdate(test.directory, (e) => e.file === file && e.event === "add", fs.writeFileString(file, "plain")).pipe(
+        Effect.tap((evt) => Effect.sync(() => expect(evt).toEqual({ file, event: "add" }))),
+      ),
+    )
+  })
 
-        // Now write a file - no watcher should be listening.
-        yield* noUpdate(test.directory, (e) => e.file === file, fs.writeFileString(file, "gone")).pipe(
-          provideInstance(test.directory),
-        )
-      }),
-    { git: true },
-  )
+  it.instance("cleanup stops publishing events", function* () {
+    const test = yield* TestInstance
+    const fs = yield* AppFileSystem.Service
+    const file = path.join(test.directory, "after-dispose.txt")
 
-  it.instance(
-    "ignores .git/index changes",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const fs = yield* AppFileSystem.Service
-        const git = yield* Git.Service
-        const gitIndex = path.join(test.directory, ".git", "index")
-        const edit = path.join(test.directory, "tracked.txt")
+    // Start and immediately stop the watcher (withWatcher disposes on exit).
+    yield* withWatcher(test.directory, Effect.void)
 
-        yield* withWatcher(
-          test.directory,
-          noUpdate(
-            test.directory,
-            (e) => e.file === gitIndex,
-            fs.writeFileString(edit, "a").pipe(Effect.andThen(git.run(["add", "."], { cwd: test.directory }))),
-          ),
-        )
-      }),
-    { git: true },
-  )
+    // Now write a file - no watcher should be listening.
+    yield* noUpdate(test.directory, (e) => e.file === file, fs.writeFileString(file, "gone")).pipe(
+      provideInstance(test.directory),
+    )
+  }, { git: true })
 
-  it.instance(
-    "publishes .git/HEAD events",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const fs = yield* AppFileSystem.Service
-        const git = yield* Git.Service
-        const head = path.join(test.directory, ".git", "HEAD")
-        const branch = `watch-${Math.random().toString(36).slice(2)}`
-        yield* git.run(["branch", branch], { cwd: test.directory })
+  it.instance("ignores .git/index changes", function* () {
+    const test = yield* TestInstance
+    const fs = yield* AppFileSystem.Service
+    const git = yield* Git.Service
+    const gitIndex = path.join(test.directory, ".git", "index")
+    const edit = path.join(test.directory, "tracked.txt")
 
-        yield* withWatcher(
-          test.directory,
-          nextUpdate(
-            test.directory,
-            (evt) => evt.file === head && evt.event !== "unlink",
-            fs.writeFileString(head, `ref: refs/heads/${branch}\n`),
-          ).pipe(
-            Effect.tap((evt) =>
-              Effect.sync(() => {
-                expect(evt.file).toBe(head)
-                expect(["add", "change"]).toContain(evt.event)
-              }),
-            ),
-          ),
-        )
-      }),
-    { git: true },
-  )
+    yield* withWatcher(
+      test.directory,
+      noUpdate(
+        test.directory,
+        (e) => e.file === gitIndex,
+        fs.writeFileString(edit, "a").pipe(Effect.andThen(git.run(["add", "."], { cwd: test.directory }))),
+      ),
+    )
+  }, { git: true })
+
+  it.instance("publishes .git/HEAD events", function* () {
+    const test = yield* TestInstance
+    const fs = yield* AppFileSystem.Service
+    const git = yield* Git.Service
+    const head = path.join(test.directory, ".git", "HEAD")
+    const branch = `watch-${Math.random().toString(36).slice(2)}`
+    yield* git.run(["branch", branch], { cwd: test.directory })
+
+    yield* withWatcher(
+      test.directory,
+      nextUpdate(
+        test.directory,
+        (evt) => evt.file === head && evt.event !== "unlink",
+        fs.writeFileString(head, `ref: refs/heads/${branch}\n`),
+      ).pipe(
+        Effect.tap((evt) =>
+          Effect.sync(() => {
+            expect(evt.file).toBe(head)
+            expect(["add", "change"]).toContain(evt.event)
+          }),
+        ),
+      ),
+    )
+  }, { git: true })
 
   // Symlink support varies by platform; skip where unavailable
   const describeSymlink = process.platform !== "win32" ? describe : describe.skip
 
   describeSymlink("symlinked .git", () => {
-    it.instance(
-      "publishes .git/HEAD events through a symlinked .git directory",
-      () =>
-        Effect.gen(function* () {
-          const test = yield* TestInstance
-          const fs = yield* AppFileSystem.Service
-          const git = yield* Git.Service
-          const dir = test.directory
-          const actualGit = path.join(dir, "..", "tmp_actual_git_" + Math.random().toString(36).slice(2))
+    it.instance("publishes .git/HEAD events through a symlinked .git directory", function* () {
+      const test = yield* TestInstance
+      const fs = yield* AppFileSystem.Service
+      const git = yield* Git.Service
+      const dir = test.directory
+      const actualGit = path.join(dir, "..", "tmp_actual_git_" + Math.random().toString(36).slice(2))
 
-          // Move .git to a sibling directory and replace with a symlink
-          yield* Effect.promise(() => import("fs")).pipe(
-            Effect.flatMap((nodeFs) =>
-              Effect.all([
-                Effect.promise(() => nodeFs.promises.rename(path.join(dir, ".git"), actualGit)),
-                Effect.promise(() => nodeFs.promises.symlink(actualGit, path.join(dir, ".git"))),
-              ]),
-            ),
-          )
+      // Move .git to a sibling directory and replace with a symlink
+      yield* Effect.promise(() => import("fs")).pipe(
+        Effect.flatMap((nodeFs) =>
+          Effect.all([
+            Effect.promise(() => nodeFs.promises.rename(path.join(dir, ".git"), actualGit)),
+            Effect.promise(() => nodeFs.promises.symlink(actualGit, path.join(dir, ".git"))),
+          ]),
+        ),
+      )
 
-          yield* Effect.acquireRelease(Effect.succeed(actualGit), (p) =>
-            Effect.promise(() =>
-              import("fs").then((f) => f.promises.rm(p, { recursive: true, force: true }).catch(() => undefined)),
-            ),
-          )
+      yield* Effect.acquireRelease(Effect.succeed(actualGit), (p) =>
+        Effect.promise(() =>
+          import("fs").then((f) => f.promises.rm(p, { recursive: true, force: true }).catch(() => undefined)),
+        ),
+      )
 
-          const head = path.join(dir, ".git", "HEAD")
-          const branch = `watch-${Math.random().toString(36).slice(2)}`
-          yield* git.run(["branch", branch], { cwd: dir })
+      const head = path.join(dir, ".git", "HEAD")
+      const branch = `watch-${Math.random().toString(36).slice(2)}`
+      yield* git.run(["branch", branch], { cwd: dir })
 
-          yield* withWatcher(
-            dir,
-            nextUpdate(
-              dir,
-              (evt) => evt.file === path.join(actualGit, "HEAD") && evt.event !== "unlink",
-              fs.writeFileString(head, `ref: refs/heads/${branch}\n`),
-            ).pipe(
-              Effect.tap((evt) =>
-                Effect.sync(() => {
-                  expect(evt.file).toBe(path.join(actualGit, "HEAD"))
-                  expect(["add", "change"]).toContain(evt.event)
-                }),
-              ),
-            ),
-          )
-        }),
-      { git: true },
-    )
+      yield* withWatcher(
+        dir,
+        nextUpdate(
+          dir,
+          (evt) => evt.file === path.join(actualGit, "HEAD") && evt.event !== "unlink",
+          fs.writeFileString(head, `ref: refs/heads/${branch}\n`),
+        ).pipe(
+          Effect.tap((evt) =>
+            Effect.sync(() => {
+              expect(evt.file).toBe(path.join(actualGit, "HEAD"))
+              expect(["add", "change"]).toContain(evt.event)
+            }),
+          ),
+        ),
+      )
+    }, { git: true })
   })
 })

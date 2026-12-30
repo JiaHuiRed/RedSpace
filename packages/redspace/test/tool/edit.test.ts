@@ -102,263 +102,225 @@ const onceBus = Effect.fn("EditToolTest.onceBus")(function* (def: typeof FileWat
 describe("tool.edit", () => {
   // 260810 cc audit R2: 写前已读守卫（FileTime）
   describe("写前已读守卫", () => {
-    it.instance("拒绝编辑本会话从未 read 过的文件", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "unread.txt")
-        // 绕过 put()（它会记录已读），模拟外部落盘的文件
-        yield* Effect.promise(() => fs.writeFile(filepath, "content", "utf-8"))
+    it.instance("拒绝编辑本会话从未 read 过的文件", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "unread.txt")
+      // 绕过 put()（它会记录已读），模拟外部落盘的文件
+      yield* Effect.promise(() => fs.writeFile(filepath, "content", "utf-8"))
 
-        const err = yield* fail({ filePath: filepath, oldString: "content", newString: "changed" })
-        expect(err.message).toContain("read tool")
+      const err = yield* fail({ filePath: filepath, oldString: "content", newString: "changed" })
+      expect(err.message).toContain("read tool")
 
-        // 空 oldString 的整文件覆写路径同样被拦
-        const err2 = yield* fail({ filePath: filepath, oldString: "", newString: "changed" })
-        expect(err2.message).toContain("read tool")
-        expect(yield* load(filepath)).toBe("content")
-      }),
-    )
+      // 空 oldString 的整文件覆写路径同样被拦
+      const err2 = yield* fail({ filePath: filepath, oldString: "", newString: "changed" })
+      expect(err2.message).toContain("read tool")
+      expect(yield* load(filepath)).toBe("content")
+    })
 
-    it.instance("拒绝编辑读后被外部改动过的文件", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "stale.txt")
-        yield* put(filepath, "original")
-        // 261108 Red 261105 v2 记录带内容哈希：mtime 变、字节相同（touch/无改动保存）
-        // 会被哈希容差放行——外部改动的模拟必须真改字节，只拨 mtime 在哪都会漏
-        yield* Effect.promise(() => fs.writeFile(filepath, "tampered", "utf-8"))
-        // writeFile 的 mtime 可能与记录值同 tick（Windows 计时器粒度 15.6ms），
-        // 拨到过去保证与记录值不等；内容已不同，哈希容差不会再放行
-        const past = new Date(Date.now() - 5000)
-        yield* Effect.promise(() => fs.utimes(filepath, past, past))
+    it.instance("拒绝编辑读后被外部改动过的文件", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "stale.txt")
+      yield* put(filepath, "original")
+      // 261108 Red 261105 v2 记录带内容哈希：mtime 变、字节相同（touch/无改动保存）
+      // 会被哈希容差放行——外部改动的模拟必须真改字节，只拨 mtime 在哪都会漏
+      yield* Effect.promise(() => fs.writeFile(filepath, "tampered", "utf-8"))
+      // writeFile 的 mtime 可能与记录值同 tick（Windows 计时器粒度 15.6ms），
+      // 拨到过去保证与记录值不等；内容已不同，哈希容差不会再放行
+      const past = new Date(Date.now() - 5000)
+      yield* Effect.promise(() => fs.utimes(filepath, past, past))
 
-        const err = yield* fail({ filePath: filepath, oldString: "tampered", newString: "changed" })
-        expect(err.message).toContain("modified externally")
-        expect(yield* load(filepath)).toBe("tampered")
-      }),
-    )
+      const err = yield* fail({ filePath: filepath, oldString: "tampered", newString: "changed" })
+      expect(err.message).toContain("modified externally")
+      expect(yield* load(filepath)).toBe("tampered")
+    })
 
-    it.instance("工具自己的写入会刷新记录，连续编辑不误报", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "twice.txt")
-        yield* put(filepath, "one")
-        yield* run({ filePath: filepath, oldString: "one", newString: "two" })
-        yield* run({ filePath: filepath, oldString: "two", newString: "three" })
-        expect(yield* load(filepath)).toBe("three")
-      }),
-    )
+    it.instance("工具自己的写入会刷新记录，连续编辑不误报", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "twice.txt")
+      yield* put(filepath, "one")
+      yield* run({ filePath: filepath, oldString: "one", newString: "two" })
+      yield* run({ filePath: filepath, oldString: "two", newString: "three" })
+      expect(yield* load(filepath)).toBe("three")
+    })
   })
 
   // 260811 cc: 文件锁表引用计数回收——此前每碰一个新文件永久泄漏一个 Semaphore
   describe("文件锁回收", () => {
-    it.instance("编辑结束后锁表清空", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const a = path.join(test.directory, "lock-a.txt")
-        const b = path.join(test.directory, "lock-b.txt")
-        yield* put(a, "aa")
-        yield* put(b, "bb")
-        yield* run({ filePath: a, oldString: "aa", newString: "a2" })
-        yield* run({ filePath: b, oldString: "bb", newString: "b2" })
-        // 失败路径同样要回收
-        yield* fail({ filePath: a, oldString: "不存在的内容", newString: "x" })
-        expect(fileLockCount()).toBe(0)
-      }),
-    )
+    it.instance("编辑结束后锁表清空", function* () {
+      const test = yield* TestInstance
+      const a = path.join(test.directory, "lock-a.txt")
+      const b = path.join(test.directory, "lock-b.txt")
+      yield* put(a, "aa")
+      yield* put(b, "bb")
+      yield* run({ filePath: a, oldString: "aa", newString: "a2" })
+      yield* run({ filePath: b, oldString: "bb", newString: "b2" })
+      // 失败路径同样要回收
+      yield* fail({ filePath: a, oldString: "不存在的内容", newString: "x" })
+      expect(fileLockCount()).toBe(0)
+    })
   })
 
   describe("creating new files", () => {
-    it.instance("preserves BOM when oldString is empty on existing files", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "existing.cs")
-        const bom = String.fromCharCode(0xfeff)
-        yield* put(filepath, `${bom}using System;\n`)
+    it.instance("preserves BOM when oldString is empty on existing files", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "existing.cs")
+      const bom = String.fromCharCode(0xfeff)
+      yield* put(filepath, `${bom}using System;\n`)
 
-        const result = yield* run({ filePath: filepath, oldString: "", newString: "using Up;\n" })
+      const result = yield* run({ filePath: filepath, oldString: "", newString: "using Up;\n" })
 
-        expect(result.metadata.diff).toContain("-using System;")
-        expect(result.metadata.diff).toContain("+using Up;")
+      expect(result.metadata.diff).toContain("-using System;")
+      expect(result.metadata.diff).toContain("+using Up;")
 
-        const content = yield* loadRaw(filepath)
-        expect(content.charCodeAt(0)).toBe(0xfeff)
-        expect(content.slice(1)).toBe("using Up;\n")
-      }),
-    )
+      const content = yield* loadRaw(filepath)
+      expect(content.charCodeAt(0)).toBe(0xfeff)
+      expect(content.slice(1)).toBe("using Up;\n")
+    })
 
-    it.instance("creates new file with nested directories", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "nested", "dir", "file.txt")
+    it.instance("creates new file with nested directories", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "nested", "dir", "file.txt")
 
-        const result = yield* run({ filePath: filepath, oldString: "", newString: "nested file" })
+      const result = yield* run({ filePath: filepath, oldString: "", newString: "nested file" })
 
-        expect(result.metadata.diff).toContain("nested file")
-        expect(yield* load(filepath)).toBe("nested file")
-      }),
-    )
+      expect(result.metadata.diff).toContain("nested file")
+      expect(yield* load(filepath)).toBe("nested file")
+    })
 
-    it.instance("emits add event for new files", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const updated = yield* onceBus(FileWatcher.Event.Updated)
+    it.instance("emits add event for new files", function* () {
+      const test = yield* TestInstance
+      const updated = yield* onceBus(FileWatcher.Event.Updated)
 
-        yield* run({ filePath: path.join(test.directory, "new.txt"), oldString: "", newString: "content" })
-        yield* Deferred.await(updated)
-      }),
-    )
+      yield* run({ filePath: path.join(test.directory, "new.txt"), oldString: "", newString: "content" })
+      yield* Deferred.await(updated)
+    })
   })
 
   describe("editing existing files", () => {
-    it.instance("replaces text in existing file", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "existing.txt")
-        yield* put(filepath, "old content here")
+    it.instance("replaces text in existing file", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "existing.txt")
+      yield* put(filepath, "old content here")
 
-        const result = yield* run({ filePath: filepath, oldString: "old content", newString: "new content" })
+      const result = yield* run({ filePath: filepath, oldString: "old content", newString: "new content" })
 
-        expect(result.output).toContain("Edit applied successfully")
-        expect(yield* load(filepath)).toBe("new content here")
-      }),
-    )
+      expect(result.output).toContain("Edit applied successfully")
+      expect(yield* load(filepath)).toBe("new content here")
+    })
 
-    it.instance("replaces the first visible line in BOM files", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "existing.cs")
-        const bom = String.fromCharCode(0xfeff)
-        yield* put(filepath, `${bom}using System;\nclass Test {}\n`)
+    it.instance("replaces the first visible line in BOM files", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "existing.cs")
+      const bom = String.fromCharCode(0xfeff)
+      yield* put(filepath, `${bom}using System;\nclass Test {}\n`)
 
-        const result = yield* run({ filePath: filepath, oldString: "using System;", newString: "using Up;" })
+      const result = yield* run({ filePath: filepath, oldString: "using System;", newString: "using Up;" })
 
-        expect(result.metadata.diff).toContain("-using System;")
-        expect(result.metadata.diff).toContain("+using Up;")
-        expect(result.metadata.diff).not.toContain(bom)
+      expect(result.metadata.diff).toContain("-using System;")
+      expect(result.metadata.diff).toContain("+using Up;")
+      expect(result.metadata.diff).not.toContain(bom)
 
-        const content = yield* loadRaw(filepath)
-        expect(content.charCodeAt(0)).toBe(0xfeff)
-        expect(content.slice(1)).toBe("using Up;\nclass Test {}\n")
-      }),
-    )
+      const content = yield* loadRaw(filepath)
+      expect(content.charCodeAt(0)).toBe(0xfeff)
+      expect(content.slice(1)).toBe("using Up;\nclass Test {}\n")
+    })
 
-    it.instance("throws error when file does not exist", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        expect(
-          (yield* fail({ filePath: path.join(test.directory, "nonexistent.txt"), oldString: "old", newString: "new" }))
-            .message,
-        ).toContain("not found")
-      }),
-    )
+    it.instance("throws error when file does not exist", function* () {
+      const test = yield* TestInstance
+      expect(
+        (yield* fail({ filePath: path.join(test.directory, "nonexistent.txt"), oldString: "old", newString: "new" }))
+          .message,
+      ).toContain("not found")
+    })
 
-    it.instance("throws error when oldString equals newString", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "file.txt")
-        yield* put(filepath, "content")
+    it.instance("throws error when oldString equals newString", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "file.txt")
+      yield* put(filepath, "content")
 
-        expect((yield* fail({ filePath: filepath, oldString: "same", newString: "same" })).message).toContain(
-          "identical",
-        )
-      }),
-    )
+      expect((yield* fail({ filePath: filepath, oldString: "same", newString: "same" })).message).toContain(
+        "identical",
+      )
+    })
 
-    it.instance("throws error when oldString not found in file", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "file.txt")
-        yield* put(filepath, "actual content")
+    it.instance("throws error when oldString not found in file", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "file.txt")
+      yield* put(filepath, "actual content")
 
-        expect(yield* fail({ filePath: filepath, oldString: "not in file", newString: "replacement" })).toBeInstanceOf(
-          Error,
-        )
-      }),
-    )
+      expect(yield* fail({ filePath: filepath, oldString: "not in file", newString: "replacement" })).toBeInstanceOf(
+        Error,
+      )
+    })
 
-    it.instance("replaces all occurrences with replaceAll option", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "file.txt")
-        yield* put(filepath, "foo bar foo baz foo")
+    it.instance("replaces all occurrences with replaceAll option", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "file.txt")
+      yield* put(filepath, "foo bar foo baz foo")
 
-        yield* run({ filePath: filepath, oldString: "foo", newString: "qux", replaceAll: true })
+      yield* run({ filePath: filepath, oldString: "foo", newString: "qux", replaceAll: true })
 
-        expect(yield* load(filepath)).toBe("qux bar qux baz qux")
-      }),
-    )
+      expect(yield* load(filepath)).toBe("qux bar qux baz qux")
+    })
 
-    it.instance("writes dollar substitutions literally in bulk edits", () =>
-      Effect.gen(function* () {
-        const { directory } = yield* TestInstance
-        const filepath = path.join(directory, "script.txt")
-        const replacement = "$$ $& $` $'"
-        yield* put(filepath, "first TOKEN\nsecond TOKEN\n")
-        yield* run({ filePath: filepath, oldString: "TOKEN", newString: replacement, replaceAll: true })
-        expect(yield* loadRaw(filepath)).toBe(`first ${replacement}\nsecond ${replacement}\n`)
-      }),
-    )
+    it.instance("writes dollar substitutions literally in bulk edits", function* () {
+      const { directory } = yield* TestInstance
+      const filepath = path.join(directory, "script.txt")
+      const replacement = "$$ $& $` $'"
+      yield* put(filepath, "first TOKEN\nsecond TOKEN\n")
+      yield* run({ filePath: filepath, oldString: "TOKEN", newString: replacement, replaceAll: true })
+      expect(yield* loadRaw(filepath)).toBe(`first ${replacement}\nsecond ${replacement}\n`)
+    })
 
-    it.instance("emits change event for existing files", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "file.txt")
-        yield* put(filepath, "original")
-        const updated = yield* onceBus(FileWatcher.Event.Updated)
+    it.instance("emits change event for existing files", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "file.txt")
+      yield* put(filepath, "original")
+      const updated = yield* onceBus(FileWatcher.Event.Updated)
 
-        yield* run({ filePath: filepath, oldString: "original", newString: "modified" })
-        yield* Deferred.await(updated)
-      }),
-    )
+      yield* run({ filePath: filepath, oldString: "original", newString: "modified" })
+      yield* Deferred.await(updated)
+    })
   })
 
   describe("edge cases", () => {
-    it.instance("handles CRLF line endings", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "file.txt")
-        yield* put(filepath, "line1\r\nold\r\nline3")
+    it.instance("handles CRLF line endings", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "file.txt")
+      yield* put(filepath, "line1\r\nold\r\nline3")
 
-        yield* run({ filePath: filepath, oldString: "old", newString: "new" })
+      yield* run({ filePath: filepath, oldString: "old", newString: "new" })
 
-        expect(yield* load(filepath)).toBe("line1\r\nnew\r\nline3")
-      }),
-    )
+      expect(yield* load(filepath)).toBe("line1\r\nnew\r\nline3")
+    })
 
-    it.instance("throws error when oldString equals newString", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "file.txt")
-        yield* put(filepath, "content")
+    it.instance("throws error when oldString equals newString", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "file.txt")
+      yield* put(filepath, "content")
 
-        expect((yield* fail({ filePath: filepath, oldString: "", newString: "" })).message).toContain("identical")
-      }),
-    )
+      expect((yield* fail({ filePath: filepath, oldString: "", newString: "" })).message).toContain("identical")
+    })
 
-    it.instance("throws error when path is directory", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const dirpath = path.join(test.directory, "adir")
-        yield* makeDirectory(dirpath)
+    it.instance("throws error when path is directory", function* () {
+      const test = yield* TestInstance
+      const dirpath = path.join(test.directory, "adir")
+      yield* makeDirectory(dirpath)
 
-        expect((yield* fail({ filePath: dirpath, oldString: "old", newString: "new" })).message).toContain("directory")
-      }),
-    )
+      expect((yield* fail({ filePath: dirpath, oldString: "old", newString: "new" })).message).toContain("directory")
+    })
 
-    it.instance("tracks file diff statistics", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "file.txt")
-        yield* put(filepath, "line1\nline2\nline3")
+    it.instance("tracks file diff statistics", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "file.txt")
+      yield* put(filepath, "line1\nline2\nline3")
 
-        const result = yield* run({ filePath: filepath, oldString: "line2", newString: "new line a\nnew line b" })
+      const result = yield* run({ filePath: filepath, oldString: "line2", newString: "new line a\nnew line b" })
 
-        expect(yield* load(filepath)).toBe("line1\nnew line a\nnew line b\nline3")
-        expect(result.metadata.filediff.file).toBe(filepath)
-        expect(result.metadata.filediff.additions).toBeGreaterThan(0)
-      }),
-    )
+      expect(yield* load(filepath)).toBe("line1\nnew line a\nnew line b\nline3")
+      expect(result.metadata.filediff.file).toBe(filepath)
+      expect(result.metadata.filediff.additions).toBeGreaterThan(0)
+    })
   })
 
   describe("line endings", () => {
@@ -392,196 +354,170 @@ describe("tool.edit", () => {
       return yield* load(filePath)
     })
 
-    it.instance("preserves LF with LF multi-line strings", () =>
-      Effect.gen(function* () {
-        const content = normalize(old + "\n", "\n")
-        const output = yield* apply({
-          content,
-          oldString: normalize(old, "\n"),
-          newString: normalize(next, "\n"),
-        })
-        expect(output).toBe(normalize(next + "\n", "\n"))
-      }),
-    )
+    it.instance("preserves LF with LF multi-line strings", function* () {
+      const content = normalize(old + "\n", "\n")
+      const output = yield* apply({
+        content,
+        oldString: normalize(old, "\n"),
+        newString: normalize(next, "\n"),
+      })
+      expect(output).toBe(normalize(next + "\n", "\n"))
+    })
 
-    it.instance("preserves CRLF with CRLF multi-line strings", () =>
-      Effect.gen(function* () {
-        const content = normalize(old + "\n", "\r\n")
-        const output = yield* apply({
-          content,
-          oldString: normalize(old, "\r\n"),
-          newString: normalize(next, "\r\n"),
-        })
-        expect(output).toBe(normalize(next + "\n", "\r\n"))
-      }),
-    )
+    it.instance("preserves CRLF with CRLF multi-line strings", function* () {
+      const content = normalize(old + "\n", "\r\n")
+      const output = yield* apply({
+        content,
+        oldString: normalize(old, "\r\n"),
+        newString: normalize(next, "\r\n"),
+      })
+      expect(output).toBe(normalize(next + "\n", "\r\n"))
+    })
 
-    it.instance("preserves LF when old/new use CRLF", () =>
-      Effect.gen(function* () {
-        const content = normalize(old + "\n", "\n")
-        const output = yield* apply({
-          content,
-          oldString: normalize(old, "\r\n"),
-          newString: normalize(next, "\r\n"),
-        })
-        expect(output).toBe(normalize(next + "\n", "\n"))
-      }),
-    )
+    it.instance("preserves LF when old/new use CRLF", function* () {
+      const content = normalize(old + "\n", "\n")
+      const output = yield* apply({
+        content,
+        oldString: normalize(old, "\r\n"),
+        newString: normalize(next, "\r\n"),
+      })
+      expect(output).toBe(normalize(next + "\n", "\n"))
+    })
 
-    it.instance("preserves CRLF when old/new use LF", () =>
-      Effect.gen(function* () {
-        const content = normalize(old + "\n", "\r\n")
-        const output = yield* apply({
-          content,
-          oldString: normalize(old, "\n"),
-          newString: normalize(next, "\n"),
-        })
-        expect(output).toBe(normalize(next + "\n", "\r\n"))
-      }),
-    )
+    it.instance("preserves CRLF when old/new use LF", function* () {
+      const content = normalize(old + "\n", "\r\n")
+      const output = yield* apply({
+        content,
+        oldString: normalize(old, "\n"),
+        newString: normalize(next, "\n"),
+      })
+      expect(output).toBe(normalize(next + "\n", "\r\n"))
+    })
 
-    it.instance("preserves LF when newString uses CRLF", () =>
-      Effect.gen(function* () {
-        const content = normalize(old + "\n", "\n")
-        const output = yield* apply({
-          content,
-          oldString: normalize(old, "\n"),
-          newString: normalize(next, "\r\n"),
-        })
-        expect(output).toBe(normalize(next + "\n", "\n"))
-      }),
-    )
+    it.instance("preserves LF when newString uses CRLF", function* () {
+      const content = normalize(old + "\n", "\n")
+      const output = yield* apply({
+        content,
+        oldString: normalize(old, "\n"),
+        newString: normalize(next, "\r\n"),
+      })
+      expect(output).toBe(normalize(next + "\n", "\n"))
+    })
 
-    it.instance("preserves CRLF when newString uses LF", () =>
-      Effect.gen(function* () {
-        const content = normalize(old + "\n", "\r\n")
-        const output = yield* apply({
-          content,
-          oldString: normalize(old, "\r\n"),
-          newString: normalize(next, "\n"),
-        })
-        expect(output).toBe(normalize(next + "\n", "\r\n"))
-      }),
-    )
+    it.instance("preserves CRLF when newString uses LF", function* () {
+      const content = normalize(old + "\n", "\r\n")
+      const output = yield* apply({
+        content,
+        oldString: normalize(old, "\r\n"),
+        newString: normalize(next, "\n"),
+      })
+      expect(output).toBe(normalize(next + "\n", "\r\n"))
+    })
 
-    it.instance("preserves LF with mixed old/new line endings", () =>
-      Effect.gen(function* () {
-        const content = normalize(old + "\n", "\n")
-        const output = yield* apply({
-          content,
-          oldString: "alpha\nbeta\r\ngamma",
-          newString: "alpha\r\nbeta\nomega",
-        })
-        expect(output).toBe(normalize(alt + "\n", "\n"))
-      }),
-    )
+    it.instance("preserves LF with mixed old/new line endings", function* () {
+      const content = normalize(old + "\n", "\n")
+      const output = yield* apply({
+        content,
+        oldString: "alpha\nbeta\r\ngamma",
+        newString: "alpha\r\nbeta\nomega",
+      })
+      expect(output).toBe(normalize(alt + "\n", "\n"))
+    })
 
-    it.instance("preserves CRLF with mixed old/new line endings", () =>
-      Effect.gen(function* () {
-        const content = normalize(old + "\n", "\r\n")
-        const output = yield* apply({
-          content,
-          oldString: "alpha\r\nbeta\ngamma",
-          newString: "alpha\nbeta\r\nomega",
-        })
-        expect(output).toBe(normalize(alt + "\n", "\r\n"))
-      }),
-    )
+    it.instance("preserves CRLF with mixed old/new line endings", function* () {
+      const content = normalize(old + "\n", "\r\n")
+      const output = yield* apply({
+        content,
+        oldString: "alpha\r\nbeta\ngamma",
+        newString: "alpha\nbeta\r\nomega",
+      })
+      expect(output).toBe(normalize(alt + "\n", "\r\n"))
+    })
 
-    it.instance("replaceAll preserves LF for multi-line blocks", () =>
-      Effect.gen(function* () {
-        const blockOld = "alpha\nbeta"
-        const blockNew = "alpha\nbeta-updated"
-        const content = normalize(blockOld + "\n" + blockOld + "\n", "\n")
-        const output = yield* apply({
-          content,
-          oldString: normalize(blockOld, "\n"),
-          newString: normalize(blockNew, "\n"),
-          replaceAll: true,
-        })
-        expect(output).toBe(normalize(blockNew + "\n" + blockNew + "\n", "\n"))
-      }),
-    )
+    it.instance("replaceAll preserves LF for multi-line blocks", function* () {
+      const blockOld = "alpha\nbeta"
+      const blockNew = "alpha\nbeta-updated"
+      const content = normalize(blockOld + "\n" + blockOld + "\n", "\n")
+      const output = yield* apply({
+        content,
+        oldString: normalize(blockOld, "\n"),
+        newString: normalize(blockNew, "\n"),
+        replaceAll: true,
+      })
+      expect(output).toBe(normalize(blockNew + "\n" + blockNew + "\n", "\n"))
+    })
 
-    it.instance("replaceAll preserves CRLF for multi-line blocks", () =>
-      Effect.gen(function* () {
-        const blockOld = "alpha\nbeta"
-        const blockNew = "alpha\nbeta-updated"
-        const content = normalize(blockOld + "\n" + blockOld + "\n", "\r\n")
-        const output = yield* apply({
-          content,
-          oldString: normalize(blockOld, "\r\n"),
-          newString: normalize(blockNew, "\r\n"),
-          replaceAll: true,
-        })
-        expect(output).toBe(normalize(blockNew + "\n" + blockNew + "\n", "\r\n"))
-      }),
-    )
+    it.instance("replaceAll preserves CRLF for multi-line blocks", function* () {
+      const blockOld = "alpha\nbeta"
+      const blockNew = "alpha\nbeta-updated"
+      const content = normalize(blockOld + "\n" + blockOld + "\n", "\r\n")
+      const output = yield* apply({
+        content,
+        oldString: normalize(blockOld, "\r\n"),
+        newString: normalize(blockNew, "\r\n"),
+        replaceAll: true,
+      })
+      expect(output).toBe(normalize(blockNew + "\n" + blockNew + "\n", "\r\n"))
+    })
   })
 
-  it.instance("hard links share the same write lane even under different paths", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const file = path.join(test.directory, "original")
-      const alias = path.join(test.directory, "alias")
-      yield* put(file, "initial")
-      yield* Effect.promise(() => fs.link(file, alias))
-      const active = yield* Deferred.make<void>()
-      const release = yield* Deferred.make<void>()
-      const entered = yield* Deferred.make<void>()
-      const first = yield* withFileLock(file, Effect.gen(function* () {
-        yield* Deferred.succeed(active, undefined)
-        yield* Deferred.await(release)
-      })).pipe(Effect.forkScoped)
-      yield* Deferred.await(active)
-      const second = yield* withFileLock(alias, Deferred.succeed(entered, undefined)).pipe(
-        Effect.forkScoped({ startImmediately: true }),
-      )
-      expect(yield* Deferred.isDone(entered)).toBe(false)
-      yield* Deferred.succeed(release, undefined)
-      yield* Fiber.join(first)
-      yield* Fiber.join(second)
-      expect(yield* Deferred.isDone(entered)).toBe(true)
-      expect(fileLockCount()).toBe(0)
-    }),
-  )
+  it.instance("hard links share the same write lane even under different paths", function* () {
+    const test = yield* TestInstance
+    const file = path.join(test.directory, "original")
+    const alias = path.join(test.directory, "alias")
+    yield* put(file, "initial")
+    yield* Effect.promise(() => fs.link(file, alias))
+    const active = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    const entered = yield* Deferred.make<void>()
+    const first = yield* withFileLock(file, Effect.gen(function* () {
+      yield* Deferred.succeed(active, undefined)
+      yield* Deferred.await(release)
+    })).pipe(Effect.forkScoped)
+    yield* Deferred.await(active)
+    const second = yield* withFileLock(alias, Deferred.succeed(entered, undefined)).pipe(
+      Effect.forkScoped({ startImmediately: true }),
+    )
+    expect(yield* Deferred.isDone(entered)).toBe(false)
+    yield* Deferred.succeed(release, undefined)
+    yield* Fiber.join(first)
+    yield* Fiber.join(second)
+    expect(yield* Deferred.isDone(entered)).toBe(true)
+    expect(fileLockCount()).toBe(0)
+  })
 
-  it.instance("approval binds create, replace and hashline edits to the reviewed file", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const filePath = path.join(test.directory, "review.txt")
-      const before = "reviewed"
-      const after = "my editor saved"
-      for (const args of [
-        { filePath, oldString: "", newString: "created" },
-        { filePath, oldString: before, newString: "changed" },
-        { input: `[${filePath}#${Hash.fileTag(before)}]\nreplace 1..1:\n+ revised` },
-      ]) {
-        if (args.oldString !== "") yield* put(filePath, before)
-        const exit = yield* run(args, {
-          ...ctx,
-          ask: () => Effect.promise(() => fs.writeFile(filePath, after)),
-        }).pipe(Effect.exit)
-        expect(Exit.isFailure(exit)).toBe(true)
-        expect(yield* load(filePath)).toBe(after)
-      }
-    }),
-  )
-
-  it.instance("aborting while the edit confirmation is open prevents the write", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const filePath = path.join(test.directory, "stop.txt")
-      const stop = new AbortController()
-      yield* put(filePath, "old")
-      const exit = yield* run(
-        { filePath, oldString: "old", newString: "new" },
-        { ...ctx, abort: stop.signal, ask: () => Effect.sync(() => stop.abort()) },
-      ).pipe(Effect.exit)
+  it.instance("approval binds create, replace and hashline edits to the reviewed file", function* () {
+    const test = yield* TestInstance
+    const filePath = path.join(test.directory, "review.txt")
+    const before = "reviewed"
+    const after = "my editor saved"
+    for (const args of [
+      { filePath, oldString: "", newString: "created" },
+      { filePath, oldString: before, newString: "changed" },
+      { input: `[${filePath}#${Hash.fileTag(before)}]\nreplace 1..1:\n+ revised` },
+    ]) {
+      if (args.oldString !== "") yield* put(filePath, before)
+      const exit = yield* run(args, {
+        ...ctx,
+        ask: () => Effect.promise(() => fs.writeFile(filePath, after)),
+      }).pipe(Effect.exit)
       expect(Exit.isFailure(exit)).toBe(true)
-      expect(yield* load(filePath)).toBe("old")
-    }),
-  )
+      expect(yield* load(filePath)).toBe(after)
+    }
+  })
+
+  it.instance("aborting while the edit confirmation is open prevents the write", function* () {
+    const test = yield* TestInstance
+    const filePath = path.join(test.directory, "stop.txt")
+    const stop = new AbortController()
+    yield* put(filePath, "old")
+    const exit = yield* run(
+      { filePath, oldString: "old", newString: "new" },
+      { ...ctx, abort: stop.signal, ask: () => Effect.sync(() => stop.abort()) },
+    ).pipe(Effect.exit)
+    expect(Exit.isFailure(exit)).toBe(true)
+    expect(yield* load(filePath)).toBe("old")
+  })
 
   describe("hashline", () => {
     const patch = (filepath: string, content: string, ...ops: string[]) =>
@@ -593,301 +529,265 @@ describe("tool.edit", () => {
     // 只按 \n 数是发现不了 \r\r\n 膨胀的（工具自己当初就是这么瞎的）。
     const physicalLines = (content: string) => content.split(/\r\n|\r|\n/).length
 
-    it.instance("CRLF 文件编辑后不产生 \\r\\r\\n，物理行数不翻倍", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "page.txt")
-        const content = lines.join("\r\n")
-        yield* put(filepath, content)
+    it.instance("CRLF 文件编辑后不产生 \\r\\r\\n，物理行数不翻倍", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "page.txt")
+      const content = lines.join("\r\n")
+      yield* put(filepath, content)
 
-        yield* run({ input: patch(filepath, content, "replace 3..3:", "+     <p>hello</p>") })
+      yield* run({ input: patch(filepath, content, "replace 3..3:", "+     <p>hello</p>") })
 
-        const after = yield* loadRaw(filepath)
-        expect(after).not.toContain("\r\r")
-        expect(physicalLines(after)).toBe(lines.length)
-        expect(after).toBe(["<html>", "  <body>", "    <p>hello</p>", "  </body>", "</html>"].join("\r\n"))
-      }),
-    )
+      const after = yield* loadRaw(filepath)
+      expect(after).not.toContain("\r\r")
+      expect(physicalLines(after)).toBe(lines.length)
+      expect(after).toBe(["<html>", "  <body>", "    <p>hello</p>", "  </body>", "</html>"].join("\r\n"))
+    })
 
-    it.instance("CRLF 文件连续编辑三次仍不膨胀", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "page.txt")
-        yield* put(filepath, lines.join("\r\n"))
+    it.instance("CRLF 文件连续编辑三次仍不膨胀", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "page.txt")
+      yield* put(filepath, lines.join("\r\n"))
 
-        for (const n of [1, 2, 3]) {
-          const current = yield* loadRaw(filepath)
-          yield* run({ input: patch(filepath, current, "replace 3..3:", `+     <p>v${n}</p>`) })
-        }
+      for (const n of [1, 2, 3]) {
+        const current = yield* loadRaw(filepath)
+        yield* run({ input: patch(filepath, current, "replace 3..3:", `+     <p>v${n}</p>`) })
+      }
 
-        const after = yield* loadRaw(filepath)
-        expect(after).not.toContain("\r\r")
-        expect(physicalLines(after)).toBe(lines.length)
-        expect(after).toBe(["<html>", "  <body>", "    <p>v3</p>", "  </body>", "</html>"].join("\r\n"))
-      }),
-    )
+      const after = yield* loadRaw(filepath)
+      expect(after).not.toContain("\r\r")
+      expect(physicalLines(after)).toBe(lines.length)
+      expect(after).toBe(["<html>", "  <body>", "    <p>v3</p>", "  </body>", "</html>"].join("\r\n"))
+    })
 
-    it.instance("LF 文件保持 LF", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "page.txt")
-        const content = lines.join("\n")
-        yield* put(filepath, content)
+    it.instance("LF 文件保持 LF", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "page.txt")
+      const content = lines.join("\n")
+      yield* put(filepath, content)
 
-        yield* run({ input: patch(filepath, content, "replace 3..3:", "+     <p>hello</p>") })
+      yield* run({ input: patch(filepath, content, "replace 3..3:", "+     <p>hello</p>") })
 
-        const after = yield* loadRaw(filepath)
-        expect(after).not.toContain("\r")
-        expect(after).toBe(["<html>", "  <body>", "    <p>hello</p>", "  </body>", "</html>"].join("\n"))
-      }),
-    )
+      const after = yield* loadRaw(filepath)
+      expect(after).not.toContain("\r")
+      expect(after).toBe(["<html>", "  <body>", "    <p>hello</p>", "  </body>", "</html>"].join("\n"))
+    })
 
-    it.instance("`+ ` 前缀只吃掉分隔空格，不给内容加前导空格", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "code.txt")
-        const content = "function a() {\n  return 1\n}\n"
-        yield* put(filepath, content)
+    it.instance("`+ ` 前缀只吃掉分隔空格，不给内容加前导空格", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "code.txt")
+      const content = "function a() {\n  return 1\n}\n"
+      yield* put(filepath, content)
 
-        yield* run({ input: patch(filepath, content, "replace 2..2:", "+   return 2") })
+      yield* run({ input: patch(filepath, content, "replace 2..2:", "+   return 2") })
 
-        expect(yield* load(filepath)).toBe("function a() {\n  return 2\n}\n")
-      }),
-    )
+      expect(yield* load(filepath)).toBe("function a() {\n  return 2\n}\n")
+    })
 
-    it.instance("`+` 后不带空格也照样接受，空的 `+` 就是空行", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "code.txt")
-        const content = "a\nb\nc\n"
-        yield* put(filepath, content)
+    it.instance("`+` 后不带空格也照样接受，空的 `+` 就是空行", function* () {
+       const test = yield* TestInstance
+       const filepath = path.join(test.directory, "code.txt")
+       const content = "a\nb\nc\n"
+       yield* put(filepath, content)
 
-        yield* run({ input: patch(filepath, content, "replace 2..2:", "+B", "+", "+B2") })
+       yield* run({ input: patch(filepath, content, "replace 2..2:", "+B", "+", "+B2") })
 
-        expect(yield* load(filepath)).toBe("a\nB\n\nB2\nc\n")
-     }),
-   )
+       expect(yield* load(filepath)).toBe("a\nB\n\nB2\nc\n")
+    })
 
    // 260929 Karina hashline 的 `+ ` 前缀里，那个空格是分隔符、不是内容。写一个自身以
    // N 个空格开头的内容行，需要在 `+` 后放 N+1 个空格。这条语义此前只被 CRLF 用例间接
    // 覆盖（"+     <p>" → 4 空格），从没有单钉过；而 edit.md 通篇没有缩进示例，模型照
    // 「给每行内容加个 +」去写就会每行少一个空格，且工具照常报成功。
    // 本会话连错三次（instruction.ts 两处 + 测试一处），靠 oxlint 才发现，故立此钉。
-   it.instance("`+ ` 是分隔符：N 空格内容需要 N+1 空格，写少一个空格就是内容少一格", () =>
-     Effect.gen(function* () {
-       const test = yield* TestInstance
-       const filepath = path.join(test.directory, "indent.ts")
-       const content = ["function f() {", "  return 1", "}"].join("\n")
-       yield* put(filepath, content)
+   it.instance("`+ ` 是分隔符：N 空格内容需要 N+1 空格，写少一个空格就是内容少一格", function* () {
+     const test = yield* TestInstance
+     const filepath = path.join(test.directory, "indent.ts")
+     const content = ["function f() {", "  return 1", "}"].join("\n")
+     yield* put(filepath, content)
 
-       // 3 个空格 = `+ ` 分隔符 + 2 个空格内容
-       yield* run({ input: patch(filepath, content, "replace 2..2:", "+   return 2") })
+     // 3 个空格 = `+ ` 分隔符 + 2 个空格内容
+     yield* run({ input: patch(filepath, content, "replace 2..2:", "+   return 2") })
 
-       expect(yield* load(filepath)).toBe(["function f() {", "  return 2", "}"].join("\n"))
-     }),
-   )
+     expect(yield* load(filepath)).toBe(["function f() {", "  return 2", "}"].join("\n"))
+   })
 
-   it.instance("少写一个空格时内容就是少一格——错误形态可复现，不是解析器抖动", () =>
-     Effect.gen(function* () {
-       const test = yield* TestInstance
-       const filepath = path.join(test.directory, "indent2.ts")
-       const content = ["function f() {", "  return 1", "}"].join("\n")
-       yield* put(filepath, content)
+   it.instance("少写一个空格时内容就是少一格——错误形态可复现，不是解析器抖动", function* () {
+     const test = yield* TestInstance
+     const filepath = path.join(test.directory, "indent2.ts")
+     const content = ["function f() {", "  return 1", "}"].join("\n")
+     yield* put(filepath, content)
 
-       // 2 个空格 = `+ ` 分隔符 + 1 个空格内容 → 写进去的是 1 空格缩进
-       yield* run({ input: patch(filepath, content, "replace 2..2:", "+  return 2") })
+     // 2 个空格 = `+ ` 分隔符 + 1 个空格内容 → 写进去的是 1 空格缩进
+     yield* run({ input: patch(filepath, content, "replace 2..2:", "+  return 2") })
 
-       expect(yield* load(filepath)).toBe(["function f() {", " return 2", "}"].join("\n"))
-     }),
-   )
+     expect(yield* load(filepath)).toBe(["function f() {", " return 2", "}"].join("\n"))
+   })
 
-   it.instance("多层缩进的 insert 同样逐字保留", () =>
-     Effect.gen(function* () {
-       const test = yield* TestInstance
-       const filepath = path.join(test.directory, "indent3.ts")
-       const content = ["class A {", "  m() {", "  }", "}"].join("\n")
-       yield* put(filepath, content)
+   it.instance("多层缩进的 insert 同样逐字保留", function* () {
+     const test = yield* TestInstance
+     const filepath = path.join(test.directory, "indent3.ts")
+     const content = ["class A {", "  m() {", "  }", "}"].join("\n")
+     yield* put(filepath, content)
 
-       yield* run({
-         input: patch(
-           filepath,
-           content,
-           "insert after 2:",
-           "+     if (x) {",
-           "+       return 1",
-           "+     }",
-         ),
-       })
+     yield* run({
+       input: patch(
+         filepath,
+         content,
+         "insert after 2:",
+         "+     if (x) {",
+         "+       return 1",
+         "+     }",
+       ),
+     })
 
-       expect(yield* load(filepath)).toBe(
-         ["class A {", "  m() {", "    if (x) {", "      return 1", "    }", "  }", "}"].join("\n"),
-       )
-     }),
-   )
+     expect(yield* load(filepath)).toBe(
+       ["class A {", "  m() {", "    if (x) {", "      return 1", "    }", "  }", "}"].join("\n"),
+     )
+   })
 
-    it.instance("CRLF 文件上的 insert/delete 同样不膨胀", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "page.txt")
-        const content = ["a", "b", "c"].join("\r\n")
-        yield* put(filepath, content)
+    it.instance("CRLF 文件上的 insert/delete 同样不膨胀", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "page.txt")
+      const content = ["a", "b", "c"].join("\r\n")
+      yield* put(filepath, content)
 
-        yield* run({
-          input: patch(
-            filepath,
-            content,
-            "insert head:",
-            "+ head",
-            "insert after 2:",
-            "+ after-b",
-            "delete 3..3",
-            "insert tail:",
-            "+ tail",
-          ),
-        })
+      yield* run({
+        input: patch(
+          filepath,
+          content,
+          "insert head:",
+          "+ head",
+          "insert after 2:",
+          "+ after-b",
+          "delete 3..3",
+          "insert tail:",
+          "+ tail",
+        ),
+      })
 
-        const after = yield* loadRaw(filepath)
-        expect(after).not.toContain("\r\r")
-        expect(after).toBe(["head", "a", "b", "after-b", "tail"].join("\r\n"))
-      }),
-    )
+      const after = yield* loadRaw(filepath)
+      expect(after).not.toContain("\r\r")
+      expect(after).toBe(["head", "a", "b", "after-b", "tail"].join("\r\n"))
+    })
 
-    it.instance("hash 不匹配时报错且一个字节都不写", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "page.txt")
-        const content = lines.join("\r\n")
-        yield* put(filepath, content)
+    it.instance("hash 不匹配时报错且一个字节都不写", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "page.txt")
+      const content = lines.join("\r\n")
+      yield* put(filepath, content)
 
-        const err = yield* fail({ input: `[${filepath}#0000]\nreplace 3..3:\n+ nope` })
+      const err = yield* fail({ input: `[${filepath}#0000]\nreplace 3..3:\n+ nope` })
 
-        expect(err.message).toContain("Hash mismatch")
-        expect(yield* loadRaw(filepath)).toBe(content)
-      }),
-    )
+      expect(err.message).toContain("Hash mismatch")
+      expect(yield* loadRaw(filepath)).toBe(content)
+    })
 
     // 260827 cc 标签失效占 edit 失败的 54%（近 30 天 286/525）。原来只回一句「回去重读」，
     // 一次失效烧三步：失败 → read → 重试，且那趟 read 把整份文件又灌一遍上下文。
     // 现在把当前内容按 read 的排版带回来，模型可以直接重试。
-    it.instance("hash 不匹配时把当前内容带回错误里，模型不必再 read 一次", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "page.txt")
-        yield* put(filepath, lines.join("\r\n"))
+    it.instance("hash 不匹配时把当前内容带回错误里，模型不必再 read 一次", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "page.txt")
+      yield* put(filepath, lines.join("\r\n"))
 
-        const err = yield* fail({ input: `[${filepath}#0000]\nreplace 3..3:\n+ nope` })
+      const err = yield* fail({ input: `[${filepath}#0000]\nreplace 3..3:\n+ nope` })
 
-        // 带回真实的当前标签，且不是那个过期的 0000
-        const tag = err.message.match(/current is \[.*#([0-9a-f]+)\]/i)?.[1]
-        expect(tag).toBeDefined()
-        expect(tag).not.toBe("0000")
-        expect(err.message).toContain(`[${filepath}#${tag}]`)
-        // 按 read 的排版给出带行号的全文
-        lines.forEach((line, i) => expect(err.message).toContain(`${i + 1}: ${line}`))
-        expect(err.message).toContain(`(End of file - total ${lines.length} lines)`)
-        // 明确告诉模型别再跑一趟 read
-        expect(err.message).toContain("do not call read first")
-      }),
-    )
+      // 带回真实的当前标签，且不是那个过期的 0000
+      const tag = err.message.match(/current is \[.*#([0-9a-f]+)\]/i)?.[1]
+      expect(tag).toBeDefined()
+      expect(tag).not.toBe("0000")
+      expect(err.message).toContain(`[${filepath}#${tag}]`)
+      // 按 read 的排版给出带行号的全文
+      lines.forEach((line, i) => expect(err.message).toContain(`${i + 1}: ${line}`))
+      expect(err.message).toContain(`(End of file - total ${lines.length} lines)`)
+      // 明确告诉模型别再跑一趟 read
+      expect(err.message).toContain("do not call read first")
+    })
 
-    it.instance("文件过大时不内联全文，退回让模型自己读", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "huge.txt")
-        // 18,000 个汉字超过 50 KiB，但 UTF-16 长度仍在上限内。
-        yield* put(filepath, Array.from({ length: 450 }, () => "字".repeat(40)).join("\n"))
+    it.instance("文件过大时不内联全文，退回让模型自己读", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "huge.txt")
+      // 18,000 个汉字超过 50 KiB，但 UTF-16 长度仍在上限内。
+      yield* put(filepath, Array.from({ length: 450 }, () => "字".repeat(40)).join("\n"))
 
-        const err = yield* fail({ input: `[${filepath}#0000]\nreplace 3..3:\n+ nope` })
+      const err = yield* fail({ input: `[${filepath}#0000]\nreplace 3..3:\n+ nope` })
 
-        expect(err.message).toContain("Hash mismatch")
-        expect(err.message).toContain("too large to inline")
-        expect(err.message).not.toContain("1: 字字字")
-      }),
-    )
+      expect(err.message).toContain("Hash mismatch")
+      expect(err.message).toContain("too large to inline")
+      expect(err.message).not.toContain("1: 字字字")
+    })
 
     // 260813 cc 静默失效家族。全局 #87/#88 已复现 5~6 次「报成功但文件没动」「多操作
     // 只生效一部分」，根因都在 parseHashline：while 循环没有 else 分支，任何不匹配
     // 六个操作正则的行被直接丢弃；ops 非空就不报错，于是漏掉的那条无声无息。
-    it.instance("无法识别的操作头必须报错，不能静默丢弃", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "h-badop.txt")
-        const content = "a\nb\nc\nd"
-        yield* put(filepath, content)
-        // `replace 2:` 少了 `..M` —— 正是 #82 记录过的单行 replace 写法
-        const err = yield* fail({ input: patch(filepath, content, "replace 2:", "+ CHANGED") })
-        expect(err.message).toContain("replace 2:")
-        expect(yield* load(filepath)).toBe(content)
-      }),
-    )
+    it.instance("无法识别的操作头必须报错，不能静默丢弃", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "h-badop.txt")
+      const content = "a\nb\nc\nd"
+      yield* put(filepath, content)
+      // `replace 2:` 少了 `..M` —— 正是 #82 记录过的单行 replace 写法
+      const err = yield* fail({ input: patch(filepath, content, "replace 2:", "+ CHANGED") })
+      expect(err.message).toContain("replace 2:")
+      expect(yield* load(filepath)).toBe(content)
+    })
 
-    it.instance("多操作中有一条写错时整体拒绝，不许只应用能解析的那些", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "h-partial.txt")
-        const content = "a\nb\nc\nd"
-        yield* put(filepath, content)
-        // 第一条合法，第二条漏了冒号
-        const err = yield* fail({
-          input: patch(filepath, content, "replace 1..1:", "+ A", "insert after 3", "+ X"),
-        })
-        expect(err.message).toContain("insert after 3")
-        // 全有或全无：合法的那条也不许落盘
-        expect(yield* load(filepath)).toBe(content)
-      }),
-    )
+    it.instance("多操作中有一条写错时整体拒绝，不许只应用能解析的那些", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "h-partial.txt")
+      const content = "a\nb\nc\nd"
+      yield* put(filepath, content)
+      // 第一条合法，第二条漏了冒号
+      const err = yield* fail({
+        input: patch(filepath, content, "replace 1..1:", "+ A", "insert after 3", "+ X"),
+      })
+      expect(err.message).toContain("insert after 3")
+      // 全有或全无：合法的那条也不许落盘
+      expect(yield* load(filepath)).toBe(content)
+    })
 
-    it.instance("操作体为空（正文漏了 + 前缀）必须报错，不能静默不改", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "h-emptybody.txt")
-        const content = "a\nb\nc"
-        yield* put(filepath, content)
-        // 正文没有 `+` 前缀 → readBody 收到空数组 → 插入 0 行，此前静默"成功"
-        const err = yield* fail({ input: patch(filepath, content, "insert after 2:", "NEW LINE") })
-        expect(err.message).toContain("insert after 2:")
-        expect(yield* load(filepath)).toBe(content)
-      }),
-    )
+    it.instance("操作体为空（正文漏了 + 前缀）必须报错，不能静默不改", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "h-emptybody.txt")
+      const content = "a\nb\nc"
+      yield* put(filepath, content)
+      // 正文没有 `+` 前缀 → readBody 收到空数组 → 插入 0 行，此前静默"成功"
+      const err = yield* fail({ input: patch(filepath, content, "insert after 2:", "NEW LINE") })
+      expect(err.message).toContain("insert after 2:")
+      expect(yield* load(filepath)).toBe(content)
+    })
 
-    it.instance("rejects different explicit and header targets before writing either file", () =>
-      Effect.gen(function* () {
-        const { directory } = yield* TestInstance
-        const intended = path.join(directory, "label.txt")
-        const other = path.join(directory, "path")
-        const content = "pending"
-        yield* put(intended, content)
-        yield* put(other, content)
-        const error = yield* fail({ filePath: intended, input: `[path#${Hash.fileTag(content)}]\nreplace 1..1:\n+ ready` })
-        expect(error.message).toContain("Edit targets disagree")
-        expect(yield* load(intended)).toBe(content)
-        expect(yield* load(other)).toBe(content)
-      }),
-    )
+    it.instance("rejects different explicit and header targets before writing either file", function* () {
+      const { directory } = yield* TestInstance
+      const intended = path.join(directory, "label.txt")
+      const other = path.join(directory, "path")
+      const content = "pending"
+      yield* put(intended, content)
+      yield* put(other, content)
+      const error = yield* fail({ filePath: intended, input: `[path#${Hash.fileTag(content)}]\nreplace 1..1:\n+ ready` })
+      expect(error.message).toContain("Edit targets disagree")
+      expect(yield* load(intended)).toBe(content)
+      expect(yield* load(other)).toBe(content)
+    })
 
-    it.instance("补丁结果与原文完全一致时必须报错，不能报成功", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "h-noop.txt")
-        const content = "a\nb\nc"
-        yield* put(filepath, content)
-        // 拿原样内容替换原样内容——经典路径有 "No changes to apply" 守卫，hashline 没有
-        const err = yield* fail({ input: patch(filepath, content, "replace 2..2:", "+ b") })
-        expect(err.message).toContain("No changes to apply")
-        expect(yield* load(filepath)).toBe(content)
-      }),
-    )
+    it.instance("补丁结果与原文完全一致时必须报错，不能报成功", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "h-noop.txt")
+      const content = "a\nb\nc"
+      yield* put(filepath, content)
+      // 拿原样内容替换原样内容——经典路径有 "No changes to apply" 守卫，hashline 没有
+      const err = yield* fail({ input: patch(filepath, content, "replace 2..2:", "+ b") })
+      expect(err.message).toContain("No changes to apply")
+      expect(yield* load(filepath)).toBe(content)
+    })
 
-    it.instance("delete 允许整体行数减少，不误判为无变化", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "h-del.txt")
-        const content = "a\nb\nc"
-        yield* put(filepath, content)
-        yield* run({ input: patch(filepath, content, "delete 2..2") })
-        expect(yield* load(filepath)).toBe("a\nc")
-      }),
-    )
+    it.instance("delete 允许整体行数减少，不误判为无变化", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "h-del.txt")
+      const content = "a\nb\nc"
+      yield* put(filepath, content)
+      yield* run({ input: patch(filepath, content, "delete 2..2") })
+      expect(yield* load(filepath)).toBe("a\nc")
+    })
   })
 
   // 260730 Karina read 侧加了编码检测之后，GBK 文件读出来是干净中文，detectGarbled
@@ -906,90 +806,82 @@ describe("tool.edit", () => {
       yield* FileTime.record(ctx.sessionID, p)
     })
 
-    it.instance("拒绝把 GBK 文件写回成 UTF-8（经典路径），且原文一字节未动", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "gbk.txt")
-        yield* putBytes(filepath, GBK)
+    it.instance("拒绝把 GBK 文件写回成 UTF-8（经典路径），且原文一字节未动", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "gbk.txt")
+      yield* putBytes(filepath, GBK)
 
-        // 261108 Red oldString 不能硬编码中文：SYSTEM_ENCODING 按 ICU locale 猜
-        // （dev 机 zh→gb18030 解出中文，CI en-US→windows-1252 解出拉丁乱码），
-        // 从同一条检测链解出的文本里取，任何 locale 下都能命中 oldString、走到编码护栏
-        const oldString = Bom.decode(GBK).text.split("\n")[0]
-        const err = yield* fail({ filePath: filepath, oldString, newString: "改过的内容" })
+      // 261108 Red oldString 不能硬编码中文：SYSTEM_ENCODING 按 ICU locale 猜
+      // （dev 机 zh→gb18030 解出中文，CI en-US→windows-1252 解出拉丁乱码），
+      // 从同一条检测链解出的文本里取，任何 locale 下都能命中 oldString、走到编码护栏
+      const oldString = Bom.decode(GBK).text.split("\n")[0]
+      const err = yield* fail({ filePath: filepath, oldString, newString: "改过的内容" })
 
-        expect(err.message).toContain("不是 UTF-8")
-        const after = yield* Effect.promise(() => fs.readFile(filepath))
-        expect(new Uint8Array(after)).toEqual(GBK)
-      }),
-    )
+      expect(err.message).toContain("不是 UTF-8")
+      const after = yield* Effect.promise(() => fs.readFile(filepath))
+      expect(new Uint8Array(after)).toEqual(GBK)
+    })
 
-    it.instance("拒绝把 GBK 文件写回成 UTF-8（hashline 路径）", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "gbk.txt")
-        yield* putBytes(filepath, GBK)
+    it.instance("拒绝把 GBK 文件写回成 UTF-8（hashline 路径）", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "gbk.txt")
+      yield* putBytes(filepath, GBK)
 
-        // tag 用检测后的文本算 —— 与 read 产出的一致，所以不会先撞上 hash mismatch，
-        // 能真正走到编码护栏这一步
-        const tag = Hash.fileTag(Bom.decode(GBK).text)
-        const err = yield* fail({ input: `[${filepath}#${tag}]\nreplace 1..1:\n+ 改过的内容` })
+      // tag 用检测后的文本算 —— 与 read 产出的一致，所以不会先撞上 hash mismatch，
+      // 能真正走到编码护栏这一步
+      const tag = Hash.fileTag(Bom.decode(GBK).text)
+      const err = yield* fail({ input: `[${filepath}#${tag}]\nreplace 1..1:\n+ 改过的内容` })
 
-        expect(err.message).toContain("不是 UTF-8")
-        const after = yield* Effect.promise(() => fs.readFile(filepath))
-        expect(new Uint8Array(after)).toEqual(GBK)
-      }),
-    )
+      expect(err.message).toContain("不是 UTF-8")
+      const after = yield* Effect.promise(() => fs.readFile(filepath))
+      expect(new Uint8Array(after)).toEqual(GBK)
+    })
 
-    it.instance("UTF-8 文件不受影响", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "utf8.txt")
-        yield* put(filepath, "中文测试内容\n")
+    it.instance("UTF-8 文件不受影响", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "utf8.txt")
+      yield* put(filepath, "中文测试内容\n")
 
-        yield* run({ filePath: filepath, oldString: "中文测试内容", newString: "改过的内容" })
+      yield* run({ filePath: filepath, oldString: "中文测试内容", newString: "改过的内容" })
 
-        expect(yield* load(filepath)).toBe("改过的内容\n")
-      }),
-    )
+      expect(yield* load(filepath)).toBe("改过的内容\n")
+    })
   })
 
   describe("concurrent editing", () => {
-    it.instance("preserves concurrent edits to different sections of the same file", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "file.txt")
-        yield* put(filepath, "top = 0\nmiddle = keep\nbottom = 0\n")
+    it.instance("preserves concurrent edits to different sections of the same file", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "file.txt")
+      yield* put(filepath, "top = 0\nmiddle = keep\nbottom = 0\n")
 
-        const tool = yield* init()
-        const ready = yield* Deferred.make<void>()
-        const release = yield* Deferred.make<void>()
-        let asks = 0
-        const edit = (oldString: string, newString: string) =>
-          tool.execute(
-            { filePath: filepath, oldString, newString },
-            {
-              ...ctx,
-              ask: () =>
-                Effect.gen(function* () {
-                  if (++asks !== 1) return
-                  yield* Deferred.succeed(ready, undefined)
-                  yield* Deferred.await(release)
-                }),
-            },
-          )
+      const tool = yield* init()
+      const ready = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      let asks = 0
+      const edit = (oldString: string, newString: string) =>
+        tool.execute(
+          { filePath: filepath, oldString, newString },
+          {
+            ...ctx,
+            ask: () =>
+              Effect.gen(function* () {
+                if (++asks !== 1) return
+                yield* Deferred.succeed(ready, undefined)
+                yield* Deferred.await(release)
+              }),
+          },
+        )
 
-        const first = yield* edit("top = 0", "top = 1").pipe(Effect.forkScoped)
-        yield* Deferred.await(ready)
-        const second = yield* edit("bottom = 0", "bottom = 2").pipe(Effect.forkScoped({ startImmediately: true }))
-        expect(asks).toBe(1)
-        yield* Deferred.succeed(release, undefined)
-        yield* Fiber.join(first)
-        yield* Fiber.join(second)
-        expect(asks).toBe(2)
-        expect(yield* load(filepath)).toBe("top = 1\nmiddle = keep\nbottom = 2\n")
-      }),
-    )
+      const first = yield* edit("top = 0", "top = 1").pipe(Effect.forkScoped)
+      yield* Deferred.await(ready)
+      const second = yield* edit("bottom = 0", "bottom = 2").pipe(Effect.forkScoped({ startImmediately: true }))
+      expect(asks).toBe(1)
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(first)
+      yield* Fiber.join(second)
+      expect(asks).toBe(2)
+      expect(yield* load(filepath)).toBe("top = 1\nmiddle = keep\nbottom = 2\n")
+    })
   })
 })
 
@@ -997,89 +889,75 @@ describe("tool.edit", () => {
 // 差异（智能引号/全角字符/特殊空格/Unicode 破折号），精确匹配失败后应归一化降级命中。
 // 与 Pi 的 contentForReplacement 不同：只替换匹配区，匹配区外的字符保持原样。
 describe("unicode fuzzy matching", () => {
-  it.instance("matches smart double quotes against ASCII quotes", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "quotes.txt")
-      yield* put(filepath, 'const s = "it\'s fine";')
+  it.instance("matches smart double quotes against ASCII quotes", function* () {
+    const test = yield* TestInstance
+    const filepath = path.join(test.directory, "quotes.txt")
+    yield* put(filepath, 'const s = "it\'s fine";')
 
-      yield* run({ filePath: filepath, oldString: "\u201Cit\u2019s fine\u201D", newString: "\u201Cit\u2019s ok\u201D" })
+    yield* run({ filePath: filepath, oldString: "\u201Cit\u2019s fine\u201D", newString: "\u201Cit\u2019s ok\u201D" })
 
-      expect(yield* load(filepath)).toBe("const s = \u201Cit\u2019s ok\u201D;")
-    }),
-  )
+    expect(yield* load(filepath)).toBe("const s = \u201Cit\u2019s ok\u201D;")
+  })
 
-  it.instance("matches smart single quotes against ASCII quotes", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "quotes.txt")
-      yield* put(filepath, "const s = 'it's fine';")
+  it.instance("matches smart single quotes against ASCII quotes", function* () {
+    const test = yield* TestInstance
+    const filepath = path.join(test.directory, "quotes.txt")
+    yield* put(filepath, "const s = 'it's fine';")
 
-      yield* run({ filePath: filepath, oldString: "\u2018it\u2019s fine\u2019", newString: "ok" })
+    yield* run({ filePath: filepath, oldString: "\u2018it\u2019s fine\u2019", newString: "ok" })
 
-      expect(yield* load(filepath)).toBe("const s = ok;")
-    }),
-  )
+    expect(yield* load(filepath)).toBe("const s = ok;")
+  })
 
-  it.instance("matches full-width chars (Chinese scene) against half-width", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "cn.txt")
-      yield* put(filepath, "console.log\uFF08\u4E2D\u6587\uFF09")
+  it.instance("matches full-width chars (Chinese scene) against half-width", function* () {
+    const test = yield* TestInstance
+    const filepath = path.join(test.directory, "cn.txt")
+    yield* put(filepath, "console.log\uFF08\u4E2D\u6587\uFF09")
 
-      yield* run({ filePath: filepath, oldString: "(\u4E2D\u6587)", newString: "(CN)" })
+    yield* run({ filePath: filepath, oldString: "(\u4E2D\u6587)", newString: "(CN)" })
 
-      expect(yield* load(filepath)).toBe("console.log(CN)")
-    }),
-  )
+    expect(yield* load(filepath)).toBe("console.log(CN)")
+  })
 
-  it.instance("matches NBSP against regular space", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "nbsp.txt")
-      yield* put(filepath, "const a = 1\u00A0+ 2;")
+  it.instance("matches NBSP against regular space", function* () {
+    const test = yield* TestInstance
+    const filepath = path.join(test.directory, "nbsp.txt")
+    yield* put(filepath, "const a = 1\u00A0+ 2;")
 
-      yield* run({ filePath: filepath, oldString: "1 + 2", newString: "3" })
+    yield* run({ filePath: filepath, oldString: "1 + 2", newString: "3" })
 
-      expect(yield* load(filepath)).toBe("const a = 3;")
-    }),
-  )
+    expect(yield* load(filepath)).toBe("const a = 3;")
+  })
 
-  it.instance("matches unicode dash against ASCII hyphen", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "dash.txt")
-      yield* put(filepath, "const b = a\u2014b;")
+  it.instance("matches unicode dash against ASCII hyphen", function* () {
+    const test = yield* TestInstance
+    const filepath = path.join(test.directory, "dash.txt")
+    yield* put(filepath, "const b = a\u2014b;")
 
-      yield* run({ filePath: filepath, oldString: "a-b", newString: "ab" })
+    yield* run({ filePath: filepath, oldString: "a-b", newString: "ab" })
 
-      expect(yield* load(filepath)).toBe("const b = ab;")
-    }),
-  )
+    expect(yield* load(filepath)).toBe("const b = ab;")
+  })
 
-  it.instance("replaceAll replaces every unicode-equivalent occurrence", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "multi.txt")
-      yield* put(filepath, 'const x = "a" + "a";')
+  it.instance("replaceAll replaces every unicode-equivalent occurrence", function* () {
+    const test = yield* TestInstance
+    const filepath = path.join(test.directory, "multi.txt")
+    yield* put(filepath, 'const x = "a" + "a";')
 
-      yield* run({ filePath: filepath, oldString: "\u201Ca\u201D", newString: "Q", replaceAll: true })
+    yield* run({ filePath: filepath, oldString: "\u201Ca\u201D", newString: "Q", replaceAll: true })
 
-      expect(yield* load(filepath)).toBe("const x = Q + Q;")
-    }),
-  )
+    expect(yield* load(filepath)).toBe("const x = Q + Q;")
+  })
 
-  it.instance("only replaces the matched region, leaves other chars untouched", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "preserve.txt")
-      yield* put(filepath, "'keep' \"target\" 'keep'")
+  it.instance("only replaces the matched region, leaves other chars untouched", function* () {
+    const test = yield* TestInstance
+    const filepath = path.join(test.directory, "preserve.txt")
+    yield* put(filepath, "'keep' \"target\" 'keep'")
 
-      yield* run({ filePath: filepath, oldString: "\u201Ctarget\u201D", newString: "TARGET" })
+    yield* run({ filePath: filepath, oldString: "\u201Ctarget\u201D", newString: "TARGET" })
 
-      expect(yield* load(filepath)).toBe("'keep' TARGET 'keep'")
-    }),
-  )
+    expect(yield* load(filepath)).toBe("'keep' TARGET 'keep'")
+  })
 })
 
 describe("BlockAnchorReplacer 区间吞并回归", () => {
@@ -1177,31 +1055,27 @@ describe("replacer 复杂度与终止性回归", () => {
 // 产量"而文件是"主机产量"，模型拿不到任何自纠线索）。修复 = 报错时明示 fuzzy 因文件
 // 超限被跳过并附行数。两条用例钉住两端：大文件必须披露、小文件不得误报。
 describe("edit 大文件 fuzzy 跳过披露", () => {
-  it.instance("超过行数帽时报错明示 fuzzy 已跳过并附行数", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "big.txt")
-      const content = Array.from({ length: 3200 }, (_, i) => `line ${i}`).join("\n")
-      yield* put(filepath, content)
+  it.instance("超过行数帽时报错明示 fuzzy 已跳过并附行数", function* () {
+    const test = yield* TestInstance
+    const filepath = path.join(test.directory, "big.txt")
+    const content = Array.from({ length: 3200 }, (_, i) => `line ${i}`).join("\n")
+    yield* put(filepath, content)
 
-      const err = yield* fail({ filePath: filepath, oldString: "line totally-absent\nsecond line", newString: "x" })
-      expect(err.message).toContain("fuzzy matching was skipped")
-      expect(err.message).toContain("3200")
-      expect(err.message).toContain("re-read the file")
-    }),
-  )
+    const err = yield* fail({ filePath: filepath, oldString: "line totally-absent\nsecond line", newString: "x" })
+    expect(err.message).toContain("fuzzy matching was skipped")
+    expect(err.message).toContain("3200")
+    expect(err.message).toContain("re-read the file")
+  })
 
-  it.instance("行数帽以内失败不带大文件披露", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "small.txt")
-      yield* put(filepath, "alpha\nbeta\ngamma\n")
+  it.instance("行数帽以内失败不带大文件披露", function* () {
+    const test = yield* TestInstance
+    const filepath = path.join(test.directory, "small.txt")
+    yield* put(filepath, "alpha\nbeta\ngamma\n")
 
-      const err = yield* fail({ filePath: filepath, oldString: "totally absent text", newString: "x" })
-      expect(err.message).toContain("Could not find oldString")
-      expect(err.message).not.toContain("fuzzy matching was skipped")
-    }),
-  )
+    const err = yield* fail({ filePath: filepath, oldString: "totally absent text", newString: "x" })
+    expect(err.message).toContain("Could not find oldString")
+    expect(err.message).not.toContain("fuzzy matching was skipped")
+  })
 })
 
 

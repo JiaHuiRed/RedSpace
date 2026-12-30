@@ -285,34 +285,30 @@ async function check(map: (dir: string) => string) {
   }
 }
 
-it.instance("loads config with defaults when no files exist", () =>
-  Effect.gen(function* () {
-    const config = yield* Config.use.get()
-    expect(config.username).toBeDefined()
-  }),
-)
+it.instance("loads config with defaults when no files exist", function* () {
+  const config = yield* Config.use.get()
+  expect(config.username).toBeDefined()
+})
 
 // 261106 Red 判别测试：全局配置损坏时 getGlobal 必须降级 {}（保启动），
 // 且 getGlobalError 必须带出真实解析错误——旧实现用 Effect.result 捕获，
 // 而 ConfigParse 是同步 throw（defect），两个断言都会红。
-it.instance("degrades to defaults and reports the parse error when global config is corrupt", () =>
-  Effect.gen(function* () {
-    const globalDir = yield* tmpdirScoped()
-    yield* AppFileSystem.use.writeWithDirs(path.join(globalDir, "redcode.jsonc"), '{ "model": ')
+it.instance("degrades to defaults and reports the parse error when global config is corrupt", function* () {
+  const globalDir = yield* tmpdirScoped()
+  yield* AppFileSystem.use.writeWithDirs(path.join(globalDir, "redcode.jsonc"), '{ "model": ')
 
-    yield* withGlobalConfigDir(
-      globalDir,
-      Effect.gen(function* () {
-        const svc = yield* Config.Service
-        expect(yield* svc.getGlobal()).toEqual({})
+  yield* withGlobalConfigDir(
+    globalDir,
+    Effect.gen(function* () {
+      const svc = yield* Config.Service
+      expect(yield* svc.getGlobal()).toEqual({})
 
-        const error = yield* svc.getGlobalError()
-        expect(Option.isSome(error)).toBe(true)
-        if (Option.isSome(error)) expect(error.value).toContain("JSONC")
-      }),
-    )
-  }),
-)
+      const error = yield* svc.getGlobalError()
+      expect(Option.isSome(error)).toBe(true)
+      if (Option.isSome(error)) expect(error.value).toContain("JSONC")
+    }),
+  )
+})
 
 it.effect("creates global jsonc config with schema when no global configs exist", () =>
   withGlobalConfig({}, ({ dir }) =>
@@ -325,57 +321,45 @@ it.effect("creates global jsonc config with schema when no global configs exist"
   ),
 )
 
-it.effect("does not create global config when REDCODE_CONFIG_DIR is set", () =>
-  Effect.gen(function* () {
-    const custom = yield* tmpdirScoped()
-    yield* withGlobalConfig({}, ({ dir }) =>
-      withProcessEnv(
-        "REDCODE_CONFIG_DIR",
-        custom,
-        Effect.gen(function* () {
-          yield* Config.use.get().pipe(provideInstanceEffect(dir))
+it.effect("does not create global config when REDCODE_CONFIG_DIR is set", function* () {
+  const custom = yield* tmpdirScoped()
+  yield* withGlobalConfig({}, ({ dir }) =>
+    withProcessEnv(
+      "REDCODE_CONFIG_DIR",
+      custom,
+      Effect.gen(function* () {
+        yield* Config.use.get().pipe(provideInstanceEffect(dir))
 
-          expect(yield* AppFileSystem.use.existsSafe(path.join(dir, "redcode.jsonc"))).toBe(false)
-        }).pipe(Effect.provide(testInstanceStoreLayer), Effect.provide(CrossSpawnSpawner.defaultLayer)),
-      ),
-    )
-  }),
-)
+        expect(yield* AppFileSystem.use.existsSafe(path.join(dir, "redcode.jsonc"))).toBe(false)
+      }).pipe(Effect.provide(testInstanceStoreLayer), Effect.provide(CrossSpawnSpawner.defaultLayer)),
+    ),
+  )
+})
 
-it.instance(
-  "loads JSON config file",
-  Effect.gen(function* () {
-    const config = yield* Config.use.get()
-    expect(config.model).toBe("test/model")
-    expect(config.username).toBe("testuser")
-  }),
-  { config: { model: "test/model", username: "testuser" } },
-)
+it.instance("loads JSON config file", function* () {
+  const config = yield* Config.use.get()
+  expect(config.model).toBe("test/model")
+  expect(config.username).toBe("testuser")
+}, { config: { model: "test/model", username: "testuser" } })
 
-it.instance(
-  "loads shell config field",
-  Effect.gen(function* () {
-    const config = yield* Config.use.get()
-    expect(config.shell).toBe("bash")
-  }),
-  { config: { shell: "bash" } },
-)
+it.instance("loads shell config field", function* () {
+  const config = yield* Config.use.get()
+  expect(config.shell).toBe("bash")
+}, { config: { shell: "bash" } })
 
-it.instance("updates config and preserves empty shell sentinel", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(
-      test.directory,
-      { $schema: "https://redcode.dev/config.json", shell: "bash" },
-      "config.json",
-    )
+it.instance("updates config and preserves empty shell sentinel", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(
+    test.directory,
+    { $schema: "https://redcode.dev/config.json", shell: "bash" },
+    "config.json",
+  )
 
-    yield* Config.Service.use((svc) => svc.update(ConfigParse.schema(Config.Info, { shell: "" }, "test:config")))
+  yield* Config.Service.use((svc) => svc.update(ConfigParse.schema(Config.Info, { shell: "" }, "test:config")))
 
-    const writtenConfig = yield* AppFileSystem.use.readJson(path.join(test.directory, "config.json"))
-    expect(writtenConfig).toMatchObject({ shell: "" })
-  }),
-)
+  const writtenConfig = yield* AppFileSystem.use.readJson(path.join(test.directory, "config.json"))
+  expect(writtenConfig).toMatchObject({ shell: "" })
+})
 
 it.effect("updates global config and omits empty shell key in json", () =>
   withGlobalConfig({ config: { shell: "bash" } }, ({ dir }) =>
@@ -652,23 +636,15 @@ for (const name of ["redcode.json", "redcode.jsonc"] as const)
     ),
   )
 
-it.instance(
-  "loads formatter boolean config",
-  Effect.gen(function* () {
-    const config = yield* Config.use.get()
-    expect(config.formatter).toBe(true)
-  }),
-  { config: { formatter: true } },
-)
+it.instance("loads formatter boolean config", function* () {
+  const config = yield* Config.use.get()
+  expect(config.formatter).toBe(true)
+}, { config: { formatter: true } })
 
-it.instance(
-  "loads lsp boolean config",
-  Effect.gen(function* () {
-    const config = yield* Config.use.get()
-    expect(config.lsp).toBe(true)
-  }),
-  { config: { lsp: true } },
-)
+it.instance("loads lsp boolean config", function* () {
+  const config = yield* Config.use.get()
+  expect(config.lsp).toBe(true)
+}, { config: { lsp: true } })
 
 test("loads project config from Git Bash and MSYS2 paths on Windows", async () => {
   // Git Bash and MSYS2 both use /<drive>/... paths on Windows.
@@ -687,62 +663,56 @@ test("loads project config from Cygwin paths on Windows", async () => {
   })
 })
 
-it.instance("ignores legacy tui keys in opencode config", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://redcode.dev/config.json",
-      model: "test/model",
-      theme: "legacy",
-      tui: { scroll_speed: 4 },
-    })
+it.instance("ignores legacy tui keys in opencode config", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    model: "test/model",
+    theme: "legacy",
+    tui: { scroll_speed: 4 },
+  })
 
-    const config = yield* Config.use.get()
-    expect(config.model).toBe("test/model")
-    expect((config as Record<string, unknown>).theme).toBeUndefined()
-    expect((config as Record<string, unknown>).tui).toBeUndefined()
-  }),
-)
+  const config = yield* Config.use.get()
+  expect(config.model).toBe("test/model")
+  expect((config as Record<string, unknown>).theme).toBeUndefined()
+  expect((config as Record<string, unknown>).tui).toBeUndefined()
+})
 
-it.instance("loads JSONC config file", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* AppFileSystem.use.writeWithDirs(
-      path.join(test.directory, "redcode.jsonc"),
-      `{
+it.instance("loads JSONC config file", function* () {
+  const test = yield* TestInstance
+  yield* AppFileSystem.use.writeWithDirs(
+    path.join(test.directory, "redcode.jsonc"),
+    `{
         // This is a comment
         "$schema": "https://redcode.dev/config.json",
         "model": "test/model",
         "username": "testuser"
       }`,
-    )
-    const config = yield* Config.use.get()
-    expect(config.model).toBe("test/model")
-    expect(config.username).toBe("testuser")
-  }),
-)
+  )
+  const config = yield* Config.use.get()
+  expect(config.model).toBe("test/model")
+  expect(config.username).toBe("testuser")
+})
 
-it.instance("jsonc overrides json in the same directory", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(
-      test.directory,
-      {
-        $schema: "https://redcode.dev/config.json",
-        model: "base",
-        username: "base",
-      },
-      "redcode.jsonc",
-    )
-    yield* writeConfigEffect(test.directory, {
+it.instance("jsonc overrides json in the same directory", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(
+    test.directory,
+    {
       $schema: "https://redcode.dev/config.json",
-      model: "override",
-    })
-    const config = yield* Config.use.get()
-    expect(config.model).toBe("base")
-    expect(config.username).toBe("base")
-  }),
-)
+      model: "base",
+      username: "base",
+    },
+    "redcode.jsonc",
+  )
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    model: "override",
+  })
+  const config = yield* Config.use.get()
+  expect(config.model).toBe("base")
+  expect(config.username).toBe("base")
+})
 
 it.instance("handles environment variable substitution", () =>
   withProcessEnv(
@@ -783,31 +753,27 @@ it.instance("preserves env variables when adding $schema to config", () =>
   ),
 )
 
-it.instance("handles file inclusion substitution", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* AppFileSystem.use.writeWithDirs(path.join(test.directory, "included.txt"), "test-user")
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://redcode.dev/config.json",
-      username: "{file:included.txt}",
-    })
-    const config = yield* Config.use.get()
-    expect(config.username).toBe("test-user")
-  }),
-)
+it.instance("handles file inclusion substitution", function* () {
+  const test = yield* TestInstance
+  yield* AppFileSystem.use.writeWithDirs(path.join(test.directory, "included.txt"), "test-user")
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    username: "{file:included.txt}",
+  })
+  const config = yield* Config.use.get()
+  expect(config.username).toBe("test-user")
+})
 
-it.instance("handles file inclusion with replacement tokens", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* AppFileSystem.use.writeWithDirs(path.join(test.directory, "included.md"), "const out = await Bun.$`echo hi`")
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://redcode.dev/config.json",
-      username: "{file:included.md}",
-    })
-    const config = yield* Config.use.get()
-    expect(config.username).toBe("const out = await Bun.$`echo hi`")
-  }),
-)
+it.instance("handles file inclusion with replacement tokens", function* () {
+  const test = yield* TestInstance
+  yield* AppFileSystem.use.writeWithDirs(path.join(test.directory, "included.md"), "const out = await Bun.$`echo hi`")
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    username: "{file:included.md}",
+  })
+  const config = yield* Config.use.get()
+  expect(config.username).toBe("const out = await Bun.$`echo hi`")
+})
 
 const accountTokenIt = configIt({
   account: Layer.mock(Account.Service)({
@@ -852,316 +818,286 @@ accountTokenIt.instance("resolves env templates in account config with account t
   }),
 )
 
-it.instance("validates config schema and throws on invalid fields", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://redcode.dev/config.json",
-      invalid_field: "should cause error",
-    })
-    const exit = yield* Config.use.get().pipe(Effect.exit)
-    expect(Exit.isFailure(exit)).toBe(true)
-  }),
-)
+it.instance("validates config schema and throws on invalid fields", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    invalid_field: "should cause error",
+  })
+  const exit = yield* Config.use.get().pipe(Effect.exit)
+  expect(Exit.isFailure(exit)).toBe(true)
+})
 
-it.instance("throws error for invalid JSON", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* AppFileSystem.use.writeWithDirs(path.join(test.directory, "redcode.json"), "{ invalid json }")
-    const exit = yield* Config.use.get().pipe(Effect.exit)
-    expect(Exit.isFailure(exit)).toBe(true)
-  }),
-)
+it.instance("throws error for invalid JSON", function* () {
+  const test = yield* TestInstance
+  yield* AppFileSystem.use.writeWithDirs(path.join(test.directory, "redcode.json"), "{ invalid json }")
+  const exit = yield* Config.use.get().pipe(Effect.exit)
+  expect(Exit.isFailure(exit)).toBe(true)
+})
 
-it.instance("handles agent configuration", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://redcode.dev/config.json",
-      agent: {
-        test_agent: {
-          model: "test/model",
-          temperature: 0.7,
-          description: "test agent",
-        },
-      },
-    })
-    const config = yield* Config.use.get()
-    expect(config.agent?.["test_agent"]).toEqual(
-      expect.objectContaining({
+it.instance("handles agent configuration", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    agent: {
+      test_agent: {
         model: "test/model",
         temperature: 0.7,
         description: "test agent",
-      }),
-    )
-  }),
-)
-
-it.instance("ignores retired subagent timeout and fallback configuration", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://redcode.dev/config.json",
-      agent: {
-        test_agent: {
-          model: "test/model",
-          timeout_ms: 300000,
-          fallback_model: "test-fallback/backup",
-        },
       },
-    })
-    const config = yield* Config.use.get()
-    const agent = config.agent?.["test_agent"]
-    expect(agent).toMatchObject({ model: "test/model", options: {} })
-    expect(agent).not.toHaveProperty("timeout_ms")
-    expect(agent).not.toHaveProperty("fallback_model")
-  }),
-)
-
-it.instance("treats agent variant as model-scoped setting (not provider option)", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://redcode.dev/config.json",
-      agent: {
-        test_agent: {
-          model: "openai/gpt-5.2",
-          variant: "xhigh",
-          max_tokens: 123,
-        },
-      },
-    })
-    const config = yield* Config.use.get()
-    const agent = config.agent?.["test_agent"]
-
-    expect(agent?.variant).toBe("xhigh")
-    expect(agent?.options).toMatchObject({
-      max_tokens: 123,
-    })
-    expect(agent?.options).not.toHaveProperty("variant")
-  }),
-)
-
-it.instance("handles command configuration", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://redcode.dev/config.json",
-      command: {
-        test_command: {
-          template: "test template",
-          description: "test command",
-          agent: "test_agent",
-        },
-      },
-    })
-    const config = yield* Config.use.get()
-    expect(config.command?.["test_command"]).toEqual({
-      template: "test template",
-      description: "test command",
-      agent: "test_agent",
-    })
-  }),
-)
-
-it.instance("migrates autoshare to share field", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://redcode.dev/config.json",
-      autoshare: true,
-    })
-    const config = yield* Config.use.get()
-    expect(config.share).toBe("auto")
-    expect(config.autoshare).toBe(true)
-  }),
-)
-
-it.instance("migrates mode field to agent field", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://redcode.dev/config.json",
-      mode: {
-        test_mode: {
-          model: "test/model",
-          temperature: 0.5,
-        },
-      },
-    })
-    const config = yield* Config.use.get()
-    expect(config.agent?.["test_mode"]).toEqual({
+    },
+  })
+  const config = yield* Config.use.get()
+  expect(config.agent?.["test_agent"]).toEqual(
+    expect.objectContaining({
       model: "test/model",
-      temperature: 0.5,
-      mode: "primary",
-      options: {},
-      permission: {},
-    })
-  }),
-)
+      temperature: 0.7,
+      description: "test agent",
+    }),
+  )
+})
 
-it.instance("loads config from .redcode directory", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* AppFileSystem.use.writeWithDirs(
-      path.join(test.directory, ".redcode", "agent", "test.md"),
-      `---
+it.instance("ignores retired subagent timeout and fallback configuration", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    agent: {
+      test_agent: {
+        model: "test/model",
+        timeout_ms: 300000,
+        fallback_model: "test-fallback/backup",
+      },
+    },
+  })
+  const config = yield* Config.use.get()
+  const agent = config.agent?.["test_agent"]
+  expect(agent).toMatchObject({ model: "test/model", options: {} })
+  expect(agent).not.toHaveProperty("timeout_ms")
+  expect(agent).not.toHaveProperty("fallback_model")
+})
+
+it.instance("treats agent variant as model-scoped setting (not provider option)", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    agent: {
+      test_agent: {
+        model: "openai/gpt-5.2",
+        variant: "xhigh",
+        max_tokens: 123,
+      },
+    },
+  })
+  const config = yield* Config.use.get()
+  const agent = config.agent?.["test_agent"]
+
+  expect(agent?.variant).toBe("xhigh")
+  expect(agent?.options).toMatchObject({
+    max_tokens: 123,
+  })
+  expect(agent?.options).not.toHaveProperty("variant")
+})
+
+it.instance("handles command configuration", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    command: {
+      test_command: {
+        template: "test template",
+        description: "test command",
+        agent: "test_agent",
+      },
+    },
+  })
+  const config = yield* Config.use.get()
+  expect(config.command?.["test_command"]).toEqual({
+    template: "test template",
+    description: "test command",
+    agent: "test_agent",
+  })
+})
+
+it.instance("migrates autoshare to share field", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    autoshare: true,
+  })
+  const config = yield* Config.use.get()
+  expect(config.share).toBe("auto")
+  expect(config.autoshare).toBe(true)
+})
+
+it.instance("migrates mode field to agent field", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    mode: {
+      test_mode: {
+        model: "test/model",
+        temperature: 0.5,
+      },
+    },
+  })
+  const config = yield* Config.use.get()
+  expect(config.agent?.["test_mode"]).toEqual({
+    model: "test/model",
+    temperature: 0.5,
+    mode: "primary",
+    options: {},
+    permission: {},
+  })
+})
+
+it.instance("loads config from .redcode directory", function* () {
+  const test = yield* TestInstance
+  yield* AppFileSystem.use.writeWithDirs(
+    path.join(test.directory, ".redcode", "agent", "test.md"),
+    `---
 model: test/model
 ---
 Test agent prompt`,
-    )
+  )
 
-    const config = yield* Config.use.get()
-    expect(config.agent?.["test"]).toEqual(
-      expect.objectContaining({
-        name: "test",
-        model: "test/model",
-        prompt: "Test agent prompt",
-      }),
-    )
-  }),
-)
+  const config = yield* Config.use.get()
+  expect(config.agent?.["test"]).toEqual(
+    expect.objectContaining({
+      name: "test",
+      model: "test/model",
+      prompt: "Test agent prompt",
+    }),
+  )
+})
 
-it.instance("agent markdown permission config preserves user key order", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* AppFileSystem.use.writeWithDirs(
-      path.join(test.directory, ".redcode", "agent", "ordered.md"),
-      `---
+it.instance("agent markdown permission config preserves user key order", function* () {
+  const test = yield* TestInstance
+  yield* AppFileSystem.use.writeWithDirs(
+    path.join(test.directory, ".redcode", "agent", "ordered.md"),
+    `---
 permission:
   bash: allow
   "*": deny
   edit: ask
 ---
 Ordered permissions`,
-    )
+  )
 
-    const config = yield* Config.use.get()
-    expect(Object.keys(config.agent?.ordered?.permission ?? {})).toEqual(["bash", "*", "edit"])
-  }),
-)
+  const config = yield* Config.use.get()
+  expect(Object.keys(config.agent?.ordered?.permission ?? {})).toEqual(["bash", "*", "edit"])
+})
 
 // 260902 cc 复数 agents/ 在 43be65f0 被刻意收口成"只认单数"（src/config/agent.ts:123
 // 扫到复数目录只发一条 warning 就丢弃）。这里钉住的是那个决定：复数不加载、单数照常，
 // 免得哪天有人"顺手"把复数加回来又没人发现。命令侧不同，command/ 与 commands/ 都仍支持。
-it.instance("ignores .redcode/agents (plural) but still loads .redcode/agent (singular)", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* AppFileSystem.use.writeWithDirs(
-      path.join(test.directory, ".redcode", "agents", "helper.md"),
-      `---
+it.instance("ignores .redcode/agents (plural) but still loads .redcode/agent (singular)", function* () {
+  const test = yield* TestInstance
+  yield* AppFileSystem.use.writeWithDirs(
+    path.join(test.directory, ".redcode", "agents", "helper.md"),
+    `---
 model: test/model
 mode: subagent
 ---
 Helper agent prompt`,
-    )
+  )
 
-    yield* AppFileSystem.use.writeWithDirs(
-      path.join(test.directory, ".redcode", "agent", "singular.md"),
-      `---
+  yield* AppFileSystem.use.writeWithDirs(
+    path.join(test.directory, ".redcode", "agent", "singular.md"),
+    `---
 model: test/model
 mode: subagent
 ---
 Singular agent prompt`,
-    )
+  )
 
-    const config = yield* Config.use.get()
+  const config = yield* Config.use.get()
 
-    expect(config.agent?.["helper"]).toBeUndefined()
+  expect(config.agent?.["helper"]).toBeUndefined()
 
-    expect(config.agent?.["singular"]).toMatchObject({
-      name: "singular",
-      model: "test/model",
-      mode: "subagent",
-      prompt: "Singular agent prompt",
-    })
-  }),
-)
+  expect(config.agent?.["singular"]).toMatchObject({
+    name: "singular",
+    model: "test/model",
+    mode: "subagent",
+    prompt: "Singular agent prompt",
+  })
+})
 
-it.instance("loads commands from .redcode/command (singular)", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* AppFileSystem.use.writeWithDirs(
-      path.join(test.directory, ".redcode", "command", "hello.md"),
-      `---
+it.instance("loads commands from .redcode/command (singular)", function* () {
+  const test = yield* TestInstance
+  yield* AppFileSystem.use.writeWithDirs(
+    path.join(test.directory, ".redcode", "command", "hello.md"),
+    `---
 description: Test command
 ---
 Hello from singular command`,
-    )
+  )
 
-    yield* AppFileSystem.use.writeWithDirs(
-      path.join(test.directory, ".redcode", "command", "nested", "child.md"),
-      `---
+  yield* AppFileSystem.use.writeWithDirs(
+    path.join(test.directory, ".redcode", "command", "nested", "child.md"),
+    `---
 description: Nested command
 ---
 Nested command template`,
-    )
+  )
 
-    const config = yield* Config.use.get()
+  const config = yield* Config.use.get()
 
-    expect(config.command?.["hello"]).toEqual({
-      description: "Test command",
-      template: "Hello from singular command",
-    })
+  expect(config.command?.["hello"]).toEqual({
+    description: "Test command",
+    template: "Hello from singular command",
+  })
 
-    expect(config.command?.["nested/child"]).toEqual({
-      description: "Nested command",
-      template: "Nested command template",
-    })
-  }),
-)
+  expect(config.command?.["nested/child"]).toEqual({
+    description: "Nested command",
+    template: "Nested command template",
+  })
+})
 
-it.instance("loads commands from .redcode/commands (plural)", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* AppFileSystem.use.writeWithDirs(
-      path.join(test.directory, ".redcode", "commands", "hello.md"),
-      `---
+it.instance("loads commands from .redcode/commands (plural)", function* () {
+  const test = yield* TestInstance
+  yield* AppFileSystem.use.writeWithDirs(
+    path.join(test.directory, ".redcode", "commands", "hello.md"),
+    `---
 description: Test command
 ---
 Hello from plural commands`,
-    )
+  )
 
-    yield* AppFileSystem.use.writeWithDirs(
-      path.join(test.directory, ".redcode", "commands", "nested", "child.md"),
-      `---
+  yield* AppFileSystem.use.writeWithDirs(
+    path.join(test.directory, ".redcode", "commands", "nested", "child.md"),
+    `---
 description: Nested command
 ---
 Nested command template`,
-    )
+  )
 
-    const config = yield* Config.use.get()
+  const config = yield* Config.use.get()
 
-    expect(config.command?.["hello"]).toEqual({
-      description: "Test command",
-      template: "Hello from plural commands",
-    })
+  expect(config.command?.["hello"]).toEqual({
+    description: "Test command",
+    template: "Hello from plural commands",
+  })
 
-    expect(config.command?.["nested/child"]).toEqual({
-      description: "Nested command",
-      template: "Nested command template",
-    })
-  }),
-)
+  expect(config.command?.["nested/child"]).toEqual({
+    description: "Nested command",
+    template: "Nested command template",
+  })
+})
 
-it.instance("updates config and writes to file", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* Config.Service.use((svc) =>
-      svc.update(ConfigParse.schema(Config.Info, { model: "updated/model" }, "test:config")),
-    )
+it.instance("updates config and writes to file", function* () {
+  const test = yield* TestInstance
+  yield* Config.Service.use((svc) =>
+    svc.update(ConfigParse.schema(Config.Info, { model: "updated/model" }, "test:config")),
+  )
 
-    const writtenConfig = yield* AppFileSystem.use.readJson(path.join(test.directory, "config.json"))
-    expect(writtenConfig).toMatchObject({ model: "updated/model" })
-  }),
-)
+  const writtenConfig = yield* AppFileSystem.use.readJson(path.join(test.directory, "config.json"))
+  expect(writtenConfig).toMatchObject({ model: "updated/model" })
+})
 
-it.instance("gets config directories", () =>
-  Effect.gen(function* () {
-    const dirs = yield* Config.use.directories()
-    expect(dirs.length).toBeGreaterThanOrEqual(1)
-  }),
-)
+it.instance("gets config directories", function* () {
+  const dirs = yield* Config.use.directories()
+  expect(dirs.length).toBeGreaterThanOrEqual(1)
+})
 
 const posixTest = process.platform === "win32" ? it.effect.skip : it.effect
 posixTest("does not try to install dependencies in read-only REDCODE_CONFIG_DIR", () =>
@@ -1198,34 +1134,32 @@ it.effect("installs dependencies in writable REDCODE_CONFIG_DIR", () =>
 // core Npm.Service (via EffectFlock). Those behaviors are tested in the core
 // package's npm tests, not here.
 
-it.instance("resolves scoped npm plugins in config", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    const pluginDir = path.join(test.directory, "node_modules", "@scope", "plugin")
-    yield* AppFileSystem.use.writeWithDirs(
-      path.join(test.directory, "package.json"),
-      JSON.stringify({ name: "config-fixture", version: "1.0.0", type: "module" }, null, 2),
-    )
-    yield* AppFileSystem.use.writeWithDirs(
-      path.join(pluginDir, "package.json"),
-      JSON.stringify(
-        {
-          name: "@scope/plugin",
-          version: "1.0.0",
-          type: "module",
-          main: "./index.js",
-        },
-        null,
-        2,
-      ),
-    )
-    yield* AppFileSystem.use.writeWithDirs(path.join(pluginDir, "index.js"), "export default {}\n")
-    yield* writeConfigEffect(test.directory, { plugin: ["@scope/plugin"] })
+it.instance("resolves scoped npm plugins in config", function* () {
+  const test = yield* TestInstance
+  const pluginDir = path.join(test.directory, "node_modules", "@scope", "plugin")
+  yield* AppFileSystem.use.writeWithDirs(
+    path.join(test.directory, "package.json"),
+    JSON.stringify({ name: "config-fixture", version: "1.0.0", type: "module" }, null, 2),
+  )
+  yield* AppFileSystem.use.writeWithDirs(
+    path.join(pluginDir, "package.json"),
+    JSON.stringify(
+      {
+        name: "@scope/plugin",
+        version: "1.0.0",
+        type: "module",
+        main: "./index.js",
+      },
+      null,
+      2,
+    ),
+  )
+  yield* AppFileSystem.use.writeWithDirs(path.join(pluginDir, "index.js"), "export default {}\n")
+  yield* writeConfigEffect(test.directory, { plugin: ["@scope/plugin"] })
 
-    const config = yield* Config.use.get()
-    expect(config.plugin ?? []).toContain("@scope/plugin")
-  }),
-)
+  const config = yield* Config.use.get()
+  expect(config.plugin ?? []).toContain("@scope/plugin")
+})
 
 it.effect("merges plugin arrays from global and local configs", () =>
   withConfigTree(
@@ -1265,27 +1199,25 @@ it.effect("global config remains global when project config is disabled", () =>
   ),
 )
 
-it.instance("does not error when only custom agent is a subagent", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* AppFileSystem.use.writeWithDirs(
-      path.join(test.directory, ".redcode", "agent", "helper.md"),
-      `---
+it.instance("does not error when only custom agent is a subagent", function* () {
+  const test = yield* TestInstance
+  yield* AppFileSystem.use.writeWithDirs(
+    path.join(test.directory, ".redcode", "agent", "helper.md"),
+    `---
 model: test/model
 mode: subagent
 ---
 Helper subagent prompt`,
-    )
+  )
 
-    const config = yield* Config.use.get()
-    expect(config.agent?.["helper"]).toMatchObject({
-      name: "helper",
-      model: "test/model",
-      mode: "subagent",
-      prompt: "Helper subagent prompt",
-    })
-  }),
-)
+  const config = yield* Config.use.get()
+  expect(config.agent?.["helper"]).toMatchObject({
+    name: "helper",
+    model: "test/model",
+    mode: "subagent",
+    prompt: "Helper subagent prompt",
+  })
+})
 
 it.effect("merges instructions arrays from global and local configs", () =>
   withConfigTree(
@@ -1362,165 +1294,137 @@ it.effect("keeps plugin origins aligned with merged plugin list", () =>
 
 // Legacy tools migration tests
 
-it.instance("migrates legacy tools config to permissions - allow", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://redcode.dev/config.json",
-      agent: { test: { tools: { bash: true, read: true } } },
-    })
+it.instance("migrates legacy tools config to permissions - allow", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    agent: { test: { tools: { bash: true, read: true } } },
+  })
 
-    const config = yield* Config.use.get()
-    expect(config.agent?.["test"]?.permission).toEqual({
-      bash: "allow",
-      read: "allow",
-    })
-  }),
-)
+  const config = yield* Config.use.get()
+  expect(config.agent?.["test"]?.permission).toEqual({
+    bash: "allow",
+    read: "allow",
+  })
+})
 
-it.instance("migrates legacy tools config to permissions - deny", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://redcode.dev/config.json",
-      agent: { test: { tools: { bash: false, webfetch: false } } },
-    })
+it.instance("migrates legacy tools config to permissions - deny", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    agent: { test: { tools: { bash: false, webfetch: false } } },
+  })
 
-    const config = yield* Config.use.get()
-    expect(config.agent?.["test"]?.permission).toEqual({
-      bash: "deny",
-      webfetch: "deny",
-    })
-  }),
-)
+  const config = yield* Config.use.get()
+  expect(config.agent?.["test"]?.permission).toEqual({
+    bash: "deny",
+    webfetch: "deny",
+  })
+})
 
-it.instance("migrates legacy write tool to edit permission", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://redcode.dev/config.json",
-      agent: { test: { tools: { write: true } } },
-    })
+it.instance("migrates legacy write tool to edit permission", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    agent: { test: { tools: { write: true } } },
+  })
 
-    const config = yield* Config.use.get()
-    expect(config.agent?.["test"]?.permission).toEqual({ edit: "allow" })
-  }),
-)
+  const config = yield* Config.use.get()
+  expect(config.agent?.["test"]?.permission).toEqual({ edit: "allow" })
+})
 
 // Managed settings tests
 // Note: preload.ts sets REDCODE_TEST_MANAGED_CONFIG which Global.Path.managedConfig uses
 
-it.instance(
-  "managed settings override user settings",
-  Effect.gen(function* () {
-    yield* writeManagedSettingsEffect({
-      $schema: "https://redcode.dev/config.json",
-      model: "managed/model",
-      share: "disabled",
-    })
+it.instance("managed settings override user settings", function* () {
+  yield* writeManagedSettingsEffect({
+    $schema: "https://redcode.dev/config.json",
+    model: "managed/model",
+    share: "disabled",
+  })
 
-    const config = yield* Config.use.get()
-    expect(config.model).toBe("managed/model")
-    expect(config.share).toBe("disabled")
-    expect(config.username).toBe("testuser")
-  }),
-  { config: { model: "user/model", share: "auto", username: "testuser" } },
-)
+  const config = yield* Config.use.get()
+  expect(config.model).toBe("managed/model")
+  expect(config.share).toBe("disabled")
+  expect(config.username).toBe("testuser")
+}, { config: { model: "user/model", share: "auto", username: "testuser" } })
 
-it.instance(
-  "managed settings override project settings",
-  Effect.gen(function* () {
-    yield* writeManagedSettingsEffect({
-      $schema: "https://redcode.dev/config.json",
-      autoupdate: false,
-      disabled_providers: ["openai"],
-    })
+it.instance("managed settings override project settings", function* () {
+  yield* writeManagedSettingsEffect({
+    $schema: "https://redcode.dev/config.json",
+    autoupdate: false,
+    disabled_providers: ["openai"],
+  })
 
-    const config = yield* Config.use.get()
-    expect(config.autoupdate).toBe(false)
-    expect(config.disabled_providers).toEqual(["openai"])
-  }),
-  { config: { autoupdate: true, disabled_providers: [] } },
-)
+  const config = yield* Config.use.get()
+  expect(config.autoupdate).toBe(false)
+  expect(config.disabled_providers).toEqual(["openai"])
+}, { config: { autoupdate: true, disabled_providers: [] } })
 
-it.instance("managed jsonc settings override managed json settings", () =>
-  Effect.gen(function* () {
-    yield* writeManagedSettingsEffect({ model: "managed/json" })
-    yield* writeManagedSettingsEffect({ model: "managed/jsonc" }, "redcode.jsonc")
+it.instance("managed jsonc settings override managed json settings", function* () {
+  yield* writeManagedSettingsEffect({ model: "managed/json" })
+  yield* writeManagedSettingsEffect({ model: "managed/jsonc" }, "redcode.jsonc")
 
-    const config = yield* Config.use.get()
-    expect(config.model).toBe("managed/jsonc")
-  }),
-)
+  const config = yield* Config.use.get()
+  expect(config.model).toBe("managed/jsonc")
+})
 
-it.instance(
-  "missing managed settings file is not an error",
-  Effect.gen(function* () {
-    const config = yield* Config.use.get()
-    expect(config.model).toBe("user/model")
-  }),
-  { config: { model: "user/model" } },
-)
+it.instance("missing managed settings file is not an error", function* () {
+  const config = yield* Config.use.get()
+  expect(config.model).toBe("user/model")
+}, { config: { model: "user/model" } })
 
-it.instance("migrates legacy edit tool to edit permission", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://redcode.dev/config.json",
-      agent: { test: { tools: { edit: false } } },
-    })
+it.instance("migrates legacy edit tool to edit permission", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    agent: { test: { tools: { edit: false } } },
+  })
 
-    const config = yield* Config.use.get()
-    expect(config.agent?.["test"]?.permission).toEqual({ edit: "deny" })
-  }),
-)
+  const config = yield* Config.use.get()
+  expect(config.agent?.["test"]?.permission).toEqual({ edit: "deny" })
+})
 
-it.instance("migrates legacy patch tool to edit permission", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://redcode.dev/config.json",
-      agent: { test: { tools: { patch: true } } },
-    })
+it.instance("migrates legacy patch tool to edit permission", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    agent: { test: { tools: { patch: true } } },
+  })
 
-    const config = yield* Config.use.get()
-    expect(config.agent?.["test"]?.permission).toEqual({ edit: "allow" })
-  }),
-)
+  const config = yield* Config.use.get()
+  expect(config.agent?.["test"]?.permission).toEqual({ edit: "allow" })
+})
 
-it.instance("migrates mixed legacy tools config", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://redcode.dev/config.json",
-      agent: { test: { tools: { bash: true, write: true, read: false, webfetch: true } } },
-    })
+it.instance("migrates mixed legacy tools config", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    agent: { test: { tools: { bash: true, write: true, read: false, webfetch: true } } },
+  })
 
-    const config = yield* Config.use.get()
-    expect(config.agent?.["test"]?.permission).toEqual({
-      bash: "allow",
-      edit: "allow",
-      read: "deny",
-      webfetch: "allow",
-    })
-  }),
-)
+  const config = yield* Config.use.get()
+  expect(config.agent?.["test"]?.permission).toEqual({
+    bash: "allow",
+    edit: "allow",
+    read: "deny",
+    webfetch: "allow",
+  })
+})
 
-it.instance("merges legacy tools with existing permission config", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://redcode.dev/config.json",
-      agent: { test: { permission: { glob: "allow" }, tools: { bash: true } } },
-    })
+it.instance("merges legacy tools with existing permission config", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    agent: { test: { permission: { glob: "allow" }, tools: { bash: true } } },
+  })
 
-    const config = yield* Config.use.get()
-    expect(config.agent?.["test"]?.permission).toEqual({
-      glob: "allow",
-      bash: "allow",
-    })
-  }),
-)
+  const config = yield* Config.use.get()
+  expect(config.agent?.["test"]?.permission).toEqual({
+    glob: "allow",
+    bash: "allow",
+  })
+})
 
 it.instance("permission config preserves user key order", () =>
   // Permission precedence follows the order users write in config, so parsing
@@ -1585,198 +1489,186 @@ test("config parser preserves permission order while rejecting unknown top-level
 // 261021 Red 审计 RC21-01：升级到移除某个键的版本时，旧配置里的残留不该把启动打死。
 // 真实故障：`image` 留在配置文件里 → ConfigInvalidError 同时拖垮 config.providers /
 // provider.list / app.agents / config.get 四个启动请求，TUI 致命退出。
-it.instance("migrates a retired key out of the config file", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    const file = path.join(test.directory, "redcode.jsonc")
-    yield* AppFileSystem.use.writeWithDirs(
-      file,
-      `{
+it.instance("migrates a retired key out of the config file", function* () {
+  const test = yield* TestInstance
+  const file = path.join(test.directory, "redcode.jsonc")
+  yield* AppFileSystem.use.writeWithDirs(
+    file,
+    `{
         // 用户注释必须留下
         "$schema": "https://redcode.dev/config.json",
         "model": "test/model",
         "image": { "provider": "step_plan", "model": "step-image-edit-2" }
       }`,
-    )
+  )
 
-    const config = yield* Config.use.get()
-    expect(config.model).toBe("test/model")
-    expect((config as Record<string, unknown>).image).toBeUndefined()
+  const config = yield* Config.use.get()
+  expect(config.model).toBe("test/model")
+  expect((config as Record<string, unknown>).image).toBeUndefined()
 
-    const migrated = yield* AppFileSystem.use.readFileString(file)
-    expect(migrated).not.toContain('"image"')
-    expect(migrated).toContain("// 用户注释必须留下")
-    expect(migrated).toContain('"model": "test/model"')
+  const migrated = yield* AppFileSystem.use.readFileString(file)
+  expect(migrated).not.toContain('"image"')
+  expect(migrated).toContain("// 用户注释必须留下")
+  expect(migrated).toContain('"model": "test/model"')
 
-    // 备份是迁移前的原文，供用户核对；只留一份，重复迁移不再产生新的。
-    const backup = yield* AppFileSystem.use.readFileString(`${file}.bak-retired`)
-    expect(backup).toContain('"image"')
-  }),
-)
+  // 备份是迁移前的原文，供用户核对；只留一份，重复迁移不再产生新的。
+  const backup = yield* AppFileSystem.use.readFileString(`${file}.bak-retired`)
+  expect(backup).toContain('"image"')
+})
 
-it.instance("retired key migration is idempotent", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    const file = path.join(test.directory, "redcode.jsonc")
-    yield* AppFileSystem.use.writeWithDirs(
-      file,
-      `{
+it.instance("retired key migration is idempotent", function* () {
+  const test = yield* TestInstance
+  const file = path.join(test.directory, "redcode.jsonc")
+  yield* AppFileSystem.use.writeWithDirs(
+    file,
+    `{
         "$schema": "https://redcode.dev/config.json",
         "image": { "model": "gpt-image-1" }
       }`,
-    )
-    yield* Config.use.get()
+  )
+  yield* Config.use.get()
 
-    const first = yield* AppFileSystem.use.readFileString(file)
-    const again = ConfigRetire.migrateText(first)
-    expect(again.removed).toEqual([])
-    expect(again.text).toBe(first)
-  }),
-)
+  const first = yield* AppFileSystem.use.readFileString(file)
+  const again = ConfigRetire.migrateText(first)
+  expect(again.removed).toEqual([])
+  expect(again.text).toBe(first)
+})
 
 // 守住建表边界：只有登记过的键会被迁移，别的未知键仍然明确报错（不泛化成静默丢弃）。
-it.instance("still rejects unknown keys that are not registered as retired", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://redcode.dev/config.json",
-      definitely_not_a_real_key: 1,
-    })
-    const exit = yield* Effect.exit(Config.use.get())
-    expect(Exit.isFailure(exit)).toBe(true)
-    if (Exit.isFailure(exit)) {
-      expect(String(Cause.squash(exit.cause))).toContain("definitely_not_a_real_key")
-    }
-  }),
-)
+it.instance("still rejects unknown keys that are not registered as retired", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    definitely_not_a_real_key: 1,
+  })
+  const exit = yield* Effect.exit(Config.use.get())
+  expect(Exit.isFailure(exit)).toBe(true)
+  if (Exit.isFailure(exit)) {
+    expect(String(Cause.squash(exit.cause))).toContain("definitely_not_a_real_key")
+  }
+})
 
 // MCP config merging tests
 
-it.instance("project config can override MCP server enabled status", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    // Simulates a base config (like from remote .well-known) with disabled MCP.
-    yield* writeConfigEffect(test.directory, {
+it.instance("project config can override MCP server enabled status", function* () {
+  const test = yield* TestInstance
+  // Simulates a base config (like from remote .well-known) with disabled MCP.
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    mcp: {
+      jira: {
+        type: "remote",
+        url: "https://jira.example.com/mcp",
+        enabled: false,
+      },
+      wiki: {
+        type: "remote",
+        url: "https://wiki.example.com/mcp",
+        enabled: false,
+      },
+    },
+  })
+  // Project config enables just jira.
+  yield* writeConfigEffect(
+    test.directory,
+    {
       $schema: "https://redcode.dev/config.json",
       mcp: {
         jira: {
           type: "remote",
           url: "https://jira.example.com/mcp",
-          enabled: false,
-        },
-        wiki: {
-          type: "remote",
-          url: "https://wiki.example.com/mcp",
-          enabled: false,
+          enabled: true,
         },
       },
-    })
-    // Project config enables just jira.
-    yield* writeConfigEffect(
-      test.directory,
-      {
-        $schema: "https://redcode.dev/config.json",
-        mcp: {
-          jira: {
-            type: "remote",
-            url: "https://jira.example.com/mcp",
-            enabled: true,
-          },
+    },
+    "redcode.jsonc",
+  )
+
+  const config = yield* Config.use.get()
+  expect(config.mcp?.jira).toEqual({
+    type: "remote",
+    url: "https://jira.example.com/mcp",
+    enabled: true,
+  })
+  expect(config.mcp?.wiki).toEqual({
+    type: "remote",
+    url: "https://wiki.example.com/mcp",
+    enabled: false,
+  })
+})
+
+it.instance("MCP config deep merges preserving base config properties", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    mcp: {
+      myserver: {
+        type: "remote",
+        url: "https://myserver.example.com/mcp",
+        enabled: false,
+        headers: {
+          "X-Custom-Header": "value",
         },
       },
-      "redcode.jsonc",
-    )
-
-    const config = yield* Config.use.get()
-    expect(config.mcp?.jira).toEqual({
-      type: "remote",
-      url: "https://jira.example.com/mcp",
-      enabled: true,
-    })
-    expect(config.mcp?.wiki).toEqual({
-      type: "remote",
-      url: "https://wiki.example.com/mcp",
-      enabled: false,
-    })
-  }),
-)
-
-it.instance("MCP config deep merges preserving base config properties", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, {
+    },
+  })
+  yield* writeConfigEffect(
+    test.directory,
+    {
       $schema: "https://redcode.dev/config.json",
       mcp: {
         myserver: {
           type: "remote",
           url: "https://myserver.example.com/mcp",
-          enabled: false,
-          headers: {
-            "X-Custom-Header": "value",
-          },
+          enabled: true,
         },
       },
-    })
-    yield* writeConfigEffect(
-      test.directory,
-      {
-        $schema: "https://redcode.dev/config.json",
-        mcp: {
-          myserver: {
-            type: "remote",
-            url: "https://myserver.example.com/mcp",
-            enabled: true,
-          },
-        },
-      },
-      "redcode.jsonc",
-    )
+    },
+    "redcode.jsonc",
+  )
 
-    const config = yield* Config.use.get()
-    expect(config.mcp?.myserver).toEqual({
-      type: "remote",
-      url: "https://myserver.example.com/mcp",
-      enabled: true,
-      headers: {
-        "X-Custom-Header": "value",
-      },
-    })
-  }),
-)
+  const config = yield* Config.use.get()
+  expect(config.mcp?.myserver).toEqual({
+    type: "remote",
+    url: "https://myserver.example.com/mcp",
+    enabled: true,
+    headers: {
+      "X-Custom-Header": "value",
+    },
+  })
+})
 
-it.instance("local .redcode config can override MCP from project config", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, {
+it.instance("local .redcode config can override MCP from project config", function* () {
+  const test = yield* TestInstance
+  yield* writeConfigEffect(test.directory, {
+    $schema: "https://redcode.dev/config.json",
+    mcp: {
+      docs: {
+        type: "remote",
+        url: "https://docs.example.com/mcp",
+        enabled: false,
+      },
+    },
+  })
+  yield* AppFileSystem.use.ensureDir(path.join(test.directory, ".redcode"))
+  yield* writeConfigEffect(
+    path.join(test.directory, ".redcode"),
+    {
       $schema: "https://redcode.dev/config.json",
       mcp: {
         docs: {
           type: "remote",
           url: "https://docs.example.com/mcp",
-          enabled: false,
+          enabled: true,
         },
       },
-    })
-    yield* AppFileSystem.use.ensureDir(path.join(test.directory, ".redcode"))
-    yield* writeConfigEffect(
-      path.join(test.directory, ".redcode"),
-      {
-        $schema: "https://redcode.dev/config.json",
-        mcp: {
-          docs: {
-            type: "remote",
-            url: "https://docs.example.com/mcp",
-            enabled: true,
-          },
-        },
-      },
-      "redcode.json",
-    )
+    },
+    "redcode.json",
+  )
 
-    const config = yield* Config.use.get()
-    expect(config.mcp?.docs?.enabled).toBe(true)
-  }),
-)
+  const config = yield* Config.use.get()
+  expect(config.mcp?.docs?.enabled).toBe(true)
+})
 
 const remoteProjectOverride = wellKnown({
   config: {
@@ -2134,21 +2026,16 @@ describe("REDCODE_DISABLE_PROJECT_CONFIG", () => {
     ),
   )
 
-  it.instance(
-    "REDCODE_CONFIG_DIR still works when flag is set",
-    () =>
+  it.instance("REDCODE_CONFIG_DIR still works when flag is set", function* () {
+    const configDir = yield* tmpdirScoped({ config: { model: "configdir/model" } })
+    yield* withProcessEnvs(
+      { REDCODE_DISABLE_PROJECT_CONFIG: "true", REDCODE_CONFIG_DIR: configDir },
       Effect.gen(function* () {
-        const configDir = yield* tmpdirScoped({ config: { model: "configdir/model" } })
-        yield* withProcessEnvs(
-          { REDCODE_DISABLE_PROJECT_CONFIG: "true", REDCODE_CONFIG_DIR: configDir },
-          Effect.gen(function* () {
-            const config = yield* Config.use.get()
-            expect(config.model).toBe("configdir/model")
-          }),
-        )
+        const config = yield* Config.use.get()
+        expect(config.model).toBe("configdir/model")
       }),
-    { config: { model: "project/model" } },
-  )
+    )
+  }, { config: { model: "project/model" } })
 })
 
 // Regression for #28206: malformed REDCODE_PERMISSION JSON used to crash
@@ -2187,23 +2074,21 @@ describe("REDCODE_CONFIG_CONTENT token substitution", () => {
     ),
   )
 
-  it.instance("substitutes {file:} tokens in REDCODE_CONFIG_CONTENT", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      yield* AppFileSystem.use.writeWithDirs(path.join(test.directory, "api_key.txt"), "secret_key_from_file")
-      yield* withProcessEnv(
-        "REDCODE_CONFIG_CONTENT",
-        JSON.stringify({
-          $schema: "https://redcode.dev/config.json",
-          username: "{file:./api_key.txt}",
-        }),
-        Effect.gen(function* () {
-          const config = yield* Config.use.get()
-          expect(config.username).toBe("secret_key_from_file")
-        }),
-      )
-    }),
-  )
+  it.instance("substitutes {file:} tokens in REDCODE_CONFIG_CONTENT", function* () {
+    const test = yield* TestInstance
+    yield* AppFileSystem.use.writeWithDirs(path.join(test.directory, "api_key.txt"), "secret_key_from_file")
+    yield* withProcessEnv(
+      "REDCODE_CONFIG_CONTENT",
+      JSON.stringify({
+        $schema: "https://redcode.dev/config.json",
+        username: "{file:./api_key.txt}",
+      }),
+      Effect.gen(function* () {
+        const config = yield* Config.use.get()
+        expect(config.username).toBe("secret_key_from_file")
+      }),
+    )
+  })
 })
 
 // parseManagedPlist unit tests — pure function, no OS interaction

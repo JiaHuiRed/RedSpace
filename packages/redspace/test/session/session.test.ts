@@ -54,250 +54,229 @@ const subscribeGlobal = (type: string, callback: (event: NonNullable<GlobalEvent
 }
 
 describe("session.created event", () => {
-  it.instance("should emit session.created event when session is created", () =>
-    Effect.gen(function* () {
-      const session = yield* SessionNs.Service
-      const received = yield* Deferred.make<SessionNs.Info>()
+  it.instance("should emit session.created event when session is created", function* () {
+    const session = yield* SessionNs.Service
+    const received = yield* Deferred.make<SessionNs.Info>()
 
-      const unsub = subscribeGlobal(SessionNs.Event.Created.type, (event) => {
-        Deferred.doneUnsafe(received, Effect.succeed(event.properties.info as SessionNs.Info))
-      })
-      yield* Effect.addFinalizer(() => Effect.sync(unsub))
+    const unsub = subscribeGlobal(SessionNs.Event.Created.type, (event) => {
+      Deferred.doneUnsafe(received, Effect.succeed(event.properties.info as SessionNs.Info))
+    })
+    yield* Effect.addFinalizer(() => Effect.sync(unsub))
 
-      const info = yield* session.create({})
-      const receivedInfo = yield* awaitDeferred(received, "timed out waiting for session.created")
+    const info = yield* session.create({})
+    const receivedInfo = yield* awaitDeferred(received, "timed out waiting for session.created")
 
-      expect(receivedInfo.id).toBe(info.id)
-      expect(receivedInfo.projectID).toBe(info.projectID)
-      expect(receivedInfo.directory).toBe(info.directory)
-      expect(receivedInfo.path).toBe(info.path)
-      expect(receivedInfo.title).toBe(info.title)
+    expect(receivedInfo.id).toBe(info.id)
+    expect(receivedInfo.projectID).toBe(info.projectID)
+    expect(receivedInfo.directory).toBe(info.directory)
+    expect(receivedInfo.path).toBe(info.path)
+    expect(receivedInfo.title).toBe(info.title)
 
-      yield* session.remove(info.id)
-    }),
-  )
+    yield* session.remove(info.id)
+  })
 
-  it.instance("session.created event should be emitted before session.updated", () =>
-    Effect.gen(function* () {
-      const session = yield* SessionNs.Service
-      const events: string[] = []
-      const received = yield* Deferred.make<string[]>()
-      const push = (event: string) => {
-        events.push(event)
-        if (events.includes("created") && events.includes("updated")) {
-          Deferred.doneUnsafe(received, Effect.succeed(events))
-        }
+  it.instance("session.created event should be emitted before session.updated", function* () {
+    const session = yield* SessionNs.Service
+    const events: string[] = []
+    const received = yield* Deferred.make<string[]>()
+    const push = (event: string) => {
+      events.push(event)
+      if (events.includes("created") && events.includes("updated")) {
+        Deferred.doneUnsafe(received, Effect.succeed(events))
       }
+    }
 
-      const unsubCreated = subscribeGlobal(SessionNs.Event.Created.type, () => {
-        push("created")
-      })
-      yield* Effect.addFinalizer(() => Effect.sync(unsubCreated))
+    const unsubCreated = subscribeGlobal(SessionNs.Event.Created.type, () => {
+      push("created")
+    })
+    yield* Effect.addFinalizer(() => Effect.sync(unsubCreated))
 
-      const unsubUpdated = subscribeGlobal(SessionNs.Event.Updated.type, () => {
-        push("updated")
-      })
-      yield* Effect.addFinalizer(() => Effect.sync(unsubUpdated))
+    const unsubUpdated = subscribeGlobal(SessionNs.Event.Updated.type, () => {
+      push("updated")
+    })
+    yield* Effect.addFinalizer(() => Effect.sync(unsubUpdated))
 
-      const info = yield* session.create({})
-      const receivedEvents = yield* awaitDeferred(received, "timed out waiting for session created/updated events")
+    const info = yield* session.create({})
+    const receivedEvents = yield* awaitDeferred(received, "timed out waiting for session created/updated events")
 
-      expect(receivedEvents).toContain("created")
-      expect(receivedEvents).toContain("updated")
-      expect(receivedEvents.indexOf("created")).toBeLessThan(receivedEvents.indexOf("updated"))
+    expect(receivedEvents).toContain("created")
+    expect(receivedEvents).toContain("updated")
+    expect(receivedEvents.indexOf("created")).toBeLessThan(receivedEvents.indexOf("updated"))
 
-      yield* session.remove(info.id)
-    }),
-  )
+    yield* session.remove(info.id)
+  })
 })
 
 describe("workspace identity", () => {
-  it.instance("keeps a fresh Code workspace across child and fork sessions", () =>
-    Effect.gen(function* () {
-      const sessions = yield* SessionNs.Service
-      const root = (yield* TestInstance).directory
-      const parent = yield* sessions.create({ soul: "old-client-default" })
-      const file = path.join(root, ".redcode", "RedSpace.md")
-      expect(yield* Effect.promise(() => Bun.file(file).text())).toBe("# RedSpace\n\n## 技术交接\n")
-      const child = yield* sessions.create({ parentID: parent.id })
-      const fork = yield* sessions.fork({ sessionID: parent.id })
-      for (const row of [parent, child, fork]) {
-        expect(row.soul).toBeUndefined()
-        expect(row.soulBodyHash).toBeUndefined()
-      }
-    }),
-    { git: true },
-  )
+  it.instance("keeps a fresh Code workspace across child and fork sessions", function* () {
+    const sessions = yield* SessionNs.Service
+    const root = (yield* TestInstance).directory
+    const parent = yield* sessions.create({ soul: "old-client-default" })
+    const file = path.join(root, ".redcode", "RedSpace.md")
+    expect(yield* Effect.promise(() => Bun.file(file).text())).toBe("# RedSpace\n\n## 技术交接\n")
+    const child = yield* sessions.create({ parentID: parent.id })
+    const fork = yield* sessions.fork({ sessionID: parent.id })
+    for (const row of [parent, child, fork]) {
+      expect(row.soul).toBeUndefined()
+      expect(row.soulBodyHash).toBeUndefined()
+    }
+  }, { git: true })
 })
 
 describe("step-finish token propagation via Bus event", () => {
-  it.instance(
-    "non-zero tokens propagate through PartUpdated event",
-    () =>
-      Effect.gen(function* () {
-        const session = yield* SessionNs.Service
-        const info = yield* session.create({})
+  it.instance("non-zero tokens propagate through PartUpdated event", function* () {
+    const session = yield* SessionNs.Service
+    const info = yield* session.create({})
 
-        const messageID = MessageID.ascending()
-        yield* session.updateMessage({
-          id: messageID,
-          sessionID: info.id,
-          role: "user",
-          time: { created: Date.now() },
-          agent: "user",
-          model: { providerID: "test", modelID: "test" },
-          tools: {},
-          mode: "",
-        } as unknown as MessageV2.Info)
+    const messageID = MessageID.ascending()
+    yield* session.updateMessage({
+      id: messageID,
+      sessionID: info.id,
+      role: "user",
+      time: { created: Date.now() },
+      agent: "user",
+      model: { providerID: "test", modelID: "test" },
+      tools: {},
+      mode: "",
+    } as unknown as MessageV2.Info)
 
-        // Bus subscribers receive readonly Schema.Type payloads; `MessageV2.Part`
-        // is the mutable domain type. Cast bridges the two — safe because the
-        // test only reads the value afterwards.
-        const received = yield* Deferred.make<MessageV2.Part>()
-        const unsub = subscribeGlobal(MessageV2.Event.PartUpdated.type, (event) => {
-          Deferred.doneUnsafe(received, Effect.succeed(event.properties.part as MessageV2.Part))
-        })
-        yield* Effect.addFinalizer(() => Effect.sync(unsub))
+    // Bus subscribers receive readonly Schema.Type payloads; `MessageV2.Part`
+    // is the mutable domain type. Cast bridges the two — safe because the
+    // test only reads the value afterwards.
+    const received = yield* Deferred.make<MessageV2.Part>()
+    const unsub = subscribeGlobal(MessageV2.Event.PartUpdated.type, (event) => {
+      Deferred.doneUnsafe(received, Effect.succeed(event.properties.part as MessageV2.Part))
+    })
+    yield* Effect.addFinalizer(() => Effect.sync(unsub))
 
-        const tokens = {
-          total: 1500,
-          input: 500,
-          output: 800,
-          reasoning: 200,
-          cache: { read: 100, write: 50, miss: 0 },
-        }
+    const tokens = {
+      total: 1500,
+      input: 500,
+      output: 800,
+      reasoning: 200,
+      cache: { read: 100, write: 50, miss: 0 },
+    }
 
-        const partInput = {
-          id: PartID.ascending(),
-          messageID,
-          sessionID: info.id,
-          type: "step-finish" as const,
-          reason: "stop",
-          cost: 0.005,
-          tokens,
-        }
+    const partInput = {
+      id: PartID.ascending(),
+      messageID,
+      sessionID: info.id,
+      type: "step-finish" as const,
+      reason: "stop",
+      cost: 0.005,
+      tokens,
+    }
 
-        yield* session.updatePart(partInput)
-        const receivedPart = yield* awaitDeferred(received, "timed out waiting for message.part.updated")
+    yield* session.updatePart(partInput)
+    const receivedPart = yield* awaitDeferred(received, "timed out waiting for message.part.updated")
 
-        expect(receivedPart.type).toBe("step-finish")
-        const finish = receivedPart as MessageV2.StepFinishPart
-        expect(finish.tokens.input).toBe(500)
-        expect(finish.tokens.output).toBe(800)
-        expect(finish.tokens.reasoning).toBe(200)
-        expect(finish.tokens.total).toBe(1500)
-        expect(finish.tokens.cache.read).toBe(100)
-        expect(finish.tokens.cache.write).toBe(50)
-        expect(finish.cost).toBe(0.005)
-        expect(receivedPart).not.toBe(partInput)
+    expect(receivedPart.type).toBe("step-finish")
+    const finish = receivedPart as MessageV2.StepFinishPart
+    expect(finish.tokens.input).toBe(500)
+    expect(finish.tokens.output).toBe(800)
+    expect(finish.tokens.reasoning).toBe(200)
+    expect(finish.tokens.total).toBe(1500)
+    expect(finish.tokens.cache.read).toBe(100)
+    expect(finish.tokens.cache.write).toBe(50)
+    expect(finish.cost).toBe(0.005)
+    expect(receivedPart).not.toBe(partInput)
 
-        yield* session.remove(info.id)
-      }),
-    { timeout: 30000 },
-  )
+    yield* session.remove(info.id)
+  }, { timeout: 30000 })
 })
 
 describe("edit part storage", () => {
-  it.instance(
-    "stores an edit patch once and restores it for part readers",
-    () =>
-      Effect.gen(function* () {
-        const session = yield* SessionNs.Service
-        const info = yield* session.create({})
-        const messageID = MessageID.ascending()
-        yield* session.updateMessage({
-          id: messageID,
-          sessionID: info.id,
-          role: "user",
-          time: { created: Date.now() },
-          agent: "user",
-          model: { providerID: "test", modelID: "test" },
-          tools: {},
-          mode: "",
-        } as unknown as MessageV2.Info)
+  it.instance("stores an edit patch once and restores it for part readers", function* () {
+    const session = yield* SessionNs.Service
+    const info = yield* session.create({})
+    const messageID = MessageID.ascending()
+    yield* session.updateMessage({
+      id: messageID,
+      sessionID: info.id,
+      role: "user",
+      time: { created: Date.now() },
+      agent: "user",
+      model: { providerID: "test", modelID: "test" },
+      tools: {},
+      mode: "",
+    } as unknown as MessageV2.Info)
 
-        const patch = "UNIQUE-PERSISTED-EDIT-PATCH"
-        const part: MessageV2.ToolPart = {
-          id: PartID.ascending(),
-          sessionID: info.id,
-          messageID,
-          type: "tool",
-          callID: "call_edit",
-          tool: "edit",
-          state: {
-            status: "completed",
-            input: {},
-            output: "Edit applied successfully.",
-            title: "file.ts",
-            metadata: {
-              diff: patch,
-              filediff: { file: "file.ts", patch, additions: 1, deletions: 0 },
-            },
-            time: { start: 1, end: 2 },
-          },
-        }
-        yield* session.updatePart(part)
+    const patch = "UNIQUE-PERSISTED-EDIT-PATCH"
+    const part: MessageV2.ToolPart = {
+      id: PartID.ascending(),
+      sessionID: info.id,
+      messageID,
+      type: "tool",
+      callID: "call_edit",
+      tool: "edit",
+      state: {
+        status: "completed",
+        input: {},
+        output: "Edit applied successfully.",
+        title: "file.ts",
+        metadata: {
+          diff: patch,
+          filediff: { file: "file.ts", patch, additions: 1, deletions: 0 },
+        },
+        time: { start: 1, end: 2 },
+      },
+    }
+    yield* session.updatePart(part)
 
-        const row = Database.use((db) => db.select().from(PartTable).where(eq(PartTable.id, part.id)).get())
-        expect(row).toBeDefined()
-        if (!row) throw new Error("edit part was not persisted")
-        expect(JSON.stringify(row.data).split(patch).length - 1).toBe(1)
+    const row = Database.use((db) => db.select().from(PartTable).where(eq(PartTable.id, part.id)).get())
+    expect(row).toBeDefined()
+    if (!row) throw new Error("edit part was not persisted")
+    expect(JSON.stringify(row.data).split(patch).length - 1).toBe(1)
 
-        expect(yield* session.getPart({ sessionID: info.id, messageID, partID: part.id })).toEqual(part)
-        expect(MessageV2.parts(messageID).find((item) => item.id === part.id)).toEqual(part)
-        const page = yield* MessageV2.page({ sessionID: info.id, limit: 10 })
-        expect(page.items.flatMap((item) => item.parts).find((item) => item.id === part.id)).toEqual(part)
+    expect(yield* session.getPart({ sessionID: info.id, messageID, partID: part.id })).toEqual(part)
+    expect(MessageV2.parts(messageID).find((item) => item.id === part.id)).toEqual(part)
+    const page = yield* MessageV2.page({ sessionID: info.id, limit: 10 })
+    expect(page.items.flatMap((item) => item.parts).find((item) => item.id === part.id)).toEqual(part)
 
-        yield* session.remove(info.id)
-      }),
-    { timeout: 30000 },
-  )
+    yield* session.remove(info.id)
+  }, { timeout: 30000 })
 })
 
 describe("Session", () => {
-  it.live("remove works without an instance", () =>
-    Effect.gen(function* () {
-      const session = yield* SessionNs.Service
-      const dir = yield* tmpdirScoped({ git: true })
-      const info = yield* provideInstance(dir)(session.create({ title: "remove-without-instance" }))
+  it.live("remove works without an instance", function* () {
+    const session = yield* SessionNs.Service
+    const dir = yield* tmpdirScoped({ git: true })
+    const info = yield* provideInstance(dir)(session.create({ title: "remove-without-instance" }))
 
-      const removeExit = yield* remove(info.id).pipe(Effect.exit)
-      expect(Exit.isSuccess(removeExit)).toBe(true)
+    const removeExit = yield* remove(info.id).pipe(Effect.exit)
+    expect(Exit.isSuccess(removeExit)).toBe(true)
 
-      const getExit = yield* session.get(info.id).pipe(Effect.exit)
-      expect(Exit.isFailure(getExit)).toBe(true)
-    }),
-  )
+    const getExit = yield* session.get(info.id).pipe(Effect.exit)
+    expect(Exit.isFailure(getExit)).toBe(true)
+  })
 
   // 261118 Red 用户主动删会话必须清掉 prompt pin（v3 起含完整私人对话 parts）。
   // 此前的清理只在 evictor 回收路径 dropSession 上，删除会话会留下隐私快照孤儿。
-  it.live("remove 清掉该会话的 prompt pin 文件", () =>
-    Effect.gen(function* () {
-      const session = yield* SessionNs.Service
-      const sandbox = yield* tmpdirScoped({ git: true })
-      const prev = process.env["REDCODE_PROMPT_PIN_DIR"]
-      process.env["REDCODE_PROMPT_PIN_DIR"] = path.join(sandbox, "prompt-pin")
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          if (prev === undefined) delete process.env["REDCODE_PROMPT_PIN_DIR"]
-          else process.env["REDCODE_PROMPT_PIN_DIR"] = prev
-        }),
-      )
+  it.live("remove 清掉该会话的 prompt pin 文件", function* () {
+    const session = yield* SessionNs.Service
+    const sandbox = yield* tmpdirScoped({ git: true })
+    const prev = process.env["REDCODE_PROMPT_PIN_DIR"]
+    process.env["REDCODE_PROMPT_PIN_DIR"] = path.join(sandbox, "prompt-pin")
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        if (prev === undefined) delete process.env["REDCODE_PROMPT_PIN_DIR"]
+        else process.env["REDCODE_PROMPT_PIN_DIR"] = prev
+      }),
+    )
 
-      const info = yield* provideInstance(sandbox)(session.create({ title: "remove-drops-pin" }))
-      PromptPin.save({
-        sessionID: info.id,
-        tools: new Map([["bash", { description: "run shell", inputSchema: {} }]]),
-        mcpGuide: undefined,
-        messages: new Map([["msg_a", [{ type: "text", text: "private" }]]]),
-      })
-      yield* Effect.promise(() => PromptPin.flush())
-      const pinPath = path.join(sandbox, "prompt-pin", `${info.id.replace(/[^a-zA-Z0-9_-]/g, "_")}.json`)
-      expect(fs.existsSync(pinPath)).toBe(true)
+    const info = yield* provideInstance(sandbox)(session.create({ title: "remove-drops-pin" }))
+    PromptPin.save({
+      sessionID: info.id,
+      tools: new Map([["bash", { description: "run shell", inputSchema: {} }]]),
+      mcpGuide: undefined,
+      messages: new Map([["msg_a", [{ type: "text", text: "private" }]]]),
+    })
+    yield* Effect.promise(() => PromptPin.flush())
+    const pinPath = path.join(sandbox, "prompt-pin", `${info.id.replace(/[^a-zA-Z0-9_-]/g, "_")}.json`)
+    expect(fs.existsSync(pinPath)).toBe(true)
 
-      yield* provideInstance(sandbox)(remove(info.id))
-      yield* Effect.promise(() => PromptPin.flush())
-      expect(fs.existsSync(pinPath)).toBe(false)
-    }),
-  )
+    yield* provideInstance(sandbox)(remove(info.id))
+    yield* Effect.promise(() => PromptPin.flush())
+    expect(fs.existsSync(pinPath)).toBe(false)
+  })
 })

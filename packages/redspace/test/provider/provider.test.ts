@@ -128,72 +128,50 @@ const alphaProviderConfig = {
   },
 }
 
-it.instance("environment providers keep the source and loader headers when selected by ID", () =>
-  Effect.gen(function* () {
-    yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
-    const provider = yield* Provider.use.getProvider(ProviderID.anthropic)
-    expect(provider?.id).toBe(ProviderID.anthropic)
-    expect(provider?.source).toBe("env")
-    expect(provider?.options.headers["anthropic-beta"]).toBeDefined()
-    expect(yield* Provider.use.getProvider(ProviderID.make("nonexistent"))).toBeUndefined()
-  }),
-)
+it.instance("environment providers keep the source and loader headers when selected by ID", function* () {
+  yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
+  const provider = yield* Provider.use.getProvider(ProviderID.anthropic)
+  expect(provider?.id).toBe(ProviderID.anthropic)
+  expect(provider?.source).toBe("env")
+  expect(provider?.options.headers["anthropic-beta"]).toBeDefined()
+  expect(yield* Provider.use.getProvider(ProviderID.make("nonexistent"))).toBeUndefined()
+})
 
-it.instance(
-  "provider loaded from config with apiKey option",
-  Effect.gen(function* () {
-    const providers = yield* list
-    expect(providers[ProviderID.anthropic]).toBeDefined()
-  }),
-  { config: { provider: { anthropic: { options: { apiKey: "config-api-key" } } } } },
-)
+it.instance("provider loaded from config with apiKey option", function* () {
+  const providers = yield* list
+  expect(providers[ProviderID.anthropic]).toBeDefined()
+}, { config: { provider: { anthropic: { options: { apiKey: "config-api-key" } } } } })
 
-it.instance(
-  "disabled_providers excludes provider",
-  Effect.gen(function* () {
-    yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
-    const providers = yield* list
-    expect(providers[ProviderID.anthropic]).toBeUndefined()
-  }),
-  { config: { disabled_providers: ["anthropic"] } },
-)
+it.instance("disabled_providers excludes provider", function* () {
+  yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
+  const providers = yield* list
+  expect(providers[ProviderID.anthropic]).toBeUndefined()
+}, { config: { disabled_providers: ["anthropic"] } })
 
-it.instance(
-  "enabled_providers restricts to only listed providers",
-  Effect.gen(function* () {
-    yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
-    yield* setProcessEnv("OPENAI_API_KEY", "test-openai-key")
-    const providers = yield* list
-    expect(providers[ProviderID.anthropic]).toBeDefined()
-    expect(providers[ProviderID.openai]).toBeUndefined()
-  }),
-  { config: { enabled_providers: ["anthropic"] } },
-)
+it.instance("enabled_providers restricts to only listed providers", function* () {
+  yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
+  yield* setProcessEnv("OPENAI_API_KEY", "test-openai-key")
+  const providers = yield* list
+  expect(providers[ProviderID.anthropic]).toBeDefined()
+  expect(providers[ProviderID.openai]).toBeUndefined()
+}, { config: { enabled_providers: ["anthropic"] } })
 
-it.instance(
-  "model whitelist filters models for provider",
-  Effect.gen(function* () {
-    yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
-    const providers = yield* list
-    expect(providers[ProviderID.anthropic]).toBeDefined()
-    const models = Object.keys(providers[ProviderID.anthropic].models)
-    expect(models).toContain("claude-sonnet-4-20250514")
-    expect(models.length).toBe(1)
-  }),
-  { config: { provider: { anthropic: { whitelist: ["claude-sonnet-4-20250514"] } } } },
-)
+it.instance("model whitelist filters models for provider", function* () {
+  yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
+  const providers = yield* list
+  expect(providers[ProviderID.anthropic]).toBeDefined()
+  const models = Object.keys(providers[ProviderID.anthropic].models)
+  expect(models).toContain("claude-sonnet-4-20250514")
+  expect(models.length).toBe(1)
+}, { config: { provider: { anthropic: { whitelist: ["claude-sonnet-4-20250514"] } } } })
 
-it.instance(
-  "model blacklist excludes specific models",
-  Effect.gen(function* () {
-    yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
-    const providers = yield* list
-    expect(providers[ProviderID.anthropic]).toBeDefined()
-    const models = Object.keys(providers[ProviderID.anthropic].models)
-    expect(models).not.toContain("claude-sonnet-4-20250514")
-  }),
-  { config: { provider: { anthropic: { blacklist: ["claude-sonnet-4-20250514"] } } } },
-)
+it.instance("model blacklist excludes specific models", function* () {
+  yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
+  const providers = yield* list
+  expect(providers[ProviderID.anthropic]).toBeDefined()
+  const models = Object.keys(providers[ProviderID.anthropic].models)
+  expect(models).not.toContain("claude-sonnet-4-20250514")
+}, { config: { provider: { anthropic: { blacklist: ["claude-sonnet-4-20250514"] } } } })
 
 it.instance(
   "custom model alias via config",
@@ -242,25 +220,17 @@ it.instance(
   },
 )
 
-it.instance(
-  "filters alpha provider models by default",
-  Effect.gen(function* () {
-    const providers = yield* list
-    expect(providers[ProviderID.make("custom-provider")].models["active-model"]).toBeDefined()
-    expect(providers[ProviderID.make("custom-provider")].models["alpha-model"]).toBeUndefined()
-  }),
-  { config: alphaProviderConfig },
-)
+it.instance("filters alpha provider models by default", function* () {
+  const providers = yield* list
+  expect(providers[ProviderID.make("custom-provider")].models["active-model"]).toBeDefined()
+  expect(providers[ProviderID.make("custom-provider")].models["alpha-model"]).toBeUndefined()
+}, { config: alphaProviderConfig })
 
-experimentalModels.instance(
-  "includes alpha provider models when experimental models are enabled",
-  Effect.gen(function* () {
-    const providers = yield* list
-    expect(providers[ProviderID.make("custom-provider")].models["active-model"]).toBeDefined()
-    expect(providers[ProviderID.make("custom-provider")].models["alpha-model"]).toBeDefined()
-  }),
-  { config: alphaProviderConfig },
-)
+experimentalModels.instance("includes alpha provider models when experimental models are enabled", function* () {
+  const providers = yield* list
+  expect(providers[ProviderID.make("custom-provider")].models["active-model"]).toBeDefined()
+  expect(providers[ProviderID.make("custom-provider")].models["alpha-model"]).toBeDefined()
+}, { config: alphaProviderConfig })
 
 it.instance(
   "custom DeepSeek openai-compatible model defaults interleaved reasoning field",
@@ -312,18 +282,16 @@ it.instance(
   { config: { provider: { anthropic: { options: { timeout: 60000, chunkTimeout: 15000 } } } } },
 )
 
-it.instance("getModel returns model for valid provider/model", () =>
-  Effect.gen(function* () {
-    yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
-    const provider = yield* Provider.Service
-    const model = yield* provider.getModel(ProviderID.anthropic, ModelID.make("claude-sonnet-4-20250514"))
-    expect(String(model.providerID)).toBe("anthropic")
-    expect(String(model.id)).toBe("claude-sonnet-4-20250514")
-    expect(yield* provider.getModel(model.providerID, model.id)).toEqual(model)
-    const language = yield* provider.getLanguage(model)
-    expect(language).toBeDefined()
-  }),
-)
+it.instance("getModel returns model for valid provider/model", function* () {
+  yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
+  const provider = yield* Provider.Service
+  const model = yield* provider.getModel(ProviderID.anthropic, ModelID.make("claude-sonnet-4-20250514"))
+  expect(String(model.providerID)).toBe("anthropic")
+  expect(String(model.id)).toBe("claude-sonnet-4-20250514")
+  expect(yield* provider.getModel(model.providerID, model.id)).toEqual(model)
+  const language = yield* provider.getLanguage(model)
+  expect(language).toBeDefined()
+})
 
 // Pure synchronous unit tests — no Effect runtime needed.
 
@@ -339,25 +307,19 @@ test("parseModel handles model IDs with slashes", () => {
   expect(String(result.modelID)).toBe("anthropic/claude-3-opus")
 })
 
-it.instance("defaultModel returns first available model when no config set", () =>
-  Effect.gen(function* () {
-    yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
-    const model = yield* Provider.use.defaultModel()
-    expect(model.providerID).toBeDefined()
-    expect(model.modelID).toBeDefined()
-  }),
-)
+it.instance("defaultModel returns first available model when no config set", function* () {
+  yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
+  const model = yield* Provider.use.defaultModel()
+  expect(model.providerID).toBeDefined()
+  expect(model.modelID).toBeDefined()
+})
 
-it.instance(
-  "defaultModel respects config model setting",
-  Effect.gen(function* () {
-    yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
-    const model = yield* Provider.use.defaultModel()
-    expect(String(model.providerID)).toBe("anthropic")
-    expect(String(model.modelID)).toBe("claude-sonnet-4-20250514")
-  }),
-  { config: { model: "anthropic/claude-sonnet-4-20250514" } },
-)
+it.instance("defaultModel respects config model setting", function* () {
+  yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
+  const model = yield* Provider.use.defaultModel()
+  expect(String(model.providerID)).toBe("anthropic")
+  expect(String(model.modelID)).toBe("claude-sonnet-4-20250514")
+}, { config: { model: "anthropic/claude-sonnet-4-20250514" } })
 
 it.instance(
   "provider with baseURL from config",
@@ -434,16 +396,14 @@ it.instance(
   { config: { provider: { anthropic: { options: { apiKey: "test-api-key" }, whitelist: ["nonexistent-model"] } } } },
 )
 
-it.instance("closest matches partial names in query order and tolerates missing providers", () =>
-  Effect.gen(function* () {
-    yield* set("ANTHROPIC_API_KEY", "test-api-key")
-    const result = yield* Provider.use.closest(ProviderID.anthropic, ["nonexistent", "sonnet-4", "haiku"])
-    expect(result?.providerID).toBe(ProviderID.anthropic)
-    expect(result?.modelID).toContain("sonnet-4")
-    expect(yield* Provider.use.closest(ProviderID.anthropic, ["nonexistent-xyz-model"])).toBeUndefined()
-    expect(yield* Provider.use.closest(ProviderID.make("nonexistent"), ["model"])).toBeUndefined()
-  }),
-)
+it.instance("closest matches partial names in query order and tolerates missing providers", function* () {
+  yield* set("ANTHROPIC_API_KEY", "test-api-key")
+  const result = yield* Provider.use.closest(ProviderID.anthropic, ["nonexistent", "sonnet-4", "haiku"])
+  expect(result?.providerID).toBe(ProviderID.anthropic)
+  expect(result?.modelID).toContain("sonnet-4")
+  expect(yield* Provider.use.closest(ProviderID.anthropic, ["nonexistent-xyz-model"])).toBeUndefined()
+  expect(yield* Provider.use.closest(ProviderID.make("nonexistent"), ["model"])).toBeUndefined()
+})
 
 it.instance(
   "getModel uses realIdByKey for aliased models",
@@ -530,26 +490,18 @@ it.instance(
   },
 )
 
-it.instance(
-  "disabled_providers prevents loading even with env var",
-  Effect.gen(function* () {
-    yield* set("OPENAI_API_KEY", "test-openai-key")
-    const providers = yield* list
-    expect(providers[ProviderID.openai]).toBeUndefined()
-  }),
-  { config: { disabled_providers: ["openai"] } },
-)
+it.instance("disabled_providers prevents loading even with env var", function* () {
+  yield* set("OPENAI_API_KEY", "test-openai-key")
+  const providers = yield* list
+  expect(providers[ProviderID.openai]).toBeUndefined()
+}, { config: { disabled_providers: ["openai"] } })
 
-it.instance(
-  "enabled_providers with empty array allows no providers",
-  Effect.gen(function* () {
-    yield* set("ANTHROPIC_API_KEY", "test-api-key")
-    yield* set("OPENAI_API_KEY", "test-openai-key")
-    const providers = yield* list
-    expect(Object.keys(providers).length).toBe(0)
-  }),
-  { config: { enabled_providers: [] } },
-)
+it.instance("enabled_providers with empty array allows no providers", function* () {
+  yield* set("ANTHROPIC_API_KEY", "test-api-key")
+  yield* set("OPENAI_API_KEY", "test-openai-key")
+  const providers = yield* list
+  expect(Object.keys(providers).length).toBe(0)
+}, { config: { enabled_providers: [] } })
 
 it.instance(
   "whitelist and blacklist can be combined",
@@ -629,34 +581,24 @@ it.instance(
   },
 )
 
-it.instance("getSmallModel returns appropriate small model", () =>
-  Effect.gen(function* () {
-    yield* set("ANTHROPIC_API_KEY", "test-api-key")
-    const model = yield* Provider.use.getSmallModel(ProviderID.anthropic)
-    expect(model?.id).toContain("haiku")
-  }),
-)
+it.instance("getSmallModel returns appropriate small model", function* () {
+  yield* set("ANTHROPIC_API_KEY", "test-api-key")
+  const model = yield* Provider.use.getSmallModel(ProviderID.anthropic)
+  expect(model?.id).toContain("haiku")
+})
 
-it.instance(
-  "getSmallModel respects config small_model override",
-  Effect.gen(function* () {
-    yield* set("ANTHROPIC_API_KEY", "test-api-key")
-    const model = yield* Provider.use.getSmallModel(ProviderID.anthropic)
-    expect(String(model?.providerID)).toBe("anthropic")
-    expect(String(model?.id)).toBe("claude-sonnet-4-20250514")
-  }),
-  { config: { small_model: "anthropic/claude-sonnet-4-20250514" } },
-)
+it.instance("getSmallModel respects config small_model override", function* () {
+  yield* set("ANTHROPIC_API_KEY", "test-api-key")
+  const model = yield* Provider.use.getSmallModel(ProviderID.anthropic)
+  expect(String(model?.providerID)).toBe("anthropic")
+  expect(String(model?.id)).toBe("claude-sonnet-4-20250514")
+}, { config: { small_model: "anthropic/claude-sonnet-4-20250514" } })
 
-it.instance(
-  "getSmallModel ignores invalid config small_model",
-  Effect.gen(function* () {
-    yield* set("ANTHROPIC_API_KEY", "test-api-key")
-    const model = yield* Provider.use.getSmallModel(ProviderID.anthropic)
-    expect(model).toBeUndefined()
-  }),
-  { config: { small_model: "anthropic/not-a-real-model" } },
-)
+it.instance("getSmallModel ignores invalid config small_model", function* () {
+  yield* set("ANTHROPIC_API_KEY", "test-api-key")
+  const model = yield* Provider.use.getSmallModel(ProviderID.anthropic)
+  expect(model).toBeUndefined()
+}, { config: { small_model: "anthropic/not-a-real-model" } })
 
 test("provider.sort prioritizes preferred models", () => {
   const models = [
@@ -986,28 +928,24 @@ it.instance(
   },
 )
 
-it.instance("ModelNotFoundError suggests corrections for model and provider names", () =>
-  Effect.gen(function* () {
-    yield* set("ANTHROPIC_API_KEY", "test-api-key")
-    const model = yield* Provider.use.getModel(ProviderID.anthropic, ModelID.make("claude-sonet-4")).pipe(Effect.flip)
-    expect((model.suggestions ?? []).length).toBeGreaterThan(0)
-    const provider = yield* Provider.use
-      .getModel(ProviderID.make("antropic"), ModelID.make("claude-sonnet-4"))
-      .pipe(Effect.flip)
-    expect(provider.suggestions).toContain("anthropic")
-  }),
-)
+it.instance("ModelNotFoundError suggests corrections for model and provider names", function* () {
+  yield* set("ANTHROPIC_API_KEY", "test-api-key")
+  const model = yield* Provider.use.getModel(ProviderID.anthropic, ModelID.make("claude-sonet-4")).pipe(Effect.flip)
+  expect((model.suggestions ?? []).length).toBeGreaterThan(0)
+  const provider = yield* Provider.use
+    .getModel(ProviderID.make("antropic"), ModelID.make("claude-sonnet-4"))
+    .pipe(Effect.flip)
+  expect(provider.suggestions).toContain("anthropic")
+})
 
-it.instance("ModelNotFoundError suggests catalog models for unloaded providers", () =>
-  Effect.gen(function* () {
-    yield* remove("REDCODE_API_KEY")
-    const error = yield* Provider.use
-      .getModel(ProviderID.redcode, ModelID.make("claude-haiku-fake-model"))
-      .pipe(Effect.flip)
-    if (!Provider.ModelNotFoundError.isInstance(error)) throw error
-    expect(error.suggestions ?? []).toContain("claude-haiku-4-5")
-  }),
-)
+it.instance("ModelNotFoundError suggests catalog models for unloaded providers", function* () {
+  yield* remove("REDCODE_API_KEY")
+  const error = yield* Provider.use
+    .getModel(ProviderID.redcode, ModelID.make("claude-haiku-fake-model"))
+    .pipe(Effect.flip)
+  if (!Provider.ModelNotFoundError.isInstance(error)) throw error
+  expect(error.suggestions ?? []).toContain("claude-haiku-4-5")
+})
 
 it.instance(
   "model limit defaults to zero when not specified",
@@ -1050,18 +988,14 @@ it.instance(
   },
 )
 
-it.instance(
-  "hosted nvidia provider adds billing origin header",
-  Effect.gen(function* () {
-    const providers = yield* list
-    expect(providers[ProviderID.make("nvidia")].options.headers).toEqual({
-      "HTTP-Referer": "https://redcode.dev/",
-      "X-Title": "redcode",
-      "X-BILLING-INVOKE-ORIGIN": "RedCode",
-    })
-  }),
-  { config: { provider: { nvidia: { options: { apiKey: "test-api-key" } } } } },
-)
+it.instance("hosted nvidia provider adds billing origin header", function* () {
+  const providers = yield* list
+  expect(providers[ProviderID.make("nvidia")].options.headers).toEqual({
+    "HTTP-Referer": "https://redcode.dev/",
+    "X-Title": "redcode",
+    "X-BILLING-INVOKE-ORIGIN": "RedCode",
+  })
+}, { config: { provider: { nvidia: { options: { apiKey: "test-api-key" } } } } })
 
 it.instance(
   "custom nvidia baseURL adds billing origin header",
@@ -1289,17 +1223,15 @@ test("models.dev normalization applies context override for stale registry data"
   expect(model.limit.output).toBe(8000)
 })
 
-it.instance("model variants are generated for reasoning models", () =>
-  Effect.gen(function* () {
-    yield* set("ANTHROPIC_API_KEY", "test-api-key")
-    const providers = yield* list
-    // Claude sonnet 4 has reasoning capability
-    const model = providers[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
-    expect(model.capabilities.reasoning).toBe(true)
-    expect(model.variants).toBeDefined()
-    expect(Object.keys(model.variants!).length).toBeGreaterThan(0)
-  }),
-)
+it.instance("model variants are generated for reasoning models", function* () {
+  yield* set("ANTHROPIC_API_KEY", "test-api-key")
+  const providers = yield* list
+  // Claude sonnet 4 has reasoning capability
+  const model = providers[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
+  expect(model.capabilities.reasoning).toBe(true)
+  expect(model.variants).toBeDefined()
+  expect(Object.keys(model.variants!).length).toBeGreaterThan(0)
+})
 
 it.instance(
   "model variants can be disabled via config",
@@ -1538,57 +1470,49 @@ it.instance(
   },
 )
 
-it.instance("Google Vertex: uses REP endpoint for Claude continental multi-regions", () =>
-  Effect.gen(function* () {
-    yield* set("GOOGLE_CLOUD_PROJECT", "test-project")
-    yield* set("VERTEX_LOCATION", "eu")
-    const provider = yield* Provider.Service
-    const model = yield* provider.getModel(ProviderID.make("google-vertex"), ModelID.make("claude-sonnet-4-6@default"))
-    const language = yield* provider.getLanguage(model)
-    expect(languageBaseURL(language)).toBe(
-      "https://aiplatform.eu.rep.googleapis.com/v1/projects/test-project/locations/eu/publishers/anthropic/models",
-    )
-  }),
-)
+it.instance("Google Vertex: uses REP endpoint for Claude continental multi-regions", function* () {
+  yield* set("GOOGLE_CLOUD_PROJECT", "test-project")
+  yield* set("VERTEX_LOCATION", "eu")
+  const provider = yield* Provider.Service
+  const model = yield* provider.getModel(ProviderID.make("google-vertex"), ModelID.make("claude-sonnet-4-6@default"))
+  const language = yield* provider.getLanguage(model)
+  expect(languageBaseURL(language)).toBe(
+    "https://aiplatform.eu.rep.googleapis.com/v1/projects/test-project/locations/eu/publishers/anthropic/models",
+  )
+})
 
-it.instance("Google Vertex Anthropic: uses REP endpoint for continental multi-regions", () =>
-  Effect.gen(function* () {
-    yield* set("GOOGLE_CLOUD_PROJECT", "test-project")
-    yield* set("VERTEX_LOCATION", "us")
-    const provider = yield* Provider.Service
-    const model = yield* provider.getModel(
-      ProviderID.make("google-vertex-anthropic"),
-      ModelID.make("claude-sonnet-4-6@default"),
-    )
-    const language = yield* provider.getLanguage(model)
-    expect(languageBaseURL(language)).toBe(
-      "https://aiplatform.us.rep.googleapis.com/v1/projects/test-project/locations/us/publishers/anthropic/models",
-    )
-  }),
-)
+it.instance("Google Vertex Anthropic: uses REP endpoint for continental multi-regions", function* () {
+  yield* set("GOOGLE_CLOUD_PROJECT", "test-project")
+  yield* set("VERTEX_LOCATION", "us")
+  const provider = yield* Provider.Service
+  const model = yield* provider.getModel(
+    ProviderID.make("google-vertex-anthropic"),
+    ModelID.make("claude-sonnet-4-6@default"),
+  )
+  const language = yield* provider.getLanguage(model)
+  expect(languageBaseURL(language)).toBe(
+    "https://aiplatform.us.rep.googleapis.com/v1/projects/test-project/locations/us/publishers/anthropic/models",
+  )
+})
 
-it.instance("Google Vertex: keeps regional Claude endpoints unchanged", () =>
-  Effect.gen(function* () {
-    yield* set("GOOGLE_CLOUD_PROJECT", "test-project")
-    yield* set("VERTEX_LOCATION", "europe-west1")
-    const provider = yield* Provider.Service
-    const model = yield* provider.getModel(ProviderID.make("google-vertex"), ModelID.make("claude-sonnet-4-6@default"))
-    const language = yield* provider.getLanguage(model)
-    expect(languageBaseURL(language)).toBe(
-      "https://europe-west1-aiplatform.googleapis.com/v1/projects/test-project/locations/europe-west1/publishers/anthropic/models",
-    )
-  }),
-)
+it.instance("Google Vertex: keeps regional Claude endpoints unchanged", function* () {
+  yield* set("GOOGLE_CLOUD_PROJECT", "test-project")
+  yield* set("VERTEX_LOCATION", "europe-west1")
+  const provider = yield* Provider.Service
+  const model = yield* provider.getModel(ProviderID.make("google-vertex"), ModelID.make("claude-sonnet-4-6@default"))
+  const language = yield* provider.getLanguage(model)
+  expect(languageBaseURL(language)).toBe(
+    "https://europe-west1-aiplatform.googleapis.com/v1/projects/test-project/locations/europe-west1/publishers/anthropic/models",
+  )
+})
 
-it.instance("cloudflare-ai-gateway loads with env variables", () =>
-  Effect.gen(function* () {
-    yield* set("CLOUDFLARE_ACCOUNT_ID", "test-account")
-    yield* set("CLOUDFLARE_GATEWAY_ID", "test-gateway")
-    yield* set("CLOUDFLARE_API_TOKEN", "test-token")
-    const providers = yield* list
-    expect(providers[ProviderID.make("cloudflare-ai-gateway")]).toBeDefined()
-  }),
-)
+it.instance("cloudflare-ai-gateway loads with env variables", function* () {
+  yield* set("CLOUDFLARE_ACCOUNT_ID", "test-account")
+  yield* set("CLOUDFLARE_GATEWAY_ID", "test-gateway")
+  yield* set("CLOUDFLARE_API_TOKEN", "test-token")
+  const providers = yield* list
+  expect(providers[ProviderID.make("cloudflare-ai-gateway")]).toBeDefined()
+})
 
 it.instance(
   "cloudflare-ai-gateway forwards config metadata options",
@@ -1670,39 +1594,36 @@ it.effect("plugin config providers persist after instance dispose", () =>
   }).pipe(provideMultiInstance),
 )
 
-it.instance(
-  "plugin config enabled and disabled providers are honored",
-  Effect.gen(function* () {
-    const instance = yield* TestInstance
-    const configDir = path.join(instance.directory, ".redcode")
-    const root = path.join(configDir, "plugin")
-    yield* Effect.promise(() => mkdir(root, { recursive: true }))
-    yield* Effect.promise(() => markPluginDependenciesReady(configDir))
-    yield* Effect.promise(() =>
-      Bun.write(
-        path.join(root, "provider-filter.ts"),
-        [
-          "export default {",
-          '  id: "demo.provider-filter",',
-          "  server: async () => ({",
-          "    async config(cfg) {",
-          '      cfg.enabled_providers = ["anthropic", "openai"]',
-          '      cfg.disabled_providers = ["openai"]',
-          "    },",
-          "  }),",
-          "}",
-          "",
-        ].join("\n"),
-      ),
-    )
+it.instance("plugin config enabled and disabled providers are honored", function* () {
+  const instance = yield* TestInstance
+  const configDir = path.join(instance.directory, ".redcode")
+  const root = path.join(configDir, "plugin")
+  yield* Effect.promise(() => mkdir(root, { recursive: true }))
+  yield* Effect.promise(() => markPluginDependenciesReady(configDir))
+  yield* Effect.promise(() =>
+    Bun.write(
+      path.join(root, "provider-filter.ts"),
+      [
+        "export default {",
+        '  id: "demo.provider-filter",',
+        "  server: async () => ({",
+        "    async config(cfg) {",
+        '      cfg.enabled_providers = ["anthropic", "openai"]',
+        '      cfg.disabled_providers = ["openai"]',
+        "    },",
+        "  }),",
+        "}",
+        "",
+      ].join("\n"),
+    ),
+  )
 
-    yield* set("ANTHROPIC_API_KEY", "test-anthropic-key")
-    yield* set("OPENAI_API_KEY", "test-openai-key")
-    const providers = yield* list
-    expect(providers[ProviderID.anthropic]).toBeDefined()
-    expect(providers[ProviderID.openai]).toBeUndefined()
-  }),
-)
+  yield* set("ANTHROPIC_API_KEY", "test-anthropic-key")
+  yield* set("OPENAI_API_KEY", "test-openai-key")
+  const providers = yield* list
+  expect(providers[ProviderID.anthropic]).toBeDefined()
+  expect(providers[ProviderID.openai]).toBeUndefined()
+})
 
 it.effect("redcode loader keeps paid models when config apiKey is present", () =>
   Effect.gen(function* () {

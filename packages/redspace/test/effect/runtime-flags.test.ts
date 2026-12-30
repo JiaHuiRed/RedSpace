@@ -9,259 +9,217 @@ const fromConfig = (input: Record<string, unknown>) =>
 const readFlags = RuntimeFlags.Service.useSync((flags) => flags)
 
 describe("RuntimeFlags", () => {
-  it.effect("defaultLayer defaults autoShare to false", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
+  it.effect("defaultLayer defaults autoShare to false", function* () {
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
 
-      expect(flags.autoShare).toBe(false)
-    }),
-  )
+    expect(flags.autoShare).toBe(false)
+  })
 
-  it.effect("defaultLayer parses plugin flags from the active ConfigProvider", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(
-        Effect.provide(
-          fromConfig({
-            REDCODE_PURE: "true",
-            REDCODE_DISABLE_DEFAULT_PLUGINS: "true",
-            REDCODE_DISABLE_CHANNEL_DB: "true",
-            REDCODE_AUTO_SHARE: "true",
-            REDCODE_DISABLE_EMBEDDED_WEB_UI: "true",
-            REDCODE_DISABLE_EXTERNAL_SKILLS: "true",
-            REDCODE_DISABLE_LSP_DOWNLOAD: "true",
-            REDCODE_SKIP_MIGRATIONS: "true",
-            REDCODE_EXPERIMENTAL: "true",
-            REDCODE_ENABLE_EXA: "true",
-            REDCODE_ENABLE_PARALLEL: "true",
-            REDCODE_ENABLE_EXPERIMENTAL_MODELS: "true",
-            REDCODE_ENABLE_QUESTION_TOOL: "true",
-            REDCODE_CLIENT: "desktop",
-          }),
-        ),
-      )
+  it.effect("defaultLayer parses plugin flags from the active ConfigProvider", function* () {
+    const flags = yield* readFlags.pipe(
+      Effect.provide(
+        fromConfig({
+          REDCODE_PURE: "true",
+          REDCODE_DISABLE_DEFAULT_PLUGINS: "true",
+          REDCODE_DISABLE_CHANNEL_DB: "true",
+          REDCODE_AUTO_SHARE: "true",
+          REDCODE_DISABLE_EMBEDDED_WEB_UI: "true",
+          REDCODE_DISABLE_EXTERNAL_SKILLS: "true",
+          REDCODE_DISABLE_LSP_DOWNLOAD: "true",
+          REDCODE_SKIP_MIGRATIONS: "true",
+          REDCODE_EXPERIMENTAL: "true",
+          REDCODE_ENABLE_EXA: "true",
+          REDCODE_ENABLE_PARALLEL: "true",
+          REDCODE_ENABLE_EXPERIMENTAL_MODELS: "true",
+          REDCODE_ENABLE_QUESTION_TOOL: "true",
+          REDCODE_CLIENT: "desktop",
+        }),
+      ),
+    )
 
-      expect(flags.pure).toBe(true)
-      expect(flags.autoShare).toBe(true)
-      expect(flags.disableDefaultPlugins).toBe(true)
-      expect(flags.disableEmbeddedWebUi).toBe(true)
-      expect(flags.disableExternalSkills).toBe(true)
-      expect(flags.disableLspDownload).toBe(true)
-      expect(flags.skipMigrations).toBe(true)
-      expect(flags.disableClaudeCodePrompt).toBe(false)
-      expect(flags.enableExa).toBe(true)
-      expect(flags.enableParallel).toBe(true)
-      expect(flags.enableExperimentalModels).toBe(true)
-      expect(flags.enableQuestionTool).toBe(true)
-      expect(flags.experimentalReference).toBe(true)
-      expect(flags.experimentalBackgroundSubagents).toBe(true)
-      expect(flags.experimentalLspTy).toBe(false)
-      expect(flags.experimentalLspTool).toBe(true)
-      expect(flags.experimentalOxfmt).toBe(true)
-      expect(flags.experimentalPlanMode).toBe(true)
-      expect(flags.experimentalWorkspaces).toBe(true)
-      expect(flags.experimentalIconDiscovery).toBe(true)
-      expect(flags.experimentalNativeLlm).toBe(true)
-      expect(flags.client).toBe("desktop")
-    }),
-  )
+    expect(flags.pure).toBe(true)
+    expect(flags.autoShare).toBe(true)
+    expect(flags.disableDefaultPlugins).toBe(true)
+    expect(flags.disableEmbeddedWebUi).toBe(true)
+    expect(flags.disableExternalSkills).toBe(true)
+    expect(flags.disableLspDownload).toBe(true)
+    expect(flags.skipMigrations).toBe(true)
+    expect(flags.disableClaudeCodePrompt).toBe(false)
+    expect(flags.enableExa).toBe(true)
+    expect(flags.enableParallel).toBe(true)
+    expect(flags.enableExperimentalModels).toBe(true)
+    expect(flags.enableQuestionTool).toBe(true)
+    expect(flags.experimentalReference).toBe(true)
+    expect(flags.experimentalBackgroundSubagents).toBe(true)
+    expect(flags.experimentalLspTy).toBe(false)
+    expect(flags.experimentalLspTool).toBe(true)
+    expect(flags.experimentalOxfmt).toBe(true)
+    expect(flags.experimentalPlanMode).toBe(true)
+    expect(flags.experimentalWorkspaces).toBe(true)
+    expect(flags.experimentalIconDiscovery).toBe(true)
+    expect(flags.experimentalNativeLlm).toBe(true)
+    expect(flags.client).toBe("desktop")
+  })
 
-  it.effect("defaultLayer parses REDCODE_EXPERIMENTAL_LSP_TY", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(
-        Effect.provide(
-          fromConfig({
-            REDCODE_EXPERIMENTAL_LSP_TY: "true",
-          }),
-        ),
-      )
+  it.effect("defaultLayer parses REDCODE_EXPERIMENTAL_LSP_TY", function* () {
+    const flags = yield* readFlags.pipe(
+      Effect.provide(
+        fromConfig({
+          REDCODE_EXPERIMENTAL_LSP_TY: "true",
+        }),
+      ),
+    )
 
-      expect(flags.experimentalLspTy).toBe(true)
-    }),
-  )
+    expect(flags.experimentalLspTy).toBe(true)
+  })
 
   // 260828 cc experimentalScout -> experimentalReference 改名时保留了 legacy 键：
   // REDCODE_EXPERIMENTAL_SCOUT 可能已经写在 live 环境里，静默失效等于悄悄关掉 @reference 的
   // git 物化与 repo_clone / repo_overview 的注册。三条路径都要通。
-  it.effect("enables @reference materialization via new, legacy, or umbrella flag", () =>
-    Effect.gen(function* () {
-      const renamed = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_EXPERIMENTAL_REFERENCE: "true" })))
-      const legacy = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_EXPERIMENTAL_SCOUT: "true" })))
-      const umbrella = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_EXPERIMENTAL: "true" })))
-      const none = yield* readFlags.pipe(Effect.provide(fromConfig({})))
+  it.effect("enables @reference materialization via new, legacy, or umbrella flag", function* () {
+    const renamed = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_EXPERIMENTAL_REFERENCE: "true" })))
+    const legacy = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_EXPERIMENTAL_SCOUT: "true" })))
+    const umbrella = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_EXPERIMENTAL: "true" })))
+    const none = yield* readFlags.pipe(Effect.provide(fromConfig({})))
 
-      expect(renamed.experimentalReference).toBe(true)
-      expect(legacy.experimentalReference).toBe(true)
-      expect(umbrella.experimentalReference).toBe(true)
-      expect(none.experimentalReference).toBe(false)
-    }),
-  )
+    expect(renamed.experimentalReference).toBe(true)
+    expect(legacy.experimentalReference).toBe(true)
+    expect(umbrella.experimentalReference).toBe(true)
+    expect(none.experimentalReference).toBe(false)
+  })
 
-  it.effect("enables native LLM via dedicated or umbrella flag", () =>
-    Effect.gen(function* () {
-      const explicit = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_EXPERIMENTAL_NATIVE_LLM: "true" })))
-      const umbrella = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_EXPERIMENTAL: "true" })))
+  it.effect("enables native LLM via dedicated or umbrella flag", function* () {
+    const explicit = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_EXPERIMENTAL_NATIVE_LLM: "true" })))
+    const umbrella = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_EXPERIMENTAL: "true" })))
 
-      expect(explicit.experimentalNativeLlm).toBe(true)
-      expect(umbrella.experimentalNativeLlm).toBe(true)
-    }),
-  )
+    expect(explicit.experimentalNativeLlm).toBe(true)
+    expect(umbrella.experimentalNativeLlm).toBe(true)
+  })
 
-  it.effect("layer accepts partial test overrides and fills defaults from Config definitions", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(
-        Effect.provide(RuntimeFlags.layer({ disableDefaultPlugins: true, bashDefaultTimeoutMs: 1_000 })),
-      )
+  it.effect("layer accepts partial test overrides and fills defaults from Config definitions", function* () {
+    const flags = yield* readFlags.pipe(
+      Effect.provide(RuntimeFlags.layer({ disableDefaultPlugins: true, bashDefaultTimeoutMs: 1_000 })),
+    )
 
-      expect(flags.pure).toBe(false)
-      expect(flags.autoShare).toBe(false)
-      expect(flags.disableDefaultPlugins).toBe(true)
-      expect(flags.disableEmbeddedWebUi).toBe(false)
-      expect(flags.disableExternalSkills).toBe(false)
-      expect(flags.disableLspDownload).toBe(false)
-      expect(flags.skipMigrations).toBe(false)
-      expect(flags.disableClaudeCodePrompt).toBe(false)
-      expect(flags.disableClaudeCodeSkills).toBe(false)
-      expect(flags.enableExa).toBe(false)
-      expect(flags.experimentalIconDiscovery).toBe(false)
-      expect(flags.experimentalOxfmt).toBe(false)
-      expect(flags.outputTokenMax).toBeUndefined()
-      expect(flags.bashDefaultTimeoutMs).toBe(1_000)
-      expect(flags.enableExperimentalModels).toBe(false)
-      expect(flags.client).toBe("cli")
-    }),
-  )
+    expect(flags.pure).toBe(false)
+    expect(flags.autoShare).toBe(false)
+    expect(flags.disableDefaultPlugins).toBe(true)
+    expect(flags.disableEmbeddedWebUi).toBe(false)
+    expect(flags.disableExternalSkills).toBe(false)
+    expect(flags.disableLspDownload).toBe(false)
+    expect(flags.skipMigrations).toBe(false)
+    expect(flags.disableClaudeCodePrompt).toBe(false)
+    expect(flags.disableClaudeCodeSkills).toBe(false)
+    expect(flags.enableExa).toBe(false)
+    expect(flags.experimentalIconDiscovery).toBe(false)
+    expect(flags.experimentalOxfmt).toBe(false)
+    expect(flags.outputTokenMax).toBeUndefined()
+    expect(flags.bashDefaultTimeoutMs).toBe(1_000)
+    expect(flags.enableExperimentalModels).toBe(false)
+    expect(flags.client).toBe("cli")
+  })
 
-  it.effect("experimentalIconDiscovery defaults to false", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
+  it.effect("experimentalIconDiscovery defaults to false", function* () {
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
 
-      expect(flags.experimentalIconDiscovery).toBe(false)
-    }),
-  )
+    expect(flags.experimentalIconDiscovery).toBe(false)
+  })
 
-  it.effect("disableExternalSkills defaults to false", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
+  it.effect("disableExternalSkills defaults to false", function* () {
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
 
-      expect(flags.disableExternalSkills).toBe(false)
-    }),
-  )
+    expect(flags.disableExternalSkills).toBe(false)
+  })
 
-  it.effect("disableExternalSkills reads REDCODE_DISABLE_EXTERNAL_SKILLS", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_DISABLE_EXTERNAL_SKILLS: "true" })))
+  it.effect("disableExternalSkills reads REDCODE_DISABLE_EXTERNAL_SKILLS", function* () {
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_DISABLE_EXTERNAL_SKILLS: "true" })))
 
-      expect(flags.disableExternalSkills).toBe(true)
-    }),
-  )
+    expect(flags.disableExternalSkills).toBe(true)
+  })
 
-  it.effect("disableLspDownload defaults to false", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
+  it.effect("disableLspDownload defaults to false", function* () {
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
 
-      expect(flags.disableLspDownload).toBe(false)
-    }),
-  )
+    expect(flags.disableLspDownload).toBe(false)
+  })
 
-  it.effect("disableLspDownload reads REDCODE_DISABLE_LSP_DOWNLOAD", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_DISABLE_LSP_DOWNLOAD: "true" })))
+  it.effect("disableLspDownload reads REDCODE_DISABLE_LSP_DOWNLOAD", function* () {
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_DISABLE_LSP_DOWNLOAD: "true" })))
 
-      expect(flags.disableLspDownload).toBe(true)
-    }),
-  )
+    expect(flags.disableLspDownload).toBe(true)
+  })
 
-  it.effect("skipMigrations defaults to false", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
+  it.effect("skipMigrations defaults to false", function* () {
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
 
-      expect(flags.skipMigrations).toBe(false)
-    }),
-  )
+    expect(flags.skipMigrations).toBe(false)
+  })
 
-  it.effect("skipMigrations reads REDCODE_SKIP_MIGRATIONS", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_SKIP_MIGRATIONS: "true" })))
+  it.effect("skipMigrations reads REDCODE_SKIP_MIGRATIONS", function* () {
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_SKIP_MIGRATIONS: "true" })))
 
-      expect(flags.skipMigrations).toBe(true)
-    }),
-  )
+    expect(flags.skipMigrations).toBe(true)
+  })
 
-  it.effect("disableClaudeCodePrompt defaults to false", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
+  it.effect("disableClaudeCodePrompt defaults to false", function* () {
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
 
-      expect(flags.disableClaudeCodePrompt).toBe(false)
-    }),
-  )
+    expect(flags.disableClaudeCodePrompt).toBe(false)
+  })
 
-  it.effect("disableClaudeCodePrompt reads REDCODE_DISABLE_CLAUDE_CODE_PROMPT", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_DISABLE_CLAUDE_CODE_PROMPT: "true" })))
+  it.effect("disableClaudeCodePrompt reads REDCODE_DISABLE_CLAUDE_CODE_PROMPT", function* () {
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_DISABLE_CLAUDE_CODE_PROMPT: "true" })))
 
-      expect(flags.disableClaudeCodePrompt).toBe(true)
-    }),
-  )
+    expect(flags.disableClaudeCodePrompt).toBe(true)
+  })
 
-  it.effect("disableClaudeCodePrompt inherits REDCODE_DISABLE_CLAUDE_CODE", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_DISABLE_CLAUDE_CODE: "true" })))
+  it.effect("disableClaudeCodePrompt inherits REDCODE_DISABLE_CLAUDE_CODE", function* () {
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_DISABLE_CLAUDE_CODE: "true" })))
 
-      expect(flags.disableClaudeCodePrompt).toBe(true)
-    }),
-  )
+    expect(flags.disableClaudeCodePrompt).toBe(true)
+  })
 
-  it.effect("experimentalIconDiscovery reads REDCODE_EXPERIMENTAL_ICON_DISCOVERY", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_EXPERIMENTAL_ICON_DISCOVERY: "true" })))
+  it.effect("experimentalIconDiscovery reads REDCODE_EXPERIMENTAL_ICON_DISCOVERY", function* () {
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_EXPERIMENTAL_ICON_DISCOVERY: "true" })))
 
-      expect(flags.experimentalIconDiscovery).toBe(true)
-    }),
-  )
+    expect(flags.experimentalIconDiscovery).toBe(true)
+  })
 
-  it.effect("experimentalIconDiscovery inherits REDCODE_EXPERIMENTAL", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_EXPERIMENTAL: "true" })))
+  it.effect("experimentalIconDiscovery inherits REDCODE_EXPERIMENTAL", function* () {
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_EXPERIMENTAL: "true" })))
 
-      expect(flags.experimentalIconDiscovery).toBe(true)
-    }),
-  )
+    expect(flags.experimentalIconDiscovery).toBe(true)
+  })
 
-  it.effect("experimentalOxfmt defaults to false", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
+  it.effect("experimentalOxfmt defaults to false", function* () {
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
 
-      expect(flags.experimentalOxfmt).toBe(false)
-    }),
-  )
+    expect(flags.experimentalOxfmt).toBe(false)
+  })
 
-  it.effect("experimentalOxfmt is enabled by REDCODE_EXPERIMENTAL_OXFMT", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(
-        Effect.provide(
-          fromConfig({
-            REDCODE_EXPERIMENTAL_OXFMT: "true",
-          }),
-        ),
-      )
+  it.effect("experimentalOxfmt is enabled by REDCODE_EXPERIMENTAL_OXFMT", function* () {
+    const flags = yield* readFlags.pipe(
+      Effect.provide(
+        fromConfig({
+          REDCODE_EXPERIMENTAL_OXFMT: "true",
+        }),
+      ),
+    )
 
-      expect(flags.experimentalOxfmt).toBe(true)
-    }),
-  )
+    expect(flags.experimentalOxfmt).toBe(true)
+  })
 
-  it.effect("experimentalOxfmt inherits REDCODE_EXPERIMENTAL", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(
-        Effect.provide(
-          fromConfig({
-            REDCODE_EXPERIMENTAL: "true",
-          }),
-        ),
-      )
+  it.effect("experimentalOxfmt inherits REDCODE_EXPERIMENTAL", function* () {
+    const flags = yield* readFlags.pipe(
+      Effect.provide(
+        fromConfig({
+          REDCODE_EXPERIMENTAL: "true",
+        }),
+      ),
+    )
 
-      expect(flags.experimentalOxfmt).toBe(true)
-    }),
-  )
+    expect(flags.experimentalOxfmt).toBe(true)
+  })
 
   for (const input of [
     { name: "absent", config: {}, expected: undefined },
@@ -283,13 +241,11 @@ describe("RuntimeFlags", () => {
       expected: undefined,
     },
   ]) {
-    it.effect(`parses bashDefaultTimeoutMs from config: ${input.name}`, () =>
-      Effect.gen(function* () {
-        const flags = yield* readFlags.pipe(Effect.provide(fromConfig(input.config)))
+    it.effect(`parses bashDefaultTimeoutMs from config: ${input.name}`, function* () {
+      const flags = yield* readFlags.pipe(Effect.provide(fromConfig(input.config)))
 
-        expect(flags.bashDefaultTimeoutMs).toBe(input.expected)
-      }),
-    )
+      expect(flags.bashDefaultTimeoutMs).toBe(input.expected)
+    })
   }
 
   for (const input of [
@@ -312,74 +268,64 @@ describe("RuntimeFlags", () => {
       expected: undefined,
     },
   ]) {
-    it.effect(`parses outputTokenMax from config: ${input.name}`, () =>
-      Effect.gen(function* () {
-        const flags = yield* readFlags.pipe(Effect.provide(fromConfig(input.config)))
+    it.effect(`parses outputTokenMax from config: ${input.name}`, function* () {
+      const flags = yield* readFlags.pipe(Effect.provide(fromConfig(input.config)))
 
-        expect(flags.outputTokenMax).toBe(input.expected)
-      }),
-    )
+      expect(flags.outputTokenMax).toBe(input.expected)
+    })
   }
 
-  it.effect("layer ignores the active ConfigProvider for omitted test overrides", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(
-        Effect.provide(RuntimeFlags.layer()),
-        Effect.provide(
-          ConfigProvider.layer(
-            ConfigProvider.fromUnknown({
-              REDCODE_PURE: "true",
-              REDCODE_DISABLE_DEFAULT_PLUGINS: "true",
-              REDCODE_DISABLE_EXTERNAL_SKILLS: "true",
-              REDCODE_DISABLE_LSP_DOWNLOAD: "true",
-              REDCODE_SKIP_MIGRATIONS: "true",
-              REDCODE_EXPERIMENTAL: "true",
-              REDCODE_ENABLE_EXA: "true",
-              REDCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS: "1234",
-              REDCODE_CLIENT: "desktop",
-            }),
-          ),
+  it.effect("layer ignores the active ConfigProvider for omitted test overrides", function* () {
+    const flags = yield* readFlags.pipe(
+      Effect.provide(RuntimeFlags.layer()),
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromUnknown({
+            REDCODE_PURE: "true",
+            REDCODE_DISABLE_DEFAULT_PLUGINS: "true",
+            REDCODE_DISABLE_EXTERNAL_SKILLS: "true",
+            REDCODE_DISABLE_LSP_DOWNLOAD: "true",
+            REDCODE_SKIP_MIGRATIONS: "true",
+            REDCODE_EXPERIMENTAL: "true",
+            REDCODE_ENABLE_EXA: "true",
+            REDCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS: "1234",
+            REDCODE_CLIENT: "desktop",
+          }),
         ),
-      )
+      ),
+    )
 
-      expect(flags.pure).toBe(false)
-      expect(flags.disableDefaultPlugins).toBe(false)
-      expect(flags.disableEmbeddedWebUi).toBe(false)
-      expect(flags.disableExternalSkills).toBe(false)
-      expect(flags.disableLspDownload).toBe(false)
-      expect(flags.skipMigrations).toBe(false)
-      expect(flags.disableClaudeCodePrompt).toBe(false)
-      expect(flags.disableClaudeCodeSkills).toBe(false)
-      expect(flags.enableExa).toBe(false)
-      expect(flags.experimentalIconDiscovery).toBe(false)
-      expect(flags.experimentalOxfmt).toBe(false)
-      expect(flags.outputTokenMax).toBeUndefined()
-      expect(flags.bashDefaultTimeoutMs).toBeUndefined()
-      expect(flags.client).toBe("cli")
-    }),
-  )
+    expect(flags.pure).toBe(false)
+    expect(flags.disableDefaultPlugins).toBe(false)
+    expect(flags.disableEmbeddedWebUi).toBe(false)
+    expect(flags.disableExternalSkills).toBe(false)
+    expect(flags.disableLspDownload).toBe(false)
+    expect(flags.skipMigrations).toBe(false)
+    expect(flags.disableClaudeCodePrompt).toBe(false)
+    expect(flags.disableClaudeCodeSkills).toBe(false)
+    expect(flags.enableExa).toBe(false)
+    expect(flags.experimentalIconDiscovery).toBe(false)
+    expect(flags.experimentalOxfmt).toBe(false)
+    expect(flags.outputTokenMax).toBeUndefined()
+    expect(flags.bashDefaultTimeoutMs).toBeUndefined()
+    expect(flags.client).toBe("cli")
+  })
 
-  it.effect("disableClaudeCodeSkills defaults to false", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
+  it.effect("disableClaudeCodeSkills defaults to false", function* () {
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
 
-      expect(flags.disableClaudeCodeSkills).toBe(false)
-    }),
-  )
+    expect(flags.disableClaudeCodeSkills).toBe(false)
+  })
 
-  it.effect("disableClaudeCodeSkills reads REDCODE_DISABLE_CLAUDE_CODE_SKILLS", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_DISABLE_CLAUDE_CODE_SKILLS: "true" })))
+  it.effect("disableClaudeCodeSkills reads REDCODE_DISABLE_CLAUDE_CODE_SKILLS", function* () {
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_DISABLE_CLAUDE_CODE_SKILLS: "true" })))
 
-      expect(flags.disableClaudeCodeSkills).toBe(true)
-    }),
-  )
+    expect(flags.disableClaudeCodeSkills).toBe(true)
+  })
 
-  it.effect("disableClaudeCodeSkills inherits REDCODE_DISABLE_CLAUDE_CODE", () =>
-    Effect.gen(function* () {
-      const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_DISABLE_CLAUDE_CODE: "true" })))
+  it.effect("disableClaudeCodeSkills inherits REDCODE_DISABLE_CLAUDE_CODE", function* () {
+    const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ REDCODE_DISABLE_CLAUDE_CODE: "true" })))
 
-      expect(flags.disableClaudeCodeSkills).toBe(true)
-    }),
-  )
+    expect(flags.disableClaudeCodeSkills).toBe(true)
+  })
 })

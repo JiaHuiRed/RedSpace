@@ -50,52 +50,37 @@ afterEach(async () => {
 const it = testEffectShared(Bus.defaultLayer)
 
 describe("event HttpApi", () => {
-  it.instance(
-    "serves event stream",
-    () =>
-      Effect.gen(function* () {
-        const { directory } = yield* TestInstance
-        const { response, reader } = yield* openEventStream(directory)
+  it.instance("serves event stream", function* () {
+    const { directory } = yield* TestInstance
+    const { response, reader } = yield* openEventStream(directory)
 
-        expect(response.status).toBe(200)
-        expect(response.headers.get("content-type")).toContain("text/event-stream")
-        expect(response.headers.get("cache-control")).toBe("no-cache, no-transform")
-        expect(response.headers.get("x-accel-buffering")).toBe("no")
-        expect(response.headers.get("x-content-type-options")).toBe("nosniff")
-        expect(yield* readEvent(reader)).toMatchObject({ type: "server.connected", properties: {} })
-      }),
-    { git: true, config: { formatter: false, lsp: false } },
-  )
+    expect(response.status).toBe(200)
+    expect(response.headers.get("content-type")).toContain("text/event-stream")
+    expect(response.headers.get("cache-control")).toBe("no-cache, no-transform")
+    expect(response.headers.get("x-accel-buffering")).toBe("no")
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(yield* readEvent(reader)).toMatchObject({ type: "server.connected", properties: {} })
+  }, { git: true, config: { formatter: false, lsp: false } })
 
-  it.instance(
-    "keeps the event stream open after the initial event",
-    () =>
-      Effect.gen(function* () {
-        const { directory } = yield* TestInstance
-        const { reader } = yield* openEventStream(directory)
-        expect(yield* readEvent(reader)).toMatchObject({ type: "server.connected", properties: {} })
+  it.instance("keeps the event stream open after the initial event", function* () {
+    const { directory } = yield* TestInstance
+    const { reader } = yield* openEventStream(directory)
+    expect(yield* readEvent(reader)).toMatchObject({ type: "server.connected", properties: {} })
 
-        // If no second event arrives within 250ms, the stream is still open.
-        const status = yield* Effect.promise(() => reader.read()).pipe(
-          Effect.map((result) => (result.done ? ("closed" as const) : ("event" as const))),
-          Effect.timeoutOrElse({ duration: "250 millis", orElse: () => Effect.succeed("open" as const) }),
-        )
-        expect(status).toBe("open")
-      }),
-    { git: true, config: { formatter: false, lsp: false } },
-  )
+    // If no second event arrives within 250ms, the stream is still open.
+    const status = yield* Effect.promise(() => reader.read()).pipe(
+      Effect.map((result) => (result.done ? ("closed" as const) : ("event" as const))),
+      Effect.timeoutOrElse({ duration: "250 millis", orElse: () => Effect.succeed("open" as const) }),
+    )
+    expect(status).toBe("open")
+  }, { git: true, config: { formatter: false, lsp: false } })
 
-  it.instance(
-    "delivers instance bus events after the initial event",
-    () =>
-      Effect.gen(function* () {
-        const { directory } = yield* TestInstance
-        const { reader } = yield* openEventStream(directory)
-        expect(yield* readEvent(reader)).toMatchObject({ type: "server.connected", properties: {} })
+  it.instance("delivers instance bus events after the initial event", function* () {
+    const { directory } = yield* TestInstance
+    const { reader } = yield* openEventStream(directory)
+    expect(yield* readEvent(reader)).toMatchObject({ type: "server.connected", properties: {} })
 
-        yield* Bus.use.publish(ServerEvent.Connected, {})
-        expect(yield* readEvent(reader)).toMatchObject({ type: "server.connected", properties: {} })
-      }),
-    { git: true, config: { formatter: false, lsp: false } },
-  )
+    yield* Bus.use.publish(ServerEvent.Connected, {})
+    expect(yield* readEvent(reader)).toMatchObject({ type: "server.connected", properties: {} })
+  }, { git: true, config: { formatter: false, lsp: false } })
 })

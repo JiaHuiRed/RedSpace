@@ -118,229 +118,204 @@ const asks = () => {
 }
 
 describe("tool.read external_directory permission", () => {
-  it.live("checks read permissions before invoking a selected cloud video and never falls back on refusal", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      const other = yield* tmpdirScoped()
-      const filePath = path.join(other, "test.mp4")
-      yield* put(filePath, Buffer.alloc(32))
-      const model = {
-        providerID: "openai",
-        api: { npm: "@ai-sdk/openai", id: "gpt-6.3-astra" },
-        capabilities: { input: { image: true, audio: true } },
-      }
-      const actions: string[] = []
-      const selected: Tool.Context = {
-        ...ctx,
-        extra: { model },
-        ask: (req) => Effect.sync(() => { actions.push(req.permission) }),
-        codexVideo: async (clip) => {
-          expect(clip.file).toBe(full(filePath))
-          expect(clip.range).toEqual({ start: 1 })
-          actions.push("cloud")
-          throw new Error("upload declined")
-        },
-      }
-      const args = { filePath, media: { start: 1 } }
-      const denied = yield* fail(dir, args, {
-        ...selected,
-        ask: () => Effect.die(new Error("blocked read")),
-      })
-      expect(denied.message).toContain("blocked read")
-      expect(actions).toEqual([])
-      const refused = yield* fail(dir, args, selected)
-      expect(refused.message).toContain("upload declined")
-      expect(actions).toEqual(["external_directory", "read", "cloud"])
-    }),
-  )
+  it.live("checks read permissions before invoking a selected cloud video and never falls back on refusal", function* () {
+    const dir = yield* tmpdirScoped()
+    const other = yield* tmpdirScoped()
+    const filePath = path.join(other, "test.mp4")
+    yield* put(filePath, Buffer.alloc(32))
+    const model = {
+      providerID: "openai",
+      api: { npm: "@ai-sdk/openai", id: "gpt-6.3-astra" },
+      capabilities: { input: { image: true, audio: true } },
+    }
+    const actions: string[] = []
+    const selected: Tool.Context = {
+      ...ctx,
+      extra: { model },
+      ask: (req) => Effect.sync(() => { actions.push(req.permission) }),
+      codexVideo: async (clip) => {
+        expect(clip.file).toBe(full(filePath))
+        expect(clip.range).toEqual({ start: 1 })
+        actions.push("cloud")
+        throw new Error("upload declined")
+      },
+    }
+    const args = { filePath, media: { start: 1 } }
+    const denied = yield* fail(dir, args, {
+      ...selected,
+      ask: () => Effect.die(new Error("blocked read")),
+    })
+    expect(denied.message).toContain("blocked read")
+    expect(actions).toEqual([])
+    const refused = yield* fail(dir, args, selected)
+    expect(refused.message).toContain("upload declined")
+    expect(actions).toEqual(["external_directory", "read", "cloud"])
+  })
 
-  it.live("a recording reached through a workspace link still needs external and physical file approval", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      const other = yield* tmpdirScoped()
-      const target = path.join(other, "meeting.wav")
-      yield* put(target, Buffer.alloc(16))
-      const link = path.join(dir, "clips")
-      yield* Effect.promise(() => symlink(other, link, process.platform === "win32" ? "junction" : "dir"))
-      const filePath = path.join(link, "meeting.wav")
-      const model = {
-        providerID: "openai",
-        api: { npm: "@ai-sdk/openai", id: "gpt-6.3-astra" },
-        capabilities: { input: { image: true, audio: true } },
-      }
-      const { items, next } = asks()
-      const error = yield* fail(dir, { filePath, media: { mode: "audio" } }, {
-        ...next,
-        extra: { model },
-        ask: (request) => next.ask(request).pipe(
-          Effect.andThen(request.permission === "read" ? Effect.die(new Error("denied before decode")) : Effect.void),
-        ),
-      })
-      expect(error.message).toContain("denied before decode")
-      expect(items.map((item) => item.permission)).toEqual(["external_directory", "read"])
-      expect(items[0]?.patterns).toContain(glob(path.join(other, "*")))
-      expect(items[1]?.patterns).toContain(path.relative(dir, full(target)))
-      expect(items[1]?.patterns).toContain(path.relative(dir, filePath))
-      expect(mobileRead(items[1])).toBeUndefined()
-    }),
-  )
+  it.live("a recording reached through a workspace link still needs external and physical file approval", function* () {
+    const dir = yield* tmpdirScoped()
+    const other = yield* tmpdirScoped()
+    const target = path.join(other, "meeting.wav")
+    yield* put(target, Buffer.alloc(16))
+    const link = path.join(dir, "clips")
+    yield* Effect.promise(() => symlink(other, link, process.platform === "win32" ? "junction" : "dir"))
+    const filePath = path.join(link, "meeting.wav")
+    const model = {
+      providerID: "openai",
+      api: { npm: "@ai-sdk/openai", id: "gpt-6.3-astra" },
+      capabilities: { input: { image: true, audio: true } },
+    }
+    const { items, next } = asks()
+    const error = yield* fail(dir, { filePath, media: { mode: "audio" } }, {
+      ...next,
+      extra: { model },
+      ask: (request) => next.ask(request).pipe(
+        Effect.andThen(request.permission === "read" ? Effect.die(new Error("denied before decode")) : Effect.void),
+      ),
+    })
+    expect(error.message).toContain("denied before decode")
+    expect(items.map((item) => item.permission)).toEqual(["external_directory", "read"])
+    expect(items[0]?.patterns).toContain(glob(path.join(other, "*")))
+    expect(items[1]?.patterns).toContain(path.relative(dir, full(target)))
+    expect(items[1]?.patterns).toContain(path.relative(dir, filePath))
+    expect(mobileRead(items[1])).toBeUndefined()
+  })
 
-  it.instance("recording ranges cannot enable a model without audio input", () =>
-    Effect.gen(function* () {
-      const model = {
-        providerID: "openai",
-        api: { npm: "@ai-sdk/openai", id: "gpt-6.3-astra" },
-        capabilities: { input: { image: true, audio: false } },
-      }
-      const exit = yield* run({ filePath: "clip.mp4", media: {} }, { ...ctx, extra: { model } }).pipe(Effect.exit)
-      if (!Exit.isFailure(exit)) throw new Error("unexpected recording read")
-      expect(String(Cause.squash(exit.cause))).toContain("Media ranges require")
-    }),
-    { files: { "clip.mp4": "not a recording" } },
-  )
+  it.instance("recording ranges cannot enable a model without audio input", function* () {
+    const model = {
+      providerID: "openai",
+      api: { npm: "@ai-sdk/openai", id: "gpt-6.3-astra" },
+      capabilities: { input: { image: true, audio: false } },
+    }
+    const exit = yield* run({ filePath: "clip.mp4", media: {} }, { ...ctx, extra: { model } }).pipe(Effect.exit)
+    if (!Exit.isFailure(exit)) throw new Error("unexpected recording read")
+    expect(String(Cause.squash(exit.cause))).toContain("Media ranges require")
+  }, { files: { "clip.mp4": "not a recording" } })
 
-  it.live("allows reading absolute path inside project directory", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      yield* put(path.join(dir, "test.txt"), "hello world")
+  it.live("allows reading absolute path inside project directory", function* () {
+    const dir = yield* tmpdirScoped()
+    yield* put(path.join(dir, "test.txt"), "hello world")
 
-      const result = yield* exec(dir, { filePath: path.join(dir, "test.txt") })
-      expect(result.output).toContain("hello world")
-    }),
-  )
+    const result = yield* exec(dir, { filePath: path.join(dir, "test.txt") })
+    expect(result.output).toContain("hello world")
+  })
 
-  it.live("allows reading file in subdirectory inside project directory", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      yield* put(path.join(dir, "subdir", "test.txt"), "nested content")
+  it.live("allows reading file in subdirectory inside project directory", function* () {
+    const dir = yield* tmpdirScoped()
+    yield* put(path.join(dir, "subdir", "test.txt"), "nested content")
 
-      const result = yield* exec(dir, { filePath: path.join(dir, "subdir", "test.txt") })
-      expect(result.output).toContain("nested content")
-    }),
-  )
+    const result = yield* exec(dir, { filePath: path.join(dir, "subdir", "test.txt") })
+    expect(result.output).toContain("nested content")
+  })
 
-  it.live("asks for external_directory permission when reading absolute path outside project", () =>
-    Effect.gen(function* () {
-      const outer = yield* tmpdirScoped()
-      const dir = yield* tmpdirScoped({ git: true })
-      yield* put(path.join(outer, "secret.txt"), "secret data")
+  it.live("asks for external_directory permission when reading absolute path outside project", function* () {
+    const outer = yield* tmpdirScoped()
+    const dir = yield* tmpdirScoped({ git: true })
+    yield* put(path.join(outer, "secret.txt"), "secret data")
 
-      const { items, next } = asks()
+    const { items, next } = asks()
 
-      yield* exec(dir, { filePath: path.join(outer, "secret.txt") }, next)
-      const ext = items.find((item) => item.permission === "external_directory")
-      expect(ext?.patterns).toContain(glob(path.join(outer, "*")))
-    }),
-  )
+    yield* exec(dir, { filePath: path.join(outer, "secret.txt") }, next)
+    const ext = items.find((item) => item.permission === "external_directory")
+    expect(ext?.patterns).toContain(glob(path.join(outer, "*")))
+  })
 
   if (process.platform === "win32") {
-    it.live("normalizes read permission paths on Windows", () =>
-      Effect.gen(function* () {
-        const dir = yield* tmpdirScoped({ git: true })
-        yield* put(path.join(dir, "test.txt"), "hello world")
+    it.live("normalizes read permission paths on Windows", function* () {
+      const dir = yield* tmpdirScoped({ git: true })
+      yield* put(path.join(dir, "test.txt"), "hello world")
 
-        const { items, next } = asks()
-        const target = path.join(dir, "test.txt")
-        const alt = target
-          .replace(/^[A-Za-z]:/, "")
-          .replaceAll("\\", "/")
-          .toLowerCase()
+      const { items, next } = asks()
+      const target = path.join(dir, "test.txt")
+      const alt = target
+        .replace(/^[A-Za-z]:/, "")
+        .replaceAll("\\", "/")
+        .toLowerCase()
 
-        yield* exec(dir, { filePath: alt }, next)
-        const read = items.find((item) => item.permission === "read")
-        expect(read?.patterns).toEqual([path.relative(dir, full(target))])
-      }),
-    )
+      yield* exec(dir, { filePath: alt }, next)
+      const read = items.find((item) => item.permission === "read")
+      expect(read?.patterns).toEqual([path.relative(dir, full(target))])
+    })
   }
 
-  it.live("uses worktree-relative path for read permission so user rules match like edit/write", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
-      yield* put(path.join(dir, "src", "secret.ts"), "shh")
+  it.live("uses worktree-relative path for read permission so user rules match like edit/write", function* () {
+    const dir = yield* tmpdirScoped({ git: true })
+    yield* put(path.join(dir, "src", "secret.ts"), "shh")
 
-      const { items, next } = asks()
-      yield* exec(dir, { filePath: path.join(dir, "src", "secret.ts") }, next)
-      const read = items.find((item) => item.permission === "read")
-      expect(read?.patterns).toEqual([path.join("src", "secret.ts")])
-    }),
-  )
+    const { items, next } = asks()
+    yield* exec(dir, { filePath: path.join(dir, "src", "secret.ts") }, next)
+    const read = items.find((item) => item.permission === "read")
+    expect(read?.patterns).toEqual([path.join("src", "secret.ts")])
+  })
 
-  it.live("asks for directory-scoped external_directory permission when reading external directory", () =>
-    Effect.gen(function* () {
-      const outer = yield* tmpdirScoped()
-      const dir = yield* tmpdirScoped({ git: true })
-      yield* put(path.join(outer, "external", "a.txt"), "a")
+  it.live("asks for directory-scoped external_directory permission when reading external directory", function* () {
+    const outer = yield* tmpdirScoped()
+    const dir = yield* tmpdirScoped({ git: true })
+    yield* put(path.join(outer, "external", "a.txt"), "a")
 
-      const { items, next } = asks()
+    const { items, next } = asks()
 
-      yield* exec(dir, { filePath: path.join(outer, "external") }, next)
-      const ext = items.find((item) => item.permission === "external_directory")
-      expect(ext?.patterns).toContain(glob(path.join(outer, "external", "*")))
-    }),
-  )
+    yield* exec(dir, { filePath: path.join(outer, "external") }, next)
+    const ext = items.find((item) => item.permission === "external_directory")
+    expect(ext?.patterns).toContain(glob(path.join(outer, "external", "*")))
+  })
 
-  it.live("asks for external_directory permission when reading relative path outside project", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
+  it.live("asks for external_directory permission when reading relative path outside project", function* () {
+    const dir = yield* tmpdirScoped({ git: true })
 
-      const { items, next } = asks()
+    const { items, next } = asks()
 
-      yield* fail(dir, { filePath: "../outside.txt" }, next)
-      const ext = items.find((item) => item.permission === "external_directory")
-      expect(ext).toBeDefined()
-    }),
-  )
+    yield* fail(dir, { filePath: "../outside.txt" }, next)
+    const ext = items.find((item) => item.permission === "external_directory")
+    expect(ext).toBeDefined()
+  })
 
-  it.live("does not ask for external_directory permission when reading inside project", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
-      yield* put(path.join(dir, "internal.txt"), "internal content")
+  it.live("does not ask for external_directory permission when reading inside project", function* () {
+    const dir = yield* tmpdirScoped({ git: true })
+    yield* put(path.join(dir, "internal.txt"), "internal content")
 
-      const { items, next } = asks()
+    const { items, next } = asks()
 
-      yield* exec(dir, { filePath: path.join(dir, "internal.txt") }, next)
-      const ext = items.find((item) => item.permission === "external_directory")
-      expect(ext).toBeUndefined()
-    }),
-  )
+    yield* exec(dir, { filePath: path.join(dir, "internal.txt") }, next)
+    const ext = items.find((item) => item.permission === "external_directory")
+    expect(ext).toBeUndefined()
+  })
 
-  scout.live("does not ask for external_directory permission when reading configured references", () =>
-    Effect.gen(function* () {
-      const fs = yield* AppFileSystem.Service
-      const cache = path.join(Global.Path.repos, "github.com", "redcode-read-reference", "repo")
-      yield* fs.remove(cache, { recursive: true }).pipe(Effect.ignore)
-      yield* Effect.addFinalizer(() => fs.remove(cache, { recursive: true }).pipe(Effect.ignore))
+  scout.live("does not ask for external_directory permission when reading configured references", function* () {
+    const fs = yield* AppFileSystem.Service
+    const cache = path.join(Global.Path.repos, "github.com", "redcode-read-reference", "repo")
+    yield* fs.remove(cache, { recursive: true }).pipe(Effect.ignore)
+    yield* Effect.addFinalizer(() => fs.remove(cache, { recursive: true }).pipe(Effect.ignore))
 
-      const source = yield* tmpdirScoped({ git: true })
-      const remoteRoot = yield* tmpdirScoped()
-      const remoteDir = path.join(remoteRoot, "redcode-read-reference")
-      const remoteRepo = path.join(remoteDir, "repo.git")
-      yield* put(path.join(source, "notes.md"), "reference notes")
-      yield* git(source, ["add", "."])
-      yield* git(source, ["commit", "-m", "add notes"])
-      yield* fs.makeDirectory(remoteDir, { recursive: true }).pipe(Effect.orDie)
-      yield* git(remoteRoot, ["clone", "--bare", source, remoteRepo])
+    const source = yield* tmpdirScoped({ git: true })
+    const remoteRoot = yield* tmpdirScoped()
+    const remoteDir = path.join(remoteRoot, "redcode-read-reference")
+    const remoteRepo = path.join(remoteDir, "repo.git")
+    yield* put(path.join(source, "notes.md"), "reference notes")
+    yield* git(source, ["add", "."])
+    yield* git(source, ["commit", "-m", "add notes"])
+    yield* fs.makeDirectory(remoteDir, { recursive: true }).pipe(Effect.orDie)
+    yield* git(remoteRoot, ["clone", "--bare", source, remoteRepo])
 
-      const dir = yield* tmpdirScoped({
-        git: true,
-        config: {
-          reference: {
-            docs: "redcode-read-reference/repo",
-          },
+    const dir = yield* tmpdirScoped({
+      git: true,
+      config: {
+        reference: {
+          docs: "redcode-read-reference/repo",
         },
-      })
+      },
+    })
 
-      const { items, next } = asks()
-      const result = yield* githubBase(
-        `file://${remoteRoot}/`,
-        exec(dir, { filePath: path.join(cache, "notes.md") }, next),
-      )
-      const ext = items.find((item) => item.permission === "external_directory")
+    const { items, next } = asks()
+    const result = yield* githubBase(
+      `file://${remoteRoot}/`,
+      exec(dir, { filePath: path.join(cache, "notes.md") }, next),
+    )
+    const ext = items.find((item) => item.permission === "external_directory")
 
-      expect(result.output).toContain("reference notes")
-      expect(ext).toBeUndefined()
-    }),
-  )
+    expect(result.output).toContain("reference notes")
+    expect(ext).toBeUndefined()
+  })
 })
 
 describe("tool.read env file permissions", () => {
@@ -357,42 +332,40 @@ describe("tool.read env file permissions", () => {
   for (const agentName of ["build", "plan"] as const) {
     describe(`agent=${agentName}`, () => {
       for (const [filename, shouldAsk] of cases) {
-        it.live(`${filename} asks=${shouldAsk}`, () =>
-          Effect.gen(function* () {
-            const dir = yield* tmpdirScoped()
-            yield* put(path.join(dir, filename), "content")
+        it.live(`${filename} asks=${shouldAsk}`, function* () {
+          const dir = yield* tmpdirScoped()
+          yield* put(path.join(dir, filename), "content")
 
-            const asked = yield* provideInstance(dir)(
-              Effect.gen(function* () {
-                const agent = yield* Agent.Service
-                const info = yield* agent.get(agentName)
-                // 260828 cc Agent.get 收窄成 Info | undefined 之后要显式断言；用例里这个角色必然存在
-                if (!info) throw new Error(`agent ${agentName} not found`)
-                let asked = false
-                const next = {
-                  ...ctx,
-                  ask: (req: Omit<Permission.Request, "id" | "sessionID" | "tool">) =>
-                    Effect.sync(() => {
-                      for (const pattern of req.patterns) {
-                        const rule = Permission.evaluate(req.permission, pattern, info.permission)
-                        if (rule.action === "ask" && req.permission === "read") {
-                          asked = true
-                        }
-                        if (rule.action === "deny") {
-                          throw new Permission.DeniedError({ ruleset: info.permission })
-                        }
+          const asked = yield* provideInstance(dir)(
+            Effect.gen(function* () {
+              const agent = yield* Agent.Service
+              const info = yield* agent.get(agentName)
+              // 260828 cc Agent.get 收窄成 Info | undefined 之后要显式断言；用例里这个角色必然存在
+              if (!info) throw new Error(`agent ${agentName} not found`)
+              let asked = false
+              const next = {
+                ...ctx,
+                ask: (req: Omit<Permission.Request, "id" | "sessionID" | "tool">) =>
+                  Effect.sync(() => {
+                    for (const pattern of req.patterns) {
+                      const rule = Permission.evaluate(req.permission, pattern, info.permission)
+                      if (rule.action === "ask" && req.permission === "read") {
+                        asked = true
                       }
-                    }),
-                }
+                      if (rule.action === "deny") {
+                        throw new Permission.DeniedError({ ruleset: info.permission })
+                      }
+                    }
+                  }),
+              }
 
-                yield* run({ filePath: path.join(dir, filename) }, next)
-                return asked
-              }),
-            )
+              yield* run({ filePath: path.join(dir, filename) }, next)
+              return asked
+            }),
+          )
 
-            expect(asked).toBe(shouldAsk)
-          }),
-        )
+          expect(asked).toBe(shouldAsk)
+        })
       }
     })
   }
@@ -429,268 +402,235 @@ describe("tool.read truncation", () => {
       return { result, passes }
     })
 
-  it.instance("stops collecting after the byte cap, hashes in a separate pass", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "huge.txt")
-      const content = `${"x".repeat(80)}\n`.repeat(4_096)
-      yield* put(filepath, content)
-      const total = Buffer.byteLength(content, "utf-8")
+  it.instance("stops collecting after the byte cap, hashes in a separate pass", function* () {
+    const test = yield* TestInstance
+    const filepath = path.join(test.directory, "huge.txt")
+    const content = `${"x".repeat(80)}\n`.repeat(4_096)
+    yield* put(filepath, content)
+    const total = Buffer.byteLength(content, "utf-8")
 
-      const { result, passes } = yield* streamBytes(run({ filePath: filepath }))
+    const { result, passes } = yield* streamBytes(run({ filePath: filepath }))
 
-      expect(result.metadata.truncated).toBe(true)
-      expect(result.output).toContain("Output capped at")
-      expect(result.output).toContain("Use offset=")
-      expect(passes).toHaveLength(2)
-      expect(passes[0]).toBeLessThan(total / 2)
-      expect(passes[1]).toBe(total)
-      // 截断了也必须是全文指纹，否则 edit 的陈旧校验会次次 mismatch
-      expect(result.output).toContain(`#${Hash.fileTag(content)}]`)
-    }),
-  )
+    expect(result.metadata.truncated).toBe(true)
+    expect(result.output).toContain("Output capped at")
+    expect(result.output).toContain("Use offset=")
+    expect(passes).toHaveLength(2)
+    expect(passes[0]).toBeLessThan(total / 2)
+    expect(passes[1]).toBe(total)
+    // 截断了也必须是全文指纹，否则 edit 的陈旧校验会次次 mismatch
+    expect(result.output).toContain(`#${Hash.fileTag(content)}]`)
+  })
 
-  it.instance("reads an untruncated file exactly once", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "small.txt")
-      const content = "line one  \nline two\t\nline three\n"
-      yield* put(filepath, content)
+  it.instance("reads an untruncated file exactly once", function* () {
+    const test = yield* TestInstance
+    const filepath = path.join(test.directory, "small.txt")
+    const content = "line one  \nline two\t\nline three\n"
+    yield* put(filepath, content)
 
-      const { result, passes } = yield* streamBytes(run({ filePath: filepath }))
+    const { result, passes } = yield* streamBytes(run({ filePath: filepath }))
 
-      expect(result.metadata.truncated).toBe(false)
-      expect(result.output).toContain("End of file")
-      // 没截断 ⇒ 收集那趟已经流过全文，指纹顺路算出来，不再多读一遍
-      expect(passes).toHaveLength(1)
-      expect(passes[0]).toBe(Buffer.byteLength(content, "utf-8"))
-      // 行尾有空白，正好覆盖 fileTag 的归一化路径
-      expect(result.output).toContain(`#${Hash.fileTag(content)}]`)
-    }),
-  )
+    expect(result.metadata.truncated).toBe(false)
+    expect(result.output).toContain("End of file")
+    // 没截断 ⇒ 收集那趟已经流过全文，指纹顺路算出来，不再多读一遍
+    expect(passes).toHaveLength(1)
+    expect(passes[0]).toBe(Buffer.byteLength(content, "utf-8"))
+    // 行尾有空白，正好覆盖 fileTag 的归一化路径
+    expect(result.output).toContain(`#${Hash.fileTag(content)}]`)
+  })
 
-  it.instance("truncates by line count when limit is specified", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const lines = Array.from({ length: 100 }, (_, i) => `line${i}`).join("\n")
-      yield* put(path.join(test.directory, "many-lines.txt"), lines)
+  it.instance("truncates by line count when limit is specified", function* () {
+    const test = yield* TestInstance
+    const lines = Array.from({ length: 100 }, (_, i) => `line${i}`).join("\n")
+    yield* put(path.join(test.directory, "many-lines.txt"), lines)
 
-      const result = yield* run({ filePath: path.join(test.directory, "many-lines.txt"), limit: 10 })
-      expect(result.metadata.truncated).toBe(true)
-      expect(result.output).toContain("Showing lines 1-10 of 100")
-      expect(result.output).toContain("Use offset=11")
-      expect(result.output).toContain("line0")
-      expect(result.output).toContain("line9")
-      expect(result.output).not.toContain("line10")
-    }),
-  )
+    const result = yield* run({ filePath: path.join(test.directory, "many-lines.txt"), limit: 10 })
+    expect(result.metadata.truncated).toBe(true)
+    expect(result.output).toContain("Showing lines 1-10 of 100")
+    expect(result.output).toContain("Use offset=11")
+    expect(result.output).toContain("line0")
+    expect(result.output).toContain("line9")
+    expect(result.output).not.toContain("line10")
+  })
 
-  it.live("respects offset parameter", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      const lines = Array.from({ length: 20 }, (_, i) => `line${i + 1}`).join("\n")
-      yield* put(path.join(dir, "offset.txt"), lines)
+  it.live("respects offset parameter", function* () {
+    const dir = yield* tmpdirScoped()
+    const lines = Array.from({ length: 20 }, (_, i) => `line${i + 1}`).join("\n")
+    yield* put(path.join(dir, "offset.txt"), lines)
 
-      const result = yield* exec(dir, { filePath: path.join(dir, "offset.txt"), offset: 10, limit: 5 })
-      expect(result.output).toContain("10: line10")
-      expect(result.output).toContain("14: line14")
-      expect(result.output).not.toContain("9: line10")
-      expect(result.output).not.toContain("15: line15")
-      expect(result.output).toContain("line10")
-      expect(result.output).toContain("line14")
-      expect(result.output).not.toContain("line0")
-      expect(result.output).not.toContain("line15")
-    }),
-  )
+    const result = yield* exec(dir, { filePath: path.join(dir, "offset.txt"), offset: 10, limit: 5 })
+    expect(result.output).toContain("10: line10")
+    expect(result.output).toContain("14: line14")
+    expect(result.output).not.toContain("9: line10")
+    expect(result.output).not.toContain("15: line15")
+    expect(result.output).toContain("line10")
+    expect(result.output).toContain("line14")
+    expect(result.output).not.toContain("line0")
+    expect(result.output).not.toContain("line15")
+  })
 
-  it.live("throws when offset is beyond end of file", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      const lines = Array.from({ length: 3 }, (_, i) => `line${i + 1}`).join("\n")
-      yield* put(path.join(dir, "short.txt"), lines)
+  it.live("throws when offset is beyond end of file", function* () {
+    const dir = yield* tmpdirScoped()
+    const lines = Array.from({ length: 3 }, (_, i) => `line${i + 1}`).join("\n")
+    yield* put(path.join(dir, "short.txt"), lines)
 
-      const err = yield* fail(dir, { filePath: path.join(dir, "short.txt"), offset: 4, limit: 5 })
-      expect(err.message).toContain("Offset 4 is out of range for this file (3 lines)")
-    }),
-  )
+    const err = yield* fail(dir, { filePath: path.join(dir, "short.txt"), offset: 4, limit: 5 })
+    expect(err.message).toContain("Offset 4 is out of range for this file (3 lines)")
+  })
 
-  it.live("allows reading empty file at default offset", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      yield* put(path.join(dir, "empty.txt"), "")
+  it.live("allows reading empty file at default offset", function* () {
+    const dir = yield* tmpdirScoped()
+    yield* put(path.join(dir, "empty.txt"), "")
 
-      const result = yield* exec(dir, { filePath: path.join(dir, "empty.txt") })
-      expect(result.metadata.truncated).toBe(false)
-      expect(result.output).toContain("End of file - total 0 lines")
-    }),
-  )
+    const result = yield* exec(dir, { filePath: path.join(dir, "empty.txt") })
+    expect(result.metadata.truncated).toBe(false)
+    expect(result.output).toContain("End of file - total 0 lines")
+  })
 
-  it.live("throws when offset > 1 for empty file", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      yield* put(path.join(dir, "empty.txt"), "")
+  it.live("throws when offset > 1 for empty file", function* () {
+    const dir = yield* tmpdirScoped()
+    yield* put(path.join(dir, "empty.txt"), "")
 
-      const err = yield* fail(dir, { filePath: path.join(dir, "empty.txt"), offset: 2 })
-      expect(err.message).toContain("Offset 2 is out of range for this file (0 lines)")
-    }),
-  )
+    const err = yield* fail(dir, { filePath: path.join(dir, "empty.txt"), offset: 2 })
+    expect(err.message).toContain("Offset 2 is out of range for this file (0 lines)")
+  })
 
-  it.live("does not mark final directory page as truncated", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      yield* Effect.forEach(
-        Array.from({ length: 10 }, (_, i) => i),
-        (i) => put(path.join(dir, "dir", `file-${i + 1}.txt`), `line${i}`),
-        {
-          concurrency: "unbounded",
-        },
-      )
+  it.live("does not mark final directory page as truncated", function* () {
+    const dir = yield* tmpdirScoped()
+    yield* Effect.forEach(
+      Array.from({ length: 10 }, (_, i) => i),
+      (i) => put(path.join(dir, "dir", `file-${i + 1}.txt`), `line${i}`),
+      {
+        concurrency: "unbounded",
+      },
+    )
 
-      const result = yield* exec(dir, { filePath: path.join(dir, "dir"), offset: 6, limit: 5 })
-      expect(result.metadata.truncated).toBe(false)
-      expect(result.output).not.toContain("Showing 5 of 10 entries")
-    }),
-  )
+    const result = yield* exec(dir, { filePath: path.join(dir, "dir"), offset: 6, limit: 5 })
+    expect(result.metadata.truncated).toBe(false)
+    expect(result.output).not.toContain("Showing 5 of 10 entries")
+  })
 
-  it.live("truncates long lines", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      yield* put(path.join(dir, "long-line.txt"), "x".repeat(3000))
+  it.live("truncates long lines", function* () {
+    const dir = yield* tmpdirScoped()
+    yield* put(path.join(dir, "long-line.txt"), "x".repeat(3000))
 
-      const result = yield* exec(dir, { filePath: path.join(dir, "long-line.txt") })
-      expect(result.output).toContain("(line truncated to 2000 chars)")
-      expect(result.output.length).toBeLessThan(3000)
-    }),
-  )
+    const result = yield* exec(dir, { filePath: path.join(dir, "long-line.txt") })
+    expect(result.output).toContain("(line truncated to 2000 chars)")
+    expect(result.output.length).toBeLessThan(3000)
+  })
 
-  it.live("image files set truncated to false", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      const png = Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
-        "base64",
-      )
-      yield* put(path.join(dir, "image.png"), png)
+  it.live("image files set truncated to false", function* () {
+    const dir = yield* tmpdirScoped()
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
+      "base64",
+    )
+    yield* put(path.join(dir, "image.png"), png)
 
-      const result = yield* exec(dir, { filePath: path.join(dir, "image.png") })
-      expect(result.metadata.truncated).toBe(false)
-      expect(result.attachments?.length).toBe(1)
-      expect(result.attachments?.[0]).not.toHaveProperty("id")
-      expect(result.attachments?.[0]).not.toHaveProperty("sessionID")
-      expect(result.attachments?.[0]).not.toHaveProperty("messageID")
-    }),
-  )
+    const result = yield* exec(dir, { filePath: path.join(dir, "image.png") })
+    expect(result.metadata.truncated).toBe(false)
+    expect(result.attachments?.length).toBe(1)
+    expect(result.attachments?.[0]).not.toHaveProperty("id")
+    expect(result.attachments?.[0]).not.toHaveProperty("sessionID")
+    expect(result.attachments?.[0]).not.toHaveProperty("messageID")
+  })
 
-  it.live("detects attachment media from file contents", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01])
-      yield* put(path.join(dir, "image.bin"), jpeg)
+  it.live("detects attachment media from file contents", function* () {
+    const dir = yield* tmpdirScoped()
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01])
+    yield* put(path.join(dir, "image.bin"), jpeg)
 
-      const result = yield* exec(dir, { filePath: path.join(dir, "image.bin") })
-      expect(result.output).toBe("Image read successfully")
-      expect(result.attachments?.[0].mime).toBe("image/jpeg")
-      expect(result.attachments?.[0].url.startsWith("data:image/jpeg;base64,")).toBe(true)
-    }),
-  )
+    const result = yield* exec(dir, { filePath: path.join(dir, "image.bin") })
+    expect(result.output).toBe("Image read successfully")
+    expect(result.attachments?.[0].mime).toBe("image/jpeg")
+    expect(result.attachments?.[0].url.startsWith("data:image/jpeg;base64,")).toBe(true)
+  })
 
-  it.live("large image files are properly attached without error", () =>
-    Effect.gen(function* () {
-      const result = yield* exec(FIXTURES_DIR, { filePath: path.join(FIXTURES_DIR, "large-image.png") })
-      expect(result.metadata.truncated).toBe(false)
-      expect(result.attachments?.length).toBe(1)
-      expect(result.attachments?.[0].type).toBe("file")
-      expect(result.attachments?.[0]).not.toHaveProperty("id")
-      expect(result.attachments?.[0]).not.toHaveProperty("sessionID")
-      expect(result.attachments?.[0]).not.toHaveProperty("messageID")
-    }),
-  )
+  it.live("large image files are properly attached without error", function* () {
+    const result = yield* exec(FIXTURES_DIR, { filePath: path.join(FIXTURES_DIR, "large-image.png") })
+    expect(result.metadata.truncated).toBe(false)
+    expect(result.attachments?.length).toBe(1)
+    expect(result.attachments?.[0].type).toBe("file")
+    expect(result.attachments?.[0]).not.toHaveProperty("id")
+    expect(result.attachments?.[0]).not.toHaveProperty("sessionID")
+    expect(result.attachments?.[0]).not.toHaveProperty("messageID")
+  })
 
   // 260904 cc 附件分支的两道上限。图片走 processor.ts 的 Image.normalize（5MB base64 + 自动降质），
   // 这里那道 32MB 只是内存闸门；PDF 在 processor 里被 startsWith("image/") 排除、原样透传，
   // 所以它的线必须画在 read 这里，与图片同一条 5MB base64 预算（反推磁盘 3.75MB）。
-  it.live("oversized PDFs are not inlined; the file is left alone", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      // %PDF- magic + 填充到 4MB，超过 3.75MB 的磁盘线
-      const pdf = Buffer.concat([Buffer.from("%PDF-1.7"), Buffer.alloc(4 * 1024 * 1024, 0x20)])
-      const file = path.join(dir, "big.pdf")
-      yield* put(file, pdf)
+  it.live("oversized PDFs are not inlined; the file is left alone", function* () {
+    const dir = yield* tmpdirScoped()
+    // %PDF- magic + 填充到 4MB，超过 3.75MB 的磁盘线
+    const pdf = Buffer.concat([Buffer.from("%PDF-1.7"), Buffer.alloc(4 * 1024 * 1024, 0x20)])
+    const file = path.join(dir, "big.pdf")
+    yield* put(file, pdf)
 
-      const result = yield* exec(dir, { filePath: file })
-      expect(result.attachments).toHaveLength(0)
-      expect(result.output).toContain("PDF not attached")
-      expect(result.output).toContain("cannot be downscaled")
-      expect(result.metadata.truncated).toBe(true)
-      // 文件没被动过
-      expect(Buffer.byteLength(yield* load(file))).toBe(pdf.length)
-    }),
-  )
+    const result = yield* exec(dir, { filePath: file })
+    expect(result.attachments).toHaveLength(0)
+    expect(result.output).toContain("PDF not attached")
+    expect(result.output).toContain("cannot be downscaled")
+    expect(result.metadata.truncated).toBe(true)
+    // 文件没被动过
+    expect(Buffer.byteLength(yield* load(file))).toBe(pdf.length)
+  })
 
-  it.live("reads actual PDF pages, not the original document, and rejects ambiguous ranges", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      const filePath = path.join(dir, "pages.pdf")
-      const doc = yield* Effect.promise(() => PDFDocument.create())
-      for (let i = 1; i <= 12; i++) doc.addPage([i * 100, 700])
-      yield* put(filePath, yield* Effect.promise(() => doc.save()))
-      for (const pages of [undefined, "3-12", "11"]) {
-        const result = yield* exec(dir, { filePath, pages })
-        const url = result.attachments?.[0]?.url ?? ""
-        const selected = yield* Effect.promise(() => PDFDocument.load(Buffer.from(url.split(",")[1], "base64")))
-        const expected = pages === "11" ? [11] : Array.from({ length: 10 }, (_, i) => i + (pages ? 3 : 1))
-        expect(selected.getPages().map((p) => p.getWidth() / 100)).toEqual(expected)
-        expect(result.attachments?.[0]?.metadata?.pdfPages).toBe(expected.length)
-        expect(result.output).toContain("of 12")
-      }
-      for (const pages of ["1-11", "0", "2-1", "1-", "1,2", "13"]) {
-        expect((yield* fail(dir, { filePath, pages })).message).toContain("pages")
-      }
-      expect((yield* fail(dir, { filePath, pages: "2", offset: 1 })).message).toContain("offset")
-      // A large source can still produce a small, valid page attachment.
-      yield* put(filePath, Buffer.concat([yield* Effect.promise(() => doc.save()), Buffer.alloc(4 * 1024 * 1024, 32)]))
-      const selected = yield* exec(dir, { filePath, pages: "12" })
-      expect(selected.output).toContain("PDF pages 12-12 of 12")
-      expect(selected.attachments?.[0]?.url.length).toBeLessThan(5 * 1024 * 1024)
-    }),
-  )
+  it.live("reads actual PDF pages, not the original document, and rejects ambiguous ranges", function* () {
+    const dir = yield* tmpdirScoped()
+    const filePath = path.join(dir, "pages.pdf")
+    const doc = yield* Effect.promise(() => PDFDocument.create())
+    for (let i = 1; i <= 12; i++) doc.addPage([i * 100, 700])
+    yield* put(filePath, yield* Effect.promise(() => doc.save()))
+    for (const pages of [undefined, "3-12", "11"]) {
+      const result = yield* exec(dir, { filePath, pages })
+      const url = result.attachments?.[0]?.url ?? ""
+      const selected = yield* Effect.promise(() => PDFDocument.load(Buffer.from(url.split(",")[1], "base64")))
+      const expected = pages === "11" ? [11] : Array.from({ length: 10 }, (_, i) => i + (pages ? 3 : 1))
+      expect(selected.getPages().map((p) => p.getWidth() / 100)).toEqual(expected)
+      expect(result.attachments?.[0]?.metadata?.pdfPages).toBe(expected.length)
+      expect(result.output).toContain("of 12")
+    }
+    for (const pages of ["1-11", "0", "2-1", "1-", "1,2", "13"]) {
+      expect((yield* fail(dir, { filePath, pages })).message).toContain("pages")
+    }
+    expect((yield* fail(dir, { filePath, pages: "2", offset: 1 })).message).toContain("offset")
+    // A large source can still produce a small, valid page attachment.
+    yield* put(filePath, Buffer.concat([yield* Effect.promise(() => doc.save()), Buffer.alloc(4 * 1024 * 1024, 32)]))
+    const selected = yield* exec(dir, { filePath, pages: "12" })
+    expect(selected.output).toContain("PDF pages 12-12 of 12")
+    expect(selected.attachments?.[0]?.url.length).toBeLessThan(5 * 1024 * 1024)
+  })
 
-  it.live("PDFs under the budget are still inlined", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      const pdf = Buffer.concat([Buffer.from("%PDF-1.7"), Buffer.alloc(1024, 0x20)])
-      const file = path.join(dir, "small.pdf")
-      yield* put(file, pdf)
+  it.live("PDFs under the budget are still inlined", function* () {
+    const dir = yield* tmpdirScoped()
+    const pdf = Buffer.concat([Buffer.from("%PDF-1.7"), Buffer.alloc(1024, 0x20)])
+    const file = path.join(dir, "small.pdf")
+    yield* put(file, pdf)
 
-      const result = yield* exec(dir, { filePath: file })
-      expect(result.output).toBe("PDF read successfully")
-      expect(result.attachments?.[0].mime).toBe("application/pdf")
-      expect((yield* fail(dir, { filePath: file, pages: "1" })).message).toContain("Cannot extract")
-    }),
-  )
+    const result = yield* exec(dir, { filePath: file })
+    expect(result.output).toBe("PDF read successfully")
+    expect(result.attachments?.[0].mime).toBe("application/pdf")
+    expect((yield* fail(dir, { filePath: file, pages: "1" })).message).toContain("Cannot extract")
+  })
 
-  it.live("oversized images are not inlined either", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      // PNG magic + 填充到 33MB，超过 32MB 的内存闸门
-      const png = Buffer.concat([
-        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-        Buffer.alloc(33 * 1024 * 1024, 0x00),
-      ])
-      const file = path.join(dir, "huge.png")
-      yield* put(file, png)
+  it.live("oversized images are not inlined either", function* () {
+    const dir = yield* tmpdirScoped()
+    // PNG magic + 填充到 33MB，超过 32MB 的内存闸门
+    const png = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(33 * 1024 * 1024, 0x00),
+    ])
+    const file = path.join(dir, "huge.png")
+    yield* put(file, png)
 
-      const result = yield* exec(dir, { filePath: file })
-      expect(result.attachments).toHaveLength(0)
-      expect(result.output).toContain("Image not attached")
-      expect(result.output).toContain("33.0 MB")
-    }),
-  )
+    const result = yield* exec(dir, { filePath: file })
+    expect(result.attachments).toHaveLength(0)
+    expect(result.output).toContain("Image not attached")
+    expect(result.output).toContain("33.0 MB")
+  })
 
-  it.live(".fbs files (FlatBuffers schema) are read as text, not images", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      const fbs = `namespace MyGame;
+  it.live(".fbs files (FlatBuffers schema) are read as text, not images", function* () {
+    const dir = yield* tmpdirScoped()
+    const fbs = `namespace MyGame;
 
 table Monster {
   pos:Vec3;
@@ -699,103 +639,90 @@ table Monster {
 }
 
 root_type Monster;`
-      yield* put(path.join(dir, "schema.fbs"), fbs)
+    yield* put(path.join(dir, "schema.fbs"), fbs)
 
-      const result = yield* exec(dir, { filePath: path.join(dir, "schema.fbs") })
+    const result = yield* exec(dir, { filePath: path.join(dir, "schema.fbs") })
+    expect(result.attachments).toHaveLength(0)
+    expect(result.output).toContain("namespace MyGame")
+    expect(result.output).toContain("table Monster")
+  })
+
+  it.live("falls through unsupported image mime types to text", function* () {
+    const dir = yield* tmpdirScoped()
+    const cases = [
+      ["image.bmp", "BM text content"],
+      ["photo.tiff", "II text content"],
+      ["photo.avif", "avif text content"],
+    ] as const
+
+    for (const item of cases) {
+      yield* put(path.join(dir, item[0]), item[1])
+      const result = yield* exec(dir, { filePath: path.join(dir, item[0]) })
       expect(result.attachments).toHaveLength(0)
-      expect(result.output).toContain("namespace MyGame")
-      expect(result.output).toContain("table Monster")
-    }),
-  )
-
-  it.live("falls through unsupported image mime types to text", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      const cases = [
-        ["image.bmp", "BM text content"],
-        ["photo.tiff", "II text content"],
-        ["photo.avif", "avif text content"],
-      ] as const
-
-      for (const item of cases) {
-        yield* put(path.join(dir, item[0]), item[1])
-        const result = yield* exec(dir, { filePath: path.join(dir, item[0]) })
-        expect(result.attachments).toHaveLength(0)
-        expect(result.output).toContain(item[1])
-      }
-    }),
-  )
+      expect(result.output).toContain(item[1])
+    }
+  })
 })
 
 describe("tool.read loaded instructions", () => {
-  it.live("sends the nearby rules on a first media read, with the same evidence as text", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      const rules = path.join(dir, "art", "AGENTS.md")
-      const file = path.join(dir, "art", "reference.pdf")
-      yield* put(rules, "Match the reference scale.")
-      yield* put(file, Buffer.from("%PDF-1.7 sample"))
-      const result = yield* exec(dir, { filePath: file })
-      expect(result.attachments?.[0].mime).toBe("application/pdf")
+  it.live("sends the nearby rules on a first media read, with the same evidence as text", function* () {
+    const dir = yield* tmpdirScoped()
+    const rules = path.join(dir, "art", "AGENTS.md")
+    const file = path.join(dir, "art", "reference.pdf")
+    yield* put(rules, "Match the reference scale.")
+    yield* put(file, Buffer.from("%PDF-1.7 sample"))
+    const result = yield* exec(dir, { filePath: file })
+    expect(result.attachments?.[0].mime).toBe("application/pdf")
+    expect(result.metadata.loaded).toEqual([rules])
+    expect(result.output).toContain("Match the reference scale.")
+  })
+
+  it.live("a failed binary read cannot take instructions away from a later read", function* () {
+    const dir = yield* tmpdirScoped()
+    const rules = path.join(dir, "assets", "AGENTS.md")
+    yield* put(rules, "Keep authored names.")
+    const binary = path.join(dir, "assets", "bad.bin")
+    yield* put(binary, Buffer.from([0, 0, 0, 0, 0, 0, 0]))
+    const file = path.join(dir, "assets", "notes.txt")
+    yield* put(file, "asset notes")
+    yield* provideInstance(dir)(Effect.gen(function* () {
+      expect(Exit.isFailure(yield* run({ filePath: binary }).pipe(Effect.exit))).toBe(true)
+      const result = yield* run({ filePath: file })
+      expect(result.output).toContain("Keep authored names.")
       expect(result.metadata.loaded).toEqual([rules])
-      expect(result.output).toContain("Match the reference scale.")
-    }),
-  )
+    }))
+  })
 
-  it.live("a failed binary read cannot take instructions away from a later read", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      const rules = path.join(dir, "assets", "AGENTS.md")
-      yield* put(rules, "Keep authored names.")
-      const binary = path.join(dir, "assets", "bad.bin")
-      yield* put(binary, Buffer.from([0, 0, 0, 0, 0, 0, 0]))
-      const file = path.join(dir, "assets", "notes.txt")
-      yield* put(file, "asset notes")
-      yield* provideInstance(dir)(Effect.gen(function* () {
-        expect(Exit.isFailure(yield* run({ filePath: binary }).pipe(Effect.exit))).toBe(true)
-        const result = yield* run({ filePath: file })
-        expect(result.output).toContain("Keep authored names.")
-        expect(result.metadata.loaded).toEqual([rules])
-      }))
-    }),
-  )
+  it.live("loads AGENTS.md from parent directory and includes in metadata", function* () {
+    const dir = yield* tmpdirScoped()
+    yield* put(path.join(dir, "subdir", "AGENTS.md"), "# Test Instructions\nDo something special.")
+    yield* put(path.join(dir, "subdir", "nested", "test.txt"), "test content")
 
-  it.live("loads AGENTS.md from parent directory and includes in metadata", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      yield* put(path.join(dir, "subdir", "AGENTS.md"), "# Test Instructions\nDo something special.")
-      yield* put(path.join(dir, "subdir", "nested", "test.txt"), "test content")
-
-      const result = yield* exec(dir, { filePath: path.join(dir, "subdir", "nested", "test.txt") })
-      expect(result.output).toContain("test content")
-      expect(result.output).toContain("system-reminder")
-      expect(result.output).toContain("Test Instructions")
-      expect(result.metadata.loaded).toContain(path.join(dir, "subdir", "AGENTS.md"))
-    }),
-  )
+    const result = yield* exec(dir, { filePath: path.join(dir, "subdir", "nested", "test.txt") })
+    expect(result.output).toContain("test content")
+    expect(result.output).toContain("system-reminder")
+    expect(result.output).toContain("Test Instructions")
+    expect(result.metadata.loaded).toContain(path.join(dir, "subdir", "AGENTS.md"))
+  })
 })
 
 describe("tool.read binary detection", () => {
-  it.live("rejects text extension files with null bytes", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      const bytes = Buffer.from([0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x00, 0x77, 0x6f, 0x72, 0x6c, 0x64])
-      yield* put(path.join(dir, "null-byte.txt"), bytes)
+  it.live("rejects text extension files with null bytes", function* () {
+    const dir = yield* tmpdirScoped()
+    const bytes = Buffer.from([0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x00, 0x77, 0x6f, 0x72, 0x6c, 0x64])
+    yield* put(path.join(dir, "null-byte.txt"), bytes)
 
-      const err = yield* fail(dir, { filePath: path.join(dir, "null-byte.txt") })
-      expect(err.message).toContain("Cannot read binary file")
-    }),
-  )
+    const err = yield* fail(dir, { filePath: path.join(dir, "null-byte.txt") })
+    expect(err.message).toContain("Cannot read binary file")
+  })
 
-  it.live("rejects known binary extensions", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      yield* put(path.join(dir, "module.wasm"), "not really wasm")
+  it.live("rejects known binary extensions", function* () {
+    const dir = yield* tmpdirScoped()
+    yield* put(path.join(dir, "module.wasm"), "not really wasm")
 
-      const err = yield* fail(dir, { filePath: path.join(dir, "module.wasm") })
-      expect(err.message).toContain("Cannot read binary file")
-    }),
-  )
+    const err = yield* fail(dir, { filePath: path.join(dir, "module.wasm") })
+    expect(err.message).toContain("Cannot read binary file")
+  })
 })
 
 // 260730 Karina 读取侧编码检测。这两条锁的是 read 与 edit 的一致性：read 产
@@ -809,37 +736,33 @@ describe("tool.read 编码检测", () => {
     0xa3, 0xba, 0xcf, 0xee, 0xc4, 0xbf, 0xb1, 0xa8, 0xb1, 0xed, 0x0a,
   ])
 
-  it.instance("GBK 文本和全文指纹都使用 edit 侧同一解码", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "gbk.txt")
-      yield* put(filepath, GBK)
+  it.instance("GBK 文本和全文指纹都使用 edit 侧同一解码", function* () {
+    const test = yield* TestInstance
+    const filepath = path.join(test.directory, "gbk.txt")
+    yield* put(filepath, GBK)
 
-      const result = yield* run({ filePath: filepath })
+    const result = yield* run({ filePath: filepath })
 
-      // 261108 Red 期望文本从同一条检测链解出：SYSTEM_ENCODING 随 ICU locale 变
-      // （dev 机 zh→gb18030，CI en-US→windows-1252），read 产出必须与它一致，不能硬编码中文
-      for (const line of Bom.decode(GBK).text.split("\n").filter(Boolean)) {
-        expect(result.output).toContain(line)
-      }
-      expect(result.output).not.toContain("�")
-      expect(result.output).toContain(`#${Hash.fileTag(Bom.decode(GBK).text)}]`)
-    }),
-  )
+    // 261108 Red 期望文本从同一条检测链解出：SYSTEM_ENCODING 随 ICU locale 变
+    // （dev 机 zh→gb18030，CI en-US→windows-1252），read 产出必须与它一致，不能硬编码中文
+    for (const line of Bom.decode(GBK).text.split("\n").filter(Boolean)) {
+      expect(result.output).toContain(line)
+    }
+    expect(result.output).not.toContain("�")
+    expect(result.output).toContain(`#${Hash.fileTag(Bom.decode(GBK).text)}]`)
+  })
 
-  it.instance("UTF-8 文件的 tag 不受检测改动影响", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "utf8.txt")
-      const content = "中文测试内容\n第二行：项目报表\n"
-      yield* put(filepath, content)
+  it.instance("UTF-8 文件的 tag 不受检测改动影响", function* () {
+    const test = yield* TestInstance
+    const filepath = path.join(test.directory, "utf8.txt")
+    const content = "中文测试内容\n第二行：项目报表\n"
+    yield* put(filepath, content)
 
-      const result = yield* run({ filePath: filepath })
+    const result = yield* run({ filePath: filepath })
 
-      expect(result.output).toContain("中文测试内容")
-      expect(result.output).toContain(`#${Hash.fileTag(content)}]`)
-    }),
-  )
+    expect(result.output).toContain("中文测试内容")
+    expect(result.output).toContain(`#${Hash.fileTag(content)}]`)
+  })
 })
 
 // 260827 cc 折叠重读：重复 read 同一文件时把未变区段折起来。
@@ -960,169 +883,157 @@ function after(tool: string, result: Tool.ExecuteResult) {
   return { ...ctx, messages, receipt: part.state }
 }
 
-editing.instance("code_symbol carries current package rules before a patch, without granting a file read", () =>
-  Effect.gen(function* () {
-    const dir = (yield* TestInstance).directory
-    const file = path.join(dir, "pkg", "entry.ts")
-    const rules = path.join(dir, "pkg", "AGENTS.md")
-    yield* put(rules, "Return 402.")
-    yield* put(file, "export function bill() { return 401 }\n")
-    const symbol = yield* (yield* CodeSymbolTool).init()
-    const patch = yield* (yield* ApplyPatchTool).init()
-    const args = { input: "*** Begin Patch\n*** Update File: pkg/entry.ts\n@@\n-export function bill() { return 401 }\n+export function bill() { return 402 }\n*** End Patch" }
-    const lookup = yield* symbol.execute({ name: "bill", file }, ctx)
-    expect(lookup.output).toContain("Return 402.")
-    expect(Exit.isFailure(yield* Effect.exit(FileTime.assert(ctx.sessionID, file)))).toBe(true)
-    const prior = after("code_symbol", lookup)
-    // A concurrent lookup or a compacted or truncated result cannot unlock a write.
-    const service = yield* Instruction.Service
-    expect(yield* service.beforeWrite(ctx, [file])).toBeDefined()
-    prior.receipt.time.compacted = 1
-    expect(yield* service.beforeWrite(prior, [file])).toBeDefined()
-    delete prior.receipt.time.compacted
-    prior.receipt.output = lookup.output.slice(0, -20)
-    expect(yield* service.beforeWrite(prior, [file])).toBeDefined()
-    prior.receipt.output = lookup.output
-    expect((yield* patch.execute(args, prior)).output).toContain("Success")
-    yield* put(rules, "Return 403.")
-    expect((yield* service.beforeWrite(prior, [file]))?.output).toContain("Return 403.")
-    const read = yield* run({ filePath: rules })
-    expect(yield* service.beforeWrite(after("read", read), [file])).toBeUndefined()
-  }),
-)
+editing.instance("code_symbol carries current package rules before a patch, without granting a file read", function* () {
+  const dir = (yield* TestInstance).directory
+  const file = path.join(dir, "pkg", "entry.ts")
+  const rules = path.join(dir, "pkg", "AGENTS.md")
+  yield* put(rules, "Return 402.")
+  yield* put(file, "export function bill() { return 401 }\n")
+  const symbol = yield* (yield* CodeSymbolTool).init()
+  const patch = yield* (yield* ApplyPatchTool).init()
+  const args = { input: "*** Begin Patch\n*** Update File: pkg/entry.ts\n@@\n-export function bill() { return 401 }\n+export function bill() { return 402 }\n*** End Patch" }
+  const lookup = yield* symbol.execute({ name: "bill", file }, ctx)
+  expect(lookup.output).toContain("Return 402.")
+  expect(Exit.isFailure(yield* Effect.exit(FileTime.assert(ctx.sessionID, file)))).toBe(true)
+  const prior = after("code_symbol", lookup)
+  // A concurrent lookup or a compacted or truncated result cannot unlock a write.
+  const service = yield* Instruction.Service
+  expect(yield* service.beforeWrite(ctx, [file])).toBeDefined()
+  prior.receipt.time.compacted = 1
+  expect(yield* service.beforeWrite(prior, [file])).toBeDefined()
+  delete prior.receipt.time.compacted
+  prior.receipt.output = lookup.output.slice(0, -20)
+  expect(yield* service.beforeWrite(prior, [file])).toBeDefined()
+  prior.receipt.output = lookup.output
+  expect((yield* patch.execute(args, prior)).output).toContain("Success")
+  yield* put(rules, "Return 403.")
+  expect((yield* service.beforeWrite(prior, [file]))?.output).toContain("Return 403.")
+  const read = yield* run({ filePath: rules })
+  expect(yield* service.beforeWrite(after("read", read), [file])).toBeUndefined()
+})
 
-editing.instance("one preflight covers both ends of a move and defers the entire patch", () =>
-  Effect.gen(function* () {
-    const dir = (yield* TestInstance).directory
-    const source = path.join(dir, "a", "entry.txt")
-    const dest = path.join(dir, "b", "sub", "new.txt")
-    const extra = path.join(dir, "b", "other.txt")
-    yield* put(path.join(dir, "a", "AGENTS.md"), "Old scope")
-    yield* put(path.join(dir, "b", "AGENTS.md"), "New scope")
-    yield* put(source, "old\n")
-    const patch = yield* (yield* ApplyPatchTool).init()
-    const args = { input: "*** Begin Patch\n*** Add File: b/other.txt\n+extra\n*** Update File: a/entry.txt\n*** Move to: b/sub/new.txt\n@@\n-old\n+new\n*** End Patch" }
-    const ask = asks()
-    const first = yield* patch.execute(args, ask.next)
-    expect(first.metadata.blocked).toBe(true)
-    expect(first.output).toContain("Old scope")
-    expect(first.output.match(/New scope/g)).toHaveLength(1)
-    expect(ask.items.some((item) => item.permission === "edit")).toBe(false)
-    expect(yield* Effect.promise(() => Bun.file(source).text())).toBe("old\n")
-    expect(yield* Effect.promise(() => Bun.file(extra).exists())).toBe(false)
-    expect((yield* patch.execute(args, after("apply_patch", first))).output).toContain("Success")
-    expect(yield* Effect.promise(() => Bun.file(dest).text())).toBe("new\n")
-    expect(yield* Effect.promise(() => Bun.file(extra).text())).toBe("extra\n")
-  }),
-)
+editing.instance("one preflight covers both ends of a move and defers the entire patch", function* () {
+  const dir = (yield* TestInstance).directory
+  const source = path.join(dir, "a", "entry.txt")
+  const dest = path.join(dir, "b", "sub", "new.txt")
+  const extra = path.join(dir, "b", "other.txt")
+  yield* put(path.join(dir, "a", "AGENTS.md"), "Old scope")
+  yield* put(path.join(dir, "b", "AGENTS.md"), "New scope")
+  yield* put(source, "old\n")
+  const patch = yield* (yield* ApplyPatchTool).init()
+  const args = { input: "*** Begin Patch\n*** Add File: b/other.txt\n+extra\n*** Update File: a/entry.txt\n*** Move to: b/sub/new.txt\n@@\n-old\n+new\n*** End Patch" }
+  const ask = asks()
+  const first = yield* patch.execute(args, ask.next)
+  expect(first.metadata.blocked).toBe(true)
+  expect(first.output).toContain("Old scope")
+  expect(first.output.match(/New scope/g)).toHaveLength(1)
+  expect(ask.items.some((item) => item.permission === "edit")).toBe(false)
+  expect(yield* Effect.promise(() => Bun.file(source).text())).toBe("old\n")
+  expect(yield* Effect.promise(() => Bun.file(extra).exists())).toBe(false)
+  expect((yield* patch.execute(args, after("apply_patch", first))).output).toContain("Success")
+  expect(yield* Effect.promise(() => Bun.file(dest).text())).toBe("new\n")
+  expect(yield* Effect.promise(() => Bun.file(extra).text())).toBe("extra\n")
+})
 
-editing.instance("write and edit wait for a visible rule, then accept the same read receipt", () =>
-  Effect.gen(function* () {
-    const dir = (yield* TestInstance).directory
-    const filePath = path.join(dir, "src", "new.txt")
-    yield* put(path.join(dir, "src", "AGENTS.md"), "Use short names.")
-    const write = yield* (yield* WriteTool).init()
-    const edit = yield* (yield* EditTool).init()
-    const args = { filePath, content: "first" }
-    const change = { filePath, oldString: "first", newString: "second" }
-    const first = yield* write.execute(args, ctx)
-    expect(first.metadata.blocked).toBe(true)
-    expect(yield* Effect.promise(() => Bun.file(filePath).exists())).toBe(false)
-    yield* write.execute(args, after("write", first))
-    const read = yield* run({ filePath })
-    expect((yield* edit.execute(change, ctx)).metadata.blocked).toBe(true)
-    yield* edit.execute(change, after("read", read))
-    expect(yield* Effect.promise(() => Bun.file(filePath).text())).toBe("second")
-  }),
-)
+editing.instance("write and edit wait for a visible rule, then accept the same read receipt", function* () {
+  const dir = (yield* TestInstance).directory
+  const filePath = path.join(dir, "src", "new.txt")
+  yield* put(path.join(dir, "src", "AGENTS.md"), "Use short names.")
+  const write = yield* (yield* WriteTool).init()
+  const edit = yield* (yield* EditTool).init()
+  const args = { filePath, content: "first" }
+  const change = { filePath, oldString: "first", newString: "second" }
+  const first = yield* write.execute(args, ctx)
+  expect(first.metadata.blocked).toBe(true)
+  expect(yield* Effect.promise(() => Bun.file(filePath).exists())).toBe(false)
+  yield* write.execute(args, after("write", first))
+  const read = yield* run({ filePath })
+  expect((yield* edit.execute(change, ctx)).metadata.blocked).toBe(true)
+  yield* edit.execute(change, after("read", read))
+  expect(yield* Effect.promise(() => Bun.file(filePath).text())).toBe("second")
+})
 
-editing.instance("a write waits for all visible pages of an oversized directory rule", () =>
-  Effect.gen(function* () {
-    const dir = path.join((yield* TestInstance).directory, "pkg")
-    const filePath = path.join(dir, "new.txt")
-    const rules = path.join(dir, "AGENTS.md")
-    const body = "Keep the license.\n" + "a".repeat(33_000) + "\n" + "b".repeat(20_000)
-    yield* put(rules, body)
-    const write = yield* (yield* WriteTool).init()
-    const args = { filePath, content: "ok" }
-    const first = yield* write.execute(args, ctx)
-    expect(first.metadata.loaded).toEqual([])
-    expect(first.output).toContain("max_resolved_bytes")
-    expect(first.output).toContain(JSON.stringify(rules))
-    const head = yield* run({ filePath: rules, expand: true })
-    const pending = yield* write.execute(args, after("read", head))
-    expect(pending.output).toContain("offset=3")
-    expect(yield* Effect.promise(() => Bun.file(filePath).exists())).toBe(false)
-    const tail = yield* run({ filePath: rules, offset: 3, expand: true })
-    const prior = { ...ctx, messages: history(head, tail) }
-    yield* write.execute(args, prior)
-    expect(yield* Effect.promise(() => Bun.file(filePath).text())).toBe("ok")
-    yield* put(rules, body.replace("Keep", "Change"))
-    expect((yield* write.execute(args, prior)).output).toContain("offset=1")
-  }),
-)
+editing.instance("a write waits for all visible pages of an oversized directory rule", function* () {
+  const dir = path.join((yield* TestInstance).directory, "pkg")
+  const filePath = path.join(dir, "new.txt")
+  const rules = path.join(dir, "AGENTS.md")
+  const body = "Keep the license.\n" + "a".repeat(33_000) + "\n" + "b".repeat(20_000)
+  yield* put(rules, body)
+  const write = yield* (yield* WriteTool).init()
+  const args = { filePath, content: "ok" }
+  const first = yield* write.execute(args, ctx)
+  expect(first.metadata.loaded).toEqual([])
+  expect(first.output).toContain("max_resolved_bytes")
+  expect(first.output).toContain(JSON.stringify(rules))
+  const head = yield* run({ filePath: rules, expand: true })
+  const pending = yield* write.execute(args, after("read", head))
+  expect(pending.output).toContain("offset=3")
+  expect(yield* Effect.promise(() => Bun.file(filePath).exists())).toBe(false)
+  const tail = yield* run({ filePath: rules, offset: 3, expand: true })
+  const prior = { ...ctx, messages: history(head, tail) }
+  yield* write.execute(args, prior)
+  expect(yield* Effect.promise(() => Bun.file(filePath).text())).toBe("ok")
+  yield* put(rules, body.replace("Keep", "Change"))
+  expect((yield* write.execute(args, prior)).output).toContain("offset=1")
+})
 
 const rows = Array.from({ length: 100 }, (_, i) => `第 ${i + 1} 行 contains unique data for the test case`)
 
-it.instance("folds overlapping visible pages by absolute line and still allows an exact reread", () =>
-  Effect.gen(function* () {
-    const filePath = path.join((yield* TestInstance).directory, "pages.txt")
-    yield* put(filePath, rows.join("\n"))
-    const a = yield* run({ filePath, offset: 11, limit: 20 })
-    const b = yield* run({ filePath, offset: 31, limit: 20 })
-    const ask = asks()
-    const next = { ...ask.next, messages: history(a, b) }
-    const params = { filePath, offset: 21, limit: 40 }
-    const slice = yield* run(params, next)
-    expect(slice.output).toContain("lines 21-47 unchanged")
-    expect(slice.output).toContain("48: 第 48 行")
-    expect(slice.output).toContain("60: 第 60 行")
-    expect(slice.output).toContain("Use offset=61")
-    expect(slice.output).toContain("expand=true")
-    expect(slice.metadata.readPath).toBe(a.metadata.readPath)
-    expect(ask.items.some((req) => req.permission === "read")).toBe(true)
-    const expanded = yield* run({ ...params, expand: true }, next)
-    expect(expanded.output).toContain("21: 第 21 行")
-    expect(expanded.output).not.toContain("unchanged")
-    const program = yield* run(params, { ...next, extra: { programmaticRead: true } })
-    expect(program.output).toBe(expanded.output)
-    expect(Buffer.byteLength(slice.output)).toBeLessThan(Buffer.byteLength(expanded.output) * 0.7)
-    const end = yield* run({ filePath, offset: 61 })
-    const again = yield* run({ filePath, offset: 61 }, { ...ctx, messages: history(end) })
-    expect(again.output).toContain("lines 61-100 unchanged")
-    expect(again.output).toContain("End of file - total 100 lines")
-  }),
-)
+it.instance("folds overlapping visible pages by absolute line and still allows an exact reread", function* () {
+  const filePath = path.join((yield* TestInstance).directory, "pages.txt")
+  yield* put(filePath, rows.join("\n"))
+  const a = yield* run({ filePath, offset: 11, limit: 20 })
+  const b = yield* run({ filePath, offset: 31, limit: 20 })
+  const ask = asks()
+  const next = { ...ask.next, messages: history(a, b) }
+  const params = { filePath, offset: 21, limit: 40 }
+  const slice = yield* run(params, next)
+  expect(slice.output).toContain("lines 21-47 unchanged")
+  expect(slice.output).toContain("48: 第 48 行")
+  expect(slice.output).toContain("60: 第 60 行")
+  expect(slice.output).toContain("Use offset=61")
+  expect(slice.output).toContain("expand=true")
+  expect(slice.metadata.readPath).toBe(a.metadata.readPath)
+  expect(ask.items.some((req) => req.permission === "read")).toBe(true)
+  const expanded = yield* run({ ...params, expand: true }, next)
+  expect(expanded.output).toContain("21: 第 21 行")
+  expect(expanded.output).not.toContain("unchanged")
+  const program = yield* run(params, { ...next, extra: { programmaticRead: true } })
+  expect(program.output).toBe(expanded.output)
+  expect(Buffer.byteLength(slice.output)).toBeLessThan(Buffer.byteLength(expanded.output) * 0.7)
+  const end = yield* run({ filePath, offset: 61 })
+  const again = yield* run({ filePath, offset: 61 }, { ...ctx, messages: history(end) })
+  expect(again.output).toContain("lines 61-100 unchanged")
+  expect(again.output).toContain("End of file - total 100 lines")
+})
 
-it.instance("does not fold a revised page, another session, or invisible and partial evidence", () =>
-  Effect.gen(function* () {
-    const filePath = path.join((yield* TestInstance).directory, "snapshot.txt")
-    yield* put(filePath, rows.join("\n"))
-    const params = { filePath, offset: 24, limit: 40 }
-    const first = yield* run(params)
-    const messages = history(first)
-    const other = yield* run(params, { ...ctx, sessionID: SessionID.make("ses_different"), messages })
-    expect(other.output).toContain("24: 第 24 行")
-    const part = messages[0].parts[0]
-    if (part.type !== "tool" || part.state.status !== "completed") throw new Error("expected a completed read")
-    part.state.time.compacted = 10
-    expect((yield* run(params, { ...ctx, messages })).output).toContain("24: 第 24 行")
-    const clipped = history({ ...first, output: first.output.replace("40: 第", "41: 第") })
-    expect((yield* run(params, { ...ctx, messages: clipped })).output).toContain("24: 第 24 行")
-    const edited = [...rows]
-    edited[30] = "changed"
-    yield* put(filePath, edited.join("\n"))
-    const next = yield* run(params, { ...ctx, messages: history(first) })
-    expect(next.output).toContain("31: changed")
-    expect(next.output).toContain("24: 第 24 行")
-    expect(next.output).toContain(`#${Hash.fileTag(edited.join("\n"))}]`)
-    const full = yield* run({ filePath })
-    yield* put(filePath, rows.join("\n"))
-    const restored = yield* run({ filePath }, { ...ctx, messages: history(full) })
-    expect(restored.output).toContain("lines 1-27 unchanged")
-    expect(restored.output).toContain("31: 第 31 行")
-  }),
-)
+it.instance("does not fold a revised page, another session, or invisible and partial evidence", function* () {
+  const filePath = path.join((yield* TestInstance).directory, "snapshot.txt")
+  yield* put(filePath, rows.join("\n"))
+  const params = { filePath, offset: 24, limit: 40 }
+  const first = yield* run(params)
+  const messages = history(first)
+  const other = yield* run(params, { ...ctx, sessionID: SessionID.make("ses_different"), messages })
+  expect(other.output).toContain("24: 第 24 行")
+  const part = messages[0].parts[0]
+  if (part.type !== "tool" || part.state.status !== "completed") throw new Error("expected a completed read")
+  part.state.time.compacted = 10
+  expect((yield* run(params, { ...ctx, messages })).output).toContain("24: 第 24 行")
+  const clipped = history({ ...first, output: first.output.replace("40: 第", "41: 第") })
+  expect((yield* run(params, { ...ctx, messages: clipped })).output).toContain("24: 第 24 行")
+  const edited = [...rows]
+  edited[30] = "changed"
+  yield* put(filePath, edited.join("\n"))
+  const next = yield* run(params, { ...ctx, messages: history(first) })
+  expect(next.output).toContain("31: changed")
+  expect(next.output).toContain("24: 第 24 行")
+  expect(next.output).toContain(`#${Hash.fileTag(edited.join("\n"))}]`)
+  const full = yield* run({ filePath })
+  yield* put(filePath, rows.join("\n"))
+  const restored = yield* run({ filePath }, { ...ctx, messages: history(full) })
+  expect(restored.output).toContain("lines 1-27 unchanged")
+  expect(restored.output).toContain("31: 第 31 行")
+})
 
 test("mobile source excerpts reject past EOF and paginate on intact lines without splitting Unicode", async () => {
   await using dir = await tmpdir()
@@ -1147,43 +1058,38 @@ test("mobile source excerpts reject past EOF and paginate on intact lines withou
   expect(tail.truncated).toBe(false)
 })
 
-it.instance(
-  "built-in read supplies trusted evidence and executes only the approved excerpt",
-  () =>
-    Effect.gen(function* () {
-      const { directory } = yield* InstanceState.context
-      const file = path.join(directory, "bounded-read.ts")
-      yield* Effect.promise(() => writeFile(file, "export const first = 1\nexport const second = 2\n"))
-      const result = yield* run(
-        { filePath: file, offset: 2, limit: 1 },
-        {
-          ...ctx,
-          ask: (request) =>
-            Effect.gen(function* () {
-              expect(request.permission).toBe("read")
-              const proof = mobileRead(request)
-              expect(proof?.file).toBe(file)
-              expect(proof?.offset).toBe(2)
-              proof!.approved = yield* Effect.promise(() =>
-                prepareMobileRead(proof!.directory, proof!.file, proof!.offset, proof!.limit),
-              )
-            }),
-        },
-      )
-      expect(result.output).toContain("2: export const second = 2")
-      expect(result.output).toContain("regular read on the desktop")
-      expect(result.metadata.truncated).toBe(false)
-      expect(result.metadata.readPath).toBeUndefined()
-      expect(result.output).not.toContain("first")
-      expect(result.attachments ?? []).toHaveLength(0)
-      const proof = yield* Effect.promise(() => prepareMobileRead(directory, file, 1, 1))
-      expect(proof).toBeDefined()
-      yield* Effect.promise(() => writeFile(file, "export const edited = 3\n"))
-      const blocked = yield* Effect.tryPromise(() => readMobileSnippet(proof!)).pipe(Effect.exit)
-      expect(Exit.isFailure(blocked)).toBe(true)
-    }),
-  { git: true },
-)
+it.instance("built-in read supplies trusted evidence and executes only the approved excerpt", function* () {
+  const { directory } = yield* InstanceState.context
+  const file = path.join(directory, "bounded-read.ts")
+  yield* Effect.promise(() => writeFile(file, "export const first = 1\nexport const second = 2\n"))
+  const result = yield* run(
+    { filePath: file, offset: 2, limit: 1 },
+    {
+      ...ctx,
+      ask: (request) =>
+        Effect.gen(function* () {
+          expect(request.permission).toBe("read")
+          const proof = mobileRead(request)
+          expect(proof?.file).toBe(file)
+          expect(proof?.offset).toBe(2)
+          proof!.approved = yield* Effect.promise(() =>
+            prepareMobileRead(proof!.directory, proof!.file, proof!.offset, proof!.limit),
+          )
+        }),
+    },
+  )
+  expect(result.output).toContain("2: export const second = 2")
+  expect(result.output).toContain("regular read on the desktop")
+  expect(result.metadata.truncated).toBe(false)
+  expect(result.metadata.readPath).toBeUndefined()
+  expect(result.output).not.toContain("first")
+  expect(result.attachments ?? []).toHaveLength(0)
+  const proof = yield* Effect.promise(() => prepareMobileRead(directory, file, 1, 1))
+  expect(proof).toBeDefined()
+  yield* Effect.promise(() => writeFile(file, "export const edited = 3\n"))
+  const blocked = yield* Effect.tryPromise(() => readMobileSnippet(proof!)).pipe(Effect.exit)
+  expect(Exit.isFailure(blocked)).toBe(true)
+}, { git: true })
 
 testEffect(Layer.mergeAll(readLayer(), Ripgrep.defaultLayer)).instance(
   "read folds visible RCI source only after a fresh authorized read, keeping edit tags and changed text",

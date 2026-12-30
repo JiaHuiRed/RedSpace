@@ -92,369 +92,323 @@ const withRipgrepConfig = <A, E, R>(value: string, effect: Effect.Effect<A, E, R
   )
 
 describe("file.ripgrep", () => {
-  it.effect("signals are not empty successful scans, even when rg emitted no matches", () =>
-    Effect.gen(function* () {
-      const { stats, layer } = trackedFiles(Stream.empty, "SIGTERM")
-      const cwd = process.cwd()
-      const files = yield* collectFiles({ cwd }).pipe(Effect.provide(layer), Effect.flip)
-      const search = yield* Ripgrep.use.search({ cwd, pattern: "test" }).pipe(Effect.provide(layer), Effect.flip)
-      for (const err of [files, search]) {
-        expect(err).toMatchObject({ name: "RipgrepError", signal: "SIGTERM" })
-        expect(err.message).toContain("SIGTERM: interrupted")
-      }
-      expect(stats.closed).toBe(2)
-    }),
-  )
+  it.effect("signals are not empty successful scans, even when rg emitted no matches", function* () {
+    const { stats, layer } = trackedFiles(Stream.empty, "SIGTERM")
+    const cwd = process.cwd()
+    const files = yield* collectFiles({ cwd }).pipe(Effect.provide(layer), Effect.flip)
+    const search = yield* Ripgrep.use.search({ cwd, pattern: "test" }).pipe(Effect.provide(layer), Effect.flip)
+    for (const err of [files, search]) {
+      expect(err).toMatchObject({ name: "RipgrepError", signal: "SIGTERM" })
+      expect(err.message).toContain("SIGTERM: interrupted")
+    }
+    expect(stats.closed).toBe(2)
+  })
 
-  it.live("defaults to include hidden", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdir((dir) =>
-        Effect.gen(function* () {
-          yield* write(path.join(dir, "visible.txt"), "hello")
-          yield* mkdir(path.join(dir, ".redcode"))
-          yield* write(path.join(dir, ".redcode", "thing.json"), "{}")
-        }),
-      )
+  it.live("defaults to include hidden", function* () {
+    const dir = yield* tmpdir((dir) =>
+      Effect.gen(function* () {
+        yield* write(path.join(dir, "visible.txt"), "hello")
+        yield* mkdir(path.join(dir, ".redcode"))
+        yield* write(path.join(dir, ".redcode", "thing.json"), "{}")
+      }),
+    )
 
-      const files = yield* collectFiles({ cwd: dir })
-      expect(files.includes("visible.txt")).toBe(true)
-      expect(files.includes(path.join(".redcode", "thing.json"))).toBe(true)
-    }),
-  )
+    const files = yield* collectFiles({ cwd: dir })
+    expect(files.includes("visible.txt")).toBe(true)
+    expect(files.includes(path.join(".redcode", "thing.json"))).toBe(true)
+  })
 
-  it.live("hidden false excludes hidden", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdir((dir) =>
-        Effect.gen(function* () {
-          yield* write(path.join(dir, "visible.txt"), "hello")
-          yield* mkdir(path.join(dir, ".redcode"))
-          yield* write(path.join(dir, ".redcode", "thing.json"), "{}")
-        }),
-      )
+  it.live("hidden false excludes hidden", function* () {
+    const dir = yield* tmpdir((dir) =>
+      Effect.gen(function* () {
+        yield* write(path.join(dir, "visible.txt"), "hello")
+        yield* mkdir(path.join(dir, ".redcode"))
+        yield* write(path.join(dir, ".redcode", "thing.json"), "{}")
+      }),
+    )
 
-      const files = yield* collectFiles({ cwd: dir, hidden: false })
-      expect(files.includes("visible.txt")).toBe(true)
-      expect(files.includes(path.join(".redcode", "thing.json"))).toBe(false)
-    }),
-  )
+    const files = yield* collectFiles({ cwd: dir, hidden: false })
+    expect(files.includes("visible.txt")).toBe(true)
+    expect(files.includes(path.join(".redcode", "thing.json"))).toBe(false)
+  })
 
-  it.live("search returns empty when nothing matches", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdir((dir) => write(path.join(dir, "match.ts"), "const value = 'other'\n"))
+  it.live("search returns empty when nothing matches", function* () {
+    const dir = yield* tmpdir((dir) => write(path.join(dir, "match.ts"), "const value = 'other'\n"))
 
-      const result = yield* Ripgrep.use.search({ cwd: dir, pattern: "needle" })
-      expect(result.partial).toBe(false)
-      expect(result.items).toEqual([])
-    }),
-  )
+    const result = yield* Ripgrep.use.search({ cwd: dir, pattern: "needle" })
+    expect(result.partial).toBe(false)
+    expect(result.items).toEqual([])
+  })
 
-  it.effect("a slow scan keeps completed hits, marks partial coverage and closes the child scope", () =>
-    Effect.gen(function* () {
-      const paused = yield* Deferred.make<void>()
-      const hit: Ripgrep.Match = {
-        type: "match",
-        data: {
-          path: { text: "./a.ts" },
-          lines: { text: "draw()\n" },
-          line_number: 1,
-          absolute_offset: 0,
-          submatches: [],
-        },
-      }
-      const { stats, layer } = trackedFiles(
-        Stream.make(Buffer.from(JSON.stringify(hit) + "\n")).pipe(
-          Stream.concat(Stream.fromEffectDrain(Deferred.succeed(paused, undefined))),
-          Stream.concat(Stream.never),
-        ),
-      )
-      const pending = yield* Ripgrep.use.search({
-        cwd: process.cwd(),
-        pattern: "draw",
-        budget: { recordBytes: 1024, totalBytes: 4096, maxDurationMs: 10_000 },
-      }).pipe(Effect.provide(layer), Effect.forkChild)
-      yield* Deferred.await(paused)
-      yield* TestClock.adjust("10 seconds")
-      const result = yield* Fiber.join(pending)
-      expect(result).toMatchObject({ partial: true, timedOut: true, capped: false })
-      expect(result.items.map((item) => item.path.text)).toEqual(["a.ts"])
-      expect(stats.closed).toBe(1)
-    }),
-  )
+  it.effect("a slow scan keeps completed hits, marks partial coverage and closes the child scope", function* () {
+    const paused = yield* Deferred.make<void>()
+    const hit: Ripgrep.Match = {
+      type: "match",
+      data: {
+        path: { text: "./a.ts" },
+        lines: { text: "draw()\n" },
+        line_number: 1,
+        absolute_offset: 0,
+        submatches: [],
+      },
+    }
+    const { stats, layer } = trackedFiles(
+      Stream.make(Buffer.from(JSON.stringify(hit) + "\n")).pipe(
+        Stream.concat(Stream.fromEffectDrain(Deferred.succeed(paused, undefined))),
+        Stream.concat(Stream.never),
+      ),
+    )
+    const pending = yield* Ripgrep.use.search({
+      cwd: process.cwd(),
+      pattern: "draw",
+      budget: { recordBytes: 1024, totalBytes: 4096, maxDurationMs: 10_000 },
+    }).pipe(Effect.provide(layer), Effect.forkChild)
+    yield* Deferred.await(paused)
+    yield* TestClock.adjust("10 seconds")
+    const result = yield* Fiber.join(pending)
+    expect(result).toMatchObject({ partial: true, timedOut: true, capped: false })
+    expect(result.items.map((item) => item.path.text)).toEqual(["a.ts"])
+    expect(stats.closed).toBe(1)
+  })
 
-  it.live("keeps partial matches when a second target is missing, including budgeted searches", () =>
-    Effect.gen(function* () {
-      const cwd = yield* tmpdir((dir) => write(path.join(dir, "match.txt"), "needle\n"))
-      const input = { cwd, pattern: "needle", file: ["match.txt", "missing.txt"] }
-      const result = yield* Ripgrep.use.search(input)
-      expect(result.partial).toBe(true)
-      expect(result.items.map((item) => item.path.text)).toEqual(["match.txt"])
+  it.live("keeps partial matches when a second target is missing, including budgeted searches", function* () {
+    const cwd = yield* tmpdir((dir) => write(path.join(dir, "match.txt"), "needle\n"))
+    const input = { cwd, pattern: "needle", file: ["match.txt", "missing.txt"] }
+    const result = yield* Ripgrep.use.search(input)
+    expect(result.partial).toBe(true)
+    expect(result.items.map((item) => item.path.text)).toEqual(["match.txt"])
 
-      const limited = yield* Ripgrep.use.search({ ...input, budget: { recordBytes: 1024, totalBytes: 1 } })
-      expect(limited.partial).toBe(true)
-      expect(limited.byteLimit).toBe(true)
-      expect(limited.items).toEqual([])
-    }),
-  )
+    const limited = yield* Ripgrep.use.search({ ...input, budget: { recordBytes: 1024, totalBytes: 1 } })
+    expect(limited.partial).toBe(true)
+    expect(limited.byteLimit).toBe(true)
+    expect(limited.items).toEqual([])
+  })
 
-  it.live("bounds diagnostics for a long invalid pattern", () =>
-    Effect.gen(function* () {
-      const cwd = yield* tmpdir()
-      const failure = yield* Ripgrep.use.search({ cwd, pattern: "(" + "x".repeat(8192) }).pipe(Effect.flip)
-      expect(failure.name).toBe("RipgrepError")
-      expect(Buffer.byteLength(failure.message)).toBeLessThanOrEqual(4096)
-    }),
-  )
+  it.live("bounds diagnostics for a long invalid pattern", function* () {
+    const cwd = yield* tmpdir()
+    const failure = yield* Ripgrep.use.search({ cwd, pattern: "(" + "x".repeat(8192) }).pipe(Effect.flip)
+    expect(failure.name).toBe("RipgrepError")
+    expect(Buffer.byteLength(failure.message)).toBeLessThanOrEqual(4096)
+  })
 
-  it.live("search returns match metadata with normalized path", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdir((dir) =>
-        Effect.gen(function* () {
-          yield* mkdir(path.join(dir, "src"))
-          yield* write(path.join(dir, "src", "match.ts"), "const needle = 1\n")
-        }),
-      )
+  it.live("search returns match metadata with normalized path", function* () {
+    const dir = yield* tmpdir((dir) =>
+      Effect.gen(function* () {
+        yield* mkdir(path.join(dir, "src"))
+        yield* write(path.join(dir, "src", "match.ts"), "const needle = 1\n")
+      }),
+    )
 
-      const result = yield* Ripgrep.use.search({ cwd: dir, pattern: "needle" })
-      expect(result.partial).toBe(false)
-      expect(result.items).toHaveLength(1)
-      expect(result.items[0]?.path.text).toBe(path.join("src", "match.ts"))
-      expect(result.items[0]?.line_number).toBe(1)
-      expect(result.items[0]?.lines.text).toContain("needle")
-    }),
-  )
+    const result = yield* Ripgrep.use.search({ cwd: dir, pattern: "needle" })
+    expect(result.partial).toBe(false)
+    expect(result.items).toHaveLength(1)
+    expect(result.items[0]?.path.text).toBe(path.join("src", "match.ts"))
+    expect(result.items[0]?.line_number).toBe(1)
+    expect(result.items[0]?.lines.text).toContain("needle")
+  })
 
-  it.live("keeps bounded context out of the match count and normalizes its path", () =>
-    Effect.gen(function* () {
-      const cwd = yield* tmpdir((dir) => write(path.join(dir, "near.ts"), "one\r\nhit\r\nthree\r\nhit\r\nfive"))
-      const result = yield* Ripgrep.use.search({
-        cwd, pattern: "hit", context: 1, maxMatches: 2, budget: { recordBytes: 1024, totalBytes: 8192 },
-      })
-      expect(result.items.map((item) => item.line_number)).toEqual([2, 4])
-      expect(result.capped).toBe(false)
-      expect(result.context?.get("near.ts")?.get(3)?.trimEnd()).toBe("three")
-      expect(result.context?.get("near.ts")?.get(5)).toBe("five")
-      const plain = yield* Ripgrep.use.search({ cwd, pattern: "hit" })
-      expect(plain.context).toBeUndefined()
-    }),
-  )
+  it.live("keeps bounded context out of the match count and normalizes its path", function* () {
+    const cwd = yield* tmpdir((dir) => write(path.join(dir, "near.ts"), "one\r\nhit\r\nthree\r\nhit\r\nfive"))
+    const result = yield* Ripgrep.use.search({
+      cwd, pattern: "hit", context: 1, maxMatches: 2, budget: { recordBytes: 1024, totalBytes: 8192 },
+    })
+    expect(result.items.map((item) => item.line_number)).toEqual([2, 4])
+    expect(result.capped).toBe(false)
+    expect(result.context?.get("near.ts")?.get(3)?.trimEnd()).toBe("three")
+    expect(result.context?.get("near.ts")?.get(5)).toBe("five")
+    const plain = yield* Ripgrep.use.search({ cwd, pattern: "hit" })
+    expect(plain.context).toBeUndefined()
+  })
 
   // 260728 Karina maxMatches 封顶：此前 search 无条件把全部命中收进内存，调用方转头截断到 100 条。
   // 注意实现上不能用 Stream.take 提前终止 —— 那样 rg 会阻塞在写满的管道上不退出，exitCode 永不返回，
   // 所以这里也顺带确认 capped 的情况下整个调用仍能正常返回。
-  it.live("search caps collected matches at maxMatches", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdir((dir) => write(path.join(dir, "many.ts"), "const needle = 1\n".repeat(200)))
+  it.live("search caps collected matches at maxMatches", function* () {
+    const dir = yield* tmpdir((dir) => write(path.join(dir, "many.ts"), "const needle = 1\n".repeat(200)))
 
-      const capped = yield* Ripgrep.use.search({ cwd: dir, pattern: "needle", maxMatches: 10 })
-      expect(capped.items).toHaveLength(10)
-      expect(capped.capped).toBe(true)
-      expect(capped.partial).toBe(false)
+    const capped = yield* Ripgrep.use.search({ cwd: dir, pattern: "needle", maxMatches: 10 })
+    expect(capped.items).toHaveLength(10)
+    expect(capped.capped).toBe(true)
+    expect(capped.partial).toBe(false)
 
-      const full = yield* Ripgrep.use.search({ cwd: dir, pattern: "needle" })
-      expect(full.items).toHaveLength(200)
-      expect(full.capped).toBe(false)
-    }),
-  )
+    const full = yield* Ripgrep.use.search({ cwd: dir, pattern: "needle" })
+    expect(full.items).toHaveLength(200)
+    expect(full.capped).toBe(false)
+  })
 
-  it.live("drains stdout when the byte budget fills before the match count", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdir((dir) => write(path.join(dir, "many.txt"), "needle\n".repeat(10_000)))
-      const result = yield* Ripgrep.use.search({
-        cwd: dir,
-        pattern: "needle",
-        budget: { recordBytes: 1024, totalBytes: 2048 },
-      })
-      expect(result.byteLimit).toBe(true)
-      expect(result.capped).toBe(false)
-      expect(result.items.length).toBeGreaterThan(0)
-      expect(result.items.length).toBeLessThan(20)
-    }),
-  )
+  it.live("drains stdout when the byte budget fills before the match count", function* () {
+    const dir = yield* tmpdir((dir) => write(path.join(dir, "many.txt"), "needle\n".repeat(10_000)))
+    const result = yield* Ripgrep.use.search({
+      cwd: dir,
+      pattern: "needle",
+      budget: { recordBytes: 1024, totalBytes: 2048 },
+    })
+    expect(result.byteLimit).toBe(true)
+    expect(result.capped).toBe(false)
+    expect(result.items.length).toBeGreaterThan(0)
+    expect(result.items.length).toBeLessThan(20)
+  })
 
-  it.live("search does not flag capped when matches fit exactly", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdir((dir) => write(path.join(dir, "few.ts"), "const needle = 1\n".repeat(5)))
+  it.live("search does not flag capped when matches fit exactly", function* () {
+    const dir = yield* tmpdir((dir) => write(path.join(dir, "few.ts"), "const needle = 1\n".repeat(5)))
 
-      const result = yield* Ripgrep.use.search({ cwd: dir, pattern: "needle", maxMatches: 5 })
-      expect(result.items).toHaveLength(5)
-      expect(result.capped).toBe(false)
-    }),
-  )
+    const result = yield* Ripgrep.use.search({ cwd: dir, pattern: "needle", maxMatches: 5 })
+    expect(result.items).toHaveLength(5)
+    expect(result.capped).toBe(false)
+  })
 
-  it.live("search returns matched rows with glob filter", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdir((dir) =>
-        Effect.gen(function* () {
-          yield* write(path.join(dir, "match.ts"), "const value = 'needle'\n")
-          yield* write(path.join(dir, "skip.txt"), "const value = 'other'\n")
-        }),
-      )
+  it.live("search returns matched rows with glob filter", function* () {
+    const dir = yield* tmpdir((dir) =>
+      Effect.gen(function* () {
+        yield* write(path.join(dir, "match.ts"), "const value = 'needle'\n")
+        yield* write(path.join(dir, "skip.txt"), "const value = 'other'\n")
+      }),
+    )
 
-      const result = yield* Ripgrep.use.search({ cwd: dir, pattern: "needle", glob: ["*.ts"] })
-      expect(result.partial).toBe(false)
-      expect(result.items).toHaveLength(1)
-      expect(result.items[0]?.path.text).toContain("match.ts")
-      expect(result.items[0]?.lines.text).toContain("needle")
-    }),
-  )
+    const result = yield* Ripgrep.use.search({ cwd: dir, pattern: "needle", glob: ["*.ts"] })
+    expect(result.partial).toBe(false)
+    expect(result.items).toHaveLength(1)
+    expect(result.items[0]?.path.text).toContain("match.ts")
+    expect(result.items[0]?.lines.text).toContain("needle")
+  })
 
-  it.live("search supports explicit file targets", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdir((dir) =>
-        Effect.gen(function* () {
-          yield* write(path.join(dir, "match.ts"), "const value = 'needle'\n")
-          yield* write(path.join(dir, "skip.ts"), "const value = 'needle'\n")
-        }),
-      )
+  it.live("search supports explicit file targets", function* () {
+    const dir = yield* tmpdir((dir) =>
+      Effect.gen(function* () {
+        yield* write(path.join(dir, "match.ts"), "const value = 'needle'\n")
+        yield* write(path.join(dir, "skip.ts"), "const value = 'needle'\n")
+      }),
+    )
 
-      const file = path.join(dir, "match.ts")
-      const result = yield* Ripgrep.use.search({ cwd: dir, pattern: "needle", file: [file] })
-      expect(result.partial).toBe(false)
-      expect(result.items).toHaveLength(1)
-      expect(result.items[0]?.path.text).toBe(file)
-    }),
-  )
+    const file = path.join(dir, "match.ts")
+    const result = yield* Ripgrep.use.search({ cwd: dir, pattern: "needle", file: [file] })
+    expect(result.partial).toBe(false)
+    expect(result.items).toHaveLength(1)
+    expect(result.items[0]?.path.text).toBe(file)
+  })
 
-  it.live("files returns empty when glob matches no files", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdir((dir) =>
-        Effect.gen(function* () {
-          yield* mkdir(path.join(dir, "packages", "console"))
-          yield* write(path.join(dir, "packages", "console", "package.json"), "{}")
-        }),
-      )
+  it.live("files returns empty when glob matches no files", function* () {
+    const dir = yield* tmpdir((dir) =>
+      Effect.gen(function* () {
+        yield* mkdir(path.join(dir, "packages", "console"))
+        yield* write(path.join(dir, "packages", "console", "package.json"), "{}")
+      }),
+    )
 
-      const files = yield* collectFiles({ cwd: dir, glob: ["packages/*"] })
-      expect(files).toEqual([])
-    }),
-  )
+    const files = yield* collectFiles({ cwd: dir, glob: ["packages/*"] })
+    expect(files).toEqual([])
+  })
 
-  it.live("files returns stream of filenames", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdir((dir) =>
-        Effect.gen(function* () {
-          yield* write(path.join(dir, "a.txt"), "hello")
-          yield* write(path.join(dir, "b.txt"), "world")
-        }),
-      )
+  it.live("files returns stream of filenames", function* () {
+    const dir = yield* tmpdir((dir) =>
+      Effect.gen(function* () {
+        yield* write(path.join(dir, "a.txt"), "hello")
+        yield* write(path.join(dir, "b.txt"), "world")
+      }),
+    )
 
-      const files = yield* collectFiles({ cwd: dir }).pipe(Effect.map((files) => files.sort()))
-      expect(files).toEqual(["a.txt", "b.txt"])
-    }),
-  )
+    const files = yield* collectFiles({ cwd: dir }).pipe(Effect.map((files) => files.sort()))
+    expect(files).toEqual(["a.txt", "b.txt"])
+  })
 
-  it.live("exact file visibility respects ignores, literal names and full path boundaries", () =>
-    Effect.gen(function* () {
-      const cwd = yield* tmpdir()
-      yield* write(path.join(cwd, ".ignore"), "hidden.ts\n")
-      yield* write(path.join(cwd, "hidden.ts"), "")
-      yield* write(path.join(cwd, "visible[1].ts"), "")
-      yield* mkdir(path.join(cwd, "nested"))
-      yield* write(path.join(cwd, "nested", "other.ts"), "")
-      if (process.platform !== "win32") yield* write(path.join(cwd, "odd\nother.ts"), "")
-      const exact = path.join("nested", "other.ts")
-      expect(yield* collectFiles({ cwd, exact })).toEqual([exact])
-      expect(yield* collectFiles({ cwd, exact: "other.ts" })).toEqual([])
-      expect(yield* collectFiles({ cwd, exact: "hidden.ts" })).toEqual([])
-      expect(yield* collectFiles({ cwd, exact: "visible[1].ts" })).toEqual(["visible[1].ts"])
-    }),
-  )
+  it.live("exact file visibility respects ignores, literal names and full path boundaries", function* () {
+    const cwd = yield* tmpdir()
+    yield* write(path.join(cwd, ".ignore"), "hidden.ts\n")
+    yield* write(path.join(cwd, "hidden.ts"), "")
+    yield* write(path.join(cwd, "visible[1].ts"), "")
+    yield* mkdir(path.join(cwd, "nested"))
+    yield* write(path.join(cwd, "nested", "other.ts"), "")
+    if (process.platform !== "win32") yield* write(path.join(cwd, "odd\nother.ts"), "")
+    const exact = path.join("nested", "other.ts")
+    expect(yield* collectFiles({ cwd, exact })).toEqual([exact])
+    expect(yield* collectFiles({ cwd, exact: "other.ts" })).toEqual([])
+    expect(yield* collectFiles({ cwd, exact: "hidden.ts" })).toEqual([])
+    expect(yield* collectFiles({ cwd, exact: "visible[1].ts" })).toEqual(["visible[1].ts"])
+  })
 
-  it.live("files follows downstream demand, releases early and does not drop paths", () =>
-    Effect.gen(function* () {
-      const cwd = yield* tmpdir()
-      const { stats, layer } = trackedFiles()
-      const first = yield* Ripgrep.Service.use((rg) => rg.files({ cwd }).pipe(Stream.take(1), Stream.runCollect)).pipe(
-        Effect.provide(layer),
-      )
-      expect(stats.opened).toBe(1)
-      expect(first).toEqual(["file-1.txt"])
-      expect(stats.closed).toBe(1)
-      expect(stats.reads).toBe(1)
+  it.live("files follows downstream demand, releases early and does not drop paths", function* () {
+    const cwd = yield* tmpdir()
+    const { stats, layer } = trackedFiles()
+    const first = yield* Ripgrep.Service.use((rg) => rg.files({ cwd }).pipe(Stream.take(1), Stream.runCollect)).pipe(
+      Effect.provide(layer),
+    )
+    expect(stats.opened).toBe(1)
+    expect(first).toEqual(["file-1.txt"])
+    expect(stats.closed).toBe(1)
+    expect(stats.reads).toBe(1)
 
-      const all = yield* collectFiles({ cwd }).pipe(Effect.provide(layer))
-      expect(all).toEqual(Array.from({ length: 2048 }, (_, i) => `file-${i + 1}.txt`))
-      expect(stats.closed).toBe(2)
-    }),
-  )
+    const all = yield* collectFiles({ cwd }).pipe(Effect.provide(layer))
+    expect(all).toEqual(Array.from({ length: 2048 }, (_, i) => `file-${i + 1}.txt`))
+    expect(stats.closed).toBe(2)
+  })
 
-  it.live("files skips pre-cancelled spawns and releases the handle when cancelled mid-stream", () =>
-    Effect.gen(function* () {
-      const cwd = yield* tmpdir()
-      const { stats, layer } = trackedFiles()
-      const reason = new Error("cancelled by caller")
-      const cancelled = yield* collectFiles({ cwd, signal: AbortSignal.abort(reason) }).pipe(
-        Effect.provide(layer),
-        Effect.exit,
-      )
-      expect(stats.opened).toBe(0)
-      expect(cancelled._tag).toBe("Failure")
-      const search = yield* Ripgrep.use.search({ cwd, pattern: "test", signal: AbortSignal.abort(reason) }).pipe(
-        Effect.provide(layer),
-        Effect.flip,
-      )
-      expect(search).toBe(reason)
-      expect(stats.opened).toBe(0)
+  it.live("files skips pre-cancelled spawns and releases the handle when cancelled mid-stream", function* () {
+    const cwd = yield* tmpdir()
+    const { stats, layer } = trackedFiles()
+    const reason = new Error("cancelled by caller")
+    const cancelled = yield* collectFiles({ cwd, signal: AbortSignal.abort(reason) }).pipe(
+      Effect.provide(layer),
+      Effect.exit,
+    )
+    expect(stats.opened).toBe(0)
+    expect(cancelled._tag).toBe("Failure")
+    const search = yield* Ripgrep.use.search({ cwd, pattern: "test", signal: AbortSignal.abort(reason) }).pipe(
+      Effect.provide(layer),
+      Effect.flip,
+    )
+    expect(search).toBe(reason)
+    expect(stats.opened).toBe(0)
 
-      const controller = new AbortController()
-      const stopped = yield* Ripgrep.Service.use((rg) =>
-        rg.files({ cwd, signal: controller.signal }).pipe(
-          Stream.tap(() => Effect.sync(() => controller.abort(reason))),
-          Stream.runDrain,
-        ),
-      ).pipe(Effect.provide(layer), Effect.flip)
-      expect(stopped).toBe(reason)
-      expect(stats.opened).toBe(1)
-      expect(stats.closed).toBe(1)
-      expect(stats.reads).toBeLessThan(2048)
-    }),
-  )
+    const controller = new AbortController()
+    const stopped = yield* Ripgrep.Service.use((rg) =>
+      rg.files({ cwd, signal: controller.signal }).pipe(
+        Stream.tap(() => Effect.sync(() => controller.abort(reason))),
+        Stream.runDrain,
+      ),
+    ).pipe(Effect.provide(layer), Effect.flip)
+    expect(stopped).toBe(reason)
+    expect(stats.opened).toBe(1)
+    expect(stats.closed).toBe(1)
+    expect(stats.reads).toBeLessThan(2048)
+  })
 
-  it.live("files bounds diagnostics for a long invalid glob", () =>
-    Effect.gen(function* () {
-      const cwd = yield* tmpdir()
-      for (const glob of ["[" + "x".repeat(8192), "[x" + "汉".repeat(2048)]) {
-        const failure = yield* collectFiles({ cwd, glob: [glob] }).pipe(Effect.flip)
-        expect(failure.name).toBe("RipgrepError")
-        expect(Buffer.byteLength(failure.message)).toBeLessThanOrEqual(4096)
-        expect(failure.message).not.toContain("\uFFFD")
-      }
-    }),
-  )
+  it.live("files bounds diagnostics for a long invalid glob", function* () {
+    const cwd = yield* tmpdir()
+    for (const glob of ["[" + "x".repeat(8192), "[x" + "汉".repeat(2048)]) {
+      const failure = yield* collectFiles({ cwd, glob: [glob] }).pipe(Effect.flip)
+      expect(failure.name).toBe("RipgrepError")
+      expect(Buffer.byteLength(failure.message)).toBeLessThanOrEqual(4096)
+      expect(failure.message).not.toContain("\uFFFD")
+    }
+  })
 
-  it.live("files respects glob filter", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdir((dir) =>
-        Effect.gen(function* () {
-          yield* write(path.join(dir, "keep.ts"), "yes")
-          yield* write(path.join(dir, "skip.txt"), "no")
-        }),
-      )
+  it.live("files respects glob filter", function* () {
+    const dir = yield* tmpdir((dir) =>
+      Effect.gen(function* () {
+        yield* write(path.join(dir, "keep.ts"), "yes")
+        yield* write(path.join(dir, "skip.txt"), "no")
+      }),
+    )
 
-      const files = yield* collectFiles({ cwd: dir, glob: ["*.ts"] })
-      expect(files).toEqual(["keep.ts"])
-    }),
-  )
+    const files = yield* collectFiles({ cwd: dir, glob: ["*.ts"] })
+    expect(files).toEqual(["keep.ts"])
+  })
 
-  it.live("files dies on nonexistent directory", () =>
-    Effect.gen(function* () {
-      const exit = yield* Ripgrep.Service.use((rg) =>
-        rg.files({ cwd: "/tmp/nonexistent-dir-12345" }).pipe(Stream.runCollect),
-      ).pipe(Effect.exit)
-      expect(exit._tag).toBe("Failure")
-    }),
-  )
+  it.live("files dies on nonexistent directory", function* () {
+    const exit = yield* Ripgrep.Service.use((rg) =>
+      rg.files({ cwd: "/tmp/nonexistent-dir-12345" }).pipe(Stream.runCollect),
+    ).pipe(Effect.exit)
+    expect(exit._tag).toBe("Failure")
+  })
 
-  it.live("ignores RIPGREP_CONFIG_PATH when searching files", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdir((dir) => write(path.join(dir, "match.ts"), "const needle = 1\n"))
+  it.live("ignores RIPGREP_CONFIG_PATH when searching files", function* () {
+    const dir = yield* tmpdir((dir) => write(path.join(dir, "match.ts"), "const needle = 1\n"))
 
-      const result = yield* withRipgrepConfig(
-        path.join(dir, "missing-ripgreprc"),
-        Ripgrep.use.search({ cwd: dir, pattern: "needle" }),
-      )
-      expect(result.items).toHaveLength(1)
-    }),
-  )
+    const result = yield* withRipgrepConfig(
+      path.join(dir, "missing-ripgreprc"),
+      Ripgrep.use.search({ cwd: dir, pattern: "needle" }),
+    )
+    expect(result.items).toHaveLength(1)
+  })
 
 })

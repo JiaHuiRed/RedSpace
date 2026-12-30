@@ -55,239 +55,199 @@ afterEach(async () => {
   await disposeAllInstances()
 })
 
-it.instance("returns default native agents when no config", () =>
-  Effect.gen(function* () {
-    const agents = yield* load((svc) => svc.list())
-    const names = agents.map((a) => a.name)
-    // 姿态 2 + 工种 3 + 机件 3。合并掉的老名字只活在别名表里，**不进 list()**
-    expect(names).toContain("redmind")
-    expect(names).toContain("plan")
-    expect(names).toContain("explore")
-    expect(names).toContain("execute")
-    expect(names).toContain("compaction")
-    expect(names).toContain("title")
-    expect(names).toContain("summary")
-    for (const gone of ["build", "general", "scout", "architect", "reviewer", "fixer", "advise"]) {
-      expect(names).not.toContain(gone)
-    }
-  }),
-)
+it.instance("returns default native agents when no config", function* () {
+  const agents = yield* load((svc) => svc.list())
+  const names = agents.map((a) => a.name)
+  // 姿态 2 + 工种 3 + 机件 3。合并掉的老名字只活在别名表里，**不进 list()**
+  expect(names).toContain("redmind")
+  expect(names).toContain("plan")
+  expect(names).toContain("explore")
+  expect(names).toContain("execute")
+  expect(names).toContain("compaction")
+  expect(names).toContain("title")
+  expect(names).toContain("summary")
+  for (const gone of ["build", "general", "scout", "architect", "reviewer", "fixer", "advise"]) {
+    expect(names).not.toContain(gone)
+  }
+})
 
 // 260828 cc 第 4c-2 步：老名字只能经别名解析拿到，不能进任何列表。
 // 硬约束是 session/prompt.ts 有四处对 agent 名做 get + 抛 agentNotFound（历史会话续跑、重放 task part、
 // createUserMessage、slash 命令），别名一旦断了，老会话与老 subagent_type 直接终止而不是降级。
-it.instance("legacy agent names resolve through the alias table", () =>
-  Effect.gen(function* () {
-    const expected: Record<string, string> = {
-      build: "redmind",
-      general: "execute",
-      fixer: "execute",
-      architect: "explore",
-      reviewer: "explore",
-      advise: "explore",
-      scout: "explore",
-    }
-    for (const [legacy, target] of Object.entries(expected)) {
-      const agent = yield* load((svc) => svc.get(legacy))
-      expect(agent?.name).toBe(target)
-    }
-    // 阴性对照：不在别名表里的名字仍然解析不到
-    expect(yield* load((svc) => svc.get("nope"))).toBeUndefined()
-  }),
-)
+it.instance("legacy agent names resolve through the alias table", function* () {
+  const expected: Record<string, string> = {
+    build: "redmind",
+    general: "execute",
+    fixer: "execute",
+    architect: "explore",
+    reviewer: "explore",
+    advise: "explore",
+    scout: "explore",
+  }
+  for (const [legacy, target] of Object.entries(expected)) {
+    const agent = yield* load((svc) => svc.get(legacy))
+    expect(agent?.name).toBe(target)
+  }
+  // 阴性对照：不在别名表里的名字仍然解析不到
+  expect(yield* load((svc) => svc.get("nope"))).toBeUndefined()
+})
 
-it.instance(
-  "an explicitly configured agent wins over the alias pointing at the same name",
-  () =>
-    Effect.gen(function* () {
-      // 直查优先、别名兜底：配置循环会把老 key 规范化到目标上，所以 `agent.general.description` 落在
-      // execute 身上，而不是凭空造出一个 mode:"all" 的幽灵 general 把别名劫持掉。
-      const names = (yield* load((svc) => svc.list())).map((a) => a.name)
-      expect(names).not.toContain("general")
-      const general = yield* load((svc) => svc.get("general"))
-      expect(general?.name).toBe("execute")
-      expect(general?.description).toBe("configured through the old name")
-    }),
-  { config: { agent: { general: { description: "configured through the old name" } } } },
-)
+it.instance("an explicitly configured agent wins over the alias pointing at the same name", function* () {
+  // 直查优先、别名兜底：配置循环会把老 key 规范化到目标上，所以 `agent.general.description` 落在
+  // execute 身上，而不是凭空造出一个 mode:"all" 的幽灵 general 把别名劫持掉。
+  const names = (yield* load((svc) => svc.list())).map((a) => a.name)
+  expect(names).not.toContain("general")
+  const general = yield* load((svc) => svc.get("general"))
+  expect(general?.name).toBe("execute")
+  expect(general?.description).toBe("configured through the old name")
+}, { config: { agent: { general: { description: "configured through the old name" } } } })
 
-it.instance(
-  "disable on a legacy alias key is a no-op, not a way to delete the default agent",
-  () =>
-    Effect.gen(function* () {
-      const names = (yield* load((svc) => svc.list())).map((a) => a.name)
-      expect(names).toContain("redmind")
-      expect(yield* load((svc) => svc.defaultAgent())).toBe("redmind")
-    }),
-  { config: { agent: { build: { disable: true } } } },
-)
+it.instance("disable on a legacy alias key is a no-op, not a way to delete the default agent", function* () {
+  const names = (yield* load((svc) => svc.list())).map((a) => a.name)
+  expect(names).toContain("redmind")
+  expect(yield* load((svc) => svc.defaultAgent())).toBe("redmind")
+}, { config: { agent: { build: { disable: true } } } })
 
-it.instance(
-  "default_agent still accepts a legacy name",
-  () =>
-    Effect.gen(function* () {
-      // 没有别名解析时这里会抛 `default agent "build" not found`；只补 defaultInfo 而不补排序谓词的话，
-      // list() 会退化成 name-asc、客户端 at(0) 变成 plan。
-      expect(yield* load((svc) => svc.defaultAgent())).toBe("redmind")
-      expect((yield* load((svc) => svc.list()))[0]?.name).toBe("redmind")
-    }),
-  { config: { default_agent: "build" } },
-)
+it.instance("default_agent still accepts a legacy name", function* () {
+  // 没有别名解析时这里会抛 `default agent "build" not found`；只补 defaultInfo 而不补排序谓词的话，
+  // list() 会退化成 name-asc、客户端 at(0) 变成 plan。
+  expect(yield* load((svc) => svc.defaultAgent())).toBe("redmind")
+  expect((yield* load((svc) => svc.list()))[0]?.name).toBe("redmind")
+}, { config: { default_agent: "build" } })
 
-it.instance('legacy "build" resolves to redmind with the same default properties', () =>
-  Effect.gen(function* () {
-    const build = yield* load((svc) => svc.get("build"))
-    expect(build?.mode).toBe("primary")
-    expect(build?.native).toBe(true)
-    expect(evalPerm(build, "edit")).toBe("allow")
-    expect(evalPerm(build, "bash")).toBe("allow")
-    expect(evalPerm(build, "repo_clone")).toBe("deny")
-    expect(evalPerm(build, "repo_overview")).toBe("deny")
-  }),
-)
+it.instance('legacy "build" resolves to redmind with the same default properties', function* () {
+  const build = yield* load((svc) => svc.get("build"))
+  expect(build?.mode).toBe("primary")
+  expect(build?.native).toBe(true)
+  expect(evalPerm(build, "edit")).toBe("allow")
+  expect(evalPerm(build, "bash")).toBe("allow")
+  expect(evalPerm(build, "repo_clone")).toBe("deny")
+  expect(evalPerm(build, "repo_overview")).toBe("deny")
+})
 
-it.instance("plan agent denies edits except .redcode/plans/*", () =>
-  Effect.gen(function* () {
-    const plan = yield* load((svc) => svc.get("plan"))
-    expect(plan).toBeDefined()
-    // Wildcard is denied
-    expect(evalPerm(plan, "edit")).toBe("deny")
-    // But specific path is allowed
-    expect(Permission.evaluate("edit", ".redcode/plans/foo.md", plan!.permission).action).toBe("allow")
-  }),
-)
+it.instance("plan agent denies edits except .redcode/plans/*", function* () {
+  const plan = yield* load((svc) => svc.get("plan"))
+  expect(plan).toBeDefined()
+  // Wildcard is denied
+  expect(evalPerm(plan, "edit")).toBe("deny")
+  // But specific path is allowed
+  expect(Permission.evaluate("edit", ".redcode/plans/foo.md", plan!.permission).action).toBe("allow")
+})
 
-it.instance("explore agent denies edit and write", () =>
-  Effect.gen(function* () {
-    const explore = yield* load((svc) => svc.get("explore"))
-    expect(explore?.mode).toBe("subagent")
-    expect(evalPerm(explore, "edit")).toBe("deny")
-    expect(evalPerm(explore, "write")).toBe("deny")
-    expect(evalPerm(explore, "todowrite")).toBe("deny")
-  }),
-)
+it.instance("explore agent denies edit and write", function* () {
+  const explore = yield* load((svc) => svc.get("explore"))
+  expect(explore?.mode).toBe("subagent")
+  expect(evalPerm(explore, "edit")).toBe("deny")
+  expect(evalPerm(explore, "write")).toBe("deny")
+  expect(evalPerm(explore, "todowrite")).toBe("deny")
+})
 
 // 261011 Red explore 的 bash 从运行层 guard 摘除（task.ts），改由 md 白名单收口为六个 git
 // 只读子命令。guard 与白名单同步摘/加，缺一则另一侧失效（260929 假门票的教训）。
 // 决策：docs/plans/agent-dispatch-plan.md D4。
-it.instance("explore agent bash is restricted to read-only git subcommands", () =>
-  Effect.gen(function* () {
-    const explore = yield* load((svc) => svc.get("explore"))
-    expect(explore).toBeDefined()
-    // 白名单内的 git 只读命令逐条 allow
-    expect(Permission.evaluate("bash", "git log --oneline -10", explore!.permission).action).toBe("allow")
-    expect(Permission.evaluate("bash", "git show HEAD", explore!.permission).action).toBe("allow")
-    expect(Permission.evaluate("bash", "git diff dev~3..dev", explore!.permission).action).toBe("allow")
-    expect(Permission.evaluate("bash", "git blame src/main.ts", explore!.permission).action).toBe("allow")
-    expect(Permission.evaluate("bash", "git rev-parse HEAD", explore!.permission).action).toBe("allow")
-    expect(Permission.evaluate("bash", "git ls-files src", explore!.permission).action).toBe("allow")
-    expect(Permission.evaluate("bash", "git branch -a", explore!.permission).action).toBe("allow")
-    // 未命中白名单的命令（含 git 写操作）全 deny
-    expect(Permission.evaluate("bash", "git push origin dev", explore!.permission).action).toBe("deny")
-    expect(Permission.evaluate("bash", "git commit -m x", explore!.permission).action).toBe("deny")
-    expect(Permission.evaluate("bash", "rm -rf src", explore!.permission).action).toBe("deny")
-    expect(Permission.evaluate("bash", "npm test", explore!.permission).action).toBe("deny")
-    // 通配（无具体命令文本）落 deny —— pattern "*" 不匹配 "git log *" 前缀规则
-    expect(evalPerm(explore, "bash")).toBe("deny")
-  }),
-)
+it.instance("explore agent bash is restricted to read-only git subcommands", function* () {
+  const explore = yield* load((svc) => svc.get("explore"))
+  expect(explore).toBeDefined()
+  // 白名单内的 git 只读命令逐条 allow
+  expect(Permission.evaluate("bash", "git log --oneline -10", explore!.permission).action).toBe("allow")
+  expect(Permission.evaluate("bash", "git show HEAD", explore!.permission).action).toBe("allow")
+  expect(Permission.evaluate("bash", "git diff dev~3..dev", explore!.permission).action).toBe("allow")
+  expect(Permission.evaluate("bash", "git blame src/main.ts", explore!.permission).action).toBe("allow")
+  expect(Permission.evaluate("bash", "git rev-parse HEAD", explore!.permission).action).toBe("allow")
+  expect(Permission.evaluate("bash", "git ls-files src", explore!.permission).action).toBe("allow")
+  expect(Permission.evaluate("bash", "git branch -a", explore!.permission).action).toBe("allow")
+  // 未命中白名单的命令（含 git 写操作）全 deny
+  expect(Permission.evaluate("bash", "git push origin dev", explore!.permission).action).toBe("deny")
+  expect(Permission.evaluate("bash", "git commit -m x", explore!.permission).action).toBe("deny")
+  expect(Permission.evaluate("bash", "rm -rf src", explore!.permission).action).toBe("deny")
+  expect(Permission.evaluate("bash", "npm test", explore!.permission).action).toBe("deny")
+  // 通配（无具体命令文本）落 deny —— pattern "*" 不匹配 "git log *" 前缀规则
+  expect(evalPerm(explore, "bash")).toBe("deny")
+})
 
 // 260828 cc 第 4c-1 步：explore / execute 的定义单一来源是 src/agent/definition/*.md，
 // 内建那份直接吃 frontmatter。下面四条守的是「frontmatter 真被吃进去了」以及「扁平白名单第一条
 // "*": deny 没有把 defaults 里的**对象型**权限一起打掉」——后者是 findLast 语义下最容易回归的一处。
-it.instance("md-defined subagents carry their frontmatter", () =>
-  Effect.gen(function* () {
-    const explore = yield* load((svc) => svc.get("explore"))
-    const execute = yield* load((svc) => svc.get("execute"))
-    for (const agent of [explore, execute]) {
-      expect(agent?.mode).toBe("subagent")
-      expect(agent?.native).toBe(true)
-      expect(agent?.prompt?.startsWith("---")).toBe(false)
-      expect(agent?.description).toBeTruthy()
-    }
-    expect(execute?.prompt).toBe(matter(executeDefinition).content.trim())
-    expect(explore?.prompt).toBe(matter(exploreDefinition).content.trim())
-    // model 是 branded 类型（ModelID / ProviderID），toBe/toEqual 会把参数收窄成 brand —— 拼成
-    // 普通字符串再比，顺便和 md 里 `model:` 那一行的写法一模一样。
-    const modelOf = (agent: Agent.Info | undefined) => `${agent?.model?.providerID}/${agent?.model?.modelID}`
-    expect(modelOf(explore)).toBe("stepfun-step-plan/step-3.7-flash")
-    expect(modelOf(execute)).toBe("opencode-go/glm-5.3-flash")
-    // 请求是否卡死由 LLM 层的首响应/流静默守护判定，工种不再带总生命周期超时或跨模型兜底。
-    for (const agent of [explore, execute]) {
-      expect(agent).not.toHaveProperty("timeoutMs")
-      expect(agent).not.toHaveProperty("fallbackModel")
-    }
-    // 不写 variant：glm-5.3-flash 的 effort 只有 low/high/max，没有 none
-    expect(execute?.variant).toBeUndefined()
-    // 阴性对照：md 的白名单里有 indexgraph_*，4c 之前手写的内建块没有。命中即证明吃的是 frontmatter。
-    expect(evalPerm(explore, "indexgraph_explore")).toBe("allow")
-    // 反向阴性对照：白名单外的 MCP 工具仍被 "*": deny 拦下
-    expect(evalPerm(explore, "some_random_mcp_tool")).toBe("deny")
-  }),
-)
+it.instance("md-defined subagents carry their frontmatter", function* () {
+  const explore = yield* load((svc) => svc.get("explore"))
+  const execute = yield* load((svc) => svc.get("execute"))
+  for (const agent of [explore, execute]) {
+    expect(agent?.mode).toBe("subagent")
+    expect(agent?.native).toBe(true)
+    expect(agent?.prompt?.startsWith("---")).toBe(false)
+    expect(agent?.description).toBeTruthy()
+  }
+  expect(execute?.prompt).toBe(matter(executeDefinition).content.trim())
+  expect(explore?.prompt).toBe(matter(exploreDefinition).content.trim())
+  // model 是 branded 类型（ModelID / ProviderID），toBe/toEqual 会把参数收窄成 brand —— 拼成
+  // 普通字符串再比，顺便和 md 里 `model:` 那一行的写法一模一样。
+  const modelOf = (agent: Agent.Info | undefined) => `${agent?.model?.providerID}/${agent?.model?.modelID}`
+  expect(modelOf(explore)).toBe("stepfun-step-plan/step-3.7-flash")
+  expect(modelOf(execute)).toBe("opencode-go/glm-5.3-flash")
+  // 请求是否卡死由 LLM 层的首响应/流静默守护判定，工种不再带总生命周期超时或跨模型兜底。
+  for (const agent of [explore, execute]) {
+    expect(agent).not.toHaveProperty("timeoutMs")
+    expect(agent).not.toHaveProperty("fallbackModel")
+  }
+  // 不写 variant：glm-5.3-flash 的 effort 只有 low/high/max，没有 none
+  expect(execute?.variant).toBeUndefined()
+  // 阴性对照：md 的白名单里有 indexgraph_*，4c 之前手写的内建块没有。命中即证明吃的是 frontmatter。
+  expect(evalPerm(explore, "indexgraph_explore")).toBe("allow")
+  // 反向阴性对照：白名单外的 MCP 工具仍被 "*": deny 拦下
+  expect(evalPerm(explore, "some_random_mcp_tool")).toBe("deny")
+})
 
-it.instance("md-defined subagents keep the external directory whitelist", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    for (const name of ["explore", "execute"]) {
-      const agent = yield* load((svc) => svc.get(name))
-      expect(agent).toBeDefined()
-      // md 里没有 external_directory，全靠 agent.ts 在 md 之后、user 之前重新宣告一遍
-      expect(Permission.evaluate("external_directory", "/some/other/path", agent!.permission).action).toBe("ask")
-      expect(Permission.evaluate("external_directory", Truncate.GLOB, agent!.permission).action).toBe("allow")
-      expect(
-        Permission.evaluate("external_directory", path.join(Global.Path.tmp, "agent-work"), agent!.permission).action,
-      ).toBe("allow")
-      expect(
-        Permission.evaluate(
-          "external_directory",
-          path.join(test.directory, ".redcode", "temp", "agent-work"),
-          agent!.permission,
-        ).action,
-      ).toBe("allow")
-    }
-  }),
-)
+it.instance("md-defined subagents keep the external directory whitelist", function* () {
+  const test = yield* TestInstance
+  for (const name of ["explore", "execute"]) {
+    const agent = yield* load((svc) => svc.get(name))
+    expect(agent).toBeDefined()
+    // md 里没有 external_directory，全靠 agent.ts 在 md 之后、user 之前重新宣告一遍
+    expect(Permission.evaluate("external_directory", "/some/other/path", agent!.permission).action).toBe("ask")
+    expect(Permission.evaluate("external_directory", Truncate.GLOB, agent!.permission).action).toBe("allow")
+    expect(
+      Permission.evaluate("external_directory", path.join(Global.Path.tmp, "agent-work"), agent!.permission).action,
+    ).toBe("allow")
+    expect(
+      Permission.evaluate(
+        "external_directory",
+        path.join(test.directory, ".redcode", "temp", "agent-work"),
+        agent!.permission,
+      ).action,
+    ).toBe("allow")
+  }
+})
 
-it.instance("md-defined subagents keep the .env read guard", () =>
-  Effect.gen(function* () {
-    for (const name of ["explore", "execute"]) {
-      const agent = yield* load((svc) => svc.get(name))
-      expect(agent).toBeDefined()
-      expect(Permission.evaluate("read", "src/index.ts", agent!.permission).action).toBe("allow")
-      expect(Permission.evaluate("read", "packages/app/.env", agent!.permission).action).toBe("ask")
-      expect(Permission.evaluate("read", "packages/app/.env.local", agent!.permission).action).toBe("ask")
-      expect(Permission.evaluate("read", "packages/app/.env.example", agent!.permission).action).toBe("allow")
-    }
-  }),
-)
+it.instance("md-defined subagents keep the .env read guard", function* () {
+  for (const name of ["explore", "execute"]) {
+    const agent = yield* load((svc) => svc.get(name))
+    expect(agent).toBeDefined()
+    expect(Permission.evaluate("read", "src/index.ts", agent!.permission).action).toBe("allow")
+    expect(Permission.evaluate("read", "packages/app/.env", agent!.permission).action).toBe("ask")
+    expect(Permission.evaluate("read", "packages/app/.env.local", agent!.permission).action).toBe("ask")
+    expect(Permission.evaluate("read", "packages/app/.env.example", agent!.permission).action).toBe("allow")
+  }
+})
 
-it.instance(
-  "per-agent config still wins over the md whitelist",
-  () =>
-    Effect.gen(function* () {
-      const explore = yield* load((svc) => svc.get("explore"))
-      expect(evalPerm(explore, "bash")).toBe("deny")
-      // 同一份 md 的其余白名单不受影响
-      expect(evalPerm(explore, "grep")).toBe("allow")
-    }),
-  { config: { agent: { explore: { permission: { bash: "deny" } } } } },
-)
+it.instance("per-agent config still wins over the md whitelist", function* () {
+  const explore = yield* load((svc) => svc.get("explore"))
+  expect(evalPerm(explore, "bash")).toBe("deny")
+  // 同一份 md 的其余白名单不受影响
+  expect(evalPerm(explore, "grep")).toBe("allow")
+}, { config: { agent: { explore: { permission: { bash: "deny" } } } } })
 
 // 260828 cc scout 已并入 explore：agent 没了，flag（experimentalReference）留着，因为它还门控 @reference
 // 的 git 物化与 repo_clone/repo_overview 的注册。连带后果是这两个工具**没有任何角色再放行** ——
 // 依赖缓存能力就此退役（全量历史零调用，这正是 0.9.8 把它们放进 GATED_TOOLS 的原因）。
-scout.instance("scout is merged into explore and the repo cache tools are retired", () =>
-  Effect.gen(function* () {
-    const names = (yield* load((svc) => svc.list())).map((agent) => agent.name)
-    expect(names).not.toContain("scout")
-    const scoutAgent = yield* load((svc) => svc.get("scout"))
-    expect(scoutAgent?.name).toBe("explore")
-    expect(evalPerm(scoutAgent, "repo_clone")).toBe("deny")
-    expect(evalPerm(scoutAgent, "repo_overview")).toBe("deny")
-    expect(evalPerm(scoutAgent, "edit")).toBe("deny")
-  }),
-)
+scout.instance("scout is merged into explore and the repo cache tools are retired", function* () {
+  const names = (yield* load((svc) => svc.list())).map((agent) => agent.name)
+  expect(names).not.toContain("scout")
+  const scoutAgent = yield* load((svc) => svc.get("scout"))
+  expect(scoutAgent?.name).toBe("explore")
+  expect(evalPerm(scoutAgent, "repo_clone")).toBe("deny")
+  expect(evalPerm(scoutAgent, "repo_overview")).toBe("deny")
+  expect(evalPerm(scoutAgent, "edit")).toBe("deny")
+})
 
 scout.instance(
   "reference config does not create subagents",
@@ -317,48 +277,44 @@ scout.instance(
   },
 )
 
-it.instance('legacy "general" resolves to execute, which still denies todo tools', () =>
-  Effect.gen(function* () {
-    const general = yield* load((svc) => svc.get("general"))
-    expect(general?.mode).toBe("subagent")
-    expect(general?.hidden).toBeUndefined()
-    expect(evalPerm(general, "todowrite")).toBe("deny")
-  }),
-)
+it.instance('legacy "general" resolves to execute, which still denies todo tools', function* () {
+  const general = yield* load((svc) => svc.get("general"))
+  expect(general?.mode).toBe("subagent")
+  expect(general?.hidden).toBeUndefined()
+  expect(evalPerm(general, "todowrite")).toBe("deny")
+})
 
 // 260828 cc 收口第 5 步：三种语义各有自己的构造器（posture / subagent / machine），结构上
 // 拿不到对方的字段。类型上的隔离编译期就守住了，这条守的是**运行时形态**没被别处偷偷改回去。
-it.instance("the three role kinds keep their shapes separate", () =>
-  Effect.gen(function* () {
-    for (const name of ["plan", "redmind", "auto"]) {
-      const p = yield* load((svc) => svc.get(name))
-      expect(p?.mode).toBe("primary")
-      expect(p?.hidden).toBeUndefined()
-      // 姿态跟随会话模型，不带自己的模型/提示词。
-      expect(p?.model).toBeUndefined()
-      expect(p?.prompt).toBeUndefined()
-      expect(p?.variant).toBeUndefined()
-    }
-    for (const name of ["explore", "execute"]) {
-      const w = yield* load((svc) => svc.get(name))
-      expect(w?.mode).toBe("subagent")
-      expect(w?.model).toBeDefined()
-      expect(w?.prompt).toBeTruthy()
-    }
-    const listed = (yield* load((svc) => svc.list())).filter((a) => a.hidden !== true).map((a) => a.name)
-    for (const name of ["compaction", "title", "summary"]) {
-      const m = yield* load((svc) => svc.get(name))
-      expect(m?.hidden).toBe(true)
-      expect(m?.prompt).toBeTruthy()
-      expect(m?.model).toBeUndefined()
-      expect(evalPerm(m, "read")).toBe("deny")
-      expect(evalPerm(m, "bash")).toBe("deny")
-      // 机件不进任何对用户可见的列表
-      expect(listed).not.toContain(name)
-    }
-    expect(listed.sort()).toEqual(["auto", "execute", "explore", "plan", "redmind"])
-  }),
-)
+it.instance("the three role kinds keep their shapes separate", function* () {
+  for (const name of ["plan", "redmind", "auto"]) {
+    const p = yield* load((svc) => svc.get(name))
+    expect(p?.mode).toBe("primary")
+    expect(p?.hidden).toBeUndefined()
+    // 姿态跟随会话模型，不带自己的模型/提示词。
+    expect(p?.model).toBeUndefined()
+    expect(p?.prompt).toBeUndefined()
+    expect(p?.variant).toBeUndefined()
+  }
+  for (const name of ["explore", "execute"]) {
+    const w = yield* load((svc) => svc.get(name))
+    expect(w?.mode).toBe("subagent")
+    expect(w?.model).toBeDefined()
+    expect(w?.prompt).toBeTruthy()
+  }
+  const listed = (yield* load((svc) => svc.list())).filter((a) => a.hidden !== true).map((a) => a.name)
+  for (const name of ["compaction", "title", "summary"]) {
+    const m = yield* load((svc) => svc.get(name))
+    expect(m?.hidden).toBe(true)
+    expect(m?.prompt).toBeTruthy()
+    expect(m?.model).toBeUndefined()
+    expect(evalPerm(m, "read")).toBe("deny")
+    expect(evalPerm(m, "bash")).toBe("deny")
+    // 机件不进任何对用户可见的列表
+    expect(listed).not.toContain(name)
+  }
+  expect(listed.sort()).toEqual(["auto", "execute", "explore", "plan", "redmind"])
+})
 
 // 260828 cc 权限叠加的优先级，钉死成一条用例。
 // 调研的「独立项 2」写的是「任何用户自建 md agent 的权限块都排在 cfg.permission 之后，用户全局
@@ -389,15 +345,13 @@ it.instance(
   },
 )
 
-it.instance("compaction agent denies all permissions", () =>
-  Effect.gen(function* () {
-    const compaction = yield* load((svc) => svc.get("compaction"))
-    expect(compaction?.hidden).toBe(true)
-    expect(evalPerm(compaction, "bash")).toBe("deny")
-    expect(evalPerm(compaction, "edit")).toBe("deny")
-    expect(evalPerm(compaction, "read")).toBe("deny")
-  }),
-)
+it.instance("compaction agent denies all permissions", function* () {
+  const compaction = yield* load((svc) => svc.get("compaction"))
+  expect(compaction?.hidden).toBe(true)
+  expect(evalPerm(compaction, "bash")).toBe("deny")
+  expect(evalPerm(compaction, "edit")).toBe("deny")
+  expect(evalPerm(compaction, "read")).toBe("deny")
+})
 
 it.instance(
   "custom agent from an agent md file creates a new agent",
@@ -686,27 +640,21 @@ it.instance(
   },
 )
 
-it.instance("Agent.get returns undefined for non-existent agent", () =>
-  Effect.gen(function* () {
-    const nonExistent = yield* load((svc) => svc.get("does_not_exist"))
-    expect(nonExistent).toBeUndefined()
-  }),
-)
+it.instance("Agent.get returns undefined for non-existent agent", function* () {
+  const nonExistent = yield* load((svc) => svc.get("does_not_exist"))
+  expect(nonExistent).toBeUndefined()
+})
 
-it.instance("default permission includes doom_loop and external_directory as ask", () =>
-  Effect.gen(function* () {
-    const build = yield* load((svc) => svc.get("build"))
-    expect(evalPerm(build, "doom_loop")).toBe("ask")
-    expect(evalPerm(build, "external_directory")).toBe("ask")
-  }),
-)
+it.instance("default permission includes doom_loop and external_directory as ask", function* () {
+  const build = yield* load((svc) => svc.get("build"))
+  expect(evalPerm(build, "doom_loop")).toBe("ask")
+  expect(evalPerm(build, "external_directory")).toBe("ask")
+})
 
-it.instance("webfetch is allowed by default", () =>
-  Effect.gen(function* () {
-    const build = yield* load((svc) => svc.get("build"))
-    expect(evalPerm(build, "webfetch")).toBe("allow")
-  }),
-)
+it.instance("webfetch is allowed by default", function* () {
+  const build = yield* load((svc) => svc.get("build"))
+  expect(evalPerm(build, "webfetch")).toBe("allow")
+})
 
 it.instance(
   "legacy tools config converts to permissions",
@@ -768,24 +716,22 @@ it.instance(
   },
 )
 
-it.instance("global tmp directory children are allowed for external_directory", () =>
-  Effect.gen(function* () {
-    const test = yield* TestInstance
-    const build = yield* load((svc) => svc.get("build"))
-    expect(
-      Permission.evaluate("external_directory", path.join(Global.Path.tmp, "scratch"), build!.permission).action,
-    ).toBe("allow")
-    // 260803 Red workspace temp is whitelisted alongside the global tmp dir
-    expect(
-      Permission.evaluate(
-        "external_directory",
-        path.join(test.directory, ".redcode", "temp", "scratch"),
-        build!.permission,
-      ).action,
-    ).toBe("allow")
-    expect(Permission.evaluate("external_directory", "/some/other/path", build!.permission).action).toBe("ask")
-  }),
-)
+it.instance("global tmp directory children are allowed for external_directory", function* () {
+  const test = yield* TestInstance
+  const build = yield* load((svc) => svc.get("build"))
+  expect(
+    Permission.evaluate("external_directory", path.join(Global.Path.tmp, "scratch"), build!.permission).action,
+  ).toBe("allow")
+  // 260803 Red workspace temp is whitelisted alongside the global tmp dir
+  expect(
+    Permission.evaluate(
+      "external_directory",
+      path.join(test.directory, ".redcode", "temp", "scratch"),
+      build!.permission,
+    ).action,
+  ).toBe("allow")
+  expect(Permission.evaluate("external_directory", "/some/other/path", build!.permission).action).toBe("ask")
+})
 
 it.instance(
   "Truncate.GLOB is allowed even when user denies external_directory per-agent",
@@ -829,54 +775,45 @@ it.instance(
   },
 )
 
-it.instance(
-  "skill directories are allowed for external_directory",
-  () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const skillDir = path.join(test.directory, ".redcode", "skill", "perm-skill")
-      yield* Effect.promise(() =>
-        Bun.write(
-          path.join(skillDir, "SKILL.md"),
-          `---
+it.instance("skill directories are allowed for external_directory", function* () {
+  const test = yield* TestInstance
+  const skillDir = path.join(test.directory, ".redcode", "skill", "perm-skill")
+  yield* Effect.promise(() =>
+    Bun.write(
+      path.join(skillDir, "SKILL.md"),
+      `---
 name: perm-skill
 description: Permission skill.
 ---
 
 # Permission Skill
 `,
-        ),
-      )
+    ),
+  )
 
-      const home = process.env.REDCODE_TEST_HOME
-      process.env.REDCODE_TEST_HOME = test.directory
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          process.env.REDCODE_TEST_HOME = home
-        }),
-      )
-
-      const build = yield* load((svc) => svc.get("build"))
-      const target = path.join(skillDir, "reference", "notes.md")
-      expect(Permission.evaluate("external_directory", target, build!.permission).action).toBe("allow")
+  const home = process.env.REDCODE_TEST_HOME
+  process.env.REDCODE_TEST_HOME = test.directory
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      process.env.REDCODE_TEST_HOME = home
     }),
-  { git: true },
-)
+  )
 
-it.instance("defaultAgent returns redmind when no default_agent config", () =>
-  Effect.gen(function* () {
-    const agent = yield* load((svc) => svc.defaultAgent())
-    expect(agent).toBe("redmind")
-  }),
-)
+  const build = yield* load((svc) => svc.get("build"))
+  const target = path.join(skillDir, "reference", "notes.md")
+  expect(Permission.evaluate("external_directory", target, build!.permission).action).toBe("allow")
+}, { git: true })
 
-it.instance("defaultInfo returns resolved redmind agent when no default_agent config", () =>
-  Effect.gen(function* () {
-    const agent = yield* load((svc) => svc.defaultInfo())
-    expect(agent.name).toBe("redmind")
-    expect(agent.mode).toBe("primary")
-  }),
-)
+it.instance("defaultAgent returns redmind when no default_agent config", function* () {
+  const agent = yield* load((svc) => svc.defaultAgent())
+  expect(agent).toBe("redmind")
+})
+
+it.instance("defaultInfo returns resolved redmind agent when no default_agent config", function* () {
+  const agent = yield* load((svc) => svc.defaultInfo())
+  expect(agent.name).toBe("redmind")
+  expect(agent.mode).toBe("primary")
+})
 
 it.instance(
   "defaultAgent respects default_agent config set to plan",

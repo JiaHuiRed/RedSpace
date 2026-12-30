@@ -266,53 +266,49 @@ describe("Instruction.resolve", () => {
   // 261109 Karina RC-01：项目根是 <parent>/proj，文件在 <parent>/proj-backup/nested。
   // 旧实现用 current.startsWith(root) 判断包含关系，前缀相同的兄弟目录会被判成项目内，
   // 沿 sibling 向上找到 proj-backup/AGENTS.md 并当本项目指令注入。
-  it.live("does not attach instructions from a sibling sharing the project name prefix", () =>
-    Effect.gen(function* () {
-      const parent = yield* tmpdirScoped()
-      const project = path.join(parent, "proj")
-      const sibling = path.join(parent, "proj-backup")
-      yield* writeFiles(project, { "AGENTS.md": "# Project rules" })
-      yield* writeFiles(sibling, { "AGENTS.md": "# Sibling rules", "nested/file.ts": "const x = 1" })
+  it.live("does not attach instructions from a sibling sharing the project name prefix", function* () {
+    const parent = yield* tmpdirScoped()
+    const project = path.join(parent, "proj")
+    const sibling = path.join(parent, "proj-backup")
+    yield* writeFiles(project, { "AGENTS.md": "# Project rules" })
+    yield* writeFiles(sibling, { "AGENTS.md": "# Sibling rules", "nested/file.ts": "const x = 1" })
 
-      yield* Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const results = yield* svc.resolve(
-          [],
-          path.join(sibling, "nested", "file.ts"),
-          MessageID.make("msg_message-path-sibling-1"),
-        )
-        expect(results).toEqual([])
-      }).pipe(provideInstance(project), provideInstruction({ home: project, config: project }))
-    }),
-  )
+    yield* Effect.gen(function* () {
+      const svc = yield* Instruction.Service
+      const results = yield* svc.resolve(
+        [],
+        path.join(sibling, "nested", "file.ts"),
+        MessageID.make("msg_message-path-sibling-1"),
+      )
+      expect(results).toEqual([])
+    }).pipe(provideInstance(project), provideInstruction({ home: project, config: project }))
+  })
 
   // 261109 Karina RC-01：find() 走逻辑路径、读的是链接目标。项目内的目录联接如果指向
   // 根之外，逻辑路径判定会放行，真实路径判定必须拦住。
-  it.live("does not attach instructions reached through a link pointing outside the project", () =>
-    Effect.gen(function* () {
-      const parent = yield* tmpdirScoped()
-      const project = path.join(parent, "proj")
-      const outside = path.join(parent, "outside")
-      const link = path.join(project, "link")
-      yield* writeFiles(project, { "keep.txt": "keep" })
-      yield* writeFiles(outside, { "AGENTS.md": "# Outside rules", "file.ts": "const x = 1" })
-      yield* Effect.promise(() => fs.symlink(outside, link, process.platform === "win32" ? "junction" : "dir"))
-      // 先摘链接再让 tmpdirScoped 递归清理：Windows 上 rm -r 会顺着目录联接走进目标。
-      yield* Effect.addFinalizer(() =>
-        Effect.promise(() => fs.rm(link, { recursive: true, force: true })).pipe(Effect.ignore),
-      )
+  it.live("does not attach instructions reached through a link pointing outside the project", function* () {
+    const parent = yield* tmpdirScoped()
+    const project = path.join(parent, "proj")
+    const outside = path.join(parent, "outside")
+    const link = path.join(project, "link")
+    yield* writeFiles(project, { "keep.txt": "keep" })
+    yield* writeFiles(outside, { "AGENTS.md": "# Outside rules", "file.ts": "const x = 1" })
+    yield* Effect.promise(() => fs.symlink(outside, link, process.platform === "win32" ? "junction" : "dir"))
+    // 先摘链接再让 tmpdirScoped 递归清理：Windows 上 rm -r 会顺着目录联接走进目标。
+    yield* Effect.addFinalizer(() =>
+      Effect.promise(() => fs.rm(link, { recursive: true, force: true })).pipe(Effect.ignore),
+    )
 
-      yield* Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const results = yield* svc.resolve(
-          [],
-          path.join(link, "file.ts"),
-          MessageID.make("msg_message-path-link-1"),
-        )
-        expect(results).toEqual([])
-      }).pipe(provideInstance(project), provideInstruction({ home: project, config: project }))
-    }),
-  )
+    yield* Effect.gen(function* () {
+      const svc = yield* Instruction.Service
+      const results = yield* svc.resolve(
+        [],
+        path.join(link, "file.ts"),
+        MessageID.make("msg_message-path-link-1"),
+      )
+      expect(results).toEqual([])
+    }).pipe(provideInstance(project), provideInstruction({ home: project, config: project }))
+  })
 })
 
 // 261109 Karina RC-01：路径包含判定不能是字符串前缀。这些用例钉住路径语义本身
@@ -354,44 +350,40 @@ describe("Instruction.isWithinRoot", () => {
 })
 
 describe("Instruction.system", () => {
-  it.live("loads both project and global AGENTS.md when both exist", () =>
-    Effect.gen(function* () {
-      const globalTmp = yield* tmpWithFiles({ "AGENTS.md": "# Global Instructions" })
-      const projectTmp = yield* tmpWithFiles({ "AGENTS.md": "# Project Instructions" })
+  it.live("loads both project and global AGENTS.md when both exist", function* () {
+    const globalTmp = yield* tmpWithFiles({ "AGENTS.md": "# Global Instructions" })
+    const projectTmp = yield* tmpWithFiles({ "AGENTS.md": "# Project Instructions" })
 
-      yield* Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const paths = yield* svc.systemPaths()
-        expect(paths.has(path.join(projectTmp, "AGENTS.md"))).toBe(true)
-        expect(paths.has(path.join(globalTmp, "AGENTS.md"))).toBe(true)
+    yield* Effect.gen(function* () {
+      const svc = yield* Instruction.Service
+      const paths = yield* svc.systemPaths()
+      expect(paths.has(path.join(projectTmp, "AGENTS.md"))).toBe(true)
+      expect(paths.has(path.join(globalTmp, "AGENTS.md"))).toBe(true)
 
-        const rules = yield* svc.system()
-        // Source ownership is explicit; old memories do not override the current conversation.
-        expect(rules[0]).toContain("Follow applicable project and global instructions")
-        expect(rules[0]).not.toContain("OVERRIDE any default behavior")
-        expect(rules[1]).toBe(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}\n# Global Instructions`)
-        expect(rules[2]).toBe(`Instructions from: ${path.join(projectTmp, "AGENTS.md")}\n# Project Instructions`)
-      }).pipe(provideInstance(projectTmp), provideInstruction({ home: globalTmp, config: globalTmp }))
-    }),
-  )
+      const rules = yield* svc.system()
+      // Source ownership is explicit; old memories do not override the current conversation.
+      expect(rules[0]).toContain("Follow applicable project and global instructions")
+      expect(rules[0]).not.toContain("OVERRIDE any default behavior")
+      expect(rules[1]).toBe(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}\n# Global Instructions`)
+      expect(rules[2]).toBe(`Instructions from: ${path.join(projectTmp, "AGENTS.md")}\n# Project Instructions`)
+    }).pipe(provideInstance(projectTmp), provideInstruction({ home: globalTmp, config: globalTmp }))
+  })
 
-  it.live("skips project and global CLAUDE.md when Claude Code prompt is disabled", () =>
-    Effect.gen(function* () {
-      const globalTmp = yield* tmpWithFiles({ ".claude/CLAUDE.md": "# Global Claude" })
-      const projectTmp = yield* tmpWithFiles({ "CLAUDE.md": "# Project Claude" })
+  it.live("skips project and global CLAUDE.md when Claude Code prompt is disabled", function* () {
+    const globalTmp = yield* tmpWithFiles({ ".claude/CLAUDE.md": "# Global Claude" })
+    const projectTmp = yield* tmpWithFiles({ "CLAUDE.md": "# Project Claude" })
 
-      yield* Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const paths = yield* svc.systemPaths()
-        expect(paths.has(path.join(globalTmp, ".claude", "CLAUDE.md"))).toBe(false)
-        expect(paths.has(path.join(projectTmp, "CLAUDE.md"))).toBe(false)
-        expect(yield* svc.system()).toEqual([])
-      }).pipe(
-        provideInstance(projectTmp),
-        provideInstruction({ home: globalTmp, config: globalTmp }, { disableClaudeCodePrompt: true }),
-      )
-    }),
-  )
+    yield* Effect.gen(function* () {
+      const svc = yield* Instruction.Service
+      const paths = yield* svc.systemPaths()
+      expect(paths.has(path.join(globalTmp, ".claude", "CLAUDE.md"))).toBe(false)
+      expect(paths.has(path.join(projectTmp, "CLAUDE.md"))).toBe(false)
+      expect(yield* svc.system()).toEqual([])
+    }).pipe(
+      provideInstance(projectTmp),
+      provideInstruction({ home: globalTmp, config: globalTmp }, { disableClaudeCodePrompt: true }),
+    )
+  })
 })
 
 describe("Workspace instruction inventory", () => {
@@ -418,98 +410,90 @@ describe("Workspace instruction inventory", () => {
     ),
   )
 
-  it.live("keeps global memory before the V2 opening and retires only the old project memory", () =>
-    Effect.gen(function* () {
-      const globalTmp = yield* tmpWithFiles({ "MEMORY.md": "# Global Memory" })
-      const projectTmp = yield* tmpdirScoped({ git: true })
-      yield* writeFiles(projectTmp, { ".redcode/MEMORY.md": "# Project Memory", ".redcode/.gitignore": "/RedSpace.md\n" })
-      yield* Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const global = path.join(globalTmp, "MEMORY.md")
-        const previous = path.join(projectTmp, ".redcode", "MEMORY.md")
-        const memory = `Engineering memory from: ${global}\n# Global Memory`
-        const paths = yield* svc.systemPaths()
-        expect(paths.has(global)).toBe(true)
-        expect(paths.has(previous)).toBe(false)
-        expect((yield* svc.describe()).sources.filter((r) => r.kind === "memory").map((r) => r.path)).toEqual([global])
-        expect((yield* svc.system()).filter((r) => r.startsWith("Engineering memory from:"))).toEqual([memory])
-        const draft = "# RedSpace\nI am Maple.\n\n## 技术交接\n### Private topic\n"
-        const file = ".redcode/RedSpace.md"
-        yield* write(path.join(projectTmp, file), draft)
-        const parts = yield* svc.system()
-        expect(parts.filter((r) => r.startsWith("Engineering memory from:"))).toEqual([
-          memory,
-          `Engineering memory from: ${path.join(projectTmp, file)}\n# RedSpace\nI am Maple.\n\n`,
-        ])
-        expect(parts.join("\n")).not.toMatch(/Private topic|Project Memory/)
-        expect((yield* svc.system({ memory: false, agents: false })).join("\n")).not.toMatch(/Global Memory|Project Memory|Maple/)
-        const legacy = yield* svc.system({ partner: false })
-        expect(legacy.filter((r) => r.startsWith("Engineering memory from:"))).toEqual([
-          memory,
-          `Engineering memory from: ${previous}\n# Project Memory`,
-        ])
-      }).pipe(provideInstance(projectTmp), provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
-        instructions: [path.join(globalTmp, "*.md"), ".redcode/*.md"],
-      }))
-    }),
-  )
+  it.live("keeps global memory before the V2 opening and retires only the old project memory", function* () {
+    const globalTmp = yield* tmpWithFiles({ "MEMORY.md": "# Global Memory" })
+    const projectTmp = yield* tmpdirScoped({ git: true })
+    yield* writeFiles(projectTmp, { ".redcode/MEMORY.md": "# Project Memory", ".redcode/.gitignore": "/RedSpace.md\n" })
+    yield* Effect.gen(function* () {
+      const svc = yield* Instruction.Service
+      const global = path.join(globalTmp, "MEMORY.md")
+      const previous = path.join(projectTmp, ".redcode", "MEMORY.md")
+      const memory = `Engineering memory from: ${global}\n# Global Memory`
+      const paths = yield* svc.systemPaths()
+      expect(paths.has(global)).toBe(true)
+      expect(paths.has(previous)).toBe(false)
+      expect((yield* svc.describe()).sources.filter((r) => r.kind === "memory").map((r) => r.path)).toEqual([global])
+      expect((yield* svc.system()).filter((r) => r.startsWith("Engineering memory from:"))).toEqual([memory])
+      const draft = "# RedSpace\nI am Maple.\n\n## 技术交接\n### Private topic\n"
+      const file = ".redcode/RedSpace.md"
+      yield* write(path.join(projectTmp, file), draft)
+      const parts = yield* svc.system()
+      expect(parts.filter((r) => r.startsWith("Engineering memory from:"))).toEqual([
+        memory,
+        `Engineering memory from: ${path.join(projectTmp, file)}\n# RedSpace\nI am Maple.\n\n`,
+      ])
+      expect(parts.join("\n")).not.toMatch(/Private topic|Project Memory/)
+      expect((yield* svc.system({ memory: false, agents: false })).join("\n")).not.toMatch(/Global Memory|Project Memory|Maple/)
+      const legacy = yield* svc.system({ partner: false })
+      expect(legacy.filter((r) => r.startsWith("Engineering memory from:"))).toEqual([
+        memory,
+        `Engineering memory from: ${previous}\n# Project Memory`,
+      ])
+    }).pipe(provideInstance(projectTmp), provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
+      instructions: [path.join(globalTmp, "*.md"), ".redcode/*.md"],
+    }))
+  })
 })
 
 describe("Instruction.systemPaths global config", () => {
-  it.live("uses Global.Service config AGENTS.md", () =>
-    Effect.gen(function* () {
-      const globalTmp = yield* tmpWithFiles({ "AGENTS.md": "# Global Instructions" })
-      const projectTmp = yield* tmpdirScoped()
+  it.live("uses Global.Service config AGENTS.md", function* () {
+    const globalTmp = yield* tmpWithFiles({ "AGENTS.md": "# Global Instructions" })
+    const projectTmp = yield* tmpdirScoped()
 
-      yield* Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const paths = yield* svc.systemPaths()
-        expect(paths.has(path.join(globalTmp, "AGENTS.md"))).toBe(true)
-      }).pipe(provideInstance(projectTmp), provideInstruction({ home: globalTmp, config: globalTmp }))
-    }),
-  )
+    yield* Effect.gen(function* () {
+      const svc = yield* Instruction.Service
+      const paths = yield* svc.systemPaths()
+      expect(paths.has(path.join(globalTmp, "AGENTS.md"))).toBe(true)
+    }).pipe(provideInstance(projectTmp), provideInstruction({ home: globalTmp, config: globalTmp }))
+  })
 })
 
 // 260913 Red instruction_budget 是配置字段，必须验证它真被读到，而不是恒用缺省值。
 describe("Instruction.system instruction_budget", () => {
   const big = "x".repeat(2000)
 
-  it.live("skips a source larger than max_source_bytes", () =>
-    Effect.gen(function* () {
-      const globalTmp = yield* tmpWithFiles({ "AGENTS.md": "# Global Instructions" })
-      const projectTmp = yield* tmpWithFiles({ "AGENTS.md": big })
+  it.live("skips a source larger than max_source_bytes", function* () {
+    const globalTmp = yield* tmpWithFiles({ "AGENTS.md": "# Global Instructions" })
+    const projectTmp = yield* tmpWithFiles({ "AGENTS.md": big })
 
-      yield* Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const rules = yield* svc.system()
-        expect(rules.some((r) => r.includes("# Global Instructions"))).toBe(true)
-        expect(rules.some((r) => r.includes(big))).toBe(false)
-      }).pipe(
-        provideInstance(projectTmp),
-        provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
-          instruction_budget: { max_source_bytes: 1024 },
-        }),
-      )
-    }),
-  )
+    yield* Effect.gen(function* () {
+      const svc = yield* Instruction.Service
+      const rules = yield* svc.system()
+      expect(rules.some((r) => r.includes("# Global Instructions"))).toBe(true)
+      expect(rules.some((r) => r.includes(big))).toBe(false)
+    }).pipe(
+      provideInstance(projectTmp),
+      provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
+        instruction_budget: { max_source_bytes: 1024 },
+      }),
+    )
+  })
 
-  it.live("injects a source within the configured limit", () =>
-    Effect.gen(function* () {
-      const globalTmp = yield* tmpdirScoped()
-      const projectTmp = yield* tmpWithFiles({ "AGENTS.md": big })
+  it.live("injects a source within the configured limit", function* () {
+    const globalTmp = yield* tmpdirScoped()
+    const projectTmp = yield* tmpWithFiles({ "AGENTS.md": big })
 
-      yield* Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const rules = yield* svc.system()
-        expect(rules.some((r) => r.includes(big))).toBe(true)
-      }).pipe(
-        provideInstance(projectTmp),
-        provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
-          instruction_budget: { max_source_bytes: 8192 },
-        }),
-      )
-    }),
-  )
+    yield* Effect.gen(function* () {
+      const svc = yield* Instruction.Service
+      const rules = yield* svc.system()
+      expect(rules.some((r) => r.includes(big))).toBe(true)
+    }).pipe(
+      provideInstance(projectTmp),
+      provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
+        instruction_budget: { max_source_bytes: 8192 },
+      }),
+    )
+  })
 })
 
 // 260929 Red 总量上限从「只告警」改为执行，必须验证它真的执行，并且执行方式是对的：
@@ -517,157 +501,145 @@ describe("Instruction.system instruction_budget", () => {
 describe("Instruction.system max_total_bytes", () => {
   const agents = (n: number) => `# ${"x".repeat(n)}`
 
-  it.live("drops the lowest-priority source when the total exceeds the budget", () =>
-    Effect.gen(function* () {
-      const globalTmp = yield* tmpWithFiles({ "AGENTS.md": agents(1000) })
-      const projectTmp = yield* tmpWithFiles({ "AGENTS.md": agents(1000) })
+  it.live("drops the lowest-priority source when the total exceeds the budget", function* () {
+    const globalTmp = yield* tmpWithFiles({ "AGENTS.md": agents(1000) })
+    const projectTmp = yield* tmpWithFiles({ "AGENTS.md": agents(1000) })
 
-      yield* Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const rules = yield* svc.system()
-        // 两份各约 1KB，预算 1.5KB → 后注入的项目级被整份丢掉，全局级完整保留
-        expect(rules.some((r) => r.includes(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}`))).toBe(true)
-        expect(rules.some((r) => r.includes(`Instructions from: ${path.join(projectTmp, "AGENTS.md")}`))).toBe(false)
-        // 被丢的来源必须进模型可见声明行——静默丢弃比前缀长更糟
-        const notice = rules.find((r) => r.includes("[instruction budget]"))
-        expect(notice).toBeDefined()
-        expect(notice).toContain(path.join(projectTmp, "AGENTS.md"))
-        // 保留的那份必须是完整的，没有被切半截
-        const kept = rules.find((r) => r.includes(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}`))!
-        expect(kept).toContain(agents(1000))
-      }).pipe(
-        provideInstance(projectTmp),
-        provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
-          instruction_budget: { max_total_bytes: 1500 },
-        }),
-      )
-    }),
-  )
+    yield* Effect.gen(function* () {
+      const svc = yield* Instruction.Service
+      const rules = yield* svc.system()
+      // 两份各约 1KB，预算 1.5KB → 后注入的项目级被整份丢掉，全局级完整保留
+      expect(rules.some((r) => r.includes(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}`))).toBe(true)
+      expect(rules.some((r) => r.includes(`Instructions from: ${path.join(projectTmp, "AGENTS.md")}`))).toBe(false)
+      // 被丢的来源必须进模型可见声明行——静默丢弃比前缀长更糟
+      const notice = rules.find((r) => r.includes("[instruction budget]"))
+      expect(notice).toBeDefined()
+      expect(notice).toContain(path.join(projectTmp, "AGENTS.md"))
+      // 保留的那份必须是完整的，没有被切半截
+      const kept = rules.find((r) => r.includes(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}`))!
+      expect(kept).toContain(agents(1000))
+    }).pipe(
+      provideInstance(projectTmp),
+      provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
+        instruction_budget: { max_total_bytes: 1500 },
+      }),
+    )
+  })
 
-  it.live("truncates the only source with an explicit marker instead of dropping everything", () =>
-    Effect.gen(function* () {
-      const globalTmp = yield* tmpWithFiles({ "AGENTS.md": agents(4000) })
-      const projectTmp = yield* tmpdirScoped()
+  it.live("truncates the only source with an explicit marker instead of dropping everything", function* () {
+    const globalTmp = yield* tmpWithFiles({ "AGENTS.md": agents(4000) })
+    const projectTmp = yield* tmpdirScoped()
 
-      yield* Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const rules = yield* svc.system()
-        // 只剩一个来源仍然超限：不能整份丢光（那就什么指令都没了），截断它本身并带标记
-        expect(rules.some((r) => r.includes(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}`))).toBe(true)
-        expect(rules.some((r) => r.includes("truncated at 2000 bytes"))).toBe(true)
-        // 截断后的正文必须短于上限 + 标记行，不会把整个超限内容原样留下
-        const kept = rules.find((r) => r.includes(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}`))!
-        expect(new TextEncoder().encode(kept).byteLength).toBeLessThan(2000 + 400)
-      }).pipe(
-        provideInstance(projectTmp),
-        provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
-          instruction_budget: { max_total_bytes: 2000 },
-        }),
-      )
-    }),
-  )
+    yield* Effect.gen(function* () {
+      const svc = yield* Instruction.Service
+      const rules = yield* svc.system()
+      // 只剩一个来源仍然超限：不能整份丢光（那就什么指令都没了），截断它本身并带标记
+      expect(rules.some((r) => r.includes(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}`))).toBe(true)
+      expect(rules.some((r) => r.includes("truncated at 2000 bytes"))).toBe(true)
+      // 截断后的正文必须短于上限 + 标记行，不会把整个超限内容原样留下
+      const kept = rules.find((r) => r.includes(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}`))!
+      expect(new TextEncoder().encode(kept).byteLength).toBeLessThan(2000 + 400)
+    }).pipe(
+      provideInstance(projectTmp),
+      provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
+        instruction_budget: { max_total_bytes: 2000 },
+      }),
+    )
+  })
 
-  it.live("keeps everything when the total is within the budget", () =>
-    Effect.gen(function* () {
-      const globalTmp = yield* tmpWithFiles({ "AGENTS.md": agents(100) })
-      const projectTmp = yield* tmpWithFiles({ "AGENTS.md": agents(100) })
+  it.live("keeps everything when the total is within the budget", function* () {
+    const globalTmp = yield* tmpWithFiles({ "AGENTS.md": agents(100) })
+    const projectTmp = yield* tmpWithFiles({ "AGENTS.md": agents(100) })
 
-      yield* Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const rules = yield* svc.system()
-        expect(rules.some((r) => r.includes(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}`))).toBe(true)
-        expect(rules.some((r) => r.includes(`Instructions from: ${path.join(projectTmp, "AGENTS.md")}`))).toBe(true)
-        // 预算内不出现任何声明行
-        expect(rules.some((r) => r.includes("[instruction budget]"))).toBe(false)
-      }).pipe(
-        provideInstance(projectTmp),
-        provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
-          instruction_budget: { max_total_bytes: 64 * 1024 },
-        }),
-      )
-    }),
-  )
+    yield* Effect.gen(function* () {
+      const svc = yield* Instruction.Service
+      const rules = yield* svc.system()
+      expect(rules.some((r) => r.includes(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}`))).toBe(true)
+      expect(rules.some((r) => r.includes(`Instructions from: ${path.join(projectTmp, "AGENTS.md")}`))).toBe(true)
+      // 预算内不出现任何声明行
+      expect(rules.some((r) => r.includes("[instruction budget]"))).toBe(false)
+    }).pipe(
+      provideInstance(projectTmp),
+      provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
+        instruction_budget: { max_total_bytes: 64 * 1024 },
+      }),
+    )
+  })
 
   // 261007 Red Soul 已从 Instruction 独立管理；这里验证其余 instruction 来源的优先级。
-  it.live("keeps AGENTS ahead of MEMORY when the instruction budget is tight", () =>
-    Effect.gen(function* () {
-      const globalTmp = yield* tmpWithFiles({
-        "AGENTS.md": agents(1000),
-        // 全局 MEMORY 是 <config>/MEMORY.md（不是 .redcode/ 下那份——那是项目级）
-        "MEMORY.md": agents(800),
-      })
-      const projectTmp = yield* tmpdirScoped()
+  it.live("keeps AGENTS ahead of MEMORY when the instruction budget is tight", function* () {
+    const globalTmp = yield* tmpWithFiles({
+      "AGENTS.md": agents(1000),
+      // 全局 MEMORY 是 <config>/MEMORY.md（不是 .redcode/ 下那份——那是项目级）
+      "MEMORY.md": agents(800),
+    })
+    const projectTmp = yield* tmpdirScoped()
 
-      yield* Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const rules = yield* svc.system({ partner: false })
-        // 必须只看来源本体：声明行里也含被丢来源的路径，混在一起会让断言因错误的原因通过
-        const kept = rules.filter((r) => /^(Instructions|Engineering memory) from:/.test(r))
-        // 预算 1500 < 两个来源正文合计 1800：MEMORY 先丢，AGENTS 完整保留。
-        expect(kept.some((r) => r.includes("MEMORY.md"))).toBe(false)
-        // AGENTS(0) 完整保留——漏一条硬规则比前缀长更糟
-        expect(kept.some((r) => r.includes(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}`))).toBe(true)
-        // 被丢的 MEMORY 仍要进模型可见声明行，不能静默
-        const notice = rules.find((r) => r.includes("instruction source(s) dropped"))!
-        expect(notice).toContain("MEMORY.md")
-      }).pipe(
-        provideInstance(projectTmp),
-        provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
-          instruction_budget: { max_total_bytes: 1500 },
-        }),
-      )
-    }),
-  )
+    yield* Effect.gen(function* () {
+      const svc = yield* Instruction.Service
+      const rules = yield* svc.system({ partner: false })
+      // 必须只看来源本体：声明行里也含被丢来源的路径，混在一起会让断言因错误的原因通过
+      const kept = rules.filter((r) => /^(Instructions|Engineering memory) from:/.test(r))
+      // 预算 1500 < 两个来源正文合计 1800：MEMORY 先丢，AGENTS 完整保留。
+      expect(kept.some((r) => r.includes("MEMORY.md"))).toBe(false)
+      // AGENTS(0) 完整保留——漏一条硬规则比前缀长更糟
+      expect(kept.some((r) => r.includes(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}`))).toBe(true)
+      // 被丢的 MEMORY 仍要进模型可见声明行，不能静默
+      const notice = rules.find((r) => r.includes("instruction source(s) dropped"))!
+      expect(notice).toContain("MEMORY.md")
+    }).pipe(
+      provideInstance(projectTmp),
+      provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
+        instruction_budget: { max_total_bytes: 1500 },
+      }),
+    )
+  })
 
-  it.live("caps the dropped-source notice so the marker itself cannot blow the budget", () =>
-    Effect.gen(function* () {
-      const long = "z".repeat(150)
-      const globalTmp = yield* tmpWithFiles({ "AGENTS.md": agents(4000) })
-      const projectTmp = yield* tmpdirScoped()
-      const extra = yield* tmpdirScoped()
-      yield* writeFiles(extra, Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`${long}${i}.md`, agents(50)])))
+  it.live("caps the dropped-source notice so the marker itself cannot blow the budget", function* () {
+    const long = "z".repeat(150)
+    const globalTmp = yield* tmpWithFiles({ "AGENTS.md": agents(4000) })
+    const projectTmp = yield* tmpdirScoped()
+    const extra = yield* tmpdirScoped()
+    yield* writeFiles(extra, Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`${long}${i}.md`, agents(50)])))
 
-      yield* Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const rules = yield* svc.system()
-        const notice = rules.find((r) => r.includes("instruction source(s) dropped"))!
-        expect(Buffer.byteLength(notice)).toBeLessThanOrEqual(2048)
-        const names = Array.from({ length: 12 }, (_, i) => `${long}${i}.md`)
-        const listed = names.filter((name) => notice.includes(name)).length
-        expect(listed).toBeLessThanOrEqual(8)
-        expect(notice).toEndWith(`and ${12 - listed} more.`)
-      }).pipe(
-        provideInstance(projectTmp),
-        provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
-          instructions: Array.from({ length: 12 }, (_, i) => path.join(extra, `${long}${i}.md`)),
-          instruction_budget: { max_total_bytes: 2000 },
-        }),
-      )
-    }),
-  )
+    yield* Effect.gen(function* () {
+      const svc = yield* Instruction.Service
+      const rules = yield* svc.system()
+      const notice = rules.find((r) => r.includes("instruction source(s) dropped"))!
+      expect(Buffer.byteLength(notice)).toBeLessThanOrEqual(2048)
+      const names = Array.from({ length: 12 }, (_, i) => `${long}${i}.md`)
+      const listed = names.filter((name) => notice.includes(name)).length
+      expect(listed).toBeLessThanOrEqual(8)
+      expect(notice).toEndWith(`and ${12 - listed} more.`)
+    }).pipe(
+      provideInstance(projectTmp),
+      provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
+        instructions: Array.from({ length: 12 }, (_, i) => path.join(extra, `${long}${i}.md`)),
+        instruction_budget: { max_total_bytes: 2000 },
+      }),
+    )
+  })
 
-  it.live("truncates at a UTF-8 character boundary and reports the delivered bytes", () =>
-    Effect.gen(function* () {
-      const globalTmp = yield* tmpWithFiles({ "AGENTS.md": "敏🌊更多内容" })
-      const projectTmp = yield* tmpdirScoped()
-      const prefix = `Instructions from: ${path.join(globalTmp, "AGENTS.md")}\n敏`
+  it.live("truncates at a UTF-8 character boundary and reports the delivered bytes", function* () {
+    const globalTmp = yield* tmpWithFiles({ "AGENTS.md": "敏🌊更多内容" })
+    const projectTmp = yield* tmpdirScoped()
+    const prefix = `Instructions from: ${path.join(globalTmp, "AGENTS.md")}\n敏`
 
-      yield* Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const parts = yield* svc.system()
-        const kept = parts.find((part) => part.startsWith(prefix))!
-        expect(kept.split("\n[instruction budget]")[0]).toBe(prefix)
-        const inventory = yield* svc.describe()
-        expect(inventory.sources).toMatchObject([{ status: "truncated", effectiveBytes: Buffer.byteLength(kept) }])
-        expect(inventory.totalBytes).toBe(Buffer.byteLength(kept))
-      }).pipe(
-        provideInstance(projectTmp),
-        provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
-          instruction_budget: { max_total_bytes: Buffer.byteLength(prefix) + 3 },
-        }),
-      )
-    }),
-  )
+    yield* Effect.gen(function* () {
+      const svc = yield* Instruction.Service
+      const parts = yield* svc.system()
+      const kept = parts.find((part) => part.startsWith(prefix))!
+      expect(kept.split("\n[instruction budget]")[0]).toBe(prefix)
+      const inventory = yield* svc.describe()
+      expect(inventory.sources).toMatchObject([{ status: "truncated", effectiveBytes: Buffer.byteLength(kept) }])
+      expect(inventory.totalBytes).toBe(Buffer.byteLength(kept))
+    }).pipe(
+      provideInstance(projectTmp),
+      provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
+        instruction_budget: { max_total_bytes: Buffer.byteLength(prefix) + 3 },
+      }),
+    )
+  })
 
   it.live("does not discover legacy client-specific Soul files", () =>
     withFiles({ ".redcode/souls/Tsoul.md": "# TUI", ".redcode/souls/Gsoul.md": "# GUI" }, (dir) =>
@@ -745,60 +717,58 @@ describe("Instruction.describe", () => {
 // 淘汰集合不出现在注入文本、淘汰名单完整出现在预算标记行、totalBytes 与注入文本
 // 字节和相等。文件尺寸刻意留出余量，断言不依赖 tmpdir 路径长度。
 describe("Instruction.describe 与 system 逐项一致（RC-04）", () => {
-  it.live("预算淘汰下清单与注入文本互证", () =>
-    Effect.gen(function* () {
-      const globalTmp = yield* tmpWithFiles({ "AGENTS.md": "# Global rules", "MEMORY.md": "# Memory lessons" })
-      const projectTmp = yield* tmpWithFiles({ "AGENTS.md": "# Project rules" })
-      const server = Bun.serve({ port: 0, fetch: () => new Response("# Remote rules from afar") })
-      const url = `http://127.0.0.1:${server.port}/rules`
-      try {
-        yield* Effect.gen(function* () {
-          const svc = yield* Instruction.Service
-          const parts = yield* svc.system({ partner: false })
-          const inv = yield* svc.describe({ partner: false })
-          const prefix = /^(?:Instructions|Engineering memory) from: /
-          const injectedFromParts = parts
-            .filter((p) => prefix.test(p))
-            .map((p) => p.slice(0, p.indexOf("\n")).replace(prefix, ""))
-          const injectedFromDescribe = inv.sources.filter((s) => s.status === "injected").map((s) => s.path)
-          const droppedFromDescribe = inv.sources.filter((s) => s.status === "dropped").map((s) => s.path)
+  it.live("预算淘汰下清单与注入文本互证", function* () {
+    const globalTmp = yield* tmpWithFiles({ "AGENTS.md": "# Global rules", "MEMORY.md": "# Memory lessons" })
+    const projectTmp = yield* tmpWithFiles({ "AGENTS.md": "# Project rules" })
+    const server = Bun.serve({ port: 0, fetch: () => new Response("# Remote rules from afar") })
+    const url = `http://127.0.0.1:${server.port}/rules`
+    try {
+      yield* Effect.gen(function* () {
+        const svc = yield* Instruction.Service
+        const parts = yield* svc.system({ partner: false })
+        const inv = yield* svc.describe({ partner: false })
+        const prefix = /^(?:Instructions|Engineering memory) from: /
+        const injectedFromParts = parts
+          .filter((p) => prefix.test(p))
+          .map((p) => p.slice(0, p.indexOf("\n")).replace(prefix, ""))
+        const injectedFromDescribe = inv.sources.filter((s) => s.status === "injected").map((s) => s.path)
+        const droppedFromDescribe = inv.sources.filter((s) => s.status === "dropped").map((s) => s.path)
 
-          // 淘汰必须真的发生，否则这条测试没在验证它声称的场景。
-          expect(droppedFromDescribe.length).toBeGreaterThan(0)
-          // 互证 1：注入集合与顺序逐项相等。
-          expect(injectedFromDescribe).toEqual(injectedFromParts)
-          // 互证 2：淘汰的来源绝不出现在注入文本。
-          for (const dropped of droppedFromDescribe) {
-            expect(injectedFromParts).not.toContain(dropped)
-          }
-          // 互证 3：每一条淘汰都在模型可见的预算标记行里报过名字。
-          const marker = parts.find((p) => p.startsWith("[instruction budget]"))
-          expect(marker).toBeDefined()
-          for (const dropped of droppedFromDescribe) {
-            expect(marker!).toContain(dropped)
-          }
-          // 互证 4：清单的 totalBytes 与注入文本的字节和相等。
-          const injectedBytes = parts
-            .filter((p) => prefix.test(p))
-            .reduce((sum, p) => sum + Buffer.byteLength(p), 0)
-          expect(inv.totalBytes).toBe(injectedBytes)
-          // kind 归属正确：URL 是 config，AGENTS.md 是 agents，MEMORY.md 是 memory。
-          const byPath = new Map(inv.sources.map((s) => [s.path, s]))
-          expect(byPath.get(url)?.kind).toBe("config")
-          expect(byPath.get(path.join(globalTmp, "AGENTS.md"))?.kind).toBe("agents")
-          expect(byPath.get(path.join(globalTmp, "MEMORY.md"))?.kind).toBe("memory")
-        }).pipe(
-          provideInstance(projectTmp),
-          provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
-            instruction_budget: { max_total_bytes: 260 },
-            instructions: [url],
-          }),
-        )
-      } finally {
-        server.stop(true)
-      }
-    }),
-  )
+        // 淘汰必须真的发生，否则这条测试没在验证它声称的场景。
+        expect(droppedFromDescribe.length).toBeGreaterThan(0)
+        // 互证 1：注入集合与顺序逐项相等。
+        expect(injectedFromDescribe).toEqual(injectedFromParts)
+        // 互证 2：淘汰的来源绝不出现在注入文本。
+        for (const dropped of droppedFromDescribe) {
+          expect(injectedFromParts).not.toContain(dropped)
+        }
+        // 互证 3：每一条淘汰都在模型可见的预算标记行里报过名字。
+        const marker = parts.find((p) => p.startsWith("[instruction budget]"))
+        expect(marker).toBeDefined()
+        for (const dropped of droppedFromDescribe) {
+          expect(marker!).toContain(dropped)
+        }
+        // 互证 4：清单的 totalBytes 与注入文本的字节和相等。
+        const injectedBytes = parts
+          .filter((p) => prefix.test(p))
+          .reduce((sum, p) => sum + Buffer.byteLength(p), 0)
+        expect(inv.totalBytes).toBe(injectedBytes)
+        // kind 归属正确：URL 是 config，AGENTS.md 是 agents，MEMORY.md 是 memory。
+        const byPath = new Map(inv.sources.map((s) => [s.path, s]))
+        expect(byPath.get(url)?.kind).toBe("config")
+        expect(byPath.get(path.join(globalTmp, "AGENTS.md"))?.kind).toBe("agents")
+        expect(byPath.get(path.join(globalTmp, "MEMORY.md"))?.kind).toBe("memory")
+      }).pipe(
+        provideInstance(projectTmp),
+        provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
+          instruction_budget: { max_total_bytes: 260 },
+          instructions: [url],
+        }),
+      )
+    } finally {
+      server.stop(true)
+    }
+  })
 })
 
 // 261109 Karina RC-01：远程指令的读取上限必须在「读」的时候就生效。旧实现先
@@ -806,178 +776,168 @@ describe("Instruction.describe 与 system 逐项一致（RC-04）", () => {
 // chunked 响应连 Content-Length 兜底都没有。这组用例用本地服务验证：正常短文本
 // 注入、超限整份丢弃并取消响应流、声明超限提前拒绝、慢响应按时超时、断流不注入半截。
 describe("Instruction remote fetch budget (RC-01)", () => {
-  it.live("injects a short remote instruction", () =>
-    Effect.gen(function* () {
-      const globalTmp = yield* tmpdirScoped()
-      const projectTmp = yield* tmpdirScoped()
-      const server = Bun.serve({ port: 0, fetch: () => new Response("# Remote rules") })
-      const url = `http://127.0.0.1:${server.port}/rules`
-      try {
-        yield* Effect.gen(function* () {
-          const svc = yield* Instruction.Service
-          const rules = yield* svc.system()
-          expect(rules.some((r) => r.includes("# Remote rules"))).toBe(true)
-        }).pipe(
-          provideInstance(projectTmp),
-          provideInstruction({ home: globalTmp, config: globalTmp }, undefined, { instructions: [url] }),
-        )
-      } finally {
-        server.stop(true)
-      }
-    }),
-  )
+  it.live("injects a short remote instruction", function* () {
+    const globalTmp = yield* tmpdirScoped()
+    const projectTmp = yield* tmpdirScoped()
+    const server = Bun.serve({ port: 0, fetch: () => new Response("# Remote rules") })
+    const url = `http://127.0.0.1:${server.port}/rules`
+    try {
+      yield* Effect.gen(function* () {
+        const svc = yield* Instruction.Service
+        const rules = yield* svc.system()
+        expect(rules.some((r) => r.includes("# Remote rules"))).toBe(true)
+      }).pipe(
+        provideInstance(projectTmp),
+        provideInstruction({ home: globalTmp, config: globalTmp }, undefined, { instructions: [url] }),
+      )
+    } finally {
+      server.stop(true)
+    }
+  })
 
-  it.live("stops reading a chunked response once it exceeds max_source_bytes", () =>
-    Effect.gen(function* () {
-      const globalTmp = yield* tmpdirScoped()
-      const projectTmp = yield* tmpdirScoped()
-      const chunk = new Uint8Array(64 * 1024).fill(0x78)
-      // 50 块 × 50ms ≈ 2.5s：预算 1KB 时第一块就越限。「读的时候截断」会立刻返回，
-      // 「读完再丢」的旧实现要接近 2.5s——用耗时把两条路径区分开。
-      const server = Bun.serve({
-        port: 0,
-        fetch() {
-          let sent = 0
-          return new Response(
-            new ReadableStream({
-              async pull(controller) {
-                if (sent >= 50) return controller.close()
-                sent += 1
-                await Bun.sleep(50)
-                controller.enqueue(chunk)
-              },
-            }),
+  it.live("stops reading a chunked response once it exceeds max_source_bytes", function* () {
+    const globalTmp = yield* tmpdirScoped()
+    const projectTmp = yield* tmpdirScoped()
+    const chunk = new Uint8Array(64 * 1024).fill(0x78)
+    // 50 块 × 50ms ≈ 2.5s：预算 1KB 时第一块就越限。「读的时候截断」会立刻返回，
+    // 「读完再丢」的旧实现要接近 2.5s——用耗时把两条路径区分开。
+    const server = Bun.serve({
+      port: 0,
+      fetch() {
+        let sent = 0
+        return new Response(
+          new ReadableStream({
+            async pull(controller) {
+              if (sent >= 50) return controller.close()
+              sent += 1
+              await Bun.sleep(50)
+              controller.enqueue(chunk)
+            },
+          }),
+        )
+      },
+    })
+    const url = `http://127.0.0.1:${server.port}/stream`
+    try {
+      yield* Effect.gen(function* () {
+        const svc = yield* Instruction.Service
+        const started = Date.now()
+        const rules = yield* svc.system()
+        expect(rules.some((r) => r.startsWith(`Instructions from: ${url}`))).toBe(false)
+        expect(Date.now() - started).toBeLessThan(1500)
+      }).pipe(
+        provideInstance(projectTmp),
+        provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
+          instructions: [url],
+          instruction_budget: { max_source_bytes: 1024, fetch_timeout_ms: 10000 },
+        }),
+      )
+    } finally {
+      server.stop(true)
+    }
+  })
+
+
+  it.live("rejects a response whose Content-Length already exceeds the budget", function* () {
+    const globalTmp = yield* tmpdirScoped()
+    const projectTmp = yield* tmpdirScoped()
+    // 声明 200000 字节但一个字节都不发：只有按 Content-Length 提前拒绝才能在
+    // fetch_timeout_ms 之前返回；只按实际读取字节的实现会一直等到超时。
+    const server = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: {
+        open() {},
+        data(socket) {
+          socket.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 200000\r\n\r\n")
+        },
+      },
+    })
+    const url = `http://127.0.0.1:${server.port}/big`
+    try {
+      yield* Effect.gen(function* () {
+        const svc = yield* Instruction.Service
+        const started = Date.now()
+        const rules = yield* svc.system()
+        expect(Date.now() - started).toBeLessThan(1000)
+        expect(rules.some((r) => r.startsWith(`Instructions from: ${url}`))).toBe(false)
+      }).pipe(
+        provideInstance(projectTmp),
+        provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
+          instructions: [url],
+          instruction_budget: { max_source_bytes: 1024, fetch_timeout_ms: 5000 },
+        }),
+      )
+    } finally {
+      server.stop(true)
+    }
+  })
+
+  it.live("times out on a stalled body without hanging the session", function* () {
+    const globalTmp = yield* tmpdirScoped()
+    const projectTmp = yield* tmpdirScoped()
+    const server = Bun.serve({
+      port: 0,
+      fetch() {
+        return new Response(
+          new ReadableStream({
+            pull() {
+              return new Promise<never>(() => {})
+            },
+          }),
+        )
+      },
+    })
+    const url = `http://127.0.0.1:${server.port}/stall`
+    try {
+      yield* Effect.gen(function* () {
+        const svc = yield* Instruction.Service
+        const started = Date.now()
+        const rules = yield* svc.system()
+        expect(Date.now() - started).toBeLessThan(5000)
+        expect(rules.some((r) => r.startsWith(`Instructions from: ${url}`))).toBe(false)
+      }).pipe(
+        provideInstance(projectTmp),
+        provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
+          instructions: [url],
+          instruction_budget: { fetch_timeout_ms: 150 },
+        }),
+      )
+    } finally {
+      server.stop(true)
+    }
+  })
+
+  it.live("never injects a partial body when the connection drops mid-response", function* () {
+    const globalTmp = yield* tmpdirScoped()
+    const projectTmp = yield* tmpdirScoped()
+    // 声明 1000 字节，只发 16 字节就断开：客户端很可能已收到半截正文，
+    // 但必须整份丢弃，不能把 "# Partial rules" 当完整指令注入。
+    const server = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: {
+        open() {},
+        data(socket) {
+          socket.write(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n# Partial rules",
           )
+          socket.end()
         },
-      })
-      const url = `http://127.0.0.1:${server.port}/stream`
-      try {
-        yield* Effect.gen(function* () {
-          const svc = yield* Instruction.Service
-          const started = Date.now()
-          const rules = yield* svc.system()
-          expect(rules.some((r) => r.startsWith(`Instructions from: ${url}`))).toBe(false)
-          expect(Date.now() - started).toBeLessThan(1500)
-        }).pipe(
-          provideInstance(projectTmp),
-          provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
-            instructions: [url],
-            instruction_budget: { max_source_bytes: 1024, fetch_timeout_ms: 10000 },
-          }),
-        )
-      } finally {
-        server.stop(true)
-      }
-    }),
-  )
-
-
-  it.live("rejects a response whose Content-Length already exceeds the budget", () =>
-    Effect.gen(function* () {
-      const globalTmp = yield* tmpdirScoped()
-      const projectTmp = yield* tmpdirScoped()
-      // 声明 200000 字节但一个字节都不发：只有按 Content-Length 提前拒绝才能在
-      // fetch_timeout_ms 之前返回；只按实际读取字节的实现会一直等到超时。
-      const server = Bun.listen({
-        hostname: "127.0.0.1",
-        port: 0,
-        socket: {
-          open() {},
-          data(socket) {
-            socket.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 200000\r\n\r\n")
-          },
-        },
-      })
-      const url = `http://127.0.0.1:${server.port}/big`
-      try {
-        yield* Effect.gen(function* () {
-          const svc = yield* Instruction.Service
-          const started = Date.now()
-          const rules = yield* svc.system()
-          expect(Date.now() - started).toBeLessThan(1000)
-          expect(rules.some((r) => r.startsWith(`Instructions from: ${url}`))).toBe(false)
-        }).pipe(
-          provideInstance(projectTmp),
-          provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
-            instructions: [url],
-            instruction_budget: { max_source_bytes: 1024, fetch_timeout_ms: 5000 },
-          }),
-        )
-      } finally {
-        server.stop(true)
-      }
-    }),
-  )
-
-  it.live("times out on a stalled body without hanging the session", () =>
-    Effect.gen(function* () {
-      const globalTmp = yield* tmpdirScoped()
-      const projectTmp = yield* tmpdirScoped()
-      const server = Bun.serve({
-        port: 0,
-        fetch() {
-          return new Response(
-            new ReadableStream({
-              pull() {
-                return new Promise<never>(() => {})
-              },
-            }),
-          )
-        },
-      })
-      const url = `http://127.0.0.1:${server.port}/stall`
-      try {
-        yield* Effect.gen(function* () {
-          const svc = yield* Instruction.Service
-          const started = Date.now()
-          const rules = yield* svc.system()
-          expect(Date.now() - started).toBeLessThan(5000)
-          expect(rules.some((r) => r.startsWith(`Instructions from: ${url}`))).toBe(false)
-        }).pipe(
-          provideInstance(projectTmp),
-          provideInstruction({ home: globalTmp, config: globalTmp }, undefined, {
-            instructions: [url],
-            instruction_budget: { fetch_timeout_ms: 150 },
-          }),
-        )
-      } finally {
-        server.stop(true)
-      }
-    }),
-  )
-
-  it.live("never injects a partial body when the connection drops mid-response", () =>
-    Effect.gen(function* () {
-      const globalTmp = yield* tmpdirScoped()
-      const projectTmp = yield* tmpdirScoped()
-      // 声明 1000 字节，只发 16 字节就断开：客户端很可能已收到半截正文，
-      // 但必须整份丢弃，不能把 "# Partial rules" 当完整指令注入。
-      const server = Bun.listen({
-        hostname: "127.0.0.1",
-        port: 0,
-        socket: {
-          open() {},
-          data(socket) {
-            socket.write(
-              "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n# Partial rules",
-            )
-            socket.end()
-          },
-        },
-      })
-      const url = `http://127.0.0.1:${server.port}/broken`
-      try {
-        yield* Effect.gen(function* () {
-          const svc = yield* Instruction.Service
-          const rules = yield* svc.system()
-          expect(rules.some((r) => r.includes("# Partial rules"))).toBe(false)
-        }).pipe(
-          provideInstance(projectTmp),
-          provideInstruction({ home: globalTmp, config: globalTmp }, undefined, { instructions: [url] }),
-        )
-      } finally {
-        server.stop(true)
-      }
-    }),
-  )
+      },
+    })
+    const url = `http://127.0.0.1:${server.port}/broken`
+    try {
+      yield* Effect.gen(function* () {
+        const svc = yield* Instruction.Service
+        const rules = yield* svc.system()
+        expect(rules.some((r) => r.includes("# Partial rules"))).toBe(false)
+      }).pipe(
+        provideInstance(projectTmp),
+        provideInstruction({ home: globalTmp, config: globalTmp }, undefined, { instructions: [url] }),
+      )
+    } finally {
+      server.stop(true)
+    }
+  })
 })

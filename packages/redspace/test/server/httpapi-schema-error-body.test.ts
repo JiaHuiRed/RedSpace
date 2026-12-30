@@ -63,65 +63,50 @@ const seedCorruptStepFinishPart = Effect.gen(function* () {
 })
 
 describe("schema-rejection wire shape", () => {
-  it.instance(
-    "Payload schema rejection returns NamedError-shaped JSON, not empty",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const res = yield* Effect.promise(async () =>
-          Server.Default().app.request(SyncPaths.history, {
-            method: "POST",
-            headers: { "x-redcode-directory": test.directory, "content-type": "application/json" },
-            body: JSON.stringify({ aggregate: -1 }),
-          }),
-        )
-        const body = yield* Effect.promise(async () => res.text())
-        expect(res.status).toBe(400)
-        expect(res.headers.get("content-type") ?? "").toContain("application/json")
-        const parsed = JSON.parse(body)
-        expect(parsed).toMatchObject({
-          name: "BadRequest",
-          data: { kind: expect.stringMatching(/^(Body|Payload)$/) },
-        })
-        expect(parsed.data.message).toEqual(expect.any(String))
-        expect(parsed.data.message.length).toBeGreaterThan(0)
+  it.instance("Payload schema rejection returns NamedError-shaped JSON, not empty", function* () {
+    const test = yield* TestInstance
+    const res = yield* Effect.promise(async () =>
+      Server.Default().app.request(SyncPaths.history, {
+        method: "POST",
+        headers: { "x-redcode-directory": test.directory, "content-type": "application/json" },
+        body: JSON.stringify({ aggregate: -1 }),
       }),
-    { git: true, config: { formatter: false, lsp: false } },
-  )
+    )
+    const body = yield* Effect.promise(async () => res.text())
+    expect(res.status).toBe(400)
+    expect(res.headers.get("content-type") ?? "").toContain("application/json")
+    const parsed = JSON.parse(body)
+    expect(parsed).toMatchObject({
+      name: "BadRequest",
+      data: { kind: expect.stringMatching(/^(Body|Payload)$/) },
+    })
+    expect(parsed.data.message).toEqual(expect.any(String))
+    expect(parsed.data.message.length).toBeGreaterThan(0)
+  }, { git: true, config: { formatter: false, lsp: false } })
 
-  it.instance(
-    "Query schema rejection returns NamedError-shaped JSON",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        // /find/file?limit=999999 violates the limit constraint check.
-        const url = `/find/file?query=foo&limit=999999&directory=${encodeURIComponent(test.directory)}`
-        const res = yield* Effect.promise(async () => Server.Default().app.request(url))
-        const body = yield* Effect.promise(async () => res.text())
-        expect(res.status).toBe(400)
-        const parsed = JSON.parse(body)
-        expect(parsed).toMatchObject({ name: "BadRequest", data: { kind: "Query" } })
-      }),
-    { git: true, config: { formatter: false, lsp: false } },
-  )
+  it.instance("Query schema rejection returns NamedError-shaped JSON", function* () {
+    const test = yield* TestInstance
+    // /find/file?limit=999999 violates the limit constraint check.
+    const url = `/find/file?query=foo&limit=999999&directory=${encodeURIComponent(test.directory)}`
+    const res = yield* Effect.promise(async () => Server.Default().app.request(url))
+    const body = yield* Effect.promise(async () => res.text())
+    expect(res.status).toBe(400)
+    const parsed = JSON.parse(body)
+    expect(parsed).toMatchObject({ name: "BadRequest", data: { kind: "Query" } })
+  }, { git: true, config: { formatter: false, lsp: false } })
 
-  it.instance(
-    "v2 query schema rejection returns InvalidRequestError JSON",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const res = yield* Effect.promise(async () =>
-          Server.Default().app.request("/api/session?limit=0", {
-            headers: { "x-redcode-directory": test.directory },
-          }),
-        )
-        const parsed = JSON.parse(yield* Effect.promise(async () => res.text()))
-        expect(res.status).toBe(400)
-        expect(parsed).toMatchObject({ _tag: "InvalidRequestError", kind: "Query" })
-        expect(parsed.message).toEqual(expect.any(String))
+  it.instance("v2 query schema rejection returns InvalidRequestError JSON", function* () {
+    const test = yield* TestInstance
+    const res = yield* Effect.promise(async () =>
+      Server.Default().app.request("/api/session?limit=0", {
+        headers: { "x-redcode-directory": test.directory },
       }),
-    { git: true, config: { formatter: false, lsp: false } },
-  )
+    )
+    const parsed = JSON.parse(yield* Effect.promise(async () => res.text()))
+    expect(res.status).toBe(400)
+    expect(parsed).toMatchObject({ _tag: "InvalidRequestError", kind: "Query" })
+    expect(parsed.message).toEqual(expect.any(String))
+  }, { git: true, config: { formatter: false, lsp: false } })
 
   it.instance(
     "rejected request body never echoes back unbounded — message is capped",
@@ -149,22 +134,17 @@ describe("schema-rejection wire shape", () => {
     { git: true, config: { formatter: false, lsp: false } },
   )
 
-  it.instance(
-    "response-encode failure: corrupted stored row returns NamedError-shaped JSON with field path",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const sessionID = yield* seedCorruptStepFinishPart
-        const url = `${SessionPaths.messages.replace(":sessionID", sessionID)}?limit=80&directory=${encodeURIComponent(test.directory)}`
-        const res = yield* Effect.promise(async () => Server.Default().app.request(url))
-        const body = yield* Effect.promise(async () => res.text())
-        expect(res.status).toBe(400)
-        expect(res.headers.get("content-type") ?? "").toContain("application/json")
-        const parsed = JSON.parse(body)
-        expect(parsed).toMatchObject({ name: "BadRequest", data: { kind: "Body" } })
-        // Field path in data.message — what made this PR worth shipping.
-        expect(parsed.data.message).toMatch(/output/)
-      }),
-    { config: { formatter: false, lsp: false } },
-  )
+  it.instance("response-encode failure: corrupted stored row returns NamedError-shaped JSON with field path", function* () {
+    const test = yield* TestInstance
+    const sessionID = yield* seedCorruptStepFinishPart
+    const url = `${SessionPaths.messages.replace(":sessionID", sessionID)}?limit=80&directory=${encodeURIComponent(test.directory)}`
+    const res = yield* Effect.promise(async () => Server.Default().app.request(url))
+    const body = yield* Effect.promise(async () => res.text())
+    expect(res.status).toBe(400)
+    expect(res.headers.get("content-type") ?? "").toContain("application/json")
+    const parsed = JSON.parse(body)
+    expect(parsed).toMatchObject({ name: "BadRequest", data: { kind: "Body" } })
+    // Field path in data.message — what made this PR worth shipping.
+    expect(parsed.data.message).toMatch(/output/)
+  }, { config: { formatter: false, lsp: false } })
 })

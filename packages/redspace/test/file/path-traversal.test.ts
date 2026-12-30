@@ -86,124 +86,87 @@ describe("Filesystem.contains", () => {
  * This is a SEPARATE code path from ReadTool, which has its own checks.
  */
 describe("File.read path traversal protection", () => {
-  it.instance("rejects ../ traversal attempting to read /etc/passwd", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      yield* Effect.promise(() => Bun.write(path.join(test.directory, "allowed.txt"), "allowed content"))
-      yield* expectAccessDenied(read("../../../etc/passwd"))
-    }),
-  )
+  it.instance("rejects ../ traversal attempting to read /etc/passwd", function* () {
+    const test = yield* TestInstance
+    yield* Effect.promise(() => Bun.write(path.join(test.directory, "allowed.txt"), "allowed content"))
+    yield* expectAccessDenied(read("../../../etc/passwd"))
+  })
 
-  it.instance("rejects deeply nested traversal", () =>
-    Effect.gen(function* () {
-      yield* expectAccessDenied(read("src/nested/../../../../../../../etc/passwd"))
-    }),
-  )
+  it.instance("rejects deeply nested traversal", function* () {
+    yield* expectAccessDenied(read("src/nested/../../../../../../../etc/passwd"))
+  })
 
-  it.instance("allows valid paths within project", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      yield* Effect.promise(() => Bun.write(path.join(test.directory, "valid.txt"), "valid content"))
+  it.instance("allows valid paths within project", function* () {
+    const test = yield* TestInstance
+    yield* Effect.promise(() => Bun.write(path.join(test.directory, "valid.txt"), "valid content"))
 
-      const result = yield* read("valid.txt")
-      expect(result.content).toBe("valid content")
-    }),
-  )
+    const result = yield* read("valid.txt")
+    expect(result.content).toBe("valid content")
+  })
 })
 
 describe("File.list path traversal protection", () => {
-  it.instance("rejects ../ traversal attempting to list /etc", () =>
-    Effect.gen(function* () {
-      yield* expectAccessDenied(list("../../../etc"))
-    }),
-  )
+  it.instance("rejects ../ traversal attempting to list /etc", function* () {
+    yield* expectAccessDenied(list("../../../etc"))
+  })
 
-  it.instance("allows valid subdirectory listing", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      yield* Effect.promise(() => Bun.write(path.join(test.directory, "subdir", "file.txt"), "content"))
+  it.instance("allows valid subdirectory listing", function* () {
+    const test = yield* TestInstance
+    yield* Effect.promise(() => Bun.write(path.join(test.directory, "subdir", "file.txt"), "content"))
 
-      const result = yield* list("subdir")
-      expect(Array.isArray(result)).toBe(true)
-    }),
-  )
+    const result = yield* list("subdir")
+    expect(Array.isArray(result)).toBe(true)
+  })
 })
 
 describe("containsPath", () => {
-  it.instance(
-    "returns true for path inside directory",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const ctx = yield* InstanceState.context
-        expect(containsPath(path.join(test.directory, "foo.txt"), ctx)).toBe(true)
-        expect(containsPath(path.join(test.directory, "src", "file.ts"), ctx)).toBe(true)
-      }),
-    { git: true },
-  )
+  it.instance("returns true for path inside directory", function* () {
+    const test = yield* TestInstance
+    const ctx = yield* InstanceState.context
+    expect(containsPath(path.join(test.directory, "foo.txt"), ctx)).toBe(true)
+    expect(containsPath(path.join(test.directory, "src", "file.ts"), ctx)).toBe(true)
+  }, { git: true })
 
-  it.instance(
-    "returns true for path inside worktree but outside directory (monorepo subdirectory scenario)",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const subdir = path.join(test.directory, "packages", "lib")
-        yield* Effect.promise(() => fs.mkdir(subdir, { recursive: true }))
-        const ctx = { ...(yield* InstanceState.context), directory: subdir }
+  it.instance("returns true for path inside worktree but outside directory (monorepo subdirectory scenario)", function* () {
+    const test = yield* TestInstance
+    const subdir = path.join(test.directory, "packages", "lib")
+    yield* Effect.promise(() => fs.mkdir(subdir, { recursive: true }))
+    const ctx = { ...(yield* InstanceState.context), directory: subdir }
 
-        // .redcode at worktree root, but we're running from packages/lib
-        expect(containsPath(path.join(test.directory, ".redcode", "state"), ctx)).toBe(true)
-        // sibling package should also be accessible
-        expect(containsPath(path.join(test.directory, "packages", "other", "file.ts"), ctx)).toBe(true)
-        // worktree root itself
-        expect(containsPath(test.directory, ctx)).toBe(true)
-      }),
-    { git: true },
-  )
+    // .redcode at worktree root, but we're running from packages/lib
+    expect(containsPath(path.join(test.directory, ".redcode", "state"), ctx)).toBe(true)
+    // sibling package should also be accessible
+    expect(containsPath(path.join(test.directory, "packages", "other", "file.ts"), ctx)).toBe(true)
+    // worktree root itself
+    expect(containsPath(test.directory, ctx)).toBe(true)
+  }, { git: true })
 
-  it.instance(
-    "returns false for path outside both directory and worktree",
-    () =>
-      Effect.gen(function* () {
-        const ctx = yield* InstanceState.context
-        expect(containsPath("/etc/passwd", ctx)).toBe(false)
-        expect(containsPath("/tmp/other-project", ctx)).toBe(false)
-      }),
-    { git: true },
-  )
+  it.instance("returns false for path outside both directory and worktree", function* () {
+    const ctx = yield* InstanceState.context
+    expect(containsPath("/etc/passwd", ctx)).toBe(false)
+    expect(containsPath("/tmp/other-project", ctx)).toBe(false)
+  }, { git: true })
 
-  it.instance(
-    "returns false for path with .. escaping worktree",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const ctx = yield* InstanceState.context
-        expect(containsPath(path.join(test.directory, "..", "escape.txt"), ctx)).toBe(false)
-      }),
-    { git: true },
-  )
+  it.instance("returns false for path with .. escaping worktree", function* () {
+    const test = yield* TestInstance
+    const ctx = yield* InstanceState.context
+    expect(containsPath(path.join(test.directory, "..", "escape.txt"), ctx)).toBe(false)
+  }, { git: true })
 
-  it.instance(
-    "handles directory === worktree (running from repo root)",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const ctx = yield* InstanceState.context
-        expect(ctx.directory).toBe(ctx.worktree)
-        expect(containsPath(path.join(test.directory, "file.txt"), ctx)).toBe(true)
-        expect(containsPath("/etc/passwd", ctx)).toBe(false)
-      }),
-    { git: true },
-  )
+  it.instance("handles directory === worktree (running from repo root)", function* () {
+    const test = yield* TestInstance
+    const ctx = yield* InstanceState.context
+    expect(ctx.directory).toBe(ctx.worktree)
+    expect(containsPath(path.join(test.directory, "file.txt"), ctx)).toBe(true)
+    expect(containsPath("/etc/passwd", ctx)).toBe(false)
+  }, { git: true })
 
-  it.instance("non-git project does not allow arbitrary paths via worktree='/'", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const ctx = yield* InstanceState.context
-      // worktree is "/" for non-git projects, but containsPath should NOT allow all paths
-      expect(containsPath(path.join(test.directory, "file.txt"), ctx)).toBe(true)
-      expect(containsPath("/etc/passwd", ctx)).toBe(false)
-      expect(containsPath("/tmp/other", ctx)).toBe(false)
-    }),
-  )
+  it.instance("non-git project does not allow arbitrary paths via worktree='/'", function* () {
+    const test = yield* TestInstance
+    const ctx = yield* InstanceState.context
+    // worktree is "/" for non-git projects, but containsPath should NOT allow all paths
+    expect(containsPath(path.join(test.directory, "file.txt"), ctx)).toBe(true)
+    expect(containsPath("/etc/passwd", ctx)).toBe(false)
+    expect(containsPath("/tmp/other", ctx)).toBe(false)
+  })
 })

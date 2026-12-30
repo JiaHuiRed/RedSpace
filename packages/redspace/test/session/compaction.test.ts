@@ -1470,65 +1470,59 @@ describe("session.compaction.process", () => {
     }))
   })
 
-  it.instance(
-    "throws when parent is not a user message",
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const ssn = yield* SessionNs.Service
-      const session = yield* ssn.create({})
-      const msg = yield* createUserMessage(session.id, "hello")
-      const reply = yield* createAssistantMessage(session.id, msg.id, test.directory)
-      const msgs = yield* ssn.messages({ sessionID: session.id })
+  it.instance("throws when parent is not a user message", function* () {
+    const test = yield* TestInstance
+    const ssn = yield* SessionNs.Service
+    const session = yield* ssn.create({})
+    const msg = yield* createUserMessage(session.id, "hello")
+    const reply = yield* createAssistantMessage(session.id, msg.id, test.directory)
+    const msgs = yield* ssn.messages({ sessionID: session.id })
 
-      const exit = yield* Effect.exit(
-        SessionCompaction.use.process({
-          parentID: reply.id,
-          messages: msgs,
-          sessionID: session.id,
-          auto: false,
-        }),
-      )
-
-      expect(Exit.isFailure(exit)).toBe(true)
-      if (Exit.isFailure(exit)) {
-        const error = Cause.squash(exit.cause)
-        expect(error).toBeInstanceOf(Error)
-        if (error instanceof Error) {
-          expect(error.message).toContain(`Compaction parent must be a user message: ${reply.id}`)
-        }
-      }
-    }),
-  )
-
-  it.instance(
-    "publishes compacted event on continue",
-    Effect.gen(function* () {
-      const bus = yield* Bus.Service
-      const ssn = yield* SessionNs.Service
-      const session = yield* ssn.create({})
-      const msg = yield* createUserMessage(session.id, "hello")
-      const msgs = yield* ssn.messages({ sessionID: session.id })
-      const done = yield* Deferred.make<void, Error>()
-      let seen = false
-      const unsub = yield* bus.subscribeCallback(SessionCompaction.Event.Compacted, (evt) => {
-        if (evt.properties.sessionID !== session.id) return
-        seen = true
-        Deferred.doneUnsafe(done, Effect.void)
-      })
-      yield* Effect.addFinalizer(() => Effect.sync(unsub))
-
-      const result = yield* SessionCompaction.use.process({
-        parentID: msg.id,
+    const exit = yield* Effect.exit(
+      SessionCompaction.use.process({
+        parentID: reply.id,
         messages: msgs,
         sessionID: session.id,
         auto: false,
-      })
+      }),
+    )
 
-      yield* Deferred.await(done).pipe(Effect.timeout("500 millis"))
-      expect(result).toBe("continue")
-      expect(seen).toBe(true)
-    }),
-  )
+    expect(Exit.isFailure(exit)).toBe(true)
+    if (Exit.isFailure(exit)) {
+      const error = Cause.squash(exit.cause)
+      expect(error).toBeInstanceOf(Error)
+      if (error instanceof Error) {
+        expect(error.message).toContain(`Compaction parent must be a user message: ${reply.id}`)
+      }
+    }
+  })
+
+  it.instance("publishes compacted event on continue", function* () {
+    const bus = yield* Bus.Service
+    const ssn = yield* SessionNs.Service
+    const session = yield* ssn.create({})
+    const msg = yield* createUserMessage(session.id, "hello")
+    const msgs = yield* ssn.messages({ sessionID: session.id })
+    const done = yield* Deferred.make<void, Error>()
+    let seen = false
+    const unsub = yield* bus.subscribeCallback(SessionCompaction.Event.Compacted, (evt) => {
+      if (evt.properties.sessionID !== session.id) return
+      seen = true
+      Deferred.doneUnsafe(done, Effect.void)
+    })
+    yield* Effect.addFinalizer(() => Effect.sync(unsub))
+
+    const result = yield* SessionCompaction.use.process({
+      parentID: msg.id,
+      messages: msgs,
+      sessionID: session.id,
+      auto: false,
+    })
+
+    yield* Deferred.await(done).pipe(Effect.timeout("500 millis"))
+    expect(result).toBe("continue")
+    expect(seen).toBe(true)
+  })
 
   itCompaction.instance(
     "marks summary message as errored on compact result",
@@ -1558,42 +1552,39 @@ describe("session.compaction.process", () => {
     }).pipe(withCompaction({ result: "compact" })),
   )
 
-  it.instance(
-    "adds synthetic continue prompt when auto is enabled",
-    Effect.gen(function* () {
-      const ssn = yield* SessionNs.Service
-      const session = yield* ssn.create({})
-      const msg = yield* createUserMessage(session.id, "hello")
-      const msgs = yield* ssn.messages({ sessionID: session.id })
+  it.instance("adds synthetic continue prompt when auto is enabled", function* () {
+    const ssn = yield* SessionNs.Service
+    const session = yield* ssn.create({})
+    const msg = yield* createUserMessage(session.id, "hello")
+    const msgs = yield* ssn.messages({ sessionID: session.id })
 
-      const result = yield* SessionCompaction.use.process({
-        parentID: msg.id,
-        messages: msgs,
-        sessionID: session.id,
-        auto: true,
-      })
+    const result = yield* SessionCompaction.use.process({
+      parentID: msg.id,
+      messages: msgs,
+      sessionID: session.id,
+      auto: true,
+    })
 
-      const all = yield* ssn.messages({ sessionID: session.id })
-      const last = all.at(-1)
+    const all = yield* ssn.messages({ sessionID: session.id })
+    const last = all.at(-1)
 
-      expect(result).toBe("continue")
-      expect(last?.info.role).toBe("user")
-      expect(last?.parts[0]).toMatchObject({
-        type: "text",
-        synthetic: true,
-        metadata: { compaction_continue: true },
-      })
-      if (last?.parts[0]?.type === "text") {
-        const text = last.parts[0].text
-        // 260730 Karina 这条以 role:"user" 落库，模型分不出不是用户说的（线上实测会连着
-        // 编出「用户说"继续"」「用户说"先commit再测"」）。文案必须自报家门 + 带锚点。
-        expect(text).toContain("[System notice]")
-        expect(text).toContain("NOT sent by the user")
-        expect(text).toContain("Continue only if concrete steps remain")
-        expect(text).not.toContain("Continue if you have next steps, or stop and ask")
-      }
-    }),
-  )
+    expect(result).toBe("continue")
+    expect(last?.info.role).toBe("user")
+    expect(last?.parts[0]).toMatchObject({
+      type: "text",
+      synthetic: true,
+      metadata: { compaction_continue: true },
+    })
+    if (last?.parts[0]?.type === "text") {
+      const text = last.parts[0].text
+      // 260730 Karina 这条以 role:"user" 落库，模型分不出不是用户说的（线上实测会连着
+      // 编出「用户说"继续"」「用户说"先commit再测"」）。文案必须自报家门 + 带锚点。
+      expect(text).toContain("[System notice]")
+      expect(text).toContain("NOT sent by the user")
+      expect(text).toContain("Continue only if concrete steps remain")
+      expect(text).not.toContain("Continue if you have next steps, or stop and ask")
+    }
+  })
 
   itCompaction.instance(
     "persists tail_start_id for retained recent turns",
@@ -2141,70 +2132,64 @@ describe("session.compaction.process", () => {
     }).pipe(withCompaction({ plugin: autocontinue(false) })),
   )
 
-  it.instance(
-    "replays the prior user turn on overflow when earlier context exists",
-    Effect.gen(function* () {
-      const ssn = yield* SessionNs.Service
-      const session = yield* ssn.create({})
-      yield* createUserMessage(session.id, "root")
-      const replay = yield* createUserMessage(session.id, "image")
-      yield* ssn.updatePart({
-        id: PartID.ascending(),
-        messageID: replay.id,
-        sessionID: session.id,
-        type: "file",
-        mime: "image/png",
-        filename: "cat.png",
-        url: "https://example.com/cat.png",
-      })
-      const msg = yield* createUserMessage(session.id, "current")
-      const msgs = yield* ssn.messages({ sessionID: session.id })
+  it.instance("replays the prior user turn on overflow when earlier context exists", function* () {
+    const ssn = yield* SessionNs.Service
+    const session = yield* ssn.create({})
+    yield* createUserMessage(session.id, "root")
+    const replay = yield* createUserMessage(session.id, "image")
+    yield* ssn.updatePart({
+      id: PartID.ascending(),
+      messageID: replay.id,
+      sessionID: session.id,
+      type: "file",
+      mime: "image/png",
+      filename: "cat.png",
+      url: "https://example.com/cat.png",
+    })
+    const msg = yield* createUserMessage(session.id, "current")
+    const msgs = yield* ssn.messages({ sessionID: session.id })
 
-      const result = yield* SessionCompaction.use.process({
-        parentID: msg.id,
-        messages: msgs,
-        sessionID: session.id,
-        auto: true,
-        overflow: true,
-      })
+    const result = yield* SessionCompaction.use.process({
+      parentID: msg.id,
+      messages: msgs,
+      sessionID: session.id,
+      auto: true,
+      overflow: true,
+    })
 
-      const last = (yield* ssn.messages({ sessionID: session.id })).at(-1)
+    const last = (yield* ssn.messages({ sessionID: session.id })).at(-1)
 
-      expect(result).toBe("continue")
-      expect(last?.info.role).toBe("user")
-      expect(last?.parts.some((part) => part.type === "file")).toBe(false)
-      expect(
-        last?.parts.some((part) => part.type === "text" && part.text.includes("Attached image/png: cat.png")),
-      ).toBe(true)
-    }),
-  )
+    expect(result).toBe("continue")
+    expect(last?.info.role).toBe("user")
+    expect(last?.parts.some((part) => part.type === "file")).toBe(false)
+    expect(
+      last?.parts.some((part) => part.type === "text" && part.text.includes("Attached image/png: cat.png")),
+    ).toBe(true)
+  })
 
-  it.instance(
-    "falls back to overflow guidance when no replayable turn exists",
-    Effect.gen(function* () {
-      const ssn = yield* SessionNs.Service
-      const session = yield* ssn.create({})
-      yield* createUserMessage(session.id, "earlier")
-      const msg = yield* createUserMessage(session.id, "current")
-      const msgs = yield* ssn.messages({ sessionID: session.id })
+  it.instance("falls back to overflow guidance when no replayable turn exists", function* () {
+    const ssn = yield* SessionNs.Service
+    const session = yield* ssn.create({})
+    yield* createUserMessage(session.id, "earlier")
+    const msg = yield* createUserMessage(session.id, "current")
+    const msgs = yield* ssn.messages({ sessionID: session.id })
 
-      const result = yield* SessionCompaction.use.process({
-        parentID: msg.id,
-        messages: msgs,
-        sessionID: session.id,
-        auto: true,
-        overflow: true,
-      })
+    const result = yield* SessionCompaction.use.process({
+      parentID: msg.id,
+      messages: msgs,
+      sessionID: session.id,
+      auto: true,
+      overflow: true,
+    })
 
-      const last = (yield* ssn.messages({ sessionID: session.id })).at(-1)
+    const last = (yield* ssn.messages({ sessionID: session.id })).at(-1)
 
-      expect(result).toBe("continue")
-      expect(last?.info.role).toBe("user")
-      if (last?.parts[0]?.type === "text") {
-        expect(last.parts[0].text).toContain("previous request exceeded the provider's size limit")
-      }
-    }),
-  )
+    expect(result).toBe("continue")
+    expect(last?.info.role).toBe("user")
+    if (last?.parts[0]?.type === "text") {
+      expect(last.parts[0].text).toContain("previous request exceeded the provider's size limit")
+    }
+  })
 
   itCompaction.instance(
     "tags summary requests and reports generation and validation separately from success",
@@ -2303,37 +2288,32 @@ describe("session.compaction.process", () => {
     { git: true },
   )
 
-  itCompaction.instance(
-    "does not leave a summary assistant when aborted before processor setup",
-    () =>
-      Effect.gen(function* () {
-        const ready = yield* Deferred.make<void>()
-        return yield* Effect.gen(function* () {
-          const ssn = yield* SessionNs.Service
-          const session = yield* ssn.create({})
-          const msg = yield* createUserMessage(session.id, "hello")
-          const msgs = yield* ssn.messages({ sessionID: session.id })
-          const fiber = yield* SessionCompaction.use
-            .process({
-              parentID: msg.id,
-              messages: msgs,
-              sessionID: session.id,
-              auto: false,
-            })
-            .pipe(Effect.forkChild)
+  itCompaction.instance("does not leave a summary assistant when aborted before processor setup", function* () {
+    const ready = yield* Deferred.make<void>()
+    return yield* Effect.gen(function* () {
+      const ssn = yield* SessionNs.Service
+      const session = yield* ssn.create({})
+      const msg = yield* createUserMessage(session.id, "hello")
+      const msgs = yield* ssn.messages({ sessionID: session.id })
+      const fiber = yield* SessionCompaction.use
+        .process({
+          parentID: msg.id,
+          messages: msgs,
+          sessionID: session.id,
+          auto: false,
+        })
+        .pipe(Effect.forkChild)
 
-          yield* Deferred.await(ready).pipe(Effect.timeout("1 second"))
-          yield* Fiber.interrupt(fiber)
-          const exit = yield* Fiber.await(fiber).pipe(Effect.timeout("250 millis"))
-          const all = yield* ssn.messages({ sessionID: session.id })
+      yield* Deferred.await(ready).pipe(Effect.timeout("1 second"))
+      yield* Fiber.interrupt(fiber)
+      const exit = yield* Fiber.await(fiber).pipe(Effect.timeout("250 millis"))
+      const all = yield* ssn.messages({ sessionID: session.id })
 
-          expect(Exit.isFailure(exit)).toBe(true)
-          if (Exit.isFailure(exit)) expect(Cause.hasInterrupts(exit.cause)).toBe(true)
-          expect(all.some((msg) => msg.info.role === "assistant" && msg.info.summary)).toBe(false)
-        }).pipe(withCompaction({ plugin: plugin(ready) }))
-      }),
-    { git: true },
-  )
+      expect(Exit.isFailure(exit)).toBe(true)
+      if (Exit.isFailure(exit)) expect(Cause.hasInterrupts(exit.cause)).toBe(true)
+      expect(all.some((msg) => msg.info.role === "assistant" && msg.info.summary)).toBe(false)
+    }).pipe(withCompaction({ plugin: plugin(ready) }))
+  }, { git: true })
 
   itCompaction.instance(
     "silently drops reasoning-delta arriving without prior reasoning-start",

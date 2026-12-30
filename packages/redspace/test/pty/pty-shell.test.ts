@@ -23,15 +23,10 @@ describe("pty shell args", () => {
 
   const ps = Bun.which("pwsh") || Bun.which("powershell")
   if (ps) {
-    it.instance(
-      "does not add login args to pwsh",
-      () =>
-        Effect.gen(function* () {
-          const info = yield* createPty({ command: ps, title: "pwsh" })
-          expect(info.args).toEqual([])
-        }),
-      { timeout: 30000 },
-    )
+    it.instance("does not add login args to pwsh", function* () {
+      const info = yield* createPty({ command: ps, title: "pwsh" })
+      expect(info.args).toEqual([])
+    }, { timeout: 30000 })
   }
 
   const bash = (() => {
@@ -40,36 +35,25 @@ describe("pty shell args", () => {
     return Shell.gitbash()
   })()
   if (bash) {
-    it.instance(
-      "adds login args to bash",
-      () =>
-        Effect.gen(function* () {
-          const info = yield* createPty({ command: bash, title: "bash" })
-          expect(info.args).toEqual(["-l"])
-        }),
-      { timeout: 30000 },
-    )
+    it.instance("adds login args to bash", function* () {
+      const info = yield* createPty({ command: bash, title: "bash" })
+      expect(info.args).toEqual(["-l"])
+    }, { timeout: 30000 })
   }
 })
 
 describe("pty configured shell", () => {
   const configured = process.platform === "win32" ? Bun.which("pwsh") || Bun.which("powershell") : Bun.which("bash")
 
-  it.instance(
-    "uses configured shell for default PTY command",
-    () =>
-      Effect.gen(function* () {
-        if (!configured) return
+  it.instance("uses configured shell for default PTY command", function* () {
+    if (!configured) return
 
-        const info = yield* createPty({ title: "configured" })
-        if (process.platform === "win32") {
-          expect(info.command.toLowerCase()).toBe(configured.toLowerCase())
-        } else {
-          expect(info.command).toBe(configured)
-        }
-        expect(info.args).toEqual(process.platform === "win32" ? [] : ["-l"])
-      }),
-    configured ? { config: { shell: Shell.name(configured) } } : undefined,
-    { timeout: 30000 },
-  )
+    const info = yield* createPty({ title: "configured" })
+    if (process.platform === "win32") {
+      expect(info.command.toLowerCase()).toBe(configured.toLowerCase())
+    } else {
+      expect(info.command).toBe(configured)
+    }
+    expect(info.args).toEqual(process.platform === "win32" ? [] : ["-l"])
+  }, configured ? { config: { shell: Shell.name(configured) } } : undefined, { timeout: 30000 })
 })

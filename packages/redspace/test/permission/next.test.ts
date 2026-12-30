@@ -82,72 +82,68 @@ const list = () =>
     return yield* permission.list()
   })
 
-it.instance("redline: sensitive edits and risky commands require their own approval, even under allow", () =>
-  Effect.gen(function* () {
-    const base = {
-      sessionID: SessionID.make("ses_one_shot"),
-      permission: "edit",
-      patterns: ["src/main.ts"],
-      always: ["*"],
-      metadata: { diff: "not for the event", files: [{ patch: "private patch" }] },
-      ruleset: [{ permission: "*", pattern: "*", action: "allow" }] as const,
-    }
-    yield* awaitWithTimeout(ask({ ...base, patterns: ["src/main.ts", "tsconfig.json", "key.json", "monkey.txt"] }), "ordinary edit blocked")
-    const check = Effect.fnUntraced(function* (input: Permission.AskInput) {
-      const fiber = yield* ask(input).pipe(Effect.forkScoped)
-      const [pending] = yield* waitForPending(1)
-      expect(pending.always).toEqual([])
-      expect(pending.patterns).toEqual(input.patterns)
-      expect(pending.metadata.redline).toBe(true)
-      yield* reply({ requestID: pending.id, reply: "once" })
-      yield* Fiber.join(fiber)
-      return pending
-    })
-    for (const target of [".env", "dir\\.env.local", "auth/credentials.json", ".ssh/id_rsa", "id_ed25519", "abc.pem", "abc.key", "abc.key.bak"]) {
-      const row = yield* check({ ...base, patterns: ["origin", target] })
-      expect(row.metadata).toEqual({ filepath: `origin, ${target}`, redline: true })
-    }
-    const deletion = yield* check({ ...base, permission: "delete", patterns: [".env"] })
-    expect(deletion.metadata).toEqual({ filepath: ".env", redline: true })
-    for (const target of [".editorconfig", ".eslintrc.json", "foo/.prettierrc", "eslint.config.mjs", "biome.json", ".oxlintrc.json"]) {
-      const row = yield* check({ ...base, patterns: [target, "normal.txt"] })
-      expect(row.metadata.diff).toBe(base.metadata.diff)
-    }
-    const shell = { ...base, permission: "destructive", patterns: ["git clean -fd"], metadata: { redline: true } }
-    yield* check(shell)
-    yield* check(shell)
-    const denied = yield* fail(ask({ ...shell, ruleset: [{ permission: "*", pattern: "*", action: "deny" }] }))
-    expect(denied).toBeInstanceOf(Permission.DeniedError)
-  }),
-)
+it.instance("redline: sensitive edits and risky commands require their own approval, even under allow", function* () {
+  const base = {
+    sessionID: SessionID.make("ses_one_shot"),
+    permission: "edit",
+    patterns: ["src/main.ts"],
+    always: ["*"],
+    metadata: { diff: "not for the event", files: [{ patch: "private patch" }] },
+    ruleset: [{ permission: "*", pattern: "*", action: "allow" }] as const,
+  }
+  yield* awaitWithTimeout(ask({ ...base, patterns: ["src/main.ts", "tsconfig.json", "key.json", "monkey.txt"] }), "ordinary edit blocked")
+  const check = Effect.fnUntraced(function* (input: Permission.AskInput) {
+    const fiber = yield* ask(input).pipe(Effect.forkScoped)
+    const [pending] = yield* waitForPending(1)
+    expect(pending.always).toEqual([])
+    expect(pending.patterns).toEqual(input.patterns)
+    expect(pending.metadata.redline).toBe(true)
+    yield* reply({ requestID: pending.id, reply: "once" })
+    yield* Fiber.join(fiber)
+    return pending
+  })
+  for (const target of [".env", "dir\\.env.local", "auth/credentials.json", ".ssh/id_rsa", "id_ed25519", "abc.pem", "abc.key", "abc.key.bak"]) {
+    const row = yield* check({ ...base, patterns: ["origin", target] })
+    expect(row.metadata).toEqual({ filepath: `origin, ${target}`, redline: true })
+  }
+  const deletion = yield* check({ ...base, permission: "delete", patterns: [".env"] })
+  expect(deletion.metadata).toEqual({ filepath: ".env", redline: true })
+  for (const target of [".editorconfig", ".eslintrc.json", "foo/.prettierrc", "eslint.config.mjs", "biome.json", ".oxlintrc.json"]) {
+    const row = yield* check({ ...base, patterns: [target, "normal.txt"] })
+    expect(row.metadata.diff).toBe(base.metadata.diff)
+  }
+  const shell = { ...base, permission: "destructive", patterns: ["git clean -fd"], metadata: { redline: true } }
+  yield* check(shell)
+  yield* check(shell)
+  const denied = yield* fail(ask({ ...shell, ruleset: [{ permission: "*", pattern: "*", action: "deny" }] }))
+  expect(denied).toBeInstanceOf(Permission.DeniedError)
+})
 
-it.instance("redline: a concurrent or persisted wildcard grant cannot settle protected writes", () =>
-  Effect.gen(function* () {
-    const base = {
-      sessionID: SessionID.make("ses_wildcard"),
-      permission: "edit",
-      patterns: ["normal.txt"],
-      always: ["*"],
-      metadata: {},
-      ruleset: [],
-    }
-    const protectedEdit = { ...base, patterns: [".env.local"] }
-    const first = yield* ask(base).pipe(Effect.forkScoped)
-    const [ordinary] = yield* waitForPending(1)
-    const second = yield* ask(protectedEdit).pipe(Effect.forkScoped)
-    yield* waitForPending(2)
-    yield* reply({ requestID: ordinary.id, reply: "always" })
-    yield* Fiber.join(first)
-    const [sensitive] = yield* list()
-    expect(sensitive?.patterns).toEqual(protectedEdit.patterns)
-    yield* reply({ requestID: sensitive.id, reply: "always" })
-    yield* Fiber.join(second)
-    const third = yield* ask(protectedEdit).pipe(Effect.forkScoped)
-    const [again] = yield* waitForPending(1)
-    yield* reply({ requestID: again.id, reply: "reject" })
-    expect(yield* fail(Fiber.join(third))).toBeInstanceOf(Permission.RejectedError)
-  }), { git: true },
-)
+it.instance("redline: a concurrent or persisted wildcard grant cannot settle protected writes", function* () {
+  const base = {
+    sessionID: SessionID.make("ses_wildcard"),
+    permission: "edit",
+    patterns: ["normal.txt"],
+    always: ["*"],
+    metadata: {},
+    ruleset: [],
+  }
+  const protectedEdit = { ...base, patterns: [".env.local"] }
+  const first = yield* ask(base).pipe(Effect.forkScoped)
+  const [ordinary] = yield* waitForPending(1)
+  const second = yield* ask(protectedEdit).pipe(Effect.forkScoped)
+  yield* waitForPending(2)
+  yield* reply({ requestID: ordinary.id, reply: "always" })
+  yield* Fiber.join(first)
+  const [sensitive] = yield* list()
+  expect(sensitive?.patterns).toEqual(protectedEdit.patterns)
+  yield* reply({ requestID: sensitive.id, reply: "always" })
+  yield* Fiber.join(second)
+  const third = yield* ask(protectedEdit).pipe(Effect.forkScoped)
+  const [again] = yield* waitForPending(1)
+  yield* reply({ requestID: again.id, reply: "reject" })
+  expect(yield* fail(Fiber.join(third))).toBeInstanceOf(Permission.RejectedError)
+}, { git: true })
 
 // fromConfig tests
 
@@ -610,590 +606,519 @@ test("disabled - specific allow overrides wildcard deny", () => {
 // ask tests
 
 // 260810 cc audit R6: "始终允许"要落 PermissionTable，重启后不再全部重问
-it.instance(
-  "reply always - persists approved rules to permission table",
-  () =>
-    Effect.gen(function* () {
-      const fiber = yield* ask({
-        sessionID: SessionID.make("session_persist"),
+it.instance("reply always - persists approved rules to permission table", function* () {
+  const fiber = yield* ask({
+    sessionID: SessionID.make("session_persist"),
+    permission: "bash",
+    patterns: ["ls"],
+    metadata: {},
+    always: ["ls"],
+    tool: {
+      messageID: MessageID.make("msg_test"),
+      callID: "call_test",
+    },
+    ruleset: [],
+  }).pipe(Effect.forkScoped)
+
+  const items = yield* waitForPending(1)
+  yield* reply({ requestID: items[0].id, reply: "always" })
+  yield* Fiber.await(fiber)
+
+  const ctx = yield* InstanceState.context
+  const row = Database.use((db) =>
+    db.select().from(PermissionTable).where(eq(PermissionTable.project_id, ctx.project.id)).get(),
+  )
+  expect(row?.data).toContainEqual({ permission: "bash", pattern: "ls", action: "allow" })
+
+  // 再来一次 always（不同 pattern），验证 upsert 与去重
+  const fiber2 = yield* ask({
+    sessionID: SessionID.make("session_persist"),
+    permission: "bash",
+    patterns: ["pwd"],
+    metadata: {},
+    always: ["pwd"],
+    tool: {
+      messageID: MessageID.make("msg_test2"),
+      callID: "call_test2",
+    },
+    ruleset: [],
+  }).pipe(Effect.forkScoped)
+  const items2 = yield* waitForPending(1)
+  yield* reply({ requestID: items2[0].id, reply: "always" })
+  yield* Fiber.await(fiber2)
+
+  const row2 = Database.use((db) =>
+    db.select().from(PermissionTable).where(eq(PermissionTable.project_id, ctx.project.id)).get(),
+  )
+  expect(row2?.data).toContainEqual({ permission: "bash", pattern: "ls", action: "allow" })
+  expect(row2?.data).toContainEqual({ permission: "bash", pattern: "pwd", action: "allow" })
+  expect(row2?.data.filter((rule) => rule.pattern === "ls")).toHaveLength(1)
+}, { git: true })
+
+it.instance("ask publishes the pending request and a one-time reply resolves it", function* () {
+  const bus = yield* Bus.Service
+  const asked = yield* Deferred.make<Permission.Request>()
+  const replied = yield* Deferred.make<{ sessionID: SessionID; requestID: PermissionID; reply: Permission.Reply }>()
+  const offAsked = yield* bus.subscribeCallback(Permission.Event.Asked, (event) => {
+    Deferred.doneUnsafe(asked, Effect.succeed(event.properties))
+  })
+  yield* Effect.addFinalizer(() => Effect.sync(offAsked))
+  const offReplied = yield* bus.subscribeCallback(Permission.Event.Replied, (event) => {
+    Deferred.doneUnsafe(replied, Effect.succeed(event.properties))
+  })
+  yield* Effect.addFinalizer(() => Effect.sync(offReplied))
+
+  const request = {
+    id: PermissionID.make("per_test1"),
+    sessionID: SessionID.make("session_test"),
+    permission: "bash",
+    patterns: ["ls"],
+    metadata: { cmd: "ls" },
+    always: ["ls"],
+    tool: { messageID: MessageID.make("msg_test"), callID: "call_test" },
+  }
+  const fiber = yield* ask({
+    ...request,
+    ruleset: [{ permission: "bash", pattern: "*", action: "ask" }],
+  }).pipe(Effect.forkScoped)
+
+  const event = yield* awaitWithTimeout(Deferred.await(asked), "missing permission.asked")
+  expect(event).toMatchObject(request)
+  expect(yield* list()).toEqual([event])
+
+  const response = { requestID: request.id, reply: "once" } as const
+  yield* reply(response)
+  yield* Fiber.join(fiber)
+  expect(yield* awaitWithTimeout(Deferred.await(replied), "missing permission.replied")).toEqual({
+    ...response,
+    sessionID: request.sessionID,
+  })
+  expect(yield* list()).toHaveLength(0)
+})
+
+it.instance("reply - reject throws RejectedError", function* () {
+  const fiber = yield* ask({
+    id: PermissionID.make("per_test2"),
+    sessionID: SessionID.make("session_test"),
+    permission: "bash",
+    patterns: ["ls"],
+    metadata: {},
+    always: [],
+    ruleset: [],
+  }).pipe(Effect.forkScoped)
+
+  yield* waitForPending(1)
+  yield* reply({ requestID: PermissionID.make("per_test2"), reply: "reject" })
+
+  const exit = yield* Fiber.await(fiber)
+  expect(Exit.isFailure(exit)).toBe(true)
+  if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toBeInstanceOf(Permission.RejectedError)
+})
+
+it.instance("reply - reject with message throws CorrectedError", function* () {
+  const fiber = yield* ask({
+    id: PermissionID.make("per_test2b"),
+    sessionID: SessionID.make("session_test"),
+    permission: "bash",
+    patterns: ["ls"],
+    metadata: {},
+    always: [],
+    ruleset: [],
+  }).pipe(Effect.forkScoped)
+
+  yield* waitForPending(1)
+  yield* reply({
+    requestID: PermissionID.make("per_test2b"),
+    reply: "reject",
+    message: "Use a safer command",
+  })
+
+  const exit = yield* Fiber.await(fiber)
+  expect(Exit.isFailure(exit)).toBe(true)
+  if (Exit.isFailure(exit)) {
+    const err = Cause.squash(exit.cause)
+    expect(err).toBeInstanceOf(Permission.CorrectedError)
+    expect(String(err)).toContain("Use a safer command")
+  }
+})
+
+it.instance("reply - always persists approval and resolves", function* () {
+  const fiber = yield* ask({
+    id: PermissionID.make("per_test3"),
+    sessionID: SessionID.make("session_test"),
+    permission: "bash",
+    patterns: ["ls"],
+    metadata: {},
+    always: ["ls"],
+    ruleset: [],
+  }).pipe(Effect.forkScoped)
+
+  yield* waitForPending(1)
+  yield* reply({ requestID: PermissionID.make("per_test3"), reply: "always" })
+  yield* Fiber.join(fiber)
+
+  const result = yield* ask({
+    sessionID: SessionID.make("session_test2"),
+    permission: "bash",
+    patterns: ["ls"],
+    metadata: {},
+    always: [],
+    ruleset: [],
+  })
+  expect(result).toBeUndefined()
+}, { git: true })
+
+it.instance("reply - reject cancels all pending for same session", function* () {
+  const a = yield* ask({
+    id: PermissionID.make("per_test4a"),
+    sessionID: SessionID.make("session_same"),
+    permission: "bash",
+    patterns: ["ls"],
+    metadata: {},
+    always: [],
+    ruleset: [],
+  }).pipe(Effect.forkScoped)
+
+  const b = yield* ask({
+    id: PermissionID.make("per_test4b"),
+    sessionID: SessionID.make("session_same"),
+    permission: "edit",
+    patterns: ["foo.ts"],
+    metadata: {},
+    always: [],
+    ruleset: [],
+  }).pipe(Effect.forkScoped)
+
+  yield* waitForPending(2)
+  yield* reply({ requestID: PermissionID.make("per_test4a"), reply: "reject" })
+
+  const [ea, eb] = yield* Effect.all([Fiber.await(a), Fiber.await(b)])
+  expect(Exit.isFailure(ea)).toBe(true)
+  expect(Exit.isFailure(eb)).toBe(true)
+  if (Exit.isFailure(ea)) expect(Cause.squash(ea.cause)).toBeInstanceOf(Permission.RejectedError)
+  if (Exit.isFailure(eb)) expect(Cause.squash(eb.cause)).toBeInstanceOf(Permission.RejectedError)
+})
+
+it.instance("reply - always resolves matching pending requests in same session", function* () {
+  const a = yield* ask({
+    id: PermissionID.make("per_test5a"),
+    sessionID: SessionID.make("session_same"),
+    permission: "bash",
+    patterns: ["ls"],
+    metadata: {},
+    always: ["ls"],
+    ruleset: [],
+  }).pipe(Effect.forkScoped)
+
+  const b = yield* ask({
+    id: PermissionID.make("per_test5b"),
+    sessionID: SessionID.make("session_same"),
+    permission: "bash",
+    patterns: ["ls"],
+    metadata: {},
+    always: [],
+    ruleset: [],
+  }).pipe(Effect.forkScoped)
+
+  yield* waitForPending(2)
+  yield* reply({ requestID: PermissionID.make("per_test5a"), reply: "always" })
+
+  yield* Fiber.join(a)
+  yield* Fiber.join(b)
+  expect(yield* list()).toHaveLength(0)
+}, { git: true })
+
+it.instance("reply - always keeps other session pending", function* () {
+  const a = yield* ask({
+    id: PermissionID.make("per_test6a"),
+    sessionID: SessionID.make("session_a"),
+    permission: "bash",
+    patterns: ["ls"],
+    metadata: {},
+    always: ["ls"],
+    ruleset: [],
+  }).pipe(Effect.forkScoped)
+
+  const b = yield* ask({
+    id: PermissionID.make("per_test6b"),
+    sessionID: SessionID.make("session_b"),
+    permission: "bash",
+    patterns: ["ls"],
+    metadata: {},
+    always: [],
+    ruleset: [],
+  }).pipe(Effect.forkScoped)
+
+  yield* waitForPending(2)
+  yield* reply({ requestID: PermissionID.make("per_test6a"), reply: "always" })
+
+  yield* Fiber.join(a)
+  expect((yield* list()).map((item) => item.id)).toEqual([PermissionID.make("per_test6b")])
+
+  yield* rejectAll()
+  yield* Fiber.await(b)
+}, { git: true })
+
+it.live("permission requests stay isolated by directory", function* () {
+  const one = yield* tmpdirScoped({ git: true })
+  const two = yield* tmpdirScoped({ git: true })
+  const store = yield* InstanceStore.Service
+
+  const a = yield* store
+    .provide(
+      { directory: one },
+      ask({
+        id: PermissionID.make("per_dir_a"),
+        sessionID: SessionID.make("session_dir_a"),
         permission: "bash",
         patterns: ["ls"],
         metadata: {},
-        always: ["ls"],
-        tool: {
-          messageID: MessageID.make("msg_test"),
-          callID: "call_test",
-        },
+        always: [],
         ruleset: [],
-      }).pipe(Effect.forkScoped)
+      }),
+    )
+    .pipe(Effect.forkScoped)
 
-      const items = yield* waitForPending(1)
-      yield* reply({ requestID: items[0].id, reply: "always" })
-      yield* Fiber.await(fiber)
-
-      const ctx = yield* InstanceState.context
-      const row = Database.use((db) =>
-        db.select().from(PermissionTable).where(eq(PermissionTable.project_id, ctx.project.id)).get(),
-      )
-      expect(row?.data).toContainEqual({ permission: "bash", pattern: "ls", action: "allow" })
-
-      // 再来一次 always（不同 pattern），验证 upsert 与去重
-      const fiber2 = yield* ask({
-        sessionID: SessionID.make("session_persist"),
+  const b = yield* store
+    .provide(
+      { directory: two },
+      ask({
+        id: PermissionID.make("per_dir_b"),
+        sessionID: SessionID.make("session_dir_b"),
         permission: "bash",
         patterns: ["pwd"],
         metadata: {},
-        always: ["pwd"],
-        tool: {
-          messageID: MessageID.make("msg_test2"),
-          callID: "call_test2",
-        },
+        always: [],
         ruleset: [],
-      }).pipe(Effect.forkScoped)
-      const items2 = yield* waitForPending(1)
-      yield* reply({ requestID: items2[0].id, reply: "always" })
-      yield* Fiber.await(fiber2)
+      }),
+    )
+    .pipe(Effect.forkScoped)
 
-      const row2 = Database.use((db) =>
-        db.select().from(PermissionTable).where(eq(PermissionTable.project_id, ctx.project.id)).get(),
-      )
-      expect(row2?.data).toContainEqual({ permission: "bash", pattern: "ls", action: "allow" })
-      expect(row2?.data).toContainEqual({ permission: "bash", pattern: "pwd", action: "allow" })
-      expect(row2?.data.filter((rule) => rule.pattern === "ls")).toHaveLength(1)
-    }),
-  { git: true },
-)
+  const onePending = yield* store.provide({ directory: one }, waitForPending(1))
+  const twoPending = yield* store.provide({ directory: two }, waitForPending(1))
 
-it.instance("ask publishes the pending request and a one-time reply resolves it", () =>
-  Effect.gen(function* () {
-    const bus = yield* Bus.Service
-    const asked = yield* Deferred.make<Permission.Request>()
-    const replied = yield* Deferred.make<{ sessionID: SessionID; requestID: PermissionID; reply: Permission.Reply }>()
-    const offAsked = yield* bus.subscribeCallback(Permission.Event.Asked, (event) => {
-      Deferred.doneUnsafe(asked, Effect.succeed(event.properties))
-    })
-    yield* Effect.addFinalizer(() => Effect.sync(offAsked))
-    const offReplied = yield* bus.subscribeCallback(Permission.Event.Replied, (event) => {
-      Deferred.doneUnsafe(replied, Effect.succeed(event.properties))
-    })
-    yield* Effect.addFinalizer(() => Effect.sync(offReplied))
+  expect(onePending).toHaveLength(1)
+  expect(twoPending).toHaveLength(1)
+  expect(onePending[0].id).toBe(PermissionID.make("per_dir_a"))
+  expect(twoPending[0].id).toBe(PermissionID.make("per_dir_b"))
 
-    const request = {
-      id: PermissionID.make("per_test1"),
+  yield* store.provide({ directory: one }, reply({ requestID: onePending[0].id, reply: "reject" }))
+  yield* store.provide({ directory: two }, reply({ requestID: twoPending[0].id, reply: "reject" }))
+
+  yield* Fiber.await(a)
+  yield* Fiber.await(b)
+})
+
+it.instance("pending permission rejects on instance dispose", function* () {
+  const test = yield* TestInstance
+  const store = yield* InstanceStore.Service
+  const fiber = yield* ask({
+    id: PermissionID.make("per_dispose"),
+    sessionID: SessionID.make("session_dispose"),
+    permission: "bash",
+    patterns: ["ls"],
+    metadata: {},
+    always: [],
+    ruleset: [],
+  }).pipe(Effect.forkScoped)
+
+  expect(yield* waitForPending(1)).toHaveLength(1)
+  const ctx = yield* store.load({ directory: test.directory })
+  yield* store.dispose(ctx)
+
+  const exit = yield* Fiber.await(fiber)
+  expect(Exit.isFailure(exit)).toBe(true)
+  if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toBeInstanceOf(Permission.RejectedError)
+}, { git: true })
+
+it.instance("pending permission rejects on instance reload", function* () {
+  const test = yield* TestInstance
+  const store = yield* InstanceStore.Service
+  const fiber = yield* ask({
+    id: PermissionID.make("per_reload"),
+    sessionID: SessionID.make("session_reload"),
+    permission: "bash",
+    patterns: ["ls"],
+    metadata: {},
+    always: [],
+    ruleset: [],
+  }).pipe(Effect.forkScoped)
+
+  expect(yield* waitForPending(1)).toHaveLength(1)
+  yield* store.reload({ directory: test.directory })
+
+  const exit = yield* Fiber.await(fiber)
+  expect(Exit.isFailure(exit)).toBe(true)
+  if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toBeInstanceOf(Permission.RejectedError)
+}, { git: true })
+
+it.instance("reply - fails for unknown requestID", function* () {
+  const exit = yield* reply({ requestID: PermissionID.make("per_unknown"), reply: "once" }).pipe(Effect.exit)
+  expect(Exit.isFailure(exit)).toBe(true)
+  if (Exit.isFailure(exit)) {
+    expect(Cause.squash(exit.cause)).toMatchObject({ _tag: "Permission.NotFoundError", requestID: "per_unknown" })
+  }
+  expect(yield* list()).toHaveLength(0)
+})
+
+it.instance("ask - checks all patterns and stops on first deny", function* () {
+  const err = yield* fail(
+    ask({
       sessionID: SessionID.make("session_test"),
       permission: "bash",
-      patterns: ["ls"],
-      metadata: { cmd: "ls" },
-      always: ["ls"],
-      tool: { messageID: MessageID.make("msg_test"), callID: "call_test" },
-    }
-    const fiber = yield* ask({
-      ...request,
-      ruleset: [{ permission: "bash", pattern: "*", action: "ask" }],
-    }).pipe(Effect.forkScoped)
-
-    const event = yield* awaitWithTimeout(Deferred.await(asked), "missing permission.asked")
-    expect(event).toMatchObject(request)
-    expect(yield* list()).toEqual([event])
-
-    const response = { requestID: request.id, reply: "once" } as const
-    yield* reply(response)
-    yield* Fiber.join(fiber)
-    expect(yield* awaitWithTimeout(Deferred.await(replied), "missing permission.replied")).toEqual({
-      ...response,
-      sessionID: request.sessionID,
-    })
-    expect(yield* list()).toHaveLength(0)
-  }),
-)
-
-it.instance(
-  "reply - reject throws RejectedError",
-  () =>
-    Effect.gen(function* () {
-      const fiber = yield* ask({
-        id: PermissionID.make("per_test2"),
-        sessionID: SessionID.make("session_test"),
-        permission: "bash",
-        patterns: ["ls"],
-        metadata: {},
-        always: [],
-        ruleset: [],
-      }).pipe(Effect.forkScoped)
-
-      yield* waitForPending(1)
-      yield* reply({ requestID: PermissionID.make("per_test2"), reply: "reject" })
-
-      const exit = yield* Fiber.await(fiber)
-      expect(Exit.isFailure(exit)).toBe(true)
-      if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toBeInstanceOf(Permission.RejectedError)
+      patterns: ["rm -rf /", "echo hello"],
+      metadata: {},
+      always: [],
+      ruleset: [
+        { permission: "bash", pattern: "*", action: "allow" },
+        { permission: "bash", pattern: "rm *", action: "deny" },
+      ],
     }),
-)
+  )
+  expect(err).toBeInstanceOf(Permission.DeniedError)
+})
 
-it.instance(
-  "reply - reject with message throws CorrectedError",
-  () =>
-    Effect.gen(function* () {
-      const fiber = yield* ask({
-        id: PermissionID.make("per_test2b"),
-        sessionID: SessionID.make("session_test"),
-        permission: "bash",
-        patterns: ["ls"],
-        metadata: {},
-        always: [],
-        ruleset: [],
-      }).pipe(Effect.forkScoped)
+it.instance("ask - allows all patterns when all match allow rules", function* () {
+  const result = yield* ask({
+    sessionID: SessionID.make("session_test"),
+    permission: "bash",
+    patterns: ["echo hello", "ls -la", "pwd"],
+    metadata: {},
+    always: [],
+    ruleset: [{ permission: "bash", pattern: "*", action: "allow" }],
+  })
+  expect(result).toBeUndefined()
+})
 
-      yield* waitForPending(1)
-      yield* reply({
-        requestID: PermissionID.make("per_test2b"),
-        reply: "reject",
-        message: "Use a safer command",
-      })
-
-      const exit = yield* Fiber.await(fiber)
-      expect(Exit.isFailure(exit)).toBe(true)
-      if (Exit.isFailure(exit)) {
-        const err = Cause.squash(exit.cause)
-        expect(err).toBeInstanceOf(Permission.CorrectedError)
-        expect(String(err)).toContain("Use a safer command")
-      }
+it.instance("ask - should deny even when an earlier pattern is ask", function* () {
+  const err = yield* fail(
+    ask({
+      sessionID: SessionID.make("session_test"),
+      permission: "bash",
+      patterns: ["echo hello", "rm -rf /"],
+      metadata: {},
+      always: [],
+      ruleset: [
+        { permission: "bash", pattern: "echo *", action: "ask" },
+        { permission: "bash", pattern: "rm *", action: "deny" },
+      ],
     }),
-)
+  )
 
-it.instance(
-  "reply - always persists approval and resolves",
-  () =>
-    Effect.gen(function* () {
-      const fiber = yield* ask({
-        id: PermissionID.make("per_test3"),
-        sessionID: SessionID.make("session_test"),
-        permission: "bash",
-        patterns: ["ls"],
-        metadata: {},
-        always: ["ls"],
-        ruleset: [],
-      }).pipe(Effect.forkScoped)
+  expect(err).toBeInstanceOf(Permission.DeniedError)
+  expect(yield* list()).toHaveLength(0)
+})
 
-      yield* waitForPending(1)
-      yield* reply({ requestID: PermissionID.make("per_test3"), reply: "always" })
-      yield* Fiber.join(fiber)
+it.instance("ask - abort should clear pending request", function* () {
+  const test = yield* TestInstance
+  const store = yield* InstanceStore.Service
 
-      const result = yield* ask({
-        sessionID: SessionID.make("session_test2"),
-        permission: "bash",
-        patterns: ["ls"],
-        metadata: {},
-        always: [],
-        ruleset: [],
-      })
-      expect(result).toBeUndefined()
-    }),
-  { git: true },
-)
+  const fiber = yield* ask({
+    id: PermissionID.make("per_reload"),
+    sessionID: SessionID.make("session_reload"),
+    permission: "bash",
+    patterns: ["ls"],
+    metadata: {},
+    always: [],
+    ruleset: [{ permission: "bash", pattern: "*", action: "ask" }],
+  }).pipe(Effect.forkScoped)
 
-it.instance(
-  "reply - reject cancels all pending for same session",
-  () =>
-    Effect.gen(function* () {
-      const a = yield* ask({
-        id: PermissionID.make("per_test4a"),
-        sessionID: SessionID.make("session_same"),
-        permission: "bash",
-        patterns: ["ls"],
-        metadata: {},
-        always: [],
-        ruleset: [],
-      }).pipe(Effect.forkScoped)
+  const pending = yield* waitForPending(1)
+  expect(pending).toHaveLength(1)
+  yield* store.reload({ directory: test.directory })
 
-      const b = yield* ask({
-        id: PermissionID.make("per_test4b"),
-        sessionID: SessionID.make("session_same"),
-        permission: "edit",
-        patterns: ["foo.ts"],
-        metadata: {},
-        always: [],
-        ruleset: [],
-      }).pipe(Effect.forkScoped)
+  const exit = yield* Fiber.await(fiber)
+  expect(Exit.isFailure(exit)).toBe(true)
+  if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toBeInstanceOf(Permission.RejectedError)
+})
 
-      yield* waitForPending(2)
-      yield* reply({ requestID: PermissionID.make("per_test4a"), reply: "reject" })
-
-      const [ea, eb] = yield* Effect.all([Fiber.await(a), Fiber.await(b)])
-      expect(Exit.isFailure(ea)).toBe(true)
-      expect(Exit.isFailure(eb)).toBe(true)
-      if (Exit.isFailure(ea)) expect(Cause.squash(ea.cause)).toBeInstanceOf(Permission.RejectedError)
-      if (Exit.isFailure(eb)) expect(Cause.squash(eb.cause)).toBeInstanceOf(Permission.RejectedError)
-    }),
-)
-
-it.instance(
-  "reply - always resolves matching pending requests in same session",
-  () =>
-    Effect.gen(function* () {
-      const a = yield* ask({
-        id: PermissionID.make("per_test5a"),
-        sessionID: SessionID.make("session_same"),
-        permission: "bash",
-        patterns: ["ls"],
-        metadata: {},
-        always: ["ls"],
-        ruleset: [],
-      }).pipe(Effect.forkScoped)
-
-      const b = yield* ask({
-        id: PermissionID.make("per_test5b"),
-        sessionID: SessionID.make("session_same"),
-        permission: "bash",
-        patterns: ["ls"],
-        metadata: {},
-        always: [],
-        ruleset: [],
-      }).pipe(Effect.forkScoped)
-
-      yield* waitForPending(2)
-      yield* reply({ requestID: PermissionID.make("per_test5a"), reply: "always" })
-
-      yield* Fiber.join(a)
-      yield* Fiber.join(b)
-      expect(yield* list()).toHaveLength(0)
-    }),
-  { git: true },
-)
-
-it.instance(
-  "reply - always keeps other session pending",
-  () =>
-    Effect.gen(function* () {
-      const a = yield* ask({
-        id: PermissionID.make("per_test6a"),
-        sessionID: SessionID.make("session_a"),
-        permission: "bash",
-        patterns: ["ls"],
-        metadata: {},
-        always: ["ls"],
-        ruleset: [],
-      }).pipe(Effect.forkScoped)
-
-      const b = yield* ask({
-        id: PermissionID.make("per_test6b"),
-        sessionID: SessionID.make("session_b"),
-        permission: "bash",
-        patterns: ["ls"],
-        metadata: {},
-        always: [],
-        ruleset: [],
-      }).pipe(Effect.forkScoped)
-
-      yield* waitForPending(2)
-      yield* reply({ requestID: PermissionID.make("per_test6a"), reply: "always" })
-
-      yield* Fiber.join(a)
-      expect((yield* list()).map((item) => item.id)).toEqual([PermissionID.make("per_test6b")])
-
-      yield* rejectAll()
-      yield* Fiber.await(b)
-    }),
-  { git: true },
-)
-
-it.live("permission requests stay isolated by directory", () =>
-  Effect.gen(function* () {
-    const one = yield* tmpdirScoped({ git: true })
-    const two = yield* tmpdirScoped({ git: true })
-    const store = yield* InstanceStore.Service
-
-    const a = yield* store
-      .provide(
-        { directory: one },
-        ask({
-          id: PermissionID.make("per_dir_a"),
-          sessionID: SessionID.make("session_dir_a"),
-          permission: "bash",
-          patterns: ["ls"],
-          metadata: {},
-          always: [],
-          ruleset: [],
-        }),
-      )
-      .pipe(Effect.forkScoped)
-
-    const b = yield* store
-      .provide(
-        { directory: two },
-        ask({
-          id: PermissionID.make("per_dir_b"),
-          sessionID: SessionID.make("session_dir_b"),
-          permission: "bash",
-          patterns: ["pwd"],
-          metadata: {},
-          always: [],
-          ruleset: [],
-        }),
-      )
-      .pipe(Effect.forkScoped)
-
-    const onePending = yield* store.provide({ directory: one }, waitForPending(1))
-    const twoPending = yield* store.provide({ directory: two }, waitForPending(1))
-
-    expect(onePending).toHaveLength(1)
-    expect(twoPending).toHaveLength(1)
-    expect(onePending[0].id).toBe(PermissionID.make("per_dir_a"))
-    expect(twoPending[0].id).toBe(PermissionID.make("per_dir_b"))
-
-    yield* store.provide({ directory: one }, reply({ requestID: onePending[0].id, reply: "reject" }))
-    yield* store.provide({ directory: two }, reply({ requestID: twoPending[0].id, reply: "reject" }))
-
-    yield* Fiber.await(a)
-    yield* Fiber.await(b)
-  }),
-)
-
-it.instance(
-  "pending permission rejects on instance dispose",
-  () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const store = yield* InstanceStore.Service
-      const fiber = yield* ask({
-        id: PermissionID.make("per_dispose"),
-        sessionID: SessionID.make("session_dispose"),
-        permission: "bash",
-        patterns: ["ls"],
-        metadata: {},
-        always: [],
-        ruleset: [],
-      }).pipe(Effect.forkScoped)
-
-      expect(yield* waitForPending(1)).toHaveLength(1)
-      const ctx = yield* store.load({ directory: test.directory })
-      yield* store.dispose(ctx)
-
-      const exit = yield* Fiber.await(fiber)
-      expect(Exit.isFailure(exit)).toBe(true)
-      if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toBeInstanceOf(Permission.RejectedError)
-    }),
-  { git: true },
-)
-
-it.instance(
-  "pending permission rejects on instance reload",
-  () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const store = yield* InstanceStore.Service
-      const fiber = yield* ask({
-        id: PermissionID.make("per_reload"),
-        sessionID: SessionID.make("session_reload"),
-        permission: "bash",
-        patterns: ["ls"],
-        metadata: {},
-        always: [],
-        ruleset: [],
-      }).pipe(Effect.forkScoped)
-
-      expect(yield* waitForPending(1)).toHaveLength(1)
-      yield* store.reload({ directory: test.directory })
-
-      const exit = yield* Fiber.await(fiber)
-      expect(Exit.isFailure(exit)).toBe(true)
-      if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toBeInstanceOf(Permission.RejectedError)
-    }),
-  { git: true },
-)
-
-it.instance(
-  "reply - fails for unknown requestID",
-  () =>
-    Effect.gen(function* () {
-      const exit = yield* reply({ requestID: PermissionID.make("per_unknown"), reply: "once" }).pipe(Effect.exit)
-      expect(Exit.isFailure(exit)).toBe(true)
-      if (Exit.isFailure(exit)) {
-        expect(Cause.squash(exit.cause)).toMatchObject({ _tag: "Permission.NotFoundError", requestID: "per_unknown" })
-      }
-      expect(yield* list()).toHaveLength(0)
-    }),
-)
-
-it.instance(
-  "ask - checks all patterns and stops on first deny",
-  () =>
-    Effect.gen(function* () {
-      const err = yield* fail(
-        ask({
-          sessionID: SessionID.make("session_test"),
-          permission: "bash",
-          patterns: ["rm -rf /", "echo hello"],
-          metadata: {},
-          always: [],
-          ruleset: [
-            { permission: "bash", pattern: "*", action: "allow" },
-            { permission: "bash", pattern: "rm *", action: "deny" },
-          ],
-        }),
-      )
-      expect(err).toBeInstanceOf(Permission.DeniedError)
-    }),
-)
-
-it.instance(
-  "ask - allows all patterns when all match allow rules",
-  () =>
-    Effect.gen(function* () {
-      const result = yield* ask({
-        sessionID: SessionID.make("session_test"),
-        permission: "bash",
-        patterns: ["echo hello", "ls -la", "pwd"],
-        metadata: {},
-        always: [],
-        ruleset: [{ permission: "bash", pattern: "*", action: "allow" }],
-      })
-      expect(result).toBeUndefined()
-    }),
-)
-
-it.instance(
-  "ask - should deny even when an earlier pattern is ask",
-  () =>
-    Effect.gen(function* () {
-      const err = yield* fail(
-        ask({
-          sessionID: SessionID.make("session_test"),
-          permission: "bash",
-          patterns: ["echo hello", "rm -rf /"],
-          metadata: {},
-          always: [],
-          ruleset: [
-            { permission: "bash", pattern: "echo *", action: "ask" },
-            { permission: "bash", pattern: "rm *", action: "deny" },
-          ],
-        }),
-      )
-
-      expect(err).toBeInstanceOf(Permission.DeniedError)
-      expect(yield* list()).toHaveLength(0)
-    }),
-)
-
-it.instance(
-  "ask - abort should clear pending request",
-  () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const store = yield* InstanceStore.Service
-
-      const fiber = yield* ask({
-        id: PermissionID.make("per_reload"),
-        sessionID: SessionID.make("session_reload"),
-        permission: "bash",
-        patterns: ["ls"],
-        metadata: {},
-        always: [],
-        ruleset: [{ permission: "bash", pattern: "*", action: "ask" }],
-      }).pipe(Effect.forkScoped)
-
-      const pending = yield* waitForPending(1)
-      expect(pending).toHaveLength(1)
-      yield* store.reload({ directory: test.directory })
-
-      const exit = yield* Fiber.await(fiber)
-      expect(Exit.isFailure(exit)).toBe(true)
-      if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toBeInstanceOf(Permission.RejectedError)
-    }),
-)
-
-it.instance(
-  "real pending source read is the only mobile offer and rejection does not cancel siblings",
-  () =>
-    Effect.gen(function* () {
-      const ctx = yield* InstanceState.context
-      const directory = ctx.directory
-      const sessionID = SessionID.descending()
-      Database.use((db) =>
-        db
-          .insert(SessionTable)
-          .values({
-            id: sessionID,
-            project_id: ctx.project.id,
-            directory,
-            mode: "code",
-            slug: "mobile-approval",
-            title: "Mobile approval fixture",
-            version: "test",
-            time_created: Date.now(),
-            time_updated: Date.now(),
-          })
-          .run(),
-      )
-      const file = path.join(directory, "example.ts")
-      yield* Effect.promise(() => writeFile(file, "export const multiplier = 2\nexport const stable = 1\n"))
-      const svc = yield* Permission.Service
-      const intent = {
+it.instance("real pending source read is the only mobile offer and rejection does not cancel siblings", function* () {
+  const ctx = yield* InstanceState.context
+  const directory = ctx.directory
+  const sessionID = SessionID.descending()
+  Database.use((db) =>
+    db
+      .insert(SessionTable)
+      .values({
+        id: sessionID,
+        project_id: ctx.project.id,
         directory,
-        file,
-        offset: 2,
-        limit: 1,
-        approved: undefined as Parameters<typeof readMobileSnippet>[0] | undefined,
-      }
-      const req = (permission: string) => ({
-        sessionID,
-        permission,
-        patterns: ["example.ts"],
-        metadata: {},
-        always: ["*"],
-        ruleset: Permission.fromConfig({ "*": "ask" }),
-        tool: { messageID: MessageID.ascending(), callID: "test-call" },
+        mode: "code",
+        slug: "mobile-approval",
+        title: "Mobile approval fixture",
+        version: "test",
+        time_created: Date.now(),
+        time_updated: Date.now(),
       })
-      const mocked = yield* svc.ask(req("read")).pipe(Effect.forkScoped)
-      const native = yield* svc.ask(markMobileRead(req("read"), intent)).pipe(Effect.forkScoped)
-      yield* waitForPending(2)
-      const card = (yield* svc.mobilePending!(sessionID))[0]!
-      expect(card.path).toBe("example.ts")
-      expect(card.line).toBe(2)
-      expect(yield* svc.mobilePending!(SessionID.descending())).toEqual([])
-      const payload = { sessionID, requestID: card.requestID, ticket: card.ticket, expiresAt: card.expiresAt }
-      expect(yield* svc.mobileReply!({ ...payload, ticket: "wrong", decision: "once" })).toBe(false)
-      expect(yield* svc.mobileReply!({ ...payload, decision: "once" })).toBe(true)
-      yield* Fiber.join(native)
-      expect((yield* Effect.promise(() => readMobileSnippet(intent.approved!))).content).toBe(
-        "2: export const stable = 1",
-      )
-      expect(yield* svc.mobileReply!({ ...payload, decision: "once" })).toBe(false)
-      const rejected = yield* svc
-        .ask(markMobileRead(req("read"), { directory, file, offset: 1 }))
-        .pipe(Effect.forkScoped)
-      yield* waitForPending(2)
-      const other = (yield* svc.mobilePending!(sessionID))[0]!
-      expect(
-        yield* svc.mobileReply!({
-          sessionID,
-          requestID: other.requestID,
-          ticket: other.ticket,
-          expiresAt: other.expiresAt,
-          decision: "reject",
-        }),
-      ).toBe(true)
-      yield* Fiber.await(rejected)
-      expect(yield* svc.list()).toHaveLength(1)
-      const edited = yield* svc.ask(markMobileRead(req("read"), { directory, file, offset: 1 })).pipe(Effect.forkScoped)
-      yield* waitForPending(2)
-      const old = (yield* svc.mobilePending!(sessionID))[0]!
-      yield* Effect.promise(() => writeFile(file, "export const changed = true\n"))
-      expect(yield* svc.mobilePending!(sessionID)).toEqual([])
-      expect(yield* svc.mobilePending!(sessionID)).toEqual([])
-      expect(yield* svc.mobileReply!({ ...old, sessionID, decision: "once" })).toBe(false)
-      expect(yield* svc.list()).toHaveLength(2)
-      const stale = yield* svc.ask(markMobileRead(req("read"), { directory, file, offset: 1 })).pipe(Effect.forkScoped)
-      yield* waitForPending(3)
-      const staleCard = (yield* svc.mobilePending!(sessionID))[0]!
-      invalidateMobileApprovalPolicy()
-      expect(yield* svc.mobileReply!({ ...staleCard, sessionID, decision: "once" })).toBe(false)
-      expect(yield* svc.mobilePending!(sessionID)).toEqual([])
-      const [cleanup] = yield* svc.list()
-      yield* svc.reply({ requestID: cleanup!.id, reply: "reject" })
-      yield* Fiber.await(stale)
-      yield* Fiber.await(edited)
-      yield* Fiber.await(mocked)
+      .run(),
+  )
+  const file = path.join(directory, "example.ts")
+  yield* Effect.promise(() => writeFile(file, "export const multiplier = 2\nexport const stable = 1\n"))
+  const svc = yield* Permission.Service
+  const intent = {
+    directory,
+    file,
+    offset: 2,
+    limit: 1,
+    approved: undefined as Parameters<typeof readMobileSnippet>[0] | undefined,
+  }
+  const req = (permission: string) => ({
+    sessionID,
+    permission,
+    patterns: ["example.ts"],
+    metadata: {},
+    always: ["*"],
+    ruleset: Permission.fromConfig({ "*": "ask" }),
+    tool: { messageID: MessageID.ascending(), callID: "test-call" },
+  })
+  const mocked = yield* svc.ask(req("read")).pipe(Effect.forkScoped)
+  const native = yield* svc.ask(markMobileRead(req("read"), intent)).pipe(Effect.forkScoped)
+  yield* waitForPending(2)
+  const card = (yield* svc.mobilePending!(sessionID))[0]!
+  expect(card.path).toBe("example.ts")
+  expect(card.line).toBe(2)
+  expect(yield* svc.mobilePending!(SessionID.descending())).toEqual([])
+  const payload = { sessionID, requestID: card.requestID, ticket: card.ticket, expiresAt: card.expiresAt }
+  expect(yield* svc.mobileReply!({ ...payload, ticket: "wrong", decision: "once" })).toBe(false)
+  expect(yield* svc.mobileReply!({ ...payload, decision: "once" })).toBe(true)
+  yield* Fiber.join(native)
+  expect((yield* Effect.promise(() => readMobileSnippet(intent.approved!))).content).toBe(
+    "2: export const stable = 1",
+  )
+  expect(yield* svc.mobileReply!({ ...payload, decision: "once" })).toBe(false)
+  const rejected = yield* svc
+    .ask(markMobileRead(req("read"), { directory, file, offset: 1 }))
+    .pipe(Effect.forkScoped)
+  yield* waitForPending(2)
+  const other = (yield* svc.mobilePending!(sessionID))[0]!
+  expect(
+    yield* svc.mobileReply!({
+      sessionID,
+      requestID: other.requestID,
+      ticket: other.ticket,
+      expiresAt: other.expiresAt,
+      decision: "reject",
     }),
-  { git: true },
-)
+  ).toBe(true)
+  yield* Fiber.await(rejected)
+  expect(yield* svc.list()).toHaveLength(1)
+  const edited = yield* svc.ask(markMobileRead(req("read"), { directory, file, offset: 1 })).pipe(Effect.forkScoped)
+  yield* waitForPending(2)
+  const old = (yield* svc.mobilePending!(sessionID))[0]!
+  yield* Effect.promise(() => writeFile(file, "export const changed = true\n"))
+  expect(yield* svc.mobilePending!(sessionID)).toEqual([])
+  expect(yield* svc.mobilePending!(sessionID)).toEqual([])
+  expect(yield* svc.mobileReply!({ ...old, sessionID, decision: "once" })).toBe(false)
+  expect(yield* svc.list()).toHaveLength(2)
+  const stale = yield* svc.ask(markMobileRead(req("read"), { directory, file, offset: 1 })).pipe(Effect.forkScoped)
+  yield* waitForPending(3)
+  const staleCard = (yield* svc.mobilePending!(sessionID))[0]!
+  invalidateMobileApprovalPolicy()
+  expect(yield* svc.mobileReply!({ ...staleCard, sessionID, decision: "once" })).toBe(false)
+  expect(yield* svc.mobilePending!(sessionID)).toEqual([])
+  const [cleanup] = yield* svc.list()
+  yield* svc.reply({ requestID: cleanup!.id, reply: "reject" })
+  yield* Fiber.await(stale)
+  yield* Fiber.await(edited)
+  yield* Fiber.await(mocked)
+}, { git: true })

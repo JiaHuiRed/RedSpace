@@ -223,323 +223,305 @@ const serveRouteContextProbe = HttpRouter.add(
 ).pipe(Layer.provide(workspaceRoutingTestLayer), HttpRouter.serve, Layer.build)
 
 describe("HttpApi workspace routing middleware", () => {
-  it.live("proxies remote workspace HTTP requests through the selected workspace target", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
-      const project = yield* Project.use.fromDirectory(dir)
-      let forwarded: ProxiedRequest | undefined
+  it.live("proxies remote workspace HTTP requests through the selected workspace target", function* () {
+    const dir = yield* tmpdirScoped({ git: true })
+    const project = yield* Project.use.fromDirectory(dir)
+    let forwarded: ProxiedRequest | undefined
 
-      // This starts a second HTTP server that stands in for the redcode server
-      // backing a remote workspace. The client below still calls the local test
-      // server; only the middleware should call this server.
-      const remoteUrl = yield* startRemoteWorkspaceHttpServer((request) => {
-        forwarded = request
-        const url = requestURL(request)
-        return HttpServerResponse.json(
-          {
-            proxied: true,
-            path: url.pathname,
-            keep: url.searchParams.get("keep"),
-            workspace: url.searchParams.get("workspace"),
-          },
-          { status: 201, headers: { "x-remote": "yes" } },
-        )
-      })
-      // The adapter target tells the middleware where to proxy selected remote
-      // workspace requests. Appending /probe to this base should produce
-      // `${remoteUrl}/base/probe` on the fake remote server above.
-      const workspace = yield* createRemoteWorkspace({
-        dir,
-        projectID: project.project.id,
-        type: "remote-http-target",
-        url: `${remoteUrl}/base`,
-        headers: { "x-target-auth": "secret" },
-      })
-
-      // The local /probe handler should not run. Selecting a remote workspace
-      // should make the middleware call HttpApiProxy.http instead.
-      yield* HttpRouter.add("PATCH", "/probe", HttpServerResponse.text("route called")).pipe(
-        Layer.provide(workspaceRoutingTestLayer),
-        HttpRouter.serve,
-        Layer.build,
+    // This starts a second HTTP server that stands in for the redcode server
+    // backing a remote workspace. The client below still calls the local test
+    // server; only the middleware should call this server.
+    const remoteUrl = yield* startRemoteWorkspaceHttpServer((request) => {
+      forwarded = request
+      const url = requestURL(request)
+      return HttpServerResponse.json(
+        {
+          proxied: true,
+          path: url.pathname,
+          keep: url.searchParams.get("keep"),
+          workspace: url.searchParams.get("workspace"),
+        },
+        { status: 201, headers: { "x-remote": "yes" } },
       )
+    })
+    // The adapter target tells the middleware where to proxy selected remote
+    // workspace requests. Appending /probe to this base should produce
+    // `${remoteUrl}/base/probe` on the fake remote server above.
+    const workspace = yield* createRemoteWorkspace({
+      dir,
+      projectID: project.project.id,
+      type: "remote-http-target",
+      url: `${remoteUrl}/base`,
+      headers: { "x-target-auth": "secret" },
+    })
 
-      const response = yield* HttpClientRequest.patch(`/probe?workspace=${workspace.id}&keep=yes`).pipe(
-        HttpClientRequest.setHeaders({
-          "content-type": "application/json",
-          "x-redcode-directory": "/secret/path",
-          "x-redcode-workspace": "internal",
-        }),
-        HttpClient.execute,
-      )
+    // The local /probe handler should not run. Selecting a remote workspace
+    // should make the middleware call HttpApiProxy.http instead.
+    yield* HttpRouter.add("PATCH", "/probe", HttpServerResponse.text("route called")).pipe(
+      Layer.provide(workspaceRoutingTestLayer),
+      HttpRouter.serve,
+      Layer.build,
+    )
 
-      expect(response.status).toBe(201)
-      expect(response.headers["x-remote"]).toBe("yes")
-      expect(yield* response.json).toEqual({ proxied: true, path: "/base/probe", keep: "yes", workspace: null })
-      const forwardedURL = forwarded ? requestURL(forwarded) : undefined
-      // These assertions are the routing contract: append the original path to
-      // the remote base URL, preserve normal query params, and remove workspace.
-      expect(forwardedURL?.pathname).toBe("/base/probe")
-      expect(forwardedURL?.searchParams.get("keep")).toBe("yes")
-      expect(forwardedURL?.searchParams.get("workspace")).toBeNull()
-      expect(forwarded?.method).toBe("PATCH")
-      expect(forwarded?.headers["content-type"]).toBe("application/json")
-      expect(forwarded?.headers["x-target-auth"]).toBe("secret")
-      expect(forwarded?.headers["x-redcode-directory"]).toBeUndefined()
-      expect(forwarded?.headers["x-redcode-workspace"]).toBeUndefined()
-    }),
-  )
+    const response = yield* HttpClientRequest.patch(`/probe?workspace=${workspace.id}&keep=yes`).pipe(
+      HttpClientRequest.setHeaders({
+        "content-type": "application/json",
+        "x-redcode-directory": "/secret/path",
+        "x-redcode-workspace": "internal",
+      }),
+      HttpClient.execute,
+    )
 
-  it.live("waits for sync fence headers from remote workspace HTTP responses", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
-      const project = yield* Project.use.fromDirectory(dir)
-      const workspaceID = WorkspaceID.ascending()
-      const type = "remote-http-fence-target"
-      const waited = yield* Ref.make<{ workspaceID: WorkspaceID; state: Record<string, number> } | undefined>(undefined)
+    expect(response.status).toBe(201)
+    expect(response.headers["x-remote"]).toBe("yes")
+    expect(yield* response.json).toEqual({ proxied: true, path: "/base/probe", keep: "yes", workspace: null })
+    const forwardedURL = forwarded ? requestURL(forwarded) : undefined
+    // These assertions are the routing contract: append the original path to
+    // the remote base URL, preserve normal query params, and remove workspace.
+    expect(forwardedURL?.pathname).toBe("/base/probe")
+    expect(forwardedURL?.searchParams.get("keep")).toBe("yes")
+    expect(forwardedURL?.searchParams.get("workspace")).toBeNull()
+    expect(forwarded?.method).toBe("PATCH")
+    expect(forwarded?.headers["content-type"]).toBe("application/json")
+    expect(forwarded?.headers["x-target-auth"]).toBe("secret")
+    expect(forwarded?.headers["x-redcode-directory"]).toBeUndefined()
+    expect(forwarded?.headers["x-redcode-workspace"]).toBeUndefined()
+  })
 
-      const remoteUrl = yield* startRemoteWorkspaceHttpServer(() =>
-        HttpServerResponse.json(
-          { proxied: true },
-          { status: 202, headers: { [FenceHeader]: JSON.stringify({ aggregate: 3 }) } },
+  it.live("waits for sync fence headers from remote workspace HTTP responses", function* () {
+    const dir = yield* tmpdirScoped({ git: true })
+    const project = yield* Project.use.fromDirectory(dir)
+    const workspaceID = WorkspaceID.ascending()
+    const type = "remote-http-fence-target"
+    const waited = yield* Ref.make<{ workspaceID: WorkspaceID; state: Record<string, number> } | undefined>(undefined)
+
+    const remoteUrl = yield* startRemoteWorkspaceHttpServer(() =>
+      HttpServerResponse.json(
+        { proxied: true },
+        { status: 202, headers: { [FenceHeader]: JSON.stringify({ aggregate: 3 }) } },
+      ),
+    )
+    registerAdapter(project.project.id, type, remoteAdapter(path.join(dir, `.${type}`), `${remoteUrl}/base`))
+
+    const workspace = Workspace.Service.of({
+      create: () => Effect.die("unused"),
+      sessionWarp: () => Effect.die("unused"),
+      list: () => Effect.die("unused"),
+      syncList: () => Effect.die("unused"),
+      get: (id) =>
+        Effect.succeed(
+          id === workspaceID
+            ? {
+                id: workspaceID,
+                type,
+                branch: null,
+                name: "remote-http-fence-target",
+                directory: null,
+                extra: null,
+                projectID: project.project.id,
+                timeUsed: Date.now(),
+              }
+            : undefined,
         ),
-      )
-      registerAdapter(project.project.id, type, remoteAdapter(path.join(dir, `.${type}`), `${remoteUrl}/base`))
+      remove: () => Effect.die("unused"),
+      status: () => Effect.die("unused"),
+      isSyncing: () => Effect.succeed(true),
+      waitForSync: (id, state) => Ref.set(waited, { workspaceID: id, state }),
+      startWorkspaceSyncing: () => Effect.die("unused"),
+    })
 
-      const workspace = Workspace.Service.of({
-        create: () => Effect.die("unused"),
-        sessionWarp: () => Effect.die("unused"),
-        list: () => Effect.die("unused"),
-        syncList: () => Effect.die("unused"),
-        get: (id) =>
-          Effect.succeed(
-            id === workspaceID
-              ? {
-                  id: workspaceID,
-                  type,
-                  branch: null,
-                  name: "remote-http-fence-target",
-                  directory: null,
-                  extra: null,
-                  projectID: project.project.id,
-                  timeUsed: Date.now(),
-                }
-              : undefined,
-          ),
-        remove: () => Effect.die("unused"),
-        status: () => Effect.die("unused"),
-        isSyncing: () => Effect.succeed(true),
-        waitForSync: (id, state) => Ref.set(waited, { workspaceID: id, state }),
-        startWorkspaceSyncing: () => Effect.die("unused"),
-      })
+    yield* HttpRouter.add("PATCH", "/probe", HttpServerResponse.text("route called")).pipe(
+      Layer.provide(workspaceRoutingTestLayer),
+      Layer.provide(Layer.succeed(Workspace.Service, workspace)),
+      HttpRouter.serve,
+      Layer.build,
+    )
 
-      yield* HttpRouter.add("PATCH", "/probe", HttpServerResponse.text("route called")).pipe(
-        Layer.provide(workspaceRoutingTestLayer),
-        Layer.provide(Layer.succeed(Workspace.Service, workspace)),
-        HttpRouter.serve,
-        Layer.build,
-      )
+    const response = yield* HttpClientRequest.patch(`/probe?workspace=${workspaceID}`).pipe(HttpClient.execute)
 
-      const response = yield* HttpClientRequest.patch(`/probe?workspace=${workspaceID}`).pipe(HttpClient.execute)
+    expect(response.status).toBe(202)
+    expect(yield* response.json).toEqual({ proxied: true })
+    expect(yield* Ref.get(waited)).toEqual({ workspaceID, state: { aggregate: 3 } })
+  })
 
-      expect(response.status).toBe(202)
-      expect(yield* response.json).toEqual({ proxied: true })
-      expect(yield* Ref.get(waited)).toEqual({ workspaceID, state: { aggregate: 3 } })
-    }),
-  )
+  it.live("returns 503 when a remote workspace is not actively syncing", function* () {
+    const dir = yield* tmpdirScoped({ git: true })
+    const project = yield* Project.use.fromDirectory(dir)
+    const workspaceID = yield* insertRemoteWorkspaceWithoutSync({
+      dir,
+      projectID: project.project.id,
+      type: "remote-not-syncing",
+      url: "http://127.0.0.1:1/base",
+    })
 
-  it.live("returns 503 when a remote workspace is not actively syncing", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
-      const project = yield* Project.use.fromDirectory(dir)
-      const workspaceID = yield* insertRemoteWorkspaceWithoutSync({
-        dir,
-        projectID: project.project.id,
-        type: "remote-not-syncing",
-        url: "http://127.0.0.1:1/base",
-      })
+    yield* HttpRouter.add("GET", "/probe", HttpServerResponse.text("route called")).pipe(
+      Layer.provide(workspaceRoutingTestLayer),
+      HttpRouter.serve,
+      Layer.build,
+    )
 
-      yield* HttpRouter.add("GET", "/probe", HttpServerResponse.text("route called")).pipe(
-        Layer.provide(workspaceRoutingTestLayer),
-        HttpRouter.serve,
-        Layer.build,
-      )
+    const response = yield* HttpClient.get(`/probe?workspace=${workspaceID}`)
 
-      const response = yield* HttpClient.get(`/probe?workspace=${workspaceID}`)
+    expect(response.status).toBe(503)
+    expect(yield* response.text).toBe(`broken sync connection for workspace: ${workspaceID}`)
+  })
 
-      expect(response.status).toBe(503)
-      expect(yield* response.text).toBe(`broken sync connection for workspace: ${workspaceID}`)
-    }),
-  )
+  it.live("proxies remote workspace WebSocket requests through the selected workspace target", function* () {
+    const dir = yield* tmpdirScoped({ git: true })
+    const project = yield* Project.use.fromDirectory(dir)
+    const remoteUrl = yield* listenRemoteWebSocket()
+    const workspace = yield* createRemoteWorkspace({
+      dir,
+      projectID: project.project.id,
+      type: "remote-websocket-target",
+      url: `${remoteUrl}/base`,
+    })
 
-  it.live("proxies remote workspace WebSocket requests through the selected workspace target", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
-      const project = yield* Project.use.fromDirectory(dir)
-      const remoteUrl = yield* listenRemoteWebSocket()
-      const workspace = yield* createRemoteWorkspace({
-        dir,
-        projectID: project.project.id,
-        type: "remote-websocket-target",
-        url: `${remoteUrl}/base`,
-      })
+    // The client connects to the local test server. The middleware should
+    // detect the WebSocket upgrade and proxy it to the remote /base/probe.
+    yield* HttpRouter.add("GET", "/probe", HttpServerResponse.text("route called")).pipe(
+      Layer.provide(workspaceRoutingTestLayer),
+      HttpRouter.serve,
+      Layer.build,
+    )
 
-      // The client connects to the local test server. The middleware should
-      // detect the WebSocket upgrade and proxy it to the remote /base/probe.
-      yield* HttpRouter.add("GET", "/probe", HttpServerResponse.text("route called")).pipe(
-        Layer.provide(workspaceRoutingTestLayer),
-        HttpRouter.serve,
-        Layer.build,
-      )
-
-      const socket = yield* Socket.makeWebSocket(
-        `${(yield* serverUrl).replace(/^http/, "ws")}/probe?workspace=${workspace.id}`,
-        { protocols: "chat" },
-      )
-      const messages = yield* Queue.unbounded<string>()
-      // 261022 Red: effect 4.0.5 移除 socket.runRaw，消费统一走 reader.pull 循环
-      yield* Effect.gen(function* () {
-        const { pull } = yield* socket.reader
-        while (true) {
-          const batch = yield* pull
-          for (const message of batch) {
-            yield* Queue.offer(messages, String(message))
-          }
+    const socket = yield* Socket.makeWebSocket(
+      `${(yield* serverUrl).replace(/^http/, "ws")}/probe?workspace=${workspace.id}`,
+      { protocols: "chat" },
+    )
+    const messages = yield* Queue.unbounded<string>()
+    // 261022 Red: effect 4.0.5 移除 socket.runRaw，消费统一走 reader.pull 循环
+    yield* Effect.gen(function* () {
+      const { pull } = yield* socket.reader
+      while (true) {
+        const batch = yield* pull
+        for (const message of batch) {
+          yield* Queue.offer(messages, String(message))
         }
-      })
-        .pipe(Effect.catch(() => Effect.void))
-        .pipe(Effect.forkScoped)
-      const writer = yield* socket.writer
+      }
+    })
+      .pipe(Effect.catch(() => Effect.void))
+      .pipe(Effect.forkScoped)
+    const writer = yield* socket.writer
 
-      expect(yield* Queue.take(messages)).toBe("protocol:chat")
-      yield* writer.write("hello")
-      expect(yield* Queue.take(messages)).toBe("echo:hello")
-    }),
-  )
+    expect(yield* Queue.take(messages)).toBe("protocol:chat")
+    yield* writer.write("hello")
+    expect(yield* Queue.take(messages)).toBe("echo:hello")
+  })
 
-  it.live("returns a missing workspace response for unknown workspace ids", () =>
-    Effect.gen(function* () {
-      const workspaceID = WorkspaceID.ascending("wrk_missing")
-      // If the middleware resolves the workspace first, this handler is never
-      // reached and the response should be the middleware error response.
-      yield* HttpRouter.add("GET", "/probe", HttpServerResponse.text("route called")).pipe(
-        Layer.provide(workspaceRoutingTestLayer),
-        HttpRouter.serve,
-        Layer.build,
-      )
+  it.live("returns a missing workspace response for unknown workspace ids", function* () {
+    const workspaceID = WorkspaceID.ascending("wrk_missing")
+    // If the middleware resolves the workspace first, this handler is never
+    // reached and the response should be the middleware error response.
+    yield* HttpRouter.add("GET", "/probe", HttpServerResponse.text("route called")).pipe(
+      Layer.provide(workspaceRoutingTestLayer),
+      HttpRouter.serve,
+      Layer.build,
+    )
 
-      const response = yield* HttpClient.get(`/probe?workspace=${workspaceID}`)
+    const response = yield* HttpClient.get(`/probe?workspace=${workspaceID}`)
 
-      expect(response.status).toBe(500)
-      expect(yield* response.text).toBe(`Workspace not found: ${workspaceID}`)
-    }),
-  )
+    expect(response.status).toBe(500)
+    expect(yield* response.text).toBe(`Workspace not found: ${workspaceID}`)
+  })
 
-  it.live("keeps control-plane routes local even when workspace is selected", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
-      const project = yield* Project.use.fromDirectory(dir)
+  it.live("keeps control-plane routes local even when workspace is selected", function* () {
+    const dir = yield* tmpdirScoped({ git: true })
+    const project = yield* Project.use.fromDirectory(dir)
 
-      const workspaceDir = path.join(dir, ".workspace-local")
-      const workspace = yield* createLocalWorkspace({
-        projectID: project.project.id,
-        type: "control-plane-target",
-        directory: workspaceDir,
-      })
+    const workspaceDir = path.join(dir, ".workspace-local")
+    const workspace = yield* createLocalWorkspace({
+      projectID: project.project.id,
+      type: "control-plane-target",
+      directory: workspaceDir,
+    })
 
-      // GET /session is a control-plane route: it lists sessions for the main
-      // process and should not be redirected into the selected workspace target.
-      yield* HttpRouter.add(
-        "GET",
-        "/session",
-        Effect.gen(function* () {
-          const route = yield* WorkspaceRouteContext
-          return yield* HttpServerResponse.json({ directory: route.directory, workspaceID: route.workspaceID })
-        }),
-      ).pipe(Layer.provide(workspaceRoutingTestLayer), HttpRouter.serve, Layer.build)
+    // GET /session is a control-plane route: it lists sessions for the main
+    // process and should not be redirected into the selected workspace target.
+    yield* HttpRouter.add(
+      "GET",
+      "/session",
+      Effect.gen(function* () {
+        const route = yield* WorkspaceRouteContext
+        return yield* HttpServerResponse.json({ directory: route.directory, workspaceID: route.workspaceID })
+      }),
+    ).pipe(Layer.provide(workspaceRoutingTestLayer), HttpRouter.serve, Layer.build)
 
-      const response = yield* HttpClient.get(`/session?workspace=${workspace.id}`)
+    const response = yield* HttpClient.get(`/session?workspace=${workspace.id}`)
 
-      expect(response.status).toBe(200)
-      expect(yield* response.json).toEqual({ directory: process.cwd(), workspaceID: workspace.id })
-    }),
-  )
+    expect(response.status).toBe(200)
+    expect(yield* response.json).toEqual({ directory: process.cwd(), workspaceID: workspace.id })
+  })
 
-  it.live("keeps workspace control routes local even when workspace is selected", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
-      const project = yield* Project.use.fromDirectory(dir)
-      const workspaceDir = path.join(dir, ".workspace-local")
-      const workspace = yield* createLocalWorkspace({
-        projectID: project.project.id,
-        type: "workspace-control-plane-target",
-        directory: workspaceDir,
-      })
+  it.live("keeps workspace control routes local even when workspace is selected", function* () {
+    const dir = yield* tmpdirScoped({ git: true })
+    const project = yield* Project.use.fromDirectory(dir)
+    const workspaceDir = path.join(dir, ".workspace-local")
+    const workspace = yield* createLocalWorkspace({
+      projectID: project.project.id,
+      type: "workspace-control-plane-target",
+      directory: workspaceDir,
+    })
 
-      // Workspace CRUD/status routes manage the control plane itself. Selecting
-      // a workspace should preserve the selected id for handlers, but must not
-      // swap the route context to the workspace target directory.
-      yield* HttpRouter.add(
-        "GET",
-        WorkspacePaths.list,
-        Effect.gen(function* () {
-          const route = yield* WorkspaceRouteContext
-          return yield* HttpServerResponse.json({ directory: route.directory, workspaceID: route.workspaceID })
-        }),
-      ).pipe(Layer.provide(workspaceRoutingTestLayer), HttpRouter.serve, Layer.build)
+    // Workspace CRUD/status routes manage the control plane itself. Selecting
+    // a workspace should preserve the selected id for handlers, but must not
+    // swap the route context to the workspace target directory.
+    yield* HttpRouter.add(
+      "GET",
+      WorkspacePaths.list,
+      Effect.gen(function* () {
+        const route = yield* WorkspaceRouteContext
+        return yield* HttpServerResponse.json({ directory: route.directory, workspaceID: route.workspaceID })
+      }),
+    ).pipe(Layer.provide(workspaceRoutingTestLayer), HttpRouter.serve, Layer.build)
 
-      const response = yield* HttpClient.get(`${WorkspacePaths.list}?workspace=${workspace.id}`)
+    const response = yield* HttpClient.get(`${WorkspacePaths.list}?workspace=${workspace.id}`)
 
-      expect(response.status).toBe(200)
-      expect(yield* response.json).toEqual({ directory: process.cwd(), workspaceID: workspace.id })
-    }),
-  )
+    expect(response.status).toBe(200)
+    expect(yield* response.json).toEqual({ directory: process.cwd(), workspaceID: workspace.id })
+  })
 
-  it.live("uses directory query/header fallback when no workspace is selected", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      const queryDir = path.join(dir, "query-target")
-      const headerDir = path.join(dir, "header-target")
-      yield* serveRouteContextProbe
+  it.live("uses directory query/header fallback when no workspace is selected", function* () {
+    const dir = yield* tmpdirScoped()
+    const queryDir = path.join(dir, "query-target")
+    const headerDir = path.join(dir, "header-target")
+    yield* serveRouteContextProbe
 
-      // Without a selected workspace, the middleware falls back to request
-      // directory hints before using the process cwd.
-      const queryResponse = yield* HttpClient.get(`/probe?directory=${encodeURIComponent(queryDir)}`)
-      const headerResponse = yield* HttpClientRequest.get("/probe").pipe(
-        HttpClientRequest.setHeader("x-redcode-directory", headerDir),
-        HttpClient.execute,
-      )
+    // Without a selected workspace, the middleware falls back to request
+    // directory hints before using the process cwd.
+    const queryResponse = yield* HttpClient.get(`/probe?directory=${encodeURIComponent(queryDir)}`)
+    const headerResponse = yield* HttpClientRequest.get("/probe").pipe(
+      HttpClientRequest.setHeader("x-redcode-directory", headerDir),
+      HttpClient.execute,
+    )
 
-      expect(queryResponse.status).toBe(200)
-      expect(yield* queryResponse.json).toEqual({ directory: queryDir })
-      expect(headerResponse.status).toBe(200)
-      expect(yield* headerResponse.json).toEqual({ directory: headerDir })
-    }),
-  )
+    expect(queryResponse.status).toBe(200)
+    expect(yield* queryResponse.json).toEqual({ directory: queryDir })
+    expect(headerResponse.status).toBe(200)
+    expect(yield* headerResponse.json).toEqual({ directory: headerDir })
+  })
 
-  it.live("routes local workspace requests through WorkspaceRouteContext", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
-      const project = yield* Project.use.fromDirectory(dir)
+  it.live("routes local workspace requests through WorkspaceRouteContext", function* () {
+    const dir = yield* tmpdirScoped({ git: true })
+    const project = yield* Project.use.fromDirectory(dir)
 
-      const workspaceDir = path.join(dir, ".workspace-local")
-      const workspace = yield* createLocalWorkspace({
-        projectID: project.project.id,
-        type: "local-target",
-        directory: workspaceDir,
-      })
+    const workspaceDir = path.join(dir, ".workspace-local")
+    const workspace = yield* createLocalWorkspace({
+      projectID: project.project.id,
+      type: "local-target",
+      directory: workspaceDir,
+    })
 
-      yield* serveRouteContextProbe
+    yield* serveRouteContextProbe
 
-      // /probe is not a control-plane route, so selecting a local workspace
-      // should swap the route context to the workspace target directory.
-      const response = yield* HttpClient.get(`/probe?workspace=${workspace.id}`)
+    // /probe is not a control-plane route, so selecting a local workspace
+    // should swap the route context to the workspace target directory.
+    const response = yield* HttpClient.get(`/probe?workspace=${workspace.id}`)
 
-      expect(response.status).toBe(200)
-      expect(yield* response.json).toEqual({
-        directory: workspaceDir,
-        workspaceID: workspace.id,
-      })
-    }),
-  )
+    expect(response.status).toBe(200)
+    expect(yield* response.json).toEqual({
+      directory: workspaceDir,
+      workspaceID: workspace.id,
+    })
+  })
 })

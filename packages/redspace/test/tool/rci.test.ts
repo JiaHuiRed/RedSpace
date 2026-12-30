@@ -101,81 +101,75 @@ it.instance(
   },
 )
 
-it.instance("ranks live source across files and replaces same-size declarations without reindexing", () =>
-  Effect.gen(function* () {
-    const { directory } = yield* TestInstance
-    const context = yield* (yield* CodeContextTool).init()
-    const symbol = yield* (yield* CodeSymbolTool).init()
-    const file = path.join(directory, "flight.ts")
-    yield* Effect.promise(() => fs.writeFile(file, "export function recordMcpCall() { return 1 }"))
-    yield* Effect.promise(() => fs.writeFile(path.join(directory, "invoke.ts"), "recordMcpCall()"))
-    const result = yield* context.execute({ query: "recordMcpCall" }, ctx)
-    expect(result.output).toContain("flight.ts:1")
-    expect(result.output).toContain("invoke.ts:1")
-    expect((yield* symbol.execute({ name: "recordMcpCall" }, ctx)).output).toContain("return 1")
-    yield* Effect.promise(() => fs.writeFile(file, "export function removeMcpCall() { return 2 }"))
-    expect((yield* symbol.execute({ name: "recordMcpCall" }, ctx)).output).not.toContain("flight.ts:")
-    expect((yield* symbol.execute({ file: "flight.ts" }, ctx)).output).toContain("removeMcpCall")
-    expect((yield* context.execute({ query: "removeMcpCall" }, ctx)).output).toContain("return 2")
-  }),
-)
+it.instance("ranks live source across files and replaces same-size declarations without reindexing", function* () {
+  const { directory } = yield* TestInstance
+  const context = yield* (yield* CodeContextTool).init()
+  const symbol = yield* (yield* CodeSymbolTool).init()
+  const file = path.join(directory, "flight.ts")
+  yield* Effect.promise(() => fs.writeFile(file, "export function recordMcpCall() { return 1 }"))
+  yield* Effect.promise(() => fs.writeFile(path.join(directory, "invoke.ts"), "recordMcpCall()"))
+  const result = yield* context.execute({ query: "recordMcpCall" }, ctx)
+  expect(result.output).toContain("flight.ts:1")
+  expect(result.output).toContain("invoke.ts:1")
+  expect((yield* symbol.execute({ name: "recordMcpCall" }, ctx)).output).toContain("return 1")
+  yield* Effect.promise(() => fs.writeFile(file, "export function removeMcpCall() { return 2 }"))
+  expect((yield* symbol.execute({ name: "recordMcpCall" }, ctx)).output).not.toContain("flight.ts:")
+  expect((yield* symbol.execute({ file: "flight.ts" }, ctx)).output).toContain("removeMcpCall")
+  expect((yield* context.execute({ query: "removeMcpCall" }, ctx)).output).toContain("return 2")
+})
 
-it.instance("asks for source reads, handles duplicate names, and bounds UTF-8 output", () =>
-  Effect.gen(function* () {
-    const { directory } = yield* TestInstance
-    const symbol = yield* (yield* CodeSymbolTool).init()
-    const context = yield* (yield* CodeContextTool).init()
-    yield* Effect.promise(() => fs.writeFile(path.join(directory, "a.py"), "def greet():\n    return '你好'"))
-    yield* Effect.promise(() => fs.writeFile(path.join(directory, "b.html"), "<script>function greet(){}</script>"))
-    const asks: string[] = []
-    const found = yield* symbol.execute(
-      { name: "greet" },
-      {
-        ...ctx,
-        ask: (req) =>
-          Effect.sync(() => {
-            asks.push(req.permission)
-          }),
-      },
-    )
-    expect(asks).toEqual(["grep", "read", "read"])
-    expect(found.output).toContain("a.py:1")
-    expect(found.output).toContain("b.html:1")
-    yield* Effect.promise(() =>
-      fs.writeFile(path.join(directory, "long.ts"), `const chineseText = "${"汉".repeat(500)}"`),
-    )
-    const short = yield* context.execute({ query: "chineseText", maxBytes: 512 }, ctx)
-    expect(Buffer.byteLength(short.output)).toBeLessThanOrEqual(512)
-    expect(short.output).toContain("Partial")
-    expect(short.output).not.toContain("�")
-    const wide = yield* context.execute({ query: "chineseText", maxBytes: 4096 }, ctx)
-    expect(wide.output).toContain("…")
-    expect((wide.output.match(/汉/g) ?? []).length).toBeLessThan(220)
-  }),
-)
+it.instance("asks for source reads, handles duplicate names, and bounds UTF-8 output", function* () {
+  const { directory } = yield* TestInstance
+  const symbol = yield* (yield* CodeSymbolTool).init()
+  const context = yield* (yield* CodeContextTool).init()
+  yield* Effect.promise(() => fs.writeFile(path.join(directory, "a.py"), "def greet():\n    return '你好'"))
+  yield* Effect.promise(() => fs.writeFile(path.join(directory, "b.html"), "<script>function greet(){}</script>"))
+  const asks: string[] = []
+  const found = yield* symbol.execute(
+    { name: "greet" },
+    {
+      ...ctx,
+      ask: (req) =>
+        Effect.sync(() => {
+          asks.push(req.permission)
+        }),
+    },
+  )
+  expect(asks).toEqual(["grep", "read", "read"])
+  expect(found.output).toContain("a.py:1")
+  expect(found.output).toContain("b.html:1")
+  yield* Effect.promise(() =>
+    fs.writeFile(path.join(directory, "long.ts"), `const chineseText = "${"汉".repeat(500)}"`),
+  )
+  const short = yield* context.execute({ query: "chineseText", maxBytes: 512 }, ctx)
+  expect(Buffer.byteLength(short.output)).toBeLessThanOrEqual(512)
+  expect(short.output).toContain("Partial")
+  expect(short.output).not.toContain("�")
+  const wide = yield* context.execute({ query: "chineseText", maxBytes: 4096 }, ctx)
+  expect(wide.output).toContain("…")
+  expect((wide.output.match(/汉/g) ?? []).length).toBeLessThan(220)
+})
 
-it.instance("keeps source definitions and calls when docs and tests also match", () =>
-  Effect.gen(function* () {
-    const { directory } = yield* TestInstance
-    const context = yield* (yield* CodeContextTool).init()
-    const write = (name: string, text: string) =>
-      Effect.promise(async () => {
-        await fs.mkdir(path.dirname(path.join(directory, name)), { recursive: true })
-        await fs.writeFile(path.join(directory, name), text)
-      })
-    yield* write("docs/guide.md", `guide ${"说明".repeat(40)} recordMcpCall()\n`.repeat(20))
-    yield* write("test/use.test.ts", "recordMcpCall()\n".repeat(10))
-    yield* write("src/flight.ts", "export function recordMcpCall() { return 1 }\n")
-    yield* write("src/tools.ts", "recordMcpCall()\n")
-    const result = yield* context.execute({ query: "recordMcpCall", maxBytes: 1024 }, ctx)
-    const flight = `${path.join("src", "flight.ts")}:1`
-    const tools = `${path.join("src", "tools.ts")}:1`
-    expect(result.output).toContain(flight)
-    expect(result.output).toContain(tools)
-    expect(result.output.indexOf(flight)).toBeLessThan(result.output.indexOf(tools))
-    expect(result.metadata.truncated).toBe(true)
-  }),
-)
+it.instance("keeps source definitions and calls when docs and tests also match", function* () {
+  const { directory } = yield* TestInstance
+  const context = yield* (yield* CodeContextTool).init()
+  const write = (name: string, text: string) =>
+    Effect.promise(async () => {
+      await fs.mkdir(path.dirname(path.join(directory, name)), { recursive: true })
+      await fs.writeFile(path.join(directory, name), text)
+    })
+  yield* write("docs/guide.md", `guide ${"说明".repeat(40)} recordMcpCall()\n`.repeat(20))
+  yield* write("test/use.test.ts", "recordMcpCall()\n".repeat(10))
+  yield* write("src/flight.ts", "export function recordMcpCall() { return 1 }\n")
+  yield* write("src/tools.ts", "recordMcpCall()\n")
+  const result = yield* context.execute({ query: "recordMcpCall", maxBytes: 1024 }, ctx)
+  const flight = `${path.join("src", "flight.ts")}:1`
+  const tools = `${path.join("src", "tools.ts")}:1`
+  expect(result.output).toContain(flight)
+  expect(result.output).toContain(tools)
+  expect(result.output.indexOf(flight)).toBeLessThan(result.output.indexOf(tools))
+  expect(result.metadata.truncated).toBe(true)
+})
 
 it.instance(
   "scopes all RCI entry points to one package and keeps root-relative coordinates and ignores",
@@ -293,43 +287,38 @@ it.instance(
   },
 )
 
-it.instance(
-  "RCI keeps time-limited matches as candidates and does not rescan or infer uniqueness",
-  () =>
-    Effect.gen(function* () {
-      const rg = yield* Ripgrep.Service
-      const budgets: (number | undefined)[] = []
-      const limited: Ripgrep.Interface = {
-        ...rg,
-        search: (input) =>
-          Effect.gen(function* () {
-            budgets.push(input.budget?.maxDurationMs)
-            const found = yield* rg.search(input)
-            return input.file ? found : { ...found, partial: true, timedOut: true, capped: true }
-          }),
-      }
-      const context = yield* (yield* CodeContextTool.pipe(Effect.provideService(Ripgrep.Service, limited))).init()
-      const symbol = yield* (yield* CodeSymbolTool.pipe(Effect.provideService(Ripgrep.Service, limited))).init()
-      const refs = yield* (yield* CodeRefsTool.pipe(Effect.provideService(Ripgrep.Service, limited))).init()
-      const name = "drawMarker"
-      const definition = yield* symbol.execute({ name, scope: "." }, ctx)
-      expect(definition.metadata).not.toHaveProperty("sourceRows")
-      expect(definition.output).not.toContain("return 1")
-      for (const result of [
-        definition,
-        yield* context.execute({ query: "drawMarker draw", maxBytes: 512 }, ctx),
-        yield* refs.execute({ name }, ctx),
-      ]) {
-        expect(result.output).toContain("drawing.ts")
-        expect(result.output).toMatch(/timed out.*scope/i)
-        expect(result.metadata.truncated).toBe(true)
-      }
-      const scoped = yield* symbol.execute({ name, scope: "src" }, ctx)
-      expect(scoped.output).toContain("return 1")
-      expect(budgets).toEqual([10_000, 10_000, 10_000, undefined])
-    }),
-  { files: { "src/drawing.ts": "export function drawMarker() { return 1 }\n" } },
-)
+it.instance("RCI keeps time-limited matches as candidates and does not rescan or infer uniqueness", function* () {
+  const rg = yield* Ripgrep.Service
+  const budgets: (number | undefined)[] = []
+  const limited: Ripgrep.Interface = {
+    ...rg,
+    search: (input) =>
+      Effect.gen(function* () {
+        budgets.push(input.budget?.maxDurationMs)
+        const found = yield* rg.search(input)
+        return input.file ? found : { ...found, partial: true, timedOut: true, capped: true }
+      }),
+  }
+  const context = yield* (yield* CodeContextTool.pipe(Effect.provideService(Ripgrep.Service, limited))).init()
+  const symbol = yield* (yield* CodeSymbolTool.pipe(Effect.provideService(Ripgrep.Service, limited))).init()
+  const refs = yield* (yield* CodeRefsTool.pipe(Effect.provideService(Ripgrep.Service, limited))).init()
+  const name = "drawMarker"
+  const definition = yield* symbol.execute({ name, scope: "." }, ctx)
+  expect(definition.metadata).not.toHaveProperty("sourceRows")
+  expect(definition.output).not.toContain("return 1")
+  for (const result of [
+    definition,
+    yield* context.execute({ query: "drawMarker draw", maxBytes: 512 }, ctx),
+    yield* refs.execute({ name }, ctx),
+  ]) {
+    expect(result.output).toContain("drawing.ts")
+    expect(result.output).toMatch(/timed out.*scope/i)
+    expect(result.metadata.truncated).toBe(true)
+  }
+  const scoped = yield* symbol.execute({ name, scope: "src" }, ctx)
+  expect(scoped.output).toContain("return 1")
+  expect(budgets).toEqual([10_000, 10_000, 10_000, undefined])
+}, { files: { "src/drawing.ts": "export function drawMarker() { return 1 }\n" } })
 
 it.instance(
   "keeps a matching line and a separate caller under a tight context budget",
@@ -372,24 +361,22 @@ it.instance(
   },
 )
 
-it.instance("merges overlapping windows from the same file", () =>
-  Effect.gen(function* () {
-    const { directory } = yield* TestInstance
-    const context = yield* (yield* CodeContextTool).init()
-    const lines = Array.from({ length: 25 }, (_, i) =>
-      i === 9 || i === 16 ? "recordMcpCall()" : `const line${i + 1} = 1`,
-    )
-    yield* Effect.promise(() =>
-      fs
-        .mkdir(path.join(directory, "src"), { recursive: true })
-        .then(() => fs.writeFile(path.join(directory, "src", "long.ts"), lines.join("\n") + "\n")),
-    )
-    const result = yield* context.execute({ query: "recordMcpCall" }, ctx)
-    const label = path.join("src", "long.ts")
-    expect(result.output.split(label).length - 1).toBe(1)
-    expect(result.output.split("\n").filter((line) => line.startsWith("14: "))).toHaveLength(1)
-  }),
-)
+it.instance("merges overlapping windows from the same file", function* () {
+  const { directory } = yield* TestInstance
+  const context = yield* (yield* CodeContextTool).init()
+  const lines = Array.from({ length: 25 }, (_, i) =>
+    i === 9 || i === 16 ? "recordMcpCall()" : `const line${i + 1} = 1`,
+  )
+  yield* Effect.promise(() =>
+    fs
+      .mkdir(path.join(directory, "src"), { recursive: true })
+      .then(() => fs.writeFile(path.join(directory, "src", "long.ts"), lines.join("\n") + "\n")),
+  )
+  const result = yield* context.execute({ query: "recordMcpCall" }, ctx)
+  const label = path.join("src", "long.ts")
+  expect(result.output.split(label).length - 1).toBe(1)
+  expect(result.output.split("\n").filter((line) => line.startsWith("14: "))).toHaveLength(1)
+})
 
 it.instance(
   "merges both stronger excerpts when a lower-ranked match bridges them",
@@ -415,19 +402,17 @@ it.instance(
   },
 )
 
-it.instance("rejects direct and linked workspace escapes", () =>
-  Effect.gen(function* () {
-    const { directory } = yield* TestInstance
-    const outside = yield* tmpdirScoped()
-    const symbol = yield* (yield* CodeSymbolTool).init()
-    const file = path.join(outside, "outside.ts")
-    yield* Effect.promise(() => fs.writeFile(file, "export const outside = 42"))
-    yield* Effect.promise(() => fs.symlink(outside, path.join(directory, "link"), "junction"))
-    for (const target of [file, "link/outside.ts"]) {
-      expect(Exit.isFailure(yield* Effect.exit(symbol.execute({ file: target }, ctx)))).toBe(true)
-    }
-  }),
-)
+it.instance("rejects direct and linked workspace escapes", function* () {
+  const { directory } = yield* TestInstance
+  const outside = yield* tmpdirScoped()
+  const symbol = yield* (yield* CodeSymbolTool).init()
+  const file = path.join(outside, "outside.ts")
+  yield* Effect.promise(() => fs.writeFile(file, "export const outside = 42"))
+  yield* Effect.promise(() => fs.symlink(outside, path.join(directory, "link"), "junction"))
+  for (const target of [file, "link/outside.ts"]) {
+    expect(Exit.isFailure(yield* Effect.exit(symbol.execute({ file: target }, ctx)))).toBe(true)
+  }
+})
 
 it.instance(
   "reserves hits across files within default and explicit budgets",
@@ -492,22 +477,20 @@ it.instance(
   },
 )
 
-it.instance("recovers precise identifiers past capped broad hits, including short acronyms in both orders", () =>
-  Effect.gen(function* () {
-    const tool = yield* (yield* CodeContextTool).init()
-    const { directory } = yield* TestInstance
-    const filler = "const privateValue = 0 // common\n".repeat(3100)
-    const marker = "export function locateReview() { return 'PR' }\n"
-    for (const text of [filler + marker, marker + filler]) {
-      yield* Effect.promise(() => fs.writeFile(path.join(directory, "reviews.ts"), text))
-      for (const query of ["PR 评论", "pr 评论", "locateReview common"]) {
-        const result = yield* tool.execute({ query }, ctx)
-        expect(result.output).toContain("function locateReview")
-        expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(12288)
-      }
+it.instance("recovers precise identifiers past capped broad hits, including short acronyms in both orders", function* () {
+  const tool = yield* (yield* CodeContextTool).init()
+  const { directory } = yield* TestInstance
+  const filler = "const privateValue = 0 // common\n".repeat(3100)
+  const marker = "export function locateReview() { return 'PR' }\n"
+  for (const text of [filler + marker, marker + filler]) {
+    yield* Effect.promise(() => fs.writeFile(path.join(directory, "reviews.ts"), text))
+    for (const query of ["PR 评论", "pr 评论", "locateReview common"]) {
+      const result = yield* tool.execute({ query }, ctx)
+      expect(result.output).toContain("function locateReview")
+      expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(12288)
     }
-  }),
-)
+  }
+})
 
 it.instance(
   "limits Godot inheritance and preloads to one visible hop within the project and scope",

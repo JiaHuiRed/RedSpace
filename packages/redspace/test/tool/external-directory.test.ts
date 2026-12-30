@@ -39,15 +39,13 @@ function makeCtx() {
 }
 
 describe("tool.assertExternalDirectory", () => {
-  it.live("no-ops for empty target", () =>
-    Effect.gen(function* () {
-      const { requests, ctx } = makeCtx()
+  it.live("no-ops for empty target", function* () {
+    const { requests, ctx } = makeCtx()
 
-      yield* assertExternalDirectoryEffect(ctx)
+    yield* assertExternalDirectoryEffect(ctx)
 
-      expect(requests.length).toBe(0)
-    }),
-  )
+    expect(requests.length).toBe(0)
+  })
 
   it.live("no-ops for paths inside the instance directory", () =>
     provideInstance("/tmp/project")(
@@ -61,37 +59,33 @@ describe("tool.assertExternalDirectory", () => {
     ),
   )
 
-  it.live("asks with a single canonical glob", () =>
-    Effect.gen(function* () {
-      const { requests, ctx } = makeCtx()
+  it.live("asks with a single canonical glob", function* () {
+    const { requests, ctx } = makeCtx()
 
-      const directory = "/tmp/project"
-      const target = "/tmp/outside/file.txt"
-      const expected = glob(path.join(path.dirname(target), "*"))
+    const directory = "/tmp/project"
+    const target = "/tmp/outside/file.txt"
+    const expected = glob(path.join(path.dirname(target), "*"))
 
-      yield* provideInstance(directory)(assertExternalDirectoryEffect(ctx, target))
+    yield* provideInstance(directory)(assertExternalDirectoryEffect(ctx, target))
 
-      const req = requests.find((r) => r.permission === "external_directory")
-      expect(req?.patterns).toEqual([expected])
-      expect(req!.always).toEqual([expected])
-    }),
-  )
+    const req = requests.find((r) => r.permission === "external_directory")
+    expect(req?.patterns).toEqual([expected])
+    expect(req!.always).toEqual([expected])
+  })
 
-  it.live("uses target directory when kind=directory", () =>
-    Effect.gen(function* () {
-      const { requests, ctx } = makeCtx()
+  it.live("uses target directory when kind=directory", function* () {
+    const { requests, ctx } = makeCtx()
 
-      const directory = "/tmp/project"
-      const target = "/tmp/outside"
-      const expected = glob(path.join(target, "*"))
+    const directory = "/tmp/project"
+    const target = "/tmp/outside"
+    const expected = glob(path.join(target, "*"))
 
-      yield* provideInstance(directory)(assertExternalDirectoryEffect(ctx, target, { kind: "directory" }))
+    yield* provideInstance(directory)(assertExternalDirectoryEffect(ctx, target, { kind: "directory" }))
 
-      const req = requests.find((r) => r.permission === "external_directory")
-      expect(req?.patterns).toEqual([expected])
-      expect(req!.always).toEqual([expected])
-    }),
-  )
+    const req = requests.find((r) => r.permission === "external_directory")
+    expect(req?.patterns).toEqual([expected])
+    expect(req!.always).toEqual([expected])
+  })
 
   it.live("skips prompting when bypass=true", () =>
     provideInstance("/tmp/project")(
@@ -106,50 +100,40 @@ describe("tool.assertExternalDirectory", () => {
   )
 
   if (process.platform === "win32") {
-    it.instance(
-      "normalizes Windows path variants to one glob",
-      () =>
-        Effect.gen(function* () {
-          const { requests, ctx } = makeCtx()
+    it.instance("normalizes Windows path variants to one glob", function* () {
+      const { requests, ctx } = makeCtx()
 
-          const outerTmp = yield* tmpdirScoped()
-          yield* Effect.promise(() => Bun.write(path.join(outerTmp, "outside.txt"), "x"))
+      const outerTmp = yield* tmpdirScoped()
+      yield* Effect.promise(() => Bun.write(path.join(outerTmp, "outside.txt"), "x"))
 
-          const target = path.join(outerTmp, "outside.txt")
-          const alt = target
-            .replace(/^[A-Za-z]:/, "")
-            .replaceAll("\\", "/")
-            .toLowerCase()
+      const target = path.join(outerTmp, "outside.txt")
+      const alt = target
+        .replace(/^[A-Za-z]:/, "")
+        .replaceAll("\\", "/")
+        .toLowerCase()
 
-          yield* assertExternalDirectoryEffect(ctx, alt)
+      yield* assertExternalDirectoryEffect(ctx, alt)
 
-          const req = requests.find((r) => r.permission === "external_directory")
-          const expected = glob(path.join(outerTmp, "*"))
-          expect(req?.patterns).toEqual([expected])
-          expect(req!.always).toEqual([expected])
-        }),
-      { git: true },
-    )
+      const req = requests.find((r) => r.permission === "external_directory")
+      const expected = glob(path.join(outerTmp, "*"))
+      expect(req?.patterns).toEqual([expected])
+      expect(req!.always).toEqual([expected])
+    }, { git: true })
 
-    it.instance(
-      "uses drive root glob for root files",
-      () =>
-        Effect.gen(function* () {
-          const { requests, ctx } = makeCtx()
+    it.instance("uses drive root glob for root files", function* () {
+      const { requests, ctx } = makeCtx()
 
-          const tmp = yield* TestInstance
-          const root = path.parse(tmp.directory).root
-          const target = path.join(root, "boot.ini")
+      const tmp = yield* TestInstance
+      const root = path.parse(tmp.directory).root
+      const target = path.join(root, "boot.ini")
 
-          yield* assertExternalDirectoryEffect(ctx, target)
+      yield* assertExternalDirectoryEffect(ctx, target)
 
-          const req = requests.find((r) => r.permission === "external_directory")
-          const expected = path.join(root, "*")
-          expect(req?.patterns).toEqual([expected])
-          expect(req!.always).toEqual([expected])
-        }),
-      { git: true },
-    )
+      const req = requests.find((r) => r.permission === "external_directory")
+      const expected = path.join(root, "*")
+      expect(req?.patterns).toEqual([expected])
+      expect(req!.always).toEqual([expected])
+    }, { git: true })
   }
 })
 

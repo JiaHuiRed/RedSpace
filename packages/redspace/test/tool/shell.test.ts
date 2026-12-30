@@ -369,30 +369,28 @@ describe("tool.shell", () => {
     ),
   )
 
-  it.live("falls back from terminal-only configured shell", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped({ config: { shell: "fish" } })
-      yield* runIn(
-        tmp,
-        Effect.gen(function* () {
-          const bash = yield* initBash()
-          const fallback = Shell.name(Shell.acceptable("fish"))
-          expect(fallback).not.toBe("fish")
-          expect(bash.description).toContain(fallback)
+  it.live("falls back from terminal-only configured shell", function* () {
+    const tmp = yield* tmpdirScoped({ config: { shell: "fish" } })
+    yield* runIn(
+      tmp,
+      Effect.gen(function* () {
+        const bash = yield* initBash()
+        const fallback = Shell.name(Shell.acceptable("fish"))
+        expect(fallback).not.toBe("fish")
+        expect(bash.description).toContain(fallback)
 
-          const result = yield* bash.execute(
-            {
-              command: "echo fallback",
-              description: "Echo fallback text",
-            },
-            ctx,
-          )
-          expect(result.metadata.exit).toBe(0)
-          expect(result.output).toContain("fallback")
-        }),
-      )
-    }),
-  )
+        const result = yield* bash.execute(
+          {
+            command: "echo fallback",
+            description: "Echo fallback text",
+          },
+          ctx,
+        )
+        expect(result.metadata.exit).toBe(0)
+        expect(result.output).toContain("fallback")
+      }),
+    )
+  })
 })
 
 describe("tool.shell permissions", () => {
@@ -521,20 +519,18 @@ describe("tool.shell permissions", () => {
     })))
   }
 
-  it.instance("redline: only actual unencoded writes are blocked; encoding is local to the command", () =>
-    Effect.gen(function* () {
-      const stop = new Error("inspection only")
-      for (const command of ['Set-Content log.txt "中文"', 'echo 中文 > log.txt',
-        'Set-Content a.txt x -Encoding UTF8; Add-Content b.txt 中文']) {
-        const err = yield* fail({ command, description: "encoding" }, capture([], stop))
-        expect({ command, unsafe: err.message.includes("UTF-8") }).toEqual({ command, unsafe: true })
-      }
-      for (const command of ['Set-Content log.txt "中文" -Encoding utf8', 'rg "中文 Set-Content"', 'echo 中文 2>&1']) {
-        const err = yield* fail({ command, description: "encoding" }, capture([], stop))
-        expect(err.message).toBe(stop.message)
-      }
-    }),
-  )
+  it.instance("redline: only actual unencoded writes are blocked; encoding is local to the command", function* () {
+    const stop = new Error("inspection only")
+    for (const command of ['Set-Content log.txt "中文"', 'echo 中文 > log.txt',
+      'Set-Content a.txt x -Encoding UTF8; Add-Content b.txt 中文']) {
+      const err = yield* fail({ command, description: "encoding" }, capture([], stop))
+      expect({ command, unsafe: err.message.includes("UTF-8") }).toEqual({ command, unsafe: true })
+    }
+    for (const command of ['Set-Content log.txt "中文" -Encoding utf8', 'rg "中文 Set-Content"', 'echo 中文 2>&1']) {
+      const err = yield* fail({ command, description: "encoding" }, capture([], stop))
+      expect(err.message).toBe(stop.message)
+    }
+  })
 
   // 260730 Karina git 写操作纳入 destructive 授权门。此前 DESTRUCTIVE 只收文件操作命令，
   // git 一个字都没有 —— `cp` 会弹授权，`git push --force` / `git reset --hard` / `git commit`
@@ -1673,30 +1669,28 @@ describe("tool.shell truncation", () => {
 // GIT_DIR/GIT_WORK_TREE 会压过命令行的 git -C <父仓库>（实测），否则子代理的 add/commit
 // 会把别的改动提交进主仓库——并行子代理互相污染的根因之一。
 describe("tool.shell isolation boundary", () => {
-  it.live("pins git to the isolation boundary even with git -C elsewhere", () =>
-    Effect.gen(function* () {
-      const main = yield* tmpdirScoped({ git: true })
-      const other = yield* tmpdirScoped({ git: true })
-      const mainName = path.basename(main)
-      const otherName = path.basename(other)
+  it.live("pins git to the isolation boundary even with git -C elsewhere", function* () {
+    const main = yield* tmpdirScoped({ git: true })
+    const other = yield* tmpdirScoped({ git: true })
+    const mainName = path.basename(main)
+    const otherName = path.basename(other)
 
-      yield* runIn(
-        main,
-        Effect.gen(function* () {
-          const result = yield* run(
-            {
-              command: `git -C "${other.replaceAll("\\", "/")}" rev-parse --show-toplevel`,
-              description: "probe isolation boundary",
-            },
-            capture([]),
-          ).pipe(Effect.provideService(IsolationBoundaryRef, main))
+    yield* runIn(
+      main,
+      Effect.gen(function* () {
+        const result = yield* run(
+          {
+            command: `git -C "${other.replaceAll("\\", "/")}" rev-parse --show-toplevel`,
+            description: "probe isolation boundary",
+          },
+          capture([]),
+        ).pipe(Effect.provideService(IsolationBoundaryRef, main))
 
-          expect(result.output).toContain(mainName)
-          expect(result.output).not.toContain(otherName)
-        }),
-      )
-    }),
-  )
+        expect(result.output).toContain(mainName)
+        expect(result.output).not.toContain(otherName)
+      }),
+    )
+  })
 })
 
 describe("tool.shell reserved env", () => {
@@ -1788,33 +1782,31 @@ const waitStatus = (file: string) =>
 const jobTests = testEffect(Layer.mergeAll(shellLayer, Session.defaultLayer))
 
 describe("shell job ownership", () => {
-  it.effect("bounds unpolled exits, retaining unsent receipts and excluding task-owned jobs", () =>
-    Effect.gen(function* () {
-      const turn = new ShellReceipts(ctx.sessionID)
-      const jobs = Array.from({ length: 18 }, (_, index) => {
-        const exit = index === 0 ? null : index === 1 ? "SIGTERM" : index
-        const job = new ShellCompletion(Promise.resolve({ exit, stopped: false }))
-        turn.track(path.join("private", `background-${index}`), job, index !== 17)
-        return job
-      })
-      yield* Effect.all(jobs.map((job) => job.completed))
-      const first = turn.notice()
-      if (!first) return yield* Effect.die("missing shell receipts")
-      expect(first.text.split("\n")).toHaveLength(17)
-      expect(first.text).not.toContain("private")
-      expect(first.text).toContain("background-0: exit unknown")
-      expect(first.text).toContain("background-1: signal SIGTERM")
-      expect(first.text).not.toContain("background-16:")
-      expect(turn.notice()?.text).toBe(first.text)
-      first.acknowledge()
-      const next = turn.notice()
-      expect(next?.text).toContain("background-16: exit 16")
-      expect(next?.text).not.toContain("background-17:")
-      next?.acknowledge()
-      turn.polled(jobs[16])
-      expect(turn.notice()?.text).not.toContain("background-16:")
-    }),
-  )
+  it.effect("bounds unpolled exits, retaining unsent receipts and excluding task-owned jobs", function* () {
+    const turn = new ShellReceipts(ctx.sessionID)
+    const jobs = Array.from({ length: 18 }, (_, index) => {
+      const exit = index === 0 ? null : index === 1 ? "SIGTERM" : index
+      const job = new ShellCompletion(Promise.resolve({ exit, stopped: false }))
+      turn.track(path.join("private", `background-${index}`), job, index !== 17)
+      return job
+    })
+    yield* Effect.all(jobs.map((job) => job.completed))
+    const first = turn.notice()
+    if (!first) return yield* Effect.die("missing shell receipts")
+    expect(first.text.split("\n")).toHaveLength(17)
+    expect(first.text).not.toContain("private")
+    expect(first.text).toContain("background-0: exit unknown")
+    expect(first.text).toContain("background-1: signal SIGTERM")
+    expect(first.text).not.toContain("background-16:")
+    expect(turn.notice()?.text).toBe(first.text)
+    first.acknowledge()
+    const next = turn.notice()
+    expect(next?.text).toContain("background-16: exit 16")
+    expect(next?.text).not.toContain("background-17:")
+    next?.acknowledge()
+    turn.polled(jobs[16])
+    expect(turn.notice()?.text).not.toContain("background-16:")
+  })
 
   const start = Effect.fn("test.startShellJob")(function* (sessionID: SessionID, keep?: boolean) {
     const dir = (yield* TestInstance).directory
@@ -1854,40 +1846,38 @@ describe("shell job ownership", () => {
     expect(status).toBe(typeof exit === "string" ? `signal ${exit}` : `exit ${exit}`)
   })
 
-  jobTests.instance("only the owning session can stop a live job, through destructive permission", () =>
-    Effect.gen(function* () {
-      const job = yield* start(ctx.sessionID)
-      const other = { ...ctx, sessionID: SessionID.make("ses_other") }
-      const list = { command: "redspace-jobs", description: "List jobs in this session" }
-      const stop = { command: "redspace-stop", description: "Stop the test shell", workdir: job.jobDir }
-      const name = path.basename(job.jobDir)
-      expect((yield* run(list)).output).toContain(name)
-      expect((yield* run(list, other)).output).not.toContain(name)
-      expect((yield* fail(stop, other)).message).toContain("No active job")
-      expect((yield* fail({ ...stop, workdir: job.owner.directory })).message).toContain("No active job")
-      expect((yield* fail({ ...stop, background: true })).message).toContain("cannot run in the background")
-      expect((yield* fail({ ...list, keep_alive_on_exit: false })).message).toContain("requires background")
-      const blocked = yield* fail(stop, { ...ctx, ask: () => Effect.die(new Error("denied stop")) })
-      expect(blocked.message).toContain("denied stop")
-      expect((yield* run(list)).output).toContain(name)
-      const asked: string[] = []
-      const result = yield* run(stop, {
-        ...ctx,
-        ask: (request) =>
-          Effect.sync(() => {
-            asked.push(request.permission)
-          }),
-      })
-      expect(asked).toContain("destructive")
-      expect(result.output).toContain("Shell exit observed")
-      yield* checkStopped(job)
-      expect((yield* run(list)).output).not.toContain(name)
-      expect((yield* fail(stop)).message).toContain("No active job")
-      const polled = yield* run({ ...stop, command: job.command })
-      expect(polled.output).toContain("job-ready")
-      expect(polled.output).not.toContain("not recorded")
-    }),
-  )
+  jobTests.instance("only the owning session can stop a live job, through destructive permission", function* () {
+    const job = yield* start(ctx.sessionID)
+    const other = { ...ctx, sessionID: SessionID.make("ses_other") }
+    const list = { command: "redspace-jobs", description: "List jobs in this session" }
+    const stop = { command: "redspace-stop", description: "Stop the test shell", workdir: job.jobDir }
+    const name = path.basename(job.jobDir)
+    expect((yield* run(list)).output).toContain(name)
+    expect((yield* run(list, other)).output).not.toContain(name)
+    expect((yield* fail(stop, other)).message).toContain("No active job")
+    expect((yield* fail({ ...stop, workdir: job.owner.directory })).message).toContain("No active job")
+    expect((yield* fail({ ...stop, background: true })).message).toContain("cannot run in the background")
+    expect((yield* fail({ ...list, keep_alive_on_exit: false })).message).toContain("requires background")
+    const blocked = yield* fail(stop, { ...ctx, ask: () => Effect.die(new Error("denied stop")) })
+    expect(blocked.message).toContain("denied stop")
+    expect((yield* run(list)).output).toContain(name)
+    const asked: string[] = []
+    const result = yield* run(stop, {
+      ...ctx,
+      ask: (request) =>
+        Effect.sync(() => {
+          asked.push(request.permission)
+        }),
+    })
+    expect(asked).toContain("destructive")
+    expect(result.output).toContain("Shell exit observed")
+    yield* checkStopped(job)
+    expect((yield* run(list)).output).not.toContain(name)
+    expect((yield* fail(stop)).message).toContain("No active job")
+    const polled = yield* run({ ...stop, command: job.command })
+    expect(polled.output).toContain("job-ready")
+    expect(polled.output).not.toContain("not recorded")
+  })
 
   jobTests.instance("poll waits for the original host exit, without trusting files or stopping the job on timeout or abort", () =>
     Effect.gen(function* () {
@@ -1934,276 +1924,251 @@ describe("shell job ownership", () => {
     }),
   )
 
-  jobTests.instance("one waiting poll returns the log and real exit even when no status file can be written", () =>
-    Effect.gen(function* () {
-      const directory = (yield* TestInstance).directory
-      const receipts = new ShellReceipts(ctx.sessionID)
-      const job = yield* run({
-        command: "echo first; while [ ! -f release ]; do sleep 0.05; done; echo last; exit 7",
-        shell: "bash",
-        description: "Wait for the verification input",
-        background: true,
-        keep_alive_on_exit: false,
-      }).pipe(Effect.provideService(CurrentShellReceipts, receipts))
-      const { command, workdir, status } = backgroundFields(job.output)
-      yield* Effect.addFinalizer(() => Effect.promise(() => ShellJobs.endSession(ctx.sessionID)))
-      yield* Effect.promise(() => fs.mkdir(status))
-      const controller = new AbortController()
-      const waiting = yield* run(
-        { command, workdir, timeout: 10_000, description: "Collect the verification exit" },
-        { ...ctx, abort: controller.signal },
-      ).pipe(Effect.provideService(CurrentShellReceipts, receipts), Effect.forkChild)
-      yield* pollWithTimeout(
-        Effect.sync(() => getEventListeners(controller.signal, "abort").length || undefined),
-        "exit wait not started",
-      )
-      yield* Effect.promise(() => fs.writeFile(path.join(directory, "release"), "", "utf8"))
-      const result = yield* Fiber.join(waiting)
-      expect(result.metadata).toMatchObject({ exit: 0, polledExit: 7 })
-      expect(result.output).toContain("first")
-      expect(result.output).toContain("last")
-      expect(result.output).toContain("exit 7")
-      expect(receipts.notice()).toBeUndefined()
-    }),
-  )
+  jobTests.instance("one waiting poll returns the log and real exit even when no status file can be written", function* () {
+    const directory = (yield* TestInstance).directory
+    const receipts = new ShellReceipts(ctx.sessionID)
+    const job = yield* run({
+      command: "echo first; while [ ! -f release ]; do sleep 0.05; done; echo last; exit 7",
+      shell: "bash",
+      description: "Wait for the verification input",
+      background: true,
+      keep_alive_on_exit: false,
+    }).pipe(Effect.provideService(CurrentShellReceipts, receipts))
+    const { command, workdir, status } = backgroundFields(job.output)
+    yield* Effect.addFinalizer(() => Effect.promise(() => ShellJobs.endSession(ctx.sessionID)))
+    yield* Effect.promise(() => fs.mkdir(status))
+    const controller = new AbortController()
+    const waiting = yield* run(
+      { command, workdir, timeout: 10_000, description: "Collect the verification exit" },
+      { ...ctx, abort: controller.signal },
+    ).pipe(Effect.provideService(CurrentShellReceipts, receipts), Effect.forkChild)
+    yield* pollWithTimeout(
+      Effect.sync(() => getEventListeners(controller.signal, "abort").length || undefined),
+      "exit wait not started",
+    )
+    yield* Effect.promise(() => fs.writeFile(path.join(directory, "release"), "", "utf8"))
+    const result = yield* Fiber.join(waiting)
+    expect(result.metadata).toMatchObject({ exit: 0, polledExit: 7 })
+    expect(result.output).toContain("first")
+    expect(result.output).toContain("last")
+    expect(result.output).toContain("exit 7")
+    expect(receipts.notice()).toBeUndefined()
+  })
 
-  jobTests.instance("archive and deletion stop opted-in jobs only, preserving the default and other sessions", () =>
-    Effect.gen(function* () {
-      const sessions = yield* Session.Service
-      const a = yield* sessions.create({})
-      const b = yield* sessions.create({})
-      const kept = yield* start(a.id)
-      const archived = yield* start(a.id, false)
-      const deleted = yield* start(b.id, false)
-      yield* sessions.setArchived({ sessionID: a.id, time: null })
-      expect(ShellJobs.list(archived.owner)).toContain(path.basename(archived.jobDir))
-      yield* sessions.setArchived({ sessionID: a.id, time: Date.now() })
-      yield* checkStopped(archived)
-      expect(ShellJobs.list(deleted.owner)).toContain(path.basename(deleted.jobDir))
-      yield* sessions.remove(b.id)
-      yield* checkStopped(deleted)
-      yield* sessions.remove(a.id)
-      expect(ShellJobs.list(kept.owner)).toContain(path.basename(kept.jobDir))
-      yield* Effect.promise(() => ShellJobs.stop(kept.owner, kept.jobDir))
-    }),
-  )
+  jobTests.instance("archive and deletion stop opted-in jobs only, preserving the default and other sessions", function* () {
+    const sessions = yield* Session.Service
+    const a = yield* sessions.create({})
+    const b = yield* sessions.create({})
+    const kept = yield* start(a.id)
+    const archived = yield* start(a.id, false)
+    const deleted = yield* start(b.id, false)
+    yield* sessions.setArchived({ sessionID: a.id, time: null })
+    expect(ShellJobs.list(archived.owner)).toContain(path.basename(archived.jobDir))
+    yield* sessions.setArchived({ sessionID: a.id, time: Date.now() })
+    yield* checkStopped(archived)
+    expect(ShellJobs.list(deleted.owner)).toContain(path.basename(deleted.jobDir))
+    yield* sessions.remove(b.id)
+    yield* checkStopped(deleted)
+    yield* sessions.remove(a.id)
+    expect(ShellJobs.list(kept.owner)).toContain(path.basename(kept.jobDir))
+    yield* Effect.promise(() => ShellJobs.stop(kept.owner, kept.jobDir))
+  })
 
   if (process.platform === "win32" && bash) {
     for (const reason of ["abort", "timeout"]) {
-      jobTests.instance(`Git Bash ${reason} stops nested scripts before the next command and preserves a sibling`, () =>
-        Effect.gen(function* () {
-          const sibling = yield* start(ctx.sessionID)
-          const controller = new AbortController()
-          const result = yield* run(
-            {
-              shell: "bash",
-              command: [
-                "bash -c 'sleep 20 & kid=$!",
-                "echo ready-$$-$(cat /proc/$$/winpid)-$kid-$(cat /proc/$kid/winpid)-end",
-                "wait $kid",
-                "echo child-late > child.txt' | cat",
-                "echo late > late.txt",
-              ].join("; "),
-              timeout: reason === "timeout" ? 3000 : 10000,
-              description: "Cancel a nested Git Bash pipeline",
-            },
-            {
-              ...ctx,
-              abort: controller.signal,
-              metadata: (input) =>
-                Effect.sync(() => {
-                  if (reason === "abort" && /ready-(?:\d+-){4}end/.test(String(input.metadata?.output)))
-                    controller.abort()
-                }),
-            },
-          )
-          const ids = result.output.match(/ready-(\d+)-(\d+)-(\d+)-(\d+)-end/)
-          expect(ids).not.toBeNull()
-          const [, parent, parentWin, child, childWin] = ids!
-          expect(result.output).toContain(reason === "abort" ? "interrupted" : "exceeding timeout")
-          for (const pid of [Number(parentWin), Number(childWin)]) {
-            expect(pid).toBeGreaterThan(1)
-            yield* pollWithTimeout(
-              Effect.sync(() => {
-                try {
-                  process.kill(pid, 0)
-                } catch (error) {
-                  if ((error as NodeJS.ErrnoException).code === "ESRCH") return true
-                  throw error
-                }
-              }),
-              "Git Bash process still alive: " + pid,
-            )
-          }
-          const probe = yield* run({
+      jobTests.instance(`Git Bash ${reason} stops nested scripts before the next command and preserves a sibling`, function* () {
+        const sibling = yield* start(ctx.sessionID)
+        const controller = new AbortController()
+        const result = yield* run(
+          {
             shell: "bash",
-            command: `for p in ${parent} ${child}; do if [[ -e /proc/$p/winpid ]]; then echo "survivor-$p"; fi; done`,
-            description: "Check the former MSYS process IDs",
-          })
-          expect(probe.metadata.exit).toBe(0)
-          expect(probe.output).not.toContain("survivor-")
-          const files = yield* Effect.promise(() => fs.readdir(sibling.owner.directory))
-          expect(files).not.toContain("late.txt")
-          expect(files).not.toContain("child.txt")
-          expect(ShellJobs.list(sibling.owner)).toContain(path.basename(sibling.jobDir))
-        }),
-      )
+            command: [
+              "bash -c 'sleep 20 & kid=$!",
+              "echo ready-$$-$(cat /proc/$$/winpid)-$kid-$(cat /proc/$kid/winpid)-end",
+              "wait $kid",
+              "echo child-late > child.txt' | cat",
+              "echo late > late.txt",
+            ].join("; "),
+            timeout: reason === "timeout" ? 3000 : 10000,
+            description: "Cancel a nested Git Bash pipeline",
+          },
+          {
+            ...ctx,
+            abort: controller.signal,
+            metadata: (input) =>
+              Effect.sync(() => {
+                if (reason === "abort" && /ready-(?:\d+-){4}end/.test(String(input.metadata?.output)))
+                  controller.abort()
+              }),
+          },
+        )
+        const ids = result.output.match(/ready-(\d+)-(\d+)-(\d+)-(\d+)-end/)
+        expect(ids).not.toBeNull()
+        const [, parent, parentWin, child, childWin] = ids!
+        expect(result.output).toContain(reason === "abort" ? "interrupted" : "exceeding timeout")
+        for (const pid of [Number(parentWin), Number(childWin)]) {
+          expect(pid).toBeGreaterThan(1)
+          yield* pollWithTimeout(
+            Effect.sync(() => {
+              try {
+                process.kill(pid, 0)
+              } catch (error) {
+                if ((error as NodeJS.ErrnoException).code === "ESRCH") return true
+                throw error
+              }
+            }),
+            "Git Bash process still alive: " + pid,
+          )
+        }
+        const probe = yield* run({
+          shell: "bash",
+          command: `for p in ${parent} ${child}; do if [[ -e /proc/$p/winpid ]]; then echo "survivor-$p"; fi; done`,
+          description: "Check the former MSYS process IDs",
+        })
+        expect(probe.metadata.exit).toBe(0)
+        expect(probe.output).not.toContain("survivor-")
+        const files = yield* Effect.promise(() => fs.readdir(sibling.owner.directory))
+        expect(files).not.toContain("late.txt")
+        expect(files).not.toContain("child.txt")
+        expect(ShellJobs.list(sibling.owner)).toContain(path.basename(sibling.jobDir))
+      })
     }
   }
 })
 
 describe("tool.shell background", () => {
-  it.live("bounds repeated background polls and notices appends, truncation and replacement", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      yield* runIn(
-        tmp,
-        Effect.gen(function* () {
-          const job = yield* run({ command: "echo ready", description: "Start poll test", background: true })
-          const { status, log, shell, workdir, command } = backgroundFields(job.output)
-          expect(yield* waitStatus(status)).toBe("exit 0")
-          const poll = () => run({ command, shell, workdir, description: "Check job progress" })
-          yield* Effect.promise(() => fs.writeFile(log, "赤".repeat(100_000) + "first"))
-          const first = yield* poll()
-          expect(Buffer.byteLength(first.output)).toBeLessThan(9000)
-          expect(first.output).not.toContain("�")
-          expect(first.output).toContain("first")
-          expect(first.output).toContain("exit 0")
-          expect(first.metadata).toMatchObject({ exit: 0, polledExit: 0 })
-          const quiet = yield* poll()
-          expect(quiet.output).not.toContain("first")
-          expect(quiet.output).toContain("exit 0")
-          yield* Effect.promise(() => fs.appendFile(log, "second"))
-          const concurrent = yield* Effect.all([poll(), poll()], { concurrency: 2 })
-          expect(concurrent.filter((result) => result.output.includes("second"))).toHaveLength(1)
-          expect(concurrent.every((result) => !result.output.includes("first"))).toBe(true)
-          yield* Effect.promise(() => fs.writeFile(log, "short"))
-          expect((yield* poll()).output).toContain("short")
-          yield* Effect.promise(() => fs.rename(log, log + ".old"))
-          yield* Effect.promise(() => fs.writeFile(log, "replacement"))
-          expect((yield* poll()).output).toContain("replacement")
-        }),
-      )
-    }),
-  )
-
-  it.live("holds a split emoji until complete and limits the tail to 80 lines", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      yield* runIn(
-        tmp,
-        Effect.gen(function* () {
-          const job = yield* run({ command: "echo ready", description: "Start UTF-8 job", background: true })
-          const { status, log, shell, workdir, command } = backgroundFields(job.output)
-          expect(yield* waitStatus(status)).toBe("exit 0")
-          const poll = () => run({ command, shell, workdir, description: "Read background progress" })
-          yield* Effect.promise(() => fs.unlink(status))
-          const emoji = Buffer.from("🔴")
-          yield* Effect.promise(() => fs.writeFile(log, Buffer.concat([Buffer.from("last"), emoji.subarray(0, 2)])))
-          const partial = yield* poll()
-          expect(partial.output).toContain("last")
-          expect(partial.output).not.toContain("�")
-          yield* Effect.promise(() => fs.appendFile(log, emoji.subarray(2)))
-          const rest = yield* poll()
-          expect(rest.output).toContain("🔴")
-          expect(rest.output).not.toContain("last")
-          yield* Effect.promise(() => fs.appendFile(log, "omitted-line\n" + "retained-line\n".repeat(80)))
-          const many = yield* poll()
-          expect(many.output).not.toContain("omitted-line")
-          expect(many.output.split("retained-line")).toHaveLength(81)
-          expect(many.output).toContain("not recorded")
-        }),
-      )
-    }),
-  )
-
-  it.live(
-    "returns immediately and writes output to the log",
-    () =>
+  it.live("bounds repeated background polls and notices appends, truncation and replacement", function* () {
+    const tmp = yield* tmpdirScoped()
+    yield* runIn(
+      tmp,
       Effect.gen(function* () {
-        const tmp = yield* tmpdirScoped()
-        yield* runIn(
-          tmp,
-          Effect.gen(function* () {
-            const command =
-              sh() === "cmd"
-                ? "echo bg-started"
-                : sh() === "bash"
-                  ? "echo bg-started; sleep 1"
-                  : "echo bg-started; Start-Sleep 1"
-            const started = Date.now()
-            const result = yield* run({ command, description: "background job", background: true })
-            expect(Date.now() - started).toBeLessThan(3000)
-            expect(result.output).toContain("Started in background")
-            const { log, status } = backgroundFields(result.output)
-            expect(yield* waitStatus(status)).toBe("exit 0")
-            expect(yield* Effect.promise(() => fs.readFile(log, "utf8"))).toContain("bg-started")
-          }),
-        )
+        const job = yield* run({ command: "echo ready", description: "Start poll test", background: true })
+        const { status, log, shell, workdir, command } = backgroundFields(job.output)
+        expect(yield* waitStatus(status)).toBe("exit 0")
+        const poll = () => run({ command, shell, workdir, description: "Check job progress" })
+        yield* Effect.promise(() => fs.writeFile(log, "赤".repeat(100_000) + "first"))
+        const first = yield* poll()
+        expect(Buffer.byteLength(first.output)).toBeLessThan(9000)
+        expect(first.output).not.toContain("�")
+        expect(first.output).toContain("first")
+        expect(first.output).toContain("exit 0")
+        expect(first.metadata).toMatchObject({ exit: 0, polledExit: 0 })
+        const quiet = yield* poll()
+        expect(quiet.output).not.toContain("first")
+        expect(quiet.output).toContain("exit 0")
+        yield* Effect.promise(() => fs.appendFile(log, "second"))
+        const concurrent = yield* Effect.all([poll(), poll()], { concurrency: 2 })
+        expect(concurrent.filter((result) => result.output.includes("second"))).toHaveLength(1)
+        expect(concurrent.every((result) => !result.output.includes("first"))).toBe(true)
+        yield* Effect.promise(() => fs.writeFile(log, "short"))
+        expect((yield* poll()).output).toContain("short")
+        yield* Effect.promise(() => fs.rename(log, log + ".old"))
+        yield* Effect.promise(() => fs.writeFile(log, "replacement"))
+        expect((yield* poll()).output).toContain("replacement")
       }),
-    20_000,
-  )
+    )
+  })
 
-  it.live(
-    "records the real terminal status for a quiet exit 0 and for a nonzero exit",
-    () =>
+  it.live("holds a split emoji until complete and limits the tail to 80 lines", function* () {
+    const tmp = yield* tmpdirScoped()
+    yield* runIn(
+      tmp,
       Effect.gen(function* () {
-        const tmp = yield* tmpdirScoped()
-        yield* runIn(
-          tmp,
-          Effect.gen(function* () {
-            const zero = yield* run({ command: "exit 0", description: "background quiet zero", background: true })
-            const zeroFields = backgroundFields(zero.output)
-            // 作业目录独占：日志与终态文件都在同一个新目录下。
-            expect(path.dirname(zeroFields.log)).toBe(zeroFields.jobDir)
-            expect(path.dirname(zeroFields.status)).toBe(zeroFields.jobDir)
-            expect(yield* waitStatus(zeroFields.status)).toBe("exit 0")
-            // 静默作业没有 stdout，终态必须来自 exit 事件而不是日志内容。
-            expect((yield* Effect.promise(() => fs.readFile(zeroFields.log, "utf8"))).trim()).toBe("")
-
-            const bad = yield* run({ command: "exit 3", description: "background quiet nonzero", background: true })
-            const badFields = backgroundFields(bad.output)
-            expect(yield* waitStatus(badFields.status)).toBe("exit 3")
-          }),
-        )
+        const job = yield* run({ command: "echo ready", description: "Start UTF-8 job", background: true })
+        const { status, log, shell, workdir, command } = backgroundFields(job.output)
+        expect(yield* waitStatus(status)).toBe("exit 0")
+        const poll = () => run({ command, shell, workdir, description: "Read background progress" })
+        yield* Effect.promise(() => fs.unlink(status))
+        const emoji = Buffer.from("🔴")
+        yield* Effect.promise(() => fs.writeFile(log, Buffer.concat([Buffer.from("last"), emoji.subarray(0, 2)])))
+        const partial = yield* poll()
+        expect(partial.output).toContain("last")
+        expect(partial.output).not.toContain("�")
+        yield* Effect.promise(() => fs.appendFile(log, emoji.subarray(2)))
+        const rest = yield* poll()
+        expect(rest.output).toContain("🔴")
+        expect(rest.output).not.toContain("last")
+        yield* Effect.promise(() => fs.appendFile(log, "omitted-line\n" + "retained-line\n".repeat(80)))
+        const many = yield* poll()
+        expect(many.output).not.toContain("omitted-line")
+        expect(many.output.split("retained-line")).toHaveLength(81)
+        expect(many.output).toContain("not recorded")
       }),
-    30_000,
-  )
+    )
+  })
 
-  it.live(
-    "creates a unique job directory and log per background call",
-    () =>
+  it.live("returns immediately and writes output to the log", function* () {
+    const tmp = yield* tmpdirScoped()
+    yield* runIn(
+      tmp,
       Effect.gen(function* () {
-        const tmp = yield* tmpdirScoped()
-        yield* runIn(
-          tmp,
-          Effect.gen(function* () {
-            const [first, second] = yield* Effect.all([
-              run({ command: "echo first-job", description: "background first", background: true }),
-              run({ command: "echo second-job", description: "background second", background: true }),
-            ], { concurrency: 2 })
-            const a = backgroundFields(first.output)
-            const b = backgroundFields(second.output)
-
-            expect(a.jobDir).not.toBe(b.jobDir)
-            expect(a.log).not.toBe(b.log)
-            expect(path.dirname(a.log)).toBe(a.jobDir)
-            expect(path.dirname(b.log)).toBe(b.jobDir)
-            expect(a.jobDir).toContain(path.join(".redcode", "temp"))
-            expect(b.jobDir).toContain(path.join(".redcode", "temp"))
-            expect(yield* waitStatus(a.status)).toBe("exit 0")
-            expect(yield* waitStatus(b.status)).toBe("exit 0")
-            const firstLog = yield* Effect.promise(() => fs.readFile(a.log, "utf8"))
-            const secondLog = yield* Effect.promise(() => fs.readFile(b.log, "utf8"))
-            expect(firstLog).toContain("first-job")
-            expect(firstLog).not.toContain("second-job")
-            expect(secondLog).toContain("second-job")
-            expect(secondLog).not.toContain("first-job")
-          }),
-        )
+        const command =
+          sh() === "cmd"
+            ? "echo bg-started"
+            : sh() === "bash"
+              ? "echo bg-started; sleep 1"
+              : "echo bg-started; Start-Sleep 1"
+        const started = Date.now()
+        const result = yield* run({ command, description: "background job", background: true })
+        expect(Date.now() - started).toBeLessThan(3000)
+        expect(result.output).toContain("Started in background")
+        const { log, status } = backgroundFields(result.output)
+        expect(yield* waitStatus(status)).toBe("exit 0")
+        expect(yield* Effect.promise(() => fs.readFile(log, "utf8"))).toContain("bg-started")
       }),
-    30_000,
-  )
+    )
+  }, 20_000)
+
+  it.live("records the real terminal status for a quiet exit 0 and for a nonzero exit", function* () {
+    const tmp = yield* tmpdirScoped()
+    yield* runIn(
+      tmp,
+      Effect.gen(function* () {
+        const zero = yield* run({ command: "exit 0", description: "background quiet zero", background: true })
+        const zeroFields = backgroundFields(zero.output)
+        // 作业目录独占：日志与终态文件都在同一个新目录下。
+        expect(path.dirname(zeroFields.log)).toBe(zeroFields.jobDir)
+        expect(path.dirname(zeroFields.status)).toBe(zeroFields.jobDir)
+        expect(yield* waitStatus(zeroFields.status)).toBe("exit 0")
+        // 静默作业没有 stdout，终态必须来自 exit 事件而不是日志内容。
+        expect((yield* Effect.promise(() => fs.readFile(zeroFields.log, "utf8"))).trim()).toBe("")
+
+        const bad = yield* run({ command: "exit 3", description: "background quiet nonzero", background: true })
+        const badFields = backgroundFields(bad.output)
+        expect(yield* waitStatus(badFields.status)).toBe("exit 3")
+      }),
+    )
+  }, 30_000)
+
+  it.live("creates a unique job directory and log per background call", function* () {
+    const tmp = yield* tmpdirScoped()
+    yield* runIn(
+      tmp,
+      Effect.gen(function* () {
+        const [first, second] = yield* Effect.all([
+          run({ command: "echo first-job", description: "background first", background: true }),
+          run({ command: "echo second-job", description: "background second", background: true }),
+        ], { concurrency: 2 })
+        const a = backgroundFields(first.output)
+        const b = backgroundFields(second.output)
+
+        expect(a.jobDir).not.toBe(b.jobDir)
+        expect(a.log).not.toBe(b.log)
+        expect(path.dirname(a.log)).toBe(a.jobDir)
+        expect(path.dirname(b.log)).toBe(b.jobDir)
+        expect(a.jobDir).toContain(path.join(".redcode", "temp"))
+        expect(b.jobDir).toContain(path.join(".redcode", "temp"))
+        expect(yield* waitStatus(a.status)).toBe("exit 0")
+        expect(yield* waitStatus(b.status)).toBe("exit 0")
+        const firstLog = yield* Effect.promise(() => fs.readFile(a.log, "utf8"))
+        const secondLog = yield* Effect.promise(() => fs.readFile(b.log, "utf8"))
+        expect(firstLog).toContain("first-job")
+        expect(firstLog).not.toContain("second-job")
+        expect(secondLog).toContain("second-job")
+        expect(secondLog).not.toContain("first-job")
+      }),
+    )
+  }, 30_000)
 
   for (const item of shells) {
     it.live(
@@ -2246,28 +2211,23 @@ describe("tool.shell background", () => {
     )
   }
 
-  it.live(
-    "never reports success when the terminal status is missing",
-    () =>
+  it.live("never reports success when the terminal status is missing", function* () {
+    const tmp = yield* tmpdirScoped()
+    yield* runIn(
+      tmp,
       Effect.gen(function* () {
-        const tmp = yield* tmpdirScoped()
-        yield* runIn(
-          tmp,
-          Effect.gen(function* () {
-            const started = yield* run({ command: "echo pending-job", description: "background status target", background: true })
-            const { status, shell, workdir, command: poll } = backgroundFields(started.output)
-            expect(yield* waitStatus(status)).toBe("exit 0")
-            // 模拟宿主先退出、终态没来得及落盘：轮询输出必须说「未记录」，不得暗示成功。
-            yield* Effect.promise(() => fs.rm(status, { force: true }))
-            const polled = yield* run({ command: poll, shell, workdir, description: "poll without status" })
-            expect(polled.output).toContain("not recorded")
-            expect(polled.output).not.toContain("exit 0")
-            expect(polled.metadata).toMatchObject({ exit: 0, polledExit: null })
-          }),
-        )
+        const started = yield* run({ command: "echo pending-job", description: "background status target", background: true })
+        const { status, shell, workdir, command: poll } = backgroundFields(started.output)
+        expect(yield* waitStatus(status)).toBe("exit 0")
+        // 模拟宿主先退出、终态没来得及落盘：轮询输出必须说「未记录」，不得暗示成功。
+        yield* Effect.promise(() => fs.rm(status, { force: true }))
+        const polled = yield* run({ command: poll, shell, workdir, description: "poll without status" })
+        expect(polled.output).toContain("not recorded")
+        expect(polled.output).not.toContain("exit 0")
+        expect(polled.metadata).toMatchObject({ exit: 0, polledExit: null })
       }),
-    30_000,
-  )
+    )
+  }, 30_000)
 })
 
 
@@ -2331,93 +2291,76 @@ if (process.platform === "win32") {
     })
 
   describe("tool.shell background console isolation", () => {
-    it.live(
-      "keeps a background job's direct console writes out of the host PTY",
-      () =>
-        Effect.gen(function* () {
-          const marker = `BACKGROUND_CONSOLE_${Date.now()}_${Math.random().toString(16).slice(2)}`
-          const result = yield* runConsoleFixture("real", marker)
-          expect(result.terminal).not.toContain(marker)
-          expect(yield* waitStatus(result.status)).toBe("exit 0")
-          const log = yield* Effect.promise(() => fs.readFile(result.log, "utf8"))
-          expect(log).toContain("PROBE_STDOUT")
-          expect(log).toContain("PROBE_STDERR")
-        }),
-      30_000,
-    )
+    it.live("keeps a background job's direct console writes out of the host PTY", function* () {
+      const marker = `BACKGROUND_CONSOLE_${Date.now()}_${Math.random().toString(16).slice(2)}`
+      const result = yield* runConsoleFixture("real", marker)
+      expect(result.terminal).not.toContain(marker)
+      expect(yield* waitStatus(result.status)).toBe("exit 0")
+      const log = yield* Effect.promise(() => fs.readFile(result.log, "utf8"))
+      expect(log).toContain("PROBE_STDOUT")
+      expect(log).toContain("PROBE_STDERR")
+    }, 30_000)
 
-    it.live(
-      "positive control: the legacy spawn leaks the same console write",
-      () =>
-        Effect.gen(function* () {
-          const marker = `BACKGROUND_CONSOLE_${Date.now()}_${Math.random().toString(16).slice(2)}`
-          const result = yield* runConsoleFixture("legacy", marker)
-          expect(result.terminal).toContain(marker)
-          expect(yield* waitStatus(result.status)).toBe("exit 0")
-        }),
-      30_000,
-    )
+    it.live("positive control: the legacy spawn leaks the same console write", function* () {
+      const marker = `BACKGROUND_CONSOLE_${Date.now()}_${Math.random().toString(16).slice(2)}`
+      const result = yield* runConsoleFixture("legacy", marker)
+      expect(result.terminal).toContain(marker)
+      expect(yield* waitStatus(result.status)).toBe("exit 0")
+    }, 30_000)
 
-    it.live(
-      "keeps the background job alive after the host console closes",
-      () =>
-        Effect.gen(function* () {
-          const marker = `BACKGROUND_CONSOLE_${Date.now()}_${Math.random().toString(16).slice(2)}`
-          const result = yield* runConsoleFixture("orphan", marker)
-          const done = yield* pollWithTimeout(
-            Effect.promise(async () => {
-              try {
-                return await fs.readFile(result.done, "utf8")
-              } catch (error) {
-                if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined
-                throw error
-              }
-            }),
-            "background job did not survive host exit",
-            "10 seconds",
-          )
-          expect(done.trim()).toBe("done")
+    it.live("keeps the background job alive after the host console closes", function* () {
+      const marker = `BACKGROUND_CONSOLE_${Date.now()}_${Math.random().toString(16).slice(2)}`
+      const result = yield* runConsoleFixture("orphan", marker)
+      const done = yield* pollWithTimeout(
+        Effect.promise(async () => {
+          try {
+            return await fs.readFile(result.done, "utf8")
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined
+            throw error
+          }
         }),
-      30_000,
-    )
+        "background job did not survive host exit",
+        "10 seconds",
+      )
+      expect(done.trim()).toBe("done")
+    }, 30_000)
   })
 }
 
-it.live("compacts a completed Bun test run only after preserving its full output", () =>
-  Effect.gen(function* () {
-    const dir = yield* tmpdirScoped()
-    yield* Effect.promise(() =>
-      fs.writeFile(
-        path.join(dir, "sample.test.ts"),
-        [
-          'import { test, expect } from "bun:test"',
-          'for (let i = 0; i < 1200; i++) test("long passing case that stays in the saved report " + i, () => expect(i).toBe(i))',
-        ].join("\n"),
-      ),
-    )
-    const result = yield* runIn(
-      dir,
-      run({ command: "bun test ./sample.test.ts", description: "Run the isolated Bun sample" }),
-    )
-    expect(result.metadata.exit).toBe(0)
-    expect(result.output).toContain("passing cases omitted")
-    expect(result.output).toContain("1200 pass")
-    expect(result.output).not.toContain("long passing case")
-    const file = result.metadata.outputPath
-    if (!file) throw new Error("missing full report")
-    expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toContain("long passing case")
-    yield* Effect.promise(() =>
-      fs.appendFile(path.join(dir, "sample.test.ts"), '\ntest("early error", () => expect(42).toBe(19))'),
-    )
-    const failed = yield* runIn(
-      dir,
-      run({ command: "bun test ./sample.test.ts", description: "Check failure reporting" }),
-    )
-    expect(failed.metadata.exit).toBe(1)
-    expect(failed.output).toContain("passing cases omitted")
-    expect(failed.output).toContain("(fail) early error")
-    expect(failed.output).toContain("Expected: 19")
-    expect(failed.output).toContain("Received: 42")
-    expect(failed.output).toContain("Exit code 1")
-  }),
-)
+it.live("compacts a completed Bun test run only after preserving its full output", function* () {
+  const dir = yield* tmpdirScoped()
+  yield* Effect.promise(() =>
+    fs.writeFile(
+      path.join(dir, "sample.test.ts"),
+      [
+        'import { test, expect } from "bun:test"',
+        'for (let i = 0; i < 1200; i++) test("long passing case that stays in the saved report " + i, () => expect(i).toBe(i))',
+      ].join("\n"),
+    ),
+  )
+  const result = yield* runIn(
+    dir,
+    run({ command: "bun test ./sample.test.ts", description: "Run the isolated Bun sample" }),
+  )
+  expect(result.metadata.exit).toBe(0)
+  expect(result.output).toContain("passing cases omitted")
+  expect(result.output).toContain("1200 pass")
+  expect(result.output).not.toContain("long passing case")
+  const file = result.metadata.outputPath
+  if (!file) throw new Error("missing full report")
+  expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toContain("long passing case")
+  yield* Effect.promise(() =>
+    fs.appendFile(path.join(dir, "sample.test.ts"), '\ntest("early error", () => expect(42).toBe(19))'),
+  )
+  const failed = yield* runIn(
+    dir,
+    run({ command: "bun test ./sample.test.ts", description: "Check failure reporting" }),
+  )
+  expect(failed.metadata.exit).toBe(1)
+  expect(failed.output).toContain("passing cases omitted")
+  expect(failed.output).toContain("(fail) early error")
+  expect(failed.output).toContain("Expected: 19")
+  expect(failed.output).toContain("Received: 42")
+  expect(failed.output).toContain("Exit code 1")
+})

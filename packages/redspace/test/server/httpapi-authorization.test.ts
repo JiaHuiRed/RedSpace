@@ -81,116 +81,96 @@ const getProbe = (headers?: Record<string, string>) =>
   )
 
 describe("HttpApi authorization middleware", () => {
-  itColonSecret.live("accepts colons in passwords", () =>
-    Effect.gen(function* () {
-      const [header, query, truncated] = yield* Effect.all(
-        [
-          getProbe({ authorization: basic("redcode", "secret:with:colons:") }),
-          HttpClient.get(`/probe?auth_token=${encodeURIComponent(token("redcode", "secret:with:colons:"))}`),
-          getProbe({ authorization: basic("redcode", "secret:with:colons") }),
-        ],
-        { concurrency: "unbounded" },
-      )
+  itColonSecret.live("accepts colons in passwords", function* () {
+    const [header, query, truncated] = yield* Effect.all(
+      [
+        getProbe({ authorization: basic("redcode", "secret:with:colons:") }),
+        HttpClient.get(`/probe?auth_token=${encodeURIComponent(token("redcode", "secret:with:colons:"))}`),
+        getProbe({ authorization: basic("redcode", "secret:with:colons") }),
+      ],
+      { concurrency: "unbounded" },
+    )
 
-      expect(header.status).toBe(200)
-      expect(query.status).toBe(200)
-      expect(truncated.status).toBe(401)
-    }),
-  )
+    expect(header.status).toBe(200)
+    expect(query.status).toBe(200)
+    expect(truncated.status).toBe(401)
+  })
 
-  it.live("allows requests when server password is not configured", () =>
-    Effect.gen(function* () {
-      const response = yield* getProbe()
+  it.live("allows requests when server password is not configured", function* () {
+    const response = yield* getProbe()
 
-      expect(response.status).toBe(200)
-      expect(yield* response.json).toBe("ok")
-    }),
-  )
+    expect(response.status).toBe(200)
+    expect(yield* response.json).toBe("ok")
+  })
 
-  itSecret.live("requires configured password for basic auth", () =>
-    Effect.gen(function* () {
-      const [missing, badPassword, good] = yield* Effect.all(
-        [
-          getProbe(),
-          getProbe({ authorization: basic("redcode", "wrong") }),
-          getProbe({ authorization: basic("redcode", "secret") }),
-        ],
-        { concurrency: "unbounded" },
-      )
+  itSecret.live("requires configured password for basic auth", function* () {
+    const [missing, badPassword, good] = yield* Effect.all(
+      [
+        getProbe(),
+        getProbe({ authorization: basic("redcode", "wrong") }),
+        getProbe({ authorization: basic("redcode", "secret") }),
+      ],
+      { concurrency: "unbounded" },
+    )
 
-      expect(missing.status).toBe(401)
-      expect(missing.headers["www-authenticate"] ?? "").toContain("Basic")
-      expect(badPassword.status).toBe(401)
-      expect(badPassword.headers["www-authenticate"] ?? "").toContain("Basic")
-      expect(good.status).toBe(200)
-    }),
-  )
+    expect(missing.status).toBe(401)
+    expect(missing.headers["www-authenticate"] ?? "").toContain("Basic")
+    expect(badPassword.status).toBe(401)
+    expect(badPassword.headers["www-authenticate"] ?? "").toContain("Basic")
+    expect(good.status).toBe(200)
+  })
 
-  itKitSecret.live("respects configured basic auth username", () =>
-    Effect.gen(function* () {
-      const [defaultUser, configuredUser] = yield* Effect.all(
-        [getProbe({ authorization: basic("redcode", "secret") }), getProbe({ authorization: basic("kit", "secret") })],
-        { concurrency: "unbounded" },
-      )
+  itKitSecret.live("respects configured basic auth username", function* () {
+    const [defaultUser, configuredUser] = yield* Effect.all(
+      [getProbe({ authorization: basic("redcode", "secret") }), getProbe({ authorization: basic("kit", "secret") })],
+      { concurrency: "unbounded" },
+    )
 
-      expect(defaultUser.status).toBe(401)
-      expect(configuredUser.status).toBe(200)
-    }),
-  )
+    expect(defaultUser.status).toBe(401)
+    expect(configuredUser.status).toBe(200)
+  })
 
-  itSecret.live("accepts auth token query credentials", () =>
-    Effect.gen(function* () {
-      const response = yield* HttpClient.get(`/probe?auth_token=${encodeURIComponent(token("redcode", "secret"))}`)
+  itSecret.live("accepts auth token query credentials", function* () {
+    const response = yield* HttpClient.get(`/probe?auth_token=${encodeURIComponent(token("redcode", "secret"))}`)
 
-      expect(response.status).toBe(200)
-    }),
-  )
+    expect(response.status).toBe(200)
+  })
 
-  itSecret.live("prefers auth token query credentials over basic auth", () =>
-    Effect.gen(function* () {
-      const response = yield* HttpClientRequest.get(
-        `/probe?auth_token=${encodeURIComponent(token("redcode", "secret"))}`,
-      ).pipe(HttpClientRequest.setHeader("authorization", basic("redcode", "wrong")), HttpClient.execute)
+  itSecret.live("prefers auth token query credentials over basic auth", function* () {
+    const response = yield* HttpClientRequest.get(
+      `/probe?auth_token=${encodeURIComponent(token("redcode", "secret"))}`,
+    ).pipe(HttpClientRequest.setHeader("authorization", basic("redcode", "wrong")), HttpClient.execute)
 
-      expect(response.status).toBe(200)
-    }),
-  )
+    expect(response.status).toBe(200)
+  })
 
-  itSecret.live("preserves handler errors when basic auth succeeds", () =>
-    Effect.gen(function* () {
-      const response = yield* HttpClientRequest.get("/missing").pipe(
-        HttpClientRequest.setHeader("authorization", basic("redcode", "secret")),
-        HttpClient.execute,
-      )
+  itSecret.live("preserves handler errors when basic auth succeeds", function* () {
+    const response = yield* HttpClientRequest.get("/missing").pipe(
+      HttpClientRequest.setHeader("authorization", basic("redcode", "secret")),
+      HttpClient.execute,
+    )
 
-      expect(response.status).toBe(404)
-    }),
-  )
+    expect(response.status).toBe(404)
+  })
 
-  itSecret.live("preserves handler errors when auth token query succeeds", () =>
-    Effect.gen(function* () {
-      const response = yield* HttpClient.get(`/missing?auth_token=${encodeURIComponent(token("redcode", "secret"))}`)
+  itSecret.live("preserves handler errors when auth token query succeeds", function* () {
+    const response = yield* HttpClient.get(`/missing?auth_token=${encodeURIComponent(token("redcode", "secret"))}`)
 
-      expect(response.status).toBe(404)
-    }),
-  )
+    expect(response.status).toBe(404)
+  })
 
-  itSecret.live("rejects malformed auth token query credentials", () =>
-    Effect.gen(function* () {
-      const response = yield* HttpClient.get("/probe?auth_token=not-base64")
+  itSecret.live("rejects malformed auth token query credentials", function* () {
+    const response = yield* HttpClient.get("/probe?auth_token=not-base64")
 
-      expect(response.status).toBe(401)
-    }),
-  )
+    expect(response.status).toBe(401)
+  })
 
-  itV2Secret.live("returns bodyful v2 unauthorized errors", () =>
-    Effect.gen(function* () {
-      const response = yield* HttpClient.get("/api/probe")
-      const body = yield* response.json
+  itV2Secret.live("returns bodyful v2 unauthorized errors", function* () {
+    const response = yield* HttpClient.get("/api/probe")
+    const body = yield* response.json
 
-      expect(response.status).toBe(401)
-      expect(response.headers["www-authenticate"] ?? "").toContain("Basic")
-      expect(body).toEqual({ _tag: "UnauthorizedError", message: "Authentication required" })
-    }),
-  )
+    expect(response.status).toBe(401)
+    expect(response.headers["www-authenticate"] ?? "").toContain("Basic")
+    expect(body).toEqual({ _tag: "UnauthorizedError", message: "Authentication required" })
+  })
 })

@@ -161,66 +161,51 @@ const authenticateScoped = (name: string) =>
     )
   })
 
-mcpTest.instance(
-  "BrowserOpenFailed event is published when open() throws",
-  () =>
-    Effect.gen(function* () {
-      yield* withCallbackStop
-      openShouldFail = true
+mcpTest.instance("BrowserOpenFailed event is published when open() throws", function* () {
+  yield* withCallbackStop
+  openShouldFail = true
 
-      const event = yield* trackBrowserOpenFailed
-      yield* authenticateScoped("test-oauth-server")
+  const event = yield* trackBrowserOpenFailed
+  yield* authenticateScoped("test-oauth-server")
 
-      const failure = yield* awaitWithTimeout(
-        Deferred.await(event),
-        "Timed out waiting for BrowserOpenFailed event",
-        "5 seconds",
-      )
+  const failure = yield* awaitWithTimeout(
+    Deferred.await(event),
+    "Timed out waiting for BrowserOpenFailed event",
+    "5 seconds",
+  )
 
-      expect(failure.mcpName).toBe("test-oauth-server")
-      expect(failure.url).toContain("https://")
-    }),
-  { config: config("test-oauth-server") },
-)
+  expect(failure.mcpName).toBe("test-oauth-server")
+  expect(failure.url).toContain("https://")
+}, { config: config("test-oauth-server") })
 
-mcpTest.instance(
-  "BrowserOpenFailed event is NOT published when open() succeeds",
-  () =>
-    Effect.gen(function* () {
-      yield* withCallbackStop
-      openShouldFail = false
+mcpTest.instance("BrowserOpenFailed event is NOT published when open() succeeds", function* () {
+  yield* withCallbackStop
+  openShouldFail = false
 
-      const opened = yield* trackBrowserOpen
-      const event = yield* trackBrowserOpenFailed
-      yield* authenticateScoped("test-oauth-server-2")
+  const opened = yield* trackBrowserOpen
+  const event = yield* trackBrowserOpenFailed
+  yield* authenticateScoped("test-oauth-server-2")
 
-      yield* awaitWithTimeout(Deferred.await(opened), "Timed out waiting for open()", "5 seconds")
-      const failure = yield* Deferred.await(event).pipe(Effect.timeoutOption("700 millis"))
+  yield* awaitWithTimeout(Deferred.await(opened), "Timed out waiting for open()", "5 seconds")
+  const failure = yield* Deferred.await(event).pipe(Effect.timeoutOption("700 millis"))
 
-      expect(failure).toEqual(Option.none())
-      expect(openCalledWith).toBeDefined()
-    }),
-  { config: config("test-oauth-server-2") },
-)
+  expect(failure).toEqual(Option.none())
+  expect(openCalledWith).toBeDefined()
+}, { config: config("test-oauth-server-2") })
 
-mcpTest.instance(
-  "open() is called with the authorization URL",
-  () =>
-    Effect.gen(function* () {
-      yield* withCallbackStop
-      openShouldFail = false
-      openCalledWith = undefined
+mcpTest.instance("open() is called with the authorization URL", function* () {
+  yield* withCallbackStop
+  openShouldFail = false
+  openCalledWith = undefined
 
-      const opened = yield* trackBrowserOpen
-      const event = yield* trackBrowserOpenFailed
-      yield* authenticateScoped("test-oauth-server-3")
+  const opened = yield* trackBrowserOpen
+  const event = yield* trackBrowserOpenFailed
+  yield* authenticateScoped("test-oauth-server-3")
 
-      const url = yield* awaitWithTimeout(Deferred.await(opened), "Timed out waiting for open()", "5 seconds")
-      const failure = yield* Deferred.await(event).pipe(Effect.timeoutOption("700 millis"))
+  const url = yield* awaitWithTimeout(Deferred.await(opened), "Timed out waiting for open()", "5 seconds")
+  const failure = yield* Deferred.await(event).pipe(Effect.timeoutOption("700 millis"))
 
-      expect(failure).toEqual(Option.none())
-      expect(typeof url).toBe("string")
-      expect(url).toContain("https://")
-    }),
-  { config: config("test-oauth-server-3") },
-)
+  expect(failure).toEqual(Option.none())
+  expect(typeof url).toBe("string")
+  expect(url).toContain("https://")
+}, { config: config("test-oauth-server-3") })

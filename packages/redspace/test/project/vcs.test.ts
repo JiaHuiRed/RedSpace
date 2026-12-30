@@ -79,38 +79,31 @@ describe("Vcs", () => {
     await disposeAllInstances()
   })
 
-  it.instance("branch() returns undefined for non-git directories", () =>
-    Effect.gen(function* () {
-      const vcs = yield* init()
-      const branch = yield* vcs.branch()
+  it.instance("branch() returns undefined for non-git directories", function* () {
+    const vcs = yield* init()
+    const branch = yield* vcs.branch()
 
-      expect(branch).toBeUndefined()
-    }),
-  )
+    expect(branch).toBeUndefined()
+  })
 
-  it.instance(
-    "reads the initial branch and updates both the BranchUpdated event and cached branch on HEAD change",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const branch = "vcs-test-next"
-        yield* git(test.directory, ["branch", "-M", "vcs-test-initial"])
-        yield* git(test.directory, ["branch", branch])
+  it.instance("reads the initial branch and updates both the BranchUpdated event and cached branch on HEAD change", function* () {
+    const test = yield* TestInstance
+    const branch = "vcs-test-next"
+    yield* git(test.directory, ["branch", "-M", "vcs-test-initial"])
+    yield* git(test.directory, ["branch", branch])
 
-        const vcs = yield* init()
-        expect(yield* vcs.branch()).toBe("vcs-test-initial")
-        const pending = yield* nextBranchUpdate()
+    const vcs = yield* init()
+    expect(yield* vcs.branch()).toBe("vcs-test-initial")
+    const pending = yield* nextBranchUpdate()
 
-        const head = path.join(test.directory, ".git", "HEAD")
-        yield* write(head, `ref: refs/heads/${branch}\n`)
-        yield* publishHeadChangeUntil(pending, head)
+    const head = path.join(test.directory, ".git", "HEAD")
+    yield* write(head, `ref: refs/heads/${branch}\n`)
+    yield* publishHeadChangeUntil(pending, head)
 
-        const updated = yield* Deferred.await(pending).pipe(Effect.timeout("2 seconds"))
-        expect(updated).toBe(branch)
-        expect(yield* vcs.branch()).toBe(branch)
-      }),
-    { git: true },
-  )
+    const updated = yield* Deferred.await(pending).pipe(Effect.timeout("2 seconds"))
+    expect(updated).toBe(branch)
+    expect(yield* vcs.branch()).toBe(branch)
+  }, { git: true })
 })
 
 describe("Vcs diff", () => {
@@ -118,151 +111,124 @@ describe("Vcs diff", () => {
     await disposeAllInstances()
   })
 
-  it.instance(
-    "defaultBranch() falls back to main",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        yield* git(test.directory, ["branch", "-M", "main"])
+  it.instance("defaultBranch() falls back to main", function* () {
+    const test = yield* TestInstance
+    yield* git(test.directory, ["branch", "-M", "main"])
 
-        const vcs = yield* init()
-        const branch = yield* vcs.defaultBranch()
+    const vcs = yield* init()
+    const branch = yield* vcs.defaultBranch()
 
-        expect(branch).toBe("main")
-      }),
-    { git: true },
-  )
+    expect(branch).toBe("main")
+  }, { git: true })
 
-  it.instance(
-    "defaultBranch() uses init.defaultBranch when available",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        yield* git(test.directory, ["branch", "-M", "trunk"])
-        yield* git(test.directory, ["config", "init.defaultBranch", "trunk"])
+  it.instance("defaultBranch() uses init.defaultBranch when available", function* () {
+    const test = yield* TestInstance
+    yield* git(test.directory, ["branch", "-M", "trunk"])
+    yield* git(test.directory, ["config", "init.defaultBranch", "trunk"])
 
-        const vcs = yield* init()
-        const branch = yield* vcs.defaultBranch()
+    const vcs = yield* init()
+    const branch = yield* vcs.defaultBranch()
 
-        expect(branch).toBe("trunk")
-      }),
-    { git: true },
-  )
+    expect(branch).toBe("trunk")
+  }, { git: true })
 
-  it.live("detects current branch from the active worktree", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped({ git: true })
-      const wt = yield* tmpdirScoped()
-      yield* git(tmp, ["branch", "-M", "main"])
-      const dir = path.join(wt, "feature")
-      yield* git(tmp, ["worktree", "add", "-b", "feature/test", dir, "HEAD"])
+  it.live("detects current branch from the active worktree", function* () {
+    const tmp = yield* tmpdirScoped({ git: true })
+    const wt = yield* tmpdirScoped()
+    yield* git(tmp, ["branch", "-M", "main"])
+    const dir = path.join(wt, "feature")
+    yield* git(tmp, ["worktree", "add", "-b", "feature/test", dir, "HEAD"])
 
-      const [branch, base] = yield* Effect.gen(function* () {
-        const vcs = yield* init()
-        return yield* Effect.all([vcs.branch(), vcs.defaultBranch()], { concurrency: 2 })
-      }).pipe(provideInstance(dir))
+    const [branch, base] = yield* Effect.gen(function* () {
+      const vcs = yield* init()
+      return yield* Effect.all([vcs.branch(), vcs.defaultBranch()], { concurrency: 2 })
+    }).pipe(provideInstance(dir))
 
-      expect(branch).toBeDefined()
-      expect(branch).toBe("feature/test")
-      expect(base).toBe("main")
-    }),
-  )
+    expect(branch).toBeDefined()
+    expect(branch).toBe("feature/test")
+    expect(base).toBe("main")
+  })
 
-  it.instance(
-    "diff('git') returns uncommitted changes",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        yield* write(path.join(test.directory, "file.txt"), "original\n")
-        yield* git(test.directory, ["add", "."])
-        yield* git(test.directory, ["commit", "--no-gpg-sign", "-m", "add file"])
-        yield* write(path.join(test.directory, "file.txt"), "changed\n")
+  it.instance("diff('git') returns uncommitted changes", function* () {
+    const test = yield* TestInstance
+    yield* write(path.join(test.directory, "file.txt"), "original\n")
+    yield* git(test.directory, ["add", "."])
+    yield* git(test.directory, ["commit", "--no-gpg-sign", "-m", "add file"])
+    yield* write(path.join(test.directory, "file.txt"), "changed\n")
 
-        const vcs = yield* init()
-        const diff = yield* vcs.diff("git")
+    const vcs = yield* init()
+    const diff = yield* vcs.diff("git")
 
-        expect(diff).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              file: "file.txt",
-              status: "modified",
-            }),
-          ]),
-        )
-        expect(diff.find((item) => item.file === "file.txt")?.patch).toContain("diff --git")
-      }),
-    { git: true },
-  )
+    expect(diff).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          file: "file.txt",
+          status: "modified",
+        }),
+      ]),
+    )
+    expect(diff.find((item) => item.file === "file.txt")?.patch).toContain("diff --git")
+  }, { git: true })
 
   // 261203 Karina 暂存后又改回 HEAD：git diff HEAD 看不到差异，但 commit 交的是暂存内容。
   // 这一条只验「不漏」，不区分展示层级；分组显示要等契约确定。
-  it.instance(
-    "diff('git') keeps staged changes that the working tree restored",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        yield* write(path.join(test.directory, "file.txt"), "original\n")
-        yield* git(test.directory, ["add", "."])
-        yield* git(test.directory, ["commit", "--no-gpg-sign", "-m", "add file"])
-        yield* write(path.join(test.directory, "file.txt"), "staged\n")
-        yield* git(test.directory, ["add", "file.txt"])
-        yield* write(path.join(test.directory, "file.txt"), "original\n")
+  it.instance("diff('git') keeps staged changes that the working tree restored", function* () {
+    const test = yield* TestInstance
+    yield* write(path.join(test.directory, "file.txt"), "original\n")
+    yield* git(test.directory, ["add", "."])
+    yield* git(test.directory, ["commit", "--no-gpg-sign", "-m", "add file"])
+    yield* write(path.join(test.directory, "file.txt"), "staged\n")
+    yield* git(test.directory, ["add", "file.txt"])
+    yield* write(path.join(test.directory, "file.txt"), "original\n")
 
-        // 前提：工作树确实回到 HEAD，普通 diff 为空——否则这条用例证明不了补齐逻辑。
-        const plain = yield* Git.Service.use((service) =>
-          service.run(["diff", "HEAD", "--", "."], { cwd: test.directory }),
-        )
-        expect(plain.stdout.toString("utf8").trim()).toBe("")
+    // 前提：工作树确实回到 HEAD，普通 diff 为空——否则这条用例证明不了补齐逻辑。
+    const plain = yield* Git.Service.use((service) =>
+      service.run(["diff", "HEAD", "--", "."], { cwd: test.directory }),
+    )
+    expect(plain.stdout.toString("utf8").trim()).toBe("")
 
-        const vcs = yield* init()
-        const diff = yield* vcs.diff("git")
-        const item = diff.find((entry) => entry.file === "file.txt")
-        expect(item?.status).toBe("modified")
-        expect(item?.patch).toContain("+staged")
-        expect(item?.additions).toBe(1)
-        expect(item?.deletions).toBe(1)
+    const vcs = yield* init()
+    const diff = yield* vcs.diff("git")
+    const item = diff.find((entry) => entry.file === "file.txt")
+    expect(item?.status).toBe("modified")
+    expect(item?.patch).toContain("+staged")
+    expect(item?.additions).toBe(1)
+    expect(item?.deletions).toBe(1)
 
-        yield* write(path.join(test.directory, "new file.txt"), "one\ntwo\n")
-        const metadata = yield* vcs.diff("git", { patch: false })
-        expect(metadata).toEqual([
-          { file: "file.txt", additions: 1, deletions: 1, status: "modified" },
-          { file: "new file.txt", additions: 2, deletions: 0, status: "added" },
-        ])
-        const [staged] = yield* vcs.diff("git", { file: "file.txt" })
-        expect(staged).toEqual(item!)
-        const added = yield* vcs.diff("git", { file: "new file.txt" })
-        expect(added).toEqual([{ ...metadata[1], patch: expect.stringContaining("+two") }])
-        for (const file of ["*.txt", "../file.txt", "missing"]) {
-          expect(yield* vcs.diff("git", { file })).toEqual([])
-        }
-      }),
-    { git: true },
-  )
+    yield* write(path.join(test.directory, "new file.txt"), "one\ntwo\n")
+    const metadata = yield* vcs.diff("git", { patch: false })
+    expect(metadata).toEqual([
+      { file: "file.txt", additions: 1, deletions: 1, status: "modified" },
+      { file: "new file.txt", additions: 2, deletions: 0, status: "added" },
+    ])
+    const [staged] = yield* vcs.diff("git", { file: "file.txt" })
+    expect(staged).toEqual(item!)
+    const added = yield* vcs.diff("git", { file: "new file.txt" })
+    expect(added).toEqual([{ ...metadata[1], patch: expect.stringContaining("+two") }])
+    for (const file of ["*.txt", "../file.txt", "missing"]) {
+      expect(yield* vcs.diff("git", { file })).toEqual([])
+    }
+  }, { git: true })
 
-  it.instance(
-    "diff('git') handles special filenames",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        yield* write(path.join(test.directory, weird), "hello\n")
+  it.instance("diff('git') handles special filenames", function* () {
+    const test = yield* TestInstance
+    yield* write(path.join(test.directory, weird), "hello\n")
 
-        const vcs = yield* init()
-        const diff = yield* vcs.diff("git")
+    const vcs = yield* init()
+    const diff = yield* vcs.diff("git")
 
-        expect(diff).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              file: weird,
-              status: "added",
-            }),
-          ]),
-        )
-        const selected = yield* vcs.diff("git", { file: weird })
-        expect(selected).toEqual([diff.find((item) => item.file === weird)!])
-        expect(yield* vcs.diff("git", { file: "*.txt" })).toEqual([])
-      }),
-    { git: true },
-  )
+    expect(diff).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          file: weird,
+          status: "added",
+        }),
+      ]),
+    )
+    const selected = yield* vcs.diff("git", { file: weird })
+    expect(selected).toEqual([diff.find((item) => item.file === weird)!])
+    expect(yield* vcs.diff("git", { file: "*.txt" })).toEqual([])
+  }, { git: true })
 
   const posixTest = process.platform === "win32" ? it.instance.skip : it.instance
   posixTest(
@@ -290,51 +256,40 @@ describe("Vcs diff", () => {
     { git: true },
   )
 
-  it.instance(
-    "diff('git') keeps carriage returns inside patch hunks",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        yield* write(path.join(test.directory, "file.txt"), "keep\nsame\rdiff --git inside\ndelete\n")
-        yield* git(test.directory, ["add", "."])
-        yield* git(test.directory, ["commit", "--no-gpg-sign", "-m", "add file"])
-        yield* write(path.join(test.directory, "file.txt"), "keep\nadd\nsame\rdiff --git inside\n")
+  it.instance("diff('git') keeps carriage returns inside patch hunks", function* () {
+    const test = yield* TestInstance
+    yield* write(path.join(test.directory, "file.txt"), "keep\nsame\rdiff --git inside\ndelete\n")
+    yield* git(test.directory, ["add", "."])
+    yield* git(test.directory, ["commit", "--no-gpg-sign", "-m", "add file"])
+    yield* write(path.join(test.directory, "file.txt"), "keep\nadd\nsame\rdiff --git inside\n")
 
-        const vcs = yield* init()
-        const diff = yield* vcs.diff("git")
-        const file = diff.find((item) => item.file === "file.txt")
+    const vcs = yield* init()
+    const diff = yield* vcs.diff("git")
+    const file = diff.find((item) => item.file === "file.txt")
 
-        expect(file?.patch).toContain(" same\rdiff --git inside")
-        expect(file?.patch).toContain("-delete")
-        expect(() => parsePatch(file?.patch ?? "")).not.toThrow()
-      }),
-    { git: true },
-    20_000,
-  )
+    expect(file?.patch).toContain(" same\rdiff --git inside")
+    expect(file?.patch).toContain("-delete")
+    expect(() => parsePatch(file?.patch ?? "")).not.toThrow()
+  }, { git: true }, 20_000)
 
-  it.instance(
-    "diff('branch') returns changes against default branch",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        yield* git(test.directory, ["branch", "-M", "main"])
-        yield* git(test.directory, ["checkout", "-b", "feature/test"])
-        yield* write(path.join(test.directory, "branch.txt"), "hello\n")
-        yield* git(test.directory, ["add", "."])
-        yield* git(test.directory, ["commit", "--no-gpg-sign", "-m", "branch file"])
+  it.instance("diff('branch') returns changes against default branch", function* () {
+    const test = yield* TestInstance
+    yield* git(test.directory, ["branch", "-M", "main"])
+    yield* git(test.directory, ["checkout", "-b", "feature/test"])
+    yield* write(path.join(test.directory, "branch.txt"), "hello\n")
+    yield* git(test.directory, ["add", "."])
+    yield* git(test.directory, ["commit", "--no-gpg-sign", "-m", "branch file"])
 
-        const vcs = yield* init()
-        const diff = yield* vcs.diff("branch")
+    const vcs = yield* init()
+    const diff = yield* vcs.diff("branch")
 
-        expect(diff).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              file: "branch.txt",
-              status: "added",
-            }),
-          ]),
-        )
-      }),
-    { git: true },
-  )
+    expect(diff).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          file: "branch.txt",
+          status: "added",
+        }),
+      ]),
+    )
+  }, { git: true })
 })

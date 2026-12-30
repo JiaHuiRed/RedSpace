@@ -7,7 +7,9 @@ import { memoMap } from "@redcode-ai/core/effect/memo-map"
 import type { Config } from "@/config/config"
 import { TestInstance, withTmpdirInstance } from "../fixture/fixture"
 
-type Body<A, E, R> = Effect.Effect<A, E, R> | (() => Effect.Effect<A, E, R>)
+type Body<A, E, R> =
+  | Effect.Effect<A, E, R>
+  | (() => Effect.Effect<A, E, R> | Generator<Effect.Effect<unknown, unknown, R>, A, never>)
 type InstanceOptions = {
   git?: boolean
   config?: Partial<Config.Info> | (() => Partial<Config.Info>)
@@ -28,7 +30,12 @@ function instanceArgs(
   return { instanceOptions: undefined, testOptions: options }
 }
 
-const body = <A, E, R>(value: Body<A, E, R>) => Effect.suspend(() => (typeof value === "function" ? value() : value))
+// Create the iterator inside the test scope, never during discovery or across reruns.
+const body = <A, E, R>(value: Body<A, E, R>) =>
+  Effect.suspend(() => {
+    const result = typeof value === "function" ? value() : value
+    return Effect.isEffect(result) ? result : Effect.gen(() => result)
+  })
 
 type Runner = <A, E, R, E2>(value: Body<A, E, R | Scope.Scope>, layer: Layer.Layer<R, E2>) => Promise<A>
 

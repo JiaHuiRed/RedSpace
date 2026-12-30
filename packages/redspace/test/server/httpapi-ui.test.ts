@@ -184,317 +184,291 @@ function responseText(response: Response) {
 }
 
 describe("HttpApi UI fallback", () => {
-  it.live("serves the web UI through the HTTP API app", () =>
-    Effect.gen(function* () {
-      let proxiedUrl: string | undefined
+  it.live("serves the web UI through the HTTP API app", function* () {
+    let proxiedUrl: string | undefined
 
-      const response = yield* uiApp({
-        disableEmbeddedWebUi: true,
-        client: httpClient(
-          new Response("<html>redcode</html>", { headers: { "content-type": "text/html" } }),
-          (request) => {
-            proxiedUrl = request.url
-          },
-        ),
-      }).request("/")
-
-      expect(response.status).toBe(200)
-      expect(response.headers.get("content-type")).toContain("text/html")
-      expect(yield* responseText(response)).toBe("<html>redcode</html>")
-      expect(proxiedUrl).toBe("https://app.redcode.dev/")
-    }),
-  )
-
-  it.live("does not forward local credentials to the external UI upstream", () =>
-    Effect.gen(function* () {
-      const seen: { headers?: Record<string, string> } = {}
-
-      const response = yield* uiApp({
-        disableEmbeddedWebUi: true,
-        client: httpClient(
-          new Response("<html>redcode</html>", { headers: { "content-type": "text/html" } }),
-          (request) => {
-            seen.headers = request.headers
-          },
-        ),
-      }).request("/", {
-        headers: {
-          authorization: `Basic ${btoa("redcode:secret")}`,
-          cookie: "session=local-secret",
-          "x-redcode-directory": "/home/me/private",
-          accept: "text/html",
-          range: "bytes=0-99",
+    const response = yield* uiApp({
+      disableEmbeddedWebUi: true,
+      client: httpClient(
+        new Response("<html>redcode</html>", { headers: { "content-type": "text/html" } }),
+        (request) => {
+          proxiedUrl = request.url
         },
+      ),
+    }).request("/")
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get("content-type")).toContain("text/html")
+    expect(yield* responseText(response)).toBe("<html>redcode</html>")
+    expect(proxiedUrl).toBe("https://app.redcode.dev/")
+  })
+
+  it.live("does not forward local credentials to the external UI upstream", function* () {
+    const seen: { headers?: Record<string, string> } = {}
+
+    const response = yield* uiApp({
+      disableEmbeddedWebUi: true,
+      client: httpClient(
+        new Response("<html>redcode</html>", { headers: { "content-type": "text/html" } }),
+        (request) => {
+          seen.headers = request.headers
+        },
+      ),
+    }).request("/", {
+      headers: {
+        authorization: `Basic ${btoa("redcode:secret")}`,
+        cookie: "session=local-secret",
+        "x-redcode-directory": "/home/me/private",
+        accept: "text/html",
+        range: "bytes=0-99",
+      },
+    })
+
+    expect(response.status).toBe(200)
+    // 261017 Red 本地服务器的 Basic 凭据与 Cookie 不能出现在发往公网上游的请求里
+    expect(seen.headers?.["authorization"]).toBeUndefined()
+    expect(seen.headers?.["cookie"]).toBeUndefined()
+    expect(seen.headers?.["x-redcode-directory"]).toBeUndefined()
+    // 资源请求需要的头仍然透传
+    expect(seen.headers?.["accept"]).toBe("text/html")
+    expect(seen.headers?.["range"]).toBe("bytes=0-99")
+    expect(seen.headers?.["host"]).toBe("app.redcode.dev")
+  })
+
+  it.live("loads upstream shell for legacy navigation without forwarding its URL ticket", function* () {
+    const urls: string[] = []
+    for (const path of ["/chat", "/d29ya3NwYWNl/session/ses_old", "/d29ya3NwYWNl/session/"]) {
+      const server = uiApp({
+        password: "secret",
+        username: "redcode",
+        disableEmbeddedWebUi: true,
+        client: httpClient(
+          new Response("<html>redcode</html>", { headers: { "content-type": "text/html" } }),
+          (req) => urls.push(req.url),
+        ),
       })
+      const res = yield* server.request(`${path}?auth_token=${btoa("redcode:secret")}`)
+      expect(res.status).toBe(200)
+    }
+    expect(urls).toEqual(Array(3).fill("https://app.redcode.dev/"))
+  })
 
-      expect(response.status).toBe(200)
-      // 261017 Red 本地服务器的 Basic 凭据与 Cookie 不能出现在发往公网上游的请求里
-      expect(seen.headers?.["authorization"]).toBeUndefined()
-      expect(seen.headers?.["cookie"]).toBeUndefined()
-      expect(seen.headers?.["x-redcode-directory"]).toBeUndefined()
-      // 资源请求需要的头仍然透传
-      expect(seen.headers?.["accept"]).toBe("text/html")
-      expect(seen.headers?.["range"]).toBe("bytes=0-99")
-      expect(seen.headers?.["host"]).toBe("app.redcode.dev")
-    }),
-  )
+  it.live("strips upstream transfer encoding headers from proxied assets", function* () {
+    let proxiedUrl: string | undefined
 
-  it.live("loads upstream shell for legacy navigation without forwarding its URL ticket", () =>
-    Effect.gen(function* () {
-      const urls: string[] = []
-      for (const path of ["/chat", "/d29ya3NwYWNl/session/ses_old", "/d29ya3NwYWNl/session/"]) {
-        const server = uiApp({
-          password: "secret",
-          username: "redcode",
-          disableEmbeddedWebUi: true,
-          client: httpClient(
-            new Response("<html>redcode</html>", { headers: { "content-type": "text/html" } }),
-            (req) => urls.push(req.url),
-          ),
-        })
-        const res = yield* server.request(`${path}?auth_token=${btoa("redcode:secret")}`)
-        expect(res.status).toBe(200)
-      }
-      expect(urls).toEqual(Array(3).fill("https://app.redcode.dev/"))
-    }),
-  )
-
-  it.live("strips upstream transfer encoding headers from proxied assets", () =>
-    Effect.gen(function* () {
-      let proxiedUrl: string | undefined
-
-      const response = yield* Effect.gen(function* () {
-        const fs = yield* AppFileSystem.Service
-        const client = yield* HttpClient.HttpClient
-        const flags = yield* RuntimeFlags.Service
-        return yield* serveUIEffect(HttpServerRequest.fromWeb(new Request("http://localhost/assets/app.js")), {
-          fs,
-          client,
-          disableEmbeddedWebUi: flags.disableEmbeddedWebUi,
-        })
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            RuntimeFlags.layer({ disableEmbeddedWebUi: true }),
-            Layer.succeed(
-              HttpClient.HttpClient,
-              HttpClient.make((request) => {
-                proxiedUrl = request.url
-                return Effect.succeed(
-                  HttpClientResponse.fromWeb(
-                    request,
-                    new Response("console.log('ok')", {
-                      headers: {
-                        "content-encoding": "br",
-                        "content-length": "999",
-                        "content-type": "text/javascript",
-                      },
-                    }),
-                  ),
-                )
-              }),
-            ),
+    const response = yield* Effect.gen(function* () {
+      const fs = yield* AppFileSystem.Service
+      const client = yield* HttpClient.HttpClient
+      const flags = yield* RuntimeFlags.Service
+      return yield* serveUIEffect(HttpServerRequest.fromWeb(new Request("http://localhost/assets/app.js")), {
+        fs,
+        client,
+        disableEmbeddedWebUi: flags.disableEmbeddedWebUi,
+      })
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          RuntimeFlags.layer({ disableEmbeddedWebUi: true }),
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) => {
+              proxiedUrl = request.url
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  new Response("console.log('ok')", {
+                    headers: {
+                      "content-encoding": "br",
+                      "content-length": "999",
+                      "content-type": "text/javascript",
+                    },
+                  }),
+                ),
+              )
+            }),
           ),
         ),
-        Effect.map(HttpServerResponse.toWeb),
-      )
+      ),
+      Effect.map(HttpServerResponse.toWeb),
+    )
 
-      expect(response.status).toBe(200)
-      expect(proxiedUrl).toBe("https://app.redcode.dev/assets/app.js")
-      expect(response.headers.get("content-encoding")).toBeNull()
-      expect(response.headers.get("content-length")).not.toBe("999")
-      expect(response.headers.get("content-type")).toContain("text/javascript")
-      expect(yield* responseText(response)).toBe("console.log('ok')")
-    }),
-  )
+    expect(response.status).toBe(200)
+    expect(proxiedUrl).toBe("https://app.redcode.dev/assets/app.js")
+    expect(response.headers.get("content-encoding")).toBeNull()
+    expect(response.headers.get("content-length")).not.toBe("999")
+    expect(response.headers.get("content-type")).toContain("text/javascript")
+    expect(yield* responseText(response)).toBe("console.log('ok')")
+  })
 
   // Regression for #25698 (Ope): upstream `transfer-encoding: chunked` was
   // forwarded through the proxy while the proxy itself re-frames the body,
   // causing browsers to fail with `ERR_INVALID_CHUNKED_ENCODING`.
-  it.live("strips upstream transfer-encoding header from proxied assets", () =>
-    Effect.gen(function* () {
-      const response = yield* Effect.gen(function* () {
-        const fs = yield* AppFileSystem.Service
-        const client = yield* HttpClient.HttpClient
-        const flags = yield* RuntimeFlags.Service
-        return yield* serveUIEffect(HttpServerRequest.fromWeb(new Request("http://localhost/")), {
-          fs,
-          client,
-          disableEmbeddedWebUi: flags.disableEmbeddedWebUi,
-        })
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            RuntimeFlags.layer({ disableEmbeddedWebUi: true }),
-            Layer.succeed(
-              HttpClient.HttpClient,
-              HttpClient.make((request) =>
-                Effect.succeed(
-                  HttpClientResponse.fromWeb(
-                    request,
-                    new Response("<html>redcode</html>", {
-                      headers: {
-                        "transfer-encoding": "chunked",
-                        "content-type": "text/html",
-                      },
-                    }),
-                  ),
+  it.live("strips upstream transfer-encoding header from proxied assets", function* () {
+    const response = yield* Effect.gen(function* () {
+      const fs = yield* AppFileSystem.Service
+      const client = yield* HttpClient.HttpClient
+      const flags = yield* RuntimeFlags.Service
+      return yield* serveUIEffect(HttpServerRequest.fromWeb(new Request("http://localhost/")), {
+        fs,
+        client,
+        disableEmbeddedWebUi: flags.disableEmbeddedWebUi,
+      })
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          RuntimeFlags.layer({ disableEmbeddedWebUi: true }),
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  new Response("<html>redcode</html>", {
+                    headers: {
+                      "transfer-encoding": "chunked",
+                      "content-type": "text/html",
+                    },
+                  }),
                 ),
               ),
             ),
           ),
         ),
-        Effect.map(HttpServerResponse.toWeb),
-      )
+      ),
+      Effect.map(HttpServerResponse.toWeb),
+    )
 
-      expect(response.status).toBe(200)
-      expect(response.headers.get("transfer-encoding")).toBeNull()
-      expect(yield* responseText(response)).toBe("<html>redcode</html>")
-    }),
-  )
+    expect(response.status).toBe(200)
+    expect(response.headers.get("transfer-encoding")).toBeNull()
+    expect(yield* responseText(response)).toBe("<html>redcode</html>")
+  })
 
-  it.live("serves embedded UI assets when Bun can read them but access reports missing", () =>
-    Effect.gen(function* () {
-      let readPath: string | undefined
+  it.live("serves embedded UI assets when Bun can read them but access reports missing", function* () {
+    let readPath: string | undefined
 
-      const fs = yield* AppFileSystem.Service
-      const response = yield* serveEmbeddedUIEffect(
-        "/assets/app.js",
-        {
-          ...fs,
-          existsSafe: () => Effect.die("embedded UI should not rely on filesystem access checks"),
-          readFile: (path) => {
-            readPath = path
-            return path === "/$bunfs/root/assets/app.js"
-              ? Effect.succeed(new TextEncoder().encode("console.log('embedded')"))
-              : Effect.die(`unexpected embedded UI path: ${path}`)
-          },
+    const fs = yield* AppFileSystem.Service
+    const response = yield* serveEmbeddedUIEffect(
+      "/assets/app.js",
+      {
+        ...fs,
+        existsSafe: () => Effect.die("embedded UI should not rely on filesystem access checks"),
+        readFile: (path) => {
+          readPath = path
+          return path === "/$bunfs/root/assets/app.js"
+            ? Effect.succeed(new TextEncoder().encode("console.log('embedded')"))
+            : Effect.die(`unexpected embedded UI path: ${path}`)
         },
-        { "assets/app.js": "/$bunfs/root/assets/app.js" },
-      ).pipe(Effect.map(HttpServerResponse.toWeb))
+      },
+      { "assets/app.js": "/$bunfs/root/assets/app.js" },
+    ).pipe(Effect.map(HttpServerResponse.toWeb))
 
-      expect(response.status).toBe(200)
-      expect(readPath).toBe("/$bunfs/root/assets/app.js")
-      expect(response.headers.get("content-type")).toContain("text/javascript")
-      expect(yield* responseText(response)).toBe("console.log('embedded')")
-    }),
-  )
+    expect(response.status).toBe(200)
+    expect(readPath).toBe("/$bunfs/root/assets/app.js")
+    expect(response.headers.get("content-type")).toContain("text/javascript")
+    expect(yield* responseText(response)).toBe("console.log('embedded')")
+  })
 
-  it.live("allows embedded UI terminal wasm and theme preload CSP", () =>
-    Effect.gen(function* () {
-      const script = 'document.documentElement.dataset.theme = "dark"'
+  it.live("allows embedded UI terminal wasm and theme preload CSP", function* () {
+    const script = 'document.documentElement.dataset.theme = "dark"'
 
-      const fs = yield* AppFileSystem.Service
-      const response = yield* serveEmbeddedUIEffect(
-        "/",
-        {
-          ...fs,
-          readFile: (path) => {
-            return path === "/$bunfs/root/index.html"
-              ? Effect.succeed(
-                  new TextEncoder().encode(
-                    `<html><head><script id="oc-theme-preload-script">${script}</script></head></html>`,
-                  ),
-                )
-              : Effect.die(`unexpected embedded UI path: ${path}`)
-          },
+    const fs = yield* AppFileSystem.Service
+    const response = yield* serveEmbeddedUIEffect(
+      "/",
+      {
+        ...fs,
+        readFile: (path) => {
+          return path === "/$bunfs/root/index.html"
+            ? Effect.succeed(
+                new TextEncoder().encode(
+                  `<html><head><script id="oc-theme-preload-script">${script}</script></head></html>`,
+                ),
+              )
+            : Effect.die(`unexpected embedded UI path: ${path}`)
         },
-        { "index.html": "/$bunfs/root/index.html" },
-      ).pipe(Effect.map(HttpServerResponse.toWeb))
+      },
+      { "index.html": "/$bunfs/root/index.html" },
+    ).pipe(Effect.map(HttpServerResponse.toWeb))
 
-      const csp = response.headers.get("content-security-policy") ?? ""
-      expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'")
-      expect(csp).toContain(`'sha256-${createHash("sha256").update(script).digest("base64")}'`)
-      expect(csp).toContain("connect-src * data:")
-      expect(csp.match(/img-src [^;]+/)?.[0]).toContain("blob:")
-      expect(csp.match(/media-src [^;]+/)?.[0]?.split(" ")).toEqual(
-        expect.arrayContaining(["'self'", "blob:", "https:", "http:"]),
-      )
-    }),
-  )
+    const csp = response.headers.get("content-security-policy") ?? ""
+    expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'")
+    expect(csp).toContain(`'sha256-${createHash("sha256").update(script).digest("base64")}'`)
+    expect(csp).toContain("connect-src * data:")
+    expect(csp.match(/img-src [^;]+/)?.[0]).toContain("blob:")
+    expect(csp.match(/media-src [^;]+/)?.[0]?.split(" ")).toEqual(
+      expect.arrayContaining(["'self'", "blob:", "https:", "http:"]),
+    )
+  })
 
-  it.live("keeps matched API routes ahead of the UI fallback", () =>
-    Effect.gen(function* () {
-      const server = routeOrderingApp()
-      const response = yield* server.request("/session/ses_nope")
+  it.live("keeps matched API routes ahead of the UI fallback", function* () {
+    const server = routeOrderingApp()
+    const response = yield* server.request("/session/ses_nope")
 
-      expect(response.status).toBe(404)
-      expect(server.proxiedUrl()).toBeUndefined()
-    }),
-  )
+    expect(response.status).toBe(404)
+    expect(server.proxiedUrl()).toBeUndefined()
+  })
 
-  it.live("requires server password for the web UI", () =>
-    Effect.gen(function* () {
-      const response = yield* uiApp({
-        password: "secret",
-        username: "redcode",
-        disableEmbeddedWebUi: true,
-      }).request("/")
+  it.live("requires server password for the web UI", function* () {
+    const response = yield* uiApp({
+      password: "secret",
+      username: "redcode",
+      disableEmbeddedWebUi: true,
+    }).request("/")
 
-      expect(response.status).toBe(401)
-      expect(response.headers.get("www-authenticate")).toBe('Basic realm="Secure Area"')
-    }),
-  )
+    expect(response.status).toBe(401)
+    expect(response.headers.get("www-authenticate")).toBe('Basic realm="Secure Area"')
+  })
 
-  it.live("accepts auth token for the web UI", () =>
-    Effect.gen(function* () {
-      const response = yield* uiApp({
-        password: "secret",
-        username: "redcode",
-        disableEmbeddedWebUi: true,
-        client: httpClient(new Response("<html>redcode</html>", { headers: { "content-type": "text/html" } })),
-      }).request(`/?auth_token=${btoa("redcode:secret")}`)
+  it.live("accepts auth token for the web UI", function* () {
+    const response = yield* uiApp({
+      password: "secret",
+      username: "redcode",
+      disableEmbeddedWebUi: true,
+      client: httpClient(new Response("<html>redcode</html>", { headers: { "content-type": "text/html" } })),
+    }).request(`/?auth_token=${btoa("redcode:secret")}`)
 
-      expect(response.status).toBe(200)
-      expect(yield* responseText(response)).toBe("<html>redcode</html>")
-    }),
-  )
+    expect(response.status).toBe(200)
+    expect(yield* responseText(response)).toBe("<html>redcode</html>")
+  })
 
-  it.live("accepts basic auth for the web UI", () =>
-    Effect.gen(function* () {
-      const response = yield* uiApp({
-        password: "secret",
-        username: "redcode",
-        disableEmbeddedWebUi: true,
-      }).request("/", {
-        headers: { authorization: `Basic ${btoa("redcode:secret")}` },
-      })
+  it.live("accepts basic auth for the web UI", function* () {
+    const response = yield* uiApp({
+      password: "secret",
+      username: "redcode",
+      disableEmbeddedWebUi: true,
+    }).request("/", {
+      headers: { authorization: `Basic ${btoa("redcode:secret")}` },
+    })
 
-      expect(response.status).toBe(200)
-    }),
-  )
+    expect(response.status).toBe(200)
+  })
 
   // Regression for #25698 (Ope): the browser fetches the PWA manifest and
   // its icons via flows that don't carry app-managed credentials (the
   // `<link rel="manifest">` request is not under page-auth control), so the
   // server returning 401 breaks PWA install. These specific public assets
   // should bypass auth.
-  it.live("serves the PWA manifest without auth even when a server password is set", () =>
-    Effect.gen(function* () {
-      for (const path of ["/site.webmanifest", "/web-app-manifest-192x192.png", "/web-app-manifest-512x512.png"]) {
-        const response = yield* uiApp({
-          password: "secret",
-          username: "redcode",
-          disableEmbeddedWebUi: true,
-          client: httpClient(new Response("ok")),
-        }).request(path)
-        expect(response.status).not.toBe(401)
-      }
-    }),
-  )
+  it.live("serves the PWA manifest without auth even when a server password is set", function* () {
+    for (const path of ["/site.webmanifest", "/web-app-manifest-192x192.png", "/web-app-manifest-512x512.png"]) {
+      const response = yield* uiApp({
+        password: "secret",
+        username: "redcode",
+        disableEmbeddedWebUi: true,
+        client: httpClient(new Response("ok")),
+      }).request(path)
+      expect(response.status).not.toBe(401)
+    }
+  })
 
-  it.live("allows web UI preflight without auth", () =>
-    Effect.gen(function* () {
-      const response = yield* app({ password: "secret", username: "redcode" }).request("/", {
-        method: "OPTIONS",
-        headers: {
-          origin: "http://localhost:3000",
-          "access-control-request-method": "GET",
-        },
-      })
+  it.live("allows web UI preflight without auth", function* () {
+    const response = yield* app({ password: "secret", username: "redcode" }).request("/", {
+      method: "OPTIONS",
+      headers: {
+        origin: "http://localhost:3000",
+        "access-control-request-method": "GET",
+      },
+    })
 
-      expect(response.status).toBe(204)
-      expect(response.headers.get("access-control-allow-origin")).toBe("http://localhost:3000")
-    }),
-  )
+    expect(response.status).toBe(204)
+    expect(response.headers.get("access-control-allow-origin")).toBe("http://localhost:3000")
+  })
 })

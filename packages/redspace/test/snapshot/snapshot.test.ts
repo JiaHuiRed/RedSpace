@@ -99,33 +99,29 @@ const withGitConfigGlobal = <A, E, R>(config: string, self: Effect.Effect<A, E, 
       }),
   )
 
-it.instance(
-  "skips tracking while the snapshot index is locked",
-  Effect.gen(function* () {
-    yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    const before = yield* snapshot.track()
-    expect(before).toBeTruthy()
-    const ctx = yield* InstanceState.context
-    const gitdir = path.join(Global.Path.data, "snapshot", ctx.project.id, Hash.fast(ctx.worktree))
-    const indexLock = path.join(gitdir, "index.lock")
-    yield* Effect.promise(() => fs.writeFile(indexLock, "", { flag: "wx" }))
+it.instance("skips tracking while the snapshot index is locked", function* () {
+  yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  const before = yield* snapshot.track()
+  expect(before).toBeTruthy()
+  const ctx = yield* InstanceState.context
+  const gitdir = path.join(Global.Path.data, "snapshot", ctx.project.id, Hash.fast(ctx.worktree))
+  const indexLock = path.join(gitdir, "index.lock")
+  yield* Effect.promise(() => fs.writeFile(indexLock, "", { flag: "wx" }))
 
-    const started = performance.now()
-    expect(yield* snapshot.track()).toBeUndefined()
-    expect(yield* snapshot.finish(before)).toEqual({ hash: undefined, patch: undefined })
-    expect(yield* snapshot.patch(before!)).toEqual({ hash: before!, files: [] })
-    const elapsed = performance.now() - started
-    console.info(`locked snapshot track/finish/patch: ${elapsed.toFixed(1)}ms`)
-    expect(elapsed).toBeLessThan(1000)
-    expect(yield* exists(indexLock)).toBe(true)
+  const started = performance.now()
+  expect(yield* snapshot.track()).toBeUndefined()
+  expect(yield* snapshot.finish(before)).toEqual({ hash: undefined, patch: undefined })
+  expect(yield* snapshot.patch(before!)).toEqual({ hash: before!, files: [] })
+  const elapsed = performance.now() - started
+  console.info(`locked snapshot track/finish/patch: ${elapsed.toFixed(1)}ms`)
+  expect(elapsed).toBeLessThan(1000)
+  expect(yield* exists(indexLock)).toBe(true)
 
-    yield* Effect.promise(() => fs.rm(indexLock, { force: true }))
-    expect(yield* exists(indexLock)).toBe(false)
-    expect(yield* snapshot.track()).toBeTruthy()
-  }),
-  { git: true },
-)
+  yield* Effect.promise(() => fs.rm(indexLock, { force: true }))
+  expect(yield* exists(indexLock)).toBe(false)
+  expect(yield* snapshot.track()).toBeTruthy()
+}, { git: true })
 
 it.instance(
   "tracks deleted files correctly",
@@ -278,16 +274,12 @@ it.instance(
   { git: true },
 )
 
-it.instance(
-  "revert with empty patches",
-  Effect.gen(function* () {
-    yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    yield* snapshot.revert([])
-    yield* snapshot.revert([{ hash: "dummy", files: [] }])
-  }),
-  { git: true },
-)
+it.instance("revert with empty patches", function* () {
+  yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  yield* snapshot.revert([])
+  yield* snapshot.revert([{ hash: "dummy", files: [] }])
+}, { git: true })
 
 it.instance(
   "patch with invalid hash",
@@ -336,122 +328,102 @@ it.instance(
   { git: true },
 )
 
-it.instance(
-  "unicode filenames modification and restore",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    const chineseFile = fwd(tmp.path, "文件.txt")
-    const cyrillicFile = fwd(tmp.path, "файл.txt")
-    yield* write(chineseFile, "original chinese")
-    yield* write(cyrillicFile, "original cyrillic")
-    const before = yield* snapshot.track()
-    expect(before).toBeTruthy()
-    yield* write(chineseFile, "modified chinese")
-    yield* write(cyrillicFile, "modified cyrillic")
-    const patch = yield* snapshot.patch(before!)
-    expect(patch.files).toContain(chineseFile)
-    expect(patch.files).toContain(cyrillicFile)
-    yield* snapshot.revert([patch])
-    expect(yield* readText(chineseFile)).toBe("original chinese")
-    expect(yield* readText(cyrillicFile)).toBe("original cyrillic")
-  }),
-  { git: true },
-)
+it.instance("unicode filenames modification and restore", function* () {
+  const tmp = yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  const chineseFile = fwd(tmp.path, "文件.txt")
+  const cyrillicFile = fwd(tmp.path, "файл.txt")
+  yield* write(chineseFile, "original chinese")
+  yield* write(cyrillicFile, "original cyrillic")
+  const before = yield* snapshot.track()
+  expect(before).toBeTruthy()
+  yield* write(chineseFile, "modified chinese")
+  yield* write(cyrillicFile, "modified cyrillic")
+  const patch = yield* snapshot.patch(before!)
+  expect(patch.files).toContain(chineseFile)
+  expect(patch.files).toContain(cyrillicFile)
+  yield* snapshot.revert([patch])
+  expect(yield* readText(chineseFile)).toBe("original chinese")
+  expect(yield* readText(cyrillicFile)).toBe("original cyrillic")
+}, { git: true })
 
-it.instance(
-  "unchanged steps return an empty patch and new exclude rules take effect on the next scan",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    const file = fwd(tmp.path, "keep-me.txt")
-    yield* write(file, "before")
-    const before = yield* snapshot.track()
-    if (!before) throw new Error("missing baseline tree")
-    expect(yield* snapshot.finish(before)).toEqual({ hash: before, patch: { hash: before, files: [] } })
-    const exclude = fwd(tmp.path, ".git/info/exclude")
-    yield* write(exclude, "ignored-next.txt\n")
-    yield* write(fwd(tmp.path, "ignored-next.txt"), "ignore")
-    yield* write(file, "after")
-    const result = yield* snapshot.finish(before)
-    expect(result.patch?.files).toEqual([file])
-    yield* snapshot.revert([result.patch!])
-    expect(yield* readText(file)).toBe("before")
-    expect(yield* readText(fwd(tmp.path, "ignored-next.txt"))).toBe("ignore")
-  }),
-  { git: true },
-)
+it.instance("unchanged steps return an empty patch and new exclude rules take effect on the next scan", function* () {
+  const tmp = yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  const file = fwd(tmp.path, "keep-me.txt")
+  yield* write(file, "before")
+  const before = yield* snapshot.track()
+  if (!before) throw new Error("missing baseline tree")
+  expect(yield* snapshot.finish(before)).toEqual({ hash: before, patch: { hash: before, files: [] } })
+  const exclude = fwd(tmp.path, ".git/info/exclude")
+  yield* write(exclude, "ignored-next.txt\n")
+  yield* write(fwd(tmp.path, "ignored-next.txt"), "ignore")
+  yield* write(file, "after")
+  const result = yield* snapshot.finish(before)
+  expect(result.patch?.files).toEqual([file])
+  yield* snapshot.revert([result.patch!])
+  expect(yield* readText(file)).toBe("before")
+  expect(yield* readText(fwd(tmp.path, "ignored-next.txt"))).toBe("ignore")
+}, { git: true })
 
-it.instance(
-  "finish and revert keep both sides of a renamed empty file",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    const old = fwd(tmp.path, "empty-old.txt")
-    const next = fwd(tmp.path, "empty-new.txt")
-    yield* write(old, "")
-    const before = yield* snapshot.track()
-    yield* Effect.promise(() => fs.rename(old, next))
-    const { patch } = yield* snapshot.finish(before)
-    expect(patch!.files).toEqual([next, old])
-    yield* snapshot.revert([patch!])
-    expect(yield* readText(old)).toBe("")
-    expect(yield* exists(next)).toBe(false)
-  }),
-  { git: true },
-)
+it.instance("finish and revert keep both sides of a renamed empty file", function* () {
+  const tmp = yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  const old = fwd(tmp.path, "empty-old.txt")
+  const next = fwd(tmp.path, "empty-new.txt")
+  yield* write(old, "")
+  const before = yield* snapshot.track()
+  yield* Effect.promise(() => fs.rename(old, next))
+  const { patch } = yield* snapshot.finish(before)
+  expect(patch!.files).toEqual([next, old])
+  yield* snapshot.revert([patch!])
+  expect(yield* readText(old)).toBe("")
+  expect(yield* exists(next)).toBe(false)
+}, { git: true })
 
-it.instance(
-  "snapshots retain whitespace and literal characters in paths",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    const names = [" leading.txt", "folder/[ab].txt", "z trailing "]
-    if (process.platform === "win32") names.pop()
-    else names.push("tab\tand\nline.txt")
-    for (const name of names) yield* write(fwd(tmp.path, name), "original")
-    const before = yield* snapshot.track()
-    for (const name of names) yield* write(fwd(tmp.path, name), "changed")
-    const { hash, patch } = yield* snapshot.finish(before)
-    expect(patch!.files.sort()).toEqual(names.map((name) => fwd(tmp.path, name)).sort())
-    yield* snapshot.revert([patch!])
-    for (const name of names) expect(yield* readText(fwd(tmp.path, name))).toBe("original")
-    const diffs = yield* snapshot.diffFull(before!, hash!)
-    expect(diffs.map((d) => d.file).sort()).toEqual(names.sort())
-    for (const diff of diffs) expect(diff.patch).toContain("+changed")
-  }),
-  { git: true },
-)
+it.instance("snapshots retain whitespace and literal characters in paths", function* () {
+  const tmp = yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  const names = [" leading.txt", "folder/[ab].txt", "z trailing "]
+  if (process.platform === "win32") names.pop()
+  else names.push("tab\tand\nline.txt")
+  for (const name of names) yield* write(fwd(tmp.path, name), "original")
+  const before = yield* snapshot.track()
+  for (const name of names) yield* write(fwd(tmp.path, name), "changed")
+  const { hash, patch } = yield* snapshot.finish(before)
+  expect(patch!.files.sort()).toEqual(names.map((name) => fwd(tmp.path, name)).sort())
+  yield* snapshot.revert([patch!])
+  for (const name of names) expect(yield* readText(fwd(tmp.path, name))).toBe("original")
+  const diffs = yield* snapshot.diffFull(before!, hash!)
+  expect(diffs.map((d) => d.file).sort()).toEqual(names.sort())
+  for (const diff of diffs) expect(diff.patch).toContain("+changed")
+}, { git: true })
 
-it.instance(
-  "revert uses the first patch for a literal file without touching other paths",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    const file = fwd(tmp.path, "[ab].txt")
-    const other = fwd(tmp.path, "a.txt")
-    const outside = fwd(yield* scopedGitTmpdir(), "outside.txt")
-    yield* write(file, "one")
-    const first = yield* snapshot.track()
-    yield* write(file, "two")
-    const second = yield* snapshot.track()
-    yield* write(file, "three")
-    yield* write(other, "unrelated")
-    yield* write(outside, "outside")
-    yield* snapshot.revert([
-      { hash: first!, files: [file, outside] },
-      { hash: second!, files: [file] },
-    ])
-    expect(yield* readText(file)).toBe("one")
-    expect(yield* readText(other)).toBe("unrelated")
-    expect(yield* readText(outside)).toBe("outside")
-    yield* snapshot.revert([{ hash: second!, files: [file, outside] }])
-    expect(yield* readText(file)).toBe("two")
-    expect(yield* readText(other)).toBe("unrelated")
-    expect(yield* readText(outside)).toBe("outside")
-  }),
-  { git: true },
-)
+it.instance("revert uses the first patch for a literal file without touching other paths", function* () {
+  const tmp = yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  const file = fwd(tmp.path, "[ab].txt")
+  const other = fwd(tmp.path, "a.txt")
+  const outside = fwd(yield* scopedGitTmpdir(), "outside.txt")
+  yield* write(file, "one")
+  const first = yield* snapshot.track()
+  yield* write(file, "two")
+  const second = yield* snapshot.track()
+  yield* write(file, "three")
+  yield* write(other, "unrelated")
+  yield* write(outside, "outside")
+  yield* snapshot.revert([
+    { hash: first!, files: [file, outside] },
+    { hash: second!, files: [file] },
+  ])
+  expect(yield* readText(file)).toBe("one")
+  expect(yield* readText(other)).toBe("unrelated")
+  expect(yield* readText(outside)).toBe("outside")
+  yield* snapshot.revert([{ hash: second!, files: [file, outside] }])
+  expect(yield* readText(file)).toBe("two")
+  expect(yield* readText(other)).toBe("unrelated")
+  expect(yield* readText(outside)).toBe("outside")
+}, { git: true })
 
 it.instance(
   "snapshot deletion leaves files behind a replaced parent symlink untouched",
@@ -525,57 +497,49 @@ it.instance(
   { git: true },
 )
 
-it.instance(
-  "private snapshot capture ignores global filters and an inherited index",
-  Effect.gen(function* () {
-    const { directory } = yield* TestInstance
-    const config = fwd(directory, ".git", "snapshot-global")
-    const index = fwd(directory, ".git", "foreign-index")
-    const file = fwd(directory, "src.ts")
-    yield* write(config, '[filter "sample"]\n  clean = echo converted >.git/converted && cat\n  required = true\n')
-    yield* write(fwd(directory, ".gitattributes"), "*.ts filter=sample\n")
-    yield* write(file, "before")
-    const snapshot = yield* Snapshot.Service
-    const previous = process.env.GIT_INDEX_FILE
-    yield* Effect.acquireUseRelease(
-      Effect.sync(() => { process.env.GIT_INDEX_FILE = index }),
-      () => withGitConfigGlobal(config, Effect.gen(function* () {
-        const before = yield* snapshot.track()
-        yield* write(file, "after")
-        const { hash, patch } = yield* snapshot.finish(before)
-        if (!hash || !patch) throw new Error("missing snapshot")
-        yield* snapshot.revert([{ ...patch, expected: hash }])
-        expect(yield* readText(file)).toBe("before")
-        expect(yield* exists(fwd(directory, ".git", "converted"))).toBe(false)
-        expect(yield* exists(index)).toBe(false)
-      })),
-      () => Effect.sync(() => {
-        if (previous === undefined) delete process.env.GIT_INDEX_FILE
-        else process.env.GIT_INDEX_FILE = previous
-      }),
-    )
-  }),
-  { git: true },
-)
+it.instance("private snapshot capture ignores global filters and an inherited index", function* () {
+  const { directory } = yield* TestInstance
+  const config = fwd(directory, ".git", "snapshot-global")
+  const index = fwd(directory, ".git", "foreign-index")
+  const file = fwd(directory, "src.ts")
+  yield* write(config, '[filter "sample"]\n  clean = echo converted >.git/converted && cat\n  required = true\n')
+  yield* write(fwd(directory, ".gitattributes"), "*.ts filter=sample\n")
+  yield* write(file, "before")
+  const snapshot = yield* Snapshot.Service
+  const previous = process.env.GIT_INDEX_FILE
+  yield* Effect.acquireUseRelease(
+    Effect.sync(() => { process.env.GIT_INDEX_FILE = index }),
+    () => withGitConfigGlobal(config, Effect.gen(function* () {
+      const before = yield* snapshot.track()
+      yield* write(file, "after")
+      const { hash, patch } = yield* snapshot.finish(before)
+      if (!hash || !patch) throw new Error("missing snapshot")
+      yield* snapshot.revert([{ ...patch, expected: hash }])
+      expect(yield* readText(file)).toBe("before")
+      expect(yield* exists(fwd(directory, ".git", "converted"))).toBe(false)
+      expect(yield* exists(index)).toBe(false)
+    })),
+    () => Effect.sync(() => {
+      if (previous === undefined) delete process.env.GIT_INDEX_FILE
+      else process.env.GIT_INDEX_FILE = previous
+    }),
+  )
+}, { git: true })
 
-it.instance(
-  "rewind preserves BOM and CRLF even when repository attributes request LF",
-  Effect.gen(function* () {
-    const { directory } = yield* TestInstance
-    const snapshot = yield* Snapshot.Service
-    const file = fwd(directory, "code.ts")
-    const original = "\uFEFF// 代码\r\nexport const n = 1\r\n"
-    yield* write(fwd(directory, ".gitattributes"), "*.ts text eol=lf\n")
-    yield* write(file, original)
-    const before = yield* snapshot.track()
-    yield* write(file, "export const n = 2\r\n")
-    const { hash, patch } = yield* snapshot.finish(before)
-    if (!hash || !patch) throw new Error("missing snapshot")
-    yield* snapshot.revert([{ ...patch, expected: hash }])
-    expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe(original)
-  }),
-  { git: true },
-)
+it.instance("rewind preserves BOM and CRLF even when repository attributes request LF", function* () {
+  const { directory } = yield* TestInstance
+  const snapshot = yield* Snapshot.Service
+  const file = fwd(directory, "code.ts")
+  const original = "\uFEFF// 代码\r\nexport const n = 1\r\n"
+  yield* write(fwd(directory, ".gitattributes"), "*.ts text eol=lf\n")
+  yield* write(file, original)
+  const before = yield* snapshot.track()
+  yield* write(file, "export const n = 2\r\n")
+  const { hash, patch } = yield* snapshot.finish(before)
+  if (!hash || !patch) throw new Error("missing snapshot")
+  yield* snapshot.revert([{ ...patch, expected: hash }])
+  expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe(original)
+}, { git: true })
 
 it.instance(
   "a later missing tree fails the whole revert before the first file changes",
@@ -597,19 +561,15 @@ it.instance(
   { git: true },
 )
 
-it.instance(
-  "a missing tree is not proof that a file should be removed",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    yield* snapshot.track()
-    const file = fwd(tmp.path, "a.txt")
-    const hash = "0000000000000000000000000000000000000000"
-    expect((yield* Effect.flip(snapshot.revert([{ hash, files: [file] }])))._tag).toBe("SnapshotRestoreError")
-    expect(yield* readText(file)).toBe(tmp.extra.aContent)
-  }),
-  { git: true },
-)
+it.instance("a missing tree is not proof that a file should be removed", function* () {
+  const tmp = yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  yield* snapshot.track()
+  const file = fwd(tmp.path, "a.txt")
+  const hash = "0000000000000000000000000000000000000000"
+  expect((yield* Effect.flip(snapshot.revert([{ hash, files: [file] }])))._tag).toBe("SnapshotRestoreError")
+  expect(yield* readText(file)).toBe(tmp.extra.aContent)
+}, { git: true })
 
 it.instance(
   "unicode filenames in subdirectories",
@@ -688,36 +648,33 @@ it.instance(
   { git: true },
 )
 
-it.live(
-  "source project gitignore is respected - ignored files are not snapshotted",
-  Effect.gen(function* () {
-    const dir = yield* scopedGitTmpdir()
-    yield* write(`${dir}/.gitignore`, "*.ignored\nbuild/\nnode_modules/\n")
-    yield* write(`${dir}/tracked.txt`, "tracked content")
-    yield* write(`${dir}/ignored.ignored`, "ignored content")
-    yield* mkdirp(`${dir}/build`)
-    yield* write(`${dir}/build/output.js`, "build output")
-    yield* write(`${dir}/normal.js`, "normal js")
-    yield* exec(dir, ["git", "add", "."])
-    yield* exec(dir, ["git", "commit", "-m", "init"])
-    yield* Effect.gen(function* () {
-      const snapshot = yield* Snapshot.Service
-      const before = yield* snapshot.track()
-      expect(before).toBeTruthy()
-      yield* write(`${dir}/tracked.txt`, "modified tracked")
-      yield* write(`${dir}/new.ignored`, "new ignored")
-      yield* write(`${dir}/new-tracked.txt`, "new tracked")
-      yield* write(`${dir}/build/new-build.js`, "new build file")
-      const patch = yield* snapshot.patch(before!)
-      expect(patch.files).toContain(fwd(dir, "new-tracked.txt"))
-      expect(patch.files).toContain(fwd(dir, "tracked.txt"))
-      expect(patch.files).not.toContain(fwd(dir, "new.ignored"))
-      expect(patch.files).not.toContain(fwd(dir, "ignored.ignored"))
-      expect(patch.files).not.toContain(fwd(dir, "build/output.js"))
-      expect(patch.files).not.toContain(fwd(dir, "build/new-build.js"))
-    }).pipe(provideInstance(dir))
-  }),
-)
+it.live("source project gitignore is respected - ignored files are not snapshotted", function* () {
+  const dir = yield* scopedGitTmpdir()
+  yield* write(`${dir}/.gitignore`, "*.ignored\nbuild/\nnode_modules/\n")
+  yield* write(`${dir}/tracked.txt`, "tracked content")
+  yield* write(`${dir}/ignored.ignored`, "ignored content")
+  yield* mkdirp(`${dir}/build`)
+  yield* write(`${dir}/build/output.js`, "build output")
+  yield* write(`${dir}/normal.js`, "normal js")
+  yield* exec(dir, ["git", "add", "."])
+  yield* exec(dir, ["git", "commit", "-m", "init"])
+  yield* Effect.gen(function* () {
+    const snapshot = yield* Snapshot.Service
+    const before = yield* snapshot.track()
+    expect(before).toBeTruthy()
+    yield* write(`${dir}/tracked.txt`, "modified tracked")
+    yield* write(`${dir}/new.ignored`, "new ignored")
+    yield* write(`${dir}/new-tracked.txt`, "new tracked")
+    yield* write(`${dir}/build/new-build.js`, "new build file")
+    const patch = yield* snapshot.patch(before!)
+    expect(patch.files).toContain(fwd(dir, "new-tracked.txt"))
+    expect(patch.files).toContain(fwd(dir, "tracked.txt"))
+    expect(patch.files).not.toContain(fwd(dir, "new.ignored"))
+    expect(patch.files).not.toContain(fwd(dir, "ignored.ignored"))
+    expect(patch.files).not.toContain(fwd(dir, "build/output.js"))
+    expect(patch.files).not.toContain(fwd(dir, "build/new-build.js"))
+  }).pipe(provideInstance(dir))
+})
 
 it.instance(
   "gitignore changes",
@@ -735,29 +692,25 @@ it.instance(
   { git: true },
 )
 
-it.instance(
-  "files tracked in snapshot but now gitignored are filtered out",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    yield* write(`${tmp.path}/later-ignored.txt`, "initial content")
-    const before = yield* snapshot.track()
-    expect(before).toBeTruthy()
-    yield* write(`${tmp.path}/later-ignored.txt`, "modified content")
-    yield* write(`${tmp.path}/.gitignore`, "later-ignored.txt\n")
-    yield* write(`${tmp.path}/still-tracked.txt`, "new tracked file")
-    const { patch, hash } = yield* snapshot.finish(before)
-    if (!patch || !hash) throw new Error("missing snapshot")
-    expect(patch.files).not.toContain(fwd(tmp.path, "later-ignored.txt"))
-    expect(patch.files).toContain(fwd(tmp.path, ".gitignore"))
-    expect(patch.files).toContain(fwd(tmp.path, "still-tracked.txt"))
-    yield* snapshot.revert([{ ...patch, expected: hash }])
-    expect(yield* readText(`${tmp.path}/later-ignored.txt`)).toBe("modified content")
-    expect(yield* exists(`${tmp.path}/still-tracked.txt`)).toBe(false)
-    expect(yield* exists(`${tmp.path}/.gitignore`)).toBe(false)
-  }),
-  { git: true },
-)
+it.instance("files tracked in snapshot but now gitignored are filtered out", function* () {
+  const tmp = yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  yield* write(`${tmp.path}/later-ignored.txt`, "initial content")
+  const before = yield* snapshot.track()
+  expect(before).toBeTruthy()
+  yield* write(`${tmp.path}/later-ignored.txt`, "modified content")
+  yield* write(`${tmp.path}/.gitignore`, "later-ignored.txt\n")
+  yield* write(`${tmp.path}/still-tracked.txt`, "new tracked file")
+  const { patch, hash } = yield* snapshot.finish(before)
+  if (!patch || !hash) throw new Error("missing snapshot")
+  expect(patch.files).not.toContain(fwd(tmp.path, "later-ignored.txt"))
+  expect(patch.files).toContain(fwd(tmp.path, ".gitignore"))
+  expect(patch.files).toContain(fwd(tmp.path, "still-tracked.txt"))
+  yield* snapshot.revert([{ ...patch, expected: hash }])
+  expect(yield* readText(`${tmp.path}/later-ignored.txt`)).toBe("modified content")
+  expect(yield* exists(`${tmp.path}/still-tracked.txt`)).toBe(false)
+  expect(yield* exists(`${tmp.path}/.gitignore`)).toBe(false)
+}, { git: true })
 
 it.instance(
   "gitignore updated between track calls filters from diff",
@@ -797,34 +750,30 @@ it.instance(
   { git: true },
 )
 
-it.instance(
-  "git info exclude keeps global excludes",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrap()
-    const global = `${tmp.path}/global.ignore`
-    const config = `${tmp.path}/global.gitconfig`
-    yield* write(global, "global.tmp\n")
-    yield* write(config, `[core]\n\texcludesFile = ${global.replaceAll("\\", "/")}\n`)
-    yield* withGitConfigGlobal(
-      config,
-      Effect.gen(function* () {
-        const snapshot = yield* Snapshot.Service
-        const before = yield* snapshot.track()
-        expect(before).toBeTruthy()
-        const file = `${tmp.path}/.git/info/exclude`
-        yield* write(file, `${(yield* Effect.promise(() => Bun.file(file).text())).trimEnd()}\ninfo.tmp\n`)
-        yield* write(`${tmp.path}/global.tmp`, "global content")
-        yield* write(`${tmp.path}/info.tmp`, "info content")
-        yield* write(`${tmp.path}/normal.txt`, "normal content")
-        const patch = yield* snapshot.patch(before!)
-        expect(patch.files).toContain(fwd(tmp.path, "normal.txt"))
-        expect(patch.files).not.toContain(fwd(tmp.path, "global.tmp"))
-        expect(patch.files).not.toContain(fwd(tmp.path, "info.tmp"))
-      }),
-    )
-  }),
-  { git: true },
-)
+it.instance("git info exclude keeps global excludes", function* () {
+  const tmp = yield* bootstrap()
+  const global = `${tmp.path}/global.ignore`
+  const config = `${tmp.path}/global.gitconfig`
+  yield* write(global, "global.tmp\n")
+  yield* write(config, `[core]\n\texcludesFile = ${global.replaceAll("\\", "/")}\n`)
+  yield* withGitConfigGlobal(
+    config,
+    Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      expect(before).toBeTruthy()
+      const file = `${tmp.path}/.git/info/exclude`
+      yield* write(file, `${(yield* Effect.promise(() => Bun.file(file).text())).trimEnd()}\ninfo.tmp\n`)
+      yield* write(`${tmp.path}/global.tmp`, "global content")
+      yield* write(`${tmp.path}/info.tmp`, "info content")
+      yield* write(`${tmp.path}/normal.txt`, "normal content")
+      const patch = yield* snapshot.patch(before!)
+      expect(patch.files).toContain(fwd(tmp.path, "normal.txt"))
+      expect(patch.files).not.toContain(fwd(tmp.path, "global.tmp"))
+      expect(patch.files).not.toContain(fwd(tmp.path, "info.tmp"))
+    }),
+  )
+}, { git: true })
 
 it.instance(
   "a scan during writes does not lose files on the next snapshot",
@@ -841,129 +790,114 @@ it.instance(
   { git: true },
 )
 
-it.live(
-  "a workspace opened below the repo root deletes only the intended snapshot entry",
-  Effect.gen(function* () {
-    const root = yield* scopedGitTmpdir()
-    const sub = fwd(root, "app")
-    const target = fwd(sub, "file.txt")
-    const nested = fwd(sub, "app/file.txt")
-    yield* write(target, "target")
-    yield* write(nested, "nested")
-    yield* Effect.gen(function* () {
-      const snapshot = yield* Snapshot.Service
-      const before = yield* snapshot.track()
-      expect(before).toBeTruthy()
-      yield* rm(target)
-      const patch = yield* snapshot.patch(before!)
-      expect(patch.files).toEqual([target])
-      yield* snapshot.revert([patch])
-      expect(yield* readText(target)).toBe("target")
-      expect(yield* readText(nested)).toBe("nested")
-    }).pipe(provideInstance(sub))
-  }),
-)
+it.live("a workspace opened below the repo root deletes only the intended snapshot entry", function* () {
+  const root = yield* scopedGitTmpdir()
+  const sub = fwd(root, "app")
+  const target = fwd(sub, "file.txt")
+  const nested = fwd(sub, "app/file.txt")
+  yield* write(target, "target")
+  yield* write(nested, "nested")
+  yield* Effect.gen(function* () {
+    const snapshot = yield* Snapshot.Service
+    const before = yield* snapshot.track()
+    expect(before).toBeTruthy()
+    yield* rm(target)
+    const patch = yield* snapshot.patch(before!)
+    expect(patch.files).toEqual([target])
+    yield* snapshot.revert([patch])
+    expect(yield* readText(target)).toBe("target")
+    expect(yield* readText(nested)).toBe("nested")
+  }).pipe(provideInstance(sub))
+})
 
-it.live(
-  "snapshot state isolation between projects",
-  Effect.gen(function* () {
-    const tmp1 = yield* bootstrapScoped()
-    const tmp2 = yield* bootstrapScoped()
-    yield* Effect.gen(function* () {
-      const snapshot = yield* Snapshot.Service
-      const before1 = yield* snapshot.track()
-      yield* write(`${tmp1.path}/project1.txt`, "project1 content")
-      const patch1 = yield* snapshot.patch(before1!)
-      expect(patch1.files).toContain(fwd(tmp1.path, "project1.txt"))
-    }).pipe(provideInstance(tmp1.path))
-    yield* Effect.gen(function* () {
-      const snapshot = yield* Snapshot.Service
-      const before2 = yield* snapshot.track()
-      yield* write(`${tmp2.path}/project2.txt`, "project2 content")
-      const patch2 = yield* snapshot.patch(before2!)
-      expect(patch2.files).toContain(fwd(tmp2.path, "project2.txt"))
-      expect(patch2.files).not.toContain(fwd(tmp1.path, "project1.txt"))
-    }).pipe(provideInstance(tmp2.path))
-  }),
-)
+it.live("snapshot state isolation between projects", function* () {
+  const tmp1 = yield* bootstrapScoped()
+  const tmp2 = yield* bootstrapScoped()
+  yield* Effect.gen(function* () {
+    const snapshot = yield* Snapshot.Service
+    const before1 = yield* snapshot.track()
+    yield* write(`${tmp1.path}/project1.txt`, "project1 content")
+    const patch1 = yield* snapshot.patch(before1!)
+    expect(patch1.files).toContain(fwd(tmp1.path, "project1.txt"))
+  }).pipe(provideInstance(tmp1.path))
+  yield* Effect.gen(function* () {
+    const snapshot = yield* Snapshot.Service
+    const before2 = yield* snapshot.track()
+    yield* write(`${tmp2.path}/project2.txt`, "project2 content")
+    const patch2 = yield* snapshot.patch(before2!)
+    expect(patch2.files).toContain(fwd(tmp2.path, "project2.txt"))
+    expect(patch2.files).not.toContain(fwd(tmp1.path, "project1.txt"))
+  }).pipe(provideInstance(tmp2.path))
+})
 
-it.live(
-  "patch detects changes in secondary worktree",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrapScoped()
-    const worktreePath = `${tmp.path}-worktree`
-    yield* exec(tmp.path, ["git", "worktree", "add", worktreePath, "HEAD"])
-    yield* Effect.addFinalizer(() => cleanupWorktree(tmp.path, worktreePath))
-    yield* Effect.gen(function* () {
-      const snapshot = yield* Snapshot.Service
-      expect(yield* snapshot.track()).toBeTruthy()
-    }).pipe(provideInstance(tmp.path))
-    yield* Effect.gen(function* () {
-      const snapshot = yield* Snapshot.Service
-      const before = yield* snapshot.track()
-      expect(before).toBeTruthy()
-      const worktreeFile = fwd(worktreePath, "worktree.txt")
-      yield* write(worktreeFile, "worktree content")
-      expect((yield* snapshot.patch(before!)).files).toContain(worktreeFile)
-    }).pipe(provideInstance(worktreePath))
-  }),
-)
+it.live("patch detects changes in secondary worktree", function* () {
+  const tmp = yield* bootstrapScoped()
+  const worktreePath = `${tmp.path}-worktree`
+  yield* exec(tmp.path, ["git", "worktree", "add", worktreePath, "HEAD"])
+  yield* Effect.addFinalizer(() => cleanupWorktree(tmp.path, worktreePath))
+  yield* Effect.gen(function* () {
+    const snapshot = yield* Snapshot.Service
+    expect(yield* snapshot.track()).toBeTruthy()
+  }).pipe(provideInstance(tmp.path))
+  yield* Effect.gen(function* () {
+    const snapshot = yield* Snapshot.Service
+    const before = yield* snapshot.track()
+    expect(before).toBeTruthy()
+    const worktreeFile = fwd(worktreePath, "worktree.txt")
+    yield* write(worktreeFile, "worktree content")
+    expect((yield* snapshot.patch(before!)).files).toContain(worktreeFile)
+  }).pipe(provideInstance(worktreePath))
+})
 
-it.live(
-  "revert only removes files in invoking worktree",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrapScoped()
-    const worktreePath = `${tmp.path}-worktree`
-    const primaryFile = `${tmp.path}/worktree.txt`
-    yield* exec(tmp.path, ["git", "worktree", "add", worktreePath, "HEAD"])
-    yield* Effect.addFinalizer(() => cleanupWorktree(tmp.path, worktreePath, [primaryFile]))
-    yield* Effect.gen(function* () {
-      const snapshot = yield* Snapshot.Service
-      expect(yield* snapshot.track()).toBeTruthy()
-    }).pipe(provideInstance(tmp.path))
-    yield* write(primaryFile, "primary content")
-    yield* Effect.gen(function* () {
-      const snapshot = yield* Snapshot.Service
-      const before = yield* snapshot.track()
-      expect(before).toBeTruthy()
-      const worktreeFile = fwd(worktreePath, "worktree.txt")
-      yield* write(worktreeFile, "worktree content")
-      const patch = yield* snapshot.patch(before!)
-      yield* snapshot.revert([patch])
-      expect(yield* exists(worktreeFile)).toBe(false)
-    }).pipe(provideInstance(worktreePath))
-    expect(yield* readText(primaryFile)).toBe("primary content")
-  }),
-)
+it.live("revert only removes files in invoking worktree", function* () {
+  const tmp = yield* bootstrapScoped()
+  const worktreePath = `${tmp.path}-worktree`
+  const primaryFile = `${tmp.path}/worktree.txt`
+  yield* exec(tmp.path, ["git", "worktree", "add", worktreePath, "HEAD"])
+  yield* Effect.addFinalizer(() => cleanupWorktree(tmp.path, worktreePath, [primaryFile]))
+  yield* Effect.gen(function* () {
+    const snapshot = yield* Snapshot.Service
+    expect(yield* snapshot.track()).toBeTruthy()
+  }).pipe(provideInstance(tmp.path))
+  yield* write(primaryFile, "primary content")
+  yield* Effect.gen(function* () {
+    const snapshot = yield* Snapshot.Service
+    const before = yield* snapshot.track()
+    expect(before).toBeTruthy()
+    const worktreeFile = fwd(worktreePath, "worktree.txt")
+    yield* write(worktreeFile, "worktree content")
+    const patch = yield* snapshot.patch(before!)
+    yield* snapshot.revert([patch])
+    expect(yield* exists(worktreeFile)).toBe(false)
+  }).pipe(provideInstance(worktreePath))
+  expect(yield* readText(primaryFile)).toBe("primary content")
+})
 
-it.live(
-  "diff reports worktree-only/shared edits and ignores primary-only",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrapScoped()
-    const worktreePath = `${tmp.path}-worktree`
-    yield* exec(tmp.path, ["git", "worktree", "add", worktreePath, "HEAD"])
-    yield* Effect.addFinalizer(() =>
-      cleanupWorktree(tmp.path, worktreePath, [`${tmp.path}/shared.txt`, `${tmp.path}/primary-only.txt`]),
-    )
-    yield* Effect.gen(function* () {
-      const snapshot = yield* Snapshot.Service
-      expect(yield* snapshot.track()).toBeTruthy()
-    }).pipe(provideInstance(tmp.path))
-    yield* Effect.gen(function* () {
-      const snapshot = yield* Snapshot.Service
-      const before = yield* snapshot.track()
-      expect(before).toBeTruthy()
-      yield* write(`${worktreePath}/worktree-only.txt`, "worktree diff content")
-      yield* write(`${worktreePath}/shared.txt`, "worktree edit")
-      yield* write(`${tmp.path}/shared.txt`, "primary edit")
-      yield* write(`${tmp.path}/primary-only.txt`, "primary change")
-      const diff = yield* snapshot.diff(before!)
-      expect(diff).toContain("worktree-only.txt")
-      expect(diff).toContain("shared.txt")
-      expect(diff).not.toContain("primary-only.txt")
-    }).pipe(provideInstance(worktreePath))
-  }),
-)
+it.live("diff reports worktree-only/shared edits and ignores primary-only", function* () {
+  const tmp = yield* bootstrapScoped()
+  const worktreePath = `${tmp.path}-worktree`
+  yield* exec(tmp.path, ["git", "worktree", "add", worktreePath, "HEAD"])
+  yield* Effect.addFinalizer(() =>
+    cleanupWorktree(tmp.path, worktreePath, [`${tmp.path}/shared.txt`, `${tmp.path}/primary-only.txt`]),
+  )
+  yield* Effect.gen(function* () {
+    const snapshot = yield* Snapshot.Service
+    expect(yield* snapshot.track()).toBeTruthy()
+  }).pipe(provideInstance(tmp.path))
+  yield* Effect.gen(function* () {
+    const snapshot = yield* Snapshot.Service
+    const before = yield* snapshot.track()
+    expect(before).toBeTruthy()
+    yield* write(`${worktreePath}/worktree-only.txt`, "worktree diff content")
+    yield* write(`${worktreePath}/shared.txt`, "worktree edit")
+    yield* write(`${tmp.path}/shared.txt`, "primary edit")
+    yield* write(`${tmp.path}/primary-only.txt`, "primary change")
+    const diff = yield* snapshot.diff(before!)
+    expect(diff).toContain("worktree-only.txt")
+    expect(diff).toContain("shared.txt")
+    expect(diff).not.toContain("primary-only.txt")
+  }).pipe(provideInstance(worktreePath))
+})
 
 it.instance(
   "track with no changes returns same hash",
@@ -1008,78 +942,66 @@ it.instance(
   { git: true },
 )
 
-it.instance(
-  "revert should not delete files that existed but were deleted in snapshot",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    const snapshot1 = yield* snapshot.track()
-    expect(snapshot1).toBeTruthy()
-    yield* rm(`${tmp.path}/a.txt`)
-    const snapshot2 = yield* snapshot.track()
-    expect(snapshot2).toBeTruthy()
-    yield* write(`${tmp.path}/a.txt`, "recreated content")
-    const patch = yield* snapshot.patch(snapshot2!)
-    expect(patch.files).toContain(fwd(tmp.path, "a.txt"))
-    yield* snapshot.revert([patch])
-    expect(yield* exists(`${tmp.path}/a.txt`)).toBe(false)
-  }),
-  { git: true },
-)
+it.instance("revert should not delete files that existed but were deleted in snapshot", function* () {
+  const tmp = yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  const snapshot1 = yield* snapshot.track()
+  expect(snapshot1).toBeTruthy()
+  yield* rm(`${tmp.path}/a.txt`)
+  const snapshot2 = yield* snapshot.track()
+  expect(snapshot2).toBeTruthy()
+  yield* write(`${tmp.path}/a.txt`, "recreated content")
+  const patch = yield* snapshot.patch(snapshot2!)
+  expect(patch.files).toContain(fwd(tmp.path, "a.txt"))
+  yield* snapshot.revert([patch])
+  expect(yield* exists(`${tmp.path}/a.txt`)).toBe(false)
+}, { git: true })
 
-it.instance(
-  "revert preserves file that existed in snapshot when deleted then recreated",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    yield* write(`${tmp.path}/existing.txt`, "original content")
-    const hash = yield* snapshot.track()
-    expect(hash).toBeTruthy()
-    yield* rm(`${tmp.path}/existing.txt`)
-    yield* write(`${tmp.path}/existing.txt`, "recreated")
-    yield* write(`${tmp.path}/newfile.txt`, "new")
-    const patch = yield* snapshot.patch(hash!)
-    expect(patch.files).toContain(fwd(tmp.path, "existing.txt"))
-    expect(patch.files).toContain(fwd(tmp.path, "newfile.txt"))
-    yield* snapshot.revert([patch])
-    expect(yield* exists(`${tmp.path}/newfile.txt`)).toBe(false)
-    expect(yield* exists(`${tmp.path}/existing.txt`)).toBe(true)
-    expect(yield* readText(`${tmp.path}/existing.txt`)).toBe("original content")
-  }),
-  { git: true },
-)
+it.instance("revert preserves file that existed in snapshot when deleted then recreated", function* () {
+  const tmp = yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  yield* write(`${tmp.path}/existing.txt`, "original content")
+  const hash = yield* snapshot.track()
+  expect(hash).toBeTruthy()
+  yield* rm(`${tmp.path}/existing.txt`)
+  yield* write(`${tmp.path}/existing.txt`, "recreated")
+  yield* write(`${tmp.path}/newfile.txt`, "new")
+  const patch = yield* snapshot.patch(hash!)
+  expect(patch.files).toContain(fwd(tmp.path, "existing.txt"))
+  expect(patch.files).toContain(fwd(tmp.path, "newfile.txt"))
+  yield* snapshot.revert([patch])
+  expect(yield* exists(`${tmp.path}/newfile.txt`)).toBe(false)
+  expect(yield* exists(`${tmp.path}/existing.txt`)).toBe(true)
+  expect(yield* readText(`${tmp.path}/existing.txt`)).toBe("original content")
+}, { git: true })
 
-it.instance(
-  "diffFull sets status based on git change type",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    yield* write(`${tmp.path}/grow.txt`, "one\n")
-    yield* write(`${tmp.path}/trim.txt`, "line1\nline2\n")
-    yield* write(`${tmp.path}/delete.txt`, "gone")
-    const before = yield* snapshot.track()
-    expect(before).toBeTruthy()
-    yield* write(`${tmp.path}/grow.txt`, "one\ntwo\n")
-    yield* write(`${tmp.path}/trim.txt`, "line1\n")
-    yield* rm(`${tmp.path}/delete.txt`)
-    yield* write(`${tmp.path}/added.txt`, "new")
-    const after = yield* snapshot.track()
-    expect(after).toBeTruthy()
-    const diffs = yield* snapshot.diffFull(before!, after!)
-    expect(diffs.length).toBe(4)
-    expect(diffs.find((d) => d.file === "added.txt")!.status).toBe("added")
-    expect(diffs.find((d) => d.file === "delete.txt")!.status).toBe("deleted")
-    const grow = diffs.find((d) => d.file === "grow.txt")!
-    expect(grow.status).toBe("modified")
-    expect(grow.additions).toBeGreaterThan(0)
-    expect(grow.deletions).toBe(0)
-    const trim = diffs.find((d) => d.file === "trim.txt")!
-    expect(trim.status).toBe("modified")
-    expect(trim.additions).toBe(0)
-    expect(trim.deletions).toBeGreaterThan(0)
-  }),
-  { git: true },
-)
+it.instance("diffFull sets status based on git change type", function* () {
+  const tmp = yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  yield* write(`${tmp.path}/grow.txt`, "one\n")
+  yield* write(`${tmp.path}/trim.txt`, "line1\nline2\n")
+  yield* write(`${tmp.path}/delete.txt`, "gone")
+  const before = yield* snapshot.track()
+  expect(before).toBeTruthy()
+  yield* write(`${tmp.path}/grow.txt`, "one\ntwo\n")
+  yield* write(`${tmp.path}/trim.txt`, "line1\n")
+  yield* rm(`${tmp.path}/delete.txt`)
+  yield* write(`${tmp.path}/added.txt`, "new")
+  const after = yield* snapshot.track()
+  expect(after).toBeTruthy()
+  const diffs = yield* snapshot.diffFull(before!, after!)
+  expect(diffs.length).toBe(4)
+  expect(diffs.find((d) => d.file === "added.txt")!.status).toBe("added")
+  expect(diffs.find((d) => d.file === "delete.txt")!.status).toBe("deleted")
+  const grow = diffs.find((d) => d.file === "grow.txt")!
+  expect(grow.status).toBe("modified")
+  expect(grow.additions).toBeGreaterThan(0)
+  expect(grow.deletions).toBe(0)
+  const trim = diffs.find((d) => d.file === "trim.txt")!
+  expect(trim.status).toBe("modified")
+  expect(trim.additions).toBe(0)
+  expect(trim.deletions).toBeGreaterThan(0)
+}, { git: true })
 
 it.instance(
   "diffFull with new file additions",
@@ -1099,105 +1021,93 @@ it.instance(
   { git: true },
 )
 
-it.instance(
-  "diffFull with a large interleaved mixed diff",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    const ids = Array.from({ length: MIXED_BATCH_GROUP_COUNT }, (_, i) => i.toString().padStart(3, "0"))
-    const mod = ids.map((id) => fwd(tmp.path, "mix", `${id}-mod.txt`))
-    const del = ids.map((id) => fwd(tmp.path, "mix", `${id}-del.txt`))
-    const add = ids.map((id) => fwd(tmp.path, "mix", `${id}-add.txt`))
-    const bin = ids.map((id) => fwd(tmp.path, "mix", `${id}-bin.bin`))
-    yield* mkdirp(`${tmp.path}/mix`)
-    yield* Effect.all(
-      [
-        ...mod.map((file, i) => write(file, `before-${ids[i]}-é\n🙂\nline`)),
-        ...del.map((file, i) => write(file, `gone-${ids[i]}\n你好`)),
-        ...bin.map((file, i) => write(file, new Uint8Array([0, i, 255, i % 251]))),
-      ],
-      { concurrency: "unbounded" },
-    )
-    const before = yield* snapshot.track()
-    expect(before).toBeTruthy()
-    yield* Effect.all(
-      [
-        ...mod.map((file, i) => write(file, `after-${ids[i]}-é\n🚀\nline`)),
-        ...add.map((file, i) => write(file, `new-${ids[i]}\nこんにちは`)),
-        ...bin.map((file, i) => write(file, new Uint8Array([9, i, 8, i % 251]))),
-        ...del.map((file) => rm(file)),
-      ],
-      { concurrency: "unbounded" },
-    )
-    const after = yield* snapshot.track()
-    expect(after).toBeTruthy()
-    const diffs = yield* snapshot.diffFull(before!, after!)
-    expect(diffs).toHaveLength(ids.length * 4)
-    const map = new Map(diffs.map((item) => [item.file, item]))
-    for (let i = 0; i < ids.length; i++) {
-      const m = map.get(fwd("mix", `${ids[i]}-mod.txt`))
-      expect(m!.patch).toContain(`-before-${ids[i]}-é`)
-      expect(m!.patch).toContain(`+after-${ids[i]}-é`)
-      expect(m!.status).toBe("modified")
-      const d = map.get(fwd("mix", `${ids[i]}-del.txt`))
-      expect(d!.patch).toContain(`-gone-${ids[i]}`)
-      expect(d!.status).toBe("deleted")
-      const a = map.get(fwd("mix", `${ids[i]}-add.txt`))
-      expect(a!.patch).toContain(`+new-${ids[i]}`)
-      expect(a!.status).toBe("added")
-      const b = map.get(fwd("mix", `${ids[i]}-bin.bin`))
-      expect(b!.patch).toBe("")
-      expect(b!.additions).toBe(0)
-      expect(b!.deletions).toBe(0)
-      expect(b!.status).toBe("modified")
-    }
-  }),
-  { git: true },
-)
+it.instance("diffFull with a large interleaved mixed diff", function* () {
+  const tmp = yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  const ids = Array.from({ length: MIXED_BATCH_GROUP_COUNT }, (_, i) => i.toString().padStart(3, "0"))
+  const mod = ids.map((id) => fwd(tmp.path, "mix", `${id}-mod.txt`))
+  const del = ids.map((id) => fwd(tmp.path, "mix", `${id}-del.txt`))
+  const add = ids.map((id) => fwd(tmp.path, "mix", `${id}-add.txt`))
+  const bin = ids.map((id) => fwd(tmp.path, "mix", `${id}-bin.bin`))
+  yield* mkdirp(`${tmp.path}/mix`)
+  yield* Effect.all(
+    [
+      ...mod.map((file, i) => write(file, `before-${ids[i]}-é\n🙂\nline`)),
+      ...del.map((file, i) => write(file, `gone-${ids[i]}\n你好`)),
+      ...bin.map((file, i) => write(file, new Uint8Array([0, i, 255, i % 251]))),
+    ],
+    { concurrency: "unbounded" },
+  )
+  const before = yield* snapshot.track()
+  expect(before).toBeTruthy()
+  yield* Effect.all(
+    [
+      ...mod.map((file, i) => write(file, `after-${ids[i]}-é\n🚀\nline`)),
+      ...add.map((file, i) => write(file, `new-${ids[i]}\nこんにちは`)),
+      ...bin.map((file, i) => write(file, new Uint8Array([9, i, 8, i % 251]))),
+      ...del.map((file) => rm(file)),
+    ],
+    { concurrency: "unbounded" },
+  )
+  const after = yield* snapshot.track()
+  expect(after).toBeTruthy()
+  const diffs = yield* snapshot.diffFull(before!, after!)
+  expect(diffs).toHaveLength(ids.length * 4)
+  const map = new Map(diffs.map((item) => [item.file, item]))
+  for (let i = 0; i < ids.length; i++) {
+    const m = map.get(fwd("mix", `${ids[i]}-mod.txt`))
+    expect(m!.patch).toContain(`-before-${ids[i]}-é`)
+    expect(m!.patch).toContain(`+after-${ids[i]}-é`)
+    expect(m!.status).toBe("modified")
+    const d = map.get(fwd("mix", `${ids[i]}-del.txt`))
+    expect(d!.patch).toContain(`-gone-${ids[i]}`)
+    expect(d!.status).toBe("deleted")
+    const a = map.get(fwd("mix", `${ids[i]}-add.txt`))
+    expect(a!.patch).toContain(`+new-${ids[i]}`)
+    expect(a!.status).toBe("added")
+    const b = map.get(fwd("mix", `${ids[i]}-bin.bin`))
+    expect(b!.patch).toBe("")
+    expect(b!.additions).toBe(0)
+    expect(b!.deletions).toBe(0)
+    expect(b!.status).toBe("modified")
+  }
+}, { git: true })
 
-it.instance(
-  "diffFull keeps stats for oversized text and uses decoded length for multibyte patches",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    const limit = 256 * 1024
-    yield* write(fwd(tmp.path, "big.txt"), "x".repeat(limit))
-    const before = yield* snapshot.track()
-    yield* write(fwd(tmp.path, "big.txt"), "y")
-    yield* write(fwd(tmp.path, "valid.txt"), "界".repeat(limit))
-    const after = yield* snapshot.track()
-    const diffs = yield* snapshot.diffFull(before!, after!)
-    expect(diffs[0]).toEqual({ file: "big.txt", patch: "", status: "modified", additions: 1, deletions: 1 })
-    expect(diffs[1].patch).toContain("+" + "界".repeat(limit))
-  }),
-  { git: true },
-)
+it.instance("diffFull keeps stats for oversized text and uses decoded length for multibyte patches", function* () {
+  const tmp = yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  const limit = 256 * 1024
+  yield* write(fwd(tmp.path, "big.txt"), "x".repeat(limit))
+  const before = yield* snapshot.track()
+  yield* write(fwd(tmp.path, "big.txt"), "y")
+  yield* write(fwd(tmp.path, "valid.txt"), "界".repeat(limit))
+  const after = yield* snapshot.track()
+  const diffs = yield* snapshot.diffFull(before!, after!)
+  expect(diffs[0]).toEqual({ file: "big.txt", patch: "", status: "modified", additions: 1, deletions: 1 })
+  expect(diffs[1].patch).toContain("+" + "界".repeat(limit))
+}, { git: true })
 
-it.instance(
-  "diffFull preserves git diff order across batch boundaries",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    const ids = Array.from({ length: OVER_BATCH_COUNT }, (_, i) => i.toString().padStart(3, "0"))
-    yield* mkdirp(`${tmp.path}/order`)
-    yield* Effect.all(
-      ids.map((id) => write(`${tmp.path}/order/${id}.txt`, `before-${id}`)),
-      { concurrency: "unbounded" },
-    )
-    const before = yield* snapshot.track()
-    expect(before).toBeTruthy()
-    yield* Effect.all(
-      ids.map((id) => write(`${tmp.path}/order/${id}.txt`, `after-${id}`)),
-      { concurrency: "unbounded" },
-    )
-    const after = yield* snapshot.track()
-    expect(after).toBeTruthy()
-    expect((yield* snapshot.diffFull(before!, after!)).map((item) => item.file)).toEqual(
-      ids.map((id) => `order/${id}.txt`),
-    )
-  }),
-  { git: true },
-)
+it.instance("diffFull preserves git diff order across batch boundaries", function* () {
+  const tmp = yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  const ids = Array.from({ length: OVER_BATCH_COUNT }, (_, i) => i.toString().padStart(3, "0"))
+  yield* mkdirp(`${tmp.path}/order`)
+  yield* Effect.all(
+    ids.map((id) => write(`${tmp.path}/order/${id}.txt`, `before-${id}`)),
+    { concurrency: "unbounded" },
+  )
+  const before = yield* snapshot.track()
+  expect(before).toBeTruthy()
+  yield* Effect.all(
+    ids.map((id) => write(`${tmp.path}/order/${id}.txt`, `after-${id}`)),
+    { concurrency: "unbounded" },
+  )
+  const after = yield* snapshot.track()
+  expect(after).toBeTruthy()
+  expect((yield* snapshot.diffFull(before!, after!)).map((item) => item.file)).toEqual(
+    ids.map((id) => `order/${id}.txt`),
+  )
+}, { git: true })
 
 it.instance(
   "diffFull with file modifications",
@@ -1348,129 +1258,109 @@ it.instance(
   { git: true },
 )
 
-it.instance(
-  "diffFull with whitespace changes",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    yield* write(`${tmp.path}/whitespace.txt`, "line1\nline2")
-    const before = yield* snapshot.track()
-    expect(before).toBeTruthy()
-    yield* write(`${tmp.path}/whitespace.txt`, "line1\n\nline2\n")
-    const after = yield* snapshot.track()
-    expect(after).toBeTruthy()
-    const diffs = yield* snapshot.diffFull(before!, after!)
-    expect(diffs.length).toBe(1)
-    expect(diffs[0].file).toBe("whitespace.txt")
-    expect(diffs[0].additions).toBeGreaterThan(0)
-  }),
-  { git: true },
-)
+it.instance("diffFull with whitespace changes", function* () {
+  const tmp = yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  yield* write(`${tmp.path}/whitespace.txt`, "line1\nline2")
+  const before = yield* snapshot.track()
+  expect(before).toBeTruthy()
+  yield* write(`${tmp.path}/whitespace.txt`, "line1\n\nline2\n")
+  const after = yield* snapshot.track()
+  expect(after).toBeTruthy()
+  const diffs = yield* snapshot.diffFull(before!, after!)
+  expect(diffs.length).toBe(1)
+  expect(diffs[0].file).toBe("whitespace.txt")
+  expect(diffs[0].additions).toBeGreaterThan(0)
+}, { git: true })
 
-it.instance(
-  "revert with overlapping files across patches uses first patch hash",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    yield* write(`${tmp.path}/shared.txt`, "v1")
-    const snap1 = yield* snapshot.track()
-    expect(snap1).toBeTruthy()
-    yield* write(`${tmp.path}/shared.txt`, "v2")
-    const snap2 = yield* snapshot.track()
-    expect(snap2).toBeTruthy()
-    yield* write(`${tmp.path}/shared.txt`, "v3")
-    const patch1 = yield* snapshot.patch(snap1!)
-    const patch2 = yield* snapshot.patch(snap2!)
-    expect(patch1.files).toContain(fwd(tmp.path, "shared.txt"))
-    expect(patch2.files).toContain(fwd(tmp.path, "shared.txt"))
-    yield* snapshot.revert([patch1, patch2])
-    expect(yield* readText(`${tmp.path}/shared.txt`)).toBe("v1")
-  }),
-  { git: true },
-)
+it.instance("revert with overlapping files across patches uses first patch hash", function* () {
+  const tmp = yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  yield* write(`${tmp.path}/shared.txt`, "v1")
+  const snap1 = yield* snapshot.track()
+  expect(snap1).toBeTruthy()
+  yield* write(`${tmp.path}/shared.txt`, "v2")
+  const snap2 = yield* snapshot.track()
+  expect(snap2).toBeTruthy()
+  yield* write(`${tmp.path}/shared.txt`, "v3")
+  const patch1 = yield* snapshot.patch(snap1!)
+  const patch2 = yield* snapshot.patch(snap2!)
+  expect(patch1.files).toContain(fwd(tmp.path, "shared.txt"))
+  expect(patch2.files).toContain(fwd(tmp.path, "shared.txt"))
+  yield* snapshot.revert([patch1, patch2])
+  expect(yield* readText(`${tmp.path}/shared.txt`)).toBe("v1")
+}, { git: true })
 
-it.instance(
-  "a file and directory can trade places only if every child is accounted for",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    const file = fwd(tmp.path, "item")
-    const child = fwd(file, "data.txt")
-    const local = fwd(file, "local.txt")
-    yield* write(fwd(tmp.path, ".gitignore"), "local.txt\n")
-    yield* write(file, "flat")
-    const before = yield* snapshot.track()
-    yield* rm(file)
-    yield* write(child, "nested")
-    const { patch, hash } = yield* snapshot.finish(before)
-    if (!patch || !hash || !before) throw new Error("missing snapshot")
-    const undo = snapshot.revert([{ ...patch, expected: hash }])
-    yield* write(local, "must keep")
-    expect((yield* Effect.flip(undo))._tag).toBe("SnapshotRestoreError")
-    expect(yield* readText(local)).toBe("must keep")
-    expect(yield* readText(child)).toBe("nested")
-    yield* rm(local)
-    yield* undo
-    expect(yield* readText(file)).toBe("flat")
-    yield* snapshot.revert([{ hash, files: patch.files, expected: before }])
-    expect(yield* readText(child)).toBe("nested")
-  }),
-  { git: true },
-)
+it.instance("a file and directory can trade places only if every child is accounted for", function* () {
+  const tmp = yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  const file = fwd(tmp.path, "item")
+  const child = fwd(file, "data.txt")
+  const local = fwd(file, "local.txt")
+  yield* write(fwd(tmp.path, ".gitignore"), "local.txt\n")
+  yield* write(file, "flat")
+  const before = yield* snapshot.track()
+  yield* rm(file)
+  yield* write(child, "nested")
+  const { patch, hash } = yield* snapshot.finish(before)
+  if (!patch || !hash || !before) throw new Error("missing snapshot")
+  const undo = snapshot.revert([{ ...patch, expected: hash }])
+  yield* write(local, "must keep")
+  expect((yield* Effect.flip(undo))._tag).toBe("SnapshotRestoreError")
+  expect(yield* readText(local)).toBe("must keep")
+  expect(yield* readText(child)).toBe("nested")
+  yield* rm(local)
+  yield* undo
+  expect(yield* readText(file)).toBe("flat")
+  yield* snapshot.revert([{ hash, files: patch.files, expected: before }])
+  expect(yield* readText(child)).toBe("nested")
+}, { git: true })
 
-it.instance(
-  "revert preserves patch order when the same hash appears again",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    yield* mkdirp(`${tmp.path}/foo`)
-    yield* write(`${tmp.path}/foo/bar`, "v1")
-    yield* write(`${tmp.path}/a.txt`, "v1")
-    const snap1 = yield* snapshot.track()
-    expect(snap1).toBeTruthy()
-    yield* rm(`${tmp.path}/foo`)
-    yield* write(`${tmp.path}/foo`, "v2")
-    yield* write(`${tmp.path}/a.txt`, "v2")
-    const snap2 = yield* snapshot.track()
-    expect(snap2).toBeTruthy()
-    yield* rm(`${tmp.path}/foo`)
-    yield* write(`${tmp.path}/a.txt`, "v3")
-    yield* snapshot.revert([
-      { hash: snap1!, files: [fwd(tmp.path, "a.txt")] },
-      { hash: snap2!, files: [fwd(tmp.path, "foo")] },
-      { hash: snap1!, files: [fwd(tmp.path, "foo", "bar")] },
-    ])
-    expect(yield* readText(`${tmp.path}/a.txt`)).toBe("v1")
-    expect((yield* Effect.promise(() => fs.stat(`${tmp.path}/foo`))).isDirectory()).toBe(true)
-    expect(yield* readText(`${tmp.path}/foo/bar`)).toBe("v1")
-  }),
-  { git: true },
-)
+it.instance("revert preserves patch order when the same hash appears again", function* () {
+  const tmp = yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  yield* mkdirp(`${tmp.path}/foo`)
+  yield* write(`${tmp.path}/foo/bar`, "v1")
+  yield* write(`${tmp.path}/a.txt`, "v1")
+  const snap1 = yield* snapshot.track()
+  expect(snap1).toBeTruthy()
+  yield* rm(`${tmp.path}/foo`)
+  yield* write(`${tmp.path}/foo`, "v2")
+  yield* write(`${tmp.path}/a.txt`, "v2")
+  const snap2 = yield* snapshot.track()
+  expect(snap2).toBeTruthy()
+  yield* rm(`${tmp.path}/foo`)
+  yield* write(`${tmp.path}/a.txt`, "v3")
+  yield* snapshot.revert([
+    { hash: snap1!, files: [fwd(tmp.path, "a.txt")] },
+    { hash: snap2!, files: [fwd(tmp.path, "foo")] },
+    { hash: snap1!, files: [fwd(tmp.path, "foo", "bar")] },
+  ])
+  expect(yield* readText(`${tmp.path}/a.txt`)).toBe("v1")
+  expect((yield* Effect.promise(() => fs.stat(`${tmp.path}/foo`))).isDirectory()).toBe(true)
+  expect(yield* readText(`${tmp.path}/foo/bar`)).toBe("v1")
+}, { git: true })
 
-it.instance(
-  "revert handles large mixed batches across chunk boundaries",
-  Effect.gen(function* () {
-    const tmp = yield* bootstrap()
-    const snapshot = yield* Snapshot.Service
-    const base = Array.from({ length: OVER_BATCH_COUNT }, (_, i) => fwd(tmp.path, "batch", `${i}.txt`))
-    const fresh = [fwd(tmp.path, "fresh", "0.txt")]
-    yield* mkdirp(`${tmp.path}/batch`)
-    yield* mkdirp(`${tmp.path}/fresh`)
-    yield* Effect.all(
-      base.map((file, i) => write(file, `base-${i}`)),
-      { concurrency: "unbounded" },
-    )
-    const snap = yield* snapshot.track()
-    expect(snap).toBeTruthy()
-    yield* Effect.all(
-      [...base.map((file, i) => write(file, `next-${i}`)), ...fresh.map((file, i) => write(file, `fresh-${i}`))],
-      { concurrency: "unbounded" },
-    )
-    const patch = yield* snapshot.patch(snap!)
-    expect(patch.files.length).toBe(base.length + fresh.length)
-    yield* snapshot.revert([patch])
-    for (let i = 0; i < base.length; i++) expect(yield* readText(base[i])).toBe(`base-${i}`)
-    for (const file of fresh) expect(yield* exists(file)).toBe(false)
-  }),
-  { git: true },
-)
+it.instance("revert handles large mixed batches across chunk boundaries", function* () {
+  const tmp = yield* bootstrap()
+  const snapshot = yield* Snapshot.Service
+  const base = Array.from({ length: OVER_BATCH_COUNT }, (_, i) => fwd(tmp.path, "batch", `${i}.txt`))
+  const fresh = [fwd(tmp.path, "fresh", "0.txt")]
+  yield* mkdirp(`${tmp.path}/batch`)
+  yield* mkdirp(`${tmp.path}/fresh`)
+  yield* Effect.all(
+    base.map((file, i) => write(file, `base-${i}`)),
+    { concurrency: "unbounded" },
+  )
+  const snap = yield* snapshot.track()
+  expect(snap).toBeTruthy()
+  yield* Effect.all(
+    [...base.map((file, i) => write(file, `next-${i}`)), ...fresh.map((file, i) => write(file, `fresh-${i}`))],
+    { concurrency: "unbounded" },
+  )
+  const patch = yield* snapshot.patch(snap!)
+  expect(patch.files.length).toBe(base.length + fresh.length)
+  yield* snapshot.revert([patch])
+  for (let i = 0; i < base.length; i++) expect(yield* readText(base[i])).toBe(`base-${i}`)
+  for (const file of fresh) expect(yield* exists(file)).toBe(false)
+}, { git: true })

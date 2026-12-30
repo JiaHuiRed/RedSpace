@@ -59,81 +59,71 @@ const seed = Effect.fn("WriteToolTest.seed")(function* (p: string, content: stri
 })
 
 describe("tool.write", () => {
-  it.instance("creation refuses a directory that was replaced while waiting for approval", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const dir = path.join(test.directory, "approved")
-      const filePath = path.join(dir, "new.txt")
-      yield* Effect.promise(() => fs.mkdir(dir))
-      const result = yield* run({ filePath, content: "new" }, {
-        ...ctx,
-        ask: () => Effect.promise(async () => {
-          await fs.rename(dir, dir + "-before")
-          await fs.mkdir(dir)
-        }),
-      }).pipe(Effect.exit)
-      expect(result._tag).toBe("Failure")
-      expect(yield* Effect.promise(() => Bun.file(filePath).exists())).toBe(false)
-    }),
-  )
+  it.instance("creation refuses a directory that was replaced while waiting for approval", function* () {
+    const test = yield* TestInstance
+    const dir = path.join(test.directory, "approved")
+    const filePath = path.join(dir, "new.txt")
+    yield* Effect.promise(() => fs.mkdir(dir))
+    const result = yield* run({ filePath, content: "new" }, {
+      ...ctx,
+      ask: () => Effect.promise(async () => {
+        await fs.rename(dir, dir + "-before")
+        await fs.mkdir(dir)
+      }),
+    }).pipe(Effect.exit)
+    expect(result._tag).toBe("Failure")
+    expect(yield* Effect.promise(() => Bun.file(filePath).exists())).toBe(false)
+  })
 
   describe("new file creation", () => {
-    it.instance("creates parent directories if needed", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "nested", "deep", "file.txt")
-        const result = yield* run({ filePath: filepath, content: "nested content" })
+    it.instance("creates parent directories if needed", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "nested", "deep", "file.txt")
+      const result = yield* run({ filePath: filepath, content: "nested content" })
 
-        expect(result.output).toContain("Wrote file successfully")
-        expect(result.metadata.exists).toBe(false)
-        expect(result.title).toEndWith(path.join("nested", "deep", "file.txt"))
-        const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
-        expect(content).toBe("nested content")
-      }),
-    )
+      expect(result.output).toContain("Wrote file successfully")
+      expect(result.metadata.exists).toBe(false)
+      expect(result.title).toEndWith(path.join("nested", "deep", "file.txt"))
+      const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
+      expect(content).toBe("nested content")
+    })
 
-    it.instance("handles relative paths by resolving to instance directory", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        yield* run({ filePath: "relative.txt", content: "relative content" })
+    it.instance("handles relative paths by resolving to instance directory", function* () {
+      const test = yield* TestInstance
+      yield* run({ filePath: "relative.txt", content: "relative content" })
 
-        const content = yield* Effect.promise(() => fs.readFile(path.join(test.directory, "relative.txt"), "utf-8"))
-        expect(content).toBe("relative content")
-      }),
-    )
+      const content = yield* Effect.promise(() => fs.readFile(path.join(test.directory, "relative.txt"), "utf-8"))
+      expect(content).toBe("relative content")
+    })
   })
 
   describe("existing file overwrite", () => {
-    it.instance("overwrites existing file content", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "existing.txt")
-        yield* seed(filepath, "old content")
-        const result = yield* run({ filePath: filepath, content: "new content" })
+    it.instance("overwrites existing file content", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "existing.txt")
+      yield* seed(filepath, "old content")
+      const result = yield* run({ filePath: filepath, content: "new content" })
 
-        expect(result.output).toContain("Wrote file successfully")
-        expect(result.metadata.exists).toBe(true)
-        expect(result.metadata.filepath).toBe(filepath)
+      expect(result.output).toContain("Wrote file successfully")
+      expect(result.metadata.exists).toBe(true)
+      expect(result.metadata.filepath).toBe(filepath)
 
-        const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
-        expect(content).toBe("new content")
-      }),
-    )
+      const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
+      expect(content).toBe("new content")
+    })
 
-    it.instance("preserves BOM when overwriting existing files", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "existing.cs")
-        const bom = String.fromCharCode(0xfeff)
-        yield* seed(filepath, `${bom}using System;\n`)
+    it.instance("preserves BOM when overwriting existing files", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "existing.cs")
+      const bom = String.fromCharCode(0xfeff)
+      yield* seed(filepath, `${bom}using System;\n`)
 
-        yield* run({ filePath: filepath, content: "using Up;\n" })
+      yield* run({ filePath: filepath, content: "using Up;\n" })
 
-        const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
-        expect(content.charCodeAt(0)).toBe(0xfeff)
-        expect(content.slice(1)).toBe("using Up;\n")
-      }),
-    )
+      const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
+      expect(content.charCodeAt(0)).toBe(0xfeff)
+      expect(content.slice(1)).toBe("using Up;\n")
+    })
 
     it.instance(
       "restores BOM after formatter strips it",
@@ -169,143 +159,123 @@ describe("tool.write", () => {
   })
 
   describe("file permissions", () => {
-    it.instance("sets file permissions when writing sensitive data", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "sensitive.json")
-        yield* run({ filePath: filepath, content: JSON.stringify({ secret: "data" }) })
+    it.instance("sets file permissions when writing sensitive data", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "sensitive.json")
+      yield* run({ filePath: filepath, content: JSON.stringify({ secret: "data" }) })
 
-        if (process.platform !== "win32") {
-          const stats = yield* Effect.promise(() => fs.stat(filepath))
-          expect(stats.mode & 0o777).toBe(0o644)
-        }
-      }),
-    )
+      if (process.platform !== "win32") {
+        const stats = yield* Effect.promise(() => fs.stat(filepath))
+        expect(stats.mode & 0o777).toBe(0o644)
+      }
+    })
   })
 
   describe("content types", () => {
-    it.instance("writes JSON content", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "data.json")
-        const data = { key: "value", nested: { array: [1, 2, 3] } }
-        yield* run({ filePath: filepath, content: JSON.stringify(data, null, 2) })
+    it.instance("writes JSON content", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "data.json")
+      const data = { key: "value", nested: { array: [1, 2, 3] } }
+      yield* run({ filePath: filepath, content: JSON.stringify(data, null, 2) })
 
-        const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
-        expect(JSON.parse(content)).toEqual(data)
-      }),
-    )
+      const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
+      expect(JSON.parse(content)).toEqual(data)
+    })
 
-    it.instance("writes binary-safe content", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "binary.bin")
-        const content = "Hello\x00World\x01\x02\x03"
-        yield* run({ filePath: filepath, content })
+    it.instance("writes binary-safe content", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "binary.bin")
+      const content = "Hello\x00World\x01\x02\x03"
+      yield* run({ filePath: filepath, content })
 
-        const buf = yield* Effect.promise(() => fs.readFile(filepath))
-        expect(buf.toString()).toBe(content)
-      }),
-    )
+      const buf = yield* Effect.promise(() => fs.readFile(filepath))
+      expect(buf.toString()).toBe(content)
+    })
 
-    it.instance("writes empty content", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "empty.txt")
-        yield* run({ filePath: filepath, content: "" })
+    it.instance("writes empty content", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "empty.txt")
+      yield* run({ filePath: filepath, content: "" })
 
-        const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
-        expect(content).toBe("")
+      const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
+      expect(content).toBe("")
 
-        const stats = yield* Effect.promise(() => fs.stat(filepath))
-        expect(stats.size).toBe(0)
-      }),
-    )
+      const stats = yield* Effect.promise(() => fs.stat(filepath))
+      expect(stats.size).toBe(0)
+    })
 
-    it.instance("writes multi-line content", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "multiline.txt")
-        const lines = ["Line 1", "Line 2", "Line 3", ""].join("\n")
-        yield* run({ filePath: filepath, content: lines })
+    it.instance("writes multi-line content", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "multiline.txt")
+      const lines = ["Line 1", "Line 2", "Line 3", ""].join("\n")
+      yield* run({ filePath: filepath, content: lines })
 
-        const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
-        expect(content).toBe(lines)
-      }),
-    )
+      const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
+      expect(content).toBe(lines)
+    })
 
-    it.instance("handles different line endings", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "crlf.txt")
-        const content = "Line 1\r\nLine 2\r\nLine 3"
-        yield* run({ filePath: filepath, content })
+    it.instance("handles different line endings", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "crlf.txt")
+      const content = "Line 1\r\nLine 2\r\nLine 3"
+      yield* run({ filePath: filepath, content })
 
-        const buf = yield* Effect.promise(() => fs.readFile(filepath))
-        expect(buf.toString()).toBe(content)
-      }),
-    )
+      const buf = yield* Effect.promise(() => fs.readFile(filepath))
+      expect(buf.toString()).toBe(content)
+    })
   })
 
   // 260810 cc audit R2: 写前已读守卫（FileTime）
   describe("写前已读守卫", () => {
-    it.instance("拒绝覆写本会话从未 read 过的文件", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "unread.txt")
-        // 绕过 seed()（它会记录已读），模拟外部落盘的文件
-        yield* Effect.promise(() => fs.writeFile(filepath, "external content", "utf-8"))
+    it.instance("拒绝覆写本会话从未 read 过的文件", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "unread.txt")
+      // 绕过 seed()（它会记录已读），模拟外部落盘的文件
+      yield* Effect.promise(() => fs.writeFile(filepath, "external content", "utf-8"))
 
-        const exit = yield* run({ filePath: filepath, content: "stomp" }).pipe(Effect.exit)
-        expect(exit._tag).toBe("Failure")
+      const exit = yield* run({ filePath: filepath, content: "stomp" }).pipe(Effect.exit)
+      expect(exit._tag).toBe("Failure")
 
-        const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
-        expect(content).toBe("external content")
-      }),
-    )
+      const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
+      expect(content).toBe("external content")
+    })
 
-    it.instance("拒绝覆写读后被外部改动过的文件", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "stale.txt")
-        yield* seed(filepath, "original")
-        // 261108 Red 同 edit 侧：261105 v2 哈希容差会放行「mtime 变、内容同」，
-        // 外部改动必须真改字节；writeFile 后拨 mtime 保证与记录值不等（不赌时钟粒度）
-        yield* Effect.promise(() => fs.writeFile(filepath, "tampered", "utf-8"))
-        const past = new Date(Date.now() - 5000)
-        yield* Effect.promise(() => fs.utimes(filepath, past, past))
+    it.instance("拒绝覆写读后被外部改动过的文件", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "stale.txt")
+      yield* seed(filepath, "original")
+      // 261108 Red 同 edit 侧：261105 v2 哈希容差会放行「mtime 变、内容同」，
+      // 外部改动必须真改字节；writeFile 后拨 mtime 保证与记录值不等（不赌时钟粒度）
+      yield* Effect.promise(() => fs.writeFile(filepath, "tampered", "utf-8"))
+      const past = new Date(Date.now() - 5000)
+      yield* Effect.promise(() => fs.utimes(filepath, past, past))
 
-        const exit = yield* run({ filePath: filepath, content: "stomp" }).pipe(Effect.exit)
-        expect(exit._tag).toBe("Failure")
+      const exit = yield* run({ filePath: filepath, content: "stomp" }).pipe(Effect.exit)
+      expect(exit._tag).toBe("Failure")
 
-        const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
-        expect(content).toBe("tampered")
-      }),
-    )
+      const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
+      expect(content).toBe("tampered")
+    })
 
-    it.instance("工具自己创建的文件可连续覆写", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "rewrite.txt")
-        yield* run({ filePath: filepath, content: "one" })
-        yield* run({ filePath: filepath, content: "two" })
+    it.instance("工具自己创建的文件可连续覆写", function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, "rewrite.txt")
+      yield* run({ filePath: filepath, content: "one" })
+      yield* run({ filePath: filepath, content: "two" })
 
-        const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
-        expect(content).toBe("two")
-      }),
-    )
+      const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
+      expect(content).toBe("two")
+    })
   })
 
   describe("error handling", () => {
-    it.instance("throws error when OS denies write access", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const readonlyPath = path.join(test.directory, "readonly.txt")
-        yield* seed(readonlyPath, "test")
-        yield* Effect.promise(() => fs.chmod(readonlyPath, 0o444))
-        const exit = yield* run({ filePath: readonlyPath, content: "new content" }).pipe(Effect.exit)
-        expect(exit._tag).toBe("Failure")
-      }),
-    )
+    it.instance("throws error when OS denies write access", function* () {
+      const test = yield* TestInstance
+      const readonlyPath = path.join(test.directory, "readonly.txt")
+      yield* seed(readonlyPath, "test")
+      yield* Effect.promise(() => fs.chmod(readonlyPath, 0o444))
+      const exit = yield* run({ filePath: readonlyPath, content: "new content" }).pipe(Effect.exit)
+      expect(exit._tag).toBe("Failure")
+    })
   })
 })
