@@ -969,6 +969,50 @@ function QuestionCard(props: {
     setUi("answers", ui.tab, [label])
     // 单选下选项与自定义回答互斥，避免把两个答案一起交给模型。
     setUi("custom", ui.tab, "")
+    if (!isLast()) advance()
+  }
+
+  function advance() {
+    const restore = questionBody?.closest("article")?.contains(document.activeElement)
+    setUi("tab", Math.min(ui.tab + 1, questions().length - 1))
+    if (restore) queueMicrotask(() => {
+      if (!questionBody?.isConnected || (document.activeElement !== document.body &&
+        !questionBody.closest("article")?.contains(document.activeElement))) return
+      const option = questionBody.querySelector<HTMLElement>('[aria-checked="true"]') ??
+        questionBody.querySelector<HTMLElement>('[data-slot="question-option"], textarea')
+      ;(option ?? questionBody).focus({ preventScroll: true })
+    })
+  }
+
+  function questionKey(event: KeyboardEvent) {
+    if (!canDispatch(event) || props.busy || overlayOpen()) return
+    const target = event.target
+    if (!(target instanceof HTMLElement)) return
+    if (matchKeybind(parseKeybind("mod+enter"), event)) {
+      event.preventDefault()
+      if (isLast()) submit()
+      else advance()
+      return
+    }
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || target.matches("textarea")) return
+    if (event.key === "Escape") {
+      event.preventDefault()
+      props.onReject()
+      return
+    }
+    const tabs = target.matches('[role="tab"]')
+    if (!tabs && !target.matches('[data-slot="question-option"], [data-slot="question-body"]')) return
+    const list = Array.from(questionBody?.querySelectorAll<HTMLElement>(tabs ? '[role="tab"]' : '[data-slot="question-option"]') ?? [])
+    const current = list.indexOf(target)
+    const key = event.key
+    const index = key === "Home" ? 0 : key === "End" ? list.length - 1 :
+      key === "ArrowDown" || key === "ArrowRight" ? current + 1 :
+      key === "ArrowUp" || key === "ArrowLeft" ? current - 1 : undefined
+    if (index === undefined || !list.length) return
+    event.preventDefault()
+    const next = list[(index + list.length) % list.length]!
+    next.focus()
+    if (tabs) next.click()
   }
 
   function editCustom(value: string) {
@@ -1023,7 +1067,7 @@ function QuestionCard(props: {
   }
 
   return (
-    <article class="session-controls-card" data-slot="question" data-request-id={props.request.id}>
+    <article onKeyDown={questionKey} tabIndex={-1} class="session-controls-card" data-slot="question" data-request-id={props.request.id}>
       <header class="session-controls-head">
         <h3 class="session-controls-title">{sessionControlsT("question.title")}</h3>
         <SubagentBadge label={props.subagent} />
@@ -1154,9 +1198,9 @@ function QuestionCard(props: {
                 class="session-controls-button"
                 data-action="question-next"
                 disabled={props.busy}
-                onClick={() => setUi("tab", Math.min(ui.tab + 1, questions().length - 1))}
+                onClick={advance}
               >
-                {sessionControlsT("question.next")}
+                {sessionControlsT("question.next")}<kbd>{shortcutLabel("mod+enter")}</kbd>
               </button>
             }
           >
@@ -1168,7 +1212,7 @@ function QuestionCard(props: {
               disabled={props.busy || unanswered() > 0}
               onClick={() => submit()}
             >
-              {questions().length > 1 ? sessionControlsT("question.submitAll") : sessionControlsT("question.reply")}
+              {questions().length > 1 ? sessionControlsT("question.submitAll") : sessionControlsT("question.reply")}<kbd>{shortcutLabel("mod+enter")}</kbd>
             </button>
           </Show>
         </div>

@@ -915,7 +915,6 @@ test("a multi-question card submits only after every question is answered or exp
     expect(actionIn(scope, "question-next")).not.toBeNull()
 
     scope.querySelectorAll<HTMLElement>('[data-slot="question-option"]')[0]!.click()
-    click(actionIn(scope, "question-next"))
     await waitFor(() => activeTab() === 1, "second tab")
 
     click(actionIn(scope, "question-next"))
@@ -964,7 +963,6 @@ test("unsubmitted answers survive leaving the view and stay scoped to their requ
     await waitFor(() => !!card(first.root, "question", "q_two") && !!card(first.root, "question", "q_other"), "cards")
     const scope = card(first.root, "question", "q_two")!
     scope.querySelectorAll<HTMLElement>('[data-slot="question-option"]')[1]!.click()
-    click(actionIn(scope, "question-next"))
     await tick(20)
     typeInto(scope.querySelector('[data-slot="question-custom"]') as HTMLTextAreaElement, "keep this draft")
     expect(
