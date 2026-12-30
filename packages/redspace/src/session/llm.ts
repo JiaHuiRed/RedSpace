@@ -2,7 +2,7 @@ import { Provider } from "@/provider/provider"
 import { declareTool } from "./tool-batch"
 import { serviceUse } from "@/effect/service-use"
 import * as Log from "@redcode-ai/core/util/log"
-import { Context, Duration, Effect, Layer } from "effect"
+import { Clock, Context, Duration, Effect, Layer } from "effect"
 import * as Arr from "effect/Array"
 import * as Stream from "effect/Stream"
 import * as Cause from "effect/Cause"
@@ -828,11 +828,14 @@ export function guardFirstEvent<S, E>(
 ): Stream.Stream<S, E | FirstEventTimeoutError | StreamIdleTimeoutError | ToolInputGuardError> {
   return Stream.unwrap(
     Effect.gen(function* () {
+      // Use the same clock for progress timestamps and the watchdog's Effect.sleep.
+      const clock = yield* Clock.Clock
+      const start = clock.currentTimeMillisUnsafe()
       const state = {
-        last: Date.now(),
+        last: start,
         seen: false,
         pending: new Set<string>(),
-        start: Date.now(),
+        start,
         // 261021 Red 与 processor 的 stepProduced 同口径：产出 = 正文或工具。纯思考阶段
         //（reasoningSeen && !produced）的静默由外层 reasoningStall 兜底裁决。
         reasoningSeen: false,
@@ -868,8 +871,8 @@ export function guardFirstEvent<S, E>(
                 tool: input.tool,
                 chars: input.chars,
                 chunks: input.chunks,
-                elapsedMs: Date.now() - input.start,
-                sinceLastDeltaMs: Date.now() - input.lastDelta,
+                elapsedMs: clock.currentTimeMillisUnsafe() - input.start,
+                sinceLastDeltaMs: clock.currentTimeMillisUnsafe() - input.lastDelta,
                 inputEnded: input.ended,
               }),
             ),
@@ -888,7 +891,7 @@ export function guardFirstEvent<S, E>(
         Effect.gen(function* () {
           while (true) {
             yield* Effect.sleep(limits.tick)
-            const now = Date.now()
+            const now = clock.currentTimeMillisUnsafe()
             if (options.toolInput) {
               for (const input of state.inputs.values()) {
                 if (now - input.lastProgress < options.toolInput.idleMs) continue
@@ -958,7 +961,7 @@ export function guardFirstEvent<S, E>(
             const reasoningOnly = !wait && state.reasoningSeen && !state.produced
             if (reasoningOnly && !options.compaction) continue
             const streaming = !wait && state.seen
-            const idle = Date.now() - (wait?.since ?? state.last)
+            const idle = now - (wait?.since ?? state.last)
             const limit = options.compaction && (wait?.phase === "first" || reasoningOnly)
               ? COMPACTION_RESULT_TIMEOUT_MS
               : Duration.toMillis(streaming ? limits.idle : limits.first)
@@ -973,7 +976,7 @@ export function guardFirstEvent<S, E>(
               "llm.stream idle watchdog fired",
               JSON.stringify({
                 idleMs: idle,
-                streamAgeMs: Date.now() - state.start,
+                streamAgeMs: now - state.start,
                 seen: state.seen,
                 phase: wait?.phase ?? (streaming ? "stream" : "first"),
                 pendingTools: state.pending.size,
@@ -991,7 +994,7 @@ export function guardFirstEvent<S, E>(
         stream.pipe(
           Stream.tap((event) =>
             Effect.gen(function* () {
-              const now = Date.now()
+              const now = clock.currentTimeMillisUnsafe()
               state.last = now
               state.seen = true
               // 260916 Red 在途工具集合：tool-call 进、tool-result/tool-error 出，按 toolCallId
