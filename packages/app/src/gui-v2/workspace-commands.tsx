@@ -3,19 +3,29 @@ import { useReaderActions } from "./reader-actions"
 import { guiV2Locale, t } from "./strings"
 import {
   bindShortcut, chooseModelKey, chooseModeKey, computerShortcut, findTextKey, focusDraftKey, focusRequestKey,
-  isTypingKey, newDraftKey, paletteKey, queueOnceKey, quickFileKey, runWorkspaceAction, searchShortcut,
+  isTypingKey, newDraftKey, paletteKey, queueOnceKey, quickFileKey, requestCardsFrom, runWorkspaceAction, searchShortcut,
   shortcutLabel, terminalShortcut, workspaceBinding, workspaceSendBinding, type Shortcut,
 } from "./workspace-shortcuts"
 import "./workspace-commands.css"
 
 const zh = guiV2Locale === "zh"
-type Command = { title: string; description?: string; scope: string; key?: string; run: () => void }
+type Command = { title: string; description?: string; scope: string; key?: string; available?: () => boolean; run: () => void }
 const conversation = zh ? "当前会话" : "Conversation"
 const project = zh ? "当前项目" : "Project"
 const app = zh ? "窗口" : "Window"
 const locate = zh ? "仅定位" : "Focus only"
 const binding = (item: Shortcut) => shortcutLabel(workspaceBinding(item))
-const button = (name: string) => document.querySelector<HTMLElement>('[data-action="' + name + '"]')
+const button = (name: string) => document.querySelector<HTMLElement>('[data-action="' + name + '"]:not(:disabled)')
+const control = (name: string, title: string, scope: string, key?: string): Command => ({
+  title, scope, key,
+  available: () => !!button(name),
+  run: () => button(name)?.click(),
+})
+const locateButton = (name: string, title: string, key?: string): Command => ({
+  title, scope: locate, key,
+  available: () => !!button(name)?.getClientRects().length,
+  run: () => button(name)?.focus(),
+})
 const navigation = (item: Shortcut, scope = conversation): Command =>
   ({ title: t(item.label), scope, key: binding(item), run: () => runWorkspaceAction(item) })
 
@@ -29,25 +39,28 @@ export function WorkspaceCommands() {
   let previous: Element | null
   const commands = createMemo((): Command[] => {
     if (!visible()) return []
+    const composer = () => document.querySelector<HTMLTextAreaElement>('main textarea[data-slot=draft]:enabled')
+    const queueTarget = () => button("send-timing") ?? previous?.closest("textarea") ?? composer()
     const list: Command[] = [
       { title: zh ? "搜索会话标题" : "Search conversation titles", scope: app, key: binding(searchShortcut), run: () => reader?.titles()?.("") },
       navigation(findTextKey), navigation(quickFileKey, project), navigation(newDraftKey, project),
       navigation(chooseModelKey), navigation(chooseModeKey), navigation(focusDraftKey),
-      { title: zh ? "侧聊" : "Side chat", scope: conversation, run: () => button("daily-toggle")?.click() },
-      { title: zh ? "飞行记录仪" : "Flight recorder", scope: app, run: () => button("rail-flight")?.click() },
-      { title: zh ? "项目后台任务" : "Background tasks", scope: project, run: () => button("rail-background")?.click() },
-      { title: zh ? "终端" : "Terminal", scope: project, key: binding(terminalShortcut), run: () => button("rail-terminal")?.click() },
+      control("daily-toggle", zh ? "侧聊" : "Side chat", conversation),
+      control("rail-flight", zh ? "飞行记录仪" : "Flight recorder", app),
+      control("rail-background", zh ? "项目后台任务" : "Background tasks", project),
+      control("rail-terminal", zh ? "终端" : "Terminal", project, binding(terminalShortcut)),
       { title: zh ? "快捷键设置" : "Keyboard settings", scope: app,
         run: () => window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: { section: "keys" } })) },
       { title: zh ? "设置" : "Settings", scope: app, run: () => window.dispatchEvent(new CustomEvent("gui-v2:settings")) },
       // These commands may focus a control but must never synthesize its keystroke or confirm it.
       { title: zh ? "排队发送 · 仅本次" : "Queue once", scope: locate, key: binding(queueOnceKey),
-        run: () => (button("send-timing") ?? previous?.closest("textarea") ?? document.querySelector<HTMLElement>("main textarea[data-slot=draft]"))?.focus() },
-      { title: zh ? "授权与提问" : "Permissions and questions", scope: locate, key: binding(focusRequestKey), run: () => runWorkspaceAction(focusRequestKey) },
+        available: () => !!queueTarget()?.getClientRects().length, run: () => queueTarget()?.focus() },
+      { title: zh ? "授权与提问" : "Permissions and questions", scope: locate, key: binding(focusRequestKey),
+        available: () => requestCardsFrom(previous).length > 0, run: () => runWorkspaceAction(focusRequestKey) },
       { title: zh ? "发送消息" : "Send message", scope: locate, key: shortcutLabel(workspaceSendBinding()),
-        run: () => document.querySelector<HTMLElement>("main textarea[data-slot=draft]")?.focus() },
-      { title: zh ? "删除会话 · 会话菜单" : "Delete conversation · menu", scope: locate, run: () => button("session-menu")?.focus() },
-      { title: zh ? "接管屏幕 · 电脑控制" : "Computer control", scope: locate, key: binding(computerShortcut), run: () => button("computer-use")?.focus() },
+        available: () => !!composer()?.getClientRects().length, run: () => composer()?.focus() },
+      locateButton("session-menu", zh ? "删除会话 · 会话菜单" : "Delete conversation · menu"),
+      locateButton("computer-use", zh ? "接管屏幕 · 电脑控制" : "Computer control", binding(computerShortcut)),
     ]
     if (!previous?.closest("#daily-dock")) {
       for (const template of reader?.current()?.templates() ?? []) {
@@ -61,7 +74,7 @@ export function WorkspaceCommands() {
     const words = query().toLowerCase().trim().split(/\s+/)
     return commands().filter((cmd) => {
       const text = [cmd.title, cmd.description, cmd.scope, cmd.key].join(" ").toLowerCase()
-      return words.every((word) => text.includes(word))
+      return words.every((word) => text.includes(word)) && (!cmd.available || cmd.available())
     })
   })
 
@@ -81,6 +94,13 @@ export function WorkspaceCommands() {
   onCleanup(() => window.removeEventListener("hashchange", close))
   function execute(command?: Command) {
     if (!command || !dialog.open) return
+    // A request may be settled in another window while this palette is open.
+    if (command.available && !command.available()) {
+      setQuery("")
+      setIndex(0)
+      search.focus()
+      return
+    }
     close()
     command.run()
   }

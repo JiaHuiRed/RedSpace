@@ -334,3 +334,40 @@ test("pinning previews the displaced project and passive hover does not trap key
   await expect(page.locator("[data-slot=command-query]")).toBeFocused()
   await expect(page.locator(".gui-v2-project-flyout")).toBeHidden()
 })
+
+test("title shortcuts and commands locate requests without authorizing, unavailable targets stay out", async ({ page }) => {
+  const replies: unknown[] = []
+  await page.route(apiPath("/permission"), (r) => json(r, replies.length ? [] : [{
+    id: "per_locate", sessionID: source.id, permission: "edit", patterns: ["a"], always: [], metadata: {},
+  }]))
+  await page.route(apiPath("/permission/per_locate/reply"), (r) => {
+    replies.push(r.request().postDataJSON())
+    return json(r, true)
+  })
+  const field = await open(page)
+  const card = page.locator("[data-request-id=per_locate]")
+  const title = page.locator("main h1")
+  await expect(card).toBeVisible()
+  await title.press("Control+Enter")
+  await title.press("Control+Shift+y")
+  await expect(card).toBeFocused()
+  await title.press("Control+Shift+p")
+  const input = page.locator("[data-slot=command-query]")
+  await input.fill("授权与提问")
+  await input.press("Enter")
+  await expect(card).toBeFocused()
+  expect(replies).toEqual([])
+  await page.keyboard.press("Escape")
+  await expect(card).toHaveCount(0)
+  await field.press("Control+Shift+p")
+  for (const query of ["授权与提问", "接管屏幕"]) {
+    await input.fill(query)
+    await expect(page.locator("#v2-command-list button")).toHaveCount(0)
+    await expect(page.locator("#v2-command-list")).toContainText("没有匹配")
+  }
+  await input.fill("删除会话")
+  await input.press("Enter")
+  await expect(page.locator("main [data-action=session-menu]").first()).toBeFocused()
+  await expect(page.locator("[data-action=session-delete]")).toHaveCount(0)
+  expect(replies).toEqual([{ reply: "reject" }])
+})

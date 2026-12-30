@@ -193,6 +193,15 @@ export function bindDraftEscape(element: () => HTMLElement | undefined, close: (
   })
 }
 
+// Locating a card is safe from the title and navigation. Deciding still requires reader focus.
+export function requestCardsFrom(origin: Element | null) {
+  if (origin?.closest('[data-slot="terminal"], [data-composing], [data-slot="queue-editor"], #dock-temporary')) return []
+  const reader = origin?.closest('[data-component="session-reader"]') ??
+    document.querySelector(origin?.closest("#daily-dock") ? "#dock-daily [data-component=session-reader]" : "main [data-component=session-reader]")
+  if (!reader || reader.querySelector('[data-slot="composer-completion"]')) return []
+  return Array.from(reader.querySelectorAll<HTMLElement>(".session-controls-card")).filter((card) => card.getClientRects().length)
+}
+
 type Action = (event?: KeyboardEvent) => boolean | void
 const active = new Map<Shortcut, Set<Action>>()
 

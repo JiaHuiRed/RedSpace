@@ -29,7 +29,7 @@ import {
 import { matchKeybind, parseKeybind } from "@/context/command"
 import {
   approveKey, bindShortcut, canDispatch, focusRequestKey, matchesWorkspaceShortcut,
-  overlayOpen, shortcutAria, shortcutLabel, workspaceBinding,
+  overlayOpen, requestCardsFrom, shortcutAria, shortcutLabel, workspaceBinding,
 } from "./workspace-shortcuts"
 import "./session-controls.css"
 
@@ -625,11 +625,12 @@ export function SessionControls(props: SessionControlsProps) {
     showStop() || requests.permissions.length > 0 || requests.questions.length > 0 || listError() || !!stopError()
   let controls: HTMLElement | undefined
   bindShortcut(focusRequestKey, () => {
-    if (!controls?.getClientRects().length || !requestFocus(controls)) return false
-    const cards = Array.from(controls.querySelectorAll<HTMLElement>(".session-controls-card"))
+    if (!controls?.getClientRects().length) return false
+    const cards = requestCardsFrom(document.activeElement)
+    if (!cards.length) return false
     const target = cards[(cards.findIndex((item) => item.contains(document.activeElement)) + 1) % cards.length]
-    if (!target) return false
-    const first = target.querySelector<HTMLElement>('[data-slot="question-option"], [data-slot="question-custom"]')
+    if (!target || !controls.contains(target)) return false
+    const first = target.querySelector<HTMLElement>('[data-slot="question-option"]:enabled, [data-slot="question-custom"]:enabled')
     ;(first ?? target).focus()
   })
 
