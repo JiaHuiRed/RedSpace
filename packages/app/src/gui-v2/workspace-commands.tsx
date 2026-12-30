@@ -9,7 +9,7 @@ import {
 import "./workspace-commands.css"
 
 const zh = guiV2Locale === "zh"
-type Command = { title: string; scope: string; key?: string; run: () => void }
+type Command = { title: string; description?: string; scope: string; key?: string; run: () => void }
 const conversation = zh ? "当前会话" : "Conversation"
 const project = zh ? "当前项目" : "Project"
 const app = zh ? "窗口" : "Window"
@@ -49,12 +49,18 @@ export function WorkspaceCommands() {
       { title: zh ? "删除会话 · 会话菜单" : "Delete conversation · menu", scope: locate, run: () => button("session-menu")?.focus() },
       { title: zh ? "接管屏幕 · 电脑控制" : "Computer control", scope: locate, key: binding(computerShortcut), run: () => button("computer-use")?.focus() },
     ]
+    if (!previous?.closest("#daily-dock")) {
+      for (const template of reader?.current()?.templates() ?? []) {
+        list.push({ title: template.name, description: template.description,
+          scope: zh ? "模板 · 填入草稿" : "Template · insert", run: template.insert })
+      }
+    }
     return list
   })
   const results = createMemo(() => {
     const words = query().toLowerCase().trim().split(/\s+/)
     return commands().filter((cmd) => {
-      const text = [cmd.title, cmd.scope, cmd.key].join(" ").toLowerCase()
+      const text = [cmd.title, cmd.description, cmd.scope, cmd.key].join(" ").toLowerCase()
       return words.every((word) => text.includes(word))
     })
   })
@@ -100,7 +106,7 @@ export function WorkspaceCommands() {
         <For each={results()} fallback={<p>{zh ? "没有匹配的命令" : "No matching commands"}</p>}>
           {(cmd, i) => <button type="button" role="option" id={"v2-command-" + i()} aria-selected={i() === index()}
             tabindex="-1" onClick={() => execute(cmd)}>
-            <span>{cmd.title}</span><small>{cmd.scope}</small><Show when={cmd.key}><kbd>{cmd.key}</kbd></Show>
+            <span>{cmd.title}<Show when={cmd.description}>{(text) => <small>{text()}</small>}</Show></span><small>{cmd.scope}</small><Show when={cmd.key}><kbd>{cmd.key}</kbd></Show>
           </button>}
         </For>
       </div>

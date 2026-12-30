@@ -39,3 +39,5 @@
 .gui-v2-commands small { color: var(--v2-text-text-muted); }
 .gui-v2-commands kbd { font-size: 12px; border: 1px solid var(--v2-border-border-base); padding: 1px 4px; border-radius: 5px; }
 .gui-v2-commands p { padding: 16px; text-align: center; }
+.gui-v2-commands button span { min-width: 0; }
+.gui-v2-commands button span small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

@@ -2239,6 +2239,11 @@ export function SessionReader(props: SessionReaderProps) {
       sessionID: liveSessionID,
       find: (query) => setSearchRequest({ query }),
       reference: referenceFile,
+      templates: () => canInsertSkill() ? skillCommands().map((command) => ({
+        name: "/" + command.trigger,
+        description: command.description,
+        insert: () => { if (!disposed && skillCommands().includes(command)) insertSkill(command) },
+      })) : [],
       evidence: jumpToRow,
       recent: () => [...endings().values()].slice(-10).flatMap((turn) => collectTurnChecks({
         userMessageID: turn.user.id,
@@ -2259,7 +2264,9 @@ export function SessionReader(props: SessionReaderProps) {
   function insertSkill(command: SkillCommand) {
     if (!draftElement || !canInsertSkill()) return
     const before = draftElement.value
-    replaceDraft(insertSkillText(command.trigger).text + before, before)
+    const prefix = insertSkillText(command.trigger)
+    replaceDraft(prefix.text + before, before)
+    draftElement.setSelectionRange(prefix.caret, prefix.caret)
   }
 
   // 主动开启新一轮时离开历史；只补充正在执行的这一轮时，尊重当前阅读位置。
