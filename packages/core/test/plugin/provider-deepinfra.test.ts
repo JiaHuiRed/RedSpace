@@ -97,19 +97,17 @@ describe("DeepInfraPlugin", () => {
     }),
   )
 
-  itAISDK.effect("uses the default languageModel selection for DeepInfra models", () =>
-    Effect.gen(function* () {
-      resetDeepInfraMock()
-      const plugin = yield* PluginV2.Service
-      const aisdk = yield* AISDK.Service
-      yield* plugin.add(DeepInfraPlugin)
-      const language = yield* aisdk.language(
-        model("deepinfra", "meta-llama/Llama-3.3-70B-Instruct", {
-          endpoint: { type: "aisdk", package: "@ai-sdk/deepinfra" },
-        }),
-      )
-      expect(language.provider).toBe("deepinfra.chat")
-      expect(deepinfraLanguageModels).toEqual(["meta-llama/Llama-3.3-70B-Instruct"])
-    }),
-  )
+  itAISDK.effect("uses the default languageModel selection for DeepInfra models", function* () {
+    resetDeepInfraMock()
+    const plugin = yield* PluginV2.Service
+    const aisdk = yield* AISDK.Service
+    yield* plugin.add(DeepInfraPlugin)
+    const language = yield* aisdk.language(
+      model("deepinfra", "meta-llama/Llama-3.3-70B-Instruct", {
+        endpoint: { type: "aisdk", package: "@ai-sdk/deepinfra" },
+      }),
+    )
+    expect(language.provider).toBe("deepinfra.chat")
+    expect(deepinfraLanguageModels).toEqual(["meta-llama/Llama-3.3-70B-Instruct"])
+  })
 })

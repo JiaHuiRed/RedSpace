@@ -12,6 +12,7 @@ import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { provideInstance, provideTmpdirInstance, reloadTestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
+import { textPart } from "../fixture/session"
 
 void Log.init({ print: false })
 
@@ -235,13 +236,7 @@ describe("revert + compact workflow", () => {
             },
           })
 
-          yield* session.updatePart({
-            id: PartID.ascending(),
-            messageID: userMsg1.id,
-            sessionID,
-            type: "text",
-            text: "Hello, please help me",
-          })
+          yield* session.updatePart(textPart(sessionID, userMsg1.id, "Hello, please help me"))
 
           const assistantMsg1: MessageV2.Assistant = {
             id: MessageID.ascending(),
@@ -270,13 +265,7 @@ describe("revert + compact workflow", () => {
           }
           yield* session.updateMessage(assistantMsg1)
 
-          yield* session.updatePart({
-            id: PartID.ascending(),
-            messageID: assistantMsg1.id,
-            sessionID,
-            type: "text",
-            text: "Sure, I'll help you!",
-          })
+          yield* session.updatePart(textPart(sessionID, assistantMsg1.id, "Sure, I'll help you!"))
 
           const userMsg2 = yield* session.updateMessage({
             id: MessageID.ascending(),
@@ -292,13 +281,7 @@ describe("revert + compact workflow", () => {
             },
           })
 
-          yield* session.updatePart({
-            id: PartID.ascending(),
-            messageID: userMsg2.id,
-            sessionID,
-            type: "text",
-            text: "What's the capital of France?",
-          })
+          yield* session.updatePart(textPart(sessionID, userMsg2.id, "What's the capital of France?"))
 
           const assistantMsg2: MessageV2.Assistant = {
             id: MessageID.ascending(),
@@ -327,13 +310,7 @@ describe("revert + compact workflow", () => {
           }
           yield* session.updateMessage(assistantMsg2)
 
-          yield* session.updatePart({
-            id: PartID.ascending(),
-            messageID: assistantMsg2.id,
-            sessionID,
-            type: "text",
-            text: "The capital of France is Paris.",
-          })
+          yield* session.updatePart(textPart(sessionID, assistantMsg2.id, "The capital of France is Paris."))
 
           let messages = yield* session.messages({ sessionID })
           expect(messages.length).toBe(4)
@@ -397,13 +374,7 @@ describe("revert + compact workflow", () => {
             },
           })
 
-          yield* session.updatePart({
-            id: PartID.ascending(),
-            messageID: userMsg.id,
-            sessionID,
-            type: "text",
-            text: "Hello",
-          })
+          yield* session.updatePart(textPart(sessionID, userMsg.id, "Hello"))
 
           const assistantMsg: MessageV2.Assistant = {
             id: MessageID.ascending(),
@@ -432,13 +403,7 @@ describe("revert + compact workflow", () => {
           }
           yield* session.updateMessage(assistantMsg)
 
-          yield* session.updatePart({
-            id: PartID.ascending(),
-            messageID: assistantMsg.id,
-            sessionID,
-            type: "text",
-            text: "Hi there!",
-          })
+          yield* session.updatePart(textPart(sessionID, assistantMsg.id, "Hi there!"))
 
           yield* revert.revert({
             sessionID,

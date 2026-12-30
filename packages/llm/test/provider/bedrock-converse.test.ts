@@ -69,495 +69,455 @@ const baseRequest = LLM.request({
 })
 
 describe("Bedrock Converse route", () => {
-  it.effect("prepares Converse target with system, inference config, and messages", () =>
-    Effect.gen(function* () {
-      const prepared = yield* LLMClient.prepare(baseRequest)
+  it.effect("prepares Converse target with system, inference config, and messages", function* () {
+    const prepared = yield* LLMClient.prepare(baseRequest)
 
-      expect(prepared.body).toEqual({
-        modelId: "anthropic.claude-3-5-sonnet-20240620-v1:0",
-        system: [{ text: "You are concise." }],
-        messages: [{ role: "user", content: [{ text: "Say hello." }] }],
-        inferenceConfig: { maxTokens: 64, temperature: 0 },
-      })
-    }),
-  )
+    expect(prepared.body).toEqual({
+      modelId: "anthropic.claude-3-5-sonnet-20240620-v1:0",
+      system: [{ text: "You are concise." }],
+      messages: [{ role: "user", content: [{ text: "Say hello." }] }],
+      inferenceConfig: { maxTokens: 64, temperature: 0 },
+    })
+  })
 
-  it.effect("prepares tool config with toolSpec and toolChoice", () =>
-    Effect.gen(function* () {
-      const prepared = yield* LLMClient.prepare(
-        LLM.updateRequest(baseRequest, {
-          tools: [
-            {
+  it.effect("prepares tool config with toolSpec and toolChoice", function* () {
+    const prepared = yield* LLMClient.prepare(
+      LLM.updateRequest(baseRequest, {
+        tools: [
+          {
+            name: "lookup",
+            description: "Lookup data",
+            inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+          },
+        ],
+        toolChoice: ToolChoice.make({ type: "required" }),
+      }),
+    )
+
+    expect(prepared.body).toMatchObject({
+      toolConfig: {
+        tools: [
+          {
+            toolSpec: {
               name: "lookup",
               description: "Lookup data",
-              inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+              inputSchema: {
+                json: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+              },
             },
-          ],
-          toolChoice: ToolChoice.make({ type: "required" }),
-        }),
-      )
+          },
+        ],
+        toolChoice: { any: {} },
+      },
+    })
+  })
 
-      expect(prepared.body).toMatchObject({
-        toolConfig: {
-          tools: [
+  it.effect("lowers assistant tool-call + tool-result message history", function* () {
+    const prepared = yield* LLMClient.prepare(
+      LLM.request({
+        id: "req_history",
+        model,
+        messages: [
+          Message.user("What is the weather?"),
+          Message.assistant([ToolCallPart.make({ id: "tool_1", name: "lookup", input: { query: "weather" } })]),
+          Message.tool({ id: "tool_1", name: "lookup", result: { forecast: "sunny" } }),
+        ],
+        cache: "none",
+      }),
+    )
+
+    expect(prepared.body).toMatchObject({
+      messages: [
+        { role: "user", content: [{ text: "What is the weather?" }] },
+        {
+          role: "assistant",
+          content: [{ toolUse: { toolUseId: "tool_1", name: "lookup", input: { query: "weather" } } }],
+        },
+        {
+          role: "user",
+          content: [
             {
-              toolSpec: {
-                name: "lookup",
-                description: "Lookup data",
-                inputSchema: {
-                  json: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
-                },
+              toolResult: {
+                toolUseId: "tool_1",
+                content: [{ json: { forecast: "sunny" } }],
+                status: "success",
               },
             },
           ],
-          toolChoice: { any: {} },
         },
-      })
-    }),
-  )
+      ],
+    })
+  })
 
-  it.effect("lowers assistant tool-call + tool-result message history", () =>
-    Effect.gen(function* () {
-      const prepared = yield* LLMClient.prepare(
-        LLM.request({
-          id: "req_history",
-          model,
-          messages: [
-            Message.user("What is the weather?"),
-            Message.assistant([ToolCallPart.make({ id: "tool_1", name: "lookup", input: { query: "weather" } })]),
-            Message.tool({ id: "tool_1", name: "lookup", result: { forecast: "sunny" } }),
-          ],
-          cache: "none",
-        }),
-      )
-
-      expect(prepared.body).toMatchObject({
+  it.effect("lowers image content in tool-result messages", function* () {
+    const prepared = yield* LLMClient.prepare(
+      LLM.request({
+        id: "req_tool_image",
+        model,
         messages: [
-          { role: "user", content: [{ text: "What is the weather?" }] },
-          {
-            role: "assistant",
-            content: [{ toolUse: { toolUseId: "tool_1", name: "lookup", input: { query: "weather" } } }],
-          },
-          {
-            role: "user",
-            content: [
-              {
-                toolResult: {
-                  toolUseId: "tool_1",
-                  content: [{ json: { forecast: "sunny" } }],
-                  status: "success",
-                },
-              },
-            ],
-          },
+          Message.user("Capture the screen."),
+          Message.assistant([ToolCallPart.make({ id: "tool_1", name: "screenshot", input: {} })]),
+          Message.tool({
+            id: "tool_1",
+            name: "screenshot",
+            result: {
+              type: "content",
+              value: [
+                { type: "text", text: "Screenshot captured." },
+                { type: "media", mediaType: "image/png", data: "AAAA" },
+              ],
+            },
+          }),
         ],
-      })
-    }),
-  )
+        cache: "none",
+      }),
+    )
 
-  it.effect("lowers image content in tool-result messages", () =>
-    Effect.gen(function* () {
-      const prepared = yield* LLMClient.prepare(
-        LLM.request({
-          id: "req_tool_image",
-          model,
-          messages: [
-            Message.user("Capture the screen."),
-            Message.assistant([ToolCallPart.make({ id: "tool_1", name: "screenshot", input: {} })]),
-            Message.tool({
-              id: "tool_1",
-              name: "screenshot",
-              result: {
-                type: "content",
-                value: [
-                  { type: "text", text: "Screenshot captured." },
-                  { type: "media", mediaType: "image/png", data: "AAAA" },
-                ],
-              },
-            }),
-          ],
-          cache: "none",
-        }),
-      )
-
-      expect(prepared.body).toMatchObject({
-        messages: [
-          { role: "user", content: [{ text: "Capture the screen." }] },
-          {
-            role: "assistant",
-            content: [{ toolUse: { toolUseId: "tool_1", name: "screenshot", input: {} } }],
-          },
-          {
-            role: "user",
-            content: [
-              {
-                toolResult: {
-                  toolUseId: "tool_1",
-                  content: [{ text: "Screenshot captured." }, { image: { format: "png", source: { bytes: "AAAA" } } }],
-                  status: "success",
-                },
-              },
-            ],
-          },
-        ],
-      })
-    }),
-  )
-
-  it.effect("decodes text-delta + messageStop + metadata usage from binary event stream", () =>
-    Effect.gen(function* () {
-      const body = eventStreamBody(
-        ["messageStart", { role: "assistant" }],
-        ["contentBlockDelta", { contentBlockIndex: 0, delta: { text: "Hello" } }],
-        ["contentBlockDelta", { contentBlockIndex: 0, delta: { text: "!" } }],
-        ["contentBlockStop", { contentBlockIndex: 0 }],
-        ["messageStop", { stopReason: "end_turn" }],
-        ["metadata", { usage: { inputTokens: 5, outputTokens: 2, totalTokens: 7 } }],
-      )
-      const response = yield* LLMClient.generate(baseRequest).pipe(Effect.provide(fixedBytes(body)))
-
-      expect(response.text).toBe("Hello!")
-      const finishes = response.events.filter((event) => event.type === "finish")
-      // Bedrock splits the finish across `messageStop` (carries reason) and
-      // `metadata` (carries usage). We consolidate them into a single
-      // terminal `finish` event with both.
-      expect(finishes).toHaveLength(1)
-      expect(finishes[0]).toMatchObject({ type: "finish", reason: "stop" })
-      expect(response.usage).toMatchObject({
-        inputTokens: 5,
-        outputTokens: 2,
-        totalTokens: 7,
-      })
-    }),
-  )
-
-  it.effect("assembles streamed tool call input", () =>
-    Effect.gen(function* () {
-      const body = eventStreamBody(
-        ["messageStart", { role: "assistant" }],
-        [
-          "contentBlockStart",
-          {
-            contentBlockIndex: 0,
-            start: { toolUse: { toolUseId: "tool_1", name: "lookup" } },
-          },
-        ],
-        ["contentBlockDelta", { contentBlockIndex: 0, delta: { toolUse: { input: '{"query"' } } }],
-        ["contentBlockDelta", { contentBlockIndex: 0, delta: { toolUse: { input: ':"weather"}' } } }],
-        ["contentBlockStop", { contentBlockIndex: 0 }],
-        ["messageStop", { stopReason: "tool_use" }],
-      )
-      const response = yield* LLMClient.generate(
-        LLM.updateRequest(baseRequest, {
-          tools: [{ name: "lookup", description: "Lookup", inputSchema: { type: "object" } }],
-        }),
-      ).pipe(Effect.provide(fixedBytes(body)))
-
-      expect(response.toolCalls).toEqual([
-        { type: "tool-call", id: "tool_1", name: "lookup", input: { query: "weather" } },
-      ])
-      const events = response.events.filter((event) => event.type === "tool-input-delta")
-      expect(events).toEqual([
-        { type: "tool-input-delta", id: "tool_1", name: "lookup", text: '{"query"' },
-        { type: "tool-input-delta", id: "tool_1", name: "lookup", text: ':"weather"}' },
-      ])
-      expect(response.events.at(-1)).toMatchObject({ type: "finish", reason: "tool-calls" })
-    }),
-  )
-
-  it.effect("decodes reasoning deltas", () =>
-    Effect.gen(function* () {
-      const body = eventStreamBody(
-        ["messageStart", { role: "assistant" }],
-        ["contentBlockDelta", { contentBlockIndex: 0, delta: { reasoningContent: { text: "Let me think." } } }],
-        ["contentBlockStop", { contentBlockIndex: 0 }],
-        ["messageStop", { stopReason: "end_turn" }],
-      )
-      const response = yield* LLMClient.generate(baseRequest).pipe(Effect.provide(fixedBytes(body)))
-
-      expect(response.reasoning).toBe("Let me think.")
-    }),
-  )
-
-  it.effect("emits provider-error for throttlingException", () =>
-    Effect.gen(function* () {
-      const body = eventStreamBody(
-        ["messageStart", { role: "assistant" }],
-        ["throttlingException", { message: "Slow down" }],
-      )
-      const response = yield* LLMClient.generate(baseRequest).pipe(Effect.provide(fixedBytes(body)))
-
-      expect(response.events.find((event) => event.type === "provider-error")).toEqual({
-        type: "provider-error",
-        message: "Slow down",
-        retryable: true,
-      })
-    }),
-  )
-
-  it.effect("rejects requests with no auth path", () =>
-    Effect.gen(function* () {
-      const unsignedModel = AmazonBedrock.configure({
-        baseURL: "https://bedrock-runtime.test",
-      }).model("anthropic.claude-3-5-sonnet-20240620-v1:0")
-      const error = yield* LLMClient.generate(LLM.updateRequest(baseRequest, { model: unsignedModel })).pipe(
-        Effect.provide(fixedBytes(eventStreamBody(["messageStop", { stopReason: "end_turn" }]))),
-        Effect.flip,
-      )
-
-      expect(error.message).toContain("Bedrock Converse requires either route bearer auth or AWS credentials")
-    }),
-  )
-
-  it.effect("signs requests with SigV4 when AWS credentials are provided (deterministic plumbing check)", () =>
-    Effect.gen(function* () {
-      const signed = AmazonBedrock.configure({
-        baseURL: "https://bedrock-runtime.test",
-        credentials: {
-          region: "us-east-1",
-          accessKeyId: "AKIAIOSFODNN7EXAMPLE",
-          secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    expect(prepared.body).toMatchObject({
+      messages: [
+        { role: "user", content: [{ text: "Capture the screen." }] },
+        {
+          role: "assistant",
+          content: [{ toolUse: { toolUseId: "tool_1", name: "screenshot", input: {} } }],
         },
-      }).model("anthropic.claude-3-5-sonnet-20240620-v1:0")
-      const prepared = yield* LLMClient.prepare(LLM.updateRequest(baseRequest, { model: signed }))
-
-      expect(prepared.route).toBe("bedrock-converse")
-      expect(prepared.model).toBe(signed)
-    }),
-  )
-
-  it.effect("emits cachePoint markers after system, user-text, and assistant-text with cache hints", () =>
-    Effect.gen(function* () {
-      const cache = new CacheHint({ type: "ephemeral" })
-      const prepared = yield* LLMClient.prepare(
-        LLM.request({
-          id: "req_cache",
-          model,
-          system: [{ type: "text", text: "System prefix.", cache }],
-          messages: [
-            Message.user([{ type: "text", text: "User prefix.", cache }]),
-            Message.assistant([{ type: "text", text: "Assistant prefix.", cache }]),
+        {
+          role: "user",
+          content: [
+            {
+              toolResult: {
+                toolUseId: "tool_1",
+                content: [{ text: "Screenshot captured." }, { image: { format: "png", source: { bytes: "AAAA" } } }],
+                status: "success",
+              },
+            },
           ],
-          generation: { maxTokens: 16, temperature: 0 },
-        }),
-      )
-
-      expect(prepared.body).toMatchObject({
-        // System: text block followed by cachePoint marker.
-        system: [{ text: "System prefix." }, { cachePoint: { type: "default" } }],
-        messages: [
-          {
-            role: "user",
-            content: [{ text: "User prefix." }, { cachePoint: { type: "default" } }],
-          },
-          {
-            role: "assistant",
-            content: [{ text: "Assistant prefix." }, { cachePoint: { type: "default" } }],
-          },
-        ],
-      })
-    }),
-  )
-
-  it.effect("does not emit cachePoint when no cache hint is set", () =>
-    Effect.gen(function* () {
-      const prepared = yield* LLMClient.prepare(baseRequest)
-      expect(prepared.body).toMatchObject({
-        system: [{ text: "You are concise." }],
-        messages: [{ role: "user", content: [{ text: "Say hello." }] }],
-      })
-    }),
-  )
-
-  it.effect("lowers image media into Bedrock image blocks", () =>
-    Effect.gen(function* () {
-      const prepared = yield* LLMClient.prepare(
-        LLM.request({
-          id: "req_image",
-          model,
-          messages: [
-            Message.user([
-              { type: "text", text: "What is in this image?" },
-              { type: "media", mediaType: "image/png", data: "AAAA" },
-              { type: "media", mediaType: "image/jpeg", data: "BBBB" },
-              { type: "media", mediaType: "image/jpg", data: "CCCC" },
-              { type: "media", mediaType: "image/webp", data: "DDDD" },
-            ]),
-          ],
-          cache: "none",
-        }),
-      )
-
-      expect(prepared.body).toMatchObject({
-        messages: [
-          {
-            role: "user",
-            content: [
-              { text: "What is in this image?" },
-              { image: { format: "png", source: { bytes: "AAAA" } } },
-              { image: { format: "jpeg", source: { bytes: "BBBB" } } },
-              // image/jpg is a non-standard alias; we map it to jpeg.
-              { image: { format: "jpeg", source: { bytes: "CCCC" } } },
-              { image: { format: "webp", source: { bytes: "DDDD" } } },
-            ],
-          },
-        ],
-      })
-    }),
-  )
-
-  it.effect("base64-encodes Uint8Array image bytes", () =>
-    Effect.gen(function* () {
-      const prepared = yield* LLMClient.prepare(
-        LLM.request({
-          id: "req_image_bytes",
-          model,
-          messages: [Message.user([{ type: "media", mediaType: "image/png", data: new Uint8Array([1, 2, 3, 4, 5]) }])],
-        }),
-      )
-
-      // Buffer.from([1,2,3,4,5]).toString("base64") === "AQIDBAU="
-      expect(prepared.body).toMatchObject({
-        messages: [
-          {
-            role: "user",
-            content: [{ image: { format: "png", source: { bytes: "AQIDBAU=" } } }],
-          },
-        ],
-      })
-    }),
-  )
-
-  it.effect("lowers document media into Bedrock document blocks with format and name", () =>
-    Effect.gen(function* () {
-      const prepared = yield* LLMClient.prepare(
-        LLM.request({
-          id: "req_doc",
-          model,
-          messages: [
-            Message.user([
-              { type: "media", mediaType: "application/pdf", data: "PDFDATA", filename: "report.pdf" },
-              { type: "media", mediaType: "text/csv", data: "CSVDATA" },
-            ]),
-          ],
-        }),
-      )
-
-      expect(prepared.body).toMatchObject({
-        messages: [
-          {
-            role: "user",
-            content: [
-              // Filename round-trips when supplied.
-              { document: { format: "pdf", name: "report.pdf", source: { bytes: "PDFDATA" } } },
-              // Falls back to a stable placeholder when filename is missing.
-              { document: { format: "csv", name: "document.csv", source: { bytes: "CSVDATA" } } },
-            ],
-          },
-        ],
-      })
-    }),
-  )
-
-  it.effect("rejects unsupported image media types", () =>
-    Effect.gen(function* () {
-      const error = yield* LLMClient.prepare(
-        LLM.request({
-          id: "req_bad_image",
-          model,
-          messages: [Message.user([{ type: "media", mediaType: "image/svg+xml", data: "x" }])],
-        }),
-      ).pipe(Effect.flip)
-
-      expect(error.message).toContain("Bedrock Converse does not support image media type image/svg+xml")
-    }),
-  )
-
-  it.effect("rejects unsupported document media types", () =>
-    Effect.gen(function* () {
-      const error = yield* LLMClient.prepare(
-        LLM.request({
-          id: "req_bad_doc",
-          model,
-          messages: [Message.user([{ type: "media", mediaType: "application/x-tar", data: "x", filename: "a.tar" }])],
-        }),
-      ).pipe(Effect.flip)
-
-      expect(error.message).toContain("Bedrock Converse does not support media type application/x-tar")
-    }),
-  )
-
-  it.effect("maps ttlSeconds >= 3600 to cachePoint ttl: '1h'", () =>
-    Effect.gen(function* () {
-      const cache = new CacheHint({ type: "ephemeral", ttlSeconds: 3600 })
-      const prepared = yield* LLMClient.prepare(
-        LLM.request({
-          model,
-          system: [{ type: "text", text: "system", cache }],
-          prompt: "hi",
-        }),
-      )
-
-      expect(prepared.body).toMatchObject({
-        system: [{ text: "system" }, { cachePoint: { type: "default", ttl: "1h" } }],
-      })
-    }),
-  )
-
-  it.effect("appends cachePoint after marked tool definitions and tool-result blocks", () =>
-    Effect.gen(function* () {
-      const cache = new CacheHint({ type: "ephemeral" })
-      const prepared = yield* LLMClient.prepare(
-        LLM.request({
-          model,
-          tools: [{ name: "lookup", description: "lookup", inputSchema: { type: "object", properties: {} }, cache }],
-          messages: [
-            Message.user("What's the weather?"),
-            Message.assistant([ToolCallPart.make({ id: "call_1", name: "lookup", input: {} })]),
-            Message.tool({ id: "call_1", name: "lookup", result: { temp: 72 }, cache }),
-          ],
-          cache: "none",
-        }),
-      )
-
-      expect(prepared.body).toMatchObject({
-        toolConfig: {
-          tools: [{ toolSpec: { name: "lookup" } }, { cachePoint: { type: "default" } }],
         },
+      ],
+    })
+  })
+
+  it.effect("decodes text-delta + messageStop + metadata usage from binary event stream", function* () {
+    const body = eventStreamBody(
+      ["messageStart", { role: "assistant" }],
+      ["contentBlockDelta", { contentBlockIndex: 0, delta: { text: "Hello" } }],
+      ["contentBlockDelta", { contentBlockIndex: 0, delta: { text: "!" } }],
+      ["contentBlockStop", { contentBlockIndex: 0 }],
+      ["messageStop", { stopReason: "end_turn" }],
+      ["metadata", { usage: { inputTokens: 5, outputTokens: 2, totalTokens: 7 } }],
+    )
+    const response = yield* LLMClient.generate(baseRequest).pipe(Effect.provide(fixedBytes(body)))
+
+    expect(response.text).toBe("Hello!")
+    const finishes = response.events.filter((event) => event.type === "finish")
+    // Bedrock splits the finish across `messageStop` (carries reason) and
+    // `metadata` (carries usage). We consolidate them into a single
+    // terminal `finish` event with both.
+    expect(finishes).toHaveLength(1)
+    expect(finishes[0]).toMatchObject({ type: "finish", reason: "stop" })
+    expect(response.usage).toMatchObject({
+      inputTokens: 5,
+      outputTokens: 2,
+      totalTokens: 7,
+    })
+  })
+
+  it.effect("assembles streamed tool call input", function* () {
+    const body = eventStreamBody(
+      ["messageStart", { role: "assistant" }],
+      [
+        "contentBlockStart",
+        {
+          contentBlockIndex: 0,
+          start: { toolUse: { toolUseId: "tool_1", name: "lookup" } },
+        },
+      ],
+      ["contentBlockDelta", { contentBlockIndex: 0, delta: { toolUse: { input: '{"query"' } } }],
+      ["contentBlockDelta", { contentBlockIndex: 0, delta: { toolUse: { input: ':"weather"}' } } }],
+      ["contentBlockStop", { contentBlockIndex: 0 }],
+      ["messageStop", { stopReason: "tool_use" }],
+    )
+    const response = yield* LLMClient.generate(
+      LLM.updateRequest(baseRequest, {
+        tools: [{ name: "lookup", description: "Lookup", inputSchema: { type: "object" } }],
+      }),
+    ).pipe(Effect.provide(fixedBytes(body)))
+
+    expect(response.toolCalls).toEqual([
+      { type: "tool-call", id: "tool_1", name: "lookup", input: { query: "weather" } },
+    ])
+    const events = response.events.filter((event) => event.type === "tool-input-delta")
+    expect(events).toEqual([
+      { type: "tool-input-delta", id: "tool_1", name: "lookup", text: '{"query"' },
+      { type: "tool-input-delta", id: "tool_1", name: "lookup", text: ':"weather"}' },
+    ])
+    expect(response.events.at(-1)).toMatchObject({ type: "finish", reason: "tool-calls" })
+  })
+
+  it.effect("decodes reasoning deltas", function* () {
+    const body = eventStreamBody(
+      ["messageStart", { role: "assistant" }],
+      ["contentBlockDelta", { contentBlockIndex: 0, delta: { reasoningContent: { text: "Let me think." } } }],
+      ["contentBlockStop", { contentBlockIndex: 0 }],
+      ["messageStop", { stopReason: "end_turn" }],
+    )
+    const response = yield* LLMClient.generate(baseRequest).pipe(Effect.provide(fixedBytes(body)))
+
+    expect(response.reasoning).toBe("Let me think.")
+  })
+
+  it.effect("emits provider-error for throttlingException", function* () {
+    const body = eventStreamBody(
+      ["messageStart", { role: "assistant" }],
+      ["throttlingException", { message: "Slow down" }],
+    )
+    const response = yield* LLMClient.generate(baseRequest).pipe(Effect.provide(fixedBytes(body)))
+
+    expect(response.events.find((event) => event.type === "provider-error")).toEqual({
+      type: "provider-error",
+      message: "Slow down",
+      retryable: true,
+    })
+  })
+
+  it.effect("rejects requests with no auth path", function* () {
+    const unsignedModel = AmazonBedrock.configure({
+      baseURL: "https://bedrock-runtime.test",
+    }).model("anthropic.claude-3-5-sonnet-20240620-v1:0")
+    const error = yield* LLMClient.generate(LLM.updateRequest(baseRequest, { model: unsignedModel })).pipe(
+      Effect.provide(fixedBytes(eventStreamBody(["messageStop", { stopReason: "end_turn" }]))),
+      Effect.flip,
+    )
+
+    expect(error.message).toContain("Bedrock Converse requires either route bearer auth or AWS credentials")
+  })
+
+  it.effect("signs requests with SigV4 when AWS credentials are provided (deterministic plumbing check)", function* () {
+    const signed = AmazonBedrock.configure({
+      baseURL: "https://bedrock-runtime.test",
+      credentials: {
+        region: "us-east-1",
+        accessKeyId: "AKIAIOSFODNN7EXAMPLE",
+        secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+      },
+    }).model("anthropic.claude-3-5-sonnet-20240620-v1:0")
+    const prepared = yield* LLMClient.prepare(LLM.updateRequest(baseRequest, { model: signed }))
+
+    expect(prepared.route).toBe("bedrock-converse")
+    expect(prepared.model).toBe(signed)
+  })
+
+  it.effect("emits cachePoint markers after system, user-text, and assistant-text with cache hints", function* () {
+    const cache = new CacheHint({ type: "ephemeral" })
+    const prepared = yield* LLMClient.prepare(
+      LLM.request({
+        id: "req_cache",
+        model,
+        system: [{ type: "text", text: "System prefix.", cache }],
         messages: [
-          { role: "user", content: [{ text: "What's the weather?" }] },
-          { role: "assistant", content: [{ toolUse: { toolUseId: "call_1" } }] },
-          {
-            role: "user",
-            content: [{ toolResult: { toolUseId: "call_1" } }, { cachePoint: { type: "default" } }],
-          },
+          Message.user([{ type: "text", text: "User prefix.", cache }]),
+          Message.assistant([{ type: "text", text: "Assistant prefix.", cache }]),
         ],
-      })
-    }),
-  )
+        generation: { maxTokens: 16, temperature: 0 },
+      }),
+    )
 
-  it.effect("drops cachePoint markers past the 4-per-request cap", () =>
-    Effect.gen(function* () {
-      const cache = new CacheHint({ type: "ephemeral" })
-      const prepared = yield* LLMClient.prepare(
-        LLM.request({
-          model,
-          system: [
-            { type: "text", text: "a", cache },
-            { type: "text", text: "b", cache },
-            { type: "text", text: "c", cache },
-            { type: "text", text: "d", cache },
-            { type: "text", text: "e", cache },
-            { type: "text", text: "f", cache },
+    expect(prepared.body).toMatchObject({
+      // System: text block followed by cachePoint marker.
+      system: [{ text: "System prefix." }, { cachePoint: { type: "default" } }],
+      messages: [
+        {
+          role: "user",
+          content: [{ text: "User prefix." }, { cachePoint: { type: "default" } }],
+        },
+        {
+          role: "assistant",
+          content: [{ text: "Assistant prefix." }, { cachePoint: { type: "default" } }],
+        },
+      ],
+    })
+  })
+
+  it.effect("does not emit cachePoint when no cache hint is set", function* () {
+    const prepared = yield* LLMClient.prepare(baseRequest)
+    expect(prepared.body).toMatchObject({
+      system: [{ text: "You are concise." }],
+      messages: [{ role: "user", content: [{ text: "Say hello." }] }],
+    })
+  })
+
+  it.effect("lowers image media into Bedrock image blocks", function* () {
+    const prepared = yield* LLMClient.prepare(
+      LLM.request({
+        id: "req_image",
+        model,
+        messages: [
+          Message.user([
+            { type: "text", text: "What is in this image?" },
+            { type: "media", mediaType: "image/png", data: "AAAA" },
+            { type: "media", mediaType: "image/jpeg", data: "BBBB" },
+            { type: "media", mediaType: "image/jpg", data: "CCCC" },
+            { type: "media", mediaType: "image/webp", data: "DDDD" },
+          ]),
+        ],
+        cache: "none",
+      }),
+    )
+
+    expect(prepared.body).toMatchObject({
+      messages: [
+        {
+          role: "user",
+          content: [
+            { text: "What is in this image?" },
+            { image: { format: "png", source: { bytes: "AAAA" } } },
+            { image: { format: "jpeg", source: { bytes: "BBBB" } } },
+            // image/jpg is a non-standard alias; we map it to jpeg.
+            { image: { format: "jpeg", source: { bytes: "CCCC" } } },
+            { image: { format: "webp", source: { bytes: "DDDD" } } },
           ],
-          prompt: "hi",
-        }),
-      )
+        },
+      ],
+    })
+  })
 
-      const system = (prepared.body as { system: Array<{ cachePoint?: unknown }> }).system
-      expect(system.filter((part) => "cachePoint" in part)).toHaveLength(4)
-    }),
-  )
+  it.effect("base64-encodes Uint8Array image bytes", function* () {
+    const prepared = yield* LLMClient.prepare(
+      LLM.request({
+        id: "req_image_bytes",
+        model,
+        messages: [Message.user([{ type: "media", mediaType: "image/png", data: new Uint8Array([1, 2, 3, 4, 5]) }])],
+      }),
+    )
+
+    // Buffer.from([1,2,3,4,5]).toString("base64") === "AQIDBAU="
+    expect(prepared.body).toMatchObject({
+      messages: [
+        {
+          role: "user",
+          content: [{ image: { format: "png", source: { bytes: "AQIDBAU=" } } }],
+        },
+      ],
+    })
+  })
+
+  it.effect("lowers document media into Bedrock document blocks with format and name", function* () {
+    const prepared = yield* LLMClient.prepare(
+      LLM.request({
+        id: "req_doc",
+        model,
+        messages: [
+          Message.user([
+            { type: "media", mediaType: "application/pdf", data: "PDFDATA", filename: "report.pdf" },
+            { type: "media", mediaType: "text/csv", data: "CSVDATA" },
+          ]),
+        ],
+      }),
+    )
+
+    expect(prepared.body).toMatchObject({
+      messages: [
+        {
+          role: "user",
+          content: [
+            // Filename round-trips when supplied.
+            { document: { format: "pdf", name: "report.pdf", source: { bytes: "PDFDATA" } } },
+            // Falls back to a stable placeholder when filename is missing.
+            { document: { format: "csv", name: "document.csv", source: { bytes: "CSVDATA" } } },
+          ],
+        },
+      ],
+    })
+  })
+
+  it.effect("rejects unsupported image media types", function* () {
+    const error = yield* LLMClient.prepare(
+      LLM.request({
+        id: "req_bad_image",
+        model,
+        messages: [Message.user([{ type: "media", mediaType: "image/svg+xml", data: "x" }])],
+      }),
+    ).pipe(Effect.flip)
+
+    expect(error.message).toContain("Bedrock Converse does not support image media type image/svg+xml")
+  })
+
+  it.effect("rejects unsupported document media types", function* () {
+    const error = yield* LLMClient.prepare(
+      LLM.request({
+        id: "req_bad_doc",
+        model,
+        messages: [Message.user([{ type: "media", mediaType: "application/x-tar", data: "x", filename: "a.tar" }])],
+      }),
+    ).pipe(Effect.flip)
+
+    expect(error.message).toContain("Bedrock Converse does not support media type application/x-tar")
+  })
+
+  it.effect("maps ttlSeconds >= 3600 to cachePoint ttl: '1h'", function* () {
+    const cache = new CacheHint({ type: "ephemeral", ttlSeconds: 3600 })
+    const prepared = yield* LLMClient.prepare(
+      LLM.request({
+        model,
+        system: [{ type: "text", text: "system", cache }],
+        prompt: "hi",
+      }),
+    )
+
+    expect(prepared.body).toMatchObject({
+      system: [{ text: "system" }, { cachePoint: { type: "default", ttl: "1h" } }],
+    })
+  })
+
+  it.effect("appends cachePoint after marked tool definitions and tool-result blocks", function* () {
+    const cache = new CacheHint({ type: "ephemeral" })
+    const prepared = yield* LLMClient.prepare(
+      LLM.request({
+        model,
+        tools: [{ name: "lookup", description: "lookup", inputSchema: { type: "object", properties: {} }, cache }],
+        messages: [
+          Message.user("What's the weather?"),
+          Message.assistant([ToolCallPart.make({ id: "call_1", name: "lookup", input: {} })]),
+          Message.tool({ id: "call_1", name: "lookup", result: { temp: 72 }, cache }),
+        ],
+        cache: "none",
+      }),
+    )
+
+    expect(prepared.body).toMatchObject({
+      toolConfig: {
+        tools: [{ toolSpec: { name: "lookup" } }, { cachePoint: { type: "default" } }],
+      },
+      messages: [
+        { role: "user", content: [{ text: "What's the weather?" }] },
+        { role: "assistant", content: [{ toolUse: { toolUseId: "call_1" } }] },
+        {
+          role: "user",
+          content: [{ toolResult: { toolUseId: "call_1" } }, { cachePoint: { type: "default" } }],
+        },
+      ],
+    })
+  })
+
+  it.effect("drops cachePoint markers past the 4-per-request cap", function* () {
+    const cache = new CacheHint({ type: "ephemeral" })
+    const prepared = yield* LLMClient.prepare(
+      LLM.request({
+        model,
+        system: [
+          { type: "text", text: "a", cache },
+          { type: "text", text: "b", cache },
+          { type: "text", text: "c", cache },
+          { type: "text", text: "d", cache },
+          { type: "text", text: "e", cache },
+          { type: "text", text: "f", cache },
+        ],
+        prompt: "hi",
+      }),
+    )
+
+    const system = (prepared.body as { system: Array<{ cachePoint?: unknown }> }).system
+    expect(system.filter((part) => "cachePoint" in part)).toHaveLength(4)
+  })
 })
 
 // Live recorded integration tests. Run with `RECORD=true AWS_ACCESS_KEY_ID=...

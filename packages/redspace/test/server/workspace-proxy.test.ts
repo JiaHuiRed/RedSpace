@@ -67,117 +67,109 @@ function echoWebSocket(request: HttpServerRequest.HttpServerRequest) {
 }
 
 describe("HttpApi workspace proxy", () => {
-  it.live("proxies HTTP request and returns streamed response with status and headers", () =>
-    Effect.gen(function* () {
-      const url = yield* listenServer(
-        Effect.fnUntraced(function* (req: HttpServerRequest.HttpServerRequest) {
-          const body = yield* req.text
-          return yield* HttpServerResponse.json(
-            { path: req.url, method: req.method, body },
-            {
-              status: 201,
-              headers: {
-                "content-encoding": "identity",
-                "content-length": "999",
-                "x-remote": "yes",
-              },
+  it.live("proxies HTTP request and returns streamed response with status and headers", function* () {
+    const url = yield* listenServer(
+      Effect.fnUntraced(function* (req: HttpServerRequest.HttpServerRequest) {
+        const body = yield* req.text
+        return yield* HttpServerResponse.json(
+          { path: req.url, method: req.method, body },
+          {
+            status: 201,
+            headers: {
+              "content-encoding": "identity",
+              "content-length": "999",
+              "x-remote": "yes",
             },
-          )
-        }),
-      )
-
-      const request = HttpServerRequest.fromWeb(
-        new Request("http://localhost/session/abc", { method: "POST", body: "request-body" }),
-      )
-      const httpClient = yield* HttpClient.HttpClient
-      const response = yield* HttpApiProxy.http(
-        httpClient,
-        `${url}/session/abc?keep=yes`,
-        { "x-extra": "injected" },
-        request,
-      )
-
-      expect(response.status).toBe(201)
-      const client = HttpServerResponse.toClientResponse(response)
-      expect(yield* client.json).toEqual({
-        path: "/session/abc?keep=yes",
-        method: "POST",
-        body: "request-body",
-      })
-      expect(response.headers["x-remote"]).toBe("yes")
-      expect(response.headers["content-encoding"]).toBeUndefined()
-      expect(response.headers["content-length"]).toBeUndefined()
-    }),
-  )
-
-  it.live("returns 500 when remote is unreachable", () =>
-    Effect.gen(function* () {
-      const request = HttpServerRequest.fromWeb(new Request("http://localhost/anything"))
-      const httpClient = yield* HttpClient.HttpClient
-      const response = yield* HttpApiProxy.http(httpClient, "http://127.0.0.1:1/unreachable", undefined, request)
-
-      expect(response.status).toBe(500)
-    }),
-  )
-
-  it.live("strips redcode-internal headers and merges extra headers", () =>
-    Effect.gen(function* () {
-      let forwarded: Record<string, string> = {}
-      const url = yield* listenServer((req) =>
-        Effect.sync(() => {
-          forwarded = req.headers
-          return HttpServerResponse.empty()
-        }),
-      )
-
-      const request = HttpServerRequest.fromWeb(
-        new Request("http://localhost/test", {
-          headers: {
-            "x-redcode-directory": "/secret/path",
-            "x-redcode-workspace": "ws_123",
-            "x-custom": "preserved",
           },
-        }),
-      )
-      const httpClient = yield* HttpClient.HttpClient
-      yield* HttpApiProxy.http(httpClient, `${url}/test`, { "x-injected": "extra" }, request)
+        )
+      }),
+    )
 
-      expect(forwarded["x-redcode-directory"]).toBeUndefined()
-      expect(forwarded["x-redcode-workspace"]).toBeUndefined()
-      expect(forwarded["x-custom"]).toBe("preserved")
-      expect(forwarded["x-injected"]).toBe("extra")
-    }),
-  )
+    const request = HttpServerRequest.fromWeb(
+      new Request("http://localhost/session/abc", { method: "POST", body: "request-body" }),
+    )
+    const httpClient = yield* HttpClient.HttpClient
+    const response = yield* HttpApiProxy.http(
+      httpClient,
+      `${url}/session/abc?keep=yes`,
+      { "x-extra": "injected" },
+      request,
+    )
 
-  it.live("proxies websocket messages and protocols", () =>
-    Effect.gen(function* () {
-      const upstreamUrl = yield* listenTestServer(echoWebSocket)
+    expect(response.status).toBe(201)
+    const client = HttpServerResponse.toClientResponse(response)
+    expect(yield* client.json).toEqual({
+      path: "/session/abc?keep=yes",
+      method: "POST",
+      body: "request-body",
+    })
+    expect(response.headers["x-remote"]).toBe("yes")
+    expect(response.headers["content-encoding"]).toBeUndefined()
+    expect(response.headers["content-length"]).toBeUndefined()
+  })
 
-      // Client -> proxy listener -> HttpApiProxy.websocket -> upstream listener.
-      // The client never connects to upstream directly.
-      const proxyUrl = yield* listenServer((request) => HttpApiProxy.websocket(request, `${upstreamUrl}/echo`))
+  it.live("returns 500 when remote is unreachable", function* () {
+    const request = HttpServerRequest.fromWeb(new Request("http://localhost/anything"))
+    const httpClient = yield* HttpClient.HttpClient
+    const response = yield* HttpApiProxy.http(httpClient, "http://127.0.0.1:1/unreachable", undefined, request)
 
-      const socket = yield* Socket.makeWebSocket(`${proxyUrl.replace(/^http/, "ws")}/proxy`, {
-        protocols: "chat",
-      })
-      const messages = yield* Queue.unbounded<string>()
-      // 261022 Red: effect 4.0.5 移除 socket.runRaw，消费统一走 reader.pull 循环
-      yield* Effect.gen(function* () {
-        const { pull } = yield* socket.reader
-        while (true) {
-          const batch = yield* pull
-          for (const message of batch) {
-            yield* Queue.offer(messages, String(message))
-          }
+    expect(response.status).toBe(500)
+  })
+
+  it.live("strips redcode-internal headers and merges extra headers", function* () {
+    let forwarded: Record<string, string> = {}
+    const url = yield* listenServer((req) =>
+      Effect.sync(() => {
+        forwarded = req.headers
+        return HttpServerResponse.empty()
+      }),
+    )
+
+    const request = HttpServerRequest.fromWeb(
+      new Request("http://localhost/test", {
+        headers: {
+          "x-redcode-directory": "/secret/path",
+          "x-redcode-workspace": "ws_123",
+          "x-custom": "preserved",
+        },
+      }),
+    )
+    const httpClient = yield* HttpClient.HttpClient
+    yield* HttpApiProxy.http(httpClient, `${url}/test`, { "x-injected": "extra" }, request)
+
+    expect(forwarded["x-redcode-directory"]).toBeUndefined()
+    expect(forwarded["x-redcode-workspace"]).toBeUndefined()
+    expect(forwarded["x-custom"]).toBe("preserved")
+    expect(forwarded["x-injected"]).toBe("extra")
+  })
+
+  it.live("proxies websocket messages and protocols", function* () {
+    const upstreamUrl = yield* listenTestServer(echoWebSocket)
+
+    // Client -> proxy listener -> HttpApiProxy.websocket -> upstream listener.
+    // The client never connects to upstream directly.
+    const proxyUrl = yield* listenServer((request) => HttpApiProxy.websocket(request, `${upstreamUrl}/echo`))
+
+    const socket = yield* Socket.makeWebSocket(`${proxyUrl.replace(/^http/, "ws")}/proxy`, {
+      protocols: "chat",
+    })
+    const messages = yield* Queue.unbounded<string>()
+    // 261022 Red: effect 4.0.5 移除 socket.runRaw，消费统一走 reader.pull 循环
+    yield* Effect.gen(function* () {
+      const { pull } = yield* socket.reader
+      while (true) {
+        const batch = yield* pull
+        for (const message of batch) {
+          yield* Queue.offer(messages, String(message))
         }
-      })
-        .pipe(Effect.catch(() => Effect.void))
-        .pipe(Effect.forkScoped)
-      const writer = yield* socket.writer
+      }
+    })
+      .pipe(Effect.catch(() => Effect.void))
+      .pipe(Effect.forkScoped)
+    const writer = yield* socket.writer
 
-      expect(yield* Queue.take(messages)).toBe("protocol:chat")
-      yield* writer.write("hello")
-      expect(yield* Queue.take(messages)).toBe("echo:hello")
-    }),
-  )
+    expect(yield* Queue.take(messages)).toBe("protocol:chat")
+    yield* writer.write("hello")
+    expect(yield* Queue.take(messages)).toBe("echo:hello")
+  })
 })

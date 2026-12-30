@@ -16,15 +16,13 @@ import fs from "fs/promises"
 const node = CrossSpawnSpawner.defaultLayer
 
 const it = testEffect(Layer.mergeAll(Skill.defaultLayer, node))
-it.live("a stalled optional root does not discard a successful sibling", () =>
-  Effect.gen(function* () {
-    const found = yield* Effect.all([
-      boundedScan(Effect.never, "stalled", 1),
-      boundedScan(Effect.succeed(["/ok/SKILL.md"]), "ok"),
-    ], { concurrency: 2 })
-    expect(found).toEqual([[], ["/ok/SKILL.md"]])
-  }),
-)
+it.live("a stalled optional root does not discard a successful sibling", function* () {
+  const found = yield* Effect.all([
+    boundedScan(Effect.never, "stalled", 1),
+    boundedScan(Effect.succeed(["/ok/SKILL.md"]), "ok"),
+  ], { concurrency: 2 })
+  expect(found).toEqual([[], ["/ok/SKILL.md"]])
+})
 
 const itWithoutClaudeCodeSkills = testEffect(
   Layer.mergeAll(
@@ -249,29 +247,27 @@ description: A skill in the .claude/skills directory.
     ),
   )
 
-  it.live("discovers global skills from ~/.claude/skills/ directory", () =>
-    Effect.gen(function* () {
-      const tmp = yield* Effect.acquireRelease(
-        Effect.promise(() => tmpdir({ git: true })),
-        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
-      )
+  it.live("discovers global skills from ~/.claude/skills/ directory", function* () {
+    const tmp = yield* Effect.acquireRelease(
+      Effect.promise(() => tmpdir({ git: true })),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    )
 
-      yield* withHome(
-        tmp.path,
-        Effect.gen(function* () {
-          yield* Effect.promise(() => createGlobalSkill(tmp.path))
-          yield* Effect.gen(function* () {
-            const skill = yield* Skill.Service
-            const list = (yield* skill.all()).filter((s) => s.location !== "<built-in>")
-            expect(list.length).toBe(1)
-            expect(list[0].name).toBe("global-test-skill")
-            expect(list[0].description).toBe("A global skill from ~/.claude/skills for testing.")
-            expect(list[0].location).toContain(path.join(".claude", "skills", "global-test-skill", "SKILL.md"))
-          }).pipe(provideInstance(tmp.path))
-        }),
-      )
-    }),
-  )
+    yield* withHome(
+      tmp.path,
+      Effect.gen(function* () {
+        yield* Effect.promise(() => createGlobalSkill(tmp.path))
+        yield* Effect.gen(function* () {
+          const skill = yield* Skill.Service
+          const list = (yield* skill.all()).filter((s) => s.location !== "<built-in>")
+          expect(list.length).toBe(1)
+          expect(list[0].name).toBe("global-test-skill")
+          expect(list[0].description).toBe("A global skill from ~/.claude/skills for testing.")
+          expect(list[0].location).toContain(path.join(".claude", "skills", "global-test-skill", "SKILL.md"))
+        }).pipe(provideInstance(tmp.path))
+      }),
+    )
+  })
 
   it.live("returns empty array when no skills exist", () =>
     provideTmpdirInstance(
@@ -312,22 +308,21 @@ description: A skill in the .agents/skills directory.
     ),
   )
 
-  it.live("discovers global skills from ~/.agents/skills/ directory", () =>
-    Effect.gen(function* () {
-      const tmp = yield* Effect.acquireRelease(
-        Effect.promise(() => tmpdir({ git: true })),
-        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
-      )
+  it.live("discovers global skills from ~/.agents/skills/ directory", function* () {
+    const tmp = yield* Effect.acquireRelease(
+      Effect.promise(() => tmpdir({ git: true })),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    )
 
-      yield* withHome(
-        tmp.path,
-        Effect.gen(function* () {
-          const skillDir = path.join(tmp.path, ".agents", "skills", "global-agent-skill")
-          yield* Effect.promise(() => fs.mkdir(skillDir, { recursive: true }))
-          yield* Effect.promise(() =>
-            Bun.write(
-              path.join(skillDir, "SKILL.md"),
-              `---
+    yield* withHome(
+      tmp.path,
+      Effect.gen(function* () {
+        const skillDir = path.join(tmp.path, ".agents", "skills", "global-agent-skill")
+        yield* Effect.promise(() => fs.mkdir(skillDir, { recursive: true }))
+        yield* Effect.promise(() =>
+          Bun.write(
+            path.join(skillDir, "SKILL.md"),
+            `---
 name: global-agent-skill
 description: A global skill from ~/.agents/skills for testing.
 ---
@@ -336,21 +331,20 @@ description: A global skill from ~/.agents/skills for testing.
 
 This skill is loaded from the global home directory.
 `,
-            ),
-          )
+          ),
+        )
 
-          yield* Effect.gen(function* () {
-            const skill = yield* Skill.Service
-            const list = (yield* skill.all()).filter((s) => s.location !== "<built-in>")
-            expect(list.length).toBe(1)
-            expect(list[0].name).toBe("global-agent-skill")
-            expect(list[0].description).toBe("A global skill from ~/.agents/skills for testing.")
-            expect(list[0].location).toContain(path.join(".agents", "skills", "global-agent-skill", "SKILL.md"))
-          }).pipe(provideInstance(tmp.path))
-        }),
-      )
-    }),
-  )
+        yield* Effect.gen(function* () {
+          const skill = yield* Skill.Service
+          const list = (yield* skill.all()).filter((s) => s.location !== "<built-in>")
+          expect(list.length).toBe(1)
+          expect(list[0].name).toBe("global-agent-skill")
+          expect(list[0].description).toBe("A global skill from ~/.agents/skills for testing.")
+          expect(list[0].location).toContain(path.join(".agents", "skills", "global-agent-skill", "SKILL.md"))
+        }).pipe(provideInstance(tmp.path))
+      }),
+    )
+  })
 
   it.live("discovers skills from both .claude/skills/ and .agents/skills/", () =>
     provideTmpdirInstance(

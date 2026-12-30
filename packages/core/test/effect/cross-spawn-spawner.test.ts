@@ -60,202 +60,157 @@ async function gone(pid: number, timeout = 5_000) {
 
 describe("cross-spawn spawner", () => {
   describe("basic spawning", () => {
-    fx.effect(
-      "captures stdout",
-      Effect.gen(function* () {
-        const out = yield* ChildProcessSpawner.ChildProcessSpawner.use((svc) =>
-          svc.string(ChildProcess.make(process.execPath, ["-e", 'process.stdout.write("ok")'])),
-        )
-        expect(out).toBe("ok")
-      }),
-    )
+    fx.effect("captures stdout", function* () {
+      const out = yield* ChildProcessSpawner.ChildProcessSpawner.use((svc) =>
+        svc.string(ChildProcess.make(process.execPath, ["-e", 'process.stdout.write("ok")'])),
+      )
+      expect(out).toBe("ok")
+    })
 
-    fx.effect(
-      "captures multiple lines",
-      Effect.gen(function* () {
-        const handle = yield* js('console.log("line1"); console.log("line2"); console.log("line3")')
-        const out = yield* decodeByteStream(handle.stdout)
-        expect(out).toBe("line1\nline2\nline3")
-      }),
-    )
+    fx.effect("captures multiple lines", function* () {
+      const handle = yield* js('console.log("line1"); console.log("line2"); console.log("line3")')
+      const out = yield* decodeByteStream(handle.stdout)
+      expect(out).toBe("line1\nline2\nline3")
+    })
 
-    fx.effect(
-      "returns exit code",
-      Effect.gen(function* () {
-        const handle = yield* js("process.exit(0)")
-        const code = yield* handle.exitCode
-        expect(code).toBe(ChildProcessSpawner.ExitCode(0))
-      }),
-    )
+    fx.effect("returns exit code", function* () {
+      const handle = yield* js("process.exit(0)")
+      const code = yield* handle.exitCode
+      expect(code).toBe(ChildProcessSpawner.ExitCode(0))
+    })
 
-    fx.effect(
-      "returns non-zero exit code",
-      Effect.gen(function* () {
-        const handle = yield* js("process.exit(42)")
-        const code = yield* handle.exitCode
-        expect(code).toBe(ChildProcessSpawner.ExitCode(42))
-        expect(yield* handle.exitStatus).toEqual({ _tag: "Exited", code })
-      }),
-    )
+    fx.effect("returns non-zero exit code", function* () {
+      const handle = yield* js("process.exit(42)")
+      const code = yield* handle.exitCode
+      expect(code).toBe(ChildProcessSpawner.ExitCode(42))
+      expect(yield* handle.exitStatus).toEqual({ _tag: "Exited", code })
+    })
   })
 
   describe("cwd option", () => {
-    fx.effect(
-      "uses cwd when spawning commands",
-      Effect.gen(function* () {
-        const tmp = yield* Effect.acquireRelease(
-          Effect.promise(() => tmpdir()),
-          (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
-        )
-        const out = yield* ChildProcessSpawner.ChildProcessSpawner.use((svc) =>
-          svc.string(
-            ChildProcess.make(process.execPath, ["-e", "process.stdout.write(process.cwd())"], { cwd: tmp.path }),
-          ),
-        )
-        expect(yield* Effect.promise(() => fs.realpath(out))).toBe(yield* Effect.promise(() => fs.realpath(tmp.path)))
-      }),
-    )
+    fx.effect("uses cwd when spawning commands", function* () {
+      const tmp = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir()),
+        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+      )
+      const out = yield* ChildProcessSpawner.ChildProcessSpawner.use((svc) =>
+        svc.string(
+          ChildProcess.make(process.execPath, ["-e", "process.stdout.write(process.cwd())"], { cwd: tmp.path }),
+        ),
+      )
+      expect(yield* Effect.promise(() => fs.realpath(out))).toBe(yield* Effect.promise(() => fs.realpath(tmp.path)))
+    })
 
-    fx.effect(
-      "fails for invalid cwd",
-      Effect.gen(function* () {
-        const exit = yield* Effect.exit(
-          ChildProcessSpawner.ChildProcessSpawner.use((svc) =>
-            svc.spawn(ChildProcess.make("echo", ["test"], { cwd: "/nonexistent/directory/path" })),
-          ),
-        )
-        expect(Exit.isFailure(exit)).toBe(true)
-      }),
-    )
+    fx.effect("fails for invalid cwd", function* () {
+      const exit = yield* Effect.exit(
+        ChildProcessSpawner.ChildProcessSpawner.use((svc) =>
+          svc.spawn(ChildProcess.make("echo", ["test"], { cwd: "/nonexistent/directory/path" })),
+        ),
+      )
+      expect(Exit.isFailure(exit)).toBe(true)
+    })
   })
 
   describe("env option", () => {
-    fx.effect(
-      "passes environment variables with extendEnv",
-      Effect.gen(function* () {
-        const handle = yield* js('process.stdout.write(process.env.TEST_VAR ?? "")', {
-          env: { TEST_VAR: Redacted.make("test_value") },
-          extendEnv: true,
-        })
-        const out = yield* decodeByteStream(handle.stdout)
-        expect(out).toBe("test_value")
-      }),
-    )
+    fx.effect("passes environment variables with extendEnv", function* () {
+      const handle = yield* js('process.stdout.write(process.env.TEST_VAR ?? "")', {
+        env: { TEST_VAR: Redacted.make("test_value") },
+        extendEnv: true,
+      })
+      const out = yield* decodeByteStream(handle.stdout)
+      expect(out).toBe("test_value")
+    })
 
-    fx.effect(
-      "passes multiple environment variables",
-      Effect.gen(function* () {
-        const handle = yield* js(
-          "process.stdout.write(`${process.env.VAR1}-${process.env.VAR2}-${process.env.VAR3}`)",
-          {
-            env: { VAR1: "one", VAR2: "two", VAR3: "three" },
-            extendEnv: true,
-          },
-        )
-        const out = yield* decodeByteStream(handle.stdout)
-        expect(out).toBe("one-two-three")
-      }),
-    )
+    fx.effect("passes multiple environment variables", function* () {
+      const handle = yield* js(
+        "process.stdout.write(`${process.env.VAR1}-${process.env.VAR2}-${process.env.VAR3}`)",
+        {
+          env: { VAR1: "one", VAR2: "two", VAR3: "three" },
+          extendEnv: true,
+        },
+      )
+      const out = yield* decodeByteStream(handle.stdout)
+      expect(out).toBe("one-two-three")
+    })
   })
 
   describe("stderr", () => {
-    fx.effect(
-      "captures stderr output",
-      Effect.gen(function* () {
-        const handle = yield* js('process.stderr.write("error message")')
-        const err = yield* decodeByteStream(handle.stderr)
-        expect(err).toBe("error message")
-      }),
-    )
+    fx.effect("captures stderr output", function* () {
+      const handle = yield* js('process.stderr.write("error message")')
+      const err = yield* decodeByteStream(handle.stderr)
+      expect(err).toBe("error message")
+    })
 
-    fx.effect(
-      "captures both stdout and stderr",
-      Effect.gen(function* () {
-        const handle = yield* js(
-          [
-            "let pending = 2",
-            "const done = () => {",
-            "  pending -= 1",
-            "  if (pending === 0) setTimeout(() => process.exit(0), 0)",
-            "}",
-            'process.stdout.write("stdout\\n", done)',
-            'process.stderr.write("stderr\\n", done)',
-          ].join("\n"),
-        )
-        const [stdout, stderr] = yield* Effect.all([decodeByteStream(handle.stdout), decodeByteStream(handle.stderr)], {
-          concurrency: 2,
-        })
-        expect(stdout).toBe("stdout")
-        expect(stderr).toBe("stderr")
-      }),
-    )
+    fx.effect("captures both stdout and stderr", function* () {
+      const handle = yield* js(
+        [
+          "let pending = 2",
+          "const done = () => {",
+          "  pending -= 1",
+          "  if (pending === 0) setTimeout(() => process.exit(0), 0)",
+          "}",
+          'process.stdout.write("stdout\\n", done)',
+          'process.stderr.write("stderr\\n", done)',
+        ].join("\n"),
+      )
+      const [stdout, stderr] = yield* Effect.all([decodeByteStream(handle.stdout), decodeByteStream(handle.stderr)], {
+        concurrency: 2,
+      })
+      expect(stdout).toBe("stdout")
+      expect(stderr).toBe("stderr")
+    })
   })
 
   describe("combined output (all)", () => {
-    fx.effect(
-      "captures stdout via .all when no stderr",
-      Effect.gen(function* () {
-        const handle = yield* ChildProcess.make("echo", ["hello from stdout"])
-        const all = yield* decodeByteStream(handle.all)
-        expect(all).toBe("hello from stdout")
-      }),
-    )
+    fx.effect("captures stdout via .all when no stderr", function* () {
+      const handle = yield* ChildProcess.make("echo", ["hello from stdout"])
+      const all = yield* decodeByteStream(handle.all)
+      expect(all).toBe("hello from stdout")
+    })
 
-    fx.effect(
-      "captures stderr via .all when no stdout",
-      Effect.gen(function* () {
-        const handle = yield* js('process.stderr.write("hello from stderr")')
-        const all = yield* decodeByteStream(handle.all)
-        expect(all).toBe("hello from stderr")
-      }),
-    )
+    fx.effect("captures stderr via .all when no stdout", function* () {
+      const handle = yield* js('process.stderr.write("hello from stderr")')
+      const all = yield* decodeByteStream(handle.all)
+      expect(all).toBe("hello from stderr")
+    })
   })
 
   describe("stdin", () => {
-    fx.effect(
-      "allows providing standard input to a command",
-      Effect.gen(function* () {
-        const input = "a b c"
-        const stdin = Stream.make(Buffer.from(input, "utf-8"))
-        const handle = yield* js(
-          'process.stdin.setEncoding("utf8"); let out = ""; process.stdin.on("data", (chunk) => out += chunk); process.stdin.on("end", () => process.stdout.write(out))',
-          { stdin },
-        )
-        const out = yield* decodeByteStream(handle.stdout)
-        yield* handle.exitCode
-        expect(out).toBe("a b c")
-      }),
-    )
+    fx.effect("allows providing standard input to a command", function* () {
+      const input = "a b c"
+      const stdin = Stream.make(Buffer.from(input, "utf-8"))
+      const handle = yield* js(
+        'process.stdin.setEncoding("utf8"); let out = ""; process.stdin.on("data", (chunk) => out += chunk); process.stdin.on("end", () => process.stdout.write(out))',
+        { stdin },
+      )
+      const out = yield* decodeByteStream(handle.stdout)
+      yield* handle.exitCode
+      expect(out).toBe("a b c")
+    })
   })
 
   describe("process control", () => {
-    fx.effect(
-      "kills a running process",
-      Effect.gen(function* () {
-        const exit = yield* Effect.exit(
-          Effect.gen(function* () {
-            const handle = yield* js("setTimeout(() => {}, 10_000)")
-            yield* handle.kill()
-            return yield* handle.exitCode
-          }),
-        )
-        expect(Exit.isFailure(exit) ? true : exit.value !== ChildProcessSpawner.ExitCode(0)).toBe(true)
-      }),
-    )
+    fx.effect("kills a running process", function* () {
+      const exit = yield* Effect.exit(
+        Effect.gen(function* () {
+          const handle = yield* js("setTimeout(() => {}, 10_000)")
+          yield* handle.kill()
+          return yield* handle.exitCode
+        }),
+      )
+      expect(Exit.isFailure(exit) ? true : exit.value !== ChildProcessSpawner.ExitCode(0)).toBe(true)
+    })
 
-    fx.effect(
-      "kills a child when scope exits",
-      Effect.gen(function* () {
-        const pid = yield* Effect.scoped(
-          Effect.gen(function* () {
-            const handle = yield* js("setInterval(() => {}, 10_000)")
-            return Number(handle.pid)
-          }),
-        )
-        const done = yield* Effect.promise(() => gone(pid))
-        expect(done).toBe(true)
-      }),
-    )
+    fx.effect("kills a child when scope exits", function* () {
+      const pid = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const handle = yield* js("setInterval(() => {}, 10_000)")
+          return Number(handle.pid)
+        }),
+      )
+      const done = yield* Effect.promise(() => gone(pid))
+      expect(done).toBe(true)
+    })
 
     const posixTest = process.platform === "win32" ? fx.effect.skip : fx.effect
     posixTest(
@@ -275,104 +230,86 @@ describe("cross-spawn spawner", () => {
       }),
     )
 
-    fx.effect(
-      "isRunning reflects process state",
-      Effect.gen(function* () {
-        const handle = yield* js('process.stdout.write("done")')
-        yield* handle.exitCode
-        const running = yield* handle.isRunning
-        expect(running).toBe(false)
-      }),
-    )
+    fx.effect("isRunning reflects process state", function* () {
+      const handle = yield* js('process.stdout.write("done")')
+      yield* handle.exitCode
+      const running = yield* handle.isRunning
+      expect(running).toBe(false)
+    })
   })
 
   describe("error handling", () => {
-    fx.effect(
-      "fails for invalid command",
-      Effect.gen(function* () {
-        const exit = yield* Effect.exit(
-          Effect.gen(function* () {
-            const handle = yield* ChildProcess.make("nonexistent-command-12345")
-            return yield* handle.exitCode
-          }),
-        )
-        expect(Exit.isFailure(exit) ? true : exit.value !== ChildProcessSpawner.ExitCode(0)).toBe(true)
-      }),
-    )
+    fx.effect("fails for invalid command", function* () {
+      const exit = yield* Effect.exit(
+        Effect.gen(function* () {
+          const handle = yield* ChildProcess.make("nonexistent-command-12345")
+          return yield* handle.exitCode
+        }),
+      )
+      expect(Exit.isFailure(exit) ? true : exit.value !== ChildProcessSpawner.ExitCode(0)).toBe(true)
+    })
   })
 
   describe("pipeline", () => {
-    fx.effect(
-      "pipes stdout of one command to stdin of another",
-      Effect.gen(function* () {
-        const handle = yield* js('process.stdout.write("hello world")').pipe(
-          ChildProcess.pipeTo(
-            js(
-              'process.stdin.setEncoding("utf8"); let out = ""; process.stdin.on("data", (chunk) => out += chunk); process.stdin.on("end", () => process.stdout.write(out.toUpperCase()))',
-            ),
+    fx.effect("pipes stdout of one command to stdin of another", function* () {
+      const handle = yield* js('process.stdout.write("hello world")').pipe(
+        ChildProcess.pipeTo(
+          js(
+            'process.stdin.setEncoding("utf8"); let out = ""; process.stdin.on("data", (chunk) => out += chunk); process.stdin.on("end", () => process.stdout.write(out.toUpperCase()))',
           ),
-        )
-        const out = yield* decodeByteStream(handle.stdout)
-        yield* handle.exitCode
-        expect(out).toBe("HELLO WORLD")
-      }),
-    )
+        ),
+      )
+      const out = yield* decodeByteStream(handle.stdout)
+      yield* handle.exitCode
+      expect(out).toBe("HELLO WORLD")
+    })
 
-    fx.effect(
-      "three-stage pipeline",
-      Effect.gen(function* () {
-        const handle = yield* js('process.stdout.write("hello world")').pipe(
-          ChildProcess.pipeTo(
-            js(
-              'process.stdin.setEncoding("utf8"); let out = ""; process.stdin.on("data", (chunk) => out += chunk); process.stdin.on("end", () => process.stdout.write(out.toUpperCase()))',
-            ),
+    fx.effect("three-stage pipeline", function* () {
+      const handle = yield* js('process.stdout.write("hello world")').pipe(
+        ChildProcess.pipeTo(
+          js(
+            'process.stdin.setEncoding("utf8"); let out = ""; process.stdin.on("data", (chunk) => out += chunk); process.stdin.on("end", () => process.stdout.write(out.toUpperCase()))',
           ),
-          ChildProcess.pipeTo(
-            js(
-              'process.stdin.setEncoding("utf8"); let out = ""; process.stdin.on("data", (chunk) => out += chunk); process.stdin.on("end", () => process.stdout.write(out.replaceAll(" ", "-")))',
-            ),
+        ),
+        ChildProcess.pipeTo(
+          js(
+            'process.stdin.setEncoding("utf8"); let out = ""; process.stdin.on("data", (chunk) => out += chunk); process.stdin.on("end", () => process.stdout.write(out.replaceAll(" ", "-")))',
           ),
-        )
-        const out = yield* decodeByteStream(handle.stdout)
-        yield* handle.exitCode
-        expect(out).toBe("HELLO-WORLD")
-      }),
-    )
+        ),
+      )
+      const out = yield* decodeByteStream(handle.stdout)
+      yield* handle.exitCode
+      expect(out).toBe("HELLO-WORLD")
+    })
 
-    fx.effect(
-      "pipes stderr with { from: 'stderr' }",
-      Effect.gen(function* () {
-        const handle = yield* js('process.stderr.write("error")').pipe(
-          ChildProcess.pipeTo(
-            js(
-              'process.stdin.setEncoding("utf8"); let out = ""; process.stdin.on("data", (chunk) => out += chunk); process.stdin.on("end", () => process.stdout.write(out))',
-            ),
-            { from: "stderr" },
+    fx.effect("pipes stderr with { from: 'stderr' }", function* () {
+      const handle = yield* js('process.stderr.write("error")').pipe(
+        ChildProcess.pipeTo(
+          js(
+            'process.stdin.setEncoding("utf8"); let out = ""; process.stdin.on("data", (chunk) => out += chunk); process.stdin.on("end", () => process.stdout.write(out))',
           ),
-        )
-        const out = yield* decodeByteStream(handle.stdout)
-        yield* handle.exitCode
-        expect(out).toBe("error")
-      }),
-    )
+          { from: "stderr" },
+        ),
+      )
+      const out = yield* decodeByteStream(handle.stdout)
+      yield* handle.exitCode
+      expect(out).toBe("error")
+    })
 
-    fx.effect(
-      "pipes combined output with { from: 'all' }",
-      Effect.gen(function* () {
-        const handle = yield* js('process.stdout.write("stdout\\n"); process.stderr.write("stderr\\n")').pipe(
-          ChildProcess.pipeTo(
-            js(
-              'process.stdin.setEncoding("utf8"); let out = ""; process.stdin.on("data", (chunk) => out += chunk); process.stdin.on("end", () => process.stdout.write(out))',
-            ),
-            { from: "all" },
+    fx.effect("pipes combined output with { from: 'all' }", function* () {
+      const handle = yield* js('process.stdout.write("stdout\\n"); process.stderr.write("stderr\\n")').pipe(
+        ChildProcess.pipeTo(
+          js(
+            'process.stdin.setEncoding("utf8"); let out = ""; process.stdin.on("data", (chunk) => out += chunk); process.stdin.on("end", () => process.stdout.write(out))',
           ),
-        )
-        const out = yield* decodeByteStream(handle.stdout)
-        yield* handle.exitCode
-        expect(out).toContain("stdout")
-        expect(out).toContain("stderr")
-      }),
-    )
+          { from: "all" },
+        ),
+      )
+      const out = yield* decodeByteStream(handle.stdout)
+      yield* handle.exitCode
+      expect(out).toContain("stdout")
+      expect(out).toContain("stderr")
+    })
   })
 
   describe("Windows-specific", () => {

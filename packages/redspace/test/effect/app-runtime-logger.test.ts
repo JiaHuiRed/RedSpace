@@ -21,54 +21,45 @@ function check(loggers: ReadonlySet<Logger.Logger<unknown, any>>) {
   }
 }
 
-it.live("makeRuntime installs EffectLogger through Observability.layer", () =>
-  Effect.gen(function* () {
-    class Dummy extends Context.Service<Dummy, { readonly current: () => Effect.Effect<ReturnType<typeof check>> }>()(
-      "@test/Dummy",
-    ) {}
+it.live("makeRuntime installs EffectLogger through Observability.layer", function* () {
+  class Dummy extends Context.Service<Dummy, { readonly current: () => Effect.Effect<ReturnType<typeof check>> }>()(
+    "@test/Dummy",
+  ) {}
 
-    const layer = Layer.effect(
-      Dummy,
-      Effect.gen(function* () {
-        return Dummy.of({
-          current: () => Effect.map(Effect.service(Logger.CurrentLoggers), check),
-        })
-      }),
-    )
-
-    const current = yield* Dummy.use((svc) => svc.current()).pipe(
-      Effect.provide(Layer.provideMerge(layer, Observability.layer)),
-    )
-
-    expect(current.effectLogger).toBe(true)
-    expect(current.defaultLogger).toBe(false)
-  }),
-)
-
-it.live("AppLayer also installs EffectLogger through Observability.layer", () =>
-  Effect.gen(function* () {
-    const current = yield* Effect.map(Effect.service(Logger.CurrentLoggers), check).pipe(Effect.provide(AppLayer))
-
-    expect(current.effectLogger).toBe(true)
-    expect(current.defaultLogger).toBe(false)
-  }),
-)
-
-it.instance(
-  "attach preserves InstanceRef from the current fiber context",
-  () =>
+  const layer = Layer.effect(
+    Dummy,
     Effect.gen(function* () {
-      const test = yield* TestInstance
-      const current = yield* attach(
-        Effect.gen(function* () {
-          return (yield* InstanceRef)?.directory
-        }),
-      )
-
-      expect(current).toBe(test.directory)
+      return Dummy.of({
+        current: () => Effect.map(Effect.service(Logger.CurrentLoggers), check),
+      })
     }),
-  { git: true },
-)
+  )
+
+  const current = yield* Dummy.use((svc) => svc.current()).pipe(
+    Effect.provide(Layer.provideMerge(layer, Observability.layer)),
+  )
+
+  expect(current.effectLogger).toBe(true)
+  expect(current.defaultLogger).toBe(false)
+})
+
+it.live("AppLayer also installs EffectLogger through Observability.layer", function* () {
+  const current = yield* Effect.map(Effect.service(Logger.CurrentLoggers), check).pipe(Effect.provide(AppLayer))
+
+  expect(current.effectLogger).toBe(true)
+  expect(current.defaultLogger).toBe(false)
+})
+
+it.instance("attach preserves InstanceRef from the current fiber context", function* () {
+  const test = yield* TestInstance
+  const current = yield* attach(
+    Effect.gen(function* () {
+      return (yield* InstanceRef)?.directory
+    }),
+  )
+
+  expect(current).toBe(test.directory)
+}, { git: true })
 
 it.instance(
   "EffectBridge preserves logger and instance context across async boundaries",

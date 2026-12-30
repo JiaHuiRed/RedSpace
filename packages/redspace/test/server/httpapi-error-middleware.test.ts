@@ -19,78 +19,70 @@ function expectUnknownErrorBody(body: unknown) {
 }
 
 describe("HttpApi error middleware", () => {
-  it.live("returns a safe body for unknown 500 defects", () =>
-    Effect.gen(function* () {
-      yield* HttpRouter.add("GET", "/boom", Effect.die(new Error("secret stack marker"))).pipe(
-        Layer.provide(errorLayer),
-        HttpRouter.serve,
-        Layer.build,
-      )
+  it.live("returns a safe body for unknown 500 defects", function* () {
+    yield* HttpRouter.add("GET", "/boom", Effect.die(new Error("secret stack marker"))).pipe(
+      Layer.provide(errorLayer),
+      HttpRouter.serve,
+      Layer.build,
+    )
 
-      const response = yield* HttpClientRequest.get("/boom").pipe(HttpClient.execute)
-      const body = yield* response.json
+    const response = yield* HttpClientRequest.get("/boom").pipe(HttpClient.execute)
+    const body = yield* response.json
 
-      expect(response.status).toBe(500)
-      expectUnknownErrorBody(body)
-      expect(JSON.stringify(body)).not.toContain("secret stack marker")
-    }),
-  )
+    expect(response.status).toBe(500)
+    expectUnknownErrorBody(body)
+    expect(JSON.stringify(body)).not.toContain("secret stack marker")
+  })
 
-  it.live("returns a safe body for named defects", () =>
-    Effect.gen(function* () {
-      yield* HttpRouter.add(
-        "GET",
-        "/named",
-        Effect.die(new NamedError.Unknown({ message: "secret named marker" })),
-      ).pipe(Layer.provide(errorLayer), HttpRouter.serve, Layer.build)
+  it.live("returns a safe body for named defects", function* () {
+    yield* HttpRouter.add(
+      "GET",
+      "/named",
+      Effect.die(new NamedError.Unknown({ message: "secret named marker" })),
+    ).pipe(Layer.provide(errorLayer), HttpRouter.serve, Layer.build)
 
-      const response = yield* HttpClientRequest.get("/named").pipe(HttpClient.execute)
-      const body = yield* response.json
+    const response = yield* HttpClientRequest.get("/named").pipe(HttpClient.execute)
+    const body = yield* response.json
 
-      expect(response.status).toBe(500)
-      expectUnknownErrorBody(body)
-      expect(JSON.stringify(body)).not.toContain("secret named marker")
-    }),
-  )
+    expect(response.status).toBe(500)
+    expectUnknownErrorBody(body)
+    expect(JSON.stringify(body)).not.toContain("secret named marker")
+  })
 
-  it.live("does not expose config defects from generic middleware", () =>
-    Effect.gen(function* () {
-      const configError = new ConfigError.InvalidError({
-        path: "/tmp/redcode.json",
-        issues: [{ message: "Expected object", path: ["provider", "anthropic", "options"] }],
-      })
+  it.live("does not expose config defects from generic middleware", function* () {
+    const configError = new ConfigError.InvalidError({
+      path: "/tmp/redcode.json",
+      issues: [{ message: "Expected object", path: ["provider", "anthropic", "options"] }],
+    })
 
-      yield* HttpRouter.add("GET", "/config-error", Effect.die(configError)).pipe(
-        Layer.provide(errorLayer),
-        HttpRouter.serve,
-        Layer.build,
-      )
+    yield* HttpRouter.add("GET", "/config-error", Effect.die(configError)).pipe(
+      Layer.provide(errorLayer),
+      HttpRouter.serve,
+      Layer.build,
+    )
 
-      const response = yield* HttpClientRequest.get("/config-error").pipe(HttpClient.execute)
-      const body = yield* response.json
-      const serialized = JSON.stringify(body)
+    const response = yield* HttpClientRequest.get("/config-error").pipe(HttpClient.execute)
+    const body = yield* response.json
+    const serialized = JSON.stringify(body)
 
-      expect(response.status).toBe(500)
-      expectUnknownErrorBody(body)
-      expect(serialized).not.toContain("/tmp/redcode.json")
-      expect(serialized).not.toContain("provider")
-      expect(serialized).not.toContain("anthropic")
-    }),
-  )
+    expect(response.status).toBe(500)
+    expectUnknownErrorBody(body)
+    expect(serialized).not.toContain("/tmp/redcode.json")
+    expect(serialized).not.toContain("provider")
+    expect(serialized).not.toContain("anthropic")
+  })
 
-  it.live("does not map storage not-found defects to 404", () =>
-    Effect.gen(function* () {
-      yield* HttpRouter.add(
-        "GET",
-        "/missing",
-        Effect.die(new NotFoundError({ message: "Resource not found: secret" })),
-      ).pipe(Layer.provide(errorLayer), HttpRouter.serve, Layer.build)
+  it.live("does not map storage not-found defects to 404", function* () {
+    yield* HttpRouter.add(
+      "GET",
+      "/missing",
+      Effect.die(new NotFoundError({ message: "Resource not found: secret" })),
+    ).pipe(Layer.provide(errorLayer), HttpRouter.serve, Layer.build)
 
-      const response = yield* HttpClientRequest.get("/missing").pipe(HttpClient.execute)
-      const body = yield* response.json
+    const response = yield* HttpClientRequest.get("/missing").pipe(HttpClient.execute)
+    const body = yield* response.json
 
-      expect(response.status).toBe(500)
-      expectUnknownErrorBody(body)
-    }),
-  )
+    expect(response.status).toBe(500)
+    expectUnknownErrorBody(body)
+  })
 })

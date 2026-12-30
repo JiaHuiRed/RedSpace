@@ -276,27 +276,25 @@ describe("LLM 流看门狗", () => {
     expect(retryable(new StreamIdleTimeoutError(120000) as never, "test")).toBeTruthy()
   })
 
-  it.effect("新 input start 不会刷新旧 input 的 idle 时间", () =>
-    Effect.gen(function* () {
-      const ctrl = new AbortController()
-      const src = Stream.concat(
-        Stream.fromIterable([{ type: "tool-input-start", id: "old", name: "grep" }]),
-        Stream.fromIterable(Array.from({ length: 20 }, (_, index) => index)).pipe(
-          Stream.mapEffect((index) =>
-            Effect.as(Effect.sleep(Duration.millis(20)), { type: "tool-input-start", id: `new-${index}`, name: "read" }),
-          ),
+  it.effect("新 input start 不会刷新旧 input 的 idle 时间", function* () {
+    const ctrl = new AbortController()
+    const src = Stream.concat(
+      Stream.fromIterable([{ type: "tool-input-start", id: "old", name: "grep" }]),
+      Stream.fromIterable(Array.from({ length: 20 }, (_, index) => index)).pipe(
+        Stream.mapEffect((index) =>
+          Effect.as(Effect.sleep(Duration.millis(20)), { type: "tool-input-start", id: `new-${index}`, name: "read" }),
         ),
-      )
-      const stream = yield* Stream.runCollect(
-        guardFirstEvent(src, ctrl, OPTS, { toolInput: { idleMs: 100, maxPendingCalls: 64 } }),
-      ).pipe(Effect.scoped, Effect.result, Effect.forkChild)
-      yield* TestClock.adjust("1 second")
-      const out = yield* Fiber.join(stream)
-      expect(out._tag).toBe("Failure")
-      if (out._tag === "Failure") expect((out.failure as { _tag?: string })._tag).toBe("ToolInputGuardError")
-      expect(ctrl.signal.aborted).toBe(true)
-    }),
-  )
+      ),
+    )
+    const stream = yield* Stream.runCollect(
+      guardFirstEvent(src, ctrl, OPTS, { toolInput: { idleMs: 100, maxPendingCalls: 64 } }),
+    ).pipe(Effect.scoped, Effect.result, Effect.forkChild)
+    yield* TestClock.adjust("1 second")
+    const out = yield* Fiber.join(stream)
+    expect(out._tag).toBe("Failure")
+    if (out._tag === "Failure") expect((out.failure as { _tag?: string })._tag).toBe("ToolInputGuardError")
+    expect(ctrl.signal.aborted).toBe(true)
+  })
 
   test("超过 pending input 预算失败且错误不自动重试", async () => {
     const ctrl = new AbortController()
@@ -338,38 +336,36 @@ describe("LLM 流看门狗", () => {
     expect(ctrl.signal.aborted).toBe(true)
   })
 
-  it.effect("同 id 重复 start 去重，并行输入和持续参数进展正常完成", () =>
-    Effect.gen(function* () {
-      const ctrl = new AbortController()
-      const events = [
-        { type: "tool-input-start", id: "one", name: "grep" },
-        { type: "tool-input-start", id: "one", name: "grep" },
-        { type: "tool-input-start", id: "two", name: "read" },
-        ...Array.from({ length: 12 }, (_, index) => ({
-          type: "tool-input-delta",
-          id: index % 2 === 0 ? "one" : "two",
-          text: "x",
-        })),
-        { type: "tool-call", id: "one" },
-        { type: "tool-call", id: "two" },
-        { type: "tool-result", id: "one" },
-        { type: "tool-result", id: "two" },
-      ]
-      const src = Stream.fromIterable(events).pipe(
-        Stream.mapEffect((event) =>
-          Effect.as(Effect.sleep(event.type === "tool-input-delta" ? Duration.millis(50) : Duration.zero), event),
-        ),
-      )
-      const stream = yield* Stream.runCollect(
-        guardFirstEvent(src, ctrl, OPTS, { toolInput: { idleMs: 150, maxPendingCalls: 2 } }),
-      ).pipe(Effect.scoped, Effect.result, Effect.forkChild)
-      yield* TestClock.adjust("1 second")
-      const out = yield* Fiber.join(stream)
-      expect(out._tag).toBe("Success")
-      if (out._tag === "Success") expect(out.success).toEqual(events)
-      expect(ctrl.signal.aborted).toBe(false)
-    }),
-  )
+  it.effect("同 id 重复 start 去重，并行输入和持续参数进展正常完成", function* () {
+    const ctrl = new AbortController()
+    const events = [
+      { type: "tool-input-start", id: "one", name: "grep" },
+      { type: "tool-input-start", id: "one", name: "grep" },
+      { type: "tool-input-start", id: "two", name: "read" },
+      ...Array.from({ length: 12 }, (_, index) => ({
+        type: "tool-input-delta",
+        id: index % 2 === 0 ? "one" : "two",
+        text: "x",
+      })),
+      { type: "tool-call", id: "one" },
+      { type: "tool-call", id: "two" },
+      { type: "tool-result", id: "one" },
+      { type: "tool-result", id: "two" },
+    ]
+    const src = Stream.fromIterable(events).pipe(
+      Stream.mapEffect((event) =>
+        Effect.as(Effect.sleep(event.type === "tool-input-delta" ? Duration.millis(50) : Duration.zero), event),
+      ),
+    )
+    const stream = yield* Stream.runCollect(
+      guardFirstEvent(src, ctrl, OPTS, { toolInput: { idleMs: 150, maxPendingCalls: 2 } }),
+    ).pipe(Effect.scoped, Effect.result, Effect.forkChild)
+    yield* TestClock.adjust("1 second")
+    const out = yield* Fiber.join(stream)
+    expect(out._tag).toBe("Success")
+    if (out._tag === "Success") expect(out.success).toEqual(events)
+    expect(ctrl.signal.aborted).toBe(false)
+  })
 
   // 260916 Red 看门狗必须随自己的流一起结束。真实事故：explore 子代理 05:36:58 创建的
   // 一个 guard 实例活到 05:39:04（125 秒）才开火，`idle` 精确落回创建时刻，掐掉了当时

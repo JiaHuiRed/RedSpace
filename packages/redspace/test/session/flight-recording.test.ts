@@ -935,92 +935,90 @@ test("isolates request IDs and prefix baselines across sessions", () => {
 })
 
 // 261126 Red native 真实出站 body + 真实 SSE 协议：一行完成，实报 usage 与首事件时间来自 native 流。
-it.effect("records a native attempt from the actual wire body and protocol events", () =>
-  Effect.gen(function* () {
-    const sessionID = "ses_flight_native"
-    const messageID = "msg_flight_native"
-    seed(sessionID, messageID)
-    const flight = flightFor(sessionID, messageID, "native")
-    const observer = RequestEvidence.create(
-      context(sessionID, `${model.providerID}/${model.id}`, "native"),
-      ConfigRequestEvidence.resolve(),
-      flight,
-    )
-    const customFetch = Object.assign(
-      async (_input: Parameters<typeof fetch>[0], _init: Parameters<typeof fetch>[1]) =>
-        new Response(
-          [
-            `data: ${JSON.stringify({ type: "response.output_text.delta", item_id: "msg_native", delta: "ok" })}`,
-            "",
-            `data: ${JSON.stringify({
-              type: "response.completed",
-              response: {
-                usage: {
-                  input_tokens: 100,
-                  output_tokens: 10,
-                  total_tokens: 110,
-                  input_tokens_details: { cached_tokens: 80 },
-                  attribution: {
-                    request_fields: { instructions: { input_tokens: 10, cached_tokens: 0, cache_write_tokens: 0 } },
-                  },
+it.effect("records a native attempt from the actual wire body and protocol events", function* () {
+  const sessionID = "ses_flight_native"
+  const messageID = "msg_flight_native"
+  seed(sessionID, messageID)
+  const flight = flightFor(sessionID, messageID, "native")
+  const observer = RequestEvidence.create(
+    context(sessionID, `${model.providerID}/${model.id}`, "native"),
+    ConfigRequestEvidence.resolve(),
+    flight,
+  )
+  const customFetch = Object.assign(
+    async (_input: Parameters<typeof fetch>[0], _init: Parameters<typeof fetch>[1]) =>
+      new Response(
+        [
+          `data: ${JSON.stringify({ type: "response.output_text.delta", item_id: "msg_native", delta: "ok" })}`,
+          "",
+          `data: ${JSON.stringify({
+            type: "response.completed",
+            response: {
+              usage: {
+                input_tokens: 100,
+                output_tokens: 10,
+                total_tokens: 110,
+                input_tokens_details: { cached_tokens: 80 },
+                attribution: {
+                  request_fields: { instructions: { input_tokens: 10, cached_tokens: 0, cache_write_tokens: 0 } },
                 },
               },
-            })}`,
-            "",
-            "",
-          ].join("\n"),
-          { headers: { "Content-Type": "text/event-stream" } },
-        ),
-      { preconnect: () => undefined },
-    ) satisfies typeof fetch
-    const llmClient = yield* LLMClient.Service
-    const native = LLMNativeRuntime.stream({
-      model,
-      provider: { ...provider, options: { apiKey: OAUTH_DUMMY_KEY, fetch: customFetch } },
-      auth: { type: "oauth", refresh: "refresh", access: "access", expires: Date.now() + 60_000 },
-      llmClient,
-      messages: [
-        { role: "system", content: "private native system" },
-        { role: "user", content: "hello" },
-      ],
-      tools: {},
-      headers: {},
-      abort: new AbortController().signal,
-      requestEvidence: observer,
-      observeRequest: observer.capture,
-    })
-    expect(native.type).toBe("supported")
-    if (native.type === "unsupported") return
-    const events = yield* native.stream.pipe(
-      Stream.tap((event) => Effect.sync(() => observer.event(event))),
-      Stream.onExit((exit) => Effect.sync(() => flight.settle(exit))),
-      Stream.runCollect,
-    )
-    expect(Array.from(events).some((event) => event.type === "finish")).toBe(true)
+            },
+          })}`,
+          "",
+          "",
+        ].join("\n"),
+        { headers: { "Content-Type": "text/event-stream" } },
+      ),
+    { preconnect: () => undefined },
+  ) satisfies typeof fetch
+  const llmClient = yield* LLMClient.Service
+  const native = LLMNativeRuntime.stream({
+    model,
+    provider: { ...provider, options: { apiKey: OAUTH_DUMMY_KEY, fetch: customFetch } },
+    auth: { type: "oauth", refresh: "refresh", access: "access", expires: Date.now() + 60_000 },
+    llmClient,
+    messages: [
+      { role: "system", content: "private native system" },
+      { role: "user", content: "hello" },
+    ],
+    tools: {},
+    headers: {},
+    abort: new AbortController().signal,
+    requestEvidence: observer,
+    observeRequest: observer.capture,
+  })
+  expect(native.type).toBe("supported")
+  if (native.type === "unsupported") return
+  const events = yield* native.stream.pipe(
+    Stream.tap((event) => Effect.sync(() => observer.event(event))),
+    Stream.onExit((exit) => Effect.sync(() => flight.settle(exit))),
+    Stream.runCollect,
+  )
+  expect(Array.from(events).some((event) => event.type === "finish")).toBe(true)
 
-    const [row] = rows(sessionID)
-    expect(row).toMatchObject({ message_id: MessageID.make(messageID), provider_id: "openai", model_id: "gpt-5-mini" })
-    expect(row?.data).toMatchObject({
-      outcome: "completed",
-      input: 100,
-      output: 10,
-      cacheRead: 80,
-      cacheMiss: 20,
-      prefix: { system: "baseline", tools: "baseline", history: "baseline", compressed: false },
-      diagnostics: {
-        runtime: "native",
-        attempt: "initial",
-        httpStatus: 200,
-        instructions: { source: "provider", inputTokens: 10, cachedTokens: 0, cacheWriteTokens: 0, missTokens: 10 },
-        unattributedInputTokens: 10,
-      },
-    })
-    // This OAuth fixture owns its transport and does not report a final endpoint.
-    expect(row?.data.diagnostics?.capture).not.toHaveProperty("route")
-    expect(row?.data.durationMs).toBeGreaterThanOrEqual(0)
-    expect(row?.data.firstEventMs).toBeGreaterThanOrEqual(0)
-    expect(row?.data.diagnostics?.firstOutputMs).toBeGreaterThanOrEqual(0)
-    expect(row?.data.diagnostics?.generationMs).toBeUndefined()
-    expect(JSON.stringify(row)).not.toContain("private native system")
-  }),
-)
+  const [row] = rows(sessionID)
+  expect(row).toMatchObject({ message_id: MessageID.make(messageID), provider_id: "openai", model_id: "gpt-5-mini" })
+  expect(row?.data).toMatchObject({
+    outcome: "completed",
+    input: 100,
+    output: 10,
+    cacheRead: 80,
+    cacheMiss: 20,
+    prefix: { system: "baseline", tools: "baseline", history: "baseline", compressed: false },
+    diagnostics: {
+      runtime: "native",
+      attempt: "initial",
+      httpStatus: 200,
+      instructions: { source: "provider", inputTokens: 10, cachedTokens: 0, cacheWriteTokens: 0, missTokens: 10 },
+      unattributedInputTokens: 10,
+    },
+  })
+  // This OAuth fixture owns its transport and does not report a final endpoint.
+  expect(row?.data.diagnostics?.capture).not.toHaveProperty("route")
+  expect(row?.data.durationMs).toBeGreaterThanOrEqual(0)
+  expect(row?.data.firstEventMs).toBeGreaterThanOrEqual(0)
+  expect(row?.data.diagnostics?.firstOutputMs).toBeGreaterThanOrEqual(0)
+  expect(row?.data.diagnostics?.generationMs).toBeUndefined()
+  expect(JSON.stringify(row)).not.toContain("private native system")
+})

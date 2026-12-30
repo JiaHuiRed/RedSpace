@@ -60,15 +60,13 @@ const it = testEffect(
 )
 
 describe("mcp HttpApi OAuth", () => {
-  it.live("preserves oauth state when starting OAuth", () =>
-    Effect.gen(function* () {
-      const response = yield* HttpClientRequest.post(McpPaths.auth.replace(":name", "demo")).pipe(HttpClient.execute)
+  it.live("preserves oauth state when starting OAuth", function* () {
+    const response = yield* HttpClientRequest.post(McpPaths.auth.replace(":name", "demo")).pipe(HttpClient.execute)
 
-      expect(response.status).toBe(200)
-      expect(yield* response.json).toEqual({
-        authorizationUrl: "https://auth.example/start",
-        oauthState: "state-123",
-      })
-    }),
-  )
+    expect(response.status).toBe(200)
+    expect(yield* response.json).toEqual({
+      authorizationUrl: "https://auth.example/start",
+      oauthState: "state-123",
+    })
+  })
 })

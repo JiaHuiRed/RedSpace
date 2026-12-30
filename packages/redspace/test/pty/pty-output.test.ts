@@ -37,209 +37,195 @@ const isOk = (value: unknown): value is { type: "ok"; exited: boolean; output: s
   !!value && typeof value === "object" && "type" in value && value.type === "ok"
 
 describe("pty output snapshot", () => {
-  it.instance("returns a read-only bounded snapshot without writing to the PTY", () =>
-    Effect.gen(function* () {
-      const pty = yield* Pty.Service
-      const created = yield* Effect.acquireRelease(
-        pty.create({ command: pauseCommand, args: pauseArgs, title: "read-only" }),
-        (info) => pty.remove(info.id).pipe(Effect.ignore),
-      )
-      const first = yield* pollWithTimeout(
-        Effect.gen(function* () {
-          const result = yield* pty.output(created.id)
-          return isOk(result) && result.output.includes("READY") ? result : undefined
-        }),
-        "PTY never produced its startup output",
-      )
-      // 等到连续两次 endCursor 一致，确认没有新的终端输出；再读一次必须不变。
-      const stable = yield* Effect.gen(function* () {
-        let previous = first.endCursor
-        while (true) {
-          yield* Effect.sleep("150 millis")
-          const result = yield* pty.output(created.id)
-          if (!isOk(result)) return yield* Effect.fail(new Error("PTY output became unavailable"))
-          if (result.endCursor === previous) return result
-          previous = result.endCursor
-        }
-      }).pipe(Effect.timeout("5 seconds"))
-      const after = yield* pty.output(created.id)
-      expect(after.type).toBe("ok")
-      if (!isOk(after)) return yield* Effect.die("expected output")
-      expect(after.endCursor).toBe(stable.endCursor)
-      expect(after.output).toBe(stable.output)
-      const subscriber = yield* pty.connect(created.id, { readyState: 1, send() {}, close() {} })
-      expect(yield* pty.runtimeStats).toEqual({ running: 1, exited: 0, subscribers: 1, bufferChars: after.output.length })
-      subscriber?.onClose()
-      expect((yield* pty.runtimeStats).subscribers).toBe(0)
-      const info = yield* pty.get(created.id)
-      expect(info?.status).toBe("running")
-      expect((yield* pty.list()).some((item) => item.id === created.id)).toBe(true)
-    }),
-  )
-
-  it.instance("keeps recent exited Info and tail visible in list/get after exit", () =>
-    Effect.gen(function* () {
-      const pty = yield* Pty.Service
-      const created = yield* Effect.acquireRelease(
-        pty.create({ command: pauseCommand === "cmd.exe" ? "cmd.exe" : "/bin/sh", args: shortArgs, title: "short" }),
-        (info) => pty.remove(info.id).pipe(Effect.ignore),
-      )
-      const result = yield* pollWithTimeout(
-        Effect.gen(function* () {
-          const output = yield* pty.output(created.id)
-          return isOk(output) && output.exited ? output : undefined
-        }),
-        "short PTY did not retain an exited tail",
-      )
-      expect(result.output).toContain("SHORT_TAIL_MARKER")
-      expect(result.truncated).toBe(false)
-      const info = yield* pty.get(created.id)
-      expect(info?.status).toBe("exited")
-      const listed = (yield* pty.list()).find((item) => item.id === created.id)
-      expect(listed?.status).toBe("exited")
-      const again = yield* pty.output(created.id)
-      expect(again.type).toBe("ok")
-      if (!isOk(again)) return yield* Effect.die("expected exited tail")
-      expect(again.output).toContain("SHORT_TAIL_MARKER")
-    }),
-  )
-
-  it.instance("closes live subscribers on natural exit and keeps the tail available", () =>
-    Effect.gen(function* () {
-      const pty = yield* Pty.Service
-      const created = yield* Effect.acquireRelease(pty.create({ command: pauseCommand, args: pauseArgs }), (info) =>
-        pty.remove(info.id).pipe(Effect.ignore),
-      )
-      const closed: Array<[number?, string?]> = []
-      const socket = {
-        readyState: 1,
-        send() {},
-        close: (code?: number, reason?: string) => closed.push([code, reason]),
+  it.instance("returns a read-only bounded snapshot without writing to the PTY", function* () {
+    const pty = yield* Pty.Service
+    const created = yield* Effect.acquireRelease(
+      pty.create({ command: pauseCommand, args: pauseArgs, title: "read-only" }),
+      (info) => pty.remove(info.id).pipe(Effect.ignore),
+    )
+    const first = yield* pollWithTimeout(
+      Effect.gen(function* () {
+        const result = yield* pty.output(created.id)
+        return isOk(result) && result.output.includes("READY") ? result : undefined
+      }),
+      "PTY never produced its startup output",
+    )
+    // 等到连续两次 endCursor 一致，确认没有新的终端输出；再读一次必须不变。
+    const stable = yield* Effect.gen(function* () {
+      let previous = first.endCursor
+      while (true) {
+        yield* Effect.sleep("150 millis")
+        const result = yield* pty.output(created.id)
+        if (!isOk(result)) return yield* Effect.fail(new Error("PTY output became unavailable"))
+        if (result.endCursor === previous) return result
+        previous = result.endCursor
       }
-      yield* pty.connect(created.id, {
-        ...socket,
-        close() {
-          throw new Error("already disconnected")
+    }).pipe(Effect.timeout("5 seconds"))
+    const after = yield* pty.output(created.id)
+    expect(after.type).toBe("ok")
+    if (!isOk(after)) return yield* Effect.die("expected output")
+    expect(after.endCursor).toBe(stable.endCursor)
+    expect(after.output).toBe(stable.output)
+    const subscriber = yield* pty.connect(created.id, { readyState: 1, send() {}, close() {} })
+    expect(yield* pty.runtimeStats).toEqual({ running: 1, exited: 0, subscribers: 1, bufferChars: after.output.length })
+    subscriber?.onClose()
+    expect((yield* pty.runtimeStats).subscribers).toBe(0)
+    const info = yield* pty.get(created.id)
+    expect(info?.status).toBe("running")
+    expect((yield* pty.list()).some((item) => item.id === created.id)).toBe(true)
+  })
+
+  it.instance("keeps recent exited Info and tail visible in list/get after exit", function* () {
+    const pty = yield* Pty.Service
+    const created = yield* Effect.acquireRelease(
+      pty.create({ command: pauseCommand === "cmd.exe" ? "cmd.exe" : "/bin/sh", args: shortArgs, title: "short" }),
+      (info) => pty.remove(info.id).pipe(Effect.ignore),
+    )
+    const result = yield* pollWithTimeout(
+      Effect.gen(function* () {
+        const output = yield* pty.output(created.id)
+        return isOk(output) && output.exited ? output : undefined
+      }),
+      "short PTY did not retain an exited tail",
+    )
+    expect(result.output).toContain("SHORT_TAIL_MARKER")
+    expect(result.truncated).toBe(false)
+    const info = yield* pty.get(created.id)
+    expect(info?.status).toBe("exited")
+    const listed = (yield* pty.list()).find((item) => item.id === created.id)
+    expect(listed?.status).toBe("exited")
+    const again = yield* pty.output(created.id)
+    expect(again.type).toBe("ok")
+    if (!isOk(again)) return yield* Effect.die("expected exited tail")
+    expect(again.output).toContain("SHORT_TAIL_MARKER")
+  })
+
+  it.instance("closes live subscribers on natural exit and keeps the tail available", function* () {
+    const pty = yield* Pty.Service
+    const created = yield* Effect.acquireRelease(pty.create({ command: pauseCommand, args: pauseArgs }), (info) =>
+      pty.remove(info.id).pipe(Effect.ignore),
+    )
+    const closed: Array<[number?, string?]> = []
+    const socket = {
+      readyState: 1,
+      send() {},
+      close: (code?: number, reason?: string) => closed.push([code, reason]),
+    }
+    yield* pty.connect(created.id, {
+      ...socket,
+      close() {
+        throw new Error("already disconnected")
+      },
+    })
+    const recycled = { ...socket, data: {} }
+    yield* pty.connect(created.id, recycled)
+    recycled.data = {}
+    const handler = yield* pty.connect(created.id, socket)
+    if (!handler) return yield* Effect.die("expected a live PTY")
+    yield* pollWithTimeout(
+      pty
+        .output(created.id)
+        .pipe(Effect.map((result) => (isOk(result) && result.output.includes("READY") ? result : undefined))),
+      "PTY did not start",
+    )
+    handler.onMessage("x\r")
+    const tail = yield* pollWithTimeout(
+      pty.output(created.id).pipe(Effect.map((result) => (isOk(result) && result.exited ? result : undefined))),
+      "PTY did not exit",
+    )
+    expect(tail.output).toContain("READY")
+    expect(closed).toEqual([[1000, "pty exited"]])
+    handler.onClose()
+    expect(yield* pty.output(created.id)).toEqual(tail)
+    yield* pty.remove(created.id)
+    expect(closed).toHaveLength(1)
+  })
+
+  it.instance("caps exited tail output and reports truncation", function* () {
+    const pty = yield* Pty.Service
+    const created = yield* Effect.acquireRelease(
+      pty.create({ command: pauseCommand, args: largeArgs, title: "large" }),
+      (info) => pty.remove(info.id).pipe(Effect.ignore),
+    )
+    const result = yield* pollWithTimeout(
+      Effect.gen(function* () {
+        const output = yield* pty.output(created.id)
+        return isOk(output) && output.exited && output.truncated ? output : undefined
+      }),
+      "large PTY output was not retained as a truncated tail",
+    )
+    expect(result.output.length).toBe(32_000)
+    expect(yield* pty.runtimeStats).toEqual({ running: 0, exited: 1, subscribers: 0, bufferChars: 32_000 })
+    expect(result.endCursor - result.startCursor).toBe(result.output.length)
+    expect(result.output).toContain("0123456789ABCDEF")
+    expect((yield* pty.get(created.id))?.status).toBe("exited")
+  })
+
+  it.instance("explicit remove discards its own exited snapshot without touching other exited ids", function* () {
+    const pty = yield* Pty.Service
+    const first = yield* Effect.acquireRelease(
+      pty.create({ command: pauseCommand, args: shortArgs, title: "first" }),
+      (info) => pty.remove(info.id).pipe(Effect.ignore),
+    )
+    const second = yield* Effect.acquireRelease(
+      pty.create({ command: pauseCommand, args: shortArgs, title: "second" }),
+      (info) => pty.remove(info.id).pipe(Effect.ignore),
+    )
+    yield* pollWithTimeout(
+      Effect.gen(function* () {
+        const one = yield* pty.output(first.id)
+        const two = yield* pty.output(second.id)
+        return isOk(one) && isOk(two) && one.exited && two.exited ? true : undefined
+      }),
+      "short PTYs did not exit",
+    )
+    yield* pty.remove(first.id)
+    expect(yield* pty.get(first.id)).toBeUndefined()
+    expect((yield* pty.output(first.id)).type).toBe("not_found")
+    expect((yield* pty.get(second.id))?.status).toBe("exited")
+    expect((yield* pty.list()).find((item) => item.id === second.id)?.status).toBe("exited")
+  })
+
+  it.instance("reports unknown and orphaned terminals explicitly", function* () {
+    const instance = yield* TestInstance
+    const pty = yield* Pty.Service
+    const empty = { running: 0, exited: 0, subscribers: 0, bufferChars: 0 }
+    // Sampling before the snapshot is written must not initialize an empty directory state.
+    expect(yield* pty.runtimeStats).toEqual(empty)
+    yield* BackgroundStore.write(
+      store,
+      instance.directory,
+      [
+        {
+          id: "pty_output_orphan",
+          type: "pty",
+          title: "orphan",
+          status: "running",
+          started_at: 1,
+          metadata: { command: "/bin/bash", args: [], cwd: instance.directory, pid: 4242 },
         },
-      })
-      const recycled = { ...socket, data: {} }
-      yield* pty.connect(created.id, recycled)
-      recycled.data = {}
-      const handler = yield* pty.connect(created.id, socket)
-      if (!handler) return yield* Effect.die("expected a live PTY")
-      yield* pollWithTimeout(
-        pty
-          .output(created.id)
-          .pipe(Effect.map((result) => (isOk(result) && result.output.includes("READY") ? result : undefined))),
-        "PTY did not start",
-      )
-      handler.onMessage("x\r")
-      const tail = yield* pollWithTimeout(
-        pty.output(created.id).pipe(Effect.map((result) => (isOk(result) && result.exited ? result : undefined))),
-        "PTY did not exit",
-      )
-      expect(tail.output).toContain("READY")
-      expect(closed).toEqual([[1000, "pty exited"]])
-      handler.onClose()
-      expect(yield* pty.output(created.id)).toEqual(tail)
-      yield* pty.remove(created.id)
-      expect(closed).toHaveLength(1)
-    }),
-  )
+      ],
+      "pty",
+    )
+    const orphanID = PtyID.ascending("pty_output_orphan")
+    expect((yield* pty.get(orphanID))?.status).toBe("orphaned")
+    expect(yield* pty.runtimeStats).toEqual(empty)
+    expect((yield* pty.output(orphanID)).type).toBe("orphaned")
+    expect((yield* pty.output(PtyID.ascending("pty_missing"))).type).toBe("not_found")
+  })
 
-  it.instance("caps exited tail output and reports truncation", () =>
-    Effect.gen(function* () {
-      const pty = yield* Pty.Service
-      const created = yield* Effect.acquireRelease(
-        pty.create({ command: pauseCommand, args: largeArgs, title: "large" }),
-        (info) => pty.remove(info.id).pipe(Effect.ignore),
-      )
-      const result = yield* pollWithTimeout(
-        Effect.gen(function* () {
-          const output = yield* pty.output(created.id)
-          return isOk(output) && output.exited && output.truncated ? output : undefined
-        }),
-        "large PTY output was not retained as a truncated tail",
-      )
-      expect(result.output.length).toBe(32_000)
-      expect(yield* pty.runtimeStats).toEqual({ running: 0, exited: 1, subscribers: 0, bufferChars: 32_000 })
-      expect(result.endCursor - result.startCursor).toBe(result.output.length)
-      expect(result.output).toContain("0123456789ABCDEF")
-      expect((yield* pty.get(created.id))?.status).toBe("exited")
-    }),
-  )
-
-  it.instance("explicit remove discards its own exited snapshot without touching other exited ids", () =>
-    Effect.gen(function* () {
-      const pty = yield* Pty.Service
-      const first = yield* Effect.acquireRelease(
-        pty.create({ command: pauseCommand, args: shortArgs, title: "first" }),
-        (info) => pty.remove(info.id).pipe(Effect.ignore),
-      )
-      const second = yield* Effect.acquireRelease(
-        pty.create({ command: pauseCommand, args: shortArgs, title: "second" }),
-        (info) => pty.remove(info.id).pipe(Effect.ignore),
-      )
-      yield* pollWithTimeout(
-        Effect.gen(function* () {
-          const one = yield* pty.output(first.id)
-          const two = yield* pty.output(second.id)
-          return isOk(one) && isOk(two) && one.exited && two.exited ? true : undefined
-        }),
-        "short PTYs did not exit",
-      )
-      yield* pty.remove(first.id)
-      expect(yield* pty.get(first.id)).toBeUndefined()
-      expect((yield* pty.output(first.id)).type).toBe("not_found")
-      expect((yield* pty.get(second.id))?.status).toBe("exited")
-      expect((yield* pty.list()).find((item) => item.id === second.id)?.status).toBe("exited")
-    }),
-  )
-
-  it.instance("reports unknown and orphaned terminals explicitly", () =>
-    Effect.gen(function* () {
-      const instance = yield* TestInstance
-      const pty = yield* Pty.Service
-      const empty = { running: 0, exited: 0, subscribers: 0, bufferChars: 0 }
-      // Sampling before the snapshot is written must not initialize an empty directory state.
-      expect(yield* pty.runtimeStats).toEqual(empty)
-      yield* BackgroundStore.write(
-        store,
-        instance.directory,
-        [
-          {
-            id: "pty_output_orphan",
-            type: "pty",
-            title: "orphan",
-            status: "running",
-            started_at: 1,
-            metadata: { command: "/bin/bash", args: [], cwd: instance.directory, pid: 4242 },
-          },
-        ],
-        "pty",
-      )
-      const orphanID = PtyID.ascending("pty_output_orphan")
-      expect((yield* pty.get(orphanID))?.status).toBe("orphaned")
-      expect(yield* pty.runtimeStats).toEqual(empty)
-      expect((yield* pty.output(orphanID)).type).toBe("orphaned")
-      expect((yield* pty.output(PtyID.ascending("pty_missing"))).type).toBe("not_found")
-    }),
-  )
-
-  it.instance("explicit remove of a running terminal leaves no exited snapshot", () =>
-    Effect.gen(function* () {
-      const pty = yield* Pty.Service
-      const created = yield* pty.create({ command: pauseCommand, args: pauseArgs, title: "remove-live" })
-      yield* pollWithTimeout(
-        Effect.gen(function* () {
-          const result = yield* pty.output(created.id)
-          return isOk(result) && result.output.includes("READY") ? true : undefined
-        }),
-        "PTY never produced its startup output",
-      )
-      yield* pty.remove(created.id)
-      expect(yield* pty.get(created.id)).toBeUndefined()
-      expect((yield* pty.output(created.id)).type).toBe("not_found")
-    }),
-  )
+  it.instance("explicit remove of a running terminal leaves no exited snapshot", function* () {
+    const pty = yield* Pty.Service
+    const created = yield* pty.create({ command: pauseCommand, args: pauseArgs, title: "remove-live" })
+    yield* pollWithTimeout(
+      Effect.gen(function* () {
+        const result = yield* pty.output(created.id)
+        return isOk(result) && result.output.includes("READY") ? true : undefined
+      }),
+      "PTY never produced its startup output",
+    )
+    yield* pty.remove(created.id)
+    expect(yield* pty.get(created.id)).toBeUndefined()
+    expect((yield* pty.output(created.id)).type).toBe("not_found")
+  })
 })

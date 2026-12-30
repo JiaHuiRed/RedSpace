@@ -81,38 +81,36 @@ function backgroundSnapshot() {
 }
 
 describe("native compression ledger", () => {
-  it.instance("removes a covered exchange without splitting parallel calls in the next turn", () =>
-    Effect.gen(function* () {
-      const { session, chat, user, assistant, last } = yield* fixture()
-      const recent = yield* session.updateMessage({
-        ...assistant, id: MessageID.ascending(), parentID: last.id, time: { created: 4 },
+  it.instance("removes a covered exchange without splitting parallel calls in the next turn", function* () {
+    const { session, chat, user, assistant, last } = yield* fixture()
+    const recent = yield* session.updateMessage({
+      ...assistant, id: MessageID.ascending(), parentID: last.id, time: { created: 4 },
+    })
+    for (const [messageID, callID] of [[assistant.id, "covered"], [recent.id, "a"], [recent.id, "b"]] as const) {
+      yield* session.updatePart({
+        id: PartID.ascending(), sessionID: chat.id, messageID, type: "tool", tool: "read", callID,
+        state: { status: "completed", input: { filePath: callID }, output: callID, title: "read", metadata: {},
+          time: { start: 4, end: 5 } },
       })
-      for (const [messageID, callID] of [[assistant.id, "covered"], [recent.id, "a"], [recent.id, "b"]] as const) {
-        yield* session.updatePart({
-          id: PartID.ascending(), sessionID: chat.id, messageID, type: "tool", tool: "read", callID,
-          state: { status: "completed", input: { filePath: callID }, output: callID, title: "read", metadata: {},
-            time: { start: 4, end: 5 } },
-        })
-      }
-      const spec = NativeCompaction.resolve({ enabled: true })
-      const view = () => NativeRuntime.project(chat.id, NativeRuntime.history(chat.id, spec), spec)
-      const original = view()
-      const model = testModel()
-      const previousMessages = yield* MessageV2.toModelMessagesEffect(original, model)
-      const exchanges = groupMessageExchanges(previousMessages).filter((group) => group.kind === "tool-exchange")
-      expect(exchanges).toHaveLength(2)
-      ContextCompaction.commit({
-        sessionID: chat.id, messages: original, limits, mode: "auto", requestID: "parallel-tools",
-        ranges: [{ startId: user.id, endId: assistant.id, summary: "Finished the first read." }],
-      })
-      const messages = yield* MessageV2.toModelMessagesEffect(view(), model)
-      expect(validateModelMessages({ messages, previousMessages, allowTrailingPendingToolCalls: false }).issues).toEqual([])
-      const retained = groupMessageExchanges(messages).filter((group) => group.kind === "tool-exchange")
-      expect(retained.map((group) => group.messages)).toEqual([exchanges[1]?.messages])
-      const parts = retained[0]?.messages[0]?.content
-      expect(Array.isArray(parts) && parts.flatMap((part) => part.type === "tool-call" ? [part.toolCallId] : [])).toEqual(["a", "b"])
-    }),
-  )
+    }
+    const spec = NativeCompaction.resolve({ enabled: true })
+    const view = () => NativeRuntime.project(chat.id, NativeRuntime.history(chat.id, spec), spec)
+    const original = view()
+    const model = testModel()
+    const previousMessages = yield* MessageV2.toModelMessagesEffect(original, model)
+    const exchanges = groupMessageExchanges(previousMessages).filter((group) => group.kind === "tool-exchange")
+    expect(exchanges).toHaveLength(2)
+    ContextCompaction.commit({
+      sessionID: chat.id, messages: original, limits, mode: "auto", requestID: "parallel-tools",
+      ranges: [{ startId: user.id, endId: assistant.id, summary: "Finished the first read." }],
+    })
+    const messages = yield* MessageV2.toModelMessagesEffect(view(), model)
+    expect(validateModelMessages({ messages, previousMessages, allowTrailingPendingToolCalls: false }).issues).toEqual([])
+    const retained = groupMessageExchanges(messages).filter((group) => group.kind === "tool-exchange")
+    expect(retained.map((group) => group.messages)).toEqual([exchanges[1]?.messages])
+    const parts = retained[0]?.messages[0]?.content
+    expect(Array.isArray(parts) && parts.flatMap((part) => part.type === "tool-call" ? [part.toolCallId] : [])).toEqual(["a", "b"])
+  })
 
   it.instance("keeps an active summary when a background bash exit arrives", () => Effect.gen(function* () {
     const f = yield* backgroundSnapshot()
@@ -144,142 +142,136 @@ describe("native compression ledger", () => {
     expect(ContextCompaction.commit(f.input)).toHaveLength(1)
   }))
 
-  it.instance("commits projected edit results against raw evidence but rejects changed tool output", () =>
-    Effect.gen(function* () {
-      const f = yield* fixture()
-      const sessionID = f.chat.id
-      const part = {
-        id: PartID.ascending(), sessionID, messageID: f.assistant.id, type: "tool", tool: "apply_patch", callID: "edit",
-        state: {
-          status: "completed", input: { filePath: "test.ts" }, output: "Edited.", title: "Edit", time: { start: 1, end: 2 },
-          metadata: { diff: "+".repeat(9000), filediff: { additions: 1 }, diagnostics: {}, retained: true },
-        },
-      } satisfies MessageV2.ToolPart
-      yield* f.session.updatePart(part)
-      const spec = NativeCompaction.resolve({ enabled: true })
-      const messages = NativeRuntime.project(sessionID, NativeRuntime.history(sessionID, spec), spec)
-      const projected = messages[1]!.parts.find((p) => p.id === part.id)
-      if (projected?.type !== "tool" || projected.state.status !== "completed") throw new Error("missing edit result")
-      expect(projected.state.metadata).toEqual({ retained: true })
-      const input = {
-        sessionID, messages, limits, mode: "auto" as const, requestID: "projected",
-        ranges: [{ startId: f.user.id, endId: f.assistant.id, summary: "Edited." }],
-      }
-      yield* f.session.updatePart({ ...part, state: { ...part.state, output: "Changed." } })
-      expect(() => ContextCompaction.commit(input)).toThrow("Compression source content is stale")
-      yield* f.session.updatePart({ ...part, state: { ...part.state, metadata: { ...part.state.metadata, retained: false } } })
-      expect(() => ContextCompaction.commit(input)).toThrow("Compression source content is stale")
-      // A small diff remains visible to the model; never strip it just to make the hash match.
-      yield* f.session.updatePart({ ...part, state: { ...part.state, metadata: { ...part.state.metadata, diff: "+" } } })
-      expect(() => ContextCompaction.commit(input)).toThrow("Compression source content is stale")
-      expect(ContextCompaction.list(sessionID)).toEqual([])
-      yield* f.session.updatePart(part)
-      const [block] = ContextCompaction.commit(input)
-      expect(ContextCompaction.getRaw(sessionID, f.assistant.id).parts).toContainEqual(part)
-      ContextCompaction.deactivate(sessionID, block!.id)
-      const raw = yield* f.session.messages({ sessionID })
-      const [control] = ContextCompaction.commit({ ...input, messages: raw, requestID: "raw" })
-      expect(block!.sourceHashes).toEqual(control!.sourceHashes)
-    }),
-  )
+  it.instance("commits projected edit results against raw evidence but rejects changed tool output", function* () {
+    const f = yield* fixture()
+    const sessionID = f.chat.id
+    const part = {
+      id: PartID.ascending(), sessionID, messageID: f.assistant.id, type: "tool", tool: "apply_patch", callID: "edit",
+      state: {
+        status: "completed", input: { filePath: "test.ts" }, output: "Edited.", title: "Edit", time: { start: 1, end: 2 },
+        metadata: { diff: "+".repeat(9000), filediff: { additions: 1 }, diagnostics: {}, retained: true },
+      },
+    } satisfies MessageV2.ToolPart
+    yield* f.session.updatePart(part)
+    const spec = NativeCompaction.resolve({ enabled: true })
+    const messages = NativeRuntime.project(sessionID, NativeRuntime.history(sessionID, spec), spec)
+    const projected = messages[1]!.parts.find((p) => p.id === part.id)
+    if (projected?.type !== "tool" || projected.state.status !== "completed") throw new Error("missing edit result")
+    expect(projected.state.metadata).toEqual({ retained: true })
+    const input = {
+      sessionID, messages, limits, mode: "auto" as const, requestID: "projected",
+      ranges: [{ startId: f.user.id, endId: f.assistant.id, summary: "Edited." }],
+    }
+    yield* f.session.updatePart({ ...part, state: { ...part.state, output: "Changed." } })
+    expect(() => ContextCompaction.commit(input)).toThrow("Compression source content is stale")
+    yield* f.session.updatePart({ ...part, state: { ...part.state, metadata: { ...part.state.metadata, retained: false } } })
+    expect(() => ContextCompaction.commit(input)).toThrow("Compression source content is stale")
+    // A small diff remains visible to the model; never strip it just to make the hash match.
+    yield* f.session.updatePart({ ...part, state: { ...part.state, metadata: { ...part.state.metadata, diff: "+" } } })
+    expect(() => ContextCompaction.commit(input)).toThrow("Compression source content is stale")
+    expect(ContextCompaction.list(sessionID)).toEqual([])
+    yield* f.session.updatePart(part)
+    const [block] = ContextCompaction.commit(input)
+    expect(ContextCompaction.getRaw(sessionID, f.assistant.id).parts).toContainEqual(part)
+    ContextCompaction.deactivate(sessionID, block!.id)
+    const raw = yield* f.session.messages({ sessionID })
+    const [control] = ContextCompaction.commit({ ...input, messages: raw, requestID: "raw" })
+    expect(block!.sourceHashes).toEqual(control!.sourceHashes)
+  })
 
-  it.instance("projects only missing symbol locations, keeps originals and never displaces user evidence", () =>
-    Effect.gen(function* () {
-      const f = yield* fixture()
-      const metadata = {
-        matches: 1, truncated: false, symbolFile: "src/box.ts", symbolStart: 2, symbolEnd: 15, symbolRevision: "abc123789def",
-      }
-      const part = {
-        id: PartID.ascending(), messageID: f.assistant.id, sessionID: f.chat.id,
-        type: "tool", tool: "code_symbol", callID: "call_box",
-        state: { status: "completed", input: { name: "Box.load" }, title: "load", metadata,
-          output: "src/box.ts:2-15 method load @2:3 in Box\n// implementation detail", time: { start: 1, end: 2 } },
-      } satisfies MessageV2.ToolPart
-      yield* f.session.updatePart(part)
-      const messages = yield* f.session.messages({ sessionID: f.chat.id })
-      const input = {
-        sessionID: f.chat.id, messages, limits, mode: "auto" as const, requestID: "symbols",
-        ranges: [{ startId: f.user.id, endId: f.assistant.id, summary: "Continue testing." }],
-      }
-      const [block] = ContextCompaction.commit(input)
-      const text = ContextCompaction.render(block!)
-      expect(text).toContain("src/box.ts:2-15 Box.load #abc123789def")
-      expect(text).not.toContain("implementation detail")
-      expect(ContextCompaction.getRaw(f.chat.id, f.assistant.id).parts).toContainEqual(part)
-      expect(ContextCompaction.commit(input)).toEqual([block!])
-      expect(codeLocations(messages, 0, 1, "Review Box.load in src/box.ts")).toBe("")
-      const view = ContextCompaction.project(messages, [block!])
-      expect(codeLocations(view, 0, 0, "")).toBe("")
-      expect(ContextCompaction.render(ContextCompaction.list(f.chat.id)[0]!)).toBe(text)
-      ContextCompaction.deactivate(f.chat.id, block!.id)
-      expect(ContextCompaction.project(messages, ContextCompaction.list(f.chat.id))).toEqual(messages)
-      const plain = ContextCompaction.render({ ...block!, locations: undefined })
-      const [tight] = ContextCompaction.commit({
-        ...input, requestID: "tight", limits: { ...limits, activeMaxBytes: Buffer.byteLength(plain) },
-      })
-      expect(tight!.locations).toBeUndefined()
-      expect(ContextCompaction.render(tight!)).toContain("Never push.")
+  it.instance("projects only missing symbol locations, keeps originals and never displaces user evidence", function* () {
+    const f = yield* fixture()
+    const metadata = {
+      matches: 1, truncated: false, symbolFile: "src/box.ts", symbolStart: 2, symbolEnd: 15, symbolRevision: "abc123789def",
+    }
+    const part = {
+      id: PartID.ascending(), messageID: f.assistant.id, sessionID: f.chat.id,
+      type: "tool", tool: "code_symbol", callID: "call_box",
+      state: { status: "completed", input: { name: "Box.load" }, title: "load", metadata,
+        output: "src/box.ts:2-15 method load @2:3 in Box\n// implementation detail", time: { start: 1, end: 2 } },
+    } satisfies MessageV2.ToolPart
+    yield* f.session.updatePart(part)
+    const messages = yield* f.session.messages({ sessionID: f.chat.id })
+    const input = {
+      sessionID: f.chat.id, messages, limits, mode: "auto" as const, requestID: "symbols",
+      ranges: [{ startId: f.user.id, endId: f.assistant.id, summary: "Continue testing." }],
+    }
+    const [block] = ContextCompaction.commit(input)
+    const text = ContextCompaction.render(block!)
+    expect(text).toContain("src/box.ts:2-15 Box.load #abc123789def")
+    expect(text).not.toContain("implementation detail")
+    expect(ContextCompaction.getRaw(f.chat.id, f.assistant.id).parts).toContainEqual(part)
+    expect(ContextCompaction.commit(input)).toEqual([block!])
+    expect(codeLocations(messages, 0, 1, "Review Box.load in src/box.ts")).toBe("")
+    const view = ContextCompaction.project(messages, [block!])
+    expect(codeLocations(view, 0, 0, "")).toBe("")
+    expect(ContextCompaction.render(ContextCompaction.list(f.chat.id)[0]!)).toBe(text)
+    ContextCompaction.deactivate(f.chat.id, block!.id)
+    expect(ContextCompaction.project(messages, ContextCompaction.list(f.chat.id))).toEqual(messages)
+    const plain = ContextCompaction.render({ ...block!, locations: undefined })
+    const [tight] = ContextCompaction.commit({
+      ...input, requestID: "tight", limits: { ...limits, activeMaxBytes: Buffer.byteLength(plain) },
+    })
+    expect(tight!.locations).toBeUndefined()
+    expect(ContextCompaction.render(tight!)).toContain("Never push.")
 
-      const inspect = (...parts: MessageV2.ToolPart[]) =>
-        codeLocations([{ info: f.assistant, parts }], 0, 0, "")
-      const change = (extra: Record<string, unknown>) => ({
-        ...part, state: { ...part.state, metadata: { ...metadata, ...extra } },
-      })
-      expect(inspect(part, part).split("Box.load")).toHaveLength(2)
-      expect(inspect(part, change({ symbolRevision: "000000000001" }))).not.toContain("abc123789def")
-      expect(inspect(part, { ...part, tool: "edit" })).toBe("")
-      for (const invalid of [{ matches: 2 }, { truncated: true }, { symbolFile: "../box.ts" },
-        { symbolRevision: "fake" }, { symbolStart: -1 }, { symbolEnd: 16 }, { outputPath: "tmp" }])
-        expect(inspect(change(invalid))).toBe("")
-      const many = Array.from({ length: 12 }, (_, n) => {
-        const symbolFile = "盒".repeat(44) + n + ".ts"
-        const tool = change({ symbolFile })
-        return { ...tool, state: { ...tool.state, output: part.state.output.replace("src/box.ts", symbolFile) } }
-      })
-      expect(inspect(...many)).toContain("11.ts")
-      expect(Buffer.byteLength(inspect(...many))).toBeLessThanOrEqual(512)
-    }),
-  )
+    const inspect = (...parts: MessageV2.ToolPart[]) =>
+      codeLocations([{ info: f.assistant, parts }], 0, 0, "")
+    const change = (extra: Record<string, unknown>) => ({
+      ...part, state: { ...part.state, metadata: { ...metadata, ...extra } },
+    })
+    expect(inspect(part, part).split("Box.load")).toHaveLength(2)
+    expect(inspect(part, change({ symbolRevision: "000000000001" }))).not.toContain("abc123789def")
+    expect(inspect(part, { ...part, tool: "edit" })).toBe("")
+    for (const invalid of [{ matches: 2 }, { truncated: true }, { symbolFile: "../box.ts" },
+      { symbolRevision: "fake" }, { symbolStart: -1 }, { symbolEnd: 16 }, { outputPath: "tmp" }])
+      expect(inspect(change(invalid))).toBe("")
+    const many = Array.from({ length: 12 }, (_, n) => {
+      const symbolFile = "盒".repeat(44) + n + ".ts"
+      const tool = change({ symbolFile })
+      return { ...tool, state: { ...tool.state, output: part.state.output.replace("src/box.ts", symbolFile) } }
+    })
+    expect(inspect(...many)).toContain("11.ts")
+    expect(Buffer.byteLength(inspect(...many))).toBeLessThanOrEqual(512)
+  })
 
-  it.instance("keeps provider history exact when native coverage changes during a warm run", () =>
-    Effect.gen(function* () {
-      const { chat, user, assistant, last, messages, session } = yield* fixture()
-      const reader = yield* Effect.acquireRelease(
-        Effect.sync(() => MessageV2.createHistoryReader(chat.id)),
-        (reader) => Effect.sync(() => reader.dispose()),
-      )
-      const spec = NativeCompaction.resolve({ enabled: true })
-      const emptyRevision = NativeRuntime.revision(chat.id, [])
-      expect(NativeRuntime.history(chat.id, spec, [], reader)).toEqual(messages)
-      const blocks = ContextCompaction.commit({
-        sessionID: chat.id,
-        messages,
-        ranges: [{ startId: user.id, endId: assistant.id, summary: "A completed investigation." }],
-        limits,
-        mode: "auto",
-        requestID: "history-update-cache-native",
-      })
-      const revision = NativeRuntime.revision(chat.id, blocks)
-      expect(revision).toBe(NativeRuntime.revision(chat.id))
-      expect(revision).not.toBe(emptyRevision)
-      const receiveSteer = yield* session.updateMessage({
-        ...last, id: MessageID.ascending(), delivery: "steer", time: { created: 4 },
-      })
-      yield* session.updatePart({
-        id: PartID.ascending(), messageID: receiveSteer.id, sessionID: chat.id, type: "text", text: "Prioritize the second finding.",
-      })
-      const baseline = NativeRuntime.project(chat.id, NativeRuntime.history(chat.id, spec, blocks), spec, blocks)
-      const incremental = NativeRuntime.project(chat.id, NativeRuntime.history(chat.id, spec, blocks, reader), spec, blocks)
-      expect(incremental).toEqual(baseline)
-      expect(incremental.map((message) => message.info.id)).toContain(receiveSteer.id)
-      expect(incremental.flatMap((message) => message.parts).some((part) =>
-        part.type === "text" && part.text.includes("A completed investigation."))).toBe(true)
-      yield* Effect.promise(() => expectSameHistoryWire(baseline, incremental))
-      ContextCompaction.deactivate(chat.id, blocks[0]!.id)
-      expect(NativeRuntime.revision(chat.id, blocks)).toBe(revision)
-      expect(NativeRuntime.revision(chat.id)).toBe(emptyRevision)
-    }),
-  )
+  it.instance("keeps provider history exact when native coverage changes during a warm run", function* () {
+    const { chat, user, assistant, last, messages, session } = yield* fixture()
+    const reader = yield* Effect.acquireRelease(
+      Effect.sync(() => MessageV2.createHistoryReader(chat.id)),
+      (reader) => Effect.sync(() => reader.dispose()),
+    )
+    const spec = NativeCompaction.resolve({ enabled: true })
+    const emptyRevision = NativeRuntime.revision(chat.id, [])
+    expect(NativeRuntime.history(chat.id, spec, [], reader)).toEqual(messages)
+    const blocks = ContextCompaction.commit({
+      sessionID: chat.id,
+      messages,
+      ranges: [{ startId: user.id, endId: assistant.id, summary: "A completed investigation." }],
+      limits,
+      mode: "auto",
+      requestID: "history-update-cache-native",
+    })
+    const revision = NativeRuntime.revision(chat.id, blocks)
+    expect(revision).toBe(NativeRuntime.revision(chat.id))
+    expect(revision).not.toBe(emptyRevision)
+    const receiveSteer = yield* session.updateMessage({
+      ...last, id: MessageID.ascending(), delivery: "steer", time: { created: 4 },
+    })
+    yield* session.updatePart({
+      id: PartID.ascending(), messageID: receiveSteer.id, sessionID: chat.id, type: "text", text: "Prioritize the second finding.",
+    })
+    const baseline = NativeRuntime.project(chat.id, NativeRuntime.history(chat.id, spec, blocks), spec, blocks)
+    const incremental = NativeRuntime.project(chat.id, NativeRuntime.history(chat.id, spec, blocks, reader), spec, blocks)
+    expect(incremental).toEqual(baseline)
+    expect(incremental.map((message) => message.info.id)).toContain(receiveSteer.id)
+    expect(incremental.flatMap((message) => message.parts).some((part) =>
+      part.type === "text" && part.text.includes("A completed investigation."))).toBe(true)
+    yield* Effect.promise(() => expectSameHistoryWire(baseline, incremental))
+    ContextCompaction.deactivate(chat.id, blocks[0]!.id)
+    expect(NativeRuntime.revision(chat.id, blocks)).toBe(revision)
+    expect(NativeRuntime.revision(chat.id)).toBe(emptyRevision)
+  })
 
   it.instance("commits cleaned reference echoes while rejecting real source changes", () => Effect.gen(function* () {
     const f = yield* fixture()
@@ -359,130 +351,127 @@ describe("native compression ledger", () => {
     expect(yield* f.session.messages({ sessionID: f.chat.id })).toEqual(f.messages)
   }))
 
-  it.instance("only the latest matching Codex checkpoint consumes the active window budget", () =>
-    Effect.gen(function* () {
-      const f = yield* fixture()
-      const sessionID = f.chat.id
-      yield* f.session.updatePart({
-        id: PartID.ascending(), messageID: f.user.id, sessionID, type: "text", text: "Earlier task. ".repeat(500),
-      })
-      const messages = yield* f.session.messages({ sessionID })
-      const model = testModel({ providerID: "openai", api: { ...testModel().api, id: "gpt-6.3-astra" } })
-      const auth = { type: "oauth", accountId: "original", access: "fixture", refresh: "fixture", expires: 1 } as const
-      const scope = CodexCompaction.scope(model, auth)!
-      expect(scope).toBeDefined()
-      const checkpoint = { scope, itemId: "cmp_first", encryptedContent: "opaque", tokens: 500 }
-      const first = ContextCompaction.commit({
-        sessionID, messages, limits: { ...limits, protectUserMessages: false }, requestID: "first", mode: "auto",
-        ranges: [{ startId: f.user.id, endId: f.user.id, summary: "First window." }], checkpoint,
-      })
-      const next = {
-        sessionID, messages, limits: { ...limits, activeMaxTokens: 500 }, requestID: "second", mode: "auto" as const,
-        ranges: [{ startId: f.assistant.id, endId: f.assistant.id, summary: "Second window." }],
-      }
-      expect(() => ContextCompaction.commit({ ...next, replayScope: scope })).toThrow("compression budget")
-      const other = CodexCompaction.scope(model, { ...auth, accountId: "other" })!
-      expect(other).toBeDefined()
-      expect(ContextCompaction.commit({ ...next, replayScope: other })).toHaveLength(1)
-      const current = ContextCompaction.list(sessionID)
-      expect(ContextCompaction.replay(current, other)).toBeUndefined()
-      expect(ContextCompaction.replay(current, undefined)).toBeUndefined()
-      expect(ContextCompaction.replay(current, CodexCompaction.scope({ ...model, api: { ...model.api, id: "gpt-6.2-sol" } }, auth))).toBeUndefined()
-      expect(ContextCompaction.replay(current, scope)?.item).toEqual(checkpoint)
-      expect(ContextCompaction.replay([...first, { ...current[1]!, checkpoint: { ...checkpoint, scope: other } }], scope)).toBeUndefined()
-    }))
+  it.instance("only the latest matching Codex checkpoint consumes the active window budget", function* () {
+    const f = yield* fixture()
+    const sessionID = f.chat.id
+    yield* f.session.updatePart({
+      id: PartID.ascending(), messageID: f.user.id, sessionID, type: "text", text: "Earlier task. ".repeat(500),
+    })
+    const messages = yield* f.session.messages({ sessionID })
+    const model = testModel({ providerID: "openai", api: { ...testModel().api, id: "gpt-6.3-astra" } })
+    const auth = { type: "oauth", accountId: "original", access: "fixture", refresh: "fixture", expires: 1 } as const
+    const scope = CodexCompaction.scope(model, auth)!
+    expect(scope).toBeDefined()
+    const checkpoint = { scope, itemId: "cmp_first", encryptedContent: "opaque", tokens: 500 }
+    const first = ContextCompaction.commit({
+      sessionID, messages, limits: { ...limits, protectUserMessages: false }, requestID: "first", mode: "auto",
+      ranges: [{ startId: f.user.id, endId: f.user.id, summary: "First window." }], checkpoint,
+    })
+    const next = {
+      sessionID, messages, limits: { ...limits, activeMaxTokens: 500 }, requestID: "second", mode: "auto" as const,
+      ranges: [{ startId: f.assistant.id, endId: f.assistant.id, summary: "Second window." }],
+    }
+    expect(() => ContextCompaction.commit({ ...next, replayScope: scope })).toThrow("compression budget")
+    const other = CodexCompaction.scope(model, { ...auth, accountId: "other" })!
+    expect(other).toBeDefined()
+    expect(ContextCompaction.commit({ ...next, replayScope: other })).toHaveLength(1)
+    const current = ContextCompaction.list(sessionID)
+    expect(ContextCompaction.replay(current, other)).toBeUndefined()
+    expect(ContextCompaction.replay(current, undefined)).toBeUndefined()
+    expect(ContextCompaction.replay(current, CodexCompaction.scope({ ...model, api: { ...model.api, id: "gpt-6.2-sol" } }, auth))).toBeUndefined()
+    expect(ContextCompaction.replay(current, scope)?.item).toEqual(checkpoint)
+    expect(ContextCompaction.replay([...first, { ...current[1]!, checkpoint: { ...checkpoint, scope: other } }], scope)).toBeUndefined()
+  })
 
-  it.instance("keeps protected opening text on the wire once, reverts safely and invalidates the dependent block", () =>
-    Effect.gen(function* () {
-      const f = yield* fixture()
-      const contract = "Preserve every return type. ".repeat(100)
-      const opening = yield* f.session.updatePart({
-        id: PartID.ascending(), messageID: f.user.id, sessionID: f.chat.id, type: "text", text: contract,
-      })
-      const messages = yield* f.session.messages({ sessionID: f.chat.id })
-      const input = {
-        sessionID: f.chat.id, messages, limits, mode: "auto" as const, requestID: "opening", openingBudget: 8192,
-        ranges: [{ startId: f.user.id, endId: f.assistant.id, summary: "Investigation finished." }],
-      }
-      const [little] = ContextCompaction.commit({ ...input, requestID: "little", openingBudget: 64 })
-      expect(little!.anchorID).toBe(f.user.id)
-      ContextCompaction.deactivate(f.chat.id, little!.id)
-      const [plain] = ContextCompaction.commit({
-        ...input, requestID: "unprotected", limits: { ...limits, protectUserMessages: false },
-      })
-      expect(plain!.anchorID).toBe(f.user.id)
-      ContextCompaction.deactivate(f.chat.id, plain!.id)
-      const checkpoint = { scope: "fixture", itemId: "cmp_test", encryptedContent: "private-checkpoint", tokens: 200 }
-      const [block] = ContextCompaction.commit({ ...input, checkpoint })
-      expect(ContextCompaction.replay(ContextCompaction.list(f.chat.id), checkpoint.scope)?.item).toEqual(checkpoint)
-      expect(ContextCompaction.render(block!)).not.toContain(checkpoint.encryptedContent)
-      expect(block!.anchorID).toBe(f.assistant.id)
-      expect(block!.sourceMessageIDs).toEqual([f.assistant.id])
-      expect(ContextCompaction.render(block!)).not.toContain(contract)
-      const view = ContextCompaction.project(messages, ContextCompaction.list(f.chat.id))
-      expect(view[0]).toEqual(messages[0])
-      expect(view.at(-1)).toEqual(messages.at(-1))
-      expect(ContextCompaction.windowBoundary(view, [block!])).toBe(2)
-      expect(ContextCompaction.commit(input)).toEqual([block!])
-      yield* f.session.updatePart(opening)
-      expect(ContextCompaction.listIDs(f.chat.id)).toEqual([block!.id])
-      yield* f.session.updatePart({ ...opening, text: "Only preserve public return types." })
-      const edited = yield* f.session.messages({ sessionID: f.chat.id })
-      expect(ContextCompaction.project(edited, ContextCompaction.list(f.chat.id))).toEqual(edited)
-    }))
+  it.instance("keeps protected opening text on the wire once, reverts safely and invalidates the dependent block", function* () {
+    const f = yield* fixture()
+    const contract = "Preserve every return type. ".repeat(100)
+    const opening = yield* f.session.updatePart({
+      id: PartID.ascending(), messageID: f.user.id, sessionID: f.chat.id, type: "text", text: contract,
+    })
+    const messages = yield* f.session.messages({ sessionID: f.chat.id })
+    const input = {
+      sessionID: f.chat.id, messages, limits, mode: "auto" as const, requestID: "opening", openingBudget: 8192,
+      ranges: [{ startId: f.user.id, endId: f.assistant.id, summary: "Investigation finished." }],
+    }
+    const [little] = ContextCompaction.commit({ ...input, requestID: "little", openingBudget: 64 })
+    expect(little!.anchorID).toBe(f.user.id)
+    ContextCompaction.deactivate(f.chat.id, little!.id)
+    const [plain] = ContextCompaction.commit({
+      ...input, requestID: "unprotected", limits: { ...limits, protectUserMessages: false },
+    })
+    expect(plain!.anchorID).toBe(f.user.id)
+    ContextCompaction.deactivate(f.chat.id, plain!.id)
+    const checkpoint = { scope: "fixture", itemId: "cmp_test", encryptedContent: "private-checkpoint", tokens: 200 }
+    const [block] = ContextCompaction.commit({ ...input, checkpoint })
+    expect(ContextCompaction.replay(ContextCompaction.list(f.chat.id), checkpoint.scope)?.item).toEqual(checkpoint)
+    expect(ContextCompaction.render(block!)).not.toContain(checkpoint.encryptedContent)
+    expect(block!.anchorID).toBe(f.assistant.id)
+    expect(block!.sourceMessageIDs).toEqual([f.assistant.id])
+    expect(ContextCompaction.render(block!)).not.toContain(contract)
+    const view = ContextCompaction.project(messages, ContextCompaction.list(f.chat.id))
+    expect(view[0]).toEqual(messages[0])
+    expect(view.at(-1)).toEqual(messages.at(-1))
+    expect(ContextCompaction.windowBoundary(view, [block!])).toBe(2)
+    expect(ContextCompaction.commit(input)).toEqual([block!])
+    yield* f.session.updatePart(opening)
+    expect(ContextCompaction.listIDs(f.chat.id)).toEqual([block!.id])
+    yield* f.session.updatePart({ ...opening, text: "Only preserve public return types." })
+    const edited = yield* f.session.messages({ sessionID: f.chat.id })
+    expect(ContextCompaction.project(edited, ContextCompaction.list(f.chat.id))).toEqual(edited)
+  })
 
-  it.instance("collapses covered todo snapshots only and retains a shell exit without the command or output", () =>
-    Effect.gen(function* () {
-      const f = yield* fixture()
-      const todo = (content: string, status = "pending") => JSON.stringify([{ id: "1", content, status, priority: "high" }])
-      const outputs = [todo("renamed"), "legacy todo", todo("verify"), todo("verify", "in_progress")]
-      let end = f.assistant.id
-      let previous = f.assistant.id
-      for (const [i, output] of outputs.entries()) {
-        const msg = yield* f.session.updateMessage({
-          ...f.assistant, id: MessageID.ascending(), time: { created: 2 + (i + 1) * 10 },
-        })
-        yield* f.session.updatePart({
-          id: PartID.ascending(), sessionID: f.chat.id, messageID: msg.id,
-          type: "tool", tool: "todowrite", callID: "todo" + i,
-          state: { status: "completed", input: {}, output, metadata: {}, title: "task", time: { start: i, end: i + 1 } },
-        })
-        previous = end
-        end = msg.id
-      }
-      const current = yield* f.session.updateMessage({ ...f.last, id: MessageID.ascending(), time: { created: 100 } })
+  it.instance("collapses covered todo snapshots only and retains a shell exit without the command or output", function* () {
+    const f = yield* fixture()
+    const todo = (content: string, status = "pending") => JSON.stringify([{ id: "1", content, status, priority: "high" }])
+    const outputs = [todo("renamed"), "legacy todo", todo("verify"), todo("verify", "in_progress")]
+    let end = f.assistant.id
+    let previous = f.assistant.id
+    for (const [i, output] of outputs.entries()) {
+      const msg = yield* f.session.updateMessage({
+        ...f.assistant, id: MessageID.ascending(), time: { created: 2 + (i + 1) * 10 },
+      })
       yield* f.session.updatePart({
-        id: PartID.ascending(), messageID: current.id, sessionID: f.chat.id, type: "text", text: "Inspect the result.",
+        id: PartID.ascending(), sessionID: f.chat.id, messageID: msg.id,
+        type: "tool", tool: "todowrite", callID: "todo" + i,
+        state: { status: "completed", input: {}, output, metadata: {}, title: "task", time: { start: i, end: i + 1 } },
       })
-      const failed = {
-        id: PartID.ascending(), sessionID: f.chat.id, messageID: end, type: "tool", tool: "bash", callID: "check",
-        state: { status: "completed", input: { command: "hidden command" }, title: "test", metadata: { exit: 2 },
-          output: "hidden stdout\n<shell_metadata>\nExit code 2\n</shell_metadata>", time: { start: 5, end: 6 } },
-      } satisfies MessageV2.ToolPart
-      yield* f.session.updatePart(failed)
-      const messages = yield* f.session.messages({ sessionID: f.chat.id })
-      const input = {
-        sessionID: f.chat.id, messages, limits, mode: "auto" as const, requestID: "evidence",
-        ranges: [{ startId: f.user.id, endId: end, summary: "Started checking." }],
-      }
-      const [block] = ContextCompaction.commit(input)
-      const visible = ContextCompaction.render(block!)
-      expect(visible).toContain("Never push.")
-      expect(visible).toContain(outputs[0]!)
-      expect(visible).toContain("legacy todo")
-      expect(visible).not.toContain(outputs[2]!)
-      expect(visible).toContain(outputs[3]!)
-      expect(visible).toContain("shell exit 2")
-      expect(visible).not.toContain("hidden")
-      expect(ContextCompaction.read(f.chat.id, block!.shellExit!.messageID, 0, limits).text).toContain("hidden stdout")
-      expect(ContextCompaction.content(ContextCompaction.getRaw(f.chat.id, previous))).toContain(outputs[2]!)
-      ContextCompaction.deactivate(f.chat.id, block!.id)
-      yield* f.session.updatePart({ ...failed, state: { ...failed.state, metadata: { exit: 0 } } })
-      const [fixed] = ContextCompaction.commit({
-        ...input, messages: yield* f.session.messages({ sessionID: f.chat.id }), requestID: "fixed",
-      })
-      expect(fixed!.shellExit).toBeUndefined()
-    }))
+      previous = end
+      end = msg.id
+    }
+    const current = yield* f.session.updateMessage({ ...f.last, id: MessageID.ascending(), time: { created: 100 } })
+    yield* f.session.updatePart({
+      id: PartID.ascending(), messageID: current.id, sessionID: f.chat.id, type: "text", text: "Inspect the result.",
+    })
+    const failed = {
+      id: PartID.ascending(), sessionID: f.chat.id, messageID: end, type: "tool", tool: "bash", callID: "check",
+      state: { status: "completed", input: { command: "hidden command" }, title: "test", metadata: { exit: 2 },
+        output: "hidden stdout\n<shell_metadata>\nExit code 2\n</shell_metadata>", time: { start: 5, end: 6 } },
+    } satisfies MessageV2.ToolPart
+    yield* f.session.updatePart(failed)
+    const messages = yield* f.session.messages({ sessionID: f.chat.id })
+    const input = {
+      sessionID: f.chat.id, messages, limits, mode: "auto" as const, requestID: "evidence",
+      ranges: [{ startId: f.user.id, endId: end, summary: "Started checking." }],
+    }
+    const [block] = ContextCompaction.commit(input)
+    const visible = ContextCompaction.render(block!)
+    expect(visible).toContain("Never push.")
+    expect(visible).toContain(outputs[0]!)
+    expect(visible).toContain("legacy todo")
+    expect(visible).not.toContain(outputs[2]!)
+    expect(visible).toContain(outputs[3]!)
+    expect(visible).toContain("shell exit 2")
+    expect(visible).not.toContain("hidden")
+    expect(ContextCompaction.read(f.chat.id, block!.shellExit!.messageID, 0, limits).text).toContain("hidden stdout")
+    expect(ContextCompaction.content(ContextCompaction.getRaw(f.chat.id, previous))).toContain(outputs[2]!)
+    ContextCompaction.deactivate(f.chat.id, block!.id)
+    yield* f.session.updatePart({ ...failed, state: { ...failed.state, metadata: { exit: 0 } } })
+    const [fixed] = ContextCompaction.commit({
+      ...input, messages: yield* f.session.messages({ sessionID: f.chat.id }), requestID: "fixed",
+    })
+    expect(fixed!.shellExit).toBeUndefined()
+  })
 
   it.instance("protects exact user text, preserves raw history and idempotently commits", () => Effect.gen(function* () {
     const f = yield* fixture()

@@ -192,75 +192,63 @@ describe("experimental HttpApi", () => {
     },
   )
 
-  it.instance("returns declared worktree errors", () =>
-    Effect.gen(function* () {
-      const tmp = yield* TestInstance
-      const response = yield* request(ExperimentalPaths.worktree, tmp.directory, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({}),
-      })
+  it.instance("returns declared worktree errors", function* () {
+    const tmp = yield* TestInstance
+    const response = yield* request(ExperimentalPaths.worktree, tmp.directory, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    })
 
-      expect(response.status).toBe(400)
-      expect(yield* json(response)).toEqual({
-        name: "WorktreeNotGitError",
-        data: { message: "Worktrees are only supported for git projects" },
-      })
-    }),
-  )
+    expect(response.status).toBe(400)
+    expect(yield* json(response)).toEqual({
+      name: "WorktreeNotGitError",
+      data: { message: "Worktrees are only supported for git projects" },
+    })
+  })
 
-  it.instance(
-    "serves Console org switch through the default server app",
-    () =>
-      Effect.gen(function* () {
-        const tmp = yield* TestInstance
-        const accountID = yield* insertAccount()
-        const switched = yield* request(ExperimentalPaths.consoleSwitch, tmp.directory, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ accountID, orgID: "org-test" }),
-        })
+  it.instance("serves Console org switch through the default server app", function* () {
+    const tmp = yield* TestInstance
+    const accountID = yield* insertAccount()
+    const switched = yield* request(ExperimentalPaths.consoleSwitch, tmp.directory, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ accountID, orgID: "org-test" }),
+    })
 
-        expect(switched.status).toBe(200)
-        expect(yield* json(switched)).toBe(true)
-      }),
-    { config: { formatter: false, lsp: false } },
-  )
+    expect(switched.status).toBe(200)
+    expect(yield* json(switched)).toBe(true)
+  }, { config: { formatter: false, lsp: false } })
 
-  it.instance(
-    "serves global session list through the default server app",
-    () =>
-      Effect.gen(function* () {
-        const tmp = yield* TestInstance
-        const first = yield* createSession({ title: "page-one" })
-        const second = yield* createSession({ title: "page-two" })
-        yield* setSessionUpdated(first, 1)
-        yield* setSessionUpdated(second, 2)
+  it.instance("serves global session list through the default server app", function* () {
+    const tmp = yield* TestInstance
+    const first = yield* createSession({ title: "page-one" })
+    const second = yield* createSession({ title: "page-two" })
+    yield* setSessionUpdated(first, 1)
+    yield* setSessionUpdated(second, 2)
 
-        const page = yield* request(
-          `${ExperimentalPaths.session}?${new URLSearchParams({ directory: tmp.directory, limit: "1" })}`,
-          tmp.directory,
-        )
-        expect(page.status).toBe(200)
-        expect(page.headers.get("x-next-cursor")).toBeTruthy()
+    const page = yield* request(
+      `${ExperimentalPaths.session}?${new URLSearchParams({ directory: tmp.directory, limit: "1" })}`,
+      tmp.directory,
+    )
+    expect(page.status).toBe(200)
+    expect(page.headers.get("x-next-cursor")).toBeTruthy()
 
-        const body = yield* json<Session.GlobalInfo[]>(page)
-        expect(body.map((session) => session.id)).toEqual([second.id])
-        expect(body[0].project?.id).toBe(second.projectID)
+    const body = yield* json<Session.GlobalInfo[]>(page)
+    expect(body.map((session) => session.id)).toEqual([second.id])
+    expect(body[0].project?.id).toBe(second.projectID)
 
-        const next = yield* request(
-          `${ExperimentalPaths.session}?${new URLSearchParams({
-            directory: tmp.directory,
-            limit: "10",
-            cursor: body[0].time.updated.toString(),
-          })}`,
-          tmp.directory,
-        )
-        expect(next.status).toBe(200)
-        expect((yield* json<Session.GlobalInfo[]>(next)).map((session) => session.id)).toContain(first.id)
-      }),
-    { git: true, config: { formatter: false, lsp: false } },
-  )
+    const next = yield* request(
+      `${ExperimentalPaths.session}?${new URLSearchParams({
+        directory: tmp.directory,
+        limit: "10",
+        cursor: body[0].time.updated.toString(),
+      })}`,
+      tmp.directory,
+    )
+    expect(next.status).toBe(200)
+    expect((yield* json<Session.GlobalInfo[]>(next)).map((session) => session.id)).toContain(first.id)
+  }, { git: true, config: { formatter: false, lsp: false } })
 
   testWorktreeMutations(
     "serves worktree mutations through the default server app",

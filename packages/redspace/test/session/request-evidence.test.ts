@@ -1096,67 +1096,65 @@ describe("session.request-evidence", () => {
     RequestEvidence.reset()
   })
 
-  it.effect("observes the exact native fetch body without replacing OAuth fetch semantics", () =>
-    Effect.gen(function* () {
-      RequestEvidence.reset()
-      let wireBody: BodyInit | null | undefined
-      let observedBody: unknown
-      const observer = RequestEvidence.create(context({ runtime: "native" }))
-      const captured: ReturnType<typeof observer.capture>[] = []
-      let transport: RequestEvidence.TransportObservation | undefined
-      const customFetch = Object.assign(
-        async (_input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1]) => {
-          wireBody = init?.body
-          transport = RequestEvidence.observeTransport({
-            accountID: "private-native-account",
-            endpoint: "https://example.test/final-native-route",
-            body: init?.body,
-          })
-          return new Response(
-            [
-              `data: ${JSON.stringify({ type: "response.output_text.delta", item_id: "msg_1", delta: "ok" })}`,
-              "",
-              `data: ${JSON.stringify({ type: "response.completed", response: { usage: { input_tokens: 1, output_tokens: 1 } } })}`,
-              "",
-            ].join("\n"),
-            { headers: { "Content-Type": "text/event-stream" } },
-          )
-        },
-        { preconnect: () => undefined },
-      ) satisfies typeof fetch
-      const llmClient = yield* LLMClient.Service
-      const native = LLMNativeRuntime.stream({
-        model,
-        provider: { ...provider, options: { apiKey: OAUTH_DUMMY_KEY, fetch: customFetch } },
-        auth: { type: "oauth", refresh: "refresh", access: "access", expires: Date.now() + 60_000 },
-        llmClient,
-        messages: [{ role: "user", content: "hello" }],
-        tools: {},
-        providerOptions: { instructions: "private native system" },
-        headers: {},
-        abort: new AbortController().signal,
-        requestEvidence: observer,
-        observeRequest(body) {
-          observedBody = body
-          captured.push(observer.capture(body))
-        },
-      })
-      expect(native.type).toBe("supported")
-      if (native.type === "unsupported") return
-      yield* native.stream.pipe(Stream.runCollect)
+  it.effect("observes the exact native fetch body without replacing OAuth fetch semantics", function* () {
+    RequestEvidence.reset()
+    let wireBody: BodyInit | null | undefined
+    let observedBody: unknown
+    const observer = RequestEvidence.create(context({ runtime: "native" }))
+    const captured: ReturnType<typeof observer.capture>[] = []
+    let transport: RequestEvidence.TransportObservation | undefined
+    const customFetch = Object.assign(
+      async (_input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1]) => {
+        wireBody = init?.body
+        transport = RequestEvidence.observeTransport({
+          accountID: "private-native-account",
+          endpoint: "https://example.test/final-native-route",
+          body: init?.body,
+        })
+        return new Response(
+          [
+            `data: ${JSON.stringify({ type: "response.output_text.delta", item_id: "msg_1", delta: "ok" })}`,
+            "",
+            `data: ${JSON.stringify({ type: "response.completed", response: { usage: { input_tokens: 1, output_tokens: 1 } } })}`,
+            "",
+          ].join("\n"),
+          { headers: { "Content-Type": "text/event-stream" } },
+        )
+      },
+      { preconnect: () => undefined },
+    ) satisfies typeof fetch
+    const llmClient = yield* LLMClient.Service
+    const native = LLMNativeRuntime.stream({
+      model,
+      provider: { ...provider, options: { apiKey: OAUTH_DUMMY_KEY, fetch: customFetch } },
+      auth: { type: "oauth", refresh: "refresh", access: "access", expires: Date.now() + 60_000 },
+      llmClient,
+      messages: [{ role: "user", content: "hello" }],
+      tools: {},
+      providerOptions: { instructions: "private native system" },
+      headers: {},
+      abort: new AbortController().signal,
+      requestEvidence: observer,
+      observeRequest(body) {
+        observedBody = body
+        captured.push(observer.capture(body))
+      },
+    })
+    expect(native.type).toBe("supported")
+    if (native.type === "unsupported") return
+    yield* native.stream.pipe(Stream.runCollect)
 
-      expect(typeof wireBody).toBe("object")
-      expect(typeof observedBody).toBe("string")
-      expect(JSON.parse(observedBody as string)).toMatchObject({
-        instructions: "private native system",
-      })
-      expect(JSON.stringify(captured[0])).not.toContain("private native system")
-      const transportID = transport?.requestID
-      if (!transportID) throw new Error("Native transport was not observed")
-      expect(captured[0]?.requestID).toBe(transportID)
-      expect(captured[0]).toMatchObject({ status: "captured", system: { change: "baseline" } })
-      expect(JSON.stringify(transport)).not.toContain("private-native-account")
-      RequestEvidence.reset()
-    }),
-  )
+    expect(typeof wireBody).toBe("object")
+    expect(typeof observedBody).toBe("string")
+    expect(JSON.parse(observedBody as string)).toMatchObject({
+      instructions: "private native system",
+    })
+    expect(JSON.stringify(captured[0])).not.toContain("private native system")
+    const transportID = transport?.requestID
+    if (!transportID) throw new Error("Native transport was not observed")
+    expect(captured[0]?.requestID).toBe(transportID)
+    expect(captured[0]).toMatchObject({ status: "captured", system: { change: "baseline" } })
+    expect(JSON.stringify(transport)).not.toContain("private-native-account")
+    RequestEvidence.reset()
+  })
 })

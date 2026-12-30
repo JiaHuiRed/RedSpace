@@ -76,44 +76,41 @@ function dcpState(block: { startId: string; endId: string; anchor: string; block
 }
 
 describe("DCP state import", () => {
-  it.instance("imports active blocks, projects them and stays idempotent", () =>
-    Effect.gen(function* () {
-      const { chat, user, assistant } = yield* fixture()
-      const first = importDcp(chat.id, dcpState({ startId: user.id, endId: assistant.id, anchor: assistant.id }), limits)
-      expect(first.blocks).toHaveLength(1)
-      expect(first.imported).toBe(1)
-      const projected = ContextCompaction.project(
-        MessageV2.filterCompactedOrdered(MessageV2.stream(chat.id)), ContextCompaction.list(chat.id),
-      )
-      expect(projected).toHaveLength(2)
-      expect(JSON.stringify(projected[0])).toContain("DCP import")
-      const before = ContextCompaction.list(chat.id).map((block) => block.id)
-      const repeat = importDcp(chat.id, dcpState({ startId: user.id, endId: assistant.id, anchor: assistant.id }), limits)
-      expect(repeat.imported).toBe(0)
-      expect(repeat.blocks.map((block) => block.id)).toEqual(before)
-    }))
+  it.instance("imports active blocks, projects them and stays idempotent", function* () {
+    const { chat, user, assistant } = yield* fixture()
+    const first = importDcp(chat.id, dcpState({ startId: user.id, endId: assistant.id, anchor: assistant.id }), limits)
+    expect(first.blocks).toHaveLength(1)
+    expect(first.imported).toBe(1)
+    const projected = ContextCompaction.project(
+      MessageV2.filterCompactedOrdered(MessageV2.stream(chat.id)), ContextCompaction.list(chat.id),
+    )
+    expect(projected).toHaveLength(2)
+    expect(JSON.stringify(projected[0])).toContain("DCP import")
+    const before = ContextCompaction.list(chat.id).map((block) => block.id)
+    const repeat = importDcp(chat.id, dcpState({ startId: user.id, endId: assistant.id, anchor: assistant.id }), limits)
+    expect(repeat.imported).toBe(0)
+    expect(repeat.blocks.map((block) => block.id)).toEqual(before)
+  })
 
-  it.instance("rejects legacy, ambiguous and missing-source state without writing", () =>
-    Effect.gen(function* () {
-      const { chat, user, assistant } = yield* fixture()
-      expect(() => importDcp(chat.id, { prune: { tools: {} }, stats: { pruneTokenCounter: 0, totalPruneTokens: 0 } }, limits))
-        .toThrow("legacy")
-      const ambiguous = dcpState({ startId: user.id, endId: assistant.id, anchor: assistant.id })
-      ;(ambiguous.prune.messages.blocksById["1"] as Record<string, unknown>).active = false
-      expect(() => importDcp(chat.id, ambiguous, limits)).toThrow("ambiguous")
-      expect(() => importDcp(chat.id, dcpState({ startId: "msg_missing", endId: assistant.id, anchor: assistant.id }), limits))
-        .toThrow("missing from this session")
-      expect(ContextCompaction.list(chat.id)).toHaveLength(0)
-    }))
+  it.instance("rejects legacy, ambiguous and missing-source state without writing", function* () {
+    const { chat, user, assistant } = yield* fixture()
+    expect(() => importDcp(chat.id, { prune: { tools: {} }, stats: { pruneTokenCounter: 0, totalPruneTokens: 0 } }, limits))
+      .toThrow("legacy")
+    const ambiguous = dcpState({ startId: user.id, endId: assistant.id, anchor: assistant.id })
+    ;(ambiguous.prune.messages.blocksById["1"] as Record<string, unknown>).active = false
+    expect(() => importDcp(chat.id, ambiguous, limits)).toThrow("ambiguous")
+    expect(() => importDcp(chat.id, dcpState({ startId: "msg_missing", endId: assistant.id, anchor: assistant.id }), limits))
+      .toThrow("missing from this session")
+    expect(ContextCompaction.list(chat.id)).toHaveLength(0)
+  })
 
-  it.instance("refuses to merge into a foreign ledger and keeps latest user protected", () =>
-    Effect.gen(function* () {
-      const { chat, user, assistant, latest } = yield* fixture()
-      // 账本为空时 latest user 保护由 commit 兜底；非空时合并拒绝先拦。
-      expect(() => importDcp(chat.id, dcpState({ startId: user.id, endId: latest.id, anchor: latest.id }), limits))
-        .toThrow("current user request")
-      importDcp(chat.id, dcpState({ startId: user.id, endId: assistant.id, anchor: assistant.id }), limits)
-      const other = dcpState({ startId: user.id, endId: assistant.id, anchor: assistant.id, blockId: 9 })
-      expect(() => importDcp(chat.id, other, limits)).toThrow("refusing to merge")
-    }))
+  it.instance("refuses to merge into a foreign ledger and keeps latest user protected", function* () {
+    const { chat, user, assistant, latest } = yield* fixture()
+    // 账本为空时 latest user 保护由 commit 兜底；非空时合并拒绝先拦。
+    expect(() => importDcp(chat.id, dcpState({ startId: user.id, endId: latest.id, anchor: latest.id }), limits))
+      .toThrow("current user request")
+    importDcp(chat.id, dcpState({ startId: user.id, endId: assistant.id, anchor: assistant.id }), limits)
+    const other = dcpState({ startId: user.id, endId: assistant.id, anchor: assistant.id, blockId: 9 })
+    expect(() => importDcp(chat.id, other, limits)).toThrow("refusing to merge")
+  })
 })

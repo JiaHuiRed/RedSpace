@@ -250,68 +250,62 @@ const { McpOAuthCallback } = await import("../../src/mcp/oauth-callback")
 
 const it = testEffect(MCP.defaultLayer)
 
-it.instance(
-  "local WebQA uses the live owner, declines before dispatch only, and never replays a shared failure",
-  () => Effect.gen(function* () {
-    const mcp = yield* MCP.Service
-    lastCreatedClientName = "webqa"
-    const server = getOrCreateClientState("webqa")
-    server.tools = ["webqa_interact", "webqa_screenshot"].map((name) => ({
-      name, inputSchema: { type: "object", properties: {} }, annotations: { idempotentHint: true },
-    }))
-    yield* mcp.add("webqa", { type: "local", command: ["echo", "webqa"] })
-    const tools = yield* mcp.tools()
-    const tool = tools.webqa_webqa_interact
-    expect(MCP.isProjectPageTool(tool)).toBe(true)
-    expect(MCP.isProjectPageTool(MCP.inheritToolBinding(tool, { ...tool }))).toBe(true)
-    expect(MCP.isProjectPageTool(tools.webqa_webqa_screenshot)).toBe(false)
-    const interact = tools.webqa_webqa_interact.execute!
-    const screenshot = tools.webqa_webqa_screenshot.execute!
-    const abortSignal = new AbortController().signal
-    const options = { abortSignal } as Parameters<typeof interact>[1]
-    const args = { steps: [{ action: "observe" }], sessionID: "forged" }
-    const owner = { directory: "/here", sessionID: "ses_here", run: "run", call: "call" }
-    yield* Effect.promise(async () => {
-      let calls = 0
-      const remove = WebQaPreview.installProjectPage(async (request, signal) => {
-        expect(request.sessionID).toBe("ses_here")
-        expect(signal).toBe(abortSignal)
-        calls++
-        if (calls === 1) return { content: [{type: "text", text: "shared"}] }
-        if (calls === 2) return
-        throw Error("interrupted")
-      })
-      try {
-        const run = () => WebQaPreview.withPreview(owner, async () => interact(args, options))
-        expect(await run()).toMatchObject({content: [{text:"shared"}]})
-        expect(server.callToolCalls).toBe(0)
-        await run()
-        await interact(args, options)
-        await WebQaPreview.withPreview({...owner, live:false}, async () => interact(args, options))
-        await WebQaPreview.withPreview(owner, async () => screenshot({}, options))
-        expect(server.callToolCalls).toBe(4)
-        await expect(run()).rejects.toThrow("interrupted")
-        expect(server.callToolCalls).toBe(4)
-        expect(calls).toBe(3)
-      } finally {
-        remove()
-      }
+it.instance("local WebQA uses the live owner, declines before dispatch only, and never replays a shared failure", function* () {
+  const mcp = yield* MCP.Service
+  lastCreatedClientName = "webqa"
+  const server = getOrCreateClientState("webqa")
+  server.tools = ["webqa_interact", "webqa_screenshot"].map((name) => ({
+    name, inputSchema: { type: "object", properties: {} }, annotations: { idempotentHint: true },
+  }))
+  yield* mcp.add("webqa", { type: "local", command: ["echo", "webqa"] })
+  const tools = yield* mcp.tools()
+  const tool = tools.webqa_webqa_interact
+  expect(MCP.isProjectPageTool(tool)).toBe(true)
+  expect(MCP.isProjectPageTool(MCP.inheritToolBinding(tool, { ...tool }))).toBe(true)
+  expect(MCP.isProjectPageTool(tools.webqa_webqa_screenshot)).toBe(false)
+  const interact = tools.webqa_webqa_interact.execute!
+  const screenshot = tools.webqa_webqa_screenshot.execute!
+  const abortSignal = new AbortController().signal
+  const options = { abortSignal } as Parameters<typeof interact>[1]
+  const args = { steps: [{ action: "observe" }], sessionID: "forged" }
+  const owner = { directory: "/here", sessionID: "ses_here", run: "run", call: "call" }
+  yield* Effect.promise(async () => {
+    let calls = 0
+    const remove = WebQaPreview.installProjectPage(async (request, signal) => {
+      expect(request.sessionID).toBe("ses_here")
+      expect(signal).toBe(abortSignal)
+      calls++
+      if (calls === 1) return { content: [{type: "text", text: "shared"}] }
+      if (calls === 2) return
+      throw Error("interrupted")
     })
-  }),
-  { config: { mcp: {} } },
-)
+    try {
+      const run = () => WebQaPreview.withPreview(owner, async () => interact(args, options))
+      expect(await run()).toMatchObject({content: [{text:"shared"}]})
+      expect(server.callToolCalls).toBe(0)
+      await run()
+      await interact(args, options)
+      await WebQaPreview.withPreview({...owner, live:false}, async () => interact(args, options))
+      await WebQaPreview.withPreview(owner, async () => screenshot({}, options))
+      expect(server.callToolCalls).toBe(4)
+      await expect(run()).rejects.toThrow("interrupted")
+      expect(server.callToolCalls).toBe(4)
+      expect(calls).toBe(3)
+    } finally {
+      remove()
+    }
+  })
+}, { config: { mcp: {} } })
 
-it.instance("passes a long startup timeout through to SDK initialize for local and remote servers", () =>
-  Effect.gen(function* () {
-    const mcp = yield* MCP.Service
-    lastCreatedClientName = "slow-local"
-    yield* mcp.add("slow-local", { type: "local", command: ["echo", "test"], timeout: 180_000 })
-    expect(getOrCreateClientState("slow-local").initializeTimeout).toBe(180_000)
-    lastCreatedClientName = "slow-remote"
-    yield* mcp.add("slow-remote", { type: "remote", url: "http://localhost:9999/mcp", oauth: false, timeout: 90_000 })
-    expect(getOrCreateClientState("slow-remote").initializeTimeout).toBe(90_000)
-  }),
-)
+it.instance("passes a long startup timeout through to SDK initialize for local and remote servers", function* () {
+  const mcp = yield* MCP.Service
+  lastCreatedClientName = "slow-local"
+  yield* mcp.add("slow-local", { type: "local", command: ["echo", "test"], timeout: 180_000 })
+  expect(getOrCreateClientState("slow-local").initializeTimeout).toBe(180_000)
+  lastCreatedClientName = "slow-remote"
+  yield* mcp.add("slow-remote", { type: "remote", url: "http://localhost:9999/mcp", oauth: false, timeout: 90_000 })
+  expect(getOrCreateClientState("slow-remote").initializeTimeout).toBe(90_000)
+})
 
 it.instance(
   "does not create a second client while initial connection is pending",
@@ -498,19 +492,17 @@ it.instance(
   { files: { "redcode.jsonc": "{}" } },
 )
 
-it.live("disposing an instance interrupts its pending initial transport", () =>
-  Effect.gen(function* () {
-    connectShouldHang = true
-    yield* Effect.scoped(
-      provideTmpdirInstance(
-        () => MCP.Service.use((mcp) => mcp.status().pipe(Effect.asVoid)),
-        { config: { mcp: { "dispose-pending": { type: "local", command: ["echo", "test"] } } } },
-      ),
-    ).pipe(Effect.provide(CrossSpawnSpawner.defaultLayer))
-    expect(clientCreateCount).toBe(1)
-    expect(transportCloseCount).toBe(1)
-  }),
-)
+it.live("disposing an instance interrupts its pending initial transport", function* () {
+  connectShouldHang = true
+  yield* Effect.scoped(
+    provideTmpdirInstance(
+      () => MCP.Service.use((mcp) => mcp.status().pipe(Effect.asVoid)),
+      { config: { mcp: { "dispose-pending": { type: "local", command: ["echo", "test"] } } } },
+    ),
+  ).pipe(Effect.provide(CrossSpawnSpawner.defaultLayer))
+  expect(clientCreateCount).toBe(1)
+  expect(transportCloseCount).toBe(1)
+})
 
 function statusName(status: Record<string, MCPNS.Status> | MCPNS.Status, server: string) {
   if ("status" in status) return status.status
@@ -768,17 +760,15 @@ function seedToolsCache(serverName: string, directory: string, name = "test_tool
   )
 }
 
-it.instance("a remote WebQA with the same wire name cannot advertise the desktop page", () =>
-  Effect.gen(function* () {
-    const mcp = yield* MCP.Service
-    lastCreatedClientName = "webqa"
-    getOrCreateClientState("webqa").tools = [{ name: "webqa_interact", inputSchema: { type: "object", properties: {} } }]
-    yield* mcp.add("webqa", { type: "remote", url: "http://localhost:9999/mcp", oauth: false })
-    const tool = (yield* mcp.tools()).webqa_webqa_interact
-    expect(tool).toBeDefined()
-    expect(MCP.isProjectPageTool(tool)).toBe(false)
-  }),
-)
+it.instance("a remote WebQA with the same wire name cannot advertise the desktop page", function* () {
+  const mcp = yield* MCP.Service
+  lastCreatedClientName = "webqa"
+  getOrCreateClientState("webqa").tools = [{ name: "webqa_interact", inputSchema: { type: "object", properties: {} } }]
+  yield* mcp.add("webqa", { type: "remote", url: "http://localhost:9999/mcp", oauth: false })
+  const tool = (yield* mcp.tools()).webqa_webqa_interact
+  expect(tool).toBeDefined()
+  expect(MCP.isProjectPageTool(tool)).toBe(false)
+})
 
 it.instance(
   "a deferred local WebQA can advertise the page without starting the server",

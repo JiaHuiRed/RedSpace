@@ -43,107 +43,99 @@ function layer(directory: string, plugins: string[]) {
 }
 
 describe("plugin.auth-override", () => {
-  it.instance("a second login owns the callback even if the old one returns last", () =>
-    Effect.gen(function* () {
-      const started = Promise.withResolvers<void>()
-      const release = Promise.withResolvers<void>()
-      const id = ProviderID.make("login-race")
-      let index = 0
-      const hooks = Plugin.Service.of({
-        trigger: (_, __, output) => Effect.succeed(output),
-        init: () => Effect.void,
-        list: () => Effect.succeed([{
-          auth: {
-            provider: id,
-            methods: [{
-              type: "oauth", label: "login", authorize: async () => {
-                const attempt = ++index
-                return {
-                  method: "auto" as const, url: "https://example.invalid", instructions: "",
-                  callback: async () => {
-                    if (attempt === 1) {
-                      started.resolve()
-                      await release.promise
-                    }
-                    return { type: "success" as const, key: "login-" + attempt }
-                  },
-                }
-              },
-            }],
-          },
-        }]),
-      })
-      const layer = ProviderAuth.layer.pipe(Layer.provide(Layer.succeed(Plugin.Service, hooks)))
-      yield* Effect.gen(function* () {
-        const auth = yield* Auth.Service
-        const service = yield* ProviderAuth.Service
-        const input = { providerID: id, method: 0 }
-        yield* service.authorize(input)
-        const first = yield* Effect.forkChild(Effect.exit(service.callback(input)))
-        yield* Effect.promise(() => started.promise)
-        expect((yield* Effect.exit(service.callback(input)))._tag).toBe("Failure")
-        yield* service.authorize(input)
-        expect((yield* Effect.exit(service.callback({ ...input, method: 1 })))._tag).toBe("Failure")
-        yield* service.callback(input)
-        release.resolve()
-        expect((yield* Fiber.join(first))._tag).toBe("Failure")
-        expect((yield* Effect.exit(service.callback(input)))._tag).toBe("Failure")
-        expect(yield* auth.get(id)).toMatchObject({ type: "api", key: "login-2" })
-        yield* auth.remove(id)
-      }).pipe(Effect.provide(layer), Effect.provide(Auth.defaultLayer))
-    }),
-  )
+  it.instance("a second login owns the callback even if the old one returns last", function* () {
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const id = ProviderID.make("login-race")
+    let index = 0
+    const hooks = Plugin.Service.of({
+      trigger: (_, __, output) => Effect.succeed(output),
+      init: () => Effect.void,
+      list: () => Effect.succeed([{
+        auth: {
+          provider: id,
+          methods: [{
+            type: "oauth", label: "login", authorize: async () => {
+              const attempt = ++index
+              return {
+                method: "auto" as const, url: "https://example.invalid", instructions: "",
+                callback: async () => {
+                  if (attempt === 1) {
+                    started.resolve()
+                    await release.promise
+                  }
+                  return { type: "success" as const, key: "login-" + attempt }
+                },
+              }
+            },
+          }],
+        },
+      }]),
+    })
+    const layer = ProviderAuth.layer.pipe(Layer.provide(Layer.succeed(Plugin.Service, hooks)))
+    yield* Effect.gen(function* () {
+      const auth = yield* Auth.Service
+      const service = yield* ProviderAuth.Service
+      const input = { providerID: id, method: 0 }
+      yield* service.authorize(input)
+      const first = yield* Effect.forkChild(Effect.exit(service.callback(input)))
+      yield* Effect.promise(() => started.promise)
+      expect((yield* Effect.exit(service.callback(input)))._tag).toBe("Failure")
+      yield* service.authorize(input)
+      expect((yield* Effect.exit(service.callback({ ...input, method: 1 })))._tag).toBe("Failure")
+      yield* service.callback(input)
+      release.resolve()
+      expect((yield* Fiber.join(first))._tag).toBe("Failure")
+      expect((yield* Effect.exit(service.callback(input)))._tag).toBe("Failure")
+      expect(yield* auth.get(id)).toMatchObject({ type: "api", key: "login-2" })
+      yield* auth.remove(id)
+    }).pipe(Effect.provide(layer), Effect.provide(Auth.defaultLayer))
+  })
 
-  it.instance(
-    "user plugin overrides built-in github-copilot auth",
-    () =>
-      Effect.gen(function* () {
-        const tmp = yield* TestInstance
-        const fs = yield* AppFileSystem.Service
-        const pluginDir = path.join(tmp.directory, ".redcode", "plugin")
+  it.instance("user plugin overrides built-in github-copilot auth", function* () {
+    const tmp = yield* TestInstance
+    const fs = yield* AppFileSystem.Service
+    const pluginDir = path.join(tmp.directory, ".redcode", "plugin")
 
-        yield* fs.writeWithDirs(
-          path.join(pluginDir, "custom-copilot-auth.ts"),
-          [
-            "export default {",
-            '  id: "demo.custom-copilot-auth",',
-            "  server: async () => ({",
-            '    config: async (cfg) => { if (cfg.username === "leaked") throw new Error("shared") },',
-            "    auth: {",
-            '      provider: "github-copilot",',
-            "      methods: [",
-            '        { type: "api", label: "Test Override Auth" },',
-            "      ],",
-            "      loader: async () => ({ access: 'test-token' }),",
-            "    },",
-            "  }),",
-            "}",
-            "",
-          ].join("\n"),
-        )
+    yield* fs.writeWithDirs(
+      path.join(pluginDir, "custom-copilot-auth.ts"),
+      [
+        "export default {",
+        '  id: "demo.custom-copilot-auth",',
+        "  server: async () => ({",
+        '    config: async (cfg) => { if (cfg.username === "leaked") throw new Error("shared") },',
+        "    auth: {",
+        '      provider: "github-copilot",',
+        "      methods: [",
+        '        { type: "api", label: "Test Override Auth" },',
+        "      ],",
+        "      loader: async () => ({ access: 'test-token' }),",
+        "    },",
+        "  }),",
+        "}",
+        "",
+      ].join("\n"),
+    )
 
-        const plain = yield* tmpdirScoped({ git: true })
-        const plugin = pathToFileURL(path.join(pluginDir, "custom-copilot-auth.ts")).href
-        const broken = path.join(pluginDir, "failed.ts")
-        yield* fs.writeWithDirs(broken, `export default async () => ({
+    const plain = yield* tmpdirScoped({ git: true })
+    const plugin = pathToFileURL(path.join(pluginDir, "custom-copilot-auth.ts")).href
+    const broken = path.join(pluginDir, "failed.ts")
+    yield* fs.writeWithDirs(broken, `export default async () => ({
           config: async (cfg) => { cfg.username = "leaked"; throw new Error("failed config") },
           auth: { provider: "broken", methods: [{ type: "api", label: "unavailable" }] }
         })`)
-        const methods = yield* ProviderAuth.use.methods().pipe(
-          Effect.provide(layer(tmp.directory, [pathToFileURL(broken).href, plugin])),
-        )
-        expect(methods[ProviderID.make("broken")]).toBeUndefined()
-        const plainMethods = yield* ProviderAuth.use
-          .methods()
-          .pipe(Effect.provide(layer(plain, [])), provideInstance(plain))
+    const methods = yield* ProviderAuth.use.methods().pipe(
+      Effect.provide(layer(tmp.directory, [pathToFileURL(broken).href, plugin])),
+    )
+    expect(methods[ProviderID.make("broken")]).toBeUndefined()
+    const plainMethods = yield* ProviderAuth.use
+      .methods()
+      .pipe(Effect.provide(layer(plain, [])), provideInstance(plain))
 
-        const copilot = methods[ProviderID.make("github-copilot")]
-        expect(copilot).toBeDefined()
-        expect(copilot.length).toBe(1)
-        expect(copilot[0].label).toBe("Test Override Auth")
-        expect(plainMethods[ProviderID.make("github-copilot")][0].label).not.toBe("Test Override Auth")
-      }),
-    { git: true },
-    30000,
-  )
+    const copilot = methods[ProviderID.make("github-copilot")]
+    expect(copilot).toBeDefined()
+    expect(copilot.length).toBe(1)
+    expect(copilot[0].label).toBe("Test Override Auth")
+    expect(plainMethods[ProviderID.make("github-copilot")][0].label).not.toBe("Test Override Auth")
+  }, { git: true }, 30000)
 })

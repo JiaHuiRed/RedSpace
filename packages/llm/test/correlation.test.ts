@@ -184,54 +184,52 @@ describe("RequestCorrelation", () => {
   // must bind the correlation to each subscription, not to a shared closure or a
   // shared prepared request object. The first subscription's response is held
   // open while the second one finishes so a cross-association would be visible.
-  it.live("keeps concurrent subscriptions of one prepared stream on their own ids", () =>
-    Effect.gen(function* () {
-      let calls = 0
-      let release!: () => void
-      const gate = new Promise<void>((resolve) => {
-        release = resolve
-      })
-      const runtime = {
-        http: {
-          execute: (request: HttpClientRequest.HttpClientRequest) =>
-            Effect.gen(function* () {
-              const index = calls++
-              correlateRequest(request, `attempt-${index}`)
-              return HttpClientResponse.fromWeb(
-                request,
-                index === 0 ? gatedChat("slow", gate) : chatText("fast"),
-              )
-            }),
-        },
-      }
-
-      const route = OpenAIChat.route.with({ endpoint: { baseURL: "https://api.openai.test/v1" } })
-      const request = LLM.request({ model: route.model({ id: "gpt-4o-mini" }), prompt: "Hello" })
-      const prepared = yield* route.prepareTransport(yield* route.body.from(request), request)
-      const stream = route.streamPrepared(prepared, request, runtime)
-
-      const collect = stream.pipe(
-        Stream.runCollect,
-        Effect.map((events) => Array.from(events)),
-        Effect.tap((events) =>
-          Effect.sync(() => {
-            if (events.some((event) => event.type === "text-delta" && event.text === "fast")) release()
+  it.live("keeps concurrent subscriptions of one prepared stream on their own ids", function* () {
+    let calls = 0
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const runtime = {
+      http: {
+        execute: (request: HttpClientRequest.HttpClientRequest) =>
+          Effect.gen(function* () {
+            const index = calls++
+            correlateRequest(request, `attempt-${index}`)
+            return HttpClientResponse.fromWeb(
+              request,
+              index === 0 ? gatedChat("slow", gate) : chatText("fast"),
+            )
           }),
-        ),
-      )
+      },
+    }
 
-      const [a, b] = yield* Effect.all([collect, collect], { concurrency: 2 })
-      const text = (events: ReadonlyArray<EventLike>) =>
-        events
-          .filter((event) => event.type === "text-delta")
-          .map((event) => event.text ?? "")
-          .join("")
-      const fast = text(a) === "fast" ? a : b
-      const slow = fast === a ? b : a
+    const route = OpenAIChat.route.with({ endpoint: { baseURL: "https://api.openai.test/v1" } })
+    const request = LLM.request({ model: route.model({ id: "gpt-4o-mini" }), prompt: "Hello" })
+    const prepared = yield* route.prepareTransport(yield* route.body.from(request), request)
+    const stream = route.streamPrepared(prepared, request, runtime)
 
-      expect(calls).toBe(2)
-      expect(stepFinish(fast)?.requestID).toBe("attempt-1")
-      expect(stepFinish(slow)?.requestID).toBe("attempt-0")
-    }),
-  )
+    const collect = stream.pipe(
+      Stream.runCollect,
+      Effect.map((events) => Array.from(events)),
+      Effect.tap((events) =>
+        Effect.sync(() => {
+          if (events.some((event) => event.type === "text-delta" && event.text === "fast")) release()
+        }),
+      ),
+    )
+
+    const [a, b] = yield* Effect.all([collect, collect], { concurrency: 2 })
+    const text = (events: ReadonlyArray<EventLike>) =>
+      events
+        .filter((event) => event.type === "text-delta")
+        .map((event) => event.text ?? "")
+        .join("")
+    const fast = text(a) === "fast" ? a : b
+    const slow = fast === a ? b : a
+
+    expect(calls).toBe(2)
+    expect(stepFinish(fast)?.requestID).toBe("attempt-1")
+    expect(stepFinish(slow)?.requestID).toBe("attempt-0")
+  })
 })

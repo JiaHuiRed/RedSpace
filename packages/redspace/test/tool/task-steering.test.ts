@@ -137,314 +137,306 @@ const readChildMessage = (sessionID: SessionID, messageID: MessageID) =>
   )
 
 describe("user task steering", () => {
-  it.instance("writes one user-sourced child message and one bounded parent trace while the task is still running", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const sessions = yield* Session.Service
-      const jobs = yield* BackgroundJob.Service
-      const instance = yield* InstanceRef
-      if (!instance) return yield* Effect.die("InstanceRef missing")
-      const parent = yield* sessions.create({})
-      const child = yield* sessions.create({ parentID: parent.id })
-      yield* seedUser(sessions, child.id, "initial task")
-      const childDirectory = path.join(test.directory, "child-directory")
-      const childInstance = { ...instance, directory: childDirectory, worktree: childDirectory }
-      const observed: string[] = []
-      const ops = steeringOps({
-        sessions,
-        parentSessionID: parent.id,
-        observed,
-        failParent: { value: false },
-      })
-      yield* jobs.start({
-        id: child.id,
-        type: "task",
-        metadata: { parentSessionId: parent.id },
-        run: runSteerableTask(
-          { sessionID: child.id, parentSessionID: parent.id, ops, sessions, parentInstance: instance },
-          Effect.never,
-        ).pipe(
-          Effect.map((result) => result.parts.findLast((part) => part.type === "text")?.text ?? ""),
-          Effect.provideService(InstanceRef, childInstance),
-        ),
-      })
+  it.instance("writes one user-sourced child message and one bounded parent trace while the task is still running", function* () {
+    const test = yield* TestInstance
+    const sessions = yield* Session.Service
+    const jobs = yield* BackgroundJob.Service
+    const instance = yield* InstanceRef
+    if (!instance) return yield* Effect.die("InstanceRef missing")
+    const parent = yield* sessions.create({})
+    const child = yield* sessions.create({ parentID: parent.id })
+    yield* seedUser(sessions, child.id, "initial task")
+    const childDirectory = path.join(test.directory, "child-directory")
+    const childInstance = { ...instance, directory: childDirectory, worktree: childDirectory }
+    const observed: string[] = []
+    const ops = steeringOps({
+      sessions,
+      parentSessionID: parent.id,
+      observed,
+      failParent: { value: false },
+    })
+    yield* jobs.start({
+      id: child.id,
+      type: "task",
+      metadata: { parentSessionId: parent.id },
+      run: runSteerableTask(
+        { sessionID: child.id, parentSessionID: parent.id, ops, sessions, parentInstance: instance },
+        Effect.never,
+      ).pipe(
+        Effect.map((result) => result.parts.findLast((part) => part.type === "text")?.text ?? ""),
+        Effect.provideService(InstanceRef, childInstance),
+      ),
+    })
 
-      const sent = steerTaskFromUser({
-        taskID: child.id,
-        parentSessionID: parent.id,
-        message: "只核查 KH 的同步入口，先别看归档",
-        requestID: "req-user-1",
-      })
-      yield* Deferred.await(sent.trace)
+    const sent = steerTaskFromUser({
+      taskID: child.id,
+      parentSessionID: parent.id,
+      message: "只核查 KH 的同步入口，先别看归档",
+      requestID: "req-user-1",
+    })
+    yield* Deferred.await(sent.trace)
 
-      const childMessage = yield* pollWithTimeout(
-        readChildMessage(child.id, sent.messageID),
-        "child steering message was not persisted",
-      )
-      expect(childMessage.info.role).toBe("user")
-      if (childMessage.info.role !== "user") return yield* Effect.die("expected a user message")
-      expect(childMessage.info.delivery).toBe("steer")
-      const childText = childMessage.parts.find((part) => part.type === "text")
-      if (childText?.type !== "text") return yield* Effect.die("expected child text part")
-      expect(childText.text).toContain("User steering from the user")
-      expect(childText.text).toContain("latest user requirement takes priority")
-      expect(childText.text).toContain("只核查 KH 的同步入口，先别看归档")
-      expect(childText.metadata?.task_steer).toMatchObject({
-        source: "user",
-        priority: "user_override",
-        request_id: "req-user-1",
-        parent_session_id: parent.id,
-      })
+    const childMessage = yield* pollWithTimeout(
+      readChildMessage(child.id, sent.messageID),
+      "child steering message was not persisted",
+    )
+    expect(childMessage.info.role).toBe("user")
+    if (childMessage.info.role !== "user") return yield* Effect.die("expected a user message")
+    expect(childMessage.info.delivery).toBe("steer")
+    const childText = childMessage.parts.find((part) => part.type === "text")
+    if (childText?.type !== "text") return yield* Effect.die("expected child text part")
+    expect(childText.text).toContain("User steering from the user")
+    expect(childText.text).toContain("latest user requirement takes priority")
+    expect(childText.text).toContain("只核查 KH 的同步入口，先别看归档")
+    expect(childText.metadata?.task_steer).toMatchObject({
+      source: "user",
+      priority: "user_override",
+      request_id: "req-user-1",
+      parent_session_id: parent.id,
+    })
 
-      const parentTrace = yield* pollWithTimeout(
-        Effect.gen(function* () {
-          const messages = yield* sessions.messages({ sessionID: parent.id })
-          return messages.find((message) =>
-            message.parts.some((part) => part.type === "text" && part.metadata?.task_steer_record !== undefined),
-          )
-        }),
-        "parent steering trace was not written",
-      )
-      const tracePart = parentTrace.parts.find(
-        (part) => part.type === "text" && part.metadata?.task_steer_record !== undefined,
-      )
-      if (tracePart?.type !== "text") return yield* Effect.die("expected parent trace text part")
-      expect(tracePart.text).toContain(child.id)
-      expect(tracePart.text).toContain("只核查 KH 的同步入口，先别看归档")
-      expect(tracePart.text).toContain("state: queued")
-      expect(tracePart.metadata?.task_steer_record).toMatchObject({
-        task_session_id: child.id,
-        parent_session_id: parent.id,
-        request_id: "req-user-1",
-        source: "user",
-        state: "queued",
-      })
-
-      expect(observed).toContain(`child:${childDirectory}`)
-      expect(observed).toContain(`parent:${test.directory}`)
-
-      const replay = steerTaskFromUser({
-        taskID: child.id,
-        parentSessionID: parent.id,
-        message: "只核查 KH 的同步入口，先别看归档",
-        requestID: "req-user-1",
-      })
-      expect(replay.replayed).toBe(true)
-      expect(replay.messageID).toBe(sent.messageID)
-      yield* Deferred.await(replay.trace)
-      expect(() =>
-        steerTaskFromUser({
-          taskID: child.id,
-          parentSessionID: parent.id,
-          message: "换一条不同的要求",
-          requestID: "req-user-1",
-        }),
-      ).toThrow("different guidance")
-
-      const childUsers = (yield* sessions.messages({ sessionID: child.id })).filter(
-        (message) => message.info.role === "user",
-      )
-      const parentTraces = (yield* sessions.messages({ sessionID: parent.id })).filter((message) =>
-        message.parts.some((part) => part.type === "text" && part.metadata?.task_steer_record !== undefined),
-      )
-      expect(childUsers).toHaveLength(2)
-      expect(parentTraces).toHaveLength(1)
-
-      yield* jobs.cancel(child.id)
-      expect(() =>
-        steerTaskFromUser({
-          taskID: child.id,
-          parentSessionID: parent.id,
-          message: "after finish",
-          requestID: "req-user-2",
-        }),
-      ).toThrow("not accepting")
-    }),
-  )
-
-  it.instance("fails the trace instead of reporting full success, and keeps the child record unique", () =>
-    Effect.gen(function* () {
-      const sessions = yield* Session.Service
-      const jobs = yield* BackgroundJob.Service
-      const instance = yield* InstanceRef
-      if (!instance) return yield* Effect.die("InstanceRef missing")
-      const parent = yield* sessions.create({})
-      const child = yield* sessions.create({ parentID: parent.id })
-      yield* seedUser(sessions, child.id, "initial task")
-      const failParent = { value: true }
-      const ops = steeringOps({ sessions, parentSessionID: parent.id, observed: [], failParent })
-      yield* jobs.start({
-        id: child.id,
-        type: "task",
-        metadata: { parentSessionId: parent.id },
-        run: runSteerableTask({ sessionID: child.id, parentSessionID: parent.id, ops, sessions }, Effect.never).pipe(
-          Effect.map((result) => result.parts.findLast((part) => part.type === "text")?.text ?? ""),
-        ),
-      })
-
-      const sent = steerTaskFromUser({
-        taskID: child.id,
-        parentSessionID: parent.id,
-        message: "only KH sync entry",
-        requestID: "req-fail-trace",
-      })
-      const trace = yield* Deferred.await(sent.trace).pipe(Effect.exit)
-      expect(Exit.isFailure(trace)).toBe(true)
-
-      const childMessage = yield* pollWithTimeout(
-        readChildMessage(child.id, sent.messageID),
-        "child message should still be persisted",
-      )
-      expect(childMessage.info.role).toBe("user")
-
-      // 261116 Red 父 trace 瞬时失败后，同 requestID 重试只修复父记录：
-      // 子消息仍只有一条，父记录也只有一条。
-      failParent.value = false
-      const replay = steerTaskFromUser({
-        taskID: child.id,
-        parentSessionID: parent.id,
-        message: "only KH sync entry",
-        requestID: "req-fail-trace",
-      })
-      expect(replay.messageID).toBe(sent.messageID)
-      expect(replay.replayed).toBe(true)
-      yield* Deferred.await(replay.trace)
-      const childUsers = (yield* sessions.messages({ sessionID: child.id })).filter(
-        (message) => message.info.role === "user",
-      )
-      expect(childUsers).toHaveLength(2)
-      const parentTraces = (yield* sessions.messages({ sessionID: parent.id })).filter((message) =>
-        message.parts.some((part) => part.type === "text" && part.metadata?.task_steer_record !== undefined),
-      )
-      expect(parentTraces).toHaveLength(1)
-      const tracePart = parentTraces[0]?.parts.find(
-        (part) => part.type === "text" && part.metadata?.task_steer_record !== undefined,
-      )
-      if (tracePart?.type !== "text") return yield* Effect.die("expected repaired parent trace")
-      expect(tracePart.text).toContain("only KH sync entry")
-      expect(tracePart.metadata?.task_steer_record).toMatchObject({
-        request_id: "req-fail-trace",
-        state: "queued",
-      })
-
-      const again = steerTaskFromUser({
-        taskID: child.id,
-        parentSessionID: parent.id,
-        message: "only KH sync entry",
-        requestID: "req-fail-trace",
-      })
-      yield* Deferred.await(again.trace)
-      expect(
-        (yield* sessions.messages({ sessionID: child.id })).filter((message) => message.info.role === "user"),
-      ).toHaveLength(2)
-      expect(
-        (yield* sessions.messages({ sessionID: parent.id })).filter((message) =>
+    const parentTrace = yield* pollWithTimeout(
+      Effect.gen(function* () {
+        const messages = yield* sessions.messages({ sessionID: parent.id })
+        return messages.find((message) =>
           message.parts.some((part) => part.type === "text" && part.metadata?.task_steer_record !== undefined),
-        ),
-      ).toHaveLength(1)
+        )
+      }),
+      "parent steering trace was not written",
+    )
+    const tracePart = parentTrace.parts.find(
+      (part) => part.type === "text" && part.metadata?.task_steer_record !== undefined,
+    )
+    if (tracePart?.type !== "text") return yield* Effect.die("expected parent trace text part")
+    expect(tracePart.text).toContain(child.id)
+    expect(tracePart.text).toContain("只核查 KH 的同步入口，先别看归档")
+    expect(tracePart.text).toContain("state: queued")
+    expect(tracePart.metadata?.task_steer_record).toMatchObject({
+      task_session_id: child.id,
+      parent_session_id: parent.id,
+      request_id: "req-user-1",
+      source: "user",
+      state: "queued",
+    })
 
-      yield* jobs.cancel(child.id)
-    }),
-  )
+    expect(observed).toContain(`child:${childDirectory}`)
+    expect(observed).toContain(`parent:${test.directory}`)
 
-  it.instance("repairs a parent trace that persisted before failing, without duplicating records", () =>
-    Effect.gen(function* () {
-      const sessions = yield* Session.Service
-      const jobs = yield* BackgroundJob.Service
-      const instance = yield* InstanceRef
-      if (!instance) return yield* Effect.die("InstanceRef missing")
-      const parent = yield* sessions.create({})
-      const child = yield* sessions.create({ parentID: parent.id })
-      yield* seedUser(sessions, child.id, "initial task")
-      const failAfterParentWrite = { value: true }
-      const ops = steeringOps({
-        sessions,
-        parentSessionID: parent.id,
-        observed: [],
-        failParent: { value: false },
-        failAfterParentWrite,
-      })
-      yield* jobs.start({
-        id: child.id,
-        type: "task",
-        metadata: { parentSessionId: parent.id },
-        run: runSteerableTask({ sessionID: child.id, parentSessionID: parent.id, ops, sessions }, Effect.never).pipe(
-          Effect.map((result) => result.parts.findLast((part) => part.type === "text")?.text ?? ""),
-        ),
-      })
-
-      const sent = steerTaskFromUser({
+    const replay = steerTaskFromUser({
+      taskID: child.id,
+      parentSessionID: parent.id,
+      message: "只核查 KH 的同步入口，先别看归档",
+      requestID: "req-user-1",
+    })
+    expect(replay.replayed).toBe(true)
+    expect(replay.messageID).toBe(sent.messageID)
+    yield* Deferred.await(replay.trace)
+    expect(() =>
+      steerTaskFromUser({
         taskID: child.id,
         parentSessionID: parent.id,
-        message: "only KH sync entry",
-        requestID: "req-after-write",
-      })
-      expect(Exit.isFailure(yield* Deferred.await(sent.trace).pipe(Effect.exit))).toBe(true)
-      const childMessage = yield* pollWithTimeout(
-        readChildMessage(child.id, sent.messageID),
-        "child message should still be persisted",
-      )
-      expect(childMessage.info.role).toBe("user")
-      const parentTracesBefore = (yield* sessions.messages({ sessionID: parent.id })).filter((message) =>
+        message: "换一条不同的要求",
+        requestID: "req-user-1",
+      }),
+    ).toThrow("different guidance")
+
+    const childUsers = (yield* sessions.messages({ sessionID: child.id })).filter(
+      (message) => message.info.role === "user",
+    )
+    const parentTraces = (yield* sessions.messages({ sessionID: parent.id })).filter((message) =>
+      message.parts.some((part) => part.type === "text" && part.metadata?.task_steer_record !== undefined),
+    )
+    expect(childUsers).toHaveLength(2)
+    expect(parentTraces).toHaveLength(1)
+
+    yield* jobs.cancel(child.id)
+    expect(() =>
+      steerTaskFromUser({
+        taskID: child.id,
+        parentSessionID: parent.id,
+        message: "after finish",
+        requestID: "req-user-2",
+      }),
+    ).toThrow("not accepting")
+  })
+
+  it.instance("fails the trace instead of reporting full success, and keeps the child record unique", function* () {
+    const sessions = yield* Session.Service
+    const jobs = yield* BackgroundJob.Service
+    const instance = yield* InstanceRef
+    if (!instance) return yield* Effect.die("InstanceRef missing")
+    const parent = yield* sessions.create({})
+    const child = yield* sessions.create({ parentID: parent.id })
+    yield* seedUser(sessions, child.id, "initial task")
+    const failParent = { value: true }
+    const ops = steeringOps({ sessions, parentSessionID: parent.id, observed: [], failParent })
+    yield* jobs.start({
+      id: child.id,
+      type: "task",
+      metadata: { parentSessionId: parent.id },
+      run: runSteerableTask({ sessionID: child.id, parentSessionID: parent.id, ops, sessions }, Effect.never).pipe(
+        Effect.map((result) => result.parts.findLast((part) => part.type === "text")?.text ?? ""),
+      ),
+    })
+
+    const sent = steerTaskFromUser({
+      taskID: child.id,
+      parentSessionID: parent.id,
+      message: "only KH sync entry",
+      requestID: "req-fail-trace",
+    })
+    const trace = yield* Deferred.await(sent.trace).pipe(Effect.exit)
+    expect(Exit.isFailure(trace)).toBe(true)
+
+    const childMessage = yield* pollWithTimeout(
+      readChildMessage(child.id, sent.messageID),
+      "child message should still be persisted",
+    )
+    expect(childMessage.info.role).toBe("user")
+
+    // 261116 Red 父 trace 瞬时失败后，同 requestID 重试只修复父记录：
+    // 子消息仍只有一条，父记录也只有一条。
+    failParent.value = false
+    const replay = steerTaskFromUser({
+      taskID: child.id,
+      parentSessionID: parent.id,
+      message: "only KH sync entry",
+      requestID: "req-fail-trace",
+    })
+    expect(replay.messageID).toBe(sent.messageID)
+    expect(replay.replayed).toBe(true)
+    yield* Deferred.await(replay.trace)
+    const childUsers = (yield* sessions.messages({ sessionID: child.id })).filter(
+      (message) => message.info.role === "user",
+    )
+    expect(childUsers).toHaveLength(2)
+    const parentTraces = (yield* sessions.messages({ sessionID: parent.id })).filter((message) =>
+      message.parts.some((part) => part.type === "text" && part.metadata?.task_steer_record !== undefined),
+    )
+    expect(parentTraces).toHaveLength(1)
+    const tracePart = parentTraces[0]?.parts.find(
+      (part) => part.type === "text" && part.metadata?.task_steer_record !== undefined,
+    )
+    if (tracePart?.type !== "text") return yield* Effect.die("expected repaired parent trace")
+    expect(tracePart.text).toContain("only KH sync entry")
+    expect(tracePart.metadata?.task_steer_record).toMatchObject({
+      request_id: "req-fail-trace",
+      state: "queued",
+    })
+
+    const again = steerTaskFromUser({
+      taskID: child.id,
+      parentSessionID: parent.id,
+      message: "only KH sync entry",
+      requestID: "req-fail-trace",
+    })
+    yield* Deferred.await(again.trace)
+    expect(
+      (yield* sessions.messages({ sessionID: child.id })).filter((message) => message.info.role === "user"),
+    ).toHaveLength(2)
+    expect(
+      (yield* sessions.messages({ sessionID: parent.id })).filter((message) =>
         message.parts.some((part) => part.type === "text" && part.metadata?.task_steer_record !== undefined),
-      )
-      expect(parentTracesBefore).toHaveLength(1)
+      ),
+    ).toHaveLength(1)
 
-      failAfterParentWrite.value = false
-      const replay = steerTaskFromUser({
-        taskID: child.id,
-        parentSessionID: parent.id,
-        message: "only KH sync entry",
-        requestID: "req-after-write",
-      })
-      expect(replay.messageID).toBe(sent.messageID)
-      expect(replay.replayed).toBe(true)
-      yield* Deferred.await(replay.trace)
-      expect(
-        (yield* sessions.messages({ sessionID: child.id })).filter((message) => message.info.role === "user"),
-      ).toHaveLength(2)
-      expect(
-        (yield* sessions.messages({ sessionID: parent.id })).filter((message) =>
-          message.parts.some((part) => part.type === "text" && part.metadata?.task_steer_record !== undefined),
-        ),
-      ).toHaveLength(1)
-      yield* jobs.cancel(child.id)
-    }),
-  )
+    yield* jobs.cancel(child.id)
+  })
 
-  it.instance("rejects cross-project, non-child, and non-running targets", () =>
-    Effect.gen(function* () {
-      const sessions = yield* Session.Service
-      const jobs = yield* BackgroundJob.Service
-      const instance = yield* InstanceRef
-      if (!instance) return yield* Effect.die("InstanceRef missing")
-      const parent = yield* sessions.create({})
-      const child = yield* sessions.create({ parentID: parent.id })
-      const unrelated = yield* sessions.create({})
-      yield* jobs.start({ id: child.id, type: "task", run: Effect.never })
-      const job = yield* jobs.get(child.id)
-      expect(
-        steeringTargetRejection({ child, parent, projectID: instance.project.id, job }),
-      ).toBeUndefined()
-      expect(
-        steeringTargetRejection({ child, parent, projectID: ProjectID.make("other-project"), job }),
-      ).toBe("cross_project")
-      expect(steeringTargetRejection({ child: unrelated, parent: undefined, projectID: instance.project.id, job })).toBe(
-        "not_child",
-      )
-      expect(
-        steeringTargetRejection({
-          child,
-          parent,
-          projectID: instance.project.id,
-          job: undefined,
-        }),
-      ).toBe("not_running")
-      expect(isSteeringMessageValid("")).toBe(false)
-      expect(isSteeringMessageValid("   ")).toBe(false)
-      expect(isSteeringMessageValid("x".repeat(16_385))).toBe(false)
-      expect(isSteeringMessageValid("ok")).toBe(true)
-      yield* jobs.cancel(child.id)
-    }),
-  )
+  it.instance("repairs a parent trace that persisted before failing, without duplicating records", function* () {
+    const sessions = yield* Session.Service
+    const jobs = yield* BackgroundJob.Service
+    const instance = yield* InstanceRef
+    if (!instance) return yield* Effect.die("InstanceRef missing")
+    const parent = yield* sessions.create({})
+    const child = yield* sessions.create({ parentID: parent.id })
+    yield* seedUser(sessions, child.id, "initial task")
+    const failAfterParentWrite = { value: true }
+    const ops = steeringOps({
+      sessions,
+      parentSessionID: parent.id,
+      observed: [],
+      failParent: { value: false },
+      failAfterParentWrite,
+    })
+    yield* jobs.start({
+      id: child.id,
+      type: "task",
+      metadata: { parentSessionId: parent.id },
+      run: runSteerableTask({ sessionID: child.id, parentSessionID: parent.id, ops, sessions }, Effect.never).pipe(
+        Effect.map((result) => result.parts.findLast((part) => part.type === "text")?.text ?? ""),
+      ),
+    })
+
+    const sent = steerTaskFromUser({
+      taskID: child.id,
+      parentSessionID: parent.id,
+      message: "only KH sync entry",
+      requestID: "req-after-write",
+    })
+    expect(Exit.isFailure(yield* Deferred.await(sent.trace).pipe(Effect.exit))).toBe(true)
+    const childMessage = yield* pollWithTimeout(
+      readChildMessage(child.id, sent.messageID),
+      "child message should still be persisted",
+    )
+    expect(childMessage.info.role).toBe("user")
+    const parentTracesBefore = (yield* sessions.messages({ sessionID: parent.id })).filter((message) =>
+      message.parts.some((part) => part.type === "text" && part.metadata?.task_steer_record !== undefined),
+    )
+    expect(parentTracesBefore).toHaveLength(1)
+
+    failAfterParentWrite.value = false
+    const replay = steerTaskFromUser({
+      taskID: child.id,
+      parentSessionID: parent.id,
+      message: "only KH sync entry",
+      requestID: "req-after-write",
+    })
+    expect(replay.messageID).toBe(sent.messageID)
+    expect(replay.replayed).toBe(true)
+    yield* Deferred.await(replay.trace)
+    expect(
+      (yield* sessions.messages({ sessionID: child.id })).filter((message) => message.info.role === "user"),
+    ).toHaveLength(2)
+    expect(
+      (yield* sessions.messages({ sessionID: parent.id })).filter((message) =>
+        message.parts.some((part) => part.type === "text" && part.metadata?.task_steer_record !== undefined),
+      ),
+    ).toHaveLength(1)
+    yield* jobs.cancel(child.id)
+  })
+
+  it.instance("rejects cross-project, non-child, and non-running targets", function* () {
+    const sessions = yield* Session.Service
+    const jobs = yield* BackgroundJob.Service
+    const instance = yield* InstanceRef
+    if (!instance) return yield* Effect.die("InstanceRef missing")
+    const parent = yield* sessions.create({})
+    const child = yield* sessions.create({ parentID: parent.id })
+    const unrelated = yield* sessions.create({})
+    yield* jobs.start({ id: child.id, type: "task", run: Effect.never })
+    const job = yield* jobs.get(child.id)
+    expect(
+      steeringTargetRejection({ child, parent, projectID: instance.project.id, job }),
+    ).toBeUndefined()
+    expect(
+      steeringTargetRejection({ child, parent, projectID: ProjectID.make("other-project"), job }),
+    ).toBe("cross_project")
+    expect(steeringTargetRejection({ child: unrelated, parent: undefined, projectID: instance.project.id, job })).toBe(
+      "not_child",
+    )
+    expect(
+      steeringTargetRejection({
+        child,
+        parent,
+        projectID: instance.project.id,
+        job: undefined,
+      }),
+    ).toBe("not_running")
+    expect(isSteeringMessageValid("")).toBe(false)
+    expect(isSteeringMessageValid("   ")).toBe(false)
+    expect(isSteeringMessageValid("x".repeat(16_385))).toBe(false)
+    expect(isSteeringMessageValid("ok")).toBe(true)
+    yield* jobs.cancel(child.id)
+  })
 })

@@ -1429,40 +1429,38 @@ export default {
     ),
   )
 
-  it.live("does not wait or retry npm plugin failures", () =>
-    Effect.gen(function* () {
-      const install = spyOn(Npm, "add").mockRejectedValue(new Error("boom"))
-      let wait = 0
-      const errors: Array<[string, boolean]> = []
+  it.live("does not wait or retry npm plugin failures", function* () {
+    const install = spyOn(Npm, "add").mockRejectedValue(new Error("boom"))
+    let wait = 0
+    const errors: Array<[string, boolean]> = []
 
-      try {
-        const loaded = yield* Effect.promise(() =>
-          PluginLoader.loadExternal({
-            items: [
-              {
-                spec: "acme-plugin@1.0.0",
-                scope: "local" as const,
-                source: "test",
-              },
-            ],
-            kind: "tui",
-            wait: async () => {
-              wait += 1
+    try {
+      const loaded = yield* Effect.promise(() =>
+        PluginLoader.loadExternal({
+          items: [
+            {
+              spec: "acme-plugin@1.0.0",
+              scope: "local" as const,
+              source: "test",
             },
-            report: {
-              error(_candidate, retry, stage) {
-                errors.push([stage, retry])
-              },
+          ],
+          kind: "tui",
+          wait: async () => {
+            wait += 1
+          },
+          report: {
+            error(_candidate, retry, stage) {
+              errors.push([stage, retry])
             },
-          }),
-        )
+          },
+        }),
+      )
 
-        expect(loaded).toEqual([])
-        expect(wait).toBe(0)
-        expect(errors).toEqual([["install", false]])
-      } finally {
-        install.mockRestore()
-      }
-    }),
-  )
+      expect(loaded).toEqual([])
+      expect(wait).toBe(0)
+      expect(errors).toEqual([["install", false]])
+    } finally {
+      install.mockRestore()
+    }
+  })
 })

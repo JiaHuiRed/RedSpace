@@ -18,6 +18,8 @@ import { Truncate } from "@/tool/truncate"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { TestInstance, disposeAllInstances } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
+import { toolContext } from "../fixture/tool-context"
+import { textPart } from "../fixture/session"
 
 // 261104 Red 落盘目录指到临时目录：重启恢复用例会写状态文件，不能落到真实 data 目录。
 const store = await mkdtemp(path.join(os.tmpdir(), "redcode-task-status-store-"))
@@ -48,15 +50,7 @@ describe("tool.task_status", () => {
     const sessions = yield* Session.Service
     const chat = yield* sessions.create({})
     const def = yield* (yield* TaskStatusTool).init()
-    const context = {
-      sessionID: chat.id,
-      messageID: MessageID.ascending(),
-      agent: "build",
-      abort: new AbortController().signal,
-      messages: [],
-      metadata: () => Effect.void,
-      ask: () => Effect.void,
-    }
+    const context = toolContext({ sessionID: chat.id, messageID: MessageID.ascending() })
     const exit = yield* def.execute(
       { task_id: chat.id, wait: false, timeout_ms: 1000, cancel: false, message: "" },
       context,
@@ -78,15 +72,7 @@ describe("tool.task_status", () => {
       const def = yield* (yield* TaskStatusTool).init()
       const exit = yield* def.execute(
         { task_id: child.id, message },
-        {
-          sessionID: parent.id,
-          messageID: MessageID.ascending(),
-          agent: "build",
-          abort: new AbortController().signal,
-          messages: [],
-          metadata: () => Effect.void,
-          ask: () => Effect.void,
-        },
+        toolContext({ sessionID: parent.id, messageID: MessageID.ascending() }),
       ).pipe(Effect.exit)
       expect(Exit.isFailure(exit)).toBe(true)
     })
@@ -101,15 +87,7 @@ describe("tool.task_status", () => {
     const def = yield* (yield* TaskStatusTool).init()
     const exit = yield* def.execute(
       { task_id: unrelated.id, message: "new guidance" },
-      {
-        sessionID: parent.id,
-        messageID: MessageID.ascending(),
-        agent: "build",
-        abort: new AbortController().signal,
-        messages: [],
-        metadata: () => Effect.void,
-        ask: () => Effect.void,
-      },
+      toolContext({ sessionID: parent.id, messageID: MessageID.ascending() }),
     ).pipe(Effect.exit)
     expect(Exit.isFailure(exit)).toBe(true)
     expect((yield* jobs.get(unrelated.id))?.status).toBe("running")
@@ -123,15 +101,7 @@ describe("tool.task_status", () => {
     const def = yield* (yield* TaskStatusTool).init()
     const exit = yield* def.execute(
       { task_id: child.id, message: "do not restart" },
-      {
-        sessionID: parent.id,
-        messageID: MessageID.ascending(),
-        agent: "build",
-        abort: new AbortController().signal,
-        messages: [],
-        metadata: () => Effect.void,
-        ask: () => Effect.void,
-      },
+      toolContext({ sessionID: parent.id, messageID: MessageID.ascending() }),
     ).pipe(Effect.exit)
     expect(Exit.isFailure(exit)).toBe(true)
   })
@@ -147,15 +117,7 @@ describe("tool.task_status", () => {
 
     const result = yield* def.execute(
       { task_id: chat.id, wait: true, timeout_ms: 1_000 },
-      {
-        sessionID: chat.id,
-        messageID: MessageID.ascending(),
-        agent: "build",
-        abort: new AbortController().signal,
-        messages: [],
-        metadata: () => Effect.void,
-        ask: () => Effect.void,
-      },
+      toolContext({ sessionID: chat.id, messageID: MessageID.ascending() }),
     )
 
     expect(result.output).toContain("state: completed")
@@ -183,13 +145,7 @@ describe("tool.task_status", () => {
       tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
       finish: "stop",
     })
-    yield* sessions.updatePart({
-      id: PartID.ascending(),
-      sessionID: chat.id,
-      messageID: message.id,
-      type: "text",
-      text: "restored from session",
-    })
+    yield* sessions.updatePart(textPart(chat.id, message.id, "restored from session"))
 
     // 落盘快照不含 output：模拟重启后 hydrate 出来的 completed 任务。
     yield* BackgroundStore.write(store, test.directory, [
@@ -199,15 +155,7 @@ describe("tool.task_status", () => {
     const def = yield* (yield* TaskStatusTool).init()
     const result = yield* def.execute(
       { task_id: chat.id },
-      {
-        sessionID: chat.id,
-        messageID: MessageID.ascending(),
-        agent: "build",
-        abort: new AbortController().signal,
-        messages: [],
-        metadata: () => Effect.void,
-        ask: () => Effect.void,
-      },
+      toolContext({ sessionID: chat.id, messageID: MessageID.ascending() }),
     )
 
     expect(result.output).toContain("state: completed")
@@ -233,13 +181,7 @@ describe("tool.task_status", () => {
       cost: 0,
       tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
     })
-    yield* sessions.updatePart({
-      id: PartID.ascending(),
-      sessionID: chat.id,
-      messageID: message.id,
-      type: "text",
-      text: "Partial finding: cache write lands in prompt_tokens_details.",
-    })
+    yield* sessions.updatePart(textPart(chat.id, message.id, "Partial finding: cache write lands in prompt_tokens_details."))
 
     yield* BackgroundStore.write(store, test.directory, [
       { id: chat.id, type: "task", status: "cancelled", started_at: 1, completed_at: 2 },
@@ -248,15 +190,7 @@ describe("tool.task_status", () => {
     const def = yield* (yield* TaskStatusTool).init()
     const result = yield* def.execute(
       { task_id: chat.id },
-      {
-        sessionID: chat.id,
-        messageID: MessageID.ascending(),
-        agent: "build",
-        abort: new AbortController().signal,
-        messages: [],
-        metadata: () => Effect.void,
-        ask: () => Effect.void,
-      },
+      toolContext({ sessionID: chat.id, messageID: MessageID.ascending() }),
     )
 
     expect(result.output).toContain("state: cancelled")
@@ -283,27 +217,13 @@ describe("tool.task_status", () => {
       tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
       finish: "tool-calls",
     })
-    yield* sessions.updatePart({
-      id: PartID.ascending(),
-      sessionID: chat.id,
-      messageID: message.id,
-      type: "text",
-      text: "Partial finding from a foreground explore child.",
-    })
+    yield* sessions.updatePart(textPart(chat.id, message.id, "Partial finding from a foreground explore child."))
 
     const result = yield* (yield* TaskStatusTool).init().pipe(
       Effect.flatMap((def) =>
         def.execute(
           { task_id: chat.id },
-          {
-            sessionID: chat.id,
-            messageID: MessageID.ascending(),
-            agent: "build",
-            abort: new AbortController().signal,
-            messages: [],
-            metadata: () => Effect.void,
-            ask: () => Effect.void,
-          },
+          toolContext({ sessionID: chat.id, messageID: MessageID.ascending() }),
         ),
       ),
     )
@@ -323,15 +243,7 @@ describe("tool.task_status", () => {
 
     const result = yield* def.execute(
       { task_id: chat.id, wait: true, timeout_ms: 50 },
-      {
-        sessionID: chat.id,
-        messageID: MessageID.ascending(),
-        agent: "build",
-        abort: new AbortController().signal,
-        messages: [],
-        metadata: () => Effect.void,
-        ask: () => Effect.void,
-      },
+      toolContext({ sessionID: chat.id, messageID: MessageID.ascending() }),
     )
 
     expect(result.output).toContain("state: running")
@@ -362,15 +274,7 @@ describe("tool.task_status", () => {
 
     const result = yield* def.execute(
       { task_id: chat.id, cancel: true },
-      {
-        sessionID: chat.id,
-        messageID: MessageID.ascending(),
-        agent: "build",
-        abort: new AbortController().signal,
-        messages: [],
-        metadata: () => Effect.void,
-        ask: () => Effect.void,
-      },
+      toolContext({ sessionID: chat.id, messageID: MessageID.ascending() }),
     )
 
     expect(result.output).toContain("state: cancelled")
@@ -431,15 +335,7 @@ describe("tool.task_status", () => {
 
     const result = yield* def.execute(
       { task_id: child.id },
-      {
-        sessionID: parent.id,
-        messageID: MessageID.ascending(),
-        agent: "build",
-        abort: new AbortController().signal,
-        messages: [],
-        metadata: () => Effect.void,
-        ask: () => Effect.void,
-      },
+      toolContext({ sessionID: parent.id, messageID: MessageID.ascending() }),
     )
 
     expect(result.output).toContain("state: running")

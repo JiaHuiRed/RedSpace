@@ -20,16 +20,11 @@ describe("permission.task in redcode.json", () => {
     { config: { permission: { task: { "*": "allow", "code-reviewer": "deny", "review-*": "ask" } } } },
   )
 
-  it.instance(
-    "a wildcard deny only applies to matching agents",
-    () =>
-      Effect.gen(function* () {
-        const rules = yield* load
-        expect(Permission.evaluate("task", "general", rules).action).toBe("ask")
-        expect(Permission.evaluate("task", "orchestrator-fast", rules).action).toBe("deny")
-      }),
-    { config: { permission: { task: { "*": "ask", "orchestrator-*": "deny" } } } },
-  )
+  it.instance("a wildcard deny only applies to matching agents", function* () {
+    const rules = yield* load
+    expect(Permission.evaluate("task", "general", rules).action).toBe("ask")
+    expect(Permission.evaluate("task", "orchestrator-fast", rules).action).toBe("deny")
+  }, { config: { permission: { task: { "*": "ask", "orchestrator-*": "deny" } } } })
 
   it.instance(
     "specific overrides keep task available and unlisted agents fall back to ask",

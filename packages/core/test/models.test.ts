@@ -139,201 +139,181 @@ const initialState: MockState = {
 }
 
 describe("ModelsDev Service", () => {
-  it.live("get() returns providers from disk when cache file exists", () =>
-    Effect.gen(function* () {
-      yield* writeCache(fixture)
-      const state = yield* Ref.make(initialState)
-      const result = yield* provided(
-        state,
-        ModelsDev.Service.use((s) => s.get()),
-      )
-      expect(result).toEqual(fixture)
-      const final = yield* Ref.get(state)
-      expect(final.calls).toEqual([])
-    }),
-  )
+  it.live("get() returns providers from disk when cache file exists", function* () {
+    yield* writeCache(fixture)
+    const state = yield* Ref.make(initialState)
+    const result = yield* provided(
+      state,
+      ModelsDev.Service.use((s) => s.get()),
+    )
+    expect(result).toEqual(fixture)
+    const final = yield* Ref.get(state)
+    expect(final.calls).toEqual([])
+  })
 
-  it.live("get() returns empty catalog when disk empty, fetch disabled, and no bundled snapshot is injected", () =>
-    Effect.gen(function* () {
-      const state = yield* Ref.make(initialState)
-      const result = yield* provided(
-        state,
-        ModelsDev.Service.use((s) => s.get()),
-      )
-      expect(result).toEqual({})
-      const final = yield* Ref.get(state)
-      expect(final.calls).toEqual([])
-    }),
-  )
+  it.live("get() returns empty catalog when disk empty, fetch disabled, and no bundled snapshot is injected", function* () {
+    const state = yield* Ref.make(initialState)
+    const result = yield* provided(
+      state,
+      ModelsDev.Service.use((s) => s.get()),
+    )
+    expect(result).toEqual({})
+    const final = yield* Ref.get(state)
+    expect(final.calls).toEqual([])
+  })
 
-  it.live("get() is single-flight under concurrent calls", () =>
-    Effect.gen(function* () {
-      yield* writeCache(fixture)
-      const state = yield* Ref.make(initialState)
-      const results = yield* provided(
-        state,
-        Effect.gen(function* () {
-          const svc = yield* ModelsDev.Service
-          return yield* Effect.all([svc.get(), svc.get(), svc.get(), svc.get(), svc.get()], {
-            concurrency: "unbounded",
-          })
-        }),
-      )
-      for (const result of results) expect(result).toEqual(fixture)
-    }),
-  )
+  it.live("get() is single-flight under concurrent calls", function* () {
+    yield* writeCache(fixture)
+    const state = yield* Ref.make(initialState)
+    const results = yield* provided(
+      state,
+      Effect.gen(function* () {
+        const svc = yield* ModelsDev.Service
+        return yield* Effect.all([svc.get(), svc.get(), svc.get(), svc.get(), svc.get()], {
+          concurrency: "unbounded",
+        })
+      }),
+    )
+    for (const result of results) expect(result).toEqual(fixture)
+  })
 
-  it.live("get() caches across calls (later disk writes are ignored until invalidate)", () =>
-    Effect.gen(function* () {
-      yield* writeCache(fixture)
-      const state = yield* Ref.make(initialState)
-      const first = yield* provided(
-        state,
-        Effect.gen(function* () {
-          const svc = yield* ModelsDev.Service
-          const a = yield* svc.get()
-          // mutate disk between calls — cache should mask the change
-          yield* writeCache(fixture2)
-          const b = yield* svc.get()
-          return { a, b }
-        }),
-      )
-      expect(first.a).toEqual(fixture)
-      expect(first.b).toEqual(fixture)
-    }),
-  )
+  it.live("get() caches across calls (later disk writes are ignored until invalidate)", function* () {
+    yield* writeCache(fixture)
+    const state = yield* Ref.make(initialState)
+    const first = yield* provided(
+      state,
+      Effect.gen(function* () {
+        const svc = yield* ModelsDev.Service
+        const a = yield* svc.get()
+        // mutate disk between calls — cache should mask the change
+        yield* writeCache(fixture2)
+        const b = yield* svc.get()
+        return { a, b }
+      }),
+    )
+    expect(first.a).toEqual(fixture)
+    expect(first.b).toEqual(fixture)
+  })
 
-  it.live("refresh(true) fetches via HttpClient and updates the cache", () =>
-    Effect.gen(function* () {
-      yield* writeCache(fixture)
-      const state = yield* Ref.make({ ...initialState, body: JSON.stringify(fixture2) })
-      const result = yield* provided(
-        state,
-        Effect.gen(function* () {
-          const svc = yield* ModelsDev.Service
-          const before = yield* svc.get()
-          yield* svc.refresh(true)
-          const after = yield* svc.get()
-          return { before, after }
-        }),
-      )
-      expect(result.before).toEqual(fixture)
-      expect(result.after).toEqual(fixture2)
-      const final = yield* Ref.get(state)
-      expect(final.calls.length).toBe(1)
-      expect(final.calls[0].url).toContain("/api.json")
-      expect(final.calls[0].userAgent).toContain("/cli")
-    }),
-  )
+  it.live("refresh(true) fetches via HttpClient and updates the cache", function* () {
+    yield* writeCache(fixture)
+    const state = yield* Ref.make({ ...initialState, body: JSON.stringify(fixture2) })
+    const result = yield* provided(
+      state,
+      Effect.gen(function* () {
+        const svc = yield* ModelsDev.Service
+        const before = yield* svc.get()
+        yield* svc.refresh(true)
+        const after = yield* svc.get()
+        return { before, after }
+      }),
+    )
+    expect(result.before).toEqual(fixture)
+    expect(result.after).toEqual(fixture2)
+    const final = yield* Ref.get(state)
+    expect(final.calls.length).toBe(1)
+    expect(final.calls[0].url).toContain("/api.json")
+    expect(final.calls[0].userAgent).toContain("/cli")
+  })
 
-  it.live("refresh(false) skips fetch when on-disk file is fresh", () =>
-    Effect.gen(function* () {
-      // Fresh: mtime within the 5-minute TTL.
-      yield* writeCache(fixture, Date.now() - 1000)
-      const state = yield* Ref.make({ ...initialState, body: JSON.stringify(fixture2) })
-      yield* provided(
-        state,
-        ModelsDev.Service.use((s) => s.refresh(false)),
-      )
-      const final = yield* Ref.get(state)
-      expect(final.calls).toEqual([])
-    }),
-  )
+  it.live("refresh(false) skips fetch when on-disk file is fresh", function* () {
+    // Fresh: mtime within the 5-minute TTL.
+    yield* writeCache(fixture, Date.now() - 1000)
+    const state = yield* Ref.make({ ...initialState, body: JSON.stringify(fixture2) })
+    yield* provided(
+      state,
+      ModelsDev.Service.use((s) => s.refresh(false)),
+    )
+    const final = yield* Ref.get(state)
+    expect(final.calls).toEqual([])
+  })
 
-  it.live("refresh(false) fetches when on-disk file is stale", () =>
-    Effect.gen(function* () {
-      // Stale: mtime 10 minutes ago, beyond the 5-minute TTL.
-      yield* writeCache(fixture, Date.now() - 10 * 60 * 1000)
-      const state = yield* Ref.make({ ...initialState, body: JSON.stringify(fixture2) })
-      const after = yield* provided(
+  it.live("refresh(false) fetches when on-disk file is stale", function* () {
+    // Stale: mtime 10 minutes ago, beyond the 5-minute TTL.
+    yield* writeCache(fixture, Date.now() - 10 * 60 * 1000)
+    const state = yield* Ref.make({ ...initialState, body: JSON.stringify(fixture2) })
+    const after = yield* provided(
+      state,
+      Effect.gen(function* () {
+        const svc = yield* ModelsDev.Service
+        yield* svc.refresh(false)
+        return yield* svc.get()
+      }),
+    )
+    const final = yield* Ref.get(state)
+    expect(final.calls.length).toBe(1)
+    expect(after).toEqual(fixture2)
+  })
+
+  it.live("refresh swallows HTTP errors and leaves cache intact", function* () {
+    yield* writeCache(fixture)
+    const state = yield* Ref.make({ ...initialState, status: 500, body: "boom" })
+    const result = yield* provided(
+      state,
+      Effect.gen(function* () {
+        const svc = yield* ModelsDev.Service
+        yield* svc.refresh(true)
+        return yield* svc.get()
+      }),
+    )
+    expect(result).toEqual(fixture)
+    // retryTransient retries 5xx, so calls may be > 1.
+    const final = yield* Ref.get(state)
+    expect(final.calls.length).toBeGreaterThanOrEqual(1)
+  })
+
+  // 260827 cc REDCODE_MODELS_PATH 钉住目录后 refresh 是纯死工作：拉的是 models.dev、写的是
+  // Global 缓存，而 populate 读的是钉住的那份。此前 populate 认这个变量、refresh 不认。
+  it.live("REDCODE_MODELS_PATH 钉住目录时 refresh 不发请求（force 也不发）", function* () {
+    // 故意做成陈旧的：不钉的话 refresh(false) 这里一定会真去拉
+    yield* writeCache(fixture, Date.now() - 10 * 60 * 1000)
+    const state = yield* Ref.make({ ...initialState, body: JSON.stringify(fixture2) })
+
+    yield* withPinned(
+      cacheFile,
+      provided(
         state,
         Effect.gen(function* () {
           const svc = yield* ModelsDev.Service
           yield* svc.refresh(false)
-          return yield* svc.get()
-        }),
-      )
-      const final = yield* Ref.get(state)
-      expect(final.calls.length).toBe(1)
-      expect(after).toEqual(fixture2)
-    }),
-  )
-
-  it.live("refresh swallows HTTP errors and leaves cache intact", () =>
-    Effect.gen(function* () {
-      yield* writeCache(fixture)
-      const state = yield* Ref.make({ ...initialState, status: 500, body: "boom" })
-      const result = yield* provided(
-        state,
-        Effect.gen(function* () {
-          const svc = yield* ModelsDev.Service
           yield* svc.refresh(true)
-          return yield* svc.get()
         }),
-      )
-      expect(result).toEqual(fixture)
-      // retryTransient retries 5xx, so calls may be > 1.
-      const final = yield* Ref.get(state)
-      expect(final.calls.length).toBeGreaterThanOrEqual(1)
-    }),
-  )
+      ),
+    )
 
-  // 260827 cc REDCODE_MODELS_PATH 钉住目录后 refresh 是纯死工作：拉的是 models.dev、写的是
-  // Global 缓存，而 populate 读的是钉住的那份。此前 populate 认这个变量、refresh 不认。
-  it.live("REDCODE_MODELS_PATH 钉住目录时 refresh 不发请求（force 也不发）", () =>
-    Effect.gen(function* () {
-      // 故意做成陈旧的：不钉的话 refresh(false) 这里一定会真去拉
-      yield* writeCache(fixture, Date.now() - 10 * 60 * 1000)
-      const state = yield* Ref.make({ ...initialState, body: JSON.stringify(fixture2) })
+    const final = yield* Ref.get(state)
+    expect(final.calls).toEqual([])
+  })
 
-      yield* withPinned(
-        cacheFile,
-        provided(
-          state,
-          Effect.gen(function* () {
-            const svc = yield* ModelsDev.Service
-            yield* svc.refresh(false)
-            yield* svc.refresh(true)
-          }),
-        ),
-      )
+  it.live("REDCODE_MODELS_PATH 钉住目录时不再 fork 后台 refresh", function* () {
+    yield* writeCache(fixture, Date.now() - 10 * 60 * 1000)
+    const state = yield* Ref.make({ ...initialState, body: JSON.stringify(fixture2) })
+    const previousDisable = Flag.REDCODE_DISABLE_MODELS_FETCH
 
-      const final = yield* Ref.get(state)
-      expect(final.calls).toEqual([])
-    }),
-  )
-
-  it.live("REDCODE_MODELS_PATH 钉住目录时不再 fork 后台 refresh", () =>
-    Effect.gen(function* () {
-      yield* writeCache(fixture, Date.now() - 10 * 60 * 1000)
-      const state = yield* Ref.make({ ...initialState, body: JSON.stringify(fixture2) })
-      const previousDisable = Flag.REDCODE_DISABLE_MODELS_FETCH
-
-      // 关掉 DISABLE_MODELS_FETCH，只让 MODELS_PATH 这一道闸挡着——否则测的是另一个开关
-      yield* withPinned(
-        cacheFile,
-        Effect.acquireUseRelease(
-          Effect.sync(() => {
-            Flag.REDCODE_DISABLE_MODELS_FETCH = false
-          }),
-          () =>
-            provided(
-              state,
-              Effect.gen(function* () {
-                yield* ModelsDev.Service
-                // 给后台 fiber 留出发请求的时间；mock client 是同步返回的，300ms 足够
-                yield* Effect.sleep("300 millis")
-              }),
-            ),
-          () =>
-            Effect.sync(() => {
-              Flag.REDCODE_DISABLE_MODELS_FETCH = previousDisable
+    // 关掉 DISABLE_MODELS_FETCH，只让 MODELS_PATH 这一道闸挡着——否则测的是另一个开关
+    yield* withPinned(
+      cacheFile,
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          Flag.REDCODE_DISABLE_MODELS_FETCH = false
+        }),
+        () =>
+          provided(
+            state,
+            Effect.gen(function* () {
+              yield* ModelsDev.Service
+              // 给后台 fiber 留出发请求的时间；mock client 是同步返回的，300ms 足够
+              yield* Effect.sleep("300 millis")
             }),
-        ),
-      )
+          ),
+        () =>
+          Effect.sync(() => {
+            Flag.REDCODE_DISABLE_MODELS_FETCH = previousDisable
+          }),
+      ),
+    )
 
-      const final = yield* Ref.get(state)
-      expect(final.calls).toEqual([])
-    }),
-  )
+    const final = yield* Ref.get(state)
+    expect(final.calls).toEqual([])
+  })
 })

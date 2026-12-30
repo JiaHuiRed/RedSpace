@@ -72,30 +72,28 @@ describe("GroqPlugin", () => {
     }),
   )
 
-  aisdkIt.effect("uses the default languageModel(apiID) behavior", () =>
-    Effect.gen(function* () {
-      const plugin = yield* PluginV2.Service
-      const aisdk = yield* AISDK.Service
-      yield* plugin.add(GroqPlugin)
-      const result = yield* aisdk.language(
-        model("groq", "alias", {
-          apiID: ModelV2.ID.make("llama-api"),
-          endpoint: {
-            type: "aisdk",
-            package: "@ai-sdk/groq",
+  aisdkIt.effect("uses the default languageModel(apiID) behavior", function* () {
+    const plugin = yield* PluginV2.Service
+    const aisdk = yield* AISDK.Service
+    yield* plugin.add(GroqPlugin)
+    const result = yield* aisdk.language(
+      model("groq", "alias", {
+        apiID: ModelV2.ID.make("llama-api"),
+        endpoint: {
+          type: "aisdk",
+          package: "@ai-sdk/groq",
+        },
+        options: {
+          headers: {},
+          body: {},
+          aisdk: {
+            provider: { apiKey: "test" },
+            request: {},
           },
-          options: {
-            headers: {},
-            body: {},
-            aisdk: {
-              provider: { apiKey: "test" },
-              request: {},
-            },
-          },
-        }),
-      )
-      expect(result.modelId).toBe("llama-api")
-      expect(result.provider).toBe("groq.chat")
-    }),
-  )
+        },
+      }),
+    )
+    expect(result.modelId).toBe("llama-api")
+    expect(result.provider).toBe("groq.chat")
+  })
 })

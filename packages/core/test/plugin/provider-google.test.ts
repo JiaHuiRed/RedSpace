@@ -41,30 +41,28 @@ describe("GooglePlugin", () => {
     }),
   )
 
-  itWithAISDK.effect("uses default languageModel loading with provider ID parity", () =>
-    Effect.gen(function* () {
-      const plugin = yield* PluginV2.Service
-      const aisdk = yield* AISDK.Service
-      yield* plugin.add(GooglePlugin)
-      const language = yield* aisdk.language(
-        model("custom-google", "alias", {
-          apiID: ModelV2.ID.make("gemini-api"),
-          endpoint: {
-            type: "aisdk",
-            package: "@ai-sdk/google",
+  itWithAISDK.effect("uses default languageModel loading with provider ID parity", function* () {
+    const plugin = yield* PluginV2.Service
+    const aisdk = yield* AISDK.Service
+    yield* plugin.add(GooglePlugin)
+    const language = yield* aisdk.language(
+      model("custom-google", "alias", {
+        apiID: ModelV2.ID.make("gemini-api"),
+        endpoint: {
+          type: "aisdk",
+          package: "@ai-sdk/google",
+        },
+        options: {
+          headers: {},
+          body: {},
+          aisdk: {
+            provider: { apiKey: "test" },
+            request: {},
           },
-          options: {
-            headers: {},
-            body: {},
-            aisdk: {
-              provider: { apiKey: "test" },
-              request: {},
-            },
-          },
-        }),
-      )
-      expect(language.modelId).toBe("gemini-api")
-      expect(language.provider).toBe("custom-google")
-    }),
-  )
+        },
+      }),
+    )
+    expect(language.modelId).toBe("gemini-api")
+    expect(language.provider).toBe("custom-google")
+  })
 })

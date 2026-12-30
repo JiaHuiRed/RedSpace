@@ -47,7 +47,7 @@ import { Snippet } from "@/session/snippet"
 import * as ContextCompaction from "../../src/session/context-compaction"
 import { Database } from "../../src/storage/db"
 import { dropSession, PromptCaches, recordRequest } from "../../src/session/prompt-caches"
-import { noSessionSummary, ref } from "../fixture/session"
+import { noSessionSummary, ref, textPart } from "../fixture/session"
 
 void Log.init({ print: false })
 
@@ -133,13 +133,7 @@ function createUserMessage(sessionID: SessionID, text: string, model: MessageV2.
       model,
       time: { created: Date.now() },
     })
-    yield* ssn.updatePart({
-      id: PartID.ascending(),
-      messageID: msg.id,
-      sessionID,
-      type: "text",
-      text,
-    })
+    yield* ssn.updatePart(textPart(sessionID, msg.id, text))
     return msg
   })
 }
@@ -193,13 +187,7 @@ function createSummaryAssistantMessage(sessionID: SessionID, parentID: MessageID
         time: { created: Date.now() },
         finish: "end_turn",
       })
-      yield* ssn.updatePart({
-        id: PartID.ascending(),
-        messageID: msg.id,
-        sessionID,
-        type: "text",
-        text,
-      })
+      yield* ssn.updatePart(textPart(sessionID, msg.id, text))
       return msg
     }),
   )
@@ -945,13 +933,7 @@ describe("session.compaction.process", () => {
        url: "data:image/png;base64,Zm9v",
      })
      const done = yield* createAssistantMessage(chat.id, first.id, ctx.directory)
-     yield* ssn.updatePart({
-       id: PartID.ascending(),
-       messageID: done.id,
-       sessionID: chat.id,
-       type: "text",
-       text: "Completed implementation evidence. ".repeat(500),
-     })
+     yield* ssn.updatePart(textPart(chat.id, done.id, "Completed implementation evidence. ".repeat(500)))
      const current = yield* createUserMessage(chat.id, "Current task with a fresh screenshot")
      yield* ssn.updatePart({
        id: PartID.ascending(),
@@ -1677,13 +1659,7 @@ describe("session.compaction.process", () => {
         const chat = yield* ssn.create({})
         const first = yield* createUserMessage(chat.id, "Earlier task")
         const done = yield* createAssistantMessage(chat.id, first.id, ctx.directory)
-        yield* ssn.updatePart({
-          id: PartID.ascending(),
-          messageID: done.id,
-          sessionID: chat.id,
-          type: "text",
-          text: "Completed implementation evidence. ".repeat(500),
-        })
+        yield* ssn.updatePart(textPart(chat.id, done.id, "Completed implementation evidence. ".repeat(500)))
         yield* createUserMessage(chat.id, "Current task")
         yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
 
@@ -1778,13 +1754,7 @@ describe("session.compaction.process", () => {
         const chat = yield* ssn.create({})
         const first = yield* createUserMessage(chat.id, "Earlier task")
         const done = yield* createAssistantMessage(chat.id, first.id, ctx.directory)
-        yield* ssn.updatePart({
-          id: PartID.ascending(),
-          messageID: done.id,
-          sessionID: chat.id,
-          type: "text",
-          text: "Completed implementation evidence. ".repeat(500),
-        })
+        yield* ssn.updatePart(textPart(chat.id, done.id, "Completed implementation evidence. ".repeat(500)))
         yield* createUserMessage(chat.id, "Current task")
         yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
 
@@ -1878,13 +1848,7 @@ describe("session.compaction.process", () => {
         const chat = yield* ssn.create({})
         const first = yield* createUserMessage(chat.id, "Earlier task")
         const done = yield* createAssistantMessage(chat.id, first.id, ctx.directory)
-        yield* ssn.updatePart({
-          id: PartID.ascending(),
-          messageID: done.id,
-          sessionID: chat.id,
-          type: "text",
-          text: "Completed implementation evidence. ".repeat(500),
-        })
+        yield* ssn.updatePart(textPart(chat.id, done.id, "Completed implementation evidence. ".repeat(500)))
         yield* createUserMessage(chat.id, "Current task")
         yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
 
@@ -1992,13 +1956,7 @@ describe("session.compaction.process", () => {
           text: "REASONING_SECRET",
           time: { start: 0 },
         })
-        yield* ssn.updatePart({
-          id: PartID.ascending(),
-          messageID: assistant.id,
-          sessionID: session.id,
-          type: "text",
-          text: "assistant work",
-        })
+        yield* ssn.updatePart(textPart(session.id, assistant.id, "assistant work"))
         yield* createCompactionMarker(session.id)
 
         const msgs = yield* ssn.messages({ sessionID: session.id })
@@ -2063,21 +2021,9 @@ describe("session.compaction.process", () => {
         yield* createUserMessage(session.id, "older")
         const recent = yield* createUserMessage(session.id, "recent turn")
         const large = yield* createAssistantMessage(session.id, recent.id, test.directory)
-        yield* ssn.updatePart({
-          id: PartID.ascending(),
-          messageID: large.id,
-          sessionID: session.id,
-          type: "text",
-          text: "z".repeat(2_000),
-        })
+        yield* ssn.updatePart(textPart(session.id, large.id, "z".repeat(2_000)))
         const keep = yield* createAssistantMessage(session.id, recent.id, test.directory)
-        yield* ssn.updatePart({
-          id: PartID.ascending(),
-          messageID: keep.id,
-          sessionID: session.id,
-          type: "text",
-          text: "keep tail",
-        })
+        yield* ssn.updatePart(textPart(session.id, keep.id, "keep tail"))
         yield* createSummaryCompaction(session.id)
 
         const msgs = yield* ssn.messages({ sessionID: session.id })
@@ -2519,13 +2465,7 @@ describe("session.compaction.process", () => {
       yield* createUserMessage(session.id, "older")
       const keep = yield* createUserMessage(session.id, "keep this turn")
       const keepReply = yield* createAssistantMessage(session.id, keep.id, test.directory)
-      yield* ssn.updatePart({
-        id: PartID.ascending(),
-        messageID: keepReply.id,
-        sessionID: session.id,
-        type: "text",
-        text: "keep reply",
-      })
+      yield* ssn.updatePart(textPart(session.id, keepReply.id, "keep reply"))
 
       yield* createCompactionMarker(session.id)
       const firstCompaction = (yield* ssn.messages({ sessionID: session.id })).at(-1)?.info.id
@@ -2534,13 +2474,7 @@ describe("session.compaction.process", () => {
 
       const recent = yield* createUserMessage(session.id, "recent turn")
       const recentReply = yield* createAssistantMessage(session.id, recent.id, test.directory)
-      yield* ssn.updatePart({
-        id: PartID.ascending(),
-        messageID: recentReply.id,
-        sessionID: session.id,
-        type: "text",
-        text: "recent reply",
-      })
+      yield* ssn.updatePart(textPart(session.id, recentReply.id, "recent reply"))
 
       yield* createCompactionMarker(session.id)
       const msgs = yield* ssn.messages({ sessionID: session.id })

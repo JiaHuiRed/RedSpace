@@ -29,213 +29,199 @@ const it = testEffect(
 )
 
 describe("background.cancel", () => {
-  it.instance("a direct session stop cannot cancel the replacement runner during old cleanup", () =>
-    Effect.gen(function* () {
-      const jobs = yield* BackgroundJob.Service
-      const runs = yield* SessionRunState.Service
-      const id = SessionID.make("ses_cancel_then_restart")
-      const started = yield* Deferred.make<void>()
-      const draining = yield* Deferred.make<void>()
-      const release = yield* Deferred.make<void>()
-      const restarted = yield* Deferred.make<void>()
-      const run = (ready: Deferred.Deferred<void>, cleanup: Effect.Effect<void>) =>
-        runs.ensureRunning(id, Effect.die("interrupted"), Deferred.succeed(ready, undefined).pipe(
-          Effect.andThen(Effect.never),
-          Effect.ensuring(cleanup),
-        )).pipe(Effect.as(""))
-      yield* jobs.start({
-        id, type: "task",
-        run: run(started, Deferred.succeed(draining, undefined).pipe(Effect.andThen(Deferred.await(release)))),
-      })
-      yield* Deferred.await(started)
-      const stopping = yield* Effect.forkChild(runs.cancel(id))
-      yield* Deferred.await(draining)
-      yield* jobs.start({ id, type: "task", run: run(restarted, Effect.void) })
-      yield* Deferred.await(restarted)
-      yield* Deferred.succeed(release, undefined)
-      yield* Fiber.join(stopping)
-      expect(yield* runs.isBusy(id)).toBe(true)
-      yield* (yield* BackgroundCancel.Service).cancelTree(id)
-    }),
-  )
+  it.instance("a direct session stop cannot cancel the replacement runner during old cleanup", function* () {
+    const jobs = yield* BackgroundJob.Service
+    const runs = yield* SessionRunState.Service
+    const id = SessionID.make("ses_cancel_then_restart")
+    const started = yield* Deferred.make<void>()
+    const draining = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    const restarted = yield* Deferred.make<void>()
+    const run = (ready: Deferred.Deferred<void>, cleanup: Effect.Effect<void>) =>
+      runs.ensureRunning(id, Effect.die("interrupted"), Deferred.succeed(ready, undefined).pipe(
+        Effect.andThen(Effect.never),
+        Effect.ensuring(cleanup),
+      )).pipe(Effect.as(""))
+    yield* jobs.start({
+      id, type: "task",
+      run: run(started, Deferred.succeed(draining, undefined).pipe(Effect.andThen(Deferred.await(release)))),
+    })
+    yield* Deferred.await(started)
+    const stopping = yield* Effect.forkChild(runs.cancel(id))
+    yield* Deferred.await(draining)
+    yield* jobs.start({ id, type: "task", run: run(restarted, Effect.void) })
+    yield* Deferred.await(restarted)
+    yield* Deferred.succeed(release, undefined)
+    yield* Fiber.join(stopping)
+    expect(yield* runs.isBusy(id)).toBe(true)
+    yield* (yield* BackgroundCancel.Service).cancelTree(id)
+  })
 
-  it.instance("cancels non-session jobs without creating a session runner", () =>
-    Effect.gen(function* () {
-      const jobs = yield* BackgroundJob.Service
-      const job = yield* jobs.start({ type: "shell", run: Effect.never })
-      expect(yield* (yield* BackgroundCancel.Service).cancelTree(job.id)).toEqual([job.id])
-      expect((yield* jobs.get(job.id))?.status).toBe("cancelled")
-    }),
-  )
+  it.instance("cancels non-session jobs without creating a session runner", function* () {
+    const jobs = yield* BackgroundJob.Service
+    const job = yield* jobs.start({ type: "shell", run: Effect.never })
+    expect(yield* (yield* BackgroundCancel.Service).cancelTree(job.id)).toEqual([job.id])
+    expect((yield* jobs.get(job.id))?.status).toBe("cancelled")
+  })
 
-  it.instance("a delayed cancel never stops a replacement child with the same ID", () =>
-    Effect.gen(function* () {
-      const jobs = yield* BackgroundJob.Service
-      const cancel = yield* BackgroundCancel.Service
-      const parent = SessionID.make("ses_cancel_old_tree")
-      const child = SessionID.make("ses_cancel_reused")
-      const draining = yield* Deferred.make<void>()
-      const release = yield* Deferred.make<void>()
-      yield* jobs.start({
-        id: parent, type: "task",
-        run: Effect.never.pipe(Effect.ensuring(
-          Deferred.succeed(draining, undefined).pipe(Effect.andThen(Deferred.await(release))),
-        )),
-      })
-      const input = { id: child, type: "task", metadata: { parentSessionId: parent }, run: Effect.never }
-      yield* jobs.start(input)
-      const old = yield* Effect.forkChild(cancel.cancelTree(parent))
-      yield* Deferred.await(draining)
-      const first = yield* jobs.wait({ id: child, timeout: 3000 })
-      yield* jobs.start(input)
-      yield* Deferred.succeed(release, undefined)
-      yield* Fiber.join(old)
-      expect(first.info?.status).toBe("cancelled")
-      expect((yield* jobs.get(child))?.status).toBe("running")
-      yield* jobs.cancel(child)
-    }),
-  )
+  it.instance("a delayed cancel never stops a replacement child with the same ID", function* () {
+    const jobs = yield* BackgroundJob.Service
+    const cancel = yield* BackgroundCancel.Service
+    const parent = SessionID.make("ses_cancel_old_tree")
+    const child = SessionID.make("ses_cancel_reused")
+    const draining = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    yield* jobs.start({
+      id: parent, type: "task",
+      run: Effect.never.pipe(Effect.ensuring(
+        Deferred.succeed(draining, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      )),
+    })
+    const input = { id: child, type: "task", metadata: { parentSessionId: parent }, run: Effect.never }
+    yield* jobs.start(input)
+    const old = yield* Effect.forkChild(cancel.cancelTree(parent))
+    yield* Deferred.await(draining)
+    const first = yield* jobs.wait({ id: child, timeout: 3000 })
+    yield* jobs.start(input)
+    yield* Deferred.succeed(release, undefined)
+    yield* Fiber.join(old)
+    expect(first.info?.status).toBe("cancelled")
+    expect((yield* jobs.get(child))?.status).toBe("running")
+    yield* jobs.cancel(child)
+  })
 
   // 261105 Red 审计 RC-015-01：job.ts 的 cancelTree 只结束 job，fiber 中断跑不到 processor
   // 收尾的 status.set(idle)。共用取消操作必须把被中断会话的 busy/retry 一起归位，
   // 否则 HTTP 后台面板取消后 TUI/GUI 的等待指示器会永久旋转（261023 实证）。
-  it.instance("cancels the job tree and resets every cancelled session to idle", () =>
-    Effect.gen(function* () {
-      const jobs = yield* BackgroundJob.Service
-      const status = yield* SessionStatus.Service
-      const cancel = yield* BackgroundCancel.Service
-      const parent = SessionID.make("ses_bg_cancel_parent")
-      const child = SessionID.make("ses_bg_cancel_child")
+  it.instance("cancels the job tree and resets every cancelled session to idle", function* () {
+    const jobs = yield* BackgroundJob.Service
+    const status = yield* SessionStatus.Service
+    const cancel = yield* BackgroundCancel.Service
+    const parent = SessionID.make("ses_bg_cancel_parent")
+    const child = SessionID.make("ses_bg_cancel_child")
 
-      yield* jobs.start({ id: parent, type: "task", run: Effect.never })
-      yield* jobs.start({
-        id: child,
-        type: "task",
-        metadata: { parentSessionId: parent },
-        run: Effect.never,
-      })
-      yield* status.set(parent, { type: "busy" })
-      yield* status.set(child, { type: "retry", attempt: 1, message: "provider quota exceeded", next: 0 })
+    yield* jobs.start({ id: parent, type: "task", run: Effect.never })
+    yield* jobs.start({
+      id: child,
+      type: "task",
+      metadata: { parentSessionId: parent },
+      run: Effect.never,
+    })
+    yield* status.set(parent, { type: "busy" })
+    yield* status.set(child, { type: "retry", attempt: 1, message: "provider quota exceeded", next: 0 })
 
-      const cancelled = yield* cancel.cancelTree(parent)
+    const cancelled = yield* cancel.cancelTree(parent)
 
-      expect(cancelled.toSorted()).toEqual([child, parent].toSorted())
-      expect((yield* jobs.get(parent))?.status).toBe("cancelled")
-      expect((yield* jobs.get(child))?.status).toBe("cancelled")
-      expect((yield* status.get(parent)).type).toBe("idle")
-      expect((yield* status.get(child)).type).toBe("idle")
-    }),
-  )
+    expect(cancelled.toSorted()).toEqual([child, parent].toSorted())
+    expect((yield* jobs.get(parent))?.status).toBe("cancelled")
+    expect((yield* jobs.get(child))?.status).toBe("cancelled")
+    expect((yield* status.get(parent)).type).toBe("idle")
+    expect((yield* status.get(child)).type).toBe("idle")
+  })
 
-  it.instance("is idempotent when the tree is already cancelled", () =>
-    Effect.gen(function* () {
-      const jobs = yield* BackgroundJob.Service
-      const status = yield* SessionStatus.Service
-      const cancel = yield* BackgroundCancel.Service
-      const parent = SessionID.make("ses_bg_cancel_repeat_parent")
-      const child = SessionID.make("ses_bg_cancel_repeat_child")
+  it.instance("is idempotent when the tree is already cancelled", function* () {
+    const jobs = yield* BackgroundJob.Service
+    const status = yield* SessionStatus.Service
+    const cancel = yield* BackgroundCancel.Service
+    const parent = SessionID.make("ses_bg_cancel_repeat_parent")
+    const child = SessionID.make("ses_bg_cancel_repeat_child")
 
-      yield* jobs.start({ id: parent, type: "task", run: Effect.never })
-      yield* jobs.start({
-        id: child,
-        type: "task",
-        metadata: { parentSessionId: parent },
-        run: Effect.never,
-      })
-      yield* status.set(child, { type: "busy" })
+    yield* jobs.start({ id: parent, type: "task", run: Effect.never })
+    yield* jobs.start({
+      id: child,
+      type: "task",
+      metadata: { parentSessionId: parent },
+      run: Effect.never,
+    })
+    yield* status.set(child, { type: "busy" })
 
-      expect((yield* cancel.cancelTree(parent)).toSorted()).toEqual([child, parent].toSorted())
-      expect((yield* cancel.cancelTree(parent)).length).toBe(0)
-      expect((yield* status.get(parent)).type).toBe("idle")
-      expect((yield* status.get(child)).type).toBe("idle")
-    }),
-  )
+    expect((yield* cancel.cancelTree(parent)).toSorted()).toEqual([child, parent].toSorted())
+    expect((yield* cancel.cancelTree(parent)).length).toBe(0)
+    expect((yield* status.get(parent)).type).toBe("idle")
+    expect((yield* status.get(child)).type).toBe("idle")
+  })
 
   // 261107 Red 复刻线上形态：job 的取消只中断等 Deferred 的外壳 fiber，真正的模型循环
   // fork 在 SessionRunState 的 runner scope 里。取消必须落到 work fiber 上，否则后台
   // 面板显示「已取消」而子会话继续发请求写文件（线上 19:51 取消，19:57 仍在写）。
-  it.instance("interrupts the session runner work fiber, not just the background job", () =>
-    Effect.gen(function* () {
-      const jobs = yield* BackgroundJob.Service
-      const runState = yield* SessionRunState.Service
-      const cancel = yield* BackgroundCancel.Service
-      const session = SessionID.make("ses_bg_cancel_runner")
-      const interrupted = yield* Deferred.make<void>()
+  it.instance("interrupts the session runner work fiber, not just the background job", function* () {
+    const jobs = yield* BackgroundJob.Service
+    const runState = yield* SessionRunState.Service
+    const cancel = yield* BackgroundCancel.Service
+    const session = SessionID.make("ses_bg_cancel_runner")
+    const interrupted = yield* Deferred.make<void>()
 
-      yield* jobs.start({
-        id: session,
-        type: "task",
-        run: Effect.gen(function* () {
-          yield* runState.ensureRunning(
-            session,
-            Effect.succeed(undefined as unknown as MessageV2.WithParts),
-            Effect.never.pipe(Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid))),
-          )
-          return ""
-        }),
-      })
-      yield* pollWithTimeout(
-        Effect.succeed(runState.isBusy(session) ? true : undefined),
-        "session runner never became busy",
-      )
+    yield* jobs.start({
+      id: session,
+      type: "task",
+      run: Effect.gen(function* () {
+        yield* runState.ensureRunning(
+          session,
+          Effect.succeed(undefined as unknown as MessageV2.WithParts),
+          Effect.never.pipe(Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid))),
+        )
+        return ""
+      }),
+    })
+    yield* pollWithTimeout(
+      Effect.succeed(runState.isBusy(session) ? true : undefined),
+      "session runner never became busy",
+    )
 
-      yield* cancel.cancelTree(session)
+    yield* cancel.cancelTree(session)
 
-      expect(yield* Deferred.isDone(interrupted)).toBe(true)
-      expect(yield* runState.isBusy(session)).toBe(false)
-    }),
-  )
+    expect(yield* Deferred.isDone(interrupted)).toBe(true)
+    expect(yield* runState.isBusy(session)).toBe(false)
+  })
 })
 
 // 261107 Red RC-01 审计建议的深层回归：三层任务树（父 → 子×2 → 孙）同树取消——
 // 不只验 UI 状态归位，要验每一层的 work fiber 都真正收到中断，不能留继续写文件的
 // 孤儿执行体。
-it.instance("cancels a three-level tree: every runner interrupted, every state settled", () =>
-  Effect.gen(function* () {
-    const jobs = yield* BackgroundJob.Service
-    const runState = yield* SessionRunState.Service
-    const status = yield* SessionStatus.Service
-    const cancel = yield* BackgroundCancel.Service
-    const tree = [
-      { id: SessionID.make("ses_bg_cancel3_parent"), parent: undefined as string | undefined },
-      { id: SessionID.make("ses_bg_cancel3_child1"), parent: "ses_bg_cancel3_parent" },
-      { id: SessionID.make("ses_bg_cancel3_child2"), parent: "ses_bg_cancel3_parent" },
-      { id: SessionID.make("ses_bg_cancel3_gc1"), parent: "ses_bg_cancel3_child1" },
-      { id: SessionID.make("ses_bg_cancel3_gc2"), parent: "ses_bg_cancel3_child2" },
-    ]
-    const interrupts = new Map<string, Deferred.Deferred<void>>()
+it.instance("cancels a three-level tree: every runner interrupted, every state settled", function* () {
+  const jobs = yield* BackgroundJob.Service
+  const runState = yield* SessionRunState.Service
+  const status = yield* SessionStatus.Service
+  const cancel = yield* BackgroundCancel.Service
+  const tree = [
+    { id: SessionID.make("ses_bg_cancel3_parent"), parent: undefined as string | undefined },
+    { id: SessionID.make("ses_bg_cancel3_child1"), parent: "ses_bg_cancel3_parent" },
+    { id: SessionID.make("ses_bg_cancel3_child2"), parent: "ses_bg_cancel3_parent" },
+    { id: SessionID.make("ses_bg_cancel3_gc1"), parent: "ses_bg_cancel3_child1" },
+    { id: SessionID.make("ses_bg_cancel3_gc2"), parent: "ses_bg_cancel3_child2" },
+  ]
+  const interrupts = new Map<string, Deferred.Deferred<void>>()
 
-    for (const node of tree) {
-      const done = yield* Deferred.make<void>()
-      interrupts.set(node.id, done)
-      yield* jobs.start({
-        id: node.id,
-        type: "task",
-        metadata: node.parent ? { parentSessionId: node.parent } : undefined,
-        run: Effect.gen(function* () {
-          yield* runState.ensureRunning(
-            node.id,
-            Effect.succeed(undefined as unknown as MessageV2.WithParts),
-            Effect.never.pipe(Effect.onInterrupt(() => Deferred.succeed(done, undefined).pipe(Effect.asVoid))),
-          )
-          return ""
-        }),
-      })
-      yield* status.set(node.id, { type: "busy" })
-    }
-    yield* pollWithTimeout(
-      Effect.succeed(tree.every((node) => runState.isBusy(node.id)) ? true : undefined),
-      "tree runners never became busy",
-    )
+  for (const node of tree) {
+    const done = yield* Deferred.make<void>()
+    interrupts.set(node.id, done)
+    yield* jobs.start({
+      id: node.id,
+      type: "task",
+      metadata: node.parent ? { parentSessionId: node.parent } : undefined,
+      run: Effect.gen(function* () {
+        yield* runState.ensureRunning(
+          node.id,
+          Effect.succeed(undefined as unknown as MessageV2.WithParts),
+          Effect.never.pipe(Effect.onInterrupt(() => Deferred.succeed(done, undefined).pipe(Effect.asVoid))),
+        )
+        return ""
+      }),
+    })
+    yield* status.set(node.id, { type: "busy" })
+  }
+  yield* pollWithTimeout(
+    Effect.succeed(tree.every((node) => runState.isBusy(node.id)) ? true : undefined),
+    "tree runners never became busy",
+  )
 
-    const cancelled = yield* cancel.cancelTree(tree[0]!.id)
+  const cancelled = yield* cancel.cancelTree(tree[0]!.id)
 
-    expect(cancelled.toSorted()).toEqual(tree.map((node) => node.id).toSorted())
-    for (const node of tree) {
-      expect(yield* Deferred.isDone(interrupts.get(node.id)!)).toBe(true)
-      expect(yield* runState.isBusy(node.id)).toBe(false)
-      expect((yield* status.get(node.id)).type).toBe("idle")
-      expect((yield* jobs.get(node.id))?.status).toBe("cancelled")
-    }
-  }),
-)
+  expect(cancelled.toSorted()).toEqual(tree.map((node) => node.id).toSorted())
+  for (const node of tree) {
+    expect(yield* Deferred.isDone(interrupts.get(node.id)!)).toBe(true)
+    expect(yield* runState.isBusy(node.id)).toBe(false)
+    expect((yield* status.get(node.id)).type).toBe("idle")
+    expect((yield* jobs.get(node.id))?.status).toBe("cancelled")
+  }
+})

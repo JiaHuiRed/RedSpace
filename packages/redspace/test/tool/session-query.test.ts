@@ -17,6 +17,7 @@ import * as Tool from "@/tool/tool"
 import * as Truncate from "@/tool/truncate"
 import { TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
+import { toolContext } from "../fixture/tool-context"
 
 const it = testEffect(
   Layer.mergeAll(
@@ -82,18 +83,14 @@ function chat(sessionID: SessionID, companionID: string) {
 }
 
 function context(sessionID: SessionID, permissions: string[] = []) {
-  return {
+  return toolContext({
     sessionID,
     messageID: MessageID.ascending(),
-    agent: "build",
-    abort: new AbortController().signal,
-    messages: [],
-    metadata: () => Effect.void,
     ask: (request) =>
       Effect.sync(() => {
         permissions.push(`${request.permission}:${request.patterns[0]}`)
       }),
-  } satisfies Tool.Context
+  }) satisfies Tool.Context
 }
 
 function readWithNeighbors(sessionID: SessionID, partID: PartID, options = limits, directory = "*") {
@@ -259,18 +256,14 @@ describe("session_query", () => {
     const own = yield* add(caller.id, 2, "permission evidence")
     const tool = yield* Tool.init(yield* SessionQueryTool)
     const permissions: string[] = []
-    const ctx: Tool.Context = {
+    const ctx: Tool.Context = toolContext({
       sessionID: caller.id,
       messageID: own.messageID,
-      agent: "build",
-      abort: new AbortController().signal,
-      messages: [],
-      metadata: () => Effect.void,
       ask: (request) =>
         Effect.sync(() => {
           permissions.push(`${request.permission}:${request.patterns[0]}`)
         }),
-    }
+    })
     const result = yield* tool.execute({ operation: "search", query: "permission evidence" }, ctx)
     expect(result.output).toContain(row.partID)
     expect(result.output).not.toContain(own.partID)
@@ -350,18 +343,14 @@ describe("session_query", () => {
     })
     const tool = yield* Tool.init(yield* SessionQueryTool)
     const permissions: string[] = []
-    const ctx: Tool.Context = {
+    const ctx: Tool.Context = toolContext({
       sessionID: caller.id,
       messageID: own.messageID,
-      agent: "build",
-      abort: new AbortController().signal,
-      messages: [],
-      metadata: () => Effect.void,
       ask: (request) =>
         Effect.sync(() => {
           permissions.push(`${request.permission}:${request.patterns[0]}`)
         }),
-    }
+    })
     const result = yield* tool.execute({ operation: "search", query: "shared needle", directory: "*" }, ctx)
     expect(JSON.parse(result.output).results.map((hit: { partID: string }) => hit.partID)).toEqual([
       own.partID,

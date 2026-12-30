@@ -34,41 +34,35 @@ const VersionedMessage = EventV2.define({
 })
 
 describe("EventV2", () => {
-  it.effect("publishes events with the current location", () =>
-    Effect.gen(function* () {
-      const events = yield* EventV2.Service
-      const fiber = yield* events.subscribe(Message).pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
-      yield* Effect.yieldNow
-      const event = yield* events.publish(Message, { text: "hello" })
-      const received = Array.from(yield* Fiber.join(fiber))
+  it.effect("publishes events with the current location", function* () {
+    const events = yield* EventV2.Service
+    const fiber = yield* events.subscribe(Message).pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
+    yield* Effect.yieldNow
+    const event = yield* events.publish(Message, { text: "hello" })
+    const received = Array.from(yield* Fiber.join(fiber))
 
-      expect(received).toEqual([event])
-      expect(event.type).toBe("test.message")
-      expect(event).not.toHaveProperty("version")
-      expect(event.data).toEqual({ text: "hello" })
-      expect(event.location).toEqual({ directory: "project", workspaceID: "workspace" })
-    }),
-  )
+    expect(received).toEqual([event])
+    expect(event.type).toBe("test.message")
+    expect(event).not.toHaveProperty("version")
+    expect(event.data).toEqual({ text: "hello" })
+    expect(event.location).toEqual({ directory: "project", workspaceID: "workspace" })
+  })
 
-  itWithoutLocation.effect("omits location when no location is available", () =>
-    Effect.gen(function* () {
-      const events = yield* EventV2.Service
-      const event = yield* events.publish(GlobalMessage, { text: "hello" })
+  itWithoutLocation.effect("omits location when no location is available", function* () {
+    const events = yield* EventV2.Service
+    const event = yield* events.publish(GlobalMessage, { text: "hello" })
 
-      expect(event).not.toHaveProperty("location")
-      expect(event.type).toBe("test.global")
-    }),
-  )
+    expect(event).not.toHaveProperty("location")
+    expect(event.type).toBe("test.global")
+  })
 
-  it.effect("publishes definition version", () =>
-    Effect.gen(function* () {
-      const events = yield* EventV2.Service
-      const event = yield* events.publish(VersionedMessage, { text: "hello" })
+  it.effect("publishes definition version", function* () {
+    const events = yield* EventV2.Service
+    const event = yield* events.publish(VersionedMessage, { text: "hello" })
 
-      expect(event.type).toBe("test.versioned")
-      expect(event.version).toBe(2)
-    }),
-  )
+    expect(event.type).toBe("test.versioned")
+    expect(event.version).toBe(2)
+  })
 
   it.effect("stores definitions in the exported registry", () =>
     Effect.sync(() => {
@@ -76,57 +70,51 @@ describe("EventV2", () => {
     }),
   )
 
-  it.effect("publishes to typed and wildcard subscriptions", () =>
-    Effect.gen(function* () {
-      const events = yield* EventV2.Service
-      const typed = yield* events.subscribe(Message).pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
-      const wildcard = yield* events.all().pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
-      yield* Effect.yieldNow
-      const event = yield* events.publish(Message, { text: "hello" })
+  it.effect("publishes to typed and wildcard subscriptions", function* () {
+    const events = yield* EventV2.Service
+    const typed = yield* events.subscribe(Message).pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
+    const wildcard = yield* events.all().pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
+    yield* Effect.yieldNow
+    const event = yield* events.publish(Message, { text: "hello" })
 
-      expect(Array.from(yield* Fiber.join(typed))).toEqual([event])
-      expect(Array.from(yield* Fiber.join(wildcard))).toEqual([event])
-    }),
-  )
+    expect(Array.from(yield* Fiber.join(typed))).toEqual([event])
+    expect(Array.from(yield* Fiber.join(wildcard))).toEqual([event])
+  })
 
-  it.effect("runs sync handlers inline", () =>
-    Effect.gen(function* () {
-      const events = yield* EventV2.Service
-      const received = new Array<EventV2.Payload>()
-      const unsubscribe = yield* events.sync((event) =>
-        Effect.sync(() => {
-          received.push(event)
-        }),
-      )
+  it.effect("runs sync handlers inline", function* () {
+    const events = yield* EventV2.Service
+    const received = new Array<EventV2.Payload>()
+    const unsubscribe = yield* events.sync((event) =>
+      Effect.sync(() => {
+        received.push(event)
+      }),
+    )
 
-      const event = yield* events.publish(Message, { text: "hello" })
-      yield* unsubscribe
-      yield* events.publish(Message, { text: "after unsubscribe" })
+    const event = yield* events.publish(Message, { text: "hello" })
+    yield* unsubscribe
+    yield* events.publish(Message, { text: "after unsubscribe" })
 
-      expect(received).toEqual([event])
-    }),
-  )
+    expect(received).toEqual([event])
+  })
 
-  it.effect("runs sync handlers before publishing to streams", () =>
-    Effect.gen(function* () {
-      const events = yield* EventV2.Service
-      const received = new Array<string>()
-      const fiber = yield* events.all().pipe(
-        Stream.take(1),
-        Stream.runForEach(() => Effect.sync(() => received.push("stream"))),
-        Effect.forkScoped,
-      )
-      yield* events.sync((event) =>
-        Effect.sync(() => {
-          received.push(event.type)
-        }),
-      )
+  it.effect("runs sync handlers before publishing to streams", function* () {
+    const events = yield* EventV2.Service
+    const received = new Array<string>()
+    const fiber = yield* events.all().pipe(
+      Stream.take(1),
+      Stream.runForEach(() => Effect.sync(() => received.push("stream"))),
+      Effect.forkScoped,
+    )
+    yield* events.sync((event) =>
+      Effect.sync(() => {
+        received.push(event.type)
+      }),
+    )
 
-      yield* Effect.yieldNow
-      yield* events.publish(Message, { text: "hello" })
-      yield* Fiber.join(fiber)
+    yield* Effect.yieldNow
+    yield* events.publish(Message, { text: "hello" })
+    yield* Fiber.join(fiber)
 
-      expect(received).toEqual([Message.type, "stream"])
-    }),
-  )
+    expect(received).toEqual([Message.type, "stream"])
+  })
 })

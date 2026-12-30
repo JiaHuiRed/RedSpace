@@ -16,27 +16,22 @@ afterEach(async () => {
 })
 
 describe("session action routes", () => {
-  it.instance(
-    "abort route returns success",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const session = yield* Effect.acquireRelease(SessionNs.use.create({}), (created) =>
-          SessionNs.use.remove(created.id).pipe(Effect.ignore),
-        )
+  it.instance("abort route returns success", function* () {
+    const test = yield* TestInstance
+    const session = yield* Effect.acquireRelease(SessionNs.use.create({}), (created) =>
+      SessionNs.use.remove(created.id).pipe(Effect.ignore),
+    )
 
-        const res = yield* Effect.promise(() =>
-          Promise.resolve(
-            Server.Default().app.request(`/session/${session.id}/abort`, {
-              method: "POST",
-              headers: { "x-redcode-directory": test.directory },
-            }),
-          ),
-        )
+    const res = yield* Effect.promise(() =>
+      Promise.resolve(
+        Server.Default().app.request(`/session/${session.id}/abort`, {
+          method: "POST",
+          headers: { "x-redcode-directory": test.directory },
+        }),
+      ),
+    )
 
-        expect(res.status).toBe(200)
-        expect(yield* Effect.promise(() => res.json())).toBe(true)
-      }),
-    { git: true },
-  )
+    expect(res.status).toBe(200)
+    expect(yield* Effect.promise(() => res.json())).toBe(true)
+  }, { git: true })
 })

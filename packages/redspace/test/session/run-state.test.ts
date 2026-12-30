@@ -45,22 +45,18 @@ function checkWait(name: string, guard: (body: Effect.Effect<void>) => Effect.Ef
   }).pipe(Effect.ensuring(gate.open), Effect.provideService(Tracer.Tracer, tracer))
 }
 
-it.instance("compaction admission traces only queued waits, including interrupted ones", () =>
-  Effect.gen(function* () {
-    const state = yield* SessionRunState.Service
-    const id = SessionID.make("ses_admission")
-    yield* state.isBusy(id)
-    // Stop at preparation so each attempt exercises admission without starting a runner.
-    yield* checkWait("SessionRunState.compactionAdmission.wait", (body) =>
-      state.scheduleCompaction(id, Effect.andThen(body, Effect.fail("stop")), Effect.never).pipe(Effect.ignore),
-    )
-  }),
-)
+it.instance("compaction admission traces only queued waits, including interrupted ones", function* () {
+  const state = yield* SessionRunState.Service
+  const id = SessionID.make("ses_admission")
+  yield* state.isBusy(id)
+  // Stop at preparation so each attempt exercises admission without starting a runner.
+  yield* checkWait("SessionRunState.compactionAdmission.wait", (body) =>
+    state.scheduleCompaction(id, Effect.andThen(body, Effect.fail("stop")), Effect.never).pipe(Effect.ignore),
+  )
+})
 
-it.instance("file locks trace only queued waits and release interrupted users", () =>
-  Effect.gen(function* () {
-    const file = path.join((yield* TestInstance).directory, "private.txt")
-    yield* checkWait("FileLock.wait", (body) => withFileLock(file, body))
-    expect(fileLockCount()).toBe(0)
-  }),
-)
+it.instance("file locks trace only queued waits and release interrupted users", function* () {
+  const file = path.join((yield* TestInstance).directory, "private.txt")
+  yield* checkWait("FileLock.wait", (body) => withFileLock(file, body))
+  expect(fileLockCount()).toBe(0)
+})

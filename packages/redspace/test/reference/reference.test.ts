@@ -42,51 +42,49 @@ const waitForContent = (
   })
 
 describe("reference", () => {
-  it.live("resolves supported local and git config forms", () =>
-    Effect.gen(function* () {
-      const root = path.resolve("redcode-reference-root")
-      const local = Reference.resolve({
-        name: "docs",
-        reference: ConfigReference.normalizeEntry({ path: "../docs" }),
-        directory: path.join(root, "packages", "app"),
-        worktree: root,
-      })
-      const repo = Reference.resolve({
-        name: "effect",
-        reference: ConfigReference.normalizeEntry({ repository: "Effect-TS/effect", branch: "main" }),
-        directory: path.join(root, "packages", "app"),
-        worktree: root,
-      })
-      const localString = Reference.resolve({
-        name: "notes",
-        reference: ConfigReference.normalizeEntry("./notes"),
-        directory: path.join(root, "packages", "app"),
-        worktree: root,
-      })
-      const repoString = Reference.resolve({
-        name: "repo",
-        reference: ConfigReference.normalizeEntry("owner/repo"),
-        directory: path.join(root, "packages", "app"),
-        worktree: root,
-      })
+  it.live("resolves supported local and git config forms", function* () {
+    const root = path.resolve("redcode-reference-root")
+    const local = Reference.resolve({
+      name: "docs",
+      reference: ConfigReference.normalizeEntry({ path: "../docs" }),
+      directory: path.join(root, "packages", "app"),
+      worktree: root,
+    })
+    const repo = Reference.resolve({
+      name: "effect",
+      reference: ConfigReference.normalizeEntry({ repository: "Effect-TS/effect", branch: "main" }),
+      directory: path.join(root, "packages", "app"),
+      worktree: root,
+    })
+    const localString = Reference.resolve({
+      name: "notes",
+      reference: ConfigReference.normalizeEntry("./notes"),
+      directory: path.join(root, "packages", "app"),
+      worktree: root,
+    })
+    const repoString = Reference.resolve({
+      name: "repo",
+      reference: ConfigReference.normalizeEntry("owner/repo"),
+      directory: path.join(root, "packages", "app"),
+      worktree: root,
+    })
 
-      expect(local.kind).toBe("local")
-      if (local.kind === "local") expect(local.path).toBe(path.resolve(root, "../docs"))
-      expect(localString.kind).toBe("local")
-      if (localString.kind === "local") expect(localString.path).toBe(path.resolve(root, "notes"))
-      expect(repo.kind).toBe("git")
-      if (repo.kind === "git") {
-        expect(repo.repository).toBe("Effect-TS/effect")
-        expect(repo.branch).toBe("main")
-        expect(repo.path).toBe(path.join(Global.Path.repos, "github.com", "Effect-TS", "effect"))
-      }
-      expect(repoString.kind).toBe("git")
-      if (repoString.kind === "git") {
-        expect(repoString.repository).toBe("owner/repo")
-        expect(repoString.path).toBe(path.join(Global.Path.repos, "github.com", "owner", "repo"))
-      }
-    }),
-  )
+    expect(local.kind).toBe("local")
+    if (local.kind === "local") expect(local.path).toBe(path.resolve(root, "../docs"))
+    expect(localString.kind).toBe("local")
+    if (localString.kind === "local") expect(localString.path).toBe(path.resolve(root, "notes"))
+    expect(repo.kind).toBe("git")
+    if (repo.kind === "git") {
+      expect(repo.repository).toBe("Effect-TS/effect")
+      expect(repo.branch).toBe("main")
+      expect(repo.path).toBe(path.join(Global.Path.repos, "github.com", "Effect-TS", "effect"))
+    }
+    expect(repoString.kind).toBe("git")
+    if (repoString.kind === "git") {
+      expect(repoString.repository).toBe("owner/repo")
+      expect(repoString.path).toBe(path.join(Global.Path.repos, "github.com", "owner", "repo"))
+    }
+  })
 
   it.live("keeps invalid repository references visible without materializing", () =>
     provideTmpdirInstance(
@@ -114,48 +112,44 @@ describe("reference", () => {
     ),
   )
 
-  it.live("marks same-cache references with different branches invalid", () =>
-    Effect.gen(function* () {
-      const root = path.resolve("redcode-reference-root")
-      const references = Reference.resolveAll({
-        directory: root,
-        worktree: root,
-        references: ConfigReference.normalize({
-          main: { repository: "owner/repo", branch: "main" },
-          dev: { repository: "github.com/owner/repo", branch: "dev" },
-          alsoMain: { repository: "https://github.com/owner/repo", branch: "main" },
-        }),
-      })
+  it.live("marks same-cache references with different branches invalid", function* () {
+    const root = path.resolve("redcode-reference-root")
+    const references = Reference.resolveAll({
+      directory: root,
+      worktree: root,
+      references: ConfigReference.normalize({
+        main: { repository: "owner/repo", branch: "main" },
+        dev: { repository: "github.com/owner/repo", branch: "dev" },
+        alsoMain: { repository: "https://github.com/owner/repo", branch: "main" },
+      }),
+    })
 
-      expect(references.map((reference) => reference.kind)).toEqual(["git", "invalid", "git"])
-      expect(references[1]?.kind).toBe("invalid")
-      if (references[1]?.kind === "invalid") {
-        expect(references[1].message).toContain("conflicts with @main")
-        expect(references[1].message).toContain("@dev requests dev")
-      }
-    }),
-  )
+    expect(references.map((reference) => reference.kind)).toEqual(["git", "invalid", "git"])
+    expect(references[1]?.kind).toBe("invalid")
+    if (references[1]?.kind === "invalid") {
+      expect(references[1].message).toContain("conflicts with @main")
+      expect(references[1].message).toContain("@dev requests dev")
+    }
+  })
 
-  it.live("represents invalid aliases as invalid references", () =>
-    Effect.gen(function* () {
-      const root = path.resolve("redcode-reference-root")
-      const references = Reference.resolveAll({
-        directory: root,
-        worktree: root,
-        references: ConfigReference.normalize({
-          "bad/name": "owner/repo",
-        }),
-      })
+  it.live("represents invalid aliases as invalid references", function* () {
+    const root = path.resolve("redcode-reference-root")
+    const references = Reference.resolveAll({
+      directory: root,
+      worktree: root,
+      references: ConfigReference.normalize({
+        "bad/name": "owner/repo",
+      }),
+    })
 
-      expect(references).toEqual([
-        {
-          name: "bad/name",
-          kind: "invalid",
-          message: "Reference alias must not contain /, whitespace, comma, or backtick",
-        },
-      ])
-    }),
-  )
+    expect(references).toEqual([
+      {
+        name: "bad/name",
+        kind: "invalid",
+        message: "Reference alias must not contain /, whitespace, comma, or backtick",
+      },
+    ])
+  })
 
   scout.live("materializes configured git references during init", () =>
     provideTmpdirInstance(
@@ -203,68 +197,66 @@ describe("reference", () => {
     ),
   )
 
-  scout.live("refreshes configured git references on new instance init", () =>
-    Effect.gen(function* () {
-      const fs = yield* AppFileSystem.Service
-      const cache = path.join(Global.Path.repos, "github.com", "redcode-reference-refresh", "repo")
-      yield* fs.remove(cache, { recursive: true }).pipe(Effect.ignore)
-      yield* Effect.addFinalizer(() => fs.remove(cache, { recursive: true }).pipe(Effect.ignore))
+  scout.live("refreshes configured git references on new instance init", function* () {
+    const fs = yield* AppFileSystem.Service
+    const cache = path.join(Global.Path.repos, "github.com", "redcode-reference-refresh", "repo")
+    yield* fs.remove(cache, { recursive: true }).pipe(Effect.ignore)
+    yield* Effect.addFinalizer(() => fs.remove(cache, { recursive: true }).pipe(Effect.ignore))
 
-      const source = yield* tmpdirScoped({ git: true })
-      const remoteRoot = yield* tmpdirScoped()
-      const remoteDir = path.join(remoteRoot, "redcode-reference-refresh")
-      const remoteRepo = path.join(remoteDir, "repo.git")
+    const source = yield* tmpdirScoped({ git: true })
+    const remoteRoot = yield* tmpdirScoped()
+    const remoteDir = path.join(remoteRoot, "redcode-reference-refresh")
+    const remoteRepo = path.join(remoteDir, "repo.git")
 
-      yield* Effect.promise(() => Bun.write(path.join(source, "README.md"), "v1\n"))
-      yield* git(source, ["add", "."])
-      yield* git(source, ["commit", "-m", "add readme"])
-      yield* fs.makeDirectory(remoteDir, { recursive: true }).pipe(Effect.orDie)
-      yield* git(remoteRoot, ["clone", "--bare", source, remoteRepo])
+    yield* Effect.promise(() => Bun.write(path.join(source, "README.md"), "v1\n"))
+    yield* git(source, ["add", "."])
+    yield* git(source, ["commit", "-m", "add readme"])
+    yield* fs.makeDirectory(remoteDir, { recursive: true }).pipe(Effect.orDie)
+    yield* git(remoteRoot, ["clone", "--bare", source, remoteRepo])
 
-      yield* githubBase(
-        `file://${remoteRoot}/`,
-        provideTmpdirInstance(
-          (_dir) =>
-            Effect.gen(function* () {
-              const reference = yield* Reference.Service
-              yield* reference.init()
-              yield* waitForContent(fs, path.join(cache, "README.md"), "v1\n")
-            }),
-          {
-            config: {
-              reference: {
-                docs: "redcode-reference-refresh/repo",
-              },
+    yield* githubBase(
+      `file://${remoteRoot}/`,
+      provideTmpdirInstance(
+        (_dir) =>
+          Effect.gen(function* () {
+            const reference = yield* Reference.Service
+            yield* reference.init()
+            yield* waitForContent(fs, path.join(cache, "README.md"), "v1\n")
+          }),
+        {
+          config: {
+            reference: {
+              docs: "redcode-reference-refresh/repo",
             },
           },
-        ),
-      )
+        },
+      ),
+    )
 
-      const branch = yield* git(source, ["branch", "--show-current"])
-      yield* git(source, ["remote", "add", "origin", remoteRepo])
-      yield* Effect.promise(() => Bun.write(path.join(source, "README.md"), "v2\n"))
-      yield* git(source, ["add", "."])
-      yield* git(source, ["commit", "-m", "update readme"])
-      yield* git(source, ["push", "origin", `${branch}:${branch}`])
+    const branch = yield* git(source, ["branch", "--show-current"])
+    yield* git(source, ["remote", "add", "origin", remoteRepo])
+    yield* Effect.promise(() => Bun.write(path.join(source, "README.md"), "v2\n"))
+    yield* git(source, ["add", "."])
+    yield* git(source, ["commit", "-m", "update readme"])
+    yield* git(source, ["push", "origin", `${branch}:${branch}`])
 
-      yield* githubBase(
-        `file://${remoteRoot}/`,
-        provideTmpdirInstance(
-          (_dir) =>
-            Effect.gen(function* () {
-              const reference = yield* Reference.Service
-              yield* reference.init()
-              yield* waitForContent(fs, path.join(cache, "README.md"), "v2\n")
-            }),
-          {
-            config: {
-              reference: {
-                docs: "redcode-reference-refresh/repo",
-              },
+    yield* githubBase(
+      `file://${remoteRoot}/`,
+      provideTmpdirInstance(
+        (_dir) =>
+          Effect.gen(function* () {
+            const reference = yield* Reference.Service
+            yield* reference.init()
+            yield* waitForContent(fs, path.join(cache, "README.md"), "v2\n")
+          }),
+        {
+          config: {
+            reference: {
+              docs: "redcode-reference-refresh/repo",
             },
           },
-        ),
-      )
-    }),
-  )
+        },
+      ),
+    )
+  })
 })

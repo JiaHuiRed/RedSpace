@@ -42,23 +42,21 @@ describe("tui thread", () => {
   })
 })
 
-it.live("--companion resolves the persisted personal workspace and never falls back for a missing identity", () =>
-  Effect.gen(function* () {
-    const directory = yield* tmpdirScoped()
-    yield* Effect.gen(function* () {
-      const existing = yield* seedCompanion({ id: "mira", name: "Mira", soul: "# Mira\nA familiar companion." })
-      const profile = yield* resolveStartupCompanion("mira")
-      expect(profile.id).toBe("mira")
-      expect(profile.directory).toBe(existing.directory)
-      expect(profile.soulID).toBe(existing.soulID)
-      const missing = yield* resolveStartupCompanion("missing").pipe(Effect.flip)
-      expect(missing.message).toContain("was not found")
-    }).pipe(
-      Effect.provideService(Companion.directory, path.join(directory, "companions")),
-      Effect.provideService(Soul.directory, path.join(directory, "souls")),
-    )
-  }),
-)
+it.live("--companion resolves the persisted personal workspace and never falls back for a missing identity", function* () {
+  const directory = yield* tmpdirScoped()
+  yield* Effect.gen(function* () {
+    const existing = yield* seedCompanion({ id: "mira", name: "Mira", soul: "# Mira\nA familiar companion." })
+    const profile = yield* resolveStartupCompanion("mira")
+    expect(profile.id).toBe("mira")
+    expect(profile.directory).toBe(existing.directory)
+    expect(profile.soulID).toBe(existing.soulID)
+    const missing = yield* resolveStartupCompanion("missing").pipe(Effect.flip)
+    expect(missing.message).toContain("was not found")
+  }).pipe(
+    Effect.provideService(Companion.directory, path.join(directory, "companions")),
+    Effect.provideService(Soul.directory, path.join(directory, "souls")),
+  )
+})
 
 // 261110 Red 启动目录规则：显式 path 与真实调用 cwd 优先，exe 目录不可信时回落最近项目，
 // 历史里的失效路径不能被当成启动位置。

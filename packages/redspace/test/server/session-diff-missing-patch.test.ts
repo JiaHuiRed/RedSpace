@@ -37,39 +37,34 @@ const withSession = (input?: Parameters<Session.Interface["create"]>[0]) =>
   Effect.acquireRelease(Session.use.create(input), (created) => Session.use.remove(created.id).pipe(Effect.ignore))
 
 describe("session diff with missing patch (#26574)", () => {
-  it.instance(
-    "GET /session/<id>/diff returns 200 when summary_diffs row has no patch",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const session = yield* withSession({ title: "missing-patch" })
+  it.instance("GET /session/<id>/diff returns 200 when summary_diffs row has no patch", function* () {
+    const test = yield* TestInstance
+    const session = yield* withSession({ title: "missing-patch" })
 
-        // Mimic legacy/imported on-disk shape: a diff entry with no
-        // `patch` text. Pre-fix the typed response encoder rejects
-        // this and returns 400.
-        yield* Storage.Service.use((storage) =>
-          storage.write(["session_diff", session.id], [{ file: "legacy.txt", additions: 1, deletions: 0 }]),
-        )
+    // Mimic legacy/imported on-disk shape: a diff entry with no
+    // `patch` text. Pre-fix the typed response encoder rejects
+    // this and returns 400.
+    yield* Storage.Service.use((storage) =>
+      storage.write(["session_diff", session.id], [{ file: "legacy.txt", additions: 1, deletions: 0 }]),
+    )
 
-        const response = yield* Effect.promise(() =>
-          Promise.resolve(
-            Server.Default().app.request(pathFor(SessionPaths.diff, { sessionID: session.id }), {
-              headers: { "x-redcode-directory": test.directory },
-            }),
-          ),
-        )
+    const response = yield* Effect.promise(() =>
+      Promise.resolve(
+        Server.Default().app.request(pathFor(SessionPaths.diff, { sessionID: session.id }), {
+          headers: { "x-redcode-directory": test.directory },
+        }),
+      ),
+    )
 
-        expect(response.status).toBe(200)
-        const body = (yield* Effect.promise(() => response.json())) as Array<{
-          file: string
-          patch?: string
-          additions: number
-        }>
-        expect(body).toHaveLength(1)
-        expect(body[0]?.file).toBe("legacy.txt")
-        expect(body[0]?.additions).toBe(1)
-        expect(body[0]?.patch).toBeUndefined()
-      }),
-    { git: true, config: { formatter: false, lsp: false } },
-  )
+    expect(response.status).toBe(200)
+    const body = (yield* Effect.promise(() => response.json())) as Array<{
+      file: string
+      patch?: string
+      additions: number
+    }>
+    expect(body).toHaveLength(1)
+    expect(body[0]?.file).toBe("legacy.txt")
+    expect(body[0]?.additions).toBe(1)
+    expect(body[0]?.patch).toBeUndefined()
+  }, { git: true, config: { formatter: false, lsp: false } })
 })

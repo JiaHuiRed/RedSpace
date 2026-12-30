@@ -100,7 +100,7 @@ import { TaskStatusTool } from "@/tool/task_status"
 import { InstanceRef } from "@/effect/instance-ref"
 import { dropSession, PromptCaches } from "@/session/prompt-caches"
 import { PromptPin } from "@/session/prompt-pin"
-import { noSessionSummary, providerCfg, ref, user } from "../fixture/session"
+import { noSessionSummary, providerCfg, ref, user, textPart } from "../fixture/session"
 
 void Log.init({ print: false })
 
@@ -581,13 +581,7 @@ const seed = Effect.fn("test.seed")(function* (sessionID: SessionID, opts?: { fi
     ...(opts?.finish ? { finish: opts.finish } : {}),
   }
   yield* session.updateMessage(assistant)
-  yield* session.updatePart({
-    id: PartID.ascending(),
-    messageID: assistant.id,
-    sessionID,
-    type: "text",
-    text: "hi there",
-  })
+  yield* session.updatePart(textPart(sessionID, assistant.id, "hi there"))
   return { user: msg, assistant }
 })
 
@@ -3295,13 +3289,7 @@ for (const cancelled of [false, true]) {
     const sessions = yield* Session.Service
     const chat = yield* sessions.create({ title: "Real interrupted compaction recovery" })
     const history = yield* seed(chat.id, { finish: "stop" })
-    yield* sessions.updatePart({
-      id: PartID.ascending(),
-      sessionID: chat.id,
-      messageID: history.assistant.id,
-      type: "text",
-      text: "Historical unprotected output. ".repeat(4000),
-    })
+    yield* sessions.updatePart(textPart(chat.id, history.assistant.id, "Historical unprotected output. ".repeat(4000)))
     yield* user(chat.id, "Current uncompressed work")
     yield* compaction.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
     if (cancelled) yield* llm.push(reply().text("Partial uncommitted summary").hang())
@@ -3737,13 +3725,7 @@ for (const sameModel of [true, false]) {
             ? {}
             : { modelID: ModelID.make("another-model"), providerID: ProviderID.make("another-provider") }),
         })
-        yield* sessions.updatePart({
-          id: PartID.ascending(),
-          sessionID: chat.id,
-          messageID: history.assistant.id,
-          type: "text",
-          text: "Historical unprotected result. ".repeat(4000),
-        })
+        yield* sessions.updatePart(textPart(chat.id, history.assistant.id, "Historical unprotected result. ".repeat(4000)))
         yield* llm.text("Response using measured usage", { usage: { input: 100, output: 5 } })
         const result = yield* prompt.prompt({
           sessionID: chat.id,
@@ -3840,13 +3822,7 @@ it.instance("native preflight does not reuse usage measured before a committed b
     ...history.assistant,
     tokens: { ...history.assistant.tokens, context: 1000000, input: 1000000 },
   })
-  yield* sessions.updatePart({
-    id: PartID.ascending(),
-    sessionID: chat.id,
-    messageID: history.assistant.id,
-    type: "text",
-    text: "Completed historical work. ".repeat(4000),
-  })
+  yield* sessions.updatePart(textPart(chat.id, history.assistant.id, "Completed historical work. ".repeat(4000)))
   yield* user(chat.id, "Current work remains outside the block")
   const messages = yield* sessions.messages({ sessionID: chat.id })
   const blocks = yield* Effect.sync(() =>
@@ -4021,13 +3997,7 @@ it.instance("queued messages can be canceled before claim and promoted for the n
     id: MessageID.ascending(),
     delivery: "queued" as const,
   })
-  yield* sessions.updatePart({
-    id: PartID.ascending(),
-    sessionID: chat.id,
-    messageID: queued.id,
-    type: "text",
-    text: "queued",
-  })
+  yield* sessions.updatePart(textPart(chat.id, queued.id, "queued"))
   yield* sessions.deliverQueuedMessage({ sessionID: chat.id, messageID: queued.id })
   expect((yield* MessageV2.get({ sessionID: chat.id, messageID: queued.id })).info).toMatchObject({
     delivery: "steer",
@@ -4074,13 +4044,7 @@ it.instance("pending steer stays editable and cancellable until promotion, then 
     id: MessageID.ascending(),
     delivery: "pending_steer" as const,
   })
-  yield* sessions.updatePart({
-    id: PartID.ascending(),
-    sessionID: chat.id,
-    messageID: steer.id,
-    type: "text",
-    text: "steer pending",
-  })
+  yield* sessions.updatePart(textPart(chat.id, steer.id, "steer pending"))
 
   // 待消费形态：可编辑
   const edited = yield* sessions.editQueuedMessage({
@@ -4096,13 +4060,7 @@ it.instance("pending steer stays editable and cancellable until promotion, then 
     id: MessageID.ascending(),
     delivery: "pending_steer" as const,
   })
-  yield* sessions.updatePart({
-    id: PartID.ascending(),
-    sessionID: chat.id,
-    messageID: second.id,
-    type: "text",
-    text: "second steer",
-  })
+  yield* sessions.updatePart(textPart(chat.id, second.id, "second steer"))
   const promoted = yield* sessions.promotePendingSteer(chat.id)
   expect(promoted).toBe(second.id)
   expect(userDelivery(yield* MessageV2.get({ sessionID: chat.id, messageID: steer.id }))).toBe("steer")
@@ -4248,13 +4206,7 @@ it.instance("steer accepted during native compaction reaches the next request on
   const sessions = yield* Session.Service
   const chat = yield* sessions.create({ title: "Steer across native compaction" })
   const history = yield* seed(chat.id, { finish: "stop" })
-  yield* sessions.updatePart({
-    id: PartID.ascending(),
-    sessionID: chat.id,
-    messageID: history.assistant.id,
-    type: "text",
-    text: "Historical unprotected context. ".repeat(4_000),
-  })
+  yield* sessions.updatePart(textPart(chat.id, history.assistant.id, "Historical unprotected context. ".repeat(4_000)))
   const held = Promise.withResolvers<void>()
   yield* Effect.addFinalizer(() => Effect.sync(() => held.resolve()))
   yield* llm.push(reply().wait(held.promise).text("Compressed summary").stop().item())
@@ -4550,13 +4502,7 @@ for (const native of [false, true]) {
     const sessions = yield* Session.Service
     const chat = yield* sessions.create({ title: "Manual compaction during a tool turn" })
     const history = yield* seed(chat.id, { finish: "stop" })
-    yield* sessions.updatePart({
-      id: PartID.ascending(),
-      messageID: history.assistant.id,
-      sessionID: chat.id,
-      type: "text",
-      text: "Completed historical work retained for reference. ".repeat(500),
-    })
+    yield* sessions.updatePart(textPart(chat.id, history.assistant.id, "Completed historical work retained for reference. ".repeat(500)))
     const file = path.join(dir, "manual-compaction-read.txt")
     yield* writeText(file, "current task evidence")
     const held = Promise.withResolvers<void>()
@@ -4639,15 +4585,7 @@ for (const isolated of [false, true]) {
           )
           const receipt = yield* def.execute(
             { task_id: child.id, message: "focus on the corrected task" },
-            {
-              sessionID: parent.id,
-              messageID: MessageID.ascending(),
-              agent: "build",
-              abort: new AbortController().signal,
-              messages: [],
-              metadata: () => Effect.void,
-              ask: () => Effect.void,
-            },
+            toolContext({ sessionID: parent.id, messageID: MessageID.ascending() }),
           )
           expect(receipt.metadata.delivery).toBe("queued")
           const messageID = receipt.metadata.message_id
@@ -6058,16 +5996,7 @@ for (const childFails of [false, true]) {
             subagent_type: "explore",
             background: true,
           },
-          {
-            sessionID: chat.id,
-            messageID: assistant.id,
-            agent: "build",
-            abort: new AbortController().signal,
-            extra: { promptOps: ops },
-            messages: [],
-            metadata: () => Effect.void,
-            ask: () => Effect.void,
-          },
+          toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps: ops } }),
         )
         const waited = yield* jobs.wait({ id: result.metadata.sessionId })
         expect(waited.info?.status).toBe(childFails ? "error" : "completed")
@@ -6135,16 +6064,7 @@ it.instance("background result survives the busy-parent resume deadline and can 
           subagent_type: "explore",
           background: true,
         },
-        {
-          sessionID: chat.id,
-          messageID: assistant.id,
-          agent: "build",
-          abort: new AbortController().signal,
-          extra: { promptOps: ops },
-          messages: [],
-          metadata: () => Effect.void,
-          ask: () => Effect.void,
-        },
+        toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps: ops } }),
       )
       .pipe(
         Effect.provideService(Clock.Clock, {

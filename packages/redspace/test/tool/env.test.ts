@@ -47,32 +47,30 @@ const run = Effect.fn("EnvToolTest.run")(function* (
 
 describe("tool.env", () => {
   // 单实例内串行三段断言：同文件多 it.instance 会撞上已知的实例创建/销毁 5s 超时薄纱
-  it.instance("gates all branches behind env permission ask", () =>
-    Effect.gen(function* () {
-      yield* TestInstance
+  it.instance("gates all branches behind env permission ask", function* () {
+    yield* TestInstance
 
-      // vars 分支：pattern = 请求的变量名，逐个可辨析
-      const varsRecorder = asks()
-      yield* run({ vars: ["PATH", "SOME_SECRET_KEY"] }, varsRecorder.next)
-      expect(varsRecorder.items).toHaveLength(1)
-      expect(varsRecorder.items[0].permission).toBe("env")
-      expect(varsRecorder.items[0].patterns).toEqual(["PATH", "SOME_SECRET_KEY"])
+    // vars 分支：pattern = 请求的变量名，逐个可辨析
+    const varsRecorder = asks()
+    yield* run({ vars: ["PATH", "SOME_SECRET_KEY"] }, varsRecorder.next)
+    expect(varsRecorder.items).toHaveLength(1)
+    expect(varsRecorder.items[0].permission).toBe("env")
+    expect(varsRecorder.items[0].patterns).toEqual(["PATH", "SOME_SECRET_KEY"])
 
-      // category 分支同样要过闸门（paths 档也会回显 PATH/HOME 等值）
-      const categoryRecorder = asks()
-      const result = yield* run({ category: "cpu" }, categoryRecorder.next)
-      expect(categoryRecorder.items).toHaveLength(1)
-      expect(categoryRecorder.items[0].permission).toBe("env")
-      expect(categoryRecorder.items[0].patterns).toEqual(["cpu"])
-      expect(result.output).toContain("cores")
+    // category 分支同样要过闸门（paths 档也会回显 PATH/HOME 等值）
+    const categoryRecorder = asks()
+    const result = yield* run({ category: "cpu" }, categoryRecorder.next)
+    expect(categoryRecorder.items).toHaveLength(1)
+    expect(categoryRecorder.items[0].permission).toBe("env")
+    expect(categoryRecorder.items[0].patterns).toEqual(["cpu"])
+    expect(result.output).toContain("cores")
 
-      // ask 拒绝时不吐任何值
-      const denied = {
-        ...ctx,
-        ask: () => Effect.die(new Error("denied by test")),
-      } satisfies Tool.Context
-      const exit = yield* run({ vars: ["PATH"] }, denied).pipe(Effect.exit)
-      expect(exit._tag).toBe("Failure")
-    }),
-  )
+    // ask 拒绝时不吐任何值
+    const denied = {
+      ...ctx,
+      ask: () => Effect.die(new Error("denied by test")),
+    } satisfies Tool.Context
+    const exit = yield* run({ vars: ["PATH"] }, denied).pipe(Effect.exit)
+    expect(exit._tag).toBe("Failure")
+  })
 })

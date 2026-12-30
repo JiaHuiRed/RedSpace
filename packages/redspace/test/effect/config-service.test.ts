@@ -15,51 +15,45 @@ const fromConfig = (input: Record<string, unknown>) =>
 const readConfig = TestConfig.useSync((config) => config)
 
 describe("ConfigService", () => {
-  it.effect("defaultLayer parses values from the active ConfigProvider", () =>
-    Effect.gen(function* () {
-      const config = yield* readConfig.pipe(
-        Effect.provide(
-          fromConfig({
-            NAME: "kit",
-            TOKEN: "secret",
-            PORT: "4096",
-          }),
-        ),
-      )
+  it.effect("defaultLayer parses values from the active ConfigProvider", function* () {
+    const config = yield* readConfig.pipe(
+      Effect.provide(
+        fromConfig({
+          NAME: "kit",
+          TOKEN: "secret",
+          PORT: "4096",
+        }),
+      ),
+    )
 
-      expect(config.name).toBe("kit")
-      expect(config.token).toEqual(Option.some("secret"))
-      expect(config.port).toBe(4096)
-    }),
-  )
+    expect(config.name).toBe("kit")
+    expect(config.token).toEqual(Option.some("secret"))
+    expect(config.port).toBe(4096)
+  })
 
-  it.effect("defaultLayer applies Effect Config defaults", () =>
-    Effect.gen(function* () {
-      const config = yield* readConfig.pipe(Effect.provide(fromConfig({ NAME: "kit" })))
+  it.effect("defaultLayer applies Effect Config defaults", function* () {
+    const config = yield* readConfig.pipe(Effect.provide(fromConfig({ NAME: "kit" })))
 
-      expect(config.name).toBe("kit")
-      expect(config.token).toEqual(Option.none())
-      expect(config.port).toBe(3000)
-    }),
-  )
+    expect(config.name).toBe("kit")
+    expect(config.token).toEqual(Option.none())
+    expect(config.port).toBe(3000)
+  })
 
-  it.effect("layer provides an already parsed service value", () =>
-    Effect.gen(function* () {
-      const config = yield* readConfig.pipe(
-        Effect.provide(
-          TestConfig.layer({
-            name: "direct",
-            token: Option.some("parsed"),
-            port: 9000,
-          }),
-        ),
-      )
+  it.effect("layer provides an already parsed service value", function* () {
+    const config = yield* readConfig.pipe(
+      Effect.provide(
+        TestConfig.layer({
+          name: "direct",
+          token: Option.some("parsed"),
+          port: 9000,
+        }),
+      ),
+    )
 
-      expect(config).toEqual({
-        name: "direct",
-        token: Option.some("parsed"),
-        port: 9000,
-      } satisfies Context.Service.Shape<typeof TestConfig>)
-    }),
-  )
+    expect(config).toEqual({
+      name: "direct",
+      token: Option.some("parsed"),
+      port: 9000,
+    } satisfies Context.Service.Shape<typeof TestConfig>)
+  })
 })

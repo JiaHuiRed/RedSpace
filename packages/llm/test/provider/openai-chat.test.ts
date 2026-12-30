@@ -28,92 +28,84 @@ const request = LLM.request({
 })
 
 describe("OpenAI Chat route", () => {
-  it.effect("prepares OpenAI Chat payload", () =>
-    Effect.gen(function* () {
-      // Pass the OpenAIChat payload type so `prepared.body` is statically
-      // typed to the route's native shape — the assertions below read field
-      // names without `unknown` casts.
-      const prepared = yield* LLMClient.prepare<OpenAIChat.OpenAIChatBody>(request)
-      const _typed: { readonly model: string; readonly stream: true } = prepared.body
+  it.effect("prepares OpenAI Chat payload", function* () {
+    // Pass the OpenAIChat payload type so `prepared.body` is statically
+    // typed to the route's native shape — the assertions below read field
+    // names without `unknown` casts.
+    const prepared = yield* LLMClient.prepare<OpenAIChat.OpenAIChatBody>(request)
+    const _typed: { readonly model: string; readonly stream: true } = prepared.body
 
-      expect(prepared.body).toEqual({
-        model: "gpt-4o-mini",
-        messages: [
-          { role: "system", content: "You are concise." },
-          { role: "user", content: "Say hello." },
-        ],
-        stream: true,
-        stream_options: { include_usage: true },
-        max_tokens: 20,
-        temperature: 0,
-      })
-    }),
-  )
+    expect(prepared.body).toEqual({
+      model: "gpt-4o-mini",
+      messages: [
+        { role: "system", content: "You are concise." },
+        { role: "user", content: "Say hello." },
+      ],
+      stream: true,
+      stream_options: { include_usage: true },
+      max_tokens: 20,
+      temperature: 0,
+    })
+  })
 
-  it.effect("maps OpenAI provider options to Chat options", () =>
-    Effect.gen(function* () {
-      const prepared = yield* LLMClient.prepare<OpenAIChat.OpenAIChatBody>(
-        LLM.request({
-          model: OpenAI.configure({ baseURL: "https://api.openai.test/v1/", apiKey: "test" }).chat("gpt-4o-mini"),
-          prompt: "think",
-          providerOptions: { openai: { reasoningEffort: "low" } },
-        }),
-      )
+  it.effect("maps OpenAI provider options to Chat options", function* () {
+    const prepared = yield* LLMClient.prepare<OpenAIChat.OpenAIChatBody>(
+      LLM.request({
+        model: OpenAI.configure({ baseURL: "https://api.openai.test/v1/", apiKey: "test" }).chat("gpt-4o-mini"),
+        prompt: "think",
+        providerOptions: { openai: { reasoningEffort: "low" } },
+      }),
+    )
 
-      expect(prepared.body.store).toBe(false)
-      expect(prepared.body.reasoning_effort).toBe("low")
-    }),
-  )
+    expect(prepared.body.store).toBe(false)
+    expect(prepared.body.reasoning_effort).toBe("low")
+  })
 
   // Outbound direction. The inbound SSE tests below prove the parser reads
   // `reasoning_content` off the wire; nothing proved the request side ever wrote
   // it, which is how a lowering that could never populate the field survived.
-  it.effect("lowers openaiCompatible native options into reasoning_content", () =>
-    Effect.gen(function* () {
-      const prepared = yield* LLMClient.prepare<OpenAIChat.OpenAIChatBody>(
-        LLM.request({
-          model,
-          messages: [
-            Message.user("Why?"),
-            Message.make({
-              role: "assistant",
-              content: "Because.",
-              native: { openaiCompatible: { reasoning_content: "weighing options" } },
-            }),
-            Message.user("Go on."),
-          ],
-        }),
-      )
+  it.effect("lowers openaiCompatible native options into reasoning_content", function* () {
+    const prepared = yield* LLMClient.prepare<OpenAIChat.OpenAIChatBody>(
+      LLM.request({
+        model,
+        messages: [
+          Message.user("Why?"),
+          Message.make({
+            role: "assistant",
+            content: "Because.",
+            native: { openaiCompatible: { reasoning_content: "weighing options" } },
+          }),
+          Message.user("Go on."),
+        ],
+      }),
+    )
 
-      expect(prepared.body.messages).toEqual([
-        { role: "user", content: "Why?" },
-        { role: "assistant", content: "Because.", reasoning_content: "weighing options" },
-        { role: "user", content: "Go on." },
-      ])
-    }),
-  )
+    expect(prepared.body.messages).toEqual([
+      { role: "user", content: "Why?" },
+      { role: "assistant", content: "Because.", reasoning_content: "weighing options" },
+      { role: "user", content: "Go on." },
+    ])
+  })
 
   // `native` is provider-keyed and exactly one level deep. An extra wrapper level
   // still typechecks and still decodes — `ProviderOptions` values are `unknown` —
   // so this asserts the only observable difference: the field never ships.
-  it.effect("ignores native options that are not keyed by provider", () =>
-    Effect.gen(function* () {
-      const prepared = yield* LLMClient.prepare<OpenAIChat.OpenAIChatBody>(
-        LLM.request({
-          model,
-          messages: [
-            Message.make({
-              role: "assistant",
-              content: "Because.",
-              native: { providerOptions: { openaiCompatible: { reasoning_content: "weighing options" } } },
-            }),
-          ],
-        }),
-      )
+  it.effect("ignores native options that are not keyed by provider", function* () {
+    const prepared = yield* LLMClient.prepare<OpenAIChat.OpenAIChatBody>(
+      LLM.request({
+        model,
+        messages: [
+          Message.make({
+            role: "assistant",
+            content: "Because.",
+            native: { providerOptions: { openaiCompatible: { reasoning_content: "weighing options" } } },
+          }),
+        ],
+      }),
+    )
 
-      expect(prepared.body.messages).toEqual([{ role: "assistant", content: "Because." }])
-    }),
-  )
+    expect(prepared.body.messages).toEqual([{ role: "assistant", content: "Because." }])
+  })
 
   it.effect("adds native query params to the Chat Completions URL", () =>
     LLMClient.generate(
@@ -195,287 +187,263 @@ describe("OpenAI Chat route", () => {
     ),
   )
 
-  it.effect("prepares assistant tool-call and tool-result messages", () =>
-    Effect.gen(function* () {
-      const prepared = yield* LLMClient.prepare(
-        LLM.request({
-          id: "req_tool_result",
-          model,
-          messages: [
-            Message.user("What is the weather?"),
-            Message.assistant([ToolCallPart.make({ id: "call_1", name: "lookup", input: { query: "weather" } })]),
-            Message.tool({ id: "call_1", name: "lookup", result: { forecast: "sunny" } }),
-          ],
-        }),
-      )
-
-      expect(prepared.body).toEqual({
-        model: "gpt-4o-mini",
+  it.effect("prepares assistant tool-call and tool-result messages", function* () {
+    const prepared = yield* LLMClient.prepare(
+      LLM.request({
+        id: "req_tool_result",
+        model,
         messages: [
-          { role: "user", content: "What is the weather?" },
-          {
-            role: "assistant",
-            content: null,
-            tool_calls: [
-              {
-                id: "call_1",
-                type: "function",
-                function: { name: "lookup", arguments: encodeJson({ query: "weather" }) },
-              },
-            ],
-          },
-          { role: "tool", tool_call_id: "call_1", content: encodeJson({ forecast: "sunny" }) },
+          Message.user("What is the weather?"),
+          Message.assistant([ToolCallPart.make({ id: "call_1", name: "lookup", input: { query: "weather" } })]),
+          Message.tool({ id: "call_1", name: "lookup", result: { forecast: "sunny" } }),
         ],
-        stream: true,
-        stream_options: { include_usage: true },
-      })
-    }),
-  )
+      }),
+    )
 
-  it.effect("rejects unsupported user media content", () =>
-    Effect.gen(function* () {
-      const error = yield* LLMClient.prepare(
-        LLM.request({
-          id: "req_media",
-          model,
-          messages: [Message.user({ type: "media", mediaType: "image/png", data: "AAECAw==" })],
-        }),
-      ).pipe(Effect.flip)
+    expect(prepared.body).toEqual({
+      model: "gpt-4o-mini",
+      messages: [
+        { role: "user", content: "What is the weather?" },
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            {
+              id: "call_1",
+              type: "function",
+              function: { name: "lookup", arguments: encodeJson({ query: "weather" }) },
+            },
+          ],
+        },
+        { role: "tool", tool_call_id: "call_1", content: encodeJson({ forecast: "sunny" }) },
+      ],
+      stream: true,
+      stream_options: { include_usage: true },
+    })
+  })
 
-      expect(error.message).toContain("OpenAI Chat user messages only support text content for now")
-    }),
-  )
+  it.effect("rejects unsupported user media content", function* () {
+    const error = yield* LLMClient.prepare(
+      LLM.request({
+        id: "req_media",
+        model,
+        messages: [Message.user({ type: "media", mediaType: "image/png", data: "AAECAw==" })],
+      }),
+    ).pipe(Effect.flip)
 
-  it.effect("rejects unsupported assistant reasoning content", () =>
-    Effect.gen(function* () {
-      const error = yield* LLMClient.prepare(
-        LLM.request({
-          id: "req_reasoning",
-          model,
-          messages: [Message.assistant({ type: "reasoning", text: "hidden" })],
-        }),
-      ).pipe(Effect.flip)
+    expect(error.message).toContain("OpenAI Chat user messages only support text content for now")
+  })
 
-      expect(error.message).toContain("OpenAI Chat assistant messages only support text and tool-call content for now")
-    }),
-  )
+  it.effect("rejects unsupported assistant reasoning content", function* () {
+    const error = yield* LLMClient.prepare(
+      LLM.request({
+        id: "req_reasoning",
+        model,
+        messages: [Message.assistant({ type: "reasoning", text: "hidden" })],
+      }),
+    ).pipe(Effect.flip)
 
-  it.effect("parses text and usage stream fixtures", () =>
-    Effect.gen(function* () {
-      const body = sseEvents(
-        deltaChunk({ role: "assistant", content: "Hello" }),
-        deltaChunk({ content: "!" }),
-        deltaChunk({}, "stop"),
-        usageChunk({
+    expect(error.message).toContain("OpenAI Chat assistant messages only support text and tool-call content for now")
+  })
+
+  it.effect("parses text and usage stream fixtures", function* () {
+    const body = sseEvents(
+      deltaChunk({ role: "assistant", content: "Hello" }),
+      deltaChunk({ content: "!" }),
+      deltaChunk({}, "stop"),
+      usageChunk({
+        prompt_tokens: 5,
+        completion_tokens: 2,
+        total_tokens: 7,
+        prompt_tokens_details: { cached_tokens: 1 },
+        completion_tokens_details: { reasoning_tokens: 0 },
+      }),
+    )
+    const response = yield* LLMClient.generate(request).pipe(Effect.provide(fixedResponse(body)))
+    const usage = new Usage({
+      inputTokens: 5,
+      outputTokens: 2,
+      nonCachedInputTokens: 4,
+      cacheReadInputTokens: 1,
+      reasoningTokens: 0,
+      totalTokens: 7,
+      providerMetadata: {
+        openai: {
           prompt_tokens: 5,
           completion_tokens: 2,
           total_tokens: 7,
           prompt_tokens_details: { cached_tokens: 1 },
           completion_tokens_details: { reasoning_tokens: 0 },
-        }),
-      )
-      const response = yield* LLMClient.generate(request).pipe(Effect.provide(fixedResponse(body)))
-      const usage = new Usage({
-        inputTokens: 5,
-        outputTokens: 2,
-        nonCachedInputTokens: 4,
-        cacheReadInputTokens: 1,
-        reasoningTokens: 0,
-        totalTokens: 7,
-        providerMetadata: {
-          openai: {
-            prompt_tokens: 5,
-            completion_tokens: 2,
-            total_tokens: 7,
-            prompt_tokens_details: { cached_tokens: 1 },
-            completion_tokens_details: { reasoning_tokens: 0 },
-          },
         },
-      })
+      },
+    })
 
-      expect(response.text).toBe("Hello!")
-      expect(response.events).toEqual([
-        { type: "step-start", index: 0 },
-        { type: "text-start", id: "text-0" },
-        { type: "text-delta", id: "text-0", text: "Hello" },
-        { type: "text-delta", id: "text-0", text: "!" },
-        { type: "text-end", id: "text-0" },
-        { type: "step-finish", index: 0, reason: "stop", usage, providerMetadata: undefined },
-        {
-          type: "finish",
-          reason: "stop",
-          usage,
-        },
-      ])
-    }),
-  )
+    expect(response.text).toBe("Hello!")
+    expect(response.events).toEqual([
+      { type: "step-start", index: 0 },
+      { type: "text-start", id: "text-0" },
+      { type: "text-delta", id: "text-0", text: "Hello" },
+      { type: "text-delta", id: "text-0", text: "!" },
+      { type: "text-end", id: "text-0" },
+      { type: "step-finish", index: 0, reason: "stop", usage, providerMetadata: undefined },
+      {
+        type: "finish",
+        reason: "stop",
+        usage,
+      },
+    ])
+  })
 
-  it.effect("accounts for prompt cache writes in chat usage", () =>
-    Effect.gen(function* () {
-      const body = sseEvents(
-        deltaChunk({ role: "assistant", content: "ok" }),
-        deltaChunk({}, "stop"),
-        usageChunk({
-          prompt_tokens: 2609,
-          completion_tokens: 7,
-          total_tokens: 2616,
-          prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 2560 },
+  it.effect("accounts for prompt cache writes in chat usage", function* () {
+    const body = sseEvents(
+      deltaChunk({ role: "assistant", content: "ok" }),
+      deltaChunk({}, "stop"),
+      usageChunk({
+        prompt_tokens: 2609,
+        completion_tokens: 7,
+        total_tokens: 2616,
+        prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 2560 },
+      }),
+    )
+    const response = yield* LLMClient.generate(request).pipe(Effect.provide(fixedResponse(body)))
+    expect(response.usage?.inputTokens).toBe(2609)
+    expect(response.usage?.nonCachedInputTokens).toBe(49)
+    expect(response.usage?.cacheReadInputTokens).toBe(0)
+    expect(response.usage?.cacheWriteInputTokens).toBe(2560)
+  })
+
+  it.effect("parses OpenAI-compatible reasoning content deltas", function* () {
+    const body = sseEvents(
+      { choices: [{ delta: { reasoning_content: "thinking" } }] },
+      { choices: [{ delta: { content: "Hello" } }] },
+      { choices: [{ delta: {}, finish_reason: "stop" }] },
+    )
+
+    const response = yield* LLMClient.generate(request).pipe(Effect.provide(fixedResponse(body)))
+
+    expect(response.reasoning).toBe("thinking")
+    expect(response.text).toBe("Hello")
+    expect(response.events).toMatchObject([
+      { type: "step-start", index: 0 },
+      { type: "reasoning-start", id: "reasoning-0" },
+      { type: "reasoning-delta", id: "reasoning-0", text: "thinking" },
+      { type: "text-start", id: "text-0" },
+      { type: "text-delta", id: "text-0", text: "Hello" },
+      { type: "reasoning-end", id: "reasoning-0" },
+      { type: "text-end", id: "text-0" },
+      { type: "step-finish", index: 0, reason: "stop" },
+      { type: "finish", reason: "stop" },
+    ])
+  })
+
+  it.effect("assembles streamed tool call input", function* () {
+    const body = sseEvents(
+      deltaChunk({
+        role: "assistant",
+        tool_calls: [{ index: 0, id: "call_1", function: { name: "lookup", arguments: '{"query"' } }],
+      }),
+      deltaChunk({
+        tool_calls: [{ index: 0, id: "", function: { name: "", arguments: ':"weather"' } }],
+      }),
+      deltaChunk({
+        tool_calls: [{ index: 0, id: null, function: { name: null, arguments: "}" } }],
+      }),
+      deltaChunk({}, "tool_calls"),
+    )
+    const response = yield* LLMClient.generate(
+      LLM.updateRequest(request, {
+        tools: [{ name: "lookup", description: "Lookup data", inputSchema: { type: "object" } }],
+      }),
+    ).pipe(Effect.provide(fixedResponse(body)))
+
+    expect(response.events).toEqual([
+      { type: "step-start", index: 0 },
+      { type: "tool-input-start", id: "call_1", name: "lookup", providerMetadata: undefined },
+      { type: "tool-input-delta", id: "call_1", name: "lookup", text: '{"query"' },
+      { type: "tool-input-delta", id: "call_1", name: "lookup", text: ':"weather"' },
+      { type: "tool-input-delta", id: "call_1", name: "lookup", text: "}" },
+      { type: "tool-input-end", id: "call_1", name: "lookup", providerMetadata: undefined },
+      {
+        type: "tool-call",
+        id: "call_1",
+        name: "lookup",
+        input: { query: "weather" },
+        providerExecuted: undefined,
+        providerMetadata: undefined,
+      },
+      { type: "step-finish", index: 0, reason: "tool-calls", usage: undefined, providerMetadata: undefined },
+      { type: "finish", reason: "tool-calls", usage: undefined },
+    ])
+  })
+
+  it.effect("does not finalize streamed tool calls without a finish reason", function* () {
+    const body = sseEvents(
+      deltaChunk({
+        role: "assistant",
+        tool_calls: [{ index: 0, id: "call_1", function: { name: "lookup", arguments: '{"query"' } }],
+      }),
+      deltaChunk({ tool_calls: [{ index: 0, function: { arguments: ':"weather"}' } }] }),
+    )
+    const response = yield* LLMClient.generate(
+      LLM.updateRequest(request, {
+        tools: [{ name: "lookup", description: "Lookup data", inputSchema: { type: "object" } }],
+      }),
+    ).pipe(Effect.provide(fixedResponse(body)))
+
+    expect(response.events).toEqual([
+      { type: "step-start", index: 0 },
+      { type: "tool-input-start", id: "call_1", name: "lookup", providerMetadata: undefined },
+      { type: "tool-input-delta", id: "call_1", name: "lookup", text: '{"query"' },
+      { type: "tool-input-delta", id: "call_1", name: "lookup", text: ':"weather"}' },
+    ])
+    expect(response.toolCalls).toEqual([])
+  })
+
+  it.effect("fails on malformed stream events", function* () {
+    const body = sseEvents(deltaChunk({ content: 123 }))
+    const error = yield* LLMClient.generate(request).pipe(Effect.provide(fixedResponse(body)), Effect.flip)
+
+    expect(error.message).toContain("Invalid openai/openai-chat stream event")
+  })
+
+  it.effect("surfaces transport errors that occur mid-stream", function* () {
+    const layer = truncatedStream([
+      `data: ${JSON.stringify(deltaChunk({ role: "assistant", content: "Hello" }))}\n\n`,
+    ])
+    const error = yield* LLMClient.generate(request).pipe(Effect.provide(layer), Effect.flip)
+
+    expect(error.message).toContain("Failed to read openai/openai-chat stream")
+  })
+
+  it.effect("fails HTTP provider errors before stream parsing", function* () {
+    const error = yield* LLMClient.generate(request).pipe(
+      Effect.provide(
+        fixedResponse('{"error":{"message":"Bad request","type":"invalid_request_error"}}', {
+          status: 400,
+          headers: { "content-type": "application/json" },
         }),
-      )
-      const response = yield* LLMClient.generate(request).pipe(Effect.provide(fixedResponse(body)))
-      expect(response.usage?.inputTokens).toBe(2609)
-      expect(response.usage?.nonCachedInputTokens).toBe(49)
-      expect(response.usage?.cacheReadInputTokens).toBe(0)
-      expect(response.usage?.cacheWriteInputTokens).toBe(2560)
-    }),
-  )
+      ),
+      Effect.flip,
+    )
 
-  it.effect("parses OpenAI-compatible reasoning content deltas", () =>
-    Effect.gen(function* () {
-      const body = sseEvents(
-        { choices: [{ delta: { reasoning_content: "thinking" } }] },
-        { choices: [{ delta: { content: "Hello" } }] },
-        { choices: [{ delta: {}, finish_reason: "stop" }] },
-      )
+    expect(error).toBeInstanceOf(LLMError)
+    expect(error.reason).toMatchObject({ _tag: "InvalidRequest" })
+    expect(error.message).toContain("HTTP 400")
+  })
 
-      const response = yield* LLMClient.generate(request).pipe(Effect.provide(fixedResponse(body)))
+  it.effect("short-circuits the upstream stream when the consumer takes a prefix", function* () {
+    // The body has more chunks than we'll consume. If `Stream.take(1)` did
+    // not interrupt the upstream HTTP body the test would hang waiting for
+    // the rest of the stream to drain.
+    const body = sseEvents(
+      deltaChunk({ role: "assistant", content: "Hello" }),
+      deltaChunk({ content: " world" }),
+      deltaChunk({}, "stop"),
+    )
 
-      expect(response.reasoning).toBe("thinking")
-      expect(response.text).toBe("Hello")
-      expect(response.events).toMatchObject([
-        { type: "step-start", index: 0 },
-        { type: "reasoning-start", id: "reasoning-0" },
-        { type: "reasoning-delta", id: "reasoning-0", text: "thinking" },
-        { type: "text-start", id: "text-0" },
-        { type: "text-delta", id: "text-0", text: "Hello" },
-        { type: "reasoning-end", id: "reasoning-0" },
-        { type: "text-end", id: "text-0" },
-        { type: "step-finish", index: 0, reason: "stop" },
-        { type: "finish", reason: "stop" },
-      ])
-    }),
-  )
-
-  it.effect("assembles streamed tool call input", () =>
-    Effect.gen(function* () {
-      const body = sseEvents(
-        deltaChunk({
-          role: "assistant",
-          tool_calls: [{ index: 0, id: "call_1", function: { name: "lookup", arguments: '{"query"' } }],
-        }),
-        deltaChunk({
-          tool_calls: [{ index: 0, id: "", function: { name: "", arguments: ':"weather"' } }],
-        }),
-        deltaChunk({
-          tool_calls: [{ index: 0, id: null, function: { name: null, arguments: "}" } }],
-        }),
-        deltaChunk({}, "tool_calls"),
-      )
-      const response = yield* LLMClient.generate(
-        LLM.updateRequest(request, {
-          tools: [{ name: "lookup", description: "Lookup data", inputSchema: { type: "object" } }],
-        }),
-      ).pipe(Effect.provide(fixedResponse(body)))
-
-      expect(response.events).toEqual([
-        { type: "step-start", index: 0 },
-        { type: "tool-input-start", id: "call_1", name: "lookup", providerMetadata: undefined },
-        { type: "tool-input-delta", id: "call_1", name: "lookup", text: '{"query"' },
-        { type: "tool-input-delta", id: "call_1", name: "lookup", text: ':"weather"' },
-        { type: "tool-input-delta", id: "call_1", name: "lookup", text: "}" },
-        { type: "tool-input-end", id: "call_1", name: "lookup", providerMetadata: undefined },
-        {
-          type: "tool-call",
-          id: "call_1",
-          name: "lookup",
-          input: { query: "weather" },
-          providerExecuted: undefined,
-          providerMetadata: undefined,
-        },
-        { type: "step-finish", index: 0, reason: "tool-calls", usage: undefined, providerMetadata: undefined },
-        { type: "finish", reason: "tool-calls", usage: undefined },
-      ])
-    }),
-  )
-
-  it.effect("does not finalize streamed tool calls without a finish reason", () =>
-    Effect.gen(function* () {
-      const body = sseEvents(
-        deltaChunk({
-          role: "assistant",
-          tool_calls: [{ index: 0, id: "call_1", function: { name: "lookup", arguments: '{"query"' } }],
-        }),
-        deltaChunk({ tool_calls: [{ index: 0, function: { arguments: ':"weather"}' } }] }),
-      )
-      const response = yield* LLMClient.generate(
-        LLM.updateRequest(request, {
-          tools: [{ name: "lookup", description: "Lookup data", inputSchema: { type: "object" } }],
-        }),
-      ).pipe(Effect.provide(fixedResponse(body)))
-
-      expect(response.events).toEqual([
-        { type: "step-start", index: 0 },
-        { type: "tool-input-start", id: "call_1", name: "lookup", providerMetadata: undefined },
-        { type: "tool-input-delta", id: "call_1", name: "lookup", text: '{"query"' },
-        { type: "tool-input-delta", id: "call_1", name: "lookup", text: ':"weather"}' },
-      ])
-      expect(response.toolCalls).toEqual([])
-    }),
-  )
-
-  it.effect("fails on malformed stream events", () =>
-    Effect.gen(function* () {
-      const body = sseEvents(deltaChunk({ content: 123 }))
-      const error = yield* LLMClient.generate(request).pipe(Effect.provide(fixedResponse(body)), Effect.flip)
-
-      expect(error.message).toContain("Invalid openai/openai-chat stream event")
-    }),
-  )
-
-  it.effect("surfaces transport errors that occur mid-stream", () =>
-    Effect.gen(function* () {
-      const layer = truncatedStream([
-        `data: ${JSON.stringify(deltaChunk({ role: "assistant", content: "Hello" }))}\n\n`,
-      ])
-      const error = yield* LLMClient.generate(request).pipe(Effect.provide(layer), Effect.flip)
-
-      expect(error.message).toContain("Failed to read openai/openai-chat stream")
-    }),
-  )
-
-  it.effect("fails HTTP provider errors before stream parsing", () =>
-    Effect.gen(function* () {
-      const error = yield* LLMClient.generate(request).pipe(
-        Effect.provide(
-          fixedResponse('{"error":{"message":"Bad request","type":"invalid_request_error"}}', {
-            status: 400,
-            headers: { "content-type": "application/json" },
-          }),
-        ),
-        Effect.flip,
-      )
-
-      expect(error).toBeInstanceOf(LLMError)
-      expect(error.reason).toMatchObject({ _tag: "InvalidRequest" })
-      expect(error.message).toContain("HTTP 400")
-    }),
-  )
-
-  it.effect("short-circuits the upstream stream when the consumer takes a prefix", () =>
-    Effect.gen(function* () {
-      // The body has more chunks than we'll consume. If `Stream.take(1)` did
-      // not interrupt the upstream HTTP body the test would hang waiting for
-      // the rest of the stream to drain.
-      const body = sseEvents(
-        deltaChunk({ role: "assistant", content: "Hello" }),
-        deltaChunk({ content: " world" }),
-        deltaChunk({}, "stop"),
-      )
-
-      const events = Array.from(
-        yield* LLMClient.stream(request).pipe(Stream.take(1), Stream.runCollect, Effect.provide(fixedResponse(body))),
-      )
-      expect(events.map((event) => event.type)).toEqual(["step-start"])
-    }),
-  )
+    const events = Array.from(
+      yield* LLMClient.stream(request).pipe(Stream.take(1), Stream.runCollect, Effect.provide(fixedResponse(body))),
+    )
+    expect(events.map((event) => event.type)).toEqual(["step-start"])
+  })
 })

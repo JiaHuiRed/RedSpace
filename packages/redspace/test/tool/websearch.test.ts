@@ -73,24 +73,18 @@ describe("websearch MCP response parser", () => {
     },
   })
 
-  it.effect("parses plain JSON-RPC responses", () =>
-    Effect.gen(function* () {
-      const result = yield* parseResponse(payload)
-      expect(result).toBe("search results")
-    }),
-  )
+  it.effect("parses plain JSON-RPC responses", function* () {
+    const result = yield* parseResponse(payload)
+    expect(result).toBe("search results")
+  })
 
-  it.effect("parses SSE JSON-RPC responses", () =>
-    Effect.gen(function* () {
-      const result = yield* parseResponse(`event: message\ndata: ${payload}\n\n`)
-      expect(result).toBe("search results")
-    }),
-  )
+  it.effect("parses SSE JSON-RPC responses", function* () {
+    const result = yield* parseResponse(`event: message\ndata: ${payload}\n\n`)
+    expect(result).toBe("search results")
+  })
 
-  it.effect("ignores non-JSON SSE data frames", () =>
-    Effect.gen(function* () {
-      const result = yield* parseResponse(`data: [DONE]\ndata: ${payload}\n\n`)
-      expect(result).toBe("search results")
-    }),
-  )
+  it.effect("ignores non-JSON SSE data frames", function* () {
+    const result = yield* parseResponse(`data: [DONE]\ndata: ${payload}\n\n`)
+    expect(result).toBe("search results")
+  })
 })

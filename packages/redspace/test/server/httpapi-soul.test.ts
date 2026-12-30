@@ -51,178 +51,164 @@ afterEach(async () => {
 })
 
 describe("POST /soul", () => {
-  it.live("updates the registered file, preserves metadata and leaves workspace identity independent", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmp()
-      const soulID = id()
-      const alias = path.join(soulDirectory(), `named-${soulID}.md`)
-      created.push(alias)
-      yield* Effect.promise(async () => {
-        await fs.promises.mkdir(soulDirectory(), { recursive: true })
-        await Bun.write(alias, `---\nid: ${soulID}\nname: Original\navatar: existing-avatar\n---\n\nOriginal body\n`)
-        await fs.promises.chmod(alias, 0o600)
-      })
-      const createSession = () =>
-        Effect.promise(async () => {
-          const response = await app().request("/session", {
-            method: "POST",
-            headers: { "content-type": "application/json", "x-redcode-directory": dir.path },
-            body: JSON.stringify({ soul: soulID }),
-          })
-          expect(response.status).toBe(200)
-          return response.json() as Promise<{ id: string; soulBodyHash: string }>
+  it.live("updates the registered file, preserves metadata and leaves workspace identity independent", function* () {
+    const dir = yield* tmp()
+    const soulID = id()
+    const alias = path.join(soulDirectory(), `named-${soulID}.md`)
+    created.push(alias)
+    yield* Effect.promise(async () => {
+      await fs.promises.mkdir(soulDirectory(), { recursive: true })
+      await Bun.write(alias, `---\nid: ${soulID}\nname: Original\navatar: existing-avatar\n---\n\nOriginal body\n`)
+      await fs.promises.chmod(alias, 0o600)
+    })
+    const createSession = () =>
+      Effect.promise(async () => {
+        const response = await app().request("/session", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-redcode-directory": dir.path },
+          body: JSON.stringify({ soul: soulID }),
         })
-      const oldSession = yield* createSession()
-      const response = yield* put(soulID, { content: "Edited body", displayName: "Updated" }, dir.path)
-      expect(response.status).toBe(200)
-      expect(yield* json(response)).toMatchObject({
-        id: soulID,
-        name: "Original",
-        avatar: "existing-avatar",
-        content: "Edited body",
-        path: alias,
+        expect(response.status).toBe(200)
+        return response.json() as Promise<{ id: string; soulBodyHash: string }>
       })
-      expect(fs.existsSync(path.join(soulDirectory(), `${soulID}.md`))).toBe(false)
-      if (process.platform !== "win32") expect(fs.statSync(alias).mode & 0o777).toBe(0o600)
-      const newSession = yield* createSession()
-      expect(newSession.soulBodyHash).toBeUndefined()
-      const oldResponse = yield* Effect.promise(async () =>
-        app().request(`/session/${oldSession.id}`, { headers: { "x-redcode-directory": dir.path } }),
-      )
-      expect(yield* json(oldResponse)).not.toHaveProperty("soulBodyHash")
-      const before = yield* Effect.promise(() => Bun.file(alias).text())
-      expect(
-        (yield* put(soulID, { markdown: "---\nid: changed\nname: Changed\n---\n\nWrong identity\n" }, dir.path)).status,
-      ).toBe(400)
-      expect((yield* put(soulID, { content: "" }, dir.path)).status).toBe(400)
-      expect((yield* put(soulID, { content: "x".repeat(MAX_SOUL_BYTES) }, dir.path)).status).toBe(400)
-      expect((yield* put(soulID, { content: "mixed", markdown: "mixed" }, dir.path)).status).toBe(400)
-      expect(yield* Effect.promise(() => Bun.file(alias).text())).toBe(before)
-      expect((yield* put("does-not-exist", { content: "body" }, dir.path)).status).toBe(404)
-    }),
-  )
+    const oldSession = yield* createSession()
+    const response = yield* put(soulID, { content: "Edited body", displayName: "Updated" }, dir.path)
+    expect(response.status).toBe(200)
+    expect(yield* json(response)).toMatchObject({
+      id: soulID,
+      name: "Original",
+      avatar: "existing-avatar",
+      content: "Edited body",
+      path: alias,
+    })
+    expect(fs.existsSync(path.join(soulDirectory(), `${soulID}.md`))).toBe(false)
+    if (process.platform !== "win32") expect(fs.statSync(alias).mode & 0o777).toBe(0o600)
+    const newSession = yield* createSession()
+    expect(newSession.soulBodyHash).toBeUndefined()
+    const oldResponse = yield* Effect.promise(async () =>
+      app().request(`/session/${oldSession.id}`, { headers: { "x-redcode-directory": dir.path } }),
+    )
+    expect(yield* json(oldResponse)).not.toHaveProperty("soulBodyHash")
+    const before = yield* Effect.promise(() => Bun.file(alias).text())
+    expect(
+      (yield* put(soulID, { markdown: "---\nid: changed\nname: Changed\n---\n\nWrong identity\n" }, dir.path)).status,
+    ).toBe(400)
+    expect((yield* put(soulID, { content: "" }, dir.path)).status).toBe(400)
+    expect((yield* put(soulID, { content: "x".repeat(MAX_SOUL_BYTES) }, dir.path)).status).toBe(400)
+    expect((yield* put(soulID, { content: "mixed", markdown: "mixed" }, dir.path)).status).toBe(400)
+    expect(yield* Effect.promise(() => Bun.file(alias).text())).toBe(before)
+    expect((yield* put("does-not-exist", { content: "body" }, dir.path)).status).toBe(404)
+  })
 
-  it.live("creates a structured Soul and reads it back through soul.get", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmp()
-      const soulID = id()
-      const file = path.join(soulDirectory(), `${soulID}.md`)
-      created.push(file)
+  it.live("creates a structured Soul and reads it back through soul.get", function* () {
+    const dir = yield* tmp()
+    const soulID = id()
+    const file = path.join(soulDirectory(), `${soulID}.md`)
+    created.push(file)
 
-      const response = yield* post(
-        {
-          id: soulID,
-          name: "API: Soul #1",
-          displayName: 'Quoted "Name"',
-          description: "created by test",
-          content: "# Body\n\nHello",
-        },
-        dir.path,
-      )
-
-      expect(response.status).toBe(200)
-      expect(yield* json(response)).toMatchObject({
+    const response = yield* post(
+      {
         id: soulID,
         name: "API: Soul #1",
         displayName: 'Quoted "Name"',
         description: "created by test",
-      })
-      const raw = yield* Effect.promise(() => Bun.file(file).text())
-      expect(raw).toContain(`id: "${soulID}"`)
-      expect(raw).toContain('name: "API: Soul #1"')
+        content: "# Body\n\nHello",
+      },
+      dir.path,
+    )
 
-      const details = yield* Effect.promise(async () =>
-        app().request(`/soul/${soulID}`, { headers: { "x-redcode-directory": dir.path } }),
-      )
-      expect(details.status).toBe(200)
-      expect(yield* json(details)).toMatchObject({ id: soulID, content: "# Body\n\nHello" })
-    }),
-  )
+    expect(response.status).toBe(200)
+    expect(yield* json(response)).toMatchObject({
+      id: soulID,
+      name: "API: Soul #1",
+      displayName: 'Quoted "Name"',
+      description: "created by test",
+    })
+    const raw = yield* Effect.promise(() => Bun.file(file).text())
+    expect(raw).toContain(`id: "${soulID}"`)
+    expect(raw).toContain('name: "API: Soul #1"')
 
-  it.live("returns 409 and preserves the original file for a duplicate id", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmp()
-      const soulID = id()
-      const file = path.join(soulDirectory(), `${soulID}.md`)
-      created.push(file)
-      const body = { id: soulID, name: "Original", content: "original body" }
+    const details = yield* Effect.promise(async () =>
+      app().request(`/soul/${soulID}`, { headers: { "x-redcode-directory": dir.path } }),
+    )
+    expect(details.status).toBe(200)
+    expect(yield* json(details)).toMatchObject({ id: soulID, content: "# Body\n\nHello" })
+  })
 
-      expect((yield* post(body, dir.path)).status).toBe(200)
-      const before = yield* Effect.promise(() => Bun.file(file).text())
+  it.live("returns 409 and preserves the original file for a duplicate id", function* () {
+    const dir = yield* tmp()
+    const soulID = id()
+    const file = path.join(soulDirectory(), `${soulID}.md`)
+    created.push(file)
+    const body = { id: soulID, name: "Original", content: "original body" }
 
-      const duplicate = yield* post({ ...body, name: "Replacement", content: "replacement body" }, dir.path)
-      expect(duplicate.status).toBe(409)
-      expect(JSON.stringify(yield* json(duplicate))).toContain("already exists")
-      expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(before)
-    }),
-  )
+    expect((yield* post(body, dir.path)).status).toBe(200)
+    const before = yield* Effect.promise(() => Bun.file(file).text())
 
-  it.live("returns 409 when the id is registered under another filename", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmp()
-      const soulID = id()
-      const alias = path.join(soulDirectory(), `alias-${soulID}.md`)
-      created.push(alias)
-      yield* Effect.promise(async () => {
-        await fs.promises.mkdir(soulDirectory(), { recursive: true })
-        await Bun.write(alias, `---\nid: ${soulID}\nname: Alias\n---\n\nbody\n`)
-      })
+    const duplicate = yield* post({ ...body, name: "Replacement", content: "replacement body" }, dir.path)
+    expect(duplicate.status).toBe(409)
+    expect(JSON.stringify(yield* json(duplicate))).toContain("already exists")
+    expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(before)
+  })
 
-      const response = yield* post({ id: soulID, name: "Other", content: "body" }, dir.path)
-      expect(response.status).toBe(409)
-      expect(fs.existsSync(path.join(soulDirectory(), `${soulID}.md`))).toBe(false)
-    }),
-  )
+  it.live("returns 409 when the id is registered under another filename", function* () {
+    const dir = yield* tmp()
+    const soulID = id()
+    const alias = path.join(soulDirectory(), `alias-${soulID}.md`)
+    created.push(alias)
+    yield* Effect.promise(async () => {
+      await fs.promises.mkdir(soulDirectory(), { recursive: true })
+      await Bun.write(alias, `---\nid: ${soulID}\nname: Alias\n---\n\nbody\n`)
+    })
 
-  it.live("rejects invalid and mixed payloads with 400", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmp()
-      const body = { id: id(), name: "Valid", content: "body" }
-      const cases = [
-        { id: "Bad ID", name: "X", content: "body" },
-        { ...body, content: "  " },
-        { ...body, description: "你".repeat(86) },
-        { ...body, markdown: "---\nid: other\nname: Other\n---\n\nbody\n" },
-        { name: "X" },
-      ]
+    const response = yield* post({ id: soulID, name: "Other", content: "body" }, dir.path)
+    expect(response.status).toBe(409)
+    expect(fs.existsSync(path.join(soulDirectory(), `${soulID}.md`))).toBe(false)
+  })
 
-      for (const payload of cases) expect((yield* post(payload, dir.path)).status).toBe(400)
-    }),
-  )
+  it.live("rejects invalid and mixed payloads with 400", function* () {
+    const dir = yield* tmp()
+    const body = { id: id(), name: "Valid", content: "body" }
+    const cases = [
+      { id: "Bad ID", name: "X", content: "body" },
+      { ...body, content: "  " },
+      { ...body, description: "你".repeat(86) },
+      { ...body, markdown: "---\nid: other\nname: Other\n---\n\nbody\n" },
+      { name: "X" },
+    ]
 
-  it.live("accepts a pasted Markdown document verbatim and refuses a duplicate", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmp()
-      const soulID = id()
-      const file = path.join(soulDirectory(), `${soulID}.md`)
-      created.push(file)
-      const markdown = `---\nid: "${soulID}"\nname: "Pasted: Soul #1"\ncommit_prefix: "Pasted"\ndescription: "a: b # c"\n---\n\n# Pasted\n\nBody: with colon\n`
+    for (const payload of cases) expect((yield* post(payload, dir.path)).status).toBe(400)
+  })
 
-      const response = yield* post({ markdown }, dir.path)
-      expect(response.status).toBe(200)
-      expect(yield* json(response)).toMatchObject({
-        id: soulID,
-        name: "Pasted: Soul #1",
-        commitPrefix: "Pasted",
-        description: "a: b # c",
-      })
-      expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(markdown)
+  it.live("accepts a pasted Markdown document verbatim and refuses a duplicate", function* () {
+    const dir = yield* tmp()
+    const soulID = id()
+    const file = path.join(soulDirectory(), `${soulID}.md`)
+    created.push(file)
+    const markdown = `---\nid: "${soulID}"\nname: "Pasted: Soul #1"\ncommit_prefix: "Pasted"\ndescription: "a: b # c"\n---\n\n# Pasted\n\nBody: with colon\n`
 
-      expect((yield* post({ markdown }, dir.path)).status).toBe(409)
-    }),
-  )
+    const response = yield* post({ markdown }, dir.path)
+    expect(response.status).toBe(200)
+    expect(yield* json(response)).toMatchObject({
+      id: soulID,
+      name: "Pasted: Soul #1",
+      commitPrefix: "Pasted",
+      description: "a: b # c",
+    })
+    expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(markdown)
 
-  it.live("rejects Markdown the registry cannot parse with 400", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmp()
-      const cases = [
-        "# Just body\n",
-        "---\nid: Bad ID\nname: Bad\n---\n\nbody\n",
-        "---\nid: unknown\nname: Unknown\nextra: value\n---\n\nbody\n",
-        "x".repeat(MAX_SOUL_BYTES + 1),
-      ]
+    expect((yield* post({ markdown }, dir.path)).status).toBe(409)
+  })
 
-      for (const markdown of cases) expect((yield* post({ markdown }, dir.path)).status).toBe(400)
-    }),
-  )
+  it.live("rejects Markdown the registry cannot parse with 400", function* () {
+    const dir = yield* tmp()
+    const cases = [
+      "# Just body\n",
+      "---\nid: Bad ID\nname: Bad\n---\n\nbody\n",
+      "---\nid: unknown\nname: Unknown\nextra: value\n---\n\nbody\n",
+      "x".repeat(MAX_SOUL_BYTES + 1),
+    ]
+
+    for (const markdown of cases) expect((yield* post({ markdown }, dir.path)).status).toBe(400)
+  })
 })

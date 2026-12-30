@@ -148,99 +148,97 @@ describe("session.soul", () => {
     expect(child).not.toBe(parent)
   })
 
-  it.instance("restores historical Code versions on restart and preserves their attribution", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const file = path.join(test.directory, "karina.md")
-      yield* Effect.promise(() =>
-        Bun.write(
-          file,
-          "---\nid: karina\nname: V1\ndisplay_name: Name V1\ncommit_prefix: CommitV1\n---\n\nOriginal body V1",
-        ),
-      )
-      const service = yield* SessionNs.Service
-      const parent = yield* legacySession("karina")
-        .pipe(Effect.provideService(Soul.directory, test.directory))
-      expect(parent.soulBodyHash).toBeTruthy()
-      // 261017 Red 按本次创建的 hash 查，不能用无 where 的 .get()：测试库是进程级共享的，
-      // 前面任何创建过 soul session 的文件都会往这张表写行，.get() 可能拿到别人的记录。
-      const stored = Database.use((db) =>
-        db.select().from(SoulVersionTable).where(eq(SoulVersionTable.hash, parent.soulBodyHash!)).get(),
-      )
-      expect(stored?.body).toContain("Original body V1")
+  it.instance("restores historical Code versions on restart and preserves their attribution", function* () {
+    const test = yield* TestInstance
+    const file = path.join(test.directory, "karina.md")
+    yield* Effect.promise(() =>
+      Bun.write(
+        file,
+        "---\nid: karina\nname: V1\ndisplay_name: Name V1\ncommit_prefix: CommitV1\n---\n\nOriginal body V1",
+      ),
+    )
+    const service = yield* SessionNs.Service
+    const parent = yield* legacySession("karina")
+      .pipe(Effect.provideService(Soul.directory, test.directory))
+    expect(parent.soulBodyHash).toBeTruthy()
+    // 261017 Red 按本次创建的 hash 查，不能用无 where 的 .get()：测试库是进程级共享的，
+    // 前面任何创建过 soul session 的文件都会往这张表写行，.get() 可能拿到别人的记录。
+    const stored = Database.use((db) =>
+      db.select().from(SoulVersionTable).where(eq(SoulVersionTable.hash, parent.soulBodyHash!)).get(),
+    )
+    expect(stored?.body).toContain("Original body V1")
 
-      yield* Effect.promise(() =>
-        Bun.write(
-          file,
-          "---\nid: karina\nname: V2\ndisplay_name: Name V2\ncommit_prefix: CommitV2\n---\n\nOriginal body V2",
-        ),
-      )
-      PromptCaches.souls.delete(parent.id)
-      const souls = yield* Soul.Service
-      const restored = yield* sessionSoul(parent.id, parent.soul, souls).pipe(
-        Effect.provideService(Soul.directory, test.directory),
-      )
-      expect(restored.commitPrefix).toBe("CommitV1")
-      expect(restored.prompt).toContain("Original body V1")
-      expect(restored.prompt).not.toContain("Original body V2")
-      PromptCaches.souls.delete(parent.id)
-      const withoutHint = yield* sessionSoul(parent.id, undefined, souls)
-      expect(withoutHint.prompt).toBe(restored.prompt)
-      PromptCaches.souls.delete(parent.id)
-      const wrongHint = yield* sessionSoul(parent.id, "yuqi", souls)
-      expect(wrongHint.id).toBe("karina")
-      expect(wrongHint.prompt).toBe(restored.prompt)
+    yield* Effect.promise(() =>
+      Bun.write(
+        file,
+        "---\nid: karina\nname: V2\ndisplay_name: Name V2\ncommit_prefix: CommitV2\n---\n\nOriginal body V2",
+      ),
+    )
+    PromptCaches.souls.delete(parent.id)
+    const souls = yield* Soul.Service
+    const restored = yield* sessionSoul(parent.id, parent.soul, souls).pipe(
+      Effect.provideService(Soul.directory, test.directory),
+    )
+    expect(restored.commitPrefix).toBe("CommitV1")
+    expect(restored.prompt).toContain("Original body V1")
+    expect(restored.prompt).not.toContain("Original body V2")
+    PromptCaches.souls.delete(parent.id)
+    const withoutHint = yield* sessionSoul(parent.id, undefined, souls)
+    expect(withoutHint.prompt).toBe(restored.prompt)
+    PromptCaches.souls.delete(parent.id)
+    const wrongHint = yield* sessionSoul(parent.id, "yuqi", souls)
+    expect(wrongHint.id).toBe("karina")
+    expect(wrongHint.prompt).toBe(restored.prompt)
 
-      const next = yield* legacySession("karina").pipe(Effect.provideService(Soul.directory, test.directory))
-      yield* Effect.promise(() => Bun.write(file, "---\nid: karina\nname: V2 metadata\n---\n\nOriginal body V2"))
-      const metadataOnly = yield* legacySession("karina")
-        .pipe(Effect.provideService(Soul.directory, test.directory))
-      expect(metadataOnly.soulBodyHash).not.toBe(next.soulBodyHash)
-      yield* Effect.promise(() =>
-        Bun.write(
-          file,
-          "---\nid: karina\nname: V2\ndisplay_name: Name V2\ncommit_prefix: CommitV2\n---\n\nOriginal body V2",
-        ),
-      )
-      const duplicate = yield* legacySession("karina")
-        .pipe(Effect.provideService(Soul.directory, test.directory))
-      expect(next.soulBodyHash).not.toBe(parent.soulBodyHash)
-      expect(duplicate.soulBodyHash).toBe(next.soulBodyHash)
-      expect(
-        Database.use(
-          (db) => db.select().from(SoulVersionTable).where(eq(SoulVersionTable.hash, parent.soulBodyHash!)).get()?.body,
-        ),
-      ).toContain("Original body V1")
-      yield* Effect.sync(() =>
-        Database.use((db) => db.delete(SoulVersionTable).where(eq(SoulVersionTable.hash, parent.soulBodyHash!)).run()),
-      )
-      PromptCaches.souls.delete(parent.id)
-      const fallback = yield* sessionSoul(parent.id, parent.soul, souls).pipe(
-        Effect.provideService(Soul.directory, test.directory),
-      )
-      expect(fallback.prompt).toContain("Original body V2")
-      expect(
-        Database.use((db) =>
-          db
-            .select({ soul_body_hash: SessionTable.soul_body_hash })
-            .from(SessionTable)
-            .where(eq(SessionTable.id, parent.id))
-            .get(),
-        )?.soul_body_hash,
-      ).toBe(parent.soulBodyHash)
+    const next = yield* legacySession("karina").pipe(Effect.provideService(Soul.directory, test.directory))
+    yield* Effect.promise(() => Bun.write(file, "---\nid: karina\nname: V2 metadata\n---\n\nOriginal body V2"))
+    const metadataOnly = yield* legacySession("karina")
+      .pipe(Effect.provideService(Soul.directory, test.directory))
+    expect(metadataOnly.soulBodyHash).not.toBe(next.soulBodyHash)
+    yield* Effect.promise(() =>
+      Bun.write(
+        file,
+        "---\nid: karina\nname: V2\ndisplay_name: Name V2\ncommit_prefix: CommitV2\n---\n\nOriginal body V2",
+      ),
+    )
+    const duplicate = yield* legacySession("karina")
+      .pipe(Effect.provideService(Soul.directory, test.directory))
+    expect(next.soulBodyHash).not.toBe(parent.soulBodyHash)
+    expect(duplicate.soulBodyHash).toBe(next.soulBodyHash)
+    expect(
+      Database.use(
+        (db) => db.select().from(SoulVersionTable).where(eq(SoulVersionTable.hash, parent.soulBodyHash!)).get()?.body,
+      ),
+    ).toContain("Original body V1")
+    yield* Effect.sync(() =>
+      Database.use((db) => db.delete(SoulVersionTable).where(eq(SoulVersionTable.hash, parent.soulBodyHash!)).run()),
+    )
+    PromptCaches.souls.delete(parent.id)
+    const fallback = yield* sessionSoul(parent.id, parent.soul, souls).pipe(
+      Effect.provideService(Soul.directory, test.directory),
+    )
+    expect(fallback.prompt).toContain("Original body V2")
+    expect(
+      Database.use((db) =>
+        db
+          .select({ soul_body_hash: SessionTable.soul_body_hash })
+          .from(SessionTable)
+          .where(eq(SessionTable.id, parent.id))
+          .get(),
+      )?.soul_body_hash,
+    ).toBe(parent.soulBodyHash)
 
-      const child = yield* service.create({ parentID: parent.id })
-      const fork = yield* service.fork({ sessionID: parent.id })
-      expect(child.soulBodyHash).toBe(parent.soulBodyHash)
-      expect(fork.soulBodyHash).toBe(parent.soulBodyHash)
-      yield* service.remove(parent.id)
-      yield* service.remove(child.id)
-      yield* service.remove(fork.id)
-      yield* service.remove(next.id)
-      yield* service.remove(metadataOnly.id)
-      yield* service.remove(duplicate.id)
-      PromptCaches.souls.delete(parent.id)
-    }),
-  )
+    const child = yield* service.create({ parentID: parent.id })
+    const fork = yield* service.fork({ sessionID: parent.id })
+    expect(child.soulBodyHash).toBe(parent.soulBodyHash)
+    expect(fork.soulBodyHash).toBe(parent.soulBodyHash)
+    yield* service.remove(parent.id)
+    yield* service.remove(child.id)
+    yield* service.remove(fork.id)
+    yield* service.remove(next.id)
+    yield* service.remove(metadataOnly.id)
+    yield* service.remove(duplicate.id)
+    PromptCaches.souls.delete(parent.id)
+  })
 
 })

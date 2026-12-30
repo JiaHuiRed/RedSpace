@@ -44,38 +44,36 @@ function testAgent(input: {
 // exercises the actual helper that task.ts uses to build the subagent's
 // session permission, so any regression in that helper trips this test.
 
-it.instance("[#26514] subagent spawned from plan mode inherits read-only restriction (edit denied)", () =>
-  Effect.gen(function* () {
-    const planAgent = yield* Agent.use.get("plan")
-    const generalAgent = yield* Agent.use.get("general")
+it.instance("[#26514] subagent spawned from plan mode inherits read-only restriction (edit denied)", function* () {
+  const planAgent = yield* Agent.use.get("plan")
+  const generalAgent = yield* Agent.use.get("general")
 
-    expect(planAgent).toBeDefined()
-    expect(generalAgent).toBeDefined()
-    // Sanity: the plan agent itself blocks edit. (Note: `write` and
-    // `apply_patch` route through the `edit` permission at the runtime
-    // tool layer — see Permission.disabled / EDIT_TOOLS.)
-    expect(Permission.evaluate("edit", "/some/file.ts", planAgent!.permission).action).toBe("deny")
+  expect(planAgent).toBeDefined()
+  expect(generalAgent).toBeDefined()
+  // Sanity: the plan agent itself blocks edit. (Note: `write` and
+  // `apply_patch` route through the `edit` permission at the runtime
+  // tool layer — see Permission.disabled / EDIT_TOOLS.)
+  expect(Permission.evaluate("edit", "/some/file.ts", planAgent!.permission).action).toBe("deny")
 
-    // Simulate the plan-mode parent session: in real flow the plan
-    // session's `permission` field is empty (Plan Mode lives on the agent
-    // ruleset, not the session). So we pass [] through as the parent
-    // session permission, exactly like the actual code path.
-    const parentSessionPermission: Permission.Ruleset = []
+  // Simulate the plan-mode parent session: in real flow the plan
+  // session's `permission` field is empty (Plan Mode lives on the agent
+  // ruleset, not the session). So we pass [] through as the parent
+  // session permission, exactly like the actual code path.
+  const parentSessionPermission: Permission.Ruleset = []
 
-    const subagentSessionPermission = deriveSubagentSessionPermission({
-      parentSessionPermission,
-      parentAgent: planAgent,
-      subagent: generalAgent!,
-    })
+  const subagentSessionPermission = deriveSubagentSessionPermission({
+    parentSessionPermission,
+    parentAgent: planAgent,
+    subagent: generalAgent!,
+  })
 
-    // Mirror the runtime evaluation in session/prompt.ts (~line 410, 639):
-    //   ruleset: Permission.merge(agent.permission, session.permission ?? [])
-    const effective = Permission.merge(generalAgent!.permission, subagentSessionPermission)
+  // Mirror the runtime evaluation in session/prompt.ts (~line 410, 639):
+  //   ruleset: Permission.merge(agent.permission, session.permission ?? [])
+  const effective = Permission.merge(generalAgent!.permission, subagentSessionPermission)
 
-    expect(Permission.evaluate("edit", "/some/file.ts", effective).action).toBe("deny")
-    expect(Permission.evaluate("edit", "/another/path/index.tsx", effective).action).toBe("deny")
-  }),
-)
+  expect(Permission.evaluate("edit", "/some/file.ts", effective).action).toBe("deny")
+  expect(Permission.evaluate("edit", "/another/path/index.tsx", effective).action).toBe("deny")
+})
 
 it.instance("[#26514] explore subagent launched from plan mode also stays read-only", () =>
   // Sibling check: even though `explore` is intrinsically read-only, the

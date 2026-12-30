@@ -522,42 +522,38 @@ describe("session.llm-native.request", () => {
     })
   })
 
-  it.effect("native tool wrapper converts thrown errors into typed ToolFailure", () =>
-    Effect.gen(function* () {
-      const wrapped = LLMNativeRuntime.nativeTools(
-        {
-          explode: {
-            description: "always throws",
-            inputSchema: jsonSchema({ type: "object" }),
-            execute: async () => {
-              throw new Error("boom")
-            },
-          } satisfies Tool,
-        },
-        { messages: [] as ModelMessage[], abort: new AbortController().signal },
-      )
+  it.effect("native tool wrapper converts thrown errors into typed ToolFailure", function* () {
+    const wrapped = LLMNativeRuntime.nativeTools(
+      {
+        explode: {
+          description: "always throws",
+          inputSchema: jsonSchema({ type: "object" }),
+          execute: async () => {
+            throw new Error("boom")
+          },
+        } satisfies Tool,
+      },
+      { messages: [] as ModelMessage[], abort: new AbortController().signal },
+    )
 
-      const failure = yield* Effect.flip(wrapped.explode.execute({}, { id: "call-1", name: "explode" }))
-      expect(failure).toBeInstanceOf(ToolFailure)
-      expect(failure.message).toBe("boom")
-    }),
-  )
+    const failure = yield* Effect.flip(wrapped.explode.execute({}, { id: "call-1", name: "explode" }))
+    expect(failure).toBeInstanceOf(ToolFailure)
+    expect(failure.message).toBe("boom")
+  })
 
-  it.effect("native tool wrapper raises ToolFailure when the source tool has no execute handler", () =>
-    Effect.gen(function* () {
-      // The AI SDK Tool shape allows execute to be omitted (e.g., client-side / MCP tools).
-      // The native runtime owns execution, so encountering such a tool here means upstream
-      // wiring is wrong; we want a typed failure, not a silent skip or unhandled exception.
-      const wrapped = LLMNativeRuntime.nativeTools(
-        { incomplete: { description: "no execute", inputSchema: jsonSchema({ type: "object" }) } satisfies Tool },
-        { messages: [] as ModelMessage[], abort: new AbortController().signal },
-      )
+  it.effect("native tool wrapper raises ToolFailure when the source tool has no execute handler", function* () {
+    // The AI SDK Tool shape allows execute to be omitted (e.g., client-side / MCP tools).
+    // The native runtime owns execution, so encountering such a tool here means upstream
+    // wiring is wrong; we want a typed failure, not a silent skip or unhandled exception.
+    const wrapped = LLMNativeRuntime.nativeTools(
+      { incomplete: { description: "no execute", inputSchema: jsonSchema({ type: "object" }) } satisfies Tool },
+      { messages: [] as ModelMessage[], abort: new AbortController().signal },
+    )
 
-      const failure = yield* Effect.flip(wrapped.incomplete.execute({}, { id: "call-1", name: "incomplete" }))
-      expect(failure).toBeInstanceOf(ToolFailure)
-      expect(failure.message).toContain("incomplete")
-    }),
-  )
+    const failure = yield* Effect.flip(wrapped.incomplete.execute({}, { id: "call-1", name: "incomplete" }))
+    expect(failure).toBeInstanceOf(ToolFailure)
+    expect(failure.message).toContain("incomplete")
+  })
 
   it.effect("compiles through the native OpenAI Responses route", () =>
     expectOpenAIResponsesRequest({
@@ -637,217 +633,207 @@ describe("session.llm-native.request", () => {
   // providerOptions.openaiCompatible 上的思维链要一路活到 chat/completions 的请求体里。
   // 这条链此前断在本文件的 lowering 上（多包了一层 providerOptions），两侧 typecheck 都
   // 绿、两侧单测都绿——因为谁都没测出站方向。
-  it.effect("carries stored reasoning_content into the openai-compatible chat body", () =>
-    Effect.gen(function* () {
-      const request = LLMNative.request({
-        model: openAICompatibleModel,
-        apiKey: "test-deepseek-key",
+  it.effect("carries stored reasoning_content into the openai-compatible chat body", function* () {
+    const request = LLMNative.request({
+      model: openAICompatibleModel,
+      apiKey: "test-deepseek-key",
+      messages: [
+        storedSession.user("What changed?"),
+        {
+          role: "assistant",
+          content: [storedSession.text("The parser changed.")],
+          providerOptions: { openaiCompatible: { reasoning_content: "Checked the previous diff." } },
+        },
+        storedSession.user("Summarize it."),
+      ],
+    })
+
+    // 逃生舱按 provider 分键，就一层：native[provider][field]。
+    expect(request.messages.map((message) => message.native)).toEqual([
+      undefined,
+      { openaiCompatible: { reasoning_content: "Checked the previous diff." } },
+      undefined,
+    ])
+
+    expect(yield* LLMClient.prepare(request)).toMatchObject({
+      route: "openai-compatible-chat",
+      body: {
         messages: [
-          storedSession.user("What changed?"),
+          { role: "user", content: "What changed?" },
           {
             role: "assistant",
-            content: [storedSession.text("The parser changed.")],
-            providerOptions: { openaiCompatible: { reasoning_content: "Checked the previous diff." } },
+            content: "The parser changed.",
+            reasoning_content: "Checked the previous diff.",
           },
-          storedSession.user("Summarize it."),
+          { role: "user", content: "Summarize it." },
         ],
-      })
-
-      // 逃生舱按 provider 分键，就一层：native[provider][field]。
-      expect(request.messages.map((message) => message.native)).toEqual([
-        undefined,
-        { openaiCompatible: { reasoning_content: "Checked the previous diff." } },
-        undefined,
-      ])
-
-      expect(yield* LLMClient.prepare(request)).toMatchObject({
-        route: "openai-compatible-chat",
-        body: {
-          messages: [
-            { role: "user", content: "What changed?" },
-            {
-              role: "assistant",
-              content: "The parser changed.",
-              reasoning_content: "Checked the previous diff.",
-            },
-            { role: "user", content: "Summarize it." },
-          ],
-        },
-      })
-    }),
-  )
+      },
+    })
+  })
 
   // 全链路：native-runtime.ts:78 就是这样先过 ProviderTransform.message 再进 lowering 的。
   // 上一条用例手工塞 providerOptions，这条从「存档里的 reasoning part」出发，把 d9bc9688
   // 那条回传规则在 native 路径上从头到尾钉住。
-  it.effect("keeps the deepseek reasoning passback intact from transform to wire", () =>
-    Effect.gen(function* () {
-      const messages = ProviderTransform.message(
-        [
-          storedSession.user("What changed?"),
-          {
-            role: "assistant",
-            content: [
-              { type: "reasoning", text: "Checked the previous diff." },
-              storedSession.text("The parser changed."),
-            ],
-          },
-          storedSession.user("Summarize it."),
-        ],
-        interleavedModel,
-        {},
-      )
-
-      const prepared = yield* LLMClient.prepare<OpenAIChatBody>(
-        LLMNative.request({ model: interleavedModel, apiKey: "test-deepseek-key", messages }),
-      )
-
-      expect(prepared.body.messages).toEqual([
-        { role: "user", content: "What changed?" },
+  it.effect("keeps the deepseek reasoning passback intact from transform to wire", function* () {
+    const messages = ProviderTransform.message(
+      [
+        storedSession.user("What changed?"),
         {
           role: "assistant",
-          content: "The parser changed.",
-          reasoning_content: "Checked the previous diff.",
-        },
-        { role: "user", content: "Summarize it." },
-      ])
-    }),
-  )
-
-  it.effect("omits reasoning_content when the stored turn carries none", () =>
-    Effect.gen(function* () {
-      const prepared = yield* LLMClient.prepare<OpenAIChatBody>(
-        LLMNative.request({
-          model: openAICompatibleModel,
-          apiKey: "test-deepseek-key",
-          messages: [
-            storedSession.user("What changed?"),
-            { role: "assistant", content: [storedSession.text("The parser changed.")] },
+          content: [
+            { type: "reasoning", text: "Checked the previous diff." },
+            storedSession.text("The parser changed."),
           ],
-        }),
-      )
-
-      expect(prepared.body.messages).toEqual([
-        { role: "user", content: "What changed?" },
-        { role: "assistant", content: "The parser changed." },
-      ])
-    }),
-  )
-
-  it.effect("native dispatch skips missing executors and refills four read slots before an exclusive call", () =>
-    Effect.gen(function* () {
-      const batch = new ToolBatch(4)
-      const order: string[] = []
-      let active = 0
-      let peak = 0
-      const full = Promise.withResolvers<void>()
-      const fifth = Promise.withResolvers<void>()
-      function local(read: boolean): Tool {
-        const execute = async (args: unknown, options: ToolExecutionOptions<Record<string, unknown>>) =>
-          batch.run(execute, options, args, async () => {
-            const id = options.toolCallId
-            order.push(id)
-            if (read) {
-              peak = Math.max(peak, ++active)
-              if (active === 4) full.resolve()
-              if (id === "5") fifth.resolve()
-              await (id === "2" ? full.promise : fifth.promise)
-              active--
-            }
-            return { output: id, metadata: { active } }
-          })
-        batch.bind(execute, read)
-        return { inputSchema: jsonSchema({ type: "object" }), execute }
-      }
-      const calls = ["missing", "read", "read", "read", "read", "read", "write", "read"]
-      const customFetch = Object.assign(
-        async () =>
-          responsesStream([
-            ...calls.map((name, i) => ({
-              type: "response.output_item.done",
-              output_index: i,
-              item: { type: "function_call", id: "fc_" + i, name, call_id: String(i), arguments: "{}" },
-            })),
-            { type: "response.completed", response: { usage: { input_tokens: 1, output_tokens: 1 } } },
-          ]),
-        { preconnect: () => undefined },
-      ) satisfies typeof fetch
-      const native = LLMNativeRuntime.stream({
-        model: baseModel,
-        provider: { ...providerInfo, options: { apiKey: OAUTH_DUMMY_KEY, fetch: customFetch } },
-        auth: { type: "oauth", refresh: "refresh", access: "access", expires: Date.now() + 60_000 },
-        llmClient: yield* LLMClient.Service,
-        messages: [{ role: "user", content: "run" }],
-        tools: { missing: { inputSchema: jsonSchema({ type: "object" }) }, read: local(true), write: local(false) },
-        providerOptions: { instructions: "Use tools." },
-        headers: {},
-        abort: new AbortController().signal,
-      })
-      if (native.type === "unsupported") throw new Error(native.reason)
-      const events = Array.from(
-        yield* native.stream.pipe(
-          Stream.runCollect,
-          Effect.timeout("4 seconds"),
-          Effect.ensuring(Effect.sync(() => batch.finish())),
-        ),
-      )
-      expect(order).toEqual(["1", "2", "3", "4", "5", "6", "7"])
-      expect(peak).toBe(4)
-      const results = events.filter((event) => event.type === "tool-result")
-      expect(results.map((event) => event.id)).toEqual(["0", ...order])
-      expect(results[0].result.type).toBe("error")
-      expect(results[6].result).toMatchObject({ value: { metadata: { active: 0, redspaceBatch: { index: 5 } } } })
-    }),
-  )
-
-  it.effect("uses provider fetch override for native OpenAI OAuth requests", () =>
-    Effect.gen(function* () {
-      const captures: Array<{ url: string; body: unknown }> = []
-      const customFetch = Object.assign(
-        async (input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1]) => {
-          const request = input instanceof Request ? input : new Request(input, init)
-          captures.push({ url: request.url, body: await request.clone().json() })
-          return responsesStream([
-            { type: "response.output_text.delta", item_id: "msg_1", delta: "Hello" },
-            { type: "response.completed", response: { usage: { input_tokens: 1, output_tokens: 1 } } },
-          ])
         },
-        { preconnect: () => undefined },
-      ) satisfies typeof fetch
+        storedSession.user("Summarize it."),
+      ],
+      interleavedModel,
+      {},
+    )
 
-      const llmClient = yield* LLMClient.Service
-      const native = LLMNativeRuntime.stream({
-        model: baseModel,
-        provider: { ...providerInfo, options: { apiKey: OAUTH_DUMMY_KEY, fetch: customFetch } },
-        auth: { type: "oauth", refresh: "refresh", access: "access", expires: Date.now() + 60_000 },
-        llmClient,
-        messages: [{ role: "user", content: "hello" }],
-        tools: {},
-        providerOptions: { instructions: "You are concise." },
-        headers: {},
-        abort: new AbortController().signal,
-      })
-      expect(native.type).toBe("supported")
-      if (native.type === "unsupported") throw new Error(native.reason)
-      const events = Array.from(yield* native.stream.pipe(Stream.runCollect))
+    const prepared = yield* LLMClient.prepare<OpenAIChatBody>(
+      LLMNative.request({ model: interleavedModel, apiKey: "test-deepseek-key", messages }),
+    )
 
-      expect(captures).toHaveLength(1)
-      expect(captures[0]).toMatchObject({
-        url: "https://api.openai.com/v1/responses",
-        body: {
-          model: "gpt-5-mini",
-          instructions: "You are concise.",
-          input: [{ role: "user", content: [{ type: "input_text", text: "hello" }] }],
-        },
-      })
-      expect(events).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ type: "text-delta", text: "Hello" }),
-          expect.objectContaining({ type: "finish" }),
+    expect(prepared.body.messages).toEqual([
+      { role: "user", content: "What changed?" },
+      {
+        role: "assistant",
+        content: "The parser changed.",
+        reasoning_content: "Checked the previous diff.",
+      },
+      { role: "user", content: "Summarize it." },
+    ])
+  })
+
+  it.effect("omits reasoning_content when the stored turn carries none", function* () {
+    const prepared = yield* LLMClient.prepare<OpenAIChatBody>(
+      LLMNative.request({
+        model: openAICompatibleModel,
+        apiKey: "test-deepseek-key",
+        messages: [
+          storedSession.user("What changed?"),
+          { role: "assistant", content: [storedSession.text("The parser changed.")] },
+        ],
+      }),
+    )
+
+    expect(prepared.body.messages).toEqual([
+      { role: "user", content: "What changed?" },
+      { role: "assistant", content: "The parser changed." },
+    ])
+  })
+
+  it.effect("native dispatch skips missing executors and refills four read slots before an exclusive call", function* () {
+    const batch = new ToolBatch(4)
+    const order: string[] = []
+    let active = 0
+    let peak = 0
+    const full = Promise.withResolvers<void>()
+    const fifth = Promise.withResolvers<void>()
+    function local(read: boolean): Tool {
+      const execute = async (args: unknown, options: ToolExecutionOptions<Record<string, unknown>>) =>
+        batch.run(execute, options, args, async () => {
+          const id = options.toolCallId
+          order.push(id)
+          if (read) {
+            peak = Math.max(peak, ++active)
+            if (active === 4) full.resolve()
+            if (id === "5") fifth.resolve()
+            await (id === "2" ? full.promise : fifth.promise)
+            active--
+          }
+          return { output: id, metadata: { active } }
+        })
+      batch.bind(execute, read)
+      return { inputSchema: jsonSchema({ type: "object" }), execute }
+    }
+    const calls = ["missing", "read", "read", "read", "read", "read", "write", "read"]
+    const customFetch = Object.assign(
+      async () =>
+        responsesStream([
+          ...calls.map((name, i) => ({
+            type: "response.output_item.done",
+            output_index: i,
+            item: { type: "function_call", id: "fc_" + i, name, call_id: String(i), arguments: "{}" },
+          })),
+          { type: "response.completed", response: { usage: { input_tokens: 1, output_tokens: 1 } } },
         ]),
-      )
-    }),
-  )
+      { preconnect: () => undefined },
+    ) satisfies typeof fetch
+    const native = LLMNativeRuntime.stream({
+      model: baseModel,
+      provider: { ...providerInfo, options: { apiKey: OAUTH_DUMMY_KEY, fetch: customFetch } },
+      auth: { type: "oauth", refresh: "refresh", access: "access", expires: Date.now() + 60_000 },
+      llmClient: yield* LLMClient.Service,
+      messages: [{ role: "user", content: "run" }],
+      tools: { missing: { inputSchema: jsonSchema({ type: "object" }) }, read: local(true), write: local(false) },
+      providerOptions: { instructions: "Use tools." },
+      headers: {},
+      abort: new AbortController().signal,
+    })
+    if (native.type === "unsupported") throw new Error(native.reason)
+    const events = Array.from(
+      yield* native.stream.pipe(
+        Stream.runCollect,
+        Effect.timeout("4 seconds"),
+        Effect.ensuring(Effect.sync(() => batch.finish())),
+      ),
+    )
+    expect(order).toEqual(["1", "2", "3", "4", "5", "6", "7"])
+    expect(peak).toBe(4)
+    const results = events.filter((event) => event.type === "tool-result")
+    expect(results.map((event) => event.id)).toEqual(["0", ...order])
+    expect(results[0].result.type).toBe("error")
+    expect(results[6].result).toMatchObject({ value: { metadata: { active: 0, redspaceBatch: { index: 5 } } } })
+  })
+
+  it.effect("uses provider fetch override for native OpenAI OAuth requests", function* () {
+    const captures: Array<{ url: string; body: unknown }> = []
+    const customFetch = Object.assign(
+      async (input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1]) => {
+        const request = input instanceof Request ? input : new Request(input, init)
+        captures.push({ url: request.url, body: await request.clone().json() })
+        return responsesStream([
+          { type: "response.output_text.delta", item_id: "msg_1", delta: "Hello" },
+          { type: "response.completed", response: { usage: { input_tokens: 1, output_tokens: 1 } } },
+        ])
+      },
+      { preconnect: () => undefined },
+    ) satisfies typeof fetch
+
+    const llmClient = yield* LLMClient.Service
+    const native = LLMNativeRuntime.stream({
+      model: baseModel,
+      provider: { ...providerInfo, options: { apiKey: OAUTH_DUMMY_KEY, fetch: customFetch } },
+      auth: { type: "oauth", refresh: "refresh", access: "access", expires: Date.now() + 60_000 },
+      llmClient,
+      messages: [{ role: "user", content: "hello" }],
+      tools: {},
+      providerOptions: { instructions: "You are concise." },
+      headers: {},
+      abort: new AbortController().signal,
+    })
+    expect(native.type).toBe("supported")
+    if (native.type === "unsupported") throw new Error(native.reason)
+    const events = Array.from(yield* native.stream.pipe(Stream.runCollect))
+
+    expect(captures).toHaveLength(1)
+    expect(captures[0]).toMatchObject({
+      url: "https://api.openai.com/v1/responses",
+      body: {
+        model: "gpt-5-mini",
+        instructions: "You are concise.",
+        input: [{ role: "user", content: [{ type: "input_text", text: "hello" }] }],
+      },
+    })
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "text-delta", text: "Hello" }),
+        expect.objectContaining({ type: "finish" }),
+      ]),
+    )
+  })
 
   test("native text-only OpenAI Chat delegates image turns to the SDK", () => {
     const native = LLMNativeRuntime.stream({

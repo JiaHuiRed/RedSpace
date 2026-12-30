@@ -37,33 +37,31 @@ const bus = Layer.effect(
 
 const it = testEffect(Permission.layer.pipe(Layer.provide(bus)))
 
-it.instance("completes the requester before publishing the terminal event", () =>
-  Effect.gen(function* () {
-    const permission = yield* Permission.Service
-    const requestID = PermissionID.ascending()
-    const requester = yield* permission
-      .ask({
-        id: requestID,
-        sessionID: SessionID.descending(),
-        permission: "bash",
-        patterns: ["*"],
-        metadata: {},
-        always: [],
-        ruleset: [{ permission: "bash", pattern: "*", action: "ask" }],
-      })
-      .pipe(Effect.forkChild)
+it.instance("completes the requester before publishing the terminal event", function* () {
+  const permission = yield* Permission.Service
+  const requestID = PermissionID.ascending()
+  const requester = yield* permission
+    .ask({
+      id: requestID,
+      sessionID: SessionID.descending(),
+      permission: "bash",
+      patterns: ["*"],
+      metadata: {},
+      always: [],
+      ruleset: [{ permission: "bash", pattern: "*", action: "ask" }],
+    })
+    .pipe(Effect.forkChild)
 
-    yield* Deferred.await(asked)
-    const reply = yield* permission.reply({ requestID, reply: "once" }).pipe(Effect.forkChild)
-    yield* Deferred.await(replied)
+  yield* Deferred.await(asked)
+  const reply = yield* permission.reply({ requestID, reply: "once" }).pipe(Effect.forkChild)
+  yield* Deferred.await(replied)
 
-    const requesterCompleted = yield* Effect.exit(Fiber.join(requester)).pipe(Effect.timeoutOption("100 millis"))
-    yield* Deferred.succeed(releaseReply, undefined)
-    yield* Fiber.join(reply)
+  const requesterCompleted = yield* Effect.exit(Fiber.join(requester)).pipe(Effect.timeoutOption("100 millis"))
+  yield* Deferred.succeed(releaseReply, undefined)
+  yield* Fiber.join(reply)
 
-    expect(Option.isSome(requesterCompleted)).toBe(true)
-    if (Option.isNone(requesterCompleted)) return
-    expect(Exit.isSuccess(requesterCompleted.value)).toBe(true)
-    yield* Fiber.interrupt(requester)
-  }),
-)
+  expect(Option.isSome(requesterCompleted)).toBe(true)
+  if (Option.isNone(requesterCompleted)) return
+  expect(Exit.isSuccess(requesterCompleted.value)).toBe(true)
+  yield* Fiber.interrupt(requester)
+})

@@ -130,28 +130,23 @@ describe("LSP service lifecycle", () => {
     typescriptProject,
   )
 
-  it.instance(
-    "a crashed TypeScript process leaves no stale connection and the next request restarts it",
-    () =>
-      Effect.gen(function* () {
-        const file = path.join((yield* TestInstance).directory, "index.ts")
-        const lsp = yield* LSP.Service
-        const first = spawn(process.execPath, [fakeServer])
-        spawnSpy.mockResolvedValueOnce({ process: first })
-        spawnSpy.mockImplementation(async () => ({ process: spawn(process.execPath, [fakeServer]) }))
-        yield* lsp.touchFile(file)
-        expect(yield* lsp.status()).toHaveLength(1)
-        yield* Effect.promise(() => Process.stop(first))
-        yield* pollWithTimeout(
-          lsp.status().pipe(Effect.map((rows) => rows.length === 0 ? true : undefined)),
-          "disconnected server is still listed",
-        )
-        yield* lsp.touchFile(file)
-        expect(spawnSpy).toHaveBeenCalledTimes(2)
-        expect(yield* lsp.status()).toHaveLength(1)
-      }),
-    typescriptProject,
-  )
+  it.instance("a crashed TypeScript process leaves no stale connection and the next request restarts it", function* () {
+    const file = path.join((yield* TestInstance).directory, "index.ts")
+    const lsp = yield* LSP.Service
+    const first = spawn(process.execPath, [fakeServer])
+    spawnSpy.mockResolvedValueOnce({ process: first })
+    spawnSpy.mockImplementation(async () => ({ process: spawn(process.execPath, [fakeServer]) }))
+    yield* lsp.touchFile(file)
+    expect(yield* lsp.status()).toHaveLength(1)
+    yield* Effect.promise(() => Process.stop(first))
+    yield* pollWithTimeout(
+      lsp.status().pipe(Effect.map((rows) => rows.length === 0 ? true : undefined)),
+      "disconnected server is still listed",
+    )
+    yield* lsp.touchFile(file)
+    expect(spawnSpy).toHaveBeenCalledTimes(2)
+    expect(yield* lsp.status()).toHaveLength(1)
+  }, typescriptProject)
 
   it.live("runtimeStats observes broken servers without retrying the launch", () =>
     provideTmpdirInstance(

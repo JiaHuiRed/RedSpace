@@ -67,94 +67,80 @@ function waitDisposed(directory: string) {
   })
 }
 
-it.live("InstanceStore.provide runs InstanceBootstrap before effect", () =>
-  Effect.gen(function* () {
-    const tmp = yield* bootstrapFixture
+it.live("InstanceStore.provide runs InstanceBootstrap before effect", function* () {
+  const tmp = yield* bootstrapFixture
+  const store = yield* InstanceStore.Service
+
+  yield* store.provide({ directory: tmp.directory }, Effect.succeed("ok"))
+
+  expect(existsSync(tmp.marker)).toBe(true)
+})
+
+it.live("opening a project does not copy its seed skills into the global profile", function* () {
+  const directory = yield* tmpdirScoped({ git: true })
+  const file = path.join("skill", "project-seed-only", "SKILL.md")
+  yield* Effect.promise(() => Bun.write(path.join(directory, "seed", file), "project-only"))
+  const store = yield* InstanceStore.Service
+  yield* store.provide({ directory }, Effect.void)
+  expect(existsSync(path.join(Global.Path.config, file))).toBe(false)
+})
+
+it.live("CLI bootstrap runs InstanceBootstrap before callback", function* () {
+  const tmp = yield* bootstrapFixture
+
+  yield* Effect.promise(() => cliBootstrap(tmp.directory, async () => "ok"))
+
+  expect(existsSync(tmp.marker)).toBe(true)
+})
+
+it.live("CLI bootstrap disposes the instance when the callback rejects", function* () {
+  const tmp = yield* bootstrapFixture
+  const disposed = yield* waitDisposed(tmp.directory).pipe(Effect.forkScoped)
+
+  const exit = yield* Effect.promise(() =>
+    cliBootstrap(tmp.directory, async () => Promise.reject(new Error("boom"))),
+  ).pipe(Effect.exit)
+
+  expect(Exit.isFailure(exit)).toBe(true)
+  if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toMatchObject({ message: "boom" })
+  yield* Fiber.join(disposed)
+})
+
+it.live("InstanceStore.reload runs InstanceBootstrap", function* () {
+  const tmp = yield* bootstrapFixture
+  const store = yield* InstanceStore.Service
+
+  yield* store.reload({ directory: tmp.directory })
+
+  expect(existsSync(tmp.marker)).toBe(true)
+})
+
+it.live("ordinary directories seed workspace notes on the first Code session", function* () {
+  const dir = yield* tmpdirScoped({ bare: true })
+  yield* (yield* InstanceStore.Service).load({ directory: dir })
+  const file = path.join(dir, ".redcode", "RedSpace.md")
+  expect(existsSync(file)).toBe(false)
+  const root = projectRoot({ worktree: "/", directory: dir })
+  const first = yield* WorkspacePartner.create(root)
+  expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(first.draft)
+  expect(existsSync(path.join(dir, ".redcode", "MEMORY.md"))).toBe(false)
+})
+
+it.live("a registered companion workspace shares config without scaffolding engineering memory", function* () {
+  const temp = yield* tmpdirScoped({ bare: true })
+  yield* Effect.gen(function* () {
+    const companions = yield* Companion.Service
+    const { profile } = yield* companions.create()
     const store = yield* InstanceStore.Service
-
-    yield* store.provide({ directory: tmp.directory }, Effect.succeed("ok"))
-
-    expect(existsSync(tmp.marker)).toBe(true)
-  }),
-)
-
-it.live("opening a project does not copy its seed skills into the global profile", () =>
-  Effect.gen(function* () {
-    const directory = yield* tmpdirScoped({ git: true })
-    const file = path.join("skill", "project-seed-only", "SKILL.md")
-    yield* Effect.promise(() => Bun.write(path.join(directory, "seed", file), "project-only"))
-    const store = yield* InstanceStore.Service
-    yield* store.provide({ directory }, Effect.void)
-    expect(existsSync(path.join(Global.Path.config, file))).toBe(false)
-  }),
-)
-
-it.live("CLI bootstrap runs InstanceBootstrap before callback", () =>
-  Effect.gen(function* () {
-    const tmp = yield* bootstrapFixture
-
-    yield* Effect.promise(() => cliBootstrap(tmp.directory, async () => "ok"))
-
-    expect(existsSync(tmp.marker)).toBe(true)
-  }),
-)
-
-it.live("CLI bootstrap disposes the instance when the callback rejects", () =>
-  Effect.gen(function* () {
-    const tmp = yield* bootstrapFixture
-    const disposed = yield* waitDisposed(tmp.directory).pipe(Effect.forkScoped)
-
-    const exit = yield* Effect.promise(() =>
-      cliBootstrap(tmp.directory, async () => Promise.reject(new Error("boom"))),
-    ).pipe(Effect.exit)
-
-    expect(Exit.isFailure(exit)).toBe(true)
-    if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toMatchObject({ message: "boom" })
-    yield* Fiber.join(disposed)
-  }),
-)
-
-it.live("InstanceStore.reload runs InstanceBootstrap", () =>
-  Effect.gen(function* () {
-    const tmp = yield* bootstrapFixture
-    const store = yield* InstanceStore.Service
-
-    yield* store.reload({ directory: tmp.directory })
-
-    expect(existsSync(tmp.marker)).toBe(true)
-  }),
-)
-
-it.live("ordinary directories seed workspace notes on the first Code session", () =>
-  Effect.gen(function* () {
-    const dir = yield* tmpdirScoped({ bare: true })
-    yield* (yield* InstanceStore.Service).load({ directory: dir })
-    const file = path.join(dir, ".redcode", "RedSpace.md")
-    expect(existsSync(file)).toBe(false)
-    const root = projectRoot({ worktree: "/", directory: dir })
-    const first = yield* WorkspacePartner.create(root)
-    expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(first.draft)
-    expect(existsSync(path.join(dir, ".redcode", "MEMORY.md"))).toBe(false)
-  }),
-)
-
-it.live("a registered companion workspace shares config without scaffolding engineering memory", () =>
-  Effect.gen(function* () {
-    const temp = yield* tmpdirScoped({ bare: true })
-    yield* Effect.gen(function* () {
-      const companions = yield* Companion.Service
-      const { profile } = yield* companions.create()
-      const store = yield* InstanceStore.Service
-      yield* store.load({ directory: profile.directory })
-      expect(existsSync(path.join(profile.directory, ".redcode/RedSpace.md"))).toBe(false)
-      const entry = yield* companions.remember({ id: profile.id, text: "Our personal diary." })
-      expect(existsSync(path.join(profile.directory, entry.path))).toBe(true)
-      yield* store.reload({ directory: profile.directory })
-      expect(existsSync(path.join(profile.directory, ".redcode/MEMORY.md"))).toBe(false)
-    }).pipe(
-      Effect.provide(Companion.defaultLayer),
-      Effect.provideService(Companion.directory, path.join(temp, "companions")),
-      Effect.provideService(Soul.directory, path.join(temp, "souls")),
-    )
-  }),
-)
+    yield* store.load({ directory: profile.directory })
+    expect(existsSync(path.join(profile.directory, ".redcode/RedSpace.md"))).toBe(false)
+    const entry = yield* companions.remember({ id: profile.id, text: "Our personal diary." })
+    expect(existsSync(path.join(profile.directory, entry.path))).toBe(true)
+    yield* store.reload({ directory: profile.directory })
+    expect(existsSync(path.join(profile.directory, ".redcode/MEMORY.md"))).toBe(false)
+  }).pipe(
+    Effect.provide(Companion.defaultLayer),
+    Effect.provideService(Companion.directory, path.join(temp, "companions")),
+    Effect.provideService(Soul.directory, path.join(temp, "souls")),
+  )
+})

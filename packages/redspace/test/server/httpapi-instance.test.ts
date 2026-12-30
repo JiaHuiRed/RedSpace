@@ -55,186 +55,174 @@ const handlerContext = Context.empty() as Context.Context<unknown>
 const directoryHeader = (dir: string) => HttpClientRequest.setHeader("x-redcode-directory", dir)
 
 describe("instance HttpApi", () => {
-  it.live("serves the OpenAPI document", () =>
-    Effect.gen(function* () {
-      const response = yield* HttpClient.get("/doc")
+  it.live("serves the OpenAPI document", function* () {
+    const response = yield* HttpClient.get("/doc")
 
-      expect(response.status).toBe(200)
-      expect(response.headers["content-type"]).toContain("application/json")
-      expect(yield* response.json).toMatchObject({
-        openapi: expect.any(String),
-        info: expect.any(Object),
-        paths: expect.objectContaining({
-          "/global/health": expect.any(Object),
-          "/session": expect.any(Object),
+    expect(response.status).toBe(200)
+    expect(response.headers["content-type"]).toContain("application/json")
+    expect(yield* response.json).toMatchObject({
+      openapi: expect.any(String),
+      info: expect.any(Object),
+      paths: expect.objectContaining({
+        "/global/health": expect.any(Object),
+        "/session": expect.any(Object),
+      }),
+    })
+  })
+
+  it.live("emits a sync fence header for fixed-workspace mutations", function* () {
+    const originalWorkspaceID = Flag.REDCODE_WORKSPACE_ID
+    Flag.REDCODE_WORKSPACE_ID = WorkspaceID.ascending()
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        Flag.REDCODE_WORKSPACE_ID = originalWorkspaceID
+      }),
+    )
+
+    const dir = yield* tmpdirScoped({ git: true })
+    const response = yield* HttpClientRequest.post(SessionPaths.create).pipe(
+      directoryHeader(dir),
+      HttpClientRequest.bodyJson({ title: "fenced" }),
+      Effect.flatMap(HttpClient.execute),
+    )
+
+    expect(response.status).toBe(200)
+    expect(JSON.parse(response.headers[FenceHeader] ?? "{}")).not.toEqual({})
+  })
+
+  it.live("does not emit sync fence headers for fixed-workspace reads or no-op mutations", function* () {
+    const originalWorkspaceID = Flag.REDCODE_WORKSPACE_ID
+    Flag.REDCODE_WORKSPACE_ID = WorkspaceID.ascending()
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        Flag.REDCODE_WORKSPACE_ID = originalWorkspaceID
+      }),
+    )
+
+    const dir = yield* tmpdirScoped({ git: true })
+    const read = yield* HttpClientRequest.get(InstancePaths.path).pipe(directoryHeader(dir), HttpClient.execute)
+    const log = yield* HttpClientRequest.post(ControlPaths.log).pipe(
+      directoryHeader(dir),
+      HttpClientRequest.bodyJson({ service: "fence-test", level: "info", message: "noop" }),
+      Effect.flatMap(HttpClient.execute),
+    )
+
+    expect(read.status).toBe(200)
+    expect(read.headers[FenceHeader]).toBeUndefined()
+    expect(log.status).toBe(200)
+    expect(log.headers[FenceHeader]).toBeUndefined()
+  })
+
+  it.live("rejects malformed permission and question request ids", function* () {
+    const dir = yield* tmpdirScoped({ git: true })
+    const request = (path: string, init?: RequestInit) =>
+      Effect.promise(() =>
+        HttpApiApp.webHandler().handler(
+          new Request(`http://localhost${path}`, {
+            ...init,
+            headers: { "x-redcode-directory": dir, "content-type": "application/json", ...init?.headers },
+          }),
+          handlerContext,
+        ),
+      )
+    const [permission, questionReply, questionReject] = yield* Effect.all(
+      [
+        request("/permission/invalid-permission-id/reply", {
+          method: "POST",
+          body: JSON.stringify({ reply: "once" }),
         }),
-      })
-    }),
-  )
-
-  it.live("emits a sync fence header for fixed-workspace mutations", () =>
-    Effect.gen(function* () {
-      const originalWorkspaceID = Flag.REDCODE_WORKSPACE_ID
-      Flag.REDCODE_WORKSPACE_ID = WorkspaceID.ascending()
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          Flag.REDCODE_WORKSPACE_ID = originalWorkspaceID
+        request("/question/invalid-question-id/reply", {
+          method: "POST",
+          body: JSON.stringify({ answers: [["Yes"]] }),
         }),
+        request("/question/invalid-question-id/reject", { method: "POST" }),
+      ],
+      { concurrency: "unbounded" },
+    )
+
+    expect(permission.status).toBe(400)
+    expect(questionReply.status).toBe(400)
+    expect(questionReject.status).toBe(400)
+  })
+
+  it.live("returns typed not found bodies for missing permission and question requests", function* () {
+    const dir = yield* tmpdirScoped({ git: true })
+    const request = (path: string, init?: RequestInit) =>
+      Effect.promise(() =>
+        HttpApiApp.webHandler().handler(
+          new Request(`http://localhost${path}`, {
+            ...init,
+            headers: { "x-redcode-directory": dir, "content-type": "application/json", ...init?.headers },
+          }),
+          handlerContext,
+        ),
       )
-
-      const dir = yield* tmpdirScoped({ git: true })
-      const response = yield* HttpClientRequest.post(SessionPaths.create).pipe(
-        directoryHeader(dir),
-        HttpClientRequest.bodyJson({ title: "fenced" }),
-        Effect.flatMap(HttpClient.execute),
-      )
-
-      expect(response.status).toBe(200)
-      expect(JSON.parse(response.headers[FenceHeader] ?? "{}")).not.toEqual({})
-    }),
-  )
-
-  it.live("does not emit sync fence headers for fixed-workspace reads or no-op mutations", () =>
-    Effect.gen(function* () {
-      const originalWorkspaceID = Flag.REDCODE_WORKSPACE_ID
-      Flag.REDCODE_WORKSPACE_ID = WorkspaceID.ascending()
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          Flag.REDCODE_WORKSPACE_ID = originalWorkspaceID
+    const permissionID = PermissionID.ascending()
+    const questionReplyID = QuestionID.ascending()
+    const questionRejectID = QuestionID.ascending()
+    const [permission, questionReply, questionReject] = yield* Effect.all(
+      [
+        request(`/permission/${permissionID}/reply`, {
+          method: "POST",
+          body: JSON.stringify({ reply: "once" }),
         }),
-      )
+        request(`/question/${questionReplyID}/reply`, {
+          method: "POST",
+          body: JSON.stringify({ answers: [["Yes"]] }),
+        }),
+        request(`/question/${questionRejectID}/reject`, { method: "POST" }),
+      ],
+      { concurrency: "unbounded" },
+    )
 
-      const dir = yield* tmpdirScoped({ git: true })
-      const read = yield* HttpClientRequest.get(InstancePaths.path).pipe(directoryHeader(dir), HttpClient.execute)
-      const log = yield* HttpClientRequest.post(ControlPaths.log).pipe(
-        directoryHeader(dir),
-        HttpClientRequest.bodyJson({ service: "fence-test", level: "info", message: "noop" }),
-        Effect.flatMap(HttpClient.execute),
-      )
+    expect(permission.status).toBe(404)
+    expect(yield* Effect.promise(() => permission.json())).toEqual({
+      _tag: "PermissionNotFoundError",
+      requestID: permissionID,
+      message: `Permission request not found: ${permissionID}`,
+    })
+    expect(questionReply.status).toBe(404)
+    expect(yield* Effect.promise(() => questionReply.json())).toEqual({
+      _tag: "QuestionNotFoundError",
+      requestID: questionReplyID,
+      message: `Question request not found: ${questionReplyID}`,
+    })
+    expect(questionReject.status).toBe(404)
+    expect(yield* Effect.promise(() => questionReject.json())).toEqual({
+      _tag: "QuestionNotFoundError",
+      requestID: questionRejectID,
+      message: `Question request not found: ${questionRejectID}`,
+    })
+  })
 
-      expect(read.status).toBe(200)
-      expect(read.headers[FenceHeader]).toBeUndefined()
-      expect(log.status).toBe(200)
-      expect(log.headers[FenceHeader]).toBeUndefined()
-    }),
-  )
+  it.live("serves path and VCS read endpoints", function* () {
+    const dir = yield* tmpdirScoped({ git: true })
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    yield* fs.writeFileString(path.join(dir, "changed.txt"), "hello")
 
-  it.live("rejects malformed permission and question request ids", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
-      const request = (path: string, init?: RequestInit) =>
-        Effect.promise(() =>
-          HttpApiApp.webHandler().handler(
-            new Request(`http://localhost${path}`, {
-              ...init,
-              headers: { "x-redcode-directory": dir, "content-type": "application/json", ...init?.headers },
-            }),
-            handlerContext,
-          ),
-        )
-      const [permission, questionReply, questionReject] = yield* Effect.all(
-        [
-          request("/permission/invalid-permission-id/reply", {
-            method: "POST",
-            body: JSON.stringify({ reply: "once" }),
-          }),
-          request("/question/invalid-question-id/reply", {
-            method: "POST",
-            body: JSON.stringify({ answers: [["Yes"]] }),
-          }),
-          request("/question/invalid-question-id/reject", { method: "POST" }),
-        ],
-        { concurrency: "unbounded" },
-      )
+    const [paths, vcs, diff] = yield* Effect.all(
+      [
+        HttpClientRequest.get(InstancePaths.path).pipe(directoryHeader(dir), HttpClient.execute),
+        HttpClientRequest.get(InstancePaths.vcs).pipe(directoryHeader(dir), HttpClient.execute),
+        HttpClientRequest.get(InstancePaths.vcsDiff).pipe(
+          HttpClientRequest.setUrlParam("mode", "git"),
+          directoryHeader(dir),
+          HttpClient.execute,
+        ),
+      ],
+      { concurrency: "unbounded" },
+    )
 
-      expect(permission.status).toBe(400)
-      expect(questionReply.status).toBe(400)
-      expect(questionReject.status).toBe(400)
-    }),
-  )
+    expect(paths.status).toBe(200)
+    expect(yield* paths.json).toMatchObject({ directory: dir, worktree: dir })
 
-  it.live("returns typed not found bodies for missing permission and question requests", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
-      const request = (path: string, init?: RequestInit) =>
-        Effect.promise(() =>
-          HttpApiApp.webHandler().handler(
-            new Request(`http://localhost${path}`, {
-              ...init,
-              headers: { "x-redcode-directory": dir, "content-type": "application/json", ...init?.headers },
-            }),
-            handlerContext,
-          ),
-        )
-      const permissionID = PermissionID.ascending()
-      const questionReplyID = QuestionID.ascending()
-      const questionRejectID = QuestionID.ascending()
-      const [permission, questionReply, questionReject] = yield* Effect.all(
-        [
-          request(`/permission/${permissionID}/reply`, {
-            method: "POST",
-            body: JSON.stringify({ reply: "once" }),
-          }),
-          request(`/question/${questionReplyID}/reply`, {
-            method: "POST",
-            body: JSON.stringify({ answers: [["Yes"]] }),
-          }),
-          request(`/question/${questionRejectID}/reject`, { method: "POST" }),
-        ],
-        { concurrency: "unbounded" },
-      )
+    expect(vcs.status).toBe(200)
+    expect(yield* vcs.json).toMatchObject({ branch: expect.any(String) })
 
-      expect(permission.status).toBe(404)
-      expect(yield* Effect.promise(() => permission.json())).toEqual({
-        _tag: "PermissionNotFoundError",
-        requestID: permissionID,
-        message: `Permission request not found: ${permissionID}`,
-      })
-      expect(questionReply.status).toBe(404)
-      expect(yield* Effect.promise(() => questionReply.json())).toEqual({
-        _tag: "QuestionNotFoundError",
-        requestID: questionReplyID,
-        message: `Question request not found: ${questionReplyID}`,
-      })
-      expect(questionReject.status).toBe(404)
-      expect(yield* Effect.promise(() => questionReject.json())).toEqual({
-        _tag: "QuestionNotFoundError",
-        requestID: questionRejectID,
-        message: `Question request not found: ${questionRejectID}`,
-      })
-    }),
-  )
-
-  it.live("serves path and VCS read endpoints", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped({ git: true })
-      const fs = yield* FileSystem.FileSystem
-      const path = yield* Path.Path
-      yield* fs.writeFileString(path.join(dir, "changed.txt"), "hello")
-
-      const [paths, vcs, diff] = yield* Effect.all(
-        [
-          HttpClientRequest.get(InstancePaths.path).pipe(directoryHeader(dir), HttpClient.execute),
-          HttpClientRequest.get(InstancePaths.vcs).pipe(directoryHeader(dir), HttpClient.execute),
-          HttpClientRequest.get(InstancePaths.vcsDiff).pipe(
-            HttpClientRequest.setUrlParam("mode", "git"),
-            directoryHeader(dir),
-            HttpClient.execute,
-          ),
-        ],
-        { concurrency: "unbounded" },
-      )
-
-      expect(paths.status).toBe(200)
-      expect(yield* paths.json).toMatchObject({ directory: dir, worktree: dir })
-
-      expect(vcs.status).toBe(200)
-      expect(yield* vcs.json).toMatchObject({ branch: expect.any(String) })
-
-      expect(diff.status).toBe(200)
-      expect(yield* diff.json).toContainEqual(
-        expect.objectContaining({ file: "changed.txt", additions: 1, status: "added" }),
-      )
-    }),
-  )
+    expect(diff.status).toBe(200)
+    expect(yield* diff.json).toContainEqual(
+      expect.objectContaining({ file: "changed.txt", additions: 1, status: "added" }),
+    )
+  })
 })

@@ -107,58 +107,50 @@ const echoLayer = dynamicResponse(({ text, respond }) =>
 const it = testEffect(echoLayer)
 
 describe("llm route", () => {
-  it.effect("stream and generate use the route pipeline", () =>
-    Effect.gen(function* () {
-      const llm = yield* LLMClient.Service
-      const events = Array.from(yield* llm.stream(request).pipe(Stream.runCollect))
-      const response = yield* llm.generate(request)
+  it.effect("stream and generate use the route pipeline", function* () {
+    const llm = yield* LLMClient.Service
+    const events = Array.from(yield* llm.stream(request).pipe(Stream.runCollect))
+    const response = yield* llm.generate(request)
 
-      expect(events.map((event) => event.type)).toEqual(["text-delta", "finish"])
-      expect(response.events.map((event) => event.type)).toEqual(["text-delta", "finish"])
-    }),
-  )
+    expect(events.map((event) => event.type)).toEqual(["text-delta", "finish"])
+    expect(response.events.map((event) => event.type)).toEqual(["text-delta", "finish"])
+  })
 
-  it.effect("selects routes by model route value", () =>
-    Effect.gen(function* () {
-      const llm = yield* LLMClient.Service
-      const prepared = yield* llm.prepare(
-        LLM.updateRequest(request, { model: updateModel(request.model, { route: configuredGemini }) }),
-      )
+  it.effect("selects routes by model route value", function* () {
+    const llm = yield* LLMClient.Service
+    const prepared = yield* llm.prepare(
+      LLM.updateRequest(request, { model: updateModel(request.model, { route: configuredGemini }) }),
+    )
 
-      expect(prepared.route).toBe("gemini-fake")
-    }),
-  )
+    expect(prepared.route).toBe("gemini-fake")
+  })
 
-  it.effect("builds models from configured routes", () =>
-    Effect.gen(function* () {
-      const configured = fake.with({ provider: "fake-provider", endpoint: { baseURL: "https://fake.local" } })
+  it.effect("builds models from configured routes", function* () {
+    const configured = fake.with({ provider: "fake-provider", endpoint: { baseURL: "https://fake.local" } })
 
-      expect(configured.model({ id: "fake-model" })).toMatchObject({
-        provider: "fake-provider",
-      })
-    }),
-  )
+    expect(configured.model({ id: "fake-model" })).toMatchObject({
+      provider: "fake-provider",
+    })
+  })
 
-  it.effect("does not register duplicate route ids globally", () =>
-    Effect.gen(function* () {
-      const duplicate = Route.make({
-        id: "fake",
-        protocol: Protocol.make({
-          ...fakeProtocol,
-          body: {
-            ...fakeProtocol.body,
-            from: () => Effect.succeed({ body: "late-default" }),
-          },
-        }),
-        endpoint: Endpoint.path("/chat", { baseURL: "https://fake.local" }),
-        framing: fakeFraming,
-      })
+  it.effect("does not register duplicate route ids globally", function* () {
+    const duplicate = Route.make({
+      id: "fake",
+      protocol: Protocol.make({
+        ...fakeProtocol,
+        body: {
+          ...fakeProtocol.body,
+          from: () => Effect.succeed({ body: "late-default" }),
+        },
+      }),
+      endpoint: Endpoint.path("/chat", { baseURL: "https://fake.local" }),
+      framing: fakeFraming,
+    })
 
-      const prepared = yield* (yield* LLMClient.Service).prepare(
-        LLM.updateRequest(request, { model: updateModel(request.model, { route: duplicate }) }),
-      )
+    const prepared = yield* (yield* LLMClient.Service).prepare(
+      LLM.updateRequest(request, { model: updateModel(request.model, { route: duplicate }) }),
+    )
 
-      expect(prepared.body).toEqual({ body: "late-default" })
-    }),
-  )
+    expect(prepared.body).toEqual({ body: "late-default" })
+  })
 })

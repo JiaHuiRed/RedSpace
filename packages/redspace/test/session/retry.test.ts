@@ -90,43 +90,39 @@ describe("session.retry.delay", () => {
     expect(SessionRetry.delay(1, longError)).toBe(SessionRetry.RETRY_MAX_DELAY)
   })
 
-  it.effect("retries stop at the cap or as soon as a tool could have side effects", () =>
-    Effect.gen(function* () {
-      const error = apiError({ "retry-after-ms": "0" })
-      const attempts: number[] = []
-      const policy = (started: boolean) =>
-        Schedule.toStepWithMetadata(SessionRetry.policy({
-          provider: retryProvider,
-          parse: Schema.decodeUnknownSync(MessageV2.APIError.Schema),
-          toolsStarted: () => started,
-          set: ({ attempt }) => Effect.sync(() => { attempts.push(attempt) }),
-        }))
-      const afterTool = yield* policy(true)
-      expect((yield* Effect.exit(afterTool(error)))._tag).toBe("Failure")
-      const beforeTool = yield* policy(false)
-      for (let i = 0; i < SessionRetry.RETRY_MAX_ATTEMPTS; i++) yield* beforeTool(error)
-      expect((yield* Effect.exit(beforeTool(error)))._tag).toBe("Failure")
-      expect(attempts).toEqual(Array.from({ length: SessionRetry.RETRY_MAX_ATTEMPTS }, (_, i) => i + 1))
-    }),
-  )
+  it.effect("retries stop at the cap or as soon as a tool could have side effects", function* () {
+    const error = apiError({ "retry-after-ms": "0" })
+    const attempts: number[] = []
+    const policy = (started: boolean) =>
+      Schedule.toStepWithMetadata(SessionRetry.policy({
+        provider: retryProvider,
+        parse: Schema.decodeUnknownSync(MessageV2.APIError.Schema),
+        toolsStarted: () => started,
+        set: ({ attempt }) => Effect.sync(() => { attempts.push(attempt) }),
+      }))
+    const afterTool = yield* policy(true)
+    expect((yield* Effect.exit(afterTool(error)))._tag).toBe("Failure")
+    const beforeTool = yield* policy(false)
+    for (let i = 0; i < SessionRetry.RETRY_MAX_ATTEMPTS; i++) yield* beforeTool(error)
+    expect((yield* Effect.exit(beforeTool(error)))._tag).toBe("Failure")
+    expect(attempts).toEqual(Array.from({ length: SessionRetry.RETRY_MAX_ATTEMPTS }, (_, i) => i + 1))
+  })
 
-  it.effect("the original stream timeout retries even when normalization loses its type", () =>
-    Effect.gen(function* () {
-      const timeout = new StreamIdleTimeoutError(120_000)
-      const updates: { attempt: number; message: string }[] = []
-      const step = yield* Schedule.toStepWithMetadata(
-        SessionRetry.policy({
-          provider: retryProvider,
-          parse: (error) => MessageV2.fromError(error, { providerID }),
-          set: (info) => Effect.sync(() => { updates.push(info) }),
-        }),
-      )
-      const retry = yield* Effect.forkChild(step(timeout))
-      yield* TestClock.adjust("3 seconds")
-      yield* Fiber.join(retry)
-      expect(updates).toEqual([expect.objectContaining({ attempt: 1, message: expect.stringContaining("重试") })])
-    }),
-  )
+  it.effect("the original stream timeout retries even when normalization loses its type", function* () {
+    const timeout = new StreamIdleTimeoutError(120_000)
+    const updates: { attempt: number; message: string }[] = []
+    const step = yield* Schedule.toStepWithMetadata(
+      SessionRetry.policy({
+        provider: retryProvider,
+        parse: (error) => MessageV2.fromError(error, { providerID }),
+        set: (info) => Effect.sync(() => { updates.push(info) }),
+      }),
+    )
+    const retry = yield* Effect.forkChild(step(timeout))
+    yield* TestClock.adjust("3 seconds")
+    yield* Fiber.join(retry)
+    expect(updates).toEqual([expect.objectContaining({ attempt: 1, message: expect.stringContaining("重试") })])
+  })
 })
 
 describe("session.retry.messagePreview", () => {

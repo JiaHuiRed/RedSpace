@@ -4,9 +4,16 @@ import type * as Scope from "effect/Scope"
 import * as TestClock from "effect/testing/TestClock"
 import * as TestConsole from "effect/testing/TestConsole"
 
-type Body<A, E, R> = Effect.Effect<A, E, R> | (() => Effect.Effect<A, E, R>)
+type Body<A, E, R> =
+  | Effect.Effect<A, E, R>
+  | (() => Effect.Effect<A, E, R> | Generator<Effect.Effect<unknown, unknown, R>, A, never>)
 
-const body = <A, E, R>(value: Body<A, E, R>) => Effect.suspend(() => (typeof value === "function" ? value() : value))
+// Create the iterator inside the test scope, never during discovery or across reruns.
+const body = <A, E, R>(value: Body<A, E, R>) =>
+  Effect.suspend(() => {
+    const result = typeof value === "function" ? value() : value
+    return Effect.isEffect(result) ? result : Effect.gen(() => result)
+  })
 
 const run = <A, E, R, E2>(value: Body<A, E, R | Scope.Scope>, layer: Layer.Layer<R, E2>) =>
   Effect.gen(function* () {

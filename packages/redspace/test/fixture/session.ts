@@ -36,6 +36,10 @@ export function agent(): Agent.Info {
   }
 }
 
+export function textPart(sessionID: SessionID, messageID: MessageID, text: string): MessageV2.TextPart {
+  return { id: PartID.ascending(), sessionID, messageID, type: "text", text }
+}
+
 export const user = Effect.fn("TestSession.user")(function* (sessionID: SessionID, text: string) {
   const session = yield* Session.Service
   const msg = yield* session.updateMessage({
@@ -46,13 +50,7 @@ export const user = Effect.fn("TestSession.user")(function* (sessionID: SessionI
     model: ref,
     time: { created: Date.now() },
   })
-  yield* session.updatePart({
-    id: PartID.ascending(),
-    messageID: msg.id,
-    sessionID,
-    type: "text",
-    text,
-  })
+  yield* session.updatePart(textPart(sessionID, msg.id, text))
   return msg
 })
 

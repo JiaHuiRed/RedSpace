@@ -37,30 +37,25 @@ const exec = Effect.fn("WebFetchToolTest.exec")(function* (args: Tool.InferParam
 })
 
 describe("tool.webfetch", () => {
-  it.instance(
-    "returns image responses as file attachments",
-    () =>
-      Effect.gen(function* () {
-        const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
-        yield* withFetch(
-          () => new Response(bytes, { status: 200, headers: { "content-type": "IMAGE/PNG; charset=binary" } }),
-          (url) =>
-            Effect.gen(function* () {
-              const result = yield* exec({ url: new URL("/image.png", url).toString(), format: "markdown" })
-              expect(result.output).toBe("Image fetched successfully")
-              expect(result.attachments).toBeDefined()
-              expect(result.attachments?.length).toBe(1)
-              expect(result.attachments?.[0].type).toBe("file")
-              expect(result.attachments?.[0].mime).toBe("image/png")
-              expect(result.attachments?.[0].url.startsWith("data:image/png;base64,")).toBe(true)
-              expect(result.attachments?.[0]).not.toHaveProperty("id")
-              expect(result.attachments?.[0]).not.toHaveProperty("sessionID")
-              expect(result.attachments?.[0]).not.toHaveProperty("messageID")
-            }),
-        )
-      }),
-    allowLocal,
-  )
+  it.instance("returns image responses as file attachments", function* () {
+    const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+    yield* withFetch(
+      () => new Response(bytes, { status: 200, headers: { "content-type": "IMAGE/PNG; charset=binary" } }),
+      (url) =>
+        Effect.gen(function* () {
+          const result = yield* exec({ url: new URL("/image.png", url).toString(), format: "markdown" })
+          expect(result.output).toBe("Image fetched successfully")
+          expect(result.attachments).toBeDefined()
+          expect(result.attachments?.length).toBe(1)
+          expect(result.attachments?.[0].type).toBe("file")
+          expect(result.attachments?.[0].mime).toBe("image/png")
+          expect(result.attachments?.[0].url.startsWith("data:image/png;base64,")).toBe(true)
+          expect(result.attachments?.[0]).not.toHaveProperty("id")
+          expect(result.attachments?.[0]).not.toHaveProperty("sessionID")
+          expect(result.attachments?.[0]).not.toHaveProperty("messageID")
+        }),
+    )
+  }, allowLocal)
 
   it.instance(
     "keeps svg as text output",
@@ -139,15 +134,13 @@ describe("tool.webfetch", () => {
     ),
   )
 
-  it.instance("names the blocked address so the model can tell what happened", () =>
-    Effect.gen(function* () {
-      const exit = yield* Effect.exit(exec({ url: "http://169.254.169.254/latest/meta-data/", format: "text" }))
-      expect(exit._tag).toBe("Failure")
-      const cause = String((exit as { cause: unknown }).cause)
-      expect(cause).toContain("169.254.169.254")
-      expect(cause).toContain("link-local")
-    }),
-  )
+  it.instance("names the blocked address so the model can tell what happened", function* () {
+    const exit = yield* Effect.exit(exec({ url: "http://169.254.169.254/latest/meta-data/", format: "text" }))
+    expect(exit._tag).toBe("Failure")
+    const cause = String((exit as { cause: unknown }).cause)
+    expect(cause).toContain("169.254.169.254")
+    expect(cause).toContain("link-local")
+  })
 
   it.instance(
     "follows redirects manually and returns the final body",

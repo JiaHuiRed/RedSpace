@@ -15,30 +15,24 @@ import { withinInitStep } from "@/provider/provider"
 import { it } from "../lib/effect"
 
 describe("provider init 步级死线（withinInitStep）", () => {
-  it.effect("挂起步骤 10s 后被跳过（undefined），后续步骤照常", () =>
-    Effect.gen(function* () {
-      const hanging = yield* Effect.forkChild(withinInitStep("test-hang")(Effect.never))
-      yield* TestClock.adjust(Duration.seconds(11))
-      expect(yield* Fiber.join(hanging)).toBeUndefined()
-      // 同一作用域内后续步骤不受影响（恢复）：
-      expect(yield* withinInitStep("test-after")(Effect.succeed("ok"))).toBe("ok")
-    }),
-  )
+  it.effect("挂起步骤 10s 后被跳过（undefined），后续步骤照常", function* () {
+    const hanging = yield* Effect.forkChild(withinInitStep("test-hang")(Effect.never))
+    yield* TestClock.adjust(Duration.seconds(11))
+    expect(yield* Fiber.join(hanging)).toBeUndefined()
+    // 同一作用域内后续步骤不受影响（恢复）：
+    expect(yield* withinInitStep("test-after")(Effect.succeed("ok"))).toBe("ok")
+  })
 
-  it.effect("死线内正常完成：原值透传", () =>
-    Effect.gen(function* () {
-      const slow = yield* Effect.forkChild(
-        withinInitStep("test-slow")(Effect.sleep(Duration.seconds(5)).pipe(Effect.as(42))),
-      )
-      yield* TestClock.adjust(Duration.seconds(6))
-      expect(yield* Fiber.join(slow)).toBe(42)
-    }),
-  )
+  it.effect("死线内正常完成：原值透传", function* () {
+    const slow = yield* Effect.forkChild(
+      withinInitStep("test-slow")(Effect.sleep(Duration.seconds(5)).pipe(Effect.as(42))),
+    )
+    yield* TestClock.adjust(Duration.seconds(6))
+    expect(yield* Fiber.join(slow)).toBe(42)
+  })
 
-  it.effect("非超时失败原样传播（死线只吃 TimeoutError，不吞其它错误）", () =>
-    Effect.gen(function* () {
-      const exit = yield* Effect.exit(withinInitStep("test-fail")(Effect.fail(new Error("boom"))))
-      expect(Exit.isFailure(exit)).toBe(true)
-    }),
-  )
+  it.effect("非超时失败原样传播（死线只吃 TimeoutError，不吞其它错误）", function* () {
+    const exit = yield* Effect.exit(withinInitStep("test-fail")(Effect.fail(new Error("boom"))))
+    expect(Exit.isFailure(exit)).toBe(true)
+  })
 })

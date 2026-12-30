@@ -57,89 +57,83 @@ describe("SessionSummary.capPatches", () => {
 const it = testEffect(Layer.mergeAll(SessionSummary.defaultLayer, SessionNs.defaultLayer, Storage.defaultLayer))
 
 describe("SessionSummary.summarize", () => {
-  it.instance("refreshes only the visible user message on a linear or branched history", () =>
-    Effect.gen(function* () {
-      const session = yield* SessionNs.Service
-      const summary = yield* SessionSummary.Service
-      const { id: sessionID } = yield* session.create({})
-      const oldDiffs = [file("old.ts", "+old\n")]
-      const user = (created: number): MessageV2.User => ({
-        id: MessageID.ascending(),
-        sessionID,
-        role: "user",
-        time: { created },
-        agent: "default",
-        model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
-        summary: { title: "title", diffs: oldDiffs },
-      })
-      const root = user(1)
-      const selected = user(2)
-      const sibling = user(3)
-      const read = (messageID: MessageID) => MessageV2.get({ sessionID, messageID })
-      const refresh = (messageID: MessageID) => summary.summarize({ sessionID, messageID })
+  it.instance("refreshes only the visible user message on a linear or branched history", function* () {
+    const session = yield* SessionNs.Service
+    const summary = yield* SessionSummary.Service
+    const { id: sessionID } = yield* session.create({})
+    const oldDiffs = [file("old.ts", "+old\n")]
+    const user = (created: number): MessageV2.User => ({
+      id: MessageID.ascending(),
+      sessionID,
+      role: "user",
+      time: { created },
+      agent: "default",
+      model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
+      summary: { title: "title", diffs: oldDiffs },
+    })
+    const root = user(1)
+    const selected = user(2)
+    const sibling = user(3)
+    const read = (messageID: MessageID) => MessageV2.get({ sessionID, messageID })
+    const refresh = (messageID: MessageID) => summary.summarize({ sessionID, messageID })
 
-      yield* session.updateMessage(root)
-      yield* refresh(root.id)
-      expect((yield* read(root.id)).info).toMatchObject({ summary: { title: "title", diffs: [] } })
+    yield* session.updateMessage(root)
+    yield* refresh(root.id)
+    expect((yield* read(root.id)).info).toMatchObject({ summary: { title: "title", diffs: [] } })
 
-      yield* session.updateMessage({ ...root, selectedChildID: selected.id })
-      yield* session.updateMessage({ ...selected, parentID: root.id })
-      yield* session.updateMessage({ ...sibling, parentID: root.id })
-      yield* refresh(sibling.id)
-      expect((yield* read(sibling.id)).info).toMatchObject({ summary: { diffs: oldDiffs } })
+    yield* session.updateMessage({ ...root, selectedChildID: selected.id })
+    yield* session.updateMessage({ ...selected, parentID: root.id })
+    yield* session.updateMessage({ ...sibling, parentID: root.id })
+    yield* refresh(sibling.id)
+    expect((yield* read(sibling.id)).info).toMatchObject({ summary: { diffs: oldDiffs } })
 
-      const island = [{ info: selected }]
-      markIslandRows(island)
-      yield* refresh(selected.id)
-      expect((yield* read(selected.id)).info).toMatchObject({ summary: { diffs: oldDiffs } })
+    const island = [{ info: selected }]
+    markIslandRows(island)
+    yield* refresh(selected.id)
+    expect((yield* read(selected.id)).info).toMatchObject({ summary: { diffs: oldDiffs } })
 
-      unmarkIslandRows(island)
-      yield* refresh(selected.id)
-      expect((yield* read(selected.id)).info).toMatchObject({
-        parentID: root.id,
-        summary: { title: "title", diffs: [] },
-      })
-    }),
-  )
+    unmarkIslandRows(island)
+    yield* refresh(selected.id)
+    expect((yield* read(selected.id)).info).toMatchObject({
+      parentID: root.id,
+      summary: { title: "title", diffs: [] },
+    })
+  })
 })
 
 describe("SessionSummary.diff patch=false", () => {
-  it.effect("strips patch bodies but keeps file metadata", () =>
-    Effect.gen(function* () {
-      const storage = yield* Storage.Service
-      const summary = yield* SessionSummary.Service
-      const sessionID = SessionID.descending()
-      yield* storage.write(["session_diff", sessionID], [file("a.ts", "+a\n", 3), file("b.ts", "+b\n", 1)])
-      const full = yield* summary.diff({ sessionID })
-      expect(full.map((x) => x.patch)).toEqual(["+a\n", "+b\n"])
-      const meta = yield* summary.diff({ sessionID, patch: false })
-      expect(meta).toEqual([
-        { file: "a.ts", additions: 3, deletions: 0, status: "modified" },
-        { file: "b.ts", additions: 1, deletions: 0, status: "modified" },
-      ])
-      expect(meta.some((x) => "patch" in x)).toBe(false)
-      expect(yield * summary.diff({ sessionID, file: "b.ts" })).toEqual([full[1]!])
-      expect(yield * summary.diff({ sessionID, file: "a.ts", patch: false })).toEqual([meta[0]!])
-      expect(yield * summary.diff({ sessionID, file: "missing" })).toEqual([])
-      yield* storage.remove(["session_diff", sessionID])
-    }),
-  )
+  it.effect("strips patch bodies but keeps file metadata", function* () {
+    const storage = yield* Storage.Service
+    const summary = yield* SessionSummary.Service
+    const sessionID = SessionID.descending()
+    yield* storage.write(["session_diff", sessionID], [file("a.ts", "+a\n", 3), file("b.ts", "+b\n", 1)])
+    const full = yield* summary.diff({ sessionID })
+    expect(full.map((x) => x.patch)).toEqual(["+a\n", "+b\n"])
+    const meta = yield* summary.diff({ sessionID, patch: false })
+    expect(meta).toEqual([
+      { file: "a.ts", additions: 3, deletions: 0, status: "modified" },
+      { file: "b.ts", additions: 1, deletions: 0, status: "modified" },
+    ])
+    expect(meta.some((x) => "patch" in x)).toBe(false)
+    expect(yield * summary.diff({ sessionID, file: "b.ts" })).toEqual([full[1]!])
+    expect(yield * summary.diff({ sessionID, file: "a.ts", patch: false })).toEqual([meta[0]!])
+    expect(yield * summary.diff({ sessionID, file: "missing" })).toEqual([])
+    yield* storage.remove(["session_diff", sessionID])
+  })
 })
 
 // 260904 cc A1 第 5 步：删会话时 storage 里那份 session_diff/<id>.json 跟着删（此前从不清理，留孤儿）。
 const withDb = testEffect(Layer.mergeAll(SessionNs.defaultLayer, Storage.defaultLayer))
 
 describe("Session.remove", () => {
-  withDb.instance("removes the session_diff storage file with the session", () =>
-    Effect.gen(function* () {
-      const storage = yield* Storage.Service
-      const session = yield* SessionNs.Service
-      const created = yield* session.create({})
-      yield* storage.write(["session_diff", created.id], [file("a.ts", "+a\n")])
-      expect(yield* storage.read<Snapshot.FileDiff[]>(["session_diff", created.id])).toHaveLength(1)
-      yield* session.remove(created.id)
-      const after = yield* storage.read<Snapshot.FileDiff[]>(["session_diff", created.id]).pipe(Effect.flip)
-      expect(after._tag).toBe("NotFoundError")
-    }),
-  )
+  withDb.instance("removes the session_diff storage file with the session", function* () {
+    const storage = yield* Storage.Service
+    const session = yield* SessionNs.Service
+    const created = yield* session.create({})
+    yield* storage.write(["session_diff", created.id], [file("a.ts", "+a\n")])
+    expect(yield* storage.read<Snapshot.FileDiff[]>(["session_diff", created.id])).toHaveLength(1)
+    yield* session.remove(created.id)
+    const after = yield* storage.read<Snapshot.FileDiff[]>(["session_diff", created.id]).pipe(Effect.flip)
+    expect(after._tag).toBe("NotFoundError")
+  })
 })

@@ -142,21 +142,19 @@ describe("Format", () => {
     ),
   )
 
-  it.live("status() initializes formatter state per directory", () =>
-    Effect.gen(function* () {
-      const a = yield* provideTmpdirInstance(() => Format.use.status(), {
-        config: { formatter: false },
-      })
-      const b = yield* provideTmpdirInstance(() => Format.use.status(), {
-        config: {
-          formatter: true,
-        },
-      })
+  it.live("status() initializes formatter state per directory", function* () {
+    const a = yield* provideTmpdirInstance(() => Format.use.status(), {
+      config: { formatter: false },
+    })
+    const b = yield* provideTmpdirInstance(() => Format.use.status(), {
+      config: {
+        formatter: true,
+      },
+    })
 
-      expect(a).toEqual([])
-      expect(b.find((item) => item.name === "gofmt")).toBeDefined()
-    }),
-  )
+    expect(a).toEqual([])
+    expect(b.find((item) => item.name === "gofmt")).toBeDefined()
+  })
 
   it.live("runs enabled checks for matching formatters in parallel", () =>
     provideTmpdirInstance(

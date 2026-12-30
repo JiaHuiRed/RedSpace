@@ -26,60 +26,56 @@ const it = testEffect(
 )
 
 describe("pty.orphans", () => {
-  it.instance("recovers stale running records as orphaned entries", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      yield* BackgroundStore.write(
-        store,
-        test.directory,
-        [
-          {
-            id: "pty_stale",
-            type: "pty",
-            title: "上次没关的终端",
-            status: "running",
-            started_at: 100,
-            metadata: { command: "/bin/bash", args: ["-l"], cwd: test.directory, pid: 4242 },
-          },
-          // 完成态与身份不对的记录不归位成孤儿
-          { id: "pty_done", type: "pty", status: "completed", started_at: 50, completed_at: 60 },
-          { id: "job_x", type: "task", status: "running", started_at: 70 },
-        ],
-        "pty",
-      )
+  it.instance("recovers stale running records as orphaned entries", function* () {
+    const test = yield* TestInstance
+    yield* BackgroundStore.write(
+      store,
+      test.directory,
+      [
+        {
+          id: "pty_stale",
+          type: "pty",
+          title: "上次没关的终端",
+          status: "running",
+          started_at: 100,
+          metadata: { command: "/bin/bash", args: ["-l"], cwd: test.directory, pid: 4242 },
+        },
+        // 完成态与身份不对的记录不归位成孤儿
+        { id: "pty_done", type: "pty", status: "completed", started_at: 50, completed_at: 60 },
+        { id: "job_x", type: "task", status: "running", started_at: 70 },
+      ],
+      "pty",
+    )
 
-      const pty = yield* Pty.Service
-      const list = yield* pty.list()
+    const pty = yield* Pty.Service
+    const list = yield* pty.list()
 
-      expect(list).toHaveLength(1)
-      const orphan = list[0]!
-      expect(orphan.id).toBe(PtyID.ascending("pty_stale"))
-      expect(orphan.status).toBe("orphaned")
-      expect(orphan.title).toBe("上次没关的终端")
-      expect(orphan.command).toBe("/bin/bash")
-      expect(orphan.pid).toBe(4242)
-      expect(orphan.cwd).toBe(test.directory)
-      expect(yield* pty.get(orphan.id)).toEqual(orphan)
-    }),
-  )
+    expect(list).toHaveLength(1)
+    const orphan = list[0]!
+    expect(orphan.id).toBe(PtyID.ascending("pty_stale"))
+    expect(orphan.status).toBe("orphaned")
+    expect(orphan.title).toBe("上次没关的终端")
+    expect(orphan.command).toBe("/bin/bash")
+    expect(orphan.pid).toBe(4242)
+    expect(orphan.cwd).toBe(test.directory)
+    expect(yield* pty.get(orphan.id)).toEqual(orphan)
+  })
 
-  it.instance("drops records with malformed metadata instead of guessing", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      yield* BackgroundStore.write(
-        store,
-        test.directory,
-        [
-          { id: "pty_bad", type: "pty", status: "running", started_at: 10, metadata: { command: "/bin/sh" } },
-          { id: "pty_worse", type: "pty", status: "running", started_at: 11, metadata: { pid: "4242" } },
-        ],
-        "pty",
-      )
+  it.instance("drops records with malformed metadata instead of guessing", function* () {
+    const test = yield* TestInstance
+    yield* BackgroundStore.write(
+      store,
+      test.directory,
+      [
+        { id: "pty_bad", type: "pty", status: "running", started_at: 10, metadata: { command: "/bin/sh" } },
+        { id: "pty_worse", type: "pty", status: "running", started_at: 11, metadata: { pid: "4242" } },
+      ],
+      "pty",
+    )
 
-      const pty = yield* Pty.Service
-      expect(yield* pty.list()).toEqual([])
-    }),
-  )
+    const pty = yield* Pty.Service
+    expect(yield* pty.list()).toEqual([])
+  })
 
   // 真实 spawn 在 Windows 上跳过，与 pty-session.test.ts 同门槛。
   const liveIt = process.platform === "win32" ? it.instance.skip : it.instance

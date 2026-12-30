@@ -87,26 +87,24 @@ const it = testEffect(
 )
 
 describe("session.system", () => {
-  it.effect("skills output is sorted by name and stable across calls", () =>
-    Effect.gen(function* () {
-      const prompt = yield* SystemPrompt.Service
-      const first = yield* prompt.skills(build)
-      const second = yield* prompt.skills(build)
-      const output = first.skills ?? (yield* Effect.fail(new NamedError.Unknown({ message: "missing skills output" })))
+  it.effect("skills output is sorted by name and stable across calls", function* () {
+    const prompt = yield* SystemPrompt.Service
+    const first = yield* prompt.skills(build)
+    const second = yield* prompt.skills(build)
+    const output = first.skills ?? (yield* Effect.fail(new NamedError.Unknown({ message: "missing skills output" })))
 
-      expect(first).toEqual(second)
-      expect(first.skillNames).toContain("alpha-skill")
+    expect(first).toEqual(second)
+    expect(first.skillNames).toContain("alpha-skill")
 
-      const alpha = output.indexOf("<name>alpha-skill</name>")
-      const middle = output.indexOf("<name>middle-skill</name>")
-      const zeta = output.indexOf("<name>zeta-skill</name>")
+    const alpha = output.indexOf("<name>alpha-skill</name>")
+    const middle = output.indexOf("<name>middle-skill</name>")
+    const zeta = output.indexOf("<name>zeta-skill</name>")
 
-      expect(alpha).toBeGreaterThan(-1)
-      expect(middle).toBeGreaterThan(alpha)
-      expect(zeta).toBeGreaterThan(middle)
-      expect(output).not.toContain("manual-skill")
-    }),
-  )
+    expect(alpha).toBeGreaterThan(-1)
+    expect(middle).toBeGreaterThan(alpha)
+    expect(zeta).toBeGreaterThan(middle)
+    expect(output).not.toContain("manual-skill")
+  })
 
   test("address preferences exclude defaults and survive an unavailable OS account", () => {
     const broken = () => {
@@ -118,16 +116,11 @@ describe("session.system", () => {
   })
 
   const address = "🌊".repeat(128)
-  it.instance(
-    "environment includes one preferred address capped at 128 Unicode code points",
-    () =>
-      Effect.gen(function* () {
-        const prompt = yield* SystemPrompt.Service
-        const lines = (yield* prompt.environment(model)).join("\n").split("\n")
-        expect(lines.filter((line) => line.startsWith("Preferred form of address:"))).toEqual([
-          `Preferred form of address: ${address}`,
-        ])
-      }),
-    { config: { username: `  ${address}末  ` } },
-  )
+  it.instance("environment includes one preferred address capped at 128 Unicode code points", function* () {
+    const prompt = yield* SystemPrompt.Service
+    const lines = (yield* prompt.environment(model)).join("\n").split("\n")
+    expect(lines.filter((line) => line.startsWith("Preferred form of address:"))).toEqual([
+      `Preferred form of address: ${address}`,
+    ])
+  }, { config: { username: `  ${address}末  ` } })
 })

@@ -225,35 +225,33 @@ describe("RequestExecutor", () => {
     ),
   )
 
-  it.effect("marks 504 and 529 status responses retryable", () =>
-    Effect.gen(function* () {
-      const failWith = (status: number) =>
-        Effect.gen(function* () {
-          const executor = yield* RequestExecutor.Service
-          const error = yield* executor.execute(request).pipe(Effect.flip)
+  it.effect("marks 504 and 529 status responses retryable", function* () {
+    const failWith = (status: number) =>
+      Effect.gen(function* () {
+        const executor = yield* RequestExecutor.Service
+        const error = yield* executor.execute(request).pipe(Effect.flip)
 
-          expectLLMError(error)
-          expect(error.reason).toMatchObject({ _tag: "ProviderInternal", status })
-          expect(error.retryable).toBe(true)
-        }).pipe(
-          Effect.provide(
-            responsesLayer(
-              Array.from(
-                { length: 3 },
-                () =>
-                  new Response("retry", {
-                    status,
-                    headers: { "retry-after-ms": "0" },
-                  }),
-              ),
+        expectLLMError(error)
+        expect(error.reason).toMatchObject({ _tag: "ProviderInternal", status })
+        expect(error.retryable).toBe(true)
+      }).pipe(
+        Effect.provide(
+          responsesLayer(
+            Array.from(
+              { length: 3 },
+              () =>
+                new Response("retry", {
+                  status,
+                  headers: { "retry-after-ms": "0" },
+                }),
             ),
           ),
-        )
+        ),
+      )
 
-      yield* failWith(504)
-      yield* failWith(529)
-    }),
-  )
+    yield* failWith(504)
+    yield* failWith(529)
+  })
 
   it.effect("does not retry non-retryable status responses and truncates large bodies", () =>
     Effect.gen(function* () {
@@ -321,25 +319,23 @@ describe("RequestExecutor", () => {
     ["Thu, 17 Dec 2026 08:00:03 GMT", 3000],
     ["120", 10_000],
   ] as const) {
-    it.effect(`honors Retry-After ${value} within the transport budget`, () =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(Date.UTC(2026, 11, 17, 8))
-        const attempts = yield* Ref.make(0)
-        const layer = countedResponsesLayer(attempts, [
-          new Response("busy", { status: 503, headers: { "retry-after": value } }),
-          new Response("ok", { status: 200 }),
-        ])
-        const fiber = yield* RequestExecutor.Service.use((executor) => executor.execute(request)).pipe(
-          Effect.provide(layer),
-          Effect.forkChild,
-        )
-        yield* TestClock.adjust(wait - 1)
-        expect(yield* Ref.get(attempts)).toBe(1)
-        yield* TestClock.adjust(1)
-        expect((yield* Fiber.join(fiber)).status).toBe(200)
-        expect(yield* Ref.get(attempts)).toBe(2)
-      }),
-    )
+    it.effect(`honors Retry-After ${value} within the transport budget`, function* () {
+      yield* TestClock.setTime(Date.UTC(2026, 11, 17, 8))
+      const attempts = yield* Ref.make(0)
+      const layer = countedResponsesLayer(attempts, [
+        new Response("busy", { status: 503, headers: { "retry-after": value } }),
+        new Response("ok", { status: 200 }),
+      ])
+      const fiber = yield* RequestExecutor.Service.use((executor) => executor.execute(request)).pipe(
+        Effect.provide(layer),
+        Effect.forkChild,
+      )
+      yield* TestClock.adjust(wait - 1)
+      expect(yield* Ref.get(attempts)).toBe(1)
+      yield* TestClock.adjust(1)
+      expect((yield* Fiber.join(fiber)).status).toBe(200)
+      expect(yield* Ref.get(attempts)).toBe(2)
+    })
   }
 
   it.effect("an expired date has zero delay for transport retries", () =>
@@ -395,34 +391,32 @@ describe("RequestExecutor", () => {
     }).pipe(Effect.provideService(Random.Random, randomMidpoint)),
   )
 
-  it.effect("does not retry after a successful response reaches stream parsing", () =>
-    Effect.gen(function* () {
-      const attempts = yield* Ref.make(0)
-      const model = OpenAIChat.route
-        .with({ endpoint: { baseURL: "https://api.openai.test/v1" } })
-        .model({ id: "gpt-4o-mini" })
-      const error = yield* LLMClient.generate(LLM.request({ model, prompt: "Say hello." })).pipe(
-        Effect.provide(
-          dynamicResponse((input) =>
-            Ref.update(attempts, (value) => value + 1).pipe(
-              Effect.as(
-                input.respond(
-                  sseRaw(
-                    `data: ${JSON.stringify(deltaChunk({ role: "assistant", content: "Hello" }))}`,
-                    "data: not-json",
-                  ),
-                  { headers: { "content-type": "text/event-stream" } },
+  it.effect("does not retry after a successful response reaches stream parsing", function* () {
+    const attempts = yield* Ref.make(0)
+    const model = OpenAIChat.route
+      .with({ endpoint: { baseURL: "https://api.openai.test/v1" } })
+      .model({ id: "gpt-4o-mini" })
+    const error = yield* LLMClient.generate(LLM.request({ model, prompt: "Say hello." })).pipe(
+      Effect.provide(
+        dynamicResponse((input) =>
+          Ref.update(attempts, (value) => value + 1).pipe(
+            Effect.as(
+              input.respond(
+                sseRaw(
+                  `data: ${JSON.stringify(deltaChunk({ role: "assistant", content: "Hello" }))}`,
+                  "data: not-json",
                 ),
+                { headers: { "content-type": "text/event-stream" } },
               ),
             ),
           ),
         ),
-        Effect.flip,
-      )
+      ),
+      Effect.flip,
+    )
 
-      expectLLMError(error)
-      expect(error.reason).toMatchObject({ _tag: "InvalidProviderOutput" })
-      expect(yield* Ref.get(attempts)).toBe(1)
-    }),
-  )
+    expectLLMError(error)
+    expect(error.reason).toMatchObject({ _tag: "InvalidProviderOutput" })
+    expect(yield* Ref.get(attempts)).toBe(1)
+  })
 })

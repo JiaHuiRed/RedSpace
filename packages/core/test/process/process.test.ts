@@ -40,355 +40,279 @@ const signaled = testEffect(
 )
 
 describe("AppProcess", () => {
-  signaled.effect("keeps bounded partial output without inventing an exit code on signal", () =>
-    Effect.gen(function* () {
-      const svc = yield* AppProcess.Service
-      const err = yield* Effect.flip(svc.run(cmd(), { maxOutputBytes: 4, maxErrorBytes: 3, timeout: "5 seconds" }))
-      expect(err.signal).toBe("SIGTERM")
-      expect(err.message).toContain("SIGTERM")
-      expect(err.exitCode).toBeUndefined()
-      expect(AppProcess.isTimeout(err)).toBe(false)
-      expect(err.stdout).toEqual(Buffer.from("hell"))
-      expect(err.stderr).toBe("war")
-      expect(err.stdoutTruncated).toBe(true)
-      expect(err.stderrTruncated).toBe(true)
-    }),
-  )
+  signaled.effect("keeps bounded partial output without inventing an exit code on signal", function* () {
+    const svc = yield* AppProcess.Service
+    const err = yield* Effect.flip(svc.run(cmd(), { maxOutputBytes: 4, maxErrorBytes: 3, timeout: "5 seconds" }))
+    expect(err.signal).toBe("SIGTERM")
+    expect(err.message).toContain("SIGTERM")
+    expect(err.exitCode).toBeUndefined()
+    expect(AppProcess.isTimeout(err)).toBe(false)
+    expect(err.stdout).toEqual(Buffer.from("hell"))
+    expect(err.stderr).toBe("war")
+    expect(err.stdoutTruncated).toBe(true)
+    expect(err.stderrTruncated).toBe(true)
+  })
 
-  signaled.effect("fails after the last delivered line, even without an exit-code allowlist", () =>
-    Effect.gen(function* () {
-      const svc = yield* AppProcess.Service
-      for (const includeStderr of [false, true]) {
-        const lines: string[] = []
-        const err = yield* svc.runStream(cmd(), { includeStderr, maxErrorBytes: 3 }).pipe(
-          Stream.runForEach((line) => Effect.sync(() => lines.push(line))),
-          Effect.flip,
-        )
-        expect(lines).toEqual(includeStderr ? ["hello", "warning"] : ["hello"])
-        expect(err.signal).toBe("SIGTERM")
-        expect(err.exitCode).toBeUndefined()
-        expect(err.stderr).toBe(includeStderr ? undefined : "war")
-        expect(err.stderrTruncated).toBe(includeStderr ? undefined : true)
-      }
-    }),
-  )
+  signaled.effect("fails after the last delivered line, even without an exit-code allowlist", function* () {
+    const svc = yield* AppProcess.Service
+    for (const includeStderr of [false, true]) {
+      const lines: string[] = []
+      const err = yield* svc.runStream(cmd(), { includeStderr, maxErrorBytes: 3 }).pipe(
+        Stream.runForEach((line) => Effect.sync(() => lines.push(line))),
+        Effect.flip,
+      )
+      expect(lines).toEqual(includeStderr ? ["hello", "warning"] : ["hello"])
+      expect(err.signal).toBe("SIGTERM")
+      expect(err.exitCode).toBeUndefined()
+      expect(err.stderr).toBe(includeStderr ? undefined : "war")
+      expect(err.stderrTruncated).toBe(includeStderr ? undefined : true)
+    }
+  })
 
   describe("run", () => {
-    it.effect(
-      "captures stdout and exit code zero",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const result = yield* svc.run(cmd("-e", "process.stdout.write('hi\\n')"))
-        expect(result.exitCode).toBe(0)
-        expect(result.stdout.toString("utf8")).toBe("hi\n")
-        expect(result.stdoutTruncated).toBe(false)
-        expect(result.stderrTruncated).toBe(false)
-      }),
-    )
+    it.effect("captures stdout and exit code zero", function* () {
+      const svc = yield* AppProcess.Service
+      const result = yield* svc.run(cmd("-e", "process.stdout.write('hi\\n')"))
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout.toString("utf8")).toBe("hi\n")
+      expect(result.stdoutTruncated).toBe(false)
+      expect(result.stderrTruncated).toBe(false)
+    })
 
-    it.effect(
-      "non-zero exit returns RunResult; caller can require success",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const result = yield* svc.run(cmd("-e", "process.exit(1)"))
-        expect(result.exitCode).toBe(1)
-      }),
-    )
+    it.effect("non-zero exit returns RunResult; caller can require success", function* () {
+      const svc = yield* AppProcess.Service
+      const result = yield* svc.run(cmd("-e", "process.exit(1)"))
+      expect(result.exitCode).toBe(1)
+    })
 
-    it.effect(
-      "requireSuccess fails on non-zero exit",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const exit = yield* Effect.exit(
-          svc.run(cmd("-e", "process.exit(1)")).pipe(Effect.flatMap(AppProcess.requireSuccess)),
-        )
-        expect(Exit.isFailure(exit)).toBe(true)
-        if (Exit.isFailure(exit)) {
-          const reason = exit.cause.reasons[0]
-          if (reason && reason._tag === "Fail") {
-            expect(reason.error).toBeInstanceOf(AppProcess.AppProcessError)
-            expect((reason.error as AppProcess.AppProcessError).exitCode).toBe(1)
-          } else {
-            throw new Error("expected fail reason")
-          }
+    it.effect("requireSuccess fails on non-zero exit", function* () {
+      const svc = yield* AppProcess.Service
+      const exit = yield* Effect.exit(
+        svc.run(cmd("-e", "process.exit(1)")).pipe(Effect.flatMap(AppProcess.requireSuccess)),
+      )
+      expect(Exit.isFailure(exit)).toBe(true)
+      if (Exit.isFailure(exit)) {
+        const reason = exit.cause.reasons[0]
+        if (reason && reason._tag === "Fail") {
+          expect(reason.error).toBeInstanceOf(AppProcess.AppProcessError)
+          expect((reason.error as AppProcess.AppProcessError).exitCode).toBe(1)
+        } else {
+          throw new Error("expected fail reason")
         }
-      }),
-    )
+      }
+    })
 
-    it.effect(
-      "requireSuccess succeeds on exit 0",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const result = yield* svc.run(cmd("-e", "process.exit(0)")).pipe(Effect.flatMap(AppProcess.requireSuccess))
-        expect(result.exitCode).toBe(0)
-      }),
-    )
+    it.effect("requireSuccess succeeds on exit 0", function* () {
+      const svc = yield* AppProcess.Service
+      const result = yield* svc.run(cmd("-e", "process.exit(0)")).pipe(Effect.flatMap(AppProcess.requireSuccess))
+      expect(result.exitCode).toBe(0)
+    })
 
-    it.effect(
-      "requireExitIn allowlists multiple exit codes",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const requireZeroOrOne = AppProcess.requireExitIn([0, 1])
-        const okZero = yield* svc.run(cmd("-e", "process.exit(0)")).pipe(Effect.flatMap(requireZeroOrOne))
-        expect(okZero.exitCode).toBe(0)
-        const okOne = yield* svc.run(cmd("-e", "process.exit(1)")).pipe(Effect.flatMap(requireZeroOrOne))
-        expect(okOne.exitCode).toBe(1)
-        const exit = yield* Effect.exit(svc.run(cmd("-e", "process.exit(2)")).pipe(Effect.flatMap(requireZeroOrOne)))
-        expect(Exit.isFailure(exit)).toBe(true)
-        if (Exit.isFailure(exit)) {
-          const reason = exit.cause.reasons[0]
-          if (reason && reason._tag === "Fail") {
-            expect(reason.error).toBeInstanceOf(AppProcess.AppProcessError)
-            expect((reason.error as AppProcess.AppProcessError).exitCode).toBe(2)
-          }
+    it.effect("requireExitIn allowlists multiple exit codes", function* () {
+      const svc = yield* AppProcess.Service
+      const requireZeroOrOne = AppProcess.requireExitIn([0, 1])
+      const okZero = yield* svc.run(cmd("-e", "process.exit(0)")).pipe(Effect.flatMap(requireZeroOrOne))
+      expect(okZero.exitCode).toBe(0)
+      const okOne = yield* svc.run(cmd("-e", "process.exit(1)")).pipe(Effect.flatMap(requireZeroOrOne))
+      expect(okOne.exitCode).toBe(1)
+      const exit = yield* Effect.exit(svc.run(cmd("-e", "process.exit(2)")).pipe(Effect.flatMap(requireZeroOrOne)))
+      expect(Exit.isFailure(exit)).toBe(true)
+      if (Exit.isFailure(exit)) {
+        const reason = exit.cause.reasons[0]
+        if (reason && reason._tag === "Fail") {
+          expect(reason.error).toBeInstanceOf(AppProcess.AppProcessError)
+          expect((reason.error as AppProcess.AppProcessError).exitCode).toBe(2)
         }
-      }),
-    )
+      }
+    })
 
-    it.effect(
-      "truncates stdout when maxOutputBytes is set",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const result = yield* svc.run(cmd("-e", "process.stdout.write('0123456789')"), { maxOutputBytes: 5 })
-        expect(result.exitCode).toBe(0)
-        expect(result.stdoutTruncated).toBe(true)
-        expect(result.stderrTruncated).toBe(false)
-        expect(result.stdout.length).toBe(5)
-        expect(result.stdout.toString("utf8")).toBe("01234")
-      }),
-    )
+    it.effect("truncates stdout when maxOutputBytes is set", function* () {
+      const svc = yield* AppProcess.Service
+      const result = yield* svc.run(cmd("-e", "process.stdout.write('0123456789')"), { maxOutputBytes: 5 })
+      expect(result.exitCode).toBe(0)
+      expect(result.stdoutTruncated).toBe(true)
+      expect(result.stderrTruncated).toBe(false)
+      expect(result.stdout.length).toBe(5)
+      expect(result.stdout.toString("utf8")).toBe("01234")
+    })
 
-    it.effect(
-      "truncates stderr when maxErrorBytes is set",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const result = yield* svc.run(cmd("-e", "process.stderr.write('0123456789')"), { maxErrorBytes: 5 })
-        expect(result.exitCode).toBe(0)
-        expect(result.stdoutTruncated).toBe(false)
-        expect(result.stderrTruncated).toBe(true)
-        expect(result.stderr.length).toBe(5)
-        expect(result.stderr.toString("utf8")).toBe("01234")
-      }),
-    )
+    it.effect("truncates stderr when maxErrorBytes is set", function* () {
+      const svc = yield* AppProcess.Service
+      const result = yield* svc.run(cmd("-e", "process.stderr.write('0123456789')"), { maxErrorBytes: 5 })
+      expect(result.exitCode).toBe(0)
+      expect(result.stdoutTruncated).toBe(false)
+      expect(result.stderrTruncated).toBe(true)
+      expect(result.stderr.length).toBe(5)
+      expect(result.stderr.toString("utf8")).toBe("01234")
+    })
 
-    it.effect(
-      "command description preserves argument boundaries and redacts secrets",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const result = yield* svc.run(ChildProcess.make(NODE, ["-e", "void 0", Redacted.make("private-value")]))
-        const quoted = process.platform === "win32" ? '"void 0"' : "'void 0'"
-        expect(result.command).toEndWith(` -e ${quoted} <redacted>`)
-        expect(result.command).not.toContain("private-value")
-      }),
-    )
+    it.effect("command description preserves argument boundaries and redacts secrets", function* () {
+      const svc = yield* AppProcess.Service
+      const result = yield* svc.run(ChildProcess.make(NODE, ["-e", "void 0", Redacted.make("private-value")]))
+      const quoted = process.platform === "win32" ? '"void 0"' : "'void 0'"
+      expect(result.command).toEndWith(` -e ${quoted} <redacted>`)
+      expect(result.command).not.toContain("private-value")
+    })
   })
 
   describe("inherited platform methods", () => {
-    it.effect(
-      "string returns stdout as string",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const out = yield* svc.string(cmd("-e", "process.stdout.write('hi\\n')"))
-        expect(out).toBe("hi\n")
-      }),
-    )
+    it.effect("string returns stdout as string", function* () {
+      const svc = yield* AppProcess.Service
+      const out = yield* svc.string(cmd("-e", "process.stdout.write('hi\\n')"))
+      expect(out).toBe("hi\n")
+    })
 
-    it.effect(
-      "lines returns the platform's array of lines",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const out = yield* svc.lines(cmd("-e", "process.stdout.write('a\\nb\\n')"))
-        expect(Array.from(out)).toEqual(["a", "b"])
-      }),
-    )
+    it.effect("lines returns the platform's array of lines", function* () {
+      const svc = yield* AppProcess.Service
+      const out = yield* svc.lines(cmd("-e", "process.stdout.write('a\\nb\\n')"))
+      expect(Array.from(out)).toEqual(["a", "b"])
+    })
   })
 
   describe("run with stdin option", () => {
     const echoStdin = "process.stdin.on('data', c => process.stdout.write(c))"
 
-    it.effect(
-      "feeds a string to stdin and returns it on stdout",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const result = yield* svc.run(cmd("-e", echoStdin), { stdin: "hello" })
-        expect(result.exitCode).toBe(0)
-        expect(result.stdout.toString("utf8")).toBe("hello")
-      }),
-    )
+    it.effect("feeds a string to stdin and returns it on stdout", function* () {
+      const svc = yield* AppProcess.Service
+      const result = yield* svc.run(cmd("-e", echoStdin), { stdin: "hello" })
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout.toString("utf8")).toBe("hello")
+    })
 
-    it.effect(
-      "feeds a Uint8Array to stdin",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const bytes = new TextEncoder().encode("bytes")
-        const result = yield* svc.run(cmd("-e", echoStdin), { stdin: bytes })
-        expect(result.exitCode).toBe(0)
-        expect(result.stdout.toString("utf8")).toBe("bytes")
-      }),
-    )
+    it.effect("feeds a Uint8Array to stdin", function* () {
+      const svc = yield* AppProcess.Service
+      const bytes = new TextEncoder().encode("bytes")
+      const result = yield* svc.run(cmd("-e", echoStdin), { stdin: bytes })
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout.toString("utf8")).toBe("bytes")
+    })
 
-    it.effect(
-      "feeds a Stream of Uint8Array chunks to stdin",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const enc = new TextEncoder()
-        const stream = Stream.fromIterable([enc.encode("one"), enc.encode("-two"), enc.encode("-three")])
-        const result = yield* svc.run(cmd("-e", echoStdin), { stdin: stream })
-        expect(result.exitCode).toBe(0)
-        expect(result.stdout.toString("utf8")).toBe("one-two-three")
-      }),
-    )
+    it.effect("feeds a Stream of Uint8Array chunks to stdin", function* () {
+      const svc = yield* AppProcess.Service
+      const enc = new TextEncoder()
+      const stream = Stream.fromIterable([enc.encode("one"), enc.encode("-two"), enc.encode("-three")])
+      const result = yield* svc.run(cmd("-e", echoStdin), { stdin: stream })
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout.toString("utf8")).toBe("one-two-three")
+    })
 
-    it.effect(
-      "completes correctly with empty input",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const result = yield* svc.run(cmd("-e", echoStdin), { stdin: "" })
-        expect(result.exitCode).toBe(0)
-        expect(result.stdout.toString("utf8")).toBe("")
-      }),
-    )
+    it.effect("completes correctly with empty input", function* () {
+      const svc = yield* AppProcess.Service
+      const result = yield* svc.run(cmd("-e", echoStdin), { stdin: "" })
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout.toString("utf8")).toBe("")
+    })
 
-    it.effect(
-      "carries existing Command options like env",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const script =
-          "process.stdout.write(process.env.FEED + ':'); process.stdin.on('data', c => process.stdout.write(c))"
-        const command = ChildProcess.make(NODE, ["-e", script], { env: { FEED: "envset" }, extendEnv: true })
-        const result = yield* svc.run(command, { stdin: "payload" })
-        expect(result.exitCode).toBe(0)
-        expect(result.stdout.toString("utf8")).toBe("envset:payload")
-      }),
-    )
+    it.effect("carries existing Command options like env", function* () {
+      const svc = yield* AppProcess.Service
+      const script =
+        "process.stdout.write(process.env.FEED + ':'); process.stdin.on('data', c => process.stdout.write(c))"
+      const command = ChildProcess.make(NODE, ["-e", script], { env: { FEED: "envset" }, extendEnv: true })
+      const result = yield* svc.run(command, { stdin: "payload" })
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout.toString("utf8")).toBe("envset:payload")
+    })
 
-    it.effect(
-      "carries existing Command options like cwd",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const dir = realpathSync(tmpdir())
-        const script =
-          "process.stdout.write(process.cwd() + '|'); process.stdin.on('data', c => process.stdout.write(c))"
-        const command = ChildProcess.make(NODE, ["-e", script], { cwd: dir })
-        const result = yield* svc.run(command, { stdin: "ok" })
-        expect(result.exitCode).toBe(0)
-        const [cwd, stdin] = result.stdout.toString("utf8").split("|")
-        expect(realpathSync(cwd)).toBe(dir)
-        expect(stdin).toBe("ok")
-      }),
-    )
+    it.effect("carries existing Command options like cwd", function* () {
+      const svc = yield* AppProcess.Service
+      const dir = realpathSync(tmpdir())
+      const script =
+        "process.stdout.write(process.cwd() + '|'); process.stdin.on('data', c => process.stdout.write(c))"
+      const command = ChildProcess.make(NODE, ["-e", script], { cwd: dir })
+      const result = yield* svc.run(command, { stdin: "ok" })
+      expect(result.exitCode).toBe(0)
+      const [cwd, stdin] = result.stdout.toString("utf8").split("|")
+      expect(realpathSync(cwd)).toBe(dir)
+      expect(stdin).toBe("ok")
+    })
   })
 
   describe("runStream", () => {
-    it.live(
-      "emits lines incrementally and ends cleanly on exit 0",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const result = yield* svc
-          .runStream(cmd("-e", "console.log('one'); console.log('two'); console.log('three')"))
-          .pipe(Stream.runCollect)
-        expect(Array.from(result)).toEqual(["one", "two", "three"])
-      }),
-    )
+    it.live("emits lines incrementally and ends cleanly on exit 0", function* () {
+      const svc = yield* AppProcess.Service
+      const result = yield* svc
+        .runStream(cmd("-e", "console.log('one'); console.log('two'); console.log('three')"))
+        .pipe(Stream.runCollect)
+      expect(Array.from(result)).toEqual(["one", "two", "three"])
+    })
 
-    it.live(
-      "okExitCodes determines whether a non-zero exit fails the stream",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const allowed = yield* svc
-          .runStream(cmd("-e", "console.log('only'); process.exit(1)"), { okExitCodes: [0, 1] })
-          .pipe(Stream.runCollect)
-        expect(Array.from(allowed)).toEqual(["only"])
-        const exit = yield* Effect.exit(
-          svc
-            .runStream(cmd("-e", "console.log('a'); process.exit(2)"), { okExitCodes: [0, 1] })
-            .pipe(Stream.runCollect),
-        )
-        expect(Exit.isFailure(exit)).toBe(true)
-        if (Exit.isFailure(exit)) {
-          const reason = exit.cause.reasons[0]
-          if (reason && reason._tag === "Fail") {
-            expect(reason.error).toBeInstanceOf(AppProcess.AppProcessError)
-          }
+    it.live("okExitCodes determines whether a non-zero exit fails the stream", function* () {
+      const svc = yield* AppProcess.Service
+      const allowed = yield* svc
+        .runStream(cmd("-e", "console.log('only'); process.exit(1)"), { okExitCodes: [0, 1] })
+        .pipe(Stream.runCollect)
+      expect(Array.from(allowed)).toEqual(["only"])
+      const exit = yield* Effect.exit(
+        svc
+          .runStream(cmd("-e", "console.log('a'); process.exit(2)"), { okExitCodes: [0, 1] })
+          .pipe(Stream.runCollect),
+      )
+      expect(Exit.isFailure(exit)).toBe(true)
+      if (Exit.isFailure(exit)) {
+        const reason = exit.cause.reasons[0]
+        if (reason && reason._tag === "Fail") {
+          expect(reason.error).toBeInstanceOf(AppProcess.AppProcessError)
         }
-      }),
-    )
+      }
+    })
 
-    it.live(
-      "without okExitCodes, never fails on exit code",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const result = yield* svc.runStream(cmd("-e", "console.log('only'); process.exit(7)")).pipe(Stream.runCollect)
-        expect(Array.from(result)).toEqual(["only"])
-      }),
-    )
+    it.live("without okExitCodes, never fails on exit code", function* () {
+      const svc = yield* AppProcess.Service
+      const result = yield* svc.runStream(cmd("-e", "console.log('only'); process.exit(7)")).pipe(Stream.runCollect)
+      expect(Array.from(result)).toEqual(["only"])
+    })
 
-    it.live(
-      "AbortSignal interrupts the stream",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const controller = new AbortController()
-        controller.abort()
-        const exit = yield* Effect.exit(
-          svc
-            .runStream(cmd("-e", "setInterval(() => {}, 60_000)"), { signal: controller.signal })
-            .pipe(Stream.runCollect),
-        )
-        expect(Exit.isFailure(exit)).toBe(true)
-      }),
-    )
+    it.live("AbortSignal interrupts the stream", function* () {
+      const svc = yield* AppProcess.Service
+      const controller = new AbortController()
+      controller.abort()
+      const exit = yield* Effect.exit(
+        svc
+          .runStream(cmd("-e", "setInterval(() => {}, 60_000)"), { signal: controller.signal })
+          .pipe(Stream.runCollect),
+      )
+      expect(Exit.isFailure(exit)).toBe(true)
+    })
   })
 
   describe("timeout", () => {
-    it.live(
-      "hanging command fails as a timeout, and exitCode stays absent",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const err = yield* svc
-          .run(cmd("-e", "setInterval(() => {}, 60_000)"), { timeout: "300 millis" })
-          .pipe(Effect.catch((e) => Effect.succeed(e)))
-        // 超时与退出码是正交事实:超时时我们不知道退出码,它必须缺席而不是被合成成 1。
-        expect(AppProcess.isTimeout(err)).toBe(true)
-        expect(AppProcess.isTimeout(err) && err.exitCode).toBeUndefined()
-      }),
-    )
+    it.live("hanging command fails as a timeout, and exitCode stays absent", function* () {
+      const svc = yield* AppProcess.Service
+      const err = yield* svc
+        .run(cmd("-e", "setInterval(() => {}, 60_000)"), { timeout: "300 millis" })
+        .pipe(Effect.catch((e) => Effect.succeed(e)))
+      // 超时与退出码是正交事实:超时时我们不知道退出码,它必须缺席而不是被合成成 1。
+      expect(AppProcess.isTimeout(err)).toBe(true)
+      expect(AppProcess.isTimeout(err) && err.exitCode).toBeUndefined()
+    })
 
-    it.live(
-      "timeout kills the child instead of leaving it running",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const marker = join(realpathSync(tmpdir()), `redcode-timeout-${process.pid}-${Date.now()}.marker`)
-        const script = `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'alive'), 2000)`
-        const err = yield* svc
-          .run(cmd("-e", script), { timeout: "300 millis" })
-          .pipe(Effect.catch((e) => Effect.succeed(e)))
-        expect(AppProcess.isTimeout(err)).toBe(true)
-        // 拆卸必须真的到达静默,不是发完 kill 就返回:活着的子进程会在 2 秒后写下标记。
-        yield* Effect.sleep("2500 millis")
-        expect(existsSync(marker)).toBe(false)
-      }),
-    )
+    it.live("timeout kills the child instead of leaving it running", function* () {
+      const svc = yield* AppProcess.Service
+      const marker = join(realpathSync(tmpdir()), `redcode-timeout-${process.pid}-${Date.now()}.marker`)
+      const script = `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'alive'), 2000)`
+      const err = yield* svc
+        .run(cmd("-e", script), { timeout: "300 millis" })
+        .pipe(Effect.catch((e) => Effect.succeed(e)))
+      expect(AppProcess.isTimeout(err)).toBe(true)
+      // 拆卸必须真的到达静默,不是发完 kill 就返回:活着的子进程会在 2 秒后写下标记。
+      yield* Effect.sleep("2500 millis")
+      expect(existsSync(marker)).toBe(false)
+    })
 
-    it.live(
-      "a command that finishes in time is untouched by the timeout",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const result = yield* svc.run(cmd("-e", "process.stdout.write('done')"), { timeout: "30 seconds" })
-        expect(result.exitCode).toBe(0)
-        expect(result.stdout.toString("utf8")).toBe("done")
-      }),
-    )
+    it.live("a command that finishes in time is untouched by the timeout", function* () {
+      const svc = yield* AppProcess.Service
+      const result = yield* svc.run(cmd("-e", "process.stdout.write('done')"), { timeout: "30 seconds" })
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout.toString("utf8")).toBe("done")
+    })
 
-    it.live(
-      "an ordinary spawn failure is not reported as a timeout",
-      Effect.gen(function* () {
-        const svc = yield* AppProcess.Service
-        const err = yield* svc
-          .run(ChildProcess.make("redcode-no-such-binary-xyz", []), { timeout: "30 seconds" })
-          .pipe(Effect.catch((e) => Effect.succeed(e)))
-        expect(AppProcess.isTimeout(err)).toBe(false)
-      }),
-    )
+    it.live("an ordinary spawn failure is not reported as a timeout", function* () {
+      const svc = yield* AppProcess.Service
+      const err = yield* svc
+        .run(ChildProcess.make("redcode-no-such-binary-xyz", []), { timeout: "30 seconds" })
+        .pipe(Effect.catch((e) => Effect.succeed(e)))
+      expect(AppProcess.isTimeout(err)).toBe(false)
+    })
   })
 
   describe("spawn (inherited)", () => {

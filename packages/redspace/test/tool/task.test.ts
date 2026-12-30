@@ -22,6 +22,7 @@ import { RepositoryCache } from "@/reference/repository-cache"
 import { Ripgrep } from "@/file/ripgrep"
 import { Session } from "@/session/session"
 import { MessageV2 } from "../../src/session/message-v2"
+import { testModel } from "../fixture/model"
 import { SessionTools } from "@/session/tools"
 import * as TaskOrigin from "@/session/task-origin"
 import { Goal } from "@/session/goal"
@@ -50,6 +51,7 @@ import type { ChildTaskRecord } from "@/tool/task-runtime"
 import { disposeAllInstances, provideTmpdirServer } from "../fixture/fixture"
 import { pollWithTimeout, testEffect } from "../lib/effect"
 import { TestLLMServer } from "../lib/llm-server"
+import { toolContext } from "../fixture/tool-context"
 
 afterEach(async () => {
   await disposeAllInstances()
@@ -380,16 +382,7 @@ describe("tool.task", () => {
             subagent_type: "execute",
             ...(scenario === "strong" ? { model_tier: "strong" as const } : {}),
           },
-          {
-            sessionID: chat.id,
-            messageID: assistant.id,
-            agent: "build",
-            abort: new AbortController().signal,
-            extra: { promptOps: ops },
-            messages: [],
-            metadata: () => Effect.void,
-            ask: () => Effect.void,
-          },
+          toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps: ops } }),
         ))
         expect(calls).toEqual(
           scenario === "strong" ? [["deep/terra", "default"]] :
@@ -428,21 +421,16 @@ describe("tool.task", () => {
           const dispatch = (params: { model_tier?: "light" | "strong"; task_id?: SessionID }) =>
             def.execute(
               { description: "Check model effort", prompt: "Report the result.", subagent_type: "execute", ...params },
-              {
+              toolContext({
                 sessionID: chat.id,
                 messageID: assistant.id,
-                agent: "build",
-                abort: new AbortController().signal,
                 extra: {
                   promptOps: {
                     ...stubOps(),
                     prompt: (input) => prompt.prompt(input).pipe(Effect.orDie),
                   } satisfies TaskPromptOps,
                 },
-                messages: [],
-                metadata: () => Effect.void,
-                ask: () => Effect.void,
-              },
+              }),
             )
 
           const ids = []
@@ -499,16 +487,7 @@ describe("tool.task", () => {
       const def = yield* tool.init()
       let seen: SessionPrompt.PromptInput | undefined
       const promptOps = stubOps({ text: "resumed", onPrompt: (input) => (seen = input) })
-      const context = {
-        sessionID: chat.id,
-        messageID: assistant.id,
-        agent: "build",
-        abort: new AbortController().signal,
-        extra: { promptOps },
-        messages: [],
-        metadata: () => Effect.void,
-        ask: () => Effect.void,
-      }
+      const context = toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps } })
       const initial = yield* def.execute(
         { description: "inspect bug", prompt: "start the investigation", subagent_type: "general" },
         context,
@@ -605,16 +584,11 @@ describe("tool.task", () => {
         prompt: "inspect the provider resolution path",
         subagent_type: "scout",
       },
-      {
+      toolContext({
         sessionID: chat.id,
         messageID: assistant.id,
-        agent: "build",
-        abort: new AbortController().signal,
         extra: { promptOps: stubOps({ text: report }), bypassAgentCheck: true },
-        messages: [],
-        metadata: () => Effect.void,
-        ask: () => Effect.void,
-      },
+      }),
     )
 
     const child = (yield* sessions.children(chat.id))[0]
@@ -654,16 +628,11 @@ describe("tool.task", () => {
           const promptOps = stubOps()
           yield* def.execute(
             { description: "inspect git", prompt: "inspect repository identity", subagent_type: "explore" },
-            {
+            toolContext({
               sessionID: chat.id,
               messageID: assistant.id,
-              agent: "build",
-              abort: new AbortController().signal,
               extra: { promptOps, bypassAgentCheck: true },
-              messages: [],
-              metadata: () => Effect.void,
-              ask: () => Effect.void,
-            },
+            }),
           )
           const child = (yield* sessions.children(chat.id))[0]
           const agent = yield* agents.get("explore")
@@ -672,29 +641,22 @@ describe("tool.task", () => {
           const record = yield* storage.read<ChildTaskRecord>(key)
           expect(record.capabilities).toEqual(["read", "search", "shell"])
 
-          const model: Provider.Model = {
+          const model = testModel({
             id: ref.modelID,
             providerID: ref.providerID,
             name: "Test",
             api: { id: ref.modelID, url: "", npm: "@ai-sdk/anthropic" },
             capabilities: {
-              temperature: true,
               reasoning: false,
               attachment: false,
-              toolcall: true,
-              interleaved: false,
               input: { text: true, audio: false, image: false, video: false, pdf: false },
-              output: { text: true, audio: false, image: false, video: false, pdf: false },
             },
             cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
             limit: { context: 100_000, output: 32_000 },
-            status: "active",
-            options: {},
-            headers: {},
             release_date: "",
-          }
-          const runBash = Effect.fnUntraced(
-            function* () {
+          })
+          const checkBash = Effect.fnUntraced(
+            function* (access: "allowed" | "hidden") {
               const tools = yield* SessionTools.resolve({
                 agent,
                 model,
@@ -710,14 +672,19 @@ describe("tool.task", () => {
                 promptOps,
                 goal: {} as Goal.Interface,
               })
+              if (access === "hidden") {
+                expect(tools.bash).toBeUndefined()
+                return
+              }
               const execute = tools.bash?.execute
               if (!execute) throw new Error("Bash tool was not resolved")
-              return yield* Effect.promise(async () =>
+              const result = yield* Effect.promise(async () =>
                 execute(
                   { command: "git rev-parse --show-toplevel", description: "Inspect repository identity" },
                   { toolCallId: "git-query", abortSignal: new AbortController().signal, messages: [], context: {} },
                 ),
               )
+              expect(result).toMatchObject({ metadata: { exit: 0 } })
             },
             Effect.provide(
               Layer.mergeAll(
@@ -729,20 +696,15 @@ describe("tool.task", () => {
               ),
             ),
           )
-          if (parentDenied) {
-            const exit = yield* runBash().pipe(Effect.exit)
-            expect(Exit.isFailure(exit)).toBe(true)
-            if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toBeInstanceOf(Permission.DeniedError)
-            return
-          }
-          expect(yield* runBash()).toMatchObject({ metadata: { exit: 0 } })
+          if (parentDenied) return yield* checkBash("hidden")
+          yield* checkBash("allowed")
           // 261017 Red 旧记录仍收紧权限；记录缺失才回落 profile，不迁移旧任务。
           yield* storage.update<ChildTaskRecord>(key, (record) => {
             record.capabilities = ["read", "search"]
           })
-          expect(yield* runBash()).toMatchObject({ metadata: { blocked: true, capability: "child-record" } })
+          yield* checkBash("hidden")
           yield* storage.remove(key)
-          expect(yield* runBash()).toMatchObject({ metadata: { exit: 0 } })
+          yield* checkBash("allowed")
         }),
       { git: true },
     )
@@ -762,19 +724,15 @@ describe("tool.task", () => {
           prompt: "look into the cache key path",
           subagent_type: "general",
         },
-        {
+        toolContext({
           sessionID: chat.id,
           messageID: assistant.id,
-          agent: "build",
-          abort: new AbortController().signal,
           extra: { promptOps, ...extra },
-          messages: [],
-          metadata: () => Effect.void,
           ask: (input) =>
             Effect.sync(() => {
               calls.push(input)
             }),
-        },
+        }),
       )
 
     yield* exec()
@@ -822,16 +780,12 @@ describe("tool.task", () => {
           prompt: "look into the cache key path",
           subagent_type: "general",
         },
-        {
+        toolContext({
           sessionID: chat.id,
           messageID: assistant.id,
-          agent: "build",
           abort: abort.signal,
           extra: { promptOps },
-          messages: [],
-          metadata: () => Effect.void,
-          ask: () => Effect.void,
-        },
+        }),
       )
       .pipe(Effect.forkChild)
 
@@ -882,16 +836,7 @@ describe("tool.task", () => {
     const fiber = yield* def
       .execute(
         { description: "explore cancel", prompt: "look into usage", subagent_type: "explore" },
-        {
-          sessionID: chat.id,
-          messageID: assistant.id,
-          agent: "build",
-          abort: new AbortController().signal,
-          extra: { promptOps },
-          messages: [],
-          metadata: () => Effect.void,
-          ask: () => Effect.void,
-        },
+        toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps } }),
       )
       .pipe(Effect.forkChild)
     const childID = yield* Effect.promise(() => started.promise)
@@ -907,16 +852,7 @@ describe("tool.task", () => {
     const { chat, assistant } = yield* seed()
     const tool = yield* TaskTool
     const def = yield* tool.init()
-    const context = {
-      sessionID: chat.id,
-      messageID: assistant.id,
-      agent: "build",
-      abort: new AbortController().signal,
-      extra: { promptOps: stubOps() },
-      messages: [],
-      metadata: () => Effect.void,
-      ask: () => Effect.void,
-    }
+    const context = toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps: stubOps() } })
     const task = { description: "inspect bug", prompt: "look into the cache key path", subagent_type: "general" }
     const root = yield* sessions.create()
     const child = yield* def.execute(task, context)
@@ -969,16 +905,7 @@ describe("tool.task", () => {
         prompt: "finish the slow task",
         subagent_type: "slow",
       },
-      {
-        sessionID: chat.id,
-        messageID: assistant.id,
-        agent: "build",
-        abort: new AbortController().signal,
-        extra: { promptOps },
-        messages: [],
-        metadata: () => Effect.void,
-        ask: () => Effect.void,
-      },
+      toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps } }),
     )
 
     expect(result.output).toContain("finished")
@@ -1002,16 +929,7 @@ describe("tool.task", () => {
             prompt: "look into the cache key path",
             subagent_type: "permission-worker",
           },
-          {
-            sessionID: chat.id,
-            messageID: assistant.id,
-            agent: "build",
-            abort: new AbortController().signal,
-            extra: { promptOps },
-            messages: [],
-            metadata: () => Effect.void,
-            ask: () => Effect.void,
-          },
+          toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps } }),
         )
 
         const child = yield* sessions.get(result.metadata.sessionId)
@@ -1070,16 +988,7 @@ describe("tool.task", () => {
           subagent_type: "general",
           background: true,
         },
-        {
-          sessionID: chat.id,
-          messageID: assistant.id,
-          agent: "build",
-          abort: new AbortController().signal,
-          extra: { promptOps: stubOps() },
-          messages: [],
-          metadata: () => Effect.void,
-          ask: () => Effect.void,
-        },
+        toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps: stubOps() } }),
       )
       .pipe(Effect.exit)
 
@@ -1112,16 +1021,7 @@ describe("tool.task", () => {
           prompt: "repeat the same text",
           subagent_type: "general",
         },
-        {
-          sessionID: chat.id,
-          messageID: assistant.id,
-          agent: "build",
-          abort: new AbortController().signal,
-          extra: { promptOps },
-          messages: [],
-          metadata: () => Effect.void,
-          ask: () => Effect.void,
-        },
+        toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps } }),
       )
       .pipe(Effect.exit)
 
@@ -1147,21 +1047,16 @@ describe("tool.task", () => {
         subagent_type: "general",
         background: true,
       },
-      {
+      toolContext({
         sessionID: chat.id,
         messageID: assistant.id,
-        agent: "build",
-        abort: new AbortController().signal,
         extra: {
           promptOps: {
             ...stubOps(),
             prompt: () => Effect.never,
           } satisfies TaskPromptOps,
         },
-        messages: [],
-        metadata: () => Effect.void,
-        ask: () => Effect.void,
-      },
+      }),
     )
 
     const job = yield* jobs.get(result.metadata.sessionId)
@@ -1206,11 +1101,7 @@ describe("tool.task", () => {
         })
         const dispatch = yield* def.execute(
           { subagent_type: "execute", description: "verify fallback", prompt: "brief check", background: true },
-          {
-            sessionID: chat.id, messageID: assistant.id, agent: "build",
-            abort: new AbortController().signal, extra: { promptOps: ops }, messages: [],
-            metadata: () => Effect.void, ask: () => Effect.void,
-          },
+          toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps: ops } }),
         )
          yield* Deferred.await(entered)
          expect(variants).toEqual(["low", "high"])
@@ -1253,15 +1144,7 @@ describe("tool.task", () => {
     const release = yield* Deferred.make<void>()
     const delivered: string[] = []
     const params = { description: "check", prompt: "report results", subagent_type: "execute", background: true }
-    const context = {
-      sessionID: chat.id,
-      messageID: assistant.id,
-      agent: "build",
-      abort: new AbortController().signal,
-      messages: [],
-      metadata: () => Effect.void,
-      ask: () => Effect.void,
-    }
+    const context = toolContext({ sessionID: chat.id, messageID: assistant.id })
     const ops: TaskPromptOps = {
       ...stubOps(),
       prompt: (input) =>
@@ -1336,16 +1219,7 @@ describe("tool.task", () => {
                       return yield* prompt.prompt(input).pipe(Effect.orDie)
                     }),
             }
-            const context = {
-              sessionID: chat.id,
-              messageID: assistant.id,
-              agent: "build",
-              abort: new AbortController().signal,
-              extra: { promptOps: ops },
-              messages: [],
-              metadata: () => Effect.void,
-              ask: () => Effect.void,
-            }
+            const context = toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps: ops } })
             yield* Effect.promise(() =>
               Bun.write(
                 path.join(dir, "wait.mjs"),
@@ -1476,16 +1350,11 @@ describe("tool.task", () => {
         subagent_type: "general",
         background: true,
       },
-      {
+      toolContext({
         sessionID: chat.id,
         messageID: assistant.id,
-        agent: "build",
-        abort: new AbortController().signal,
         extra: { promptOps: stubOps({ text: "background done" }) },
-        messages: [],
-        metadata: () => Effect.void,
-        ask: () => Effect.void,
-      },
+      }),
     )
 
     const waited = yield* jobs.wait({ id: result.metadata.sessionId, timeout: 1_000 })
@@ -1533,16 +1402,7 @@ describe("tool.task", () => {
                 return reply({ sessionID: chat.id, parts: [] }, "unexpected continuation")
               }),
           }
-          const context = {
-            sessionID: chat.id,
-            messageID: assistant.id,
-            agent: "build",
-            abort: new AbortController().signal,
-            extra: { promptOps },
-            messages: [],
-            metadata: () => Effect.void,
-            ask: () => Effect.void,
-          }
+          const context = toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps } })
           const result = yield* def.execute(
             {
               description: "inspect delivery",
@@ -1607,16 +1467,11 @@ describe("tool.task", () => {
         background: true,
         isolation: "worktree",
       },
-      {
+      toolContext({
         sessionID: chat.id,
         messageID: assistant.id,
-        agent: "build",
-        abort: new AbortController().signal,
         extra: { promptOps: stubOps({ text: "background worktree done" }) },
-        messages: [],
-        metadata: () => Effect.void,
-        ask: () => Effect.void,
-      },
+      }),
     )
 
     const waited = yield* jobs.wait({ id: result.metadata.sessionId, timeout: 1_000 })
@@ -1640,11 +1495,9 @@ describe("tool.task", () => {
         subagent_type: "general",
         background: true,
       },
-      {
+      toolContext({
         sessionID: chat.id,
         messageID: assistant.id,
-        agent: "build",
-        abort: new AbortController().signal,
         extra: {
           promptOps: {
             ...stubOps({ text: "background done" }),
@@ -1672,10 +1525,7 @@ describe("tool.task", () => {
             loop: () => Effect.never,
           } satisfies TaskPromptOps,
         },
-        messages: [],
-        metadata: () => Effect.void,
-        ask: () => Effect.void,
-      },
+      }),
     )
 
     const waited = yield* jobs.wait({ id: result.metadata.sessionId, timeout: 1_000 })
@@ -1720,16 +1570,7 @@ describe("tool.task", () => {
         }),
       loop: () => Effect.never,
     }
-    const context = {
-      sessionID: chat.id,
-      messageID: assistant.id,
-      agent: "build",
-      abort: new AbortController().signal,
-      extra: { promptOps },
-      messages: [],
-      metadata: () => Effect.void,
-      ask: () => Effect.void,
-    }
+    const context = toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps } })
     const result = yield* def.execute(
       { description: "explore cancel", prompt: "look into usage", subagent_type: "explore", background: true },
       context,
@@ -1765,21 +1606,16 @@ describe("tool.task", () => {
         subagent_type: "general",
         background: true,
       },
-      {
+      toolContext({
         sessionID: chat.id,
         messageID: assistant.id,
-        agent: "build",
-        abort: new AbortController().signal,
         extra: {
           promptOps: {
             ...stubOps(),
             prompt: () => Effect.never,
           } satisfies TaskPromptOps,
         },
-        messages: [],
-        metadata: () => Effect.void,
-        ask: () => Effect.void,
-      },
+      }),
     )
 
     yield* sessions.remove(chat.id)
@@ -1802,21 +1638,16 @@ describe("tool.task", () => {
         subagent_type: "general",
         background: true,
       },
-      {
+      toolContext({
         sessionID: chat.id,
         messageID: assistant.id,
-        agent: "build",
-        abort: new AbortController().signal,
         extra: {
           promptOps: {
             ...stubOps(),
             prompt: () => Effect.never,
           } satisfies TaskPromptOps,
         },
-        messages: [],
-        metadata: () => Effect.void,
-        ask: () => Effect.void,
-      },
+      }),
     )
 
     yield* sessions.remove(result.metadata.sessionId)
@@ -1839,21 +1670,16 @@ describe("tool.task", () => {
         subagent_type: "general",
         background: true,
       },
-      {
+      toolContext({
         sessionID: chat.id,
         messageID: assistant.id,
-        agent: "build",
-        abort: new AbortController().signal,
         extra: {
           promptOps: {
             ...stubOps(),
             prompt: () => Effect.never,
           } satisfies TaskPromptOps,
         },
-        messages: [],
-        metadata: () => Effect.void,
-        ask: () => Effect.void,
-      },
+      }),
     )
 
     yield* runState.cancel(chat.id)

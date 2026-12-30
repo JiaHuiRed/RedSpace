@@ -91,95 +91,91 @@ describe("HttpApi handler context inheritance", () => {
   // Mirrors handlers/session.ts:281 promptAsync. The forked fiber inherits
   // the request's Context — including InstanceRef and WorkspaceRef provided
   // by InstanceContextMiddleware — without any explicit re-provide.
-  it.live("Effect.forkIn preserves InstanceRef/WorkspaceRef across the fork", () =>
-    Effect.gen(function* () {
-      const { dir, workspace } = yield* setupWorkspace("local-fork")
-      const capture = yield* Deferred.make<Capture>()
+  it.live("Effect.forkIn preserves InstanceRef/WorkspaceRef across the fork", function* () {
+    const { dir, workspace } = yield* setupWorkspace("local-fork")
+    const capture = yield* Deferred.make<Capture>()
 
-      yield* HttpRouter.add(
-        "POST",
-        "/fork-probe",
-        Effect.gen(function* () {
-          const scope = yield* Scope.Scope
-          yield* Effect.gen(function* () {
-            yield* Deferred.succeed(capture, yield* captureInstance)
-          }).pipe(Effect.forkIn(scope, { startImmediately: true }))
-          return HttpServerResponse.empty({ status: 204 })
-        }),
-      ).pipe(Layer.provide(instanceContextTestLayer), HttpRouter.serve, Layer.build)
+    yield* HttpRouter.add(
+      "POST",
+      "/fork-probe",
+      Effect.gen(function* () {
+        const scope = yield* Scope.Scope
+        yield* Effect.gen(function* () {
+          yield* Deferred.succeed(capture, yield* captureInstance)
+        }).pipe(Effect.forkIn(scope, { startImmediately: true }))
+        return HttpServerResponse.empty({ status: 204 })
+      }),
+    ).pipe(Layer.provide(instanceContextTestLayer), HttpRouter.serve, Layer.build)
 
-      const response = yield* HttpClient.post(
-        `/fork-probe?directory=${encodeURIComponent(dir)}&workspace=${encodeURIComponent(workspace.id)}`,
-      )
-      expect(response.status).toBe(204)
+    const response = yield* HttpClient.post(
+      `/fork-probe?directory=${encodeURIComponent(dir)}&workspace=${encodeURIComponent(workspace.id)}`,
+    )
+    expect(response.status).toBe(204)
 
-      const observed = yield* Deferred.await(capture).pipe(Effect.timeout("2 seconds"))
-      expect(observed.directory).toBe(dir)
-      expect(observed.workspaceID).toBe(workspace.id)
-    }),
-  )
+    const observed = yield* Deferred.await(capture).pipe(Effect.timeout("2 seconds"))
+    expect(observed.directory).toBe(dir)
+    expect(observed.workspaceID).toBe(workspace.id)
+  })
 
   // Mirrors handlers/session.ts:255 prompt — the streaming handler reads
   // InstanceRef/WorkspaceRef in the request fiber and re-provides them to
   // the Stream.fromEffect body. This test locks in why the explicit
   // provides are required: without them the stream body sees undefined.
-  it.live("Stream.fromEffect body needs explicit provides — inheritance does not carry through", () =>
-    Effect.gen(function* () {
-      const { dir, workspace } = yield* setupWorkspace("local-stream")
-      const withoutCapture = yield* Deferred.make<Capture>()
-      const withCapture = yield* Deferred.make<Capture>()
+  it.live("Stream.fromEffect body needs explicit provides — inheritance does not carry through", function* () {
+    const { dir, workspace } = yield* setupWorkspace("local-stream")
+    const withoutCapture = yield* Deferred.make<Capture>()
+    const withCapture = yield* Deferred.make<Capture>()
 
-      yield* HttpRouter.use((router) =>
-        Effect.gen(function* () {
-          yield* router.add(
-            "POST",
-            "/stream-probe-without",
-            Effect.gen(function* () {
-              return HttpServerResponse.stream(
-                Stream.fromEffect(
-                  Effect.gen(function* () {
-                    yield* Deferred.succeed(withoutCapture, yield* captureInstance)
-                    return ""
-                  }),
-                ).pipe(Stream.encodeText),
-                { contentType: "application/json" },
-              )
-            }),
-          )
+    yield* HttpRouter.use((router) =>
+      Effect.gen(function* () {
+        yield* router.add(
+          "POST",
+          "/stream-probe-without",
+          Effect.gen(function* () {
+            return HttpServerResponse.stream(
+              Stream.fromEffect(
+                Effect.gen(function* () {
+                  yield* Deferred.succeed(withoutCapture, yield* captureInstance)
+                  return ""
+                }),
+              ).pipe(Stream.encodeText),
+              { contentType: "application/json" },
+            )
+          }),
+        )
 
-          yield* router.add(
-            "POST",
-            "/stream-probe-with",
-            Effect.gen(function* () {
-              const instance = yield* InstanceRef
-              const workspaceID = yield* WorkspaceRef
-              return HttpServerResponse.stream(
-                Stream.fromEffect(
-                  Effect.gen(function* () {
-                    yield* Deferred.succeed(withCapture, yield* captureInstance)
-                    return ""
-                  }).pipe(Effect.provideService(InstanceRef, instance), Effect.provideService(WorkspaceRef, workspaceID)),
-                ).pipe(Stream.encodeText),
-                { contentType: "application/json" },
-              )
-            }),
-          )
-        }),
-      ).pipe(Layer.provide(instanceContextTestLayer), HttpRouter.serve, Layer.build)
+        yield* router.add(
+          "POST",
+          "/stream-probe-with",
+          Effect.gen(function* () {
+            const instance = yield* InstanceRef
+            const workspaceID = yield* WorkspaceRef
+            return HttpServerResponse.stream(
+              Stream.fromEffect(
+                Effect.gen(function* () {
+                  yield* Deferred.succeed(withCapture, yield* captureInstance)
+                  return ""
+                }).pipe(Effect.provideService(InstanceRef, instance), Effect.provideService(WorkspaceRef, workspaceID)),
+              ).pipe(Stream.encodeText),
+              { contentType: "application/json" },
+            )
+          }),
+        )
+      }),
+    ).pipe(Layer.provide(instanceContextTestLayer), HttpRouter.serve, Layer.build)
 
-      const queryString = `directory=${encodeURIComponent(dir)}&workspace=${encodeURIComponent(workspace.id)}`
-      const responseWithout = yield* HttpClient.post(`/stream-probe-without?${queryString}`)
-      yield* responseWithout.text
-      const responseWith = yield* HttpClient.post(`/stream-probe-with?${queryString}`)
-      yield* responseWith.text
+    const queryString = `directory=${encodeURIComponent(dir)}&workspace=${encodeURIComponent(workspace.id)}`
+    const responseWithout = yield* HttpClient.post(`/stream-probe-without?${queryString}`)
+    yield* responseWithout.text
+    const responseWith = yield* HttpClient.post(`/stream-probe-with?${queryString}`)
+    yield* responseWith.text
 
-      const without = yield* Deferred.await(withoutCapture).pipe(Effect.timeout("2 seconds"))
-      expect(without.directory).toBeUndefined()
-      expect(without.workspaceID).toBeUndefined()
+    const without = yield* Deferred.await(withoutCapture).pipe(Effect.timeout("2 seconds"))
+    expect(without.directory).toBeUndefined()
+    expect(without.workspaceID).toBeUndefined()
 
-      const withProvide = yield* Deferred.await(withCapture).pipe(Effect.timeout("2 seconds"))
-      expect(withProvide.directory).toBe(dir)
-      expect(withProvide.workspaceID).toBe(workspace.id)
-    }),
-  )
+    const withProvide = yield* Deferred.await(withCapture).pipe(Effect.timeout("2 seconds"))
+    expect(withProvide.directory).toBe(dir)
+    expect(withProvide.workspaceID).toBe(workspace.id)
+  })
 })

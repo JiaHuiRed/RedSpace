@@ -296,48 +296,46 @@ it.live("a single dispatch never continues truncation, exposes provider errors o
   ),
 )
 
-it.live("closing a response body aborts the provider even without a request signal", () =>
-  Effect.gen(function* () {
-    const closed = Promise.withResolvers<void>()
-    const server = yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        Bun.serve({
-          port: 0,
-          hostname: "127.0.0.1",
-          fetch(req) {
-            req.signal.addEventListener("abort", () => closed.resolve(), { once: true })
-            return new Response(
-              new ReadableStream({
-                start(controller) {
-                  controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"first"}}]}\n\n'))
-                },
-                cancel: () => closed.resolve(),
-              }),
-              { headers: { "Content-Type": "text/event-stream" } },
-            )
-          },
-        }),
-      ),
-      (server) => Effect.promise(() => server.stop(true)),
-    )
-    yield* provideTmpdirInstance(
-      (dir) =>
-        Effect.gen(function* () {
-          const sessions = yield* Session.Service
-          const source = yield* sessions.create()
-          const stream = yield* SideChat.make
-          const events = yield* stream(source.id, input)
-          expect(yield* events.pipe(Stream.take(1), Stream.runCollect)).toEqual([{ type: "delta", text: "first" }])
-          yield* awaitWithTimeout(
-            Effect.promise(() => closed.promise),
-            "upstream request stayed open",
+it.live("closing a response body aborts the provider even without a request signal", function* () {
+  const closed = Promise.withResolvers<void>()
+  const server = yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch(req) {
+          req.signal.addEventListener("abort", () => closed.resolve(), { once: true })
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"first"}}]}\n\n'))
+              },
+              cancel: () => closed.resolve(),
+            }),
+            { headers: { "Content-Type": "text/event-stream" } },
           )
-          yield* sessions.remove(source.id)
-        }).pipe(Effect.provideService(Soul.directory, path.join(dir, "souls"))),
-      { config: config(`http://127.0.0.1:${server.port}/v1`) },
-    )
-  }),
-)
+        },
+      }),
+    ),
+    (server) => Effect.promise(() => server.stop(true)),
+  )
+  yield* provideTmpdirInstance(
+    (dir) =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const source = yield* sessions.create()
+        const stream = yield* SideChat.make
+        const events = yield* stream(source.id, input)
+        expect(yield* events.pipe(Stream.take(1), Stream.runCollect)).toEqual([{ type: "delta", text: "first" }])
+        yield* awaitWithTimeout(
+          Effect.promise(() => closed.promise),
+          "upstream request stayed open",
+        )
+        yield* sessions.remove(source.id)
+      }).pipe(Effect.provideService(Soul.directory, path.join(dir, "souls"))),
+    { config: config(`http://127.0.0.1:${server.port}/v1`) },
+  )
+})
 
 it.live("standalone text has no source session, tool executor, or previous story", () =>
   provideTmpdirServer(

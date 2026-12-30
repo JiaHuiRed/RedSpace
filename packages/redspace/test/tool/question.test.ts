@@ -41,26 +41,24 @@ const pending = Effect.fn("QuestionToolTest.pending")(function* (question: Quest
 })
 
 describe("tool.question", () => {
-  it.instance("returns the user's answer with a header longer than twelve characters", () =>
-    Effect.gen(function* () {
-      const question = yield* Question.Service
-      const toolInfo = yield* QuestionTool
-      const tool = yield* toolInfo.init()
-      const questions = [
-        {
-          question: "What is your favorite animal?",
-          header: "This Header is Over 12",
-          options: [{ label: "Dog", description: "Man's best friend" }],
-        },
-      ]
+  it.instance("returns the user's answer with a header longer than twelve characters", function* () {
+    const question = yield* Question.Service
+    const toolInfo = yield* QuestionTool
+    const tool = yield* toolInfo.init()
+    const questions = [
+      {
+        question: "What is your favorite animal?",
+        header: "This Header is Over 12",
+        options: [{ label: "Dog", description: "Man's best friend" }],
+      },
+    ]
 
-      const fiber = yield* tool.execute({ questions }, ctx).pipe(Effect.forkScoped)
-      const item = yield* pending(question)
-      yield* question.reply({ requestID: item.id, answers: [["Dog"]] })
+    const fiber = yield* tool.execute({ questions }, ctx).pipe(Effect.forkScoped)
+    const item = yield* pending(question)
+    yield* question.reply({ requestID: item.id, answers: [["Dog"]] })
 
-      const result = yield* Fiber.join(fiber)
-      expect(result.title).toBe("Asked 1 question")
-      expect(result.output).toContain(`"What is your favorite animal?"="Dog"`)
-    }),
-  )
+    const result = yield* Fiber.join(fiber)
+    expect(result.title).toBe("Asked 1 question")
+    expect(result.output).toContain(`"What is your favorite animal?"="Dog"`)
+  })
 })

@@ -113,60 +113,52 @@ describe("DynamicProviderPlugin", () => {
     }),
   )
 
-  itWithAISDK.effect("wraps missing npm entrypoint failures as AISDK init errors", () =>
-    Effect.gen(function* () {
-      const plugin = yield* PluginV2.Service
-      const aisdk = yield* AISDK.Service
-      yield* plugin.add(dynamicPlugin(npmEntrypointLayer(Option.none<string>())))
-      const exit = yield* aisdk
-        .language(model("missing-entrypoint", "alias", { endpoint: { type: "aisdk", package: "fixture-provider" } }))
-        .pipe(Effect.exit)
-      expect(exit._tag).toBe("Failure")
-      if (exit._tag === "Failure") expect(Cause.prettyErrors(exit.cause).join("\n")).toContain("AISDK.InitError")
-    }),
-  )
+  itWithAISDK.effect("wraps missing npm entrypoint failures as AISDK init errors", function* () {
+    const plugin = yield* PluginV2.Service
+    const aisdk = yield* AISDK.Service
+    yield* plugin.add(dynamicPlugin(npmEntrypointLayer(Option.none<string>())))
+    const exit = yield* aisdk
+      .language(model("missing-entrypoint", "alias", { endpoint: { type: "aisdk", package: "fixture-provider" } }))
+      .pipe(Effect.exit)
+    expect(exit._tag).toBe("Failure")
+    if (exit._tag === "Failure") expect(Cause.prettyErrors(exit.cause).join("\n")).toContain("AISDK.InitError")
+  })
 
-  itWithAISDK.effect("wraps dynamic import failures as AISDK init errors", () =>
-    Effect.gen(function* () {
-      const plugin = yield* PluginV2.Service
-      const aisdk = yield* AISDK.Service
-      yield* plugin.add(dynamicPlugin())
-      const exit = yield* aisdk
-        .language(
-          model("bad-import", "alias", { endpoint: { type: "aisdk", package: "file:///missing/provider-factory.js" } }),
-        )
-        .pipe(Effect.exit)
-      expect(exit._tag).toBe("Failure")
-      if (exit._tag === "Failure") expect(Cause.prettyErrors(exit.cause).join("\n")).toContain("AISDK.InitError")
-    }),
-  )
-
-  itWithAISDK.live("wraps missing provider factory exports as AISDK init errors", () =>
-    Effect.gen(function* () {
-      const plugin = yield* PluginV2.Service
-      const aisdk = yield* AISDK.Service
-      const tmp = yield* tempEntrypoint("export const notAProviderFactory = true\n")
-      yield* plugin.add(dynamicPlugin(npmEntrypointLayer(Option.some(tmp.entrypoint))))
-      const exit = yield* aisdk
-        .language(model("missing-factory", "alias", { endpoint: { type: "aisdk", package: "fixture-provider" } }))
-        .pipe(Effect.exit)
-      expect(exit._tag).toBe("Failure")
-      if (exit._tag === "Failure") expect(Cause.prettyErrors(exit.cause).join("\n")).toContain("AISDK.InitError")
-    }),
-  )
-
-  itWithAISDK.effect("uses the model apiID for the default language model", () =>
-    Effect.gen(function* () {
-      const plugin = yield* PluginV2.Service
-      const aisdk = yield* AISDK.Service
-      yield* plugin.add(dynamicPlugin())
-      const language = yield* aisdk.language(
-        model("custom", "alias", {
-          apiID: ModelV2.ID.make("test-model-api"),
-          endpoint: { type: "aisdk", package: fixtureProvider },
-        }),
+  itWithAISDK.effect("wraps dynamic import failures as AISDK init errors", function* () {
+    const plugin = yield* PluginV2.Service
+    const aisdk = yield* AISDK.Service
+    yield* plugin.add(dynamicPlugin())
+    const exit = yield* aisdk
+      .language(
+        model("bad-import", "alias", { endpoint: { type: "aisdk", package: "file:///missing/provider-factory.js" } }),
       )
-      expect(language).toMatchObject({ modelID: "test-model-api", options: { name: "custom" } })
-    }),
-  )
+      .pipe(Effect.exit)
+    expect(exit._tag).toBe("Failure")
+    if (exit._tag === "Failure") expect(Cause.prettyErrors(exit.cause).join("\n")).toContain("AISDK.InitError")
+  })
+
+  itWithAISDK.live("wraps missing provider factory exports as AISDK init errors", function* () {
+    const plugin = yield* PluginV2.Service
+    const aisdk = yield* AISDK.Service
+    const tmp = yield* tempEntrypoint("export const notAProviderFactory = true\n")
+    yield* plugin.add(dynamicPlugin(npmEntrypointLayer(Option.some(tmp.entrypoint))))
+    const exit = yield* aisdk
+      .language(model("missing-factory", "alias", { endpoint: { type: "aisdk", package: "fixture-provider" } }))
+      .pipe(Effect.exit)
+    expect(exit._tag).toBe("Failure")
+    if (exit._tag === "Failure") expect(Cause.prettyErrors(exit.cause).join("\n")).toContain("AISDK.InitError")
+  })
+
+  itWithAISDK.effect("uses the model apiID for the default language model", function* () {
+    const plugin = yield* PluginV2.Service
+    const aisdk = yield* AISDK.Service
+    yield* plugin.add(dynamicPlugin())
+    const language = yield* aisdk.language(
+      model("custom", "alias", {
+        apiID: ModelV2.ID.make("test-model-api"),
+        endpoint: { type: "aisdk", package: fixtureProvider },
+      }),
+    )
+    expect(language).toMatchObject({ modelID: "test-model-api", options: { name: "custom" } })
+  })
 })

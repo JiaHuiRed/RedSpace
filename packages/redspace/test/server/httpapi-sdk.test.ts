@@ -200,27 +200,20 @@ function httpapiInstance<A, E>(
   },
   run: (input: ProjectFixture) => Effect.Effect<A, E, TestScope>,
 ) {
-  it.instance(
-    name,
-    Effect.gen(function* () {
-      const instance = yield* TestInstance
-      yield* options.setup?.(instance.directory) ?? Effect.void
-      return yield* run({ sdk: client(options.serverPath, instance.directory), directory: instance.directory })
-    }),
-    { git: options.git ?? true, config: { formatter: false, lsp: false, ...options.config } },
-  )
+  it.instance(name, function* () {
+    const instance = yield* TestInstance
+    yield* options.setup?.(instance.directory) ?? Effect.void
+    return yield* run({ sdk: client(options.serverPath, instance.directory), directory: instance.directory })
+  }, { git: options.git ?? true, config: { formatter: false, lsp: false, ...options.config } })
 }
 
 function serverPathParity<A, E>(name: string, scenario: (serverPath: ServerPath) => Effect.Effect<A, E, TestScope>) {
-  it.live(
-    name,
-    Effect.gen(function* () {
-      const standard = yield* scenario("default")
-      yield* resetState()
-      const raw = yield* scenario("raw")
-      expect(raw).toEqual(standard)
-    }),
-  )
+  it.live(name, function* () {
+    const standard = yield* scenario("default")
+    yield* resetState()
+    const raw = yield* scenario("raw")
+    expect(raw).toEqual(standard)
+  })
 }
 
 function withProject<A, E, E2 = never>(

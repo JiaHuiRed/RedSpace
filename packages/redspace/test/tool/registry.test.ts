@@ -40,6 +40,7 @@ import { MessageID, PartID, SessionID } from "@/session/schema"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Snippet } from "@/session/snippet"
 import { capabilityDeniedForSet, profileCapabilitySet } from "@/tool/capability"
+import { toolContext } from "../fixture/tool-context"
 
 const node = CrossSpawnSpawner.defaultLayer
 const configLayer = (native = false) =>
@@ -308,15 +309,11 @@ describe("tool.registry", () => {
     const build = yield* agents.get("build")
     if (!build) throw new Error("build agent not found")
     const model = { providerID: ProviderID.redcode, modelID: ModelID.make("test") }
-    const ctx = {
+    const ctx = toolContext({
       sessionID: SessionID.make("ses_discover"),
       messageID: MessageID.make("msg_discover"),
       agent: build.name,
-      abort: new AbortController().signal,
-      messages: [],
-      metadata: () => Effect.void,
-      ask: () => Effect.void,
-    } satisfies Tool.Context
+    }) satisfies Tool.Context
 
     const baseline = yield* registry.tools({ ...model, agent: build, sessionID: ctx.sessionID })
     expect(baseline.some((tool) => tool.id === "ast_grep")).toBe(false)
@@ -355,15 +352,7 @@ describe("tool.registry", () => {
     const sessionB = SessionID.make("ses_gated_b")
     const search = (yield* registry.all()).find((tool) => tool.id === "search_tools")
     if (!search) throw new Error("search_tools tool was not loaded")
-    yield* search.execute({ query: "", enable: "ast_grep" }, {
-      sessionID: sessionA,
-      messageID: MessageID.make("msg_gated_a"),
-      agent: build.name,
-      abort: new AbortController().signal,
-      messages: [],
-      metadata: () => Effect.void,
-      ask: () => Effect.void,
-    } satisfies Tool.Context)
+    yield* search.execute({ query: "", enable: "ast_grep" }, toolContext({ sessionID: sessionA, messageID: MessageID.make("msg_gated_a"), agent: build.name }) satisfies Tool.Context)
 
     const activated = yield* registry.tools({ ...model, agent: build, sessionID: sessionA })
     const isolated = yield* registry.tools({ ...model, agent: build, sessionID: sessionB })
@@ -379,15 +368,7 @@ describe("tool.registry", () => {
     const sessionID = SessionID.make("ses_gated_no_session")
     const search = (yield* registry.all()).find((tool) => tool.id === "search_tools")
     if (!search) throw new Error("search_tools tool was not loaded")
-    yield* search.execute({ query: "", enable: "ast_grep" }, {
-      sessionID,
-      messageID: MessageID.make("msg_gated_no_session"),
-      agent: build.name,
-      abort: new AbortController().signal,
-      messages: [],
-      metadata: () => Effect.void,
-      ask: () => Effect.void,
-    } satisfies Tool.Context)
+    yield* search.execute({ query: "", enable: "ast_grep" }, toolContext({ sessionID, messageID: MessageID.make("msg_gated_no_session"), agent: build.name }) satisfies Tool.Context)
 
     const tools = yield* registry.tools({
       providerID: ProviderID.redcode,
@@ -441,15 +422,7 @@ describe("tool.registry", () => {
     const sessionID = SessionID.make("ses_gated_explicit_off")
     const search = (yield* registry.all()).find((tool) => tool.id === "search_tools")
     if (!search) throw new Error("search_tools tool was not loaded")
-    yield* search.execute({ query: "", enable: "ast_grep" }, {
-      sessionID,
-      messageID: MessageID.make("msg_gated_explicit_off"),
-      agent: build.name,
-      abort: new AbortController().signal,
-      messages: [],
-      metadata: () => Effect.void,
-      ask: () => Effect.void,
-    } satisfies Tool.Context)
+    yield* search.execute({ query: "", enable: "ast_grep" }, toolContext({ sessionID, messageID: MessageID.make("msg_gated_explicit_off"), agent: build.name }) satisfies Tool.Context)
 
     const tools = yield* registry.tools({
       providerID: ProviderID.redcode,
@@ -465,15 +438,11 @@ describe("tool.registry", () => {
     const agents = yield* Agent.Service
     const build = yield* agents.get("build")
     if (!build) throw new Error("build agent not found")
-    const ctx = {
+    const ctx = toolContext({
       sessionID: SessionID.make("ses_discover_bad"),
       messageID: MessageID.make("msg_discover_bad"),
       agent: build.name,
-      abort: new AbortController().signal,
-      messages: [],
-      metadata: () => Effect.void,
-      ask: () => Effect.void,
-    } satisfies Tool.Context
+    }) satisfies Tool.Context
     const search = (yield* registry.all()).find((tool) => tool.id === "search_tools")
     if (!search) throw new Error("search_tools tool was not loaded")
 
@@ -495,15 +464,11 @@ describe("tool.registry", () => {
       ...build,
       permission: [...build.permission, { permission: "ast_grep", pattern: "*", action: "deny" as const }],
     }
-    const ctx = {
+    const ctx = toolContext({
       sessionID: SessionID.make("ses_discover_deny"),
       messageID: MessageID.make("msg_discover_deny"),
       agent: build.name,
-      abort: new AbortController().signal,
-      messages: [],
-      metadata: () => Effect.void,
-      ask: () => Effect.void,
-    } satisfies Tool.Context
+    }) satisfies Tool.Context
     const search = (yield* registry.all()).find((tool) => tool.id === "search_tools")
     if (!search) throw new Error("search_tools tool was not loaded")
 
@@ -605,13 +570,10 @@ describe("tool.registry", () => {
     const exit = yield* code
       .execute(
         { code: program, description: "Read demo" },
-        {
+        toolContext({
           sessionID: SessionID.make("ses_run_code"),
           messageID: MessageID.make("msg_run_code"),
           agent: "redmind",
-          messages: [],
-          abort: new AbortController().signal,
-          metadata: () => Effect.void,
           ask: (request) => {
             expect(request.permission).toBe("run_code")
             expect(request.patterns).toEqual([program])
@@ -625,7 +587,7 @@ describe("tool.registry", () => {
               return { output: "unexpected" }
             },
           },
-        },
+        }),
       )
       .pipe(Effect.exit)
     expect(exit._tag).toBe("Failure")
@@ -785,15 +747,10 @@ describe("tool.registry", () => {
     expect(program.description).not.toContain("hello(input:")
     expect(program.description).toContain('"hello"')
 
-    const ctx: Tool.Context = {
-      agent: "build",
+    const ctx: Tool.Context = toolContext({
       sessionID: SessionID.make("ses_compact_sdk"),
       messageID: MessageID.make("msg_compact_sdk"),
-      abort: new AbortController().signal,
-      messages: [],
-      metadata: () => Effect.void,
-      ask: () => Effect.void,
-    }
+    })
     const found = yield* search.execute({ query: "hello", signature: true }, ctx)
     expect(found.output).toContain("hello(input: { query: string })")
     expect(found.metadata.found).toBe(true)
@@ -1101,15 +1058,11 @@ describe("tool.registry", () => {
     const loaded = (yield* registry.all()).find((tool) => tool.id === "pic")
     if (!loaded) throw new Error("custom image tool was not loaded")
     const agents = yield* Agent.Service
-    const result = yield* loaded.execute({}, {
+    const result = yield* loaded.execute({}, toolContext({
       sessionID: SessionID.make("ses_test"),
       messageID: MessageID.make("msg_test"),
       agent: (yield* agents.defaultInfo()).name,
-      abort: new AbortController().signal,
-      messages: [],
-      metadata: () => Effect.void,
-      ask: () => Effect.void,
-    } satisfies Tool.Context)
+    }) satisfies Tool.Context)
 
     expect(result.output).toBe("here is an image")
     expect(result.attachments).toEqual([
@@ -1159,15 +1112,11 @@ describe("tool.registry", () => {
     const loaded = (yield* registry.all()).find((tool) => tool.id === "viewed")
     if (!loaded) throw new Error("custom view tool was not loaded")
     const agents = yield* Agent.Service
-    const result = yield* loaded.execute({}, {
+    const result = yield* loaded.execute({}, toolContext({
       sessionID: SessionID.make("ses_view"),
       messageID: MessageID.make("msg_view"),
       agent: (yield* agents.defaultInfo()).name,
-      abort: new AbortController().signal,
-      messages: [],
-      metadata: () => Effect.void,
-      ask: () => Effect.void,
-    } satisfies Tool.Context)
+    }) satisfies Tool.Context)
 
     expect((result.metadata as Record<string, unknown>).view).toEqual({
       summary: "3 files changed",
@@ -1200,15 +1149,11 @@ describe("tool.registry", () => {
     const loaded = (yield* registry.all()).find((tool) => tool.id === "huge-view")
     if (!loaded) throw new Error("custom oversized view tool was not loaded")
     const agents = yield* Agent.Service
-    const result = yield* loaded.execute({}, {
+    const result = yield* loaded.execute({}, toolContext({
       sessionID: SessionID.make("ses_view_huge"),
       messageID: MessageID.make("msg_view_huge"),
       agent: (yield* agents.defaultInfo()).name,
-      abort: new AbortController().signal,
-      messages: [],
-      metadata: () => Effect.void,
-      ask: () => Effect.void,
-    } satisfies Tool.Context)
+    }) satisfies Tool.Context)
 
     expect((result.metadata as Record<string, unknown>).view).toBeUndefined()
     expect(result.output).toBe("raw output")
@@ -1237,18 +1182,15 @@ describe("tool.registry", () => {
       const loaded = (yield* registry.all()).find((tool) => tool.id === "bounded")
       if (!loaded) throw new Error("bounded view tool was not loaded")
       const updates: Array<{ title?: string; metadata?: Record<string, unknown> }> = []
-      const result = yield* loaded.execute({}, {
+      const result = yield* loaded.execute({}, toolContext({
         sessionID: SessionID.make("ses_bounded_view"),
         messageID: MessageID.make("msg_bounded_view"),
         agent: (yield* (yield* Agent.Service).defaultInfo()).name,
-        abort: new AbortController().signal,
-        messages: [],
         metadata: (value) =>
           Effect.sync(() => {
             updates.push(value)
           }),
-        ask: () => Effect.void,
-      } satisfies Tool.Context)
+      }) satisfies Tool.Context)
       expect(result.metadata.view).toBeUndefined()
       expect(updates.every((update) => update.metadata?.view === undefined)).toBe(true)
       if (scenario.name === "callback metadata") expect(updates[0]?.metadata?.source).toBe("callback")
@@ -1291,18 +1233,15 @@ describe("tool.registry", () => {
       if (!loaded) throw new Error("custom evidence tool was not loaded")
       const agents = yield* Agent.Service
       const updates: Array<{ title?: string; metadata?: Record<string, unknown> }> = []
-      const result = yield* loaded.execute({}, {
+      const result = yield* loaded.execute({}, toolContext({
         sessionID: SessionID.make("ses_evidence"),
         messageID: MessageID.make("msg_evidence"),
         agent: (yield* agents.defaultInfo()).name,
-        abort: new AbortController().signal,
-        messages: [],
         metadata: (value) =>
           Effect.sync(() => {
             updates.push(value)
           }),
-        ask: () => Effect.void,
-      } satisfies Tool.Context)
+      }) satisfies Tool.Context)
       expect(result.output).toBe("unchanged output")
       expect(result.title).toBe(scenario.title)
       expect(result.metadata).toMatchObject({
@@ -1437,16 +1376,7 @@ it.instance("the actual search_tools merges MCP parameter matches and enables an
     })
   const sessionID = SessionID.make("ses_mcp_lookup")
   catalog.select(sessionID, [], true)
-  const ctx = {
-    sessionID,
-    messageID: MessageID.make("msg_mcp_lookup"),
-    agent: "build",
-    abort: new AbortController().signal,
-    messages: [],
-    metadata: () => Effect.void,
-    ask: () => Effect.void,
-    extra: { mcpCatalog: catalog },
-  } satisfies Tool.Context
+  const ctx = toolContext({ sessionID, messageID: MessageID.make("msg_mcp_lookup"), extra: { mcpCatalog: catalog } }) satisfies Tool.Context
   const result = yield* search.execute({ query: "pageIndex21" }, ctx)
   expect(result.output).toContain("paper_lookup_21 [enable by exact id]")
   expect(result.metadata).toMatchObject({ mcpMatches: 1 })

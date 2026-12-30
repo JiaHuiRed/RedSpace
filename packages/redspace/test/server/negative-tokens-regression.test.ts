@@ -66,16 +66,12 @@ function seedNegativeTokenSession() {
 }
 
 describe("messages endpoint tolerates legacy negative token counts", () => {
-  it.instance(
-    "returns 200 even when a step-finish part has tokens.output < 0",
-    Effect.gen(function* () {
-      yield* Effect.addFinalizer(() => Effect.promise(() => resetDatabase()))
-      const test = yield* TestInstance
-      const sessionID = yield* seedNegativeTokenSession()
-      const url = `${SessionPaths.messages.replace(":sessionID", sessionID)}?limit=80&directory=${encodeURIComponent(test.directory)}`
-      const res = yield* Effect.promise(async () => Server.Default().app.request(url))
-      expect(res.status, "messages endpoint 400'd on legacy negative tokens").not.toBe(400)
-    }),
-    { git: true, config: { formatter: false, lsp: false } },
-  )
+  it.instance("returns 200 even when a step-finish part has tokens.output < 0", function* () {
+    yield* Effect.addFinalizer(() => Effect.promise(() => resetDatabase()))
+    const test = yield* TestInstance
+    const sessionID = yield* seedNegativeTokenSession()
+    const url = `${SessionPaths.messages.replace(":sessionID", sessionID)}?limit=80&directory=${encodeURIComponent(test.directory)}`
+    const res = yield* Effect.promise(async () => Server.Default().app.request(url))
+    expect(res.status, "messages endpoint 400'd on legacy negative tokens").not.toBe(400)
+  }, { git: true, config: { formatter: false, lsp: false } })
 })
