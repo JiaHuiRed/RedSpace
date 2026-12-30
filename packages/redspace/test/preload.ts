@@ -24,27 +24,18 @@ await fs.mkdir(dir, { recursive: true })
 afterAll(async () => {
   const { Database } = await import("../src/storage/db")
   Database.close()
-  // Windows keeps SQLite WAL handles alive until GC finalizers run, so we
-  // force GC and retry teardown to avoid flaky cleanup. EBUSY and EPERM are
-  // both observed here; anything else still throws.
-  const retryable = (error: unknown) =>
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error.code === "EBUSY" || error.code === "EPERM")
-  const rm = async (left: number): Promise<void> => {
-    Bun.gc(true)
-    await sleep(100)
-    return fs.rm(dir, { recursive: true, force: true }).catch((error) => {
-      if (!retryable(error)) throw error
-      if (left <= 1) throw error
-      return rm(left - 1)
-    })
+  // Windows 上 SQLite 的 WAL 句柄有时要等 GC 才释放，只有遇到占用才等。
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await fs.rm(dir, { recursive: true, force: true })
+      return
+    } catch (error) {
+      const code = error instanceof Error && "code" in error && error.code
+      if (attempt >= 30 || (code !== "EBUSY" && code !== "EPERM")) throw error
+      Bun.gc(true)
+      await sleep(100)
+    }
   }
-
-  // Windows can keep SQLite WAL handles alive until GC finalizers run, so we
-  // force GC and retry teardown to avoid flaky EBUSY in test cleanup.
-  await rm(30)
 })
 
 process.env["XDG_DATA_HOME"] = path.join(dir, "share")

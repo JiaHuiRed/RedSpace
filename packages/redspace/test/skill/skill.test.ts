@@ -8,14 +8,16 @@ import { Config } from "../../src/config/config"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Global } from "@redcode-ai/core/global"
-import { provideInstance, tmpdir, inDirectory } from "../fixture/fixture"
+import { inDirectory, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 import path from "path"
-import fs from "fs/promises"
 
 const node = CrossSpawnSpawner.defaultLayer
 
 const it = testEffect(Layer.mergeAll(Skill.defaultLayer, node))
+// 先分配每个用例的 home，再装配 Skill，避免复用已绑定默认目录的服务。
+const itWithHome = testEffect(node)
+
 it.live("a stalled optional root does not discard a successful sibling", function* () {
   const found = yield* Effect.all([
     boundedScan(Effect.never, "stalled", 1),
@@ -24,63 +26,19 @@ it.live("a stalled optional root does not discard a successful sibling", functio
   expect(found).toEqual([[], ["/ok/SKILL.md"]])
 })
 
-const itWithoutClaudeCodeSkills = testEffect(
-  Layer.mergeAll(
-    Skill.layer.pipe(
-      Layer.provide(Discovery.defaultLayer),
-      Layer.provide(Config.defaultLayer),
-      Layer.provide(Bus.layer),
-      Layer.provide(AppFileSystem.defaultLayer),
-      Layer.provide(Global.layer),
-      Layer.provide(RuntimeFlags.layer({ disableClaudeCodeSkills: true })),
-    ),
-    node,
-  ),
-)
-const itWithoutExternalSkills = testEffect(
-  Layer.mergeAll(
-    Skill.layer.pipe(
-      Layer.provide(Discovery.defaultLayer),
-      Layer.provide(Config.defaultLayer),
-      Layer.provide(Bus.layer),
-      Layer.provide(AppFileSystem.defaultLayer),
-      Layer.provide(Global.layer),
-      Layer.provide(RuntimeFlags.layer({ disableExternalSkills: true })),
-    ),
-    node,
-  ),
-)
-
-async function createGlobalSkill(homeDir: string) {
-  const skillDir = path.join(homeDir, ".claude", "skills", "global-test-skill")
-  await fs.mkdir(skillDir, { recursive: true })
-  await Bun.write(
-    path.join(skillDir, "SKILL.md"),
-    `---
-name: global-test-skill
-description: A global skill from ~/.claude/skills for testing.
----
-
-# Global Test Skill
-
-This skill is loaded from the global home directory.
-`,
+function skillLayer(flags: Partial<RuntimeFlags.Info>, home?: string) {
+  return Skill.layer.pipe(
+    Layer.provide(Discovery.defaultLayer),
+    Layer.provide(Config.defaultLayer),
+    Layer.provide(Bus.layer),
+    Layer.provide(AppFileSystem.defaultLayer),
+    Layer.provide(home ? Global.layerWith({ home }) : Global.layer),
+    Layer.provide(RuntimeFlags.layer(flags)),
   )
 }
 
-const withHome = <A, E, R>(home: string, self: Effect.Effect<A, E, R>) =>
-  Effect.acquireUseRelease(
-    Effect.sync(() => {
-      const prev = process.env.REDCODE_TEST_HOME
-      process.env.REDCODE_TEST_HOME = home
-      return prev
-    }),
-    () => self,
-    (prev) =>
-      Effect.sync(() => {
-        process.env.REDCODE_TEST_HOME = prev
-      }),
-  )
+const itWithoutClaudeCodeSkills = testEffect(Layer.merge(skillLayer({ disableClaudeCodeSkills: true }), node))
+const itWithoutExternalSkills = testEffect(Layer.merge(skillLayer({ disableExternalSkills: true }), node))
 
 describe("skill", () => {
   // 261203 Karina 同名 skill 的胜出者必须只由发现顺序决定。此前解析与赋值在同一次
@@ -151,7 +109,7 @@ description: Second test skill.
     })
     expect(list.find((x) => x.name === "skill-two")).toBeDefined()
     expect(yield* skill.dirs()).toContain(path.join(dir, ".redcode", "skill", "skill-two"))
-  }, { git: true }))
+  }))
 
   it.live("skips skills with missing frontmatter", inDirectory(function* (dir) {
     yield* Effect.promise(() =>
@@ -166,7 +124,7 @@ Just some content without YAML frontmatter.
 
     const skill = yield* Skill.Service
     expect((yield* skill.all()).filter((s) => s.location !== "<built-in>")).toEqual([])
-  }, { git: true }))
+  }))
 
   it.live("discovers skills without descriptions", inDirectory(function* (dir) {
     yield* Effect.promise(() =>
@@ -191,7 +149,7 @@ Instructions here.
     expect(item!.description).toBeUndefined()
     expect(Skill.fmt(list, { verbose: false })).toBe("No skills are currently available.")
     expect(Skill.fmt(list, { verbose: true })).toBe("No skills are currently available.")
-  }, { git: true }))
+  }))
 
   it.live("discovers skills from .claude/skills/ directory", inDirectory(function* (dir) {
     yield* Effect.promise(() =>
@@ -213,34 +171,28 @@ description: A skill in the .claude/skills directory.
     const item = list.find((x) => x.name === "claude-skill")
     expect(item).toBeDefined()
     expect(item!.location).toContain(path.join(".claude", "skills", "claude-skill", "SKILL.md"))
-  }, { git: true }))
+  }))
 
-  it.live("discovers global skills from ~/.claude/skills/ directory", function* () {
-    const tmp = yield* Effect.acquireRelease(
-      Effect.promise(() => tmpdir({ git: true })),
-      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
-    )
-
-    yield* withHome(
-      tmp.path,
-      Effect.gen(function* () {
-        yield* Effect.promise(() => createGlobalSkill(tmp.path))
-        yield* Effect.gen(function* () {
-          const skill = yield* Skill.Service
-          const list = (yield* skill.all()).filter((s) => s.location !== "<built-in>")
-          expect(list.length).toBe(1)
-          expect(list[0].name).toBe("global-test-skill")
-          expect(list[0].description).toBe("A global skill from ~/.claude/skills for testing.")
-          expect(list[0].location).toContain(path.join(".claude", "skills", "global-test-skill", "SKILL.md"))
-        }).pipe(provideInstance(tmp.path))
-      }),
-    )
-  })
+  for (const [folder, name] of [[".claude", "global-test-skill"], [".agents", "global-agent-skill"]]) {
+    itWithHome.live(`discovers global skills from ~/${folder}/skills/ directory`, inDirectory(function* () {
+      // home 和项目必须分开，否则只扫描项目也能通过全局发现测试。
+      const home = yield* tmpdirScoped()
+      const file = path.join(home, folder, "skills", name, "SKILL.md")
+      const description = `A global skill from ~/${folder}/skills for testing.`
+      yield* Effect.promise(() => Bun.write(file, `---\nname: ${name}\ndescription: ${description}\n---\n\n# Global skill\n`))
+      const skills = yield* Skill.Service.use((svc) => svc.all()).pipe(Effect.provide(skillLayer({}, home)))
+      const list = skills.filter((s) => s.location !== "<built-in>")
+      expect(list).toHaveLength(1)
+      expect(list[0].name).toBe(name)
+      expect(list[0].description).toBe(description)
+      expect(list[0].location).toBe(file)
+    }))
+  }
 
   it.live("returns empty array when no skills exist", inDirectory(function* () {
     const skill = yield* Skill.Service
     expect((yield* skill.all()).filter((s) => s.location !== "<built-in>")).toEqual([])
-  }, { git: true }))
+  }))
 
   it.live("discovers skills from .agents/skills/ directory", inDirectory(function* (dir) {
     yield* Effect.promise(() =>
@@ -262,45 +214,7 @@ description: A skill in the .agents/skills directory.
     const item = list.find((x) => x.name === "agent-skill")
     expect(item).toBeDefined()
     expect(item!.location).toContain(path.join(".agents", "skills", "agent-skill", "SKILL.md"))
-  }, { git: true }))
-
-  it.live("discovers global skills from ~/.agents/skills/ directory", function* () {
-    const tmp = yield* Effect.acquireRelease(
-      Effect.promise(() => tmpdir({ git: true })),
-      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
-    )
-
-    yield* withHome(
-      tmp.path,
-      Effect.gen(function* () {
-        const skillDir = path.join(tmp.path, ".agents", "skills", "global-agent-skill")
-        yield* Effect.promise(() => fs.mkdir(skillDir, { recursive: true }))
-        yield* Effect.promise(() =>
-          Bun.write(
-            path.join(skillDir, "SKILL.md"),
-            `---
-name: global-agent-skill
-description: A global skill from ~/.agents/skills for testing.
----
-
-# Global Agent Skill
-
-This skill is loaded from the global home directory.
-`,
-          ),
-        )
-
-        yield* Effect.gen(function* () {
-          const skill = yield* Skill.Service
-          const list = (yield* skill.all()).filter((s) => s.location !== "<built-in>")
-          expect(list.length).toBe(1)
-          expect(list[0].name).toBe("global-agent-skill")
-          expect(list[0].description).toBe("A global skill from ~/.agents/skills for testing.")
-          expect(list[0].location).toContain(path.join(".agents", "skills", "global-agent-skill", "SKILL.md"))
-        }).pipe(provideInstance(tmp.path))
-      }),
-    )
-  })
+  }))
 
   it.live("discovers skills from both .claude/skills/ and .agents/skills/", inDirectory(function* (dir) {
     yield* Effect.promise(() =>
@@ -333,7 +247,7 @@ description: A skill in the .agents/skills directory.
     expect(list.length).toBe(2)
     expect(list.find((x) => x.name === "claude-skill")).toBeDefined()
     expect(list.find((x) => x.name === "agent-skill")).toBeDefined()
-  }, { git: true }))
+  }))
 
   itWithoutClaudeCodeSkills.live("skips Claude Code skills when disabled", inDirectory(function* (dir) {
     yield* Effect.promise(() =>
@@ -364,7 +278,7 @@ description: A skill in the .agents/skills directory.
     const skill = yield* Skill.Service
     const list = (yield* skill.all()).filter((s) => s.location !== "<built-in>")
     expect(list.map((s) => s.name)).toEqual(["agent-skill"])
-  }, { git: true }))
+  }))
 
   itWithoutExternalSkills.live("skips external skill directories when disabled", inDirectory(function* (dir) {
     yield* Effect.promise(() =>
@@ -405,7 +319,7 @@ description: A skill in the .redcode/skill directory.
     const skill = yield* Skill.Service
     const list = (yield* skill.all()).filter((s) => s.location !== "<built-in>")
     expect(list.map((s) => s.name)).toEqual(["redcode-skill"])
-  }, { git: true }))
+  }))
 
   it.live("properly resolves directories that skills live in", inDirectory(function* (dir) {
     yield* Effect.promise(() =>
@@ -455,7 +369,7 @@ description: A skill in the .redcode/skills directory.
 
     const skill = yield* Skill.Service
     expect((yield* skill.dirs()).length).toBe(4)
-  }, { git: true }))
+  }))
 })
 
 // 260911 Red skill description 硬上限：来源不可控（用户/第三方 SKILL.md frontmatter），

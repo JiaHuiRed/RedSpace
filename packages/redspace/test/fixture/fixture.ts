@@ -106,6 +106,19 @@ async function stop(dir: string) {
   await $`git fsmonitor--daemon stop`.cwd(dir).quiet().nothrow()
 }
 
+// git init 已写好仓库格式等设置。只追加临时仓库自己的配置，避免每个实例再启动四次 Git。
+export function configureGit(dir: string) {
+  return fs.appendFile(path.join(dir, ".git", "config"), `
+[core]
+  fsmonitor = false
+[commit]
+  gpgsign = false
+[user]
+  email = test@redcode.test
+  name = Test
+`)
+}
+
 type TmpDirOptions<T> = {
   git?: boolean
   /** 见 tmpdirScoped 的同名选项。 */
@@ -122,10 +135,7 @@ export async function tmpdir<T>(options?: TmpDirOptions<T>) {
   if (!options?.git && !options?.bare) await fs.mkdir(path.join(dirpath, ".git"), { recursive: true })
   if (options?.git) {
     await $`git init`.cwd(dirpath).quiet()
-    await $`git config core.fsmonitor false`.cwd(dirpath).quiet()
-    await $`git config commit.gpgsign false`.cwd(dirpath).quiet()
-    await $`git config user.email "test@redcode.test"`.cwd(dirpath).quiet()
-    await $`git config user.name "Test"`.cwd(dirpath).quiet()
+    await configureGit(dirpath)
     await $`git commit --allow-empty -m "root commit ${dirpath}"`.cwd(dirpath).quiet()
   }
   if (options?.config) {
@@ -185,8 +195,11 @@ export function tmpdirScoped(options?: {
       }),
     )
 
-    const git = (...args: string[]) =>
-      spawner.spawn(ChildProcess.make("git", args, { cwd: dir })).pipe(Effect.flatMap((handle) => handle.exitCode))
+    const git = Effect.fnUntraced(function* (...args: string[]) {
+      const handle = yield* spawner.spawn(ChildProcess.make("git", args, { cwd: dir }))
+      const code = yield* handle.exitCode
+      if (code !== 0) return yield* Effect.die(new Error(`git ${args[0]} failed in ${dir} (exit ${code})`))
+    })
 
     // 260822 cc 没有 .git 时 project.fromDirectory 回落成 worktree="/"（无项目哨兵），
     // 配置发现就会从临时目录一路向上扫到盘根 —— 而 os.tmpdir() 在 Windows 上是
@@ -199,10 +212,7 @@ export function tmpdirScoped(options?: {
 
     if (options?.git) {
       yield* git("init")
-      yield* git("config", "core.fsmonitor", "false")
-      yield* git("config", "commit.gpgsign", "false")
-      yield* git("config", "user.email", "test@redcode.test")
-      yield* git("config", "user.name", "Test")
+      yield* Effect.promise(() => configureGit(dir))
       yield* git("commit", "--allow-empty", "-m", `root commit ${dir}`)
     }
 

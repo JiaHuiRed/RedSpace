@@ -8,7 +8,7 @@ import { ProjectID } from "../../src/project/schema"
 import { SessionID } from "../../src/session/schema"
 import * as Log from "@redcode-ai/core/util/log"
 import { $ } from "bun"
-import { tmpdirScoped } from "../fixture/fixture"
+import { configureGit, tmpdirScoped } from "../fixture/fixture"
 import { Effect, Layer } from "effect"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { testEffect } from "../lib/effect"
@@ -53,9 +53,7 @@ describe("migrateFromGlobal", () => {
     // 1. Start with git init but no commits — creates a path fallback project row
     const tmp = yield* tmpdirScoped()
     yield* Effect.promise(() => $`git init`.cwd(tmp).quiet())
-    yield* Effect.promise(() => $`git config user.name "Test"`.cwd(tmp).quiet())
-    yield* Effect.promise(() => $`git config user.email "test@redcode.test"`.cwd(tmp).quiet())
-    yield* Effect.promise(() => $`git config commit.gpgsign false`.cwd(tmp).quiet())
+    yield* Effect.promise(() => configureGit(tmp))
     const projects = yield* Project.Service
     const { project: pre } = yield* projects.fromDirectory(tmp)
     expect(pre.id).toMatch(/^path-/)
