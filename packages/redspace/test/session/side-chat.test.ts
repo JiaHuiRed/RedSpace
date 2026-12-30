@@ -338,3 +338,27 @@ it.live("closing a response body aborts the provider even without a request sign
     )
   }),
 )
+
+it.live("standalone text has no source session, tool executor, or previous story", () =>
+  provideTmpdirServer(
+    ({ llm }) =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const before = yield* sessions.list()
+        const generate = yield* SideChat.makeStandalone
+        yield* llm.text("First scene")
+        expect(yield* generate({ model, prompt: "A story near the sea" })).toBe("First scene")
+        yield* llm.text("Another scene")
+        expect(yield* generate({ model, prompt: "A story in the mountains" })).toBe("Another scene")
+        const [, second] = yield* llm.inputs
+        expect(second.messages).toEqual([{ role: "user", content: "A story in the mountains" }])
+        expect(second.stream).toBeTrue()
+        expect(second.tools).toBeUndefined()
+        expect(second.previous_response_id).toBeUndefined()
+        expect(yield* sessions.list()).toEqual(before)
+        expect(yield* generate({ model, prompt: "Cancelled" }, AbortSignal.abort())).toBeUndefined()
+        expect(yield* llm.inputs).toHaveLength(2)
+      }),
+    { config },
+  ),
+)

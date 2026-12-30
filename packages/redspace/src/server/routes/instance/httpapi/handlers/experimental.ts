@@ -6,11 +6,12 @@ import { MCP } from "@/mcp"
 import { Project } from "@/project/project"
 import { Provider } from "@/provider/provider"
 import { Session } from "@/session/session"
+import { SideChat } from "@/session/side-chat"
 import { ToolJsonSchema } from "@/tool/json-schema"
 import { ToolRegistry } from "@/tool/registry"
 import { Worktree } from "@/worktree"
-import { generateText } from "ai"
 import { Effect, Option } from "effect"
+import type * as HttpServerRequest from "effect/http/HttpServerRequest"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import { HttpApiBuilder, HttpApiError } from "effect/http-api"
 import { InstanceHttpApi } from "../api"
@@ -167,21 +168,17 @@ export const experimentalHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
       return yield* mcp.resources()
     })
 
-    // 260811 Red 首页动态 tips：裸 LLM 生成，缺省用最近使用的模型
+    // Home tips and office fiction share a text-only endpoint, never a conversation.
+    const standalone = yield* SideChat.makeStandalone
     const generate = Effect.fn("ExperimentalHttpApi.generate")(function* (ctx: {
       payload: typeof GeneratePayload.Type
+      request: HttpServerRequest.HttpServerRequest
     }) {
       return yield* Effect.gen(function* () {
         const model = ctx.payload.model ?? (yield* provider.defaultModel())
-        const resolved = yield* provider.getModel(model.providerID, model.modelID)
-        const language = yield* provider.getLanguage(resolved)
-        const text = yield* Effect.promise(() =>
-          generateText({
-            model: language,
-            temperature: 0.8,
-            messages: [{ role: "user", content: ctx.payload.prompt }],
-          }).then((r) => r.text),
-        )
+        const signal = ctx.request.source instanceof Request ? ctx.request.source.signal : undefined
+        const text = yield* standalone({ model, prompt: ctx.payload.prompt }, signal)
+        if (!text) return yield* new HttpApiError.InternalServerError({})
         return { text }
       }).pipe(Effect.catch(() => Effect.fail(new HttpApiError.InternalServerError({}))))
     })

@@ -802,7 +802,7 @@ const scenarios: Scenario[] = [
       }),
     ),
   // 260811 cc audit R13：coverage 模式报出的无场景路由（f3557e5 新增的裸 LLM 端点）。
-  // handler 走 provider.getLanguage + generateText，所以必须挂 TestLLMServer，
+  // 独立文本生成走真实 provider 传输，必须挂 TestLLMServer，
   // 否则会真去外呼。model 显式给 test/test-model，不依赖 defaultModel 的解析结果。
   http.protected
     .post("/experimental/generate", "experimental.generate")
@@ -815,7 +815,7 @@ const scenarios: Scenario[] = [
     }))
     .json(200, (body) => {
       object(body)
-      check(typeof body.text === "string", "generate should return text")
+      check(body.text === "generated text", "generate should collect visible text")
     }),
   http.protected
     .get("/experimental/session", "experimental.session.list")

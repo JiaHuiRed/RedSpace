@@ -93,10 +93,7 @@ export const make = Effect.gen(function* () {
   const sessions = yield* Session.Service
   const souls = yield* Soul.Service
   const companions = yield* Companion.Service
-  const providers = yield* Provider.Service
-  const auth = yield* Auth.Service
-  const config = yield* Config.Service
-  const flags = yield* RuntimeFlags.Service
+  const send = yield* makeTextStream
 
   const identity = Effect.fnUntraced(function* (source: Session.Info, input: Input) {
     if (input.mode === "code" && (source.companionID || input.companionID)) return undefined
@@ -150,6 +147,38 @@ export const make = Effect.gen(function* () {
       const persona = yield* identity(source, input).pipe(Effect.orElseSucceed(() => undefined))
       if (persona === undefined) return failure("identity")
 
+      return yield* send({ ...input, kind: "side", persona }, signal)
+    },
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(failure("model")),
+    ),
+  )
+})
+
+// A standalone request has no source session, voice, tools, or previous turns. Keep the
+// provider transport shared so OAuth, cancellation, redaction and limits stay identical.
+type Standalone = { model: Pick<Input["model"], "providerID" | "modelID">; prompt: string }
+type TextRequest = (Input & { kind: "side"; persona: string }) | (Standalone & { kind: "standalone" })
+
+export const makeStandalone = Effect.gen(function* () {
+  const send = yield* makeTextStream
+  return Effect.fn("Standalone.generate")(function* (input: Standalone, signal?: AbortSignal) {
+    if (signal?.aborted || !input.prompt.trim()) return
+    const stream = yield* send({ ...input, kind: "standalone" }, signal)
+    const events = yield* Stream.runCollect(stream)
+    if (events.at(-1)?.type !== "done") return
+    return events.map((event) => (event.type === "delta" ? event.text : "")).join("")
+  })
+})
+
+const makeTextStream = Effect.gen(function* () {
+  const providers = yield* Provider.Service
+  const auth = yield* Auth.Service
+  const config = yield* Config.Service
+  const flags = yield* RuntimeFlags.Service
+
+  return Effect.fnUntraced(
+    function* (input: TextRequest, signal?: AbortSignal) {
       const model = yield* providers.getModel(
         ProviderID.make(input.model.providerID),
         ModelID.make(input.model.modelID),
@@ -163,15 +192,20 @@ export const make = Effect.gen(function* () {
       if (language instanceof GitLabWorkflowLanguageModel) return failure("model")
       const provider = catalog[model.providerID]
       const redact = modelContentRedactor(credentials, cfg, catalog)
-      const system = SYSTEM + redact(persona)
+      const standalone = input.kind === "standalone"
+      const system = standalone
+        ? "Answer this standalone text request using only its contents."
+        : SYSTEM + redact(input.persona)
       if (Buffer.byteLength(system) > Buffer.byteLength(SYSTEM) + Soul.MAX_SOUL_BYTES + 256 + 5)
         return failure("identity")
-      const turns = messages(input, redact)
+      const turns: ModelMessage[] = standalone
+        ? [{ role: "user", content: redact(input.prompt) }]
+        : messages(input, redact)
 
       // Never share a provider thread, tool hooks, arbitrary request overrides or a diagnostic bucket with the main loop.
-      const id = `side-chat-v1-${crypto.randomUUID()}`
+      const id = `${standalone ? "standalone" : "side-chat"}-v1-${crypto.randomUUID()}`
       const options = ProviderTransform.options({ model, sessionID: id, providerOptions: provider.options })
-      const variant = input.model.variant
+      const variant = standalone ? undefined : input.model.variant
       if (variant && variant !== "default") {
         if (!model.variants || !Object.hasOwn(model.variants, variant)) return failure("model")
         // Only server-resolved effort fields can cross the side-chat boundary. Never forward arbitrary overrides.
@@ -209,7 +243,7 @@ export const make = Effect.gen(function* () {
       const developer = usesDeveloperInstructions({ model, provider, auth: credential, flags })
       if (developer) options.systemMessageMode = "developer"
       if (oauth && !developer) options.instructions = system
-      else turns.unshift({ role: "system", content: system })
+      else if (!standalone || oauth) turns.unshift({ role: "system", content: system })
       const zen = [provider.options.baseURL, model.api.url].some(
         (url) => typeof url === "string" && url.startsWith("https://opencode.ai/"),
       )
@@ -237,6 +271,7 @@ export const make = Effect.gen(function* () {
           },
           // Codex OAuth rejects max_output_tokens. The stream limit and deadline apply to every transport.
           maxOutputTokens: oauth ? undefined : maxTokens,
+          temperature: standalone && !oauth && model.capabilities.temperature ? 0.8 : undefined,
           maxRetries: 0,
           onError: () => {}, // The SDK's default logger can print raw request and response bodies.
         },

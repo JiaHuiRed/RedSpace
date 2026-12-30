@@ -417,7 +417,7 @@ function modelFrom(body: unknown) {
 }
 
 // 260811 cc：非流式（stream:false）回包。此前本服务器只会发 SSE，而 `generateText`
-// （/experimental/generate 走的就是它）发的是 stream:false、期望 JSON body，
+// 在非流式调用中期望 JSON body，
 // 于是 ai-sdk 拿 "data: {...}" 去 JSON.parse 直接炸成 500。这里把已排队的 SSE
 // 分片摊平成一个 chat.completion，队列 API（llmText 等）对两种调用方式都能用。
 function completion(item: Sse) {
@@ -708,7 +708,7 @@ export class TestLLMServer extends Context.Service<TestLLMServer, TestLLMServer.
         const req = yield* HttpServerRequest.HttpServerRequest
         const body = yield* req.json.pipe(Effect.orElseSucceed(() => ({})))
         const current = hit(req.originalUrl, body)
-        // 只有显式 stream:true 才回 SSE。generateText（/experimental/generate 用的）
+        // 只有显式 stream:true 才回 SSE。generateText
         // 是**省略** stream 字段而不是写 false，所以不能按 `!== false` 判。
         const streaming = (body as { stream?: unknown })?.stream === true
         if (isTitleRequest(body)) {
