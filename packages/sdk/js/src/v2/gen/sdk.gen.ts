@@ -97,6 +97,7 @@ import type {
   FormatterStatusErrors,
   FormatterStatusResponses,
   GeneratePayload,
+  GlobalAttachmentInput,
   GlobalConfigGetErrors,
   GlobalConfigGetResponses,
   GlobalConfigPermissionRemoveErrors,
@@ -121,6 +122,10 @@ import type {
   GlobalRuntimeStatsResponses,
   GlobalSessionActivityErrors,
   GlobalSessionActivityResponses,
+  GlobalStorageAttachmentsErrors,
+  GlobalStorageAttachmentsResponses,
+  GlobalStorageErrors,
+  GlobalStorageResponses,
   GlobalUpgradeErrors,
   GlobalUpgradeResponses,
   InstanceDisposeErrors,
@@ -826,6 +831,46 @@ export class Global extends HeyApiClient {
     return (options?.client ?? this.client).get<GlobalRuntimeStatsResponses, GlobalRuntimeStatsErrors, ThrowOnError>({
       url: "/global/runtime-stats",
       ...options,
+    })
+  }
+
+  /**
+   * Get storage usage
+   *
+   * Measure database pages, WAL and shared attachment bytes without scanning message bodies.
+   */
+  public storage<ThrowOnError extends boolean = false>(options?: Options<never, ThrowOnError>) {
+    return (options?.client ?? this.client).get<GlobalStorageResponses, GlobalStorageErrors, ThrowOnError>({
+      url: "/global/storage",
+      ...options,
+    })
+  }
+
+  /**
+   * Inspect or deduplicate historical attachments
+   *
+   * Scan in batches, then explicitly apply the preview using its short-lived token. Continue or cancel with that token.
+   */
+  public storageAttachments<ThrowOnError extends boolean = false>(
+    parameters?: {
+      globalAttachmentInput?: GlobalAttachmentInput
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams([parameters], [{ args: [{ key: "globalAttachmentInput", map: "body" }] }])
+    return (options?.client ?? this.client).post<
+      GlobalStorageAttachmentsResponses,
+      GlobalStorageAttachmentsErrors,
+      ThrowOnError
+    >({
+      url: "/global/storage/attachments",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 

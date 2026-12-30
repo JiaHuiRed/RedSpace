@@ -1,3 +1,4 @@
+import * as Attachment from "@/storage/attachment"
 import { cacheBuckets } from "@redcode-ai/core/util/cache-rate"
 import { NotFoundError } from "@/storage/storage"
 import { eq } from "drizzle-orm"
@@ -227,7 +228,7 @@ export default [
   }),
 
   SyncEvent.project(MessageV2.Event.PartUpdated, (db, data) => {
-    const storedPart = MessageV2.toStoredPart(data.part)
+    const { stored: storedPart, pending } = Attachment.prepare(MessageV2.toStoredPart(data.part))
     const { id, messageID, sessionID, ...rest } = storedPart
     // 260903 cc 这一行原先是无条件 `select *`，把整行 data 读出来再 JSON.parse —— 而它
     //   唯一的用处是 `usage(row.data)`，即「旧值若是 step-finish 就把它的用量冲抵掉」。
@@ -256,11 +257,13 @@ export default [
           target: PartTable.id, set: { data: rest },
           setWhere: sources?.has(messageID) ? sql`${PartTable.data} <> excluded.data` : undefined,
         })
-      if (evidence || hasCachedHistoryParts()) {
+      if (evidence || pending.size || hasCachedHistoryParts()) {
         // Conflicts update the existing row in place. Invalidate its stored
         // owner, not the owner claimed by a stale update event.
         const owner = write.returning({ sessionID: PartTable.session_id, messageID: PartTable.message_id }).get()
         if (owner) {
+          if (pending.size && (owner.sessionID !== sessionID || owner.messageID !== messageID))
+            throw new Error("Attachment part owner changed")
           const affected = !evidence || owner.sessionID === sessionID ? sources : ContextCompaction.sourceIDs(owner.sessionID)
           if (!exitOnly && affected?.has(owner.messageID)) ContextCompaction.invalidate(owner.sessionID, [owner.messageID])
           invalidateHistoryParts(owner.sessionID, owner.messageID)
@@ -276,7 +279,9 @@ export default [
     } catch (err) {
       if (!foreign(err)) throw err
       log.warn("ignored late part update", { partID: id, messageID, sessionID })
+      return
     }
+    Attachment.link(db, id, pending)
   }),
 
   ...nextProjectors,

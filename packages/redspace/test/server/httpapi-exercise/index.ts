@@ -189,6 +189,24 @@ const scenarios: Scenario[] = [
       check(!("configError" in body.recorder), "recorder configuration details should remain private")
     }),
   http.protected
+    .get("/global/storage", "global.storage")
+    .global()
+    .json(200, (body) => {
+      object(body)
+      check(typeof body.fileBytes === "number" && typeof body.freeBytes === "number", "expected database sizes")
+      check(!("path" in body), "database paths should remain private")
+    }),
+  http.protected
+    .post("/global/storage/attachments", "global.storageAttachments")
+    .global()
+    .mutating()
+    .at(() => ({ path: "/global/storage/attachments", body: { action: "scan" } }))
+    .json(200, (body) => {
+      object(body)
+      check(body.phase === "ready" || body.phase === "scanning", "expected a read-only scan")
+      check(body.changedParts === 0 && typeof body.token === "string", "expected a preview")
+    }),
+  http.protected
     .get("/global/event", "global.event")
     .global()
     .stream()

@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
+import { marker } from "../src/storage/attachment-url"
 
 // One row at a time, retain only digests for the current session. Never resolve
 // external references, cross permission boundaries or print identifiers.
@@ -14,14 +15,22 @@ export function attachmentUsage(db: Database) {
     externalImages: 0,
     malformed: 0,
   }
-  const rows = db.query<{ session_id: string; data: string }, []>(`
-    SELECT session_id, data FROM part
+  const rows = db.query<{ id: string; session_id: string; data: string }, []>(`
+    SELECT id, session_id, data FROM part
     WHERE CASE WHEN json_valid(data) THEN
       json_extract(data, '$.type') = 'file' OR
       (json_extract(data, '$.type') = 'tool' AND json_type(data, '$.state.attachments') = 'array')
     ELSE 1 END
     ORDER BY session_id, id
   `)
+  // Older databases have no blob table. Prepare the lookup only on a real
+  // reference and count bytes without loading or exporting the original.
+  function shared(id: string, digest: string) {
+    return db.query<{ size: number }, [string, string]>(`
+      SELECT length(data) AS size FROM part_attachment JOIN attachment_blob USING(digest)
+      WHERE part_id = ? AND digest = ?
+    `).get(id, digest)?.size
+  }
   let current: string | undefined
   let repeated = false
   const seen = new Set<string>()
@@ -40,31 +49,44 @@ export function attachmentUsage(db: Database) {
           result.malformed++
           continue
         }
-        if (!file.url.startsWith("data:")) {
-          result.externalImages++
-          continue
+        let digest: string
+        let size: number
+        if (file.url.startsWith(marker)) {
+          digest = file.url.slice(marker.length)
+          const length = shared(row.id, digest)
+          if (!length) {
+            result.malformed++
+            continue
+          }
+          size = length
+        } else {
+          if (!file.url.startsWith("data:")) {
+            result.externalImages++
+            continue
+          }
+          const comma = file.url.indexOf(",")
+          if (comma < 0 || !file.url.slice(0, comma).endsWith(";base64")) {
+            result.malformed++
+            continue
+          }
+          const raw = file.url.slice(comma + 1)
+          const bytes = Buffer.from(raw, "base64")
+          if (!bytes.length || bytes.toString("base64") !== raw) {
+            result.malformed++
+            continue
+          }
+          digest = createHash("sha256").update(bytes).digest("hex")
+          size = bytes.length
         }
-        const comma = file.url.indexOf(",")
-        if (comma < 0 || !file.url.slice(0, comma).endsWith(";base64")) {
-          result.malformed++
-          continue
-        }
-        const raw = file.url.slice(comma + 1)
-        const bytes = Buffer.from(raw, "base64")
-        if (!bytes.length || bytes.toString("base64") !== raw) {
-          result.malformed++
-          continue
-        }
-        const key = JSON.stringify([part.type, file.mime, file.metadata?.trust, file.metadata?.variant,
-          createHash("sha256").update(bytes).digest("hex")])
+        const key = JSON.stringify([part.type, file.mime, file.metadata?.trust, file.metadata?.variant, digest])
         if (!seen.size) result.sessionsWithImages++
         result.images++
-        result.bytes += bytes.length
+        result.bytes += size
         if (seen.has(key)) {
           if (!repeated) result.sessionsWithRepeats++
           repeated = true
           result.repeatImages++
-          result.repeatBytes += bytes.length
+          result.repeatBytes += size
         }
         seen.add(key)
       }

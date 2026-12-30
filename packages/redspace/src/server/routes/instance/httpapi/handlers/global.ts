@@ -1,3 +1,4 @@
+import * as Capacity from "@/storage/capacity"
 import { Reminder } from "@/reminder/reminder"
 import { Config } from "@/config/config"
 import { GlobalBus } from "@/bus/global"
@@ -231,6 +232,12 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       .handle("health", health)
       .handle("sessionActivity", sessionActivity)
       .handle("runtimeStats", runtimeStats)
+      .handle("storage", () =>
+        Effect.try({ try: Capacity.stats, catch: () => new HttpApiError.InternalServerError({}) }),
+      )
+      .handle("storageAttachments", ({ payload }) =>
+        Effect.try({ try: () => Capacity.attachments(payload), catch: () => new HttpApiError.InternalServerError({}) }),
+      )
       .handleRaw("event", event)
       .handle("configGet", configGet)
       .handle("configUpdate", configUpdate)

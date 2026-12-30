@@ -1,3 +1,4 @@
+import * as Attachment from "@/storage/attachment"
 import { fileURLToPath } from "node:url"
 import { CODEX_VIDEO_REFERENCE_MIME, isCodexVideoFile, isMediaReferenceMime, mediaReferenceKind } from "@redcode-ai/core/util/media-reference"
 import { supportsMediaClips } from "@/provider/astra-media"
@@ -846,6 +847,7 @@ export function toStoredPart(part: Part): Part {
 }
 
 export function fromStoredPart(part: Part): Part {
+  part = Attachment.restore(part)
   if (part.type !== "tool" || part.tool !== "edit" || part.state.status === "pending")
     return ComputerPrivacy.publicPart(part)
   const metadata = part.state.metadata

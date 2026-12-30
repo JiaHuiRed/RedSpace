@@ -92,7 +92,37 @@ const GlobalUpgradeResult = Schema.Union([
   }),
 ])
 
+const GlobalStorage = Schema.Struct({
+  fileBytes: NonNegativeInt,
+  walBytes: NonNegativeInt,
+  pageBytes: NonNegativeInt,
+  freeBytes: NonNegativeInt,
+  uniqueFiles: NonNegativeInt,
+  storedBytes: NonNegativeInt,
+  references: NonNegativeInt,
+  sourceBytes: NonNegativeInt,
+}).annotate({ identifier: "GlobalStorage" })
+
+const GlobalAttachmentInput = Schema.Struct({
+  action: Schema.Literals(["scan", "continue", "apply", "cancel"]),
+  token: Schema.optional(Schema.String),
+}).annotate({ identifier: "GlobalAttachmentInput" })
+
+const GlobalAttachmentProgress = Schema.Struct({
+  phase: Schema.Literals(["scanning", "ready", "applying", "done", "expired", "cancelled", "busy"]),
+  token: Schema.String,
+  scannedParts: NonNegativeInt,
+  inlineFiles: NonNegativeInt,
+  inlineBytes: NonNegativeInt,
+  duplicates: NonNegativeInt,
+  duplicateBytes: NonNegativeInt,
+  changedParts: NonNegativeInt,
+  skippedParts: NonNegativeInt,
+}).annotate({ identifier: "GlobalAttachmentProgress" })
+
 export const GlobalPaths = {
+  storage: "/global/storage",
+  storageAttachments: "/global/storage/attachments",
   health: "/global/health",
   sessionActivity: "/global/session-activity",
   runtimeStats: "/global/runtime-stats",
@@ -130,6 +160,27 @@ export const GlobalApi = HttpApi.make("global").add(
           identifier: "global.runtimeStats",
           summary: "Get runtime statistics",
           description: "Read server process memory and resource counts without starting directory instances.",
+        }),
+      ),
+      HttpApiEndpoint.get("storage", GlobalPaths.storage, {
+        success: described(GlobalStorage, "Database footprint and shared attachment totals in bytes"),
+        error: HttpApiError.InternalServerError,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "global.storage",
+          summary: "Get storage usage",
+          description: "Measure database pages, WAL and shared attachment bytes without scanning message bodies.",
+        }),
+      ),
+      HttpApiEndpoint.post("storageAttachments", GlobalPaths.storageAttachments, {
+        payload: GlobalAttachmentInput,
+        success: described(GlobalAttachmentProgress, "Attachment scan or deduplication progress"),
+        error: HttpApiError.InternalServerError,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "global.storageAttachments",
+          summary: "Inspect or deduplicate historical attachments",
+          description: "Scan in batches, then explicitly apply the preview using its short-lived token. Continue or cancel with that token.",
         }),
       ),
       HttpApiEndpoint.get("event", GlobalPaths.event, {

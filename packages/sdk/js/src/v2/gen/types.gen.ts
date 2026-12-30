@@ -2881,6 +2881,34 @@ export type GlobalEvent = {
     | SyncEventSessionNextCompactionEnded
 }
 
+export type GlobalAttachmentProgress = {
+  phase: "scanning" | "ready" | "applying" | "done" | "expired" | "cancelled" | "busy"
+  token: string
+  scannedParts: number
+  inlineFiles: number
+  inlineBytes: number
+  duplicates: number
+  duplicateBytes: number
+  changedParts: number
+  skippedParts: number
+}
+
+export type GlobalAttachmentInput = {
+  action: "scan" | "continue" | "apply" | "cancel"
+  token?: string
+}
+
+export type GlobalStorage = {
+  fileBytes: number
+  walBytes: number
+  pageBytes: number
+  freeBytes: number
+  uniqueFiles: number
+  storedBytes: number
+  references: number
+  sourceBytes: number
+}
+
 export type GlobalRuntimeStats = {
   sampledAt: number
   server: {
@@ -5953,6 +5981,65 @@ export type GlobalRuntimeStatsResponses = {
 }
 
 export type GlobalRuntimeStatsResponse = GlobalRuntimeStatsResponses[keyof GlobalRuntimeStatsResponses]
+
+export type GlobalStorageData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/global/storage"
+}
+
+export type GlobalStorageErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * InternalServerError
+   */
+  500: EffectHttpApiErrorInternalServerError
+}
+
+export type GlobalStorageError = GlobalStorageErrors[keyof GlobalStorageErrors]
+
+export type GlobalStorageResponses = {
+  /**
+   * Database footprint and shared attachment totals in bytes
+   */
+  200: GlobalStorage
+}
+
+export type GlobalStorageResponse = GlobalStorageResponses[keyof GlobalStorageResponses]
+
+export type GlobalStorageAttachmentsData = {
+  body?: GlobalAttachmentInput
+  path?: never
+  query?: never
+  url: "/global/storage/attachments"
+}
+
+export type GlobalStorageAttachmentsErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * InternalServerError
+   */
+  500: EffectHttpApiErrorInternalServerError
+}
+
+export type GlobalStorageAttachmentsError = GlobalStorageAttachmentsErrors[keyof GlobalStorageAttachmentsErrors]
+
+export type GlobalStorageAttachmentsResponses = {
+  /**
+   * Attachment scan or deduplication progress
+   */
+  200: GlobalAttachmentProgress
+}
+
+export type GlobalStorageAttachmentsResponse =
+  GlobalStorageAttachmentsResponses[keyof GlobalStorageAttachmentsResponses]
 
 export type GlobalEventData = {
   body?: never

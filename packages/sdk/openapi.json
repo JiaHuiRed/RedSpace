@@ -404,6 +404,109 @@
         ]
       }
     },
+    "/global/storage": {
+      "get": {
+        "tags": ["global"],
+        "operationId": "global.storage",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Database footprint and shared attachment totals in bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalStorage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "InternalServerError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/effect_HttpApiError_InternalServerError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Measure database pages, WAL and shared attachment bytes without scanning message bodies.",
+        "summary": "Get storage usage",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@redcode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.global.storage({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/global/storage/attachments": {
+      "post": {
+        "tags": ["global"],
+        "operationId": "global.storageAttachments",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Attachment scan or deduplication progress",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalAttachmentProgress"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "InternalServerError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/effect_HttpApiError_InternalServerError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Scan in batches, then explicitly apply the preview using its short-lived token. Continue or cancel with that token.",
+        "summary": "Inspect or deduplicate historical attachments",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GlobalAttachmentInput"
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@redcode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.global.storageAttachments({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/global/event": {
       "get": {
         "tags": ["global"],
@@ -24184,6 +24287,135 @@
           }
         },
         "required": ["directory", "payload"],
+        "additionalProperties": false
+      },
+      "GlobalAttachmentProgress": {
+        "type": "object",
+        "properties": {
+          "phase": {
+            "type": "string",
+            "enum": ["scanning", "ready", "applying", "done", "expired", "cancelled", "busy"]
+          },
+          "token": {
+            "type": "string"
+          },
+          "scannedParts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "inlineFiles": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "inlineBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "duplicates": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "duplicateBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "changedParts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "skippedParts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "phase",
+          "token",
+          "scannedParts",
+          "inlineFiles",
+          "inlineBytes",
+          "duplicates",
+          "duplicateBytes",
+          "changedParts",
+          "skippedParts"
+        ],
+        "additionalProperties": false
+      },
+      "GlobalAttachmentInput": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["scan", "continue", "apply", "cancel"]
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": ["action"],
+        "additionalProperties": false
+      },
+      "GlobalStorage": {
+        "type": "object",
+        "properties": {
+          "fileBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "walBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "pageBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "freeBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "uniqueFiles": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "storedBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "references": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "sourceBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "fileBytes",
+          "walBytes",
+          "pageBytes",
+          "freeBytes",
+          "uniqueFiles",
+          "storedBytes",
+          "references",
+          "sourceBytes"
+        ],
         "additionalProperties": false
       },
       "GlobalRuntimeStats": {
