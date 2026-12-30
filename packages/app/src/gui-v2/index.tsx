@@ -1,5 +1,6 @@
 import { openReminders } from "./reminder-receipt"
 import { dailyHandoff } from "./daily-handoff"
+import { WorkspaceCommands } from "./workspace-commands"
 import { createSideDock, SideInbox, SideDock, SideDockPanel } from "./side-dock"
 import { ReaderActions, createReaderActions } from "./reader-actions"
 import { isImeKey } from "@redcode-ai/ui/hooks"
@@ -1260,6 +1261,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         <V2TooltipLayer />
         <Show when={wallpaperURL()}><LiquidGlassFilters /></Show>
         <Show when={clipboard()} keyed>{(value) => <IslandClipboardCapture clipboard={value} />}</Show>
+        <WorkspaceCommands />
         <header class="gui-v2-header">
           <div class="gui-v2-header-start">
             <a

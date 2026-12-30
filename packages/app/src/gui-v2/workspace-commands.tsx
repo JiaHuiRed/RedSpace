@@ -1,0 +1,109 @@
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { useReaderActions } from "./reader-actions"
+import { guiV2Locale, t } from "./strings"
+import {
+  bindShortcut, chooseModelKey, chooseModeKey, computerShortcut, findTextKey, focusDraftKey, focusRequestKey,
+  isTypingKey, newDraftKey, paletteKey, queueOnceKey, quickFileKey, runWorkspaceAction, searchShortcut,
+  shortcutLabel, terminalShortcut, workspaceBinding, workspaceSendBinding, type Shortcut,
+} from "./workspace-shortcuts"
+import "./workspace-commands.css"
+
+const zh = guiV2Locale === "zh"
+type Command = { title: string; scope: string; key?: string; run: () => void }
+const conversation = zh ? "当前会话" : "Conversation"
+const project = zh ? "当前项目" : "Project"
+const app = zh ? "窗口" : "Window"
+const locate = zh ? "仅定位" : "Focus only"
+const binding = (item: Shortcut) => shortcutLabel(workspaceBinding(item))
+const button = (name: string) => document.querySelector<HTMLElement>('[data-action="' + name + '"]')
+const navigation = (item: Shortcut, scope = conversation): Command =>
+  ({ title: t(item.label), scope, key: binding(item), run: () => runWorkspaceAction(item) })
+
+export function WorkspaceCommands() {
+  const reader = useReaderActions()
+  const [query, setQuery] = createSignal("")
+  const [index, setIndex] = createSignal(0)
+  const [visible, setVisible] = createSignal(false)
+  let dialog!: HTMLDialogElement
+  let search!: HTMLInputElement
+  let previous: Element | null
+  const commands = createMemo((): Command[] => {
+    if (!visible()) return []
+    const list: Command[] = [
+      { title: zh ? "搜索会话标题" : "Search conversation titles", scope: app, key: binding(searchShortcut), run: () => reader?.titles()?.("") },
+      navigation(findTextKey), navigation(quickFileKey, project), navigation(newDraftKey, project),
+      navigation(chooseModelKey), navigation(chooseModeKey), navigation(focusDraftKey),
+      { title: zh ? "侧聊" : "Side chat", scope: conversation, run: () => button("daily-toggle")?.click() },
+      { title: zh ? "飞行记录仪" : "Flight recorder", scope: app, run: () => button("rail-flight")?.click() },
+      { title: zh ? "项目后台任务" : "Background tasks", scope: project, run: () => button("rail-background")?.click() },
+      { title: zh ? "终端" : "Terminal", scope: project, key: binding(terminalShortcut), run: () => button("rail-terminal")?.click() },
+      { title: zh ? "快捷键设置" : "Keyboard settings", scope: app,
+        run: () => window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: { section: "keys" } })) },
+      { title: zh ? "设置" : "Settings", scope: app, run: () => window.dispatchEvent(new CustomEvent("gui-v2:settings")) },
+      // These commands may focus a control but must never synthesize its keystroke or confirm it.
+      { title: zh ? "排队发送 · 仅本次" : "Queue once", scope: locate, key: binding(queueOnceKey),
+        run: () => (button("send-timing") ?? previous?.closest("textarea") ?? document.querySelector<HTMLElement>("main textarea[data-slot=draft]"))?.focus() },
+      { title: zh ? "授权与提问" : "Permissions and questions", scope: locate, key: binding(focusRequestKey), run: () => runWorkspaceAction(focusRequestKey) },
+      { title: zh ? "发送消息" : "Send message", scope: locate, key: shortcutLabel(workspaceSendBinding()),
+        run: () => document.querySelector<HTMLElement>("main textarea[data-slot=draft]")?.focus() },
+      { title: zh ? "删除会话 · 会话菜单" : "Delete conversation · menu", scope: locate, run: () => button("session-menu")?.focus() },
+      { title: zh ? "接管屏幕 · 电脑控制" : "Computer control", scope: locate, key: binding(computerShortcut), run: () => button("computer-use")?.focus() },
+    ]
+    return list
+  })
+  const results = createMemo(() => {
+    const words = query().toLowerCase().trim().split(/\s+/)
+    return commands().filter((cmd) => {
+      const text = [cmd.title, cmd.scope, cmd.key].join(" ").toLowerCase()
+      return words.every((word) => text.includes(word))
+    })
+  })
+
+  bindShortcut(paletteKey, () => {
+    previous = document.activeElement
+    setQuery("")
+    setIndex(0)
+    setVisible(true)
+    dialog.showModal()
+    search.focus()
+  })
+  const close = () => {
+    if (dialog.open) dialog.close()
+    setVisible(false)
+  }
+  window.addEventListener("hashchange", close)
+  onCleanup(() => window.removeEventListener("hashchange", close))
+  function execute(command?: Command) {
+    if (!command || !dialog.open) return
+    close()
+    command.run()
+  }
+  return <dialog ref={dialog} class="gui-v2-commands" aria-label={t(paletteKey.label)} onClose={() => setVisible(dialog.open)}
+    onClick={(event) => { if (event.target === dialog) close() }}>
+    <div>
+      <input ref={search} type="search" role="combobox" aria-expanded="true" aria-controls="v2-command-list"
+        aria-activedescendant={results()[index()] ? "v2-command-" + index() : undefined}
+        data-slot="command-query" aria-label={t(paletteKey.label)}
+        placeholder={zh ? "搜索命令…" : "Find a command…"} value={query()}
+        onInput={(event) => { setQuery(event.currentTarget.value); setIndex(0) }}
+        onKeyDown={(event) => {
+          if (isTypingKey(event) || event.defaultPrevented) return
+          const n = results().length
+          if (event.key === "Escape") { event.preventDefault(); close(); return }
+          if (event.key === "Enter") { event.preventDefault(); if (!event.repeat) execute(results()[index()]); return }
+          if (!n || !["ArrowDown", "ArrowUp"].includes(event.key)) return
+          event.preventDefault()
+          setIndex((index() + (event.key === "ArrowDown" ? 1 : -1) + n) % n)
+          dialog.querySelector('[aria-selected=true]')?.scrollIntoView({ block: "nearest" })
+        }} />
+      <div id="v2-command-list" role="listbox">
+        <For each={results()} fallback={<p>{zh ? "没有匹配的命令" : "No matching commands"}</p>}>
+          {(cmd, i) => <button type="button" role="option" id={"v2-command-" + i()} aria-selected={i() === index()}
+            tabindex="-1" onClick={() => execute(cmd)}>
+            <span>{cmd.title}</span><small>{cmd.scope}</small><Show when={cmd.key}><kbd>{cmd.key}</kbd></Show>
+          </button>}
+        </For>
+      </div>
+    </div>
+  </dialog>
+}

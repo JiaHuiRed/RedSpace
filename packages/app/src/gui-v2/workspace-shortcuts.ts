@@ -1,7 +1,7 @@
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import { formatKeybind, IS_MAC, matchKeybind, parseKeybind, sameKey } from "@/context/command"
 import type { useSettings } from "@/context/settings"
-import { createSignal, onCleanup } from "solid-js"
+import { createMemo, createSignal, onCleanup } from "solid-js"
 
 export const searchShortcut = {
   id: "v2.session.search",
@@ -38,6 +38,7 @@ export const nextUnreadKey = { id: "v2.nextUnread", label: "settings.keys.nextUn
 export const prevProjectKey = { id: "v2.prevProject", label: "settings.keys.prevProject", defaultKey: "mod+alt+arrowup" } as const
 export const nextProjectKey = { id: "v2.nextProject", label: "settings.keys.nextProject", defaultKey: "mod+alt+arrowdown" } as const
 export const quickFileKey = { id: "v2.quickFile", label: "settings.keys.quickFile", defaultKey: "mod+alt+p" } as const
+export const paletteKey = { id: "v2.palette", label: "settings.keys.palette", defaultKey: "mod+shift+p" } as const
 export const workspaceShortcuts = [
   searchShortcut, terminalShortcut, attachShortcut, computerShortcut,
   approveKey,
@@ -62,12 +63,13 @@ export const workspaceShortcuts = [
   prevProjectKey,
   nextProjectKey,
   quickFileKey,
+  paletteKey,
   voiceShortcut,
 ] as const
 
 export const sendShortcutID = "v2.prompt.send"
 
-type Shortcut = (typeof workspaceShortcuts)[number]
+export type Shortcut = (typeof workspaceShortcuts)[number]
 type Keybinds = ReturnType<typeof useSettings>["keybinds"]
 
 // The rail's settings island owns the existing settings.v3 store. Before its
@@ -148,18 +150,34 @@ export function overlayOpen() {
   return !!document.querySelector('dialog[open], [aria-modal="true"], [role="alertdialog"], [role="menu"]:not([hidden]), .gui-v2-choice-popover')
 }
 
-export function bindShortcut(shortcut: Shortcut, run: (event: KeyboardEvent) => boolean | void) {
-  const keydown = (event: KeyboardEvent) => {
-    if (!matchesWorkspaceShortcut(shortcut, event)) return
-    if (run(event) !== false) event.preventDefault()
-  }
-  window.addEventListener("keydown", keydown)
-  onCleanup(() => window.removeEventListener("keydown", keydown))
+type Action = () => boolean | void
+const active = new Map<Shortcut, Set<Action>>()
+
+export function runWorkspaceAction(shortcut: Shortcut) {
+  for (const run of active.get(shortcut) ?? []) if (run() !== false) return true
+  return false
 }
 
-export function matchesWorkspaceShortcut(shortcut: Shortcut, event: KeyboardEvent) {
+export function bindShortcut(shortcut: Shortcut, run: Action) {
+  const actions = active.get(shortcut) ?? new Set<Action>()
+  actions.add(run)
+  active.set(shortcut, actions)
+  const keys = createMemo(() => parseKeybind(workspaceBinding(shortcut)))
+  const keydown = (event: KeyboardEvent) => {
+    if (!matchesWorkspaceShortcut(shortcut, event, keys())) return
+    if (run() !== false) event.preventDefault()
+  }
+  window.addEventListener("keydown", keydown)
+  onCleanup(() => {
+    actions.delete(run)
+    if (!actions.size) active.delete(shortcut)
+    window.removeEventListener("keydown", keydown)
+  })
+}
+
+export function matchesWorkspaceShortcut(shortcut: Shortcut, event: KeyboardEvent, keys?: ReturnType<typeof parseKeybind>) {
   if (!(event.ctrlKey || event.altKey || event.metaKey) || !canDispatch(event)) return false
-  if (!matchKeybind(parseKeybind(workspaceBinding(shortcut)), event)) return false
+  if (!matchKeybind(keys ?? parseKeybind(workspaceBinding(shortcut)), event)) return false
   if (overlayOpen()) return false
   return (
     shortcut.id === terminalShortcut.id ||
