@@ -1,11 +1,13 @@
 // Slash commands live on the server. Keyboard preferences stay in local settings.
 import { formatKeybind, recordKeybind } from "@/context/command"
 import { useSettings } from "@/context/settings"
-import { createResource, createSignal, For, Show } from "solid-js"
+import { createMemo, createResource, createSignal, For, Show } from "solid-js"
 import type { Config, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { t } from "./strings"
 import { readConfig, safeRead } from "./workspace-settings-resource"
 import {
+  approveKey,
+  defaultBinding,
   isTypingKey,
   isWorkspaceBinding,
   sendShortcutID,
@@ -59,7 +61,10 @@ export function SettingsKeys(props: { client?: OpencodeClient; directory?: strin
 function ShortcutsSection() {
   const settings = useSettings()
   const [active, setActive] = createSignal<(typeof workspaceShortcuts)[number]["id"]>()
-  const [error, setError] = createSignal<string>()
+  const [error, setError] = createSignal<{ id: string; message: string }>()
+  const fallback = defaultBinding(approveKey, "mod+enter")
+  const occupied = createMemo(() => settings.keybinds.get(approveKey.id) === undefined
+    ? workspaceBindingConflict(approveKey, fallback) : undefined)
   const stop = () => {
     setActive(undefined)
     setError(undefined)
@@ -67,7 +72,7 @@ function ShortcutsSection() {
   const conflict = (shortcut: (typeof workspaceShortcuts)[number], value: string) => {
     const other = workspaceBindingConflict(shortcut, value)
     if (!other) return false
-    setError(t("settings.keys.conflict", { action: t(other.label) }))
+    setError({ id: shortcut.id, message: t("settings.keys.conflict", { action: t(other.label) }) })
     return true
   }
 
@@ -76,7 +81,9 @@ function ShortcutsSection() {
       <SettingsGroup scope="local" title={t("settings.keys.shortcuts")} description={t("settings.keys.shortcuts.hint")}>
         <SettingsRow
           label={t("settings.keys.send")}
-          hint={workspaceSendBinding() === "enter" ? t("settings.keys.shiftNewline") : t("settings.keys.enterNewline")}
+          hint={occupied() ? t("settings.keys.approveConflict", {
+            action: t(occupied()!.label), key: formatKeybind(fallback), send: formatKeybind("mod+enter"),
+          }) : workspaceSendBinding() === "enter" ? t("settings.keys.shiftNewline") : t("settings.keys.enterNewline")}
           item={{ "data-keybind": sendShortcutID }}
         >
           <SettingsSelect
@@ -84,13 +91,19 @@ function ShortcutsSection() {
             value={workspaceSendBinding()}
             options={[
               { value: "enter", label: formatKeybind("enter") },
-              { value: "mod+enter", label: formatKeybind("mod+enter") },
+              { value: "mod+enter", label: formatKeybind("mod+enter"), disabled: !!occupied() },
             ]}
             onChange={(value) => {
+              if (value === "mod+enter" && occupied()) return
               if (value === "mod+enter") settings.keybinds.set(sendShortcutID, value)
               else settings.keybinds.reset(sendShortcutID)
             }}
           />
+          <Show when={occupied()}>{(other) =>
+            <SettingsButton tone="quiet" action="resolve-approve-conflict" onClick={() => {
+              document.querySelector<HTMLButtonElement>(`[data-keybind="${other().id}"] [data-action="shortcut-record"]`)?.focus()
+            }}>{t(other().label)}</SettingsButton>
+          }</Show>
         </SettingsRow>
         <For each={workspaceShortcuts}>
           {(shortcut) => {
@@ -98,6 +111,7 @@ function ShortcutsSection() {
             const custom = () => settings.keybinds.get(shortcut.id)
             const keys = () => formatKeybind(workspaceBinding(shortcut))
             const label = t(shortcut.label)
+            const problem = () => error()?.id === shortcut.id ? error()?.message : undefined
             let button!: HTMLButtonElement
             return (
               <SettingsRow
@@ -113,6 +127,7 @@ function ShortcutsSection() {
                   data-action="shortcut-record"
                   aria-label={`${label}: ${editing() ? t("settings.keys.record") : keys() || t("settings.keys.unassigned")}`}
                   aria-pressed={editing()}
+                  aria-describedby={problem() ? "v2-shortcut-error" : undefined}
                   onClick={() => {
                     if (editing()) return stop()
                     setError(undefined)
@@ -137,7 +152,7 @@ function ShortcutsSection() {
                     }
                     const value = recordKeybind(event)
                     if (!value) return
-                    if (!isWorkspaceBinding(value)) return setError(t("settings.keys.reserved"))
+                    if (!isWorkspaceBinding(value)) return setError({ id: shortcut.id, message: t("settings.keys.reserved") })
                     if (conflict(shortcut, value)) return
                     settings.keybinds.set(shortcut.id, value)
                     stop()
@@ -155,25 +170,24 @@ function ShortcutsSection() {
                   disabled={custom() === undefined}
                   onClick={() => {
                     stop()
-                    if (conflict(shortcut, shortcut.defaultKey)) return
+                    if (conflict(shortcut, defaultBinding(shortcut))) return
                     settings.keybinds.reset(shortcut.id)
                     button.focus({ preventScroll: true })
                   }}
                 >
                   {t("settings.keys.reset")}
                 </SettingsButton>
+                <Show when={problem()}>{(message) =>
+                  <p id="v2-shortcut-error" class="gui-v2-settings-error" role="alert" data-slot="shortcut-error"
+                    ref={(el) => queueMicrotask(() => el.scrollIntoView({ block: "nearest" }))}>
+                    {message()}
+                  </p>
+                }</Show>
               </SettingsRow>
             )
           }}
         </For>
       </SettingsGroup>
-      <Show when={error()}>
-        {(message) => (
-          <p class="gui-v2-settings-error" role="alert" data-slot="shortcut-error">
-            {message()}
-          </p>
-        )}
-      </Show>
     </div>
   )
 }

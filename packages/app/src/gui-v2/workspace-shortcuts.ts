@@ -116,13 +116,15 @@ function override(id: string) {
   return store && store !== "loading" ? store.get(id) : undefined
 }
 
+export function defaultBinding(shortcut: Shortcut, send = workspaceSendBinding()) {
+  return shortcut === approveKey && send === "mod+enter" ? "mod+alt+enter" : shortcut.defaultKey
+}
+
 export function workspaceBinding(shortcut: Shortcut) {
   const value = override(shortcut.id)
   if (typeof value === "string" && isWorkspaceBinding(value)) return value
   // An existing custom binding always wins over a newly introduced default.
-  const fallback = shortcut === approveKey && workspaceSendBinding() === "mod+enter"
-    ? "mod+alt+enter"
-    : shortcut.defaultKey
+  const fallback = defaultBinding(shortcut)
   if (shortcut !== searchShortcut && shortcut !== terminalShortcut && shortcut !== attachShortcut) {
     const [key] = parseKeybind(fallback)
     if (key && workspaceShortcuts.some((item) => parseKeybind(override(item.id) ?? "").some((k) => sameKey(k, key))))

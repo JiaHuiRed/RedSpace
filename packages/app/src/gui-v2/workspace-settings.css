@@ -947,8 +947,9 @@
   gap: 4px;
 }
 
-.gui-v2-settings-shortcuts > [role="alert"] {
-  margin-top: 8px;
+.gui-v2-settings-shortcuts [role="alert"] {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
 }
 
 .gui-v2-settings-error {
