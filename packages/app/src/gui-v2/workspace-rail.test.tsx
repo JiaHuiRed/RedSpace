@@ -13,6 +13,7 @@ const originalMatchMedia = window.matchMedia
 beforeEach(() => {
   narrow = false
   localStorage.clear()
+  sessionStorage.clear()
   window.matchMedia = ((query: string) => ({
     matches: query.includes("820px") && narrow,
     media: query,
@@ -30,6 +31,7 @@ afterEach(() => {
   document.body.replaceChildren()
   window.matchMedia = originalMatchMedia
   localStorage.clear()
+  sessionStorage.clear()
 })
 
 const entry = (title: string) => ({ id: title, title, directory: "/" + title, detail: title })
@@ -75,7 +77,14 @@ test("both rail layouts offer one set of tools, with shortcuts above settings wh
   expect([...rail.querySelectorAll(".gui-v2-rail-tools button")].map((button) => button.getAttribute("data-action")))
     .toEqual(tools)
   expect(rail.querySelector(".gui-v2-rail-quick-tools")).toBeNull()
-  expect(rail.querySelector("details.gui-v2-rail-tools")?.hasAttribute("open")).toBe(false)
+  const group = rail.querySelector<HTMLDetailsElement>("details.gui-v2-rail-tools")!
+  expect(group.open).toBe(true)
+  group.open = false
+  group.dispatchEvent(new Event("toggle"))
+  const toggle = rail.querySelector<HTMLButtonElement>('[data-action="toggle-sidebar"]')!
+  toggle.click()
+  toggle.click()
+  expect(rail.querySelector<HTMLDetailsElement>("details.gui-v2-rail-tools")!.open).toBe(false)
   expect(rail.querySelector('nav [data-action="rail-recent"]')).not.toBeNull()
   expect(rail.querySelector('nav [data-mode]')).toBeNull()
   expect(rail.querySelector('[data-action="rail-providers"], [data-action="rail-scheme"]')).toBeNull()

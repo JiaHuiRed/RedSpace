@@ -134,7 +134,8 @@ test("the context capsule copies the exact session ID and loads the actual conte
 
   await page.setViewportSize({ width: 1100, height: 670 })
   const entry = capsule.locator('[data-action="open-capsules"]')
-  if (await entry.isVisible()) await entry.click()
+  await expect(entry).toBeVisible()
+  await entry.click()
   if (await sessionInfo.getAttribute("open") === null) await sessionSummary.click()
   await expect(session.getByRole("button")).toBeInViewport({ ratio: 1 })
   await expect(sessionInfo.locator('[data-slot="context-session-active"] time')).toBeInViewport({ ratio: 1 })

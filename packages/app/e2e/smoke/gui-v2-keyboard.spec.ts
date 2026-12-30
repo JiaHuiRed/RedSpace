@@ -102,11 +102,24 @@ test("session and project jumps restore the previous reader and draft", async ({
   const title = page.locator("main h1")
   await page.keyboard.press("Alt+ArrowDown")
   await expect(title).toHaveText(fixture.sessions[1]!.title)
-  await page.keyboard.press("Alt+ArrowUp")
-  await expect(title).toHaveText(source.title)
-  await page.keyboard.press("Control+Alt+n")
-  await expect(field).toBeFocused()
-  await expect(page).toHaveURL(new RegExp("#code/" + fixture.project.id + "$"))
+  await expect(page.locator("main [data-component=session-reader]")).toHaveAttribute("data-state", "ready")
+  const detail = apiPath("/session/" + source.id)
+  const response = Promise.withResolvers<void>()
+  await page.route(detail, async (route) => {
+    await response.promise
+    await route.fallback()
+  }, { times: 1 })
+  try {
+    const request = page.waitForRequest((req) => detail(new URL(req.url())))
+    await page.keyboard.press("Alt+ArrowUp")
+    await request
+    await expect(title).toHaveText(source.title)
+    await page.keyboard.press("Control+Alt+n")
+    await expect(field).toBeFocused()
+    await expect(page).toHaveURL(new RegExp("#code/" + fixture.project.id + "$"))
+  } finally {
+    response.resolve()
+  }
   await page.keyboard.press("Control+Alt+ArrowDown")
   await expect(page).toHaveURL(/#code\/proj_0/)
   await page.keyboard.press("Control+Alt+ArrowUp")

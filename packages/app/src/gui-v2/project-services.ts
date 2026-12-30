@@ -59,26 +59,30 @@ export function watchTerminal(client: object, directory: string) {
   const id = Symbol()
   const [, update] = sources(client)
   let tail = ""
+  let complete: string[] = []
   return {
     read(chunk: string) {
-      const line = tail + chunk.slice(-12000)
-      tail =
-        line
-          .slice(-196)
-          .split(/[\r\n]/)
-          .pop() ?? ""
-      if (!line.includes("://")) return
-      const found = projectServices(line)
-      if (found.length)
-        update((old) => {
-          const previous = old.get(id)?.urls ?? []
-          const urls = [...new Set([...found, ...previous])].slice(0, 8)
-          if (urls.length === previous.length && urls.every((url, i) => url === previous[i])) return old
-          return new Map(old).set(id, { key, urls })
-        })
+      // A terminal can split a valid URL in the middle of its port or path.
+      // Only commit completed tokens. Replace the provisional hint on every continuation.
+      const text = tail + chunk.slice(-12000)
+      let end = text.length
+      while (end && !/\s/.test(text[end - 1])) end--
+      tail = text.slice(Math.max(end, text.length - 1024))
+      if (!text.includes("://")) return
+      const found = projectServices(text)
+      const urls = [...new Set([...found, ...complete])].slice(0, 8)
+      if (end) complete = tail.includes("://")
+        ? [...new Set([...projectServices(text.slice(0, end)), ...complete])].slice(0, 8)
+        : urls
+      update((old) => {
+        const prior = old.get(id)?.urls ?? []
+        if (urls.length === prior.length && urls.every((url, i) => url === prior[i])) return old
+        return new Map(old).set(id, { key, urls })
+      })
     },
     dispose() {
       tail = ""
+      complete = []
       update((old) => {
         if (!old.has(id)) return old
         const next = new Map(old)

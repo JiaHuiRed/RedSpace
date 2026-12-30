@@ -447,7 +447,10 @@
   padding: 0;
   border: 1px solid var(--v2-border-border-muted);
   cursor: pointer;
-  font: 600 var(--v2-type-ui)/1 var(--font-family-sans);
+  font-family: inherit;
+  font-size: var(--v2-type-ui);
+  font-weight: 600;
+  line-height: 1;
 }
 .gui-v2-profile .gui-v2-settings-avatar:is(:hover, [aria-pressed="true"]) {
   outline: 2px solid var(--v2-theme-accent);

@@ -188,9 +188,6 @@ export function WorkspaceSessions(props: {
   onCleanup(() => {
     mounted = false
   })
-  let handoff:
-    | { id: string; value: string; start: number; end: number; direction: HTMLTextAreaElement["selectionDirection"] }
-    | undefined
   // 仍停在这份草稿上才允许把确认结果转成真实会话路由；目录切换也算离开旧草稿。
   const stillOnDraft = (directory: string) => {
     if (props.onDailySession) return mounted && draftMode() && props.owner.directory === directory
@@ -207,16 +204,6 @@ export function WorkspaceSessions(props: {
   const created = (session: DraftSession) => {
     const directory = draftDirectory()
     if (!directory || !stillOnDraft(directory)) return
-    const input = document.activeElement
-    if (input instanceof HTMLTextAreaElement && input.dataset.slot === "draft") {
-      handoff = {
-        id: session.id,
-        value: input.value,
-        start: input.selectionStart,
-        end: input.selectionEnd,
-        direction: input.selectionDirection,
-      }
-    }
     // 真实会话路由用创建结果里的实际项目/伙伴，不用草稿占位。
     recent = undefined
     const owner = props.mode === "chat" ? (session.companionID ?? props.owner.id) : session.projectID
@@ -304,7 +291,6 @@ export function WorkspaceSessions(props: {
       pageRun = undefined
       setFetchingMore(false)
       setMoreFailed(false)
-      if (handoff && handoff.id !== id) handoff = undefined
       // `new` 是本地草稿：不读会话、不建 feed，也不把占位 ID 当 sessionID 查服务端。
       if (isNewSessionRoute(id)) {
         setLocalDrafts([])
@@ -750,14 +736,6 @@ export function WorkspaceSessions(props: {
                 soul={row.soul}
                 writeAttachment={props.writeAttachment}
                 onTitleChange={applyTitle}
-                onEditorReady={(editor) => {
-                  const selection = handoff
-                  handoff = undefined
-                  if (selection?.id !== row.id || selection.value !== editor.value) return
-                  if (document.activeElement !== document.body && document.activeElement !== editor) return
-                  editor.focus({ preventScroll: true })
-                  editor.setSelectionRange(selection.start, selection.end, selection.direction)
-                }}
               />
             </Suspense>
           )}

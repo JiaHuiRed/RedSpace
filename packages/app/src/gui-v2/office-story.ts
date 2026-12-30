@@ -109,7 +109,7 @@ export function storyPrompt(chapters: readonly Chapter[], action: string) {
     "写一段中文互动小说。用玩家第一人称，约 200 字，只推进一个场景，不替玩家作关键决定。",
     "让人物有自己的日程和动机，只知道亲历或被告知的事。用细节回应过去的选择，不展示数值。",
     "玩家可以自由行动，不必限定在上一页的选项内。正文后给出四个符合当前场景、走向不同的具体行动，每行以 > 开头，不编号。最后以 @ 开头写一行 250 字内的累计故事笔记，保留时间、承诺、物件和谁知道什么。",
-    JSON.stringify(opening ? { opening, note: chapters.at(-1)?.note, previous, action: step } : { opening: step }),
+    JSON.stringify(opening ? { opening, note: chapters.findLast((chapter) => chapter.note)?.note, previous, action: step } : { opening: step }),
   ].join("\n")
 }
 

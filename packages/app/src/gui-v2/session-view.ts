@@ -17,6 +17,7 @@ export type SessionViewState = {
     end: number
     direction: HTMLTextAreaElement["selectionDirection"]
     top: number
+    focus?: boolean
   }
   // 用户显式展开（true）或收起（false）的 part；没有记录的 part 沿用组件默认值。
   expanded: Map<string, boolean>

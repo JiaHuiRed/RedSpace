@@ -500,6 +500,12 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     const id = currentTab()
     return id ? tabs().find((tab) => sessionTabKey(tab.ownerID, tab.sessionID) === id) : undefined
   }
+  // Returning to a known tab is a visit even if the user opens a draft
+  // before its detail request resolves. Never create a tab from a URL alone.
+  createEffect(on(currentTab, () => {
+    const tab = activeTab()
+    if (tab) updateTabs(rememberSessionTab(tabs(), tab))
+  }, { defer: true }))
   const sessionTabDock = () => (
     <Show when={showSessionTabs()}>
       <SessionTabs tabs={tabs()} active={currentTab()} preferred={preferredTab()} onClose={closeTab} onRename={renameTab} />

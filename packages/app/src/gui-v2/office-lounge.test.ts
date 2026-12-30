@@ -33,23 +33,21 @@ test("The caller's edit changes what Jiang Yao knows six weeks later", () => {
 })
 
 test("Every local decision has four distinct choices and an independent write-in route", () => {
-  const endings = new Set<string>()
-  function visit(path: Choice[]) {
+  function visit(path: Choice[]): string | undefined {
     const page = shortStory(path)
     expect(page.body).not.toContain("undefined")
     if (typeof path.at(-1) === "string") expect(page.body).toContain("我写的第" + path.length + "句")
     if (path.length === 3) {
       expect(page.choices).toEqual([])
-      endings.add(page.body)
-      return
+      return page.body
     }
     expect(page.choices).toHaveLength(4)
     expect(new Set(page.choices).size).toBe(4)
-    for (let i = 0; i < 4; i++) visit([...path, i])
+    const endings = page.choices.map((_, i) => visit([...path, i]))
+    if (path.length === 2) expect(new Set(endings).size).toBe(4)
     visit([...path, "我写的第" + (path.length + 1) + "句"])
   }
   visit([])
-  expect(endings.size).toBeGreaterThanOrEqual(5)
 })
 
 test("Improvisation offers four actions even if a response repeats or omits suggestions", () => {
@@ -79,5 +77,8 @@ test("An improvised story keeps a bounded recent history, isolating its notes an
   const prompt = storyPrompt([chapter, ...Array(12).fill(long)], "跑".repeat(1000))
   expect(prompt).toContain("旧书")
   expect(prompt).not.toContain("渡口")
+  expect(prompt).toContain("钥匙在她手里")
+  const later = readChapter("交钥匙", "交给船长。\n@ 钥匙在船长手里")!
+  expect(storyPrompt([chapter, later, long], "登船")).toContain("钥匙在船长手里")
   expect(prompt.length).toBeLessThan(14_000)
 })

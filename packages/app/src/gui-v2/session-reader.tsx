@@ -156,7 +156,6 @@ export type SessionReaderProps = {
   eventSource?: SessionEventSource
   onOpenSession?: (session: Session) => void
   onTitleChange?: (id: string, title: string) => void
-  onEditorReady?: (editor: HTMLTextAreaElement) => void
   // 会话行身份：prompt_async 不会从 session 继承 agent（服务端落到 default agent），
   // 已有 plan 等身份必须由宿主传回来；未传时保留服务端默认，不强行覆盖。
   agent?: string
@@ -1678,6 +1677,23 @@ export function SessionReader(props: SessionReaderProps) {
     return restored.length === files.length && restored.every((file, index) => file.id === files[index]?.id)
   }
 
+  function rememberSelection(state: SessionViewState, field: HTMLTextAreaElement, focus = false) {
+    const digest = checksum(field.value)
+    state.selection = digest || focus ? {
+      length: field.value.length, checksum: digest ?? "", start: field.selectionStart, end: field.selectionEnd,
+      direction: field.selectionDirection, top: field.scrollTop, focus,
+    } : undefined
+  }
+
+  // The home editor and the session reader do not share a component lifetime.
+  // Hand off only the cursor, keyed exactly like the transferred draft.
+  function enterCreated(target: DraftSession) {
+    if (draftElement && document.activeElement === draftElement) {
+      rememberSelection(sessionView(props.serverKey, target.directory, target.id), draftElement, true)
+    }
+    props.draft?.onCreated(target)
+  }
+
   // 未确认的首发若已拿到会话 ID，用户可显式打开会话继续对账；不自动跳转、不重发。
   function openPrepared() {
     const target = prepared()
@@ -1697,7 +1713,7 @@ export function SessionReader(props: SessionReaderProps) {
         clearUnconfirmed(stored)
       }
     }
-    props.draft?.onCreated(target)
+    enterCreated(target)
   }
 
   // 原实例卸载后仍按同一份记录对账。用户取回、放弃或换稿后，旧实例不再拥有发送权。
@@ -1778,7 +1794,7 @@ export function SessionReader(props: SessionReaderProps) {
       setKeptDestination(target)
       return
     }
-    props.draft?.onCreated(target)
+    enterCreated(target)
   }
 
   function completeDraft(target: DraftSession, attempt: SendAttempt) {
@@ -2482,12 +2498,12 @@ export function SessionReader(props: SessionReaderProps) {
     })
     if (draftElement) {
       const saved = view?.selection
-      if (saved && saved.length === draftElement.value.length && saved.checksum === checksum(draftElement.value)) {
+      if (view) view.selection = undefined
+      if (saved && saved.length === draftElement.value.length && saved.checksum === (checksum(draftElement.value) ?? "")) {
+        if (saved.focus && document.activeElement === document.body) draftElement.focus({ preventScroll: true })
         draftElement.setSelectionRange(saved.start, saved.end, saved.direction)
         draftElement.scrollTop = saved.top
       }
-      // An explicit handoff from the new-session editor takes precedence.
-      props.onEditorReady?.(draftElement)
     }
     if (props.registerHandoff)
       onCleanup(
@@ -2646,14 +2662,7 @@ export function SessionReader(props: SessionReaderProps) {
     onCleanup(() => {
       // 离开视图前记下阅读处；DOM 已脱离文档时沿用滚动停下时记下的那一份。
       rememberAnchor()
-      if (view && draftElement) {
-        const field = draftElement
-        const digest = checksum(field.value)
-        view.selection = digest ? {
-          length: field.value.length, checksum: digest, start: field.selectionStart, end: field.selectionEnd,
-          direction: field.selectionDirection, top: field.scrollTop,
-        } : undefined
-      }
+      if (view && draftElement) rememberSelection(view, draftElement)
       disposed = true
       commandRead?.abort()
       window.removeEventListener("gui-v2:commands-changed", loadCommands)
