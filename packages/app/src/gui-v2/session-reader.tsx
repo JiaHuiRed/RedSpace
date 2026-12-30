@@ -3249,8 +3249,9 @@ export function SessionReader(props: SessionReaderProps) {
             onClearSearch={clearSearchMark}
             reviewRequest={reviewFocus()}
             onConstruction={inspector?.construction && (() => inspector.construction?.(props.directory, liveSessionID!))}
-            renderReview={(active) => (
+            renderReview={(active, preview) => (
               <ProjectPanel
+                autoPreview={preview()}
                 workspace={props.session?.workspaceID}
                 kind="changes"
                 embedded

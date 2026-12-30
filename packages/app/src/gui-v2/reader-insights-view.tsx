@@ -96,7 +96,7 @@ export type ReaderCapsulesProps = {
   busy?: boolean
   onConstruction?: () => void
   /** Mounted lazily once; the reader must release heavy content while active() is false. */
-  renderReview?: (active: () => boolean) => JSX.Element
+  renderReview?: (active: () => boolean, preview: () => boolean) => JSX.Element
   reviewRequest?: object
   /** 跳转到已加载窗口中的某一轮；不传时退回 DOM 滚动。 */
   onJump?: (messageID: string) => void
@@ -853,12 +853,13 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   const setOpen = (value: boolean) => wide() ? setDocked(value) : setOverlay(value)
   createEffect(on([wide, () => props.sideChatOpen, () => inspector?.isOpen?.()], () => setOverlay(false), { defer: true }))
   const [reviewVisited, setReviewVisited] = createSignal(false)
+  let explicitReview = false
   const reviewActive = () => open() && tab() === "review"
   createEffect(() => { if (reviewActive()) setReviewVisited(true) })
   // Own the review component outside the conditional tab DOM. Closing the
   // capsule releases its content via active(), while its bounded reading cache
   // and selection survive both closing the capsule and visiting another tab.
-  const reviewContent = createMemo(() => reviewVisited() ? props.renderReview?.(reviewActive) : undefined)
+  const reviewContent = createMemo(() => reviewVisited() ? props.renderReview?.(reviewActive, () => explicitReview) : undefined)
   createEffect(on(() => props.reviewRequest, (request) => {
     if (!request) return
     setTab("review")
@@ -1061,6 +1062,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   })
 
   function selectTab(next: CapsuleTab) {
+    explicitReview = next === "review"
     setTab(next)
     if (next === "plan") void loadPlan()
     if (next === "status") void loadStatus()
