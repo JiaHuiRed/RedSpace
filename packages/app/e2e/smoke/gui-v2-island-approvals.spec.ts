@@ -276,3 +276,24 @@ test("a background notification opens a new project and returning to a known one
   await expect(draft).toHaveValue("手上的草稿不丢。")
   expect(reads()).toBe(2)
 })
+
+test("a notification from another conversation cannot authorize the draft behind it", async ({ page }) => {
+  const { ask } = await setup(page)
+  const replies: string[] = []
+  await page.route(/\/permission\/.*\/reply/, (route) => {
+    replies.push(new URL(route.request().url()).pathname)
+    return route.fulfill({ json: true })
+  })
+  const field = page.locator('main textarea[data-slot="draft"]')
+  await field.fill("keep")
+  await ask("per_here", fixture.sessions[0]!)
+  await expect(page.locator('[data-request-id="per_here"]')).toBeVisible()
+  await ask("per_other")
+  await expect(page.locator('[data-island-tab=approvals]')).toHaveAttribute("aria-expanded", "true")
+  await page.keyboard.press("Control+Enter")
+  await page.keyboard.press("Control+Shift+y")
+  await expect(page.locator('[data-request-id="per_here"]')).toBeFocused()
+  expect(replies).toEqual([])
+  await page.keyboard.press("Control+Enter")
+  await expect.poll(() => replies).toEqual(["/permission/per_here/reply"])
+})

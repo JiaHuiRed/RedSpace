@@ -125,3 +125,36 @@ for (const mode of ["once", "always", "reject", "custom-send", "multiple"]) {
     await expect(editor).toHaveValue("keep my draft")
   })
 }
+
+test("long-term approval respects the focused action and opens clipped rules for review", async ({ page }) => {
+  const replies: unknown[] = []
+  const rules = Array.from({ length: 20 }, (_, i) => "demo-command-" + i + "-with-long-scope *")
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(/\/permission(\?|$)/, (route) => route.fulfill({ json: [{
+    id: "per_rules", sessionID: fixture.sourceID, permission: "edit", patterns: ["file"], always: rules, metadata: {},
+  }] }))
+  await page.route(/\/permission\/per_rules\/reply/, (route) => {
+    replies.push(route.request().postDataJSON())
+    return route.fulfill({ json: true })
+  })
+  await page.setViewportSize({ width: 650, height: 645 })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  const reject = page.locator('[data-action="permission-reject"]')
+  await expect(reject).toBeVisible()
+  await page.locator("main textarea[data-slot=draft]").press("Control+Shift+y")
+  await page.keyboard.press("Tab")
+  await expect(reject).toBeFocused()
+  await page.keyboard.press("Control+Shift+Enter")
+  await expect(page.getByRole("alertdialog")).toHaveCount(0)
+  await page.keyboard.press("Control+Shift+y")
+  await page.keyboard.press("Control+Shift+Enter")
+  const modal = page.getByRole("alertdialog")
+  await expect(modal.locator("code")).toContainText(rules.at(-1)!)
+  await expect(modal.locator("[data-action=cancel-permission-scope]")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(modal).toHaveCount(0)
+  expect(replies).toEqual([])
+  await page.locator("[data-slot=permission]").press("Control+Shift+Enter")
+  await page.locator("[data-action=confirm-permission-scope]").click()
+  await expect.poll(() => replies).toEqual([{ reply: "always" }])
+})

@@ -11,6 +11,7 @@ import type {
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { Portal } from "solid-js/web"
+import { SessionConfirm } from "./session-confirm"
 import { readOnConnect } from "./session-error"
 import type { SessionFeed } from "./session-feed"
 import { ReaderActivityContext } from "./workspace-pet"
@@ -730,6 +731,14 @@ function visibleRequest(card: HTMLElement) {
   return bottom > top && card.contains(document.elementFromPoint(rect.left + rect.width / 2, (top + bottom) / 2))
 }
 
+// A card may be scrollable or clipped by the composer even inside the viewport.
+function fullyVisible(element: HTMLElement) {
+  const r = element.getBoundingClientRect()
+  if (!r.width || !r.height || r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth) return false
+  const x = r.left + r.width / 2
+  return [r.top + 1, r.top + r.height / 2, r.bottom - 1].every((y) => element.contains(document.elementFromPoint(x, y)))
+}
+
 function requestFocus(card: HTMLElement) {
   const reader = card.closest('[data-component="session-reader"]')
   const target = document.activeElement
@@ -751,14 +760,25 @@ function PermissionCard(props: {
 }) {
   let card!: HTMLElement
   const onceKey = () => workspaceBinding(approveKey)
+  const [review, setReview] = createSignal<string>()
+  const scopeKey = () => JSON.stringify([props.request.id, props.request.sessionID, props.request.always])
+  const always = () => {
+    const scope = card.querySelector<HTMLElement>('[data-slot="always-patterns"]')
+    const button = card.querySelector<HTMLElement>('[data-action="permission-always"]')
+    if (!scope || !button || props.busy) return
+    if (!fullyVisible(scope) || !fullyVisible(button)) return setReview(scopeKey())
+    props.onDecide("always")
+  }
   const keydown = (event: KeyboardEvent) => {
     if (!canDispatch(event)) return
     const reply = matchKeybind(rejectKeys, event) ? "reject" :
       matchKeybind(alwaysKeys, event) ? "always" :
       matchesWorkspaceShortcut(approveKey, event) ? "once" : undefined
     if (!reply || overlayOpen() || !requestFocus(card)) return
-    const focused = card.contains(document.activeElement)
+    const active = document.activeElement
+    const focused = card.contains(active)
     if (!focused) {
+      if (document.querySelector('[data-island-tab="approvals"][aria-expanded="true"]')) return
       if (document.activeElement !== document.body && !document.activeElement?.matches('textarea[data-slot="draft"]')) return
       const cards = document.querySelectorAll<HTMLElement>(".session-controls-card")
       if (Array.from(cards).filter((item) => item.getClientRects().length).length !== 1) return
@@ -766,10 +786,8 @@ function PermissionCard(props: {
     if (!visibleRequest(card)) return
     event.preventDefault()
     if (props.busy) return
-    if (reply === "always") {
-      const scope = card.querySelector<HTMLElement>('[data-slot="always-patterns"]')
-      if (!scope || !focused || !visibleRequest(scope)) return
-    }
+    if (focused && active !== card && !active?.matches('[data-action="permission-' + reply + '"]')) return
+    if (reply === "always") return focused ? always() : undefined
     props.onDecide(reply)
   }
   window.addEventListener("keydown", keydown)
@@ -781,6 +799,18 @@ function PermissionCard(props: {
         <code class="session-controls-name">{props.request.permission}</code>
         <SubagentBadge label={props.subagent} />
       </header>
+      <Show when={review() && review() === scopeKey()}>
+        <SessionConfirm action="permission-scope" title={sessionControlsT("permission.alwaysScope")}
+          confirm={sessionControlsT("permission.always")} busy={props.busy} onCancel={() => setReview(undefined)}
+          onConfirm={() => {
+            const confirmed = review() === scopeKey()
+            setReview(undefined)
+            if (confirmed && !props.busy) props.onDecide("always")
+          }}>
+          {props.request.permission}
+          <code class="session-reader-confirm-path" tabIndex={0}>{props.request.always.join("\n")}</code>
+        </SessionConfirm>
+      </Show>
       <Show when={props.request.patterns.length > 0}>
         <div class="session-controls-patterns" data-slot="patterns">
           <span class="session-controls-patterns-label">{sessionControlsT("permission.requested")}</span>
