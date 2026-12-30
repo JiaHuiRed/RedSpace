@@ -2,6 +2,16 @@ import { describe, expect, test } from "bun:test"
 import { parseDreamDiary } from "./dream-diary"
 
 describe("parseDreamDiary", () => {
+  test("keeps every entry through the last byte of an 8 MiB diary", () => {
+    const size = 4096
+    const count = (8 * 1024 * 1024) / size
+    const entry = "## 2026-12-30 09:00\n\nDream ".padEnd(size - 2, "x")
+    const entries = parseDreamDiary((entry + "\n\n").repeat(count - 1) + entry + "OK")
+
+    expect(entries).toHaveLength(count)
+    expect(entries.at(-1)?.markdown.endsWith("OK")).toBe(true)
+  })
+
   test("reads the legacy screenshot shape with italic English headers between separators", () => {
     const source = `# Dream Diary
 
