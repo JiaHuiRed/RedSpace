@@ -86,7 +86,51 @@ dialog.studio {
   line-height: 1;
   background: transparent;
 }
+.studio .studio-treat {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 10px;
+  white-space: nowrap;
+}
+.studio-tray {
+  position: absolute;
+  inset: 0 0 auto;
+  width: 100%;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .studio-tray .studio-steam {
+    animation: studio-steam 2.5s ease-in-out infinite;
+  }
+}
+@keyframes studio-steam {
+  50% {
+    transform: translateY(-3px);
+    opacity: 0.45;
+  }
+}
+@media (max-width: 420px) {
+  .studio .studio-treat {
+    gap: 3px;
+    padding: 5px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 345px) {
+  .studio header div small {
+    letter-spacing: 0.04em;
+  }
+  .studio .studio-treat {
+    flex-direction: column;
+    gap: 0;
+    min-width: 38px;
+    line-height: 1.2;
+  }
+}
 .studio-room {
+  position: relative;
   background: var(--scene) top / 100% auto no-repeat;
   image-rendering: pixelated;
   display: grid;

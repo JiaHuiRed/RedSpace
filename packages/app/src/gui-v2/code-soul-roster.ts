@@ -1,6 +1,6 @@
 /**
  * The server lists Code Souls only: companion Souls live in their own archive and
- * never appear in `soul.list`. The picker/settings/office just keep one row per
+ * never appear in `soul.list`. The picker and settings keep one row per
  * non-empty ID; a companion profile with the same ID does not remove a Code Soul.
  */
 export function codeSoulRoster<T extends { id: string }>(souls: readonly T[]) {

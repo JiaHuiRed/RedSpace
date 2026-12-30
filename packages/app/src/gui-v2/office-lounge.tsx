@@ -13,18 +13,76 @@ export function newPlay(): Play {
   return { book: { path: [], chapters: [], draft: "", custom: false }, game: { first: false, moves: [] } }
 }
 
-export function OfficeLounge(props: {
-  play: Play
-  name: string
-  onClose: () => void
-  onDesks?: () => void
-  generate?: Generate
-}) {
+type Treat = "chicken" | "coffee"
+
+// Same pixel scale as the room illustration, including the cat on the windowsill.
+function TreatIcon(props: { kind: Treat }) {
+  return props.kind === "coffee" ? (
+    <g>
+      <path fill="#ffcb8e" d="M2 8h14v1h4v6h-2v1h-3v2H4v-2H2zm14 3v3h2v-3z" fill-rule="evenodd" />
+      <path fill="#fff1ca" d="M2 8h13v8h-2v2H5v-2H3v-3H2zM1 19h17v1H1z" />
+      <path fill="#753951" d="M4 9h10v2H4z" />
+      <path fill="#dc5959" d="M7 12h2v1h1v-1h2v2h-1v1h-1v1H9v-1H8v-1H7z" />
+      <path class="studio-steam" fill="#ffeadc" d="M6 1h2v2H7v2h1v2H6V5H5V3h1zm6 1h2v2h-1v3h-2V4h1z" />
+    </g>
+  ) : (
+    <g>
+      <path fill="#ffebc1" d="M11 9h2V7h2V5h1V2h3v2h2v3h-4v1h-2v2h-2v2h-2z" />
+      <path fill="#bd552e" d="M2 11h2V9h3V8h6v2h2v6h-2v2h-2v2H4v-1H2z" />
+      <path fill="#f59432" d="M2 11h2V9h3V8h5v2h2v3h-2v2h-2v2H4v-1H2z" />
+      <path fill="#ffdb75" d="M4 12h1v-1h3v2H6v2H4zm6-3h2v2h-2z" />
+    </g>
+  )
+}
+
+function Tray(props: { coffee: number; chicken: number }) {
+  return (
+    <svg class="studio-tray" aria-hidden="true" viewBox="0 0 384 156" shape-rendering="crispEdges">
+      <Show when={props.coffee}>
+        <g transform="translate(150 128)" data-treat="coffee">
+          <ellipse cx="10" cy="20" rx="12" ry="2" fill="#472439" />
+          <TreatIcon kind="coffee" />
+        </g>
+      </Show>
+      <Show when={props.chicken}>
+        <g transform="translate(40 125)" data-treat="chicken">
+          <ellipse cx="10" cy="21" rx="17" ry="5" fill="#50223e" />
+          <ellipse cx="10" cy="19" rx="17" ry="5" fill="#efb486" />
+          <ellipse cx="10" cy="18" rx="16" ry="4" fill="#fff1cb" />
+          <TreatIcon kind="chicken" />
+        </g>
+        <path fill="#492638" d="M174 100h5v4h-5zM184 100h5v4h-5z" />
+        <path fill="#fff" d="M175 100h2v2h-2zM185 100h2v2h-2z" />
+        <path fill="#fff0aa" d="M173 76h2v6h-2zm0 7h2v2h-2z" />
+      </Show>
+    </svg>
+  )
+}
+
+export function OfficeLounge(props: { play: Play; name: string; onClose: () => void; generate?: Generate }) {
   let dialog!: HTMLDialogElement
   const [place, setPlace] = createSignal<"home" | "book" | "game">("home")
   const story = () => props.play.book
   const steps = () => props.play.game.moves.length
   const custom = () => story().custom && (story().chapters.length > 0 || !!story().draft)
+
+  const [tray, setTray] = createStore({ chicken: 0, coffee: 0, line: "" })
+  function offer(kind: Treat) {
+    const lines =
+      kind === "coffee"
+        ? [
+            tray.chicken ? "咖啡配鸡腿？好吧，今天听你的。" : "咖啡一人一杯。你那杯没加糖，自己来。",
+            "你再给我续杯，今晚就得陪我下到天亮啦。",
+            "这杯留给你。我负责看着你别把棋子放进去。",
+          ]
+        : [
+            tray.coffee ? "咖啡没叫醒猫，鸡腿一来，它眼睛就睁开了。" : "你看猫的眼睛！刚才果然是在装睡。",
+            "这只咱俩分。来，最脆的那一口给你。",
+            "嘘，小声一点，猫以为还有它一份呢。",
+          ]
+    setTray("line", lines[tray[kind] % lines.length])
+    setTray(kind, (count) => count + 1)
+  }
 
   onMount(() => dialog.showModal())
   onCleanup(() => dialog.close())
@@ -58,8 +116,17 @@ export function OfficeLounge(props: {
           <small>{place() === "home" ? "REDSPACE  /  02" : place() === "book" ? "RED STUDIO" : "15 × 15"}</small>
           <h2 id="studio-title">{place() === "home" ? "办公室" : place() === "book" ? "互动小说" : "五子棋"}</h2>
         </div>
-        <Show when={place() === "home" && props.onDesks}>
-          <button onClick={props.onDesks}>工位总览</button>
+        <Show when={place() === "home"}>
+          <For each={["coffee", "chicken"] as const}>
+            {(kind) => (
+              <button class="studio-treat" onClick={() => offer(kind)}>
+                <svg aria-hidden="true" viewBox="0 0 22 22" width="22" height="22" shape-rendering="crispEdges">
+                  <TreatIcon kind={kind} />
+                </svg>
+                {kind === "coffee" ? "咖啡" : "鸡腿"}
+              </button>
+            )}
+          </For>
         </Show>
         <button class="studio-close" aria-label="关闭办公室" autofocus onClick={props.onClose}>
           ×
@@ -85,10 +152,13 @@ export function OfficeLounge(props: {
             <strong>五子棋</strong>
             <span>{steps() ? `回到第 ${steps()} 手` : `和${props.name}下一局`}</span>
           </button>
+          <Tray coffee={tray.coffee} chicken={tray.chicken} />
         </div>
-        <p class="studio-talk">
+        <p class="studio-talk" role="status">
           <b>{props.name}</b>
-          <span>{steps() ? "棋子都没动过，连猫都替你看着呢。" : "我把书翻好了。要是想下棋，黑子也给你留着。"}</span>
+          <span>
+            {tray.line || (steps() ? "棋子都没动过，连猫都替你看着呢。" : "我把书翻好了。要是想下棋，黑子也给你留着。")}
+          </span>
         </p>
       </Show>
       <Show when={place() === "book"}>

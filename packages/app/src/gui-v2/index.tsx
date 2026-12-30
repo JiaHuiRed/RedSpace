@@ -1369,20 +1369,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         </Show>
         <Show when={officeOpen()}>
           <Suspense fallback={<span role="status">办公室加载中…</span>}>
-            <OfficePreview
-              companionName={dailyOwner()?.title}
-              client={client()}
-              eventSource={eventSource()}
-              currentProject={mode() === "code" && islandScope()
-                ? {
-                    id: islandScope()!.projectID,
-                    title: (codeHome() ? homeSelection()?.project.title : owner()?.title) ?? t("mode.code"),
-                    directory: islandScope()!.directory,
-                    sandboxes: islandScope()!.directories,
-                  }
-                : undefined}
-              onClose={closeOffice}
-            />
+            <OfficePreview companionName={dailyOwner()?.title} client={client()} onClose={closeOffice} />
           </Suspense>
         </Show>
         <Show when={linkError()}>

@@ -1,7 +1,7 @@
 import type { Event, OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { pathKey } from "@/utils/path-key"
 import { readOnConnect } from "./session-error"
-import { readSessionActivity } from "./office-data"
+import { readSessionActivity } from "./session-activity"
 import type { WorkspaceEventSource } from "./session-event-source"
 import { workspaceSettingsActions, type WorkspaceSoundKind } from "./workspace-settings-state"
 

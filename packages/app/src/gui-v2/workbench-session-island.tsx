@@ -31,7 +31,7 @@ import {
 import { createEventSource, type WorkspaceEventSource } from "./session-event-source"
 import { setSessionArchived } from "./session-archive"
 import { guiV2Locale } from "./strings"
-import { activityByDirectory, readSessionActivity, type OfficeActivity } from "./office-data"
+import { activityByDirectory, readSessionActivity, type SessionActivity } from "./session-activity"
 import { responseStatus } from "./session-error"
 
 type LivePhase = Exclude<CollectionPhase, "unloaded">
@@ -104,7 +104,7 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
     limit: ISLAND_PAGE_SIZE,
     archiveLimit: ISLAND_PAGE_SIZE,
     archivePhase: "unloaded" as CollectionPhase,
-    statuses: {} as OfficeActivity["statuses"],
+    statuses: {} as SessionActivity["statuses"],
     parents: {} as Record<string, string>,
     // requestID → sessionID：同一会话可挂着多条请求，答一条只删那一条。
     permissionRequests: {} as Record<string, string>,
@@ -172,7 +172,7 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
   }
 
   const rootStatuses = createMemo(() => {
-    const next: OfficeActivity["statuses"] = {}
+    const next: SessionActivity["statuses"] = {}
     for (const [id, status] of Object.entries(store.statuses)) {
       if (status.type !== "idle") next[rootOf(id)] = status
     }
@@ -307,7 +307,7 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
       },
     )
 
-    async function activity(): Promise<((OfficeActivity & { scope: string }) | undefined)[]> {
+    async function activity(): Promise<((SessionActivity & { scope: string }) | undefined)[]> {
       const paths = directories()
       const connection = options.connection
       // One-directory reads stay local. Never wake every worktree on an outage or access denial.
@@ -342,7 +342,7 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
       return [undefined]
     }).then((extra) => {
       if (!owns()) return
-      const statuses: OfficeActivity["statuses"] = {}
+      const statuses: SessionActivity["statuses"] = {}
       const attention: AttentionRequests = { permissions: {}, questions: {} }
       for (const result of extra) {
         if (!result) continue
