@@ -20,7 +20,7 @@ export const SealIcon: Component<SealIconProps> = (props) => {
       width="16"
       height="16"
       role="img"
-      aria-label="RedCode"
+      aria-label="RedSpace"
       {...rest}
       classList={{ [local.class ?? ""]: !!local.class, ...local.classList }}
     >

@@ -1,6 +1,6 @@
 ---
 name: gui-regression
-description: 用 webqa 或可见客户端检查 RedCode GUI 的实际交互。改动涉及会话切换、流式渲染、输入、历史分页、面板拖拽，或用户要求 GUI 回归时使用；按受影响路径选择场景。
+description: 用 webqa 或可见客户端检查 RedSpace GUI 的实际交互。改动涉及会话切换、流式渲染、输入、历史分页、面板拖拽，或用户要求 GUI 回归时使用；按受影响路径选择场景。
 ---
 
 # GUI 回归驱动

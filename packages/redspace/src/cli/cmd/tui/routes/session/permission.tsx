@@ -181,11 +181,11 @@ export function PermissionPrompt(props: { request: PermissionRequest; source?: s
           body={
             <Switch>
               <Match when={props.request.always.length === 1 && props.request.always[0] === "*"}>
-                <TextBody title={"This will allow " + props.request.permission + " until RedCode is restarted."} />
+                <TextBody title={"This will allow " + props.request.permission + " until RedSpace is restarted."} />
               </Match>
               <Match when={true}>
                 <box paddingLeft={1} gap={1}>
-                  <text fg={theme.textMuted}>This will allow the following patterns until RedCode is restarted</text>
+                  <text fg={theme.textMuted}>This will allow the following patterns until RedSpace is restarted</text>
                   <box>
                     <For each={props.request.always}>
                       {(pattern) => (
@@ -550,7 +550,7 @@ function RejectPrompt(props: { source?: string; onConfirm: (message: string) => 
           <text fg={theme.textMuted}>Subagent · {props.source}</text>
         </Show>
         <box paddingLeft={1}>
-          <text fg={theme.textMuted}>Tell RedCode what to do differently</text>
+          <text fg={theme.textMuted}>Tell RedSpace what to do differently</text>
         </box>
       </box>
       <box

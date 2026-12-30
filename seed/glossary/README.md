@@ -37,7 +37,7 @@ Prefer guidance that is:
 
 ## Do Not Translate (Locale Additions)
 
-- `RedCode` (preserve casing)
+- `RedSpace` (preserve casing)
 
 ## Preferred Terms
 

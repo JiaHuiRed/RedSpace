@@ -166,7 +166,7 @@ export const makeImageResolver: Effect.Effect<ImageResolver, never, Config.Servi
           return yield* new ImageBackendError({
             message: `Multiple OAuth image providers are available (${candidates
               .map((candidate) => candidate.provider)
-              .join(", ")}). Set image_generation = { provider, model, auth } to choose one; RedCode will not pick automatically.`,
+              .join(", ")}). Set image_generation = { provider, model, auth } to choose the provider for RedSpace.`,
           })
 
         const only = candidates[0]!

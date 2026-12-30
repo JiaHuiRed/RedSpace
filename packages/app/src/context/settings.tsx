@@ -67,7 +67,7 @@ export interface Settings {
   sounds: SoundSettings
   tts: TtsSettings
   userProfile: UserProfile
-  assistantProfile: UserProfile & { workspaceNames?: Partial<Record<string, string>> }
+  assistantProfile: UserProfile & { nameEdited?: boolean; workspaceNames?: Partial<Record<string, string>> }
   personalization: {
     lastSoul: string
     workspaceSouls?: Record<string, string>
@@ -245,7 +245,8 @@ function withFallback<T>(read: () => T | undefined, fallback: T) {
 export const { use: useSettings, provider: SettingsProvider } = createSimpleContext({
   name: "Settings",
   init: () => {
-    const [store, setStore, _, ready] = persisted("settings.v3", createStore<Settings>(defaultSettings))
+    // Solid mutates the backing object. A remount must not inherit edits as defaults.
+    const [store, setStore, _, ready] = persisted("settings.v3", createStore<Settings>(structuredClone(defaultSettings)))
     // 260904 cc 四张 base64 图挪进自己的存储文件，理由见 Persist.media 的注释（一句话：
     // 写穿 + 主进程整文件读写，让改字号也要搬 3.4MB）。Settings 类型里那四个字段**保留**，
     // 上层组件与设置页一行都不用改——变的只是这几个 accessor 从哪个 store 取值。
@@ -253,9 +254,13 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
       Persist.media("settings.media.v1"),
       createStore<SettingsMedia>({ ...defaultMedia }),
     )
-    const assistantName = (workspace?: string) => workspace
-      ? store.assistantProfile.workspaceNames?.[workspace] ?? ""
-      : store.assistantProfile.displayName ?? defaultAssistantName
+    const assistantName = (workspace?: string) => {
+      const profile = store.assistantProfile
+      if (workspace) return profile.workspaceNames?.[workspace] ?? ""
+      // 旧版保存整份设置时也写入默认名。只在显示时兼容，全局重新输入同名和工作区自定义名都保留。
+      if (!profile.nameEdited && profile.displayName === "RedCode") return defaultAssistantName
+      return profile.displayName ?? defaultAssistantName
+    }
     const assistantAvatar = (workspace?: string) => workspace
       ? media.workspaceAvatars?.[workspace] ?? ""
       : media.assistantAvatar
@@ -494,7 +499,7 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         displayName: assistantName,
         setDisplayName(value: string, workspace?: string) {
           if (workspace) setStore("assistantProfile", "workspaceNames", { [workspace]: value || undefined })
-          else setStore("assistantProfile", "displayName", value)
+          else setStore("assistantProfile", { displayName: value, nameEdited: true })
         },
         resolve(workspace?: string) {
           return {

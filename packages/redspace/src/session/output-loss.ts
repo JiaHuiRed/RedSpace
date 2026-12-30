@@ -40,7 +40,7 @@ export const RECOVERY_PROMPT = [
 ].join("\n")
 
 export function notice() {
-  return `[RedCode] 本轮以冒号结尾且没有工具调用，自动续跑一次后仍出现相同情况。可能是回复未完成，也可能是正常结束；如需继续，可以重发或换个模型/供应商。`
+  return `[RedSpace] 本轮以冒号结尾且没有工具调用，自动续跑一次后仍出现相同情况。可能是回复未完成，也可能是正常结束；如需继续，可以重发或换个模型/供应商。`
 }
 
 export * as OutputLoss from "./output-loss"

@@ -1,4 +1,4 @@
-export const defaultAssistantName = "RedCode"
+export const defaultAssistantName = "RedSpace"
 
 export type AvatarSoul = {
   id: string

@@ -5238,7 +5238,7 @@ it.instance("n-gram repetition stops the turn with a single request and a persis
       .filter((part) => part.type === "text")
       .map((part) => part.text)
       .join("")
-    expect(text).toContain("[RedCode] 检测到模型输出在反复重复同一段内容")
+    expect(text).toContain("[RedSpace] 检测到模型输出在反复重复同一段内容")
     expect(text).not.toContain("multiple recovery attempts")
     expect(text).not.toContain(afterTrip)
     // 单次请求就收口：命中后没有拿着重复内容再发第二轮

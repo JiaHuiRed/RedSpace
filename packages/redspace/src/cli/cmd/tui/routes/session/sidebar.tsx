@@ -45,7 +45,7 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean; compact?:
         border
         borderStyle="rounded"
         borderColor={theme.borderSubtle ?? theme.border}
-        bottomTitle={` RedCode ${InstallationVersion} `}
+        bottomTitle={` RedSpace ${InstallationVersion} `}
         bottomTitleAlignment="center"
       >
         <scrollbox

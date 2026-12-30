@@ -445,7 +445,7 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
       renderer.setTerminalTitle(
         route.data.companionID
           ? `${prefix}RedSpace | ${local.companion.label(route.data.companionID, undefined, route.data.companionName)}`
-          : `${prefix}RedCode`,
+          : `${prefix}RedSpace`,
       )
       return
     }
@@ -459,17 +459,17 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
         return
       }
       if (!session || SessionApi.isDefaultTitle(session.title)) {
-        renderer.setTerminalTitle(`${prefix}RedCode`)
+        renderer.setTerminalTitle(`${prefix}RedSpace`)
         return
       }
 
       const title = session.title.length > 40 ? session.title.slice(0, 37) + "..." : session.title
-      renderer.setTerminalTitle(`${prefix}OC | ${title}`)
+      renderer.setTerminalTitle(`${prefix}RedSpace | ${title}`)
       return
     }
 
     if (route.data.type === "plugin") {
-      renderer.setTerminalTitle(`${prefix}OC | ${route.data.id}`)
+      renderer.setTerminalTitle(`${prefix}RedSpace | ${route.data.id}`)
     }
   })
 

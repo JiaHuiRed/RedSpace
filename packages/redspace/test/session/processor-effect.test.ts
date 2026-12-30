@@ -1044,7 +1044,7 @@ it.live("session.processor cancels the stream and stops on an n-gram repetition"
         const text = MessageV2.parts(msg.id).filter((part) => part.type === "text").map((part) => part.text).join("")
         expect(text).toContain(unit)
         // 单次流检测的准确文案，而不是 Loop Recovery 那个「多次恢复尝试后」的模型指令
-        expect(text).toContain("[RedCode] 检测到模型输出在反复重复同一段内容")
+        expect(text).toContain("[RedSpace] 检测到模型输出在反复重复同一段内容")
         expect(text).not.toContain("multiple recovery attempts")
         // 命中点之后的续流一个字都没进来
         expect(text).not.toContain(afterTrip)
@@ -1157,7 +1157,7 @@ it.live("session.processor stops a reasoning-channel n-gram repetition without c
         const reasoning = parts.filter((part) => part.type === "reasoning")
         expect(reasoning).toHaveLength(1)
         expect(reasoning[0]?.text).toContain(unit)
-        expect(reasoning[0]?.text).toContain("[RedCode] 检测到模型输出在反复重复同一段内容")
+        expect(reasoning[0]?.text).toContain("[RedSpace] 检测到模型输出在反复重复同一段内容")
         expect(reasoning[0]?.text).not.toContain(afterTrip)
         // 没有正文产出：判定确实来自 reasoning 通道，没有被混进 text 检测
         expect(parts.some((part) => part.type === "text" && part.text.trim().length > 0)).toBe(false)

@@ -51,7 +51,7 @@ const HTML_CALLBACK = `<!doctype html>
 <html>
   <head>
     <meta charset="utf-8" />
-    <title>RedCode - DigitalOcean Authorization</title>
+    <title>RedSpace - DigitalOcean Authorization</title>
     <style>
       body { font-family: system-ui, -apple-system, sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; background: #0b1220; color: #e8eef9; }
       .container { text-align: center; padding: 2rem; max-width: 32rem; }
@@ -83,7 +83,7 @@ const HTML_CALLBACK = `<!doctype html>
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body),
           })
-          if (!response.ok) throw new Error("Invalid or expired login. Please retry in RedCode.")
+          if (!response.ok) throw new Error("Invalid or expired login. Please retry in RedSpace.")
           if (error) {
             titleEl.textContent = "Authorization Failed"
             msgEl.textContent = errorDescription || error
@@ -91,7 +91,7 @@ const HTML_CALLBACK = `<!doctype html>
             return
           }
           titleEl.textContent = "Authorization Successful"
-          msgEl.textContent = "You can close this window and return to RedCode."
+          msgEl.textContent = "You can close this window and return to RedSpace."
           setTimeout(function () { window.close() }, 2000)
         } catch (e) {
           titleEl.textContent = "Authorization Failed"
@@ -287,7 +287,7 @@ export async function DigitalOceanAuthPlugin(input: PluginInput): Promise<Hooks>
             return {
               url: buildAuthorizeUrl(state),
               instructions:
-                "Sign in to DigitalOcean in your browser. RedCode will create a Model Access Key named redcode-oauth-* and load your Inference Routers. Re-run /connect to refresh routers later.",
+                "Sign in to DigitalOcean in your browser. RedSpace will create a Model Access Key named redcode-oauth-* and load your Inference Routers. Re-run /connect to refresh routers later.",
               method: "auto" as const,
               async callback() {
                 try {

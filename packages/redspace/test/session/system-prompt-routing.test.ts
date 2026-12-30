@@ -39,7 +39,13 @@ describe("system prompt routing", () => {
     ["cloud", ["trinity"], [PROMPT_TRINITY]],
   ] as const) {
     test(`${providerID}/${ids.join(", ")}`, () => {
-      for (const id of ids) expect(provider(model(id, providerID)), id).toEqual([...expected])
+      for (const id of ids) {
+        const prompts = provider(model(id, providerID))
+        expect(prompts, id).toEqual([...expected])
+        // Product context must not take over the workspace or companion's identity.
+        expect(prompts[0], id).toContain("RedSpace")
+        expect(prompts.join("\n"), id).not.toMatch(/\b(?:You are Red(?:Code|Space)|through RedCode)\b/i)
+      }
     })
   }
 })

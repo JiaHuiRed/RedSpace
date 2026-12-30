@@ -3104,7 +3104,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             yield* appendNotice({
               sessionID,
               messageID: handle.message.id,
-              text: "[RedCode] 工具调用连续失败或中断，已停止本轮自动续跑以避免继续消耗额度。会话记录和后台任务保留。",
+              text: "[RedSpace] 工具调用连续失败或中断，已停止本轮自动续跑以避免继续消耗额度。会话记录和后台任务保留。",
             })
             // 261104 Red 停止原因必须成为消息状态：只写正文时 finish 仍停在 "tool-calls"，
             // finished 判定把它当正常完成，task_status/子代理回执因此报 completed
@@ -3254,7 +3254,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               yield* appendNotice({
                 sessionID,
                 messageID: handle.message.id,
-                text: `[RedCode] 模型连续 ${MAX_SALVAGE_RECOVERIES + 1} 次把工具调用写成了文本而不是真正发起调用（${tools.join("、")}），这些调用都没有执行。已停止自动重试，请重发一次或换个模型。`,
+                text: `[RedSpace] 模型连续 ${MAX_SALVAGE_RECOVERIES + 1} 次把工具调用写成了文本而不是真正发起调用（${tools.join("、")}），这些调用都没有执行。已停止自动重试，请重发一次或换个模型。`,
               })
             }
           }

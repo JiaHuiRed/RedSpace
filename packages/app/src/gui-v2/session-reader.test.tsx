@@ -368,7 +368,7 @@ test("unbound Code bylines use the reader's own workspace and open profile setti
   const listen: EventListener = (e) => { if (e instanceof CustomEvent) section = e.detail.section }
   window.addEventListener("gui-v2:settings", listen)
   try {
-    expect(role()).toBe("RedCode")
+    expect(role()).toBe("RedSpace")
     setWorkspaceAssistantResolver((_id, _soul, key) => ({
       name: key === assistantWorkspace(serverKey, directory) ? "Whale" : "Other",
       src: "data:image/png;base64,YQ==",

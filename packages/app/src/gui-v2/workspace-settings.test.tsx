@@ -146,7 +146,7 @@ test("Code profiles inherit name and avatar independently across workspaces with
     input.value = value
     input.dispatchEvent(new Event("input", { bubbles: true }))
   }
-  expect(assistant()).toEqual({ name: "RedCode", src: global })
+  expect(assistant()).toEqual({ name: "RedSpace", src: global })
   rename("user", "Red")
   rename("assistant", "小满")
   rename("workspace", "大肥鱼")
@@ -173,8 +173,32 @@ test("Code profiles inherit name and avatar independently across workspaces with
   expect(assistant()).toEqual({ name: "小满", src: global })
   expect(JSON.parse(localStorage.getItem(mediaKey)!).soulAvatars).toEqual(portraits)
   rename("assistant", " ")
-  expect(assistant().name).toBe("RedCode")
+  expect(assistant().name).toBe("RedSpace")
   rename("user", "")
+})
+
+test("legacy global defaults follow the product while explicit names survive reopening", async () => {
+  const key = assistantWorkspace("local", "/cost")
+  const stored = { displayName: "RedCode", workspaceNames: { [key]: "RedCode" } }
+  cleanups.push(() => removePersisted({ key: "settings.v3" }))
+  localStorage.setItem("settings.v3", JSON.stringify({ assistantProfile: stored }))
+  const open = async () => {
+    shell(() => <WorkspaceSettings directory="/cost" workspace={key} closeRail={() => {}} />)
+    await openSection("general")
+    return document.querySelector<HTMLInputElement>('[data-profile="assistant"] input[type="text"]')!
+  }
+  const input = await open()
+  expect(input.value).toBe("RedSpace")
+  expect(input.placeholder).toBe("RedSpace")
+  expect(workspaceAssistant().name).toBe("RedSpace")
+  expect(workspaceAssistant(undefined, undefined, key).name).toBe("RedCode")
+  expect(storedSettings().assistantProfile.displayName).toBe("RedCode")
+  input.value = "RedCode"
+  input.dispatchEvent(new Event("input", { bubbles: true }))
+  expect(workspaceAssistant().name).toBe("RedCode")
+  cleanups.pop()!()
+  expect((await open()).value).toBe("RedCode")
+  expect(workspaceAssistant().name).toBe("RedCode")
 })
 
 test("stored provider headers stay masked instead of rendering as plain text", async () => {

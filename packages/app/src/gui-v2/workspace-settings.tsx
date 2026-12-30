@@ -450,7 +450,7 @@ function SettingsDialog(
       if (pane) panes.push({ section, title, pane: pane.title, aliases, row: true })
     }
     row("general", t("settings.profile.user"), "显示名称 昵称 名字 头像 display name nickname avatar")
-    row("general", t("settings.profile.assistant"), "助手 名字 头像 assistant nickname avatar RedCode")
+    row("general", t("settings.profile.assistant"), "助手 名字 头像 assistant nickname avatar RedSpace RedCode")
     if (props.workspace) row("general", t("settings.profile.workspace"), "工作区 搭档 名字 头像 workspace name avatar")
     if (pet) row("general", language.t("settings.general.row.petEnabled.title"), "赤 赤豆 桌宠 desktop pet token baby")
     row("general", language.t("settings.general.row.releaseNotes.title"), "新功能 发行说明 release notes")

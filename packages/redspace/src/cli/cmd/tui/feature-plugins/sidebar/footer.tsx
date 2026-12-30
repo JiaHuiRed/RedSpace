@@ -68,7 +68,7 @@ function View(props: { api: TuiPluginApi }) {
       <text fg={theme().textMuted}>
         <span style={{ fg: theme().success }}>•</span>{" "}
         <span style={{ fg: theme().text }}>
-          <b>RedCode</b>
+          <b>RedSpace</b>
         </span>{" "}
         <span>{InstallationVersion}</span>
       </text>

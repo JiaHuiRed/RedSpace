@@ -172,14 +172,14 @@ export const dict = {
   "provider.connect.status.waiting": "Waiting for authorization...",
   "provider.connect.status.failed": "Authorization failed: {{error}}",
   "provider.connect.apiKey.description":
-    "Enter your {{provider}} API key to connect your account and use {{provider}} models in RedCode.",
+    "Enter your {{provider}} API key to connect your account and use {{provider}} models in RedSpace.",
   "provider.connect.apiKey.label": "{{provider}} API key",
   "provider.connect.apiKey.placeholder": "API key",
   "provider.connect.apiKey.required": "API key is required",
   "provider.connect.oauth.code.visit.prefix": "Visit ",
   "provider.connect.oauth.code.visit.link": "this link",
   "provider.connect.oauth.code.visit.suffix":
-    " to collect your authorization code to connect your account and use {{provider}} models in RedCode.",
+    " to collect your authorization code to connect your account and use {{provider}} models in RedSpace.",
   "provider.connect.oauth.code.label": "{{method}} authorization code",
   "provider.connect.oauth.code.placeholder": "Authorization code",
   "provider.connect.oauth.code.required": "Authorization code is required",
@@ -187,7 +187,7 @@ export const dict = {
   "provider.connect.oauth.auto.visit.prefix": "Visit ",
   "provider.connect.oauth.auto.visit.link": "this link",
   "provider.connect.oauth.auto.visit.suffix":
-    " and enter the code below to connect your account and use {{provider}} models in RedCode.",
+    " and enter the code below to connect your account and use {{provider}} models in RedSpace.",
   "provider.connect.oauth.auto.confirmationCode": "Confirmation code",
   "provider.connect.toast.connected.title": "{{provider}} connected",
   "provider.connect.toast.connected.description": "{{provider}} models are now available to use.",
@@ -355,7 +355,7 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Only images, PDFs, or text files can be attached here.",
   "prompt.toast.archiveNeedsDesktop.title": "Archives require the desktop app",
   "prompt.toast.archiveNeedsDesktop.description":
-    "Archives cannot be written to disk from the browser — use the RedCode desktop app.",
+    "Archives cannot be written to disk from the browser — use the RedSpace desktop app.",
   "prompt.toast.modelAgentRequired.title": "Select an agent and model",
   "prompt.toast.modelAgentRequired.description": "Choose an agent and model before sending a prompt.",
   "prompt.toast.worktreeCreateFailed.title": "Failed to create worktree",
@@ -925,7 +925,7 @@ export const dict = {
   "error.page.action.checkUpdates": "Check for updates",
   "error.page.action.updateTo": "Update to {{version}}",
   "error.page.circular": "[Circular]",
-  "error.page.report.prefix": "Please report this error to the RedCode team",
+  "error.page.report.prefix": "Please report this error to the RedSpace team",
   "error.page.report.discord": "on Discord",
   "error.page.version": "Version: {{version}}",
 
@@ -953,7 +953,7 @@ export const dict = {
   "error.chain.processStart": "A project helper process could not start. Close unused projects and retry.",
   "error.chain.modelNotFound": "Model not found: {{provider}}/{{model}}",
   "error.chain.checkConfig": "Check your config (RedCode.json) provider/model names",
-  "error.chain.mcpFailed": 'MCP server "{{name}}" failed. Note, RedCode does not support MCP authentication yet.',
+  "error.chain.mcpFailed": 'MCP server "{{name}}" failed to start. Check the server configuration and authentication status.',
   "error.chain.providerAuthFailed": "Provider authentication failed ({{provider}}): {{message}}",
   "error.chain.providerInitFailed":
     'Failed to initialize provider "{{provider}}". Check credentials and configuration.',
@@ -1380,9 +1380,9 @@ export const dict = {
   "session.activity.locatePermission": "Focus the permission prompt",
   "settings.search.noResults": "No matching settings",
   "settings.mobileGateway.description":
-    "Pair a phone or tablet to continue sessions in this workspace through an encrypted, certificate-pinned connection. The Gateway stops with RedCode.",
+    "Pair a phone or tablet to continue sessions in this workspace through an encrypted, certificate-pinned connection. The Gateway stops with RedSpace.",
   "settings.mobileGateway.networkWarning":
-    "Choose a trusted private network. RedCode does not change firewall rules; do not enable this on a public network.",
+    "Choose a trusted private network. RedSpace does not change firewall rules; do not enable this on a public network.",
   "settings.mobileGateway.host": "Network interface",
   "settings.mobileGateway.hostDescription": "Bind only to loopback or a private IPv4 interface.",
   "settings.mobileGateway.start": "Enable mobile relay",

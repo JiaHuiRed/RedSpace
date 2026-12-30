@@ -16,7 +16,7 @@ const SUCCESS_SCRIPT = "setTimeout(() => window.close(), 2000)"
 const HTML_SUCCESS = `<!DOCTYPE html>
 <html>
 <head>
-  <title>RedCode - Authorization Successful</title>
+  <title>RedSpace - Authorization Successful</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; background: #1a1a2e; color: #eee; }
     .container { text-align: center; padding: 2rem; }
@@ -27,7 +27,7 @@ const HTML_SUCCESS = `<!DOCTYPE html>
 <body>
   <div class="container">
     <h1>Authorization Successful</h1>
-    <p>You can close this window and return to RedCode.</p>
+    <p>You can close this window and return to RedSpace.</p>
   </div>
   <script>${SUCCESS_SCRIPT}</script>
 </body>
@@ -45,7 +45,7 @@ function escapeHtml(value: string) {
 const HTML_ERROR = (error: string) => `<!DOCTYPE html>
 <html>
 <head>
-  <title>RedCode - Authorization Failed</title>
+  <title>RedSpace - Authorization Failed</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; background: #1a1a2e; color: #eee; }
     .container { text-align: center; padding: 2rem; }

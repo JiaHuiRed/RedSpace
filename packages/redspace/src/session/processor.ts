@@ -152,7 +152,7 @@ const REFERENCE_LOOP_LIMIT = 3
 // 那是注入给模型的跨 step 纠偏提示，文案谎称「多次恢复尝试后」——流内检测是第一次命中就停，
 // 且发给用户的说明不该是英文的模型指令。
 const NGRAM_STOP_NOTICE =
-  "\n\n[RedCode] 检测到模型输出在反复重复同一段内容，已停止本轮生成以避免继续消耗额度。任务若未完成，可直接续发消息继续。"
+  "\n\n[RedSpace] 检测到模型输出在反复重复同一段内容，已停止本轮生成以避免继续消耗额度。任务若未完成，可直接续发消息继续。"
 
 // 261113 Red 用量估算按 UTF-8 字节计（约 4 字节/token），与 session/llm.ts 的流断估算同一口径。
 // Bun 的 Buffer.byteLength 对孤立代理码元计 2 字节，先按 TextEncoder 的口径替换成 U+FFFD。

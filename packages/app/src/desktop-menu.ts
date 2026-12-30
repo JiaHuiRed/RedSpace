@@ -72,7 +72,7 @@ export type DesktopMenu = {
 export const DESKTOP_MENU: DesktopMenu[] = [
   {
     id: "app",
-    label: "RedCode",
+    label: "RedSpace",
     platforms: ["macos"],
     items: [
       { type: "item", role: "about" },
@@ -199,7 +199,7 @@ export const DESKTOP_MENU: DesktopMenu[] = [
     id: "help",
     label: "帮助",
     items: [
-      { type: "item", label: "RedCode 源码", href: "https://github.com/JiaHuiRed/RedCode" },
+      { type: "item", label: "RedSpace 源码", href: "https://github.com/JiaHuiRed/RedSpace" },
       { type: "item", label: "导出日志...", command: "logs.export" },
     ],
   },

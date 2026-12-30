@@ -79,8 +79,8 @@ export function createOAuthListener<T>(provider: string, port: number) {
 export function createCodeCallback<T>(provider: string, redirectUri: string, origins?: ReadonlySet<string>) {
   const redirect = new URL(redirectUri)
   const wait = createOAuthListener<T>(provider, Number(redirect.port))
-  const success = renderAuthSuccessPage({ title: `RedCode - ${provider} Authorization Successful` })
-  const failure = (error: string) => renderAuthErrorPage({ title: `RedCode - ${provider} Authorization Failed`, error })
+  const success = renderAuthSuccessPage({ title: `RedSpace - ${provider} Authorization Successful` })
+  const failure = (error: string) => renderAuthErrorPage({ title: `RedSpace - ${provider} Authorization Failed`, error })
 
   return (state: string, exchange: (code: string) => Promise<T>) => {
     let exchanging = false

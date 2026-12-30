@@ -306,7 +306,7 @@ export class Agent implements ACPAgent {
         "terminal-auth": {
           command: "redcode",
           args: ["acp", "--login"],
-          label: "RedCode Login",
+          label: "RedSpace Login",
         },
       }
     }

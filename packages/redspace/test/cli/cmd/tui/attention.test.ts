@@ -97,6 +97,12 @@ function config(attention: Partial<AttentionConfig["attention"]> = {}): Attentio
   }
 }
 
+function useWindowsPlatform() {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!
+  Object.defineProperty(process, "platform", { ...platform, value: "win32" })
+  return () => Object.defineProperty(process, "platform", platform)
+}
+
 describe("createTuiAttention", () => {
   test("defaults to sound always and notification blurred", async () => {
     const renderer = new FakeRenderer()
@@ -141,6 +147,7 @@ describe("createTuiAttention", () => {
 
   test("emits BEL bell on win32 when blurred, independent of notifications switch", async () => {
     const writeSpy = spyOn(process.stdout, "write")
+    const restore = useWindowsPlatform()
     try {
       const renderer = new FakeRenderer()
       const audio = new FakeAudioEngine()
@@ -169,12 +176,14 @@ describe("createTuiAttention", () => {
       await attention.notify({ message: "subagent", notification: false })
       expect(writeSpy).not.toHaveBeenCalledWith("\x07")
     } finally {
+      restore()
       writeSpy.mockRestore()
     }
   })
 
   test("does not emit bell when attention.bell is disabled", async () => {
     const writeSpy = spyOn(process.stdout, "write")
+    const restore = useWindowsPlatform()
     try {
       const renderer = new FakeRenderer()
       const attention = createTuiAttention({
@@ -186,6 +195,7 @@ describe("createTuiAttention", () => {
       await attention.notify({ message: "blurred" })
       expect(writeSpy).not.toHaveBeenCalledWith("\x07")
     } finally {
+      restore()
       writeSpy.mockRestore()
     }
   })
@@ -213,7 +223,7 @@ describe("createTuiAttention", () => {
       notification: true,
       sound: false,
     })
-    expect(renderer.notifications).toEqual([{ title: "redcode", message: "focused" }])
+    expect(renderer.notifications).toEqual([{ title: "RedSpace", message: "focused" }])
   })
 
   test("notification can deliver while focused when requested", async () => {
@@ -228,7 +238,7 @@ describe("createTuiAttention", () => {
       sound: true,
     })
     expect(audio.playCalls).toBe(1)
-    expect(renderer.notifications).toEqual([{ title: "redcode", message: "hello" }])
+    expect(renderer.notifications).toEqual([{ title: "RedSpace", message: "hello" }])
   })
 
   test("notifies while blurred", async () => {
@@ -290,7 +300,7 @@ describe("createTuiAttention", () => {
       notification: true,
       sound: true,
     })
-    expect(renderer.notifications).toEqual([{ title: "redcode", message: "hello again" }])
+    expect(renderer.notifications).toEqual([{ title: "RedSpace", message: "hello again" }])
   })
 
   test("can disable notification per call while still playing sound", async () => {

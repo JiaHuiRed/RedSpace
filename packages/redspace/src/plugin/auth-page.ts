@@ -57,7 +57,7 @@ export function renderAuthSuccessPage(options: { title: string }): string {
   <body>
     <div class="container">
       <h1>Authorization Successful</h1>
-      <p>You can close this window and return to RedCode.</p>
+      <p>You can close this window and return to RedSpace.</p>
     </div>
     <script>
       setTimeout(() => window.close(), 2000)
