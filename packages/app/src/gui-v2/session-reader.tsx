@@ -841,7 +841,14 @@ export function SessionReader(props: SessionReaderProps) {
       if (rect.bottom <= base + 1) continue
       if (rect.top >= base + element.clientHeight && element.clientHeight > 0) break
       const id = row.dataset.rowId
-      if (id) return { id, node: row, contentTop: rect.top - base + scrollTop }
+      if (!id) continue
+      const offset = rect.top - base
+      // Keep the original target across reflows. A half-pixel scrollTop delta can
+      // round up in both directions, moving the same row a pixel per panel toggle.
+      const targetOffset = settledAnchor?.node === row && Math.abs(settledAnchor.offset - offset) < 1
+        ? settledAnchor.offset
+        : offset
+      return { id, node: row, contentTop: offset + scrollTop, targetOffset }
     }
   }
 
@@ -1008,7 +1015,7 @@ export function SessionReader(props: SessionReaderProps) {
     }
     const anchor = visibleAnchor()
     if (!anchor) return
-    const offset = anchor.contentTop - element.scrollTop
+    const offset = anchor.targetOffset
     settledAnchor = { node: anchor.node, offset }
     if (view) view.anchor = { id: anchor.id, offset }
   }
@@ -2522,11 +2529,10 @@ export function SessionReader(props: SessionReaderProps) {
         // 不用观察器、定时器或 per-token 工作。
         const anchor = visibleAnchor()
         if (!anchor) return change()
-        const before = anchor.node.getBoundingClientRect().top - element.getBoundingClientRect().top
         change()
         if (disposed || !anchor.node.isConnected) return
         const after = anchor.node.getBoundingClientRect().top - element.getBoundingClientRect().top
-        element.scrollTop += after - before
+        element.scrollTop += after - anchor.targetOffset
         lastTop = element.scrollTop
         rememberAnchor()
       })
@@ -2555,21 +2561,30 @@ export function SessionReader(props: SessionReaderProps) {
       onCleanup(() => main.removeEventListener("wheel", scrollGutter))
     }
     const split = liveSessionID ? reader?.closest<HTMLElement>(".gui-v2-split") : undefined
-    // Both the project tree and the daily conversation take width from the reader.
-    const measureRail = () => {
-      if (!split || !reader) return
-      setRailFits(split.clientWidth >= TURN_RAIL_MIN_WIDTH && reader.clientWidth >= 1000)
-      setDockFits(split.clientWidth >= 1200 && reader.clientWidth >= 860)
+    // Docking changes the observed transcript itself. Apply the layout once outside
+    // resize delivery, then align the composer to the space left by the panels.
+    let layoutFrame: number | undefined
+    const layoutReader = () => {
+      layoutFrame = undefined
+      if (split && reader) {
+        const available = split.clientWidth
+        const width = reader.clientWidth
+        setRailFits(available >= TURN_RAIL_MIN_WIDTH && width >= 1000)
+        setDockFits(available >= 1200 && width >= 860)
+      }
+      if (reader && main) reader.style.setProperty("--session-reader-compose-width", element.clientWidth + "px")
     }
-    measureRail()
+    layoutReader()
     const observer =
       typeof ResizeObserver === "undefined"
         ? undefined
         : new ResizeObserver((entries) => {
-            if (split && entries.some((entry) => entry.target === split || entry.target === reader)) measureRail()
-            // Use the transcript's usable width even when the inspector or a native scrollbar takes space.
-            if (reader && main && entries.some((entry) => entry.target === element)) {
-              reader.style.setProperty("--session-reader-compose-width", element.clientWidth + "px")
+            if (
+              layoutFrame === undefined &&
+              (split || main) &&
+              entries.some(({ target }) => target === split || target === reader || target === element)
+            ) {
+              layoutFrame = requestAnimationFrame(layoutReader)
             }
             const width = rowList?.clientWidth ?? 0
             if (width > 0 && width !== rowListWidth) {
@@ -2626,6 +2641,7 @@ export function SessionReader(props: SessionReaderProps) {
       clearSearchMark()
       window.removeEventListener("pagehide", onPageHide)
       observer?.disconnect()
+      if (layoutFrame !== undefined) cancelAnimationFrame(layoutFrame)
       if (windowFrame !== undefined) cancelAnimationFrame(windowFrame)
       if (followFrame !== undefined) cancelAnimationFrame(followFrame)
       followFrame = undefined
@@ -2861,6 +2877,7 @@ export function SessionReader(props: SessionReaderProps) {
     }))
   })
   const paired = () => dock?.name() && (sideMode === "code" || props.compact) ? dock : undefined
+  const sideChatOpen = createMemo(() => !paired() && !!sideChat()?.visible())
   const canQuote = () => clipboardAvailable() && !unconfirmed() && !inFlight && !imeComposing(draftElement) && !direct()
   function quoteToDraft(text: string, file?: File) {
     if ((!text.trim() && !file) || !draftElement || !canQuote()) return false
@@ -2945,13 +2962,13 @@ export function SessionReader(props: SessionReaderProps) {
         )}
       </Show>
       <div class="session-reader-stage">
-        <Show when={props.mode === "code" && !props.homeContext}>{sessionTabDock?.()}</Show>
+        <Show when={!props.compact && liveSessionID}>{sessionTabDock?.()}</Show>
         <Show when={!props.compact && liveSessionID}>
           {(sessionID) => (
             <SessionTurnRail
               client={props.client}
               sessionID={sessionID()}
-              visible={navigationReady() && railFits() && !inspector?.isOpen?.() && (!!paired() || !sideChat()?.visible())}
+              visible={navigationReady() && railFits() && !inspector?.isOpen?.() && !sideChatOpen()}
               revision={`${outlineBranch()}:${outlineTail() ?? ""}`}
               onJump={jumpToTurn}
             />
@@ -3165,7 +3182,7 @@ export function SessionReader(props: SessionReaderProps) {
           <ReaderCapsules
             titleRow={props.titleRow}
             dockFits={dockFits()}
-            sideChatOpen={!paired() && sideChat()?.visible()}
+            sideChatOpen={sideChatOpen()}
             client={props.client}
             directory={props.directory}
             sessionID={liveSessionID!}

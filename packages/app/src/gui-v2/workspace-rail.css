@@ -39,7 +39,8 @@
 .gui-v2-rail::before {
   content: "";
   position: absolute;
-  inset: -24px;
+  /* 让模糊只影响绘制，收起时仅在按钮放不下时滚动。 */
+  inset: 0;
   z-index: -2;
   background-image: var(--workbench-wallpaper, none);
   background-size: cover;
@@ -94,7 +95,6 @@
 }
 
 [data-sidebar="open"] .gui-v2-rail::before {
-  inset: 0;
   background: none;
   filter: none;
   opacity: 1;

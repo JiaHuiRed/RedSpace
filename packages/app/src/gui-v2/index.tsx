@@ -64,7 +64,10 @@ import type { MusicLibrary } from "./music-files"
 import { WorkbenchSessionIsland } from "./workbench-session-island"
 import { SessionTabDock } from "./session-tab-dock"
 import { ComputerContext, ComputerDialogs, createComputerUse } from "./computer-use"
-import { readSessionTabs, rememberSessionTab, SessionTabs, sessionTabKey, writeSessionTabs, type SessionTab } from "./session-tabs"
+import {
+  readSessionTabs, recentSessionTab, rememberSessionTab, SessionTabs, SessionTabShortcut,
+  sessionTabKey, writeSessionTabs, type SessionTab,
+} from "./session-tabs"
 import type { WorkbenchSelection } from "./workbench-home"
 import { loadWorkspaceCatalog } from "./workspace-catalog"
 import { createWorkspaceHistory } from "./workspace-history"
@@ -99,7 +102,7 @@ export { connectionKey, normalizeServerConnection } from "./server-connections"
 export type { ServerConnectionEntry } from "./server-connections"
 export { checkServerHealth } from "@/utils/server-health"
 
-function HomeSessionDock(props: { children: JSX.Element }) {
+function HomeSessionDock(props: { preferred?: SessionTab; children: JSX.Element }) {
   const [open, setOpen] = createSignal(false)
   let trigger: HTMLButtonElement | undefined
   return (
@@ -114,19 +117,22 @@ function HomeSessionDock(props: { children: JSX.Element }) {
         trigger?.focus()
       }}
     >
-      <button
-        type="button"
-        ref={trigger}
-        class="gui-v2-home-session-trigger"
-        data-action="toggle-home-session-dock"
-        aria-expanded={open()}
-        aria-controls="gui-v2-home-session-cards"
-        onClick={() => setOpen(!open())}
-      >
-        <Icon name="bubble-5" size="small" />
-        <span>{t("sessionTabs.label")}</span>
-        <Icon name="chevron-down" size="small" />
-      </button>
+      <div class="gui-v2-home-session-links">
+        <Show when={props.preferred}>{(tab) => <SessionTabShortcut tab={tab()} />}</Show>
+        <button
+          type="button"
+          ref={trigger}
+          class="gui-v2-home-session-trigger"
+          data-action="toggle-home-session-dock"
+          aria-expanded={open()}
+          aria-controls="gui-v2-home-session-cards"
+          onClick={() => setOpen(!open())}
+        >
+          <Icon name="bubble-5" size="small" />
+          <span>{t(props.preferred ? "sessionTabs.trigger" : "sessionTabs.label")}</span>
+          <Icon name="chevron-down" size="small" />
+        </button>
+      </div>
       <div id="gui-v2-home-session-cards" class="gui-v2-home-session-cards">{props.children}</div>
     </div>
   )
@@ -474,14 +480,16 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     location.hash = target ? workspaceHref("code", target.ownerID, target.sessionID) : workspaceHref("code", tab.ownerID)
   }
   const mode = () => route().mode
-  const showSessionTabs = () => mode() === "code" && (tabs().length > 1 || (tabs().length > 0 && !currentTab()))
+  const showSessionTabs = () => tabs().length > (currentTab() ? 1 : 0)
+  const homeTabs = () => !activeID() || isNewSessionRoute(activeID())
+  const preferredTab = createMemo(() => mode() === "chat" ? recentSessionTab(tabs()) : undefined)
   const activeTab = () => {
     const id = currentTab()
     return id ? tabs().find((tab) => sessionTabKey(tab.ownerID, tab.sessionID) === id) : undefined
   }
   const sessionTabDock = () => (
     <Show when={showSessionTabs()}>
-      <SessionTabs tabs={tabs()} active={currentTab()} onClose={closeTab} onRename={renameTab} />
+      <SessionTabs tabs={tabs()} active={currentTab()} preferred={preferredTab()} onClose={closeTab} onRename={renameTab} />
     </Show>
   )
   const [resume, setResume] = createSignal<StoredPlace | undefined>(
@@ -1403,6 +1411,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           companions={companions()}
           onManageCompanions={manageCompanions}
           projects={projects()}
+          projectSession={(id) => recentSessionTab(tabs(), id)?.sessionID}
           owner={daily() ?? owner() ?? (codeHome() ? homeSelection()?.project : undefined)}
           sessionID={activeID()}
           version={recentsVersion()}
@@ -1504,8 +1513,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             data-wallpaper={wallpaperURL() ? "" : undefined}
             class="gui-v2-main"
           >
-            <Show when={codeHome() && showSessionTabs()}>
-              <HomeSessionDock>{sessionTabDock()}</HomeSessionDock>
+            <Show when={homeTabs() && showSessionTabs()}>
+              <HomeSessionDock preferred={preferredTab()}>{sessionTabDock()}</HomeSessionDock>
             </Show>
             <div class="gui-v2-content">
               <Show when={props.sidecarFailure} keyed>

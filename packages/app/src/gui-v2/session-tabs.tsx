@@ -8,7 +8,14 @@ import { workspaceHref } from "./workspace-sessions"
 import { createV2Tooltip } from "./v2-tooltip"
 import "./session-tabs.css"
 
-export type SessionTab = { ownerID: string; sessionID: string; workspace: string; directory: string; title: string }
+export type SessionTab = {
+  ownerID: string
+  sessionID: string
+  workspace: string
+  directory: string
+  title: string
+  visit?: number
+}
 const maxTabs = 24
 const hueCount = 7
 const storageKey = (server: string) => `redspace.gui-v2.session-tabs:${server}`
@@ -33,6 +40,7 @@ export function readSessionTabs(server: string): readonly SessionTab[] {
         typeof tab.workspace === "string" &&
         typeof tab.directory === "string" &&
         !!tab.directory &&
+        (tab.visit === undefined || Number.isSafeInteger(tab.visit)) &&
         typeof tab.title === "string",
     )
     return Array.from(new Map(valid.map((tab) => [key(tab), tab])).values()).slice(-maxTabs)
@@ -49,17 +57,40 @@ export function writeSessionTabs(server: string, tabs: readonly SessionTab[]) {
   }
 }
 
+// Keep fan positions stable. Older windows only have opening order, so ties favour the last card.
+export function recentSessionTab(tabs: readonly SessionTab[], ownerID?: string) {
+  let recent: SessionTab | undefined
+  for (const tab of tabs) {
+    if (ownerID !== undefined && tab.ownerID !== ownerID) continue
+    if (!recent || (tab.visit ?? 0) >= (recent.visit ?? 0)) recent = tab
+  }
+  return recent
+}
+
 export function rememberSessionTab(tabs: readonly SessionTab[], tab: SessionTab): readonly SessionTab[] {
-  const existing = tabs.findIndex((item) => key(item) === key(tab))
-  if (existing < 0) return [...tabs, tab].slice(-maxTabs)
-  const current = tabs[existing]!
-  if (current.workspace === tab.workspace && current.directory === tab.directory && current.title === tab.title) return tabs
-  return tabs.map((item, index) => (index === existing ? tab : item))
+  const current = tabs.find((item) => key(item) === key(tab))
+  const recent = recentSessionTab(tabs)
+  if (current && current === recent && current.workspace === tab.workspace &&
+    current.directory === tab.directory && current.title === tab.title) return tabs
+  const next = { ...tab, visit: (recent?.visit ?? 0) + 1 }
+  if (!current) return [...tabs, next].slice(-maxTabs)
+  return tabs.map((item) => item === current ? next : item)
+}
+
+export function SessionTabShortcut(props: { tab: SessionTab }) {
+  const label = () => `${props.tab.workspace} · ${props.tab.title}`
+  return (
+    <a class="gui-v2-button gui-v2-tab-shortcut" href={workspaceHref("code", props.tab.ownerID, props.tab.sessionID)}
+      data-v2-tooltip={label()}>
+      <span>{label()}</span>
+    </a>
+  )
 }
 
 export function SessionTabs(props: {
   tabs: readonly SessionTab[]
   active: string | undefined
+  preferred?: SessionTab
   onClose: (tab: SessionTab) => void
   onRename: (tab: SessionTab, title: string) => Promise<void>
 }) {
@@ -110,7 +141,8 @@ export function SessionTabs(props: {
   const fan = createMemo(() => {
     const tabs = props.tabs
     const selected = tabs.findIndex((tab) => key(tab) === preview())
-    const index = selected < 0 ? Math.max(0, tabs.findIndex((tab) => key(tab) === props.active)) : selected
+    const focused = tabs.findIndex((tab) => props.active ? key(tab) === props.active : tab === props.preferred)
+    const index = selected < 0 ? Math.max(0, focused) : selected
     return {
       index,
       front: tabs[index],
@@ -328,10 +360,13 @@ export function SessionTabs(props: {
       aria-label={t("sessionTabs.label")}
       onKeyDown={navigateCapsule}
     >
+      <Show when={props.preferred}>{(tab) => <SessionTabShortcut tab={tab()} />}</Show>
       <button ref={selector} type="button" class="gui-v2-button gui-v2-tab-selector"
         data-action="toggle-session-cards" aria-expanded={expanded()} onClick={() => setExpanded(!expanded())}>
-        <span>{props.tabs.find((tab) => key(tab) === props.active)?.title ?? t("sessionTabs.label")}</span>
-        <strong>{t("compose.openTabs")} · {props.tabs.length} {expanded() ? "▴" : "▾"}</strong>
+        <Show when={!props.preferred}>
+          <span>{props.tabs.find((tab) => key(tab) === props.active)?.title ?? t("sessionTabs.label")}</span>
+        </Show>
+        <strong>{t(props.preferred ? "sessionTabs.trigger" : "compose.openTabs")} · {props.tabs.length} {expanded() ? "▴" : "▾"}</strong>
       </button>
       <section class="gui-v2-session-tabs-panel" aria-label={t("sessionTabs.label")}>
         <Show when={!all()} fallback={

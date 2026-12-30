@@ -41,6 +41,7 @@ type RailProps = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUp
   serverKey: string
   workspaceHistory?: WorkspaceHistory
   projects: WorkspaceEntry[]
+  projectSession?: (id: string) => string | undefined
   companions: WorkspaceEntry[]
   onManageCompanions: () => void
   home: boolean
@@ -620,9 +621,13 @@ function RailBody(props: RailProps) {
               <For each={visibleProjects()} fallback={<a class="gui-v2-rail-owner" href="#code"><Icon name="folder" />{t("catalog.projects")}</a>}>
                 {(item) => {
                   const tip = createV2Tooltip({ label: () => item.directory, placement: "right" })
+                  const href = () => {
+                    const session = props.projectSession?.(item.id)
+                    return session ? workspaceHref("code", item.id, session) : workspaceHref("code", item.id)
+                  }
                   return (
                     <div class="gui-v2-rail-owner-line">
-                      <a class="gui-v2-rail-owner" data-rail-owner={item.id} href={workspaceHref("code", item.id)}
+                      <a class="gui-v2-rail-owner" data-rail-owner={item.id} href={href()}
                         aria-current={openProject() === item.id ? "location" : undefined} {...tip.trigger}>
                         <Icon name="folder" />
                         <b>{item.title}</b>

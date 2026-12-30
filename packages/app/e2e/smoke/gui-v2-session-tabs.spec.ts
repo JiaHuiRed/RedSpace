@@ -13,6 +13,61 @@ const to = (row: typeof a) => `#code/${row.projectID}/${row.id}`
 const api = (path: string) => (url: URL) =>
   url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") && url.pathname === path
 
+test("daily chat offers open work tabs and the rail resumes the last one read per project", async ({ page }, info) => {
+  const companion = { id: "qiuqiu", name: "秋秋", directory: "C:/RedCode/companions/qiuqiu" }
+  const today = {
+    ...fixture.sessions[0]!, mode: "chat", companionID: companion.id, directory: companion.directory,
+    time: { created: Date.now(), updated: Date.now() },
+  }
+  const first = { ...a, id: "ses_smoke_first" }
+  await page.setViewportSize({ width: 2048, height: 1120 })
+  await mockRedCodeServer(page, { ...fixture, project: redspace, sessions: [today, first, b, c], pageMessages })
+  await page.route(api("/companion"), (route) => json(route, [companion]))
+  await page.route(api("/project"), (route) => json(route, [redspace, sprm]))
+  const rail = page.locator("#gui-v2-rail")
+  const toggle = rail.locator('[data-action="toggle-sidebar"]')
+  const chat = rail.locator('[data-rail-owner="qiuqiu"]')
+  const project = rail.locator(`[data-rail-owner="${redspace.id}"]`)
+  const draft = page.locator('main textarea[data-slot="draft"]')
+  const front = page.locator("main [data-fan-tab]")
+  await page.goto(`/v2.html${to(first)}`)
+  await draft.fill("work draft")
+  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click()
+  await chat.click()
+  await page.locator(".daily-conversation textarea").fill("daily draft")
+  await expect(project).toHaveAttribute("href", to(first))
+  await expect(front).toHaveAttribute("href", to(first))
+  await expect(front).not.toHaveAttribute("aria-current", "page")
+  await captureVisual(page, info, "daily-work-card.png")
+  await front.click()
+  await expect(draft).toHaveValue("work draft")
+
+  // Revisit the first tab, then leave from a different project.
+  for (const row of [c, first, b]) {
+    await page.evaluate((hash) => { location.hash = hash }, to(row))
+    await expect(page.locator("main h1")).toHaveText(row.title)
+    await expect(front).toHaveAttribute("aria-current", "page")
+    await expect(front).toHaveAttribute("href", to(row))
+  }
+  await chat.click()
+  await expect(draft).toHaveValue("daily draft")
+  await expect(front).toHaveAttribute("href", to(b))
+  await project.click()
+  await expect(draft).toHaveValue("work draft")
+  await rail.locator('[data-action="rail-new"]').click()
+  await expect(page).toHaveURL(new RegExp(`#code/${redspace.id}$`))
+  await expect(draft).toHaveValue("")
+  await chat.click()
+  await expect(front).toHaveAttribute("href", to(first))
+  await page.locator("main .gui-v2-session-fan-close").click()
+  await expect(project).toHaveAttribute("href", to(c))
+  await expect(draft).toHaveValue("daily draft")
+  await toggle.click()
+  await page.setViewportSize({ width: 390, height: 740 })
+  await page.locator("main .gui-v2-tab-shortcut:visible").click()
+  await expect(page.locator("main h1")).toHaveText(b.title)
+})
+
 test("one active tab keeps its actions in the heading and gives the transcript the whole stage", async ({ page }) => {
   await page.setViewportSize({ width: 760, height: 660 })
   const long = { ...a, title: a.title.repeat(8) }
@@ -35,6 +90,20 @@ test("one active tab keeps its actions in the heading and gives the transcript t
   }
   await page.goto(`/v2.html${to(long)}`)
   await checkHeading()
+  // Chromium reports skipped resize notifications as window errors, without a JS exception.
+  const resizeErrors = await page.evaluateHandle(() => {
+    const errors: string[] = []
+    window.addEventListener("error", (event) => {
+      if (event.message?.startsWith("ResizeObserver loop")) errors.push(event.message)
+    })
+    return errors
+  })
+  const warnings: string[] = []
+  page.on("console", (message) => {
+    if (message.type() === "warning" && message.text().includes("computations created outside")) {
+      warnings.push(message.text())
+    }
+  })
   await draft.fill("Keep this draft")
   await entry.press("Enter")
   const selected = stage.locator('[data-action="capsule-tab"][aria-selected="true"]')
@@ -51,10 +120,25 @@ test("one active tab keeps its actions in the heading and gives the transcript t
     await checkHeading()
   }
   await entry.click()
-  await page.locator('[data-action="rail-flight"]').click()
-  await checkHeading()
-  await expect(draft).toHaveValue("Keep this draft")
-  await page.locator('[data-action="close-side-pane"]').click()
+  await expect(panel).toBeInViewport()
+  const viewport = stage.locator(".session-reader-viewport")
+  await viewport.evaluate((el) => { el.scrollTop -= 840 })
+  await expect(page.locator('main [data-slot="latest"]')).toBeVisible()
+  const top = await viewport.evaluate((el) => el.scrollTop)
+  // Repeated round trips to the same width must not accumulate scroll rounding.
+  for (let i = 0; i < 3; i++) {
+    await page.locator('[data-action="rail-flight"]').click()
+    await checkHeading()
+    await expect(draft).toHaveValue("Keep this draft")
+    await page.locator('[data-action="close-side-pane"]').click()
+    await expect(panel).toBeInViewport()
+  }
+  await expect.poll(() => viewport.evaluate((el, start) => Math.abs(el.scrollTop - start), top)).toBeLessThanOrEqual(1)
+  await expect.poll(() => stage.evaluate((el) => {
+    const transcript = el.querySelector(".session-reader-stream")!.getBoundingClientRect()
+    const composer = el.parentElement!.querySelector(".session-reader-composer")!.getBoundingClientRect()
+    return Math.max(Math.abs(transcript.left - composer.left), Math.abs(transcript.right - composer.right))
+  })).toBeLessThan(1)
   await page.evaluate((hash) => { location.hash = hash }, to(c))
   await expect(stage.locator("[data-fan-tab]")).toHaveAttribute("data-fan-tab", c.id)
   await expect(close).toHaveCount(0)
@@ -67,6 +151,7 @@ test("one active tab keeps its actions in the heading and gives the transcript t
   await expect(draft).toHaveValue("Keep this draft")
   await close.click()
   await expect.poll(() => page.evaluate(() => location.hash)).toBe(`#code/${redspace.id}`)
+  expect([...(await resizeErrors.jsonValue()), ...warnings]).toEqual([])
 })
 
 test("the session capsule switches across workspaces, keeps drafts, and fits narrow windows", async ({ page }, info) => {
