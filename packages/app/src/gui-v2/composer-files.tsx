@@ -26,6 +26,7 @@ import { pathKey } from "@/utils/path-key"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { For, Show, createSignal, getOwner, onCleanup, onMount } from "solid-js"
 import { guiV2Locale, t } from "./strings"
+import { IntegerField } from "./integer-field"
 import { ImageDialog } from "./image-dialog"
 import { createV2Tooltip } from "./v2-tooltip"
 import { attachShortcut, matchesWorkspaceShortcut, shortcutAria, workspaceBinding } from "./workspace-shortcuts"
@@ -801,9 +802,11 @@ export function ComposerFileTray(props: { files: ReturnType<typeof createCompose
           return (
             <div class="composer-read-range" onKeyDown={(event) => event.stopPropagation()}>
               <span>{file.filename} · {unit}</span>
-              <input aria-label={zh ? "从" : "From"} type="number" min={start} value={from()} onInput={(e) => setFrom(e.currentTarget.valueAsNumber)} />
-              –
-              <input aria-label={zh ? "到" : "To"} type="number" min={start} value={to()} onInput={(e) => setTo(e.currentTarget.valueAsNumber)} />
+              <span class="composer-range-fields">
+                <IntegerField label={zh ? "从" : "From"} live min={start} value={from()} onValue={setFrom} />
+                –
+                <IntegerField label={zh ? "到" : "To"} live min={start} value={to()} onValue={setTo} />
+              </span>
               <button type="button" class="gui-v2-button" disabled={!valid()} onClick={() => {
                 props.onRange?.(file.filename + " · " + from() + "–" + to() + " " + unit)
                 setRange(undefined)

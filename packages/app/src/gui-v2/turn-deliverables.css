@@ -330,14 +330,69 @@
 }
 .gui-v2-office-output .gui-v2-visual-deliveries {
   grid-template-columns: minmax(0, 1fr);
+  max-width: none;
   margin: 0 10px;
 }
 .gui-v2-office-output .gui-v2-visual-thumbnail {
   aspect-ratio: 16 / 9;
+  width: 100%;
   max-height: 280px;
 }
 .gui-v2-office-output .gui-v2-turn-deliverable-footer {
   flex-wrap: wrap;
+}
+
+.gui-v2-preview-nav {
+  container: preview-nav / inline-size;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  padding: 6px 8px;
+}
+
+.gui-v2-preview-nav button {
+  justify-self: start;
+  min-height: 28px;
+  padding-inline: 6px;
+  border-radius: var(--v2-radius-control);
+}
+
+.gui-v2-preview-nav button:last-child {
+  justify-self: end;
+}
+
+.gui-v2-preview-nav button:not(:disabled):hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.gui-v2-preview-position {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.gui-v2-preview-position strong {
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-preview-position [data-slot="office-preview-position"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.gui-v2-preview-source {
+  border-inline-start: 1px solid var(--v2-border-border-base);
+  padding-inline-start: 8px;
+}
+
+@container preview-nav (max-width: 360px) {
+  .gui-v2-preview-nav button > span {
+    display: none;
+  }
 }
 
 .gui-v2-turn-patch {

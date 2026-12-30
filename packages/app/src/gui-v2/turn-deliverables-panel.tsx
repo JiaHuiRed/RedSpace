@@ -1,4 +1,6 @@
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { Icon } from "@redcode-ai/ui/icon"
+import { IntegerField } from "./integer-field"
 import { guiV2Locale } from "./strings"
 import { WorkspaceInspector } from "./workspace-inspector"
 import { VisualDeliveries } from "./visual-deliveries"
@@ -161,6 +163,7 @@ export function TurnDeliverablesPanel(props: {
   function card(entry: TurnFile) {
     const receipt = entry.delivery
     const pages = receipt?.pages ?? []
+    const sampled = pages.some((item, position) => item.number !== position + 1)
     const deck = receipt?.presentation
     const [index, setIndex] = createSignal(Math.max(0, pages.findIndex((item) => item.number === receipt?.page)))
     const minutes = deck?.chinese && deck.noteChars >= 200 ? Math.round(deck.noteChars / 250) : 0
@@ -227,22 +230,26 @@ export function TurnDeliverablesPanel(props: {
         </Show>
         <Show when={featured().length === 1}>{previews()}</Show>
         <Show when={pages.length > 1}>
-          <div class="gui-v2-turn-deliverable-footer">
-            <button type="button" disabled={index() === 0} onClick={() => setIndex(index() - 1)}>{zh ? "上一页" : "Previous"}</button>
-            <span aria-live="polite" data-slot="office-preview-position">
-              {zh ? "预览 " : "Preview "}{index() + 1} / {pages.length} · {label()}
-            </span>
-            <Show when={pages.length > 4}>
-              <input type="number" min="1" max={pages.length} value={index() + 1} style={{ width: "5em" }}
-                aria-label={zh ? "跳到预览序号" : "Go to preview number"}
-                onChange={(event) => {
-                  const n = event.currentTarget.valueAsNumber
-                  if (Number.isInteger(n) && n >= 1 && n <= pages.length) setIndex(n - 1)
-                  event.currentTarget.value = String(index() + 1)
-                }}
-                onKeyDown={(event) => { if (event.key === "Enter" && !event.isComposing) event.currentTarget.blur() }} />
-            </Show>
-            <button type="button" disabled={index() >= pages.length - 1} onClick={() => setIndex(index() + 1)}>{zh ? "下一页" : "Next"}</button>
+          <div class="gui-v2-turn-deliverable-footer gui-v2-preview-nav">
+            <button type="button" aria-label={zh ? "上一页" : "Previous"} disabled={index() === 0}
+              onClick={() => setIndex(index() - 1)}>
+              <Icon name="chevron-left" size="small" /><span>{zh ? "上一页" : "Previous"}</span>
+            </button>
+            <div class="gui-v2-preview-position">
+              <span aria-live="polite" data-slot="office-preview-position">
+                {zh ? "预览 " : "Preview "}{index() + 1} / {pages.length} · {label()}
+              </span>
+              <Show when={pages.length > 4} fallback={<strong>{index() + 1}</strong>}>
+                <IntegerField label={zh ? "跳到预览序号" : "Go to preview number"}
+                  min={1} max={pages.length} value={index() + 1} onValue={(n) => setIndex(n - 1)} />
+              </Show>
+              <span>/ {pages.length}</span>
+              <Show when={sampled}><span class="gui-v2-preview-source">{label()}</span></Show>
+            </div>
+            <button type="button" aria-label={zh ? "下一页" : "Next"} disabled={index() >= pages.length - 1}
+              onClick={() => setIndex(index() + 1)}>
+              <span>{zh ? "下一页" : "Next"}</span><Icon name="chevron-right" size="small" />
+            </button>
           </div>
         </Show>
         <footer class="gui-v2-turn-deliverable-footer">

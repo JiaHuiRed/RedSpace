@@ -45,11 +45,32 @@ test("arrows navigate the sampled previews while showing their source page numbe
   press(root.querySelector("article")!)
   expect(position()).toContain("2 / 5 · Page 8")
   const input = root.querySelector("input")!
+  expect(input.type).toBe("text")
+  expect(input.inputMode).toBe("numeric")
+  expect(root.querySelector(".gui-v2-preview-source")?.textContent).toBe("Page 8")
   press(input)
   expect(position()).toContain("2 / 5")
   input.value = "5"
   input.dispatchEvent(new Event("change", { bubbles: true }))
   expect(position()).toContain("5 / 5 · Page 36")
+  const key = (key: string) => input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }))
+  key("ArrowUp")
+  expect(input.value).toBe("5")
+  key("ArrowDown")
+  expect(input.value).toBe("4")
+  for (const invalid of ["", "0", "6", "1.5", "1e0"]) {
+    input.value = invalid
+    key("Enter")
+    expect(input.value).toBe("4")
+  }
+  input.value = "3"
+  key("Escape")
+  expect(input.value).toBe("4")
+  input.value = "3"
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }))
+  expect(position()).toContain("4 / 5")
+  key("Enter")
+  expect(position()).toContain("3 / 5 · Page 13")
 })
 
 test("renders nothing for an empty turn", () => {

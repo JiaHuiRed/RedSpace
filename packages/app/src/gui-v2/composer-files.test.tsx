@@ -5,6 +5,7 @@ import { createRoot } from "solid-js"
 import { render } from "solid-js/web"
 import {
   ComposerFilesButton,
+  ComposerFileTray,
   createComposerFiles,
   MAX_WEB_PERSIST_BYTES,
   readComposerFiles,
@@ -582,6 +583,41 @@ test("remote local-file imports explain the limitation; workspace @ references s
     Array(2).fill(["application/x-redspace-document-reference", 0, "workspace"]),
   )
   expect(readComposerFiles([{ ...store.files()[0], path: undefined, dataUrl: "data:text/plain;base64,AAAA" }], directory)).toEqual([])
+})
+
+test("range fields validate page and second limits while typing and allow zero only for media", () => {
+  const files = createComposerFiles({
+    directory, storageKey: storageKey + ".ranges", writeAttachment: fakeWriter().writeAttachment,
+    localDocumentReferences: () => true, code: () => true,
+  })
+  for (const filename of ["guide.pdf", "clip.wav"]) {
+    files.attachPath({ filename, path: directory + "/" + filename, mime: "text/plain" })
+  }
+  const added: string[] = []
+  cleanups.push(render(() => <ComposerFileTray files={files} onRange={(text) => added.push(text)} />, document.body))
+  const [pages, seconds] = document.querySelectorAll<HTMLButtonElement>(".composer-files-item button[aria-expanded]")
+  const set = (field: HTMLInputElement, value: string) => {
+    field.value = value
+    field.dispatchEvent(new InputEvent("input", { bubbles: true }))
+  }
+  const insert = () => document.querySelector<HTMLButtonElement>(".composer-read-range button")!
+  pages.click()
+  const [from, to] = document.querySelectorAll<HTMLInputElement>(".composer-read-range input")
+  expect(from.type).toBe("text")
+  set(from, "0")
+  expect(insert().disabled).toBe(true)
+  set(from, "12")
+  set(to, "22")
+  expect(insert().disabled).toBe(true)
+  set(to, "21")
+  insert().click()
+  seconds.click()
+  const end = document.querySelectorAll<HTMLInputElement>(".composer-read-range input")[1]
+  set(end, "")
+  expect(insert().disabled).toBe(true)
+  set(end, "60")
+  insert().click()
+  expect(added).toEqual(["guide.pdf · 12–21 pages", "clip.wav · 0–60 seconds"])
 })
 
 test("local Code keeps large native selections and workspace media as removable path-only references", async () => {

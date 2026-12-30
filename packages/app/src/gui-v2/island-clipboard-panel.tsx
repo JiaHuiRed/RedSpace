@@ -283,7 +283,11 @@ export function IslandClipboardCapture(props: { clipboard: IslandClipboard }) {
       let element = target
       let rect: DOMRect | undefined
       if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) {
-        if (target instanceof HTMLInputElement && target.type === "password") return
+        // Page and range fields select their digits automatically for replacement.
+        if (target instanceof HTMLInputElement && (target.type === "password" || target.inputMode === "numeric")) {
+          setPosition("visible", false)
+          return
+        }
         text = target.value.slice(target.selectionStart ?? 0, target.selectionEnd ?? 0)
         rect = target.getBoundingClientRect()
       } else {

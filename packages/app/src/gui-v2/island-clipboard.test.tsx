@@ -241,6 +241,7 @@ test("selection capture is explicit and its document listeners detach when the c
       () => (
         <div data-component="gui-v2">
           <textarea data-selection-test="" />
+          <input inputMode="numeric" value="12" />
           <IslandClipboardCapture clipboard={value} />
         </div>
       ),
@@ -255,6 +256,11 @@ test("selection capture is explicit and its document listeners detach when the c
     field.setSelectionRange(5, 9)
     field.dispatchEvent(new Event("pointerup", { bubbles: true }))
   }
+  const page = document.querySelector<HTMLInputElement>("input")!
+  page.select()
+  page.dispatchEvent(new Event("pointerup", { bubbles: true }))
+  expect(first.state.selection).toBeUndefined()
+  expect(document.querySelector('[data-action="clipboard-selection"]')).toBeNull()
   select()
   expect(first.state.selection?.text).toBe("this")
   expect(first.state.items).toHaveLength(0)

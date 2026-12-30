@@ -1,0 +1,26 @@
+.gui-v2-integer-field {
+  box-sizing: border-box;
+  appearance: none;
+  width: calc(4ch + 16px);
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  background: color-mix(in srgb, var(--v2-text-text-base) 5%, transparent);
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.gui-v2-integer-field:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.gui-v2-integer-field:focus {
+  border-color: var(--v2-border-border-focus);
+  outline: 2px solid color-mix(in srgb, var(--v2-border-border-focus) 28%, transparent);
+  outline-offset: 1px;
+}

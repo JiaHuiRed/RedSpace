@@ -161,6 +161,17 @@
   max-width: min(46%, 28ch);
 }
 
+.composer-file-tray .composer-files-item:has(> button[aria-expanded]) {
+  max-width: min(100%, 38ch);
+}
+
+.composer-files-item > button[aria-expanded] {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: var(--v2-radius-pill);
+  white-space: nowrap;
+}
+
 .composer-file-tray .composer-files-item:only-child {
   max-width: 100%;
 }
@@ -217,10 +228,13 @@
   width: 100%;
   overflow-wrap: anywhere;
 }
-.composer-read-range input {
+
+.composer-range-fields {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.composer-range-fields .gui-v2-integer-field {
   width: 8ch;
-  padding: 3px 4px;
-  background: var(--v2-surface-panel);
-  border: 1px solid var(--v2-border-border-muted);
-  border-radius: var(--v2-radius-control);
 }
