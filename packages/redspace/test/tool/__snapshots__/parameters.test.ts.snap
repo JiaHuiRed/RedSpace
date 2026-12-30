@@ -98,38 +98,19 @@ exports[`tool parameters JSON Schema (wire shape) edit 1`] = `
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "filePath": {
-      "description": "The absolute path to the file to modify",
+      "description": "Classic: absolute file path.",
       "type": "string",
     },
     "input": {
-      "description": 
-"Hashline format — a self-contained patch string. Alternative to filePath + oldString + newString.
-
-Format:
-  [path/to/file#TAG]
-  replace N..M:
-  + new content
-  + more content
-  insert before N:
-  + inserted content
-  insert after N:
-  + inserted content
-  delete N..M
-  insert tail:
-  + content at end
-  insert head:
-  + content at start
-
-Body lines start with \`+ \`. Copy the entire bracketed header from Read, including its actual file path and TAG."
-,
+      "description": "Copy [path#TAG] exactly. Operations: replace N..M:, delete N..M, insert before N:, insert after N:, insert head:, insert tail:.",
       "type": "string",
     },
     "newString": {
-      "description": "The replacement text. Not needed when using \`input\` (hashline format).",
+      "description": "Classic: replacement text.",
       "type": "string",
     },
     "oldString": {
-      "description": "The text to replace. Not needed when using \`input\` (hashline format).",
+      "description": "Classic: exact text to replace.",
       "type": "string",
     },
     "replaceAll": {
@@ -149,13 +130,17 @@ exports[`tool parameters JSON Schema (wire shape) glob 1`] = `
       "description": "Set to true for approximate filename matching instead of glob syntax",
       "type": "boolean",
     },
+    "inventory": {
+      "description": "Glob only. Preview sizes, dates and same-name or same-size candidates without modifying files.",
+      "type": "boolean",
+    },
     "maxResults": {
       "maximum": 100,
       "minimum": 1,
       "type": "integer",
     },
     "path": {
-      "description": "The directory to search in. If not specified, the current working directory will be used. IMPORTANT: Omit this field to use the default directory. DO NOT enter "undefined" or "null" - simply omit it for the default behavior. Must be a valid directory path if provided.",
+      "description": "Directory. Omit for cwd.",
       "type": "string",
     },
     "pattern": {
@@ -391,9 +376,9 @@ exports[`tool parameters JSON Schema (wire shape) read 1`] = `
       "type": "string",
     },
     "limit": {
-      "description": "The maximum number of lines to read (defaults to 2000)",
+      "description": "Maximum lines or entries. Use a positive integer or omit for the default of 2000.",
       "maximum": 9007199254740991,
-      "minimum": 0,
+      "minimum": 1,
       "type": "integer",
     },
     "offset": {
@@ -436,7 +421,7 @@ exports[`tool parameters JSON Schema (wire shape) task 1`] = `
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "background": {
-      "description": "When true, launch the subagent in the background and return immediately",
+      "description": "Return a task ID immediately.",
       "type": "boolean",
     },
     "command": {
@@ -444,7 +429,7 @@ exports[`tool parameters JSON Schema (wire shape) task 1`] = `
       "type": "string",
     },
     "description": {
-      "description": "A short (3-5 words) description of the task",
+      "description": "Task label (3–5 words).",
       "type": "string",
     },
     "isolation": {
@@ -455,7 +440,7 @@ exports[`tool parameters JSON Schema (wire shape) task 1`] = `
       "type": "string",
     },
     "model_tier": {
-      "description": "For new tasks with tiers listed for the role, follow its guidance. Omit to use the default (light).",
+      "description": "New tasks with listed tiers only. Default light.",
       "enum": [
         "light",
         "strong",
@@ -463,11 +448,11 @@ exports[`tool parameters JSON Schema (wire shape) task 1`] = `
       "type": "string",
     },
     "prompt": {
-      "description": "The task for the agent to perform",
+      "description": "Assignment and acceptance criteria.",
       "type": "string",
     },
     "subagent_type": {
-      "description": "The type of specialized agent to use for this task",
+      "description": "Exact role listed above.",
       "type": "string",
     },
     "task_id": {
@@ -535,21 +520,14 @@ exports[`tool parameters JSON Schema (wire shape) webfetch 1`] = `
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "format": {
-      "anyOf": [
-        {
-          "default": "markdown",
-          "description": "The format to return the content in (text, markdown, or html). Defaults to markdown.",
-          "enum": [
-            "text",
-            "markdown",
-            "html",
-          ],
-          "type": "string",
-        },
-        {
-          "type": "null",
-        },
+      "default": "markdown",
+      "description": "Preferred response format.",
+      "enum": [
+        "text",
+        "markdown",
+        "html",
       ],
+      "type": "string",
     },
     "timeout": {
       "description": "Optional timeout in seconds (max 120)",
@@ -576,7 +554,7 @@ exports[`tool parameters JSON Schema (wire shape) websearch 1`] = `
       "type": "number",
     },
     "livecrawl": {
-      "description": "Live crawl mode - 'fallback': use live crawling as backup if cached content unavailable, 'preferred': prioritize live crawling (default: 'fallback')",
+      "description": "Default fallback crawls on cache miss. Preferred prioritizes live pages.",
       "enum": [
         "fallback",
         "preferred",
@@ -592,7 +570,7 @@ exports[`tool parameters JSON Schema (wire shape) websearch 1`] = `
       "type": "string",
     },
     "type": {
-      "description": "Search type - 'auto': balanced search (default), 'fast': quick results, 'deep': comprehensive search",
+      "description": "Default auto balances speed and depth.",
       "enum": [
         "auto",
         "fast",
@@ -617,7 +595,7 @@ exports[`tool parameters JSON Schema (wire shape) write 1`] = `
       "type": "string",
     },
     "filePath": {
-      "description": "The absolute path to the file to write (must be absolute, not relative)",
+      "description": "Absolute file path.",
       "type": "string",
     },
   },

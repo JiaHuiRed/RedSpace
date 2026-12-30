@@ -490,11 +490,15 @@ describe("tool.read truncation", () => {
 
   it.live("truncates long lines", function* () {
     const dir = yield* tmpdirScoped()
-    yield* put(path.join(dir, "long-line.txt"), "x".repeat(3000))
+    yield* put(path.join(dir, "long-line.txt"), "x".repeat(1999) + "🌱tail")
 
     const result = yield* exec(dir, { filePath: path.join(dir, "long-line.txt") })
     expect(result.output).toContain("(line truncated to 2000 chars)")
-    expect(result.output.length).toBeLessThan(3000)
+    expect(result.output).toContain("🌱...")
+    expect(result.output).toContain("literal=true")
+    expect(result.output).not.toContain("Use offset=")
+    expect(result.output).not.toContain("long-line.txt#")
+    expect(result.metadata.truncated).toBe(true)
   })
 
   it.live("image files set truncated to false", function* () {
