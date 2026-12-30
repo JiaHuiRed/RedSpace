@@ -506,7 +506,10 @@ export function RecentTabSwitcher(props: { tabs: readonly SessionTab[]; active?:
     setPreview(undefined)
   }
   createEffect(on([() => props.server, () => props.active], cancel))
-  bindShortcut(switchTabKey, () => {
+  let modifiers: string[] = []
+  bindShortcut(switchTabKey, (event) => {
+    if (!event) return false
+    modifiers = ["Control", "Alt", "Meta", "Shift"].filter((key) => event.getModifierState(key))
     if (!order.length) {
       order = props.tabs.filter((row) => key(row) !== props.active)
         .reverse().sort((a, b) => (b.visit ?? 0) - (a.visit ?? 0))
@@ -522,7 +525,7 @@ export function RecentTabSwitcher(props: { tabs: readonly SessionTab[]; active?:
     const target = preview()
     if (!target) return
     const release = (event: KeyboardEvent) => {
-      if (!["Control", "Alt", "Meta", "Shift"].includes(event.key)) return
+      if (!modifiers.includes(event.key)) return
       cancel()
       if (document.hasFocus() && props.tabs.some((item) => key(item) === key(target))) {
         location.hash = workspaceHref("code", target.ownerID, target.sessionID)

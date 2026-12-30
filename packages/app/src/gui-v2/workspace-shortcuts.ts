@@ -191,7 +191,7 @@ export function bindDraftEscape(element: () => HTMLElement | undefined, close: (
   })
 }
 
-type Action = () => boolean | void
+type Action = (event?: KeyboardEvent) => boolean | void
 const active = new Map<Shortcut, Set<Action>>()
 
 export function runWorkspaceAction(shortcut: Shortcut) {
@@ -206,7 +206,7 @@ export function bindShortcut(shortcut: Shortcut, run: Action) {
   const keys = createMemo(() => parseKeybind(workspaceBinding(shortcut)))
   const keydown = (event: KeyboardEvent) => {
     if (!matchesWorkspaceShortcut(shortcut, event, keys())) return
-    if (run() !== false) event.preventDefault()
+    if (run(event) !== false) event.preventDefault()
   }
   window.addEventListener("keydown", keydown)
   onCleanup(() => {
@@ -216,10 +216,22 @@ export function bindShortcut(shortcut: Shortcut, run: Action) {
   })
 }
 
+const navigationKeys = new Set<Shortcut>([
+  prevSessionKey, nextSessionKey, prevUnreadKey, nextUnreadKey, prevProjectKey, nextProjectKey, newDraftKey, switchTabKey,
+])
+
+function localNavigation(target: EventTarget | null) {
+  if (!(target instanceof Element)) return false
+  if (target.closest('#daily-dock, .side-chat, [data-composing], [data-component="session-search"], [data-slot="terminal"]')) return true
+  if (target.closest('input, select, textarea, [contenteditable="true"], [role="combobox"]') &&
+      !target.matches('textarea[data-slot="draft"]')) return true
+  return !!document.querySelector('[data-slot="composer-completion"]')
+}
+
 export function matchesWorkspaceShortcut(shortcut: Shortcut, event: KeyboardEvent, keys?: ReturnType<typeof parseKeybind>) {
   if (!(event.ctrlKey || event.altKey || event.metaKey) || !canDispatch(event)) return false
   if (!matchKeybind(keys ?? parseKeybind(workspaceBinding(shortcut)), event)) return false
-  if (overlayOpen()) return false
+  if (overlayOpen() || (navigationKeys.has(shortcut) && localNavigation(event.target))) return false
   return (
     shortcut.id === terminalShortcut.id ||
     !(event.target instanceof Element && event.target.closest('[data-slot="terminal"]'))
