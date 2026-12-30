@@ -8,6 +8,7 @@ import { PermissionID } from "../../src/permission/schema"
 import { InstanceBootstrap } from "../../src/project/bootstrap-service"
 import { InstanceStore } from "../../src/project/instance-store"
 import { TestInstance, tmpdirScoped } from "../fixture/fixture"
+import { pendingRequests } from "../fixture/pending"
 import { awaitWithTimeout, testEffect } from "../lib/effect"
 import { MessageID, SessionID } from "../../src/session/schema"
 import { Database } from "@/storage/db"
@@ -36,23 +37,6 @@ const rejectAll = (message?: string) =>
     }
   })
 
-const waitForPending = (count: number) =>
-  Effect.gen(function* () {
-    const permission = yield* Permission.Service
-    return yield* Effect.gen(function* () {
-      while (true) {
-        const list = yield* permission.list()
-        if (list.length === count) return list
-        yield* Effect.sleep("10 millis")
-      }
-    }).pipe(
-      Effect.timeoutOrElse({
-        duration: "1 second",
-        orElse: () => Effect.fail(new Error(`timed out waiting for ${count} pending permission request(s)`)),
-      }),
-    )
-  })
-
 const fail = <A, E, R>(self: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const exit = yield* self.pipe(Effect.exit)
@@ -60,27 +44,14 @@ const fail = <A, E, R>(self: Effect.Effect<A, E, R>) =>
     throw new Error("expected permission effect to fail")
   })
 
-function bashRequest(sessionID: SessionID, options: Partial<Parameters<Permission.Interface["ask"]>[0]> = {}) {
+function bashRequest(sessionID: SessionID, options: Partial<Permission.AskInput> = {}) {
   return { sessionID, permission: "bash", patterns: ["ls"], metadata: {}, always: [], ruleset: [], ...options }
 }
 
-const ask = (input: Parameters<Permission.Interface["ask"]>[0]) =>
-  Effect.gen(function* () {
-    const permission = yield* Permission.Service
-    return yield* permission.ask(input)
-  })
-
-const reply = (input: Parameters<Permission.Interface["reply"]>[0]) =>
-  Effect.gen(function* () {
-    const permission = yield* Permission.Service
-    return yield* permission.reply(input)
-  })
-
-const list = () =>
-  Effect.gen(function* () {
-    const permission = yield* Permission.Service
-    return yield* permission.list()
-  })
+const ask = (input: Permission.AskInput) => Permission.Service.use((svc) => svc.ask(input))
+const reply = (input: Permission.ReplyInput) => Permission.Service.use((svc) => svc.reply(input))
+const list = Permission.Service.use((svc) => svc.list())
+const waitForPending = pendingRequests(Permission.Event.Asked.type, list, "1 second")
 
 it.instance("redline: sensitive edits and risky commands require their own approval, even under allow", function* () {
   const base = {
@@ -128,7 +99,7 @@ it.instance("redline: a concurrent or persisted wildcard grant cannot settle pro
   yield* waitForPending(2)
   yield* reply({ requestID: ordinary.id, reply: "always" })
   yield* Fiber.join(first)
-  const [sensitive] = yield* list()
+  const [sensitive] = yield* list
   expect(sensitive?.patterns).toEqual(protectedEdit.patterns)
   yield* reply({ requestID: sensitive.id, reply: "always" })
   yield* Fiber.join(second)
@@ -512,7 +483,7 @@ it.instance("ask publishes the pending request and a one-time reply resolves it"
 
   const event = yield* awaitWithTimeout(Deferred.await(asked), "missing permission.asked")
   expect(event).toMatchObject(request)
-  expect(yield* list()).toEqual([event])
+  expect(yield* list).toEqual([event])
 
   const response = { requestID: request.id, reply: "once" } as const
   yield* reply(response)
@@ -521,7 +492,7 @@ it.instance("ask publishes the pending request and a one-time reply resolves it"
     ...response,
     sessionID: request.sessionID,
   })
-  expect(yield* list()).toHaveLength(0)
+  expect(yield* list).toHaveLength(0)
 })
 
 it.instance("reply - reject throws RejectedError", function* () {
@@ -600,7 +571,7 @@ it.instance("reply - always resolves matching pending requests in same session",
 
   yield* Fiber.join(a)
   yield* Fiber.join(b)
-  expect(yield* list()).toHaveLength(0)
+  expect(yield* list).toHaveLength(0)
 }, { git: true })
 
 it.instance("reply - always keeps other session pending", function* () {
@@ -616,7 +587,7 @@ it.instance("reply - always keeps other session pending", function* () {
   yield* reply({ requestID: PermissionID.make("per_test6a"), reply: "always" })
 
   yield* Fiber.join(a)
-  expect((yield* list()).map((item) => item.id)).toEqual([PermissionID.make("per_test6b")])
+  expect((yield* list).map((item) => item.id)).toEqual([PermissionID.make("per_test6b")])
 
   yield* rejectAll()
   yield* Fiber.await(b)
@@ -692,7 +663,7 @@ it.instance("reply - fails for unknown requestID", function* () {
   if (Exit.isFailure(exit)) {
     expect(Cause.squash(exit.cause)).toMatchObject({ _tag: "Permission.NotFoundError", requestID: "per_unknown" })
   }
-  expect(yield* list()).toHaveLength(0)
+  expect(yield* list).toHaveLength(0)
 })
 
 it.instance("ask - checks all patterns and stops on first deny", function* () {
@@ -728,7 +699,7 @@ it.instance("ask - should deny even when an earlier pattern is ask", function* (
   )
 
   expect(err).toBeInstanceOf(Permission.DeniedError)
-  expect(yield* list()).toHaveLength(0)
+  expect(yield* list).toHaveLength(0)
 })
 
 it.instance("ask - abort should clear pending request", function* () {

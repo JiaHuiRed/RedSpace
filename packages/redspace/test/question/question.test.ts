@@ -7,6 +7,7 @@ import { InstanceRuntime } from "../../src/project/instance-runtime"
 import { QuestionID } from "../../src/question/schema"
 import { disposeAllInstances, provideInstance, reloadTestInstance, tmpdirScoped } from "../fixture/fixture"
 import { SessionID } from "../../src/session/schema"
+import { pendingRequests } from "../fixture/pending"
 import { pollWithTimeout, testEffect } from "../lib/effect"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { Bus } from "../../src/bus"
@@ -15,44 +16,27 @@ const it = testEffect(
   Layer.mergeAll(Question.layer.pipe(Layer.provideMerge(Bus.layer)), CrossSpawnSpawner.defaultLayer),
 )
 
-const askEffect = Effect.fn("QuestionTest.ask")(function* (input: {
-  sessionID: SessionID
-  questions: ReadonlyArray<Question.Info>
-  tool?: Question.Tool
-}) {
-  const question = yield* Question.Service
-  return yield* question.ask(input)
-})
+const askEffect = (input: Parameters<Question.Interface["ask"]>[0]) => Question.Service.use((svc) => svc.ask(input))
+const replyEffect = (input: Parameters<Question.Interface["reply"]>[0]) => Question.Service.use((svc) => svc.reply(input))
+const rejectEffect = (id: QuestionID) => Question.Service.use((svc) => svc.reject(id))
+const listEffect = Question.Service.use((svc) => svc.list())
+const waitForPending = pendingRequests(Question.Event.Asked.type, listEffect, "2 seconds")
 
-function askAction() {
-  return askEffect({
-    sessionID: SessionID.make("ses_test"),
-    questions: [
-      {
-        question: "What would you like to do?", header: "Action",
-        options: [
-          { label: "Option 1", description: "First option" },
-          { label: "Option 2", description: "Second option" },
-        ],
-      },
-    ],
-  })
+function actionQuestions() {
+  return [
+    {
+      question: "What would you like to do?", header: "Action",
+      options: [
+        { label: "Option 1", description: "First option" },
+        { label: "Option 2", description: "Second option" },
+      ],
+    },
+  ]
 }
 
-const listEffect = Question.Service.use((svc) => svc.list())
-
-const replyEffect = Effect.fn("QuestionTest.reply")(function* (input: {
-  requestID: QuestionID
-  answers: ReadonlyArray<Question.Answer>
-}) {
-  const question = yield* Question.Service
-  yield* question.reply(input)
-})
-
-const rejectEffect = Effect.fn("QuestionTest.reject")(function* (id: QuestionID) {
-  const question = yield* Question.Service
-  yield* question.reject(id)
-})
+function askAction(questions = actionQuestions()) {
+  return askEffect({ sessionID: SessionID.make("ses_test"), questions })
+}
 
 afterEach(async () => {
   await disposeAllInstances()
@@ -63,52 +47,24 @@ const rejectAll = Effect.gen(function* () {
   yield* Effect.forEach(yield* listEffect, (req) => rejectEffect(req.id), { discard: true })
 })
 
-const waitForPending = Effect.fn("QuestionTest.waitForPending")(function* (count: number) {
-  const question = yield* Question.Service
-  const asked = yield* Queue.unbounded<void>()
-  // 261009 Red list 合并进程内所有 owner，等待信号也必须跨实例，不能只订阅当前目录的 Bus。
-  const onAsked = (event: { payload: { type: string } }) => {
-    if (event.payload.type === Question.Event.Asked.type) Queue.offerUnsafe(asked, undefined)
-  }
-  yield* Effect.acquireRelease(
-    Effect.sync(() => GlobalBus.on("event", onAsked)),
-    () => Effect.sync(() => GlobalBus.off("event", onAsked)),
-  )
-
-  for (;;) {
-    const pending = yield* question.list()
-    if (pending.length === count) return pending
-    yield* Queue.take(asked).pipe(Effect.timeout("2 seconds"))
-  }
-})
-
 it.instance("ask - remains pending until answered", function* () {
   const fiber = yield* askAction().pipe(Effect.forkScoped)
 
   expect(yield* waitForPending(1)).toHaveLength(1)
   yield* rejectAll
   expect((yield* Fiber.await(fiber))._tag).toBe("Failure")
-}, { git: true })
+})
 
 it.instance("ask - adds to pending list", function* () {
-  const questions = [
-    {
-      question: "What would you like to do?", header: "Action",
-      options: [
-        { label: "Option 1", description: "First option" },
-        { label: "Option 2", description: "Second option" },
-      ],
-    },
-  ]
-
-  const fiber = yield* askEffect({ sessionID: SessionID.make("ses_test"), questions }).pipe(Effect.forkScoped)
+  const questions = actionQuestions()
+  const fiber = yield* askAction(questions).pipe(Effect.forkScoped)
 
   const pending = yield* waitForPending(1)
   expect(pending.length).toBe(1)
   expect(pending[0].questions).toEqual(questions)
   yield* rejectAll
   expect((yield* Fiber.await(fiber))._tag).toBe("Failure")
-}, { git: true })
+})
 
 it.instance("interrupted ask broadcasts dismissal and rejects late answers", function* () {
   const sessionID = SessionID.make("ses_test")
@@ -129,37 +85,27 @@ it.instance("interrupted ask broadcasts dismissal and rejects late answers", fun
     }
   }
   yield* Effect.acquireRelease(
-    Effect.sync(() => GlobalBus.on("event", onRejected as never)),
-    () => Effect.sync(() => GlobalBus.off("event", onRejected as never)),
+    Effect.sync(() => GlobalBus.on("event", onRejected)),
+    () => Effect.sync(() => GlobalBus.off("event", onRejected)),
   )
   yield* Fiber.interrupt(fiber)
   expect(yield* listEffect).toHaveLength(0)
   const late = yield* replyEffect({ requestID, answers: [["Yes"]] }).pipe(Effect.exit)
   expect(Exit.isFailure(late)).toBe(true)
   yield* Queue.take(dismissed).pipe(Effect.timeout("2 seconds"))
-}, { git: true })
+})
 
 // reply tests
 
 it.instance("reply - resolves the pending ask with answers", function* () {
-  const questions = [
-    {
-      question: "What would you like to do?", header: "Action",
-      options: [
-        { label: "Option 1", description: "First option" },
-        { label: "Option 2", description: "Second option" },
-      ],
-    },
-  ]
-
-  const fiber = yield* askEffect({ sessionID: SessionID.make("ses_test"), questions }).pipe(Effect.forkScoped)
+  const fiber = yield* askAction().pipe(Effect.forkScoped)
 
   const requestID = (yield* waitForPending(1))[0].id
 
   yield* replyEffect({ requestID, answers: [["Option 1"]] })
 
   expect(yield* Fiber.join(fiber)).toEqual([["Option 1"]])
-}, { git: true })
+})
 
 it.instance("reply - removes from pending list", function* () {
   const fiber = yield* askAction().pipe(Effect.forkScoped)
@@ -171,7 +117,7 @@ it.instance("reply - removes from pending list", function* () {
   yield* Fiber.join(fiber)
 
   expect((yield* listEffect).length).toBe(0)
-}, { git: true })
+})
 
 it.instance("reply - fails for unknown requestID", function* () {
   const exit = yield* replyEffect({
@@ -181,7 +127,7 @@ it.instance("reply - fails for unknown requestID", function* () {
   if (Exit.isFailure(exit)) {
     expect(Cause.squash(exit.cause)).toMatchObject({ _tag: "Question.NotFoundError", requestID: "que_unknown" })
   }
-}, { git: true })
+})
 
 // reject tests
 
@@ -193,7 +139,7 @@ it.instance("reject - throws RejectedError", function* () {
   const exit = yield* Fiber.await(fiber)
   expect(exit._tag).toBe("Failure")
   if (exit._tag === "Failure") expect(exit.cause.toString()).toContain("QuestionRejectedError")
-}, { git: true })
+})
 
 it.instance("reject - removes from pending list", function* () {
   const fiber = yield* askAction().pipe(Effect.forkScoped)
@@ -205,7 +151,7 @@ it.instance("reject - removes from pending list", function* () {
   expect((yield* Fiber.await(fiber))._tag).toBe("Failure")
 
   expect((yield* listEffect).length).toBe(0)
-}, { git: true })
+})
 
 it.instance("reject - fails for unknown requestID", function* () {
   const exit = yield* rejectEffect(QuestionID.make("que_unknown")).pipe(Effect.exit)
@@ -213,7 +159,7 @@ it.instance("reject - fails for unknown requestID", function* () {
   if (Exit.isFailure(exit)) {
     expect(Cause.squash(exit.cause)).toMatchObject({ _tag: "Question.NotFoundError", requestID: "que_unknown" })
   }
-}, { git: true })
+})
 
 // multiple questions tests
 
@@ -242,7 +188,7 @@ it.instance("ask - handles multiple questions", function* () {
   yield* replyEffect({ requestID: pending[0].id, answers: [["Build"], ["Dev"]] })
 
   expect(yield* Fiber.join(fiber)).toEqual([["Build"], ["Dev"]])
-}, { git: true })
+})
 
 // list tests
 
@@ -261,11 +207,11 @@ it.instance("list - returns all pending requests", function* () {
   yield* rejectAll
   expect((yield* Fiber.await(fiber1))._tag).toBe("Failure")
   expect((yield* Fiber.await(fiber2))._tag).toBe("Failure")
-}, { git: true })
+})
 
 it.instance("list - returns empty when no pending", function* () {
   expect((yield* listEffect).length).toBe(0)
-}, { git: true })
+})
 
 it.live("questions stay isolated by directory", function* () {
   const one = yield* tmpdirScoped({ git: true })
@@ -325,7 +271,7 @@ it.live("list - routes to the owning instance like reply does", function* () {
 })
 
 it.live("pending question rejects on instance dispose", function* () {
-  const dir = yield* tmpdirScoped({ git: true })
+  const dir = yield* tmpdirScoped()
   // finalizer 的广播走 GlobalBus（实例条目失效中，Bus.publish 的 get-or-create 不可靠），
   // 测试断言也对着客户端实际消费的这条通道。
   const seen: QuestionID[] = []
@@ -334,7 +280,10 @@ it.live("pending question rejects on instance dispose", function* () {
       seen.push(event.payload.properties.requestID)
     }
   }
-  GlobalBus.on("event", onRejected as never)
+  yield* Effect.acquireRelease(
+    Effect.sync(() => GlobalBus.on("event", onRejected)),
+    () => Effect.sync(() => GlobalBus.off("event", onRejected)),
+  )
   const fiber = yield* askEffect({
     sessionID: SessionID.make("ses_dispose"),
     questions: [{ question: "Dispose me?", header: "Dispose", options: [{ label: "Yes", description: "Yes" }] }],
@@ -342,9 +291,7 @@ it.live("pending question rejects on instance dispose", function* () {
 
   const pending = yield* waitForPending(1).pipe(provideInstance(dir))
   expect(pending).toHaveLength(1)
-  const ctx = yield* Effect.gen(function* () {
-    return yield* InstanceRef
-  }).pipe(provideInstance(dir))
+  const ctx = yield* InstanceRef.pipe(provideInstance(dir))
   if (!ctx) return yield* Effect.die(new Error("missing test instance"))
   yield* Effect.promise(() => InstanceRuntime.disposeInstance(ctx))
 
@@ -353,11 +300,10 @@ it.live("pending question rejects on instance dispose", function* () {
   if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toBeInstanceOf(Question.RejectedError)
   // 261009 Red finalizer 必须广播 rejected：否则客户端 store 里的弹窗永久残留。
   expect(seen).toContain(pending[0].id)
-  GlobalBus.off("event", onRejected as never)
 })
 
 it.live("pending question rejects on instance reload", function* () {
-  const dir = yield* tmpdirScoped({ git: true })
+  const dir = yield* tmpdirScoped()
   const fiber = yield* askEffect({
     sessionID: SessionID.make("ses_reload"),
     questions: [{ question: "Reload me?", header: "Reload", options: [{ label: "Yes", description: "Yes" }] }],
