@@ -143,6 +143,29 @@ test("a fresh cross-workspace approval opens the island without moving editor fo
   await expect(panel).toHaveCount(0)
 })
 
+test("a permission and a question in one project share a destination, never a reply", async ({ page }) => {
+  const { ask, emit, session, other } = await setup(page)
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() === "POST" && /\/(permission|question)\//.test(r.url())) writes.push(r.url())
+  })
+  await ask("per_joint")
+  await emit(session.directory, "question.asked", {
+    sessionID: session.id, id: "que_joint", questions: [{ header: "Pick", question: "Which?", options: [] }],
+  })
+  const pending = page.locator('[data-island-tab="approvals"]')
+  await expect(pending.locator("b")).toHaveText("2")
+  const row = page.locator(".workbench-island-row [data-waiting]")
+  await expect(row).toHaveCount(1)
+  await expect(row).toContainText("Atlas")
+  await expect(row).toContainText("助手有问题")
+  await expect(row).toContainText("授权请求")
+  await pending.click()
+  await expect(page).toHaveURL(new RegExp("#code/" + other.id + "/" + session.id + "$"))
+  await expect(page.locator("main h1")).toHaveText(session.title)
+  expect(writes).toEqual([])
+})
+
 test("the island folds a transient alert and keeps its actions reachable at 320px", async ({ page }) => {
   await page.clock.install()
   const { ask, reply } = await setup(page)

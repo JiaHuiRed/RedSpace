@@ -53,7 +53,7 @@ export function subscribeTaskNotifications(
   enabled: (kind: Kind) => boolean,
   present: (kind: Kind, session: Session) => void,
   inApp?: {
-    asked: (key: string, session: Session, historical?: boolean) => void
+    asked: (key: string, session: Session, historical?: boolean, kind?: "approval" | "question") => void
     replied: (key: string) => void
     completed?: (session: Session) => void
     reset: () => void
@@ -103,7 +103,8 @@ export function subscribeTaskNotifications(
       if (!current() || !data || data === "legacy") return
       const active = new Set<string>()
       const missing = new Map<string, { directory: string; sessionID: string; keys: string[] }>()
-      for (const { directory, sessionID, id } of data.permissions) {
+      const questionKeys = new Set(data.questions.map((row) => keyOf(row.directory, row.id)))
+      for (const { directory, sessionID, id } of [...data.permissions, ...data.questions]) {
         if (!directory || directory === "global" || !id || !sessionID) continue
         const key = keyOf(directory, id)
         const owner = keyOf(directory, sessionID)
@@ -116,7 +117,7 @@ export function subscribeTaskNotifications(
       }
       for (const key of shown.keys()) if (!active.has(key) && !run.touched.has(key)) remove(key)
 
-      // Only look up sessions with missed approvals. Never wake every project or replay a sound.
+      // Only look up sessions with missed requests. Never wake every project or replay a sound.
       for (const [owner, { directory, sessionID, keys }] of missing) {
         if (!current()) return
         if (run.deleted.has(owner)) continue
@@ -131,7 +132,7 @@ export function subscribeTaskNotifications(
           if (run.touched.has(key)) continue
           remember(key)
           shown.set(key, owner)
-          inApp.asked(key, row, true)
+          inApp.asked(key, row, true, questionKeys.has(key) ? "question" : "approval")
         }
       }
     } catch {
@@ -177,7 +178,7 @@ export function subscribeTaskNotifications(
       // A foreground island shares the existing, scoped root-session lookup.
       const notify = !!kind && enabled(kind)
       const sound = !!channel && !!workspaceSettingsActions.soundFor(channel)
-      const inAppApproval = event.type === "permission.asked" ? inApp : undefined
+      const inAppRequest = event.type === "permission.asked" || event.type === "question.asked" ? inApp : undefined
       const properties = event.properties
       if (!properties || typeof properties !== "object" || !("sessionID" in properties)) return
       const sessionID = properties.sessionID
@@ -185,12 +186,12 @@ export function subscribeTaskNotifications(
       const owner = keyOf(directory, sessionID)
       const announce = kind === "complete" && inApp?.completed &&
         endings.get(owner) !== null && workspaceSettingsActions.notificationEnabled("agent")
-      if (!notify && !sound && !inAppApproval && !announce) return
+      if (!notify && !sound && !inAppRequest && !announce) return
       const question = event.type === "permission.asked" || event.type === "question.asked"
       const key = keyOf(directory, question ? event.properties.id : event.id)
       if (seen.has(key) || pending.has(key) || shown.has(key)) return
       remember(key)
-      if (inAppApproval) sync?.touched.add(key)
+      if (inAppRequest) sync?.touched.add(key)
       if (announce) endings.set(owner, key)
       const request = new AbortController()
       if (question) pending.set(key, { owner, request })
@@ -211,9 +212,9 @@ export function subscribeTaskNotifications(
           playChannel(channel)
           if (announce && endings.get(owner) === key && data.time?.archived == null &&
             workspaceSettingsActions.notificationEnabled("agent")) inApp?.completed?.(data)
-          if (inAppApproval && data.directory && data.time?.archived == null) {
+          if (inAppRequest && data.directory && data.time?.archived == null) {
             shown.set(key, owner)
-            inAppApproval.asked(key, data)
+            inAppRequest.asked(key, data, false, kind === "question" ? "question" : "approval")
           }
           if (!kind || !enabled(kind)) return
           present(kind, data)

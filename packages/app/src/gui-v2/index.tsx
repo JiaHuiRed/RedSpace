@@ -972,12 +972,14 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
               .catch(() => undefined)
           },
           {
-            asked: (id, session, historical) => {
+            asked: (id, session, historical, kind) => {
               const owner = session.companionID ?? session.projectID
               if (!owner) return
               const href = workspaceHref(session.companionID ? "chat" : "code", owner, session.id)
+              const catalog = session.companionID ? companions() : projects()
+              const project = catalog.find((entry) => entry.id === owner)?.title ?? session.directory.split(/[\/]/).pop()
               setIslandApprovals((rows) => [
-                { id, href, sessionID: session.id, title: session.title, historical },
+                { id, href, sessionID: session.id, title: session.title, historical, project, kind },
                 ...rows.filter((row) => row.id !== id),
               ])
             },

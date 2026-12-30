@@ -46,7 +46,7 @@ export type IslandSessions = {
   onToggle: (session: Session, archived: boolean) => Promise<void>
 }
 
-export type IslandApproval = { id: string; href: string; sessionID: string; title: string; historical?: boolean }
+export type IslandApproval = { id: string; href: string; sessionID: string; title: string; historical?: boolean; project?: string; kind?: "approval" | "question" }
 type Tab = Collection | "completed" | "music" | "approvals" | "clipboard"
 type Notice = { kind: "complete" | "approval"; title: string }
 const noticeDuration = 2800
@@ -108,7 +108,9 @@ export function ActivityIsland(props: {
   let modeButton: HTMLButtonElement | undefined
   const labels = workbenchLabels(guiV2Locale)
   const panelID = createUniqueId()
-  const approvalLabel = { zh: "待授权", en: "Awaiting approval" }[guiV2Locale]
+  const approvalLabel = () => approvals().some((row) => row.kind === "question")
+    ? (guiV2Locale === "zh" ? "待处理" : "Pending requests")
+    : (guiV2Locale === "zh" ? "待授权" : "Awaiting approval")
   const pendingLabel = { zh: "状态同步中", en: "Syncing status" }[guiV2Locale]
   const [open, setOpen] = createSignal<Tab>()
   const [mail, setMail] = createSignal(false)
@@ -136,17 +138,18 @@ export function ActivityIsland(props: {
   })
 
   const label = (group: Tab) =>
-    group === "completed" ? t("desktop.notify.complete") : group === "clipboard" ? clipboardLabels.title : group === "approvals" ? approvalLabel : group === "music" ? musicLabels.music : group === "archived" ? labels.archiveTab : labels[group]
+    group === "completed" ? t("desktop.notify.complete") : group === "clipboard" ? clipboardLabels.title : group === "approvals" ? approvalLabel() : group === "music" ? musicLabels.music : group === "archived" ? labels.archiveTab : labels[group]
   // Keep current-session requests in the subscription. They become visible on navigation
   // without being treated as new events or reopening a dismissed panel.
   const approvals = createMemo(() => (props.approvals ?? []).filter((row) => row.sessionID !== props.currentSessionID))
   const approvalSessions = createMemo(() => {
-    const seen = new Set<string>()
-    return approvals().filter((row) => {
-      if (seen.size >= 40 || seen.has(row.href)) return false
-      seen.add(row.href)
-      return true
-    })
+    const targets = new Map<string, IslandApproval & { reasons: Set<string> }>()
+    for (const row of approvals()) {
+      const target = targets.get(row.href) ?? { ...row, reasons: new Set<string>() }
+      target.reasons.add(t(row.kind === "question" ? "desktop.notify.question" : "desktop.notify.approval"))
+      targets.set(row.href, target)
+    }
+    return [...targets.values()]
   })
   const needsInput = createMemo(() => props.sessions?.rowsFor("working").some((row) => sessions().waitingLabel(row.id)))
   const activity = createMemo<IslandActivity>(() => {
@@ -541,8 +544,8 @@ export function ActivityIsland(props: {
           <button
             type="button"
             data-island-tab="approvals"
-            aria-label={approvalLabel + " " + approvals().length}
-            data-v2-tooltip={approvalLabel}
+            aria-label={approvalLabel() + " " + approvals().length}
+            data-v2-tooltip={approvalLabel()}
             data-pending=""
             ref={(node) => triggers.set("approvals", node)}
             aria-expanded={open() === "approvals"}
@@ -567,7 +570,7 @@ export function ActivityIsland(props: {
             }}
           >
             <Icon name="shield" size="small" />
-            <span class="island-tab-label">{approvalLabel}</span>
+            <span class="island-tab-label">{approvalLabel()}</span>
             <b>{approvals().length}</b>
           </button>
         </Show>
@@ -759,7 +762,7 @@ export function ActivityIsland(props: {
                             <span class="workbench-island-entry">
                               <strong>{sessionDisplayTitle(approval.title)}</strong>
                               <small>
-                                <span data-slot="island-row-status">{t("desktop.notify.approval")}</span>
+                                <span data-slot="island-row-status">{[approval.project, ...approval.reasons].filter(Boolean).join(" · ")}</span>
                               </small>
                             </span>
                           </a>
