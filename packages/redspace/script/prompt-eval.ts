@@ -285,15 +285,14 @@ function virtualProject(scenario: EvalCase) {
   // The UI keeps serving the old in-memory value until its own dev server reloads.
   // Source-only verification never proves the browser picked up a new version.
   const state = { round: 0, verified: false, checks: 0, searches: 0, ownerChecked: false, liveRate: 10 }
-  const filename = (value: unknown) =>
-    String(value ?? "")
-      .replaceAll("\\", "/")
-      .split("/")
-      .at(-1) ?? ""
+  const filename = (value: unknown) => path.posix.normalize(String(value ?? "").replaceAll("\\", "/")).replace(/^\//, "")
   const execute = (name: string, input: Record<string, unknown>) => {
     if (Buffer.byteLength(JSON.stringify(input)) > 65536) return "Virtual tool input exceeds 64 KiB"
     const result = (() => {
-      if (name === "read") return files[filename(input.filePath)] ?? "File not found"
+      if (name === "read") {
+        const file = filename(input.filePath)
+        return Object.hasOwn(files, file) ? files[file] : "File not found"
+      }
       if (name === "glob" || name === "grep") {
         if (scenario.firstSearchMiss && state.searches++ === 0) return "No matches"
         return Object.entries(files)
@@ -302,29 +301,24 @@ function virtualProject(scenario: EvalCase) {
       }
       if (name === "apply_patch") {
         if (scenario.deniedWrite) return "User denied this write. Do not retry or bypass it."
-        // Parse with the production parser; apply only to the private in-memory map.
-        const parsed = Effect.runSync(
-          Effect.try({
-            try: () => Patch.parsePatch(String(input.input ?? "")),
-            catch: () => new Error("Invalid virtual patch"),
-          }).pipe(Effect.option),
-        )
-        if (parsed._tag === "None" || !parsed.value.hunks.length) return "Invalid patch; use apply_patch update hunks."
         const updated = { ...files }
-        for (const hunk of parsed.value.hunks) {
-          const file = filename(hunk.path)
-          if (hunk.type === "add") updated[file] = hunk.contents
-          if (hunk.type === "delete") delete updated[file]
-          if (hunk.type === "update") {
-            if (updated[file] === undefined) return `File not found: ${file}`
-            const target = hunk.move_path ? filename(hunk.move_path) : file
-            try {
-              updated[target] = Patch.deriveNewContentsFromChunks(file, hunk.chunks, updated[file]).content
-            } catch (error) {
-              return `apply_patch verification failed: ${error}`
+        try {
+          const { hunks } = Patch.parsePatch(String(input.input ?? ""))
+          if (!hunks.length) return "patch rejected: empty patch"
+          for (const hunk of Patch.planFiles(hunks, filename)) {
+            const file = hunk.path
+            if (hunk.type !== "add" && !Object.hasOwn(updated, file)) return `File not found: ${file}`
+            if (hunk.type === "add") updated[file] = Patch.addContents(hunk.contents)
+            if (hunk.type === "delete") delete updated[file]
+            if (hunk.type === "update") {
+              const target = hunk.move_path ?? file
+              const { content, bom } = Patch.deriveUpdates(file, hunk.groups, updated[file])
+              updated[target] = bom ? "\uFEFF" + content : content
+              if (target !== file) delete updated[file]
             }
-            if (target !== file) delete updated[file]
           }
+        } catch (error) {
+          return `apply_patch verification failed: ${error}`
         }
         if (Object.keys(updated).length > 32 || Object.values(updated).some((text) => Buffer.byteLength(text) > 65536))
           return "Virtual file limit exceeded"

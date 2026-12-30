@@ -17,8 +17,7 @@ import { Format } from "../format"
 import * as Bom from "@/util/bom"
 import { Instruction } from "@/session/instruction"
 import { FileTime } from "@/file/time"
-import { identity } from "@/session/recovery-proof"
-import { fileVersion, verifyFile, withFileLocks } from "./file-lock"
+import { fileSnapshot, verifyFile, withFileLocks } from "./file-lock"
 import { checkDiary, save } from "@/session/partner-guard"
 
 export const Parameters = Schema.Struct({
@@ -45,11 +44,10 @@ export const ApplyPatchTool = Tool.define(
         return yield* Effect.fail(new Error("input is required"))
       }
 
-      // Parse the patch to get hunks
-      let hunks: Patch.Hunk[]
+      const instance = yield* InstanceState.context
+      let hunks: Patch.FilePlan[]
       try {
-        const parseResult = Patch.parsePatch(params.input)
-        hunks = parseResult.hunks
+        hunks = Patch.planFiles(Patch.parsePatch(params.input).hunks, (file) => path.resolve(instance.directory, file))
       } catch (error) {
         return yield* Effect.fail(new Error(`apply_patch verification failed: ${error}`))
       }
@@ -61,8 +59,6 @@ export const ApplyPatchTool = Tool.define(
         }
         return yield* Effect.fail(new Error("apply_patch verification failed: no hunks found"))
       }
-
-      const instance = yield* InstanceState.context
 
       // Validate file paths and check permissions
       const fileChanges: Array<{
@@ -80,11 +76,25 @@ export const ApplyPatchTool = Tool.define(
       let totalDiff = ""
       const inputs = new Map<string, { version: string; source?: Bom.Decoded }>()
 
+      // Distinct path spellings can still write the same target through links or case aliases.
+      const paths = new Set<string>()
+      const ids = new Set<string>()
+      const reserve = Effect.fnUntraced(function* (file: string) {
+        yield* assertExternalDirectoryEffect(ctx, file, { write: true })
+        const { key, id, version } = fileSnapshot(file)
+        if (paths.has(key) || (id && ids.has(id))) {
+          return yield* Effect.fail(
+            new Error(`apply_patch verification failed: ${file} refers to the same file as an earlier path. Use one path. No files written.`),
+          )
+        }
+        paths.add(key)
+        if (id) ids.add(id)
+        return version
+      })
 
       for (const hunk of hunks) {
-        const filePath = path.resolve(instance.directory, hunk.path)
-        const version = fileVersion(filePath)
-        yield* assertExternalDirectoryEffect(ctx, filePath, { write: true })
+        const filePath = hunk.path
+        const version = yield* reserve(filePath)
 
         switch (hunk.type) {
           case "add": {
@@ -99,9 +109,7 @@ export const ApplyPatchTool = Tool.define(
             const changed = source && Bom.detectEncodingChange(source.encoding)
             if (changed) return yield* Effect.fail(new Error(`apply_patch verification failed: ${filePath} ${changed}`))
             const oldContent = source?.text ?? ""
-            const newContent =
-              hunk.contents.length === 0 || hunk.contents.endsWith("\n") ? hunk.contents : `${hunk.contents}\n`
-            const next = Bom.split(newContent)
+            const next = Bom.split(Patch.addContents(hunk.contents))
             const diff = trimDiff(createTwoFilesPatch(filePath, filePath, oldContent, next.text))
 
             let additions = 0
@@ -151,9 +159,9 @@ export const ApplyPatchTool = Tool.define(
 
             // Apply the update chunks to get new content
             try {
-              const fileUpdate = Patch.deriveNewContentsFromChunks(
+              const fileUpdate = Patch.deriveUpdates(
                 filePath,
-                hunk.chunks,
+                hunk.groups,
                 Bom.join(source.text, source.bom),
               )
               newContent = fileUpdate.content
@@ -171,13 +179,9 @@ export const ApplyPatchTool = Tool.define(
               if (change.removed) deletions += change.count || 0
             }
 
-            const movePath = hunk.move_path ? path.resolve(instance.directory, hunk.move_path) : undefined
+            const movePath = hunk.move_path
             if (movePath) {
-              const destination = fileVersion(movePath)
-              const original = identity(filePath)
-              if (original !== undefined && original === identity(movePath))
-                return yield* Effect.fail(new Error("Move source and destination refer to the same file."))
-              yield* assertExternalDirectoryEffect(ctx, movePath, { write: true })
+              const destination = yield* reserve(movePath)
               const target = (yield* afs.existsSafe(movePath)) ? yield* Bom.readFile(afs, movePath) : undefined
               inputs.set(movePath, { version: destination, source: target })
             }

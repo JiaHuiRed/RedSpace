@@ -267,6 +267,20 @@ describe("tool.apply_patch freeform", () => {
     expect(yield* readText(target)).toBe("line1\nchanged2\nline3\nchanged4\n")
   })
 
+  it.instance("stages repeated Update headers and previews only the final change", function* () {
+    const { directory } = yield* TestInstance
+    const { ctx, calls } = makeCtx()
+    const file = path.join(directory, "a.txt")
+    yield* writeText(file, "\uFEFFone\ntwo\n")
+    const input = ["*** Begin Patch", "*** Update File: a.txt", "@@", "-one", "+interim",
+      "*** Update File: ./a.txt", "@@", "-interim", "+ONE", "-two", "+TWO", "*** End Patch"].join("\n")
+    const result = yield* execute({ input }, ctx)
+    expect(yield* readText(file)).toBe("\uFEFFONE\nTWO\n")
+    expect(calls[0].metadata.files).toHaveLength(1)
+    expect(calls[0].metadata.diff).not.toContain("interim")
+    expect(result.metadata.files).toHaveLength(1)
+  })
+
   // 261031 Red 对齐官方 harness：update 不再要求「本会话先读过」，hunk 上下文匹配即足够
   it.instance("updates a file the session never read", function* () {
     const test = yield* TestInstance
@@ -454,10 +468,19 @@ describe("tool.apply_patch freeform", () => {
   it.instance("verification failure leaves no side effects", function* () {
     const test = yield* TestInstance
     const { ctx } = makeCtx()
-    const patchText =
-      "*** Begin Patch\n*** Add File: created.txt\n+hello\n*** Update File: missing.txt\n@@\n-old\n+new\n*** End Patch"
-
-    yield* expectFailure(execute({ input: patchText }, ctx))
+    const file = path.join(test.directory, "a")
+    yield* writeText(file, "old\n")
+    for (const body of [
+      "*** Update File: missing.txt\n@@\n-old\n+new",
+      "*** Updte File: a\n@@\n-old\n+new",
+      "*** Update File: a\n@@\n-old\nnew",
+      "*** Update File: a\n*** Move to: ",
+      "*** Update File: a\n*** Move to: ./created.txt\n@@\n-old\n+new",
+    ]) {
+      const input = ["*** Begin Patch", "*** Add File: created.txt", "+hello", body, "*** End Patch"].join("\n")
+      yield* expectFailure(execute({ input }, ctx), "verification failed")
+    }
+    expect(yield* readText(file)).toBe("old\n")
     yield* expectReadFailure(path.join(test.directory, "created.txt"))
   })
 

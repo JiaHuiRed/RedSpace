@@ -63,176 +63,132 @@ export enum MaybeApplyPatchVerified {
   NotApplyPatch = "NotApplyPatch",
 }
 
-// Parser implementation
-function parsePatchHeader(
-  lines: string[],
-  startIdx: number,
-): { filePath: string; movePath?: string; nextIdx: number } | null {
-  const line = lines[startIdx]
-
-  if (line.startsWith("*** Add File:")) {
-    const filePath = line.slice("*** Add File:".length).trim()
-    return filePath ? { filePath, nextIdx: startIdx + 1 } : null
-  }
-
-  if (line.startsWith("*** Delete File:")) {
-    const filePath = line.slice("*** Delete File:".length).trim()
-    return filePath ? { filePath, nextIdx: startIdx + 1 } : null
-  }
-
-  if (line.startsWith("*** Update File:")) {
-    const filePath = line.slice("*** Update File:".length).trim()
-    let movePath: string | undefined
-    let nextIdx = startIdx + 1
-
-    // Check for move directive
-    if (nextIdx < lines.length && lines[nextIdx].startsWith("*** Move to:")) {
-      movePath = lines[nextIdx].slice("*** Move to:".length).trim()
-      nextIdx++
-    }
-
-    return filePath ? { filePath, movePath, nextIdx } : null
-  }
-
-  return null
+function invalid(line: number, reason: string): never {
+  throw new Error(`Invalid patch format at line ${line + 1}: ${reason}. No files written.`)
 }
 
-function parseUpdateFileChunks(lines: string[], startIdx: number): { chunks: UpdateFileChunk[]; nextIdx: number } {
-  const chunks: UpdateFileChunk[] = []
-  let i = startIdx
-
-  while (i < lines.length && !lines[i].startsWith("***")) {
-    if (lines[i].startsWith("@@")) {
-      // Parse context line
-      const contextLine = lines[i].substring(2).trim()
-      i++
-
-      const oldLines: string[] = []
-      const newLines: string[] = []
-
-      // Parse change lines
-      while (i < lines.length && !lines[i].startsWith("@@") && !lines[i].startsWith("***")) {
-        const changeLine = lines[i]
-
-        if (changeLine.startsWith(" ")) {
-          // Keep line - appears in both old and new
-          const content = changeLine.substring(1)
-          oldLines.push(content)
-          newLines.push(content)
-        } else if (changeLine.startsWith("-")) {
-          // Remove line - only in old
-          oldLines.push(changeLine.substring(1))
-        } else if (changeLine.startsWith("+")) {
-          // Add line - only in new
-          newLines.push(changeLine.substring(1))
-        }
-
-        i++
-      }
-
-      const isEndOfFile = lines[i]?.trimEnd() === "*** End of File"
-      if (isEndOfFile) i++
-      chunks.push({
-        old_lines: oldLines,
-        new_lines: newLines,
-        change_context: contextLine || undefined,
-        is_end_of_file: isEndOfFile || undefined,
-      })
-    } else {
-      i++
-    }
-  }
-
-  return { chunks, nextIdx: i }
-}
-
-function parseAddFileContent(lines: string[], startIdx: number): { content: string; nextIdx: number } {
-  let content = ""
-  let i = startIdx
-
-  while (i < lines.length && !lines[i].startsWith("***")) {
-    if (lines[i].startsWith("+")) {
-      content += lines[i].substring(1) + "\n"
-    }
-    i++
-  }
-
-  // Remove trailing newline
-  if (content.endsWith("\n")) {
-    content = content.slice(0, -1)
-  }
-
-  return { content, nextIdx: i }
-}
-
-function stripHeredoc(input: string): string {
-  // Match heredoc patterns like: cat <<'EOF'\n...\nEOF or <<EOF\n...\nEOF
-  const heredocMatch = input.match(/^(?:cat\s+)?<<['"]?(\w+)['"]?\s*\n([\s\S]*?)\n\1\s*$/)
-  if (heredocMatch) {
-    return heredocMatch[2]
-  }
-  return input
+function unwrapPatch(input: string) {
+  const fenced = input.match(/^```(?:diff|patch)?[ \t]*\n([\s\S]+)\n```$/)
+  const body = fenced?.[1] ?? input
+  const heredoc = body.match(/^(?:(?:cat|apply_?patch)\s+)?<<(['"]?)(\w+)\1[ \t]*\n([\s\S]*?)\n\2$/)
+  return heredoc?.[3] ?? body
 }
 
 export function parsePatch(patchText: string): { hunks: Hunk[] } {
-  const cleaned = stripHeredoc(patchText.trim())
-  const lines = cleaned.split("\n")
-  const hunks: Hunk[] = []
-  let i = 0
-
-  // Look for Begin/End patch markers
-  const beginMarker = "*** Begin Patch"
-  const endMarker = "*** End Patch"
-
-  const beginIdx = lines.findIndex((line) => line.trim() === beginMarker)
-  const endIdx = lines.findIndex((line) => line.trim() === endMarker)
-
-  if (beginIdx === -1 || endIdx === -1 || beginIdx >= endIdx) {
-    throw new Error("Invalid patch format: missing Begin/End markers")
+  const lines = unwrapPatch(patchText.replaceAll("\r\n", "\n").trim()).trim().split("\n")
+  const end = lines.length - 1
+  if (lines[0].trim() !== "*** Begin Patch" || lines[end].trim() !== "*** End Patch") {
+    throw new Error("Invalid patch format: expected *** Begin Patch and *** End Patch around the entire patch")
   }
 
-  // Parse content between markers
-  i = beginIdx + 1
-
-  while (i < endIdx) {
-    const header = parsePatchHeader(lines, i)
-    if (!header) {
+  const hunks: Hunk[] = []
+  let i = 1
+  while (i < end) {
+    if (!lines[i].trim()) {
       i++
       continue
     }
+    const start = i
+    const header = /^\*\*\* (Add|Delete|Update) File:(.*)$/.exec(lines[i])
+    if (!header) invalid(i, "expected an Add, Update or Delete File header")
+    const file = header[2].trim()
+    if (!file) invalid(i, "missing file path")
+    i++
+    if (header[1] === "Delete") {
+      hunks.push({ type: "delete", path: file })
+      continue
+    }
+    if (header[1] === "Add") {
+      const added: string[] = []
+      while (i < end && !lines[i].startsWith("***")) {
+        if (lines[i].startsWith("+")) added.push(lines[i].slice(1))
+        else if (lines[i].trim()) invalid(i, "prefix each new file line with +")
+        i++
+      }
+      if (!added.length) invalid(start, "expected at least one + line for Add File")
+      hunks.push({ type: "add", path: file, contents: added.join("\n") })
+      continue
+    }
 
-    if (lines[i].startsWith("*** Add File:")) {
-      const { content, nextIdx } = parseAddFileContent(lines, header.nextIdx)
-      hunks.push({
-        type: "add",
-        path: header.filePath,
-        contents: content,
-      })
-      i = nextIdx
-    } else if (lines[i].startsWith("*** Delete File:")) {
-      hunks.push({
-        type: "delete",
-        path: header.filePath,
-      })
-      i = header.nextIdx
-    } else if (lines[i].startsWith("*** Update File:")) {
-      const { chunks, nextIdx } = parseUpdateFileChunks(lines, header.nextIdx)
-      hunks.push({
-        type: "update",
-        path: header.filePath,
-        move_path: header.movePath,
-        chunks,
-      })
-      i = nextIdx
-    } else {
+    let move: string | undefined
+    if (lines[i].startsWith("*** Move to:")) {
+      move = lines[i].slice("*** Move to:".length).trim()
+      if (!move) invalid(i, "missing Move to destination")
       i++
     }
+    const chunks: UpdateFileChunk[] = []
+    let changed = false
+    while (i < end && !lines[i].startsWith("***")) {
+      if (!lines[i]) {
+        i++
+        continue
+      }
+      // Freeform calls may omit the first @@. Keep each subsequent anchor distinct.
+      const marker = lines[i].startsWith("@@")
+      if (marker && !/^@@(?:\s|$)/.test(lines[i])) invalid(i, "expected a space after @@")
+      if (!marker && chunks.length) invalid(i, "expected @@ before another section")
+      const context = marker ? lines[i++].slice(2).trim() : ""
+      const old_lines: string[] = []
+      const new_lines: string[] = []
+      while (i < end && !lines[i].startsWith("@@") && !lines[i].startsWith("***")) {
+        const line = lines[i]
+        if (line && !/^[ +-]/.test(line)) {
+          invalid(i, "prefix added lines with +, removed lines with - and context with a space")
+        }
+        if (line.startsWith("+") || line.startsWith("-")) changed = true
+        if (line && !line.startsWith("+")) old_lines.push(line.slice(1))
+        if (line && !line.startsWith("-")) new_lines.push(line.slice(1))
+        i++
+      }
+      const eof = lines[i]?.trimEnd() === "*** End of File"
+      if (eof) i++
+      if (context || old_lines.length || new_lines.length) {
+        chunks.push({ old_lines, new_lines, change_context: context || undefined, is_end_of_file: eof || undefined })
+      }
+    }
+    if (!changed && !move) invalid(start, "expected + or - lines for Update File")
+    hunks.push({ type: "update", path: file, move_path: move, chunks })
   }
-
   return { hunks }
 }
 
-// Apply patch functionality
+export function addContents(content: string) {
+  return !content || content.endsWith("\n") ? content : content + "\n"
+}
+
+export type FilePlan =
+  | Exclude<Hunk, { type: "update" }>
+  | { type: "update"; path: string; move_path?: string; groups: UpdateFileChunk[][] }
+
+// Each header sees the result of the last one. Sections within a header still share
+// one source and one ambiguity check. Never combine a replacement, move or deletion.
+export function planFiles(hunks: Hunk[], resolve: (file: string) => string) {
+  const files: FilePlan[] = []
+  const used = new Map<string, FilePlan>()
+  for (const [index, hunk] of hunks.entries()) {
+    const file = resolve(hunk.path)
+    const move = hunk.type === "update" && hunk.move_path ? resolve(hunk.move_path) : undefined
+    if (move === file) throw new Error("Move source and destination refer to the same file.")
+    const prior = used.get(file)
+    if (prior?.type === "update" && !prior.move_path && hunk.type === "update" && !move) {
+      prior.groups.push(hunk.chunks)
+      continue
+    }
+    if (prior || (move && used.has(move))) {
+      throw new Error(
+        `Conflicting operations at file header ${index + 1} for ${prior ? file : move}. Split the patch. No files written.`,
+      )
+    }
+    const next: FilePlan = hunk.type === "update"
+      ? { type: "update", path: file, move_path: move, groups: [hunk.chunks] }
+      : { ...hunk, path: file }
+    used.set(file, next)
+    if (move) used.set(move, next)
+    files.push(next)
+  }
+  return files
+}
+
 export function maybeParseApplyPatch(
   argv: string[],
 ):
@@ -301,34 +257,24 @@ export function deriveNewContentsFromChunks(
   chunks: UpdateFileChunk[],
   originalText: string,
 ): ApplyPatchFileUpdate {
-  const originalContent = Bom.split(originalText)
+  return deriveUpdates(filePath, [chunks], originalText)
+}
 
-  let originalLines = originalContent.text.split("\n")
-
-  // Drop trailing empty element for consistent line counting
-  if (originalLines.length > 0 && originalLines[originalLines.length - 1] === "") {
-    originalLines.pop()
+export function deriveUpdates(filePath: string, groups: UpdateFileChunk[][], originalText: string): ApplyPatchFileUpdate {
+  const original = Bom.split(originalText)
+  let content = original.text
+  let bom = original.bom
+  for (const chunks of groups) {
+    if (!chunks.length) continue
+    const lines = content.split("\n")
+    if (lines.at(-1) === "") lines.pop()
+    const next = applyReplacements(lines, computeReplacements(lines, filePath, chunks))
+    if (next.at(-1) !== "") next.push("")
+    const updated = Bom.split(next.join("\n"))
+    content = updated.text
+    bom ||= updated.bom
   }
-
-  const replacements = computeReplacements(originalLines, filePath, chunks)
-  let newLines = applyReplacements(originalLines, replacements)
-
-  // Ensure trailing newline
-  if (newLines.length === 0 || newLines[newLines.length - 1] !== "") {
-    newLines.push("")
-  }
-
-  const next = Bom.split(newLines.join("\n"))
-  const newContent = next.text
-
-  // Generate unified diff
-  const unifiedDiff = generateUnifiedDiff(originalContent.text, newContent)
-
-  return {
-    unified_diff: unifiedDiff,
-    content: newContent,
-    bom: originalContent.bom || next.bom,
-  }
+  return { content, bom, unified_diff: generateUnifiedDiff(original.text, content) }
 }
 
 function computeReplacements(
@@ -529,7 +475,7 @@ export const applyHunksToFiles = Effect.fn("Patch.applyHunksToFiles")(function* 
   const modified: string[] = []
   const deleted: string[] = []
 
-  for (const hunk of hunks) {
+  for (const hunk of planFiles(hunks, (file) => path.resolve(file))) {
     switch (hunk.type) {
       case "add": {
         yield* fs.writeWithDirs(hunk.path, hunk.contents)
@@ -547,7 +493,7 @@ export const applyHunksToFiles = Effect.fn("Patch.applyHunksToFiles")(function* 
 
       case "update": {
         const originalText = yield* fs.readFileString(hunk.path)
-        const fileUpdate = deriveNewContentsFromChunks(hunk.path, hunk.chunks, originalText)
+        const fileUpdate = deriveUpdates(hunk.path, hunk.groups, originalText)
 
         if (hunk.move_path) {
           yield* fs.writeWithDirs(hunk.move_path, Bom.join(fileUpdate.content, fileUpdate.bom))
@@ -605,11 +551,14 @@ export const maybeParseApplyPatchVerified = Effect.fn("Patch.maybeParseApplyPatc
       const effectiveCwd = args.workdir ? path.resolve(cwd, args.workdir) : cwd
       const changes = new Map<string, ApplyPatchFileChange>()
 
-      for (const hunk of args.hunks) {
-        const resolvedPath = path.resolve(
-          effectiveCwd,
-          hunk.type === "update" && hunk.move_path ? hunk.move_path : hunk.path,
-        )
+      let files: FilePlan[]
+      try {
+        files = planFiles(args.hunks, (file) => path.resolve(effectiveCwd, file))
+      } catch (error) {
+        return { type: MaybeApplyPatchVerified.CorrectnessError, error: error as Error } satisfies MaybeApplyPatchVerifiedResult
+      }
+      for (const hunk of files) {
+        const resolvedPath = hunk.type === "update" ? hunk.move_path ?? hunk.path : hunk.path
 
         switch (hunk.type) {
           case "add":
@@ -620,7 +569,7 @@ export const maybeParseApplyPatchVerified = Effect.fn("Patch.maybeParseApplyPatc
             break
 
           case "delete": {
-            const deletePath = path.resolve(effectiveCwd, hunk.path)
+            const deletePath = hunk.path
             const content = yield* fs.readFileString(deletePath).pipe(Effect.catch(() => Effect.succeed(undefined)))
             if (content === undefined) {
               return {
@@ -636,7 +585,7 @@ export const maybeParseApplyPatchVerified = Effect.fn("Patch.maybeParseApplyPatc
           }
 
           case "update": {
-            const updatePath = path.resolve(effectiveCwd, hunk.path)
+            const updatePath = hunk.path
             const originalText = yield* fs
               .readFileString(updatePath)
               .pipe(
@@ -651,11 +600,11 @@ export const maybeParseApplyPatchVerified = Effect.fn("Patch.maybeParseApplyPatc
               } satisfies MaybeApplyPatchVerifiedResult
             }
             try {
-              const fileUpdate = deriveNewContentsFromChunks(updatePath, hunk.chunks, originalText)
+              const fileUpdate = deriveUpdates(updatePath, hunk.groups, originalText)
               changes.set(resolvedPath, {
                 type: "update",
                 unified_diff: fileUpdate.unified_diff,
-                move_path: hunk.move_path ? path.resolve(effectiveCwd, hunk.move_path) : undefined,
+                move_path: hunk.move_path,
                 new_content: fileUpdate.content,
               })
             } catch (error) {

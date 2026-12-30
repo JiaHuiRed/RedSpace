@@ -28,12 +28,15 @@ function lockKeys<A, E, R>(keys: string[], effect: Effect.Effect<A, E, R>) {
   return result
 }
 
+function lockKey(resolved: string) {
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved
+}
+
 // Take every pathname first, then every hard-link identity, in a stable order.
 // Opposite-order patches must never wait on each other's second file.
 export function withFileLocks<A, E, R>(files: string[], effect: Effect.Effect<A, E, R>) {
   const paths = files.map((file) => canonical(AppFileSystem.resolve(file)))
-  const keys = process.platform === "win32" ? paths.map((key) => key.toLowerCase()) : paths
-  return lockKeys(keys, Effect.suspend(() => {
+  return lockKeys(paths.map(lockKey), Effect.suspend(() => {
     const ids = paths.map(identity).filter((id) => id !== undefined)
     return lockKeys(ids.map((id) => "file:" + id), effect)
   }))
@@ -43,11 +46,20 @@ export function withFileLock<A, E, R>(filePath: string, effect: Effect.Effect<A,
   return withFileLocks([filePath], effect)
 }
 
-export function fileVersion(file: string) {
+export function fileSnapshot(file: string) {
   const link = lstatSync(file, { bigint: true, throwIfNoEntry: false })
   const target = identity(file)
   if (link?.isSymbolicLink() && !target) throw new Error("Cannot write through an unresolved symbolic link.")
-  return JSON.stringify([canonical(file), identity(path.dirname(file)), target, link?.ino.toString()])
+  const resolved = canonical(file)
+  return {
+    key: lockKey(resolved),
+    id: target,
+    version: JSON.stringify([resolved, identity(path.dirname(file)), target, link?.ino.toString()]),
+  }
+}
+
+export function fileVersion(file: string) {
+  return fileSnapshot(file).version
 }
 
 export const verifyFile = Effect.fn("FileLock.verifyFile")(function* (
