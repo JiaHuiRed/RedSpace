@@ -1159,6 +1159,8 @@ it.live("companion continuity keeps the half of a turn that a memory call did no
         expect(toolDescription(on, "session_query")).toContain("Search stored history")
         expect(JSON.stringify(on.messages)).toContain("left-pane-test")
         expect(on.messages[0]).toEqual(off.messages[0])
+        expect(String(off.messages[0].content)).toContain("Let your bound Soul shape your personality")
+        expect(String(off.messages[0].content)).not.toContain("## 技术交接")
         const denied = yield* sessions.create({
           mode: "chat", companionID: profile.id, title: "Private",
           permission: [{ permission: "session_query", pattern: "*", action: "deny" }],
@@ -1485,10 +1487,12 @@ it.instance("sends the pinned workspace opening through each active model route"
       path.join(dir, "AGENTS.md"),
       agentsFile ? yield* Effect.promise(() => Bun.file(agentsFile).text()) : "Use focused checks for this project.",
     )
-    yield* writeText(
-      path.join(dir, WorkspacePartner.brief),
-      "我是小麦（Wheat）。Engineering lesson sentinel: inspect the parser before changing it.",
-    )
+    const opening = [
+      "我是小麦（Wheat）。",
+      "小麦：你说这次肯定是缓存，那我赌半块饼干。先看看日志？",
+      "Engineering lesson sentinel: inspect the parser before changing it.",
+    ].join("\n")
+    yield* writeText(path.join(dir, WorkspacePartner.brief), `${opening}\n\n## 技术交接\n### 发版\nrelease-only-sentinel`)
     yield* writeText(path.join(dir, "probe.txt"), "The requested file is available.")
     yield* Effect.gen(function* () {
       const sessions = yield* Session.Service
@@ -1510,10 +1514,11 @@ it.instance("sends the pinned workspace opening through each active model route"
         expect(prefix.content).toContain("You operate through RedSpace")
         expect(prefix.content).toContain("Client: RedSpace Terminal TUI")
         expect(prefix.content.split("Commit attribution:")).toHaveLength(2)
-        expect(prefix.content).toContain("我是小麦（Wheat）")
+        expectSystemOrder(prefix.content, opening, CONVERSATION, "First turn date:")
+        expect(prefix.content).not.toContain("release-only-sentinel")
         expect(prefix.content).toContain("prefer your Latin alias, preserve case")
         expect(prefix.content).toContain("If your name is missing or ambiguous, use Red.")
-        expect(prefix.content.split(CONVERSATION)).toHaveLength(2)
+        expect(prefix.content).toContain("even after tool calls")
         expect(prefix.content).toContain("Engineering memory from:")
         expect(prefix.content).toContain("Engineering lesson sentinel")
         expect((requests[1].messages as unknown[])[0]).toEqual(prefix)
@@ -2841,7 +2846,7 @@ it.instance("RCI guidance follows each fresh Code request's visible search tools
       if (enabled) expect(guide).toContain("code_context")
       expect(guide ?? "").not.toContain("Before edit")
       expect(guide ?? "").not.toContain("Known paths: read")
-      expect(String(body.messages[0].content)).not.toContain("proactively merge reusable changes")
+      expect(String(body.messages[0].content)).not.toContain("reread and merge")
       for (const id of ["code_symbol", "code_refs"]) {
         expect(toolDescription(body, id)).toBeFalsy()
         expect(guide ?? "").not.toContain(id)
@@ -8898,8 +8903,10 @@ it.instance("a failed notebook binding stays explicit after the file recovers, u
     expect(next).not.toContain("No workspace notebook bound")
     const readOnly = yield* ask(fresh, { edit: false, write: false, apply_patch: false })
     expect(readOnly).toContain("Skip notebook and diary updates this turn")
-    expect(readOnly).not.toContain("proactively merge reusable changes")
-    expect(yield* ask(fresh)).toContain("proactively merge reusable changes")
+    expect(readOnly).toContain("repaired-opening")
+    expect(readOnly).toContain("even after tool calls")
+    expect(readOnly).not.toContain("reread and merge")
+    expect(yield* ask(fresh)).toContain("reread and merge")
   }),
   { git: true },
 )
@@ -8954,7 +8961,7 @@ it.instance(
       expect(prefix).toContain("project-rule-sentinel")
       expect(prefix).toContain("Commit attribution: Red.")
       expect(prefix).toContain("maintain the whole .redcode/RedSpace.md")
-      expect(prefix).toContain("proactively merge reusable changes")
+      expect(prefix).toContain("reread and merge only what changes how you work together next time")
       expect(prefix).toContain("updating existing docs in place")
       expect(prefix).toContain(".redcode/docs/diary/YYYY-MM.md")
       const requests = yield* llm.inputs

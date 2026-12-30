@@ -57,6 +57,14 @@ test("a desktop project opens from output, yields to dialogs and only appends a 
     ...fixture,
     pageMessages: () => ({ items: [user!, { ...reply!, parts: [output] }] }),
   })
+  const submissions: string[] = []
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+    if (path.endsWith("/prompt_async") || path.endsWith("/permission/per_preview/reply")) submissions.push(path)
+  })
+  await page.route((url) => url.pathname === "/permission", (route) => route.fulfill({ json: [{
+    id: "per_preview", sessionID: fixture.sourceID, permission: "edit", patterns: ["file"], always: [], metadata: {},
+  }] }))
   await page.route("**/verify-project.html?*", (route) =>
     route.fulfill({
       contentType: "text/html",
@@ -85,6 +93,31 @@ test("a desktop project opens from output, yields to dialogs and only appends a 
   await expect
     .poll(async () => (await log()).filter((item) => item.action === "bounds" && item.bounds).length)
     .toBeGreaterThan(1)
+  const card = page.locator("[data-request-id=per_preview]")
+  await expect(card).toBeVisible()
+  const toolbar = pane.locator('[data-action="project-share"]')
+  const query = page.locator("[data-slot=command-query]")
+  await toolbar.press("Escape")
+  await toolbar.dispatchEvent("keydown", { key: "P", ctrlKey: true, shiftKey: true, isComposing: true })
+  await expect(query).toBeHidden()
+  await toolbar.press("Control+Shift+p")
+  await expect(query).toBeFocused()
+  await expect.poll(visible).toBe(false)
+  await query.press("Escape")
+  await expect(toolbar).toBeFocused()
+  await expect.poll(visible).toBe(true)
+  const address = pane.locator(".project-page-address input")
+  await address.fill("http://localhost:6006/")
+  await address.press("Control+Alt+n")
+  await address.press("Alt+ArrowUp")
+  await address.dispatchEvent("keydown", { key: "Enter", isComposing: true })
+  await expect(address).toBeFocused()
+  await expect(address).toHaveValue("http://localhost:6006/")
+  await address.press("Escape")
+  await expect(address).toHaveValue("http://localhost:5173/form")
+  await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/${fixture.sourceID}$`))
+  await expect(card).toBeVisible()
+  await expect(draft).toHaveValue("Existing draft")
   expect((await log()).filter((step) => step.action === "navigate")).toEqual([
     { action: "navigate", url: "http://localhost:5173/form" },
   ])
@@ -104,5 +137,6 @@ test("a desktop project opens from output, yields to dialogs and only appends a 
   await pane.locator('[data-action="close-side-pane"]').click()
   await expect(pane).toHaveCount(0)
   expect((await log()).some((step) => step.action === "destroy")).toBe(true)
+  expect(submissions).toEqual([])
   expect(warnings).toEqual([])
 })

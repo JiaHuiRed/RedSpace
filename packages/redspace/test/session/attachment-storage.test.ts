@@ -1,4 +1,7 @@
 import { expect, spyOn, test } from "bun:test"
+import { Database as SQLite } from "bun:sqlite"
+import { join } from "node:path"
+import { Flag } from "@redcode-ai/core/flag/flag"
 import { Effect, Layer } from "effect"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { ModelID, ProviderID } from "@/provider/schema"
@@ -8,7 +11,7 @@ import { Session } from "@/session/session"
 import * as Attachment from "@/storage/attachment"
 import * as Capacity from "@/storage/capacity"
 import { Database } from "@/storage/db"
-import { provideTmpdirInstance } from "../fixture/fixture"
+import { provideTmpdirInstance, tmpdirScoped } from "../fixture/fixture"
 import { attachmentUsage } from "../../script/attachment-usage"
 import { testEffect } from "../lib/effect"
 
@@ -196,15 +199,21 @@ it.live("a page fetches shared originals together but still requires a separate 
     Effect.gen(function* () {
       const { session, owner, file } = yield* fixture()
       const db = Database.Client().$client
+      const text: MessageV2.TextPart = { ...owner, id: PartID.ascending(), type: "text", text: "no attachments" }
+      yield* session.updatePart(text)
       const parts = [file(19), file(19), file(20)]
-      for (const part of parts) yield* session.updatePart(part)
       const prepare = spyOn(db, "prepare")
       const query = spyOn(db, "query")
+      const reads = () => [...prepare.mock.calls, ...query.mock.calls].filter(([sql]) => sql.includes("attachment_blob"))
       try {
+        yield* MessageV2.page({ sessionID: owner.sessionID, limit: 50 })
+        expect(reads()).toHaveLength(0)
+        for (const part of parts) yield* session.updatePart(part)
+        prepare.mockClear()
+        query.mockClear()
         const page = yield* MessageV2.page({ sessionID: owner.sessionID, limit: 50 })
-        expect(page.items[0].parts).toEqual(parts)
-        const reads = [...prepare.mock.calls, ...query.mock.calls].filter(([sql]) => sql.includes("attachment_blob"))
-        expect(reads).toHaveLength(1)
+        expect(page.items[0].parts).toEqual([text, ...parts])
+        expect(reads()).toHaveLength(1)
       } finally {
         prepare.mockRestore()
         query.mockRestore()
@@ -215,4 +224,67 @@ it.live("a page fetches shared originals together but still requires a separate 
       yield* session.remove(owner.sessionID)
     }),
   ),
+)
+
+it.live("part readers keep one WAL snapshot when another connection replaces or deletes an attachment", () =>
+  Effect.gen(function* () {
+    const path = join(yield* tmpdirScoped(), "attachments.db")
+    const previous = Flag.REDCODE_DB
+    Database.close()
+    Flag.REDCODE_DB = path
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        Database.close()
+        Flag.REDCODE_DB = previous
+      }),
+    )
+    yield* provideTmpdirInstance(() =>
+      Effect.gen(function* () {
+        const { session, owner, file } = yield* fixture()
+        const writer = new SQLite(path, { readwrite: true })
+        yield* Effect.addFinalizer(() => Effect.sync(() => writer.close()))
+        writer.run("PRAGMA foreign_keys = ON")
+        expect(writer.query("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" })
+        const tool: MessageV2.ToolPart = {
+          ...owner,
+          id: PartID.ascending(),
+          type: "tool",
+          tool: "read",
+          callID: "wal",
+          state: {
+            status: "completed",
+            title: "read",
+            metadata: {},
+            input: {},
+            output: "",
+            time: { start: 1, end: 2 },
+            attachments: [file(31)],
+          },
+        }
+        const key = { ...owner, partID: tool.id }
+        const reads = [
+          MessageV2.page({ sessionID: owner.sessionID, limit: 50 }).pipe(Effect.map((page) => page.items[0].parts[0])),
+          Effect.sync(() => Database.use(() => MessageV2.parts(owner.messageID)[0])),
+          Effect.sync(() => MessageV2.getPart(key)),
+          session.getPart(key),
+          Effect.sync(() => MessageV2.findToolPartByCallID(owner.messageID, tool.callID)),
+        ]
+        const restore = Attachment.restore
+        for (const [index, read] of reads.entries()) {
+          yield* session.updatePart(tool)
+          const remove = index % 2 === 1
+          // Commit after the part SELECT has finished but before the real link/BLOB lookup.
+          const hook = spyOn(Attachment, "restore").mockImplementationOnce((parts) => {
+            if (remove) writer.run("DELETE FROM part WHERE id = ?", [tool.id])
+            else writer.run("UPDATE part SET data = ? WHERE id = ?", [JSON.stringify({ type: "text", text: "new" }), tool.id])
+            return restore(parts)
+          })
+          const result = yield* Effect.ensuring(read, Effect.sync(() => hook.mockRestore()))
+          expect(result).toEqual(tool)
+          expect(MessageV2.getPart(key)?.type).toBe(remove ? undefined : "text")
+        }
+        yield* session.remove(owner.sessionID)
+      }),
+    )
+  }),
 )
