@@ -189,8 +189,8 @@ export class ProjectBrowserHost {
     if (!tab) return
     switch (command.action) {
       case "share":
-        if (command.enabled === true && tab.visible) tab.shared = true
-        else tab.release()
+        if (command.enabled !== true) tab.release()
+        else if (tab.visible) tab.shared = true
         this.publish()
         return
       case "viewport":
@@ -225,6 +225,8 @@ export class ProjectBrowserHost {
   target(request: PageRequest, address?: string) {
     if (!this.active(pageKey(request))) return
     const previous = this.current
+    // Only a newly opened page may wait for the renderer to mount it.
+    if (previous && !previous.visible) return
     if (!previous) {
       if (!address || !projectAddress(address) || this.dismissed.get(this.key) === request.run) return
       this.open().shared = true
@@ -254,6 +256,6 @@ export function projectTarget(request: PageRequest, address?: string, independen
     throw Error("This session is open in multiple workbenches. Close the duplicate before sharing.")
   const target = candidates[0]?.target(request, address)
   if (!target && hosts.some((host) => host.owns(key)))
-    throw Error("The project page is hidden or closed. Reopen it and allow WebQA.")
+    throw Error("The project page is hidden or closed. Restore the preview and check its sharing state. Do not replay.")
   return target
 }

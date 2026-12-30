@@ -167,22 +167,33 @@ export class ProjectTab {
     }
   }
 
-  release() {
-    this.shared = false
+  // Hiding the same document ends this batch and invalidates its element references.
+  private interrupt() {
     this.owner?.abort()
     this.epoch++
   }
 
+  release() {
+    this.shared = false
+    this.interrupt()
+  }
+
+  failControl() {
+    // A late rejection from a batch we interrupted must not undo the user's choice.
+    if (this.owner && !this.owner.signal.aborted) this.release()
+  }
+
   async control<T>(signal: AbortSignal, run: (signal: AbortSignal) => Promise<T>) {
-    if (!this.shared || this.owner || this.closed)
+    if (!this.shared || this.closed)
       throw Error("Project page unavailable or under manual control. Ask the user to share the page.")
+    if (this.owner) throw Error("WebQA is already operating this page. Wait for it to finish, then observe again.")
     const owner = new AbortController()
     this.owner = owner
     this.notify()
     try {
       return await run(AbortSignal.any([signal, owner.signal]))
     } catch (error) {
-      this.release()
+      this.failControl()
       throw error
     } finally {
       this.owner = undefined
@@ -230,7 +241,7 @@ export class ProjectTab {
     const visible = this.visible
     if (!rect) {
       if (!visible) return
-      if (this.shared) this.release()
+      this.interrupt()
       this.view.setVisible(false)
       this.notify()
       return
@@ -313,7 +324,8 @@ export class ProjectTab {
   }
 
   hide() {
-    this.release()
+    // Unbinding can also interrupt a first goto still waiting for its initial layout.
+    if (!this.visible) this.interrupt()
     this.bounds = undefined
     this.dock()
     this.reflow()
