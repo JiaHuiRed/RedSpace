@@ -186,6 +186,7 @@ export function SessionMenu(props: {
     <div ref={root} class="gui-v2-session-menu" data-slot="session-menu">
       <Show when={props.quickRename}>
         <button type="button" class="gui-v2-session-menu-trigger" data-action="rename-current" disabled={!!busy()}
+          onFocus={() => { if (open()) close() }}
           aria-label={t("session.rename")} data-v2-tooltip={t("session.rename") + " · F2"} onClick={editTitle}>
           <Icon name="edit" size="small" />
         </button>

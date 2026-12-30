@@ -379,6 +379,7 @@ export function SessionReader(props: SessionReaderProps) {
   const sessionTabDock = useContext(SessionTabDock)
   const inspector = useContext(WorkspaceInspector)
   const readerActions = useReaderActions()
+  const searchHost = createMemo(() => props.dailyHistory ? props.titleRow : undefined)
   const [searchRequest, setSearchRequest] = createSignal<{ query?: string; fill?: boolean }>()
   let matches: SearchState | undefined
   let matchPosition = -1
@@ -3006,7 +3007,7 @@ export function SessionReader(props: SessionReaderProps) {
           <SessionSearch
             request={searchRequest()}
             onPage={rememberMatches}
-            toggleHost={props.dailyHistory ? props.titleRow : undefined}
+            toggleHost={searchHost()}
             onTitles={readerActions?.titles()}
             onCollapse={props.mode === "code" ? () => setSearchRequest(undefined) : undefined}
             client={props.client}
