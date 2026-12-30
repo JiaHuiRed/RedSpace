@@ -21,6 +21,7 @@ export type Hunk =
 export interface UpdateFileChunk {
   old_lines: string[]
   new_lines: string[]
+  context?: [number, number][]
   change_context?: string
   is_end_of_file?: boolean
 }
@@ -130,12 +131,14 @@ export function parsePatch(patchText: string): { hunks: Hunk[] } {
       const context = marker ? lines[i++].slice(2).trim() : ""
       const old_lines: string[] = []
       const new_lines: string[] = []
+      const preserved: [number, number][] = []
       while (i < end && !lines[i].startsWith("@@") && !lines[i].startsWith("***")) {
         const line = lines[i]
         if (line && !/^[ +-]/.test(line)) {
           invalid(i, "prefix added lines with +, removed lines with - and context with a space")
         }
         if (line.startsWith("+") || line.startsWith("-")) changed = true
+        if (line.startsWith(" ")) preserved.push([old_lines.length, new_lines.length])
         if (line && !line.startsWith("+")) old_lines.push(line.slice(1))
         if (line && !line.startsWith("-")) new_lines.push(line.slice(1))
         i++
@@ -143,7 +146,7 @@ export function parsePatch(patchText: string): { hunks: Hunk[] } {
       const eof = lines[i]?.trimEnd() === "*** End of File"
       if (eof) i++
       if (context || old_lines.length || new_lines.length) {
-        chunks.push({ old_lines, new_lines, change_context: context || undefined, is_end_of_file: eof || undefined })
+        chunks.push({ old_lines, new_lines, context: preserved, change_context: context || undefined, is_end_of_file: eof || undefined })
       }
     }
     if (!changed && !move) invalid(start, "expected + or - lines for Update File")
@@ -268,8 +271,11 @@ export function deriveUpdates(filePath: string, groups: UpdateFileChunk[][], ori
     if (!chunks.length) continue
     const lines = content.split("\n")
     if (lines.at(-1) === "") lines.pop()
+    // Updates already terminate a missing final newline. Follow the preceding separator.
+    else if (lines.at(-2)?.endsWith("\r")) lines[lines.length - 1] += "\r"
     const next = applyReplacements(lines, computeReplacements(lines, filePath, chunks))
-    if (next.at(-1) !== "") next.push("")
+    // The split sentinel was removed above. Every remaining blank line is real.
+    if (next.length) next.push("")
     const updated = Bom.split(next.join("\n"))
     content = updated.text
     bom ||= updated.bom
@@ -278,12 +284,26 @@ export function deriveUpdates(filePath: string, groups: UpdateFileChunk[][], ori
 }
 
 function computeReplacements(
-  originalLines: string[],
+  raw: string[],
   filePath: string,
   chunks: UpdateFileChunk[],
 ): Array<[number, number, string[]]> {
   const replacements: Array<[number, number, string[]]> = []
   const matches: Match[] = []
+  // Match the text, then copy context verbatim. Keep CR on each source line
+  // separately so a mixed-ending file never needs a whole-file conversion.
+  const originalLines = raw.map((line) => line.endsWith("\r") ? line.slice(0, -1) : line)
+  function replace(index: number, length: number, lines: string[], context?: [number, number][]) {
+    const next = lines.map((line, i) => {
+      const source = length ? index + Math.min(i, length - 1) : Math.max(0, index - 1)
+      return raw[source]?.endsWith("\r") ? line + "\r" : line
+    })
+    for (const [from, to] of context ?? []) {
+      if (from < length && to < next.length) next[to] = raw[index + from]
+    }
+    replacements.push([index, length, next])
+  }
+
   let lineIndex = 0
 
   for (const chunk of chunks) {
@@ -297,7 +317,7 @@ function computeReplacements(
       // With only + lines, the header itself locates the insertion.
       if (chunk.old_lines.length === 0 && chunk.new_lines.length > 0 && !chunk.is_end_of_file) {
         matches.push(context)
-        replacements.push([lineIndex, 0, chunk.new_lines])
+        replace(lineIndex, 0, chunk.new_lines)
         continue
       }
       matches.push({ ...context, anchor: true })
@@ -305,11 +325,7 @@ function computeReplacements(
 
     // Handle pure addition (no old lines)
     if (chunk.old_lines.length === 0) {
-      const insertionIdx =
-        originalLines.length > 0 && originalLines[originalLines.length - 1] === ""
-          ? originalLines.length - 1
-          : originalLines.length
-      replacements.push([insertionIdx, 0, chunk.new_lines])
+      replace(originalLines.length, 0, chunk.new_lines)
       continue
     }
 
@@ -332,7 +348,7 @@ function computeReplacements(
       throw new Error(`Failed to find expected lines ${location} ${filePath}:\n${chunk.old_lines.join("\n")}`)
     }
     matches.push(found)
-    replacements.push([found.index, pattern.length, newSlice])
+    replace(found.index, pattern.length, newSlice, chunk.context)
     lineIndex = found.index + pattern.length
   }
 
@@ -378,6 +394,7 @@ type Match = { index: number; pattern: string[]; compare: Comparator; anchor?: b
 
 const comparators: Comparator[] = [
   (a, b) => a === b,
+  (a, b) => a.normalize("NFC") === b.normalize("NFC"),
   (a, b) => a.trimEnd() === b.trimEnd(),
   (a, b) => a.trim() === b.trim(),
   (a, b) => normalizeUnicode(a.trim()) === normalizeUnicode(b.trim()),

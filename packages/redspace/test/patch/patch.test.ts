@@ -88,6 +88,19 @@ describe("Patch namespace", () => {
     })
   })
 
+  test("updates preserve line endings and context, with unique NFC fallback only", () => {
+    const update = (source: string, body: string) => {
+      const [hunk] = Patch.parsePatch(`*** Begin Patch\n*** Update File: a\n@@\n${body}\n*** End Patch`).hunks
+      if (hunk.type !== "update") throw new Error("Expected update")
+      return Patch.deriveNewContentsFromChunks("a", hunk.chunks, source).content
+    }
+    expect(update("a\r\nb", "-b\n+c")).toBe("a\r\nc\r\n")
+    expect(update("a\r\nb\r\n\r\n", "-b\n+c")).toBe("a\r\nc\r\n\r\n")
+    expect(update("e\u0301\r\nb\nz\r\n", " é\n-b\n+c\n z")).toBe("e\u0301\r\nc\nz\r\n")
+    expect(update("e\u0301\né\n\n", "-é\n+x")).toBe("e\u0301\nx\n\n")
+    expect(() => update("e\u0301\ne\u0301\n", "-é\n+x")).toThrow("Multiple matches")
+  })
+
   describe("maybeParseApplyPatch", () => {
     test("should parse direct apply_patch command", () => {
       const patchText = `*** Begin Patch
