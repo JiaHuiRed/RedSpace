@@ -937,7 +937,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const pet = props.desktopPet && createWorkspacePet(props.desktopPet, eventSource, currentReader)
   const readerActivity = pet ?? createReaderActivity(currentReader)
   const [islandApprovals, setIslandApprovals] = createSignal<IslandApproval[]>([])
-  const [islandReply, setIslandReply] = createSignal<Pick<Session, "title">>()
+  const [islandReply, setIslandReply] = createSignal<Pick<Session, "title"> & { href: string; sessionID: string }>()
   createEffect(
     on([client, eventSource], ([sdk, source]) => {
       if (!sdk || !source) return
@@ -971,7 +971,10 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             },
             replied: (id) => setIslandApprovals((rows) => rows.filter((row) => row.id !== id)),
             completed: (session) => {
-              if (document.hasFocus()) setIslandReply({ title: session.title })
+              const owner = session.companionID ?? session.projectID
+              if (!document.hasFocus() || !owner) return
+              const href = workspaceHref(session.companionID ? "chat" : "code", owner, session.id)
+              setIslandReply({ title: session.title, href, sessionID: session.id })
             },
             reset: () => {
               setIslandApprovals([])

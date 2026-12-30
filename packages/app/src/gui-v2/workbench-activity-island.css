@@ -103,8 +103,15 @@
   overflow: hidden;
   display: none;
 }
-/* Keep timed lyrics and the session buttons mounted. Hover and keyboard focus
-   always reveal the real controls, even if a notice arrives under the cursor. */
+/* Completion stays clickable on hover. Approval notices yield to the existing controls. */
+.workbench-island[data-notice="complete"]:not([data-open]) .island-notice {
+  display: flex;
+  pointer-events: auto;
+}
+.island-notice > button { max-width: 100%; min-width: 0; }
+.workbench-island[data-notice="complete"]:not([data-open]) .island-center > button {
+  visibility: hidden;
+}
 .workbench-island[data-notice]:not([data-open], :hover, :has(.island-center :focus-visible)) .island-notice {
   display: flex;
 }

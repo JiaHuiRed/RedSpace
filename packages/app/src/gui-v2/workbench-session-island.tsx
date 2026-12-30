@@ -53,7 +53,7 @@ export function WorkbenchSessionIsland(
       music?: MusicPlayer
       clipboard?: IslandClipboard
       approvals?: readonly IslandApproval[]
-      reply?: Pick<Session, "title">
+      reply?: Pick<Session, "title"> & { href?: string; sessionID?: string }
     },
 ) {
   const [sessions, setSessions] = createSignal<IslandSessions>()
