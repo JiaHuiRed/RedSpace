@@ -94,6 +94,22 @@ function item(title: string, description = `${title} description`, extra: Record
   return { title, description, ...extra }
 }
 
+function highlights(
+  fetcher: ReturnType<typeof recordingFetch>,
+  memory: ReturnType<typeof memoryStorage>,
+  clock: ReturnType<typeof fakeClock>,
+) {
+  return createReleaseHighlights({
+    version: "1.1.0",
+    fetch: fetcher.fetcher,
+    enabled: () => true,
+    storage: memory.storage,
+    now: clock.now,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+  })
+}
+
 async function reveal(controller: ReleaseHighlightsController, clock: ReturnType<typeof fakeClock>) {
   await waitFor(() => clock.pending() > 0)
   await clock.advance(500)
@@ -123,15 +139,7 @@ test("an upgrade with the switch on requests the desktop highlights after a dela
     jsonResponse({ releases: [desktopRelease("1.1.0", [item("Faster reader", "Scrolls smoothly")])] }),
   )
   const clock = fakeClock()
-  const controller = createReleaseHighlights({
-    version: "1.1.0",
-    fetch: fetcher.fetcher,
-    enabled: () => true,
-    storage: memory.storage,
-    now: clock.now,
-    setTimeout: clock.setTimeout,
-    clearTimeout: clock.clearTimeout,
-  })
+  const controller = highlights(fetcher, memory, clock)
 
   await waitFor(() => fetcher.calls.length === 1)
   expect(fetcher.calls[0]!.url).toBe("https://redcode.dev/changelog.json")
@@ -172,15 +180,7 @@ test("dismissing the dialog records the current version as seen", async () => {
     jsonResponse({ releases: [desktopRelease("1.1.0", [item("One"), item("Two")])] }),
   )
   const clock = fakeClock()
-  const controller = createReleaseHighlights({
-    version: "1.1.0",
-    fetch: fetcher.fetcher,
-    enabled: () => true,
-    storage: memory.storage,
-    now: clock.now,
-    setTimeout: clock.setTimeout,
-    clearTimeout: clock.clearTimeout,
-  })
+  const controller = highlights(fetcher, memory, clock)
   await reveal(controller, clock)
 
   controller.dismiss()
@@ -328,15 +328,7 @@ test("only desktop highlights survive, duplicates collapse, and at most five are
     }),
   )
   const clock = fakeClock()
-  const controller = createReleaseHighlights({
-    version: "1.1.0",
-    fetch: fetcher.fetcher,
-    enabled: () => true,
-    storage: memory.storage,
-    now: clock.now,
-    setTimeout: clock.setTimeout,
-    clearTimeout: clock.clearTimeout,
-  })
+  const controller = highlights(fetcher, memory, clock)
   await reveal(controller, clock)
 
   expect(controller.notes().map((note) => note.title)).toEqual(["A", "B", "C", "D", "E"])
@@ -355,15 +347,7 @@ test("only releases between the last seen version and the current one are shown"
     }),
   )
   const clock = fakeClock()
-  const controller = createReleaseHighlights({
-    version: "1.1.0",
-    fetch: fetcher.fetcher,
-    enabled: () => true,
-    storage: memory.storage,
-    now: clock.now,
-    setTimeout: clock.setTimeout,
-    clearTimeout: clock.clearTimeout,
-  })
+  const controller = highlights(fetcher, memory, clock)
   await reveal(controller, clock)
 
   expect(controller.notes().map((note) => note.title)).toEqual(["Current"])
@@ -376,15 +360,7 @@ test("a range without desktop highlights is recorded as seen without showing a d
     jsonResponse({ releases: [desktopRelease("1.1.0", [])] }),
   )
   const clock = fakeClock()
-  const controller = createReleaseHighlights({
-    version: "1.1.0",
-    fetch: fetcher.fetcher,
-    enabled: () => true,
-    storage: memory.storage,
-    now: clock.now,
-    setTimeout: clock.setTimeout,
-    clearTimeout: clock.clearTimeout,
-  })
+  const controller = highlights(fetcher, memory, clock)
 
   await waitFor(() => controller.state() === "idle")
   expect(clock.pending()).toBe(0)
@@ -421,15 +397,7 @@ test("dispose also cancels the delayed reveal", async () => {
   const memory = memoryStorage(JSON.stringify({ version: "1.0.0" }))
   const fetcher = recordingFetch(() => jsonResponse({ releases: [desktopRelease("1.1.0", [item("Late")])] }))
   const clock = fakeClock()
-  const controller = createReleaseHighlights({
-    version: "1.1.0",
-    fetch: fetcher.fetcher,
-    enabled: () => true,
-    storage: memory.storage,
-    now: clock.now,
-    setTimeout: clock.setTimeout,
-    clearTimeout: clock.clearTimeout,
-  })
+  const controller = highlights(fetcher, memory, clock)
   await waitFor(() => clock.pending() > 0)
   controller.dispose()
   expect(clock.pending()).toBe(0)

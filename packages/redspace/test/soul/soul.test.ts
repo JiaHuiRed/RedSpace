@@ -12,6 +12,12 @@ const it = testEffect(Layer.mergeAll(Soul.defaultLayer))
 
 const write = (file: string, content: string) => Effect.promise(() => Bun.write(file, content))
 
+const soulDirectory = Effect.gen(function* () {
+  const test = yield* TestInstance
+  const dir = path.join(test.directory, "souls")
+  return dir
+})
+
 const official = (body: string) => `---\n${body}\n---\n\n# 标题\n\n正文内容\n`
 
 // frontmatter 里若执行了代码，哨兵会被写到 globalThis；只读不改。
@@ -19,8 +25,7 @@ const readProbe = (key: string) => (globalThis as unknown as Record<string, unkn
 
 describe("soul registry", () => {
   it.instance("lists official souls sorted by filename, parsing metadata", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(
       path.join(dir, "yuqi.md"),
       official("id: yuqi\nname: 宋雨琦\ndisplay_name: 雨琦\ncommit_prefix: YuQi\navatar: yuqi"),
@@ -43,8 +48,7 @@ describe("soul registry", () => {
   })
 
   it.instance("falls back to name when optional fields are missing", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "chi.md"), official("id: chi\nname: 赤"))
 
     const list = yield* (yield* Soul.Service).list().pipe(Effect.provideService(Soul.directory, dir))
@@ -52,8 +56,7 @@ describe("soul registry", () => {
   })
 
   it.instance("trims and exposes optional descriptions in summaries and info", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "chi.md"), official("id: chi\nname: 赤\ndescription: '  擅长简洁分析  '"))
     yield* write(
       path.join(dir, "max.md"),
@@ -72,8 +75,7 @@ describe("soul registry", () => {
   })
 
   it.instance("legacy file without frontmatter uses filename id and heading name", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "Tsoul.md"), "# 柳智敏 · RedCode TUI soul\n\n正文内容\n")
 
     const list = yield* (yield* Soul.Service).list().pipe(Effect.provideService(Soul.directory, dir))
@@ -81,8 +83,7 @@ describe("soul registry", () => {
   })
 
   it.instance("uses displayName for attribution before name when commit_prefix is absent", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "helper.md"), official("id: helper\nname: Full Name\ndisplay_name: Short Name"))
     const info = yield* (yield* Soul.Service).get("helper").pipe(Effect.provideService(Soul.directory, dir))
     expect(info?.commitPrefix).toBe("Short Name")
@@ -91,8 +92,7 @@ describe("soul registry", () => {
   // 261113 Red gray-matter 按首行 `---lang` 选引擎，内置 javascript 引擎走 eval：
   // 非 YAML 语言标记必须在解析前被拒绝，而不是在字段校验阶段才失败（那时已经执行了）。
   it.instance("refuses executable frontmatter languages without executing them", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     const probe = "__red_soul_frontmatter_probe"
     const payload = `globalThis["${probe}"] = "executed"`
     yield* write(path.join(dir, "evil.md"), `---js\n${payload}\n---\n\n# x\nbody\n`)
@@ -108,8 +108,7 @@ describe("soul registry", () => {
   })
 
   it.instance("migrates official and customized legacy files without changing old bodies", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     const karinaBody = "# 柳智敏 · RedCode\n\nuser body\n"
     const customBody = "# My Assistant\n\ncustom body\n"
     yield* write(path.join(dir, "Tsoul.md"), karinaBody)
@@ -128,8 +127,7 @@ describe("soul registry", () => {
   })
 
   it.instance("migrates trimmed descriptions, preserves the legacy source, and remains idempotent", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     const raw =
       "---\nid: custom-karina\nname: 自定义助手\ndescription: '  擅长简洁分析  '\n---\n\n# 自定义助手\n\nbody preserved exactly\n"
     yield* write(path.join(dir, "Tsoul.md"), raw)
@@ -148,8 +146,7 @@ describe("soul registry", () => {
   })
 
   it.instance("does not accept a destination copy with a different description", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     const body = "\n\n# Assistant\n\nsame body\n"
     yield* write(
       path.join(dir, "Tsoul.md"),
@@ -187,8 +184,7 @@ describe("soul registry", () => {
   })
 
   it.instance("uses valid metadata id for a customized legacy Soul", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(
       path.join(dir, "Gsoul.md"),
       "---\nid: assistant\nname: My Assistant\n---\n\n# My Assistant\n\nbody\n",
@@ -197,8 +193,7 @@ describe("soul registry", () => {
   })
 
   it.instance("prefers valid source metadata identity over a conflicting heading", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "Tsoul.md"), "---\nid: helper\nname: Helper\n---\n\n# 柳智敏\n\nbody\n")
     const result = migrateLegacySouls(dir)
     expect(result.defaults).toEqual({ tui: "helper", desktop: "yuqi" })
@@ -206,15 +201,13 @@ describe("soul registry", () => {
   })
 
   it.instance("preserves an explicit metadata ID even when its name is official", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "Tsoul.md"), "---\nid: custom-karina\nname: 柳智敏\n---\n\nbody\n")
     expect(migrateLegacySouls(dir).defaults).toEqual({ tui: "custom-karina", desktop: "yuqi" })
   })
 
   it.instance("does not overwrite a V2 destination and makes the conflict visible", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "Tsoul.md"), "# 柳智敏\n\nold body\n")
     yield* write(path.join(dir, "karina.md"), official("id: karina\nname: 柳智敏") + "existing\n")
     const result = yield* Effect.sync(() => migrateLegacySouls(dir))
@@ -224,8 +217,7 @@ describe("soul registry", () => {
   })
 
   it.instance("selects the migrated canonical file before deduplicating metadata aliases", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "Tsoul.md"), "---\nid: helper\nname: Helper\n---\n\noriginal body\n")
     migrateLegacySouls(dir)
     const soul = yield* Soul.Service
@@ -236,8 +228,7 @@ describe("soul registry", () => {
   })
 
   it.instance("preserves a conflicting metadata alias instead of selecting a different canonical body", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "Tsoul.md"), "---\nid: helper\nname: Helper\n---\n\noriginal body\n")
     yield* write(path.join(dir, "helper.md"), "---\nid: helper\nname: Helper\n---\n\ndifferent body\n")
     expect(migrateLegacySouls(dir).issues.join(" ")).toContain("already exists")
@@ -253,8 +244,7 @@ describe("soul registry", () => {
   })
 
   it.instance("does not suppress an alias that is its own marker target", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "tsoul.md"), "---\nid: tsoul\nname: Helper\n---\n\nbody\n")
     yield* write(path.join(dir, ".legacy-defaults.json"), JSON.stringify({ version: 1, defaults: { tui: "tsoul" } }))
     expect(
@@ -263,8 +253,7 @@ describe("soul registry", () => {
   })
 
   it.instance("does not mark conflicting canonical identity metadata as an identical copy", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "Tsoul.md"), "---\nid: helper\nname: Original\n---\n\nsame body\n")
     yield* write(path.join(dir, "helper.md"), "---\nid: helper\nname: Different\n---\n\nsame body\n")
     expect(migrateLegacySouls(dir).issues.join(" ")).toContain("already exists")
@@ -281,8 +270,7 @@ describe("soul registry", () => {
   })
 
   it.instance("reports invalid id as an issue without listing the soul", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "bad.md"), official('id: "Bad ID"\nname: 坏'))
 
     const soul = yield* Soul.Service
@@ -294,8 +282,7 @@ describe("soul registry", () => {
   })
 
   it.instance("reports duplicate id keeping the first file", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "a.md"), official("id: karina\nname: 柳智敏"))
     yield* write(path.join(dir, "b.md"), official("id: karina\nname: 重复"))
 
@@ -308,8 +295,7 @@ describe("soul registry", () => {
   })
 
   it.instance("reports oversize and empty-content files as issues", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "big.md"), official("id: big\nname: 大") + "x".repeat(17 * 1024))
     yield* write(path.join(dir, "empty.md"), "---\nid: empty\nname: 空\n---\n\n   \n")
 
@@ -321,8 +307,7 @@ describe("soul registry", () => {
   })
 
   it.instance("rejects malformed partial metadata and oversized files during get", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "partial.md"), "---\nid: partial\n---\n\nbody\n")
     yield* write(path.join(dir, "big.md"), official("id: big\nname: 大") + "x".repeat(17 * 1024))
     const soul = yield* Soul.Service
@@ -336,8 +321,7 @@ describe("soul registry", () => {
   })
 
   it.instance("keeps aliases visible unless a valid migration marker points to a canonical target", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "Tsoul.md"), "# 柳智敏\n\nlegacy\n")
     yield* write(path.join(dir, "karina.md"), official("id: karina\nname: 柳智敏"))
     yield* write(path.join(dir, "chi.md"), official("id: chi\nname: 赤"))
@@ -347,8 +331,7 @@ describe("soul registry", () => {
   })
 
   it.instance("rejects unknown metadata keys and whitespace-only optional values visibly", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "unknown.md"), official("id: unknown\nname: Unknown\nlegacy_client: tui"))
     yield* write(path.join(dir, "blank.md"), official("id: blank\nname: Blank\ndisplay_name: '   '"))
     const soul = yield* Soul.Service
@@ -357,8 +340,7 @@ describe("soul registry", () => {
   })
 
   it.instance("reports invalid description type and descriptions over 256 UTF-8 bytes", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "bad-type.md"), official("id: bad-type\nname: Bad\ndescription: 42"))
     yield* write(path.join(dir, "too-long.md"), official(`id: too-long\nname: Long\ndescription: '${"你".repeat(86)}'`))
     const soul = yield* Soul.Service
@@ -372,8 +354,7 @@ describe("soul registry", () => {
   })
 
   it.instance("reports corrupt legacy marker and does not suppress aliases", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "Tsoul.md"), "# Legacy\n\nbody\n")
     yield* write(path.join(dir, ".legacy-defaults.json"), "{broken")
     const soul = yield* Soul.Service
@@ -388,8 +369,7 @@ describe("soul registry", () => {
   })
 
   it.instance("ignores stale marker defaults and retains the source alias", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "Tsoul.md"), "# Legacy\n\nbody\n")
     yield* write(path.join(dir, ".legacy-defaults.json"), JSON.stringify({ version: 1, defaults: { tui: "karina" } }))
     const soul = yield* Soul.Service
@@ -400,8 +380,7 @@ describe("soul registry", () => {
   })
 
   it.instance("get returns content without frontmatter; unknown id returns undefined", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "karina.md"), official("id: karina\nname: 柳智敏"))
 
     const soul = yield* Soul.Service
@@ -415,8 +394,7 @@ describe("soul registry", () => {
   })
 
   it.instance("details report frontmatter and legacy fallback provenance", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(
       path.join(dir, "helper.md"),
       official("id: helper\nname: Helper\ndisplay_name: UI Helper\ncommit_prefix: HelperTag\ndescription: Details"),
@@ -466,8 +444,7 @@ describe("soul create", () => {
     Effect.flatMap(Soul.Service, (soul) => soul.create(input).pipe(Effect.provideService(Soul.directory, dir)))
 
   it.instance("creates a structured Soul, returns its summary, and leaves defaults untouched", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     const soul = yield* Soul.Service
 
     const created = yield* runCreate(dir, {
@@ -509,8 +486,7 @@ describe("soul create", () => {
   })
 
   it.instance("refuses to overwrite an existing Soul with the same id", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     const input = { id: "duplicate", name: "First", content: "first body" }
     yield* runCreate(dir, input)
     const before = fs.readFileSync(path.join(dir, "duplicate.md"), "utf8")
@@ -522,8 +498,7 @@ describe("soul create", () => {
   })
 
   it.instance("refuses an id already registered under a different filename", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(path.join(dir, "alias.md"), official("id: taken\nname: Taken"))
 
     const error = yield* runCreate(dir, { id: "taken", name: "Other", content: "body" }).pipe(Effect.flip)
@@ -533,8 +508,7 @@ describe("soul create", () => {
   })
 
   it.instance("rejects invalid structured input with a field-specific error", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     const cases: [Soul.CreateStructuredInput, string][] = [
       [{ id: "Bad ID", name: "X", content: "body" }, "id"],
       [{ id: "blank-name", name: "   ", content: "body" }, "name"],
@@ -554,8 +528,7 @@ describe("soul create", () => {
   })
 
   it.instance("accepts a complete Markdown document verbatim", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     const markdown = `---\nid: "pasted-soul"\nname: "Pasted: Soul #1"\ndisplay_name: "Pasted"\ndescription: "a: b # c"\n---\n\n# Heading\n\nBody: with colon\n`
     const soul = yield* Soul.Service
 
@@ -575,8 +548,7 @@ describe("soul create", () => {
   })
 
   it.instance("rejects Markdown the registry cannot parse or would not list", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     const cases = [
       "# Just body\n",
       official('id: "Bad ID"\nname: Bad'),
@@ -596,8 +568,7 @@ describe("soul create", () => {
   // 261113 Red 粘贴导入是最直接的外部输入入口：`---js` frontmatter 必须在解析前拒绝，
   // 失败也不能落盘——解析副作用无法撤回，只靠后续字段校验拦不住。
   it.instance("rejects executable frontmatter before parsing and never writes the file", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     const probe = "__red_soul_frontmatter_probe"
     const payload = `globalThis["${probe}"] = "executed"`
 
@@ -616,8 +587,7 @@ describe("soul create", () => {
   })
 
   it.instance("reports registry IO failures separately from invalid input", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "souls")
+    const dir = yield* soulDirectory
     yield* write(dir, "not a directory")
 
     const error = yield* runCreate(dir, { id: "io-soul", name: "IO", content: "body" }).pipe(Effect.flip)

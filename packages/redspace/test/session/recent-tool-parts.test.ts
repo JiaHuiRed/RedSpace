@@ -5,26 +5,9 @@ import { MessageV2 } from "@/session/message-v2"
 import { MessageID, PartID, type SessionID } from "@/session/schema"
 import { ModelID, ProviderID } from "@/provider/schema"
 import * as Log from "@redcode-ai/core/util/log"
-import { testEffect } from "../lib/effect"
+import { sessionTest } from "../fixture/session-test"
 
 void Log.init({ print: false })
-
-const it = testEffect(SessionNs.defaultLayer)
-
-function sessionTest(
-  name: string,
-  run: (id: SessionID) => Generator<Effect.Effect<unknown, unknown, SessionNs.Service>, void, never>,
-) {
-  it.instance(name, () => Effect.acquireUseRelease(
-    Effect.gen(function* () {
-      const session = yield* SessionNs.Service
-      const created = yield* session.create({})
-      return { session, sessionID: created.id }
-    }),
-    ({ sessionID }) => Effect.gen(() => run(sessionID)),
-    ({ session, sessionID }) => session.remove(sessionID).pipe(Effect.ignore),
-  ))
-}
 
 const addUser = Effect.fn("Test.addUser")(function* (sessionID: SessionID, id: MessageID, created: number) {
   const session = yield* SessionNs.Service
@@ -96,7 +79,7 @@ const addText = Effect.fn("Test.addText")(function* (sessionID: SessionID, messa
 })
 
 describe("MessageV2.recentToolCalls", () => {
-  sessionTest("finds tools beyond limit*8 newer non-tool parts", function* (sessionID) {
+  sessionTest("finds tools beyond limit*8 newer non-tool parts", function* ({ sessionID }) {
     const parentID = yield* addUser(sessionID, MessageID.make("msg_dense-user"), 1)
     const assistantID = yield* addAssistant(sessionID, MessageID.make("msg_dense-assistant"), parentID, 2)
     const ids = Array.from({ length: 6 }, (_, i) => PartID.make(`prt_dense-a-tool-${i}`))
@@ -110,7 +93,7 @@ describe("MessageV2.recentToolCalls", () => {
     expect(MessageV2.recentToolCalls(sessionID, 6, parentID).map((part) => part.id)).toEqual(ids)
   })
 
-  sessionTest("stays within the selected user turn across assistant messages", function* (sessionID) {
+  sessionTest("stays within the selected user turn across assistant messages", function* ({ sessionID }) {
     const firstTurn = yield* addUser(sessionID, MessageID.make("msg_turn-first"), 10)
     const firstAssistant = yield* addAssistant(sessionID, MessageID.make("msg_turn-first-assistant"), firstTurn, 11)
     yield* addTool(sessionID, firstAssistant, PartID.make("prt_turn-old"), "old")
@@ -132,7 +115,7 @@ describe("MessageV2.recentToolCalls", () => {
     expect(MessageV2.recentToolCalls(sessionID, 24, currentTurn, assistantA)).toEqual([])
   })
 
-  sessionTest("projects arguments without tool output and compares only selected completed outputs", function* (sessionID) {
+  sessionTest("projects arguments without tool output and compares only selected completed outputs", function* ({ sessionID }) {
     const parentID = yield* addUser(sessionID, MessageID.make("msg_projection-user"), 1)
     const assistant = yield* addAssistant(sessionID, MessageID.make("msg_projection-assistant"), parentID, 2)
     const id = PartID.make("prt_projection-completed")
@@ -152,7 +135,7 @@ describe("MessageV2.recentToolCalls", () => {
     expect(MessageV2.toolOutputKeys(sessionID, [other]).get(other)).toBe("")
   })
 
-  sessionTest("returns no parts for a zero limit", function* (sessionID) {
+  sessionTest("returns no parts for a zero limit", function* ({ sessionID }) {
     const parentID = yield* addUser(sessionID, MessageID.make("msg_zero-user"), 1)
     const assistantID = yield* addAssistant(sessionID, MessageID.make("msg_zero-assistant"), parentID, 2)
     yield* addTool(sessionID, assistantID, PartID.make("prt_zero"), "tool")
@@ -160,7 +143,7 @@ describe("MessageV2.recentToolCalls", () => {
     expect(MessageV2.recentToolCalls(sessionID, 0, parentID)).toEqual([])
   })
 
-  sessionTest("orders by message time before message ID and returns chronological results", function* (sessionID) {
+  sessionTest("orders by message time before message ID and returns chronological results", function* ({ sessionID }) {
     const parentID = yield* addUser(sessionID, MessageID.make("msg_order-user"), 1)
     const laterID = yield* addAssistant(sessionID, MessageID.make("msg_a-later"), parentID, 20)
     const earlierID = yield* addAssistant(sessionID, MessageID.make("msg_z-earlier"), parentID, 10)

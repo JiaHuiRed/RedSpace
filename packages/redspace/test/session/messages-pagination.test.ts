@@ -1,6 +1,6 @@
 import { HistoryParts } from "../../src/session/history-parts"
 import { describe, expect, test } from "bun:test"
-import { Effect, Option, type Scope } from "effect"
+import { Effect, Option } from "effect"
 import { Session as SessionNs } from "@/session/session"
 import { MessageV2 } from "../../src/session/message-v2"
 import { markIslandRows } from "../../src/session/branch"
@@ -8,6 +8,7 @@ import { MessageID, PartID, type SessionID } from "../../src/session/schema"
 import { ModelID, ProviderID } from "../../src/provider/schema"
 import { NotFoundError } from "@/storage/storage"
 import * as Log from "@redcode-ai/core/util/log"
+import { sessionTest, withSession } from "../fixture/session-test"
 import { testEffect } from "../lib/effect"
 import { expectSameHistoryWire } from "../lib/history-wire"
 import { Database } from "@/storage/db"
@@ -18,28 +19,6 @@ import { textPart } from "../fixture/session"
 void Log.init({ print: false })
 
 const it = testEffect(SessionNs.defaultLayer)
-
-type PageSession = { session: SessionNs.Interface; sessionID: SessionID }
-
-const withSession = <A, E, R>(
-  fn: (input: PageSession) => Effect.Effect<A, E, R>,
-) =>
-  Effect.acquireUseRelease(
-    Effect.gen(function* () {
-      const session = yield* SessionNs.Service
-      const created = yield* session.create({})
-      return { session, sessionID: created.id }
-    }),
-    fn,
-    (input) => input.session.remove(input.sessionID).pipe(Effect.ignore),
-  )
-
-function pageTest<A>(
-  title: string,
-  run: (input: PageSession) => Generator<Effect.Effect<unknown, unknown, SessionNs.Service | Scope.Scope>, A, never>,
-) {
-  it.instance(title, () => withSession((input) => Effect.gen(() => run(input))))
-}
 
 // Helper functions using Effect.gen
 const fill = Effect.fn("Test.fill")(function* (
@@ -194,7 +173,7 @@ const addCompactionPart = Effect.fn("Test.addCompactionPart")(function* (
 })
 
 describe("MessageV2.page", () => {
-  pageTest("pages backward with opaque cursors", function* ({ sessionID }) {
+  sessionTest("pages backward with opaque cursors", function* ({ sessionID }) {
     const ids = yield* fill(sessionID, 6)
 
     const a = yield* MessageV2.page({ sessionID, limit: 2 })
@@ -214,7 +193,7 @@ describe("MessageV2.page", () => {
     expect(c.cursor).toBeUndefined()
   })
 
-  pageTest("prompt trims completed edit previews only and isolates cached full reads", function* ({ session, sessionID }) {
+  sessionTest("prompt trims completed edit previews only and isolates cached full reads", function* ({ session, sessionID }) {
     const uid = yield* addUser(sessionID, "hello")
     const aid = yield* addAssistant(sessionID, uid)
     const diff = "+内容".repeat(4000)
@@ -251,7 +230,7 @@ describe("MessageV2.page", () => {
     history.dispose()
   })
 
-  pageTest("prompt projection omits user diff patches while preserving page semantics", function* ({ session, sessionID }) {
+  sessionTest("prompt projection omits user diff patches while preserving page semantics", function* ({ session, sessionID }) {
     const ids = yield* fill(sessionID, 3)
     const assistantID = yield* addAssistant(sessionID, ids[2]!, { summary: true })
     const messages = yield* session.messages({ sessionID })
@@ -288,7 +267,7 @@ describe("MessageV2.page", () => {
     expect(slimNext.items.map((item) => item.info.id)).toEqual(fullNext.items.map((item) => item.info.id))
   })
 
-  pageTest("returns empty items for session with no messages", function* ({ sessionID }) {
+  sessionTest("returns empty items for session with no messages", function* ({ sessionID }) {
     const result = yield* MessageV2.page({ sessionID, limit: 10 })
     expect(result.items).toEqual([])
     expect(result.more).toBe(false)
@@ -302,7 +281,7 @@ describe("MessageV2.page", () => {
     expect(error.message).toBe(`Session not found: ${fake}`)
   })
 
-  pageTest("returns the full ordered page without a cursor at or above the exact limit", function* ({ sessionID }) {
+  sessionTest("returns the full ordered page without a cursor at or above the exact limit", function* ({ sessionID }) {
     const ids = yield* fill(sessionID, 10)
 
     for (const limit of [ids.length, 100]) {
@@ -313,7 +292,7 @@ describe("MessageV2.page", () => {
     }
   })
 
-  pageTest("limit of 1 returns single newest message", function* ({ sessionID }) {
+  sessionTest("limit of 1 returns single newest message", function* ({ sessionID }) {
     const ids = yield* fill(sessionID, 5)
 
     const result = yield* MessageV2.page({ sessionID, limit: 1 })
@@ -322,7 +301,7 @@ describe("MessageV2.page", () => {
     expect(result.more).toBe(true)
   })
 
-  pageTest("accepts cursors from fractional timestamps", function* ({ sessionID }) {
+  sessionTest("accepts cursors from fractional timestamps", function* ({ sessionID }) {
     const ids = yield* fill(sessionID, 4, (i: number) => 1000.5 + i)
 
     const a = yield* MessageV2.page({ sessionID, limit: 2 })
@@ -332,7 +311,7 @@ describe("MessageV2.page", () => {
     expect(b.items.map((item) => item.info.id)).toEqual(ids.slice(0, 2))
   })
 
-  pageTest("pages same-timestamp messages by id in both directions", function* ({ sessionID }) {
+  sessionTest("pages same-timestamp messages by id in both directions", function* ({ sessionID }) {
     const ids = yield* fill(sessionID, 4, () => 1000)
 
     const a = yield* MessageV2.page({ sessionID, limit: 2 })
@@ -359,7 +338,7 @@ describe("MessageV2.page", () => {
 
 describe("MessageV2.stream", () => {
   // 261017 Red 原生压缩把过滤下推到分页层：整页都被覆盖时不能当成流结束。
-  pageTest("streams newest first across pages even when one page is filtered out", function* ({ sessionID }) {
+  sessionTest("streams newest first across pages even when one page is filtered out", function* ({ sessionID }) {
     const ids = yield* fill(sessionID, 60)
     const all = Array.from(MessageV2.stream(sessionID))
     expect(all.map((item) => item.info.id)).toEqual(ids.toReversed())
@@ -380,7 +359,7 @@ describe("MessageV2.stream", () => {
   })
 
   // 261017 Red 过滤只影响返回项，不能影响游标推进：被跳过的消息同样占翻页位置。
-  pageTest("page keeps the cursor on the raw slice when filtering", function* ({ sessionID }) {
+  sessionTest("page keeps the cursor on the raw slice when filtering", function* ({ sessionID }) {
     const ids = yield* fill(sessionID, 6)
     const hidden = new Set([ids[4]])
     const filter = (info: MessageV2.Info) => !hidden.has(info.id)
@@ -394,12 +373,12 @@ describe("MessageV2.stream", () => {
     expect(second.more).toBe(false)
   })
 
-  pageTest("yields nothing for empty session", function* ({ sessionID }) {
+  sessionTest("yields nothing for empty session", function* ({ sessionID }) {
     const items = Array.from(MessageV2.stream(sessionID))
     expect(items).toHaveLength(0)
   })
 
-  pageTest("yields a single message synchronously and then ends", function* ({ sessionID }) {
+  sessionTest("yields a single message synchronously and then ends", function* ({ sessionID }) {
     const [id] = yield* fill(sessionID, 1)
 
     const gen = MessageV2.stream(sessionID)
@@ -409,14 +388,14 @@ describe("MessageV2.stream", () => {
 })
 
 describe("MessageV2.get", () => {
-  pageTest("fails with NotFoundError for non-existent message", function* ({ sessionID }) {
+  sessionTest("fails with NotFoundError for non-existent message", function* ({ sessionID }) {
     const messageID = MessageID.ascending()
     const error = yield* Effect.flip(MessageV2.get({ sessionID, messageID }))
     expect(error).toBeInstanceOf(NotFoundError)
     expect(error.message).toBe(`Message not found: ${messageID}`)
   })
 
-  pageTest("returns assistant message with correct role", function* ({ session, sessionID }) {
+  sessionTest("returns assistant message with correct role", function* ({ session, sessionID }) {
     const uid = yield* addUser(sessionID, "hello")
     const aid = yield* addAssistant(sessionID, uid)
 
@@ -430,7 +409,7 @@ describe("MessageV2.get", () => {
 })
 
 describe("Session.messages", () => {
-  pageTest("returns all messages in chronological order across pages", function* ({ session, sessionID }) {
+  sessionTest("returns all messages in chronological order across pages", function* ({ session, sessionID }) {
     const ids = yield* fill(sessionID, 55)
     const result = yield* session.messages({ sessionID })
     expect(result.map((item) => item.info.id)).toEqual(ids)
@@ -438,7 +417,7 @@ describe("Session.messages", () => {
 
   // 261114 Red 消息树分支（Phase 1）：无分支数据读出即线性序，且不派生任何树字段
   //   （读侧零变更，物化是 Phase 2 写入契约）；带显式分支字段的数据只返回选中链。
-  pageTest("keeps branchless history byte-identical without deriving tree fields", function* ({ session, sessionID }) {
+  sessionTest("keeps branchless history byte-identical without deriving tree fields", function* ({ session, sessionID }) {
     const u1 = yield* addUser(sessionID, "q1")
     const a1 = yield* addAssistant(sessionID, u1)
     const u2 = yield* addUser(sessionID, "q2")
@@ -452,7 +431,7 @@ describe("Session.messages", () => {
     }
   })
 
-  pageTest("returns the selected branch when tree fields are explicit", function* ({ session, sessionID }) {
+  sessionTest("returns the selected branch when tree fields are explicit", function* ({ session, sessionID }) {
     const u1 = yield* addUser(sessionID, "q1")
     const a1 = yield* addAssistant(sessionID, u1)
     const a2 = yield* addAssistant(sessionID, u1)
@@ -469,7 +448,7 @@ describe("Session.messages", () => {
   //   不变量——任一时刻每个分叉点恰一条未 detach 链）。平面读（page，时序序）因此
   //   天然等于可见路径：全量与 limit 两条路都无需树化。limit=4 是判别性断言——
   //   不排除岛行时会混入 [a1, u2, a2, u2b]。
-  pageTest("excludes detached island rows from full and limit paths", function* ({ session, sessionID }) {
+  sessionTest("excludes detached island rows from full and limit paths", function* ({ session, sessionID }) {
     const appendUser = Effect.fn("Test.appendUser")(function* (text: string) {
       const msg = yield* session.appendMessage({
         id: MessageID.ascending(),
@@ -526,7 +505,7 @@ describe("Session.messages", () => {
 
   // 261114 Red 消息树分支：物化指针（写入方 2b 形态）下读侧正向走链仍与线性序
   //   逐条一致（Phase 1 等价性在树形态数据上成立）。
-  pageTest("keeps linear order on materialized pointers via the forward walk", function* ({ session, sessionID }) {
+  sessionTest("keeps linear order on materialized pointers via the forward walk", function* ({ session, sessionID }) {
     const ids = yield* fill(sessionID, 4)
     // 写入方形态：每条消息物化 parentID/selectedChildID（除首条无父）
     for (let i = 0; i < ids.length; i++) {
@@ -545,7 +524,7 @@ describe("Session.messages", () => {
   // 新 user 落库即缺树父，要等下一条 assistant 追加时被物化门顺手自愈；链尾
   // user（流式进行中/崩溃窗口）则永久缺失，selectVersion 会把它误认成根版本。
   // 下面的断言在旧代码下失败（u2.parentID 为 undefined）。
-  pageTest("appendMessage carries the user parent pointer into the inserted row", function* ({ session, sessionID }) {
+  sessionTest("appendMessage carries the user parent pointer into the inserted row", function* ({ session, sessionID }) {
     const u1 = yield* appendUser(sessionID, "q1")
     const a1 = yield* appendAssistant(sessionID, u1)
     const u2 = yield* appendUser(sessionID, "q2")
@@ -567,7 +546,7 @@ describe("Session.messages", () => {
     expect(result.map((item) => item.info.id)).toEqual([u1, a1, u2, a2])
   })
 
-  pageTest("reusing a user message ID never links the tail back to itself or an ancestor", function* ({ session, sessionID }) {
+  sessionTest("reusing a user message ID never links the tail back to itself or an ancestor", function* ({ session, sessionID }) {
     const first = yield* appendUser(sessionID, "first")
     const reply = yield* appendAssistant(sessionID, first)
     const id = yield* appendUser(sessionID, "initialize")
@@ -596,7 +575,7 @@ describe("Session.messages", () => {
   // 261114 Red 旧写入方损伤的按行修复：链尾 user 裸落库（无 parentID）但前驱 sel
   //   已指向它（旧代码先 json_set 尾边、后落库的产物）。尾边在 ⇒ 探测走快路径，
   //   此时按行补 parentID，不触发全量物化。
-  pageTest("heals a legacy parent-less tail row whose chain edge is already wired", function* ({ session, sessionID }) {
+  sessionTest("heals a legacy parent-less tail row whose chain edge is already wired", function* ({ session, sessionID }) {
     const u1 = yield* appendUser(sessionID, "q1")
     const a1 = yield* appendAssistant(sessionID, u1)
     // 模拟旧损伤：u2 裸落库（裸 updateMessage，无接线），再手工接前驱 sel
@@ -614,7 +593,7 @@ describe("Session.messages", () => {
   // 261114 Red 链尾探测把「已接线的排队行」算作链成员：acknowledge 要到模型响应
   //   发出才把 queued 翻成 delivered，本回合 assistant 的接线若把 claimed 排队行
   //   排除，尾边会被改写到别处、排队消息从链上掉队（旧过滤条件的问题）。
-  pageTest("keeps a claimed queued message on the chain across the acknowledge window", function* ({ session, sessionID }) {
+  sessionTest("keeps a claimed queued message on the chain across the acknowledge window", function* ({ session, sessionID }) {
     const u1 = yield* appendUser(sessionID, "q1")
     const a1 = yield* appendAssistant(sessionID, u1)
     // 提交即排队（落裸行，不接线），claim 边界接线——此刻 delivery 仍是 queued
@@ -643,7 +622,7 @@ describe("Session.messages", () => {
     expect(result.map((item) => item.info.id)).toEqual([u1, a1, u2, a2])
   })
 
-  pageTest("appends to the last delivered steer, not just the newest stored message", function* ({ session, sessionID }) {
+  sessionTest("appends to the last delivered steer, not just the newest stored message", function* ({ session, sessionID }) {
     const reader = yield* historyReader(sessionID)
     const root = yield* appendUser(sessionID, "original question")
     const previous = yield* appendAssistant(sessionID, root)
@@ -667,7 +646,7 @@ describe("Session.messages", () => {
     yield* expectHistoryMatch(sessionID, reader)
   })
 
-  pageTest("reclaiming an already linked queue item does not link the tail back to it", function* ({ session, sessionID }) {
+  sessionTest("reclaiming an already linked queue item does not link the tail back to it", function* ({ session, sessionID }) {
     const root = yield* appendUser(sessionID)
     const queued = yield* appendUser(sessionID, "wait for receipt", "queued")
     const first = yield* session.claimQueuedMessage(sessionID)
@@ -691,7 +670,7 @@ describe("Session.messages", () => {
 })
 
 describe("Session.findMessage", () => {
-  pageTest("searches newest-first", function* ({ session, sessionID }) {
+  sessionTest("searches newest-first", function* ({ session, sessionID }) {
     const ids = yield* fill(sessionID, 3)
     const result = yield* session.findMessage(sessionID, () => true)
     expect(Option.isSome(result) ? result.value.info.id : undefined).toBe(ids.at(-1))
@@ -707,7 +686,7 @@ describe("Session.findMessage", () => {
 })
 
 describe("MessageV2.filterCompacted", () => {
-  pageTest("returns all messages when no compaction", function* ({ sessionID }) {
+  sessionTest("returns all messages when no compaction", function* ({ sessionID }) {
     const ids = yield* fill(sessionID, 5)
 
     const result = MessageV2.filterCompacted(MessageV2.stream(sessionID))
@@ -716,7 +695,7 @@ describe("MessageV2.filterCompacted", () => {
     expect(result.map((item) => item.info.id)).toEqual(ids)
   })
 
-  pageTest("stops at compaction boundary and returns chronological order", function* ({ session, sessionID }) {
+  sessionTest("stops at compaction boundary and returns chronological order", function* ({ session, sessionID }) {
     // Chronological: u1(+compaction part), a1(summary, parentID=u1), u2, a2
     // Stream (newest first): a2, u2, a1(adds u1 to completed), u1(in completed + compaction) -> break
     const u1 = yield* addUser(sessionID, "first question")
@@ -734,7 +713,7 @@ describe("MessageV2.filterCompacted", () => {
     expect(result.length).toBe(4)
   })
 
-  pageTest("folds identically for chronological and display-order input", function* ({ session, sessionID }) {
+  sessionTest("folds identically for chronological and display-order input", function* ({ session, sessionID }) {
     // Regression 260824: compaction.ts feeds filterCompacted the *display order*
     // ([parent, summary, tail, rest]) from filterCompactedEffect's output, which is
     // NOT chronological. The from-newest-back fold loop silently skipped and returned
@@ -768,7 +747,7 @@ describe("MessageV2.filterCompacted", () => {
     expect(display.map((item) => item.info.id)).toEqual([u1, a1, t0, ta0, u2, a2])
   })
 
-  pageTest("retains fresh persisted parts through updates, removals, and plugin mutation", function* ({ session, sessionID }) {
+  sessionTest("retains fresh persisted parts through updates, removals, and plugin mutation", function* ({ session, sessionID }) {
     const reader = yield* historyReader(sessionID)
     const id = yield* addUser(sessionID)
     const partID = PartID.ascending()
@@ -803,7 +782,7 @@ describe("MessageV2.filterCompacted", () => {
     }),
   )
 
-  pageTest("does not break on compaction part without matching summary", function* ({ sessionID }) {
+  sessionTest("does not break on compaction part without matching summary", function* ({ sessionID }) {
     const u1 = yield* addUser(sessionID, "hello")
     yield* addCompactionPart(sessionID, u1)
     yield* addUser(sessionID, "world")
@@ -812,7 +791,7 @@ describe("MessageV2.filterCompacted", () => {
     expect(result).toHaveLength(2)
   })
 
-  pageTest("skips assistant with error even if marked as summary", function* ({ sessionID }) {
+  sessionTest("skips assistant with error even if marked as summary", function* ({ sessionID }) {
     const u1 = yield* addUser(sessionID, "hello")
     yield* addCompactionPart(sessionID, u1)
 
@@ -828,7 +807,7 @@ describe("MessageV2.filterCompacted", () => {
     expect(result).toHaveLength(3)
   })
 
-  pageTest("skips assistant without finish even if marked as summary", function* ({ sessionID }) {
+  sessionTest("skips assistant without finish even if marked as summary", function* ({ sessionID }) {
     const u1 = yield* addUser(sessionID, "hello")
     yield* addCompactionPart(sessionID, u1)
 
@@ -840,7 +819,7 @@ describe("MessageV2.filterCompacted", () => {
     expect(result).toHaveLength(3)
   })
 
-  pageTest("a summary at a page boundary loads only retained parts and a blank summary hides nothing", function* ({ session, sessionID }) {
+  sessionTest("a summary at a page boundary loads only retained parts and a blank summary hides nothing", function* ({ session, sessionID }) {
     yield* addUser(sessionID, "old".repeat(100_000))
     const marker = yield* addUser(sessionID)
     yield* addCompactionPart(sessionID, marker)
@@ -860,7 +839,7 @@ describe("MessageV2.filterCompacted", () => {
     expect(full[0].parts[0]).toMatchObject({ text: "old".repeat(100_000) })
   })
 
-  pageTest("retains original tail when compaction stores tail_start_id", function* ({ session, sessionID }) {
+  sessionTest("retains original tail when compaction stores tail_start_id", function* ({ session, sessionID }) {
     const u1 = yield* addUser(sessionID, "first")
     const a1 = yield* addAssistant(sessionID, u1, { finish: "end_turn" })
     yield* session.updatePart(textPart(sessionID, a1, "first reply"))
@@ -960,7 +939,7 @@ describe("MessageV2.filterCompacted", () => {
     yield* session.remove(created.id)
   })
 
-  pageTest("retains an assistant tail when compaction starts inside a turn", function* ({ session, sessionID }) {
+  sessionTest("retains an assistant tail when compaction starts inside a turn", function* ({ session, sessionID }) {
     const u1 = yield* addUser(sessionID, "first")
     const a1 = yield* addAssistant(sessionID, u1, { finish: "end_turn" })
     yield* session.updatePart(textPart(sessionID, a1, "first reply"))
@@ -985,7 +964,7 @@ describe("MessageV2.filterCompacted", () => {
     expect(result.map((item) => item.info.id)).toEqual([c1, s1, a3, u3, a4])
   })
 
-  pageTest("prefers latest compaction boundary when repeated compactions exist", function* ({ session, sessionID }) {
+  sessionTest("prefers latest compaction boundary when repeated compactions exist", function* ({ session, sessionID }) {
     const u1 = yield* addUser(sessionID, "first")
     const a1 = yield* addAssistant(sessionID, u1, { finish: "end_turn" })
     yield* session.updatePart(textPart(sessionID, a1, "first reply"))
@@ -1062,7 +1041,7 @@ describe("MessageV2.cursor", () => {
 })
 
 describe("MessageV2 consistency", () => {
-  pageTest("hydrates ordered parts consistently across page, stream, get and parts", function* ({ session, sessionID }) {
+  sessionTest("hydrates ordered parts consistently across page, stream, get and parts", function* ({ session, sessionID }) {
     const ids = yield* fill(sessionID, 3)
     for (const text of ["second", "third"]) {
       yield* session.updatePart(textPart(sessionID, ids[0], text))
@@ -1085,7 +1064,7 @@ describe("MessageV2 consistency", () => {
     }
   })
 
-  pageTest("returns empty parts for a message without parts and for an unknown id", function* ({ sessionID }) {
+  sessionTest("returns empty parts for a message without parts and for an unknown id", function* ({ sessionID }) {
     const messageID = yield* addUser(sessionID)
     const result = yield* MessageV2.get({ sessionID, messageID })
 

@@ -31,6 +31,12 @@ function run<A, E = never>(fn: (svc: Project.Interface) => Effect.Effect<A, E>) 
   })
 }
 
+const temporaryProject = Effect.gen(function* () {
+  const tmp = yield* tmpdirScoped({ git: true })
+  const { project } = yield* run((svc) => svc.fromDirectory(tmp))
+  return { tmp, project }
+})
+
 /**
  * Creates a mock ChildProcessSpawner layer that intercepts git subcommands
  * matching `failArg` and returns exit code 128, while delegating everything
@@ -123,9 +129,7 @@ describe("Project.fromDirectory", () => {
   })
 
   it.live("should handle git repository with commits", function* () {
-    const tmp = yield* tmpdirScoped({ git: true })
-
-    const { project } = yield* run((svc) => svc.fromDirectory(tmp))
+    const { tmp, project } = yield* temporaryProject
 
     expect(project).toBeDefined()
     expect(project.id).not.toBe(ProjectID.global)
@@ -309,8 +313,7 @@ describe("Project.discover", () => {
   })
 
   it.live("should discover favicon.png in root", function* () {
-    const tmp = yield* tmpdirScoped({ git: true })
-    const { project } = yield* run((svc) => svc.fromDirectory(tmp))
+    const { tmp, project } = yield* temporaryProject
 
     const pngData = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
     yield* Effect.promise(() => Bun.write(path.join(tmp, "favicon.png"), pngData))
@@ -324,8 +327,7 @@ describe("Project.discover", () => {
   })
 
   it.live("should not discover non-image files", function* () {
-    const tmp = yield* tmpdirScoped({ git: true })
-    const { project } = yield* run((svc) => svc.fromDirectory(tmp))
+    const { tmp, project } = yield* temporaryProject
 
     yield* Effect.promise(() => Bun.write(path.join(tmp, "favicon.txt"), "not an image"))
 
@@ -337,8 +339,7 @@ describe("Project.discover", () => {
   })
 
   it.live("should not discover favicon when override is set", function* () {
-    const tmp = yield* tmpdirScoped({ git: true })
-    const { project } = yield* run((svc) => svc.fromDirectory(tmp))
+    const { tmp, project } = yield* temporaryProject
 
     yield* run((svc) =>
       svc.update({
@@ -363,8 +364,7 @@ describe("Project.discover", () => {
 
 describe("Project.update", () => {
   it.live("should update name", function* () {
-    const tmp = yield* tmpdirScoped({ git: true })
-    const { project } = yield* run((svc) => svc.fromDirectory(tmp))
+    const { tmp, project } = yield* temporaryProject
 
     const updated = yield* run((svc) =>
       svc.update({
@@ -380,8 +380,7 @@ describe("Project.update", () => {
   })
 
   it.live("should update icon url", function* () {
-    const tmp = yield* tmpdirScoped({ git: true })
-    const { project } = yield* run((svc) => svc.fromDirectory(tmp))
+    const { tmp, project } = yield* temporaryProject
 
     const updated = yield* run((svc) =>
       svc.update({
@@ -397,8 +396,7 @@ describe("Project.update", () => {
   })
 
   it.live("should update icon color", function* () {
-    const tmp = yield* tmpdirScoped({ git: true })
-    const { project } = yield* run((svc) => svc.fromDirectory(tmp))
+    const { tmp, project } = yield* temporaryProject
 
     const updated = yield* run((svc) =>
       svc.update({
@@ -414,8 +412,7 @@ describe("Project.update", () => {
   })
 
   it.live("should update icon override", function* () {
-    const tmp = yield* tmpdirScoped({ git: true })
-    const { project } = yield* run((svc) => svc.fromDirectory(tmp))
+    const { tmp, project } = yield* temporaryProject
 
     const updated = yield* run((svc) =>
       svc.update({
@@ -431,8 +428,7 @@ describe("Project.update", () => {
   })
 
   it.live("should update commands", function* () {
-    const tmp = yield* tmpdirScoped({ git: true })
-    const { project } = yield* run((svc) => svc.fromDirectory(tmp))
+    const { tmp, project } = yield* temporaryProject
 
     const updated = yield* run((svc) =>
       svc.update({
@@ -464,8 +460,7 @@ describe("Project.update", () => {
   })
 
   it.live("should emit GlobalBus event on update", function* () {
-    const tmp = yield* tmpdirScoped({ git: true })
-    const { project } = yield* run((svc) => svc.fromDirectory(tmp))
+    const { tmp, project } = yield* temporaryProject
 
     let eventPayload: any = null
     const on = (data: any) => {
@@ -481,8 +476,7 @@ describe("Project.update", () => {
   })
 
   it.live("should update multiple fields at once", function* () {
-    const tmp = yield* tmpdirScoped({ git: true })
-    const { project } = yield* run((svc) => svc.fromDirectory(tmp))
+    const { tmp, project } = yield* temporaryProject
 
     const updated = yield* run((svc) =>
       svc.update({
@@ -503,8 +497,7 @@ describe("Project.update", () => {
 
 describe("Project.list and Project.get", () => {
   it.live("list returns all projects", function* () {
-    const tmp = yield* tmpdirScoped({ git: true })
-    const { project } = yield* run((svc) => svc.fromDirectory(tmp))
+    const { tmp, project } = yield* temporaryProject
 
     const all = Project.list()
     expect(all.length).toBeGreaterThan(0)
@@ -512,8 +505,7 @@ describe("Project.list and Project.get", () => {
   })
 
   it.live("get returns project by id", function* () {
-    const tmp = yield* tmpdirScoped({ git: true })
-    const { project } = yield* run((svc) => svc.fromDirectory(tmp))
+    const { tmp, project } = yield* temporaryProject
 
     const found = Project.get(project.id)
     expect(found!.id).toBe(project.id)
@@ -527,8 +519,7 @@ describe("Project.list and Project.get", () => {
 
 describe("Project.setInitialized", () => {
   it.live("sets time_initialized on project", function* () {
-    const tmp = yield* tmpdirScoped({ git: true })
-    const { project } = yield* run((svc) => svc.fromDirectory(tmp))
+    const { tmp, project } = yield* temporaryProject
 
     expect(project.time.initialized).toBeUndefined()
 
@@ -541,8 +532,7 @@ describe("Project.setInitialized", () => {
 
 describe("Project.addSandbox and Project.removeSandbox", () => {
   it.live("addSandbox adds directory and removeSandbox removes it", function* () {
-    const tmp = yield* tmpdirScoped({ git: true })
-    const { project } = yield* run((svc) => svc.fromDirectory(tmp))
+    const { tmp, project } = yield* temporaryProject
     const sandboxDir = path.join(tmp, "sandbox-test")
 
     yield* run((svc) => svc.addSandbox(project.id, sandboxDir))
@@ -557,8 +547,7 @@ describe("Project.addSandbox and Project.removeSandbox", () => {
   })
 
   it.live("addSandbox emits GlobalBus event", function* () {
-    const tmp = yield* tmpdirScoped({ git: true })
-    const { project } = yield* run((svc) => svc.fromDirectory(tmp))
+    const { tmp, project } = yield* temporaryProject
     const sandboxDir = path.join(tmp, "sandbox-event")
 
     const events: any[] = []

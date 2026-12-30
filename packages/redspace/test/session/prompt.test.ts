@@ -535,6 +535,24 @@ const useServerConfig = Effect.fn("test.useServerConfig")(function* (config: (ur
 // "busy" inside Runner.startShell's modifyEffect at the same moment the runner
 // is registered, so this is a deterministic readiness signal — cancel can't
 // no-op once we observe it.
+const promptServices = Effect.gen(function* () {
+  const prompt = yield* SessionPrompt.Service
+  const sessions = yield* Session.Service
+  return { prompt, sessions }
+})
+
+const promptServer = Effect.gen(function* () {
+  const { llm } = yield* useServerConfig(providerCfg)
+  const { prompt, sessions } = yield* promptServices
+  return { llm, prompt, sessions }
+})
+
+const newSession = Effect.gen(function* () {
+  const { prompt, sessions } = yield* promptServices
+  const session = yield* sessions.create({})
+  return { prompt, sessions, session }
+})
+
 const waitForBusy = (sessionID: SessionID, duration: Duration.Input = "2 seconds") =>
   pollWithTimeout(
     Effect.gen(function* () {
@@ -1601,8 +1619,7 @@ it.instance("reports automatic title stream failures", function* () {
 // Loop semantics
 
 noLLMServer.instance("loop exits immediately when last assistant has stop finish", function* () {
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({ title: "Pinned" })
   yield* seed(chat.id, { finish: "stop" })
 
@@ -1612,9 +1629,7 @@ noLLMServer.instance("loop exits immediately when last assistant has stop finish
 }, { config: cfg })
 
 it.instance("static loop consumes queued replies across turns", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const session = yield* sessions.create({
     title: "Prompt provider turns",
     permission: [{ permission: "*", pattern: "*", action: "allow" }],
@@ -1641,9 +1656,7 @@ it.instance("static loop consumes queued replies across turns", function* () {
 })
 
 it.instance("claims explicit queued messages one turn at a time in FIFO order", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({ title: "Queue turns" })
   const first = yield* prompt.prompt(buildPrompt(chat.id, "first", { noReply: true }))
   const second = yield* prompt.prompt(buildPrompt(chat.id, "second", { noReply: true, delivery: "queue" }))
@@ -1706,9 +1719,7 @@ const nonIdempotentPlugin = Layer.mock(Plugin.Service)({
 const itColdResume = testEffect(makeHttp({ plugin: nonIdempotentPlugin }))
 
 itColdResume.instance("only the active request can consume a once-only memory transform", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({ title: "Recall queue" })
   const first = "首条消息只召回当前任务的规则"
   const next = "下一轮才召回这条排队需求"
@@ -1751,8 +1762,7 @@ itColdResume.instance("legacy compaction on a cold session rebuilds the retained
     ...providerCfg(url),
     compaction: { native: { enabled: false }, tail_turns: 1 },
   }))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({ title: "Cold compaction" })
   recallSeen.clear()
   recallBlock = "[RECALL:1]"
@@ -1792,9 +1802,7 @@ itColdResume.instance("cold resume restores pinned message bytes instead of repl
     })
     recallSeen.clear()
     recallBlock = "[RECALL:1]"
-    const { llm } = yield* useServerConfig(providerCfg)
-    const prompt = yield* SessionPrompt.Service
-    const sessions = yield* Session.Service
+    const { llm, prompt, sessions } = yield* promptServer
     const chat = yield* sessions.create({ title: "F07 cold resume" })
 
     yield* prompt.prompt(buildPrompt(chat.id, "first question", { noReply: true }))
@@ -2063,8 +2071,7 @@ it.instance("deepseek-flash keeps the full prefix across midnight, warm and afte
   }))
   const memory = path.join(dir, WorkspacePartner.brief)
   yield* writeText(memory, "ORIGINAL_MEMORY")
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({ title: "Date boundary", mode: "code" })
   yield* Effect.addFinalizer(() => Effect.sync(() => setSystemTime()))
   const send = Effect.fnUntraced(function* (when: Date, text: string) {
@@ -2752,9 +2759,7 @@ itColdResume.instance("cold resume keeps the pinned instruction and tool prefix 
       process.env["REDCODE_PROMPT_PIN_DIR"] = dir
       return dir
     })
-    const { llm } = yield* useServerConfig(providerCfg)
-    const prompt = yield* SessionPrompt.Service
-    const sessions = yield* Session.Service
+    const { llm, prompt, sessions } = yield* promptServer
     const chat = yield* sessions.create({ title: "prefix contract" })
 
     yield* prompt.prompt(buildPrompt(chat.id, "first question", { noReply: true }))
@@ -2833,9 +2838,7 @@ it.instance("reserved queued messages stay editable only after release", functio
 })
 
 it.instance("cancelled claimed queue item stays queued until an explicit later loop", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({ title: "Cancelled queued turn" })
   yield* seed(chat.id, { finish: "stop" })
   const queued = yield* user(chat.id, "queued before cancel")
@@ -2873,8 +2876,7 @@ raceNoLLMServer.instance("cancellation before processor creation releases a clai
     }),
   )
 
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({ title: "Claim cancellation" })
   yield* seed(chat.id, { finish: "stop" })
   const queued = yield* user(chat.id, "claimed before processor create")
@@ -2893,9 +2895,7 @@ raceNoLLMServer.instance("cancellation before processor creation releases a clai
 }, { config: cfg }, 3_000)
 
 it.instance("acknowledges a queued message only after response content arrives", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({ title: "Queue receipt boundary" })
   yield* seed(chat.id, { finish: "stop" })
   const queued = yield* user(chat.id, "wait for response")
@@ -2913,9 +2913,7 @@ it.instance("acknowledges a queued message only after response content arrives",
 })
 
 it.instance("promotes a message arriving during finish into one subsequent model turn", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({ title: "Queue promoted at finish" })
   yield* prompt.prompt(buildPrompt(chat.id, "original turn", { noReply: true }))
   const response = Promise.withResolvers<void>()
@@ -2938,9 +2936,7 @@ it.instance("promotes a message arriving during finish into one subsequent model
 })
 
 it.instance("keeps a queued message after provider failure before response content", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({ title: "Queue provider failure" })
   yield* seed(chat.id, { finish: "stop" })
   const queued = yield* user(chat.id, "retry after provider failure")
@@ -2959,9 +2955,7 @@ it.instance("keeps a queued message after provider failure before response conte
 })
 
 it.instance("promotes an older queued message without mistaking the active reply for its response", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({ title: "Older queued promotion" })
   yield* prompt.prompt(buildPrompt(chat.id, "active original turn", { noReply: true }))
   const queued = yield* prompt.prompt(buildPrompt(chat.id, "older queued promotion", { noReply: true, delivery: "queue" }))
@@ -2983,9 +2977,7 @@ it.instance("promotes an older queued message without mistaking the active reply
 })
 
 it.instance("keeps an acknowledged queued message delivered after stream interruption", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({ title: "Queue mid-stream interruption" })
   yield* seed(chat.id, { finish: "stop" })
   const queued = yield* user(chat.id, "response starts before cancel")
@@ -3013,9 +3005,7 @@ it.instance("keeps an acknowledged queued message delivered after stream interru
 })
 
 it.instance("delivers a queued message retained behind a completed compaction boundary", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({ title: "Queue across compaction" })
   const queued = yield* user(chat.id, "queued before compaction")
   yield* sessions.updateMessage({ ...queued, delivery: "queued" })
@@ -3099,8 +3089,7 @@ it.instance("does not retry failed native compaction on each new user message", 
     ...providerCfg(url),
     compaction: { native: { enabled: true, trigger_tokens: 1, target_tokens: 1, reminder_tokens: 1 } },
   }))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({ title: "Failed native compaction recovery" })
   const failed = yield* seed(chat.id, { finish: "stop" })
   yield* sessions.updatePart({
@@ -3143,8 +3132,7 @@ for (const name of ["UnknownError", "MessageAbortedError"] as const) {
       ...providerCfg(url),
       compaction: { native: { enabled: true, trigger_tokens: 1, target_tokens: 1, reminder_tokens: 1 } },
     }))
-    const prompt = yield* SessionPrompt.Service
-    const sessions = yield* Session.Service
+    const { prompt, sessions } = yield* promptServices
     const chat = yield* sessions.create({ title: "Interrupted native compaction recovery" })
     const failed = yield* seed(chat.id)
     yield* sessions.updatePart({
@@ -3544,8 +3532,7 @@ it.instance("native preflight does not replace the last sent request with unsent
       },
     },
   }))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({ title: "Sent versus prepared request" })
   yield* Effect.addFinalizer(() => Effect.sync(() => dropSession(chat.id)))
   // 261113 Red 夹具不能是周期性文本：流内 n-gram 检测现在会真的掐流（原夹具 500 次
@@ -3583,8 +3570,7 @@ for (const sameModel of [true, false]) {
           ...providerCfg(url),
           compaction: { native: { enabled: true, trigger_tokens: 10000, target_tokens: 1000, reminder_tokens: 10000 } },
         }))
-        const prompt = yield* SessionPrompt.Service
-        const sessions = yield* Session.Service
+        const { prompt, sessions } = yield* promptServices
         const chat = yield* sessions.create({ title: "Measured native preflight anchor" })
         if (!sameModel) {
           const earlier = yield* seed(chat.id, { finish: "tool-calls" })
@@ -3620,8 +3606,7 @@ for (const sameModel of [true, false]) {
 it.instance("native preflight estimates messages after the last reported usage boundary", function* () {
   const native = { enabled: true, trigger_tokens: 10_000, target_tokens: 1_000, reminder_tokens: 10_000 }
   const { llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), compaction: { native } }))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({ title: "Usage boundary with unreported reasoning" })
   const measured = yield* seed(chat.id, { finish: "stop" })
   yield* sessions.updateMessage({
@@ -3680,8 +3665,7 @@ it.instance("native preflight does not reuse usage measured before a committed b
   // 余量；stale 的 1M 实报仍远超触发线，本用例守护的回归照常被抓。
   const native = { enabled: true, trigger_tokens: 50000, target_tokens: 1000, reminder_tokens: 10000 }
   const { llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), compaction: { native } }))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({ title: "Native usage generation boundary" })
   const history = yield* seed(chat.id, { finish: "tool-calls" })
   yield* sessions.updateMessage({
@@ -3711,8 +3695,7 @@ it.instance("native preflight does not reuse usage measured before a committed b
 })
 
 it.instance("a failed turn handoff releases the next queued message before its preparation", function* () {
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({})
   yield* seed(chat.id, { finish: "stop" })
   const queued = yield* user(chat.id, "next")
@@ -3732,9 +3715,7 @@ it.instance("a failed turn handoff releases the next queued message before its p
 })
 
 it.instance("preparation failure releases a queued reservation for later delivery", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({ title: "Queue preparation failure" })
   yield* seed(chat.id, { finish: "stop" })
   const queued = yield* user(chat.id, "invalid agent")
@@ -3766,8 +3747,7 @@ it.instance("starts queued turns with a fresh step budget in FIFO order", functi
     ...providerCfg(url),
     agent: { build: { steps: 1 } },
   }))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({ title: "Queue step budget" })
 
   const first = yield* prompt.prompt(buildPrompt(chat.id, "QUEUE_BUDGET_FIRST", { noReply: true }))
@@ -3801,8 +3781,7 @@ it.instance("hands off a capped tool turn to the next queued message with a fres
     ...providerCfg(url),
     agent: { build: { steps: 1 } },
   }))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const { directory } = yield* TestInstance
   const file = path.join(directory, "queue-capped-tool.txt")
   yield* writeText(file, "tool step consumes its budget")
@@ -3915,8 +3894,7 @@ it.instance("pending steer stays editable and cancellable until promotion, then 
 
 it.instance("busy steer lands as pending_steer and reaches the model only after promotion", function* () {
   const { dir, llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), busy_enter: "steer" }))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({ title: "Busy steer pending" })
   const file = path.join(dir, "busy-steer.txt")
   yield* writeText(file, "evidence")
@@ -3975,9 +3953,7 @@ it.instance("busy steer lands as pending_steer and reaches the model only after 
 // 261031 Red 审计 AUD-01 回归：引导恰逢旧轮最后一步（纯文本无工具）完成时，
 // Runner 内不再有 step 领取，必须由提交方重跑 loop 消费，且恰好消费一次。
 it.instance("steer pending at turn end is consumed by submitter retry exactly once", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({ title: "Steer pending at turn end" })
   const held = Promise.withResolvers<void>()
   // 第一响应：纯文本 stop，无工具调用——旧 loop 第一步即退出，无后续 step 领取
@@ -4019,8 +3995,7 @@ it.instance("steer pending at turn end is consumed by submitter retry exactly on
 it.instance("steer accepted during native compaction reaches the next request once", function* () {
   const native = { enabled: true, trigger_tokens: 10_000, target_tokens: 1_000, reminder_tokens: 10_000 }
   const { llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), compaction: { native } }))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({ title: "Steer across native compaction" })
   const history = yield* seed(chat.id, { finish: "stop" })
   yield* sessions.updatePart(textPart(chat.id, history.assistant.id, "Historical unprotected context. ".repeat(4_000)))
@@ -4064,9 +4039,7 @@ it.instance("steer accepted during native compaction reaches the next request on
 })
 
 finalFlushIt.instance("steer accepted after transcript flush is retried exactly once", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const runState = yield* SessionRunState.Service
   const chat = yield* sessions.create({ title: "Steer during final transcript flush" })
   const entered = yield* Deferred.make<void>()
@@ -4119,9 +4092,7 @@ finalFlushIt.instance("steer accepted after transcript flush is retried exactly 
 })
 
 it.instance("interruptPrompt cancels the running turn and executes the new message once", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({ title: "Interrupt prompt" })
   const held = Promise.withResolvers<void>()
   yield* llm.push(reply().wait(held.promise).text("stale answer").stop().item())
@@ -4152,8 +4123,7 @@ it.instance("interruptPrompt cancels the running turn and executes the new messa
 // 相同的旧输入——两句用户消息、这条 assistant 工具调用和配对的 tool result 都要各出现一次。
 it.instance("pending steer survives cancel without replaying stale wire input into the tool continuation", function* () {
   const { dir, llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const status = yield* SessionStatus.Service
   const chat = yield* sessions.create({ title: "Cancel pending steer wire" })
   const file = path.join(dir, "cancel-pending-steer.txt")
@@ -4241,9 +4211,7 @@ it.instance("pending steer survives cancel without replaying stale wire input in
 })
 
 it.instance("marks explicitly steered messages delivered after the provider response", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({ title: "Steer delivery" })
   const messageID = MessageID.ascending()
   yield* llm.text("steer response")
@@ -4271,8 +4239,7 @@ for (const native of [false, true]) {
         },
       },
     }))
-    const prompt = yield* SessionPrompt.Service
-    const sessions = yield* Session.Service
+    const { prompt, sessions } = yield* promptServices
     const chat = yield* sessions.create({ title: "Manual compaction during a tool turn" })
     const history = yield* seed(chat.id, { finish: "stop" })
     yield* sessions.updatePart(textPart(chat.id, history.assistant.id, "Completed historical work retained for reference. ".repeat(500)))
@@ -4305,8 +4272,7 @@ for (const isolated of [false, true]) {
       () =>
         Effect.gen(function* () {
           const { dir, llm } = yield* useServerConfig(providerCfg)
-          const prompt = yield* SessionPrompt.Service
-          const sessions = yield* Session.Service
+          const { prompt, sessions } = yield* promptServices
           const jobs = yield* BackgroundJob.Service
           const parent = yield* sessions.create({})
           const child = yield* sessions.create({ parentID: parent.id })
@@ -4387,9 +4353,7 @@ for (const isolated of [false, true]) {
 }
 
 it.instance("user steering records the parent trace before the child model turn finishes", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const jobs = yield* BackgroundJob.Service
   const parent = yield* sessions.create({})
   const child = yield* sessions.create({ parentID: parent.id })
@@ -4515,8 +4479,7 @@ it.instance("user steering records the parent trace before the child model turn 
 for (const busyEnter of ["steer", "queue"] as const) {
   it.instance(`concurrent user steering keeps the parent turn in ${busyEnter} mode`, function* () {
     const { llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), busy_enter: busyEnter }))
-    const prompt = yield* SessionPrompt.Service
-    const sessions = yield* Session.Service
+    const { prompt, sessions } = yield* promptServices
     const jobs = yield* BackgroundJob.Service
     const parent = yield* sessions.create({})
     const child = yield* sessions.create({ parentID: parent.id })
@@ -4585,8 +4548,7 @@ it.instance("user permission rejection does not restart the queued turn", functi
     ...providerCfg(url),
     experimental: { parallel_tool_limit: 4 },
   }))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const permissions = yield* Permission.Service
   const bus = yield* Bus.Service
   const { directory } = yield* TestInstance
@@ -4625,8 +4587,7 @@ for (const { configuredLimit, interleave } of [undefined, 1, 3].flatMap((configu
       agent: { redmind: { permission: { doom_loop: "allow" } } },
       ...(configuredLimit === undefined ? {} : { experimental: { repeated_tool_failure_limit: configuredLimit } }),
     }))
-    const prompt = yield* SessionPrompt.Service
-    const sessions = yield* Session.Service
+    const { prompt, sessions } = yield* promptServices
     const registry = yield* ToolRegistry.Service
     const jobs = yield* BackgroundJob.Service
     const { directory } = yield* TestInstance
@@ -4676,9 +4637,7 @@ for (const { configuredLimit, interleave } of [undefined, 1, 3].flatMap((configu
 // takeUntil 必须掐流、process 返回 "stop"、prompt 落 error（子代理回执才能判失败），
 // 且通知在真正退出后才发。续流用永不 resolve 的 gate：只有取消是真的，本轮才会结束。
 it.instance("n-gram repetition stops the turn with a single request and a persisted error", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const status = yield* SessionStatus.Service
   const bus = yield* Bus.Service
   const gate = Promise.withResolvers<void>()
@@ -5260,8 +5219,7 @@ it.instance("repeated tool failure budget permits corrected arguments and a new 
     ...providerCfg(url),
     experimental: { repeated_tool_failure_limit: 2 },
   }))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const { directory } = yield* TestInstance
   const chat = yield* sessions.create({
     title: "Corrected tool arguments",
@@ -5292,8 +5250,7 @@ for (const scenario of [
       ...providerCfg(url),
       experimental: { repeated_tool_failure_limit: 2 },
     }))
-    const prompt = yield* SessionPrompt.Service
-    const sessions = yield* Session.Service
+    const { prompt, sessions } = yield* promptServices
     const { directory } = yield* TestInstance
     const chat = yield* sessions.create({ title: "Read correction" })
     const filePath = path.join(directory, "target.txt")
@@ -5349,9 +5306,7 @@ for (const scenario of [
 }
 
 it.instance("refreshes session permissions at the start of each step", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const registry = yield* ToolRegistry.Service
   const { directory } = yield* TestInstance
   const chat = yield* sessions.create({
@@ -5434,9 +5389,7 @@ it.instance("tool switches can narrow an inherited allow without becoming a one-
 })
 
 it.instance("loop continues when finish is tool-calls", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const session = yield* sessions.create({
     title: "Pinned",
     permission: [{ permission: "*", pattern: "*", action: "allow" }],
@@ -5456,8 +5409,7 @@ it.instance("loop continues when finish is tool-calls", function* () {
 
 it.instance("glob tool keeps instance context during prompt runs", function* () {
   const { dir, llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const session = yield* sessions.create({
     title: "Glob context",
     permission: [{ permission: "*", pattern: "*", action: "allow" }],
@@ -5487,9 +5439,7 @@ it.instance("glob tool keeps instance context during prompt runs", function* () 
 })
 
 it.instance("loop continues when finish is stop but assistant has tool parts", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const session = yield* sessions.create({
     title: "Pinned",
     permission: [{ permission: "*", pattern: "*", action: "allow" }],
@@ -5580,8 +5530,7 @@ for (const childFails of [false, true]) {
           ...providerCfg(url),
           agent: { explore: { model: `${ref.providerID}/${ref.modelID}` } },
         }))
-        const prompt = yield* SessionPrompt.Service
-        const sessions = yield* Session.Service
+        const { prompt, sessions } = yield* promptServices
         const status = yield* SessionStatus.Service
         const jobs = yield* BackgroundJob.Service
         const chat = yield* sessions.create({ title: "Background result delivery" })
@@ -5650,8 +5599,7 @@ it.instance("background result survives the busy-parent resume deadline and can 
       ...providerCfg(url),
       agent: { explore: { model: `${ref.providerID}/${ref.modelID}` } },
     }))
-    const prompt = yield* SessionPrompt.Service
-    const sessions = yield* Session.Service
+    const { prompt, sessions } = yield* promptServices
     const status = yield* SessionStatus.Service
     const jobs = yield* BackgroundJob.Service
     const bus = yield* Bus.Service
@@ -5729,8 +5677,7 @@ it.instance("Explore child executes scoped Git and returns its result without ac
     ...providerCfg(url),
     agent: { explore: { model: `${ref.providerID}/${ref.modelID}` } },
   }))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({
     title: "Explore Git smoke",
     permission: [{ permission: "task", pattern: "explore", action: "allow" }],
@@ -5777,9 +5724,7 @@ it.instance("Explore child executes scoped Git and returns its result without ac
 
 if (Shell.posix(Shell.acceptable()) || Shell.ps(Shell.acceptable())) {
   it.instance("returns the foreground sleep error to the model", function* () {
-    const { llm } = yield* useServerConfig(providerCfg)
-    const prompt = yield* SessionPrompt.Service
-    const sessions = yield* Session.Service
+    const { llm, prompt, sessions } = yield* promptServer
     const chat = yield* sessions.create({
       permission: [{ permission: "bash", pattern: "*", action: "allow" }],
     })
@@ -5801,9 +5746,7 @@ if (Shell.posix(Shell.acceptable()) || Shell.ps(Shell.acceptable())) {
 }
 
 it.instance("returns a non-zero shell exit code to the model as a completed tool result", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({
     permission: [{ permission: "bash", pattern: "*", action: "allow" }],
   })
@@ -5937,8 +5880,7 @@ for (const stop of [false, true]) it.instance(
 
 it.instance("returns field-level validation errors and accepts corrected Read ranges", function* () {
   const { dir, llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({
     permission: [{ permission: "read", pattern: "*", action: "allow" }],
   })
@@ -5971,8 +5913,7 @@ it.instance("failed subtask preserves metadata on error tool state", function* (
       },
     },
   }))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({ title: "Pinned" })
   yield* llm.tool("task", {
     description: "inspect bug",
@@ -6010,8 +5951,7 @@ for (const [source, agent, requests] of [
 ] as const) {
   it.instance(`running ${source} preserves metadata after tool-call transition`, function* () {
     const { llm } = yield* useServerConfig(subtaskCfg)
-    const prompt = yield* SessionPrompt.Service
-    const sessions = yield* Session.Service
+    const { prompt, sessions } = yield* promptServices
     const chat = yield* sessions.create({
       title: "Pinned",
       ...(source === "task tool" && { permission: [{ permission: "*", pattern: "*", action: "allow" as const }] }),
@@ -6046,9 +5986,7 @@ for (const [source, agent, requests] of [
 }
 
 it.instance("loop sets status to busy then idle", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const status = yield* SessionStatus.Service
 
   yield* llm.hang
@@ -6067,9 +6005,7 @@ it.instance("loop sets status to busy then idle", function* () {
 // Cancel semantics
 
 it.instance("cancel interrupts loop and resolves with an assistant message", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({ title: "Pinned" })
   yield* seed(chat.id)
 
@@ -6088,9 +6024,7 @@ it.instance("cancel interrupts loop and resolves with an assistant message", fun
 }, 3_000)
 
 it.instance("cancel records MessageAbortedError on interrupted process", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({ title: "Pinned" })
   yield* llm.hang
   yield* user(chat.id, "hello")
@@ -6116,8 +6050,7 @@ raceNoLLMServer.instance("finalizes assistant when cancelled before processor cr
     }),
   )
 
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({ title: "Processor creation race" })
 
   yield* prompt.prompt(buildPrompt(chat.id, "first", { noReply: true }))
@@ -6224,8 +6157,7 @@ noLLMServer.instance("cancel finalizes subtask tool state", function* () {
 
 it.instance("cancel propagates from slash command subtask to child session", function* () {
   const { llm } = yield* useServerConfig(subtaskCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const status = yield* SessionStatus.Service
   const chat = yield* sessions.create({ title: "Pinned" })
   yield* llm.hang
@@ -6253,9 +6185,7 @@ it.instance("cancel propagates from slash command subtask to child session", fun
 }, 10_000)
 
 it.instance("cancel with queued callers resolves all cleanly", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({ title: "Pinned" })
   yield* llm.hang
   yield* user(chat.id, "hello")
@@ -6290,9 +6220,7 @@ noLLMServer.instance("concurrent loop callers get same result", function* () {
 })
 
 it.instance("concurrent loop callers all receive same error result", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({ title: "Pinned" })
 
   yield* llm.error(400, { error: { message: "Non-retryable fixture failure", type: "invalid_request_error" } })
@@ -6309,8 +6237,7 @@ it.instance("concurrent loop callers all receive same error result", function* (
 it.instance("prompt submitted during an active run is included in the next LLM input", function* () {
   const { llm } = yield* useServerConfig(providerCfg)
   const gate = yield* Deferred.make<void>()
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({ title: "Pinned" })
 
   yield* llm.hold("first", deferredAsPromise(gate))
@@ -6394,9 +6321,7 @@ noLLMServer.instance("assertNotBusy succeeds when idle", function* () {
 // Shell semantics
 
 it.instance("shell rejects with BusyError when loop running", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({ title: "Pinned" })
   yield* llm.hang
   yield* user(chat.id, "hi")
@@ -6619,9 +6544,7 @@ unixNoLLMServer(
 )
 
 it.instance("loop waits while shell runs and starts after shell exits", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({
     title: "Pinned",
     permission: [{ permission: "*", pattern: "*", action: "allow" }],
@@ -6650,9 +6573,7 @@ it.instance("loop waits while shell runs and starts after shell exits", function
 }, { git: true }, 30_000)
 
 it.instance("shell completion resumes queued loop callers", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const chat = yield* sessions.create({
     title: "Pinned",
     permission: [{ permission: "*", pattern: "*", action: "allow" }],
@@ -6842,8 +6763,7 @@ unixNoLLMServer(
 
 unix("cancel finalizes interrupted bash tool output through normal truncation", function* () {
   const { dir, llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({
     title: "Interrupted bash truncation",
     permission: [{ permission: "*", pattern: "*", action: "allow" }],
@@ -6956,8 +6876,7 @@ noLLMServer.instance("interrupt propagates abort signal to read tool via file pa
   const { ready, restore } = yield* hangUntilAborted(read)
   yield* restore
 
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({ title: "Abort Test" })
 
   const testFile = path.join(dir, "test.txt")
@@ -6988,8 +6907,7 @@ noLLMServer.instance("interrupt propagates abort signal to read tool via file pa
   const { ready, restore } = yield* hangUntilAborted(read)
   yield* restore
 
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({ title: "Abort Test" })
 
   const fiber = yield* prompt
@@ -7014,9 +6932,7 @@ noLLMServer.instance("interrupt propagates abort signal to read tool via file pa
 
 noLLMServer.instance("does not fail the prompt when a file part is missing", function* () {
   const { directory: dir } = yield* TestInstance
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
-  const session = yield* sessions.create({})
+  const { prompt, sessions, session } = yield* newSession
 
   const missing = path.join(dir, "does-not-exist.ts")
   const msg = yield* prompt.prompt({
@@ -7048,9 +6964,7 @@ noLLMServer.instance("rejects an oversized binary attachment before reading its 
   const binaryPath = path.join(dir, "large.bin")
   const bytes = Buffer.alloc(4 * 1024 * 1024)
   yield* Effect.promise(() => Bun.write(binaryPath, bytes))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
-  const session = yield* sessions.create({})
+  const { prompt, sessions, session } = yield* newSession
   const msg = yield* prompt.prompt({
     sessionID: session.id,
     agent: "build",
@@ -7082,9 +6996,7 @@ boundedImageServer.instance("fails closed when the initial image preflight stat 
     readRequests: [],
     normalized: [],
   })
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
-  const session = yield* sessions.create({})
+  const { prompt, sessions, session } = yield* newSession
   const msg = yield* prompt.prompt({
     sessionID: session.id,
     agent: "build",
@@ -7115,9 +7027,7 @@ boundedImageServer.instance("bounds image reads to preflight size plus one when 
     readRequests: [],
     normalized: [],
   })
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
-  const session = yield* sessions.create({})
+  const { prompt, sessions, session } = yield* newSession
   const msg = yield* prompt.prompt({
     sessionID: session.id,
     agent: "build",
@@ -7144,9 +7054,7 @@ noLLMServer.instance("keeps an archive attachment on disk without reading or inl
   const archivePath = path.join(dir, "debug.zip")
   const bytes = Buffer.alloc(4 * 1024 * 1024)
   yield* Effect.promise(() => Bun.write(archivePath, bytes))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
-  const session = yield* sessions.create({})
+  const { prompt, sessions, session } = yield* newSession
   const msg = yield* prompt.prompt({
     sessionID: session.id,
     agent: "build",
@@ -7273,9 +7181,7 @@ noLLMServer.instance("normalizes a bounded oversized image attachment before per
   expect(bytes.byteLength).toBeGreaterThan(3.75 * 1024 * 1024)
   expect(bytes.byteLength).toBeLessThanOrEqual(10 * 1024 * 1024)
 
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
-  const session = yield* sessions.create({})
+  const { prompt, sessions, session } = yield* newSession
   const msg = yield* prompt.prompt({
     sessionID: session.id,
     agent: "build",
@@ -7303,9 +7209,7 @@ noLLMServer.instance("rejects an image over the source limit without persisting 
   const imagePath = path.join(dir, "over-limit.png")
   const bytes = Buffer.alloc(10 * 1024 * 1024 + 1)
   yield* Effect.promise(() => Bun.write(imagePath, bytes))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
-  const session = yield* sessions.create({})
+  const { prompt, sessions, session } = yield* newSession
   const msg = yield* prompt.prompt({
     sessionID: session.id,
     agent: "build",
@@ -7329,9 +7233,7 @@ noResizerServer.instance("keeps a small image on the original path when normaliz
   source.free()
   const imagePath = path.join(dir, "small.png")
   yield* Effect.promise(() => Bun.write(imagePath, bytes))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
-  const session = yield* sessions.create({})
+  const { prompt, sessions, session } = yield* newSession
   const msg = yield* prompt.prompt({
     sessionID: session.id,
     agent: "build",
@@ -7348,9 +7250,7 @@ noResizerServer.instance("keeps a small image on the original path when normaliz
 }, { config: cfg })
 
 noResizerServer.instance("does not fall back to the over-budget original when image normalization is unavailable", function* () {
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
-  const session = yield* sessions.create({})
+  const { prompt, sessions, session } = yield* newSession
   const source = Buffer.alloc(4 * 1024 * 1024).toString("base64")
   const msg = yield* prompt.prompt({
     sessionID: session.id,
@@ -7377,9 +7277,7 @@ noResizerServer.instance("does not fall back to the over-budget original when im
 }, { config: cfg })
 
 overBudgetNormalizerServer.instance("rejects normalized image output above the fixed attachment budget", function* () {
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
-  const session = yield* sessions.create({})
+  const { prompt, sessions, session } = yield* newSession
   const msg = yield* prompt.prompt({
     sessionID: session.id,
     agent: "build",
@@ -7399,9 +7297,7 @@ overBudgetNormalizerServer.instance("rejects normalized image output above the f
 
 noLLMServer.instance("keeps stored part order stable when file resolution is async", function* () {
   const { directory: dir } = yield* TestInstance
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
-  const session = yield* sessions.create({})
+  const { prompt, sessions, session } = yield* newSession
 
   const missing = path.join(dir, "still-missing.ts")
   const msg = yield* prompt.prompt({
@@ -7501,9 +7397,7 @@ noLLMServer.instance("injects metadata for bare configured reference mentions", 
   const docs = path.join(dir, "external-docs")
   yield* ensureDir(docs)
 
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
-  const session = yield* sessions.create({})
+  const { prompt, sessions, session } = yield* newSession
   const message = yield* prompt.prompt({
     sessionID: session.id,
     noReply: true,
@@ -7537,9 +7431,7 @@ noLLMServer.instance("injects metadata for configured reference file attachments
   yield* ensureDir(docs)
   yield* writeText(readme, "reference readme")
 
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
-  const session = yield* sessions.create({})
+  const { prompt, sessions, session } = yield* newSession
   const message = yield* prompt.prompt({
     sessionID: session.id,
     agent: "build",
@@ -7596,9 +7488,7 @@ noLLMServer.instance("handles filenames with # character", function* () {
   const { directory: dir } = yield* TestInstance
   yield* writeText(path.join(dir, "file#name.txt"), "special content\n")
 
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
-  const session = yield* sessions.create({})
+  const { prompt, sessions, session } = yield* newSession
   const parts = yield* prompt.resolvePromptParts("Read @file#name.txt")
   const fileParts = parts.filter((part) => part.type === "file")
 
@@ -7706,9 +7596,7 @@ it.instance("an empty stop can resume from the stored turn without replenishing 
 })
 
 it.instance("does not loop empty assistant turns for a simple reply", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const session = yield* sessions.create({ title: "Prompt regression" })
 
   yield* llm.text("packages/redcode/src/session/processor.ts")
@@ -7724,9 +7612,7 @@ it.instance("does not loop empty assistant turns for a simple reply", function* 
 })
 
 it.instance("records aborted errors when prompt is cancelled mid-stream", function* () {
-  const { llm } = yield* useServerConfig(providerCfg)
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { llm, prompt, sessions } = yield* promptServer
   const session = yield* sessions.create({ title: "Prompt cancel regression" })
 
   yield* llm.hang
@@ -7758,9 +7644,7 @@ it.instance("records aborted errors when prompt is cancelled mid-stream", functi
 // Agent variant
 
 noLLMServer.instance("applies agent variant only when using agent model", function* () {
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
-  const session = yield* sessions.create({})
+  const { prompt, sessions, session } = yield* newSession
 
   const other = yield* prompt.prompt({
     sessionID: session.id,
@@ -7815,9 +7699,7 @@ noLLMServer.instance("applies agent variant only when using agent model", functi
 // 261108 Red RC 审计合并：两个用例跑的是同一次 prompt 请求，断言收进一处——
 // 类型化错误（非 TypeError）+ 报错含原始 agent 名 + 含可用 agent 清单。
 noLLMServer.instance("unknown agent throws typed error with available agent names", function* () {
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
-  const session = yield* sessions.create({})
+  const { prompt, sessions, session } = yield* newSession
   const exit = yield* prompt
     .prompt({
       sessionID: session.id,
@@ -7840,9 +7722,7 @@ noLLMServer.instance("unknown agent throws typed error with available agent name
 }, 30_000)
 
 noLLMServer.instance("unknown command throws typed error with available names", function* () {
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
-  const session = yield* sessions.create({})
+  const { prompt, sessions, session } = yield* newSession
   const exit = yield* prompt
     .command({
       sessionID: session.id,
@@ -8032,8 +7912,7 @@ it.instance("projects one permission-scoped skill catalog into the system and th
   }
   const file = path.join(dir, "maps/first.ts")
   yield* writeText(file, "export {}")
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({
     permission: [{ permission: "skill", pattern: "private-map", action: "deny" }],
   })
@@ -8256,8 +8135,7 @@ it.instance("verifies edits once even when the final queued reply is read-only",
     snapshot: false,
     verification: { notice: "always", commands: [{ name: "check", command: "bun check.js" }] },
   }))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({
     permission: ["edit", "bash"].map((permission) => ({ permission, pattern: "*", action: "allow" as const })),
   })
@@ -8289,8 +8167,7 @@ it.instance("a queued follow-up cannot lift the editing turn's shell restriction
     snapshot: false,
     verification: { notice: "always", commands: [{ name: "check", command: "bun check.js" }] },
   }))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({
     permission: ["edit", "bash"].map((permission) => ({ permission, pattern: "*", action: "allow" as const })),
   })
@@ -8318,8 +8195,7 @@ it.instance("appends a verification report after a turn that changed files", fun
       commands: [{ name: "typecheck", command: "bun pass.js" }],
     },
   }))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({
     title: "Verification report",
     permission: [
@@ -8367,8 +8243,7 @@ it.instance("verifies apply_patch without snapshots, including both packages of 
       commands: [{ name: "check", command: "bun check.js" }],
     },
   }))
-  const prompt = yield* SessionPrompt.Service
-  const sessions = yield* Session.Service
+  const { prompt, sessions } = yield* promptServices
   const chat = yield* sessions.create({
     permission: ["edit", "delete", "bash"].map((permission) => ({
       permission,
@@ -8433,8 +8308,7 @@ for (const git of [true, false]) {
       provider: patchProvider(url),
       verification: { notice: "always", commands: [{ name: "check", command: "bun check.js" }] },
     }))
-    const prompt = yield* SessionPrompt.Service
-    const sessions = yield* Session.Service
+    const { prompt, sessions } = yield* promptServices
     const chat = yield* sessions.create({
       permission: [
         { permission: "external_directory", pattern: "*", action: "allow" },
