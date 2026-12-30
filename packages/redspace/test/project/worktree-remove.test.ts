@@ -132,8 +132,7 @@ describe("Worktree.remove", () => {
 
     expect(Exit.isFailure(exit)).toBe(true)
     if (Exit.isFailure(exit)) {
-      const error = Cause.squash(exit.cause)
-      expect(error).toBeInstanceOf(Worktree.RemoveFailedError)
+      expect(Cause.squash(exit.cause)).toBeInstanceOf(Worktree.RemoveFailedError)
     }
     expect(yield* Effect.promise(() => fs.readFile(marker, "utf8"))).toBe("keep\n")
   }, { git: true }))

@@ -42,8 +42,7 @@ describe("auto scroll machine", () => {
   })
 
   test("scroll back to the bottom resumes", () => {
-    const resumed = transitionAutoScroll(PAUSED_WORKING, scroll(995, 1000))
-    expect(resumed.state).toEqual(FOLLOWING)
+    expect(transitionAutoScroll(PAUSED_WORKING, scroll(995, 1000)).state).toEqual(FOLLOWING)
   })
 
   test("a scroll event at our own flight position catches up instead of pausing", () => {
@@ -92,8 +91,7 @@ describe("auto scroll machine", () => {
   })
 
   test("wheel pause is ignored when the viewport cannot scroll", () => {
-    const result = transitionAutoScroll(FOLLOWING, { type: "pause", overflow: false })
-    expect(result.state).toEqual(FOLLOWING)
+    expect(transitionAutoScroll(FOLLOWING, { type: "pause", overflow: false }).state).toEqual(FOLLOWING)
   })
 
   test("selectors describe the state for consumers", () => {

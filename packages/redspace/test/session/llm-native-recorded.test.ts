@@ -255,8 +255,7 @@ function authLayer(scenario: RecordedScenario) {
 }
 
 async function loadFixture(providerID: string, modelID: string) {
-  const data = await modelsFixture
-  const provider = data[providerID]
+  const provider = (await modelsFixture)[providerID]
   if (!provider) throw new Error(`Missing provider in fixture: ${providerID}`)
   const model = provider.models[modelID]
   if (!model) throw new Error(`Missing model in fixture: ${modelID}`)
@@ -387,8 +386,7 @@ const driveToolLoop = (scenario: RecordedScenario) =>
       permission: [{ permission: "*", pattern: "*", action: "allow" }],
       temperature: 0,
     } satisfies Agent.Info
-    const provider = yield* Provider.Service
-    const resolved = yield* provider.getModel(scenario.providerID, modelID)
+    const resolved = yield* (yield* Provider.Service).getModel(scenario.providerID, modelID)
 
     const userMessage = { role: "user", content: WEATHER_USER } satisfies ModelMessage
     const base = {

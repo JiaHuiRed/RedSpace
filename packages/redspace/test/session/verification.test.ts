@@ -275,8 +275,7 @@ describe("SessionVerification", () => {
   })
 
   it.live("works when the project path contains spaces", function* () {
-    const parent = yield* tmpdirScoped()
-    const dir = path.join(parent, "my project")
+    const dir = path.join(yield* tmpdirScoped(), "my project")
     yield* writePassingProject(dir)
 
     const result = yield* report({ worktree: dir, changed: ["src/a.ts"] })
@@ -377,8 +376,7 @@ describe("SessionVerification", () => {
   // 靠列举截断是挡不住的。
   it.live("caps the rendered report at a fixed byte budget", () =>
     Effect.gen(function* () {
-      const svc = yield* SessionVerification.Service
-      const text = svc.render({
+      const text = (yield* SessionVerification.Service).render({
         status: "failed",
         changed_files: Array.from({ length: 10 }, () => "🌏".repeat(2000)),
         packages: [],

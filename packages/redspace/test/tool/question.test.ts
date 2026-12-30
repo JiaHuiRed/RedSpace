@@ -33,8 +33,7 @@ const pending = Effect.fn("QuestionToolTest.pending")(function* (question: Quest
   yield* Effect.addFinalizer(() => Effect.sync(off))
 
   for (;;) {
-    const items = yield* question.list()
-    const item = items[0]
+    const item = (yield* question.list())[0]
     if (item) return item
     yield* Queue.take(asked).pipe(Effect.timeout("2 seconds"))
   }

@@ -228,8 +228,7 @@ describe("session.list", () => {
     const root = yield* withSession({ title: "root-session" })
     const child = yield* withSession({ title: "child-session", parentID: root.id })
 
-    const sessions = yield* SessionNs.use.list({ roots: true })
-    const ids = sessions.map((session) => session.id)
+    const ids = (yield* SessionNs.use.list({ roots: true })).map((session) => session.id)
 
     expect(ids).toContain(root.id)
     expect(ids).not.toContain(child.id)
@@ -245,8 +244,7 @@ describe("session.list", () => {
     yield* withSession({ title: "unique-search-term-abc" })
     yield* withSession({ title: "other-session-xyz" })
 
-    const sessions = yield* SessionNs.use.list({ search: "unique-search" })
-    const titles = sessions.map((session) => session.title)
+    const titles = (yield* SessionNs.use.list({ search: "unique-search" })).map((session) => session.title)
 
     expect(titles).toContain("unique-search-term-abc")
     expect(titles).not.toContain("other-session-xyz")
@@ -334,7 +332,6 @@ describe("session.list", () => {
     yield* withSession({ title: "session-2" })
     yield* withSession({ title: "session-3" })
 
-    const sessions = yield* SessionNs.use.list({ limit: 2 })
-    expect(sessions.length).toBe(2)
+    expect((yield* SessionNs.use.list({ limit: 2 })).length).toBe(2)
   }, { git: true })
 })

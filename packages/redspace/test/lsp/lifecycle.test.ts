@@ -175,8 +175,7 @@ describe("LSP service lifecycle", () => {
       (dir) =>
         LSP.Service.use((lsp) =>
           Effect.gen(function* () {
-            const result = yield* lsp.hasClients(path.join(dir, "test.ts"))
-            expect(result).toBe(true)
+            expect(yield* lsp.hasClients(path.join(dir, "test.ts"))).toBe(true)
           }),
         ),
       {

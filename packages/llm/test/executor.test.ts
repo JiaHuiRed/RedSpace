@@ -342,8 +342,7 @@ describe("RequestExecutor", () => {
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.UTC(2026, 11, 17, 8))
       const executor = yield* RequestExecutor.Service
-      const error = yield* executor.execute(request).pipe(Effect.flip)
-      expect(error.retryAfterMs).toBe(0)
+      expect((yield* executor.execute(request).pipe(Effect.flip)).retryAfterMs).toBe(0)
     }).pipe(
       Effect.provide(responsesLayer([
         new Response("busy", { status: 429, headers: { "retry-after": "Thu, 17 Dec 2026 07:00:00 GMT" } }),

@@ -40,8 +40,7 @@ const run = Effect.fn("EnvToolTest.run")(function* (
   args: Tool.InferParameters<typeof EnvTool>,
   next: Tool.Context = ctx,
 ) {
-  const info = yield* EnvTool
-  const tool = yield* info.init()
+  const tool = yield* (yield* EnvTool).init()
   return yield* tool.execute(args, next)
 })
 
@@ -70,7 +69,6 @@ describe("tool.env", () => {
       ...ctx,
       ask: () => Effect.die(new Error("denied by test")),
     } satisfies Tool.Context
-    const exit = yield* run({ vars: ["PATH"] }, denied).pipe(Effect.exit)
-    expect(exit._tag).toBe("Failure")
+    expect((yield* run({ vars: ["PATH"] }, denied).pipe(Effect.exit))._tag).toBe("Failure")
   })
 })

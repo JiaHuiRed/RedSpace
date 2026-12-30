@@ -231,8 +231,7 @@ describe("session.llm.estimatedFinishEvents", () => {
   })
 
   test("emits nothing for a header-time failure", () => {
-    const state = LLMAISDK.adapterState()
-    expect(LLM.estimatedFinishEvents(state)).toHaveLength(0)
+    expect(LLM.estimatedFinishEvents(LLMAISDK.adapterState())).toHaveLength(0)
   })
 
   // 261113 Red 估算口径只有一处实现（4 字节/token）：llm 的流断估算与 processor 的自动中止
@@ -2206,8 +2205,7 @@ describe("session.llm.stream", () => {
     })
 
     const capture = yield* Effect.promise(() => request)
-    const body = capture.body
-    const config = body.generationConfig as
+    const config = capture.body.generationConfig as
       { temperature?: number; topP?: number; maxOutputTokens?: number } | undefined
 
     expect(capture.url.pathname).toBe(pathSuffix)

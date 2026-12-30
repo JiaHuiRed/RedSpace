@@ -162,8 +162,7 @@ describe("/event SSE delivery diagnostics", () => {
     yield* publishPartUpdated(partID)
 
     const collected = yield* collectUntilEvent(reader, isPartUpdated)
-    const updated = collected.find(isPartUpdated)
-    expect(updated?.properties.part.id).toBe(partID)
+    expect(collected.find(isPartUpdated)?.properties.part.id).toBe(partID)
   }, { git: true, config: { formatter: false, lsp: false } })
 
   // If D3 passes but D5 (the SDK E2E in httpapi-sdk.test.ts) fails, then the
@@ -203,8 +202,7 @@ describe("/event SSE delivery diagnostics", () => {
     const reader = yield* openEventStream(directory)
     expect((yield* readNextEvent(reader)).type).toBe("server.connected")
 
-    const partID = PartID.ascending()
-    yield* publishPartUpdated(partID)
+    yield* publishPartUpdated(PartID.ascending())
 
     const sseSaw = yield* collectUntilEvent(reader, isPartUpdated).pipe(
       Effect.map((events) => events.some(isPartUpdated)),
@@ -233,8 +231,7 @@ describe("/event SSE delivery diagnostics", () => {
       if (isPartUpdated(event)) Deferred.doneUnsafe(callbackReceived, Effect.succeed(event))
     })
 
-    const partID = PartID.ascending()
-    yield* publishPartUpdated(partID)
+    yield* publishPartUpdated(PartID.ascending())
 
     const sseSaw = yield* collectUntilEvent(reader, isPartUpdated).pipe(
       Effect.map((events) => events.some(isPartUpdated)),

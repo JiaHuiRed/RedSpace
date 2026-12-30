@@ -243,11 +243,9 @@ describe("Session", () => {
     const dir = yield* tmpdirScoped({ git: true })
     const info = yield* provideInstance(dir)(session.create({ title: "remove-without-instance" }))
 
-    const removeExit = yield* remove(info.id).pipe(Effect.exit)
-    expect(Exit.isSuccess(removeExit)).toBe(true)
+    expect(Exit.isSuccess(yield* remove(info.id).pipe(Effect.exit))).toBe(true)
 
-    const getExit = yield* session.get(info.id).pipe(Effect.exit)
-    expect(Exit.isFailure(getExit)).toBe(true)
+    expect(Exit.isFailure(yield* session.get(info.id).pipe(Effect.exit))).toBe(true)
   })
 
   // 261118 Red 用户主动删会话必须清掉 prompt pin（v3 起含完整私人对话 parts）。

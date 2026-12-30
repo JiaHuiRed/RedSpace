@@ -112,8 +112,7 @@ describe("weixin chat bridge", () => {
       },
     }
     const bridge = createWeixinChat(deps)
-    const started = await bridge.start(expected)
-    expect(started.phase).toBe("starting")
+    expect((await bridge.start(expected)).phase).toBe("starting")
 
     const pin = await waitStatus(bridge, (status) => status.phase === "pin")
     expect(JSON.stringify(pin)).toContain("display")
@@ -241,8 +240,7 @@ describe("weixin chat bridge", () => {
     })
     const first = await bridge.start(target("a"))
     if (!("id" in first)) throw new Error("missing id")
-    const again = await bridge.start(target("a"))
-    expect(again).toMatchObject({ id: first.id, phase: "starting" })
+    expect(await bridge.start(target("a"))).toMatchObject({ id: first.id, phase: "starting" })
     expect(signals.size).toBe(1)
     await expect(bridge.start(target("b"))).rejects.toThrow("Stop the active WeChat binding")
     expect(signals.get("ses_testa")!.aborted).toBe(false)

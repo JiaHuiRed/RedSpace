@@ -347,8 +347,7 @@ test("a new turn cannot bypass the 40-frame authorization ceiling", async () => 
 test("repeated full-window observations stop returning screenshots until an action or a different view", async () => {
   const r = rig()
   await r.start("auto")
-  const first = await r.access().run(signal)
-  expect(first.frame).toBeDefined()
+  expect((await r.access().run(signal)).frame).toBeDefined()
   const second = await r.access().run(signal)
   expect(second.frame).toBeDefined()
   const third = await r.access().run(signal)
@@ -361,18 +360,15 @@ test("repeated full-window observations stop returning screenshots until an acti
   expect(r.events.filter((event) => event === "observe")).toHaveLength(3)
   const crop = await r.access().run(signal, undefined, { x: 0, y: 0, width: 10, height: 10 })
   expect(crop.frame).toBeDefined()
-  const resumed = await r.access().run(signal)
-  expect(resumed.frame).toBeDefined()
-  const next = await r.access("second").run(signal)
-  expect(next.frame).toBeDefined()
+  expect((await r.access().run(signal)).frame).toBeDefined()
+  expect((await r.access("second").run(signal)).frame).toBeDefined()
 })
 
 test("stale observation errors name the latest observation for recovery", async () => {
   const r = rig()
   await r.start()
   const click = await r.request()
-  const result = await r.access().run(signal, click)
-  const latest = result.record!.afterID!
+  const latest = (await r.access().run(signal, click)).record!.afterID!
   await expect(r.access().run(signal, { ...click, observationID: click.observationID })).rejects.toThrow(
     `latest Observation ${latest}`,
   )
@@ -764,8 +760,7 @@ test("a repeated uncertain action is blocked even after observing again or rewor
 test("a different pixel on the same control cannot repeat an unverified click", async () => {
   const r = rig({ inspect: () => control("Preview") })
   await r.start()
-  const first = await r.access().run(signal, await r.request())
-  expect(first.record?.outcome).toBe("unchanged")
+  expect((await r.access().run(signal, await r.request())).record?.outcome).toBe("unchanged")
   const again = await r.access().run(signal, { ...(await r.request()), x: 0 })
   expect(again.record).toMatchObject({ outcome: "blocked", reason: "duplicate" })
   expect(r.events.filter((event) => event.startsWith("click"))).toHaveLength(1)
@@ -1060,8 +1055,7 @@ test("Plan points out a single page match locally without acting and clears it o
   const access = r.access("first", "plan")
   const find = () => access.run(signal, undefined, undefined, { find: "Next page" })
   const preview = async () => (await r.c.command({ type: "preview", sessionID })).preview
-  const view = await find()
-  expect(view.frame).toEqual(sample)
+  expect((await find()).frame).toEqual(sample)
   expect((await preview())?.point).toEqual({ x: 1, y: 0, pending: false, guide: true, sequence: 0 })
   r.tick(10500)
   expect((await preview())?.point).toBeUndefined()

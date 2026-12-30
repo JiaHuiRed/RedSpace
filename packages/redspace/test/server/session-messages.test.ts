@@ -189,8 +189,7 @@ describe("session messages endpoint", () => {
         const session = yield* sessionScoped
         const ids = yield* fill(session.id, 1)
         for (const query of [`limit=2&after=`, `limit=2&before=&after=${ids[0]}`, `limit=0&after=${ids[0]}`]) {
-          const response = yield* request(`/session/${session.id}/message?${query}`)
-          expect(response.status).toBe(400)
+          expect((yield* request(`/session/${session.id}/message?${query}`)).status).toBe(400)
         }
       }),
     ),
@@ -222,8 +221,7 @@ describe("session messages endpoint", () => {
         const bad = yield* request(`/session/${session.id}/message?limit=2&before=bad`)
         expect(bad.status).toBe(400)
 
-        const miss = yield* request(`/session/ses_missing/message?limit=2`)
-        expect(miss.status).toBe(404)
+        expect((yield* request(`/session/ses_missing/message?limit=2`)).status).toBe(404)
       }),
     ),
     { git: true },
@@ -238,8 +236,7 @@ describe("session messages endpoint", () => {
 
         const res = yield* request(`/session/${session.id}/message?limit=510`)
         expect(res.status).toBe(200)
-        const body = yield* json<MessageV2.WithParts[]>(res)
-        expect(body).toHaveLength(510)
+        expect(yield* json<MessageV2.WithParts[]>(res)).toHaveLength(510)
       }),
     ),
     { git: true },

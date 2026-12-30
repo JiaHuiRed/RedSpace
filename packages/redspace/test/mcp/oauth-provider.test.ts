@@ -10,13 +10,11 @@ const makeProvider = (config: ConstructorParameters<typeof McpOAuthProvider>[2])
 
 describe("McpOAuthProvider.redirectUrl", () => {
   test("defaults to 127.0.0.1:19876/mcp/oauth/callback", () => {
-    const provider = makeProvider({})
-    expect(provider.redirectUrl).toBe(`http://127.0.0.1:${OAUTH_CALLBACK_PORT}${OAUTH_CALLBACK_PATH}`)
+    expect(makeProvider({}).redirectUrl).toBe(`http://127.0.0.1:${OAUTH_CALLBACK_PORT}${OAUTH_CALLBACK_PATH}`)
   })
 
   test("uses callbackPort when set", () => {
-    const provider = makeProvider({ callbackPort: 6620 })
-    expect(provider.redirectUrl).toBe(`http://127.0.0.1:6620${OAUTH_CALLBACK_PATH}`)
+    expect(makeProvider({ callbackPort: 6620 }).redirectUrl).toBe(`http://127.0.0.1:6620${OAUTH_CALLBACK_PATH}`)
   })
 
   test("redirectUri takes precedence over callbackPort", () => {
@@ -45,8 +43,7 @@ describe("McpOAuthProvider.clientMetadata", () => {
   })
 
   test("omits scope when not set in config", () => {
-    const provider = makeProvider({})
-    expect(provider.clientMetadata.scope).toBeUndefined()
+    expect(makeProvider({}).clientMetadata.scope).toBeUndefined()
   })
 
   test("sets token_endpoint_auth_method to client_secret_post when clientSecret provided", () => {
@@ -55,7 +52,6 @@ describe("McpOAuthProvider.clientMetadata", () => {
   })
 
   test("sets token_endpoint_auth_method to none when no clientSecret", () => {
-    const provider = makeProvider({})
-    expect(provider.clientMetadata.token_endpoint_auth_method).toBe("none")
+    expect(makeProvider({}).clientMetadata.token_endpoint_auth_method).toBe("none")
   })
 })

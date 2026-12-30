@@ -145,8 +145,7 @@ describe("background.job", () => {
     const job = yield* jobs.start({ type: "test", title: "persisted", run: Effect.succeed("done") })
     yield* jobs.wait({ id: job.id })
 
-    const snapshot = yield* BackgroundStore.read(store, test.directory)
-    const record = snapshot?.records.find((item) => item.id === job.id)
+    const record = (yield* BackgroundStore.read(store, test.directory))?.records.find((item) => item.id === job.id)
 
     expect(record?.status).toBe("completed")
     expect(record?.title).toBe("persisted")

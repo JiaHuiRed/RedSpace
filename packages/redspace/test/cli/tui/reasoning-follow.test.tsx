@@ -65,8 +65,7 @@ describe("TUI Think 行跟随", () => {
   })
 
   test("最新行的粗体标记被清理", async () => {
-    const frame = await render("intro\n**bold step** done")
-    expect(frame).toContain("思考中: bold step done")
+    expect(await render("intro\n**bold step** done")).toContain("思考中: bold step done")
   })
 
   test("超长最新行截断且保持单行（布局不跳）", async () => {
@@ -77,7 +76,6 @@ describe("TUI Think 行跟随", () => {
   })
 
   test("完成后仍走 已思考 折叠行（回归）", async () => {
-    const frame = await render("**Analyzing the request**\n\nsome body", true)
-    expect(frame).toContain("已思考")
+    expect(await render("**Analyzing the request**\n\nsome body", true)).toContain("已思考")
   })
 })

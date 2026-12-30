@@ -59,8 +59,7 @@ describe("Git", () => {
   it.live("branch() returns undefined for non-git directories", function* () {
     const tmp = yield* scopedTmpdir()
     const git = yield* Git.Service
-    const branch = yield* git.branch(tmp.path)
-    expect(branch).toBeUndefined()
+    expect(yield* git.branch(tmp.path)).toBeUndefined()
   })
 
   it.live("branch() returns undefined for detached HEAD", function* () {
@@ -68,8 +67,7 @@ describe("Git", () => {
     const hash = (yield* Effect.promise(() => $`git rev-parse HEAD`.cwd(tmp.path).quiet().text())).trim()
     yield* Effect.promise(() => $`git checkout --detach ${hash}`.cwd(tmp.path).quiet())
     const git = yield* Git.Service
-    const branch = yield* git.branch(tmp.path)
-    expect(branch).toBeUndefined()
+    expect(yield* git.branch(tmp.path)).toBeUndefined()
   })
 
   it.live("defaultBranch() uses init.defaultBranch when available", function* () {
@@ -208,8 +206,7 @@ describe("Git", () => {
     expect(batch!.text).toContain("a.txt")
     expect(batch!.text).toContain("three")
 
-    const status = yield* git.status(tmp.path)
-    expect(status.every((item) => item.code === "??")).toBe(true)
+    expect((yield* git.status(tmp.path)).every((item) => item.code === "??")).toBe(true)
   })
 
   it.live("patches use literal paths for bracketed filenames", function* () {
@@ -238,7 +235,6 @@ describe("Git", () => {
     yield* Effect.promise(() => $`git commit --no-gpg-sign -m "add binary"`.cwd(tmp.path).quiet())
 
     const git = yield* Git.Service
-    const text = yield* git.show(tmp.path, "HEAD", "bin.dat")
-    expect(text).toBe("")
+    expect(yield* git.show(tmp.path, "HEAD", "bin.dat")).toBe("")
   })
 })

@@ -678,8 +678,7 @@ it.instance("a remote WebQA with the same wire name cannot advertise the desktop
 
 it.instance("a deferred local WebQA can advertise the page without starting the server", function* () {
   seedToolsCache("webqa", yield* InstanceState.directory, "webqa_interact")
-  const tools = yield* (yield* MCP.Service).tools()
-  expect(MCP.isProjectPageTool(tools.webqa_webqa_interact)).toBe(true)
+  expect(MCP.isProjectPageTool((yield* (yield* MCP.Service).tools()).webqa_webqa_interact)).toBe(true)
   expect(clientCreateCount).toBe(0)
 }, { config: { mcp: { webqa: { type: "local", command: ["echo", "test"], startup: "lazy" } } } })
 
@@ -814,13 +813,11 @@ it.instance("startup:lazy with a seeded cache stays deferred and never creates a
 
   // Evicting the disk cache mid-session must not hide the deferred tools.
   fs.unlinkSync(localCatalog("lazy-server", localServer(), directory).file)
-  const tool = (yield* mcp.tools())["lazy-server_test_tool"]
-  expect(tool?.execute).toBeDefined()
+  expect((yield* mcp.tools())["lazy-server_test_tool"]?.execute).toBeDefined()
 
   // 没有 spawn：mock client 一个都没创建
   expect(clientCreateCount).toBe(0)
-  const clients = yield* mcp.clients()
-  expect(clients["lazy-server"]).toBeUndefined()
+  expect((yield* mcp.clients())["lazy-server"]).toBeUndefined()
 }, {
   config: {
     mcp: {
@@ -954,8 +951,7 @@ it.instance("tool change notifications refresh cached tool definitions", functio
 
   yield* mcp.add("status-server", localServer())
 
-  const before = yield* mcp.tools()
-  expect(Object.keys(before).some((key) => key.includes("test_tool"))).toBe(true)
+  expect(Object.keys(yield* mcp.tools()).some((key) => key.includes("test_tool"))).toBe(true)
   expect(serverState.listToolsCalls).toBe(1)
 
   serverState.tools = [
@@ -983,16 +979,13 @@ it.instance("disconnect sets status to disabled and removes client", function* (
 
   yield* mcp.add("disc-server", localServer())
 
-  const statusBefore = yield* mcp.status()
-  expect(statusBefore["disc-server"]?.status).toBe("connected")
+  expect((yield* mcp.status())["disc-server"]?.status).toBe("connected")
 
   yield* mcp.disconnect("disc-server")
 
-  const statusAfter = yield* mcp.status()
-  expect(statusAfter["disc-server"]?.status).toBe("disabled")
+  expect((yield* mcp.status())["disc-server"]?.status).toBe("disabled")
 
-  const tools = yield* mcp.tools()
-  const serverTools = Object.keys(tools).filter((k) => k.startsWith("disc-server"))
+  const serverTools = Object.keys(yield* mcp.tools()).filter((k) => k.startsWith("disc-server"))
   expect(serverTools.length).toBe(0)
 }, {
   config: {
@@ -1018,8 +1011,7 @@ it.instance("connect() after disconnect() re-establishes the server", function* 
   yield* mcp.connect("reconn-server")
   expect((yield* mcp.status())["reconn-server"]?.status).toBe("connected")
 
-  const tools = yield* mcp.tools()
-  expect(Object.keys(tools).some((k) => k.includes("my_tool"))).toBe(true)
+  expect(Object.keys(yield* mcp.tools()).some((k) => k.includes("my_tool"))).toBe(true)
 }, {
   config: {
     mcp: {
@@ -1129,8 +1121,7 @@ it.instance("falls back when MCP output schema refs fail SDK tool discovery", fu
 
   expect(statusName(addResult.status, "stitch-like-server")).toBe("connected")
 
-  const tools = yield* mcp.tools()
-  expect(Object.keys(tools).some((key) => key.includes("render_screen"))).toBe(true)
+  expect(Object.keys(yield* mcp.tools()).some((key) => key.includes("render_screen"))).toBe(true)
   expect(serverState.listToolsCalls).toBe(1)
   expect(serverState.requestCalls).toBe(1)
 }, { config: { mcp: {} } })
@@ -1228,8 +1219,7 @@ it.instance("prompts() skips disconnected servers", function* () {
 
   yield* mcp.disconnect("prompt-disc-server")
 
-  const prompts = yield* mcp.prompts()
-  expect(Object.keys(prompts).length).toBe(0)
+  expect(Object.keys(yield* mcp.prompts()).length).toBe(0)
 }, {
   config: {
     mcp: {
@@ -1246,8 +1236,7 @@ it.instance("connect() on nonexistent server does not throw", function* () {
   const mcp = yield* MCP.Service
   // Should not throw
   yield* mcp.connect("nonexistent")
-  const status = yield* mcp.status()
-  expect(status["nonexistent"]).toBeUndefined()
+  expect((yield* mcp.status())["nonexistent"]).toBeUndefined()
 }, { config: { mcp: {} } })
 
 // ========================================================================
@@ -1255,8 +1244,7 @@ it.instance("connect() on nonexistent server does not throw", function* () {
 // ========================================================================
 
 it.instance("disconnect() on nonexistent server does not throw", function* () {
-  const mcp = yield* MCP.Service
-  yield* mcp.disconnect("nonexistent")
+  yield* (yield* MCP.Service).disconnect("nonexistent")
   // Should complete without error
 }, { config: { mcp: {} } })
 
@@ -1265,8 +1253,7 @@ it.instance("disconnect() on nonexistent server does not throw", function* () {
 // ========================================================================
 
 it.instance("tools() returns empty when no MCP servers are configured", function* () {
-  const mcp = yield* MCP.Service
-  const tools = yield* mcp.tools()
+  const tools = yield* (yield* MCP.Service).tools()
   expect(Object.keys(tools).length).toBe(0)
 }, { config: { mcp: {} } })
 
@@ -1343,8 +1330,7 @@ it.instance("tools() prefixes tool names with sanitized server name", function* 
 
   yield* mcp.add("my.special-server", localServer())
 
-  const tools = yield* mcp.tools()
-  const keys = Object.keys(tools)
+  const keys = Object.keys(yield* mcp.tools())
 
   // Server name dots should be replaced with underscores
   expect(keys.some((k) => k.startsWith("my_special-server_"))).toBe(true)

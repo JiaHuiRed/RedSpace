@@ -29,8 +29,7 @@ function setup(body: (value: Fixture) => Effect.Effect<void, unknown, Companion.
 // Dream timestamps must not depend on the host timezone, so pin the profile to UTC.
 function createCompanion(root: string) {
   return Effect.gen(function* () {
-    const service = yield* Companion.Service
-    const created = yield* service.create()
+    const created = yield* (yield* Companion.Service).create()
     const file = path.join(root, created.profile.id, "profile.json")
     const stored = yield* Effect.promise(async () => JSON.parse(await fs.readFile(file, "utf8")))
     stored.profile.timezone = "UTC"
@@ -46,8 +45,7 @@ describe("companion dream profile", () => {
       Effect.gen(function* () {
         const service = yield* Companion.Service
         const id = yield* createCompanion(value.root)
-        const details = yield* service.details(id)
-        expect(details.dream).toEqual({ phase: "off", onlineMs: 0, idleMs: 0 })
+        expect((yield* service.details(id)).dream).toEqual({ phase: "off", onlineMs: 0, idleMs: 0 })
         expect(yield* service.dreamDiary(id)).toEqual({ content: "" })
       }),
     ),

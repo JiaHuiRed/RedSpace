@@ -140,8 +140,7 @@ test("assistant text renders sanitized markdown, fenced code and its copy contro
     expect(link!.getAttribute("href")).toContain("example.com")
     expect(link!.getAttribute("target")).toBe("_blank")
     expect(link!.getAttribute("rel")).toContain("noopener")
-    const code = view.root.querySelector('[data-component="markdown-code"] code')
-    expect(code?.textContent).toContain("const a = 1")
+    expect(view.root.querySelector('[data-component="markdown-code"] code')?.textContent).toContain("const a = 1")
     expect(view.root.querySelector('[data-slot="markdown-copy-button"]')).not.toBeNull()
     expect(view.root.querySelectorAll("img").length).toBe(0)
     // 旧阅读器测试的契约：正文 class 仍然是 .session-reader-text。
@@ -1013,8 +1012,7 @@ test("the live assistant row streams text updates and an error-only row keeps th
     ),
   )
   try {
-    const error = failed.root.querySelector('[data-slot="message-error"]')
-    expect(error?.textContent).toContain("provider exploded")
+    expect(failed.root.querySelector('[data-slot="message-error"]')?.textContent).toContain("provider exploded")
   } finally {
     failed.dispose()
   }
@@ -1224,8 +1222,7 @@ test("desktop replay rejects later, unrelated and cross-session references and n
   expect(computerDetail(step)?.title).toContain("Press key · Enter")
   expect(computerDetail(desktopTool("key", "prt_invalid", { key: "secret" }))?.title).toBe("Press key")
   const live = imageTool("msg_live", "prt_live", "data:image/png;base64,AAAA")
-  const reference = computerFrame(live)
-  expect(reference?.url).toBe("redcode-attachment:0")
+  expect(computerFrame(live)?.url).toBe("redcode-attachment:0")
   if (live.state.status !== "completed") throw new Error("expected screenshot")
   expect(live.state.attachments?.[0]?.url).toBe("data:image/png;base64,AAAA")
 })

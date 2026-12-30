@@ -161,8 +161,7 @@ const addCompactionPart = Effect.fn("Test.addCompactionPart")(function* (
   messageID: MessageID,
   tailStartID?: MessageID,
 ) {
-  const session = yield* SessionNs.Service
-  yield* session.updatePart({
+  yield* (yield* SessionNs.Service).updatePart({
     id: PartID.ascending(),
     sessionID,
     messageID,
@@ -374,8 +373,7 @@ describe("MessageV2.stream", () => {
   })
 
   sessionTest("yields nothing for empty session", function* ({ sessionID }) {
-    const items = Array.from(MessageV2.stream(sessionID))
-    expect(items).toHaveLength(0)
+    expect(Array.from(MessageV2.stream(sessionID))).toHaveLength(0)
   })
 
   sessionTest("yields a single message synchronously and then ends", function* ({ sessionID }) {
@@ -609,8 +607,7 @@ describe("Session.messages", () => {
       mode: "",
       delivery: "queued",
     } as unknown as MessageV2.Info)
-    const claimed = yield* session.claimQueuedMessage(sessionID)
-    expect(claimed?.id).toBe(u2)
+    expect((yield* session.claimQueuedMessage(sessionID))?.id).toBe(u2)
     // acknowledge 之前（模型响应尚未发出）本回合 assistant 追加——u2 必须仍在链上
     const a2 = yield* appendAssistant(sessionID, u2)
     const a1msg = yield* MessageV2.get({ sessionID, messageID: a1 }).pipe(Effect.orDie)
@@ -766,8 +763,7 @@ describe("MessageV2.filterCompacted", () => {
 
     expect(() => Database.transaction((tx) => {
       tx.update(PartTable).set({ data: { type: "text", text: "transaction only" } as never }).where(eq(PartTable.id, partID)).run()
-      const uncommitted = Effect.runSync(read())
-      expect((uncommitted[0].parts[0] as MessageV2.TextPart).text).toBe("transaction only")
+      expect((Effect.runSync(read())[0].parts[0] as MessageV2.TextPart).text).toBe("transaction only")
       throw new Error("rollback")
     })).toThrow("rollback")
     expect(((yield* read())[0].parts[0] as MessageV2.TextPart).text).toBe("after!")
@@ -777,8 +773,7 @@ describe("MessageV2.filterCompacted", () => {
 
   it.live("handles empty iterable", () =>
     Effect.sync(() => {
-      const result = MessageV2.filterCompacted([])
-      expect(result).toEqual([])
+      expect(MessageV2.filterCompacted([])).toEqual([])
     }),
   )
 
@@ -787,8 +782,7 @@ describe("MessageV2.filterCompacted", () => {
     yield* addCompactionPart(sessionID, u1)
     yield* addUser(sessionID, "world")
 
-    const result = MessageV2.filterCompacted(MessageV2.stream(sessionID))
-    expect(result).toHaveLength(2)
+    expect(MessageV2.filterCompacted(MessageV2.stream(sessionID))).toHaveLength(2)
   })
 
   sessionTest("skips assistant with error even if marked as summary", function* ({ sessionID }) {
@@ -815,8 +809,7 @@ describe("MessageV2.filterCompacted", () => {
     yield* addAssistant(sessionID, u1, { summary: true })
     yield* addUser(sessionID, "next")
 
-    const result = MessageV2.filterCompacted(MessageV2.stream(sessionID))
-    expect(result).toHaveLength(3)
+    expect(MessageV2.filterCompacted(MessageV2.stream(sessionID))).toHaveLength(3)
   })
 
   sessionTest("a summary at a page boundary loads only retained parts and a blank summary hides nothing", function* ({ session, sessionID }) {
@@ -1030,13 +1023,11 @@ describe("MessageV2.cursor", () => {
   test("encode/decode with fractional time", () => {
     const input = { id: MessageID.ascending(), time: 1234567890.5 }
     const encoded = MessageV2.cursor.encode(input)
-    const decoded = MessageV2.cursor.decode(encoded)
-    expect(decoded.time).toBe(1234567890.5)
+    expect(MessageV2.cursor.decode(encoded).time).toBe(1234567890.5)
   })
 
   test("encoded cursor is base64url", () => {
-    const encoded = MessageV2.cursor.encode({ id: MessageID.ascending(), time: 0 })
-    expect(encoded).toMatch(/^[A-Za-z0-9_-]+$/)
+    expect(MessageV2.cursor.encode({ id: MessageID.ascending(), time: 0 })).toMatch(/^[A-Za-z0-9_-]+$/)
   })
 })
 
@@ -1092,8 +1083,7 @@ describe("MessageV2 consistency", () => {
           const error = yield* Effect.flip(MessageV2.get({ sessionID: second, messageID }))
           expect(error).toBeInstanceOf(NotFoundError)
           expect(error.message).toBe(`Message not found: ${messageID}`)
-          const result = yield* MessageV2.get({ sessionID: first, messageID })
-          expect(result.info.id).toBe(messageID)
+          expect((yield* MessageV2.get({ sessionID: first, messageID })).info.id).toBe(messageID)
         }),
       ),
     ),

@@ -22,10 +22,8 @@ it.instance("agent color parsed from project config", function* () {
 })
 
 it.instance("Agent.get includes color from config", function* () {
-  const plan = yield* AgentSvc.use.get("plan")
-  expect(plan?.color).toBe("#A855F7")
-  const build = yield* AgentSvc.use.get("build")
-  expect(build?.color).toBe("accent")
+  expect((yield* AgentSvc.use.get("plan"))?.color).toBe("#A855F7")
+  expect((yield* AgentSvc.use.get("build"))?.color).toBe("accent")
 }, {
   git: true,
   config: {

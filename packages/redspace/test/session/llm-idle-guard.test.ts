@@ -248,8 +248,7 @@ describe("LLM 流看门狗", () => {
       // 静默 700ms 远超 idle 阈值（400ms）：纯思考阶段豁免
       Stream.fromEffect(Effect.as(Effect.sleep(Duration.millis(700)), { type: "reasoning-end", id: "r-0" })),
     )
-    const out = await collect(src, ctrl)
-    expect(out._tag).toBe("Success")
+    expect((await collect(src, ctrl))._tag).toBe("Success")
     expect(ctrl.signal.aborted).toBe(false)
   })
 
@@ -377,8 +376,7 @@ describe("LLM 流看门狗", () => {
     const src = Stream.fromIterable([1, 2, 3]).pipe(
       Stream.mapEffect((n) => Effect.as(Effect.sleep(Duration.millis(20)), n)),
     )
-    const out = await collect(src, ctrl)
-    expect(out._tag).toBe("Success")
+    expect((await collect(src, ctrl))._tag).toBe("Success")
     // 等远超 idle 阈值（400ms）：看门狗若还活着，就会在这里 abort
     await new Promise((resolve) => setTimeout(resolve, Duration.toMillis(OPTS.idle) * 2))
     expect(ctrl.signal.aborted).toBe(false)

@@ -96,8 +96,7 @@ const full = (p: string) => (process.platform === "win32" ? Filesystem.normalize
 const glob = (p: string) =>
   process.platform === "win32" ? Filesystem.normalizePathPattern(p) : p.replaceAll("\\", "/")
 const put = Effect.fn("ReadToolTest.put")(function* (p: string, content: string | Buffer | Uint8Array) {
-  const fs = yield* AppFileSystem.Service
-  yield* fs.writeWithDirs(p, content)
+  yield* (yield* AppFileSystem.Service).writeWithDirs(p, content)
 })
 const load = Effect.fn("ReadToolTest.load")(function* (p: string) {
   const fs = yield* AppFileSystem.Service
@@ -120,8 +119,7 @@ const asks = () => {
 describe("tool.read external_directory permission", () => {
   it.live("checks read permissions before invoking a selected cloud video and never falls back on refusal", function* () {
     const dir = yield* tmpdirScoped()
-    const other = yield* tmpdirScoped()
-    const filePath = path.join(other, "test.mp4")
+    const filePath = path.join(yield* tmpdirScoped(), "test.mp4")
     yield* put(filePath, Buffer.alloc(32))
     const model = {
       providerID: "openai",
@@ -147,8 +145,7 @@ describe("tool.read external_directory permission", () => {
     })
     expect(denied.message).toContain("blocked read")
     expect(actions).toEqual([])
-    const refused = yield* fail(dir, args, selected)
-    expect(refused.message).toContain("upload declined")
+    expect((yield* fail(dir, args, selected)).message).toContain("upload declined")
     expect(actions).toEqual(["external_directory", "read", "cloud"])
   })
 
@@ -196,8 +193,7 @@ describe("tool.read external_directory permission", () => {
     const dir = yield* tmpdirScoped()
     yield* put(path.join(dir, "test.txt"), "hello world")
 
-    const result = yield* exec(dir, { filePath: path.join(dir, "test.txt") })
-    expect(result.output).toContain("hello world")
+    expect((yield* exec(dir, { filePath: path.join(dir, "test.txt") })).output).toContain("hello world")
   })
 
   it.live("allows reading file in subdirectory inside project directory", function* () {
@@ -403,8 +399,7 @@ describe("tool.read truncation", () => {
     })
 
   it.instance("stops collecting after the byte cap, hashes in a separate pass", function* () {
-    const test = yield* TestInstance
-    const filepath = path.join(test.directory, "huge.txt")
+    const filepath = path.join((yield* TestInstance).directory, "huge.txt")
     const content = `${"x".repeat(80)}\n`.repeat(4_096)
     yield* put(filepath, content)
     const total = Buffer.byteLength(content, "utf-8")
@@ -422,8 +417,7 @@ describe("tool.read truncation", () => {
   })
 
   it.instance("reads an untruncated file exactly once", function* () {
-    const test = yield* TestInstance
-    const filepath = path.join(test.directory, "small.txt")
+    const filepath = path.join((yield* TestInstance).directory, "small.txt")
     const content = "line one  \nline two\t\nline three\n"
     yield* put(filepath, content)
 
@@ -720,8 +714,7 @@ describe("tool.read binary detection", () => {
     const dir = yield* tmpdirScoped()
     yield* put(path.join(dir, "module.wasm"), "not really wasm")
 
-    const err = yield* fail(dir, { filePath: path.join(dir, "module.wasm") })
-    expect(err.message).toContain("Cannot read binary file")
+    expect((yield* fail(dir, { filePath: path.join(dir, "module.wasm") })).message).toContain("Cannot read binary file")
   })
 })
 
@@ -737,8 +730,7 @@ describe("tool.read 编码检测", () => {
   ])
 
   it.instance("GBK 文本和全文指纹都使用 edit 侧同一解码", function* () {
-    const test = yield* TestInstance
-    const filepath = path.join(test.directory, "gbk.txt")
+    const filepath = path.join((yield* TestInstance).directory, "gbk.txt")
     yield* put(filepath, GBK)
 
     const result = yield* run({ filePath: filepath })
@@ -753,8 +745,7 @@ describe("tool.read 编码检测", () => {
   })
 
   it.instance("UTF-8 文件的 tag 不受检测改动影响", function* () {
-    const test = yield* TestInstance
-    const filepath = path.join(test.directory, "utf8.txt")
+    const filepath = path.join((yield* TestInstance).directory, "utf8.txt")
     const content = "中文测试内容\n第二行：项目报表\n"
     yield* put(filepath, content)
 
@@ -826,8 +817,7 @@ describe("read.折叠重读", () => {
 
   test("文件没变时整份折起来", () => {
     const lines = body([])
-    const folded = collapseUnchanged(lines, lines)!
-    expect(folded).toContain("lines 1-30 unchanged")
+    expect(collapseUnchanged(lines, lines)!).toContain("lines 1-30 unchanged")
   })
 })
 
@@ -966,8 +956,7 @@ editing.instance("a write waits for all visible pages of an oversized directory 
   expect(first.output).toContain("max_resolved_bytes")
   expect(first.output).toContain(JSON.stringify(rules))
   const head = yield* run({ filePath: rules, expand: true })
-  const pending = yield* write.execute(args, after("read", head))
-  expect(pending.output).toContain("offset=3")
+  expect((yield* write.execute(args, after("read", head))).output).toContain("offset=3")
   expect(yield* Effect.promise(() => Bun.file(filePath).exists())).toBe(false)
   const tail = yield* run({ filePath: rules, offset: 3, expand: true })
   const prior = { ...ctx, messages: history(head, tail) }
@@ -998,8 +987,7 @@ it.instance("folds overlapping visible pages by absolute line and still allows a
   const expanded = yield* run({ ...params, expand: true }, next)
   expect(expanded.output).toContain("21: 第 21 行")
   expect(expanded.output).not.toContain("unchanged")
-  const program = yield* run(params, { ...next, extra: { programmaticRead: true } })
-  expect(program.output).toBe(expanded.output)
+  expect((yield* run(params, { ...next, extra: { programmaticRead: true } })).output).toBe(expanded.output)
   expect(Buffer.byteLength(slice.output)).toBeLessThan(Buffer.byteLength(expanded.output) * 0.7)
   const end = yield* run({ filePath, offset: 61 })
   const again = yield* run({ filePath, offset: 61 }, { ...ctx, messages: history(end) })
@@ -1139,8 +1127,7 @@ testEffect(Layer.mergeAll(readLayer(), Ripgrep.defaultLayer)).instance(
       yield* put(filePath, raw)
       const symbol = yield* (yield* CodeSymbolTool).init()
       const args = { file: "visible.ts", name: "work" }
-      const full = yield* symbol.execute(args, ctx)
-      const messages = history(full)
+      const messages = history(yield* symbol.execute(args, ctx))
       const part = messages[0].parts[0]
       if (part.type !== "tool" || part.state.status !== "completed") throw new Error("Expected source")
       part.tool = "code_symbol"

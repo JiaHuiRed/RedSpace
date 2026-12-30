@@ -86,8 +86,7 @@ describe("shell output", () => {
   })
 
   suite.live("a failed append drains the pipe without labeling the preview as a full file", function* () {
-    const dir = yield* tmpdirScoped()
-    const file = path.join(dir, "partial")
+    const file = path.join(yield* tmpdirScoped(), "partial")
     const trunc = yield* Truncate.Service
     const capture = ShellOutput.capture(
       limits,

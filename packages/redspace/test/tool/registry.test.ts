@@ -243,8 +243,7 @@ describe("tool.registry", () => {
 
   native.instance("native compaction keeps history tools but retires compress from model schemas", function* () {
     const registry = yield* ToolRegistry.Service
-    const agents = yield* Agent.Service
-    const build = yield* agents.get("build")
+    const build = yield* (yield* Agent.Service).get("build")
     if (!build) throw new Error("build agent not found")
     const tools = yield* registry.tools({
       providerID: ProviderID.redcode,
@@ -278,8 +277,7 @@ describe("tool.registry", () => {
   })
 
   it.instance("hides repo research tools unless experimental", function* () {
-    const registry = yield* ToolRegistry.Service
-    const ids = yield* registry.ids()
+    const ids = yield* (yield* ToolRegistry.Service).ids()
 
     expect(ids).not.toContain("repo_clone")
     expect(ids).not.toContain("repo_overview")
@@ -305,8 +303,7 @@ describe("tool.registry", () => {
   // search_tools 列出 gated 候选并标注，{"enable"} 激活后下一请求进工具表。
   it.instance("search_tools lists gated tools and activates them on request", function* () {
     const registry = yield* ToolRegistry.Service
-    const agents = yield* Agent.Service
-    const build = yield* agents.get("build")
+    const build = yield* (yield* Agent.Service).get("build")
     if (!build) throw new Error("build agent not found")
     const model = { providerID: ProviderID.redcode, modelID: ModelID.make("test") }
     const ctx = toolContext({
@@ -344,8 +341,7 @@ describe("tool.registry", () => {
 
   it.instance("isolates gated tool activation by session", function* () {
     const registry = yield* ToolRegistry.Service
-    const agents = yield* Agent.Service
-    const build = yield* agents.get("build")
+    const build = yield* (yield* Agent.Service).get("build")
     if (!build) throw new Error("build agent not found")
     const model = { providerID: ProviderID.redcode, modelID: ModelID.make("test") }
     const sessionA = SessionID.make("ses_gated_a")
@@ -362,8 +358,7 @@ describe("tool.registry", () => {
 
   it.instance("keeps gated tools hidden when tools are resolved without a session id", function* () {
     const registry = yield* ToolRegistry.Service
-    const agents = yield* Agent.Service
-    const build = yield* agents.get("build")
+    const build = yield* (yield* Agent.Service).get("build")
     if (!build) throw new Error("build agent not found")
     const sessionID = SessionID.make("ses_gated_no_session")
     const search = (yield* registry.all()).find((tool) => tool.id === "search_tools")
@@ -381,8 +376,7 @@ describe("tool.registry", () => {
   withSession.instance("restores gated tool activation from persisted tool parts", function* () {
     const registry = yield* ToolRegistry.Service
     const sessions = yield* Session.Service
-    const agents = yield* Agent.Service
-    const build = yield* agents.get("build")
+    const build = yield* (yield* Agent.Service).get("build")
     if (!build) throw new Error("build agent not found")
     const session = yield* sessions.create({})
     yield* persistSearchToolRecord(session, "ast_grep", true)
@@ -399,8 +393,7 @@ describe("tool.registry", () => {
   withSession.instance("does not restore gated activation from unsuccessful records", function* () {
     const registry = yield* ToolRegistry.Service
     const sessions = yield* Session.Service
-    const agents = yield* Agent.Service
-    const build = yield* agents.get("build")
+    const build = yield* (yield* Agent.Service).get("build")
     if (!build) throw new Error("build agent not found")
     const session = yield* sessions.create({})
     yield* persistSearchToolRecord(session, "does_not_exist", false)
@@ -416,8 +409,7 @@ describe("tool.registry", () => {
 
   explicitAstGrepOff.instance("explicit tool opt-out overrides session activation", function* () {
     const registry = yield* ToolRegistry.Service
-    const agents = yield* Agent.Service
-    const build = yield* agents.get("build")
+    const build = yield* (yield* Agent.Service).get("build")
     if (!build) throw new Error("build agent not found")
     const sessionID = SessionID.make("ses_gated_explicit_off")
     const search = (yield* registry.all()).find((tool) => tool.id === "search_tools")
@@ -435,8 +427,7 @@ describe("tool.registry", () => {
 
   it.instance("search_tools enable rejects unknown and non-gated ids", function* () {
     const registry = yield* ToolRegistry.Service
-    const agents = yield* Agent.Service
-    const build = yield* agents.get("build")
+    const build = yield* (yield* Agent.Service).get("build")
     if (!build) throw new Error("build agent not found")
     const ctx = toolContext({
       sessionID: SessionID.make("ses_discover_bad"),
@@ -457,8 +448,7 @@ describe("tool.registry", () => {
 
   it.instance("activating a gated tool cannot bypass agent permission denial", function* () {
     const registry = yield* ToolRegistry.Service
-    const agents = yield* Agent.Service
-    const build = yield* agents.get("build")
+    const build = yield* (yield* Agent.Service).get("build")
     if (!build) throw new Error("build agent not found")
     const denied = {
       ...build,
@@ -512,24 +502,21 @@ describe("tool.registry", () => {
   })
 
   scout.instance("shows repo research tools when experimental scout is enabled", function* () {
-    const registry = yield* ToolRegistry.Service
-    const ids = yield* registry.ids()
+    const ids = yield* (yield* ToolRegistry.Service).ids()
 
     expect(ids).toContain("repo_clone")
     expect(ids).toContain("repo_overview")
   })
 
   it.instance("hides run_code unless the PTC experiment is enabled", function* () {
-    const registry = yield* ToolRegistry.Service
-    const ids = yield* registry.ids()
+    const ids = yield* (yield* ToolRegistry.Service).ids()
 
     expect(ids).not.toContain("run_code")
   })
 
   runCode.instance("run_code carries an SDK declaration for exactly the visible tools", function* () {
     const registry = yield* ToolRegistry.Service
-    const agents = yield* Agent.Service
-    const build = yield* agents.get("build")
+    const build = yield* (yield* Agent.Service).get("build")
     if (!build) throw new Error("build agent not found")
     const tools = yield* registry.tools({
       providerID: ProviderID.redcode,
@@ -561,8 +548,7 @@ describe("tool.registry", () => {
   })
 
   runCode.instance("asks before executing a program and never dispatches when denied", function* () {
-    const registry = yield* ToolRegistry.Service
-    const code = (yield* registry.all()).find((tool) => tool.id === "run_code")
+    const code = (yield* (yield* ToolRegistry.Service).all()).find((tool) => tool.id === "run_code")
     if (!code) throw new Error("run_code not found")
     const program = "return await tools.read({ filePath: 'demo.txt' })"
     let asked = false
@@ -597,8 +583,7 @@ describe("tool.registry", () => {
 
   runCode.instance("keeps run_code unavailable to explore even when the experiment is enabled", function* () {
     const registry = yield* ToolRegistry.Service
-    const agents = yield* Agent.Service
-    const explore = yield* agents.get("explore")
+    const explore = yield* (yield* Agent.Service).get("explore")
     if (!explore) throw new Error("explore agent not found")
     const tools = yield* registry.tools({
       providerID: ProviderID.redcode,
@@ -641,8 +626,7 @@ describe("tool.registry", () => {
   })
 
   noBackground.instance("hides task_status unless experimental background subagents are enabled", function* () {
-    const registry = yield* ToolRegistry.Service
-    const ids = yield* registry.ids()
+    const ids = yield* (yield* ToolRegistry.Service).ids()
 
     expect(ids).not.toContain("task_status")
   })
@@ -663,8 +647,7 @@ describe("tool.registry", () => {
   })
 
   background.instance("shows task_status when experimental background subagents are enabled", function* () {
-    const registry = yield* ToolRegistry.Service
-    const ids = yield* registry.ids()
+    const ids = yield* (yield* ToolRegistry.Service).ids()
 
     expect(ids).toContain("task_status")
   })
@@ -764,8 +747,7 @@ describe("tool.registry", () => {
   // 不到的包）只许弃该文件，不许把整张工具表连带 prompt 一起打死——修前 Effect.promise
   // 把 rejection 当 defect，registry 构建直接中断，UI 永远停在"等待模型响应"且 token 全 0。
   it.instance("skips a custom tool file that fails to import, keeps the rest", function* () {
-    const test = yield* TestInstance
-    const tool = path.join(test.directory, ".redcode", "tool")
+    const tool = path.join((yield* TestInstance).directory, ".redcode", "tool")
     yield* Effect.promise(() => fs.mkdir(tool, { recursive: true }))
     yield* Effect.promise(() =>
       Bun.write(path.join(tool, "broken.ts"), 'import { query } from "@does-not-exist/zero"\nexport { query }\n'),
@@ -783,8 +765,7 @@ describe("tool.registry", () => {
         ].join("\n"),
       ),
     )
-    const registry = yield* ToolRegistry.Service
-    const ids = yield* registry.ids()
+    const ids = yield* (yield* ToolRegistry.Service).ids()
     expect(ids).toContain("healthy")
     // 内建工具必须还在
     expect(ids).toContain("read")
@@ -798,8 +779,7 @@ describe("tool.registry", () => {
   // Node 分支的 shim 曾经只给 tool 不给 schema，加载即 TypeError。本用例跑在 Bun 上
   // 覆盖的是 Bun 分支契约，Node 分支需桌面 sidecar 冒烟验证。
   it.instance("resolves @redcode-ai/plugin imports in custom tool files via the in-process shim", function* () {
-    const test = yield* TestInstance
-    const tool = path.join(test.directory, ".redcode", "tool")
+    const tool = path.join((yield* TestInstance).directory, ".redcode", "tool")
     yield* Effect.promise(() => fs.mkdir(tool, { recursive: true }))
     yield* Effect.promise(() =>
       Bun.write(
@@ -815,14 +795,12 @@ describe("tool.registry", () => {
         ].join("\n"),
       ),
     )
-    const registry = yield* ToolRegistry.Service
-    const ids = yield* registry.ids()
+    const ids = yield* (yield* ToolRegistry.Service).ids()
     expect(ids).toContain("sdkbacked")
   })
 
   it.instance("ignores non-tool exports in .redcode/tool files", function* () {
-    const test = yield* TestInstance
-    const tool = path.join(test.directory, ".redcode", "tool")
+    const tool = path.join((yield* TestInstance).directory, ".redcode", "tool")
     yield* Effect.promise(() => fs.mkdir(tool, { recursive: true }))
     yield* Effect.promise(() =>
       Bun.write(
@@ -839,8 +817,7 @@ describe("tool.registry", () => {
       ),
     )
 
-    const registry = yield* ToolRegistry.Service
-    const ids = yield* registry.ids()
+    const ids = yield* (yield* ToolRegistry.Service).ids()
     expect(ids).toContain("mixed")
     expect(ids).not.toContain("mixed_helper")
   })
@@ -852,8 +829,7 @@ describe("tool.registry", () => {
   // silently produced an empty schema — so the tool registered as no-args.
   // Preserve that tolerance.
   it.instance("tolerates a custom tool exporting null/undefined args (no-args fallback)", function* () {
-    const test = yield* TestInstance
-    const tool = path.join(test.directory, ".redcode", "tool")
+    const tool = path.join((yield* TestInstance).directory, ".redcode", "tool")
     yield* Effect.promise(() => fs.mkdir(tool, { recursive: true }))
     yield* Effect.promise(() =>
       Bun.write(
@@ -886,15 +862,13 @@ describe("tool.registry", () => {
   // entry points means a future refactor that splits them won't silently lose
   // protection.
   withBrokenPlugin.instance("tolerates a plugin tool registered with null/undefined args", function* () {
-    const registry = yield* ToolRegistry.Service
-    const ids = yield* registry.ids()
+    const ids = yield* (yield* ToolRegistry.Service).ids()
     expect(ids).toContain("read")
     expect(ids).toContain("broken_plugin_tool")
   })
 
   it.instance("loads tools from .redcode/tools (plural)", function* () {
-    const test = yield* TestInstance
-    const redcode = path.join(test.directory, ".redcode")
+    const redcode = path.join((yield* TestInstance).directory, ".redcode")
     const tools = path.join(redcode, "tools")
     yield* Effect.promise(() => fs.mkdir(tools, { recursive: true }))
     yield* Effect.promise(() =>
@@ -912,8 +886,7 @@ describe("tool.registry", () => {
         ].join("\n"),
       ),
     )
-    const registry = yield* ToolRegistry.Service
-    const ids = yield* registry.ids()
+    const ids = yield* (yield* ToolRegistry.Service).ids()
     expect(ids).toContain("hello")
   })
 
@@ -967,8 +940,7 @@ describe("tool.registry", () => {
   })
 
   it.instance("preserves Zod arg descriptions from older config-scoped plugin packages", function* () {
-    const test = yield* TestInstance
-    const redcode = path.join(test.directory, ".redcode")
+    const redcode = path.join((yield* TestInstance).directory, ".redcode")
     const customTools = path.join(redcode, "tools")
     const plugin = path.join(redcode, "node_modules", "@redcode-ai", "plugin")
     yield* Effect.promise(() => fs.mkdir(path.join(plugin, "dist"), { recursive: true }))
@@ -1016,8 +988,7 @@ describe("tool.registry", () => {
       ),
     )
 
-    const registry = yield* ToolRegistry.Service
-    const loaded = (yield* registry.all()).find((tool) => tool.id === "addition")
+    const loaded = (yield* (yield* ToolRegistry.Service).all()).find((tool) => tool.id === "addition")
     if (!loaded) throw new Error("custom addition tool was not loaded")
 
     expect(ToolJsonSchema.fromTool(loaded)).toMatchObject({
@@ -1029,8 +1000,7 @@ describe("tool.registry", () => {
   }, 20_000)
 
   it.instance("preserves attachment fields and forces plugin images untrusted", function* () {
-    const test = yield* TestInstance
-    const customTools = path.join(test.directory, ".redcode", "tools")
+    const customTools = path.join((yield* TestInstance).directory, ".redcode", "tools")
     const pluginTool = pathToFileURL(path.resolve(import.meta.dir, "../../../plugin/src/tool.ts")).href
     yield* Effect.promise(() => fs.mkdir(customTools, { recursive: true }))
     yield* Effect.promise(() =>
@@ -1054,8 +1024,7 @@ describe("tool.registry", () => {
       ),
     )
 
-    const registry = yield* ToolRegistry.Service
-    const loaded = (yield* registry.all()).find((tool) => tool.id === "pic")
+    const loaded = (yield* (yield* ToolRegistry.Service).all()).find((tool) => tool.id === "pic")
     if (!loaded) throw new Error("custom image tool was not loaded")
     const agents = yield* Agent.Service
     const result = yield* loaded.execute({}, toolContext({
@@ -1086,8 +1055,7 @@ describe("tool.registry", () => {
   })
 
   it.instance("passes a plugin declarative view through to tool metadata", function* () {
-    const test = yield* TestInstance
-    const customTools = path.join(test.directory, ".redcode", "tools")
+    const customTools = path.join((yield* TestInstance).directory, ".redcode", "tools")
     const pluginTool = pathToFileURL(path.resolve(import.meta.dir, "../../../plugin/src/tool.ts")).href
     yield* Effect.promise(() => fs.mkdir(customTools, { recursive: true }))
     yield* Effect.promise(() =>
@@ -1108,8 +1076,7 @@ describe("tool.registry", () => {
       ),
     )
 
-    const registry = yield* ToolRegistry.Service
-    const loaded = (yield* registry.all()).find((tool) => tool.id === "viewed")
+    const loaded = (yield* (yield* ToolRegistry.Service).all()).find((tool) => tool.id === "viewed")
     if (!loaded) throw new Error("custom view tool was not loaded")
     const agents = yield* Agent.Service
     const result = yield* loaded.execute({}, toolContext({
@@ -1126,8 +1093,7 @@ describe("tool.registry", () => {
 
   // 261026 Red view 是模型可见面前的自定义 JSON，必须有硬上限：超限整块丢弃，退回 output。
   it.instance("drops an oversized plugin view instead of persisting it", function* () {
-    const test = yield* TestInstance
-    const customTools = path.join(test.directory, ".redcode", "tools")
+    const customTools = path.join((yield* TestInstance).directory, ".redcode", "tools")
     const pluginTool = pathToFileURL(path.resolve(import.meta.dir, "../../../plugin/src/tool.ts")).href
     yield* Effect.promise(() => fs.mkdir(customTools, { recursive: true }))
     yield* Effect.promise(() =>
@@ -1145,8 +1111,7 @@ describe("tool.registry", () => {
       ),
     )
 
-    const registry = yield* ToolRegistry.Service
-    const loaded = (yield* registry.all()).find((tool) => tool.id === "huge-view")
+    const loaded = (yield* (yield* ToolRegistry.Service).all()).find((tool) => tool.id === "huge-view")
     if (!loaded) throw new Error("custom oversized view tool was not loaded")
     const agents = yield* Agent.Service
     const result = yield* loaded.execute({}, toolContext({
@@ -1169,8 +1134,7 @@ describe("tool.registry", () => {
     },
   ]) {
     it.instance(`bounds plugin view from ${scenario.name}`, function* () {
-      const test = yield* TestInstance
-      const customTools = path.join(test.directory, ".redcode", "tools")
+      const customTools = path.join((yield* TestInstance).directory, ".redcode", "tools")
       yield* Effect.promise(() => fs.mkdir(customTools, { recursive: true }))
       yield* Effect.promise(() =>
         Bun.write(
@@ -1178,8 +1142,7 @@ describe("tool.registry", () => {
           `export default { description: 'bounded view', args: {}, execute: async (_args, ctx) => { const huge = { summary: 'x'.repeat(9000) }; ${scenario.body} } }`,
         ),
       )
-      const registry = yield* ToolRegistry.Service
-      const loaded = (yield* registry.all()).find((tool) => tool.id === "bounded")
+      const loaded = (yield* (yield* ToolRegistry.Service).all()).find((tool) => tool.id === "bounded")
       if (!loaded) throw new Error("bounded view tool was not loaded")
       const updates: Array<{ title?: string; metadata?: Record<string, unknown> }> = []
       const result = yield* loaded.execute({}, toolContext({
@@ -1208,8 +1171,7 @@ describe("tool.registry", () => {
     },
   ]) {
     it.instance(`preserves plugin metadata callbacks with ${scenario.name} results`, function* () {
-      const test = yield* TestInstance
-      const customTools = path.join(test.directory, ".redcode", "tools")
+      const customTools = path.join((yield* TestInstance).directory, ".redcode", "tools")
       yield* Effect.promise(() => fs.mkdir(customTools, { recursive: true }))
       yield* Effect.promise(() =>
         Bun.write(
@@ -1228,8 +1190,7 @@ describe("tool.registry", () => {
           ].join("\n"),
         ),
       )
-      const registry = yield* ToolRegistry.Service
-      const loaded = (yield* registry.all()).find((tool) => tool.id === "evidence")
+      const loaded = (yield* (yield* ToolRegistry.Service).all()).find((tool) => tool.id === "evidence")
       if (!loaded) throw new Error("custom evidence tool was not loaded")
       const agents = yield* Agent.Service
       const updates: Array<{ title?: string; metadata?: Record<string, unknown> }> = []
@@ -1261,8 +1222,7 @@ describe("tool.registry", () => {
   }
 
   it.instance("loads legacy JSON-schema-shaped custom tools with wire schema", function* () {
-    const test = yield* TestInstance
-    const tools = path.join(test.directory, ".redcode", "tools")
+    const tools = path.join((yield* TestInstance).directory, ".redcode", "tools")
     yield* Effect.promise(() => fs.mkdir(tools, { recursive: true }))
     yield* Effect.promise(() =>
       Bun.write(
@@ -1278,8 +1238,7 @@ describe("tool.registry", () => {
       ),
     )
 
-    const registry = yield* ToolRegistry.Service
-    const loaded = (yield* registry.all()).find((tool) => tool.id === "legacy")
+    const loaded = (yield* (yield* ToolRegistry.Service).all()).find((tool) => tool.id === "legacy")
     if (!loaded) throw new Error("legacy custom tool was not loaded")
     expect(ToolJsonSchema.fromTool(loaded)).toMatchObject({
       type: "object",
@@ -1291,8 +1250,7 @@ describe("tool.registry", () => {
   })
 
   it.instance("loads tools with external dependencies without crashing", function* () {
-    const test = yield* TestInstance
-    const redcode = path.join(test.directory, ".redcode")
+    const redcode = path.join((yield* TestInstance).directory, ".redcode")
     const tools = path.join(redcode, "tools")
     yield* Effect.promise(() => fs.mkdir(tools, { recursive: true }))
     yield* Effect.promise(() =>
@@ -1359,15 +1317,13 @@ describe("tool.registry", () => {
         ].join("\n"),
       ),
     )
-    const registry = yield* ToolRegistry.Service
-    const ids = yield* registry.ids()
+    const ids = yield* (yield* ToolRegistry.Service).ids()
     expect(ids).toContain("cowsay")
   })
 })
 
 it.instance("the actual search_tools merges MCP parameter matches and enables an exact visible catalog entry", function* () {
-  const registry = yield* ToolRegistry.Service
-  const search = (yield* registry.all()).find((tool) => tool.id === "search_tools")!
+  const search = (yield* (yield* ToolRegistry.Service).all()).find((tool) => tool.id === "search_tools")!
   const catalog = new McpCatalog((id) => id !== "ast_grep")
   for (let i = 0; i < 24; i++)
     catalog.add("paper_lookup_" + String(i).padStart(2, "0"), "lookup ".repeat(200), {

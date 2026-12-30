@@ -1374,8 +1374,7 @@ describe("createSessionFeed", () => {
     expect(latestSignal?.aborted).toBe(false)
 
     latest.resolve(page(fresh))
-    const result = await settled(jump)
-    expect(result.error).toBeUndefined()
+    expect((await settled(jump)).error).toBeUndefined()
     expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_3"])
     expect(harness.feed.newer).toBe(false)
     harness.dispose()
@@ -1408,8 +1407,7 @@ describe("createSessionFeed", () => {
 
     const jump = harness.feed.loadLatest()
     expect(retainedSignal?.aborted).toBe(true)
-    const result = await settled(jump)
-    expect(result.error).toBeUndefined()
+    expect((await settled(jump)).error).toBeUndefined()
     expect(latestCalls).toBe(1)
     expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_501", "msg_502"])
     harness.dispose()
@@ -1440,16 +1438,14 @@ describe("createSessionFeed", () => {
     expect(firstSignal?.aborted).toBe(true)
 
     firstRead.resolve(page([{ info: message("ses_feed", "msg_late", "assistant", 900), parts: [] }]))
-    const firstResult = await settled(first)
-    expect((firstResult.error as Error | undefined)?.name).toBe("AbortError")
+    expect(((await settled(first)).error as Error | undefined)?.name).toBe("AbortError")
     const secondSignal = await secondRead.started
     // 旧页没有提交：仍是最初的窗口，第二个读取还没返回。
     expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_1", "msg_2"])
     expect(secondSignal?.aborted).toBe(false)
 
     secondRead.resolve(page([{ info: message("ses_feed", "msg_fresh", "assistant", 1000), parts: [] }]))
-    const secondResult = await settled(second)
-    expect(secondResult.error).toBeUndefined()
+    expect((await settled(second)).error).toBeUndefined()
     expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_fresh"])
     harness.dispose()
   })
@@ -1554,14 +1550,12 @@ describe("createSessionFeed", () => {
     expect(before.at(-1)).toBe("msg_440")
 
     fail = true
-    const failed = await settled(harness.feed.loadLatest())
-    expect((failed.error as Error | undefined)?.message).toBe("offline")
+    expect(((await settled(harness.feed.loadLatest())).error as Error | undefined)?.message).toBe("offline")
     expect(harness.feed.rows.map((row) => row.info.id)).toEqual(before)
     expect(harness.feed.newer).toBe(true)
 
     fail = false
-    const retried = await settled(harness.feed.loadLatest())
-    expect(retried.error).toBeUndefined()
+    expect((await settled(harness.feed.loadLatest())).error).toBeUndefined()
     expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_501", "msg_502"])
     expect(harness.feed.newer).toBe(false)
     harness.dispose()
@@ -2215,8 +2209,7 @@ describe("createSessionFeed", () => {
         const fresh = harness.feed.loadAround("msg_390", new AbortController().signal)
         expect(staleSignal?.aborted).toBe(true)
 
-        const staleResult = await settled(stale)
-        expect((staleResult.error as Error | undefined)?.name).toBe("AbortError")
+        expect(((await settled(stale)).error as Error | undefined)?.name).toBe("AbortError")
         expect(await fresh).toBe(true)
 
         const ids = idsOf(harness.feed)
@@ -2253,8 +2246,7 @@ describe("createSessionFeed", () => {
 
         const latest = harness.feed.loadLatest()
         expect(locateSignal?.aborted).toBe(true)
-        const locateResult = await settled(locate)
-        expect((locateResult.error as Error | undefined)?.name).toBe("AbortError")
+        expect(((await settled(locate)).error as Error | undefined)?.name).toBe("AbortError")
         expect((await settled(latest)).error).toBeUndefined()
 
         const ids = idsOf(harness.feed)
@@ -2290,8 +2282,7 @@ describe("createSessionFeed", () => {
 
         controller.abort()
         expect(locateSignal?.aborted).toBe(true)
-        const result = await settled(loading)
-        expect((result.error as Error | undefined)?.name).toBe("AbortError")
+        expect(((await settled(loading)).error as Error | undefined)?.name).toBe("AbortError")
         expect(idsOf(harness.feed)).toEqual(before)
         expect(harness.feed.status).toBe("ready")
         // 取消路径也补 journal，水位不会停在旧值。
@@ -2320,8 +2311,7 @@ describe("createSessionFeed", () => {
       harness.dispose()
 
       expect(locateSignal?.aborted).toBe(true)
-      const result = await settled(loading)
-      expect((result.error as Error | undefined)?.name).toBe("AbortError")
+      expect(((await settled(loading)).error as Error | undefined)?.name).toBe("AbortError")
       expect(idsOf(harness.feed)).toEqual(before)
     })
 

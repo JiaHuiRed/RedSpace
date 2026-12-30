@@ -39,8 +39,7 @@ afterEach(() => {
 
 describe("Soul acceptance", () => {
   it.instance("loads a historical persona snapshot and preserves it across defaults, edits, and removal", function* () {
-    const test = yield* TestInstance
-    const soulDir = path.join(test.directory, "acceptance-souls")
+    const soulDir = path.join((yield* TestInstance).directory, "acceptance-souls")
     yield* Effect.promise(() => fs.mkdir(soulDir, { recursive: true }))
 
     const sourcePath = process.env.REDCODE_SOUL_ACCEPTANCE_FILE

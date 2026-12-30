@@ -13,8 +13,7 @@ const it = testEffect(Layer.mergeAll(Soul.defaultLayer))
 const write = (file: string, content: string) => Effect.promise(() => Bun.write(file, content))
 
 const soulDirectory = Effect.gen(function* () {
-  const test = yield* TestInstance
-  const dir = path.join(test.directory, "souls")
+  const dir = path.join((yield* TestInstance).directory, "souls")
   return dir
 })
 
@@ -157,8 +156,7 @@ describe("soul registry", () => {
       `---\nid: helper\nname: Assistant\ndescription: Other description\n---${body}`,
     )
 
-    const result = migrateLegacySouls(dir)
-    expect(result.issues.join(" ")).toContain("was not migrated")
+    expect(migrateLegacySouls(dir).issues.join(" ")).toContain("was not migrated")
     expect(fs.readFileSync(path.join(dir, "Tsoul.md"), "utf8")).toContain("description: Source description")
     expect(fs.readFileSync(path.join(dir, "helper.md"), "utf8")).toContain("description: Other description")
     expect(JSON.parse(fs.readFileSync(path.join(dir, ".legacy-defaults.json"), "utf8")).copies?.tui).toBeUndefined()
@@ -176,8 +174,7 @@ describe("soul registry", () => {
       const raw = `---\nid: helper\nname: Assistant\ndescription: ${description}\n---\n\n# Assistant\n\nbody\n`
       fs.writeFileSync(path.join(dir, "Tsoul.md"), raw)
 
-      const result = migrateLegacySouls(dir)
-      expect(result.issues.join(" ")).toContain("Tsoul.md has malformed metadata")
+      expect(migrateLegacySouls(dir).issues.join(" ")).toContain("Tsoul.md has malformed metadata")
       expect(fs.existsSync(path.join(dir, "helper.md"))).toBe(false)
       expect(fs.readFileSync(path.join(dir, "Tsoul.md"), "utf8")).toBe(raw)
     }
@@ -195,8 +192,7 @@ describe("soul registry", () => {
   it.instance("prefers valid source metadata identity over a conflicting heading", function* () {
     const dir = yield* soulDirectory
     yield* write(path.join(dir, "Tsoul.md"), "---\nid: helper\nname: Helper\n---\n\n# 柳智敏\n\nbody\n")
-    const result = migrateLegacySouls(dir)
-    expect(result.defaults).toEqual({ tui: "helper", desktop: "yuqi" })
+    expect(migrateLegacySouls(dir).defaults).toEqual({ tui: "helper", desktop: "yuqi" })
     expect(fs.readFileSync(path.join(dir, "helper.md"), "utf8")).toContain('name: "Helper"')
   })
 
@@ -263,8 +259,7 @@ describe("soul registry", () => {
   })
 
   it.instance("retains compiled legacy defaults when source files are absent without writing a marker", function* () {
-    const test = yield* TestInstance
-    const dir = path.join(test.directory, "absent-souls")
+    const dir = path.join((yield* TestInstance).directory, "absent-souls")
     expect(migrateLegacySouls(dir).defaults).toEqual({ tui: "karina", desktop: "yuqi" })
     expect(fs.existsSync(path.join(dir, ".legacy-defaults.json"))).toBe(false)
   })
@@ -532,8 +527,7 @@ describe("soul create", () => {
     const markdown = `---\nid: "pasted-soul"\nname: "Pasted: Soul #1"\ndisplay_name: "Pasted"\ndescription: "a: b # c"\n---\n\n# Heading\n\nBody: with colon\n`
     const soul = yield* Soul.Service
 
-    const created = yield* runCreate(dir, { markdown })
-    expect(created).toEqual({
+    expect(yield* runCreate(dir, { markdown })).toEqual({
       id: "pasted-soul",
       name: "Pasted: Soul #1",
       displayName: "Pasted",
@@ -559,8 +553,7 @@ describe("soul create", () => {
     ]
 
     for (const markdown of cases) {
-      const error = yield* runCreate(dir, { markdown }).pipe(Effect.flip)
-      expect(error._tag).toBe("SoulInvalidInput")
+      expect((yield* runCreate(dir, { markdown }).pipe(Effect.flip))._tag).toBe("SoulInvalidInput")
     }
     expect(fs.existsSync(path.join(dir, "long.md"))).toBe(false)
   })

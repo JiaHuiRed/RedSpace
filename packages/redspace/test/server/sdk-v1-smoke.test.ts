@@ -27,32 +27,28 @@ function client(directory: string) {
 describe("v1 SDK runtime smoke", () => {
   test("session.list reaches the server and returns 200", async () => {
     await using tmp = await tmpdir({ git: true, config: { formatter: false, lsp: false } })
-    const sdk = client(tmp.path)
-    const result = await sdk.session.list()
+    const result = await client(tmp.path).session.list()
     expect(result.error).toBeUndefined()
     expect(Array.isArray(result.data)).toBe(true)
   })
 
   test("path.get reaches the server and returns 200", async () => {
     await using tmp = await tmpdir({ git: true, config: { formatter: false, lsp: false } })
-    const sdk = client(tmp.path)
-    const result = await sdk.path.get()
+    const result = await client(tmp.path).path.get()
     expect(result.error).toBeUndefined()
     expect(result.data).toBeDefined()
   })
 
   test("config.get reaches the server and returns 200", async () => {
     await using tmp = await tmpdir({ git: true, config: { formatter: false, lsp: false } })
-    const sdk = client(tmp.path)
-    const result = await sdk.config.get()
+    const result = await client(tmp.path).config.get()
     expect(result.error).toBeUndefined()
     expect(result.data).toBeDefined()
   })
 
   test("session 404: result-tuple path returns the error body", async () => {
     await using tmp = await tmpdir({ git: true, config: { formatter: false, lsp: false } })
-    const sdk = client(tmp.path)
-    const result = await sdk.session.get({ path: { id: "ses_no_such" } as never })
+    const result = await client(tmp.path).session.get({ path: { id: "ses_no_such" } as never })
     expect(result.error).toBeDefined()
     // wire body for 404 is NamedError-shaped
     expect(result.error).toMatchObject({ name: "NotFoundError" })

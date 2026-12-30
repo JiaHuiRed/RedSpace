@@ -109,8 +109,7 @@ describe("Truncate", () => {
     })
 
     it.live("splits the line preview 4:1 and saves the complete output", function* () {
-      const svc = yield* Truncate.Service
-      const result = yield* svc.output(lines, { maxLines: 10 })
+      const result = yield* (yield* Truncate.Service).output(lines, { maxLines: 10 })
       if (!result.truncated) throw new Error("expected line truncation")
       expect(preview(result.content)).toEqual([...rows.slice(0, 8), ...rows.slice(-2)])
       expect(result.content).toContain("...90 lines truncated...")
@@ -200,8 +199,7 @@ describe("Truncate", () => {
       expect(result.output).toContain("chars omitted")
       expect(result.output).toContain("Full output saved to:")
 
-      const written = yield* fsys.readFileString(result.metadata.outputPath!)
-      expect(written).toBe(text)
+      expect(yield* fsys.readFileString(result.metadata.outputPath!)).toBe(text)
     })
 
     it.live("saves images displaced by the recovery notice itself", function* () {
@@ -294,8 +292,7 @@ describe("Truncate", () => {
     // 261023 Red 截断提示按工具点名收窄参数（借鉴 Step-Code STEP_TRUNCATION_HINTS）：
     // grep 被截断时，通用提示「用 Grep 搜全文」是循环指令，模型需要的是「把 pattern 收窄」。
     it.live("names the truncated tool's own narrowing knobs", function* () {
-      const svc = yield* Truncate.Service
-      const result = yield* svc.result(
+      const result = yield* (yield* Truncate.Service).result(
         { output: "x".repeat(80_000) },
         { model: { providerID: "deepseek" }, tool: "grep" },
       )
@@ -306,8 +303,7 @@ describe("Truncate", () => {
     })
 
     it.live("falls back to the generic hint for tools without knobs", function* () {
-      const svc = yield* Truncate.Service
-      const result = yield* svc.result(
+      const result = yield* (yield* Truncate.Service).result(
         { output: "x".repeat(80_000) },
         { model: { providerID: "deepseek" }, tool: "some_future_tool" },
       )
@@ -318,8 +314,7 @@ describe("Truncate", () => {
     })
 
     it.live("keeps the knob alongside Task delegation when the agent may delegate", function* () {
-      const svc = yield* Truncate.Service
-      const result = yield* svc.result(
+      const result = yield* (yield* Truncate.Service).result(
         { output: "x".repeat(80_000) },
         { model: { providerID: "deepseek" }, tool: "read" },
         taskAgent("allow"),

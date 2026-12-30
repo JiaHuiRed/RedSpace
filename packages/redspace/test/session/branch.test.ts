@@ -150,8 +150,7 @@ describe("session.branch.versions", () => {
           const revert = yield* SessionRevert.Service
           const branch = yield* SessionBranch.Service
 
-          const info = yield* ssn.create({})
-          const sessionID = info.id
+          const sessionID = (yield* ssn.create({})).id
 
           const u1 = yield* user(sessionID, "q1")
           const a1 = yield* assistant(sessionID, u1.id, dir)
@@ -194,8 +193,7 @@ describe("session.branch.versions", () => {
     const revert = yield* SessionRevert.Service
     const branch = yield* SessionBranch.Service
 
-    const info = yield* ssn.create({})
-    const sessionID = info.id
+    const sessionID = (yield* ssn.create({})).id
 
     const u1 = yield* user(sessionID, "q1")
     yield* assistant(sessionID, u1.id, dir)
@@ -368,8 +366,7 @@ describe("session.branch.select", () => {
     const revert = yield* SessionRevert.Service
     const branch = yield* SessionBranch.Service
 
-    const info = yield* ssn.create({})
-    const sessionID = info.id
+    const sessionID = (yield* ssn.create({})).id
     const changes = (after: number) =>
       SessionChanges.page({ sessionID, after, limit: 64, now: Date.now(), config: SessionChanges.resolve() })
 
@@ -482,8 +479,7 @@ describe("session.branch.select", () => {
     const revert = yield* SessionRevert.Service
     const branch = yield* SessionBranch.Service
 
-    const info = yield* ssn.create({})
-    const sessionID = info.id
+    const sessionID = (yield* ssn.create({})).id
     const file = path.join(dir, "f.txt")
 
     yield* Effect.promise(() => fs.writeFile(file, "v0"))
@@ -506,8 +502,7 @@ describe("session.branch.select", () => {
     expect(yield* Effect.promise(() => fs.readFile(file, "utf-8"))).toBe("v2")
 
     yield* Effect.promise(() => fs.writeFile(file, "manual"))
-    const blocked = yield* Effect.flip(branch.select({ sessionID, messageID: u1.id }))
-    expect(blocked._tag).toBe("SnapshotRestoreError")
+    expect((yield* Effect.flip(branch.select({ sessionID, messageID: u1.id })))._tag).toBe("SnapshotRestoreError")
     expect(yield* Effect.promise(() => fs.readFile(file, "utf-8"))).toBe("manual")
     expect(ids(yield* ssn.messages({ sessionID }))).toEqual([u1b.id, a1b.id].map(String))
     yield* Effect.promise(() => fs.writeFile(file, "v2"))
@@ -561,8 +556,7 @@ describe("session.branch.select", () => {
     const revert = yield* SessionRevert.Service
     const branch = yield* SessionBranch.Service
 
-    const info = yield* ssn.create({})
-    const sessionID = info.id
+    const sessionID = (yield* ssn.create({})).id
 
     const u1 = yield* user(sessionID, "q1")
     const a1 = yield* assistant(sessionID, u1.id, dir)
@@ -591,8 +585,7 @@ describe("session.branch.select", () => {
     const branch = yield* SessionBranch.Service
     const state = yield* SessionRunState.Service
 
-    const info = yield* ssn.create({})
-    const sessionID = info.id
+    const sessionID = (yield* ssn.create({})).id
     const u1 = yield* user(sessionID, "q1")
     const a1 = yield* assistant(sessionID, u1.id, dir)
     void a1

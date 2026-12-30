@@ -106,8 +106,7 @@ describe("plugin.workspace", () => {
       ),
     )
 
-    const plugin = yield* Plugin.Service
-    yield* plugin.init()
+    yield* (yield* Plugin.Service).init()
     const workspace = yield* Workspace.Service
     const ctx = yield* InstanceState.context
     const info = yield* workspace.create({

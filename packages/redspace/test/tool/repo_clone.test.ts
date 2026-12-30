@@ -154,8 +154,7 @@ describe("tool.repo_clone", () => {
 
   it.live("rejects local file repository URLs", inDirectory(function* (_dir) {
     const source = yield* tmpdirScoped({ git: true })
-    const tool = yield* init()
-    const result = yield* tool.execute({ repository: pathToFileURL(source).href }, ctx).pipe(Effect.exit)
+    const result = yield* (yield* init()).execute({ repository: pathToFileURL(source).href }, ctx).pipe(Effect.exit)
 
     expect(Exit.isFailure(result)).toBe(true)
     if (Exit.isFailure(result)) {

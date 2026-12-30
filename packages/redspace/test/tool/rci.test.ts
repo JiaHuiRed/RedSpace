@@ -295,8 +295,7 @@ it.instance("RCI keeps time-limited matches as candidates and does not rescan or
     expect(result.output).toMatch(/timed out.*scope/i)
     expect(result.metadata.truncated).toBe(true)
   }
-  const scoped = yield* symbol.execute({ name, scope: "src" }, ctx)
-  expect(scoped.output).toContain("return 1")
+  expect((yield* symbol.execute({ name, scope: "src" }, ctx)).output).toContain("return 1")
   expect(budgets).toEqual([10_000, 10_000, 10_000, undefined])
 }, { files: { "src/drawing.ts": "export function drawMarker() { return 1 }\n" } })
 
@@ -468,8 +467,7 @@ it.instance(
     Effect.gen(function* () {
       const tool = yield* (yield* CodeContextTool).init()
       const params = { query: "start_battle", imports: true }
-      const result = yield* tool.execute(params, ctx)
-      const hints = result.output.split("Local import candidates:")[1]
+      const hints = (yield* tool.execute(params, ctx)).output.split("Local import candidates:")[1]
       expect(hints).toContain("base.gd")
       expect(hints).toContain("spell.gd")
       expect(hints).not.toMatch(/hidden|outside|other|grandchild|fake|dynamic/)
@@ -524,8 +522,7 @@ it.instance("offers one hop of relative import candidates without ignored files 
   expect(result.output).toContain("item.ts")
   expect(result.output.split("Local import candidates").at(-1)).not.toMatch(/hidden|outside|other|grandchild/)
   expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(12288)
-  const plain = yield* tool.execute({ query: "renderView" }, ctx)
-  expect(plain.output).not.toContain("Local import")
+  expect((yield* tool.execute({ query: "renderView" }, ctx)).output).not.toContain("Local import")
 }, {
   git: true,
   files: {
@@ -556,8 +553,7 @@ it.instance("a unique function defaults to its complete body within the line and
   const longer = yield* symbol.execute({ ...args, name: "next_battle" }, ctx)
   expect(longer.output).toContain("battle.gd:86-206")
   expect(longer.output).not.toContain("pass")
-  const window = yield* symbol.execute({ ...args, lines: 86 }, ctx)
-  expect(window.output).toEndWith("func next_battle():")
+  expect((yield* symbol.execute({ ...args, lines: 86 }, ctx)).output).toEndWith("func next_battle():")
 }, {
   files: {
     "battle.gd": [

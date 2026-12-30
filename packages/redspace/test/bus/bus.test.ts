@@ -65,8 +65,7 @@ describe("Bus", () => {
     })
 
     it.instance("publish with no subscribers does not throw", function* () {
-      const bus = yield* Bus.Service
-      yield* bus.publish(TestEvent.Ping, { value: 1 })
+      yield* (yield* Bus.Service).publish(TestEvent.Ping, { value: 1 })
     })
   })
 
@@ -164,29 +163,25 @@ describe("Bus", () => {
       const doneB = yield* Deferred.make<void>()
 
       yield* Effect.gen(function* () {
-        const bus = yield* Bus.Service
-        yield* bus.subscribeCallback(TestEvent.Ping, (evt) => {
+        yield* (yield* Bus.Service).subscribeCallback(TestEvent.Ping, (evt) => {
           receivedA.push(evt.properties.value)
           Deferred.doneUnsafe(doneA, Effect.void)
         })
       }).pipe(provideInstance(tmpA))
 
       yield* Effect.gen(function* () {
-        const bus = yield* Bus.Service
-        yield* bus.subscribeCallback(TestEvent.Ping, (evt) => {
+        yield* (yield* Bus.Service).subscribeCallback(TestEvent.Ping, (evt) => {
           receivedB.push(evt.properties.value)
           Deferred.doneUnsafe(doneB, Effect.void)
         })
       }).pipe(provideInstance(tmpB))
 
       yield* Effect.gen(function* () {
-        const bus = yield* Bus.Service
-        yield* bus.publish(TestEvent.Ping, { value: 1 })
+        yield* (yield* Bus.Service).publish(TestEvent.Ping, { value: 1 })
       }).pipe(provideInstance(tmpA))
 
       yield* Effect.gen(function* () {
-        const bus = yield* Bus.Service
-        yield* bus.publish(TestEvent.Ping, { value: 2 })
+        yield* (yield* Bus.Service).publish(TestEvent.Ping, { value: 2 })
       }).pipe(provideInstance(tmpB))
 
       yield* Deferred.await(doneA).pipe(Effect.timeout("2 seconds"))

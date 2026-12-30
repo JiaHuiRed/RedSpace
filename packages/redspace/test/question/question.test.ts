@@ -165,8 +165,7 @@ it.instance("reply - resolves the pending ask with answers", function* () {
     questions,
   }).pipe(Effect.forkScoped)
 
-  const pending = yield* waitForPending(1)
-  const requestID = pending[0].id
+  const requestID = (yield* waitForPending(1))[0].id
 
   yield* replyEffect({
     requestID,
@@ -188,8 +187,7 @@ it.instance("reply - removes from pending list", function* () {
   })
   yield* Fiber.join(fiber)
 
-  const after = yield* listEffect
-  expect(after.length).toBe(0)
+  expect((yield* listEffect).length).toBe(0)
 }, { git: true })
 
 it.instance("reply - fails for unknown requestID", function* () {
@@ -208,8 +206,7 @@ it.instance("reply - fails for unknown requestID", function* () {
 it.instance("reject - throws RejectedError", function* () {
   const fiber = yield* askAction().pipe(Effect.forkScoped)
 
-  const pending = yield* waitForPending(1)
-  yield* rejectEffect(pending[0].id)
+  yield* rejectEffect((yield* waitForPending(1))[0].id)
 
   const exit = yield* Fiber.await(fiber)
   expect(exit._tag).toBe("Failure")
@@ -225,8 +222,7 @@ it.instance("reject - removes from pending list", function* () {
   yield* rejectEffect(pending[0].id)
   expect((yield* Fiber.await(fiber))._tag).toBe("Failure")
 
-  const after = yield* listEffect
-  expect(after.length).toBe(0)
+  expect((yield* listEffect).length).toBe(0)
 }, { git: true })
 
 it.instance("reject - fails for unknown requestID", function* () {
@@ -299,16 +295,14 @@ it.instance("list - returns all pending requests", function* () {
     ],
   }).pipe(Effect.forkScoped)
 
-  const pending = yield* waitForPending(2)
-  expect(pending.length).toBe(2)
+  expect((yield* waitForPending(2)).length).toBe(2)
   yield* rejectAll
   expect((yield* Fiber.await(fiber1))._tag).toBe("Failure")
   expect((yield* Fiber.await(fiber2))._tag).toBe("Failure")
 }, { git: true })
 
 it.instance("list - returns empty when no pending", function* () {
-  const pending = yield* listEffect
-  expect(pending.length).toBe(0)
+  expect((yield* listEffect).length).toBe(0)
 }, { git: true })
 
 it.live("questions stay isolated by directory", function* () {

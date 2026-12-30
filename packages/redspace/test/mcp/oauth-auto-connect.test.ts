@@ -173,8 +173,7 @@ mcpTest.instance("state() generates a new state when none is saved", function* (
     auth,
   )
 
-  const entryBefore = yield* McpAuth.use.get("test-state-gen")
-  expect(entryBefore?.oauthState).toBeUndefined()
+  expect((yield* McpAuth.use.get("test-state-gen"))?.oauthState).toBeUndefined()
 
   // state() should generate and return a new state, not throw
   const state = yield* Effect.promise(() => provider.state())
@@ -217,11 +216,9 @@ mcpTest.instance("authenticate() stores a connected client when auth completes w
   simulateAuthFlow = false
   connectSucceedsImmediately = true
 
-  const result = yield* mcp.authenticate("test-oauth-connect")
-  expect(result.status).toBe("connected")
+  expect((yield* mcp.authenticate("test-oauth-connect")).status).toBe("connected")
 
-  const after = yield* mcp.status()
-  expect(after["test-oauth-connect"]?.status).toBe("connected")
+  expect((yield* mcp.status())["test-oauth-connect"]?.status).toBe("connected")
 }, { config: config("test-oauth-connect") })
 
 mcpTest.instance("changing the target never relabels old credentials, late completions lose ownership", function* () {

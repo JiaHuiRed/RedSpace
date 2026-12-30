@@ -165,10 +165,8 @@ describe("HttpApi handler context inheritance", () => {
     ).pipe(Layer.provide(instanceContextTestLayer), HttpRouter.serve, Layer.build)
 
     const queryString = `directory=${encodeURIComponent(dir)}&workspace=${encodeURIComponent(workspace.id)}`
-    const responseWithout = yield* HttpClient.post(`/stream-probe-without?${queryString}`)
-    yield* responseWithout.text
-    const responseWith = yield* HttpClient.post(`/stream-probe-with?${queryString}`)
-    yield* responseWith.text
+    yield* (yield* HttpClient.post(`/stream-probe-without?${queryString}`)).text
+    yield* (yield* HttpClient.post(`/stream-probe-with?${queryString}`)).text
 
     const without = yield* Deferred.await(withoutCapture).pipe(Effect.timeout("2 seconds"))
     expect(without.directory).toBeUndefined()

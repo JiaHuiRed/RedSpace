@@ -58,15 +58,13 @@ const withAuthJson = (contents: string) =>
 it.instance("Bedrock: config region takes precedence over AWS_REGION env var", function* () {
   yield* set("AWS_REGION", "us-east-1")
   yield* set("AWS_PROFILE", "default")
-  const providers = yield* list
-  expect(providers[ProviderID.amazonBedrock].options?.region).toBe("eu-west-1")
+  expect((yield* list)[ProviderID.amazonBedrock].options?.region).toBe("eu-west-1")
 }, { config: { provider: { "amazon-bedrock": { options: { region: "eu-west-1" } } } } })
 
 it.instance("Bedrock: falls back to AWS_REGION env var when no config region", function* () {
   yield* set("AWS_REGION", "eu-west-1")
   yield* set("AWS_PROFILE", "default")
-  const providers = yield* list
-  expect(providers[ProviderID.amazonBedrock].options?.region).toBe("eu-west-1")
+  expect((yield* list)[ProviderID.amazonBedrock].options?.region).toBe("eu-west-1")
 })
 
 it.instance("Bedrock: loads when bearer token from auth.json is present", function* () {
@@ -74,15 +72,13 @@ it.instance("Bedrock: loads when bearer token from auth.json is present", functi
   yield* set("AWS_PROFILE", "")
   yield* set("AWS_ACCESS_KEY_ID", "")
   yield* set("AWS_BEARER_TOKEN_BEDROCK", "")
-  const providers = yield* list
-  expect(providers[ProviderID.amazonBedrock].options?.region).toBe("eu-west-1")
+  expect((yield* list)[ProviderID.amazonBedrock].options?.region).toBe("eu-west-1")
 }, { config: { provider: { "amazon-bedrock": { options: { region: "eu-west-1" } } } } })
 
 it.instance("Bedrock: config profile takes precedence over AWS_PROFILE env var", function* () {
   yield* set("AWS_PROFILE", "default")
   yield* set("AWS_ACCESS_KEY_ID", "test-key-id")
-  const providers = yield* list
-  expect(providers[ProviderID.amazonBedrock].options?.region).toBe("us-east-1")
+  expect((yield* list)[ProviderID.amazonBedrock].options?.region).toBe("us-east-1")
 }, {
   config: {
     provider: { "amazon-bedrock": { options: { profile: "my-custom-profile", region: "us-east-1" } } },
@@ -91,8 +87,7 @@ it.instance("Bedrock: config profile takes precedence over AWS_PROFILE env var",
 
 it.instance("Bedrock: includes custom endpoint in options when specified", function* () {
   yield* set("AWS_PROFILE", "default")
-  const providers = yield* list
-  expect(providers[ProviderID.amazonBedrock].options?.endpoint).toBe(
+  expect((yield* list)[ProviderID.amazonBedrock].options?.endpoint).toBe(
     "https://bedrock-runtime.us-east-1.vpce-xxxxx.amazonaws.com",
   )
 }, {
@@ -110,8 +105,7 @@ it.instance("Bedrock: autoloads when AWS_WEB_IDENTITY_TOKEN_FILE is present", fu
   yield* set("AWS_ROLE_ARN", "arn:aws:iam::123456789012:role/my-eks-role")
   yield* set("AWS_PROFILE", "")
   yield* set("AWS_ACCESS_KEY_ID", "")
-  const providers = yield* list
-  expect(providers[ProviderID.amazonBedrock].options?.region).toBe("us-east-1")
+  expect((yield* list)[ProviderID.amazonBedrock].options?.region).toBe("us-east-1")
 }, { config: { provider: { "amazon-bedrock": { options: { region: "us-east-1" } } } } })
 
 // The provider registry preserves configured keys. The core plugin tests exercise

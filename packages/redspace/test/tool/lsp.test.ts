@@ -73,8 +73,7 @@ const run = Effect.fn("LspToolTest.run")(function* (
 })
 
 const put = Effect.fn("LspToolTest.put")(function* (file: string) {
-  const fs = yield* AppFileSystem.Service
-  yield* fs.writeWithDirs(file, "export const x = 1\n")
+  yield* (yield* AppFileSystem.Service).writeWithDirs(file, "export const x = 1\n")
 })
 
 const asks = () => {

@@ -106,8 +106,7 @@ cliIt.live(
         Effect.timeout("10 seconds"),
       )
       yield* Effect.promise(() => warm.session.abort({ sessionID: id }, options))
-      const stopped = yield* Fiber.join(active)
-      expect(stopped.data.info.error).toBeDefined()
+      expect((yield* Fiber.join(active)).data.info.error).toBeDefined()
       expect(yield* Effect.promise(() => Bun.file(blocked).exists())).toBe(false)
 
       // 只用本地供应商的 usage 越过测试阈值。最后两步仍在原文窗口中，必须保持工具调用与结果配对。
@@ -147,8 +146,7 @@ cliIt.live(
       const resume = Effect.fnUntraced(function* (sessionID: string, text: string) {
         const before = yield* llm.calls
         yield* llm.text("Acknowledged", { usage: { input: 5_000, output: 10 } })
-        const result = yield* send(cold, sessionID, text, small.id)
-        expect(result.data.info.error).toBeUndefined()
+        expect((yield* send(cold, sessionID, text, small.id)).data.info.error).toBeUndefined()
         expect(yield* llm.calls).toBe(before + 1)
         const body = (yield* llm.inputs).at(-1)!
         expect(body.model).toBe(small.id)

@@ -61,8 +61,7 @@ describe("tool.repo_overview", () => {
     yield* fs.writeWithDirs(path.join(repo, "README.md"), "# Example\n")
     yield* fs.writeWithDirs(path.join(repo, "src", "index.ts"), "export const value = 1\n")
 
-    const tool = yield* init()
-    const result = yield* tool.execute({ path: repo }, ctx)
+    const result = yield* (yield* init()).execute({ path: repo }, ctx)
 
     expect(result.metadata.path).toBe(repo)
     expect(result.metadata.ecosystems).toContain("Node.js")
@@ -86,11 +85,9 @@ describe("tool.repo_overview", () => {
   }))
 
   it.live("resolves relative paths from the instance directory", inDirectory(function* (dir) {
-    const fs = yield* AppFileSystem.Service
-    yield* fs.writeWithDirs(path.join(dir, "nested", "README.md"), "# Nested\n")
+    yield* (yield* AppFileSystem.Service).writeWithDirs(path.join(dir, "nested", "README.md"), "# Nested\n")
 
-    const tool = yield* init()
-    const result = yield* tool.execute({ path: "nested" }, ctx)
+    const result = yield* (yield* init()).execute({ path: "nested" }, ctx)
 
     expect(result.metadata.path).toBe(path.join(dir, "nested"))
     expect(result.output).toContain("README.md")
@@ -102,8 +99,7 @@ describe("tool.repo_overview", () => {
     yield* fs.writeWithDirs(path.join(cached, "package.json"), JSON.stringify({ name: "cached-repo" }, null, 2))
     yield* fs.writeWithDirs(path.join(cached, "README.md"), "cached\n")
 
-    const tool = yield* init()
-    const result = yield* tool.execute({ repository: "owner/repo" }, ctx)
+    const result = yield* (yield* init()).execute({ repository: "owner/repo" }, ctx)
 
     expect(result.metadata.path).toBe(cached)
     expect(result.metadata.repository).toBe("owner/repo")
@@ -112,8 +108,7 @@ describe("tool.repo_overview", () => {
   }))
 
   it.live("fails clearly when a repository is not cloned", inDirectory(function* (_dir) {
-    const tool = yield* init()
-    const result = yield* tool.execute({ repository: "missing/repo" }, ctx).pipe(Effect.exit)
+    const result = yield* (yield* init()).execute({ repository: "missing/repo" }, ctx).pipe(Effect.exit)
 
     expect(Exit.isFailure(result)).toBe(true)
     if (Exit.isFailure(result)) {
@@ -127,8 +122,7 @@ describe("tool.repo_overview", () => {
     const cached = path.join(Global.Path.repos, "gitlab.com", "group", "repo")
     yield* fs.writeWithDirs(path.join(cached, "README.md"), "cached\n")
 
-    const tool = yield* init()
-    const result = yield* tool.execute({ repository: "gitlab.com/group/repo" }, ctx)
+    const result = yield* (yield* init()).execute({ repository: "gitlab.com/group/repo" }, ctx)
 
     expect(result.metadata.path).toBe(cached)
     expect(result.metadata.repository).toBe("gitlab.com/group/repo")

@@ -211,8 +211,7 @@ function serverPathParity<A, E>(name: string, scenario: (serverPath: ServerPath)
   it.live(name, function* () {
     const standard = yield* scenario("default")
     yield* resetState()
-    const raw = yield* scenario("raw")
-    expect(raw).toEqual(standard)
+    expect(yield* scenario("raw")).toEqual(standard)
   })
 }
 
@@ -1000,8 +999,7 @@ describe("HttpApi SDK", () => {
           expect((yield* call(state)).data.time.compacting).toBeGreaterThan(0)
           if (interrupted) yield* call(() => sdk.session.abort({ sessionID }, options))
           gate.resolve()
-          const stopped = yield* Fiber.join(active)
-          expect(stopped.data.info.error).toBeDefined()
+          expect((yield* Fiber.join(active)).data.info.error).toBeDefined()
           yield* call(state).pipe(
             Effect.repeat({ while: (value) => !!value.data.time.compacting, schedule: Schedule.spaced(25) }),
             Effect.timeout("10 seconds"),

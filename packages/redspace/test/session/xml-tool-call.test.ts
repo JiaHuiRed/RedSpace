@@ -52,8 +52,7 @@ describe("xml-tool-call.detect", () => {
 
   test("参数值内部空白与换行原样保留，只吃掉紧贴标签的那一对", () => {
     const text = "<function=write>\n<parameter=content>\nline1\n\n  indented\nline3\n</parameter>\n</function>"
-    const result = detect(text, TOOLS)
-    expect(result.calls[0].params.content).toBe("line1\n\n  indented\nline3")
+    expect(detect(text, TOOLS).calls[0].params.content).toBe("line1\n\n  indented\nline3")
   })
 
   test("未注册的工具名不算命中 —— 讨论这个 bug 本身时的主要防线", () => {
@@ -73,8 +72,7 @@ describe("xml-tool-call.detect", () => {
 
   test("摘除后不留多余空行", () => {
     const text = "前面\n\n<function=glob>\n<parameter=pattern>\n*.ts\n</parameter>\n</function>\n\n后面"
-    const result = detect(text, TOOLS)
-    expect(result.stripped).toBe("前面\n\n后面")
+    expect(detect(text, TOOLS).stripped).toBe("前面\n\n后面")
   })
 
   test("孤儿结束标签尾巴被摘除（260809 实测 deepseek-v4-flash）", () => {

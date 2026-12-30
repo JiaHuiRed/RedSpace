@@ -43,8 +43,7 @@ describe("Image", () => {
 
     expect(Exit.isFailure(exit)).toBe(true)
     if (Exit.isFailure(exit)) {
-      const error = Cause.squash(exit.cause)
-      expect(error).toBeInstanceOf(Image.SizeError)
+      expect(Cause.squash(exit.cause)).toBeInstanceOf(Image.SizeError)
     }
     yield* Effect.promise(async () => {
       await expect(prepareGeneratedImage({ mime: "image/png", bytes: data }, { output_format: "webp" })).rejects.toThrow("pixel decode limit")

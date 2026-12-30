@@ -152,13 +152,11 @@ it.instance("redline: a concurrent or persisted wildcard grant cannot settle pro
 // fromConfig tests
 
 test("fromConfig - string value becomes wildcard rule", () => {
-  const result = Permission.fromConfig({ bash: "allow" })
-  expect(result).toEqual([{ permission: "bash", pattern: "*", action: "allow" }])
+  expect(Permission.fromConfig({ bash: "allow" })).toEqual([{ permission: "bash", pattern: "*", action: "allow" }])
 })
 
 test("fromConfig - object value converts to rules array", () => {
-  const result = Permission.fromConfig({ bash: { "*": "allow", rm: "deny" } })
-  expect(result).toEqual([
+  expect(Permission.fromConfig({ bash: { "*": "allow", rm: "deny" } })).toEqual([
     { permission: "bash", pattern: "*", action: "allow" },
     { permission: "bash", pattern: "rm", action: "deny" },
   ])
@@ -179,8 +177,7 @@ test("fromConfig - mixed string and object values", () => {
 })
 
 test("fromConfig - empty object", () => {
-  const result = Permission.fromConfig({})
-  expect(result).toEqual([])
+  expect(Permission.fromConfig({})).toEqual([])
 })
 
 test("fromConfig - expands tilde to home directory", () => {
@@ -391,8 +388,7 @@ test("evaluate - unknown permission returns ask", () => {
 })
 
 test("evaluate - empty ruleset returns ask", () => {
-  const result = Permission.evaluate("bash", "rm", [])
-  expect(result.action).toBe("ask")
+  expect(Permission.evaluate("bash", "rm", []).action).toBe("ask")
 })
 
 test("evaluate - no matching pattern returns ask", () => {
@@ -497,8 +493,7 @@ test("evaluate - later wildcard permission can override earlier specific permiss
 test("evaluate - merges multiple rulesets", () => {
   const config: Permission.Ruleset = [{ permission: "bash", pattern: "*", action: "allow" }]
   const approved: Permission.Ruleset = [{ permission: "bash", pattern: "rm", action: "deny" }]
-  const result = Permission.evaluate("bash", "rm", config, approved)
-  expect(result.action).toBe("deny")
+  expect(Permission.evaluate("bash", "rm", config, approved).action).toBe("deny")
 })
 
 // disabled tests
@@ -711,8 +706,7 @@ it.instance("reply - always persists approval and resolves", function* () {
   yield* reply({ requestID: PermissionID.make("per_test3"), reply: "always" })
   yield* Fiber.join(fiber)
 
-  const result = yield* ask(bashRequest(SessionID.make("session_test2")))
-  expect(result).toBeUndefined()
+  expect(yield* ask(bashRequest(SessionID.make("session_test2")))).toBeUndefined()
 }, { git: true })
 
 it.instance("reply - reject cancels all pending for same session", function* () {
@@ -820,8 +814,7 @@ it.instance("pending permission rejects on instance dispose", function* () {
   })).pipe(Effect.forkScoped)
 
   expect(yield* waitForPending(1)).toHaveLength(1)
-  const ctx = yield* store.load({ directory: test.directory })
-  yield* store.dispose(ctx)
+  yield* store.dispose(yield* store.load({ directory: test.directory }))
 
   const exit = yield* Fiber.await(fiber)
   expect(Exit.isFailure(exit)).toBe(true)
@@ -897,8 +890,7 @@ it.instance("ask - abort should clear pending request", function* () {
     ruleset: [{ permission: "bash", pattern: "*", action: "ask" }],
   })).pipe(Effect.forkScoped)
 
-  const pending = yield* waitForPending(1)
-  expect(pending).toHaveLength(1)
+  expect(yield* waitForPending(1)).toHaveLength(1)
   yield* store.reload({ directory: test.directory })
 
   const exit = yield* Fiber.await(fiber)

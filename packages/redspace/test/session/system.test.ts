@@ -117,8 +117,7 @@ describe("session.system", () => {
 
   const address = "🌊".repeat(128)
   it.instance("environment includes one preferred address capped at 128 Unicode code points", function* () {
-    const prompt = yield* SystemPrompt.Service
-    const lines = (yield* prompt.environment(model)).join("\n").split("\n")
+    const lines = (yield* (yield* SystemPrompt.Service).environment(model)).join("\n").split("\n")
     expect(lines.filter((line) => line.startsWith("Preferred form of address:"))).toEqual([
       `Preferred form of address: ${address}`,
     ])

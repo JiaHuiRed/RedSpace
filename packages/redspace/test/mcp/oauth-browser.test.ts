@@ -153,8 +153,7 @@ const trackBrowserOpenFailed = Effect.gen(function* () {
 
 const authenticateScoped = (name: string) =>
   Effect.gen(function* () {
-    const mcp = yield* service
-    yield* mcp.authenticate(name).pipe(
+    yield* (yield* service).authenticate(name).pipe(
       Effect.ignore,
       Effect.catchCause(() => Effect.void),
       Effect.forkScoped,

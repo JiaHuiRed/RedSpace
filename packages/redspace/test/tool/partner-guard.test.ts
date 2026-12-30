@@ -261,8 +261,7 @@ describe("workspace partner built-in file tools", () => {
       time: { created: Date.now() },
       model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
     })
-    const session = yield* sessions.get(w.ctx.sessionID)
-    const run = Recovery.start(session!, user.id)!
+    const run = Recovery.start((yield* sessions.get(w.ctx.sessionID))!, user.id)!
     const checkpoint = Recovery.plan(run, user.id, "edit", "write")
     const ctx = { ...w.ctx, checkpoint }
     yield* w.edit.execute({ filePath: w.filePath, oldString: "draft", newString: "draft updated" }, ctx)

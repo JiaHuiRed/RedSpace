@@ -450,8 +450,7 @@ describe("JSON to SQLite migration", () => {
     await JsonMigration.run(db)
     await JsonMigration.run(db)
 
-    const projects = db.select().from(ProjectTable).all()
-    expect(projects.length).toBe(1) // Still only 1 due to onConflictDoNothing
+    expect(db.select().from(ProjectTable).all().length).toBe(1) // Still only 1 due to onConflictDoNothing
   })
 
   test("migrates todos", async () => {
@@ -606,8 +605,7 @@ describe("JSON to SQLite migration", () => {
       ]),
     )
 
-    const stats = await JsonMigration.run(db)
-    expect(stats.todos).toBe(2)
+    expect((await JsonMigration.run(db)).todos).toBe(2)
 
     const todos = db.select().from(TodoTable).orderBy(TodoTable.position).all()
     expect(todos.length).toBe(2)

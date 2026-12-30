@@ -44,8 +44,7 @@ it.instance(
     withEnv(
       { DIGITALOCEAN_ACCESS_TOKEN: "test-token" },
       Effect.gen(function* () {
-        const provider = yield* Provider.Service
-        const providers = yield* provider.list()
+        const providers = yield* (yield* Provider.Service).list()
         expect(providers[DIGITALOCEAN]).toBeDefined()
         expect(providers[DIGITALOCEAN].source).toBe("env")
         const baseModel = Object.values(providers[DIGITALOCEAN].models)[0]
@@ -72,8 +71,7 @@ it.instance(
         oauth_expires: String(Date.now() + 60 * 60 * 1000),
       },
       Effect.gen(function* () {
-        const provider = yield* Provider.Service
-        const providers = yield* provider.list()
+        const providers = yield* (yield* Provider.Service).list()
         const models = providers[DIGITALOCEAN].models
         expect(models["router:my-router"]).toBeDefined()
         expect(models["router:my-router"].api.id).toBe("router:my-router")
@@ -96,10 +94,8 @@ it.instance(
         oauth_expires: "1",
       },
       Effect.gen(function* () {
-        const provider = yield* Provider.Service
-        const providers = yield* provider.list()
-        const models = providers[DIGITALOCEAN].models
-        expect(models["router:stale-router"]).toBeDefined()
+        const providers = yield* (yield* Provider.Service).list()
+        expect(providers[DIGITALOCEAN].models["router:stale-router"]).toBeDefined()
       }),
     ),
   { config: {} },
@@ -111,8 +107,7 @@ it.instance(
     withEnv(
       { DIGITALOCEAN_ACCESS_TOKEN: "test-token" },
       Effect.gen(function* () {
-        const provider = yield* Provider.Service
-        const providers = yield* provider.list()
+        const providers = yield* (yield* Provider.Service).list()
         const models = providers[DIGITALOCEAN].models
         expect(Object.keys(models).length).toBeGreaterThan(0)
         expect(Object.keys(models).filter((id) => id.startsWith("router:")).length).toBe(0)

@@ -129,8 +129,7 @@ describe("mcp HttpApi", () => {
   }, disabledServerConfig())
 
   it.instance("returns unsupported OAuth error responses", function* () {
-    const tmp = yield* TestInstance
-    const dir = tmp.directory
+    const dir = (yield* TestInstance).directory
     const headers = { "x-redcode-directory": dir }
 
     yield* Effect.forEach(["/mcp/demo/auth", "/mcp/demo/auth/authenticate"], (path) =>

@@ -138,8 +138,7 @@ describe("session_query", () => {
   })
 
   it.instance("paginates scan-limited empty pages and timestamp ties without losing matches", function* () {
-    const sessions = yield* Session.Service
-    const session = yield* sessions.create({})
+    const session = yield* (yield* Session.Service).create({})
     const oldest = yield* add(session.id, 1, "needle oldest")
     const tied = yield* add(session.id, 2, "needle tie")
     yield* add(session.id, 2, "unrelated")
@@ -239,8 +238,7 @@ describe("session_query", () => {
     } while (offset < 10000)
     expect(restored).toBe(text)
     expect(Database.use((db) => db.get(sql`select count(*) as n from sqlite_master`))).toEqual(before)
-    const beyond = yield* query({ ...spec, offset: 99999 })
-    expect(beyond).toHaveProperty("text", "")
+    expect(yield* query({ ...spec, offset: 99999 })).toHaveProperty("text", "")
   })
 
   it.instance("enforces directory scope, excludes the calling session by default and checks read permissions", function* () {

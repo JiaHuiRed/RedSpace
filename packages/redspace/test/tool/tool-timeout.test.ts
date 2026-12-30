@@ -135,8 +135,7 @@ describe("Tool timeoutMs", () => {
     const tool = yield* info.init()
     const execute = tool.execute as unknown as (args: unknown, ctx: Tool.Context) => ReturnType<typeof tool.execute>
 
-    const result = yield* execute({ input: "x" }, makeCtx())
-    expect(result.output).toBe("ok")
+    expect((yield* execute({ input: "x" }, makeCtx())).output).toBe("ok")
   })
 
   it.live("tool without timeoutMs is not armed", function* () {
@@ -144,7 +143,6 @@ describe("Tool timeoutMs", () => {
     const tool = yield* info.init()
     const execute = tool.execute as unknown as (args: unknown, ctx: Tool.Context) => ReturnType<typeof tool.execute>
 
-    const result = yield* execute({ input: "x" }, makeCtx())
-    expect(result.output).toBe("ok")
+    expect((yield* execute({ input: "x" }, makeCtx())).output).toBe("ok")
   })
 })

@@ -71,8 +71,7 @@ describe("AppProcess", () => {
 
   describe("run", () => {
     it.effect("captures stdout and exit code zero", function* () {
-      const svc = yield* AppProcess.Service
-      const result = yield* svc.run(cmd("-e", "process.stdout.write('hi\\n')"))
+      const result = yield* (yield* AppProcess.Service).run(cmd("-e", "process.stdout.write('hi\\n')"))
       expect(result.exitCode).toBe(0)
       expect(result.stdout.toString("utf8")).toBe("hi\n")
       expect(result.stdoutTruncated).toBe(false)
@@ -80,8 +79,7 @@ describe("AppProcess", () => {
     })
 
     it.effect("non-zero exit returns RunResult; caller can require success", function* () {
-      const svc = yield* AppProcess.Service
-      const result = yield* svc.run(cmd("-e", "process.exit(1)"))
+      const result = yield* (yield* AppProcess.Service).run(cmd("-e", "process.exit(1)"))
       expect(result.exitCode).toBe(1)
     })
 
@@ -157,14 +155,12 @@ describe("AppProcess", () => {
 
   describe("inherited platform methods", () => {
     it.effect("string returns stdout as string", function* () {
-      const svc = yield* AppProcess.Service
-      const out = yield* svc.string(cmd("-e", "process.stdout.write('hi\\n')"))
+      const out = yield* (yield* AppProcess.Service).string(cmd("-e", "process.stdout.write('hi\\n')"))
       expect(out).toBe("hi\n")
     })
 
     it.effect("lines returns the platform's array of lines", function* () {
-      const svc = yield* AppProcess.Service
-      const out = yield* svc.lines(cmd("-e", "process.stdout.write('a\\nb\\n')"))
+      const out = yield* (yield* AppProcess.Service).lines(cmd("-e", "process.stdout.write('a\\nb\\n')"))
       expect(Array.from(out)).toEqual(["a", "b"])
     })
   })
@@ -173,8 +169,7 @@ describe("AppProcess", () => {
     const echoStdin = "process.stdin.on('data', c => process.stdout.write(c))"
 
     it.effect("feeds a string to stdin and returns it on stdout", function* () {
-      const svc = yield* AppProcess.Service
-      const result = yield* svc.run(cmd("-e", echoStdin), { stdin: "hello" })
+      const result = yield* (yield* AppProcess.Service).run(cmd("-e", echoStdin), { stdin: "hello" })
       expect(result.exitCode).toBe(0)
       expect(result.stdout.toString("utf8")).toBe("hello")
     })
@@ -197,8 +192,7 @@ describe("AppProcess", () => {
     })
 
     it.effect("completes correctly with empty input", function* () {
-      const svc = yield* AppProcess.Service
-      const result = yield* svc.run(cmd("-e", echoStdin), { stdin: "" })
+      const result = yield* (yield* AppProcess.Service).run(cmd("-e", echoStdin), { stdin: "" })
       expect(result.exitCode).toBe(0)
       expect(result.stdout.toString("utf8")).toBe("")
     })
@@ -229,8 +223,7 @@ describe("AppProcess", () => {
 
   describe("runStream", () => {
     it.live("emits lines incrementally and ends cleanly on exit 0", function* () {
-      const svc = yield* AppProcess.Service
-      const result = yield* svc
+      const result = yield* (yield* AppProcess.Service)
         .runStream(cmd("-e", "console.log('one'); console.log('two'); console.log('three')"))
         .pipe(Stream.runCollect)
       expect(Array.from(result)).toEqual(["one", "two", "three"])
@@ -277,8 +270,7 @@ describe("AppProcess", () => {
 
   describe("timeout", () => {
     it.live("hanging command fails as a timeout, and exitCode stays absent", function* () {
-      const svc = yield* AppProcess.Service
-      const err = yield* svc
+      const err = yield* (yield* AppProcess.Service)
         .run(cmd("-e", "setInterval(() => {}, 60_000)"), { timeout: "300 millis" })
         .pipe(Effect.catch((e) => Effect.succeed(e)))
       // 超时与退出码是正交事实:超时时我们不知道退出码,它必须缺席而不是被合成成 1。
@@ -307,8 +299,7 @@ describe("AppProcess", () => {
     })
 
     it.live("an ordinary spawn failure is not reported as a timeout", function* () {
-      const svc = yield* AppProcess.Service
-      const err = yield* svc
+      const err = yield* (yield* AppProcess.Service)
         .run(ChildProcess.make("redcode-no-such-binary-xyz", []), { timeout: "30 seconds" })
         .pipe(Effect.catch((e) => Effect.succeed(e)))
       expect(AppProcess.isTimeout(err)).toBe(false)
@@ -320,8 +311,7 @@ describe("AppProcess", () => {
       "returns the platform ChildProcessHandle for advanced use",
       Effect.scoped(
         Effect.gen(function* () {
-          const svc = yield* AppProcess.Service
-          const handle = yield* svc.spawn(cmd("-e", "setInterval(() => {}, 1_000)"))
+          const handle = yield* (yield* AppProcess.Service).spawn(cmd("-e", "setInterval(() => {}, 1_000)"))
           expect(yield* handle.isRunning).toBe(true)
           yield* handle.kill()
         }),

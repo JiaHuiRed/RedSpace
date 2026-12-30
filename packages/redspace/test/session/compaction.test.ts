@@ -560,8 +560,7 @@ describe("session.compaction.create", () => {
       auto: true,
     })
 
-    const msgs = yield* ssn.messages({ sessionID: info.id })
-    const parent = msgs[0].info
+    const parent = (yield* ssn.messages({ sessionID: info.id }))[0].info
     expect(parent).toMatchObject({ role: "user" })
     const model = parent.role === "user" ? parent.model : undefined
     expect(model).toMatchObject({
@@ -586,8 +585,7 @@ describe("session.compaction.create", () => {
       auto: true,
     })
 
-    const msgs = yield* ssn.messages({ sessionID: info.id })
-    const parent = msgs[0].info
+    const parent = (yield* ssn.messages({ sessionID: info.id }))[0].info
     expect(parent).toMatchObject({ role: "user" })
     const model = parent.role === "user" ? parent.model : undefined
     expect(model?.variant).toBeUndefined()
@@ -2668,13 +2666,11 @@ describe("session.compaction rapid-refill breaker loop", () => {
 })
 describe("util.token.estimate", () => {
   test("estimates tokens from text (4 chars per token)", () => {
-    const text = "x".repeat(4000)
-    expect(Token.estimate(text)).toBe(1000)
+    expect(Token.estimate("x".repeat(4000))).toBe(1000)
   })
 
   test("estimates tokens from larger text", () => {
-    const text = "y".repeat(20_000)
-    expect(Token.estimate(text)).toBe(5000)
+    expect(Token.estimate("y".repeat(20_000))).toBe(5000)
   })
 
   test("returns 0 for empty string", () => {

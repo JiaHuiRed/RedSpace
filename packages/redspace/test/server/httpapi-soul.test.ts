@@ -83,8 +83,7 @@ describe("POST /soul", () => {
     })
     expect(fs.existsSync(path.join(soulDirectory(), `${soulID}.md`))).toBe(false)
     if (process.platform !== "win32") expect(fs.statSync(alias).mode & 0o777).toBe(0o600)
-    const newSession = yield* createSession()
-    expect(newSession.soulBodyHash).toBeUndefined()
+    expect((yield* createSession()).soulBodyHash).toBeUndefined()
     const oldResponse = yield* Effect.promise(async () =>
       app().request(`/session/${oldSession.id}`, { headers: { "x-redcode-directory": dir.path } }),
     )

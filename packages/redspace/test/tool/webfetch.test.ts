@@ -31,8 +31,7 @@ const withFetch = <A, E, R>(
   )
 
 const exec = Effect.fn("WebFetchToolTest.exec")(function* (args: Tool.InferParameters<typeof WebFetchTool>) {
-  const info = yield* WebFetchTool
-  const tool = yield* info.init()
+  const tool = yield* (yield* WebFetchTool).init()
   return yield* tool.execute(args, ctx)
 })
 

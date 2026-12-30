@@ -24,8 +24,7 @@ describe("pty shell args", () => {
   const ps = Bun.which("pwsh") || Bun.which("powershell")
   if (ps) {
     it.instance("does not add login args to pwsh", function* () {
-      const info = yield* createPty({ command: ps, title: "pwsh" })
-      expect(info.args).toEqual([])
+      expect((yield* createPty({ command: ps, title: "pwsh" })).args).toEqual([])
     }, { timeout: 30000 })
   }
 
@@ -36,8 +35,7 @@ describe("pty shell args", () => {
   })()
   if (bash) {
     it.instance("adds login args to bash", function* () {
-      const info = yield* createPty({ command: bash, title: "bash" })
-      expect(info.args).toEqual(["-l"])
+      expect((yield* createPty({ command: bash, title: "bash" })).args).toEqual(["-l"])
     }, { timeout: 30000 })
   }
 })

@@ -197,8 +197,7 @@ describe("ProviderTransform.options - gpt-5 textVerbosity", () => {
 
   test("gpt-5.2 should have textVerbosity set to low", () => {
     const model = gpt("gpt-5.2")
-    const result = ProviderTransform.options({ model, sessionID, providerOptions: {} })
-    expect(result.textVerbosity).toBe("low")
+    expect(ProviderTransform.options({ model, sessionID, providerOptions: {} }).textVerbosity).toBe("low")
   })
 
   for (const { id, note } of [
@@ -269,8 +268,7 @@ describe("ProviderTransform.options - gateway", () => {
 
   test("puts gateway defaults under gateway key", () => {
     const model = createModel("anthropic/claude-sonnet-4")
-    const result = ProviderTransform.options({ model, sessionID, providerOptions: {} })
-    expect(result).toEqual({
+    expect(ProviderTransform.options({ model, sessionID, providerOptions: {} })).toEqual({
       gateway: {
         caching: "auto",
       },
@@ -1991,8 +1989,7 @@ describe("ProviderTransform.variants", () => {
     const model = testModel({
       capabilities: { reasoning: false },
     })
-    const result = ProviderTransform.variants(model)
-    expect(result).toEqual({})
+    expect(ProviderTransform.variants(model)).toEqual({})
   })
 
   test("deepseek returns empty object", () => {
@@ -2005,8 +2002,7 @@ describe("ProviderTransform.variants", () => {
         npm: "@ai-sdk/openai-compatible",
       },
     })
-    const result = ProviderTransform.variants(model)
-    expect(result).toEqual({})
+    expect(ProviderTransform.variants(model)).toEqual({})
   })
 
   const opencodeGo = modelsFor("opencode-go", "@ai-sdk/openai-compatible", "https://opencode.ai/zen/go/v1")
@@ -2057,8 +2053,7 @@ describe("ProviderTransform.variants", () => {
         npm: "@ai-sdk/openai-compatible",
       },
     })
-    const result = ProviderTransform.variants(model)
-    expect(result).toEqual({})
+    expect(ProviderTransform.variants(model)).toEqual({})
   })
 
   test("glm returns empty object", () => {
@@ -2071,8 +2066,7 @@ describe("ProviderTransform.variants", () => {
         npm: "@ai-sdk/openai-compatible",
       },
     })
-    const result = ProviderTransform.variants(model)
-    expect(result).toEqual({})
+    expect(ProviderTransform.variants(model)).toEqual({})
   })
 
   const mistral = modelsFor("mistral", "@ai-sdk/mistral", "https://api.mistral.com")
@@ -2082,30 +2076,26 @@ describe("ProviderTransform.variants", () => {
       id: "mistral/mistral-small-latest",
       capabilities: { reasoning: true },
     })
-    const result = ProviderTransform.variants(model)
-    expect(result).toEqual({
+    expect(ProviderTransform.variants(model)).toEqual({
       high: { reasoningEffort: "high" },
     })
   })
 
   test("mistral-medium-3.5 with reasoning returns variants", () => {
     const model = mistral("mistral-medium-3.5", { id: "mistral/mistral-medium-3.5", capabilities: { reasoning: true } })
-    const result = ProviderTransform.variants(model)
-    expect(result).toEqual({
+    expect(ProviderTransform.variants(model)).toEqual({
       high: { reasoningEffort: "high" },
     })
   })
 
   test("mistral without reasoning returns empty object", () => {
     const model = mistral("mistral-large-latest", { id: "mistral/mistral-large", capabilities: { reasoning: false } })
-    const result = ProviderTransform.variants(model)
-    expect(result).toEqual({})
+    expect(ProviderTransform.variants(model)).toEqual({})
   })
 
   test("mistral large with reasoning returns empty object (only small supports reasoning)", () => {
     const model = mistral("mistral-large-latest", { id: "mistral/mistral-large", capabilities: { reasoning: true } })
-    const result = ProviderTransform.variants(model)
-    expect(result).toEqual({})
+    expect(ProviderTransform.variants(model)).toEqual({})
   })
 
   describe("@openrouter/ai-sdk-provider", () => {
@@ -2113,8 +2103,7 @@ describe("ProviderTransform.variants", () => {
 
     test("returns empty object for non-qualifying models", () => {
       const model = openrouter("test-model", { id: "openrouter/test-model" })
-      const result = ProviderTransform.variants(model)
-      expect(result).toEqual({})
+      expect(ProviderTransform.variants(model)).toEqual({})
     })
 
     test("gpt models return OPENAI_EFFORTS with reasoning", () => {
@@ -2136,8 +2125,7 @@ describe("ProviderTransform.variants", () => {
       { id: "openai/gpt-5.2-chat-latest", efforts: ["medium"] },
     ]) {
       test(`${testCase.id} returns supported OpenAI reasoning efforts`, () => {
-        const result = ProviderTransform.variants(openrouter(testCase.id))
-        expect(Object.keys(result)).toEqual(testCase.efforts)
+        expect(Object.keys(ProviderTransform.variants(openrouter(testCase.id)))).toEqual(testCase.efforts)
       })
     }
 
@@ -2149,8 +2137,7 @@ describe("ProviderTransform.variants", () => {
 
     test("grok-4 returns empty object", () => {
       const model = openrouter("grok-4", { id: "openrouter/grok-4" })
-      const result = ProviderTransform.variants(model)
-      expect(result).toEqual({})
+      expect(ProviderTransform.variants(model)).toEqual({})
     })
 
     test("grok-3-mini returns low and high with reasoning", () => {
@@ -2221,8 +2208,7 @@ describe("ProviderTransform.variants", () => {
 
     test("anthropic opus 4.7 dot-format models return adaptive thinking options with xhigh", () => {
       const model = gateway("anthropic/claude-opus-4.7", { id: "anthropic/claude-opus-4-7" })
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["low", "medium", "high", "xhigh", "max"])
+      expect(Object.keys(ProviderTransform.variants(model))).toEqual(["low", "medium", "high", "xhigh", "max"])
     })
 
     test("anthropic models return anthropic thinking options", () => {
@@ -2262,8 +2248,7 @@ describe("ProviderTransform.variants", () => {
       { id: "openai/gpt-5-2-chat-latest", efforts: ["medium"] },
     ]) {
       test(`${testCase.id} returns supported OpenAI reasoning efforts`, () => {
-        const result = ProviderTransform.variants(gateway(testCase.id))
-        expect(Object.keys(result)).toEqual(testCase.efforts)
+        expect(Object.keys(ProviderTransform.variants(gateway(testCase.id)))).toEqual(testCase.efforts)
       })
     }
   })
@@ -2284,8 +2269,7 @@ describe("ProviderTransform.variants", () => {
 
     test("gpt-5.1-codex-max includes xhigh", () => {
       const model = copilot("gpt-5.1-codex-max")
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["low", "medium", "high", "xhigh"])
+      expect(Object.keys(ProviderTransform.variants(model))).toEqual(["low", "medium", "high", "xhigh"])
     })
 
     for (const id of ["gpt-5.1-codex-mini", "gpt-5.1-codex"]) {
@@ -2313,8 +2297,7 @@ describe("ProviderTransform.variants", () => {
 
     test("gpt-5.4 includes xhigh", () => {
       const model = copilot("gpt-5.4", { release_date: "2026-03-05" })
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["low", "medium", "high", "xhigh"])
+      expect(Object.keys(ProviderTransform.variants(model))).toEqual(["low", "medium", "high", "xhigh"])
     })
   })
 
@@ -2364,8 +2347,7 @@ describe("ProviderTransform.variants", () => {
 
     test("grok-3 returns empty object", () => {
       const model = xai("grok-3", { id: "xai/grok-3" })
-      const result = ProviderTransform.variants(model)
-      expect(result).toEqual({})
+      expect(ProviderTransform.variants(model)).toEqual({})
     })
 
     test("grok-3-mini returns low and high with reasoningEffort", () => {
@@ -2382,8 +2364,7 @@ describe("ProviderTransform.variants", () => {
 
     test("o1-mini returns empty object", () => {
       const model = azure("o1-mini")
-      const result = ProviderTransform.variants(model)
-      expect(result).toEqual({})
+      expect(ProviderTransform.variants(model)).toEqual({})
     })
 
     test("standard azure models return custom efforts with reasoningSummary", () => {
@@ -2399,14 +2380,12 @@ describe("ProviderTransform.variants", () => {
 
     test("gpt-5 adds minimal effort", () => {
       const model = azure("gpt-5")
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["minimal", "low", "medium", "high"])
+      expect(Object.keys(ProviderTransform.variants(model))).toEqual(["minimal", "low", "medium", "high"])
     })
 
     for (const id of ["gpt-5-4", "gpt-5-5"]) {
       test(`${id} does not add minimal effort`, () => {
-        const result = ProviderTransform.variants(azure(id))
-        expect(Object.keys(result)).toEqual(["low", "medium", "high"])
+        expect(Object.keys(ProviderTransform.variants(azure(id)))).toEqual(["low", "medium", "high"])
       })
     }
   })
@@ -2416,8 +2395,7 @@ describe("ProviderTransform.variants", () => {
 
     test("gpt-5-pro returns only high effort", () => {
       const model = openai("gpt-5-pro")
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["high"])
+      expect(Object.keys(ProviderTransform.variants(model))).toEqual(["high"])
     })
 
     test("standard openai models return custom efforts with reasoningSummary", () => {
@@ -2433,8 +2411,7 @@ describe("ProviderTransform.variants", () => {
 
     test("models after 2025-11-13 include 'none' effort", () => {
       const model = openai("gpt-5-nano", { release_date: "2025-11-14" })
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["none", "minimal", "low", "medium", "high"])
+      expect(Object.keys(ProviderTransform.variants(model))).toEqual(["none", "minimal", "low", "medium", "high"])
     })
 
     test("models after 2025-12-04 include 'xhigh' effort", () => {
@@ -2482,8 +2459,7 @@ describe("ProviderTransform.variants", () => {
 
     test("gpt-50 (lookalike) does not get gpt-5 family treatment", () => {
       const model = openai("gpt-50", { release_date: "2024-01-01" })
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["low", "medium", "high"])
+      expect(Object.keys(ProviderTransform.variants(model))).toEqual(["low", "medium", "high"])
     })
   })
 
@@ -2535,8 +2511,7 @@ describe("ProviderTransform.variants", () => {
           npm: "@ai-sdk/anthropic",
         },
       })
-      const result = ProviderTransform.variants(model)
-      expect(result).toEqual({
+      expect(ProviderTransform.variants(model)).toEqual({
         medium: {
           thinking: {
             type: "adaptive",
@@ -2694,8 +2669,7 @@ describe("ProviderTransform.variants", () => {
           npm: "@ai-sdk/cohere",
         },
       })
-      const result = ProviderTransform.variants(model)
-      expect(result).toEqual({})
+      expect(ProviderTransform.variants(model)).toEqual({})
     })
   })
 
@@ -2732,8 +2706,7 @@ describe("ProviderTransform.variants", () => {
           npm: "@ai-sdk/perplexity",
         },
       })
-      const result = ProviderTransform.variants(model)
-      expect(result).toEqual({})
+      expect(ProviderTransform.variants(model)).toEqual({})
     })
   })
 
@@ -2812,14 +2785,12 @@ describe("ProviderTransform.variants", () => {
 
     test("sonar models return empty object", () => {
       const model = sap("perplexity--sonar-pro", { id: "sap-ai-core/perplexity--sonar-pro" })
-      const result = ProviderTransform.variants(model)
-      expect(result).toEqual({})
+      expect(ProviderTransform.variants(model)).toEqual({})
     })
 
     test("mistral models return empty object", () => {
       const model = sap("mistral--mistral-large", { id: "sap-ai-core/mistral--mistral-large" })
-      const result = ProviderTransform.variants(model)
-      expect(result).toEqual({})
+      expect(ProviderTransform.variants(model)).toEqual({})
     })
   })
 
@@ -2846,21 +2817,18 @@ describe("ProviderTransform.variants", () => {
       { id: "openai/gpt-5.2-chat-latest", efforts: ["medium"] },
     ]) {
       test(`${testCase.id} returns supported reasoning efforts`, () => {
-        const result = ProviderTransform.variants(cfModel(testCase.id, "2026-03-05"))
-        expect(Object.keys(result)).toEqual(testCase.efforts)
+        expect(Object.keys(ProviderTransform.variants(cfModel(testCase.id, "2026-03-05")))).toEqual(testCase.efforts)
       })
     }
 
     test("openai gpt-4o (no reasoning) returns empty", () => {
       const model = cfModel("openai/gpt-4o")
       model.capabilities.reasoning = false
-      const result = ProviderTransform.variants(model)
-      expect(result).toEqual({})
+      expect(ProviderTransform.variants(model)).toEqual({})
     })
 
     test("non-openai upstream falls back to widely-supported OAI efforts", () => {
-      const result = ProviderTransform.variants(cfModel("anthropic/claude-sonnet-4-6"))
-      expect(result).toEqual({
+      expect(ProviderTransform.variants(cfModel("anthropic/claude-sonnet-4-6"))).toEqual({
         low: { reasoningEffort: "low" },
         medium: { reasoningEffort: "medium" },
         high: { reasoningEffort: "high" },

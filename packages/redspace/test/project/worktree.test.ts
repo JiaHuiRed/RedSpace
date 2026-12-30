@@ -91,8 +91,7 @@ describe("Worktree", () => {
 
   describe("makeWorktreeInfo", () => {
     it.instance("returns info with name, branch, and directory", function* () {
-      const svc = yield* Worktree.Service
-      const info = yield* svc.makeWorktreeInfo()
+      const info = yield* (yield* Worktree.Service).makeWorktreeInfo()
 
       expect(info.name).toBeDefined()
       expect(typeof info.name).toBe("string")
@@ -101,16 +100,14 @@ describe("Worktree", () => {
     }, { git: true })
 
     it.instance("uses provided name as base", function* () {
-      const svc = yield* Worktree.Service
-      const info = yield* svc.makeWorktreeInfo({ name: "my-feature" })
+      const info = yield* (yield* Worktree.Service).makeWorktreeInfo({ name: "my-feature" })
 
       expect(info.name).toBe("my-feature")
       expect(info.branch).toBe("redcode/my-feature")
     }, { git: true })
 
     it.instance("slugifies the provided name", function* () {
-      const svc = yield* Worktree.Service
-      const info = yield* svc.makeWorktreeInfo({ name: "My Feature Branch!" })
+      const info = yield* (yield* Worktree.Service).makeWorktreeInfo({ name: "My Feature Branch!" })
 
       expect(info.name).toBe("my-feature-branch")
     }, { git: true })
@@ -127,8 +124,7 @@ describe("Worktree", () => {
     }, { git: true })
 
     it.instance("fails with NotGitError for non-git directories", function* () {
-      const svc = yield* Worktree.Service
-      const exit = yield* Effect.exit(svc.makeWorktreeInfo())
+      const exit = yield* Effect.exit((yield* Worktree.Service).makeWorktreeInfo())
 
       expect(Exit.isFailure(exit)).toBe(true)
       if (Exit.isFailure(exit)) {
@@ -148,8 +144,7 @@ describe("Worktree", () => {
           const ready = yield* waitReady().pipe(Effect.forkScoped)
           yield* svc.createFromInfo(info)
 
-          const list = yield* git(test.directory, ["worktree", "list", "--porcelain"])
-          const normalizedList = normalize(list)
+          const normalizedList = normalize(yield* git(test.directory, ["worktree", "list", "--porcelain"]))
           const normalizedDir = normalize(info.directory)
           expect(normalizedList).toContain(normalizedDir)
 
@@ -193,8 +188,7 @@ describe("Worktree", () => {
             expect(ready.name).toBe(info.name)
             expect(ready.branch).toBe(info.branch)
 
-            const list = yield* svc.list()
-            expect(list).toContainEqual(expect.objectContaining({ name: info.name, branch: info.branch }))
+            expect(yield* svc.list()).toContainEqual(expect.objectContaining({ name: info.name, branch: info.branch }))
           }),
         ),
       { git: true },
@@ -242,8 +236,7 @@ describe("Worktree", () => {
       )
       // 目录枚举顺序不定。确认另一份副本确实受到保护，而非尚未轮到它。
       if (retained) {
-        const svc = yield* Worktree.Service
-        expect(yield* svc.removeIfSafe(retained)).toBe(false)
+        expect(yield* (yield* Worktree.Service).removeIfSafe(retained)).toBe(false)
         expect(yield* fs.exists(retained.directory)).toBe(true)
       }
     })

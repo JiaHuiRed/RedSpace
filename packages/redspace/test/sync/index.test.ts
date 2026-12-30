@@ -100,8 +100,7 @@ describe("SyncEvent", () => {
       const received = new Promise<void>((done) => {
         resolve = done
       })
-      const bus = yield* Bus.Service
-      const dispose = yield* bus.subscribeAllCallback((event) => {
+      const dispose = yield* (yield* Bus.Service).subscribeAllCallback((event) => {
         events.push(event)
         resolve()
       })

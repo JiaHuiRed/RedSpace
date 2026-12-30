@@ -30,7 +30,6 @@ it.live("keyed locks count waiters, isolate keys and release cancelled or failed
   expect(size()).toBe(0)
 
   yield* withLock("a")(Effect.fail("failed")).pipe(Effect.flip)
-  const interrupted = yield* fork("a", Effect.never)
-  yield* Fiber.interrupt(interrupted)
+  yield* Fiber.interrupt(yield* fork("a", Effect.never))
   expect(size()).toBe(0)
 })

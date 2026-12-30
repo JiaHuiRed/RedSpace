@@ -65,8 +65,7 @@ type ToolCtx = typeof baseCtx & {
 }
 
 const execute = Effect.fn("ApplyPatchToolTest.execute")(function* (params: { input: string }, ctx: ToolCtx) {
-  const info = yield* ApplyPatchTool
-  const tool = yield* info.init()
+  const tool = yield* (yield* ApplyPatchTool).init()
   return yield* tool.execute(params, ctx)
 })
 
@@ -426,8 +425,7 @@ describe("tool.apply_patch freeform", () => {
   it.instance("rejects delete when target is a directory", function* () {
     const test = yield* TestInstance
     const { ctx } = makeCtx()
-    const dirPath = path.join(test.directory, "dir")
-    yield* makeDir(dirPath)
+    yield* makeDir(path.join(test.directory, "dir"))
 
     const patchText = "*** Begin Patch\n*** Delete File: dir\n*** End Patch"
 

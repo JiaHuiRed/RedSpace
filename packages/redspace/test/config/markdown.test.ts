@@ -33,8 +33,7 @@ describe("ConfigMarkdown: frontmatter language allowlist", () => {
     for (const language of ["yaml", "yml"]) {
       const file = path.join(tmp.path, `${language}.md`)
       await Bun.write(file, `---${language}\ndescription: ok\n---\n\nbody\n`)
-      const parsed = await ConfigMarkdown.parse(file)
-      expect(parsed.data.description).toBe("ok")
+      expect((await ConfigMarkdown.parse(file)).data.description).toBe("ok")
     }
   })
 })
@@ -80,14 +79,12 @@ describe("ConfigMarkdown: normal template", () => {
 
   test("should not match when preceded by backtick", () => {
     const backtickTest = "This `@should/not/match` should be ignored"
-    const backtickMatches = ConfigMarkdown.files(backtickTest)
-    expect(backtickMatches.length).toBe(0)
+    expect(ConfigMarkdown.files(backtickTest).length).toBe(0)
   })
 
   test("should not match email addresses", () => {
     const emailTest = "Contact user@example.com for help"
-    const emailMatches = ConfigMarkdown.files(emailTest)
-    expect(emailMatches.length).toBe(0)
+    expect(ConfigMarkdown.files(emailTest).length).toBe(0)
   })
 })
 

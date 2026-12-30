@@ -338,8 +338,7 @@ describe("Bedrock Converse route", () => {
   })
 
   it.effect("does not emit cachePoint when no cache hint is set", function* () {
-    const prepared = yield* LLMClient.prepare(baseRequest)
-    expect(prepared.body).toMatchObject({
+    expect((yield* LLMClient.prepare(baseRequest)).body).toMatchObject({
       system: [{ text: "You are concise." }],
       messages: [{ role: "user", content: [{ text: "Say hello." }] }],
     })
@@ -554,8 +553,7 @@ const recorded = recordedTests({
 describe("Bedrock Converse recorded", () => {
   recorded.effect("streams text", () =>
     Effect.gen(function* () {
-      const llm = yield* LLMClient.Service
-      const response = yield* llm.generate(
+      const response = yield* (yield* LLMClient.Service).generate(
         LLM.request({
           id: "recorded_bedrock_text",
           model: recordedModel(),
@@ -575,8 +573,7 @@ describe("Bedrock Converse recorded", () => {
 
   recorded.effect.with("streams a tool call", { tags: ["tool"] }, () =>
     Effect.gen(function* () {
-      const llm = yield* LLMClient.Service
-      const response = yield* llm.generate(
+      const response = yield* (yield* LLMClient.Service).generate(
         LLM.request({
           id: "recorded_bedrock_tool_call",
           model: recordedModel(),

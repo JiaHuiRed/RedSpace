@@ -90,8 +90,7 @@ describe("pty.orphans", () => {
         expect(afterCreate?.records[0]?.metadata).toMatchObject({ pid: created.pid, command: created.command })
 
         yield* pty.remove(created.id)
-        const afterRemove = yield* BackgroundStore.read(store, test.directory, "pty")
-        expect(afterRemove?.records).toEqual([])
+        expect((yield* BackgroundStore.read(store, test.directory, "pty"))?.records).toEqual([])
       }).pipe(
         // 261105 Red 断言失败也要把终端收掉，不给测试进程留子进程
         Effect.onError(() => pty.remove(created.id).pipe(Effect.ignore)),

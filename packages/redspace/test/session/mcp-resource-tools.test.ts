@@ -378,8 +378,7 @@ it.live("deferred MCP tools require discovery, keep permission and hook paths, a
         Schema.decodeUnknownSync(Schema.Struct({ output: Schema.String, metadata: Schema.Unknown }))(value),
       ),
     )
-  const list = yield* invoke(first, "search_tools", { query: "param23" })
-  expect(list.output).toContain(name)
+  expect((yield* invoke(first, "search_tools", { query: "param23" })).output).toContain(name)
   const response = yield* invoke(first, "search_tools", { query: name, enable: name })
   expect(response.metadata).toMatchObject({ activated: true, mcp: true })
   expect(rec.asks).toHaveLength(0)

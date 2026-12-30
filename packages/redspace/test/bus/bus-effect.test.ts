@@ -201,8 +201,7 @@ describe("Bus (Effect-native)", () => {
 
     expect(collected._tag).toBe("Some")
     if (collected._tag === "Some") {
-      const arr = Array.from(collected.value)
-      expect(arr[0].properties.value).toBe(99)
+      expect(Array.from(collected.value)[0].properties.value).toBe(99)
     }
   })
 
@@ -222,8 +221,7 @@ describe("Bus (Effect-native)", () => {
 
     expect(collected._tag).toBe("Some")
     if (collected._tag === "Some") {
-      const arr = Array.from(collected.value)
-      expect(arr[0].type).toBe(TestEvent.Ping.type)
+      expect(Array.from(collected.value)[0].type).toBe(TestEvent.Ping.type)
     }
   })
 

@@ -46,7 +46,6 @@ describe("configEntryNameFromPath", () => {
   test("regression #25713: parent /agents/ segment is irrelevant", () => {
     const dir = "/srv/agents/team/.config/redcode"
     const item = "/srv/agents/team/.config/redcode/agents/build.md"
-    const relative = posix.relative(dir, item)
-    expect(configEntryNameFromPath(relative, AGENT_PREFIXES)).toBe("build")
+    expect(configEntryNameFromPath(posix.relative(dir, item), AGENT_PREFIXES)).toBe("build")
   })
 })

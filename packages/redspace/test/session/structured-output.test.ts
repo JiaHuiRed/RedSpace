@@ -44,13 +44,11 @@ describe("structured-output.OutputFormat", () => {
   })
 
   test("rejects invalid type", () => {
-    const result = decodeFormat({ type: "invalid" })
-    expect(Exit.isFailure(result)).toBe(true)
+    expect(Exit.isFailure(decodeFormat({ type: "invalid" }))).toBe(true)
   })
 
   test("rejects json_schema without schema", () => {
-    const result = decodeFormat({ type: "json_schema" })
-    expect(Exit.isFailure(result)).toBe(true)
+    expect(Exit.isFailure(decodeFormat({ type: "json_schema" }))).toBe(true)
   })
 
   test("rejects negative retryCount", () => {
@@ -145,8 +143,7 @@ describe("structured-output.AssistantMessage", () => {
   })
 
   test("assistant message works without structured_output (optional)", () => {
-    const result = decodeAssistant(baseAssistantMessage)
-    expect(Exit.isSuccess(result)).toBe(true)
+    expect(Exit.isSuccess(decodeAssistant(baseAssistantMessage))).toBe(true)
   })
 })
 

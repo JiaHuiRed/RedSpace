@@ -147,8 +147,7 @@ describe("ModelsDev Service", () => {
       ModelsDev.Service.use((s) => s.get()),
     )
     expect(result).toEqual(fixture)
-    const final = yield* Ref.get(state)
-    expect(final.calls).toEqual([])
+    expect((yield* Ref.get(state)).calls).toEqual([])
   })
 
   it.live("get() returns empty catalog when disk empty, fetch disabled, and no bundled snapshot is injected", function* () {
@@ -158,8 +157,7 @@ describe("ModelsDev Service", () => {
       ModelsDev.Service.use((s) => s.get()),
     )
     expect(result).toEqual({})
-    const final = yield* Ref.get(state)
-    expect(final.calls).toEqual([])
+    expect((yield* Ref.get(state)).calls).toEqual([])
   })
 
   it.live("get() is single-flight under concurrent calls", function* () {
@@ -224,8 +222,7 @@ describe("ModelsDev Service", () => {
       state,
       ModelsDev.Service.use((s) => s.refresh(false)),
     )
-    const final = yield* Ref.get(state)
-    expect(final.calls).toEqual([])
+    expect((yield* Ref.get(state)).calls).toEqual([])
   })
 
   it.live("refresh(false) fetches when on-disk file is stale", function* () {
@@ -240,8 +237,7 @@ describe("ModelsDev Service", () => {
         return yield* svc.get()
       }),
     )
-    const final = yield* Ref.get(state)
-    expect(final.calls.length).toBe(1)
+    expect((yield* Ref.get(state)).calls.length).toBe(1)
     expect(after).toEqual(fixture2)
   })
 
@@ -281,8 +277,7 @@ describe("ModelsDev Service", () => {
       ),
     )
 
-    const final = yield* Ref.get(state)
-    expect(final.calls).toEqual([])
+    expect((yield* Ref.get(state)).calls).toEqual([])
   })
 
   it.live("REDCODE_MODELS_PATH 钉住目录时不再 fork 后台 refresh", function* () {
@@ -313,7 +308,6 @@ describe("ModelsDev Service", () => {
       ),
     )
 
-    const final = yield* Ref.get(state)
-    expect(final.calls).toEqual([])
+    expect((yield* Ref.get(state)).calls).toEqual([])
   })
 })

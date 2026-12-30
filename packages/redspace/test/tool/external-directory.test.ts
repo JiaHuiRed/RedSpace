@@ -123,8 +123,7 @@ describe("tool.assertExternalDirectory", () => {
     it.instance("uses drive root glob for root files", function* () {
       const { requests, ctx } = makeCtx()
 
-      const tmp = yield* TestInstance
-      const root = path.parse(tmp.directory).root
+      const root = path.parse((yield* TestInstance).directory).root
       const target = path.join(root, "boot.ini")
 
       yield* assertExternalDirectoryEffect(ctx, target)

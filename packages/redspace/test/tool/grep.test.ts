@@ -243,8 +243,7 @@ describe("tool.grep", () => {
   })
 
   it.live("basic search", function* () {
-    const info = yield* GrepTool
-    const grep = yield* info.init()
+    const grep = yield* (yield* GrepTool).init()
     const result = yield* provideInstance(root)(
       grep.execute(
         {
@@ -262,8 +261,7 @@ describe("tool.grep", () => {
   it.instance("no matches returns correct output", function* () {
     const test = yield* TestInstance
     yield* Effect.promise(() => Bun.write(path.join(test.directory, "test.txt"), "hello world"))
-    const info = yield* GrepTool
-    const grep = yield* info.init()
+    const grep = yield* (yield* GrepTool).init()
     const result = yield* grep.execute(
       {
         pattern: "xyznonexistentpatternxyz123",
@@ -310,8 +308,7 @@ describe("tool.grep", () => {
     const second = path.join(test.directory, "second.txt")
     yield* Effect.promise(() => Bun.write(first, "line1\nline2\nline3"))
     yield* Effect.promise(() => Bun.write(second, "other line"))
-    const info = yield* GrepTool
-    const grep = yield* info.init()
+    const grep = yield* (yield* GrepTool).init()
     const result = yield* grep.execute(
       {
         pattern: "line",
@@ -329,8 +326,7 @@ describe("tool.grep", () => {
     const test = yield* TestInstance
     const file = path.join(test.directory, "test.txt")
     yield* Effect.promise(() => Bun.write(file, "line1\nline2\nline3"))
-    const info = yield* GrepTool
-    const grep = yield* info.init()
+    const grep = yield* (yield* GrepTool).init()
     const result = yield* grep.execute(
       {
         pattern: "line2",
@@ -375,8 +371,7 @@ describe("tool.grep", () => {
           }),
       }
 
-      const info = yield* GrepTool
-      const grep = yield* info.init()
+      const grep = yield* (yield* GrepTool).init()
       const result = yield* grep.execute(
         {
           pattern: "needle",
@@ -417,8 +412,7 @@ describe("tool.grep", () => {
         }),
     }
 
-    const info = yield* GrepTool
-    const grep = yield* info.init()
+    const grep = yield* (yield* GrepTool).init()
     const result = yield* githubBase(
       `file://${remoteRoot}/`,
       grep.execute({ pattern: "needle", path: path.join(cache, "src"), include: "*.md" }, next),

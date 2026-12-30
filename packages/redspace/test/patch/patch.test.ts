@@ -113,8 +113,7 @@ describe("Patch namespace", () => {
 +Content
 *** End Patch`
 
-      const result = Patch.maybeParseApplyPatch(["applypatch", patchText])
-      expect(result.type).toBe(Patch.MaybeApplyPatch.Body)
+      expect(Patch.maybeParseApplyPatch(["applypatch", patchText]).type).toBe(Patch.MaybeApplyPatch.Body)
     })
 
     test("should handle bash heredoc format", () => {
@@ -133,8 +132,7 @@ PATCH`
     })
 
     test("should return NotApplyPatch for non-patch commands", () => {
-      const result = Patch.maybeParseApplyPatch(["echo", "hello"])
-      expect(result.type).toBe(Patch.MaybeApplyPatch.NotApplyPatch)
+      expect(Patch.maybeParseApplyPatch(["echo", "hello"]).type).toBe(Patch.MaybeApplyPatch.NotApplyPatch)
     })
   })
 
@@ -283,8 +281,7 @@ PATCH`
 +new line
 *** End Patch`
 
-      const exit = yield* Effect.exit(Patch.applyPatch(patchText))
-      expect(exit._tag).toBe("Failure")
+      expect((yield* Effect.exit(Patch.applyPatch(patchText)))._tag).toBe("Failure")
     })
 
     it.live("should fail when deleting non-existent file", function* () {
@@ -294,8 +291,7 @@ PATCH`
 *** Delete File: ${nonExistent}
 *** End Patch`
 
-      const exit = yield* Effect.exit(Patch.applyPatch(patchText))
-      expect(exit._tag).toBe("Failure")
+      expect((yield* Effect.exit(Patch.applyPatch(patchText)))._tag).toBe("Failure")
     })
   })
 
@@ -310,8 +306,7 @@ PATCH`
 +First line
 *** End Patch`
 
-      const result = yield* Patch.applyPatch(patchText)
-      expect(result.modified).toHaveLength(1)
+      expect((yield* Patch.applyPatch(patchText)).modified).toHaveLength(1)
 
       const content = yield* Effect.promise(() => fs.readFile(emptyFile, "utf-8"))
       expect(content).toBe("First line\n")
@@ -328,8 +323,7 @@ PATCH`
 +has newline now
 *** End Patch`
 
-      const result = yield* Patch.applyPatch(patchText)
-      expect(result.modified).toHaveLength(1)
+      expect((yield* Patch.applyPatch(patchText)).modified).toHaveLength(1)
 
       const content = yield* Effect.promise(() => fs.readFile(filePath, "utf-8"))
       expect(content).toBe("has newline now\n")
@@ -351,8 +345,7 @@ PATCH`
 +LINE 4
 *** End Patch`
 
-      const result = yield* Patch.applyPatch(patchText)
-      expect(result.modified).toHaveLength(1)
+      expect((yield* Patch.applyPatch(patchText)).modified).toHaveLength(1)
 
       const content = yield* Effect.promise(() => fs.readFile(filePath, "utf-8"))
       expect(content).toBe("line 1\nLINE 2\nline 3\nLINE 4\n")

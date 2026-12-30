@@ -154,8 +154,7 @@ it.instance("each language honors read refusal, scope, duplicate files and live 
   for (const [ext, source, name, count] of cases) {
     const file = ext + "/first/source." + ext
     const args = { name, scope: ext }
-    const listing = yield* tool.execute(args, ctx)
-    expect(listing.metadata).toMatchObject({ matches: 2 * count })
+    expect((yield* tool.execute(args, ctx)).metadata).toMatchObject({ matches: 2 * count })
     const before = yield* tool.execute({ ...args, file, semantic: true }, ctx)
     expect(before.output).toContain("No verified LSP")
     expect(before.metadata).toMatchObject({ matches: count })
@@ -164,8 +163,7 @@ it.instance("each language honors read refusal, scope, duplicate files and live 
       .pipe(Effect.exit)
     expect(Exit.isFailure(denied)).toBe(true)
     yield* Effect.promise(() => fs.writeFile(path.join(directory, file), source.replaceAll(name, "Changed")))
-    const after = yield* tool.execute({ ...args, file }, ctx)
-    expect(after.metadata).toMatchObject({ matches: 0 })
+    expect((yield* tool.execute({ ...args, file }, ctx)).metadata).toMatchObject({ matches: 0 })
     expect((yield* tool.execute({ ...args, file, name: "Changed" }, ctx)).metadata).toMatchObject({ matches: count })
   }
 }, {

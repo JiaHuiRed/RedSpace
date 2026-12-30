@@ -282,12 +282,10 @@ tuiTest("continues loading tui config when legacy source cannot be stripped", fu
     fs.chmod(source, 0o444),
     () =>
       Effect.gen(function* () {
-        const config = yield* getTuiConfig(test.directory)
-        expect(config.theme).toBe("readonly-theme")
+        expect((yield* getTuiConfig(test.directory)).theme).toBe("readonly-theme")
         expect(yield* fs.existsSafe(path.join(test.directory, "tui.json"))).toBe(true)
 
-        const server = JSON.parse(yield* fs.readFileString(source))
-        expect(server.theme).toBe("readonly-theme")
+        expect(JSON.parse(yield* fs.readFileString(source)).theme).toBe("readonly-theme")
       }),
     () => fs.chmod(source, 0o644).pipe(Effect.ignore),
   )
@@ -322,8 +320,7 @@ tuiTest("migrates legacy tui keys across multiple redcode.json levels", function
   yield* fs.writeJson(path.join(test.directory, "redcode.json"), { theme: "root-theme" })
   yield* fs.writeJson(path.join(nested, "redcode.json"), { theme: "nested-theme" })
 
-  const config = yield* getTuiConfig(nested)
-  expect(config.theme).toBe("nested-theme")
+  expect((yield* getTuiConfig(nested)).theme).toBe("nested-theme")
   expect(yield* fs.existsSafe(path.join(test.directory, "tui.json"))).toBe(true)
   expect(yield* fs.existsSafe(path.join(nested, "tui.json"))).toBe(true)
 })
@@ -461,8 +458,7 @@ tuiTest("keybinds accept OpenTUI binding specs", function* () {
 winIt("defaults Ctrl+Z to input undo on Windows", () =>
   withCleanState(
     Effect.gen(function* () {
-      const test = yield* TestInstance
-      const config = yield* getTuiConfig(test.directory)
+      const config = yield* getTuiConfig((yield* TestInstance).directory)
       expect(config.keybinds.get("terminal.suspend")).toEqual([])
       expect(config.keybinds.get("input.undo")?.[0]?.key).toBe("ctrl+z,ctrl+-,super+z")
     }),
@@ -500,8 +496,7 @@ it.instance("applies Windows keybind defaults", () =>
     withPlatform(
       "win32",
       Effect.gen(function* () {
-        const test = yield* TestInstance
-        const config = yield* getTuiConfig(test.directory)
+        const config = yield* getTuiConfig((yield* TestInstance).directory)
         expect(config.keybinds.get("terminal.suspend")).toEqual([])
         expect(config.keybinds.get("input.undo")?.[0]?.key).toBe("ctrl+z,ctrl+-,super+z")
       }),
@@ -521,8 +516,7 @@ it.instance("ignores explicit keybind terminal suspend binding on Windows", () =
           },
         })
 
-        const config = yield* getTuiConfig(test.directory)
-        expect(config.keybinds.get("terminal.suspend")).toEqual([])
+        expect((yield* getTuiConfig(test.directory)).keybinds.get("terminal.suspend")).toEqual([])
       }),
     ),
   ),
@@ -574,8 +568,7 @@ tuiTest("does not derive tui path from REDCODE_CONFIG", function* () {
     "REDCODE_CONFIG",
     path.join(customDir, "redcode.json"),
     Effect.gen(function* () {
-      const config = yield* getTuiConfig(test.directory)
-      expect(config.theme).toBeUndefined()
+      expect((yield* getTuiConfig(test.directory)).theme).toBeUndefined()
     }),
   )
 })
@@ -612,8 +605,7 @@ tuiTest("applies file substitutions when first identical token is in a commented
 }`,
   )
 
-  const config = yield* getTuiConfig(test.directory)
-  expect(config.theme).toBe("resolved-theme")
+  expect((yield* getTuiConfig(test.directory)).theme).toBe("resolved-theme")
 })
 
 tuiTest("loads .redcode/tui.json", function* () {
@@ -623,8 +615,7 @@ tuiTest("loads .redcode/tui.json", function* () {
     JSON.stringify({ diff_style: "stacked" }, null, 2),
   )
 
-  const config = yield* getTuiConfig(test.directory)
-  expect(config.diff_style).toBe("stacked")
+  expect((yield* getTuiConfig(test.directory)).diff_style).toBe("stacked")
 })
 
 tuiTest("supports tuple plugin specs with options in tui.json", function* () {
@@ -711,8 +702,7 @@ tuiTest("merges plugin_enabled flags across config layers", function* () {
     },
   })
 
-  const config = yield* getTuiConfig(test.directory)
-  expect(config.plugin_enabled).toEqual({
+  expect((yield* getTuiConfig(test.directory)).plugin_enabled).toEqual({
     "internal:sidebar-context": false,
     "demo.plugin": false,
     "local.plugin": true,
@@ -724,8 +714,7 @@ tuiTest("silently skips malformed tui.json - load failures degrade to {}", funct
   yield* fs.writeFileString(path.join(test.directory, "tui.json"), '{ "theme": "broken",')
   yield* fs.writeWithDirs(path.join(test.directory, ".redcode", "tui.json"), JSON.stringify({ theme: "fallback" }))
 
-  const config = yield* getTuiConfig(test.directory)
-  expect(config.theme).toBe("fallback")
+  expect((yield* getTuiConfig(test.directory)).theme).toBe("fallback")
 })
 
 tuiTest("silently skips non-ENOENT read failures (e.g. tui.json is a directory) - fallback layer still loads", function* () {
@@ -733,13 +722,11 @@ tuiTest("silently skips non-ENOENT read failures (e.g. tui.json is a directory) 
   yield* fs.makeDirectory(path.join(test.directory, "tui.json"), { recursive: true })
   yield* fs.writeWithDirs(path.join(test.directory, ".redcode", "tui.json"), JSON.stringify({ theme: "fallback" }))
 
-  const config = yield* getTuiConfig(test.directory)
-  expect(config.theme).toBe("fallback")
+  expect((yield* getTuiConfig(test.directory)).theme).toBe("fallback")
 })
 
 tuiTest("missing tui.json - silently treated as empty (ENOENT path)", function* () {
-  const test = yield* TestInstance
-  const config = yield* getTuiConfig(test.directory)
+  const config = yield* getTuiConfig((yield* TestInstance).directory)
   expect(config).toBeDefined()
   expect(config.theme).toBeUndefined()
 })
@@ -756,8 +743,7 @@ test("loads an explicit directory without rebuilding it per call", async () => {
     },
   })
 
-  const config = await TuiConfig.get(tmp.extra)
-  expect(config.theme).toBe("explicit-theme")
+  expect((await TuiConfig.get(tmp.extra)).theme).toBe("explicit-theme")
 
   await fs.writeFile(path.join(tmp.extra, "tui.json"), JSON.stringify({ theme: "changed-theme" }))
   expect((await TuiConfig.get(tmp.extra)).theme).toBe("explicit-theme")

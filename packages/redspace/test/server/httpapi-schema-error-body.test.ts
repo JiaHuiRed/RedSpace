@@ -91,8 +91,7 @@ describe("schema-rejection wire shape", () => {
     const res = yield* Effect.promise(async () => Server.Default().app.request(url))
     const body = yield* Effect.promise(async () => res.text())
     expect(res.status).toBe(400)
-    const parsed = JSON.parse(body)
-    expect(parsed).toMatchObject({ name: "BadRequest", data: { kind: "Query" } })
+    expect(JSON.parse(body)).toMatchObject({ name: "BadRequest", data: { kind: "Query" } })
   }, { git: true, config: { formatter: false, lsp: false } })
 
   it.instance("v2 query schema rejection returns InvalidRequestError JSON", function* () {
@@ -128,8 +127,7 @@ describe("schema-rejection wire shape", () => {
         expect(res.status).toBe(400)
         // 1 KB cap + small JSON envelope ≈ <2 KB — never tens of KB.
         expect(body.length).toBeLessThan(2 * 1024)
-        const parsed = JSON.parse(body)
-        expect(parsed.data.message).not.toContain(huge)
+        expect(JSON.parse(body).data.message).not.toContain(huge)
       }),
     { git: true, config: { formatter: false, lsp: false } },
   )

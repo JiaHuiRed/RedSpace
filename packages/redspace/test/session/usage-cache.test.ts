@@ -54,8 +54,7 @@ const updateAssistant = Effect.fn("Test.updateAssistant")(function* (
   output: number,
   cost: number,
 ) {
-  const session = yield* SessionNs.Service
-  yield* session.updateMessage({
+  yield* (yield* SessionNs.Service).updateMessage({
     id,
     sessionID,
     role: "assistant",
@@ -246,8 +245,7 @@ describe("SessionUsage.aggregate 指纹短路", () => {
     const before = yield* SessionUsage.aggregate({ projectID: project, range: "all", now })
     expect(before.tokens.output).toBe(100)
 
-    const session = yield* SessionNs.Service
-    yield* session.removeMessage({ sessionID, messageID: id })
+    yield* (yield* SessionNs.Service).removeMessage({ sessionID, messageID: id })
     const after = yield* SessionUsage.aggregate({ projectID: project, range: "all", now })
 
     expect(after).not.toBe(before)

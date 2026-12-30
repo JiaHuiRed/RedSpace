@@ -2048,8 +2048,7 @@ describe("session.message-v2.fromError", () => {
         responseHeaders: { "content-type": "application/json" },
         isRetryable: false,
       })
-      const result = MessageV2.fromError(error, { providerID })
-      expect(MessageV2.ContextOverflowError.isInstance(result)).toBe(true)
+      expect(MessageV2.ContextOverflowError.isInstance(MessageV2.fromError(error, { providerID }))).toBe(true)
     })
   })
 
@@ -2069,8 +2068,7 @@ describe("session.message-v2.fromError", () => {
       }),
       isRetryable: false,
     })
-    const result = MessageV2.fromError(error, { providerID })
-    expect(MessageV2.ContextOverflowError.isInstance(result)).toBe(true)
+    expect(MessageV2.ContextOverflowError.isInstance(MessageV2.fromError(error, { providerID }))).toBe(true)
   })
 
   test("does not classify 429 no body as context overflow", () => {
@@ -2323,8 +2321,7 @@ describe("session.message-v2.latest", () => {
           yield newestFirst[newestFirst.length - 1]!
         }
       }
-      const out = MessageV2.filterCompactedOrdered(source())
-      expect(out.length).toBeGreaterThan(0)
+      expect(MessageV2.filterCompactedOrdered(source()).length).toBeGreaterThan(0)
       expect(pulled).toBeLessThanOrEqual(newestFirst.length)
     })
 
@@ -2469,8 +2466,7 @@ describe("session.message-v2.compareTime id wrap-around", () => {
 
   test("same-ms tie-break falls back to id lexicographic order", () => {
     const a = withCreated(userInfo("msg_fffffffff0001AA"), 1_000)
-    const b = withCreated(userInfo("msg_fffffffff0002BB"), 1_000)
-    expect(MessageV2.compareTime(b, a)).toBeGreaterThan(0)
+    expect(MessageV2.compareTime(withCreated(userInfo("msg_fffffffff0002BB"), 1_000), a)).toBeGreaterThan(0)
   })
 
   test("latest() picks newest user by created, not by id", () => {

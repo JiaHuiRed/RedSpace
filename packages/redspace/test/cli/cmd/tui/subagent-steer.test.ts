@@ -23,11 +23,9 @@ describe("steer drafts", () => {
 
   test("keeps the requestID for retries of the same text and rotates on edit", () => {
     const first = steerRequest("ses_child", "重点看 data_sync.py")
-    const retry = steerRequest("ses_child", "重点看 data_sync.py")
-    expect(retry.requestID).toBe(first.requestID)
+    expect(steerRequest("ses_child", "重点看 data_sync.py").requestID).toBe(first.requestID)
 
-    const edited = steerRequest("ses_child", "重点看 data_sync.py，先别看归档")
-    expect(edited.requestID).not.toBe(first.requestID)
+    expect(steerRequest("ses_child", "重点看 data_sync.py，先别看归档").requestID).not.toBe(first.requestID)
   })
 
   test("clear removes the stored draft", () => {

@@ -171,8 +171,7 @@ describe("tool.code_refs", () => {
   )
 
   it.instance("distinguishes Godot declarations, comments, calls and connection candidates without inferring bindings", function* () {
-    const tool = yield* init(yield* CodeRefsTool)
-    const result = yield* tool.execute({ name: "on_hit" }, ctx)
+    const result = yield* (yield* init(yield* CodeRefsTool)).execute({ name: "on_hit" }, ctx)
     expect(result.metadata.mode).toBe("text")
     expect(result.output).toContain("not verified bindings")
     const sites = result.output
@@ -264,8 +263,7 @@ describe("tool.code_refs", () => {
           ]
         }),
     })
-    const tool = yield* init(yield* CodeRefsTool)
-    const result = yield* tool
+    const result = yield* (yield* init(yield* CodeRefsTool))
       .execute({ name: "draw", file: anchor, line: 1, column: 18 }, next)
       .pipe(Effect.provide(lsp))
     expect(result.metadata).toMatchObject({ mode: "semantic", shown: 3, incomplete: true })
@@ -508,8 +506,7 @@ describe("tool.code_refs", () => {
   })
 
   it.instance("orders text fallback candidates by source, test then documentation tier", function* () {
-    const tool = yield* init(yield* CodeRefsTool)
-    const result = yield* tool.execute({ name: "draw" }, ctx)
+    const result = yield* (yield* init(yield* CodeRefsTool)).execute({ name: "draw" }, ctx)
     const source = result.output.indexOf("src/use.ts:1:1")
     const test = result.output.indexOf("test/use.test.ts:1:1")
     const docs = result.output.indexOf("docs/guide.md:1:1")
@@ -752,8 +749,7 @@ it.instance(
   "reports the receiving script only for a literal local Godot scene connection",
   () =>
     Effect.gen(function* () {
-      const tool = yield* init(yield* CodeRefsTool)
-      const result = yield* tool.execute({ name: "on_click" }, ctx)
+      const result = yield* (yield* init(yield* CodeRefsTool)).execute({ name: "on_click" }, ctx)
       expect(result.output).toContain("UI → res://controls.gd")
       expect(result.output.match(/res:\/\/controls.gd/g)).toHaveLength(1)
       expect(result.metadata.mode).toBe("text")

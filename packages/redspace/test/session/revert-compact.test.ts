@@ -309,8 +309,7 @@ describe("revert + compact workflow", () => {
     const session = yield* Session.Service
     const revert = yield* SessionRevert.Service
 
-    const info = yield* session.create({})
-    const sessionID = info.id
+    const sessionID = (yield* session.create({})).id
 
     const userMsg = yield* user(sessionID)
 
@@ -358,8 +357,7 @@ describe("revert + compact workflow", () => {
     sessionInfo = yield* session.get(sessionID)
     expect(sessionInfo.revert).toBeUndefined()
 
-    const messages = yield* session.messages({ sessionID })
-    expect(messages.length).toBe(0)
+    expect((yield* session.messages({ sessionID })).length).toBe(0)
 
     yield* session.remove(sessionID)
   }, { git: true }))
@@ -368,8 +366,7 @@ describe("revert + compact workflow", () => {
     const session = yield* Session.Service
     const revert = yield* SessionRevert.Service
 
-    const info = yield* session.create({})
-    const sid = info.id
+    const sid = (yield* session.create({})).id
 
     const u1 = yield* user(sid)
     const p1 = yield* text(sid, u1.id, "first part")
@@ -382,16 +379,14 @@ describe("revert + compact workflow", () => {
       summary: { additions: 0, deletions: 0, files: 0 },
     })
 
-    const state = yield* session.get(sid)
-    yield* revert.cleanup(state)
+    yield* revert.cleanup(yield* session.get(sid))
 
     const msgs = yield* session.messages({ sessionID: sid })
     expect(msgs.length).toBe(1)
     expect(msgs[0].parts.length).toBe(1)
     expect(msgs[0].parts[0].id).toBe(p1.id)
 
-    const cleared = yield* session.get(sid)
-    expect(cleared.revert).toBeUndefined()
+    expect((yield* session.get(sid)).revert).toBeUndefined()
   }, { git: true }))
 
   it.live("cleanup removes messages after revert point but keeps earlier ones", inDirectory(function* (dir) {
@@ -417,8 +412,7 @@ describe("revert + compact workflow", () => {
       summary: { additions: 0, deletions: 0, files: 0 },
     })
 
-    const state = yield* session.get(sid)
-    yield* revert.cleanup(state)
+    yield* revert.cleanup(yield* session.get(sid))
 
     const msgs = yield* session.messages({ sessionID: sid })
     const ids = msgs.map((m) => m.info.id)
@@ -547,8 +541,7 @@ describe("revert + compact workflow", () => {
     const session = yield* Session.Service
     const revert = yield* SessionRevert.Service
 
-    const info = yield* session.create({})
-    const sid = info.id
+    const sid = (yield* session.create({})).id
 
     const u1 = yield* user(sid)
     yield* text(sid, u1.id, "hello")
@@ -557,8 +550,7 @@ describe("revert + compact workflow", () => {
     expect(state.revert).toBeUndefined()
     yield* revert.cleanup(state)
 
-    const msgs = yield* session.messages({ sessionID: sid })
-    expect(msgs.length).toBe(1)
+    expect((yield* session.messages({ sessionID: sid })).length).toBe(1)
   }, { git: true }))
 
   it.live("restore messages in sequential order", inDirectory(function* (dir) {
@@ -570,8 +562,7 @@ describe("revert + compact workflow", () => {
     yield* write(path.join(dir, "b.txt"), "b0")
     yield* write(path.join(dir, "c.txt"), "c0")
 
-    const info = yield* session.create({})
-    const sid = info.id
+    const sid = (yield* session.create({})).id
 
     const turn = Effect.fn("test.turn")(function* (file: string, next: string) {
       const u = yield* user(sid)
@@ -658,8 +649,7 @@ describe("revert + compact workflow", () => {
 
     yield* write(path.join(dir, "a.txt"), "a0")
 
-    const info = yield* session.create({})
-    const sid = info.id
+    const sid = (yield* session.create({})).id
 
     const turn = Effect.fn("test.turnSame")(function* (next: string) {
       const u = yield* user(sid)

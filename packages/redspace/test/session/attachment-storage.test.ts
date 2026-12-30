@@ -187,8 +187,7 @@ it.live("a page fetches shared originals together but still requires a separate 
   const prepare = spyOn(db, "prepare")
   const query = spyOn(db, "query")
   try {
-    const page = yield* MessageV2.page({ sessionID: owner.sessionID, limit: 50 })
-    expect(page.items[0].parts).toEqual(parts)
+    expect((yield* MessageV2.page({ sessionID: owner.sessionID, limit: 50 })).items[0].parts).toEqual(parts)
     const reads = [...prepare.mock.calls, ...query.mock.calls].filter(([sql]) => sql.includes("attachment_blob"))
     expect(reads).toHaveLength(1)
   } finally {

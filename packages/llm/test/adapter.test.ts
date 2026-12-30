@@ -117,8 +117,7 @@ describe("llm route", () => {
   })
 
   it.effect("selects routes by model route value", function* () {
-    const llm = yield* LLMClient.Service
-    const prepared = yield* llm.prepare(
+    const prepared = yield* (yield* LLMClient.Service).prepare(
       LLM.updateRequest(request, { model: updateModel(request.model, { route: configuredGemini }) }),
     )
 

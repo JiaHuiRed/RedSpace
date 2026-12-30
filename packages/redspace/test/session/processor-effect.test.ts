@@ -454,8 +454,7 @@ withToolEvents(readCall("a", "A.md"), readCall("b", "B.md"), readResult("b", "B.
       const { handle, request, calls } = yield* step()
       const guard = handle.guardToolCall!
       yield* guard("a", "read", { filePath: "A.md" })
-      const duplicate = yield* Effect.exit(guard("a", "read", { filePath: "B.md" }))
-      expect(Exit.isFailure(duplicate)).toBe(true)
+      expect(Exit.isFailure(yield* Effect.exit(guard("a", "read", { filePath: "B.md" })))).toBe(true)
       yield* guard("b", "read", { filePath: "B.md" })
       yield* guard("parent", "run_code", {})
       yield* guard("parent:rc1", "read", { filePath: "A.md" })
@@ -500,8 +499,7 @@ withToolEvents(
       })
       const original = calls()
       expect(yield* handle.process(request)).toBe("continue")
-      const repeated = yield* Effect.exit(handle.guardToolCall!("a", "read", input))
-      expect(Exit.isFailure(repeated)).toBe(true)
+      expect(Exit.isFailure(yield* Effect.exit(handle.guardToolCall!("a", "read", input)))).toBe(true)
       expect(calls()).toEqual(original)
       expect(
         yield* handle.updateToolCall("a", "read", () => {
@@ -738,8 +736,7 @@ it.live("session.processor streams pending tool args as throttled raw deltas", (
         const bus = yield* Bus.Service
 
         const rawDeltas: string[] = []
-        const deltaEvents = yield* bus.subscribe(MessageV2.Event.PartDelta)
-        yield* Stream.runForEach(deltaEvents, (event) =>
+        yield* Stream.runForEach(yield* bus.subscribe(MessageV2.Event.PartDelta), (event) =>
           Effect.sync(() => {
             if (event.properties.field === "raw") rawDeltas.push(event.properties.delta)
           }),
@@ -881,14 +878,12 @@ it.live("session.processor effect tests correct a leaked historical reference mi
         // 客户端视角：delta 是纯追加，updated 是整条替换——纠偏只能靠后者
         const deltas: string[] = []
         const updates: string[] = []
-        const deltaEvents = yield* bus.subscribe(MessageV2.Event.PartDelta)
-        yield* Stream.runForEach(deltaEvents, (event) =>
+        yield* Stream.runForEach(yield* bus.subscribe(MessageV2.Event.PartDelta), (event) =>
           Effect.sync(() => {
             if (event.properties.field === "text") deltas.push(event.properties.delta)
           }),
         ).pipe(Effect.forkScoped)
-        const updateEvents = yield* bus.subscribe(MessageV2.Event.PartUpdated)
-        yield* Stream.runForEach(updateEvents, (event) => {
+        yield* Stream.runForEach(yield* bus.subscribe(MessageV2.Event.PartUpdated), (event) => {
           if (event.properties.part.type === "text") updates.push(event.properties.part.text)
           return Effect.void
         }).pipe(Effect.forkScoped)
@@ -947,8 +942,7 @@ it.live("session.processor retries a reference repetition once", () =>
         const marker = "[历史记录参考：msg_example]"
         yield* llm.push(reply().text(marker.repeat(30)).stop(), reply().text("正常继续").stop())
         const { msg, handle, input } = yield* processorTurn(dir, "hi")
-        const result = yield* handle.process(input)
-        expect(result).toBe("continue")
+        expect(yield* handle.process(input)).toBe("continue")
         expect(yield* llm.calls).toBe(2)
         const text = MessageV2.parts(msg.id).filter((part) => part.type === "text").map((part) => part.text).join("")
         expect(text).toBe("正常继续")
@@ -967,8 +961,7 @@ it.live("session.processor retries reference repetition when markers and newline
        const chunked = reply().text(marker).text("\n").text(marker).text("\n").text(marker).text("\n").stop()
        yield* llm.push(chunked, reply().text("正常继续").stop())
        const { msg, handle, input } = yield* processorTurn(dir, "hi")
-       const result = yield* handle.process(input)
-       expect(result).toBe("continue")
+       expect(yield* handle.process(input)).toBe("continue")
        expect(yield* llm.calls).toBe(2)
        const text = MessageV2.parts(msg.id).filter((part) => part.type === "text").map((part) => part.text).join("")
        expect(text).toBe("正常继续")
@@ -984,8 +977,7 @@ it.live("session.processor stops after a second reference repetition", () =>
         const marker = "[Historical reference: msg_001a180ffe3ca0015QYWW2GTomXHTT]"
         yield* llm.push(reply().text(marker.repeat(30)).stop(), reply().text(marker.repeat(30)).stop())
         const { msg, handle, input } = yield* processorTurn(dir, "hi")
-        const result = yield* handle.process(input)
-        expect(result).toBe("stop")
+        expect(yield* handle.process(input)).toBe("stop")
         expect(yield* llm.calls).toBe(2)
         const text = MessageV2.parts(msg.id).filter((part) => part.type === "text").map((part) => part.text).join("")
         expect(text).toContain("自动重试一次后仍未停止")
@@ -1008,8 +1000,7 @@ it.live("session.processor cancels the stream and stops on an n-gram repetition"
         const repeated = unit.repeat(12)
         const afterTrip = "AFTER_NGRAM_TRIP_MUST_NOT_APPEAR"
         const loopEvents: Array<{ type: string; textLen: number }> = []
-        const events = yield* bus.subscribe(Session.Event.LoopDetected)
-        yield* Stream.runForEach(events, (event) =>
+        yield* Stream.runForEach(yield* bus.subscribe(Session.Event.LoopDetected), (event) =>
           Effect.sync(() => {
             loopEvents.push({ type: event.properties.type, textLen: event.properties.textLen })
           }),
@@ -1084,8 +1075,7 @@ it.live("session.processor stops a reasoning-channel n-gram repetition without c
         // 的 gate 上——只有真取消才会返回。
         const gate = Promise.withResolvers<void>()
         const loopEvents: string[] = []
-        const events = yield* bus.subscribe(Session.Event.LoopDetected)
-        yield* Stream.runForEach(events, (event) =>
+        yield* Stream.runForEach(yield* bus.subscribe(Session.Event.LoopDetected), (event) =>
           Effect.sync(() => {
             loopEvents.push(event.properties.type)
           }),
@@ -1182,8 +1172,7 @@ it.live("session.processor effect tests discard an echoed summary body across ch
       Effect.gen(function* () {
         const bus = yield* Bus.Service
         const deltas: string[] = []
-        const events = yield* bus.subscribe(MessageV2.Event.PartDelta)
-        yield* Stream.runForEach(events, (event) =>
+        yield* Stream.runForEach(yield* bus.subscribe(MessageV2.Event.PartDelta), (event) =>
           Effect.sync(() => {
             if (event.properties.field === "text") deltas.push(event.properties.delta)
           }),
@@ -1261,8 +1250,7 @@ it.live("session.processor preserves quoted summary markers and subsequent text 
       Effect.gen(function* () {
         const bus = yield* Bus.Service
         const deltas: string[] = []
-        const events = yield* bus.subscribe(MessageV2.Event.PartDelta)
-        yield* Stream.runForEach(events, (event) =>
+        yield* Stream.runForEach(yield* bus.subscribe(MessageV2.Event.PartDelta), (event) =>
           Effect.sync(() => {
             if (event.properties.field === "text") deltas.push(event.properties.delta)
           }),

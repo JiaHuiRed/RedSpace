@@ -114,8 +114,7 @@ description: Extra path copy.
     expect(dirs).toContain(path.join(dir, ".redcode", "skill", "dup-skill"))
     expect(dirs).toContain(path.join(dir, "extra-skills", "dup-skill"))
 
-    const item = yield* skill.get("dup-skill")
-    expect(item?.description).toBe("Extra path copy.")
+    expect((yield* skill.get("dup-skill"))?.description).toBe("Extra path copy.")
   }, { git: true, config: { skills: { paths: ["extra-skills"] } } }))
 
   it.live("discovers project skill metadata and directories from .redcode/skill/", inDirectory(function* (dir) {

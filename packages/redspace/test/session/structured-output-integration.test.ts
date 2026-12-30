@@ -19,8 +19,7 @@ describe("StructuredOutput Integration", () => {
     () =>
       Effect.gen(function* () {
         const prompt = yield* SessionPrompt.Service
-        const sessions = yield* Session.Service
-        const session = yield* sessions.create({ title: "Structured Output Test" })
+        const session = yield* (yield* Session.Service).create({ title: "Structured Output Test" })
 
         const result = yield* prompt.prompt({
           sessionID: session.id,
@@ -69,8 +68,7 @@ describe("StructuredOutput Integration", () => {
     () =>
       Effect.gen(function* () {
         const prompt = yield* SessionPrompt.Service
-        const sessions = yield* Session.Service
-        const session = yield* sessions.create({ title: "Nested Schema Test" })
+        const session = yield* (yield* Session.Service).create({ title: "Nested Schema Test" })
 
         const result = yield* prompt.prompt({
           sessionID: session.id,
@@ -134,8 +132,7 @@ describe("StructuredOutput Integration", () => {
     () =>
       Effect.gen(function* () {
         const prompt = yield* SessionPrompt.Service
-        const sessions = yield* Session.Service
-        const session = yield* sessions.create({ title: "Text Output Test" })
+        const session = yield* (yield* Session.Service).create({ title: "Text Output Test" })
 
         const result = yield* prompt.prompt({
           sessionID: session.id,

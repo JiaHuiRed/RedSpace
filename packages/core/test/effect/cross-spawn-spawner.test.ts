@@ -69,13 +69,11 @@ describe("cross-spawn spawner", () => {
 
     fx.effect("captures multiple lines", function* () {
       const handle = yield* js('console.log("line1"); console.log("line2"); console.log("line3")')
-      const out = yield* decodeByteStream(handle.stdout)
-      expect(out).toBe("line1\nline2\nline3")
+      expect(yield* decodeByteStream(handle.stdout)).toBe("line1\nline2\nline3")
     })
 
     fx.effect("returns exit code", function* () {
-      const handle = yield* js("process.exit(0)")
-      const code = yield* handle.exitCode
+      const code = yield* (yield* js("process.exit(0)")).exitCode
       expect(code).toBe(ChildProcessSpawner.ExitCode(0))
     })
 
@@ -117,8 +115,7 @@ describe("cross-spawn spawner", () => {
         env: { TEST_VAR: Redacted.make("test_value") },
         extendEnv: true,
       })
-      const out = yield* decodeByteStream(handle.stdout)
-      expect(out).toBe("test_value")
+      expect(yield* decodeByteStream(handle.stdout)).toBe("test_value")
     })
 
     fx.effect("passes multiple environment variables", function* () {
@@ -129,15 +126,13 @@ describe("cross-spawn spawner", () => {
           extendEnv: true,
         },
       )
-      const out = yield* decodeByteStream(handle.stdout)
-      expect(out).toBe("one-two-three")
+      expect(yield* decodeByteStream(handle.stdout)).toBe("one-two-three")
     })
   })
 
   describe("stderr", () => {
     fx.effect("captures stderr output", function* () {
-      const handle = yield* js('process.stderr.write("error message")')
-      const err = yield* decodeByteStream(handle.stderr)
+      const err = yield* decodeByteStream((yield* js('process.stderr.write("error message")')).stderr)
       expect(err).toBe("error message")
     })
 
@@ -163,14 +158,12 @@ describe("cross-spawn spawner", () => {
 
   describe("combined output (all)", () => {
     fx.effect("captures stdout via .all when no stderr", function* () {
-      const handle = yield* ChildProcess.make("echo", ["hello from stdout"])
-      const all = yield* decodeByteStream(handle.all)
+      const all = yield* decodeByteStream((yield* ChildProcess.make("echo", ["hello from stdout"])).all)
       expect(all).toBe("hello from stdout")
     })
 
     fx.effect("captures stderr via .all when no stdout", function* () {
-      const handle = yield* js('process.stderr.write("hello from stderr")')
-      const all = yield* decodeByteStream(handle.all)
+      const all = yield* decodeByteStream((yield* js('process.stderr.write("hello from stderr")')).all)
       expect(all).toBe("hello from stderr")
     })
   })
@@ -233,8 +226,7 @@ describe("cross-spawn spawner", () => {
     fx.effect("isRunning reflects process state", function* () {
       const handle = yield* js('process.stdout.write("done")')
       yield* handle.exitCode
-      const running = yield* handle.isRunning
-      expect(running).toBe(false)
+      expect(yield* handle.isRunning).toBe(false)
     })
   })
 

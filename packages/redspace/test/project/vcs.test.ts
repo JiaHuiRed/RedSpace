@@ -100,8 +100,7 @@ describe("Vcs", () => {
     yield* write(head, `ref: refs/heads/${branch}\n`)
     yield* publishHeadChangeUntil(pending, head)
 
-    const updated = yield* Deferred.await(pending).pipe(Effect.timeout("2 seconds"))
-    expect(updated).toBe(branch)
+    expect(yield* Deferred.await(pending).pipe(Effect.timeout("2 seconds"))).toBe(branch)
     expect(yield* vcs.branch()).toBe(branch)
   }, { git: true })
 })
@@ -112,8 +111,7 @@ describe("Vcs diff", () => {
   })
 
   it.instance("defaultBranch() falls back to main", function* () {
-    const test = yield* TestInstance
-    yield* git(test.directory, ["branch", "-M", "main"])
+    yield* git((yield* TestInstance).directory, ["branch", "-M", "main"])
 
     const vcs = yield* init()
     const branch = yield* vcs.defaultBranch()
@@ -211,8 +209,7 @@ describe("Vcs diff", () => {
   }, { git: true })
 
   it.instance("diff('git') handles special filenames", function* () {
-    const test = yield* TestInstance
-    yield* write(path.join(test.directory, weird), "hello\n")
+    yield* write(path.join((yield* TestInstance).directory, weird), "hello\n")
 
     const vcs = yield* init()
     const diff = yield* vcs.diff("git")
@@ -225,8 +222,7 @@ describe("Vcs diff", () => {
         }),
       ]),
     )
-    const selected = yield* vcs.diff("git", { file: weird })
-    expect(selected).toEqual([diff.find((item) => item.file === weird)!])
+    expect(yield* vcs.diff("git", { file: weird })).toEqual([diff.find((item) => item.file === weird)!])
     expect(yield* vcs.diff("git", { file: "*.txt" })).toEqual([])
   }, { git: true })
 

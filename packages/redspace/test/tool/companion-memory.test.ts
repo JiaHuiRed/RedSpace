@@ -100,8 +100,7 @@ const run = Effect.fn("CompanionMemoryTest.run")(function* (
   args: Tool.InferParameters<typeof CompanionMemoryTool>,
   context: Tool.Context,
 ) {
-  const info = yield* CompanionMemoryTool
-  const tool = yield* info.init()
+  const tool = yield* (yield* CompanionMemoryTool).init()
   return yield* tool.execute(args, context)
 })
 
@@ -134,8 +133,7 @@ it.live("visits a running workspace from home and follows its session to the loc
     const page = yield* visit.execute({ directory: code.directory }, context)
     expect(JSON.parse(page.output).sessions).toMatchObject([{ sessionID: code.id, activity: "busy" }])
     yield* status.set(code.id, { type: "idle" }).pipe(provideInstance(workspace))
-    const detail = yield* visit.execute({ sessionID: code.id }, context)
-    expect(JSON.parse(detail.output)).toMatchObject({
+    expect(JSON.parse((yield* visit.execute({ sessionID: code.id }, context)).output)).toMatchObject({
       activity: "idle", directory: code.directory, notes: path.join(code.directory, ".redcode", "RedSpace.md"),
       recent: [{ role: "user", text: "Measure orchard load time" }],
     })

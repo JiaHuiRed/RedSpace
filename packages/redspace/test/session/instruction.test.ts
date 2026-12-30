@@ -213,8 +213,7 @@ describe("Instruction.resolve", () => {
         const filepath = path.join(dir, "subdir", "nested", "file.ts")
         const id = MessageID.make("msg_message-claim-3")
 
-        const results = yield* svc.resolve(loaded(agents), filepath, id)
-        expect(results).toEqual([])
+        expect(yield* svc.resolve(loaded(agents), filepath, id)).toEqual([])
       }),
     ),
   )
@@ -227,8 +226,7 @@ describe("Instruction.resolve", () => {
       },
       (dir) =>
         Effect.gen(function* () {
-          const svc = yield* Instruction.Service
-          const results = yield* svc.resolve(
+          const results = yield* (yield* Instruction.Service).resolve(
             [],
             path.join(dir, "subdir", "nested", "file.ts"),
             MessageID.make("msg_message-budget-source-1"),
@@ -249,8 +247,7 @@ describe("Instruction.resolve", () => {
       },
       (dir) =>
         Effect.gen(function* () {
-          const svc = yield* Instruction.Service
-          const results = yield* svc.resolve(
+          const results = yield* (yield* Instruction.Service).resolve(
             [],
             path.join(dir, "subdir", "nested", "file.ts"),
             MessageID.make("msg_message-budget-total-1"),
@@ -274,8 +271,7 @@ describe("Instruction.resolve", () => {
     yield* writeFiles(sibling, { "AGENTS.md": "# Sibling rules", "nested/file.ts": "const x = 1" })
 
     yield* Effect.gen(function* () {
-      const svc = yield* Instruction.Service
-      const results = yield* svc.resolve(
+      const results = yield* (yield* Instruction.Service).resolve(
         [],
         path.join(sibling, "nested", "file.ts"),
         MessageID.make("msg_message-path-sibling-1"),
@@ -300,8 +296,7 @@ describe("Instruction.resolve", () => {
     )
 
     yield* Effect.gen(function* () {
-      const svc = yield* Instruction.Service
-      const results = yield* svc.resolve(
+      const results = yield* (yield* Instruction.Service).resolve(
         [],
         path.join(link, "file.ts"),
         MessageID.make("msg_message-path-link-1"),
@@ -451,8 +446,7 @@ describe("Instruction.systemPaths global config", () => {
     const projectTmp = yield* tmpdirScoped()
 
     yield* Effect.gen(function* () {
-      const svc = yield* Instruction.Service
-      const paths = yield* svc.systemPaths()
+      const paths = yield* (yield* Instruction.Service).systemPaths()
       expect(paths.has(path.join(globalTmp, "AGENTS.md"))).toBe(true)
     }).pipe(provideInstance(projectTmp), provideInstruction({ home: globalTmp, config: globalTmp }))
   })
@@ -467,8 +461,7 @@ describe("Instruction.system instruction_budget", () => {
     const projectTmp = yield* tmpWithFiles({ "AGENTS.md": big })
 
     yield* Effect.gen(function* () {
-      const svc = yield* Instruction.Service
-      const rules = yield* svc.system()
+      const rules = yield* (yield* Instruction.Service).system()
       expect(rules.some((r) => r.includes("# Global Instructions"))).toBe(true)
       expect(rules.some((r) => r.includes(big))).toBe(false)
     }).pipe(
@@ -484,8 +477,7 @@ describe("Instruction.system instruction_budget", () => {
     const projectTmp = yield* tmpWithFiles({ "AGENTS.md": big })
 
     yield* Effect.gen(function* () {
-      const svc = yield* Instruction.Service
-      const rules = yield* svc.system()
+      const rules = yield* (yield* Instruction.Service).system()
       expect(rules.some((r) => r.includes(big))).toBe(true)
     }).pipe(
       provideInstance(projectTmp),
@@ -506,8 +498,7 @@ describe("Instruction.system max_total_bytes", () => {
     const projectTmp = yield* tmpWithFiles({ "AGENTS.md": agents(1000) })
 
     yield* Effect.gen(function* () {
-      const svc = yield* Instruction.Service
-      const rules = yield* svc.system()
+      const rules = yield* (yield* Instruction.Service).system()
       // 两份各约 1KB，预算 1.5KB → 后注入的项目级被整份丢掉，全局级完整保留
       expect(rules.some((r) => r.includes(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}`))).toBe(true)
       expect(rules.some((r) => r.includes(`Instructions from: ${path.join(projectTmp, "AGENTS.md")}`))).toBe(false)
@@ -531,8 +522,7 @@ describe("Instruction.system max_total_bytes", () => {
     const projectTmp = yield* tmpdirScoped()
 
     yield* Effect.gen(function* () {
-      const svc = yield* Instruction.Service
-      const rules = yield* svc.system()
+      const rules = yield* (yield* Instruction.Service).system()
       // 只剩一个来源仍然超限：不能整份丢光（那就什么指令都没了），截断它本身并带标记
       expect(rules.some((r) => r.includes(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}`))).toBe(true)
       expect(rules.some((r) => r.includes("truncated at 2000 bytes"))).toBe(true)
@@ -552,8 +542,7 @@ describe("Instruction.system max_total_bytes", () => {
     const projectTmp = yield* tmpWithFiles({ "AGENTS.md": agents(100) })
 
     yield* Effect.gen(function* () {
-      const svc = yield* Instruction.Service
-      const rules = yield* svc.system()
+      const rules = yield* (yield* Instruction.Service).system()
       expect(rules.some((r) => r.includes(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}`))).toBe(true)
       expect(rules.some((r) => r.includes(`Instructions from: ${path.join(projectTmp, "AGENTS.md")}`))).toBe(true)
       // 预算内不出现任何声明行
@@ -576,8 +565,7 @@ describe("Instruction.system max_total_bytes", () => {
     const projectTmp = yield* tmpdirScoped()
 
     yield* Effect.gen(function* () {
-      const svc = yield* Instruction.Service
-      const rules = yield* svc.system({ partner: false })
+      const rules = yield* (yield* Instruction.Service).system({ partner: false })
       // 必须只看来源本体：声明行里也含被丢来源的路径，混在一起会让断言因错误的原因通过
       const kept = rules.filter((r) => /^(Instructions|Engineering memory) from:/.test(r))
       // 预算 1500 < 两个来源正文合计 1800：MEMORY 先丢，AGENTS 完整保留。
@@ -603,8 +591,7 @@ describe("Instruction.system max_total_bytes", () => {
     yield* writeFiles(extra, Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`${long}${i}.md`, agents(50)])))
 
     yield* Effect.gen(function* () {
-      const svc = yield* Instruction.Service
-      const rules = yield* svc.system()
+      const rules = yield* (yield* Instruction.Service).system()
       const notice = rules.find((r) => r.includes("instruction source(s) dropped"))!
       expect(Buffer.byteLength(notice)).toBeLessThanOrEqual(2048)
       const names = Array.from({ length: 12 }, (_, i) => `${long}${i}.md`)
@@ -644,8 +631,7 @@ describe("Instruction.system max_total_bytes", () => {
   it.live("does not discover legacy client-specific Soul files", () =>
     withFiles({ ".redcode/souls/Tsoul.md": "# TUI", ".redcode/souls/Gsoul.md": "# GUI" }, (dir) =>
       Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const paths = yield* svc.systemPaths()
+        const paths = yield* (yield* Instruction.Service).systemPaths()
         expect(paths.has(path.join(dir, ".redcode", "souls", "Tsoul.md"))).toBe(false)
         expect(paths.has(path.join(dir, ".redcode", "souls", "Gsoul.md"))).toBe(false)
       }),
@@ -659,8 +645,7 @@ describe("Instruction.system agents filter", () => {
   it.live("agents:false drops project AGENTS.md and MEMORY.md from injection", () =>
     withFiles({ "AGENTS.md": "# Project rules", "MEMORY.md": "# Memory lessons" }, (dir) =>
       Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const parts = yield* svc.system({ memory: false, agents: false })
+        const parts = yield* (yield* Instruction.Service).system({ memory: false, agents: false })
         expect(parts.join("\n")).not.toContain(path.join(dir, "AGENTS.md"))
         expect(parts.join("\n")).not.toContain(path.join(dir, "MEMORY.md"))
       }),
@@ -674,8 +659,7 @@ describe("Instruction.describe", () => {
   it.live("reports injected sources with raw and effective bytes", () =>
     withFiles({ "AGENTS.md": "# Project rules" }, (dir) =>
       Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const inv = yield* svc.describe()
+        const inv = yield* (yield* Instruction.Service).describe()
         const source = inv.sources.find((s) => s.path === path.join(dir, "AGENTS.md"))
         expect(source).toBeDefined()
         expect(source!.status).toBe("injected")
@@ -695,8 +679,7 @@ describe("Instruction.describe", () => {
       { "AGENTS.md": "# Project rules here", "MEMORY.md": "# Memory lessons here" },
       (dir) =>
         Effect.gen(function* () {
-          const svc = yield* Instruction.Service
-          const inv = yield* svc.describe({ partner: false })
+          const inv = yield* (yield* Instruction.Service).describe({ partner: false })
           const byPath = new Map(inv.sources.map((s) => [s.path, s]))
           // RETENTION：memory(1) 比 agents(0) 先被丢；独苗超总预算时截断（marker 追加在
           // 预算之后，最终字节允许超 maxTotalBytes——system() 的既有行为，清单如实反映）。
@@ -783,8 +766,7 @@ describe("Instruction remote fetch budget (RC-01)", () => {
     const url = `http://127.0.0.1:${server.port}/rules`
     try {
       yield* Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const rules = yield* svc.system()
+        const rules = yield* (yield* Instruction.Service).system()
         expect(rules.some((r) => r.includes("# Remote rules"))).toBe(true)
       }).pipe(
         provideInstance(projectTmp),
@@ -929,8 +911,7 @@ describe("Instruction remote fetch budget (RC-01)", () => {
     const url = `http://127.0.0.1:${server.port}/broken`
     try {
       yield* Effect.gen(function* () {
-        const svc = yield* Instruction.Service
-        const rules = yield* svc.system()
+        const rules = yield* (yield* Instruction.Service).system()
         expect(rules.some((r) => r.includes("# Partial rules"))).toBe(false)
       }).pipe(
         provideInstance(projectTmp),

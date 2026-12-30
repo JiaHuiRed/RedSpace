@@ -39,8 +39,7 @@ const registerDisposerScoped = (disposer: (directory: string) => Promise<void>) 
 describe("InstanceStore", () => {
   it.live("loads instance context", function* () {
     const dir = yield* tmpdirScoped({ git: true })
-    const store = yield* InstanceStore.Service
-    const ctx = yield* store.load({ directory: dir })
+    const ctx = yield* (yield* InstanceStore.Service).load({ directory: dir })
 
     expect(ctx.directory).toBe(dir)
     expect(ctx.worktree).toBe(dir)
@@ -144,13 +143,11 @@ describe("InstanceStore", () => {
     )
 
     yield* setBootstrap(InstanceState.get(state).pipe(Effect.andThen(Effect.die(new Error("init failed")))))
-    const failed = yield* store.load({ directory: dir }).pipe(Effect.exit)
-    expect(Exit.isFailure(failed)).toBe(true)
+    expect(Exit.isFailure(yield* store.load({ directory: dir }).pipe(Effect.exit))).toBe(true)
     expect(closed).toBe(1)
 
     yield* setBootstrap(InstanceState.get(state).pipe(Effect.asVoid))
-    const ctx = yield* store.load({ directory: dir })
-    expect(ctx.directory).toBe(dir)
+    expect((yield* store.load({ directory: dir })).directory).toBe(dir)
     expect(created).toBe(2)
   })
 
@@ -173,8 +170,7 @@ describe("InstanceStore", () => {
       yield* Effect.promise(() => started.promise)
       const closing = yield* store.dispose(first).pipe(Effect.forkScoped({ startImmediately: true }))
       const waiting = yield* store[operation]({ directory: dir }).pipe(Effect.forkScoped({ startImmediately: true }))
-      const second = yield* store.load({ directory: other })
-      expect(second.directory).toBe(other)
+      expect((yield* store.load({ directory: other })).directory).toBe(other)
       release.resolve()
       const opened = yield* Fiber.join(waiting)
       yield* Fiber.join(close)

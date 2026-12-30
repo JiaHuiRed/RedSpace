@@ -213,8 +213,7 @@ describe("companion profiles and memories", () => {
     yield* souls.update("shared", { content: "A later Code edit." })
     expect(yield* Effect.promise(() => fs.readFile(first.paths.soul, "utf8"))).toBe(legacySoul)
     yield* Effect.promise(() => fs.unlink(first.paths.soul))
-    const missing = yield* service.details("old").pipe(Effect.flip)
-    expect(missing.message).toContain("Soul is unavailable: shared")
+    expect((yield* service.details("old").pipe(Effect.flip)).message).toContain("Soul is unavailable: shared")
     expect((yield* souls.get("shared"))?.content).toBe("A later Code edit.")
   })
 
@@ -406,8 +405,7 @@ describe("companion profiles and memories", () => {
     })
     const recalled = yield* Effect.gen(function* () {
       const fresh = yield* Companion.Service
-      const profile = yield* fresh.get("maple")
-      expect(profile?.name).toBe("Maple")
+      expect((yield* fresh.get("maple"))?.name).toBe("Maple")
       expect((yield* fresh.bootstrap("maple")).text).toContain("辣子鸡")
       return yield* fresh.search({ id: "maple", query: "辣子鸡" })
     }).pipe(Effect.provide(Companion.defaultLayer))

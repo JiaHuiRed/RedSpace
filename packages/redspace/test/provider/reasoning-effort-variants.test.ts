@@ -24,8 +24,7 @@ describe("GLM 推理强度变体", () => {
     for (const id of ["glm-5.3", "glm-5.3-flash"]) {
       expect(variantsOf(id)).toEqual(["low", "high", "max"])
     }
-    const v = ProviderTransform.variants(glm("glm-5.3-flash"))
-    expect(v["max"]).toEqual({
+    expect(ProviderTransform.variants(glm("glm-5.3-flash"))["max"]).toEqual({
       reasoningEffort: "max",
     })
   })
@@ -155,8 +154,7 @@ describe("deepseek-v4 走 openai-compatible 的档位", () => {
     }) as Provider.Model
 
   test("官方 deepseek 的 deepseek-v4-pro 保留 max 档", () => {
-    const v = ProviderTransform.variants(ds("deepseek-v4-pro", "deepseek"))
-    expect(v["max"]).toEqual({ reasoningEffort: "max" })
+    expect(ProviderTransform.variants(ds("deepseek-v4-pro", "deepseek"))["max"]).toEqual({ reasoningEffort: "max" })
   })
 
   test("opencode-go 聚合供应商的 deepseek-v4 也保留 max 档", () => {
@@ -253,8 +251,7 @@ describe("reasoning_options 数据驱动档位", () => {
       [{ type: "effort", values: [42, ""] }],
       [null],
     ]) {
-      const v = ProviderTransform.variants(make("future-model-9", junk))
-      expect(Object.keys(v)).toEqual(["low", "medium", "high"])
+      expect(Object.keys(ProviderTransform.variants(make("future-model-9", junk)))).toEqual(["low", "medium", "high"])
     }
   })
 

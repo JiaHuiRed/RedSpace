@@ -221,8 +221,7 @@ describe("Storage", () => {
     yield* svc.remove(a)
 
     expect(yield* svc.list(prefix)).toEqual([b])
-    const exit = yield* svc.read(a).pipe(Effect.exit)
-    expect(Exit.isFailure(exit)).toBe(true)
+    expect(Exit.isFailure(yield* svc.read(a).pipe(Effect.exit))).toBe(true)
   })
 
   it.live("migration 2 runs when marker contents are invalid", function* () {
@@ -316,8 +315,7 @@ describe("Storage", () => {
     yield* fs.writeWithDirs(path.join(legacy, "storage", "session", "message", "probe", "0.json"), "{")
 
     yield* Effect.gen(function* () {
-      const svc = yield* Storage.Service
-      expect(yield* svc.list(["project"])).toEqual([])
+      expect(yield* (yield* Storage.Service).list(["project"])).toEqual([])
     }).pipe(Effect.provide(remappedStorage(tmp)))
 
     const exit = yield* fs.access(path.join(storage, "migration")).pipe(Effect.exit)

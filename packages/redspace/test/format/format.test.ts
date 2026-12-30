@@ -131,8 +131,7 @@ describe("Format", () => {
           const file = `${dir}/test.txt`
           yield* Effect.promise(() => Bun.write(file, "x"))
 
-          const formatted = yield* Format.use.file(file)
-          expect(formatted).toBe(false)
+          expect(yield* Format.use.file(file)).toBe(false)
         }),
       {
         config: {

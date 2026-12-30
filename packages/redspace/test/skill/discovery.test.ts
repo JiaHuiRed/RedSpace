@@ -57,8 +57,7 @@ describe("Discovery.pull", () => {
     expect(dirs.length).toBeGreaterThan(0)
     for (const dir of dirs) {
       expect(dir).toStartWith(cacheDir)
-      const md = path.join(dir, "SKILL.md")
-      expect(yield* fsys.existsSafe(md)).toBe(true)
+      expect(yield* fsys.existsSafe(path.join(dir, "SKILL.md"))).toBe(true)
     }
   })
 
@@ -68,8 +67,7 @@ describe("Discovery.pull", () => {
     const dirs = yield* discovery.pull(CLOUDFLARE_SKILLS_URL.replace(/\/$/, ""))
     expect(dirs.length).toBeGreaterThan(0)
     for (const dir of dirs) {
-      const md = path.join(dir, "SKILL.md")
-      expect(yield* fsys.existsSafe(md)).toBe(true)
+      expect(yield* fsys.existsSafe(path.join(dir, "SKILL.md"))).toBe(true)
     }
   })
 

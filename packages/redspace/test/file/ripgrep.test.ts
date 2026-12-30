@@ -216,8 +216,7 @@ describe("file.ripgrep", () => {
     expect(result.capped).toBe(false)
     expect(result.context?.get("near.ts")?.get(3)?.trimEnd()).toBe("three")
     expect(result.context?.get("near.ts")?.get(5)).toBe("five")
-    const plain = yield* Ripgrep.use.search({ cwd, pattern: "hit" })
-    expect(plain.context).toBeUndefined()
+    expect((yield* Ripgrep.use.search({ cwd, pattern: "hit" })).context).toBeUndefined()
   })
 
   // 260728 Karina maxMatches 封顶：此前 search 无条件把全部命中收进内存，调用方转头截断到 100 条。
@@ -295,8 +294,7 @@ describe("file.ripgrep", () => {
       }),
     )
 
-    const files = yield* collectFiles({ cwd: dir, glob: ["packages/*"] })
-    expect(files).toEqual([])
+    expect(yield* collectFiles({ cwd: dir, glob: ["packages/*"] })).toEqual([])
   })
 
   it.live("files returns stream of filenames", function* () {
@@ -390,8 +388,7 @@ describe("file.ripgrep", () => {
       }),
     )
 
-    const files = yield* collectFiles({ cwd: dir, glob: ["*.ts"] })
-    expect(files).toEqual(["keep.ts"])
+    expect(yield* collectFiles({ cwd: dir, glob: ["*.ts"] })).toEqual(["keep.ts"])
   })
 
   it.live("files dies on nonexistent directory", function* () {

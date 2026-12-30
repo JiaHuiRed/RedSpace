@@ -71,8 +71,7 @@ const fail = Effect.fn("EditToolTest.fail")(function* (args: Tool.InferParameter
 })
 
 const put = Effect.fn("EditToolTest.put")(function* (p: string, content: string) {
-  const fs = yield* AppFileSystem.Service
-  yield* fs.writeWithDirs(p, content)
+  yield* (yield* AppFileSystem.Service).writeWithDirs(p, content)
   // 260810 cc: edit 现在有"写前已读"守卫（FileTime），测试铺的文件视同已读
   yield* FileTime.record(ctx.sessionID, p)
 })
@@ -87,8 +86,7 @@ const loadRaw = Effect.fn("EditToolTest.loadRaw")(function* (p: string) {
 })
 
 const makeDirectory = Effect.fn("EditToolTest.makeDirectory")(function* (p: string) {
-  const fs = yield* AppFileSystem.Service
-  yield* fs.makeDirectory(p)
+  yield* (yield* AppFileSystem.Service).makeDirectory(p)
 })
 
 const onceBus = Effect.fn("EditToolTest.onceBus")(function* (def: typeof FileWatcher.Event.Updated) {
@@ -103,8 +101,7 @@ describe("tool.edit", () => {
   // 260810 cc audit R2: 写前已读守卫（FileTime）
   describe("写前已读守卫", () => {
     it.instance("拒绝编辑本会话从未 read 过的文件", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "unread.txt")
+      const filepath = path.join((yield* TestInstance).directory, "unread.txt")
       // 绕过 put()（它会记录已读），模拟外部落盘的文件
       yield* Effect.promise(() => fs.writeFile(filepath, "content", "utf-8"))
 
@@ -118,8 +115,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("拒绝编辑读后被外部改动过的文件", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "stale.txt")
+      const filepath = path.join((yield* TestInstance).directory, "stale.txt")
       yield* put(filepath, "original")
       // 261108 Red 261105 v2 记录带内容哈希：mtime 变、字节相同（touch/无改动保存）
       // 会被哈希容差放行——外部改动的模拟必须真改字节，只拨 mtime 在哪都会漏
@@ -135,8 +131,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("工具自己的写入会刷新记录，连续编辑不误报", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "twice.txt")
+      const filepath = path.join((yield* TestInstance).directory, "twice.txt")
       yield* put(filepath, "one")
       yield* run({ filePath: filepath, oldString: "one", newString: "two" })
       yield* run({ filePath: filepath, oldString: "two", newString: "three" })
@@ -162,8 +157,7 @@ describe("tool.edit", () => {
 
   describe("creating new files", () => {
     it.instance("preserves BOM when oldString is empty on existing files", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "existing.cs")
+      const filepath = path.join((yield* TestInstance).directory, "existing.cs")
       const bom = String.fromCharCode(0xfeff)
       yield* put(filepath, `${bom}using System;\n`)
 
@@ -178,8 +172,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("creates new file with nested directories", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "nested", "dir", "file.txt")
+      const filepath = path.join((yield* TestInstance).directory, "nested", "dir", "file.txt")
 
       const result = yield* run({ filePath: filepath, oldString: "", newString: "nested file" })
 
@@ -198,8 +191,7 @@ describe("tool.edit", () => {
 
   describe("editing existing files", () => {
     it.instance("replaces text in existing file", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "existing.txt")
+      const filepath = path.join((yield* TestInstance).directory, "existing.txt")
       yield* put(filepath, "old content here")
 
       const result = yield* run({ filePath: filepath, oldString: "old content", newString: "new content" })
@@ -209,8 +201,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("replaces the first visible line in BOM files", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "existing.cs")
+      const filepath = path.join((yield* TestInstance).directory, "existing.cs")
       const bom = String.fromCharCode(0xfeff)
       yield* put(filepath, `${bom}using System;\nclass Test {}\n`)
 
@@ -234,8 +225,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("throws error when oldString equals newString", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "file.txt")
+      const filepath = path.join((yield* TestInstance).directory, "file.txt")
       yield* put(filepath, "content")
 
       expect((yield* fail({ filePath: filepath, oldString: "same", newString: "same" })).message).toContain(
@@ -244,8 +234,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("throws error when oldString not found in file", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "file.txt")
+      const filepath = path.join((yield* TestInstance).directory, "file.txt")
       yield* put(filepath, "actual content")
 
       expect(yield* fail({ filePath: filepath, oldString: "not in file", newString: "replacement" })).toBeInstanceOf(
@@ -254,8 +243,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("replaces all occurrences with replaceAll option", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "file.txt")
+      const filepath = path.join((yield* TestInstance).directory, "file.txt")
       yield* put(filepath, "foo bar foo baz foo")
 
       yield* run({ filePath: filepath, oldString: "foo", newString: "qux", replaceAll: true })
@@ -273,8 +261,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("emits change event for existing files", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "file.txt")
+      const filepath = path.join((yield* TestInstance).directory, "file.txt")
       yield* put(filepath, "original")
       const updated = yield* onceBus(FileWatcher.Event.Updated)
 
@@ -285,8 +272,7 @@ describe("tool.edit", () => {
 
   describe("edge cases", () => {
     it.instance("handles CRLF line endings", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "file.txt")
+      const filepath = path.join((yield* TestInstance).directory, "file.txt")
       yield* put(filepath, "line1\r\nold\r\nline3")
 
       yield* run({ filePath: filepath, oldString: "old", newString: "new" })
@@ -295,24 +281,21 @@ describe("tool.edit", () => {
     })
 
     it.instance("throws error when oldString equals newString", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "file.txt")
+      const filepath = path.join((yield* TestInstance).directory, "file.txt")
       yield* put(filepath, "content")
 
       expect((yield* fail({ filePath: filepath, oldString: "", newString: "" })).message).toContain("identical")
     })
 
     it.instance("throws error when path is directory", function* () {
-      const test = yield* TestInstance
-      const dirpath = path.join(test.directory, "adir")
+      const dirpath = path.join((yield* TestInstance).directory, "adir")
       yield* makeDirectory(dirpath)
 
       expect((yield* fail({ filePath: dirpath, oldString: "old", newString: "new" })).message).toContain("directory")
     })
 
     it.instance("tracks file diff statistics", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "file.txt")
+      const filepath = path.join((yield* TestInstance).directory, "file.txt")
       yield* put(filepath, "line1\nline2\nline3")
 
       const result = yield* run({ filePath: filepath, oldString: "line2", newString: "new line a\nnew line b" })
@@ -433,8 +416,7 @@ describe("tool.edit", () => {
   })
 
   it.instance("approval binds create, replace and hashline edits to the reviewed file", function* () {
-    const test = yield* TestInstance
-    const filePath = path.join(test.directory, "review.txt")
+    const filePath = path.join((yield* TestInstance).directory, "review.txt")
     const before = "reviewed"
     const after = "my editor saved"
     for (const args of [
@@ -453,8 +435,7 @@ describe("tool.edit", () => {
   })
 
   it.instance("aborting while the edit confirmation is open prevents the write", function* () {
-    const test = yield* TestInstance
-    const filePath = path.join(test.directory, "stop.txt")
+    const filePath = path.join((yield* TestInstance).directory, "stop.txt")
     const stop = new AbortController()
     yield* put(filePath, "old")
     const exit = yield* run(
@@ -476,8 +457,7 @@ describe("tool.edit", () => {
     const physicalLines = (content: string) => content.split(/\r\n|\r|\n/).length
 
     it.instance("CRLF 文件编辑后不产生 \\r\\r\\n，物理行数不翻倍", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "page.txt")
+      const filepath = path.join((yield* TestInstance).directory, "page.txt")
       const content = lines.join("\r\n")
       yield* put(filepath, content)
 
@@ -490,8 +470,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("CRLF 文件连续编辑三次仍不膨胀", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "page.txt")
+      const filepath = path.join((yield* TestInstance).directory, "page.txt")
       yield* put(filepath, lines.join("\r\n"))
 
       for (const n of [1, 2, 3]) {
@@ -506,8 +485,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("LF 文件保持 LF", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "page.txt")
+      const filepath = path.join((yield* TestInstance).directory, "page.txt")
       const content = lines.join("\n")
       yield* put(filepath, content)
 
@@ -519,8 +497,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("`+ ` 前缀只吃掉分隔空格，不给内容加前导空格", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "code.txt")
+      const filepath = path.join((yield* TestInstance).directory, "code.txt")
       const content = "function a() {\n  return 1\n}\n"
       yield* put(filepath, content)
 
@@ -530,8 +507,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("`+` 后不带空格也照样接受，空的 `+` 就是空行", function* () {
-       const test = yield* TestInstance
-       const filepath = path.join(test.directory, "code.txt")
+       const filepath = path.join((yield* TestInstance).directory, "code.txt")
        const content = "a\nb\nc\n"
        yield* put(filepath, content)
 
@@ -546,8 +522,7 @@ describe("tool.edit", () => {
    // 「给每行内容加个 +」去写就会每行少一个空格，且工具照常报成功。
    // 本会话连错三次（instruction.ts 两处 + 测试一处），靠 oxlint 才发现，故立此钉。
    it.instance("`+ ` 是分隔符：N 空格内容需要 N+1 空格，写少一个空格就是内容少一格", function* () {
-     const test = yield* TestInstance
-     const filepath = path.join(test.directory, "indent.ts")
+     const filepath = path.join((yield* TestInstance).directory, "indent.ts")
      const content = ["function f() {", "  return 1", "}"].join("\n")
      yield* put(filepath, content)
 
@@ -558,8 +533,7 @@ describe("tool.edit", () => {
    })
 
    it.instance("少写一个空格时内容就是少一格——错误形态可复现，不是解析器抖动", function* () {
-     const test = yield* TestInstance
-     const filepath = path.join(test.directory, "indent2.ts")
+     const filepath = path.join((yield* TestInstance).directory, "indent2.ts")
      const content = ["function f() {", "  return 1", "}"].join("\n")
      yield* put(filepath, content)
 
@@ -570,8 +544,7 @@ describe("tool.edit", () => {
    })
 
    it.instance("多层缩进的 insert 同样逐字保留", function* () {
-     const test = yield* TestInstance
-     const filepath = path.join(test.directory, "indent3.ts")
+     const filepath = path.join((yield* TestInstance).directory, "indent3.ts")
      const content = ["class A {", "  m() {", "  }", "}"].join("\n")
      yield* put(filepath, content)
 
@@ -592,8 +565,7 @@ describe("tool.edit", () => {
    })
 
     it.instance("CRLF 文件上的 insert/delete 同样不膨胀", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "page.txt")
+      const filepath = path.join((yield* TestInstance).directory, "page.txt")
       const content = ["a", "b", "c"].join("\r\n")
       yield* put(filepath, content)
 
@@ -617,8 +589,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("hash 不匹配时报错且一个字节都不写", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "page.txt")
+      const filepath = path.join((yield* TestInstance).directory, "page.txt")
       const content = lines.join("\r\n")
       yield* put(filepath, content)
 
@@ -632,8 +603,7 @@ describe("tool.edit", () => {
     // 一次失效烧三步：失败 → read → 重试，且那趟 read 把整份文件又灌一遍上下文。
     // 现在把当前内容按 read 的排版带回来，模型可以直接重试。
     it.instance("hash 不匹配时把当前内容带回错误里，模型不必再 read 一次", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "page.txt")
+      const filepath = path.join((yield* TestInstance).directory, "page.txt")
       yield* put(filepath, lines.join("\r\n"))
 
       const err = yield* fail({ input: `[${filepath}#0000]\nreplace 3..3:\n+ nope` })
@@ -651,8 +621,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("文件过大时不内联全文，退回让模型自己读", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "huge.txt")
+      const filepath = path.join((yield* TestInstance).directory, "huge.txt")
       // 18,000 个汉字超过 50 KiB，但 UTF-16 长度仍在上限内。
       yield* put(filepath, Array.from({ length: 450 }, () => "字".repeat(40)).join("\n"))
 
@@ -667,8 +636,7 @@ describe("tool.edit", () => {
     // 只生效一部分」，根因都在 parseHashline：while 循环没有 else 分支，任何不匹配
     // 六个操作正则的行被直接丢弃；ops 非空就不报错，于是漏掉的那条无声无息。
     it.instance("无法识别的操作头必须报错，不能静默丢弃", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "h-badop.txt")
+      const filepath = path.join((yield* TestInstance).directory, "h-badop.txt")
       const content = "a\nb\nc\nd"
       yield* put(filepath, content)
       // `replace 2:` 少了 `..M` —— 正是 #82 记录过的单行 replace 写法
@@ -678,8 +646,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("多操作中有一条写错时整体拒绝，不许只应用能解析的那些", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "h-partial.txt")
+      const filepath = path.join((yield* TestInstance).directory, "h-partial.txt")
       const content = "a\nb\nc\nd"
       yield* put(filepath, content)
       // 第一条合法，第二条漏了冒号
@@ -692,8 +659,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("操作体为空（正文漏了 + 前缀）必须报错，不能静默不改", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "h-emptybody.txt")
+      const filepath = path.join((yield* TestInstance).directory, "h-emptybody.txt")
       const content = "a\nb\nc"
       yield* put(filepath, content)
       // 正文没有 `+` 前缀 → readBody 收到空数组 → 插入 0 行，此前静默"成功"
@@ -716,8 +682,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("补丁结果与原文完全一致时必须报错，不能报成功", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "h-noop.txt")
+      const filepath = path.join((yield* TestInstance).directory, "h-noop.txt")
       const content = "a\nb\nc"
       yield* put(filepath, content)
       // 拿原样内容替换原样内容——经典路径有 "No changes to apply" 守卫，hashline 没有
@@ -727,8 +692,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("delete 允许整体行数减少，不误判为无变化", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "h-del.txt")
+      const filepath = path.join((yield* TestInstance).directory, "h-del.txt")
       const content = "a\nb\nc"
       yield* put(filepath, content)
       yield* run({ input: patch(filepath, content, "delete 2..2") })
@@ -753,8 +717,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("拒绝把 GBK 文件写回成 UTF-8（经典路径），且原文一字节未动", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "gbk.txt")
+      const filepath = path.join((yield* TestInstance).directory, "gbk.txt")
       yield* putBytes(filepath, GBK)
 
       // 261108 Red oldString 不能硬编码中文：SYSTEM_ENCODING 按 ICU locale 猜
@@ -769,8 +732,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("拒绝把 GBK 文件写回成 UTF-8（hashline 路径）", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "gbk.txt")
+      const filepath = path.join((yield* TestInstance).directory, "gbk.txt")
       yield* putBytes(filepath, GBK)
 
       // tag 用检测后的文本算 —— 与 read 产出的一致，所以不会先撞上 hash mismatch，
@@ -784,8 +746,7 @@ describe("tool.edit", () => {
     })
 
     it.instance("UTF-8 文件不受影响", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "utf8.txt")
+      const filepath = path.join((yield* TestInstance).directory, "utf8.txt")
       yield* put(filepath, "中文测试内容\n")
 
       yield* run({ filePath: filepath, oldString: "中文测试内容", newString: "改过的内容" })
@@ -796,8 +757,7 @@ describe("tool.edit", () => {
 
   describe("concurrent editing", () => {
     it.instance("preserves concurrent edits to different sections of the same file", function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "file.txt")
+      const filepath = path.join((yield* TestInstance).directory, "file.txt")
       yield* put(filepath, "top = 0\nmiddle = keep\nbottom = 0\n")
 
       const tool = yield* init()
@@ -844,8 +804,7 @@ describe("unicode fuzzy matching", () => {
     ["only replaces the matched region, leaves other chars untouched", "preserve.txt", "'keep' \"target\" 'keep'", "\u201Ctarget\u201D", "TARGET", "'keep' TARGET 'keep'"],
   ] as const) {
     it.instance(title, function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, filename)
+      const filepath = path.join((yield* TestInstance).directory, filename)
       yield* put(filepath, original)
 
       yield* run({ filePath: filepath, oldString: oldString, newString: newString })
@@ -855,8 +814,7 @@ describe("unicode fuzzy matching", () => {
   }
 
   it.instance("replaceAll replaces every unicode-equivalent occurrence", function* () {
-    const test = yield* TestInstance
-    const filepath = path.join(test.directory, "multi.txt")
+    const filepath = path.join((yield* TestInstance).directory, "multi.txt")
     yield* put(filepath, 'const x = "a" + "a";')
 
     yield* run({ filePath: filepath, oldString: "\u201Ca\u201D", newString: "Q", replaceAll: true })
@@ -961,8 +919,7 @@ describe("replacer 复杂度与终止性回归", () => {
 // 超限被跳过并附行数。两条用例钉住两端：大文件必须披露、小文件不得误报。
 describe("edit 大文件 fuzzy 跳过披露", () => {
   it.instance("超过行数帽时报错明示 fuzzy 已跳过并附行数", function* () {
-    const test = yield* TestInstance
-    const filepath = path.join(test.directory, "big.txt")
+    const filepath = path.join((yield* TestInstance).directory, "big.txt")
     const content = Array.from({ length: 3200 }, (_, i) => `line ${i}`).join("\n")
     yield* put(filepath, content)
 
@@ -973,8 +930,7 @@ describe("edit 大文件 fuzzy 跳过披露", () => {
   })
 
   it.instance("行数帽以内失败不带大文件披露", function* () {
-    const test = yield* TestInstance
-    const filepath = path.join(test.directory, "small.txt")
+    const filepath = path.join((yield* TestInstance).directory, "small.txt")
     yield* put(filepath, "alpha\nbeta\ngamma\n")
 
     const err = yield* fail({ filePath: filepath, oldString: "totally absent text", newString: "x" })
@@ -1050,13 +1006,11 @@ describe("tool.edit diagnostics flag", () => {
 
     itLocal.instance(name, () =>
       Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "flag.txt")
+        const filepath = path.join((yield* TestInstance).directory, "flag.txt")
         calls.diagnosticsFor = filepath
         yield* Effect.promise(() => fs.writeFile(filepath, "one", "utf-8"))
         yield* FileTime.record(ctx.sessionID, filepath)
-        const info = yield* EditTool
-        const tool = yield* info.init()
+        const tool = yield* (yield* EditTool).init()
         const result = yield* tool.execute({ filePath: filepath, oldString: "one", newString: "two" }, { ...ctx })
 
         if (name.includes("旗标开启")) {

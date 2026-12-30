@@ -104,8 +104,7 @@ describe("cf-ai-gateway end-to-end (regression: #24432)", () => {
     const opts = ProviderTransform.providerOptions(cfModel("openai/gpt-5.4"), { reasoningEffort: "xhigh" })
     expect(opts).toEqual({ openaiCompatible: { reasoningEffort: "xhigh" } })
 
-    const upstream = await callThroughGateway("openai/gpt-5.4", opts)
-    expect(upstream?.reasoning_effort).toBe("xhigh")
+    expect((await callThroughGateway("openai/gpt-5.4", opts))?.reasoning_effort).toBe("xhigh")
   })
 
   test("variants() output for openai/gpt-5.4 lands xhigh on the wire", async () => {
@@ -116,8 +115,7 @@ describe("cf-ai-gateway end-to-end (regression: #24432)", () => {
     expect(variants.xhigh).toEqual({ reasoningEffort: "xhigh" })
 
     const opts = ProviderTransform.providerOptions(cfModel("openai/gpt-5.4"), variants.xhigh)
-    const upstream = await callThroughGateway("openai/gpt-5.4", opts)
-    expect(upstream?.reasoning_effort).toBe("xhigh")
+    expect((await callThroughGateway("openai/gpt-5.4", opts))?.reasoning_effort).toBe("xhigh")
   })
 
   test("legacy buggy key 'cloudflare-ai-gateway' does NOT reach the wire (proves the bug)", async () => {

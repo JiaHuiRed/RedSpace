@@ -48,8 +48,7 @@ describe("tool.glob", () => {
     const test = yield* TestInstance
     yield* Effect.promise(() => Bun.write(path.join(test.directory, "a.ts"), "export const a = 1\n"))
     yield* Effect.promise(() => Bun.write(path.join(test.directory, "b.txt"), "hello\n"))
-    const info = yield* GlobTool
-    const glob = yield* info.init()
+    const glob = yield* (yield* GlobTool).init()
     const result = yield* glob.execute(
       {
         pattern: "*.ts",
@@ -109,8 +108,7 @@ describe("tool.glob", () => {
     expect(updated.metadata).toEqual({ count: 1, truncated: false })
 
     ready = false
-    const fallback = yield* glob.execute(input, next)
-    expect(fallback.output).toBe(updated.output)
+    expect((yield* glob.execute(input, next)).output).toBe(updated.output)
     yield* fs.remove(from("new/AccountService.ts"))
     const missing = yield* glob.execute(input, next)
     expect(missing.output).toContain("No files found")
@@ -137,8 +135,7 @@ describe("tool.glob", () => {
     )
     const glob = yield* info.init()
     const query = { pattern: "acctsvc", fuzzy: true }
-    const local = yield* glob.execute({ ...query, path: "src" }, ctx)
-    expect(local.output).toBe(scoped)
+    expect((yield* glob.execute({ ...query, path: "src" }, ctx)).output).toBe(scoped)
 
     const { items, next } = asks()
     const denied = yield* glob
@@ -180,11 +177,9 @@ describe("tool.glob", () => {
   })
 
   it.instance("rejects exact file paths", function* () {
-    const test = yield* TestInstance
-    const file = path.join(test.directory, "a.ts")
+    const file = path.join((yield* TestInstance).directory, "a.ts")
     yield* Effect.promise(() => Bun.write(file, "export const a = 1\n"))
-    const info = yield* GlobTool
-    const glob = yield* info.init()
+    const glob = yield* (yield* GlobTool).init()
     const exit = yield* glob
       .execute(
         {
@@ -219,8 +214,7 @@ describe("tool.glob", () => {
     yield* git(remoteRoot, ["clone", "--bare", source, remoteRepo])
 
     const { items, next } = asks()
-    const info = yield* GlobTool
-    const glob = yield* info.init()
+    const glob = yield* (yield* GlobTool).init()
     const result = yield* githubBase(
       `file://${remoteRoot}/`,
       glob.execute({ pattern: "*.ts", path: path.join(cache, "src") }, next),

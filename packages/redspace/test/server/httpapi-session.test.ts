@@ -753,8 +753,7 @@ describe("session HttpApi", () => {
     const currentDir = path.join(test.directory, "packages", "redcode", "src")
     yield* Effect.promise(() => mkdir(currentDir, { recursive: true }))
 
-    const store = yield* InstanceStore.Service
-    const { pathSession, pathlessSession } = yield* store.provide(
+    const { pathSession, pathlessSession } = yield* (yield* InstanceStore.Service).provide(
       { directory: currentDir },
       Effect.gen(function* () {
         return {
@@ -792,8 +791,7 @@ describe("session HttpApi", () => {
     const location = { sessionID: session.id, messageID: message.info.id }
     const url = `data:image/png;base64,${Buffer.from(original).toString("base64")}`
     const file = { ...location, id: PartID.ascending(), type: "file" as const, mime: "image/png", url }
-    const svc = yield* Session.Service
-    const tool = yield* svc.updatePart({
+    const tool = yield* (yield* Session.Service).updatePart({
       ...location,
       id: PartID.ascending(),
       type: "tool",

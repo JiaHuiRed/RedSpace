@@ -63,8 +63,7 @@ describe("plugin.install", () => {
   test("writes both server and tui config entries", async () => {
     await using tmp = await tmpdir()
     const target = await plugin(tmp.path, ["server", "tui"])
-    const result = await installFixture(tmp.path, target, "acme@1.2.3")
-    expect(result.ok).toBe(true)
+    expect((await installFixture(tmp.path, target, "acme@1.2.3")).ok).toBe(true)
 
     const server = await read(path.join(tmp.path, ".redcode", "redcode.jsonc"))
     const tui = await read(path.join(tmp.path, ".redcode", "tui.jsonc"))
@@ -78,8 +77,7 @@ describe("plugin.install", () => {
       server: { custom: true, other: false },
       tui: { compact: true },
     })
-    const result = await installFixture(tmp.path, target, "acme@1.2.3")
-    expect(result.ok).toBe(true)
+    expect((await installFixture(tmp.path, target, "acme@1.2.3")).ok).toBe(true)
 
     const server = await read(path.join(tmp.path, ".redcode", "redcode.jsonc"))
     const tui = await read(path.join(tmp.path, ".redcode", "tui.jsonc"))
@@ -121,8 +119,7 @@ describe("plugin.install", () => {
 `,
     )
 
-    const result = await installFixture(tmp.path, target, "acme@1.2.3")
-    expect(result.ok).toBe(true)
+    expect((await installFixture(tmp.path, target, "acme@1.2.3")).ok).toBe(true)
 
     const serverText = await fs.readFile(server, "utf8")
     const tuiText = await fs.readFile(tui, "utf8")
@@ -167,13 +164,10 @@ describe("plugin.install", () => {
 
   test("supports resolver target pointing to a file", async () => {
     await using tmp = await tmpdir()
-    const target = await plugin(tmp.path, ["server"])
-    const file = path.join(target, "index.js")
+    const file = path.join(await plugin(tmp.path, ["server"]), "index.js")
     await Bun.write(file, "export {}")
-    const result = await installFixture(tmp.path, file, "acme@1.2.3")
-    expect(result.ok).toBe(true)
-    const server = await read(path.join(tmp.path, ".redcode", "redcode.jsonc"))
-    expect(server.plugin).toEqual(["acme@1.2.3"])
+    expect((await installFixture(tmp.path, file, "acme@1.2.3")).ok).toBe(true)
+    expect((await read(path.join(tmp.path, ".redcode", "redcode.jsonc"))).plugin).toEqual(["acme@1.2.3"])
   })
 
   test("does not change configured package version without force", async () => {
@@ -183,10 +177,8 @@ describe("plugin.install", () => {
     await fs.mkdir(path.dirname(cfg), { recursive: true })
     await Bun.write(cfg, JSON.stringify({ plugin: ["acme@1.0.0"] }, null, 2))
 
-    const result = await installFixture(tmp.path, target, "acme@2.0.0")
-    expect(result.ok).toBe(true)
-    const json = await read(cfg)
-    expect(json.plugin).toEqual(["acme@1.0.0"])
+    expect((await installFixture(tmp.path, target, "acme@2.0.0")).ok).toBe(true)
+    expect((await read(cfg)).plugin).toEqual(["acme@1.0.0"])
   })
 
   test("does not change scoped package version without force", async () => {
@@ -196,10 +188,8 @@ describe("plugin.install", () => {
     await fs.mkdir(path.dirname(cfg), { recursive: true })
     await Bun.write(cfg, JSON.stringify({ plugin: ["@scope/acme@1.0.0"] }, null, 2))
 
-    const result = await installFixture(tmp.path, target, "@scope/acme@2.0.0")
-    expect(result.ok).toBe(true)
-    const json = await read(cfg)
-    expect(json.plugin).toEqual(["@scope/acme@1.0.0"])
+    expect((await installFixture(tmp.path, target, "@scope/acme@2.0.0")).ok).toBe(true)
+    expect((await read(cfg)).plugin).toEqual(["@scope/acme@1.0.0"])
   })
 
   test("keeps file plugin entries and still adds npm plugin", async () => {
@@ -209,10 +199,8 @@ describe("plugin.install", () => {
     await fs.mkdir(path.dirname(cfg), { recursive: true })
     await Bun.write(cfg, JSON.stringify({ plugin: ["file:///tmp/acme.ts"] }, null, 2))
 
-    const result = await installFixture(tmp.path, target, "acme@1.2.3")
-    expect(result.ok).toBe(true)
-    const json = await read(cfg)
-    expect(json.plugin).toEqual(["file:///tmp/acme.ts", "acme@1.2.3"])
+    expect((await installFixture(tmp.path, target, "acme@1.2.3")).ok).toBe(true)
+    expect((await read(cfg)).plugin).toEqual(["file:///tmp/acme.ts", "acme@1.2.3"])
   })
 
   test("force replaces configured package version and keeps tuple options", async () => {
@@ -233,8 +221,7 @@ describe("plugin.install", () => {
 
     const result = await installFixture(tmp.path, target, "acme@2.0.0", { force: true })
     expect(result.ok).toBe(true)
-    const json = await read(cfg)
-    expect(json.plugin).toEqual([["acme@2.0.0", { mode: "safe" }], "other@1.0.0"])
+    expect((await read(cfg)).plugin).toEqual([["acme@2.0.0", { mode: "safe" }], "other@1.0.0"])
   })
 
   test("writes to global scope when global flag is set", async () => {
@@ -284,8 +271,7 @@ describe("plugin.install", () => {
   test("writes only tui config for tui-only plugins", async () => {
     await using tmp = await tmpdir()
     const target = await plugin(tmp.path, ["tui"])
-    const result = await installFixture(tmp.path, target, "acme@1.2.3")
-    expect(result.ok).toBe(true)
+    expect((await installFixture(tmp.path, target, "acme@1.2.3")).ok).toBe(true)
     expect(await Filesystem.exists(path.join(tmp.path, ".redcode", "tui.jsonc"))).toBe(true)
     expect(await Filesystem.exists(path.join(tmp.path, ".redcode", "redcode.jsonc"))).toBe(false)
   })
@@ -295,13 +281,11 @@ describe("plugin.install", () => {
     const target = await plugin(tmp.path, undefined, undefined, ["themes/forest.json"])
     await fs.mkdir(path.join(target, "themes"), { recursive: true })
     await Bun.write(path.join(target, "themes", "forest.json"), JSON.stringify({ theme: { text: "#fff" } }, null, 2))
-    const result = await installFixture(tmp.path, target, "acme@1.2.3")
-    expect(result.ok).toBe(true)
+    expect((await installFixture(tmp.path, target, "acme@1.2.3")).ok).toBe(true)
     expect(await Filesystem.exists(path.join(tmp.path, ".redcode", "tui.jsonc"))).toBe(true)
     expect(await Filesystem.exists(path.join(tmp.path, ".redcode", "redcode.jsonc"))).toBe(false)
 
-    const tui = await read(path.join(tmp.path, ".redcode", "tui.jsonc"))
-    expect(tui.plugin).toEqual(["acme@1.2.3"])
+    expect((await read(path.join(tmp.path, ".redcode", "tui.jsonc"))).plugin).toEqual(["acme@1.2.3"])
   })
 
   test("rejects oc-themes outside plugin directory", async () => {
@@ -338,8 +322,7 @@ describe("plugin.install", () => {
     const bad = '{"plugin": ["acme@1.0.0",}'
     await Bun.write(cfg, bad)
 
-    const result = await installFixture(tmp.path, target, "acme@2.0.0")
-    expect(result).toMatchObject({ ok: false, code: "invalid_json" })
+    expect(await installFixture(tmp.path, target, "acme@2.0.0")).toMatchObject({ ok: false, code: "invalid_json" })
     expect(await fs.readFile(cfg, "utf8")).toBe(bad)
   })
 

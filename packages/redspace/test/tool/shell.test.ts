@@ -2130,8 +2130,7 @@ describe("tool.shell background", () => {
         expect((yield* Effect.promise(() => fs.readFile(zeroFields.log, "utf8"))).trim()).toBe("")
 
         const bad = yield* run({ command: "exit 3", description: "background quiet nonzero", background: true })
-        const badFields = backgroundFields(bad.output)
-        expect(yield* waitStatus(badFields.status)).toBe("exit 3")
+        expect(yield* waitStatus(backgroundFields(bad.output).status)).toBe("exit 3")
       }),
     )
   }, 30_000)

@@ -102,8 +102,7 @@ describe("Auth", () => {
     yield* auth.set("a", { ...first, accountId: "other" }, condition)
     expect(authRevision("a")).toBe(revision + 1)
     yield* auth.remove("a")
-    const gone = yield* Effect.exit(auth.set("a", first, condition))
-    expect(gone._tag).toBe("Failure")
+    expect((yield* Effect.exit(auth.set("a", first, condition)))._tag).toBe("Failure")
     expect(yield* auth.get("a")).toBeUndefined()
     yield* auth.set("a", first)
     const stale = yield* Effect.exit(auth.set("a", { ...first, access: "stale" }, condition))
@@ -162,10 +161,8 @@ describe("Auth", () => {
       type: "api",
       key: "sk-test",
     })
-    const data = yield* auth.all()
-    expect(data["anthropic"]).toBeDefined()
+    expect((yield* auth.all())["anthropic"]).toBeDefined()
     yield* auth.remove("anthropic")
-    const after = yield* auth.all()
-    expect(after["anthropic"]).toBeUndefined()
+    expect((yield* auth.all())["anthropic"]).toBeUndefined()
   }))
 })

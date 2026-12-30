@@ -228,8 +228,7 @@ describe("filesystem", () => {
 
       await Filesystem.write(filepath, content)
 
-      const read = await fs.readFile(filepath)
-      expect(read).toEqual(content)
+      expect(await fs.readFile(filepath)).toEqual(content)
     })
 
     test("writes with permissions", async () => {
@@ -356,8 +355,7 @@ describe("filesystem", () => {
 
       await Filesystem.writeStream(filepath, stream)
 
-      const read = await fs.readFile(filepath)
-      expect(Buffer.from(read)).toEqual(Buffer.from(binaryData))
+      expect(Buffer.from(await fs.readFile(filepath))).toEqual(Buffer.from(binaryData))
     })
 
     test("writes executable with permissions", async () => {
@@ -447,8 +445,7 @@ describe("filesystem", () => {
     test("returns unresolved path when target does not exist", async () => {
       await using tmp = await tmpdir()
       const missing = path.join(tmp.path, "does-not-exist-" + Date.now())
-      const result = Filesystem.resolve(missing)
-      expect(result).toBe(Filesystem.normalizePath(path.resolve(missing)))
+      expect(Filesystem.resolve(missing)).toBe(Filesystem.normalizePath(path.resolve(missing)))
     })
 
     test("throws ELOOP on symlink cycle", async () => {

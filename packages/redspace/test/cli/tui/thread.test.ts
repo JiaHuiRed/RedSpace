@@ -50,8 +50,7 @@ it.live("--companion resolves the persisted personal workspace and never falls b
     expect(profile.id).toBe("mira")
     expect(profile.directory).toBe(existing.directory)
     expect(profile.soulID).toBe(existing.soulID)
-    const missing = yield* resolveStartupCompanion("missing").pipe(Effect.flip)
-    expect(missing.message).toContain("was not found")
+    expect((yield* resolveStartupCompanion("missing").pipe(Effect.flip)).message).toContain("was not found")
   }).pipe(
     Effect.provideService(Companion.directory, path.join(directory, "companions")),
     Effect.provideService(Soul.directory, path.join(directory, "souls")),

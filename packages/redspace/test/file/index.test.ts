@@ -131,8 +131,7 @@ describe("file/index Filesystem patterns", () => {
         fs.writeFile(path.join(test.directory, "test.txt"), "  content with spaces  \n\n", "utf-8"),
       )
 
-      const result = yield* read("test.txt")
-      expect(result.content).toBe("content with spaces")
+      expect((yield* read("test.txt")).content).toBe("content with spaces")
     })
 
     it.instance("handles empty text file", function* () {
@@ -150,8 +149,7 @@ describe("file/index Filesystem patterns", () => {
         fs.writeFile(path.join(test.directory, "multiline.txt"), "line1\nline2\nline3", "utf-8"),
       )
 
-      const result = yield* read("multiline.txt")
-      expect(result.content).toBe("line1\nline2\nline3")
+      expect((yield* read("multiline.txt")).content).toBe("line1\nline2\nline3")
     })
 
     // 261021 Red 审计 RC21-05：文本分支以前没有单文件上限，超大正文会整份读进内存、
@@ -223,8 +221,7 @@ describe("file/index Filesystem patterns", () => {
         { file: "image.ief", mimeType: "image/ief", type: "text", bytes: Buffer.from([0, 127, 128, 255]) },
       ]) {
         yield* Effect.promise(() => fs.writeFile(path.join(test.directory, preview.file), preview.bytes))
-        const result = yield* read(preview.file)
-        expect(result).toMatchObject({
+        expect(yield* read(preview.file)).toMatchObject({
           type: preview.type,
           encoding: "base64",
           mimeType: preview.mimeType,
@@ -253,8 +250,7 @@ describe("file/index Filesystem patterns", () => {
 
       expect(AppFileSystem.mimeType(filepath)).toContain("application/json")
 
-      const result = yield* read("test.json")
-      expect(result.type).toBe("text")
+      expect((yield* read("test.json")).type).toBe("text")
     })
 
     it.instance("handles various image MIME types", function* () {
@@ -277,8 +273,7 @@ describe("file/index Filesystem patterns", () => {
   describe("list() - Filesystem.exists() and readText()", () => {
     it.instance("reads .gitignore via AppFileSystem.existsSafe() and readFileString()", function* () {
       const fsys = yield* AppFileSystem.Service
-      const test = yield* TestInstance
-      const gitignorePath = path.join(test.directory, ".gitignore")
+      const gitignorePath = path.join((yield* TestInstance).directory, ".gitignore")
       yield* fsys.writeFileString(gitignorePath, "node_modules\ndist\n")
 
       expect(yield* fsys.existsSafe(gitignorePath)).toBe(true)
@@ -287,8 +282,7 @@ describe("file/index Filesystem patterns", () => {
 
     it.instance("reads .ignore file similarly", function* () {
       const fsys = yield* AppFileSystem.Service
-      const test = yield* TestInstance
-      const ignorePath = path.join(test.directory, ".ignore")
+      const ignorePath = path.join((yield* TestInstance).directory, ".ignore")
       yield* fsys.writeFileString(ignorePath, "*.log\n.env\n")
 
       expect(yield* fsys.existsSafe(ignorePath)).toBe(true)
@@ -297,20 +291,17 @@ describe("file/index Filesystem patterns", () => {
 
     it.instance("handles missing .gitignore gracefully", function* () {
       const fsys = yield* AppFileSystem.Service
-      const test = yield* TestInstance
-      const gitignorePath = path.join(test.directory, ".gitignore")
+      const gitignorePath = path.join((yield* TestInstance).directory, ".gitignore")
       expect(yield* fsys.existsSafe(gitignorePath)).toBe(false)
 
-      const nodes = yield* list()
-      expect(Array.isArray(nodes)).toBe(true)
+      expect(Array.isArray(yield* list())).toBe(true)
     }, { git: true })
   })
 
   describe("File.changed() - AppFileSystem.readFileString() for untracked files", () => {
     it.instance("reads untracked files via AppFileSystem.readFileString()", function* () {
       const fsys = yield* AppFileSystem.Service
-      const test = yield* TestInstance
-      const untrackedPath = path.join(test.directory, "untracked.txt")
+      const untrackedPath = path.join((yield* TestInstance).directory, "untracked.txt")
       yield* fsys.writeFileString(untrackedPath, "new content\nwith multiple lines")
 
       const content = yield* fsys.readFileString(untrackedPath)
@@ -327,14 +318,12 @@ describe("file/index Filesystem patterns", () => {
       const nonExistentPath = path.join(test.directory, "does-not-exist.txt")
       expect(Exit.isFailure(yield* fsys.readFileString(nonExistentPath).pipe(Effect.exit))).toBe(true)
 
-      const result = yield* read("does-not-exist.txt")
-      expect(result.content).toBe("")
+      expect((yield* read("does-not-exist.txt")).content).toBe("")
     })
 
     it.instance("handles errors in AppFileSystem.readFile()", function* () {
       const fsys = yield* AppFileSystem.Service
-      const test = yield* TestInstance
-      const nonExistentPath = path.join(test.directory, "does-not-exist.bin")
+      const nonExistentPath = path.join((yield* TestInstance).directory, "does-not-exist.bin")
       const buffer = yield* fsys.readFile(nonExistentPath).pipe(Effect.orElseSucceed(() => new Uint8Array(0)))
       expect(buffer.byteLength).toBe(0)
     })
@@ -593,25 +582,21 @@ describe("file/index Filesystem patterns", () => {
     }
 
     it.instance("empty query returns files", function* () {
-      const test = yield* TestInstance
-      yield* setupSearchableRepo(test.directory)
+      yield* setupSearchableRepo((yield* TestInstance).directory)
       yield* init()
 
-      const result = yield* search({ query: "", type: "file" })
-      expect(result.length).toBeGreaterThan(0)
+      expect((yield* search({ query: "", type: "file" })).length).toBeGreaterThan(0)
     }, { git: true })
 
     it.instance("search works before explicit init", function* () {
-      const test = yield* TestInstance
-      yield* setupSearchableRepo(test.directory)
+      yield* setupSearchableRepo((yield* TestInstance).directory)
 
       const result = yield* search({ query: "main", type: "file" })
       expect(result.some((file) => file.includes("main"))).toBe(true)
     }, { git: true })
 
     it.instance("empty query returns dirs sorted with hidden last", function* () {
-      const test = yield* TestInstance
-      yield* setupSearchableRepo(test.directory)
+      yield* setupSearchableRepo((yield* TestInstance).directory)
       yield* init()
 
       const result = yield* search({ query: "", type: "directory" })
@@ -628,8 +613,7 @@ describe("file/index Filesystem patterns", () => {
     }, { git: true })
 
     it.instance("fuzzy matches file names", function* () {
-      const test = yield* TestInstance
-      yield* setupSearchableRepo(test.directory)
+      yield* setupSearchableRepo((yield* TestInstance).directory)
       yield* init()
 
       const result = yield* search({ query: "main", type: "file" })
@@ -637,8 +621,7 @@ describe("file/index Filesystem patterns", () => {
     }, { git: true })
 
     it.instance("type filter returns only files", function* () {
-      const test = yield* TestInstance
-      yield* setupSearchableRepo(test.directory)
+      yield* setupSearchableRepo((yield* TestInstance).directory)
       yield* init()
 
       const result = yield* search({ query: "", type: "file" })
@@ -648,8 +631,7 @@ describe("file/index Filesystem patterns", () => {
     }, { git: true })
 
     it.instance("type filter returns only directories", function* () {
-      const test = yield* TestInstance
-      yield* setupSearchableRepo(test.directory)
+      yield* setupSearchableRepo((yield* TestInstance).directory)
       yield* init()
 
       const result = yield* search({ query: "", type: "directory" })
@@ -659,17 +641,14 @@ describe("file/index Filesystem patterns", () => {
     }, { git: true })
 
     it.instance("respects limit", function* () {
-      const test = yield* TestInstance
-      yield* setupSearchableRepo(test.directory)
+      yield* setupSearchableRepo((yield* TestInstance).directory)
       yield* init()
 
-      const result = yield* search({ query: "", type: "file", limit: 2 })
-      expect(result.length).toBeLessThanOrEqual(2)
+      expect((yield* search({ query: "", type: "file", limit: 2 })).length).toBeLessThanOrEqual(2)
     }, { git: true })
 
     it.instance("query starting with dot prefers hidden files", function* () {
-      const test = yield* TestInstance
-      yield* setupSearchableRepo(test.directory)
+      yield* setupSearchableRepo((yield* TestInstance).directory)
       yield* init()
 
       const result = yield* search({ query: ".hidden", type: "directory" })
@@ -689,8 +668,7 @@ describe("file/index Filesystem patterns", () => {
     }, { git: true })
 
     it.instance("skips the search when the request is already aborted", function* () {
-      const test = yield* TestInstance
-      yield* setupSearchableRepo(test.directory)
+      yield* setupSearchableRepo((yield* TestInstance).directory)
       yield* init()
 
       const controller = new AbortController()

@@ -127,18 +127,15 @@ describe("transcript", () => {
     }
 
     test("includes metadata when enabled", () => {
-      const result = formatAssistantHeader(baseMsg, true)
-      expect(result).toBe("## Assistant (Build · claude-sonnet-4-20250514 · 5.4s)\n\n")
+      expect(formatAssistantHeader(baseMsg, true)).toBe("## Assistant (Build · claude-sonnet-4-20250514 · 5.4s)\n\n")
     })
 
     test("uses model display name when available", () => {
-      const result = formatAssistantHeader(baseMsg, true, providers)
-      expect(result).toBe("## Assistant (Build · Claude Sonnet 4 · 5.4s)\n\n")
+      expect(formatAssistantHeader(baseMsg, true, providers)).toBe("## Assistant (Build · Claude Sonnet 4 · 5.4s)\n\n")
     })
 
     test("excludes metadata when disabled", () => {
-      const result = formatAssistantHeader(baseMsg, false)
-      expect(result).toBe("## Assistant\n\n")
+      expect(formatAssistantHeader(baseMsg, false)).toBe("## Assistant\n\n")
     })
 
     test("handles missing completed time", () => {
@@ -149,8 +146,7 @@ describe("transcript", () => {
 
     test("titlecases agent name", () => {
       const msg = { ...baseMsg, agent: "plan" }
-      const result = formatAssistantHeader(msg, true)
-      expect(result).toContain("Plan")
+      expect(formatAssistantHeader(msg, true)).toContain("Plan")
     })
 
     // 260828 cc titlecase("redmind") = "Redmind"，而 agent 的 displayName 是 "RedMind"。
@@ -174,8 +170,7 @@ describe("transcript", () => {
         type: "text",
         text: "Hello world",
       }
-      const result = formatPart(part, options)
-      expect(result).toBe("Hello world\n\n")
+      expect(formatPart(part, options)).toBe("Hello world\n\n")
     })
 
     test("skips synthetic text parts", () => {
@@ -187,8 +182,7 @@ describe("transcript", () => {
         text: "Synthetic content",
         synthetic: true,
       }
-      const result = formatPart(part, options)
-      expect(result).toBe("")
+      expect(formatPart(part, options)).toBe("")
     })
 
     test("formats reasoning when thinking enabled", () => {
@@ -200,8 +194,7 @@ describe("transcript", () => {
         text: "Let me think...",
         time: { start: 1000 },
       }
-      const result = formatPart(part, options)
-      expect(result).toBe("_Thinking:_\n\nLet me think...\n\n")
+      expect(formatPart(part, options)).toBe("_Thinking:_\n\nLet me think...\n\n")
     })
 
     test("skips reasoning when thinking disabled", () => {
@@ -213,8 +206,7 @@ describe("transcript", () => {
         text: "Let me think...",
         time: { start: 1000 },
       }
-      const result = formatPart(part, { ...options, thinking: false })
-      expect(result).toBe("")
+      expect(formatPart(part, { ...options, thinking: false })).toBe("")
     })
 
     test("formats tool part with details", () => {

@@ -156,13 +156,11 @@ describe("session.retry.retryable", () => {
 
   test("does not throw on numeric error codes", () => {
     const error = wrap(JSON.stringify({ type: "error", error: { code: 123 } }))
-    const result = SessionRetry.retryable(error, retryProvider)
-    expect(result).toBeUndefined()
+    expect(SessionRetry.retryable(error, retryProvider)).toBeUndefined()
   })
 
   test("returns undefined for non-json message", () => {
-    const error = wrap("not-json")
-    expect(SessionRetry.retryable(error, retryProvider)).toBeUndefined()
+    expect(SessionRetry.retryable(wrap("not-json"), retryProvider)).toBeUndefined()
   })
 
   // 261108 Red RC 审计合并：三条明文限流用例形状全同（各自命中不同匹配分支），

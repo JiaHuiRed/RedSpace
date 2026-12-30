@@ -80,8 +80,7 @@ it.live("opening a project does not copy its seed skills into the global profile
   const directory = yield* tmpdirScoped({ git: true })
   const file = path.join("skill", "project-seed-only", "SKILL.md")
   yield* Effect.promise(() => Bun.write(path.join(directory, "seed", file), "project-only"))
-  const store = yield* InstanceStore.Service
-  yield* store.provide({ directory }, Effect.void)
+  yield* (yield* InstanceStore.Service).provide({ directory }, Effect.void)
   expect(existsSync(path.join(Global.Path.config, file))).toBe(false)
 })
 

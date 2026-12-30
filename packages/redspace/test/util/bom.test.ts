@@ -167,8 +167,7 @@ describe("detectEncodingChange (转编码护栏)", () => {
   })
 
   test("真 GBK 文件解出来是干净文本，detectGarbled 已经拦不住，只能靠这道", () => {
-    const text = decode(GBK).text
-    expect(detectGarbled(text)).toBeUndefined()
+    expect(detectGarbled(decode(GBK).text)).toBeUndefined()
     expect(detectEncodingChange(decode(GBK).encoding)).toBeDefined()
   })
 })

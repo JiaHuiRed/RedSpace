@@ -30,8 +30,7 @@ describe("AppFileSystem", () => {
     })
 
     it("returns false for non-existent paths", function* () {
-      const fs = yield* AppFileSystem.Service
-      expect(yield* fs.isDir("/tmp/nonexistent-" + Math.random())).toBe(false)
+      expect(yield* (yield* AppFileSystem.Service).isDir("/tmp/nonexistent-" + Math.random())).toBe(false)
     })
   })
 
@@ -55,15 +54,13 @@ describe("AppFileSystem", () => {
       const file = path.join(tmp, "exists.txt")
       yield* filesys.writeFileString(file, "hello")
 
-      const result = yield* fs.readFileStringSafe(file)
-      expect(result).toBe("hello")
+      expect(yield* fs.readFileStringSafe(file)).toBe("hello")
     })
 
     it("returns undefined for missing file (NotFound)", function* () {
       const { fs, tmp } = yield* testFilesystem
 
-      const result = yield* fs.readFileStringSafe(path.join(tmp, "does-not-exist.txt"))
-      expect(result).toBeUndefined()
+      expect(yield* fs.readFileStringSafe(path.join(tmp, "does-not-exist.txt"))).toBeUndefined()
     })
   })
 
@@ -87,8 +84,7 @@ describe("AppFileSystem", () => {
 
       yield* fs.ensureDir(nested)
 
-      const info = yield* filesys.stat(nested)
-      expect(info.type).toBe("Directory")
+      expect((yield* filesys.stat(nested)).type).toBe("Directory")
     })
 
     it("is idempotent", function* () {
@@ -98,8 +94,7 @@ describe("AppFileSystem", () => {
 
       yield* fs.ensureDir(dir)
 
-      const info = yield* filesys.stat(dir)
-      expect(info.type).toBe("Directory")
+      expect((yield* filesys.stat(dir)).type).toBe("Directory")
     })
   })
 
@@ -139,8 +134,7 @@ describe("AppFileSystem", () => {
       const { fs, filesys, tmp } = yield* testFilesystem
       yield* filesys.writeFileString(path.join(tmp, "target.txt"), "found")
 
-      const result = yield* fs.findUp("target.txt", tmp)
-      expect(result).toEqual([path.join(tmp, "target.txt")])
+      expect(yield* fs.findUp("target.txt", tmp)).toEqual([path.join(tmp, "target.txt")])
     })
 
     it("finds target in parent directories", function* () {
@@ -149,14 +143,12 @@ describe("AppFileSystem", () => {
       const child = path.join(tmp, "a", "b")
       yield* filesys.makeDirectory(child, { recursive: true })
 
-      const result = yield* fs.findUp("marker", child, tmp)
-      expect(result).toEqual([path.join(tmp, "marker")])
+      expect(yield* fs.findUp("marker", child, tmp)).toEqual([path.join(tmp, "marker")])
     })
 
     it("returns empty array when not found", function* () {
       const { fs, tmp } = yield* testFilesystem
-      const result = yield* fs.findUp("nonexistent", tmp, tmp)
-      expect(result).toEqual([])
+      expect(yield* fs.findUp("nonexistent", tmp, tmp)).toEqual([])
     })
   })
 
@@ -192,8 +184,7 @@ describe("AppFileSystem", () => {
       const { fs, filesys, tmp } = yield* testFilesystem
       yield* filesys.writeFileString(path.join(tmp, "file.txt"), "hello")
 
-      const result = yield* fs.glob("*.txt", { cwd: tmp, absolute: true })
-      expect(result).toEqual([path.join(tmp, "file.txt")])
+      expect(yield* fs.glob("*.txt", { cwd: tmp, absolute: true })).toEqual([path.join(tmp, "file.txt")])
     })
   })
 

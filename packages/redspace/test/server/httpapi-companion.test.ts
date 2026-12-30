@@ -116,11 +116,9 @@ describe("companion HTTP session boundary", () => {
 
   it.live("rejects archive imports and omits the endpoint from the public API", function* () {
     const endpoint = "/companion/import"
-    const api = yield* Effect.promise(Server.openapi)
-    expect(api.paths[endpoint]).toBeUndefined()
+    expect((yield* Effect.promise(Server.openapi)).paths[endpoint]).toBeUndefined()
     const { directory } = yield* existingCompanion()
-    const response = yield* request(endpoint, directory, { source: "legacy-profile" })
-    expect(response.status).toBe(404)
+    expect((yield* request(endpoint, directory, { source: "legacy-profile" })).status).toBe(404)
   })
 
   it.live("creates at most two profiles and retries a request after both places are filled", function* () {
@@ -278,8 +276,7 @@ describe("companion HTTP session boundary", () => {
       { companionID: profile.id },
       { mode: "chat", companionID: profile.id, soul: "another-soul" },
     ]) {
-      const response = yield* request("/session", profile.directory, body)
-      expect(response.status).toBe(400)
+      expect((yield* request("/session", profile.directory, body)).status).toBe(400)
     }
     const sessions = yield* request(`/session?directory=${encodeURIComponent(profile.directory)}`, profile.directory)
     expect(sessions.status).toBe(200)

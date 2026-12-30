@@ -17,13 +17,11 @@ const truncate = Layer.effectDiscard(
 const it = testEffect(Layer.merge(AccountRepo.layer, truncate))
 
 it.live("list returns empty when no accounts exist", function* () {
-  const accounts = yield* AccountRepo.use.list()
-  expect(accounts).toEqual([])
+  expect(yield* AccountRepo.use.list()).toEqual([])
 })
 
 it.live("active returns none when no accounts exist", function* () {
-  const active = yield* AccountRepo.use.active()
-  expect(Option.isNone(active)).toBe(true)
+  expect(Option.isNone(yield* AccountRepo.use.active())).toBe(true)
 })
 
 it.live("persistAccount inserts and getRow retrieves", function* () {
@@ -46,8 +44,7 @@ it.live("persistAccount inserts and getRow retrieves", function* () {
   expect(value.id).toBe(AccountID.make("user-1"))
   expect(value.email).toBe("test@example.com")
 
-  const active = yield* AccountRepo.use.active()
-  expect(Option.getOrThrow(active).active_org_id).toBe(OrgID.make("org-1"))
+  expect(Option.getOrThrow(yield* AccountRepo.use.active()).active_org_id).toBe(OrgID.make("org-1"))
 })
 
 it.live("persistAccount normalizes trailing slashes in stored server URLs", function* () {
@@ -159,8 +156,7 @@ it.live("remove deletes an account", function* () {
 
   yield* AccountRepo.use.remove(id)
 
-  const row = yield* AccountRepo.use.getRow(id)
-  expect(Option.isNone(row)).toBe(true)
+  expect(Option.isNone(yield* AccountRepo.use.getRow(id))).toBe(true)
 })
 
 it.live("use stores the selected org and marks the account active", function* () {
@@ -197,8 +193,7 @@ it.live("use stores the selected org and marks the account active", function* ()
   expect(Option.getOrThrow(active1).active_org_id).toBe(OrgID.make("org-99"))
 
   yield* AccountRepo.Service.use((r) => r.use(id1, Option.none()))
-  const active2 = yield* AccountRepo.use.active()
-  expect(Option.getOrThrow(active2).active_org_id).toBeNull()
+  expect(Option.getOrThrow(yield* AccountRepo.use.active()).active_org_id).toBeNull()
 })
 
 it.live("persistToken updates token fields", function* () {
@@ -226,8 +221,7 @@ it.live("persistToken updates token fields", function* () {
     }),
   )
 
-  const row = yield* AccountRepo.use.getRow(id)
-  const value = Option.getOrThrow(row)
+  const value = Option.getOrThrow(yield* AccountRepo.use.getRow(id))
   expect(value.access_token).toBe(AccessToken.make("new_token"))
   expect(value.refresh_token).toBe(RefreshToken.make("new_refresh"))
   expect(value.token_expiry).toBe(expiry)
@@ -257,8 +251,7 @@ it.live("persistToken with no expiry sets token_expiry to null", function* () {
     }),
   )
 
-  const row = yield* AccountRepo.use.getRow(id)
-  expect(Option.getOrThrow(row).token_expiry).toBeNull()
+  expect(Option.getOrThrow(yield* AccountRepo.use.getRow(id)).token_expiry).toBeNull()
 })
 
 it.live("persistAccount upserts on conflict", function* () {
@@ -288,15 +281,12 @@ it.live("persistAccount upserts on conflict", function* () {
     }),
   )
 
-  const accounts = yield* AccountRepo.use.list()
-  expect(accounts.length).toBe(1)
+  expect((yield* AccountRepo.use.list()).length).toBe(1)
 
-  const row = yield* AccountRepo.use.getRow(id)
-  const value = Option.getOrThrow(row)
+  const value = Option.getOrThrow(yield* AccountRepo.use.getRow(id))
   expect(value.access_token).toBe(AccessToken.make("at_v2"))
 
-  const active = yield* AccountRepo.use.active()
-  expect(Option.getOrThrow(active).active_org_id).toBe(OrgID.make("org-2"))
+  expect(Option.getOrThrow(yield* AccountRepo.use.active()).active_org_id).toBe(OrgID.make("org-2"))
 })
 
 it.live("remove clears active state when deleting the active account", function* () {
@@ -316,8 +306,7 @@ it.live("remove clears active state when deleting the active account", function*
 
   yield* AccountRepo.use.remove(id)
 
-  const active = yield* AccountRepo.use.active()
-  expect(Option.isNone(active)).toBe(true)
+  expect(Option.isNone(yield* AccountRepo.use.active())).toBe(true)
 })
 
 it.live("getRow returns none for nonexistent account", function* () {

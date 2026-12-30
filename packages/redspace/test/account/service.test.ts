@@ -195,8 +195,7 @@ it.live("token refresh persists the new token", function* () {
   expect(Option.getOrThrow(token)).toBeDefined()
   expect(String(Option.getOrThrow(token))).toBe("at_new")
 
-  const row = yield* AccountRepo.use.getRow(id)
-  const value = Option.getOrThrow(row)
+  const value = Option.getOrThrow(yield* AccountRepo.use.getRow(id))
   expect(value.access_token).toBe(AccessToken.make("at_new"))
   expect(value.refresh_token).toBe(RefreshToken.make("rt_new"))
   expect(value.token_expiry).toBeGreaterThan(Date.now())
@@ -238,8 +237,7 @@ it.live("token refreshes before expiry when inside the eager refresh window", fu
   expect(String(Option.getOrThrow(token))).toBe("at_new")
   expect(refreshCalls).toBe(1)
 
-  const row = yield* AccountRepo.use.getRow(id)
-  const value = Option.getOrThrow(row)
+  const value = Option.getOrThrow(yield* AccountRepo.use.getRow(id))
   expect(value.access_token).toBe(AccessToken.make("at_new"))
   expect(value.refresh_token).toBe(RefreshToken.make("rt_new"))
 })
@@ -300,8 +298,7 @@ it.live("concurrent config and token requests coalesce token refresh", function*
   expect(String(Option.getOrThrow(token))).toBe("at_new")
   expect(refreshCalls).toBe(1)
 
-  const row = yield* AccountRepo.use.getRow(id)
-  const value = Option.getOrThrow(row)
+  const value = Option.getOrThrow(yield* AccountRepo.use.getRow(id))
   expect(value.access_token).toBe(AccessToken.make("at_new"))
   expect(value.refresh_token).toBe(RefreshToken.make("rt_new"))
 })
@@ -369,8 +366,7 @@ it.live("poll stores the account and first org on success", function* () {
     expect(res.email).toBe("user@example.com")
   }
 
-  const active = yield* AccountRepo.use.active()
-  expect(Option.getOrThrow(active)).toEqual(
+  expect(Option.getOrThrow(yield* AccountRepo.use.active())).toEqual(
     expect.objectContaining({
       id: "user-1",
       email: "user@example.com",
@@ -414,8 +410,7 @@ for (const [name, body, expectedTag] of [
   ],
 ] as const) {
   it.live(`poll returns ${name} for ${body.error}`, function* () {
-    const result = yield* poll(body)
-    expect(result._tag).toBe(expectedTag)
+    expect((yield* poll(body))._tag).toBe(expectedTag)
   })
 }
 

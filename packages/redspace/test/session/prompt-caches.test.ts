@@ -58,8 +58,7 @@ function seed(sessionID: string) {
 describe("session.prompt-caches", () => {
   test("settle drops msgPin and modelMsgs for the session, keeps system/tools", () => {
     seed("ses_a")
-    const dropped = settlePromptCaches("ses_a", "test")
-    expect(dropped).toBe(2)
+    expect(settlePromptCaches("ses_a", "test")).toBe(2)
     expect(PromptCaches.msgPin.has("ses_a")).toBe(false)
     expect(PromptCaches.modelMsgs.has("ses_a")).toBe(false)
     expect(PromptCaches.system.get("ses_a")?.get("p/m")?.sessionID).toBe("ses_a")
@@ -68,8 +67,7 @@ describe("session.prompt-caches", () => {
 
   test("settle for another session is a no-op", () => {
     seed("ses_b")
-    const dropped = settlePromptCaches("ses_other", "test")
-    expect(dropped).toBe(0)
+    expect(settlePromptCaches("ses_other", "test")).toBe(0)
     expect(PromptCaches.msgPin.get("ses_b")?.sessionID).toBe("ses_b")
     expect(PromptCaches.modelMsgs.get("ses_b")?.get("p/m")?.sessionID).toBe("ses_b")
   })
@@ -158,8 +156,7 @@ describe("session.prompt-caches", () => {
       const t0 = 1_000_000_000_000
       seed("ses_self")
       touchSession("ses_self", t0)
-      const evicted = touchSession("ses_self", t0 + 72 * HOUR)
-      expect(evicted).toEqual([])
+      expect(touchSession("ses_self", t0 + 72 * HOUR)).toEqual([])
       expect(PromptCaches.system.has("ses_self")).toBe(true)
       expect(PromptCaches.msgPin.has("ses_self")).toBe(true)
 

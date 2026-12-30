@@ -10,8 +10,7 @@ import { sessionTest } from "../fixture/session-test"
 void Log.init({ print: false })
 
 const addUser = Effect.fn("Test.addUser")(function* (sessionID: SessionID, id: MessageID, created: number) {
-  const session = yield* SessionNs.Service
-  yield* session.updateMessage({
+  yield* (yield* SessionNs.Service).updateMessage({
     id,
     sessionID,
     role: "user",
@@ -29,8 +28,7 @@ const addAssistant = Effect.fn("Test.addAssistant")(function* (
   parentID: MessageID,
   created: number,
 ) {
-  const session = yield* SessionNs.Service
-  yield* session.updateMessage({
+  yield* (yield* SessionNs.Service).updateMessage({
     id,
     sessionID,
     parentID,
@@ -54,8 +52,7 @@ const addTool = Effect.fn("Test.addTool")(function* (
   name: string,
   options: { input?: Record<string, unknown>; output?: string; reminder?: string } = {},
 ) {
-  const session = yield* SessionNs.Service
-  yield* session.updatePart({
+  yield* (yield* SessionNs.Service).updatePart({
     id,
     sessionID,
     messageID,
@@ -74,8 +71,7 @@ const addTool = Effect.fn("Test.addTool")(function* (
 })
 
 const addText = Effect.fn("Test.addText")(function* (sessionID: SessionID, messageID: MessageID, id: PartID) {
-  const session = yield* SessionNs.Service
-  yield* session.updatePart({ id, sessionID, messageID, type: "text", text: "noise" })
+  yield* (yield* SessionNs.Service).updatePart({ id, sessionID, messageID, type: "text", text: "noise" })
 })
 
 describe("MessageV2.recentToolCalls", () => {

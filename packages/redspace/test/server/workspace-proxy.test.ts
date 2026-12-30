@@ -97,8 +97,7 @@ describe("HttpApi workspace proxy", () => {
     )
 
     expect(response.status).toBe(201)
-    const client = HttpServerResponse.toClientResponse(response)
-    expect(yield* client.json).toEqual({
+    expect(yield* HttpServerResponse.toClientResponse(response).json).toEqual({
       path: "/session/abc?keep=yes",
       method: "POST",
       body: "request-body",
@@ -134,8 +133,7 @@ describe("HttpApi workspace proxy", () => {
         },
       }),
     )
-    const httpClient = yield* HttpClient.HttpClient
-    yield* HttpApiProxy.http(httpClient, `${url}/test`, { "x-injected": "extra" }, request)
+    yield* HttpApiProxy.http(yield* HttpClient.HttpClient, `${url}/test`, { "x-injected": "extra" }, request)
 
     expect(forwarded["x-redcode-directory"]).toBeUndefined()
     expect(forwarded["x-redcode-workspace"]).toBeUndefined()

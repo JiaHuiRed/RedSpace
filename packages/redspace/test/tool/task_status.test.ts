@@ -47,8 +47,7 @@ const it = testEffect(layer({ experimentalBackgroundSubagents: true }))
 
 describe("tool.task_status", () => {
   it.instance("conflicting full arguments explain how to omit inactive fields", function* () {
-    const sessions = yield* Session.Service
-    const chat = yield* sessions.create({})
+    const chat = yield* (yield* Session.Service).create({})
     const def = yield* (yield* TaskStatusTool).init()
     const context = toolContext({ sessionID: chat.id, messageID: MessageID.ascending() })
     const exit = yield* def.execute(
@@ -109,8 +108,7 @@ describe("tool.task_status", () => {
   it.instance("returns completed background job output", function* () {
     const jobs = yield* BackgroundJob.Service
     const sessions = yield* Session.Service
-    const tool = yield* TaskStatusTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskStatusTool).init()
     const chat = yield* sessions.create({})
 
     yield* jobs.start({ id: chat.id, type: "task", run: Effect.succeed("all done") })
@@ -235,8 +233,7 @@ describe("tool.task_status", () => {
   it.instance("wait=true times out while the background job is running", function* () {
     const jobs = yield* BackgroundJob.Service
     const sessions = yield* Session.Service
-    const tool = yield* TaskStatusTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskStatusTool).init()
     const chat = yield* sessions.create({})
 
     yield* jobs.start({ id: chat.id, type: "task", run: Effect.never })
@@ -256,8 +253,7 @@ describe("tool.task_status", () => {
     const jobs = yield* BackgroundJob.Service
     const sessions = yield* Session.Service
     const status = yield* SessionStatus.Service
-    const tool = yield* TaskStatusTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskStatusTool).init()
     const chat = yield* sessions.create({})
     const child = yield* sessions.create({})
 
@@ -319,8 +315,7 @@ describe("tool.task_status", () => {
   it.instance("reports retry progress and appends the stall warning past the threshold", function* () {
     const sessions = yield* Session.Service
     const status = yield* SessionStatus.Service
-    const tool = yield* TaskStatusTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskStatusTool).init()
     const parent = yield* sessions.create({})
     const child = yield* sessions.create({ parentID: parent.id })
 

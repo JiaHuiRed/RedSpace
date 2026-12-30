@@ -272,8 +272,7 @@ async function check(map: (dir: string) => string) {
     await withTestInstance({
       directory: map(tmp.path),
       fn: async (ctx) => {
-        const cfg = await load(ctx)
-        expect(cfg.snapshot).toBe(true)
+        expect((await load(ctx)).snapshot).toBe(true)
         expect(ctx.directory).toBe(Filesystem.resolve(tmp.path))
         expect(ctx.project.id).not.toBe(ProjectID.global)
       },
@@ -286,8 +285,7 @@ async function check(map: (dir: string) => string) {
 }
 
 it.instance("loads config with defaults when no files exist", function* () {
-  const config = yield* Config.use.get()
-  expect(config.username).toBeDefined()
+  expect((yield* Config.use.get()).username).toBeDefined()
 })
 
 // 261106 Red 判别测试：全局配置损坏时 getGlobal 必须降级 {}（保启动），
@@ -343,8 +341,7 @@ it.instance("loads JSON config file", function* () {
 }, { config: { model: "test/model", username: "testuser" } })
 
 it.instance("loads shell config field", function* () {
-  const config = yield* Config.use.get()
-  expect(config.shell).toBe("bash")
+  expect((yield* Config.use.get()).shell).toBe("bash")
 }, { config: { shell: "bash" } })
 
 it.instance("updates config and preserves empty shell sentinel", function* () {
@@ -357,8 +354,7 @@ it.instance("updates config and preserves empty shell sentinel", function* () {
 
   yield* Config.Service.use((svc) => svc.update(ConfigParse.schema(Config.Info, { shell: "" }, "test:config")))
 
-  const writtenConfig = yield* AppFileSystem.use.readJson(path.join(test.directory, "config.json"))
-  expect(writtenConfig).toMatchObject({ shell: "" })
+  expect(yield* AppFileSystem.use.readJson(path.join(test.directory, "config.json"))).toMatchObject({ shell: "" })
 })
 
 it.effect("updates global config and omits empty shell key in json", () =>
@@ -366,8 +362,7 @@ it.effect("updates global config and omits empty shell key in json", () =>
     Effect.gen(function* () {
       yield* Config.use.updateGlobal({ shell: "" })
 
-      const writtenConfig = yield* AppFileSystem.use.readJson(path.join(dir, "redcode.json"))
-      expect(writtenConfig).not.toHaveProperty("shell")
+      expect(yield* AppFileSystem.use.readJson(path.join(dir, "redcode.json"))).not.toHaveProperty("shell")
     }),
   ),
 )
@@ -475,8 +470,7 @@ for (const name of ["redcode.json", "redcode.jsonc"] as const)
 
         const reset = { ...execute, light: "test/replacement", strong_variant: "default" }
         yield* Config.use.updateGlobal({ subagent_models: { execute: reset } })
-        const written = yield* AppFileSystem.use.readFileString(file)
-        expect(written).not.toContain('"light_variant"')
+        expect(yield* AppFileSystem.use.readFileString(file)).not.toContain('"light_variant"')
         expect(yield* read()).toMatchObject({ subagent_models: { explore, execute: reset } })
         expect((yield* Config.use.getGlobal()).subagent_models).toEqual({ explore, execute: reset })
 
@@ -502,8 +496,7 @@ it.effect("persists composer settings globally without changing the main model",
         composer_suggestions: { mode: "model", model: "test/replacement", variant: "default" },
       })
       const file = path.join(dir, "redcode.jsonc")
-      const text = yield* AppFileSystem.use.readFileString(file)
-      expect(ConfigParse.jsonc(text, file)).toMatchObject({
+      expect(ConfigParse.jsonc(yield* AppFileSystem.use.readFileString(file), file)).toMatchObject({
         model: "test/main",
         composer_suggestions: { mode: "model", model: "test/replacement", variant: "default" },
       })
@@ -531,8 +524,7 @@ it.effect("writes permission rules and drops a tool set back to inherit", () =>
 
         // 整表删空时连 permission 键一起去掉，别在文件里留 `"permission": {}` 空壳
         yield* Config.use.updateGlobal({ permission: { bash: {} } })
-        const emptied = yield* AppFileSystem.use.readFileString(file)
-        expect(emptied).not.toContain('"permission"')
+        expect(yield* AppFileSystem.use.readFileString(file)).not.toContain('"permission"')
       }),
   ),
 )
@@ -637,13 +629,11 @@ for (const name of ["redcode.json", "redcode.jsonc"] as const)
   )
 
 it.instance("loads formatter boolean config", function* () {
-  const config = yield* Config.use.get()
-  expect(config.formatter).toBe(true)
+  expect((yield* Config.use.get()).formatter).toBe(true)
 }, { config: { formatter: true } })
 
 it.instance("loads lsp boolean config", function* () {
-  const config = yield* Config.use.get()
-  expect(config.lsp).toBe(true)
+  expect((yield* Config.use.get()).lsp).toBe(true)
 }, { config: { lsp: true } })
 
 test("loads project config from Git Bash and MSYS2 paths on Windows", async () => {
@@ -713,8 +703,7 @@ it.instance("handles environment variable substitution", () =>
     Effect.gen(function* () {
       const test = yield* TestInstance
       yield* writeConfigEffect(test.directory, schemaConfig({ username: "{env:TEST_VAR}" }))
-      const config = yield* Config.use.get()
-      expect(config.username).toBe("test-user")
+      expect((yield* Config.use.get()).username).toBe("test-user")
     }),
   ),
 )
@@ -730,8 +719,7 @@ it.instance("preserves env variables when adding $schema to config", () =>
         path.join(test.directory, "redcode.json"),
         JSON.stringify({ username: "{env:PRESERVE_VAR}" }),
       )
-      const config = yield* Config.use.get()
-      expect(config.username).toBe("secret_value")
+      expect((yield* Config.use.get()).username).toBe("secret_value")
 
       // Read the file to verify the env variable was preserved
       const content = yield* AppFileSystem.use.readFileString(path.join(test.directory, "redcode.json"))
@@ -746,16 +734,14 @@ it.instance("handles file inclusion substitution", function* () {
   const test = yield* TestInstance
   yield* AppFileSystem.use.writeWithDirs(path.join(test.directory, "included.txt"), "test-user")
   yield* writeConfigEffect(test.directory, schemaConfig({ username: "{file:included.txt}" }))
-  const config = yield* Config.use.get()
-  expect(config.username).toBe("test-user")
+  expect((yield* Config.use.get()).username).toBe("test-user")
 })
 
 it.instance("handles file inclusion with replacement tokens", function* () {
   const test = yield* TestInstance
   yield* AppFileSystem.use.writeWithDirs(path.join(test.directory, "included.md"), "const out = await Bun.$`echo hi`")
   yield* writeConfigEffect(test.directory, schemaConfig({ username: "{file:included.md}" }))
-  const config = yield* Config.use.get()
-  expect(config.username).toBe("const out = await Bun.$`echo hi`")
+  expect((yield* Config.use.get()).username).toBe("const out = await Bun.$`echo hi`")
 })
 
 const accountTokenIt = configIt({
@@ -795,22 +781,17 @@ const accountTokenIt = configIt({
 })
 
 accountTokenIt.instance("resolves env templates in account config with account token", function* () {
-  const config = yield* Config.use.get()
-  expect(config.provider?.["opencode"]?.options?.apiKey).toBe("st_test_token")
+  expect((yield* Config.use.get()).provider?.["opencode"]?.options?.apiKey).toBe("st_test_token")
 })
 
 it.instance("validates config schema and throws on invalid fields", function* () {
-  const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, schemaConfig({ invalid_field: "should cause error" }))
-  const exit = yield* Config.use.get().pipe(Effect.exit)
-  expect(Exit.isFailure(exit)).toBe(true)
+  yield* writeConfigEffect((yield* TestInstance).directory, schemaConfig({ invalid_field: "should cause error" }))
+  expect(Exit.isFailure(yield* Config.use.get().pipe(Effect.exit))).toBe(true)
 })
 
 it.instance("throws error for invalid JSON", function* () {
-  const test = yield* TestInstance
-  yield* AppFileSystem.use.writeWithDirs(path.join(test.directory, "redcode.json"), "{ invalid json }")
-  const exit = yield* Config.use.get().pipe(Effect.exit)
-  expect(Exit.isFailure(exit)).toBe(true)
+  yield* AppFileSystem.use.writeWithDirs(path.join((yield* TestInstance).directory, "redcode.json"), "{ invalid json }")
+  expect(Exit.isFailure(yield* Config.use.get().pipe(Effect.exit))).toBe(true)
 })
 
 it.instance("handles agent configuration", function* () {
@@ -824,8 +805,7 @@ it.instance("handles agent configuration", function* () {
       },
     },
   }))
-  const config = yield* Config.use.get()
-  expect(config.agent?.["test_agent"]).toEqual(
+  expect((yield* Config.use.get()).agent?.["test_agent"]).toEqual(
     expect.objectContaining({
       model: "test/model",
       temperature: 0.7,
@@ -845,16 +825,14 @@ it.instance("ignores retired subagent timeout and fallback configuration", funct
       },
     },
   }))
-  const config = yield* Config.use.get()
-  const agent = config.agent?.["test_agent"]
+  const agent = (yield* Config.use.get()).agent?.["test_agent"]
   expect(agent).toMatchObject({ model: "test/model", options: {} })
   expect(agent).not.toHaveProperty("timeout_ms")
   expect(agent).not.toHaveProperty("fallback_model")
 })
 
 it.instance("treats agent variant as model-scoped setting (not provider option)", function* () {
-  const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, schemaConfig({
+  yield* writeConfigEffect((yield* TestInstance).directory, schemaConfig({
     agent: {
       test_agent: {
         model: "openai/gpt-5.2",
@@ -863,8 +841,7 @@ it.instance("treats agent variant as model-scoped setting (not provider option)"
       },
     },
   }))
-  const config = yield* Config.use.get()
-  const agent = config.agent?.["test_agent"]
+  const agent = (yield* Config.use.get()).agent?.["test_agent"]
 
   expect(agent?.variant).toBe("xhigh")
   expect(agent?.options).toMatchObject({
@@ -884,8 +861,7 @@ it.instance("handles command configuration", function* () {
       },
     },
   }))
-  const config = yield* Config.use.get()
-  expect(config.command?.["test_command"]).toEqual({
+  expect((yield* Config.use.get()).command?.["test_command"]).toEqual({
     template: "test template",
     description: "test command",
     agent: "test_agent",
@@ -893,8 +869,7 @@ it.instance("handles command configuration", function* () {
 })
 
 it.instance("migrates autoshare to share field", function* () {
-  const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, schemaConfig({ autoshare: true }))
+  yield* writeConfigEffect((yield* TestInstance).directory, schemaConfig({ autoshare: true }))
   const config = yield* Config.use.get()
   expect(config.share).toBe("auto")
   expect(config.autoshare).toBe(true)
@@ -910,8 +885,7 @@ it.instance("migrates mode field to agent field", function* () {
       },
     },
   }))
-  const config = yield* Config.use.get()
-  expect(config.agent?.["test_mode"]).toEqual({
+  expect((yield* Config.use.get()).agent?.["test_mode"]).toEqual({
     model: "test/model",
     temperature: 0.5,
     mode: "primary",
@@ -930,8 +904,7 @@ model: test/model
 Test agent prompt`,
   )
 
-  const config = yield* Config.use.get()
-  expect(config.agent?.["test"]).toEqual(
+  expect((yield* Config.use.get()).agent?.["test"]).toEqual(
     expect.objectContaining({
       name: "test",
       model: "test/model",
@@ -1065,8 +1038,7 @@ it.instance("updates config and writes to file", function* () {
 })
 
 it.instance("gets config directories", function* () {
-  const dirs = yield* Config.use.directories()
-  expect(dirs.length).toBeGreaterThanOrEqual(1)
+  expect((yield* Config.use.directories()).length).toBeGreaterThanOrEqual(1)
 })
 
 const posixTest = process.platform === "win32" ? it.effect.skip : it.effect
@@ -1180,8 +1152,7 @@ mode: subagent
 Helper subagent prompt`,
   )
 
-  const config = yield* Config.use.get()
-  expect(config.agent?.["helper"]).toMatchObject({
+  expect((yield* Config.use.get()).agent?.["helper"]).toMatchObject({
     name: "helper",
     model: "test/model",
     mode: "subagent",
@@ -1268,8 +1239,7 @@ it.instance("migrates legacy tools config to permissions - allow", function* () 
   const test = yield* TestInstance
   yield* writeConfigEffect(test.directory, schemaConfig({ agent: { test: { tools: { bash: true, read: true } } } }))
 
-  const config = yield* Config.use.get()
-  expect(config.agent?.["test"]?.permission).toEqual({
+  expect((yield* Config.use.get()).agent?.["test"]?.permission).toEqual({
     bash: "allow",
     read: "allow",
   })
@@ -1281,8 +1251,7 @@ it.instance("migrates legacy tools config to permissions - deny", function* () {
     agent: { test: { tools: { bash: false, webfetch: false } } },
   }))
 
-  const config = yield* Config.use.get()
-  expect(config.agent?.["test"]?.permission).toEqual({
+  expect((yield* Config.use.get()).agent?.["test"]?.permission).toEqual({
     bash: "deny",
     webfetch: "deny",
   })
@@ -1292,8 +1261,7 @@ it.instance("migrates legacy write tool to edit permission", function* () {
   const test = yield* TestInstance
   yield* writeConfigEffect(test.directory, schemaConfig({ agent: { test: { tools: { write: true } } } }))
 
-  const config = yield* Config.use.get()
-  expect(config.agent?.["test"]?.permission).toEqual({ edit: "allow" })
+  expect((yield* Config.use.get()).agent?.["test"]?.permission).toEqual({ edit: "allow" })
 })
 
 // Managed settings tests
@@ -1328,29 +1296,25 @@ it.instance("managed jsonc settings override managed json settings", function* (
   yield* writeManagedSettingsEffect({ model: "managed/json" })
   yield* writeManagedSettingsEffect({ model: "managed/jsonc" }, "redcode.jsonc")
 
-  const config = yield* Config.use.get()
-  expect(config.model).toBe("managed/jsonc")
+  expect((yield* Config.use.get()).model).toBe("managed/jsonc")
 })
 
 it.instance("missing managed settings file is not an error", function* () {
-  const config = yield* Config.use.get()
-  expect(config.model).toBe("user/model")
+  expect((yield* Config.use.get()).model).toBe("user/model")
 }, { config: { model: "user/model" } })
 
 it.instance("migrates legacy edit tool to edit permission", function* () {
   const test = yield* TestInstance
   yield* writeConfigEffect(test.directory, schemaConfig({ agent: { test: { tools: { edit: false } } } }))
 
-  const config = yield* Config.use.get()
-  expect(config.agent?.["test"]?.permission).toEqual({ edit: "deny" })
+  expect((yield* Config.use.get()).agent?.["test"]?.permission).toEqual({ edit: "deny" })
 })
 
 it.instance("migrates legacy patch tool to edit permission", function* () {
   const test = yield* TestInstance
   yield* writeConfigEffect(test.directory, schemaConfig({ agent: { test: { tools: { patch: true } } } }))
 
-  const config = yield* Config.use.get()
-  expect(config.agent?.["test"]?.permission).toEqual({ edit: "allow" })
+  expect((yield* Config.use.get()).agent?.["test"]?.permission).toEqual({ edit: "allow" })
 })
 
 it.instance("migrates mixed legacy tools config", function* () {
@@ -1359,8 +1323,7 @@ it.instance("migrates mixed legacy tools config", function* () {
     agent: { test: { tools: { bash: true, write: true, read: false, webfetch: true } } },
   }))
 
-  const config = yield* Config.use.get()
-  expect(config.agent?.["test"]?.permission).toEqual({
+  expect((yield* Config.use.get()).agent?.["test"]?.permission).toEqual({
     bash: "allow",
     edit: "allow",
     read: "deny",
@@ -1374,8 +1337,7 @@ it.instance("merges legacy tools with existing permission config", function* () 
     agent: { test: { permission: { glob: "allow" }, tools: { bash: true } } },
   }))
 
-  const config = yield* Config.use.get()
-  expect(config.agent?.["test"]?.permission).toEqual({
+  expect((yield* Config.use.get()).agent?.["test"]?.permission).toEqual({
     glob: "allow",
     bash: "allow",
   })
@@ -1385,8 +1347,7 @@ it.instance("permission config preserves user key order", () =>
   // Permission precedence follows the order users write in config, so parsing
   // must not canonicalise known keys ahead of wildcard or custom keys.
   Effect.gen(function* () {
-    const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, schemaConfig({
+    yield* writeConfigEffect((yield* TestInstance).directory, schemaConfig({
       permission: {
         "*": "deny",
         edit: "ask",
@@ -1401,8 +1362,7 @@ it.instance("permission config preserves user key order", () =>
       },
     }))
 
-    const config = yield* Config.use.get()
-    expect(Object.keys(config.permission!)).toEqual([
+    expect(Object.keys((yield* Config.use.get()).permission!)).toEqual([
       "*",
       "edit",
       "write",
@@ -1471,8 +1431,7 @@ it.instance("migrates a retired key out of the config file", function* () {
 })
 
 it.instance("retired key migration is idempotent", function* () {
-  const test = yield* TestInstance
-  const file = path.join(test.directory, "redcode.jsonc")
+  const file = path.join((yield* TestInstance).directory, "redcode.jsonc")
   yield* AppFileSystem.use.writeWithDirs(
     file,
     `{
@@ -1490,8 +1449,7 @@ it.instance("retired key migration is idempotent", function* () {
 
 // 守住建表边界：只有登记过的键会被迁移，别的未知键仍然明确报错（不泛化成静默丢弃）。
 it.instance("still rejects unknown keys that are not registered as retired", function* () {
-  const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, schemaConfig({ definitely_not_a_real_key: 1 }))
+  yield* writeConfigEffect((yield* TestInstance).directory, schemaConfig({ definitely_not_a_real_key: 1 }))
   const exit = yield* Effect.exit(Config.use.get())
   expect(Exit.isFailure(exit)).toBe(true)
   if (Exit.isFailure(exit)) {
@@ -1611,8 +1569,7 @@ it.instance("local .redcode config can override MCP from project config", functi
     "redcode.json",
   )
 
-  const config = yield* Config.use.get()
-  expect(config.mcp?.docs?.enabled).toBe(true)
+  expect((yield* Config.use.get()).mcp?.docs?.enabled).toBe(true)
 })
 
 const remoteProjectOverride = wellKnown({
@@ -1976,8 +1933,7 @@ describe("REDCODE_DISABLE_PROJECT_CONFIG", () => {
     yield* withProcessEnvs(
       { REDCODE_DISABLE_PROJECT_CONFIG: "true", REDCODE_CONFIG_DIR: configDir },
       Effect.gen(function* () {
-        const config = yield* Config.use.get()
-        expect(config.model).toBe("configdir/model")
+        expect((yield* Config.use.get()).model).toBe("configdir/model")
       }),
     )
   }, { config: { model: "project/model" } })
@@ -2012,8 +1968,7 @@ describe("REDCODE_CONFIG_CONTENT token substitution", () => {
           username: "{env:TEST_CONFIG_VAR}",
         }),
         Effect.gen(function* () {
-          const config = yield* Config.use.get()
-          expect(config.username).toBe("test_api_key_12345")
+          expect((yield* Config.use.get()).username).toBe("test_api_key_12345")
         }),
       ),
     ),
@@ -2029,8 +1984,7 @@ describe("REDCODE_CONFIG_CONTENT token substitution", () => {
         username: "{file:./api_key.txt}",
       }),
       Effect.gen(function* () {
-        const config = yield* Config.use.get()
-        expect(config.username).toBe("secret_key_from_file")
+        expect((yield* Config.use.get()).username).toBe("secret_key_from_file")
       }),
     )
   })

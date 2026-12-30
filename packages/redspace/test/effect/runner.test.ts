@@ -12,25 +12,20 @@ describe("Runner", () => {
   // --- ensureRunning semantics ---
 
   it.live("ensureRunning starts work and returns result", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string>(s)
-    const result = yield* runner.ensureRunning(Effect.succeed("hello"))
-    expect(result).toBe("hello")
+    const runner = Runner.make<string>(yield* Scope.Scope)
+    expect(yield* runner.ensureRunning(Effect.succeed("hello"))).toBe("hello")
     expect(runner.state._tag).toBe("Idle")
     expect(runner.busy).toBe(false)
   })
 
   it.live("ensureRunning propagates work failures", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string, string>(s)
-    const exit = yield* runner.ensureRunning(Effect.fail("boom")).pipe(Effect.exit)
-    expect(Exit.isFailure(exit)).toBe(true)
+    const runner = Runner.make<string, string>(yield* Scope.Scope)
+    expect(Exit.isFailure(yield* runner.ensureRunning(Effect.fail("boom")).pipe(Effect.exit))).toBe(true)
     expect(runner.state._tag).toBe("Idle")
   })
 
   it.live("concurrent callers share the same run", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string>(s)
+    const runner = Runner.make<string>(yield* Scope.Scope)
     const calls = yield* Ref.make(0)
     const work = Effect.gen(function* () {
       yield* Ref.update(calls, (n) => n + 1)
@@ -48,8 +43,7 @@ describe("Runner", () => {
   })
 
   it.live("concurrent callers all receive same error", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string, string>(s)
+    const runner = Runner.make<string, string>(yield* Scope.Scope)
     const work = Effect.gen(function* () {
       yield* Effect.sleep("10 millis")
       return yield* Effect.fail("boom")
@@ -65,15 +59,13 @@ describe("Runner", () => {
   })
 
   it.live("ensureRunning can be called again after previous run completes", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string>(s)
+    const runner = Runner.make<string>(yield* Scope.Scope)
     expect(yield* runner.ensureRunning(Effect.succeed("first"))).toBe("first")
     expect(yield* runner.ensureRunning(Effect.succeed("second"))).toBe("second")
   })
 
   it.live("second ensureRunning ignores new work if already running", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string>(s)
+    const runner = Runner.make<string>(yield* Scope.Scope)
     const ran = yield* Ref.make<string[]>([])
 
     const first = Effect.gen(function* () {
@@ -98,8 +90,7 @@ describe("Runner", () => {
   // --- cancel semantics ---
 
   it.live("cancel interrupts running work", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string>(s)
+    const runner = Runner.make<string>(yield* Scope.Scope)
     const started = yield* Deferred.make<void>()
     const fiber = yield* runner
       .ensureRunning(
@@ -116,20 +107,17 @@ describe("Runner", () => {
     yield* runner.cancel
     expect(runner.busy).toBe(false)
 
-    const exit = yield* Fiber.await(fiber)
-    expect(Exit.isFailure(exit)).toBe(true)
+    expect(Exit.isFailure(yield* Fiber.await(fiber))).toBe(true)
   })
 
   it.live("cancel on idle is a no-op", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string>(s)
+    const runner = Runner.make<string>(yield* Scope.Scope)
     yield* runner.cancel
     expect(runner.busy).toBe(false)
   })
 
   it.live("cancel with onInterrupt resolves callers gracefully", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string>(s, { onInterrupt: Effect.succeed("fallback") })
+    const runner = Runner.make<string>(yield* Scope.Scope, { onInterrupt: Effect.succeed("fallback") })
     const fiber = yield* runner.ensureRunning(Effect.never.pipe(Effect.as("never"))).pipe(Effect.forkChild)
     yield* waitForState(runner, "Running")
 
@@ -141,8 +129,7 @@ describe("Runner", () => {
   })
 
   it.live("cancel with queued callers resolves all", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string>(s, { onInterrupt: Effect.succeed("fallback") })
+    const runner = Runner.make<string>(yield* Scope.Scope, { onInterrupt: Effect.succeed("fallback") })
 
     const a = yield* runner.ensureRunning(Effect.never.pipe(Effect.as("x"))).pipe(Effect.forkChild)
     yield* waitForState(runner, "Running")
@@ -159,15 +146,13 @@ describe("Runner", () => {
   })
 
   it.live("work can be started after cancel", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string>(s)
+    const runner = Runner.make<string>(yield* Scope.Scope)
     const fiber = yield* runner.ensureRunning(Effect.never.pipe(Effect.as("x"))).pipe(Effect.forkChild)
     yield* waitForState(runner, "Running")
     yield* runner.cancel
     yield* Fiber.await(fiber)
 
-    const result = yield* runner.ensureRunning(Effect.succeed("after-cancel"))
-    expect(result).toBe("after-cancel")
+    expect(yield* runner.ensureRunning(Effect.succeed("after-cancel"))).toBe("after-cancel")
   })
 
   it.live("cancel does not deadlock when replacement work starts before interrupted run exits", function* () {
@@ -195,16 +180,14 @@ describe("Runner", () => {
       expect(runner.busy).toBe(true)
 
       yield* Deferred.succeed(hold, undefined)
-      const stopExit = yield* Fiber.await(stop).pipe(Effect.timeout("250 millis"))
-      expect(Exit.isSuccess(stopExit)).toBe(true)
+      expect(Exit.isSuccess(yield* Fiber.await(stop).pipe(Effect.timeout("250 millis")))).toBe(true)
 
       expect(runner.busy).toBe(true)
       yield* Deferred.succeed(done, undefined)
       expect(yield* Fiber.join(b).pipe(Effect.timeout("250 millis"))).toBe("second")
       expect(runner.busy).toBe(false)
 
-      const exit = yield* Fiber.join(a)
-      expect(Exit.isFailure(exit)).toBe(true)
+      expect(Exit.isFailure(yield* Fiber.join(a))).toBe(true)
     }).pipe(
       Effect.ensuring(
         Effect.all([Deferred.succeed(hold, undefined), Deferred.succeed(done, undefined)], { discard: true }).pipe(
@@ -217,16 +200,13 @@ describe("Runner", () => {
   // --- shell semantics ---
 
   it.live("shell runs exclusively", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string>(s)
-    const result = yield* runner.startShell(Effect.succeed("shell-done"))
-    expect(result).toBe("shell-done")
+    const runner = Runner.make<string>(yield* Scope.Scope)
+    expect(yield* runner.startShell(Effect.succeed("shell-done"))).toBe("shell-done")
     expect(runner.busy).toBe(false)
   })
 
   it.live("shell rejects when run is active", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string>(s)
+    const runner = Runner.make<string>(yield* Scope.Scope)
     const started = yield* Deferred.make<void>()
     const fiber = yield* runner
       .ensureRunning(
@@ -241,16 +221,14 @@ describe("Runner", () => {
       while (runner.state._tag !== "Running") yield* Effect.yieldNow
     }).pipe(Effect.timeout("250 millis"))
 
-    const exit = yield* runner.startShell(Effect.succeed("nope")).pipe(Effect.exit)
-    expect(Exit.isFailure(exit)).toBe(true)
+    expect(Exit.isFailure(yield* runner.startShell(Effect.succeed("nope")).pipe(Effect.exit))).toBe(true)
 
     yield* runner.cancel
     yield* Fiber.await(fiber).pipe(Effect.timeout("250 millis"))
   })
 
   it.live("shell rejects when another shell is running", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string>(s)
+    const runner = Runner.make<string>(yield* Scope.Scope)
     const gate = yield* Deferred.make<void>()
 
     const sh = yield* runner.startShell(Deferred.await(gate).pipe(Effect.as("first"))).pipe(Effect.forkChild)
@@ -265,27 +243,23 @@ describe("Runner", () => {
   })
 
   it.live("cancel interrupts shell", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string>(s)
+    const runner = Runner.make<string>(yield* Scope.Scope)
     const gate = yield* Deferred.make<void>()
 
     const sh = yield* runner.startShell(Deferred.await(gate).pipe(Effect.as("ignored"))).pipe(Effect.forkChild)
     yield* waitForState(runner, "Shell")
 
-    const stop = yield* runner.cancel.pipe(Effect.forkChild)
-    const stopExit = yield* Fiber.await(stop).pipe(Effect.timeout("250 millis"))
+    const stopExit = yield* Fiber.await(yield* runner.cancel.pipe(Effect.forkChild)).pipe(Effect.timeout("250 millis"))
     expect(Exit.isSuccess(stopExit)).toBe(true)
     expect(runner.busy).toBe(false)
 
-    const shellExit = yield* Fiber.await(sh)
-    expect(Exit.isFailure(shellExit)).toBe(true)
+    expect(Exit.isFailure(yield* Fiber.await(sh))).toBe(true)
 
     yield* Deferred.succeed(gate, undefined).pipe(Effect.ignore)
   })
 
   it.live("cancel does not mask shell defects", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string>(s, { onInterrupt: Effect.succeed("interrupted") })
+    const runner = Runner.make<string>(yield* Scope.Scope, { onInterrupt: Effect.succeed("interrupted") })
     const ready = yield* Latch.make()
 
     const sh = yield* runner
@@ -306,8 +280,7 @@ describe("Runner", () => {
   // --- shell→run handoff ---
 
   it.live("ensureRunning queues behind shell then runs after", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string>(s)
+    const runner = Runner.make<string>(yield* Scope.Scope)
     const gate = yield* Deferred.make<void>()
 
     const sh = yield* runner.startShell(Deferred.await(gate).pipe(Effect.as("shell-result"))).pipe(Effect.forkChild)
@@ -328,8 +301,7 @@ describe("Runner", () => {
   })
 
   it.live("multiple ensureRunning callers share the queued run behind shell", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string>(s)
+    const runner = Runner.make<string>(yield* Scope.Scope)
     const calls = yield* Ref.make(0)
     const gate = yield* Deferred.make<void>()
 
@@ -354,8 +326,7 @@ describe("Runner", () => {
   })
 
   it.live("cancel during shell_then_run cancels both", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string>(s)
+    const runner = Runner.make<string>(yield* Scope.Scope)
 
     const sh = yield* runner.startShell(Effect.never.pipe(Effect.as("aborted"))).pipe(Effect.forkChild)
     yield* waitForState(runner, "Shell")
@@ -368,8 +339,7 @@ describe("Runner", () => {
     expect(runner.busy).toBe(false)
 
     yield* Fiber.await(sh)
-    const exit = yield* Fiber.await(run)
-    expect(Exit.isFailure(exit)).toBe(true)
+    expect(Exit.isFailure(yield* Fiber.await(run))).toBe(true)
   })
 
   // --- lifecycle callbacks ---
@@ -410,8 +380,7 @@ describe("Runner", () => {
   // --- busy flag ---
 
   it.live("busy is true during run", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string>(s)
+    const runner = Runner.make<string>(yield* Scope.Scope)
     const gate = yield* Deferred.make<void>()
 
     const fiber = yield* runner.ensureRunning(Deferred.await(gate).pipe(Effect.as("ok"))).pipe(Effect.forkChild)
@@ -424,8 +393,7 @@ describe("Runner", () => {
   })
 
   it.live("busy is true during shell", function* () {
-    const s = yield* Scope.Scope
-    const runner = Runner.make<string>(s)
+    const runner = Runner.make<string>(yield* Scope.Scope)
     const gate = yield* Deferred.make<void>()
 
     const fiber = yield* runner.startShell(Deferred.await(gate).pipe(Effect.as("ok"))).pipe(Effect.forkChild)

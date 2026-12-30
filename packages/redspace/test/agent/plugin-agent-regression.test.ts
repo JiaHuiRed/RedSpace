@@ -50,8 +50,7 @@ const it = testEffect(Layer.mergeAll(agentLayer, pluginLayer))
 
 it.instance("plugin-registered agents appear in Agent.list", function* () {
   yield* Plugin.Service.use((p) => p.init())
-  const agents = yield* Agent.use.list()
-  const added = agents.find((agent) => agent.name === PLUGIN_AGENT.name)
+  const added = (yield* Agent.use.list()).find((agent) => agent.name === PLUGIN_AGENT.name)
   expect(added?.description).toBe(PLUGIN_AGENT.description)
   expect(added?.mode).toBe(PLUGIN_AGENT.mode)
 }, { config: { plugin: [pluginUrl] } })

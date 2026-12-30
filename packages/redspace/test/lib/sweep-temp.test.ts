@@ -43,8 +43,7 @@ describe("sweepStaleTestDirs", () => {
     const box = await sandbox()
     try {
       await box.make(`${PREFIX}-concurrent`, 1.9)
-      const result = await sweepStaleTestDirs({ root: box.root, ttlHours: 2 })
-      expect(result.removed).toBe(0)
+      expect((await sweepStaleTestDirs({ root: box.root, ttlHours: 2 })).removed).toBe(0)
       expect(await names(box.root)).toEqual([`${PREFIX}-concurrent`])
     } finally {
       await box.cleanup()
@@ -81,8 +80,7 @@ describe("sweepStaleTestDirs", () => {
     const box = await sandbox()
     try {
       await box.make(`${PREFIX}-ancient`, 1000)
-      const result = await sweepStaleTestDirs({ root: box.root, ttlHours: 0 })
-      expect(result).toEqual({ removed: 0, bytes: 0, skipped: 0 })
+      expect(await sweepStaleTestDirs({ root: box.root, ttlHours: 0 })).toEqual({ removed: 0, bytes: 0, skipped: 0 })
       expect(await names(box.root)).toEqual([`${PREFIX}-ancient`])
     } finally {
       await box.cleanup()
@@ -102,8 +100,7 @@ describe("sweepStaleTestDirs", () => {
       await fs.writeFile(file, "x")
       await fs.utimes(file, new Date(Date.now() - 5 * 3600_000), new Date(Date.now() - 5 * 3600_000))
 
-      const result = await sweepStaleTestDirs({ root: box.root, ttlHours: 2 })
-      expect(result.removed).toBe(0)
+      expect((await sweepStaleTestDirs({ root: box.root, ttlHours: 2 })).removed).toBe(0)
       expect(await names(box.root)).toEqual([`${PREFIX}-not-a-dir`])
     } finally {
       await box.cleanup()

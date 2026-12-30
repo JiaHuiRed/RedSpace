@@ -418,8 +418,7 @@ describe("tool.task", () => {
           const ids = []
           for (const model_tier of ["light", "strong"] as const) {
             yield* llm.text("Done.")
-            const task = yield* dispatch({ model_tier })
-            const id = task.metadata.sessionId
+            const id = (yield* dispatch({ model_tier })).metadata.sessionId
             ids.push(id)
             const variant = model_tier === "light" ? "low" : "default"
             expect((yield* sessions.get(id)).model?.variant).toBe(variant)
@@ -464,8 +463,7 @@ describe("tool.task", () => {
   it.instance("execute resumes an existing task session from task_id", function* () {
     const sessions = yield* Session.Service
     const { chat, assistant } = yield* seed()
-    const tool = yield* TaskTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskTool).init()
     let seen: SessionPrompt.PromptInput | undefined
     const promptOps = stubOps({ text: "resumed", onPrompt: (input) => (seen = input) })
     const context = toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps } })
@@ -555,8 +553,7 @@ describe("tool.task", () => {
     const storage = yield* Storage.Service
     const { chat, assistant } = yield* seed()
     const report = "source evidence\n" + "中".repeat(12_000) + "\nverification failed"
-    const tool = yield* TaskTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskTool).init()
     const result = yield* def.execute(
       {
         description: "inspect provider",
@@ -691,8 +688,7 @@ describe("tool.task", () => {
 
   it.instance("execute asks by default and skips checks when bypassed", function* () {
     const { chat, assistant } = yield* seed()
-    const tool = yield* TaskTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskTool).init()
     const calls: unknown[] = []
     const promptOps = stubOps()
 
@@ -731,8 +727,7 @@ describe("tool.task", () => {
 
   it.instance("execute cancels child session when abort signal fires", function* () {
     const { chat, assistant } = yield* seed()
-    const tool = yield* TaskTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskTool).init()
     const ready = defer<SessionPrompt.PromptInput>()
     const cancelled = defer<SessionID>()
     const abort = new AbortController()
@@ -772,8 +767,7 @@ describe("tool.task", () => {
     abort.abort()
     expect(yield* Effect.promise(() => cancelled.promise)).toBe(input.sessionID)
 
-    const exit = yield* Fiber.await(fiber)
-    expect(Exit.isSuccess(exit)).toBe(true)
+    expect(Exit.isSuccess(yield* Fiber.await(fiber))).toBe(true)
   })
 
   explore.instance("foreground cancel persists partial subagent findings", function* () {
@@ -829,13 +823,11 @@ describe("tool.task", () => {
   it.instance("execute rejects unavailable tasks, different workers and changed permissions", function* () {
     const sessions = yield* Session.Service
     const { chat, assistant } = yield* seed()
-    const tool = yield* TaskTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskTool).init()
     const context = toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps: stubOps() } })
     const task = { description: "inspect bug", prompt: "look into the cache key path", subagent_type: "general" }
     const root = yield* sessions.create()
-    const child = yield* def.execute(task, context)
-    const childID = SessionID.make(child.metadata.sessionId)
+    const childID = SessionID.make((yield* def.execute(task, context)).metadata.sessionId)
     yield* sessions.updateMessage({
       id: MessageID.ascending(),
       role: "user",
@@ -862,8 +854,7 @@ describe("tool.task", () => {
 
   it.instance("does not impose a lifetime timeout on a subagent", function* () {
     const { chat, assistant } = yield* seed()
-    const tool = yield* TaskTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskTool).init()
     let cancelCount = 0
     const promptOps: TaskPromptOps = {
       ...stubOps(),
@@ -894,8 +885,7 @@ describe("tool.task", () => {
   it.instance("execute shapes child permissions for task, todowrite, and primary tools", function* () {
     const sessions = yield* Session.Service
     const { chat, assistant } = yield* seed()
-    const tool = yield* TaskTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskTool).init()
     let seen: SessionPrompt.PromptInput | undefined
     const promptOps = stubOps({ onPrompt: (input) => (seen = input) })
 
@@ -951,8 +941,7 @@ describe("tool.task", () => {
 
   noBackground.instance("rejects background execution when the experiment is disabled", function* () {
     const { chat, assistant } = yield* seed()
-    const tool = yield* TaskTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskTool).init()
 
     const exit = yield* def
       .execute(
@@ -973,8 +962,7 @@ describe("tool.task", () => {
   // （而不是停在 completed），task 必须把它当失败传播给父代理。
   noBackground.instance("reports a subagent text-loop stop as a failure", function* () {
     const { chat, assistant } = yield* seed()
-    const tool = yield* TaskTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskTool).init()
     const promptOps: TaskPromptOps = {
       ...stubOps(),
       prompt: (input) => {
@@ -1011,8 +999,7 @@ describe("tool.task", () => {
   background.instance("execute launches background tasks without waiting for completion", function* () {
     const jobs = yield* BackgroundJob.Service
     const { chat, assistant } = yield* seed()
-    const tool = yield* TaskTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskTool).init()
 
     const result = yield* def.execute(
       {
@@ -1309,8 +1296,7 @@ describe("tool.task", () => {
   background.instance("background tasks complete through the background job service", function* () {
     const jobs = yield* BackgroundJob.Service
     const { chat, assistant } = yield* seed()
-    const tool = yield* TaskTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskTool).init()
 
     const result = yield* def.execute(
       {
@@ -1425,8 +1411,7 @@ describe("tool.task", () => {
   background.instance("background worktree tasks keep isolation inside the job", function* () {
     const jobs = yield* BackgroundJob.Service
     const { chat, assistant } = yield* seed()
-    const tool = yield* TaskTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskTool).init()
 
     const result = yield* def.execute(
       {
@@ -1454,8 +1439,7 @@ describe("tool.task", () => {
     const jobs = yield* BackgroundJob.Service
     const sessions = yield* Session.Service
     const { chat, assistant } = yield* seed()
-    const tool = yield* TaskTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskTool).init()
 
     const result = yield* def.execute(
       {
@@ -1565,8 +1549,7 @@ describe("tool.task", () => {
     const jobs = yield* BackgroundJob.Service
     const sessions = yield* Session.Service
     const { chat, assistant } = yield* seed()
-    const tool = yield* TaskTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskTool).init()
 
     const result = yield* def.execute(
       {
@@ -1597,8 +1580,7 @@ describe("tool.task", () => {
     const jobs = yield* BackgroundJob.Service
     const sessions = yield* Session.Service
     const { chat, assistant } = yield* seed()
-    const tool = yield* TaskTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskTool).init()
 
     const result = yield* def.execute(
       {
@@ -1629,8 +1611,7 @@ describe("tool.task", () => {
     const jobs = yield* BackgroundJob.Service
     const runState = yield* SessionRunState.Service
     const { chat, assistant } = yield* seed()
-    const tool = yield* TaskTool
-    const def = yield* tool.init()
+    const def = yield* (yield* TaskTool).init()
 
     const result = yield* def.execute(
       {

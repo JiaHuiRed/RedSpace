@@ -275,8 +275,7 @@ it.instance("unchanged steps return an empty patch and new exclude rules take ef
   const before = yield* snapshot.track()
   if (!before) throw new Error("missing baseline tree")
   expect(yield* snapshot.finish(before)).toEqual({ hash: before, patch: { hash: before, files: [] } })
-  const exclude = fwd(tmp.path, ".git/info/exclude")
-  yield* write(exclude, "ignored-next.txt\n")
+  yield* write(fwd(tmp.path, ".git/info/exclude"), "ignored-next.txt\n")
   yield* write(fwd(tmp.path, "ignored-next.txt"), "ignore")
   yield* write(file, "after")
   const result = yield* snapshot.finish(before)
@@ -639,8 +638,7 @@ snapshotTest("a scan during writes does not lose files on the next snapshot", fu
 })
 
 it.live("a workspace opened below the repo root deletes only the intended snapshot entry", function* () {
-  const root = yield* scopedGitTmpdir()
-  const sub = fwd(root, "app")
+  const sub = fwd(yield* scopedGitTmpdir(), "app")
   const target = fwd(sub, "file.txt")
   const nested = fwd(sub, "app/file.txt")
   yield* write(target, "target")
@@ -665,8 +663,7 @@ it.live("snapshot state isolation between projects", function* () {
     const snapshot = yield* Snapshot.Service
     const before1 = yield* snapshot.track()
     yield* write(`${tmp1.path}/project1.txt`, "project1 content")
-    const patch1 = yield* snapshot.patch(before1!)
-    expect(patch1.files).toContain(fwd(tmp1.path, "project1.txt"))
+    expect((yield* snapshot.patch(before1!)).files).toContain(fwd(tmp1.path, "project1.txt"))
   }).pipe(provideInstance(tmp1.path))
   yield* Effect.gen(function* () {
     const snapshot = yield* Snapshot.Service
@@ -778,8 +775,7 @@ snapshotTest(
 it.instance("revert should not delete files that existed but were deleted in snapshot", function* () {
   const tmp = yield* bootstrap()
   const snapshot = yield* Snapshot.Service
-  const snapshot1 = yield* snapshot.track()
-  expect(snapshot1).toBeTruthy()
+  expect(yield* snapshot.track()).toBeTruthy()
   yield* rm(`${tmp.path}/a.txt`)
   const snapshot2 = yield* snapshot.track()
   expect(snapshot2).toBeTruthy()

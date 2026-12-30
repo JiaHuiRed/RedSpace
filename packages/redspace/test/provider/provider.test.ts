@@ -96,8 +96,7 @@ testEffect(Layer.empty).instance("the same workspace rebuilds a stale provider c
   const before = yield* auth.get(id)
   yield* Effect.addFinalizer(() => (before ? auth.set(id, before) : auth.remove(id)).pipe(Effect.orDie))
   yield* auth.set(id, { type: "api", key: "fixture-a" })
-  const first = yield* list
-  expect(first[id]?.key).toBe("fixture-a")
+  expect((yield* list)[id]?.key).toBe("fixture-a")
   yield* auth.set(id, { type: "api", key: "fixture-b" })
   const [second, concurrent] = yield* Effect.all([list, list], { concurrency: 2 })
   expect(second[id]?.key).toBe("fixture-b")
@@ -138,14 +137,12 @@ it.instance("environment providers keep the source and loader headers when selec
 })
 
 it.instance("provider loaded from config with apiKey option", function* () {
-  const providers = yield* list
-  expect(providers[ProviderID.anthropic]).toBeDefined()
+  expect((yield* list)[ProviderID.anthropic]).toBeDefined()
 }, { config: { provider: { anthropic: { options: { apiKey: "config-api-key" } } } } })
 
 it.instance("disabled_providers excludes provider", function* () {
   yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
-  const providers = yield* list
-  expect(providers[ProviderID.anthropic]).toBeUndefined()
+  expect((yield* list)[ProviderID.anthropic]).toBeUndefined()
 }, { config: { disabled_providers: ["anthropic"] } })
 
 it.instance("enabled_providers restricts to only listed providers", function* () {
@@ -169,8 +166,7 @@ it.instance("model blacklist excludes specific models", function* () {
   yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")
   const providers = yield* list
   expect(providers[ProviderID.anthropic]).toBeDefined()
-  const models = Object.keys(providers[ProviderID.anthropic].models)
-  expect(models).not.toContain("claude-sonnet-4-20250514")
+  expect(Object.keys(providers[ProviderID.anthropic].models)).not.toContain("claude-sonnet-4-20250514")
 }, { config: { provider: { anthropic: { blacklist: ["claude-sonnet-4-20250514"] } } } })
 
 it.instance("custom model alias via config", function* () {
@@ -273,8 +269,7 @@ it.instance("getModel returns model for valid provider/model", function* () {
   expect(String(model.providerID)).toBe("anthropic")
   expect(String(model.id)).toBe("claude-sonnet-4-20250514")
   expect(yield* provider.getModel(model.providerID, model.id)).toEqual(model)
-  const language = yield* provider.getLanguage(model)
-  expect(language).toBeDefined()
+  expect(yield* provider.getLanguage(model)).toBeDefined()
 })
 
 // Pure synchronous unit tests — no Effect runtime needed.
@@ -324,8 +319,7 @@ it.instance("provider with baseURL from config", function* () {
 })
 
 it.instance("model cost defaults to zero when not specified", function* () {
-  const providers = yield* list
-  const model = providers[ProviderID.make("test-provider")].models["test-model"]
+  const model = (yield* list)[ProviderID.make("test-provider")].models["test-model"]
   expect(model.cost.input).toBe(0)
   expect(model.cost.output).toBe(0)
   expect(model.cost.cache.read).toBe(0)
@@ -345,8 +339,7 @@ it.instance("model cost defaults to zero when not specified", function* () {
 })
 
 it.instance("model options are merged from existing model", function* () {
-  const providers = yield* list
-  const model = providers[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
+  const model = (yield* list)[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
   expect(model.options.customOption).toBe("custom-value")
 }, {
   config: {
@@ -360,8 +353,7 @@ it.instance("model options are merged from existing model", function* () {
 })
 
 it.instance("provider removed when all models filtered out", function* () {
-  const providers = yield* list
-  expect(providers[ProviderID.anthropic]).toBeUndefined()
+  expect((yield* list)[ProviderID.anthropic]).toBeUndefined()
 }, { config: { provider: { anthropic: { options: { apiKey: "test-api-key" }, whitelist: ["nonexistent-model"] } } } })
 
 it.instance("closest matches partial names in query order and tolerates missing providers", function* () {
@@ -375,8 +367,7 @@ it.instance("closest matches partial names in query order and tolerates missing 
 
 it.instance("getModel uses realIdByKey for aliased models", function* () {
   yield* set("ANTHROPIC_API_KEY", "test-api-key")
-  const providers = yield* list
-  expect(providers[ProviderID.anthropic].models["my-sonnet"]).toBeDefined()
+  expect((yield* list)[ProviderID.anthropic].models["my-sonnet"]).toBeDefined()
 
   const model = yield* Provider.use.getModel(ProviderID.anthropic, ModelID.make("my-sonnet"))
   expect(String(model.id)).toBe("my-sonnet")
@@ -411,8 +402,7 @@ it.instance("provider api field sets model api.url", function* () {
 })
 
 it.instance("explicit baseURL overrides api field", function* () {
-  const providers = yield* list
-  expect(providers[ProviderID.make("custom-api")].options.baseURL).toBe("https://custom.override.com/v1")
+  expect((yield* list)[ProviderID.make("custom-api")].options.baseURL).toBe("https://custom.override.com/v1")
 }, {
   config: {
     provider: {
@@ -430,8 +420,7 @@ it.instance("explicit baseURL overrides api field", function* () {
 
 it.instance("model inherits properties from existing database model", function* () {
   yield* set("ANTHROPIC_API_KEY", "test-api-key")
-  const providers = yield* list
-  const model = providers[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
+  const model = (yield* list)[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
   expect(model.name).toBe("Custom Name for Sonnet")
   expect(model.capabilities.toolcall).toBe(true)
   expect(model.capabilities.attachment).toBe(true)
@@ -444,15 +433,13 @@ it.instance("model inherits properties from existing database model", function* 
 
 it.instance("disabled_providers prevents loading even with env var", function* () {
   yield* set("OPENAI_API_KEY", "test-openai-key")
-  const providers = yield* list
-  expect(providers[ProviderID.openai]).toBeUndefined()
+  expect((yield* list)[ProviderID.openai]).toBeUndefined()
 }, { config: { disabled_providers: ["openai"] } })
 
 it.instance("enabled_providers with empty array allows no providers", function* () {
   yield* set("ANTHROPIC_API_KEY", "test-api-key")
   yield* set("OPENAI_API_KEY", "test-openai-key")
-  const providers = yield* list
-  expect(Object.keys(providers).length).toBe(0)
+  expect(Object.keys(yield* list).length).toBe(0)
 }, { config: { enabled_providers: [] } })
 
 it.instance("whitelist and blacklist can be combined", function* () {
@@ -475,8 +462,7 @@ it.instance("whitelist and blacklist can be combined", function* () {
 })
 
 it.instance("model modalities default correctly", function* () {
-  const providers = yield* list
-  const model = providers[ProviderID.make("test-provider")].models["test-model"]
+  const model = (yield* list)[ProviderID.make("test-provider")].models["test-model"]
   expect(model.capabilities.input.text).toBe(true)
   expect(model.capabilities.output.text).toBe(true)
 }, {
@@ -494,8 +480,7 @@ it.instance("model modalities default correctly", function* () {
 })
 
 it.instance("model with custom cost values", function* () {
-  const providers = yield* list
-  const model = providers[ProviderID.make("test-provider")].models["test-model"]
+  const model = (yield* list)[ProviderID.make("test-provider")].models["test-model"]
   expect(model.cost.input).toBe(5)
   expect(model.cost.output).toBe(15)
   expect(model.cost.cache.read).toBe(2.5)
@@ -523,8 +508,7 @@ it.instance("model with custom cost values", function* () {
 
 it.instance("getSmallModel returns appropriate small model", function* () {
   yield* set("ANTHROPIC_API_KEY", "test-api-key")
-  const model = yield* Provider.use.getSmallModel(ProviderID.anthropic)
-  expect(model?.id).toContain("haiku")
+  expect((yield* Provider.use.getSmallModel(ProviderID.anthropic))?.id).toContain("haiku")
 })
 
 it.instance("getSmallModel respects config small_model override", function* () {
@@ -536,8 +520,7 @@ it.instance("getSmallModel respects config small_model override", function* () {
 
 it.instance("getSmallModel ignores invalid config small_model", function* () {
   yield* set("ANTHROPIC_API_KEY", "test-api-key")
-  const model = yield* Provider.use.getSmallModel(ProviderID.anthropic)
-  expect(model).toBeUndefined()
+  expect(yield* Provider.use.getSmallModel(ProviderID.anthropic)).toBeUndefined()
 }, { config: { small_model: "anthropic/not-a-real-model" } })
 
 test("provider.sort prioritizes preferred models", () => {
@@ -600,8 +583,7 @@ it.instance("provider with custom npm package", function* () {
 
 it.instance("model alias name defaults to alias key when id differs", function* () {
   yield* set("ANTHROPIC_API_KEY", "test-api-key")
-  const providers = yield* list
-  expect(providers[ProviderID.anthropic].models["sonnet"].name).toBe("sonnet")
+  expect((yield* list)[ProviderID.anthropic].models["sonnet"].name).toBe("sonnet")
 }, {
   config: {
     provider: {
@@ -654,8 +636,7 @@ it.instance("provider with single env var includes apiKey automatically", functi
 
 it.instance("model cost overrides existing cost values", function* () {
   yield* set("ANTHROPIC_API_KEY", "test-api-key")
-  const providers = yield* list
-  const model = providers[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
+  const model = (yield* list)[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
   expect(model.cost.input).toBe(999)
   expect(model.cost.output).toBe(888)
 }, {
@@ -723,8 +704,7 @@ it.instance(
 )
 
 it.instance("model with tool_call false", function* () {
-  const providers = yield* list
-  expect(providers[ProviderID.make("no-tools")].models["basic-model"].capabilities.toolcall).toBe(false)
+  expect((yield* list)[ProviderID.make("no-tools")].models["basic-model"].capabilities.toolcall).toBe(false)
 }, {
   config: {
     provider: {
@@ -740,8 +720,7 @@ it.instance("model with tool_call false", function* () {
 })
 
 it.instance("model defaults tool_call to true when not specified", function* () {
-  const providers = yield* list
-  expect(providers[ProviderID.make("default-tools")].models["model"].capabilities.toolcall).toBe(true)
+  expect((yield* list)[ProviderID.make("default-tools")].models["model"].capabilities.toolcall).toBe(true)
 }, {
   config: {
     provider: {
@@ -757,8 +736,7 @@ it.instance("model defaults tool_call to true when not specified", function* () 
 })
 
 it.instance("model headers are preserved", function* () {
-  const providers = yield* list
-  const model = providers[ProviderID.make("headers-provider")].models["model"]
+  const model = (yield* list)[ProviderID.make("headers-provider")].models["model"]
   expect(model.headers).toEqual({
     "X-Custom-Header": "custom-value",
     Authorization: "Bearer special-token",
@@ -805,8 +783,7 @@ it.instance("provider env fallback - second env var used if first missing", func
 })
 
 it.instance("provider name defaults to id when not in database", function* () {
-  const providers = yield* list
-  expect(providers[ProviderID.make("my-custom-id")].name).toBe("my-custom-id")
+  expect((yield* list)[ProviderID.make("my-custom-id")].name).toBe("my-custom-id")
 }, {
   config: {
     provider: {
@@ -840,8 +817,7 @@ it.instance("ModelNotFoundError suggests catalog models for unloaded providers",
 })
 
 it.instance("model limit defaults to zero when not specified", function* () {
-  const providers = yield* list
-  const model = providers[ProviderID.make("no-limit")].models["model"]
+  const model = (yield* list)[ProviderID.make("no-limit")].models["model"]
   expect(model.limit.context).toBe(0)
   expect(model.limit.output).toBe(0)
 }, {
@@ -873,8 +849,7 @@ it.instance("provider options are deeply merged", function* () {
 })
 
 it.instance("hosted nvidia provider adds billing origin header", function* () {
-  const providers = yield* list
-  expect(providers[ProviderID.make("nvidia")].options.headers).toEqual({
+  expect((yield* list)[ProviderID.make("nvidia")].options.headers).toEqual({
     "HTTP-Referer": "https://redcode.dev/",
     "X-Title": "redcode",
     "X-BILLING-INVOKE-ORIGIN": "RedCode",
@@ -882,8 +857,7 @@ it.instance("hosted nvidia provider adds billing origin header", function* () {
 }, { config: { provider: { nvidia: { options: { apiKey: "test-api-key" } } } } })
 
 it.instance("custom nvidia baseURL adds billing origin header", function* () {
-  const providers = yield* list
-  expect(providers[ProviderID.make("nvidia")].options.headers).toEqual({
+  expect((yield* list)[ProviderID.make("nvidia")].options.headers).toEqual({
     "HTTP-Referer": "https://redcode.dev/",
     "X-Title": "redcode",
     "X-BILLING-INVOKE-ORIGIN": "RedCode",
@@ -891,8 +865,7 @@ it.instance("custom nvidia baseURL adds billing origin header", function* () {
 }, { config: { provider: { nvidia: { options: { apiKey: "test-api-key", baseURL: "http://localhost:8000/v1" } } } } })
 
 it.instance("explicit nvidia billing origin header is preserved", function* () {
-  const providers = yield* list
-  expect(providers[ProviderID.make("nvidia")].options.headers["X-BILLING-INVOKE-ORIGIN"]).toBe("CustomOrigin")
+  expect((yield* list)[ProviderID.make("nvidia")].options.headers["X-BILLING-INVOKE-ORIGIN"]).toBe("CustomOrigin")
 }, {
   config: {
     provider: {
@@ -909,8 +882,7 @@ it.instance("explicit nvidia billing origin header is preserved", function* () {
 
 it.instance("custom model inherits npm package from models.dev provider config", function* () {
   yield* set("OPENAI_API_KEY", "test-api-key")
-  const providers = yield* list
-  const model = providers[ProviderID.openai].models["my-custom-model"]
+  const model = (yield* list)[ProviderID.openai].models["my-custom-model"]
   expect(model.api.npm).toBe("@ai-sdk/openai")
 }, {
   config: {
@@ -1103,8 +1075,7 @@ it.instance("model variants are generated for reasoning models", function* () {
 
 it.instance("model variants can be disabled via config", function* () {
   yield* set("ANTHROPIC_API_KEY", "test-api-key")
-  const providers = yield* list
-  const model = providers[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
+  const model = (yield* list)[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
   expect(model.variants).toBeDefined()
   expect(model.variants!["high"]).toBeUndefined()
   // max variant should still exist
@@ -1121,8 +1092,7 @@ it.instance("model variants can be disabled via config", function* () {
 
 it.instance("model variants can be customized via config", function* () {
   yield* set("ANTHROPIC_API_KEY", "test-api-key")
-  const providers = yield* list
-  const model = providers[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
+  const model = (yield* list)[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
   expect(model.variants!["high"].thinking.budgetTokens).toBe(20000)
 }, {
   config: {
@@ -1140,8 +1110,7 @@ it.instance("model variants can be customized via config", function* () {
 
 it.instance("disabled key is stripped from variant config", function* () {
   yield* set("ANTHROPIC_API_KEY", "test-api-key")
-  const providers = yield* list
-  const model = providers[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
+  const model = (yield* list)[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
   expect(model.variants!["max"]).toBeDefined()
   expect(model.variants!["max"].disabled).toBeUndefined()
   expect(model.variants!["max"].customField).toBe("test")
@@ -1161,8 +1130,7 @@ it.instance("disabled key is stripped from variant config", function* () {
 
 it.instance("all variants can be disabled via config", function* () {
   yield* set("ANTHROPIC_API_KEY", "test-api-key")
-  const providers = yield* list
-  const model = providers[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
+  const model = (yield* list)[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
   expect(model.variants).toBeDefined()
   expect(Object.keys(model.variants!).length).toBe(0)
 }, {
@@ -1181,8 +1149,7 @@ it.instance("all variants can be disabled via config", function* () {
 
 it.instance("variant config merges with generated variants", function* () {
   yield* set("ANTHROPIC_API_KEY", "test-api-key")
-  const providers = yield* list
-  const model = providers[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
+  const model = (yield* list)[ProviderID.anthropic].models["claude-sonnet-4-20250514"]
   // Should have both the generated thinking config and the custom option
   expect(model.variants!["high"].thinking).toBeDefined()
   expect(model.variants!["high"].extraOption).toBe("custom-value")
@@ -1200,8 +1167,7 @@ it.instance("variant config merges with generated variants", function* () {
 
 it.instance("variants filtered in second pass for database models", function* () {
   yield* set("OPENAI_API_KEY", "test-api-key")
-  const providers = yield* list
-  const model = providers[ProviderID.openai].models["gpt-5"]
+  const model = (yield* list)[ProviderID.openai].models["gpt-5"]
   expect(model.variants).toBeDefined()
   expect(model.variants!["high"]).toBeUndefined()
   // Other variants should still exist
@@ -1213,8 +1179,7 @@ it.instance("variants filtered in second pass for database models", function* ()
 })
 
 it.instance("custom model with variants enabled and disabled", function* () {
-  const providers = yield* list
-  const model = providers[ProviderID.make("custom-reasoning")].models["reasoning-model"]
+  const model = (yield* list)[ProviderID.make("custom-reasoning")].models["reasoning-model"]
   expect(model.variants).toBeDefined()
   // Enabled variants should exist
   expect(model.variants!["low"].reasoningEffort).toBe("low")
@@ -1280,8 +1245,7 @@ it.instance("Google Vertex: retains baseURL for custom proxy", function* () {
 
 it.instance("Google Vertex: supports OpenAI compatible models", function* () {
   yield* set("GOOGLE_APPLICATION_CREDENTIALS", "test-creds")
-  const providers = yield* list
-  const model = providers[ProviderID.make("vertex-openai")].models["gpt-4"]
+  const model = (yield* list)[ProviderID.make("vertex-openai")].models["gpt-4"]
   expect(model.api.npm).toBe("@ai-sdk/openai-compatible")
 }, {
   config: {
@@ -1312,8 +1276,7 @@ for (const [title, region, providerID, expected] of [
     yield* set("VERTEX_LOCATION", region)
     const provider = yield* Provider.Service
     const model = yield* provider.getModel(ProviderID.make(providerID), ModelID.make("claude-sonnet-4-6@default"))
-    const language = yield* provider.getLanguage(model)
-    expect(languageBaseURL(language)).toBe(
+    expect(languageBaseURL(yield* provider.getLanguage(model))).toBe(
       expected,
     )
   })
@@ -1323,8 +1286,7 @@ it.instance("cloudflare-ai-gateway loads with env variables", function* () {
   yield* set("CLOUDFLARE_ACCOUNT_ID", "test-account")
   yield* set("CLOUDFLARE_GATEWAY_ID", "test-gateway")
   yield* set("CLOUDFLARE_API_TOKEN", "test-token")
-  const providers = yield* list
-  expect(providers[ProviderID.make("cloudflare-ai-gateway")]).toBeDefined()
+  expect((yield* list)[ProviderID.make("cloudflare-ai-gateway")]).toBeDefined()
 })
 
 it.instance("cloudflare-ai-gateway forwards config metadata options", function* () {
@@ -1393,19 +1355,16 @@ it.effect("plugin config providers persist after instance dispose", () =>
       return yield* provider.list()
     }).pipe(provideInstanceEffect(dir))
 
-    const first = yield* loadAndList
-    expect(first[ProviderID.make("demo")].models[ModelID.make("chat")]).toBeDefined()
+    expect((yield* loadAndList)[ProviderID.make("demo")].models[ModelID.make("chat")]).toBeDefined()
 
     yield* Effect.promise(() => disposeAllInstances())
 
-    const second = yield* loadAndList
-    expect(second[ProviderID.make("demo")].models[ModelID.make("chat")]).toBeDefined()
+    expect((yield* loadAndList)[ProviderID.make("demo")].models[ModelID.make("chat")]).toBeDefined()
   }).pipe(provideMultiInstance),
 )
 
 it.instance("plugin config enabled and disabled providers are honored", function* () {
-  const instance = yield* TestInstance
-  const configDir = path.join(instance.directory, ".redcode")
+  const configDir = path.join((yield* TestInstance).directory, ".redcode")
   const root = path.join(configDir, "plugin")
   yield* Effect.promise(() => mkdir(root, { recursive: true }))
   yield* Effect.promise(() => markPluginDependenciesReady(configDir))

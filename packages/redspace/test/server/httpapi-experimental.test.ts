@@ -133,8 +133,7 @@ afterEach(async () => {
 
 describe("experimental HttpApi", () => {
   it.instance("serves read-only experimental endpoints through the default server app", function* () {
-    const tmp = yield* TestInstance
-    const directory = tmp.directory
+    const directory = (yield* TestInstance).directory
     const [consoleState, consoleOrgs, toolList, toolIDs, worktrees, resources] = yield* Effect.all(
       [
         request(ExperimentalPaths.console, directory),

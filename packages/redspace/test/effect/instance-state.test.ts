@@ -272,8 +272,7 @@ it.live("InstanceState mutation in one directory does not leak to another", func
   const s1 = yield* access(state, one)
   s1.count = 42
 
-  const s2 = yield* access(state, two)
-  expect(s2.count).toBe(0)
+  expect((yield* access(state, two)).count).toBe(0)
 
   const s1again = yield* access(state, one)
   expect(s1again.count).toBe(42)

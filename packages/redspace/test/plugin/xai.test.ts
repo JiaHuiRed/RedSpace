@@ -137,8 +137,7 @@ describe("plugin.xai", () => {
         captured.push(request.headers)
         return new Response("{}", { status: 200 })
       })
-      const hooks = await XaiAuthPlugin(input)
-      const opts = await hooks.auth!.loader!(
+      const opts = await (await XaiAuthPlugin(input)).auth!.loader!(
         async () => ({ type: "oauth", access: "live-token", refresh: "rt", expires: Date.now() + 3600_000 }),
         {} as any,
       )
@@ -438,8 +437,7 @@ describe("plugin.xai", () => {
         }
         return new Response("unexpected request", { status: 500 })
       })
-      const hooks = await XaiAuthPlugin({} as any, serverOptions(server))
-      const headless = hooks.auth!.methods.find(
+      const headless = (await XaiAuthPlugin({} as any, serverOptions(server))).auth!.methods.find(
         (m): m is Extract<typeof m, { type: "oauth" }> =>
           m.type === "oauth" && m.label === "xAI Grok OAuth (Headless / Remote / VPS)",
       )!

@@ -100,8 +100,7 @@ describe("File.read path traversal protection", () => {
     const test = yield* TestInstance
     yield* Effect.promise(() => Bun.write(path.join(test.directory, "valid.txt"), "valid content"))
 
-    const result = yield* read("valid.txt")
-    expect(result.content).toBe("valid content")
+    expect((yield* read("valid.txt")).content).toBe("valid content")
   })
 })
 
@@ -114,8 +113,7 @@ describe("File.list path traversal protection", () => {
     const test = yield* TestInstance
     yield* Effect.promise(() => Bun.write(path.join(test.directory, "subdir", "file.txt"), "content"))
 
-    const result = yield* list("subdir")
-    expect(Array.isArray(result)).toBe(true)
+    expect(Array.isArray(yield* list("subdir"))).toBe(true)
   })
 })
 

@@ -375,8 +375,7 @@ describe("Project.update", () => {
 
     expect(updated.name).toBe("New Project Name")
 
-    const fromDb = Project.get(project.id)
-    expect(fromDb?.name).toBe("New Project Name")
+    expect(Project.get(project.id)?.name).toBe("New Project Name")
   })
 
   it.live("should update icon url", function* () {
@@ -391,8 +390,7 @@ describe("Project.update", () => {
 
     expect(updated.icon?.url).toBe("https://example.com/icon.png")
 
-    const fromDb = Project.get(project.id)
-    expect(fromDb?.icon?.url).toBe("https://example.com/icon.png")
+    expect(Project.get(project.id)?.icon?.url).toBe("https://example.com/icon.png")
   })
 
   it.live("should update icon color", function* () {
@@ -407,8 +405,7 @@ describe("Project.update", () => {
 
     expect(updated.icon?.color).toBe("#ff0000")
 
-    const fromDb = Project.get(project.id)
-    expect(fromDb?.icon?.color).toBe("#ff0000")
+    expect(Project.get(project.id)?.icon?.color).toBe("#ff0000")
   })
 
   it.live("should update icon override", function* () {
@@ -423,8 +420,7 @@ describe("Project.update", () => {
 
     expect(updated.icon?.override).toBe("data:image/png;base64,abc123")
 
-    const fromDb = Project.get(project.id)
-    expect(fromDb?.icon?.override).toBe("data:image/png;base64,abc123")
+    expect(Project.get(project.id)?.icon?.override).toBe("data:image/png;base64,abc123")
   })
 
   it.live("should update commands", function* () {
@@ -439,8 +435,7 @@ describe("Project.update", () => {
 
     expect(updated.commands?.start).toBe("npm run dev")
 
-    const fromDb = Project.get(project.id)
-    expect(fromDb?.commands?.start).toBe("npm run dev")
+    expect(Project.get(project.id)?.commands?.start).toBe("npm run dev")
   })
 
   it.live("should throw error when project not found", function* () {
@@ -507,13 +502,11 @@ describe("Project.list and Project.get", () => {
   it.live("get returns project by id", function* () {
     const { tmp, project } = yield* temporaryProject
 
-    const found = Project.get(project.id)
-    expect(found!.id).toBe(project.id)
+    expect(Project.get(project.id)!.id).toBe(project.id)
   })
 
   test("get returns undefined for unknown id", () => {
-    const found = Project.get(ProjectID.make("nonexistent"))
-    expect(found).toBeUndefined()
+    expect(Project.get(ProjectID.make("nonexistent"))).toBeUndefined()
   })
 })
 
@@ -525,8 +518,7 @@ describe("Project.setInitialized", () => {
 
     Project.setInitialized(project.id)
 
-    const updated = Project.get(project.id)
-    expect(updated?.time.initialized).toBeDefined()
+    expect(Project.get(project.id)?.time.initialized).toBeDefined()
   })
 })
 

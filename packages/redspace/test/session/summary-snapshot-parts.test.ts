@@ -43,8 +43,7 @@ const assistant = Effect.fn("Test.assistant")(function* (
   created: number,
   id = MessageID.ascending(),
 ) {
-  const session = yield* SessionNs.Service
-  yield* session.updateMessage({
+  yield* (yield* SessionNs.Service).updateMessage({
     id,
     sessionID,
     parentID,
@@ -68,8 +67,7 @@ const step = Effect.fn("Test.step")(function* (
   snapshot?: string,
   id = PartID.ascending(),
 ) {
-  const session = yield* SessionNs.Service
-  yield* session.updatePart({
+  yield* (yield* SessionNs.Service).updatePart({
     id,
     sessionID,
     messageID,

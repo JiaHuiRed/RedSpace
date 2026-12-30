@@ -145,8 +145,7 @@ test("explicit missing --section fails before DB insert; write failure on MEMORY
   expect(ok.code).toBe(0)
   expect(ok.stderr).toBe("")
   expect(readRows(dbPath)).toHaveLength(1)
-  const mdOk = fs.readFileSync(md, "utf8")
-  expect(mdOk).toBe("# 项目记忆\r\n\r\n## 已有节\r\n- 旧行：不动\r\n- 测试：定位\r\n")
+  expect(fs.readFileSync(md, "utf8")).toBe("# 项目记忆\r\n\r\n## 已有节\r\n- 旧行：不动\r\n- 测试：定位\r\n")
 
   // MEMORY path pointing at a directory forces writeFileSync EISDIR -> SQLite transaction must roll back INSERT.
   const badTargetDir = path.join(ws, "md-dir")
@@ -179,8 +178,7 @@ test("subdirectory invocation resolves repo root scope and repeated identical in
   const label = path.basename(ws)
 
   const args = ["--project", label, "--db", dbPath, "--section", "教训索引", "--index", "子目录：归属根", "子目录调用教训"]
-  const first = runAdd(args, { cwd: sub })
-  expect(first.code).toBe(0)
+  expect(runAdd(args, { cwd: sub }).code).toBe(0)
   expect(readRows(dbPath)[0].project).toBe(scope.key)
 
   const second = runAdd(args, { cwd: sub })

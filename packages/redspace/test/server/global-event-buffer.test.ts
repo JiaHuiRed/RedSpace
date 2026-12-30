@@ -66,8 +66,7 @@ describe("global SSE buffer", () => {
       GlobalBus.emit("event", event)
     })
     yield* Deferred.succeed(consumer.resume, undefined)
-    const error = yield* Fiber.join(consumer.fiber).pipe(Effect.flip)
-    expect(error.reason).toBe("bytes")
+    expect((yield* Fiber.join(consumer.fiber).pipe(Effect.flip)).reason).toBe("bytes")
     expect(consumer.data).toHaveLength(3)
   })
 

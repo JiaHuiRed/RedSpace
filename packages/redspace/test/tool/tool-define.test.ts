@@ -67,8 +67,7 @@ describe("Tool.define", () => {
         },
       }),
     )
-    const tool = yield* info.init()
-    const result = yield* tool.execute({ input: "value" }, makeCtx())
+    const result = yield* (yield* info.init()).execute({ input: "value" }, makeCtx())
 
     expect(result.metadata.truncated).toBe(true)
     expect(result.output).not.toBe(original)
