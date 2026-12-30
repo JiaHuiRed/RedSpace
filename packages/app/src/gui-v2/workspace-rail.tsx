@@ -254,9 +254,47 @@ function RailBody(props: RailProps) {
   const history = props.workspaceHistory ?? createWorkspaceHistory(() => props.serverKey)
   const openProject = createMemo(() => props.mode === "code" && props.owner?.id !== "global" ? props.owner?.id : undefined)
   createEffect(on([() => props.serverKey, openProject], ([, id]) => history.record(id)))
-  const visibleProjects = createMemo(() =>
-    allProjects() ? projects() : recentWorkspaceEntries(projects(), history.ids(), openProject()),
-  )
+  const ordered = createMemo(() => {
+    const pinned = history.pinned()
+    const rows = projects()
+    return [...pinned.flatMap((id) => rows.filter((item) => item.id === id)),
+      ...rows.filter((item) => !pinned.includes(item.id))]
+  })
+  const favorites = createMemo(() => recentWorkspaceEntries(ordered(),
+    [...history.pinned(), openProject() ?? "", ...history.ids()]))
+  const visibleProjects = createMemo(() => allProjects() ? ordered() : favorites())
+  const projectURL = (id: string) => {
+    const session = props.projectSession?.(id)
+    return session ? workspaceHref("code", id, session) : workspaceHref("code", id)
+  }
+  const [popup, setPopup] = createSignal<{ x: number; y: number; pin?: string }>()
+  let delay: ReturnType<typeof setTimeout>
+  const dismiss = () => { clearTimeout(delay); setPopup(undefined) }
+  const leave = () => { if (popup() && !popup()?.pin) delay = setTimeout(dismiss, 180) }
+  const pinLabel = (id: string) => history.pinned().includes(id)
+    ? (guiV2Locale === "zh" ? "取消固定" : "Unpin project")
+    : (guiV2Locale === "zh" ? "固定项目" : "Pin project")
+  createEffect(on([() => props.serverKey, () => props.expanded, openProject], dismiss))
+  onCleanup(() => clearTimeout(delay))
+  createEffect(() => {
+    if (!popup()) return
+    const outside = (e: Event) => {
+      if (!(e.target instanceof Element && e.target.closest(".gui-v2-project-flyout, [data-action=rail-workspaces]"))) dismiss()
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isImeKey(e)) { e.preventDefault(); dismiss() }
+    }
+    window.addEventListener("keydown", key, true)
+    window.addEventListener("pointerdown", outside)
+    window.addEventListener("blur", dismiss)
+    window.addEventListener("resize", dismiss)
+    onCleanup(() => {
+      window.removeEventListener("keydown", key, true)
+      window.removeEventListener("pointerdown", outside)
+      window.removeEventListener("blur", dismiss)
+      window.removeEventListener("resize", dismiss)
+    })
+  })
   const activeChat = () => props.mode === "chat" ? props.owner : undefined
   const historyVisible = () => (props.mode === "chat" && !props.home) || showRecent()
   const manageLabel = guiV2Locale === "zh" ? "管理伙伴" : "Manage companions"
@@ -553,7 +591,14 @@ function RailBody(props: RailProps) {
               <Icon name="speech-bubble" />
             </button>
             <button type="button" class="gui-v2-rail-control" data-action="rail-workspaces"
-              aria-label={t("catalog.workbench")} data-v2-tooltip={t("catalog.workbench")}
+              aria-label={t("catalog.workbench")} aria-expanded={!!popup() && !popup()?.pin}
+              onPointerEnter={(event) => {
+                if (event.pointerType !== "mouse" || narrow() || !favorites().length) return
+                const rect = event.currentTarget.getBoundingClientRect()
+                clearTimeout(delay)
+                setPopup({ x: rect.right + 3, y: Math.max(8, Math.min(rect.top, innerHeight - 345)) })
+              }}
+              onPointerLeave={leave}
               onClick={() => {
                 props.setExpanded(true)
                 queueMicrotask(() => projectHeading?.focus())
@@ -621,16 +666,24 @@ function RailBody(props: RailProps) {
               <For each={visibleProjects()} fallback={<a class="gui-v2-rail-owner" href="#code"><Icon name="folder" />{t("catalog.projects")}</a>}>
                 {(item) => {
                   const tip = createV2Tooltip({ label: () => item.directory, placement: "right" })
-                  const href = () => {
-                    const session = props.projectSession?.(item.id)
-                    return session ? workspaceHref("code", item.id, session) : workspaceHref("code", item.id)
-                  }
+                  const href = () => projectURL(item.id)
+                  const pinned = () => history.pinned().includes(item.id)
                   return (
                     <div class="gui-v2-rail-owner-line">
                       <a class="gui-v2-rail-owner" data-rail-owner={item.id} href={href()}
+                        onContextMenu={(event) => {
+                          event.preventDefault()
+                          const rect = event.currentTarget.getBoundingClientRect()
+                          setPopup({ x: event.clientX || rect.left, y: Math.min(event.clientY || rect.top, innerHeight - 54), pin: item.id })
+                          queueMicrotask(() => document.querySelector<HTMLElement>("[data-action=pin-project]")?.focus())
+                        }}
                         aria-current={openProject() === item.id ? "location" : undefined} {...tip.trigger}>
-                        <Icon name="folder" />
+                        <Show when={pinned()} fallback={<Icon name="folder" />}><span aria-hidden="true">★</span></Show>
                         <b>{item.title}</b>
+                      </a>
+                      <a href={workspaceHref("code", item.id)} class="gui-v2-project-new" data-action="project-new"
+                        aria-label={t("sessions.new") + " · " + item.title} data-v2-tooltip={t("sessions.new")}>
+                        <span aria-hidden="true">＋</span>
                       </a>
                       {tip.tooltip()}
                     </div>
@@ -686,6 +739,25 @@ function RailBody(props: RailProps) {
           }}
         />
       </aside>
+      <Show when={popup()}>{(pos) => (
+        <div class="gui-v2-project-flyout" role="menu" aria-label={t("catalog.workbench")}
+          style={{ left: pos().x + "px", top: pos().y + "px" }}
+          onPointerEnter={() => clearTimeout(delay)} onPointerLeave={leave}
+          onFocusOut={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) dismiss() }}>
+          <Show when={pos().pin} fallback={
+            <For each={favorites()}>{(item) => (
+              <a role="menuitem" href={projectURL(item.id)} onClick={dismiss}>
+                <strong>{item.title}</strong><small>{item.directory}</small>
+              </a>
+            )}</For>
+          }>{(id) => (
+            <button type="button" role="menuitem" data-action="pin-project" onClick={() => {
+              history.togglePin(id())
+              dismiss()
+            }}>{pinLabel(id())}</button>
+          )}</Show>
+        </div>
+      )}</Show>
       <Show when={bookOpen() && baby}>
         {(controller) => <BabyBookDialog controller={controller()} onClose={() => setBookOpen(false)} />}
       </Show>

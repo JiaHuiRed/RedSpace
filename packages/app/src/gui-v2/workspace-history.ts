@@ -4,9 +4,9 @@ export const RECENT_PROJECTS = 5
 const MAX_WORKSPACE_HISTORY = 24
 const workspaceHistoryKey = (server: string) => `redspace.gui-v2.workspace-recents:${server}`
 
-function readWorkspaceHistory(server: string): string[] | undefined {
+function readWorkspaceHistory(server: string, pins = false): string[] | undefined {
   try {
-    const data: unknown = JSON.parse(localStorage.getItem(workspaceHistoryKey(server)) ?? "[]")
+    const data: unknown = JSON.parse(localStorage.getItem(workspaceHistoryKey(server) + (pins ? ":pins" : "")) ?? "[]")
     if (!Array.isArray(data)) return []
     return Array.from(new Set(data.filter((id): id is string => typeof id === "string" && id.length > 0)))
       .slice(0, MAX_WORKSPACE_HISTORY)
@@ -38,7 +38,21 @@ export function createWorkspaceHistory(serverKey: () => string) {
       // In-memory ordering still works if local storage is unavailable.
     }
   }
-  return { ids, record }
+  const readPins = () => (readWorkspaceHistory(serverKey(), true) ?? []).slice(0, RECENT_PROJECTS - 1)
+  const [pinned, setPinned] = createSignal(readPins())
+  createEffect(on(serverKey, () => setPinned(readPins()), { defer: true }))
+  function togglePin(id: string) {
+    const previous = pinned()
+    const next = previous.includes(id) ? previous.filter((item) => item !== id) :
+      [id, ...previous].slice(0, RECENT_PROJECTS - 1)
+    setPinned(next)
+    try {
+      localStorage.setItem(workspaceHistoryKey(serverKey()) + ":pins", JSON.stringify(next))
+    } catch {
+      // Pinning also works for the lifetime of a private window.
+    }
+  }
+  return { ids, record, pinned, togglePin }
 }
 
 export type WorkspaceHistory = ReturnType<typeof createWorkspaceHistory>
