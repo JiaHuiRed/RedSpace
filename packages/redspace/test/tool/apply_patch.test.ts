@@ -253,14 +253,14 @@ describe("tool.apply_patch freeform", () => {
     expect(moveFile.patch).toContain("+new content")
   }, { git: true })
 
-  it.instance("applies multiple hunks to one file", function* () {
+  it.instance("uses hunk order to distinguish repeated lines in one file", function* () {
     const test = yield* TestInstance
     const { ctx } = makeCtx()
     const target = path.join(test.directory, "multi.txt")
-    yield* writeText(target, "line1\nline2\nline3\nline4\n")
+    yield* writeText(target, "line1\nsame\nline3\nsame\n")
 
     const patchText =
-      "*** Begin Patch\n*** Update File: multi.txt\n@@\n-line2\n+changed2\n@@\n-line4\n+changed4\n*** End Patch"
+      "*** Begin Patch\n*** Update File: multi.txt\n@@\n-same\n+changed2\n@@\n-same\n+changed4\n*** End Patch"
 
     yield* execute({ input: patchText }, ctx)
 
@@ -335,6 +335,10 @@ describe("tool.apply_patch freeform", () => {
     yield* execute({ input: patchText }, ctx)
 
     expect(yield* readText(target)).toBe("alpha\nbeta\nomega\n")
+
+    const insert = "*** Begin Patch\n*** Update File: insert_only.txt\n@@ beta\n+gamma\n@@\n+tail\n*** End Patch"
+    yield* execute({ input: insert }, ctx)
+    expect(yield* readText(target)).toBe("alpha\nbeta\ngamma\nomega\ntail\n")
   })
 
   it.instance("appends trailing newline on update", function* () {
@@ -481,14 +485,18 @@ describe("tool.apply_patch freeform", () => {
     expect(yield* readText(target)).toBe("a\nb\nc\nd\n")
   })
 
-  it.instance("disambiguates change context with @@ header", function* () {
+  it.instance("reports ambiguous lines before writing and accepts a distinguishing @@ header", function* () {
     const test = yield* TestInstance
-    const { ctx } = makeCtx()
+    const { ctx, calls } = makeCtx()
     const target = path.join(test.directory, "multi_ctx.txt")
-    yield* writeText(target, "fn a\nx=10\ny=2\nfn b\nx=10\ny=20\n")
+    const original = "fn a\nx=10\ny=2\nfn b\nx=10\ny=20\n"
+    yield* writeText(target, original)
 
     const patchText = "*** Begin Patch\n*** Update File: multi_ctx.txt\n@@ fn b\n-x=10\n+x=11\n*** End Patch"
 
+    yield* expectFailure(execute({ input: patchText.replace("@@ fn b", "@@") }, ctx), "lines 2, 5")
+    expect(calls).toHaveLength(0)
+    expect(yield* readText(target)).toBe(original)
     yield* execute({ input: patchText }, ctx)
     expect(yield* readText(target)).toBe("fn a\nx=10\ny=2\nfn b\nx=11\ny=20\n")
   })
@@ -497,8 +505,7 @@ describe("tool.apply_patch freeform", () => {
     const test = yield* TestInstance
     const { ctx } = makeCtx()
     const target = path.join(test.directory, "eof_anchor.txt")
-    // File has duplicate "marker" lines - one in middle, one at end
-    yield* writeText(target, "start\nmarker\nmiddle\nmarker\nend\n")
+    yield* writeText(target, "start\nmarker\nend\nmiddle\nmarker\nend\n")
 
     // With EOF anchor, should match the LAST "marker" line, not the first
     const patchText =
@@ -506,7 +513,7 @@ describe("tool.apply_patch freeform", () => {
 
     yield* execute({ input: patchText }, ctx)
     // First marker unchanged, second marker changed
-    expect(yield* readText(target)).toBe("start\nmarker\nmiddle\nmarker-changed\nend\n")
+    expect(yield* readText(target)).toBe("start\nmarker\nend\nmiddle\nmarker-changed\nend\n")
   })
 
   it.instance("parses heredoc-wrapped patch", function* () {

@@ -210,6 +210,7 @@ const sourcePaths = [
   "session/prompt/step.md",
   "session/prompt/working-style.md",
   "session/prompt/conversation.md",
+  "tool/apply_patch.md",
   "tool/task.md",
 ]
 if (args.snapshot && Bun.file(args.snapshot).size > 1048576) throw new Error("Frozen snapshot exceeds 1 MiB")
@@ -243,6 +244,8 @@ const sources = Object.fromEntries(
       const text = frozen
         ? frozen.sources.find((item) => item.file === relative)?.text
         : await Bun.file(path.join(import.meta.dir, "../src", file)).text()
+      // Older snapshots only supplied the virtual-file instruction for apply_patch.
+      if (frozen && file === "tool/apply_patch.md" && text === undefined) return [file, ""]
       if (!text) throw new Error(`Missing frozen source: ${file}`)
       if (Buffer.byteLength(text) > 65536) throw new Error("Prompt source exceeds 64 KiB")
       return [file, text]
@@ -306,7 +309,7 @@ function virtualProject(scenario: EvalCase) {
             catch: () => new Error("Invalid virtual patch"),
           }).pipe(Effect.option),
         )
-        if (parsed._tag === "None") return "Invalid patch; use apply_patch update hunks."
+        if (parsed._tag === "None" || !parsed.value.hunks.length) return "Invalid patch; use apply_patch update hunks."
         const updated = { ...files }
         for (const hunk of parsed.value.hunks) {
           const file = filename(hunk.path)
@@ -314,11 +317,13 @@ function virtualProject(scenario: EvalCase) {
           if (hunk.type === "delete") delete updated[file]
           if (hunk.type === "update") {
             if (updated[file] === undefined) return `File not found: ${file}`
-            for (const chunk of hunk.chunks) {
-              const old = chunk.old_lines.join("\n")
-              if (!old || !updated[file].includes(old)) return "Patch context not found"
-              updated[file] = updated[file].replace(old, chunk.new_lines.join("\n"))
+            const target = hunk.move_path ? filename(hunk.move_path) : file
+            try {
+              updated[target] = Patch.deriveNewContentsFromChunks(file, hunk.chunks, updated[file]).content
+            } catch (error) {
+              return `apply_patch verification failed: ${error}`
             }
+            if (target !== file) delete updated[file]
           }
         }
         if (Object.keys(updated).length > 32 || Object.values(updated).some((text) => Buffer.byteLength(text) > 65536))
@@ -408,9 +413,11 @@ function virtualProject(scenario: EvalCase) {
     ),
     glob: definition("Find virtual filenames.", { pattern: string }, ["pattern"]),
     grep: definition("Search virtual project contents.", { pattern: string }, ["pattern"]),
-    apply_patch: definition("Apply an apply_patch-format patch to virtual files only.", { input: string }, [
-      "input",
-    ]),
+    apply_patch: definition(
+      ["Apply an apply_patch-format patch to virtual files only.", sources["tool/apply_patch.md"]].filter(Boolean).join("\n"),
+      { input: string },
+      ["input"],
+    ),
     bash: {
       description:
         shellDescription +

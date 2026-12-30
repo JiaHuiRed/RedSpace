@@ -240,6 +240,15 @@ describe("tool.edit", () => {
       )
     })
 
+    it.instance("rejects ambiguous exact edits before trying a different indentation", function* () {
+      const filePath = path.join((yield* TestInstance).directory, "calls.txt")
+      const original = "  run()\n  run()\n\trun()\n"
+      yield* put(filePath, original)
+      const error = yield* fail({ filePath, oldString: "  run()", newString: "  stop()" })
+      expect(error.message).toContain("lines 1, 2")
+      expect(yield* loadRaw(filePath)).toBe(original)
+    })
+
     it.instance("replaces all occurrences with replaceAll option", function* () {
       const filepath = path.join((yield* TestInstance).directory, "file.txt")
       yield* put(filepath, "foo bar foo baz foo")

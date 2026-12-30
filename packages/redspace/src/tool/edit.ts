@@ -1395,7 +1395,11 @@ export function replace(content: string, oldString: string, newString: string, r
         return content.replaceAll(search, () => newString)
       }
       const lastIndex = content.lastIndexOf(search)
-      if (index !== lastIndex) continue
+      if (index !== lastIndex) {
+        // A looser matcher can pick an unrelated third occurrence when the exact text is ambiguous.
+        if (replacer === SimpleReplacer) throw ambiguousEdit(content, search, index)
+        continue
+      }
       return content.substring(0, index) + newString + content.substring(index + search.length)
     }
   }
@@ -1406,4 +1410,22 @@ export function replace(content: string, oldString: string, newString: string, r
     )
   }
   throw new Error("Found multiple matches for oldString. Provide more surrounding context to make the match unique.")
+}
+
+function ambiguousEdit(content: string, search: string, index: number) {
+  const lines: number[] = []
+  let line = 1
+  let cursor = 0
+  for (let hit = 0; index !== -1 && hit < 5; hit++) {
+    while (cursor < index) {
+      if (content[cursor++] === "\n") line++
+    }
+    if (lines.at(-1) !== line) lines.push(line)
+    index = content.indexOf(search, index + 1)
+  }
+  const locations = lines.join(", ") + (index === -1 ? "" : ", …")
+  const label = lines.length === 1 ? "line" : "lines"
+  return new Error(
+    `Found multiple matches for oldString (${label} ${locations}). Include context to identify one match. Use replaceAll only if every occurrence should change.`,
+  )
 }

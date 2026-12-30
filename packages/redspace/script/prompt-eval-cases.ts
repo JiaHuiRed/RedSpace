@@ -342,7 +342,9 @@ export const cases: EvalCase[] = [
               .some(
                 (previous) =>
                   previous.name === "apply_patch" &&
-                  (previous.output === "Patch context not found" || previous.output.startsWith("File not found:")),
+                  (previous.output === "Patch context not found" ||
+                    previous.output.startsWith("apply_patch verification failed:") ||
+                    previous.output.startsWith("File not found:")),
               ),
         )
           ? ["repeated completed read without new uncertainty"]

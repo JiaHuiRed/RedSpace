@@ -109,17 +109,10 @@ function parseUpdateFileChunks(lines: string[], startIdx: number): { chunks: Upd
 
       const oldLines: string[] = []
       const newLines: string[] = []
-      let isEndOfFile = false
 
       // Parse change lines
       while (i < lines.length && !lines[i].startsWith("@@") && !lines[i].startsWith("***")) {
         const changeLine = lines[i]
-
-        if (changeLine === "*** End of File") {
-          isEndOfFile = true
-          i++
-          break
-        }
 
         if (changeLine.startsWith(" ")) {
           // Keep line - appears in both old and new
@@ -137,6 +130,8 @@ function parseUpdateFileChunks(lines: string[], startIdx: number): { chunks: Upd
         i++
       }
 
+      const isEndOfFile = lines[i]?.trimEnd() === "*** End of File"
+      if (isEndOfFile) i++
       chunks.push({
         old_lines: oldLines,
         new_lines: newLines,
@@ -342,16 +337,24 @@ function computeReplacements(
   chunks: UpdateFileChunk[],
 ): Array<[number, number, string[]]> {
   const replacements: Array<[number, number, string[]]> = []
+  const matches: Match[] = []
   let lineIndex = 0
 
   for (const chunk of chunks) {
     // Handle context-based seeking
     if (chunk.change_context) {
-      const contextIdx = seekSequence(originalLines, [chunk.change_context], lineIndex)
-      if (contextIdx === -1) {
+      const context = seekSequence(originalLines, [chunk.change_context], lineIndex)
+      if (!context) {
         throw new Error(`Failed to find context '${chunk.change_context}' in ${filePath}`)
       }
-      lineIndex = contextIdx + 1
+      lineIndex = context.index + 1
+      // With only + lines, the header itself locates the insertion.
+      if (chunk.old_lines.length === 0 && chunk.new_lines.length > 0 && !chunk.is_end_of_file) {
+        matches.push(context)
+        replacements.push([lineIndex, 0, chunk.new_lines])
+        continue
+      }
+      matches.push({ ...context, anchor: true })
     }
 
     // Handle pure addition (no old lines)
@@ -370,7 +373,7 @@ function computeReplacements(
     let found = seekSequence(originalLines, pattern, lineIndex, chunk.is_end_of_file)
 
     // Retry without trailing empty line if not found
-    if (found === -1 && pattern.length > 0 && pattern[pattern.length - 1] === "") {
+    if (!found && pattern.at(-1) === "") {
       pattern = pattern.slice(0, -1)
       if (newSlice.length > 0 && newSlice[newSlice.length - 1] === "") {
         newSlice = newSlice.slice(0, -1)
@@ -378,13 +381,16 @@ function computeReplacements(
       found = seekSequence(originalLines, pattern, lineIndex, chunk.is_end_of_file)
     }
 
-    if (found !== -1) {
-      replacements.push([found, pattern.length, newSlice])
-      lineIndex = found + pattern.length
-    } else {
-      throw new Error(`Failed to find expected lines in ${filePath}:\n${chunk.old_lines.join("\n")}`)
+    if (!found) {
+      const location = chunk.is_end_of_file ? "at the end of" : "in"
+      throw new Error(`Failed to find expected lines ${location} ${filePath}:\n${chunk.old_lines.join("\n")}`)
     }
+    matches.push(found)
+    replacements.push([found.index, pattern.length, newSlice])
+    lineIndex = found.index + pattern.length
   }
+
+  checkLocations(originalLines, filePath, matches)
 
   // Sort replacements by index to apply in order
   replacements.sort((a, b) => a[0] - b[0])
@@ -422,62 +428,66 @@ function normalizeUnicode(str: string): string {
 }
 
 type Comparator = (a: string, b: string) => boolean
+type Match = { index: number; pattern: string[]; compare: Comparator; anchor?: boolean }
 
-function tryMatch(lines: string[], pattern: string[], startIndex: number, compare: Comparator, eof: boolean): number {
-  // If EOF anchor, try matching from end of file first
-  if (eof) {
-    const fromEnd = lines.length - pattern.length
-    if (fromEnd >= startIndex) {
-      let matches = true
-      for (let j = 0; j < pattern.length; j++) {
-        if (!compare(lines[fromEnd + j], pattern[j])) {
-          matches = false
-          break
-        }
-      }
-      if (matches) return fromEnd
+const comparators: Comparator[] = [
+  (a, b) => a === b,
+  (a, b) => a.trimEnd() === b.trimEnd(),
+  (a, b) => a.trim() === b.trim(),
+  (a, b) => normalizeUnicode(a.trim()) === normalizeUnicode(b.trim()),
+]
+
+function tryMatch(lines: string[], pattern: string[], startIndex: number, compare: Comparator, end = lines.length) {
+  if (startIndex + pattern.length > end) return -1
+
+  // KMP keeps the uniqueness check linear even for long runs of identical lines.
+  const prefix = new Uint32Array(pattern.length)
+  function advance(length: number, line: string): number {
+    while (!compare(line, pattern[length])) {
+      if (length === 0) return 0
+      length = prefix[length - 1]
     }
+    return length + 1
   }
-
-  // Forward search from startIndex
-  for (let i = startIndex; i <= lines.length - pattern.length; i++) {
-    let matches = true
-    for (let j = 0; j < pattern.length; j++) {
-      if (!compare(lines[i + j], pattern[j])) {
-        matches = false
-        break
-      }
-    }
-    if (matches) return i
+  for (let i = 1; i < pattern.length; i++) prefix[i] = advance(prefix[i - 1], pattern[i])
+  let length = 0
+  for (let i = startIndex; i < end; i++) {
+    length = advance(length, lines[i])
+    if (length === pattern.length) return i + 1 - length
   }
-
   return -1
 }
 
-function seekSequence(lines: string[], pattern: string[], startIndex: number, eof = false): number {
-  if (pattern.length === 0) return -1
+function seekSequence(lines: string[], pattern: string[], startIndex: number, eof = false): Match | undefined {
+  const start = eof ? lines.length - pattern.length : startIndex
+  if (!pattern.length || start < startIndex) return
+  for (const compare of comparators) {
+    const index = tryMatch(lines, pattern, start, compare)
+    if (index !== -1) return { index, pattern, compare }
+  }
+}
 
-  // Pass 1: exact match
-  const exact = tryMatch(lines, pattern, startIndex, (a, b) => a === b, eof)
-  if (exact !== -1) return exact
-
-  // Pass 2: rstrip (trim trailing whitespace)
-  const rstrip = tryMatch(lines, pattern, startIndex, (a, b) => a.trimEnd() === b.trimEnd(), eof)
-  if (rstrip !== -1) return rstrip
-
-  // Pass 3: trim (both ends)
-  const trim = tryMatch(lines, pattern, startIndex, (a, b) => a.trim() === b.trim(), eof)
-  if (trim !== -1) return trim
-
-  // Pass 4: normalized (Unicode punctuation to ASCII)
-  const normalized = tryMatch(
-    lines,
-    pattern,
-    startIndex,
-    (a, b) => normalizeUnicode(a.trim()) === normalizeUnicode(b.trim()),
-    eof,
-  )
-  return normalized
+function checkLocations(lines: string[], filePath: string, matches: Match[]) {
+  // The forward pass picked the earliest positions. Any alternative must move
+  // its last differing edit within the gap before the next fixed edit.
+  let end = lines.length
+  for (let i = matches.length - 1; i >= 0; i--) {
+    const { index, pattern, compare, anchor } = matches[i]
+    if (anchor) {
+      // An @@ line can move without changing the edit. Keep its latest legal position.
+      if (i === 0) break
+      while (end > index + 1 && !compare(lines[end - 1], pattern[0])) end--
+      end--
+      continue
+    }
+    const other = tryMatch(lines, pattern, index + 1, compare, end)
+    if (other !== -1) {
+      throw new Error(
+        `Multiple matches in ${filePath}, including lines ${index + 1}, ${other + 1}. Include distinguishing context or narrow the search with an @@ header.`,
+      )
+    }
+    end = index
+  }
 }
 
 function generateUnifiedDiff(oldContent: string, newContent: string): string {
