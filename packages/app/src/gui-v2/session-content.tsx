@@ -929,6 +929,7 @@ function ToolFold(props: {
 
 function PartBlock(props: {
   rows: readonly SessionFeedRow[]
+  compactingSince?: number
   part: Part
   info: Message
   timingNow?: () => number
@@ -1006,12 +1007,28 @@ function PartBlock(props: {
           {(wav) => <VoicePlayer wav={wav} />}
         </Show>
       )
-    case "compaction":
+    case "compaction": {
+      const label = createMemo(() => {
+        // The marker is created before the request. Even a completed summary
+        // can still fail validation or commit; only the receipt proves success.
+        if (part.tokens_after !== undefined) return t("reader.compaction")
+        const summary = props.rows.findLast(({ info }) =>
+          info.role === "assistant" && info.summary && info.parentID === part.messageID,
+        )?.info
+        if (summary?.role === "assistant" && summary.error)
+          return t(summary.error.name === "MessageAbortedError" ? "reader.compaction.cancelled" : "reader.compaction.failed")
+        const start = props.compactingSince
+        if (start === undefined || (summary && summary.time.created < start)) return t("reader.compaction.incomplete")
+        if (!summary && props.rows.findLast((row) => row.parts.some((p) => p.type === "compaction"))?.info.id !== part.messageID)
+          return t("reader.compaction.incomplete")
+        return t(summary?.role === "assistant" && summary.time.completed ? "reader.compaction.validating" : "reader.compaction.running")
+      })
       return (
         <div class="session-reader-divider" data-slot="compaction" role="separator">
-          {t("reader.compaction")}
+          {label()}
         </div>
       )
+    }
     default:
       return null
   }
@@ -1131,6 +1148,7 @@ export type SessionMessageActions = {
 
 export type SessionMessageContentProps = {
   rows?: readonly SessionFeedRow[]
+  compactingSince?: number
   row: SessionFeedRow
   timingNow?: () => number
   client: OpencodeClient
@@ -1267,6 +1285,7 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
   const renderPart = (part: Part) => (
     <PartBlock
       rows={props.rows ?? [props.row]}
+      compactingSince={props.compactingSince}
       part={part}
       info={props.row.info}
       timingNow={props.timingNow}

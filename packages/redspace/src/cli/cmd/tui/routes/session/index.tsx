@@ -979,6 +979,7 @@ export function Session() {
               sessionID: route.sessionID,
               modelID: selectedModel.modelID,
               providerID: selectedModel.providerID,
+              variant: local.model.variant.current(),
               background: true,
             },
             { throwOnError: true },
@@ -2297,6 +2298,23 @@ export function CompactingIndicator(props: { sessionID: string }) {
   )
   const label = createMemo(() => {
     const message = summary()
+    const status = sync.data.session_status[props.sessionID]
+    if (status && status.type !== "idle" && status.compaction) {
+      const { modelID, attempt, timeoutMs } = status.compaction
+      const timeout = timeoutMs ? `${timeoutMs / 1000} 秒` : undefined
+      if (status.type === "retry") {
+        const reason = timeout ? `等待 ${timeout} 超时` : "请求失败"
+        return `压缩上下文 · ${reason}，即将第 ${status.attempt} 次重试 · ${modelID}`
+      }
+      const phase = {
+        preparing: "准备摘要",
+        uploading: "发送请求，等待响应头",
+        awaiting: "等待压缩结果",
+        generating: "生成摘要",
+        validating: "校验与提交",
+      }[status.phase ?? "preparing"]
+      return `压缩上下文${attempt > 1 ? ` · 第 ${attempt - 1} 次重试` : ""} · ${phase}${timeout ? `（最长 ${timeout}）` : ""} · ${modelID}`
+    }
     const phase = message?.error
       ? "结束处理中"
       : message?.time.completed !== undefined

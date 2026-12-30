@@ -65,6 +65,7 @@ const syncWith = (
 ) => ({
   data: {
     config: { username: "你" },
+    session_status: {},
     message: { ses_snapshot: messages },
     part: {
       msg_summary: [{ id: "prt_summary", type: "text", text: SUMMARY_TEXT, synthetic: false }],
@@ -343,6 +344,23 @@ describe("TUI 压缩 checkpoint 折叠行", () => {
     setStart(Date.now())
     await app.renderOnce()
     expect(frameText(app)).toContain("压缩上下文")
+  })
+
+  test("压缩等待显示实际模型、阶段上限与重试次数", async () => {
+    const start = Date.now()
+    const sync = syncWith({ get: () => ({ time: { compacting: start } }) })
+    const compaction = { modelID: "next-model", attempt: 2, timeoutMs: 300_000 }
+    const [retry, setRetry] = createSignal(false)
+    sync.data.session_status = {
+      get ses_snapshot() {
+        return retry() ? { type: "retry", attempt: 2, compaction } : { type: "busy", phase: "awaiting", compaction }
+      },
+    }
+    const app = await mountFrame(() => <CompactingIndicator sessionID="ses_snapshot" />, { width: 128, height: 6, sync })
+    expect(frameText(app)).toContain("第 1 次重试 · 等待压缩结果（最长 300 秒） · next-model")
+    setRetry(true)
+    await app.renderOnce()
+    expect(frameText(app)).toMatch(/等待 300 秒\s*超时，即将第 2 次重试/)
   })
 
   test("点击分割线展开摘要与主请求实报上下文", async () => {

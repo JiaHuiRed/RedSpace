@@ -96,7 +96,10 @@ test("existing companion retries a deleted first-chat session and resumes the re
   await send.click()
   await expect(page).toHaveURL(new RegExp(`#chat/${friend.id}/${replacement.id}$`))
   expect(events).toEqual([`create:${deleted.id}`, "rejected", "missing", `create:${replacement.id}`])
-  const binding = { mode: "chat", companionID: friend.id, directory: friend.directory }
+  const binding = {
+    mode: "chat", companionID: friend.id, directory: friend.directory,
+    model: { providerID: fixture.provider.default.providerID, id: fixture.provider.default.modelID },
+  }
   expect(creates).toEqual([binding, binding])
   expect(prompts).toHaveLength(1)
   expect(prompts[0]?.parts).toEqual([expect.objectContaining({ type: "text", text: "Hello, friend" })])
@@ -105,7 +108,7 @@ test("existing companion retries a deleted first-chat session and resumes the re
   await expect(reader.locator('[data-action="choose-soul"]')).toHaveCount(0)
   // V2 has no Chat archive toggle. Reload the live session and re-enter it through its companion's recents.
   await page.reload()
-  await expect(page.locator('nav [data-mode="chat"]')).toHaveAttribute("aria-current", "page")
+  await expect(page.locator('main[data-workspace="chat"]')).toBeVisible()
   const back = page.locator("nav.gui-v2-crumbs").getByRole("link", { name: friend.name, exact: true })
   await back.click()
   await page.locator('[data-action="new-session"]').click()
@@ -115,7 +118,10 @@ test("existing companion retries a deleted first-chat session and resumes the re
   await expect(recent).toContainText(replacement.title)
   await recent.click()
   await expect(page).toHaveURL(new RegExp(`#chat/${friend.id}/${replacement.id}$`))
-  await page.locator('nav [data-mode="code"]').click()
+  const toggle = page.locator('[data-action="toggle-sidebar"]')
+  if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click()
+  await page.locator(`[data-rail-owner="${fixture.project.id}"]`).click()
+  await expect(page.locator('main[data-workspace="code"]')).toBeVisible()
   await expect(page.locator('[data-component="workbench-home"]')).toBeVisible()
   expect(creates).toHaveLength(2)
   expect(errors).toEqual([])
@@ -146,11 +152,11 @@ test("keyboard New on the rail never borrows Code while a cold Chat owner is loa
   try {
     await page.goto(`/v2.html#chat/${other.id}/${chat.id}`)
     await reading
-    await start.press("Enter")
+    await page.locator('[data-action="toggle-sidebar"]').press("Enter")
     await expect(page.locator('[data-action="toggle-sidebar"]')).toHaveAttribute("aria-expanded", "true")
-    await expect(
-      page.locator("#gui-v2-rail-details").getByRole("heading", { name: "Where would you like to start?" }),
-    ).toBeVisible()
+    // New is unavailable until the Chat owner is known. The project shortcut must not borrow a Code owner.
+    await expect(start).toHaveCount(0)
+    await page.keyboard.press("Control+Alt+n")
     await expect(page).toHaveURL(current)
     await expect(page.locator("main textarea")).toHaveCount(0)
   } finally {
@@ -159,11 +165,11 @@ test("keyboard New on the rail never borrows Code while a cold Chat owner is loa
 
   await expect(page.locator('main [data-component="session-reader"]:not([data-draft])')).toBeVisible()
   await expect(page).toHaveURL(current)
-  await expect(page.locator(`[data-rail-owner="${other.id}"]`)).toHaveAttribute("href", `#chat/${other.id}/new`)
+  await expect(page.locator(`[data-rail-owner="${other.id}"]`)).toHaveAttribute("href", `#home/${other.id}`)
   await start.press("Enter")
   await expect(page).toHaveURL(new RegExp(`#chat/${other.id}/new$`))
   await expect(page.locator('main [data-draft] textarea[data-slot="draft"]')).toBeEditable()
-  await expect(page.locator('nav [data-mode="chat"]')).toHaveAttribute("aria-current", "page")
+  await expect(page.locator(`[data-rail-owner="${other.id}"]`)).toHaveAttribute("aria-current", "location")
   expect(codeRoutes).toEqual([])
   expect(creates).toEqual([])
 })
@@ -606,25 +612,27 @@ test("the first Chat draft loads providers for its companion directory before an
   expect(creates).toEqual([])
 })
 
-// V2 cold Chat opens the companion directory. Its editor appears after choosing a companion and New.
-// A warm rail switch returns directly to that draft. Sample the shell across both paths in one document.
+// The shared home uses the selected companion or project as its draft owner.
+// Sample cold and warm switches in one document; neither draft should cross the boundary.
 test("the workspace rail keeps Chat and Code editable across cold and hot switches", async ({ page }) => {
   await chatServer(page, [friend], [])
-  const mode = page.locator("nav.gui-v2-rail-actions")
+  const rail = page.locator("#gui-v2-rail")
   const selectors = {
     chat: {
-      body: 'main[data-workspace="chat"] :is(.gui-v2-companion-home, [data-component="session-reader"])',
-      input: 'main[data-workspace="chat"] textarea[data-slot="draft"]',
+      owner: friend.id,
+      body: 'main[data-workspace="chat"] [data-component="workbench-home"]',
+      input: 'main[data-workspace="chat"] [data-component="workbench-home"] textarea[data-slot="draft"]',
     },
     code: {
-      body: '[data-component="workbench-home"]',
-      input: '[data-component="workbench-home"] textarea[data-slot="draft"]',
+      owner: fixture.project.id,
+      body: 'main[data-workspace="code"] [data-component="workbench-home"]',
+      input: 'main[data-workspace="code"] [data-component="workbench-home"] textarea[data-slot="draft"]',
     },
   }
   const switchMode = async (kind: "chat" | "code", label: string) => {
     const { body, input } = selectors[kind]
     const old = selectors[kind === "chat" ? "code" : "chat"].body
-    const link = mode.locator(`[data-mode="${kind}"]`)
+    const link = rail.locator(`[data-rail-owner="${selectors[kind].owner}"]`)
     const observer = await link.evaluateHandle(
       (element, { body, input, old }) => {
         const metrics = {
@@ -679,10 +687,6 @@ test("the workspace rail keeps Chat and Code editable across cold and hot switch
       { body, input, old },
     )
     await link.click()
-    if (label === "cold-chat") {
-      await page.locator(`[data-entry-id="${friend.id}"] a`).click()
-      await page.locator('[data-action="new-session"]').click()
-    }
     // The JSHandle belongs to the pre-click document: a full navigation cannot pass this read.
     const summary = await observer.evaluate((state) => state.result)
     await observer.dispose()
@@ -691,7 +695,7 @@ test("the workspace rail keeps Chat and Code editable across cold and hot switch
     expect(summary.mainAbsentFrames).toBe(0)
     await expect(page.locator(body)).toBeVisible()
     await expect(page.locator(old)).toHaveCount(0)
-    await expect(link).toHaveAttribute("aria-current", "page")
+    await expect(link).toHaveAttribute("aria-current", "location")
     const editor = page.locator(input)
     if (label === "hot-chat") await expect(editor).toHaveValue("mode baseline cold-chat")
     if (label === "back-code") await expect(editor).toHaveValue("original Code draft")
@@ -700,7 +704,7 @@ test("the workspace rail keeps Chat and Code editable across cold and hot switch
     return { label, ...summary }
   }
 
-  await page.goto("/v2.html")
+  await page.goto(`/v2.html#code/${fixture.project.id}`)
   await page.locator(selectors.code.input).fill("original Code draft")
   let documents = 0
   page.on("request", (request) => {

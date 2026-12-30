@@ -672,7 +672,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       yield* SessionError.mapStorageNotFound(
         promptSvc.summarize({
           sessionID: ctx.params.sessionID,
-          model: { providerID: ctx.payload.providerID, modelID: ctx.payload.modelID },
+          model: { providerID: ctx.payload.providerID, modelID: ctx.payload.modelID, variant: ctx.payload.variant },
           auto: ctx.payload.auto ?? false,
           background: ctx.payload.background,
         }),

@@ -1250,6 +1250,7 @@ export class Agent implements ACPAgent {
             directory,
             providerID: model.providerID,
             modelID: model.modelID,
+            variant: this.sessionManager.getVariant(sessionID),
           },
           { throwOnError: true },
         )

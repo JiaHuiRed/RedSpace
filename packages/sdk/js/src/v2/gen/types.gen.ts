@@ -776,6 +776,11 @@ export type SessionStatus =
     }
   | {
       type: "retry"
+      compaction?: {
+        modelID: string
+        attempt: number
+        timeoutMs?: number
+      }
       attempt: number
       message: string
       action?: {
@@ -791,7 +796,12 @@ export type SessionStatus =
     }
   | {
       type: "busy"
-      phase?: "preparing" | "uploading" | "awaiting"
+      phase?: "preparing" | "uploading" | "awaiting" | "generating" | "validating"
+      compaction?: {
+        modelID: string
+        attempt: number
+        timeoutMs?: number
+      }
       since?: number
     }
 
@@ -9804,6 +9814,7 @@ export type SessionSummarizeData = {
   body?: {
     providerID: string
     modelID: string
+    variant?: string
     auto?: boolean
     /**
      * Return after accepting the job. Observe session state and events for completion.

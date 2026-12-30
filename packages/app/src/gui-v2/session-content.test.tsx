@@ -66,6 +66,38 @@ async function waitFor(assertion: () => boolean, label: string) {
   throw new Error(`timed out waiting for ${label}`)
 }
 
+test("a compaction marker needs its own commit receipt, and errors survive later compactions", () => {
+  const root = document.createElement("div")
+  const marker = { type: "compaction", auto: true, messageID: "u", sessionID, id: "p" } as const
+  const [part, setPart] = createSignal<Part>(marker)
+  const [summary, setSummary] = createSignal(base("s", "assistant", { parentID: "u", summary: true, time: { created: 2 } }))
+  const [start, setStart] = createSignal<number | undefined>(2)
+  const user = () => row(base("u", "user"), [part()])
+  const dispose = render(() => <SessionMessageContent
+    row={user()} rows={[user(), row(summary(), [])]} compactingSince={start()}
+    client={emptyClient()} directory={directory} sessionID={sessionID}
+  />, root)
+  const label = () => root.querySelector('[data-slot="compaction"]')?.textContent
+  try {
+    expect(label()).toMatch(/Compacting context|正在压缩上下文/)
+    const done = { parentID: "u", summary: true, time: { created: 2, completed: 3 } }
+    setSummary(base("s", "assistant", done))
+    expect(label()).toMatch(/Validating|正在校验/)
+    setSummary(base("s", "assistant", { ...done, error: { name: "APIError" } }))
+    setStart(4)
+    expect(label()).toMatch(/failed|失败/)
+    setSummary(base("s", "assistant", { ...done, error: { name: "MessageAbortedError" } }))
+    expect(label()).toMatch(/cancelled|已取消/)
+    setSummary(base("s", "assistant", done))
+    setStart(undefined)
+    expect(label()).toMatch(/incomplete|未完成/)
+    setPart({ ...marker, tokens_after: 0 })
+    expect(label()).toMatch(/Context compacted|上下文已压缩/)
+  } finally {
+    dispose()
+  }
+})
+
 test("only the user's trusted recorded turn has a lazy audio player, not arbitrary WAV files", () => {
   const messageID = "msg_voice"
   const info = base(messageID, "user")

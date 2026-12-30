@@ -47,6 +47,8 @@ export type SessionControlsProps = {
   directory: string
   sessionID: string
   feed: SessionFeed
+  compactingSince?: number
+  timingNow?: () => number
   // 跟停止按钮共用同一个 session.status 事实：busy/retry=true，idle=false。
   // 只在真实状态变化时通知（busy↔retry 不算变化）；组件卸载后不再回写旧 reader。
   onRunningChange?: (running: boolean) => void
@@ -621,6 +623,31 @@ export function SessionControls(props: SessionControlsProps) {
   })
 
   const showStop = () => status()?.type === "busy" || status()?.type === "retry" || stopping()
+  const statusLabel = createMemo(() => {
+    const current = status()
+    if (!current || current.type === "idle" || !current.compaction)
+      return sessionControlsT(current?.type === "retry" ? "stop.retrying" : "stop.running")
+    const { modelID, timeoutMs, attempt } = current.compaction
+    const seconds = timeoutMs && timeoutMs / 1000
+    const now = props.timingNow?.() ?? Date.now()
+    const parts = [sessionControlsT("compact.title")]
+    if (current.type === "retry") {
+      if (seconds) parts.push(sessionControlsT("compact.timeout", { seconds }))
+      const wait = Math.ceil((current.next - now) / 1000)
+      parts.push(wait > 0
+        ? sessionControlsT("compact.retryIn", { attempt: current.attempt, seconds: wait })
+        : sessionControlsT("compact.retry", { attempt: current.attempt }))
+    } else {
+      if (attempt > 1) parts.push(sessionControlsT("compact.retry", { attempt: attempt - 1 }))
+      parts.push(sessionControlsT(`compact.${current.phase ?? "preparing"}`))
+      if (seconds) parts.push(sessionControlsT("compact.limit", { seconds }))
+    }
+    if (props.compactingSince !== undefined) {
+      const elapsed = Math.max(0, Math.floor((now - props.compactingSince) / 1000))
+      parts.push(sessionControlsT("compact.elapsed", { seconds: elapsed }))
+    }
+    return [...parts, modelID].join(" · ")
+  })
   const visible = () =>
     showStop() || requests.permissions.length > 0 || requests.questions.length > 0 || listError() || !!stopError()
   let controls: HTMLElement | undefined
@@ -659,7 +686,7 @@ export function SessionControls(props: SessionControlsProps) {
         <Show when={showStop()}>
           <div class="session-controls-stop" data-slot="stop">
             <span class="session-controls-status" data-state={status()?.type}>
-              {status()?.type === "retry" ? sessionControlsT("stop.retrying") : sessionControlsT("stop.running")}
+              {statusLabel()}
             </span>
             <Show when={props.stopTarget} keyed fallback={stopButton()}>
               {(target) => <Portal mount={target}>{stopButton()}</Portal>}

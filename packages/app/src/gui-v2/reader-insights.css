@@ -290,6 +290,7 @@
 
 .reader-context-confirm {
   margin: 0;
+  overflow-wrap: anywhere;
   color: var(--v2-text-text-muted);
   line-height: 1.6;
 }
