@@ -516,7 +516,7 @@ export function WorkspaceSessions(props: {
       <Switch>
         <Match when={view().kind === "loading"}>
           <div class="session-reader-stage">
-            <Show when={props.mode === "code" && props.sessionID && !props.homeContext}>{sessionTabDock?.()}</Show>
+            <Show when={!props.compact && props.sessionID && !draftMode()}>{sessionTabDock?.()}</Show>
             <p class="gui-v2-state" role="status">
               {t("loading")}
             </p>

@@ -496,7 +496,8 @@
 }
 
 /* Session tabs don't displace the centered home composer. */
-.gui-v2-main[data-home][data-workspace="code"] {
+.gui-v2-main[data-home][data-workspace="code"],
+.gui-v2-main:has(> .gui-v2-home-session-dock) {
   position: relative;
 }
 
@@ -508,8 +509,34 @@
   max-inline-size: calc(100% - 28px);
 }
 
+.gui-v2-home-session-links {
+  display: flex;
+  gap: 6px;
+  max-inline-size: 360px;
+}
+
+.gui-v2-tab-shortcut {
+  min-inline-size: 0;
+  flex: 1;
+  justify-content: start;
+}
+
+.gui-v2-tab-shortcut span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gui-v2-home-session-links .gui-v2-tab-shortcut {
+  padding: 1px 9px;
+  border-radius: var(--v2-radius-pill);
+  background: var(--v2-home-card);
+  font-size: var(--v2-type-meta);
+}
+
 .gui-v2-home-session-trigger {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 5px;
   min-height: 22px;
@@ -545,13 +572,19 @@
   margin: 6px 0 0;
 }
 
+@container gui-v2-split (width < 1840px) {
+  .gui-v2-main[data-workspace="chat"][data-reader]:has(> .gui-v2-home-session-dock) {
+    padding-block-start: 32px;
+  }
+}
+
 /* Show cards permanently only when the home has a clear left gutter. */
 @container gui-v2-split (min-width: 1840px) {
   .gui-v2-split:not([data-pane]) .gui-v2-home-session-dock {
     inset-block-start: 14px;
     inset-inline-start: 14px;
   }
-  .gui-v2-split:not([data-pane]) .gui-v2-home-session-trigger {
+  .gui-v2-split:not([data-pane]) .gui-v2-home-session-links {
     display: none;
   }
   .gui-v2-split:not([data-pane]) .gui-v2-home-session-cards {
@@ -563,7 +596,7 @@
   }
 }
 
-.gui-v2-session-tabs > .gui-v2-tab-selector {
+.gui-v2-session-tabs > :is(.gui-v2-tab-selector, .gui-v2-tab-shortcut) {
   display: none;
 }
 
@@ -574,6 +607,17 @@
       min-width: 0;
       height: 32px;
       z-index: 6;
+    }
+
+    .session-reader-stage .gui-v2-session-tabs:has(> .gui-v2-tab-shortcut) {
+      display: flex;
+      gap: 6px;
+    }
+    .session-reader-stage .gui-v2-tab-shortcut {
+      display: flex;
+    }
+    .session-reader-stage .gui-v2-tab-shortcut + .gui-v2-tab-selector {
+      width: auto;
     }
 
     .session-reader-stage .gui-v2-tab-selector {

@@ -257,7 +257,8 @@ test("the collapsed rail keeps one keyboard-accessible tools group above setting
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
   await mockRedCodeServer(page, { ...fixture, pageMessages })
-  await page.goto("/v2.html")
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  if (await toggle(page).getAttribute("aria-expanded") === "true") await toggle(page).click()
   const rail = page.locator("#gui-v2-rail")
   const tools = rail.locator(".gui-v2-rail-tools")
   const settings = rail.locator('[data-action="open-settings"]')
@@ -265,6 +266,8 @@ test("the collapsed rail keeps one keyboard-accessible tools group above setting
   const actions = ["terminal", "browser", "music", "flight", "background"]
   await expect(rail.locator('[data-action="rail-project"]')).toBeInViewport()
   await expect(settings).toBeInViewport()
+  // The frosted background must not add scrollable space below the controls.
+  expect(await rail.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0)
   await expect(tools).toHaveCount(0)
   await expect(shortcuts.getByRole("button")).toHaveCount(actions.length)
   for (const action of actions) {
@@ -277,12 +280,15 @@ test("the collapsed rail keeps one keyboard-accessible tools group above setting
   }
 
   await page.setViewportSize({ width: 390, height: 360 })
+  // When the buttons themselves overflow, the last one must still be reachable.
+  await rail.hover()
+  await page.mouse.wheel(0, 400)
   await expect(settings).toBeInViewport({ ratio: 1 })
   for (const button of await shortcuts.getByRole("button").all()) await expect(button).toBeInViewport({ ratio: 1 })
   if (process.env.REDCODE_E2E_CAPTURE_RAIL_E === "1") {
     await page.screenshot({ path: info.outputPath("RedSpace-rail-E-short.png"), animations: "disabled" })
   }
-  await rail.locator('[data-action="rail-new"]').focus()
+  await rail.locator('[data-action="rail-workspaces"]').focus()
   await page.keyboard.press("Tab")
   await expect(shortcuts.getByRole("button", { name: "终端" })).toBeFocused()
   await page.keyboard.press("Tab")
@@ -297,11 +303,12 @@ test("the collapsed rail keeps one keyboard-accessible tools group above setting
 
   await toggle(page).click()
   await expect(shortcuts).toHaveCount(0)
+  await tools.locator("summary").click()
   await expect(tools.getByRole("button")).toHaveCount(actions.length)
   await expect(tools.locator('[data-action="rail-flight"]')).toBeVisible()
   await expect(tools.getByRole("button", { name: "终端" })).toBeVisible()
   await expect(tools.getByRole("button", { name: "网页预览" })).toBeVisible()
-  await expect(rail.locator('nav [data-action="rail-recent"]')).toHaveCount(0)
+  await expect(rail.locator('nav [data-action="rail-recent"]')).toHaveCount(1)
   await expect(rail.locator('[data-action="rail-providers"], [data-action="rail-scheme"]')).toHaveCount(0)
   if (process.env.REDCODE_E2E_CAPTURE_RAIL_E === "1") {
     await page.screenshot({ path: info.outputPath("RedSpace-rail-E-expanded.png"), animations: "disabled" })

@@ -2945,7 +2945,7 @@ export function SessionReader(props: SessionReaderProps) {
         )}
       </Show>
       <div class="session-reader-stage">
-        <Show when={props.mode === "code" && !props.homeContext}>{sessionTabDock?.()}</Show>
+        <Show when={!props.compact && liveSessionID}>{sessionTabDock?.()}</Show>
         <Show when={!props.compact && liveSessionID}>
           {(sessionID) => (
             <SessionTurnRail
