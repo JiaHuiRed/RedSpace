@@ -1176,10 +1176,10 @@ function ReplyActions(props: {
       return copy.textContent?.trimEnd()
     }).filter(Boolean).join("\n\n") || props.raw()
   }
-  async function copy(markdown: boolean) {
+  async function copy(markdown: boolean, selection = false) {
     setMore(false)
     try {
-      await navigator.clipboard.writeText(markdown ? props.raw() : reply())
+      await navigator.clipboard.writeText(markdown ? props.raw() : reply(selection))
       setResult("ok")
     } catch {
       setResult("failed")
@@ -1193,7 +1193,14 @@ function ReplyActions(props: {
       onMouseLeave={() => setMore(false)}
       onFocusOut={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setMore(false) }}
       onKeyDown={(event) => { if (event.key === "Escape") setMore(false) }}>
-      <button type="button" class="session-reader-row-action" data-action="copy-reply" onClick={() => void copy(false)}>
+      <button type="button" class="session-reader-row-action" data-action="copy-reply"
+        data-v2-tooltip={t("compose.copy") + " · Shift + " + (guiV2Locale === "zh" ? "点击复制 Markdown" : "click for Markdown")}
+        onClick={(event) => {
+          const selection = window.getSelection()
+          const selected = selection && !selection.isCollapsed && props.body().contains(selection.anchorNode) &&
+            props.body().contains(selection.focusNode)
+          void copy(event.shiftKey && !selected, event.shiftKey && !!selected)
+        }}>
         {t(result() === "ok" ? "compose.copied" : result() === "failed" ? "compose.failed" : "compose.copy")}
       </button>
       <Show when={props.onQuote}>

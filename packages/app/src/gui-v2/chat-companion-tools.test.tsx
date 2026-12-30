@@ -92,14 +92,14 @@ test("the relay entry needs the injected desktop bridge", () => {
   const host = mount({})
   openMenu(host)
   expect(host.querySelector('[data-action="weixin-relay-open"]')).toBeNull()
-  expect(host.querySelector('[data-action="dream-diary-open"]')).not.toBeNull()
+  expect(host.querySelector('[data-slot="dream-diary"]')).not.toBeNull()
 })
 
 test("child sessions do not offer the relay", () => {
   const host = mount({ bridge: fakeBridge({ phase: "idle" }).bridge, session: { parentID: "ses_parent" } })
   openMenu(host)
   expect(host.querySelector('[data-action="weixin-relay-open"]')).toBeNull()
-  expect(host.querySelector('[data-action="dream-diary-open"]')).not.toBeNull()
+  expect(host.querySelector('[data-slot="dream-diary"]')).not.toBeNull()
 })
 
 test("archived sessions do not offer the relay", () => {

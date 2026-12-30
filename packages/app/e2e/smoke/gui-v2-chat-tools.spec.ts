@@ -49,10 +49,9 @@ test("a Chat companion session offers the dream diary but not the desktop-only r
   await expect(tools).toBeVisible()
   await tools.click()
   // 网页端没有桌面桥：微信接力不出现，梦境日记照常可用。
-  await expect(page.locator('[data-action="dream-diary-open"]')).toBeVisible()
+  await expect(tools).toHaveAttribute("aria-haspopup", "dialog")
   await expect(page.locator('[data-action="weixin-relay-open"]')).toHaveCount(0)
 
-  await page.locator('[data-action="dream-diary-open"]').click()
   await expect(page.locator('[data-slot="dream-diary"]')).toBeVisible()
   await expect(page.locator('[data-slot="dream-diary-settings"]')).toBeVisible()
   await page.locator('[data-action="dream-diary-close"]').click()
