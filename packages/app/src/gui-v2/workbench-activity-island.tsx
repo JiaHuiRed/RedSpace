@@ -15,7 +15,7 @@ import { IslandCompanions, IslandPortrait, type IslandActivity } from "./island-
 import { Envelope, MailDialog } from "@/pet/post-office"
 import { ReaderActivityContext, useCompanionGuests } from "./workspace-pet"
 import { createV2Tooltip } from "./v2-tooltip"
-import { isTypingKey, matchesWorkspaceShortcut, searchShortcut, shortcutAria, shortcutLabel, workspaceBinding } from "./workspace-shortcuts"
+import { bindShortcut, prevSessionKey, nextSessionKey, prevUnreadKey, nextUnreadKey, isTypingKey, matchesWorkspaceShortcut, searchShortcut, shortcutAria, shortcutLabel, workspaceBinding } from "./workspace-shortcuts"
 import "./workbench-activity-island.css"
 
 const collections = ["working", "idle", "archived"] as const
@@ -68,6 +68,41 @@ export function ActivityIsland(props: {
   )
   const reader = useContext(ReaderActivityContext)
   const sessions = () => props.sessions!
+  const [visit, setVisit] = createSignal<{
+    model: IslandSessions; href: string; step: number; unread: boolean
+  }>()
+  function cycle(step: number, unread = false) {
+    const model = props.sessions
+    if (!model || open() || document.querySelector('[data-slot="composer-completion"]')) return false
+    model.onBrowse()
+    setVisit({ model, href: location.hash, step, unread })
+  }
+  bindShortcut(prevSessionKey, () => cycle(-1))
+  bindShortcut(nextSessionKey, () => cycle(1))
+  bindShortcut(prevUnreadKey, () => cycle(-1, true))
+  bindShortcut(nextUnreadKey, () => cycle(1, true))
+  createEffect(() => {
+    const move = visit()
+    if (!move) return
+    const model = move.model
+    if (model !== props.sessions || location.hash !== move.href) return void setVisit(undefined)
+    const phase = model.phaseFor("working")
+    if (phase === "unloaded" || phase === "loading") return
+    setVisit(undefined)
+    if (phase !== "ready" || !document.hasFocus()) return
+    const rows = [...(model.pendingRows?.() ?? []), ...(["working", "idle"] as const).flatMap((group) => {
+      const list = model.rowsFor(group)
+      return [...list.filter((r) => marks.get(r.id)?.pinned), ...list.filter((r) => !marks.get(r.id)?.pinned)]
+    })]
+    const start = rows.findIndex((row) => row.id === props.currentSessionID)
+    const origin = start < 0 && move.step < 0 ? 0 : start
+    for (let i = 1; i <= rows.length; i++) {
+      const row = rows[(origin + move.step * i + rows.length) % rows.length]!
+      if (row.id === props.currentSessionID || (move.unread && !marks.get(row.id)?.unread)) continue
+      location.hash = workspaceHref(props.mode ?? "code", model.projectID, row.id)
+      return
+    }
+  })
   const musicMode = () =>
     !!props.music && (props.music.state.view ?? (props.mode === "chat" ? "music" : "sessions")) === "music"
   let modeButton: HTMLButtonElement | undefined

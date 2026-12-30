@@ -30,6 +30,13 @@ export const nextTurnKey = { id: "v2.nextTurn", label: "settings.keys.nextTurn",
 export const focusDraftKey = { id: "v2.focusDraft", label: "settings.keys.focusDraft", defaultKey: "mod+alt+m" } as const
 export const chooseModelKey = { id: "v2.chooseModel", label: "settings.keys.chooseModel", defaultKey: "mod+'" } as const
 export const chooseModeKey = { id: "v2.chooseMode", label: "settings.keys.chooseMode", defaultKey: "mod+." } as const
+export const newDraftKey = { id: "v2.newDraft", label: "settings.keys.newDraft", defaultKey: "mod+alt+n" } as const
+export const prevSessionKey = { id: "v2.prevSession", label: "settings.keys.prevSession", defaultKey: "alt+arrowup" } as const
+export const nextSessionKey = { id: "v2.nextSession", label: "settings.keys.nextSession", defaultKey: "alt+arrowdown" } as const
+export const prevUnreadKey = { id: "v2.prevUnread", label: "settings.keys.prevUnread", defaultKey: "shift+alt+arrowup" } as const
+export const nextUnreadKey = { id: "v2.nextUnread", label: "settings.keys.nextUnread", defaultKey: "shift+alt+arrowdown" } as const
+export const prevProjectKey = { id: "v2.prevProject", label: "settings.keys.prevProject", defaultKey: "mod+alt+arrowup" } as const
+export const nextProjectKey = { id: "v2.nextProject", label: "settings.keys.nextProject", defaultKey: "mod+alt+arrowdown" } as const
 export const workspaceShortcuts = [
   searchShortcut, terminalShortcut, attachShortcut, computerShortcut,
   approveKey,
@@ -46,6 +53,13 @@ export const workspaceShortcuts = [
   focusDraftKey,
   chooseModelKey,
   chooseModeKey,
+  newDraftKey,
+  prevSessionKey,
+  nextSessionKey,
+  prevUnreadKey,
+  nextUnreadKey,
+  prevProjectKey,
+  nextProjectKey,
   voiceShortcut,
 ] as const
 

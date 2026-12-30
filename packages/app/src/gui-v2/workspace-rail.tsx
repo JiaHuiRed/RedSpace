@@ -1,3 +1,4 @@
+import { bindShortcut, newDraftKey, prevProjectKey, nextProjectKey } from "./workspace-shortcuts"
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
@@ -10,7 +11,7 @@ import { beanImage } from "@/pet/baby-sprite"
 import type { BabyController } from "@/pet/baby-controller"
 import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
-import { isNewSessionRoute, sessionDisplayTitle, workspaceHref, type WorkspaceEntry } from "./workspace-sessions"
+import { isNewSessionRoute, sessionDisplayTitle, workspaceHref, workspaceLocation, type WorkspaceEntry } from "./workspace-sessions"
 import type { DesktopLifecycle } from "./desktop-lifecycle"
 import { MusicIcon, musicLabels } from "./music-panel"
 import { createV2Tooltip } from "./v2-tooltip"
@@ -295,6 +296,53 @@ function RailBody(props: RailProps) {
       window.removeEventListener("resize", dismiss)
     })
   })
+  let stopFocus: (() => void) | undefined
+  onCleanup(() => stopFocus?.())
+  bindShortcut(newDraftKey, () => {
+    if (props.mode !== "code" || !canStart()) return false
+    const id = props.owner!.id
+    const href = workspaceHref("code", id)
+    stopFocus?.()
+    const observer = new MutationObserver(focus)
+    const timer = setTimeout(() => stopFocus?.(), 5000)
+    function stop() {
+      observer.disconnect()
+      clearTimeout(timer)
+      window.removeEventListener("pointerdown", stop, true)
+      stopFocus = undefined
+    }
+    function focus() {
+      if (location.hash !== href) return stop()
+      const editor = document.querySelector<HTMLTextAreaElement>('main [data-component="session-reader"][data-draft] textarea[data-slot="draft"]')
+      if (editor?.getClientRects().length && !editor.disabled) {
+        stop()
+        editor.focus({ preventScroll: true })
+      }
+    }
+    stopFocus = stop
+    window.addEventListener("pointerdown", stop, true)
+    if (location.hash !== href) location.hash = href
+    observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ["disabled"] })
+    focus()
+  })
+  let cycle: { ids: string[]; server: string; at: number } | undefined
+  function moveProject(step: number) {
+    if (document.querySelector('[data-slot="composer-completion"]')) return false
+    const now = performance.now()
+    if (!cycle || cycle.server !== props.serverKey || now - cycle.at > 1500) {
+      const ids = new Set([...favorites(), ...ordered()].map((item) => item.id))
+      cycle = { ids: [...ids], server: props.serverKey, at: now }
+    }
+    cycle.at = now
+    const ids = cycle.ids.filter((id) => projects().some((row) => row.id === id))
+    if (!ids.length) return false
+    const route = workspaceLocation(location.hash)
+    const index = ids.indexOf((route.mode === "code" ? route.ownerID : undefined) ?? openProject() ?? "")
+    const target = ids[index < 0 ? (step > 0 ? 0 : ids.length - 1) : (index + step + ids.length) % ids.length]!
+    location.hash = projectURL(target)
+  }
+  bindShortcut(prevProjectKey, () => moveProject(-1))
+  bindShortcut(nextProjectKey, () => moveProject(1))
   const activeChat = () => props.mode === "chat" ? props.owner : undefined
   const historyVisible = () => (props.mode === "chat" && !props.home) || showRecent()
   const manageLabel = guiV2Locale === "zh" ? "管理伙伴" : "Manage companions"
