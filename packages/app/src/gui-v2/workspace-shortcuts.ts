@@ -28,6 +28,8 @@ export const previousMatchKey = { id: "v2.previousMatch", label: "settings.keys.
 export const previousTurnKey = { id: "v2.previousTurn", label: "settings.keys.previousTurn", defaultKey: "mod+alt+[" } as const
 export const nextTurnKey = { id: "v2.nextTurn", label: "settings.keys.nextTurn", defaultKey: "mod+alt+]" } as const
 export const focusDraftKey = { id: "v2.focusDraft", label: "settings.keys.focusDraft", defaultKey: "mod+alt+m" } as const
+export const chooseModelKey = { id: "v2.chooseModel", label: "settings.keys.chooseModel", defaultKey: "mod+'" } as const
+export const chooseModeKey = { id: "v2.chooseMode", label: "settings.keys.chooseMode", defaultKey: "mod+." } as const
 export const workspaceShortcuts = [
   searchShortcut, terminalShortcut, attachShortcut, computerShortcut,
   approveKey,
@@ -42,6 +44,8 @@ export const workspaceShortcuts = [
   previousTurnKey,
   nextTurnKey,
   focusDraftKey,
+  chooseModelKey,
+  chooseModeKey,
   voiceShortcut,
 ] as const
 

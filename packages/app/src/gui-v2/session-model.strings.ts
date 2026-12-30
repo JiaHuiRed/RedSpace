@@ -9,6 +9,10 @@ const en = {
   "action.manage": "Manage models",
   "action.connect": "Connect provider",
   "title.select": "Select model",
+  "find": "Find a provider or model",
+  "pin": "Pin current model and effort",
+  "unpin": "Unpin",
+  "swap": "Switch to {name}",
   "section.models": "Models",
   "section.empty": "No model results",
   "action.default": "Default model",
@@ -33,6 +37,10 @@ const en = {
 export type SessionModelKey = keyof typeof en
 
 const zh: Record<SessionModelKey, string> = {
+  "find": "搜索供应商或模型",
+  "pin": "固定当前模型和推理档位",
+  "unpin": "取消固定",
+  "swap": "切换到 {name}",
   "provider.recommended": "推荐",
   "provider.custom": "自定义",
   "section.recent": "最近使用",
