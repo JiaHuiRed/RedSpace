@@ -24,6 +24,22 @@ const askEffect = Effect.fn("QuestionTest.ask")(function* (input: {
   return yield* question.ask(input)
 })
 
+function askAction() {
+  return askEffect({
+    sessionID: SessionID.make("ses_test"),
+    questions: [
+      {
+        question: "What would you like to do?",
+        header: "Action",
+        options: [
+          { label: "Option 1", description: "First option" },
+          { label: "Option 2", description: "Second option" },
+        ],
+      },
+    ],
+  })
+}
+
 const listEffect = Question.Service.use((svc) => svc.list())
 
 const replyEffect = Effect.fn("QuestionTest.reply")(function* (input: {
@@ -68,19 +84,7 @@ const waitForPending = Effect.fn("QuestionTest.waitForPending")(function* (count
 })
 
 it.instance("ask - remains pending until answered", function* () {
-  const fiber = yield* askEffect({
-    sessionID: SessionID.make("ses_test"),
-    questions: [
-      {
-        question: "What would you like to do?",
-        header: "Action",
-        options: [
-          { label: "Option 1", description: "First option" },
-          { label: "Option 2", description: "Second option" },
-        ],
-      },
-    ],
-  }).pipe(Effect.forkScoped)
+  const fiber = yield* askAction().pipe(Effect.forkScoped)
 
   expect(yield* waitForPending(1)).toHaveLength(1)
   yield* rejectAll
@@ -173,19 +177,7 @@ it.instance("reply - resolves the pending ask with answers", function* () {
 }, { git: true })
 
 it.instance("reply - removes from pending list", function* () {
-  const fiber = yield* askEffect({
-    sessionID: SessionID.make("ses_test"),
-    questions: [
-      {
-        question: "What would you like to do?",
-        header: "Action",
-        options: [
-          { label: "Option 1", description: "First option" },
-          { label: "Option 2", description: "Second option" },
-        ],
-      },
-    ],
-  }).pipe(Effect.forkScoped)
+  const fiber = yield* askAction().pipe(Effect.forkScoped)
 
   const pending = yield* waitForPending(1)
   expect(pending.length).toBe(1)
@@ -214,19 +206,7 @@ it.instance("reply - fails for unknown requestID", function* () {
 // reject tests
 
 it.instance("reject - throws RejectedError", function* () {
-  const fiber = yield* askEffect({
-    sessionID: SessionID.make("ses_test"),
-    questions: [
-      {
-        question: "What would you like to do?",
-        header: "Action",
-        options: [
-          { label: "Option 1", description: "First option" },
-          { label: "Option 2", description: "Second option" },
-        ],
-      },
-    ],
-  }).pipe(Effect.forkScoped)
+  const fiber = yield* askAction().pipe(Effect.forkScoped)
 
   const pending = yield* waitForPending(1)
   yield* rejectEffect(pending[0].id)
@@ -237,19 +217,7 @@ it.instance("reject - throws RejectedError", function* () {
 }, { git: true })
 
 it.instance("reject - removes from pending list", function* () {
-  const fiber = yield* askEffect({
-    sessionID: SessionID.make("ses_test"),
-    questions: [
-      {
-        question: "What would you like to do?",
-        header: "Action",
-        options: [
-          { label: "Option 1", description: "First option" },
-          { label: "Option 2", description: "Second option" },
-        ],
-      },
-    ],
-  }).pipe(Effect.forkScoped)
+  const fiber = yield* askAction().pipe(Effect.forkScoped)
 
   const pending = yield* waitForPending(1)
   expect(pending.length).toBe(1)

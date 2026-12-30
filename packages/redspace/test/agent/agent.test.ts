@@ -249,33 +249,28 @@ scout.instance("scout is merged into explore and the repo cache tools are retire
   expect(evalPerm(scoutAgent, "edit")).toBe("deny")
 })
 
-scout.instance(
-  "reference config does not create subagents",
-  () =>
-    Effect.gen(function* () {
-      const agents = yield* load((svc) => svc.list())
-      const names = agents.map((agent) => agent.name)
-      expect(names).not.toContain("effect")
-      expect(names).not.toContain("effectFull")
-      expect(names).not.toContain("localdocs")
-      expect(names).not.toContain("localdocsFull")
-    }),
-  {
-    config: {
-      reference: {
-        effect: "github.com/effect/effect-smol",
-        effectFull: {
-          repository: "Effect-TS/effect",
-          branch: "main",
-        },
-        localdocs: "../docs",
-        localdocsFull: {
-          path: "../local-docs",
-        },
+scout.instance("reference config does not create subagents", function* () {
+  const agents = yield* load((svc) => svc.list())
+  const names = agents.map((agent) => agent.name)
+  expect(names).not.toContain("effect")
+  expect(names).not.toContain("effectFull")
+  expect(names).not.toContain("localdocs")
+  expect(names).not.toContain("localdocsFull")
+}, {
+  config: {
+    reference: {
+      effect: "github.com/effect/effect-smol",
+      effectFull: {
+        repository: "Effect-TS/effect",
+        branch: "main",
+      },
+      localdocs: "../docs",
+      localdocsFull: {
+        path: "../local-docs",
       },
     },
   },
-)
+})
 
 it.instance('legacy "general" resolves to execute, which still denies todo tools', function* () {
   const general = yield* load((svc) => svc.get("general"))
@@ -323,27 +318,22 @@ it.instance("the three role kinds keep their shapes separate", function* () {
 // 的 agent 播种解决。用户自己写的 md 属于「用户的 per-agent 配置」，它盖过用户全局是对的。
 //
 // 定死的顺序（后者盖前者）：defaults < 内建块 < 用户全局 permission < 用户的 per-agent 块
-it.instance(
-  "permission precedence: per-agent user config beats global, which beats the built-in block",
-  () =>
-    Effect.gen(function* () {
-      // 内建姿态：用户全局盖过我们写的内建块（redmind 的内建块给 question: allow）
-      const redmind = yield* load((svc) => svc.get("redmind"))
-      expect(evalPerm(redmind, "question")).toBe("deny")
+it.instance("permission precedence: per-agent user config beats global, which beats the built-in block", function* () {
+  // 内建姿态：用户全局盖过我们写的内建块（redmind 的内建块给 question: allow）
+  const redmind = yield* load((svc) => svc.get("redmind"))
+  expect(evalPerm(redmind, "question")).toBe("deny")
 
-      // 用户自建 md：per-agent 块盖过用户全局（全局 bash: deny，md 里 bash: allow）
-      const mine = yield* load((svc) => svc.get("mine"))
-      expect(evalPerm(mine, "bash")).toBe("allow")
-      // 阴性对照：md 没写的项仍然沿用用户全局
-      expect(evalPerm(mine, "websearch")).toBe("deny")
-    }),
-  {
-    config: { permission: { question: "deny", bash: "deny", websearch: "deny" } },
-    files: {
-      ".redcode/agent/mine.md": "---\ndescription: mine\nmode: subagent\npermission:\n  bash: allow\n---\n\nprompt\n",
-    },
+  // 用户自建 md：per-agent 块盖过用户全局（全局 bash: deny，md 里 bash: allow）
+  const mine = yield* load((svc) => svc.get("mine"))
+  expect(evalPerm(mine, "bash")).toBe("allow")
+  // 阴性对照：md 没写的项仍然沿用用户全局
+  expect(evalPerm(mine, "websearch")).toBe("deny")
+}, {
+  config: { permission: { question: "deny", bash: "deny", websearch: "deny" } },
+  files: {
+    ".redcode/agent/mine.md": "---\ndescription: mine\nmode: subagent\npermission:\n  bash: allow\n---\n\nprompt\n",
   },
-)
+})
 
 it.instance("compaction agent denies all permissions", function* () {
   const compaction = yield* load((svc) => svc.get("compaction"))
@@ -353,292 +343,222 @@ it.instance("compaction agent denies all permissions", function* () {
   expect(evalPerm(compaction, "read")).toBe("deny")
 })
 
-it.instance(
-  "custom agent from an agent md file creates a new agent",
-  () =>
-    Effect.gen(function* () {
-      const custom = yield* load((svc) => svc.get("my_custom_agent"))
-      expect(String(custom?.model?.providerID)).toBe("openai")
-      expect(String(custom?.model?.modelID)).toBe("gpt-4")
-      expect(custom?.description).toBe("My custom agent")
-      expect(custom?.temperature).toBe(0.5)
-      expect(custom?.topP).toBe(0.9)
-      expect(custom?.native).toBe(false)
-      expect(custom?.mode).toBe("all")
-    }),
-  {
-    files: {
-      ".redcode/agent/my_custom_agent.md": agentMd(
-        ["model: openai/gpt-4", "description: My custom agent", "temperature: 0.5", "top_p: 0.9"].join("\n"),
-      ),
-    },
+it.instance("custom agent from an agent md file creates a new agent", function* () {
+  const custom = yield* load((svc) => svc.get("my_custom_agent"))
+  expect(String(custom?.model?.providerID)).toBe("openai")
+  expect(String(custom?.model?.modelID)).toBe("gpt-4")
+  expect(custom?.description).toBe("My custom agent")
+  expect(custom?.temperature).toBe(0.5)
+  expect(custom?.topP).toBe(0.9)
+  expect(custom?.native).toBe(false)
+  expect(custom?.mode).toBe("all")
+}, {
+  files: {
+    ".redcode/agent/my_custom_agent.md": agentMd(
+      ["model: openai/gpt-4", "description: My custom agent", "temperature: 0.5", "top_p: 0.9"].join("\n"),
+    ),
   },
-)
+})
 
-it.instance(
-  "custom agent config overrides native agent properties",
-  () =>
-    Effect.gen(function* () {
-      const build = yield* load((svc) => svc.get("build"))
-      expect(String(build?.model?.providerID)).toBe("anthropic")
-      expect(String(build?.model?.modelID)).toBe("claude-3")
-      expect(build?.description).toBe("Custom build agent")
-      expect(build?.temperature).toBe(0.7)
-      expect(build?.color).toBe("#FF0000")
-      expect(build?.native).toBe(true)
-    }),
-  {
-    config: {
-      agent: {
-        build: {
-          model: "anthropic/claude-3",
-          description: "Custom build agent",
-          temperature: 0.7,
-          color: "#FF0000",
-        },
+it.instance("custom agent config overrides native agent properties", function* () {
+  const build = yield* load((svc) => svc.get("build"))
+  expect(String(build?.model?.providerID)).toBe("anthropic")
+  expect(String(build?.model?.modelID)).toBe("claude-3")
+  expect(build?.description).toBe("Custom build agent")
+  expect(build?.temperature).toBe(0.7)
+  expect(build?.color).toBe("#FF0000")
+  expect(build?.native).toBe(true)
+}, {
+  config: {
+    agent: {
+      build: {
+        model: "anthropic/claude-3",
+        description: "Custom build agent",
+        temperature: 0.7,
+        color: "#FF0000",
       },
     },
   },
-)
+})
 
-it.instance(
-  "agent disable removes agent from list",
-  () =>
-    Effect.gen(function* () {
-      const explore = yield* load((svc) => svc.get("explore"))
-      expect(explore).toBeUndefined()
-      const agents = yield* load((svc) => svc.list())
-      const names = agents.map((a) => a.name)
-      expect(names).not.toContain("explore")
-    }),
-  {
-    config: {
-      agent: {
-        explore: { disable: true },
-      },
+it.instance("agent disable removes agent from list", function* () {
+  const explore = yield* load((svc) => svc.get("explore"))
+  expect(explore).toBeUndefined()
+  const agents = yield* load((svc) => svc.list())
+  const names = agents.map((a) => a.name)
+  expect(names).not.toContain("explore")
+}, {
+  config: {
+    agent: {
+      explore: { disable: true },
     },
   },
-)
+})
 
-it.instance(
-  "agent permission config merges with defaults",
-  () =>
-    Effect.gen(function* () {
-      const build = yield* load((svc) => svc.get("build"))
-      expect(build).toBeDefined()
-      // Specific pattern is denied
-      expect(Permission.evaluate("bash", "rm -rf *", build!.permission).action).toBe("deny")
-      // Edit still allowed
-      expect(evalPerm(build, "edit")).toBe("allow")
-    }),
-  {
-    config: {
-      agent: {
-        build: {
-          permission: {
-            bash: {
-              "rm -rf *": "deny",
-            },
+it.instance("agent permission config merges with defaults", function* () {
+  const build = yield* load((svc) => svc.get("build"))
+  expect(build).toBeDefined()
+  // Specific pattern is denied
+  expect(Permission.evaluate("bash", "rm -rf *", build!.permission).action).toBe("deny")
+  // Edit still allowed
+  expect(evalPerm(build, "edit")).toBe("allow")
+}, {
+  config: {
+    agent: {
+      build: {
+        permission: {
+          bash: {
+            "rm -rf *": "deny",
           },
         },
       },
     },
   },
-)
+})
 
-it.instance(
-  "global permission config applies to all agents",
-  () =>
-    Effect.gen(function* () {
-      const build = yield* load((svc) => svc.get("build"))
-      expect(build).toBeDefined()
-      expect(evalPerm(build, "bash")).toBe("deny")
-    }),
-  {
-    config: {
-      permission: {
-        bash: "deny",
+it.instance("global permission config applies to all agents", function* () {
+  const build = yield* load((svc) => svc.get("build"))
+  expect(build).toBeDefined()
+  expect(evalPerm(build, "bash")).toBe("deny")
+}, {
+  config: {
+    permission: {
+      bash: "deny",
+    },
+  },
+})
+
+it.instance("agent steps/maxSteps config sets steps property", function* () {
+  const build = yield* load((svc) => svc.get("build"))
+  const plan = yield* load((svc) => svc.get("plan"))
+  expect(build?.steps).toBe(50)
+  expect(plan?.steps).toBe(100)
+}, {
+  config: {
+    agent: {
+      build: { steps: 50 },
+      plan: { maxSteps: 100 },
+    },
+  },
+})
+
+it.instance("agent mode can be overridden", function* () {
+  const explore = yield* load((svc) => svc.get("explore"))
+  expect(explore?.mode).toBe("primary")
+}, {
+  config: {
+    agent: {
+      explore: { mode: "primary" },
+    },
+  },
+})
+
+it.instance("agent name can be overridden", function* () {
+  const build = yield* load((svc) => svc.get("build"))
+  expect(build?.name).toBe("Builder")
+}, {
+  config: {
+    agent: {
+      build: { name: "Builder" },
+    },
+  },
+})
+
+it.instance("agent prompt can be set from config", function* () {
+  const build = yield* load((svc) => svc.get("build"))
+  expect(build?.prompt).toBe("Custom system prompt")
+}, {
+  config: {
+    agent: {
+      build: { prompt: "Custom system prompt" },
+    },
+  },
+})
+
+it.instance("unknown agent properties are placed into options", function* () {
+  const build = yield* load((svc) => svc.get("build"))
+  expect(build?.options.random_property).toBe("hello")
+  expect(build?.options.another_random).toBe(123)
+}, {
+  config: {
+    agent: {
+      build: {
+        random_property: "hello",
+        another_random: 123,
       },
     },
   },
-)
+})
 
-it.instance(
-  "agent steps/maxSteps config sets steps property",
-  () =>
-    Effect.gen(function* () {
-      const build = yield* load((svc) => svc.get("build"))
-      const plan = yield* load((svc) => svc.get("plan"))
-      expect(build?.steps).toBe(50)
-      expect(plan?.steps).toBe(100)
-    }),
-  {
-    config: {
-      agent: {
-        build: { steps: 50 },
-        plan: { maxSteps: 100 },
-      },
-    },
-  },
-)
-
-it.instance(
-  "agent mode can be overridden",
-  () =>
-    Effect.gen(function* () {
-      const explore = yield* load((svc) => svc.get("explore"))
-      expect(explore?.mode).toBe("primary")
-    }),
-  {
-    config: {
-      agent: {
-        explore: { mode: "primary" },
-      },
-    },
-  },
-)
-
-it.instance(
-  "agent name can be overridden",
-  () =>
-    Effect.gen(function* () {
-      const build = yield* load((svc) => svc.get("build"))
-      expect(build?.name).toBe("Builder")
-    }),
-  {
-    config: {
-      agent: {
-        build: { name: "Builder" },
-      },
-    },
-  },
-)
-
-it.instance(
-  "agent prompt can be set from config",
-  () =>
-    Effect.gen(function* () {
-      const build = yield* load((svc) => svc.get("build"))
-      expect(build?.prompt).toBe("Custom system prompt")
-    }),
-  {
-    config: {
-      agent: {
-        build: { prompt: "Custom system prompt" },
-      },
-    },
-  },
-)
-
-it.instance(
-  "unknown agent properties are placed into options",
-  () =>
-    Effect.gen(function* () {
-      const build = yield* load((svc) => svc.get("build"))
-      expect(build?.options.random_property).toBe("hello")
-      expect(build?.options.another_random).toBe(123)
-    }),
-  {
-    config: {
-      agent: {
-        build: {
-          random_property: "hello",
-          another_random: 123,
+it.instance("agent options merge correctly", function* () {
+  const build = yield* load((svc) => svc.get("build"))
+  expect(build?.options.custom_option).toBe(true)
+  expect(build?.options.another_option).toBe("value")
+}, {
+  config: {
+    agent: {
+      build: {
+        options: {
+          custom_option: true,
+          another_option: "value",
         },
       },
     },
   },
-)
+})
 
-it.instance(
-  "agent options merge correctly",
-  () =>
-    Effect.gen(function* () {
-      const build = yield* load((svc) => svc.get("build"))
-      expect(build?.options.custom_option).toBe(true)
-      expect(build?.options.another_option).toBe("value")
-    }),
-  {
-    config: {
-      agent: {
-        build: {
-          options: {
-            custom_option: true,
-            another_option: "value",
-          },
-        },
-      },
-    },
+it.instance("multiple custom agents can be defined", function* () {
+  const agentA = yield* load((svc) => svc.get("agent_a"))
+  const agentB = yield* load((svc) => svc.get("agent_b"))
+  expect(agentA?.description).toBe("Agent A")
+  expect(agentA?.mode).toBe("subagent")
+  expect(agentB?.description).toBe("Agent B")
+  expect(agentB?.mode).toBe("primary")
+}, {
+  files: {
+    ".redcode/agent/agent_a.md": agentMd("description: Agent A\nmode: subagent"),
+    ".redcode/agent/agent_b.md": agentMd("description: Agent B\nmode: primary"),
   },
-)
-
-it.instance(
-  "multiple custom agents can be defined",
-  () =>
-    Effect.gen(function* () {
-      const agentA = yield* load((svc) => svc.get("agent_a"))
-      const agentB = yield* load((svc) => svc.get("agent_b"))
-      expect(agentA?.description).toBe("Agent A")
-      expect(agentA?.mode).toBe("subagent")
-      expect(agentB?.description).toBe("Agent B")
-      expect(agentB?.mode).toBe("primary")
-    }),
-  {
-    files: {
-      ".redcode/agent/agent_a.md": agentMd("description: Agent A\nmode: subagent"),
-      ".redcode/agent/agent_b.md": agentMd("description: Agent B\nmode: primary"),
-    },
-  },
-)
+})
 
 // 260828 cc 第 6 步的守卫：jsonc 里一个没对应角色的 key 不再凭空造出 agent，只打一条 warning。
 // 不这么拦的话，一个手滑的 key 会变成 mode:"all"、权限 "*": allow、description 为 undefined 的
 // 可派发子代理，同时进 @ 补全与 describeTask。
-it.instance(
-  "an unknown agent key in config does not create an agent",
-  () =>
-    Effect.gen(function* () {
-      expect(yield* load((svc) => svc.get("typo_agent"))).toBeUndefined()
-      const names = (yield* load((svc) => svc.list())).map((a) => a.name)
-      expect(names).not.toContain("typo_agent")
-      // 阴性对照：同一批配置里对**已存在**角色的覆写照常生效
-      const explore = yield* load((svc) => svc.get("explore"))
-      expect(explore?.description).toBe("overridden")
-    }),
-  {
-    config: {
-      agent: {
-        typo_agent: { description: "should be ignored", mode: "subagent" },
-        explore: { description: "overridden" },
-      },
+it.instance("an unknown agent key in config does not create an agent", function* () {
+  expect(yield* load((svc) => svc.get("typo_agent"))).toBeUndefined()
+  const names = (yield* load((svc) => svc.list())).map((a) => a.name)
+  expect(names).not.toContain("typo_agent")
+  // 阴性对照：同一批配置里对**已存在**角色的覆写照常生效
+  const explore = yield* load((svc) => svc.get("explore"))
+  expect(explore?.description).toBe("overridden")
+}, {
+  config: {
+    agent: {
+      typo_agent: { description: "should be ignored", mode: "subagent" },
+      explore: { description: "overridden" },
     },
   },
-)
+})
 
-it.instance(
-  "Agent.list keeps the default agent first and sorts the rest by name",
-  () =>
-    Effect.gen(function* () {
-      const names = (yield* load((svc) => svc.list())).map((a) => a.name)
-      expect(names[0]).toBe("plan")
-      expect(names.slice(1)).toEqual(names.slice(1).toSorted((a, b) => a.localeCompare(b)))
-    }),
-  {
-    config: {
-      default_agent: "plan",
-      agent: {
-        zebra: {
-          description: "Zebra",
-          mode: "subagent",
-        },
-        alpha: {
-          description: "Alpha",
-          mode: "subagent",
-        },
+it.instance("Agent.list keeps the default agent first and sorts the rest by name", function* () {
+  const names = (yield* load((svc) => svc.list())).map((a) => a.name)
+  expect(names[0]).toBe("plan")
+  expect(names.slice(1)).toEqual(names.slice(1).toSorted((a, b) => a.localeCompare(b)))
+}, {
+  config: {
+    default_agent: "plan",
+    agent: {
+      zebra: {
+        description: "Zebra",
+        mode: "subagent",
+      },
+      alpha: {
+        description: "Alpha",
+        mode: "subagent",
       },
     },
   },
-)
+})
 
 it.instance("Agent.get returns undefined for non-existent agent", function* () {
   const nonExistent = yield* load((svc) => svc.get("does_not_exist"))
@@ -656,65 +576,50 @@ it.instance("webfetch is allowed by default", function* () {
   expect(evalPerm(build, "webfetch")).toBe("allow")
 })
 
-it.instance(
-  "legacy tools config converts to permissions",
-  () =>
-    Effect.gen(function* () {
-      const build = yield* load((svc) => svc.get("build"))
-      expect(evalPerm(build, "bash")).toBe("deny")
-      expect(evalPerm(build, "read")).toBe("deny")
-    }),
-  {
-    config: {
-      agent: {
-        build: {
-          tools: {
-            bash: false,
-            read: false,
-          },
+it.instance("legacy tools config converts to permissions", function* () {
+  const build = yield* load((svc) => svc.get("build"))
+  expect(evalPerm(build, "bash")).toBe("deny")
+  expect(evalPerm(build, "read")).toBe("deny")
+}, {
+  config: {
+    agent: {
+      build: {
+        tools: {
+          bash: false,
+          read: false,
         },
       },
     },
   },
-)
+})
 
-it.instance(
-  "legacy tools config maps write/edit/patch to edit permission",
-  () =>
-    Effect.gen(function* () {
-      const build = yield* load((svc) => svc.get("build"))
-      expect(evalPerm(build, "edit")).toBe("deny")
-    }),
-  {
-    config: {
-      agent: {
-        build: {
-          tools: {
-            write: false,
-          },
+it.instance("legacy tools config maps write/edit/patch to edit permission", function* () {
+  const build = yield* load((svc) => svc.get("build"))
+  expect(evalPerm(build, "edit")).toBe("deny")
+}, {
+  config: {
+    agent: {
+      build: {
+        tools: {
+          write: false,
         },
       },
     },
   },
-)
+})
 
-it.instance(
-  "Truncate.GLOB is allowed even when user denies external_directory globally",
-  () =>
-    Effect.gen(function* () {
-      const build = yield* load((svc) => svc.get("build"))
-      expect(Permission.evaluate("external_directory", Truncate.GLOB, build!.permission).action).toBe("allow")
-      expect(Permission.evaluate("external_directory", Truncate.DIR, build!.permission).action).toBe("deny")
-      expect(Permission.evaluate("external_directory", "/some/other/path", build!.permission).action).toBe("deny")
-    }),
-  {
-    config: {
-      permission: {
-        external_directory: "deny",
-      },
+it.instance("Truncate.GLOB is allowed even when user denies external_directory globally", function* () {
+  const build = yield* load((svc) => svc.get("build"))
+  expect(Permission.evaluate("external_directory", Truncate.GLOB, build!.permission).action).toBe("allow")
+  expect(Permission.evaluate("external_directory", Truncate.DIR, build!.permission).action).toBe("deny")
+  expect(Permission.evaluate("external_directory", "/some/other/path", build!.permission).action).toBe("deny")
+}, {
+  config: {
+    permission: {
+      external_directory: "deny",
     },
   },
-)
+})
 
 it.instance("global tmp directory children are allowed for external_directory", function* () {
   const test = yield* TestInstance
@@ -733,47 +638,37 @@ it.instance("global tmp directory children are allowed for external_directory", 
   expect(Permission.evaluate("external_directory", "/some/other/path", build!.permission).action).toBe("ask")
 })
 
-it.instance(
-  "Truncate.GLOB is allowed even when user denies external_directory per-agent",
-  () =>
-    Effect.gen(function* () {
-      const build = yield* load((svc) => svc.get("build"))
-      expect(Permission.evaluate("external_directory", Truncate.GLOB, build!.permission).action).toBe("allow")
-      expect(Permission.evaluate("external_directory", Truncate.DIR, build!.permission).action).toBe("deny")
-      expect(Permission.evaluate("external_directory", "/some/other/path", build!.permission).action).toBe("deny")
-    }),
-  {
-    config: {
-      agent: {
-        build: {
-          permission: {
-            external_directory: "deny",
-          },
+it.instance("Truncate.GLOB is allowed even when user denies external_directory per-agent", function* () {
+  const build = yield* load((svc) => svc.get("build"))
+  expect(Permission.evaluate("external_directory", Truncate.GLOB, build!.permission).action).toBe("allow")
+  expect(Permission.evaluate("external_directory", Truncate.DIR, build!.permission).action).toBe("deny")
+  expect(Permission.evaluate("external_directory", "/some/other/path", build!.permission).action).toBe("deny")
+}, {
+  config: {
+    agent: {
+      build: {
+        permission: {
+          external_directory: "deny",
         },
       },
     },
   },
-)
+})
 
-it.instance(
-  "explicit Truncate.GLOB deny is respected",
-  () =>
-    Effect.gen(function* () {
-      const build = yield* load((svc) => svc.get("build"))
-      expect(Permission.evaluate("external_directory", Truncate.GLOB, build!.permission).action).toBe("deny")
-      expect(Permission.evaluate("external_directory", Truncate.DIR, build!.permission).action).toBe("deny")
-    }),
-  {
-    config: {
-      permission: {
-        external_directory: {
-          "*": "deny",
-          [Truncate.GLOB]: "deny",
-        },
+it.instance("explicit Truncate.GLOB deny is respected", function* () {
+  const build = yield* load((svc) => svc.get("build"))
+  expect(Permission.evaluate("external_directory", Truncate.GLOB, build!.permission).action).toBe("deny")
+  expect(Permission.evaluate("external_directory", Truncate.DIR, build!.permission).action).toBe("deny")
+}, {
+  config: {
+    permission: {
+      external_directory: {
+        "*": "deny",
+        [Truncate.GLOB]: "deny",
       },
     },
   },
-)
+})
 
 it.instance("skill directories are allowed for external_directory", function* () {
   const test = yield* TestInstance
@@ -815,32 +710,22 @@ it.instance("defaultInfo returns resolved redmind agent when no default_agent co
   expect(agent.mode).toBe("primary")
 })
 
-it.instance(
-  "defaultAgent respects default_agent config set to plan",
-  () =>
-    Effect.gen(function* () {
-      const agent = yield* load((svc) => svc.defaultAgent())
-      expect(agent).toBe("plan")
-    }),
-  {
-    config: {
-      default_agent: "plan",
-    },
+it.instance("defaultAgent respects default_agent config set to plan", function* () {
+  const agent = yield* load((svc) => svc.defaultAgent())
+  expect(agent).toBe("plan")
+}, {
+  config: {
+    default_agent: "plan",
   },
-)
+})
 
-it.instance(
-  "defaultAgent respects default_agent config set to custom agent with mode all",
-  () =>
-    Effect.gen(function* () {
-      const agent = yield* load((svc) => svc.defaultAgent())
-      expect(agent).toBe("my_custom")
-    }),
-  {
-    config: { default_agent: "my_custom" },
-    files: { ".redcode/agent/my_custom.md": agentMd("description: My custom agent") },
-  },
-)
+it.instance("defaultAgent respects default_agent config set to custom agent with mode all", function* () {
+  const agent = yield* load((svc) => svc.defaultAgent())
+  expect(agent).toBe("my_custom")
+}, {
+  config: { default_agent: "my_custom" },
+  files: { ".redcode/agent/my_custom.md": agentMd("description: My custom agent") },
+})
 
 it.instance(
   "defaultAgent throws when default_agent points to subagent",
@@ -872,23 +757,18 @@ it.instance(
   },
 )
 
-it.instance(
-  "defaultAgent returns plan when build and redmind are disabled and default_agent not set",
-  () =>
-    Effect.gen(function* () {
-      const agent = yield* load((svc) => svc.defaultAgent())
-      // build 与 redmind 都被禁用，于是回落到下一个 primary agent
-      expect(agent).toBe("plan")
-    }),
-  {
-    config: {
-      agent: {
-        build: { disable: true },
-        redmind: { disable: true },
-      },
+it.instance("defaultAgent returns plan when build and redmind are disabled and default_agent not set", function* () {
+  const agent = yield* load((svc) => svc.defaultAgent())
+  // build 与 redmind 都被禁用，于是回落到下一个 primary agent
+  expect(agent).toBe("plan")
+}, {
+  config: {
+    agent: {
+      build: { disable: true },
+      redmind: { disable: true },
     },
   },
-)
+})
 
 it.instance(
   "defaultAgent throws when all primary agents are disabled",

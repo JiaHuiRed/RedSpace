@@ -267,6 +267,20 @@ export const reloadInstance = (input: InstanceStore.LoadInput) =>
 
 export const disposeAllInstancesEffect = InstanceStore.Service.use((store) => store.disposeAll())
 
+type Step = Effect.Effect<unknown, unknown, unknown>
+type Scenario<Input, A, Y extends Step> = (input: Input) => Generator<Y, A, never>
+
+export function inDirectory<A, Y extends Step>(run: Scenario<string, A, Y>, options?: Parameters<typeof provideTmpdirInstance>[1]) {
+  return () => provideTmpdirInstance((dir) => Effect.gen(() => run(dir)), options)
+}
+
+export function withServer<A, Y extends Step>(
+  run: Scenario<{ dir: string; llm: TestLLMServer["Service"] }, A, Y>,
+  options?: Parameters<typeof provideTmpdirServer>[1],
+) {
+  return () => provideTmpdirServer((input) => Effect.gen(() => run(input)), options)
+}
+
 export function provideTmpdirInstance<A, E, R>(
   self: (path: string) => Effect.Effect<A, E, R>,
   options?: { git?: boolean; config?: Partial<Config.Info> | (() => Partial<Config.Info>) },

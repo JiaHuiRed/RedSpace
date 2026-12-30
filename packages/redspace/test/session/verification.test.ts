@@ -34,6 +34,15 @@ const packageJson = (script: string) =>
 
 // 261109 Karina 权限默认放行：验证服务的断言点是检查结果，不是弹窗流程；
 // 拒绝路径单独用 failingPermission 覆盖。
+function writePassingProject(dir: string) {
+  return writeFiles(dir, {
+    "package.json": packageJson("bun pass.js"),
+    "bun.lock": "",
+    "pass.js": "process.exit(0)\n",
+    "src/a.ts": "export const a = 1\n",
+  })
+}
+
 const allowAll = Layer.mock(Permission.Service, { ask: () => Effect.void })
 
 const provideVerification = (config: Config.Info, permission: Layer.Layer<Permission.Service> = allowAll) =>
@@ -119,12 +128,7 @@ describe("verification repair boundaries", () => {
 describe("SessionVerification", () => {
   it.live("runs the affected package typecheck and reports passed", function* () {
     const dir = yield* tmpdirScoped()
-    yield* writeFiles(dir, {
-      "package.json": packageJson("bun pass.js"),
-      "bun.lock": "",
-      "pass.js": "process.exit(0)\n",
-      "src/a.ts": "export const a = 1\n",
-    })
+    yield* writePassingProject(dir)
 
     const result = yield* report({ worktree: dir, changed: ["src/a.ts"], hash: "abc123" })
 
@@ -168,12 +172,7 @@ describe("SessionVerification", () => {
 
   it.live("skips auto-selected scripts listed in disabled_scripts", function* () {
     const dir = yield* tmpdirScoped()
-    yield* writeFiles(dir, {
-      "package.json": packageJson("bun pass.js"),
-      "bun.lock": "",
-      "pass.js": "process.exit(0)\n",
-      "src/a.ts": "export const a = 1\n",
-    })
+    yield* writePassingProject(dir)
 
     const result = yield* report({ worktree: dir, changed: ["src/a.ts"] }, { verification: { disabled_scripts: ["typecheck"] } })
 
@@ -199,12 +198,7 @@ describe("SessionVerification", () => {
 
   it.live("marks a check skipped when permission is denied", function* () {
     const dir = yield* tmpdirScoped()
-    yield* writeFiles(dir, {
-      "package.json": packageJson("bun pass.js"),
-      "bun.lock": "",
-      "pass.js": "process.exit(0)\n",
-      "src/a.ts": "export const a = 1\n",
-    })
+    yield* writePassingProject(dir)
 
     const denied = Layer.mock(Permission.Service, {
       ask: () => Effect.fail(new Permission.DeniedError({ ruleset: [] })),
@@ -219,12 +213,7 @@ describe("SessionVerification", () => {
   // 全部执行项通过时整体只能算 partial，不能静默标成 passed。
   it.live("records checks beyond max_checks as skipped and downgrades passed to partial", function* () {
     const dir = yield* tmpdirScoped()
-    yield* writeFiles(dir, {
-      "package.json": packageJson("bun pass.js"),
-      "bun.lock": "",
-      "pass.js": "process.exit(0)\n",
-      "src/a.ts": "export const a = 1\n",
-    })
+    yield* writePassingProject(dir)
 
     const result = yield* report(
       { worktree: dir, changed: ["src/a.ts"] },
@@ -288,12 +277,7 @@ describe("SessionVerification", () => {
   it.live("works when the project path contains spaces", function* () {
     const parent = yield* tmpdirScoped()
     const dir = path.join(parent, "my project")
-    yield* writeFiles(dir, {
-      "package.json": packageJson("bun pass.js"),
-      "bun.lock": "",
-      "pass.js": "process.exit(0)\n",
-      "src/a.ts": "export const a = 1\n",
-    })
+    yield* writePassingProject(dir)
 
     const result = yield* report({ worktree: dir, changed: ["src/a.ts"] })
 
@@ -352,12 +336,7 @@ describe("SessionVerification", () => {
   // 261109 Wonyoung 默认只在真出问题时显示报告：passing 回合不挂会话正文。
   it.live("hides a passing report unless notice is always", function* () {
     const dir = yield* tmpdirScoped()
-    yield* writeFiles(dir, {
-      "package.json": packageJson("bun pass.js"),
-      "bun.lock": "",
-      "pass.js": "process.exit(0)\n",
-      "src/a.ts": "export const a = 1\n",
-    })
+    yield* writePassingProject(dir)
     const run = (config: Config.Info) =>
       Effect.gen(function* () {
         const svc = yield* SessionVerification.Service

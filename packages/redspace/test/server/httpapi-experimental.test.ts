@@ -132,65 +132,60 @@ afterEach(async () => {
 })
 
 describe("experimental HttpApi", () => {
-  it.instance(
-    "serves read-only experimental endpoints through the default server app",
-    () =>
-      Effect.gen(function* () {
-        const tmp = yield* TestInstance
-        const directory = tmp.directory
-        const [consoleState, consoleOrgs, toolList, toolIDs, worktrees, resources] = yield* Effect.all(
-          [
-            request(ExperimentalPaths.console, directory),
-            request(ExperimentalPaths.consoleOrgs, directory),
-            request(`${ExperimentalPaths.tool}?provider=redcode&model=gpt-5`, directory),
-            request(ExperimentalPaths.toolIDs, directory),
-            request(ExperimentalPaths.worktree, directory),
-            request(ExperimentalPaths.resource, directory),
-          ],
-          { concurrency: "unbounded" },
-        )
+  it.instance("serves read-only experimental endpoints through the default server app", function* () {
+    const tmp = yield* TestInstance
+    const directory = tmp.directory
+    const [consoleState, consoleOrgs, toolList, toolIDs, worktrees, resources] = yield* Effect.all(
+      [
+        request(ExperimentalPaths.console, directory),
+        request(ExperimentalPaths.consoleOrgs, directory),
+        request(`${ExperimentalPaths.tool}?provider=redcode&model=gpt-5`, directory),
+        request(ExperimentalPaths.toolIDs, directory),
+        request(ExperimentalPaths.worktree, directory),
+        request(ExperimentalPaths.resource, directory),
+      ],
+      { concurrency: "unbounded" },
+    )
 
-        expect(consoleState.status).toBe(200)
-        expect(yield* json(consoleState)).toEqual({
-          consoleManagedProviders: [],
-          switchableOrgCount: 0,
-        })
+    expect(consoleState.status).toBe(200)
+    expect(yield* json(consoleState)).toEqual({
+      consoleManagedProviders: [],
+      switchableOrgCount: 0,
+    })
 
-        expect(consoleOrgs.status).toBe(200)
-        expect(yield* json(consoleOrgs)).toEqual({ orgs: [] })
+    expect(consoleOrgs.status).toBe(200)
+    expect(yield* json(consoleOrgs)).toEqual({ orgs: [] })
 
-        expect(toolList.status).toBe(200)
-        expect(yield* json<unknown[]>(toolList)).toContainEqual(
-          expect.objectContaining({
-            id: "bash",
-            description: expect.any(String),
-            parameters: expect.any(Object),
-          }),
-        )
-
-        expect(toolIDs.status).toBe(200)
-        expect(yield* json(toolIDs)).toContain("bash")
-
-        expect(worktrees.status).toBe(200)
-        expect(yield* json(worktrees)).toEqual([])
-
-        expect(resources.status).toBe(200)
-        expect(yield* json(resources)).toEqual({})
+    expect(toolList.status).toBe(200)
+    expect(yield* json<unknown[]>(toolList)).toContainEqual(
+      expect.objectContaining({
+        id: "bash",
+        description: expect.any(String),
+        parameters: expect.any(Object),
       }),
-    {
-      config: {
-        formatter: false,
-        lsp: false,
-        mcp: {
-          demo: {
-            type: "local",
-            command: ["echo", "demo"],
-            enabled: false,
-          },
+    )
+
+    expect(toolIDs.status).toBe(200)
+    expect(yield* json(toolIDs)).toContain("bash")
+
+    expect(worktrees.status).toBe(200)
+    expect(yield* json(worktrees)).toEqual([])
+
+    expect(resources.status).toBe(200)
+    expect(yield* json(resources)).toEqual({})
+  }, {
+    config: {
+      formatter: false,
+      lsp: false,
+      mcp: {
+        demo: {
+          type: "local",
+          command: ["echo", "demo"],
+          enabled: false,
         },
       },
     },
-  )
+  })
 
   it.instance("returns declared worktree errors", function* () {
     const tmp = yield* TestInstance

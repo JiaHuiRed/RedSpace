@@ -3,7 +3,7 @@ import { Effect, Layer } from "effect"
 import { authRevision } from "../../src/auth/revision"
 import { Auth } from "../../src/auth"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
-import { provideTmpdirInstance } from "../fixture/fixture"
+import { inDirectory } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
 const node = CrossSpawnSpawner.defaultLayer
@@ -50,146 +50,122 @@ describe("parseEnvAuthContent", () => {
 })
 
 describe("Auth", () => {
-  it.live("rotates injected workspace credentials in memory without copying them to disk", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const auth = yield* Auth.Service
-        const source = { type: "oauth" as const, access: "injected", refresh: "old", expires: 0, accountId: "original" }
-        const content = JSON.stringify({ injected: source })
-        const prior = process.env.REDCODE_AUTH_CONTENT
-        yield* Effect.addFinalizer(() => Effect.sync(() => {
-          if (prior === undefined) delete process.env.REDCODE_AUTH_CONTENT
-          else process.env.REDCODE_AUTH_CONTENT = prior
-        }))
-        process.env.REDCODE_AUTH_CONTENT = content
-        const condition = {
-          current: (item: Auth.Info | undefined) => item?.type === "oauth" && item.refresh === "old",
-          rotation: true,
-        }
-        const next = { ...source, access: "rotated", refresh: "new" }
-        const revision = authRevision("injected")
-        yield* auth.set("injected", next, condition)
-        expect(authRevision("injected")).toBe(revision)
-        expect(yield* auth.get("injected")).toMatchObject(next)
-        expect(process.env.REDCODE_AUTH_CONTENT).toBe(content)
-        expect((yield* Effect.exit(auth.set("injected", source, condition)))._tag).toBe("Failure")
-        yield* auth.set("injected", { ...next, accountId: "other" }, {
-          current: (item) => item?.type === "oauth" && item.refresh === "new", rotation: true,
-        })
-        expect(authRevision("injected")).toBe(revision + 1)
-        yield* auth.set("separate", { type: "api", key: "stored" })
-        process.env.REDCODE_AUTH_CONTENT = JSON.stringify({ injected: { ...source, access: "different" } })
-        expect(yield* auth.get("injected")).toMatchObject({ access: "different" })
-        delete process.env.REDCODE_AUTH_CONTENT
-        expect(yield* auth.get("injected")).toBeUndefined()
-        expect(yield* auth.get("separate")).toMatchObject({ key: "stored" })
-        yield* auth.remove("separate")
-      }),
-    ),
-  )
+  it.live("rotates injected workspace credentials in memory without copying them to disk", inDirectory(function* () {
+    const auth = yield* Auth.Service
+    const source = { type: "oauth" as const, access: "injected", refresh: "old", expires: 0, accountId: "original" }
+    const content = JSON.stringify({ injected: source })
+    const prior = process.env.REDCODE_AUTH_CONTENT
+    yield* Effect.addFinalizer(() => Effect.sync(() => {
+      if (prior === undefined) delete process.env.REDCODE_AUTH_CONTENT
+      else process.env.REDCODE_AUTH_CONTENT = prior
+    }))
+    process.env.REDCODE_AUTH_CONTENT = content
+    const condition = {
+      current: (item: Auth.Info | undefined) => item?.type === "oauth" && item.refresh === "old",
+      rotation: true,
+    }
+    const next = { ...source, access: "rotated", refresh: "new" }
+    const revision = authRevision("injected")
+    yield* auth.set("injected", next, condition)
+    expect(authRevision("injected")).toBe(revision)
+    expect(yield* auth.get("injected")).toMatchObject(next)
+    expect(process.env.REDCODE_AUTH_CONTENT).toBe(content)
+    expect((yield* Effect.exit(auth.set("injected", source, condition)))._tag).toBe("Failure")
+    yield* auth.set("injected", { ...next, accountId: "other" }, {
+      current: (item) => item?.type === "oauth" && item.refresh === "new", rotation: true,
+    })
+    expect(authRevision("injected")).toBe(revision + 1)
+    yield* auth.set("separate", { type: "api", key: "stored" })
+    process.env.REDCODE_AUTH_CONTENT = JSON.stringify({ injected: { ...source, access: "different" } })
+    expect(yield* auth.get("injected")).toMatchObject({ access: "different" })
+    delete process.env.REDCODE_AUTH_CONTENT
+    expect(yield* auth.get("injected")).toBeUndefined()
+    expect(yield* auth.get("separate")).toMatchObject({ key: "stored" })
+    yield* auth.remove("separate")
+  }))
 
-  it.live("writes from two providers preserve both entries and stale rotation cannot revive a login", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const auth = yield* Auth.Service
-        const first = { type: "oauth" as const, access: "access-a", refresh: "r-a", expires: 0, accountId: "original" }
-        const other = { type: "api" as const, key: "other" }
-        yield* Effect.all([auth.set("a", first), auth.set("b", other)], { concurrency: 2 })
-        expect(yield* auth.get("a")).toMatchObject(first)
-        expect(yield* auth.get("b")).toMatchObject(other)
-        const revision = authRevision("a")
-        const condition = {
-          current: (item: Auth.Info | undefined) =>
-            item?.type === "oauth" && item.refresh === "r-a" && authRevision("a") === revision,
-          rotation: true,
-        }
-        yield* auth.set("a", { ...first, access: "new" }, condition)
-        expect(authRevision("a")).toBe(revision)
-        yield* auth.set("a", { ...first, accountId: "other" }, condition)
-        expect(authRevision("a")).toBe(revision + 1)
-        yield* auth.remove("a")
-        const gone = yield* Effect.exit(auth.set("a", first, condition))
-        expect(gone._tag).toBe("Failure")
-        expect(yield* auth.get("a")).toBeUndefined()
-        yield* auth.set("a", first)
-        const stale = yield* Effect.exit(auth.set("a", { ...first, access: "stale" }, condition))
-        expect(stale._tag).toBe("Failure")
-        expect(yield* auth.get("a")).toMatchObject(first)
-      }),
-    ),
-  )
+  it.live("writes from two providers preserve both entries and stale rotation cannot revive a login", inDirectory(function* () {
+    const auth = yield* Auth.Service
+    const first = { type: "oauth" as const, access: "access-a", refresh: "r-a", expires: 0, accountId: "original" }
+    const other = { type: "api" as const, key: "other" }
+    yield* Effect.all([auth.set("a", first), auth.set("b", other)], { concurrency: 2 })
+    expect(yield* auth.get("a")).toMatchObject(first)
+    expect(yield* auth.get("b")).toMatchObject(other)
+    const revision = authRevision("a")
+    const condition = {
+      current: (item: Auth.Info | undefined) =>
+        item?.type === "oauth" && item.refresh === "r-a" && authRevision("a") === revision,
+      rotation: true,
+    }
+    yield* auth.set("a", { ...first, access: "new" }, condition)
+    expect(authRevision("a")).toBe(revision)
+    yield* auth.set("a", { ...first, accountId: "other" }, condition)
+    expect(authRevision("a")).toBe(revision + 1)
+    yield* auth.remove("a")
+    const gone = yield* Effect.exit(auth.set("a", first, condition))
+    expect(gone._tag).toBe("Failure")
+    expect(yield* auth.get("a")).toBeUndefined()
+    yield* auth.set("a", first)
+    const stale = yield* Effect.exit(auth.set("a", { ...first, access: "stale" }, condition))
+    expect(stale._tag).toBe("Failure")
+    expect(yield* auth.get("a")).toMatchObject(first)
+  }))
 
-  it.live("set normalizes trailing slashes in keys", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const auth = yield* Auth.Service
-        yield* auth.set("https://example.com/", {
-          type: "wellknown",
-          key: "TOKEN",
-          token: "abc",
-        })
-        const data = yield* auth.all()
-        expect(data["https://example.com"]).toBeDefined()
-        expect(data["https://example.com/"]).toBeUndefined()
-      }),
-    ),
-  )
+  it.live("set normalizes trailing slashes in keys", inDirectory(function* () {
+    const auth = yield* Auth.Service
+    yield* auth.set("https://example.com/", {
+      type: "wellknown",
+      key: "TOKEN",
+      token: "abc",
+    })
+    const data = yield* auth.all()
+    expect(data["https://example.com"]).toBeDefined()
+    expect(data["https://example.com/"]).toBeUndefined()
+  }))
 
-  it.live("set cleans up pre-existing trailing-slash entry", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const auth = yield* Auth.Service
-        yield* auth.set("https://example.com/", {
-          type: "wellknown",
-          key: "TOKEN",
-          token: "old",
-        })
-        yield* auth.set("https://example.com", {
-          type: "wellknown",
-          key: "TOKEN",
-          token: "new",
-        })
-        const data = yield* auth.all()
-        const keys = Object.keys(data).filter((key) => key.includes("example.com"))
-        expect(keys).toEqual(["https://example.com"])
-        const entry = data["https://example.com"]!
-        expect(entry.type).toBe("wellknown")
-        if (entry.type === "wellknown") expect(entry.token).toBe("new")
-      }),
-    ),
-  )
+  it.live("set cleans up pre-existing trailing-slash entry", inDirectory(function* () {
+    const auth = yield* Auth.Service
+    yield* auth.set("https://example.com/", {
+      type: "wellknown",
+      key: "TOKEN",
+      token: "old",
+    })
+    yield* auth.set("https://example.com", {
+      type: "wellknown",
+      key: "TOKEN",
+      token: "new",
+    })
+    const data = yield* auth.all()
+    const keys = Object.keys(data).filter((key) => key.includes("example.com"))
+    expect(keys).toEqual(["https://example.com"])
+    const entry = data["https://example.com"]!
+    expect(entry.type).toBe("wellknown")
+    if (entry.type === "wellknown") expect(entry.token).toBe("new")
+  }))
 
-  it.live("remove deletes both trailing-slash and normalized keys", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const auth = yield* Auth.Service
-        yield* auth.set("https://example.com", {
-          type: "wellknown",
-          key: "TOKEN",
-          token: "abc",
-        })
-        yield* auth.remove("https://example.com/")
-        const data = yield* auth.all()
-        expect(data["https://example.com"]).toBeUndefined()
-        expect(data["https://example.com/"]).toBeUndefined()
-      }),
-    ),
-  )
+  it.live("remove deletes both trailing-slash and normalized keys", inDirectory(function* () {
+    const auth = yield* Auth.Service
+    yield* auth.set("https://example.com", {
+      type: "wellknown",
+      key: "TOKEN",
+      token: "abc",
+    })
+    yield* auth.remove("https://example.com/")
+    const data = yield* auth.all()
+    expect(data["https://example.com"]).toBeUndefined()
+    expect(data["https://example.com/"]).toBeUndefined()
+  }))
 
-  it.live("set and remove are no-ops on keys without trailing slashes", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const auth = yield* Auth.Service
-        yield* auth.set("anthropic", {
-          type: "api",
-          key: "sk-test",
-        })
-        const data = yield* auth.all()
-        expect(data["anthropic"]).toBeDefined()
-        yield* auth.remove("anthropic")
-        const after = yield* auth.all()
-        expect(after["anthropic"]).toBeUndefined()
-      }),
-    ),
-  )
+  it.live("set and remove are no-ops on keys without trailing slashes", inDirectory(function* () {
+    const auth = yield* Auth.Service
+    yield* auth.set("anthropic", {
+      type: "api",
+      key: "sk-test",
+    })
+    const data = yield* auth.all()
+    expect(data["anthropic"]).toBeDefined()
+    yield* auth.remove("anthropic")
+    const after = yield* auth.all()
+    expect(after["anthropic"]).toBeUndefined()
+  }))
 })

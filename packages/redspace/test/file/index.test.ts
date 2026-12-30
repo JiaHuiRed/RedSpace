@@ -347,47 +347,23 @@ describe("file/index Filesystem patterns", () => {
   })
 
   describe("shouldEncode() logic", () => {
-    it.instance("treats .ts files as text", function* () {
-      const test = yield* TestInstance
-      yield* Effect.promise(() =>
-        fs.writeFile(path.join(test.directory, "test.ts"), "export const value = 1", "utf-8"),
-      )
+    for (const [title, filename, content] of [
+      ["treats .ts files as text", "test.ts", "export const value = 1"],
+      ["treats .mts files as text", "test.mts", "export const value = 1"],
+      ["treats .sh files as text", "test.sh", "#!/usr/bin/env bash\necho hello"],
+      ["treats Dockerfile as text", "Dockerfile", "FROM alpine:3.20"],
+    ] as const) {
+      it.instance(title, function* () {
+        const test = yield* TestInstance
+        yield* Effect.promise(() =>
+          fs.writeFile(path.join(test.directory, filename), content, "utf-8"),
+        )
 
-      const result = yield* read("test.ts")
-      expect(result.type).toBe("text")
-      expect(result.content).toBe("export const value = 1")
-    })
-
-    it.instance("treats .mts files as text", function* () {
-      const test = yield* TestInstance
-      yield* Effect.promise(() =>
-        fs.writeFile(path.join(test.directory, "test.mts"), "export const value = 1", "utf-8"),
-      )
-
-      const result = yield* read("test.mts")
-      expect(result.type).toBe("text")
-      expect(result.content).toBe("export const value = 1")
-    })
-
-    it.instance("treats .sh files as text", function* () {
-      const test = yield* TestInstance
-      yield* Effect.promise(() =>
-        fs.writeFile(path.join(test.directory, "test.sh"), "#!/usr/bin/env bash\necho hello", "utf-8"),
-      )
-
-      const result = yield* read("test.sh")
-      expect(result.type).toBe("text")
-      expect(result.content).toBe("#!/usr/bin/env bash\necho hello")
-    })
-
-    it.instance("treats Dockerfile as text", function* () {
-      const test = yield* TestInstance
-      yield* Effect.promise(() => fs.writeFile(path.join(test.directory, "Dockerfile"), "FROM alpine:3.20", "utf-8"))
-
-      const result = yield* read("Dockerfile")
-      expect(result.type).toBe("text")
-      expect(result.content).toBe("FROM alpine:3.20")
-    })
+        const result = yield* read(filename)
+        expect(result.type).toBe("text")
+        expect(result.content).toBe(content)
+      })
+    }
 
     it.instance("returns encoding info for text files", function* () {
       const test = yield* TestInstance

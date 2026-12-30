@@ -201,44 +201,39 @@ describe("tool.glob", () => {
     }
   })
 
-  scout.instance(
-    "does not ask for external_directory permission inside configured git references",
-    () =>
-      Effect.gen(function* () {
-        yield* TestInstance
-        const fs = yield* AppFileSystem.Service
-        const cache = path.join(Global.Path.repos, "github.com", "redcode-glob-reference", "repo")
-        yield* fs.remove(cache, { recursive: true }).pipe(Effect.ignore)
-        yield* Effect.addFinalizer(() => fs.remove(cache, { recursive: true }).pipe(Effect.ignore))
+  scout.instance("does not ask for external_directory permission inside configured git references", function* () {
+    yield* TestInstance
+    const fs = yield* AppFileSystem.Service
+    const cache = path.join(Global.Path.repos, "github.com", "redcode-glob-reference", "repo")
+    yield* fs.remove(cache, { recursive: true }).pipe(Effect.ignore)
+    yield* Effect.addFinalizer(() => fs.remove(cache, { recursive: true }).pipe(Effect.ignore))
 
-        const source = yield* tmpdirScoped({ git: true })
-        const remoteRoot = yield* tmpdirScoped()
-        const remoteDir = path.join(remoteRoot, "redcode-glob-reference")
-        const remoteRepo = path.join(remoteDir, "repo.git")
-        yield* fs.writeWithDirs(path.join(source, "src", "index.ts"), "export const value = 1\n")
-        yield* git(source, ["add", "."])
-        yield* git(source, ["commit", "-m", "add source"])
-        yield* fs.makeDirectory(remoteDir, { recursive: true }).pipe(Effect.orDie)
-        yield* git(remoteRoot, ["clone", "--bare", source, remoteRepo])
+    const source = yield* tmpdirScoped({ git: true })
+    const remoteRoot = yield* tmpdirScoped()
+    const remoteDir = path.join(remoteRoot, "redcode-glob-reference")
+    const remoteRepo = path.join(remoteDir, "repo.git")
+    yield* fs.writeWithDirs(path.join(source, "src", "index.ts"), "export const value = 1\n")
+    yield* git(source, ["add", "."])
+    yield* git(source, ["commit", "-m", "add source"])
+    yield* fs.makeDirectory(remoteDir, { recursive: true }).pipe(Effect.orDie)
+    yield* git(remoteRoot, ["clone", "--bare", source, remoteRepo])
 
-        const { items, next } = asks()
-        const info = yield* GlobTool
-        const glob = yield* info.init()
-        const result = yield* githubBase(
-          `file://${remoteRoot}/`,
-          glob.execute({ pattern: "*.ts", path: path.join(cache, "src") }, next),
-        )
+    const { items, next } = asks()
+    const info = yield* GlobTool
+    const glob = yield* info.init()
+    const result = yield* githubBase(
+      `file://${remoteRoot}/`,
+      glob.execute({ pattern: "*.ts", path: path.join(cache, "src") }, next),
+    )
 
-        expect(result.metadata.count).toBe(1)
-        expect(result.output).toContain(path.join(cache, "src", "index.ts"))
-        expect(items.find((item) => item.permission === "external_directory")).toBeUndefined()
-      }),
-    {
-      config: {
-        reference: {
-          docs: "redcode-glob-reference/repo",
-        },
+    expect(result.metadata.count).toBe(1)
+    expect(result.output).toContain(path.join(cache, "src", "index.ts"))
+    expect(items.find((item) => item.permission === "external_directory")).toBeUndefined()
+  }, {
+    config: {
+      reference: {
+        docs: "redcode-glob-reference/repo",
       },
     },
-  )
+  })
 })

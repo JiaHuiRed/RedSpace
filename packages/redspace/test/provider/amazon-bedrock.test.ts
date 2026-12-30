@@ -78,42 +78,32 @@ it.instance("Bedrock: loads when bearer token from auth.json is present", functi
   expect(providers[ProviderID.amazonBedrock].options?.region).toBe("eu-west-1")
 }, { config: { provider: { "amazon-bedrock": { options: { region: "eu-west-1" } } } } })
 
-it.instance(
-  "Bedrock: config profile takes precedence over AWS_PROFILE env var",
-  () =>
-    Effect.gen(function* () {
-      yield* set("AWS_PROFILE", "default")
-      yield* set("AWS_ACCESS_KEY_ID", "test-key-id")
-      const providers = yield* list
-      expect(providers[ProviderID.amazonBedrock].options?.region).toBe("us-east-1")
-    }),
-  {
-    config: {
-      provider: { "amazon-bedrock": { options: { profile: "my-custom-profile", region: "us-east-1" } } },
-    },
+it.instance("Bedrock: config profile takes precedence over AWS_PROFILE env var", function* () {
+  yield* set("AWS_PROFILE", "default")
+  yield* set("AWS_ACCESS_KEY_ID", "test-key-id")
+  const providers = yield* list
+  expect(providers[ProviderID.amazonBedrock].options?.region).toBe("us-east-1")
+}, {
+  config: {
+    provider: { "amazon-bedrock": { options: { profile: "my-custom-profile", region: "us-east-1" } } },
   },
-)
+})
 
-it.instance(
-  "Bedrock: includes custom endpoint in options when specified",
-  () =>
-    Effect.gen(function* () {
-      yield* set("AWS_PROFILE", "default")
-      const providers = yield* list
-      expect(providers[ProviderID.amazonBedrock].options?.endpoint).toBe(
-        "https://bedrock-runtime.us-east-1.vpce-xxxxx.amazonaws.com",
-      )
-    }),
-  {
-    config: {
-      provider: {
-        "amazon-bedrock": {
-          options: { endpoint: "https://bedrock-runtime.us-east-1.vpce-xxxxx.amazonaws.com" },
-        },
+it.instance("Bedrock: includes custom endpoint in options when specified", function* () {
+  yield* set("AWS_PROFILE", "default")
+  const providers = yield* list
+  expect(providers[ProviderID.amazonBedrock].options?.endpoint).toBe(
+    "https://bedrock-runtime.us-east-1.vpce-xxxxx.amazonaws.com",
+  )
+}, {
+  config: {
+    provider: {
+      "amazon-bedrock": {
+        options: { endpoint: "https://bedrock-runtime.us-east-1.vpce-xxxxx.amazonaws.com" },
       },
     },
   },
-)
+})
 
 it.instance("Bedrock: autoloads when AWS_WEB_IDENTITY_TOKEN_FILE is present", function* () {
   yield* set("AWS_WEB_IDENTITY_TOKEN_FILE", "/var/run/secrets/eks.amazonaws.com/serviceaccount/token")
@@ -131,20 +121,15 @@ for (const { region, models } of [
   { region: "us-east-1", models: [opus, "us." + opus, "global." + opus] },
   { region: "eu-west-1", models: ["eu." + opus] },
 ]) {
-  it.instance(
-    `Bedrock lists configured model IDs in ${region}`,
-    () =>
-      Effect.gen(function* () {
-        yield* set("AWS_PROFILE", "default")
-        const registered = (yield* list)[ProviderID.amazonBedrock].models
-        for (const id of models) expect(registered[id]).toBeDefined()
-      }),
-    {
-      config: {
-        provider: {
-          "amazon-bedrock": { options: { region }, models: Object.fromEntries(models.map((id) => [id, { name: id }])) },
-        },
+  it.instance(`Bedrock lists configured model IDs in ${region}`, function* () {
+    yield* set("AWS_PROFILE", "default")
+    const registered = (yield* list)[ProviderID.amazonBedrock].models
+    for (const id of models) expect(registered[id]).toBeDefined()
+  }, {
+    config: {
+      provider: {
+        "amazon-bedrock": { options: { region }, models: Object.fromEntries(models.map((id) => [id, { name: id }])) },
       },
     },
-  )
+  })
 }

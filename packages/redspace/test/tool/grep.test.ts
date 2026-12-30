@@ -72,32 +72,27 @@ describe("tool.grep", () => {
     expect(Exit.isFailure(denied) && Cause.pretty(denied.cause)).toContain("external denied")
   })
 
-  it.instance(
-    "merges overlapping context, keeps hits distinct and asks to read only the displayed files",
-    () =>
-      Effect.gen(function* () {
-        const grep = yield* (yield* GrepTool).init()
-        const asked: Array<[string, readonly string[]]> = []
-        const result = yield* grep.execute(
-          { pattern: "a.b", or: ["c+d"], include: "*.ts", exclude: "**/test/**", context: 1 },
-          {
-            ...ctx,
-            ask: (req) => Effect.sync(() => { asked.push([req.permission, req.patterns]) }),
-          },
-        )
-        expect(asked).toEqual([["grep", ["a.b", "c+d"]], ["read", ["mod.ts"]]])
-        expect(result.metadata.matches).toBe(2)
-        expect(result.output).toContain("1| before\n  Line 2: a.b\n  3| 中文 😀\n  Line 4: c+d\n  5| after")
-        expect(result.output.match(/中文/g)).toHaveLength(1)
-        expect(result.output).not.toMatch(/unrelated|excluded|\.md/)
-        const denied = yield* grep.execute({ pattern: "before", context: 1 }, {
-          ...ctx,
-          ask: (req) => req.permission === "read" ? Effect.die(new Error("read denied")) : Effect.void,
-        }).pipe(Effect.exit)
-        expect(Exit.isFailure(denied) && Cause.pretty(denied.cause)).toContain("read denied")
-      }),
-    { files: { "mod.ts": "before\r\na.b\r\n中文 😀\r\nc+d\r\nafter\r\nunrelated", "test/t.ts": "excluded a.b", "note.md": "c+d" } },
-  )
+  it.instance("merges overlapping context, keeps hits distinct and asks to read only the displayed files", function* () {
+    const grep = yield* (yield* GrepTool).init()
+    const asked: Array<[string, readonly string[]]> = []
+    const result = yield* grep.execute(
+      { pattern: "a.b", or: ["c+d"], include: "*.ts", exclude: "**/test/**", context: 1 },
+      {
+        ...ctx,
+        ask: (req) => Effect.sync(() => { asked.push([req.permission, req.patterns]) }),
+      },
+    )
+    expect(asked).toEqual([["grep", ["a.b", "c+d"]], ["read", ["mod.ts"]]])
+    expect(result.metadata.matches).toBe(2)
+    expect(result.output).toContain("1| before\n  Line 2: a.b\n  3| 中文 😀\n  Line 4: c+d\n  5| after")
+    expect(result.output.match(/中文/g)).toHaveLength(1)
+    expect(result.output).not.toMatch(/unrelated|excluded|\.md/)
+    const denied = yield* grep.execute({ pattern: "before", context: 1 }, {
+      ...ctx,
+      ask: (req) => req.permission === "read" ? Effect.die(new Error("read denied")) : Effect.void,
+    }).pipe(Effect.exit)
+    expect(Exit.isFailure(denied) && Cause.pretty(denied.cause)).toContain("read denied")
+  }, { files: { "mod.ts": "before\r\na.b\r\n中文 😀\r\nc+d\r\nafter\r\nunrelated", "test/t.ts": "excluded a.b", "note.md": "c+d" } })
 
   it.instance("pages distinct files after counting matching lines, not occurrences or the current page", function* () {
     const grep = yield* (yield* GrepTool).init()
@@ -396,52 +391,47 @@ describe("tool.grep", () => {
     }),
   )
 
-  scout.instance(
-    "does not ask for external_directory permission inside configured git references",
-    () =>
-      Effect.gen(function* () {
-        yield* TestInstance
-        const appfs = yield* AppFileSystem.Service
-        const cache = path.join(Global.Path.repos, "github.com", "redcode-grep-reference", "repo")
-        yield* appfs.remove(cache, { recursive: true }).pipe(Effect.ignore)
-        yield* Effect.addFinalizer(() => appfs.remove(cache, { recursive: true }).pipe(Effect.ignore))
+  scout.instance("does not ask for external_directory permission inside configured git references", function* () {
+    yield* TestInstance
+    const appfs = yield* AppFileSystem.Service
+    const cache = path.join(Global.Path.repos, "github.com", "redcode-grep-reference", "repo")
+    yield* appfs.remove(cache, { recursive: true }).pipe(Effect.ignore)
+    yield* Effect.addFinalizer(() => appfs.remove(cache, { recursive: true }).pipe(Effect.ignore))
 
-        const source = yield* tmpdirScoped({ git: true })
-        const remoteRoot = yield* tmpdirScoped()
-        const remoteDir = path.join(remoteRoot, "redcode-grep-reference")
-        const remoteRepo = path.join(remoteDir, "repo.git")
-        yield* appfs.writeWithDirs(path.join(source, "src", "notes.md"), "needle\n")
-        yield* git(source, ["add", "."])
-        yield* git(source, ["commit", "-m", "add notes"])
-        yield* appfs.makeDirectory(remoteDir, { recursive: true }).pipe(Effect.orDie)
-        yield* git(remoteRoot, ["clone", "--bare", source, remoteRepo])
+    const source = yield* tmpdirScoped({ git: true })
+    const remoteRoot = yield* tmpdirScoped()
+    const remoteDir = path.join(remoteRoot, "redcode-grep-reference")
+    const remoteRepo = path.join(remoteDir, "repo.git")
+    yield* appfs.writeWithDirs(path.join(source, "src", "notes.md"), "needle\n")
+    yield* git(source, ["add", "."])
+    yield* git(source, ["commit", "-m", "add notes"])
+    yield* appfs.makeDirectory(remoteDir, { recursive: true }).pipe(Effect.orDie)
+    yield* git(remoteRoot, ["clone", "--bare", source, remoteRepo])
 
-        const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-        const next: Tool.Context = {
-          ...ctx,
-          ask: (req) =>
-            Effect.sync(() => {
-              requests.push(req)
-            }),
-        }
+    const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
+    const next: Tool.Context = {
+      ...ctx,
+      ask: (req) =>
+        Effect.sync(() => {
+          requests.push(req)
+        }),
+    }
 
-        const info = yield* GrepTool
-        const grep = yield* info.init()
-        const result = yield* githubBase(
-          `file://${remoteRoot}/`,
-          grep.execute({ pattern: "needle", path: path.join(cache, "src"), include: "*.md" }, next),
-        )
+    const info = yield* GrepTool
+    const grep = yield* info.init()
+    const result = yield* githubBase(
+      `file://${remoteRoot}/`,
+      grep.execute({ pattern: "needle", path: path.join(cache, "src"), include: "*.md" }, next),
+    )
 
-        expect(result.metadata.matches).toBe(1)
-        expect(full(result.output)).toContain(full(path.join(cache, "src", "notes.md")))
-        expect(requests.find((req) => req.permission === "external_directory")).toBeUndefined()
-      }),
-    {
-      config: {
-        reference: {
-          docs: "redcode-grep-reference/repo",
-        },
+    expect(result.metadata.matches).toBe(1)
+    expect(full(result.output)).toContain(full(path.join(cache, "src", "notes.md")))
+    expect(requests.find((req) => req.permission === "external_directory")).toBeUndefined()
+  }, {
+    config: {
+      reference: {
+        docs: "redcode-grep-reference/repo",
       },
     },
-  )
+  })
 })

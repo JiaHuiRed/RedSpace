@@ -13,21 +13,16 @@ import { configEntryNameFromPath } from "@/config/entry-name"
 const AGENT_PREFIXES = ["agent/", "agents/"]
 
 describe("configEntryNameFromPath", () => {
-  test("strips an `agents/` prefix and returns the bare name", () => {
-    expect(configEntryNameFromPath("agents/build.md", AGENT_PREFIXES)).toBe("build")
-  })
-
-  test("strips an `agent/` (singular) prefix", () => {
-    expect(configEntryNameFromPath("agent/build.md", AGENT_PREFIXES)).toBe("build")
-  })
-
-  test("preserves nested subdirectories in the key", () => {
-    expect(configEntryNameFromPath("agents/team/build.md", AGENT_PREFIXES)).toBe("team/build")
-  })
-
-  test("normalizes Windows-style backslashes", () => {
-    expect(configEntryNameFromPath("agents\\team\\build.md", AGENT_PREFIXES)).toBe("team/build")
-  })
+  for (const [title, entry, name] of [
+    ["strips an `agents/` prefix and returns the bare name", "agents/build.md", "build"],
+    ["strips an `agent/` (singular) prefix", "agent/build.md", "build"],
+    ["preserves nested subdirectories in the key", "agents/team/build.md", "team/build"],
+    ["normalizes Windows-style backslashes", "agents\\team\\build.md", "team/build"],
+  ] as const) {
+    test(title, () => {
+      expect(configEntryNameFromPath(entry, AGENT_PREFIXES)).toBe(name)
+    })
+  }
 
   test("falls back to basename when no prefix matches", () => {
     expect(configEntryNameFromPath("orphaned.md", AGENT_PREFIXES)).toBe("orphaned")

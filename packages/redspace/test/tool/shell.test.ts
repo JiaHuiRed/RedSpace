@@ -1725,23 +1725,21 @@ describe("tool.shell reserved env", () => {
     ),
   )
 
-  hijacked.instance("keeps reserved env when the shell.env plugin returns the same keys", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      const code = `${bin} -e ${evalarg(
-        "console.log(JSON.stringify({ id: process.env.REDCODE_SESSION_ID, root: process.env.REDCODE_PROJECT_ROOT, keep: process.env.KEEP_ME }))",
-      )}`
-      const command = PS.has(sh()) ? `& ${code}` : code
+  hijacked.instance("keeps reserved env when the shell.env plugin returns the same keys", function* () {
+    const tmp = yield* tmpdirScoped()
+    const code = `${bin} -e ${evalarg(
+      "console.log(JSON.stringify({ id: process.env.REDCODE_SESSION_ID, root: process.env.REDCODE_PROJECT_ROOT, keep: process.env.KEEP_ME }))",
+    )}`
+    const command = PS.has(sh()) ? `& ${code}` : code
 
-      const result = yield* runIn(tmp, run({ command, description: "Inspect injected env" }))
+    const result = yield* runIn(tmp, run({ command, description: "Inspect injected env" }))
 
-      expect(result.output).toContain('"id":"ses_test"')
-      expect(result.output).not.toContain("ses_hijacked")
-      expect(result.output).not.toContain("/hijacked")
-      // 插件设置的其它变量照常生效，只有保留变量被钉住。
-      expect(result.output).toContain('"keep":"ok"')
-    }),
-  )
+    expect(result.output).toContain('"id":"ses_test"')
+    expect(result.output).not.toContain("ses_hijacked")
+    expect(result.output).not.toContain("/hijacked")
+    // 插件设置的其它变量照常生效，只有保留变量被钉住。
+    expect(result.output).toContain('"keep":"ok"')
+  })
 })
 
 const backgroundFields = (output: string) => {
@@ -1879,50 +1877,48 @@ describe("shell job ownership", () => {
     expect(polled.output).not.toContain("not recorded")
   })
 
-  jobTests.instance("poll waits for the original host exit, without trusting files or stopping the job on timeout or abort", () =>
-    Effect.gen(function* () {
-      const receipts = new ShellReceipts(ctx.sessionID)
-      const job = yield* start(ctx.sessionID, false).pipe(Effect.provideService(CurrentShellReceipts, receipts))
-      const args = { command: job.command, workdir: job.jobDir, description: "Read the original job result" }
-      const poll = (controller: AbortController) =>
-        run({ ...args, timeout: 10_000 }, { ...ctx, abort: controller.signal }).pipe(
-          Effect.provideService(CurrentShellReceipts, receipts),
-          Effect.forkChild,
-        )
-      const listening = (controller: AbortController) =>
-        pollWithTimeout(
-          Effect.sync(() => getEventListeners(controller.signal, "abort").length || undefined),
-          "poll did not subscribe to cancellation",
-        )
-      expect(ShellJobs.completion({ ...job.owner, sessionID: "ses_other" }, job.jobDir)).toBeUndefined()
-      expect(ShellJobs.completion({ ...job.owner, directory: job.owner.directory + "-other" }, job.jobDir)).toBeUndefined()
-      yield* Effect.promise(() => fs.writeFile(job.status, "exit 0\n", "utf8"))
-      const immediate = yield* run(args)
-      expect(immediate.output).toContain("job-ready")
-      expect(immediate.metadata.polledExit).toBeNull()
-      const timeout = yield* run({ ...args, timeout: 10 })
-      expect(timeout.output).toContain("Still running")
-      expect(timeout.metadata.polledExit).toBeNull()
-      const cancel = new AbortController()
-      const interrupted = yield* poll(cancel)
-      yield* listening(cancel)
-      cancel.abort()
-      const result = yield* Fiber.await(interrupted)
-      expect(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)).toBe(true)
-      expect(ShellJobs.list(job.owner)).toContain(path.basename(job.jobDir))
-      expect(receipts.notice()).toBeUndefined()
+  jobTests.instance("poll waits for the original host exit, without trusting files or stopping the job on timeout or abort", function* () {
+    const receipts = new ShellReceipts(ctx.sessionID)
+    const job = yield* start(ctx.sessionID, false).pipe(Effect.provideService(CurrentShellReceipts, receipts))
+    const args = { command: job.command, workdir: job.jobDir, description: "Read the original job result" }
+    const poll = (controller: AbortController) =>
+      run({ ...args, timeout: 10_000 }, { ...ctx, abort: controller.signal }).pipe(
+        Effect.provideService(CurrentShellReceipts, receipts),
+        Effect.forkChild,
+      )
+    const listening = (controller: AbortController) =>
+      pollWithTimeout(
+        Effect.sync(() => getEventListeners(controller.signal, "abort").length || undefined),
+        "poll did not subscribe to cancellation",
+      )
+    expect(ShellJobs.completion({ ...job.owner, sessionID: "ses_other" }, job.jobDir)).toBeUndefined()
+    expect(ShellJobs.completion({ ...job.owner, directory: job.owner.directory + "-other" }, job.jobDir)).toBeUndefined()
+    yield* Effect.promise(() => fs.writeFile(job.status, "exit 0\n", "utf8"))
+    const immediate = yield* run(args)
+    expect(immediate.output).toContain("job-ready")
+    expect(immediate.metadata.polledExit).toBeNull()
+    const timeout = yield* run({ ...args, timeout: 10 })
+    expect(timeout.output).toContain("Still running")
+    expect(timeout.metadata.polledExit).toBeNull()
+    const cancel = new AbortController()
+    const interrupted = yield* poll(cancel)
+    yield* listening(cancel)
+    cancel.abort()
+    const result = yield* Fiber.await(interrupted)
+    expect(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)).toBe(true)
+    expect(ShellJobs.list(job.owner)).toContain(path.basename(job.jobDir))
+    expect(receipts.notice()).toBeUndefined()
 
-      const collect = new AbortController()
-      const waiting = yield* poll(collect)
-      yield* listening(collect)
-      yield* Effect.promise(() => ShellJobs.stop(job.owner, job.jobDir))
-      const stopped = yield* Fiber.join(waiting)
-      expect(stopped.output).toContain("stopped: ")
-      expect(stopped.metadata).toMatchObject({ exit: 0, polledExit: null, polledStopped: true })
-      expect(getEventListeners(collect.signal, "abort")).toHaveLength(0)
-      expect(receipts.notice()).toBeUndefined()
-    }),
-  )
+    const collect = new AbortController()
+    const waiting = yield* poll(collect)
+    yield* listening(collect)
+    yield* Effect.promise(() => ShellJobs.stop(job.owner, job.jobDir))
+    const stopped = yield* Fiber.join(waiting)
+    expect(stopped.output).toContain("stopped: ")
+    expect(stopped.metadata).toMatchObject({ exit: 0, polledExit: null, polledStopped: true })
+    expect(getEventListeners(collect.signal, "abort")).toHaveLength(0)
+    expect(receipts.notice()).toBeUndefined()
+  })
 
   jobTests.instance("one waiting poll returns the log and real exit even when no status file can be written", function* () {
     const directory = (yield* TestInstance).directory

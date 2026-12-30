@@ -351,7 +351,7 @@ it.instance("updates config and preserves empty shell sentinel", function* () {
   const test = yield* TestInstance
   yield* writeConfigEffect(
     test.directory,
-    { $schema: "https://redcode.dev/config.json", shell: "bash" },
+    schemaConfig({ shell: "bash" }),
     "config.json",
   )
 
@@ -665,12 +665,11 @@ test("loads project config from Cygwin paths on Windows", async () => {
 
 it.instance("ignores legacy tui keys in opencode config", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
+  yield* writeConfigEffect(test.directory, schemaConfig({
     model: "test/model",
     theme: "legacy",
     tui: { scroll_speed: 4 },
-  })
+  }))
 
   const config = yield* Config.use.get()
   expect(config.model).toBe("test/model")
@@ -698,17 +697,10 @@ it.instance("jsonc overrides json in the same directory", function* () {
   const test = yield* TestInstance
   yield* writeConfigEffect(
     test.directory,
-    {
-      $schema: "https://redcode.dev/config.json",
-      model: "base",
-      username: "base",
-    },
+    schemaConfig({ model: "base", username: "base" }),
     "redcode.jsonc",
   )
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
-    model: "override",
-  })
+  yield* writeConfigEffect(test.directory, schemaConfig({ model: "override" }))
   const config = yield* Config.use.get()
   expect(config.model).toBe("base")
   expect(config.username).toBe("base")
@@ -720,10 +712,7 @@ it.instance("handles environment variable substitution", () =>
     "test-user",
     Effect.gen(function* () {
       const test = yield* TestInstance
-      yield* writeConfigEffect(test.directory, {
-        $schema: "https://redcode.dev/config.json",
-        username: "{env:TEST_VAR}",
-      })
+      yield* writeConfigEffect(test.directory, schemaConfig({ username: "{env:TEST_VAR}" }))
       const config = yield* Config.use.get()
       expect(config.username).toBe("test-user")
     }),
@@ -756,10 +745,7 @@ it.instance("preserves env variables when adding $schema to config", () =>
 it.instance("handles file inclusion substitution", function* () {
   const test = yield* TestInstance
   yield* AppFileSystem.use.writeWithDirs(path.join(test.directory, "included.txt"), "test-user")
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
-    username: "{file:included.txt}",
-  })
+  yield* writeConfigEffect(test.directory, schemaConfig({ username: "{file:included.txt}" }))
   const config = yield* Config.use.get()
   expect(config.username).toBe("test-user")
 })
@@ -767,10 +753,7 @@ it.instance("handles file inclusion substitution", function* () {
 it.instance("handles file inclusion with replacement tokens", function* () {
   const test = yield* TestInstance
   yield* AppFileSystem.use.writeWithDirs(path.join(test.directory, "included.md"), "const out = await Bun.$`echo hi`")
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
-    username: "{file:included.md}",
-  })
+  yield* writeConfigEffect(test.directory, schemaConfig({ username: "{file:included.md}" }))
   const config = yield* Config.use.get()
   expect(config.username).toBe("const out = await Bun.$`echo hi`")
 })
@@ -811,19 +794,14 @@ const accountTokenIt = configIt({
   }),
 })
 
-accountTokenIt.instance("resolves env templates in account config with account token", () =>
-  Effect.gen(function* () {
-    const config = yield* Config.use.get()
-    expect(config.provider?.["opencode"]?.options?.apiKey).toBe("st_test_token")
-  }),
-)
+accountTokenIt.instance("resolves env templates in account config with account token", function* () {
+  const config = yield* Config.use.get()
+  expect(config.provider?.["opencode"]?.options?.apiKey).toBe("st_test_token")
+})
 
 it.instance("validates config schema and throws on invalid fields", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
-    invalid_field: "should cause error",
-  })
+  yield* writeConfigEffect(test.directory, schemaConfig({ invalid_field: "should cause error" }))
   const exit = yield* Config.use.get().pipe(Effect.exit)
   expect(Exit.isFailure(exit)).toBe(true)
 })
@@ -837,8 +815,7 @@ it.instance("throws error for invalid JSON", function* () {
 
 it.instance("handles agent configuration", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
+  yield* writeConfigEffect(test.directory, schemaConfig({
     agent: {
       test_agent: {
         model: "test/model",
@@ -846,7 +823,7 @@ it.instance("handles agent configuration", function* () {
         description: "test agent",
       },
     },
-  })
+  }))
   const config = yield* Config.use.get()
   expect(config.agent?.["test_agent"]).toEqual(
     expect.objectContaining({
@@ -859,8 +836,7 @@ it.instance("handles agent configuration", function* () {
 
 it.instance("ignores retired subagent timeout and fallback configuration", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
+  yield* writeConfigEffect(test.directory, schemaConfig({
     agent: {
       test_agent: {
         model: "test/model",
@@ -868,7 +844,7 @@ it.instance("ignores retired subagent timeout and fallback configuration", funct
         fallback_model: "test-fallback/backup",
       },
     },
-  })
+  }))
   const config = yield* Config.use.get()
   const agent = config.agent?.["test_agent"]
   expect(agent).toMatchObject({ model: "test/model", options: {} })
@@ -878,8 +854,7 @@ it.instance("ignores retired subagent timeout and fallback configuration", funct
 
 it.instance("treats agent variant as model-scoped setting (not provider option)", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
+  yield* writeConfigEffect(test.directory, schemaConfig({
     agent: {
       test_agent: {
         model: "openai/gpt-5.2",
@@ -887,7 +862,7 @@ it.instance("treats agent variant as model-scoped setting (not provider option)"
         max_tokens: 123,
       },
     },
-  })
+  }))
   const config = yield* Config.use.get()
   const agent = config.agent?.["test_agent"]
 
@@ -900,8 +875,7 @@ it.instance("treats agent variant as model-scoped setting (not provider option)"
 
 it.instance("handles command configuration", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
+  yield* writeConfigEffect(test.directory, schemaConfig({
     command: {
       test_command: {
         template: "test template",
@@ -909,7 +883,7 @@ it.instance("handles command configuration", function* () {
         agent: "test_agent",
       },
     },
-  })
+  }))
   const config = yield* Config.use.get()
   expect(config.command?.["test_command"]).toEqual({
     template: "test template",
@@ -920,10 +894,7 @@ it.instance("handles command configuration", function* () {
 
 it.instance("migrates autoshare to share field", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
-    autoshare: true,
-  })
+  yield* writeConfigEffect(test.directory, schemaConfig({ autoshare: true }))
   const config = yield* Config.use.get()
   expect(config.share).toBe("auto")
   expect(config.autoshare).toBe(true)
@@ -931,15 +902,14 @@ it.instance("migrates autoshare to share field", function* () {
 
 it.instance("migrates mode field to agent field", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
+  yield* writeConfigEffect(test.directory, schemaConfig({
     mode: {
       test_mode: {
         model: "test/model",
         temperature: 0.5,
       },
     },
-  })
+  }))
   const config = yield* Config.use.get()
   expect(config.agent?.["test_mode"]).toEqual({
     model: "test/model",
@@ -1296,10 +1266,7 @@ it.effect("keeps plugin origins aligned with merged plugin list", () =>
 
 it.instance("migrates legacy tools config to permissions - allow", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
-    agent: { test: { tools: { bash: true, read: true } } },
-  })
+  yield* writeConfigEffect(test.directory, schemaConfig({ agent: { test: { tools: { bash: true, read: true } } } }))
 
   const config = yield* Config.use.get()
   expect(config.agent?.["test"]?.permission).toEqual({
@@ -1310,10 +1277,9 @@ it.instance("migrates legacy tools config to permissions - allow", function* () 
 
 it.instance("migrates legacy tools config to permissions - deny", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
+  yield* writeConfigEffect(test.directory, schemaConfig({
     agent: { test: { tools: { bash: false, webfetch: false } } },
-  })
+  }))
 
   const config = yield* Config.use.get()
   expect(config.agent?.["test"]?.permission).toEqual({
@@ -1324,10 +1290,7 @@ it.instance("migrates legacy tools config to permissions - deny", function* () {
 
 it.instance("migrates legacy write tool to edit permission", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
-    agent: { test: { tools: { write: true } } },
-  })
+  yield* writeConfigEffect(test.directory, schemaConfig({ agent: { test: { tools: { write: true } } } }))
 
   const config = yield* Config.use.get()
   expect(config.agent?.["test"]?.permission).toEqual({ edit: "allow" })
@@ -1376,10 +1339,7 @@ it.instance("missing managed settings file is not an error", function* () {
 
 it.instance("migrates legacy edit tool to edit permission", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
-    agent: { test: { tools: { edit: false } } },
-  })
+  yield* writeConfigEffect(test.directory, schemaConfig({ agent: { test: { tools: { edit: false } } } }))
 
   const config = yield* Config.use.get()
   expect(config.agent?.["test"]?.permission).toEqual({ edit: "deny" })
@@ -1387,10 +1347,7 @@ it.instance("migrates legacy edit tool to edit permission", function* () {
 
 it.instance("migrates legacy patch tool to edit permission", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
-    agent: { test: { tools: { patch: true } } },
-  })
+  yield* writeConfigEffect(test.directory, schemaConfig({ agent: { test: { tools: { patch: true } } } }))
 
   const config = yield* Config.use.get()
   expect(config.agent?.["test"]?.permission).toEqual({ edit: "allow" })
@@ -1398,10 +1355,9 @@ it.instance("migrates legacy patch tool to edit permission", function* () {
 
 it.instance("migrates mixed legacy tools config", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
+  yield* writeConfigEffect(test.directory, schemaConfig({
     agent: { test: { tools: { bash: true, write: true, read: false, webfetch: true } } },
-  })
+  }))
 
   const config = yield* Config.use.get()
   expect(config.agent?.["test"]?.permission).toEqual({
@@ -1414,10 +1370,9 @@ it.instance("migrates mixed legacy tools config", function* () {
 
 it.instance("merges legacy tools with existing permission config", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
+  yield* writeConfigEffect(test.directory, schemaConfig({
     agent: { test: { permission: { glob: "allow" }, tools: { bash: true } } },
-  })
+  }))
 
   const config = yield* Config.use.get()
   expect(config.agent?.["test"]?.permission).toEqual({
@@ -1431,8 +1386,7 @@ it.instance("permission config preserves user key order", () =>
   // must not canonicalise known keys ahead of wildcard or custom keys.
   Effect.gen(function* () {
     const test = yield* TestInstance
-    yield* writeConfigEffect(test.directory, {
-      $schema: "https://redcode.dev/config.json",
+    yield* writeConfigEffect(test.directory, schemaConfig({
       permission: {
         "*": "deny",
         edit: "ask",
@@ -1445,7 +1399,7 @@ it.instance("permission config preserves user key order", () =>
         "tools_*": "allow",
         "pr_comments_*": "allow",
       },
-    })
+    }))
 
     const config = yield* Config.use.get()
     expect(Object.keys(config.permission!)).toEqual([
@@ -1537,10 +1491,7 @@ it.instance("retired key migration is idempotent", function* () {
 // 守住建表边界：只有登记过的键会被迁移，别的未知键仍然明确报错（不泛化成静默丢弃）。
 it.instance("still rejects unknown keys that are not registered as retired", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
-    definitely_not_a_real_key: 1,
-  })
+  yield* writeConfigEffect(test.directory, schemaConfig({ definitely_not_a_real_key: 1 }))
   const exit = yield* Effect.exit(Config.use.get())
   expect(Exit.isFailure(exit)).toBe(true)
   if (Exit.isFailure(exit)) {
@@ -1553,8 +1504,7 @@ it.instance("still rejects unknown keys that are not registered as retired", fun
 it.instance("project config can override MCP server enabled status", function* () {
   const test = yield* TestInstance
   // Simulates a base config (like from remote .well-known) with disabled MCP.
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
+  yield* writeConfigEffect(test.directory, schemaConfig({
     mcp: {
       jira: {
         type: "remote",
@@ -1567,12 +1517,11 @@ it.instance("project config can override MCP server enabled status", function* (
         enabled: false,
       },
     },
-  })
+  }))
   // Project config enables just jira.
   yield* writeConfigEffect(
     test.directory,
-    {
-      $schema: "https://redcode.dev/config.json",
+    schemaConfig({
       mcp: {
         jira: {
           type: "remote",
@@ -1580,7 +1529,7 @@ it.instance("project config can override MCP server enabled status", function* (
           enabled: true,
         },
       },
-    },
+    }),
     "redcode.jsonc",
   )
 
@@ -1599,8 +1548,7 @@ it.instance("project config can override MCP server enabled status", function* (
 
 it.instance("MCP config deep merges preserving base config properties", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
+  yield* writeConfigEffect(test.directory, schemaConfig({
     mcp: {
       myserver: {
         type: "remote",
@@ -1611,11 +1559,10 @@ it.instance("MCP config deep merges preserving base config properties", function
         },
       },
     },
-  })
+  }))
   yield* writeConfigEffect(
     test.directory,
-    {
-      $schema: "https://redcode.dev/config.json",
+    schemaConfig({
       mcp: {
         myserver: {
           type: "remote",
@@ -1623,7 +1570,7 @@ it.instance("MCP config deep merges preserving base config properties", function
           enabled: true,
         },
       },
-    },
+    }),
     "redcode.jsonc",
   )
 
@@ -1640,8 +1587,7 @@ it.instance("MCP config deep merges preserving base config properties", function
 
 it.instance("local .redcode config can override MCP from project config", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, {
-    $schema: "https://redcode.dev/config.json",
+  yield* writeConfigEffect(test.directory, schemaConfig({
     mcp: {
       docs: {
         type: "remote",
@@ -1649,12 +1595,11 @@ it.instance("local .redcode config can override MCP from project config", functi
         enabled: false,
       },
     },
-  })
+  }))
   yield* AppFileSystem.use.ensureDir(path.join(test.directory, ".redcode"))
   yield* writeConfigEffect(
     path.join(test.directory, ".redcode"),
-    {
-      $schema: "https://redcode.dev/config.json",
+    schemaConfig({
       mcp: {
         docs: {
           type: "remote",
@@ -1662,7 +1607,7 @@ it.instance("local .redcode config can override MCP from project config", functi
           enabled: true,
         },
       },
-    },
+    }),
     "redcode.json",
   )
 

@@ -165,63 +165,59 @@ describe("session_query", () => {
     expect(found).toEqual([tied.partID, oldest.partID])
   })
 
-  it.instance(
-    "searches settled tool input/output/error but not attachment URLs, metadata, pending tools or query echoes",
-    () =>
-      Effect.gen(function* () {
-        const sessions = yield* Session.Service
-        const session = yield* sessions.create({})
-        const row = yield* add(session.id, 1, "plain text", "assistant")
-        const tool = (name: string, state: MessageV2.ToolPart["state"]) =>
-          sessions.updatePart({
-            id: PartID.ascending(),
-            sessionID: session.id,
-            messageID: row.messageID,
-            type: "tool",
-            callID: PartID.ascending(),
-            tool: name,
-            state,
-          })
-        const completed = yield* tool("bash", {
-          status: "completed",
-          input: { command: "needle command" },
-          output: "needle output",
-          title: "",
-          metadata: { private: "metadata-only" },
-          time: { start: 1, end: 2 },
-        })
-        const failed = yield* tool("read", {
-          status: "error",
-          input: {},
-          error: "needle error",
-          time: { start: 1, end: 2 },
-        })
-        yield* tool("session_query", {
-          status: "completed",
-          input: {},
-          output: "needle echo",
-          title: "",
-          metadata: {},
-          time: { start: 1, end: 2 },
-        })
-        yield* tool("bash", { status: "pending", input: { command: "needle pending" }, raw: "" })
-        yield* sessions.updatePart({
-          id: PartID.ascending(),
-          sessionID: session.id,
-          messageID: row.messageID,
-          type: "file",
-          mime: "image/png",
-          url: "data:image/png;base64,needle-attachment",
-        })
-        const result = yield* query({ operation: "search", query: "needle", session_id: session.id })
-        if (!("results" in result)) throw new Error("Expected search result")
-        expect(new Set(result.results.map((hit) => hit.partID))).toEqual(new Set([completed.id, failed.id]))
-        expect(result.results.map((hit) => hit.text).join("\n")).toContain("needle command")
-        expect(
-          JSON.stringify(yield* query({ operation: "search", query: "metadata-only", session_id: session.id })),
-        ).not.toContain(completed.id)
-      }),
-  )
+  it.instance("searches settled tool input/output/error but not attachment URLs, metadata, pending tools or query echoes", function* () {
+    const sessions = yield* Session.Service
+    const session = yield* sessions.create({})
+    const row = yield* add(session.id, 1, "plain text", "assistant")
+    const tool = (name: string, state: MessageV2.ToolPart["state"]) =>
+      sessions.updatePart({
+        id: PartID.ascending(),
+        sessionID: session.id,
+        messageID: row.messageID,
+        type: "tool",
+        callID: PartID.ascending(),
+        tool: name,
+        state,
+      })
+    const completed = yield* tool("bash", {
+      status: "completed",
+      input: { command: "needle command" },
+      output: "needle output",
+      title: "",
+      metadata: { private: "metadata-only" },
+      time: { start: 1, end: 2 },
+    })
+    const failed = yield* tool("read", {
+      status: "error",
+      input: {},
+      error: "needle error",
+      time: { start: 1, end: 2 },
+    })
+    yield* tool("session_query", {
+      status: "completed",
+      input: {},
+      output: "needle echo",
+      title: "",
+      metadata: {},
+      time: { start: 1, end: 2 },
+    })
+    yield* tool("bash", { status: "pending", input: { command: "needle pending" }, raw: "" })
+    yield* sessions.updatePart({
+      id: PartID.ascending(),
+      sessionID: session.id,
+      messageID: row.messageID,
+      type: "file",
+      mime: "image/png",
+      url: "data:image/png;base64,needle-attachment",
+    })
+    const result = yield* query({ operation: "search", query: "needle", session_id: session.id })
+    if (!("results" in result)) throw new Error("Expected search result")
+    expect(new Set(result.results.map((hit) => hit.partID))).toEqual(new Set([completed.id, failed.id]))
+    expect(result.results.map((hit) => hit.text).join("\n")).toContain("needle command")
+    expect(
+      JSON.stringify(yield* query({ operation: "search", query: "metadata-only", session_id: session.id })),
+    ).not.toContain(completed.id)
+  })
 
   it.instance("reads bounded original slices with code-point offsets and leaves source data unchanged", function* () {
     const session = yield* (yield* Session.Service).create({})

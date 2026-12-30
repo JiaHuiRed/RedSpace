@@ -16,58 +16,48 @@ describe("file fsmonitor", () => {
     return
   }
 
-  it.instance(
-    "status does not start fsmonitor for readonly git checks",
-    () =>
-      Effect.gen(function* () {
-        const { File } = yield* Effect.promise(() => import("../../src/file"))
-        const { TestInstance } = yield* Effect.promise(() => import("../fixture/fixture"))
-        const directory = (yield* TestInstance).directory
-        const target = path.join(directory, "tracked.txt")
+  it.instance("status does not start fsmonitor for readonly git checks", function* () {
+    const { File } = yield* Effect.promise(() => import("../../src/file"))
+    const { TestInstance } = yield* Effect.promise(() => import("../fixture/fixture"))
+    const directory = (yield* TestInstance).directory
+    const target = path.join(directory, "tracked.txt")
 
-        yield* Effect.promise(() => fs.writeFile(target, "base\n"))
-        yield* Effect.promise(() => $`git add tracked.txt`.cwd(directory).quiet())
-        yield* Effect.promise(() => $`git commit -m init`.cwd(directory).quiet())
-        yield* Effect.promise(() => $`git config core.fsmonitor true`.cwd(directory).quiet())
-        yield* Effect.promise(() => $`git fsmonitor--daemon stop`.cwd(directory).quiet().nothrow())
-        yield* Effect.promise(() => fs.writeFile(target, "next\n"))
-        yield* Effect.promise(() => fs.writeFile(path.join(directory, "new.txt"), "new\n"))
+    yield* Effect.promise(() => fs.writeFile(target, "base\n"))
+    yield* Effect.promise(() => $`git add tracked.txt`.cwd(directory).quiet())
+    yield* Effect.promise(() => $`git commit -m init`.cwd(directory).quiet())
+    yield* Effect.promise(() => $`git config core.fsmonitor true`.cwd(directory).quiet())
+    yield* Effect.promise(() => $`git fsmonitor--daemon stop`.cwd(directory).quiet().nothrow())
+    yield* Effect.promise(() => fs.writeFile(target, "next\n"))
+    yield* Effect.promise(() => fs.writeFile(path.join(directory, "new.txt"), "new\n"))
 
-        const before = yield* Effect.promise(() => $`git fsmonitor--daemon status`.cwd(directory).quiet().nothrow())
-        expect(before.exitCode).not.toBe(0)
+    const before = yield* Effect.promise(() => $`git fsmonitor--daemon status`.cwd(directory).quiet().nothrow())
+    expect(before.exitCode).not.toBe(0)
 
-        yield* File.use.status()
+    yield* File.use.status()
 
-        const after = yield* Effect.promise(() => $`git fsmonitor--daemon status`.cwd(directory).quiet().nothrow())
-        expect(after.exitCode).not.toBe(0)
-      }),
-    { git: true },
-  )
+    const after = yield* Effect.promise(() => $`git fsmonitor--daemon status`.cwd(directory).quiet().nothrow())
+    expect(after.exitCode).not.toBe(0)
+  }, { git: true })
 
-  it.instance(
-    "read does not start fsmonitor for git diffs",
-    () =>
-      Effect.gen(function* () {
-        const { File } = yield* Effect.promise(() => import("../../src/file"))
-        const { TestInstance } = yield* Effect.promise(() => import("../fixture/fixture"))
-        const directory = (yield* TestInstance).directory
-        const target = path.join(directory, "tracked.txt")
+  it.instance("read does not start fsmonitor for git diffs", function* () {
+    const { File } = yield* Effect.promise(() => import("../../src/file"))
+    const { TestInstance } = yield* Effect.promise(() => import("../fixture/fixture"))
+    const directory = (yield* TestInstance).directory
+    const target = path.join(directory, "tracked.txt")
 
-        yield* Effect.promise(() => fs.writeFile(target, "base\n"))
-        yield* Effect.promise(() => $`git add tracked.txt`.cwd(directory).quiet())
-        yield* Effect.promise(() => $`git commit -m init`.cwd(directory).quiet())
-        yield* Effect.promise(() => $`git config core.fsmonitor true`.cwd(directory).quiet())
-        yield* Effect.promise(() => $`git fsmonitor--daemon stop`.cwd(directory).quiet().nothrow())
-        yield* Effect.promise(() => fs.writeFile(target, "next\n"))
+    yield* Effect.promise(() => fs.writeFile(target, "base\n"))
+    yield* Effect.promise(() => $`git add tracked.txt`.cwd(directory).quiet())
+    yield* Effect.promise(() => $`git commit -m init`.cwd(directory).quiet())
+    yield* Effect.promise(() => $`git config core.fsmonitor true`.cwd(directory).quiet())
+    yield* Effect.promise(() => $`git fsmonitor--daemon stop`.cwd(directory).quiet().nothrow())
+    yield* Effect.promise(() => fs.writeFile(target, "next\n"))
 
-        const before = yield* Effect.promise(() => $`git fsmonitor--daemon status`.cwd(directory).quiet().nothrow())
-        expect(before.exitCode).not.toBe(0)
+    const before = yield* Effect.promise(() => $`git fsmonitor--daemon status`.cwd(directory).quiet().nothrow())
+    expect(before.exitCode).not.toBe(0)
 
-        yield* File.use.read("tracked.txt")
+    yield* File.use.read("tracked.txt")
 
-        const after = yield* Effect.promise(() => $`git fsmonitor--daemon status`.cwd(directory).quiet().nothrow())
-        expect(after.exitCode).not.toBe(0)
-      }),
-    { git: true },
-  )
+    const after = yield* Effect.promise(() => $`git fsmonitor--daemon status`.cwd(directory).quiet().nothrow())
+    expect(after.exitCode).not.toBe(0)
+  }, { git: true })
 })

@@ -8,7 +8,7 @@ import { LSP } from "@/lsp/lsp"
 import * as LSPServer from "@/lsp/server"
 import { Process } from "@/util/process"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
-import { provideTmpdirInstance, TestInstance } from "../fixture/fixture"
+import { provideTmpdirInstance, TestInstance, inDirectory } from "../fixture/fixture"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
 
 const it = testEffect(Layer.mergeAll(LSP.defaultLayer, CrossSpawnSpawner.defaultLayer))
@@ -30,59 +30,53 @@ describe("LSP service lifecycle", () => {
   })
 
   for (const phase of ["spawn", "initialize", "ready"] as const) {
-    it.live(`disposal stops the shared server during ${phase}`, () =>
-      provideTmpdirInstance(
-        (dir) =>
-          Effect.gen(function* () {
-            const lsp = yield* LSP.Service
-            expect(yield* lsp.runtimeStats).toEqual({ connected: 0, starting: 0, broken: 0 })
-            const file = path.join(dir, "test.ts")
-            yield* Effect.promise(() => Bun.write(file, "export const x = 1"))
-            const child = spawn(
-              process.execPath,
-              phase === "initialize"
-                ? ["-e", 'process.stdin.once("data", () => process.stderr.write("init")); setInterval(() => {}, 1000)']
-                : [fakeServer],
-            )
-            yield* Effect.addFinalizer(() => Effect.promise(() => Process.stop(child)))
-            const started = Promise.withResolvers<void>()
-            const release = Promise.withResolvers<void>()
-            if (phase === "initialize") child.stderr.once("data", () => started.resolve())
-            spawnSpy.mockImplementation(async () => {
-              if (phase === "spawn") {
-                started.resolve()
-                await release.promise
-              }
-              return { process: child }
-            })
-            const requests = yield* Effect.forkScoped(
-              Effect.all([lsp.touchFile(file), lsp.touchFile(file)], { concurrency: "unbounded" }),
-            )
-            if (phase === "ready") {
-              yield* awaitWithTimeout(Fiber.join(requests), "server never initialized", "5 seconds")
-              expect(yield* lsp.status()).toHaveLength(1)
-              expect(yield* lsp.runtimeStats).toMatchObject({ connected: 1, starting: 0 })
-            } else {
-              yield* awaitWithTimeout(
-                Effect.promise(() => started.promise),
-                `never reached ${phase}`,
-                "5 seconds",
-              )
-              expect(yield* lsp.runtimeStats).toMatchObject({ connected: 0, starting: 1 })
-            }
-            yield* Effect.promise(() => disposeInstance(dir))
-            expect(yield* lsp.runtimeStats).toEqual({ connected: 0, starting: 0, broken: 0 })
-            release.resolve()
-            yield* awaitWithTimeout(
-              Effect.promise(() => child.exited),
-              `server survived disposal during ${phase}`,
-            )
-            yield* awaitWithTimeout(Fiber.join(requests), "requests stuck after disposal")
-            expect(spawnSpy).toHaveBeenCalledTimes(1)
-          }),
-        { config: { lsp: true } },
-      ),
-    )
+    it.live(`disposal stops the shared server during ${phase}`, inDirectory(function* (dir) {
+      const lsp = yield* LSP.Service
+      expect(yield* lsp.runtimeStats).toEqual({ connected: 0, starting: 0, broken: 0 })
+      const file = path.join(dir, "test.ts")
+      yield* Effect.promise(() => Bun.write(file, "export const x = 1"))
+      const child = spawn(
+        process.execPath,
+        phase === "initialize"
+          ? ["-e", 'process.stdin.once("data", () => process.stderr.write("init")); setInterval(() => {}, 1000)']
+          : [fakeServer],
+      )
+      yield* Effect.addFinalizer(() => Effect.promise(() => Process.stop(child)))
+      const started = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      if (phase === "initialize") child.stderr.once("data", () => started.resolve())
+      spawnSpy.mockImplementation(async () => {
+        if (phase === "spawn") {
+          started.resolve()
+          await release.promise
+        }
+        return { process: child }
+      })
+      const requests = yield* Effect.forkScoped(
+        Effect.all([lsp.touchFile(file), lsp.touchFile(file)], { concurrency: "unbounded" }),
+      )
+      if (phase === "ready") {
+        yield* awaitWithTimeout(Fiber.join(requests), "server never initialized", "5 seconds")
+        expect(yield* lsp.status()).toHaveLength(1)
+        expect(yield* lsp.runtimeStats).toMatchObject({ connected: 1, starting: 0 })
+      } else {
+        yield* awaitWithTimeout(
+          Effect.promise(() => started.promise),
+          `never reached ${phase}`,
+          "5 seconds",
+        )
+        expect(yield* lsp.runtimeStats).toMatchObject({ connected: 0, starting: 1 })
+      }
+      yield* Effect.promise(() => disposeInstance(dir))
+      expect(yield* lsp.runtimeStats).toEqual({ connected: 0, starting: 0, broken: 0 })
+      release.resolve()
+      yield* awaitWithTimeout(
+        Effect.promise(() => child.exited),
+        `server survived disposal during ${phase}`,
+      )
+      yield* awaitWithTimeout(Fiber.join(requests), "requests stuck after disposal")
+      expect(spawnSpy).toHaveBeenCalledTimes(1)
+    }, { config: { lsp: true } }))
   }
 
   it.instance(
@@ -148,49 +142,33 @@ describe("LSP service lifecycle", () => {
     expect(yield* lsp.status()).toHaveLength(1)
   }, typescriptProject)
 
-  it.live("runtimeStats observes broken servers without retrying the launch", () =>
-    provideTmpdirInstance(
-      (dir) =>
-        Effect.gen(function* () {
-          const lsp = yield* LSP.Service
-          yield* lsp.touchFile(path.join(dir, "broken.ts"))
-          const stats = yield* lsp.runtimeStats
-          expect(stats.broken).toBeGreaterThan(0)
-          expect(yield* lsp.runtimeStats).toEqual(stats)
-          expect(spawnSpy).toHaveBeenCalledTimes(1)
-        }),
-      { config: { lsp: true } },
-    ),
-  )
+  it.live("runtimeStats observes broken servers without retrying the launch", inDirectory(function* (dir) {
+    const lsp = yield* LSP.Service
+    yield* lsp.touchFile(path.join(dir, "broken.ts"))
+    const stats = yield* lsp.runtimeStats
+    expect(stats.broken).toBeGreaterThan(0)
+    expect(yield* lsp.runtimeStats).toEqual(stats)
+    expect(spawnSpy).toHaveBeenCalledTimes(1)
+  }, { config: { lsp: true } }))
 
-  it.live("repeated init leaves queries empty when LSP is unset", () =>
-    provideTmpdirInstance((dir) =>
-      Effect.gen(function* () {
-        const lsp = yield* LSP.Service
-        yield* lsp.init()
-        yield* lsp.init()
-        const pos = { file: path.join(dir, "nonexistent.ts"), line: 0, character: 0 }
-        expect(yield* lsp.hasClients(path.join(dir, "test.ts"))).toBe(false)
-        expect(yield* lsp.status()).toEqual([])
-        expect(yield* lsp.diagnostics()).toEqual({})
-        expect(yield* lsp.workspaceSymbol("test")).toEqual([])
-        expect(yield* lsp.definition(pos)).toEqual([])
-        expect(yield* lsp.references(pos)).toEqual([])
-      }),
-    ),
-  )
+  it.live("repeated init leaves queries empty when LSP is unset", inDirectory(function* (dir) {
+    const lsp = yield* LSP.Service
+    yield* lsp.init()
+    yield* lsp.init()
+    const pos = { file: path.join(dir, "nonexistent.ts"), line: 0, character: 0 }
+    expect(yield* lsp.hasClients(path.join(dir, "test.ts"))).toBe(false)
+    expect(yield* lsp.status()).toEqual([])
+    expect(yield* lsp.diagnostics()).toEqual({})
+    expect(yield* lsp.workspaceSymbol("test")).toEqual([])
+    expect(yield* lsp.definition(pos)).toEqual([])
+    expect(yield* lsp.references(pos)).toEqual([])
+  }))
 
-  it.live("enabled LSP accepts TypeScript files only within the instance", () =>
-    provideTmpdirInstance(
-      (dir) =>
-        Effect.gen(function* () {
-          const lsp = yield* LSP.Service
-          expect(yield* lsp.hasClients(path.join(dir, "test.ts"))).toBe(true)
-          expect(yield* lsp.hasClients(path.join(dir, "..", "outside.ts"))).toBe(false)
-        }),
-      { config: { lsp: true } },
-    ),
-  )
+  it.live("enabled LSP accepts TypeScript files only within the instance", inDirectory(function* (dir) {
+    const lsp = yield* LSP.Service
+    expect(yield* lsp.hasClients(path.join(dir, "test.ts"))).toBe(true)
+    expect(yield* lsp.hasClients(path.join(dir, "..", "outside.ts"))).toBe(false)
+  }, { config: { lsp: true } }))
 
   it.live("hasClients() keeps built-in LSPs when config object is provided", () =>
     provideTmpdirInstance(

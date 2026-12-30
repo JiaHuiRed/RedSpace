@@ -22,7 +22,12 @@ import { Token } from "@/util/token"
 import * as Log from "@redcode-ai/core/util/log"
 import { Permission } from "../../src/permission"
 import { Plugin } from "../../src/plugin"
-import { provideTmpdirInstance, provideTmpdirServer, TestInstance } from "../fixture/fixture"
+import {
+  provideTmpdirInstance,
+  TestInstance,
+  inDirectory,
+  withServer,
+} from "../fixture/fixture"
 import { Session as SessionNs } from "@/session/session"
 import { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
@@ -118,6 +123,15 @@ function breakerProviderCfg(url: string) {
       },
     },
   }
+}
+
+function compactionInput(
+  sessionID: SessionID,
+  messages: MessageV2.WithParts[],
+  mode: "auto" | "manual",
+  parentID = messages.at(-1)!.info.id,
+) {
+  return { sessionID, messages, parentID, auto: mode === "auto" }
 }
 
 function createUserMessage(sessionID: SessionID, text: string, model: MessageV2.User["model"] = ref) {
@@ -499,148 +513,126 @@ describe("session.compaction.isOverflow", () => {
 })
 
 describe("session.compaction.create", () => {
-  it.live(
-    "creates a compaction user message and part",
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const compact = yield* SessionCompaction.Service
-        const ssn = yield* SessionNs.Service
+  it.live("creates a compaction user message and part", inDirectory(function* () {
+    const compact = yield* SessionCompaction.Service
+    const ssn = yield* SessionNs.Service
 
-        const info = yield* ssn.create({})
+    const info = yield* ssn.create({})
 
-        yield* compact.create({
-          sessionID: info.id,
-          agent: "build",
-          model: ref,
-          auto: true,
-          overflow: true,
-        })
+    yield* compact.create({
+      sessionID: info.id,
+      agent: "build",
+      model: ref,
+      auto: true,
+      overflow: true,
+    })
 
-        const msgs = yield* ssn.messages({ sessionID: info.id })
-        expect(msgs).toHaveLength(1)
-        expect(msgs[0].info.role).toBe("user")
-        expect(msgs[0].parts).toHaveLength(1)
-        expect(msgs[0].parts[0]).toMatchObject({
-          type: "compaction",
-          auto: true,
-          overflow: true,
-        })
+    const msgs = yield* ssn.messages({ sessionID: info.id })
+    expect(msgs).toHaveLength(1)
+    expect(msgs[0].info.role).toBe("user")
+    expect(msgs[0].parts).toHaveLength(1)
+    expect(msgs[0].parts[0]).toMatchObject({
+      type: "compaction",
+      auto: true,
+      overflow: true,
+    })
 
-        // 260819 cc 原本这里还有一段对 SessionV2.messages 的断言（compaction 记录出现在
-        // session_message 表）。那是 experimentalEventSystem 双写路径的产物——引擎侧发布
-        // SessionEvent.Compaction.Started，经 EventV2Bridge 桥回 SyncEvent 投影入表。双写
-        // 已摘（生产从未开启，/v2 路由组不在 openapi 里、客户端无法调用），断言随之退役。
-      }),
-    ),
-  )
+    // 260819 cc 原本这里还有一段对 SessionV2.messages 的断言（compaction 记录出现在
+    // session_message 表）。那是 experimentalEventSystem 双写路径的产物——引擎侧发布
+    // SessionEvent.Compaction.Started，经 EventV2Bridge 桥回 SyncEvent 投影入表。双写
+    // 已摘（生产从未开启，/v2 路由组不在 openapi 里、客户端无法调用），断言随之退役。
+  }))
 
   // 261104 Red 回归：caller 传来的 model 丢 variant 时（2026-11-03 ses_ffe5e5… 事故形态），
   // 压缩父消息以会话当前选择兜底，父→SUM→followup→续跑全链 variant 不再掉档。
-  it.live(
-    "compaction parent inherits session variant when caller model lacks one",
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const compact = yield* SessionCompaction.Service
-        const ssn = yield* SessionNs.Service
+  it.live("compaction parent inherits session variant when caller model lacks one", inDirectory(function* () {
+    const compact = yield* SessionCompaction.Service
+    const ssn = yield* SessionNs.Service
 
-        const info = yield* ssn.create({
-          model: { id: ModelID.make("test-model"), providerID: ProviderID.make("test"), variant: "max" },
-        })
+    const info = yield* ssn.create({
+      model: { id: ModelID.make("test-model"), providerID: ProviderID.make("test"), variant: "max" },
+    })
 
-        yield* compact.create({
-          sessionID: info.id,
-          agent: "build",
-          model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test-model") },
-          auto: true,
-        })
+    yield* compact.create({
+      sessionID: info.id,
+      agent: "build",
+      model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test-model") },
+      auto: true,
+    })
 
-        const msgs = yield* ssn.messages({ sessionID: info.id })
-        const parent = msgs[0].info
-        expect(parent).toMatchObject({ role: "user" })
-        const model = parent.role === "user" ? parent.model : undefined
-        expect(model).toMatchObject({
-          providerID: "test",
-          modelID: "test-model",
-          variant: "max",
-        })
-      }),
-    ),
-  )
+    const msgs = yield* ssn.messages({ sessionID: info.id })
+    const parent = msgs[0].info
+    expect(parent).toMatchObject({ role: "user" })
+    const model = parent.role === "user" ? parent.model : undefined
+    expect(model).toMatchObject({
+      providerID: "test",
+      modelID: "test-model",
+      variant: "max",
+    })
+  }))
 
-  it.live(
-    "compaction parent does not inherit session variant across models",
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const compact = yield* SessionCompaction.Service
-        const ssn = yield* SessionNs.Service
+  it.live("compaction parent does not inherit session variant across models", inDirectory(function* () {
+    const compact = yield* SessionCompaction.Service
+    const ssn = yield* SessionNs.Service
 
-        const info = yield* ssn.create({
-          model: { id: ModelID.make("test-model"), providerID: ProviderID.make("test"), variant: "max" },
-        })
+    const info = yield* ssn.create({
+      model: { id: ModelID.make("test-model"), providerID: ProviderID.make("test"), variant: "max" },
+    })
 
-        yield* compact.create({
-          sessionID: info.id,
-          agent: "build",
-          model: { providerID: ProviderID.make("test"), modelID: ModelID.make("other-model") },
-          auto: true,
-        })
+    yield* compact.create({
+      sessionID: info.id,
+      agent: "build",
+      model: { providerID: ProviderID.make("test"), modelID: ModelID.make("other-model") },
+      auto: true,
+    })
 
-        const msgs = yield* ssn.messages({ sessionID: info.id })
-        const parent = msgs[0].info
-        expect(parent).toMatchObject({ role: "user" })
-        const model = parent.role === "user" ? parent.model : undefined
-        expect(model?.variant).toBeUndefined()
-      }),
-    ),
-  )
+    const msgs = yield* ssn.messages({ sessionID: info.id })
+    const parent = msgs[0].info
+    expect(parent).toMatchObject({ role: "user" })
+    const model = parent.role === "user" ? parent.model : undefined
+    expect(model?.variant).toBeUndefined()
+  }))
 })
 
 describe("session.compaction.prune", () => {
-  it.live(
-    "compacts old bash output but protects skill output in the same turn",
-    provideTmpdirInstance(
-      (dir) =>
-        Effect.gen(function* () {
-          const compact = yield* SessionCompaction.Service
-          const ssn = yield* SessionNs.Service
-          const sessionID = (yield* ssn.create({})).id
-          const user = yield* createUserMessage(sessionID, "first")
-          const assistant = yield* createAssistantMessage(sessionID, user.id, dir)
-          for (const tool of ["bash", "skill"]) {
-            yield* ssn.updatePart({
-              id: PartID.ascending(),
-              messageID: assistant.id,
-              sessionID,
-              type: "tool",
-              callID: crypto.randomUUID(),
-              tool,
-              state: {
-                status: "completed",
-                input: {},
-                output: "x".repeat(200_000),
-                title: "done",
-                metadata: {},
-                time: { start: Date.now(), end: Date.now() },
-              },
-            })
-          }
-          yield* createUserMessage(sessionID, "second")
-          yield* createUserMessage(sessionID, "third")
+  it.live("compacts old bash output but protects skill output in the same turn", inDirectory(function* (dir) {
+    const compact = yield* SessionCompaction.Service
+    const ssn = yield* SessionNs.Service
+    const sessionID = (yield* ssn.create({})).id
+    const user = yield* createUserMessage(sessionID, "first")
+    const assistant = yield* createAssistantMessage(sessionID, user.id, dir)
+    for (const tool of ["bash", "skill"]) {
+      yield* ssn.updatePart({
+        id: PartID.ascending(),
+        messageID: assistant.id,
+        sessionID,
+        type: "tool",
+        callID: crypto.randomUUID(),
+        tool,
+        state: {
+          status: "completed",
+          input: {},
+          output: "x".repeat(200_000),
+          title: "done",
+          metadata: {},
+          time: { start: Date.now(), end: Date.now() },
+        },
+      })
+    }
+    yield* createUserMessage(sessionID, "second")
+    yield* createUserMessage(sessionID, "third")
 
-          yield* compact.prune({ sessionID })
+    yield* compact.prune({ sessionID })
 
-          const msgs = yield* ssn.messages({ sessionID })
-          const tools = msgs.flatMap((msg) => msg.parts).filter((part) => part.type === "tool")
-          for (const tool of ["bash", "skill"]) {
-            const part = tools.find((part) => part.tool === tool)
-            if (part?.state.status !== "completed") throw new Error(`Missing completed ${tool} output`)
-            if (tool === "bash") expect(part.state.time.compacted).toBeNumber()
-            else expect(part.state.time.compacted).toBeUndefined()
-          }
-        }),
-      { config: { compaction: { prune: true } } },
-    ),
-  )
+    const msgs = yield* ssn.messages({ sessionID })
+    const tools = msgs.flatMap((msg) => msg.parts).filter((part) => part.type === "tool")
+    for (const tool of ["bash", "skill"]) {
+      const part = tools.find((part) => part.tool === tool)
+      if (part?.state.status !== "completed") throw new Error(`Missing completed ${tool} output`)
+      if (tool === "bash") expect(part.state.time.compacted).toBeNumber()
+      else expect(part.state.time.compacted).toBeUndefined()
+    }
+  }, { config: { compaction: { prune: true } } }))
 })
 
 describe("session.compaction.process", () => {
@@ -664,9 +656,7 @@ describe("session.compaction.process", () => {
         yield* createUserMessage(chat.id, "Keep fixing the parser.")
         yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
         const messages = yield* ssn.messages({ sessionID: chat.id })
-        yield* SessionCompaction.use.process({
-          parentID: messages.at(-1)!.info.id, messages, sessionID: chat.id, auto: false,
-        })
+        yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual"))
         expect(captured).toContain("We named our lantern Aurora")
         expect(captured).toContain("## Conversation Continuity")
         expect(captured).toContain("who said or experienced what")
@@ -739,9 +729,7 @@ describe("session.compaction.process", () => {
           })
           yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
           const messages = yield* ssn.messages({ sessionID: chat.id })
-          expect(yield* SessionCompaction.use.process({
-            parentID: messages.at(-1)!.info.id, messages, sessionID: chat.id, auto: false,
-          })).toBe("continue")
+          expect(yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual"))).toBe("continue")
           expect(executed).toBe(0)
           // A matching snapshot can move the replacement without moving the summary request.
           expect(JSON.stringify(captured?.messages)).toContain(opening)
@@ -867,9 +855,7 @@ describe("session.compaction.process", () => {
       const next = yield* createUserMessage(chat.id, "Second task")
       yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
       const before = yield* ssn.messages({ sessionID: chat.id })
-      expect(yield* SessionCompaction.use.process({
-        parentID: before.at(-1)!.info.id, messages: before, sessionID: chat.id, auto: false,
-      })).toBe("continue")
+      expect(yield* SessionCompaction.use.process(compactionInput(chat.id, before, "manual"))).toBe("continue")
       const second = yield* createAssistantMessage(chat.id, next.id, ctx.directory)
       yield* ssn.updatePart({
         id: PartID.ascending(), messageID: second.id, sessionID: chat.id, type: "text",
@@ -887,9 +873,7 @@ describe("session.compaction.process", () => {
       }]]))
       yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
       const messages = yield* ssn.messages({ sessionID: chat.id })
-      expect(yield* SessionCompaction.use.process({
-        parentID: messages.at(-1)!.info.id, messages, sessionID: chat.id, auto: false,
-      })).toBe("continue")
+      expect(yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual"))).toBe("continue")
       const wire = JSON.stringify(inputs[0]?.messages)
       expect(wire).toContain("First window completed.")
       expect(wire).toContain("still visible after compaction")
@@ -947,12 +931,7 @@ describe("session.compaction.process", () => {
      yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
      const messages = yield* ssn.messages({ sessionID: chat.id })
      expect(
-       yield* SessionCompaction.use.process({
-         parentID: messages.at(-1)!.info.id,
-         messages,
-         sessionID: chat.id,
-         auto: false,
-       }),
+       yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual")),
      ).toBe("continue")
      const wire = JSON.stringify(captured?.messages)
      // 已驱逐的图用主请求同款占位符，不再是 strip 占位符
@@ -1233,9 +1212,7 @@ describe("session.compaction.process", () => {
       yield* createUserMessage(chat.id, "Continue the task.", selectedModel)
       yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: selectedModel, auto: false })
       const messages = yield* ssn.messages({ sessionID: chat.id })
-      expect(yield* SessionCompaction.use.process({
-        parentID: messages.at(-1)!.info.id, messages, sessionID: chat.id, auto: false,
-      })).toBe("continue")
+      expect(yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual"))).toBe("continue")
       expect(inputs).toHaveLength(1)
       expect(inputs[0]?.model.id).toBe(ModelID.make("test-model"))
       expect(inputs[0]?.user.model.variant).toBe("high")
@@ -1278,9 +1255,7 @@ describe("session.compaction.process", () => {
       const latest = yield* createUserMessage(chat.id, "Continue only the unfinished work.")
       yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: true })
       const messages = yield* ssn.messages({ sessionID: chat.id })
-      expect(yield* SessionCompaction.use.process({
-        parentID: messages.at(-1)!.info.id, messages, sessionID: chat.id, auto: true,
-      })).toBe("continue")
+      expect(yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "auto"))).toBe("continue")
       expect(inputs).toHaveLength(1)
       const blocks = ContextCompaction.list(chat.id)
       expect(blocks).toHaveLength(1)
@@ -1331,9 +1306,7 @@ describe("session.compaction.process", () => {
         yield* createUserMessage(chat.id, "This latest request stays live.")
         yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: true })
         const messages = yield* ssn.messages({ sessionID: chat.id })
-        const result = yield* SessionCompaction.use.process({
-          parentID: messages.at(-1)!.info.id, messages, sessionID: chat.id, auto: true,
-        })
+        const result = yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "auto"))
         const blocks = ContextCompaction.list(chat.id)
         expect(ContextCompaction.content(ContextCompaction.getRaw(chat.id, done.id))).toContain(body)
         if (kind === "prefix" || kind === "zero") {
@@ -1386,9 +1359,7 @@ describe("session.compaction.process", () => {
       yield* createUserMessage(chat.id, "Continue.")
       yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: true })
       const messages = yield* ssn.messages({ sessionID: chat.id })
-      expect(yield* SessionCompaction.use.process({
-        parentID: messages.at(-1)!.info.id, messages, sessionID: chat.id, auto: true,
-      })).toBe("stop")
+      expect(yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "auto"))).toBe("stop")
       expect(inputs).toHaveLength(0)
       expect(ContextCompaction.list(chat.id)).toEqual([])
       const summary = (yield* ssn.messages({ sessionID: chat.id })).findLast(
@@ -1435,9 +1406,7 @@ describe("session.compaction.process", () => {
       yield* createUserMessage(chat.id, "Continue implementation.")
       yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
       const messages = yield* ssn.messages({ sessionID: chat.id })
-      yield* SessionCompaction.use.process({
-        parentID: messages.at(-1)!.info.id, messages, sessionID: chat.id, auto: false,
-      })
+      yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual"))
       const timing = evidence.mock.calls.find((call) => call[0] === "native compaction stages")?.[1]
       expect(timing?.model_ms.first_event).toBeGreaterThanOrEqual(0)
       expect(timing?.model_ms.first_content).toBeNull()
@@ -1461,12 +1430,7 @@ describe("session.compaction.process", () => {
     const msgs = yield* ssn.messages({ sessionID: session.id })
 
     const exit = yield* Effect.exit(
-      SessionCompaction.use.process({
-        parentID: reply.id,
-        messages: msgs,
-        sessionID: session.id,
-        auto: false,
-      }),
+      SessionCompaction.use.process(compactionInput(session.id, msgs, "manual", reply.id)),
     )
 
     expect(Exit.isFailure(exit)).toBe(true)
@@ -1494,12 +1458,7 @@ describe("session.compaction.process", () => {
     })
     yield* Effect.addFinalizer(() => Effect.sync(unsub))
 
-    const result = yield* SessionCompaction.use.process({
-      parentID: msg.id,
-      messages: msgs,
-      sessionID: session.id,
-      auto: false,
-    })
+    const result = yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual", msg.id))
 
     yield* Deferred.await(done).pipe(Effect.timeout("500 millis"))
     expect(result).toBe("continue")
@@ -1514,12 +1473,7 @@ describe("session.compaction.process", () => {
       const msg = yield* createUserMessage(session.id, "hello")
       const msgs = yield* ssn.messages({ sessionID: session.id })
 
-      const result = yield* SessionCompaction.use.process({
-        parentID: msg.id,
-        messages: msgs,
-        sessionID: session.id,
-        auto: false,
-      })
+      const result = yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual", msg.id))
 
       const summary = (yield* ssn.messages({ sessionID: session.id })).find(
         (msg) => msg.info.role === "assistant" && msg.info.summary,
@@ -1540,12 +1494,7 @@ describe("session.compaction.process", () => {
     const msg = yield* createUserMessage(session.id, "hello")
     const msgs = yield* ssn.messages({ sessionID: session.id })
 
-    const result = yield* SessionCompaction.use.process({
-      parentID: msg.id,
-      messages: msgs,
-      sessionID: session.id,
-      auto: true,
-    })
+    const result = yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "auto", msg.id))
 
     const all = yield* ssn.messages({ sessionID: session.id })
     const last = all.at(-1)
@@ -1581,12 +1530,7 @@ describe("session.compaction.process", () => {
       const msgs = yield* ssn.messages({ sessionID: session.id })
       const parent = msgs.at(-1)?.info.id
       expect(parent).toBeTruthy()
-      yield* SessionCompaction.use.process({
-        parentID: parent!,
-        messages: msgs,
-        sessionID: session.id,
-        auto: false,
-      })
+      yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual", parent!))
 
       const part = yield* readCompactionPart(session.id)
       expect(part?.type).toBe("compaction")
@@ -1622,12 +1566,7 @@ describe("session.compaction.process", () => {
 
         const msgs = yield* ssn.messages({ sessionID: session.id })
         expect(
-          yield* SessionCompaction.use.process({
-            parentID: msgs.at(-1)!.info.id,
-            messages: msgs,
-            sessionID: session.id,
-            auto: false,
-          }),
+          yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual")),
         ).toBe("stop")
 
         const all = yield* ssn.messages({ sessionID: session.id })
@@ -1665,12 +1604,7 @@ describe("session.compaction.process", () => {
 
         const messages = yield* ssn.messages({ sessionID: chat.id })
         expect(
-          yield* SessionCompaction.use.process({
-            parentID: messages.at(-1)!.info.id,
-            messages,
-            sessionID: chat.id,
-            auto: false,
-          }),
+          yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual")),
         ).toBe("stop")
 
         const all = yield* ssn.messages({ sessionID: chat.id })
@@ -1720,12 +1654,7 @@ describe("session.compaction.process", () => {
 
         const msgs = yield* ssn.messages({ sessionID: session.id })
         expect(
-          yield* SessionCompaction.use.process({
-            parentID: msgs.at(-1)!.info.id,
-            messages: msgs,
-            sessionID: session.id,
-            auto: false,
-          }),
+          yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual")),
         ).toBe("stop")
 
         const all = yield* ssn.messages({ sessionID: session.id })
@@ -1760,12 +1689,7 @@ describe("session.compaction.process", () => {
 
         const messages = yield* ssn.messages({ sessionID: chat.id })
         expect(
-          yield* SessionCompaction.use.process({
-            parentID: messages.at(-1)!.info.id,
-            messages,
-            sessionID: chat.id,
-            auto: false,
-          }),
+          yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual")),
         ).toBe("stop")
 
         const all = yield* ssn.messages({ sessionID: chat.id })
@@ -1814,12 +1738,7 @@ describe("session.compaction.process", () => {
 
         const msgs = yield* ssn.messages({ sessionID: session.id })
         expect(
-          yield* SessionCompaction.use.process({
-            parentID: msgs.at(-1)!.info.id,
-            messages: msgs,
-            sessionID: session.id,
-            auto: false,
-          }),
+          yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual")),
         ).toBe("stop")
 
         const all = yield* ssn.messages({ sessionID: session.id })
@@ -1854,12 +1773,7 @@ describe("session.compaction.process", () => {
 
         const messages = yield* ssn.messages({ sessionID: chat.id })
         expect(
-          yield* SessionCompaction.use.process({
-            parentID: messages.at(-1)!.info.id,
-            messages,
-            sessionID: chat.id,
-            auto: false,
-          }),
+          yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual")),
         ).toBe("stop")
 
         const all = yield* ssn.messages({ sessionID: chat.id })
@@ -1896,12 +1810,7 @@ describe("session.compaction.process", () => {
       const msgs = yield* ssn.messages({ sessionID: session.id })
       const parent = msgs.at(-1)?.info.id
       expect(parent).toBeTruthy()
-      yield* SessionCompaction.use.process({
-        parentID: parent!,
-        messages: msgs,
-        sessionID: session.id,
-        auto: false,
-      })
+      yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual", parent!))
 
       const part = yield* readCompactionPart(session.id)
       expect(part?.type).toBe("compaction")
@@ -2056,12 +1965,7 @@ describe("session.compaction.process", () => {
       const msg = yield* createUserMessage(session.id, "hello")
       const msgs = yield* ssn.messages({ sessionID: session.id })
 
-      const result = yield* SessionCompaction.use.process({
-        parentID: msg.id,
-        messages: msgs,
-        sessionID: session.id,
-        auto: true,
-      })
+      const result = yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "auto", msg.id))
 
       const all = yield* ssn.messages({ sessionID: session.id })
       const last = all.at(-1)
@@ -2207,12 +2111,7 @@ describe("session.compaction.process", () => {
         yield* Effect.addFinalizer(() => Effect.sync(off))
 
         const fiber = yield* SessionCompaction.use
-          .process({
-            parentID: msg.id,
-            messages: msgs,
-            sessionID: session.id,
-            auto: false,
-          })
+          .process(compactionInput(session.id, msgs, "manual", msg.id))
           .pipe(Effect.forkChild)
 
         const retry = yield* Deferred.await(ready).pipe(Effect.timeout("1 second"))
@@ -2242,12 +2141,7 @@ describe("session.compaction.process", () => {
       const msg = yield* createUserMessage(session.id, "hello")
       const msgs = yield* ssn.messages({ sessionID: session.id })
       const fiber = yield* SessionCompaction.use
-        .process({
-          parentID: msg.id,
-          messages: msgs,
-          sessionID: session.id,
-          auto: false,
-        })
+        .process(compactionInput(session.id, msgs, "manual", msg.id))
         .pipe(Effect.forkChild)
 
       yield* Deferred.await(ready).pipe(Effect.timeout("1 second"))
@@ -2283,12 +2177,7 @@ describe("session.compaction.process", () => {
         const session = yield* ssn.create({})
         const msg = yield* createUserMessage(session.id, "hello")
         const msgs = yield* ssn.messages({ sessionID: session.id })
-        yield* SessionCompaction.use.process({
-          parentID: msg.id,
-          messages: msgs,
-          sessionID: session.id,
-          auto: false,
-        })
+        yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual", msg.id))
 
         const summary = (yield* ssn.messages({ sessionID: session.id })).find(
           (item) => item.info.role === "assistant" && item.info.summary,
@@ -2358,12 +2247,7 @@ describe("session.compaction.process", () => {
         const msgs = yield* ssn.messages({ sessionID: session.id })
         const parent = msgs.at(-1)?.info.id
         expect(parent).toBeTruthy()
-        yield* SessionCompaction.use.process({
-          parentID: parent!,
-          messages: msgs,
-          sessionID: session.id,
-          auto: false,
-        })
+        yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual", parent!))
 
         expect(captured).toContain("older context")
         expect(captured).not.toContain("keep this turn")
@@ -2659,21 +2543,11 @@ describe("session.compaction.process", () => {
 
         const first = yield* createUserMessage(session.id, "root")
         const firstMessages = yield* ssn.messages({ sessionID: session.id })
-        yield* SessionCompaction.use.process({
-          parentID: first.id,
-          messages: firstMessages,
-          sessionID: session.id,
-          auto: true,
-        })
+        yield* SessionCompaction.use.process(compactionInput(session.id, firstMessages, "auto", first.id))
 
         const second = yield* createUserMessage(session.id, "rapid refill")
         const secondMessages = yield* ssn.messages({ sessionID: session.id })
-        yield* SessionCompaction.use.process({
-          parentID: second.id,
-          messages: secondMessages,
-          sessionID: session.id,
-          auto: true,
-        })
+        yield* SessionCompaction.use.process(compactionInput(session.id, secondMessages, "auto", second.id))
 
         // 前两次成功压缩本来就会发 Compacted；只观察熔断这一步是否被误当成功。
         const compacted: string[] = []
@@ -2741,64 +2615,56 @@ describe("session.compaction.process", () => {
 // 261113 Red 快速回填熔断的真实 loop 回归：熔断后的 pending compaction task 不能在
 // 下一次用户消息时继续被 tasks.pop() 命中——否则用户消息永远到不了模型，换模型也无效。
 describe("session.compaction rapid-refill breaker loop", () => {
-  itPrompt.live(
-    "the next user turn reaches the model after the breaker trips",
-    () =>
-      provideTmpdirServer(
-        ({ llm }) =>
-          Effect.gen(function* () {
-            const ssn = yield* SessionNs.Service
-            const compact = yield* SessionCompaction.Service
-            const prompt = yield* SessionPrompt.Service
-            const session = yield* ssn.create({ title: "breaker loop regression" })
+  itPrompt.live("the next user turn reaches the model after the breaker trips", withServer(function* ({ llm }) {
+    const ssn = yield* SessionNs.Service
+    const compact = yield* SessionCompaction.Service
+    const prompt = yield* SessionPrompt.Service
+    const session = yield* ssn.create({ title: "breaker loop regression" })
 
-            // 两次成功的自动压缩：第一次建立边界，第二次构成快速回填。
-            const first = yield* createUserMessage(session.id, "root")
-            yield* llm.text("summary one")
-            yield* compact.process({
-              parentID: first.id,
-              messages: yield* ssn.messages({ sessionID: session.id }),
-              sessionID: session.id,
-              auto: true,
-            })
+    // 两次成功的自动压缩：第一次建立边界，第二次构成快速回填。
+    const first = yield* createUserMessage(session.id, "root")
+    yield* llm.text("summary one")
+    yield* compact.process({
+      parentID: first.id,
+      messages: yield* ssn.messages({ sessionID: session.id }),
+      sessionID: session.id,
+      auto: true,
+    })
 
-            const second = yield* createUserMessage(session.id, "rapid refill")
-            yield* llm.text("summary two")
-            yield* compact.process({
-              parentID: second.id,
-              messages: yield* ssn.messages({ sessionID: session.id }),
-              sessionID: session.id,
-              auto: true,
-            })
+    const second = yield* createUserMessage(session.id, "rapid refill")
+    yield* llm.text("summary two")
+    yield* compact.process({
+      parentID: second.id,
+      messages: yield* ssn.messages({ sessionID: session.id }),
+      sessionID: session.id,
+      auto: true,
+    })
 
-            // 第三次自动压缩：真实 create 出 pending compaction task，process 在入口熔断。
-            yield* compact.create({ sessionID: session.id, agent: "build", model: ref, auto: true })
-            const pending = (yield* ssn.messages({ sessionID: session.id })).at(-1)
-            if (!pending || pending.info.role !== "user") throw new Error("expected a pending compaction message")
-            const blocked = yield* compact.process({
-              parentID: pending.info.id,
-              messages: yield* ssn.messages({ sessionID: session.id }),
-              sessionID: session.id,
-              auto: true,
-            })
-            expect(blocked).toBe("stop")
+    // 第三次自动压缩：真实 create 出 pending compaction task，process 在入口熔断。
+    yield* compact.create({ sessionID: session.id, agent: "build", model: ref, auto: true })
+    const pending = (yield* ssn.messages({ sessionID: session.id })).at(-1)
+    if (!pending || pending.info.role !== "user") throw new Error("expected a pending compaction message")
+    const blocked = yield* compact.process({
+      parentID: pending.info.id,
+      messages: yield* ssn.messages({ sessionID: session.id }),
+      sessionID: session.id,
+      auto: true,
+    })
+    expect(blocked).toBe("stop")
 
-            // 用户主动发送下一条消息：loop 必须先退休旧 task，再真实请求模型。
-            yield* createUserMessage(session.id, "please answer")
-            yield* llm.text("assistant reply after breaker")
-            const result = yield* prompt.loop({ sessionID: session.id })
+    // 用户主动发送下一条消息：loop 必须先退休旧 task，再真实请求模型。
+    yield* createUserMessage(session.id, "please answer")
+    yield* llm.text("assistant reply after breaker")
+    const result = yield* prompt.loop({ sessionID: session.id })
 
-            expect(result.info.role).toBe("assistant")
-            expect(
-              result.parts.some(
-                (part) => part.type === "text" && part.text.includes("assistant reply after breaker"),
-              ),
-            ).toBe(true)
-            expect(yield* llm.calls).toBe(3)
-          }),
-        { git: true, config: (url) => breakerProviderCfg(url) },
+    expect(result.info.role).toBe("assistant")
+    expect(
+      result.parts.some(
+        (part) => part.type === "text" && part.text.includes("assistant reply after breaker"),
       ),
-  )
+    ).toBe(true)
+    expect(yield* llm.calls).toBe(3)
+  }, { git: true, config: (url) => breakerProviderCfg(url) }))
 })
 describe("util.token.estimate", () => {
   test("estimates tokens from text (4 chars per token)", () => {
@@ -3367,23 +3233,18 @@ describe("compaction file tags", () => {
 // 一段断了，徽标照样不亮，而那是一次看不出来的假修复。尤其 null（清除）那一步：grab 对
 // null 的处理没人验过。
 describe("session.time.compacting", () => {
-  it.live(
-    "setCompacting 写得进、读得回，null 能清掉",
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const ssn = yield* SessionNs.Service
-        const info = yield* ssn.create({})
-        expect(info.time.compacting).toBeUndefined()
+  it.live("setCompacting 写得进、读得回，null 能清掉", inDirectory(function* () {
+    const ssn = yield* SessionNs.Service
+    const info = yield* ssn.create({})
+    expect(info.time.compacting).toBeUndefined()
 
-        const at = 1_700_000_000_000
-        yield* ssn.setCompacting({ sessionID: info.id, time: at })
-        expect((yield* ssn.get(info.id)).time.compacting).toBe(at)
+    const at = 1_700_000_000_000
+    yield* ssn.setCompacting({ sessionID: info.id, time: at })
+    expect((yield* ssn.get(info.id)).time.compacting).toBe(at)
 
-        yield* ssn.setCompacting({ sessionID: info.id, time: null })
-        expect((yield* ssn.get(info.id)).time.compacting).toBeUndefined()
-      }),
-    ),
-  )
+    yield* ssn.setCompacting({ sessionID: info.id, time: null })
+    expect((yield* ssn.get(info.id)).time.compacting).toBeUndefined()
+  }))
 })
 
 // 261112 Red 快速回填熔断：纯函数层验证 turn 计数与 streak，不启动模型请求。

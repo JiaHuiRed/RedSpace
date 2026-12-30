@@ -19,7 +19,7 @@ import { SyncEvent } from "@/sync"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { initProjectors } from "@/server/projectors"
 import { testEffect } from "../lib/effect"
-import { provideTmpdirInstance } from "../fixture/fixture"
+import { inDirectory } from "../fixture/fixture"
 
 const dependencies = Layer.mergeAll(
   Bus.layer,
@@ -349,191 +349,170 @@ describe("session change journal", () => {
     expect(after).toEqual(before)
   }, { config: { session_changes: { page_size: 2 } } })
 
-  it.instance(
-    "applies configured retention and event limits in the real Config service",
-    () =>
-      Effect.gen(function* () {
-        const session = yield* createSession
-        for (let i = 0; i < 3; i++) {
-          yield* SyncEvent.use.run(
-            SessionNS.Event.Updated,
-            {
-              sessionID: session.id,
-              info: { title: `bounded-${i}` },
-            },
-            { publish: false },
-          )
-        }
-        expect(rows(session.id).map((item) => item.seq)).toEqual([2, 3])
-        expect(
-          SessionChanges.page({
-            sessionID: session.id,
-            after: -1,
-            limit: 10,
-            now: now(),
-            config: SessionChanges.resolve({ page_size: 10 }),
-          }).reset,
-        ).toBe(true)
-      }),
-    {
-      config: {
-        session_changes: {
-          max_events_per_session: 2,
-          max_total_events: 100,
-          retention_ms: 10_000,
-          page_size: 1,
+  it.instance("applies configured retention and event limits in the real Config service", function* () {
+    const session = yield* createSession
+    for (let i = 0; i < 3; i++) {
+      yield* SyncEvent.use.run(
+        SessionNS.Event.Updated,
+        {
+          sessionID: session.id,
+          info: { title: `bounded-${i}` },
         },
+        { publish: false },
+      )
+    }
+    expect(rows(session.id).map((item) => item.seq)).toEqual([2, 3])
+    expect(
+      SessionChanges.page({
+        sessionID: session.id,
+        after: -1,
+        limit: 10,
+        now: now(),
+        config: SessionChanges.resolve({ page_size: 10 }),
+      }).reset,
+    ).toBe(true)
+  }, {
+    config: {
+      session_changes: {
+        max_events_per_session: 2,
+        max_total_events: 100,
+        retention_ms: 10_000,
+        page_size: 1,
       },
     },
-  )
+  })
 
-  it.live("returns reset for legacy cursors, pruned heads, and ahead cursors", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const session = yield* createSession
-        const query = (after: number) =>
-          SessionChanges.page({
-            sessionID: session.id,
-            after,
-            limit: 10,
-            now: now(),
-            config: SessionChanges.resolve(),
-          })
+  it.live("returns reset for legacy cursors, pruned heads, and ahead cursors", inDirectory(function* () {
+    const session = yield* createSession
+    const query = (after: number) =>
+      SessionChanges.page({
+        sessionID: session.id,
+        after,
+        limit: 10,
+        now: now(),
+        config: SessionChanges.resolve(),
+      })
 
-        expect(query(-1).reset).toBe(false)
-        expect(query(0).reset).toBe(false)
+    expect(query(-1).reset).toBe(false)
+    expect(query(0).reset).toBe(false)
 
-        Database.transaction((tx) => {
-          tx.delete(SessionChangeTable).where(eq(SessionChangeTable.session_id, session.id)).run()
-        })
-        seedMarkers(session.id, [
-          { seq: 2, id: "pruned-head", time: now() },
-          { seq: 3, id: "tail", time: now() },
-        ])
-        expect(query(-1).reset).toBe(true)
-        expect(query(0).reset).toBe(true)
-        expect(query(1).reset).toBe(false)
-        expect(query(4).reset).toBe(true)
+    Database.transaction((tx) => {
+      tx.delete(SessionChangeTable).where(eq(SessionChangeTable.session_id, session.id)).run()
+    })
+    seedMarkers(session.id, [
+      { seq: 2, id: "pruned-head", time: now() },
+      { seq: 3, id: "tail", time: now() },
+    ])
+    expect(query(-1).reset).toBe(true)
+    expect(query(0).reset).toBe(true)
+    expect(query(1).reset).toBe(false)
+    expect(query(4).reset).toBe(true)
 
-        Database.transaction((tx) => {
-          tx.delete(SessionChangeTable).where(eq(SessionChangeTable.seq, 2)).run()
-        })
-        expect(query(1).reset).toBe(true)
+    Database.transaction((tx) => {
+      tx.delete(SessionChangeTable).where(eq(SessionChangeTable.seq, 2)).run()
+    })
+    expect(query(1).reset).toBe(true)
 
-        Database.transaction((tx) => {
-          tx.delete(SessionChangeTable).where(eq(SessionChangeTable.seq, 3)).run()
-        })
-        expect(query(2).reset).toBe(true)
-      }),
-    ),
-  )
+    Database.transaction((tx) => {
+      tx.delete(SessionChangeTable).where(eq(SessionChangeTable.seq, 3)).run()
+    })
+    expect(query(2).reset).toBe(true)
+  }))
 
-  it.live("returns reset for internal and tail gaps after recording was interrupted", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const session = yield* createSession
-        Database.transaction((tx) => {
-          tx.delete(SessionChangeTable).where(eq(SessionChangeTable.session_id, session.id)).run()
-        })
-        seedMarkers(session.id, [
-          { seq: 0, id: "before-gap", time: now() },
-          { seq: 2, id: "after-gap", time: now() },
-          { seq: 3, id: "tail", time: now() },
-        ])
-        const page = (after: number) =>
-          SessionChanges.page({
-            sessionID: session.id,
-            after,
-            limit: 10,
-            now: now(),
-            config: SessionChanges.resolve(),
-          })
+  it.live("returns reset for internal and tail gaps after recording was interrupted", inDirectory(function* () {
+    const session = yield* createSession
+    Database.transaction((tx) => {
+      tx.delete(SessionChangeTable).where(eq(SessionChangeTable.session_id, session.id)).run()
+    })
+    seedMarkers(session.id, [
+      { seq: 0, id: "before-gap", time: now() },
+      { seq: 2, id: "after-gap", time: now() },
+      { seq: 3, id: "tail", time: now() },
+    ])
+    const page = (after: number) =>
+      SessionChanges.page({
+        sessionID: session.id,
+        after,
+        limit: 10,
+        now: now(),
+        config: SessionChanges.resolve(),
+      })
 
-        expect(page(0).reset).toBe(true)
-        Database.transaction((tx) => {
-          tx.delete(SessionChangeTable).where(eq(SessionChangeTable.seq, 2)).run()
-          tx.delete(SessionChangeTable).where(eq(SessionChangeTable.seq, 3)).run()
-        })
-        expect(page(0).reset).toBe(true)
-      }),
-    ),
-  )
+    expect(page(0).reset).toBe(true)
+    Database.transaction((tx) => {
+      tx.delete(SessionChangeTable).where(eq(SessionChangeTable.seq, 2)).run()
+      tx.delete(SessionChangeTable).where(eq(SessionChangeTable.seq, 3)).run()
+    })
+    expect(page(0).reset).toBe(true)
+  }))
 
-  it.live("prunes strictly older markers but keeps the equal-time retention boundary", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const session = yield* createSession
-        const at = now()
-        Database.transaction((tx) => {
-          for (const marker of [
-            { seq: 50, id: "old", time: at - 11 },
-            { seq: 51, id: "boundary", time: at - 10 },
-            { seq: 52, id: "fresh", time: at },
-          ]) {
-            SessionChanges.record({
-              tx,
-              sessionID: session.id,
-              ...marker,
-              kind: "session",
-              config: SessionChanges.resolve({ retention_ms: 10 }),
-            })
-          }
-        })
-        expect(rows(session.id).map((row) => row.id)).toEqual(["boundary", "fresh"])
-        const result = SessionChanges.page({
+  it.live("prunes strictly older markers but keeps the equal-time retention boundary", inDirectory(function* () {
+    const session = yield* createSession
+    const at = now()
+    Database.transaction((tx) => {
+      for (const marker of [
+        { seq: 50, id: "old", time: at - 11 },
+        { seq: 51, id: "boundary", time: at - 10 },
+        { seq: 52, id: "fresh", time: at },
+      ]) {
+        SessionChanges.record({
+          tx,
           sessionID: session.id,
-          after: 49,
-          limit: 10,
-          now: at,
+          ...marker,
+          kind: "session",
           config: SessionChanges.resolve({ retention_ms: 10 }),
         })
-        expect(result.reset).toBe(true)
-      }),
-    ),
-  )
+      }
+    })
+    expect(rows(session.id).map((row) => row.id)).toEqual(["boundary", "fresh"])
+    const result = SessionChanges.page({
+      sessionID: session.id,
+      after: 49,
+      limit: 10,
+      now: at,
+      config: SessionChanges.resolve({ retention_ms: 10 }),
+    })
+    expect(result.reset).toBe(true)
+  }))
 
-  it.live("uses event IDs as retention tie-breaks and leaves equal-time global aggregates intact", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const first = yield* createSession
-        const second = yield* createSession
-        const third = yield* createSession
-        const at = now()
-        Database.transaction((tx) => {
-          tx.delete(SessionChangeTable).run()
-          SessionChanges.record({
-            tx,
-            sessionID: first.id,
-            seq: 50,
-            id: "shared-event-id",
-            kind: "session",
-            time: at,
-            config: SessionChanges.resolve({ max_total_events: 2 }),
-          })
-          SessionChanges.record({
-            tx,
-            sessionID: second.id,
-            seq: 50,
-            id: "shared-event-id",
-            kind: "session",
-            time: at,
-            config: SessionChanges.resolve({ max_total_events: 2 }),
-          })
-          SessionChanges.record({
-            tx,
-            sessionID: third.id,
-            seq: 50,
-            id: "zzz-new-event",
-            kind: "session",
-            time: at,
-            config: SessionChanges.resolve({ max_total_events: 2 }),
-          })
-        })
-        expect(rows(first.id).length + rows(second.id).length).toBe(1)
-        expect(rows(third.id)).toHaveLength(1)
-      }),
-    ),
-  )
+  it.live("uses event IDs as retention tie-breaks and leaves equal-time global aggregates intact", inDirectory(function* () {
+    const first = yield* createSession
+    const second = yield* createSession
+    const third = yield* createSession
+    const at = now()
+    Database.transaction((tx) => {
+      tx.delete(SessionChangeTable).run()
+      SessionChanges.record({
+        tx,
+        sessionID: first.id,
+        seq: 50,
+        id: "shared-event-id",
+        kind: "session",
+        time: at,
+        config: SessionChanges.resolve({ max_total_events: 2 }),
+      })
+      SessionChanges.record({
+        tx,
+        sessionID: second.id,
+        seq: 50,
+        id: "shared-event-id",
+        kind: "session",
+        time: at,
+        config: SessionChanges.resolve({ max_total_events: 2 }),
+      })
+      SessionChanges.record({
+        tx,
+        sessionID: third.id,
+        seq: 50,
+        id: "zzz-new-event",
+        kind: "session",
+        time: at,
+        config: SessionChanges.resolve({ max_total_events: 2 }),
+      })
+    })
+    expect(rows(first.id).length + rows(second.id).length).toBe(1)
+    expect(rows(third.id)).toHaveLength(1)
+  }))
 
   it.instance("disables recording and safely ignores late writes after session deletion", function* () {
     const session = yield* createSession

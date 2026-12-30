@@ -354,111 +354,57 @@ describe("tool.edit", () => {
       return yield* load(filePath)
     })
 
-    it.instance("preserves LF with LF multi-line strings", function* () {
-      const content = normalize(old + "\n", "\n")
-      const output = yield* apply({
-        content,
-        oldString: normalize(old, "\n"),
-        newString: normalize(next, "\n"),
+    for (const [title, lineEnding, oldEnding, newEnding] of [
+      ["preserves LF with LF multi-line strings", "\n", "\n", "\n"],
+      ["preserves CRLF with CRLF multi-line strings", "\r\n", "\r\n", "\r\n"],
+      ["preserves LF when old/new use CRLF", "\n", "\r\n", "\r\n"],
+      ["preserves CRLF when old/new use LF", "\r\n", "\n", "\n"],
+      ["preserves LF when newString uses CRLF", "\n", "\n", "\r\n"],
+      ["preserves CRLF when newString uses LF", "\r\n", "\r\n", "\n"],
+    ] as const) {
+      it.instance(title, function* () {
+        const content = normalize(old + "\n", lineEnding)
+        const output = yield* apply({
+          content,
+          oldString: normalize(old, oldEnding),
+          newString: normalize(next, newEnding),
+        })
+        expect(output).toBe(normalize(next + "\n", lineEnding))
       })
-      expect(output).toBe(normalize(next + "\n", "\n"))
-    })
+    }
 
-    it.instance("preserves CRLF with CRLF multi-line strings", function* () {
-      const content = normalize(old + "\n", "\r\n")
-      const output = yield* apply({
-        content,
-        oldString: normalize(old, "\r\n"),
-        newString: normalize(next, "\r\n"),
+    for (const [title, ending, oldString, newString] of [
+      ["preserves LF with mixed old/new line endings", "\n", "alpha\nbeta\r\ngamma", "alpha\r\nbeta\nomega"],
+      ["preserves CRLF with mixed old/new line endings", "\r\n", "alpha\r\nbeta\ngamma", "alpha\nbeta\r\nomega"],
+    ] as const) {
+      it.instance(title, function* () {
+        const content = normalize(old + "\n", ending)
+        const output = yield* apply({
+          content,
+          oldString: oldString,
+          newString: newString,
+        })
+        expect(output).toBe(normalize(alt + "\n", ending))
       })
-      expect(output).toBe(normalize(next + "\n", "\r\n"))
-    })
+    }
 
-    it.instance("preserves LF when old/new use CRLF", function* () {
-      const content = normalize(old + "\n", "\n")
-      const output = yield* apply({
-        content,
-        oldString: normalize(old, "\r\n"),
-        newString: normalize(next, "\r\n"),
+    for (const [title, ending] of [
+      ["replaceAll preserves LF for multi-line blocks", "\n"],
+      ["replaceAll preserves CRLF for multi-line blocks", "\r\n"],
+    ] as const) {
+      it.instance(title, function* () {
+        const blockOld = "alpha\nbeta"
+        const blockNew = "alpha\nbeta-updated"
+        const content = normalize(blockOld + "\n" + blockOld + "\n", ending)
+        const output = yield* apply({
+          content,
+          oldString: normalize(blockOld, ending),
+          newString: normalize(blockNew, ending),
+          replaceAll: true,
+        })
+        expect(output).toBe(normalize(blockNew + "\n" + blockNew + "\n", ending))
       })
-      expect(output).toBe(normalize(next + "\n", "\n"))
-    })
-
-    it.instance("preserves CRLF when old/new use LF", function* () {
-      const content = normalize(old + "\n", "\r\n")
-      const output = yield* apply({
-        content,
-        oldString: normalize(old, "\n"),
-        newString: normalize(next, "\n"),
-      })
-      expect(output).toBe(normalize(next + "\n", "\r\n"))
-    })
-
-    it.instance("preserves LF when newString uses CRLF", function* () {
-      const content = normalize(old + "\n", "\n")
-      const output = yield* apply({
-        content,
-        oldString: normalize(old, "\n"),
-        newString: normalize(next, "\r\n"),
-      })
-      expect(output).toBe(normalize(next + "\n", "\n"))
-    })
-
-    it.instance("preserves CRLF when newString uses LF", function* () {
-      const content = normalize(old + "\n", "\r\n")
-      const output = yield* apply({
-        content,
-        oldString: normalize(old, "\r\n"),
-        newString: normalize(next, "\n"),
-      })
-      expect(output).toBe(normalize(next + "\n", "\r\n"))
-    })
-
-    it.instance("preserves LF with mixed old/new line endings", function* () {
-      const content = normalize(old + "\n", "\n")
-      const output = yield* apply({
-        content,
-        oldString: "alpha\nbeta\r\ngamma",
-        newString: "alpha\r\nbeta\nomega",
-      })
-      expect(output).toBe(normalize(alt + "\n", "\n"))
-    })
-
-    it.instance("preserves CRLF with mixed old/new line endings", function* () {
-      const content = normalize(old + "\n", "\r\n")
-      const output = yield* apply({
-        content,
-        oldString: "alpha\r\nbeta\ngamma",
-        newString: "alpha\nbeta\r\nomega",
-      })
-      expect(output).toBe(normalize(alt + "\n", "\r\n"))
-    })
-
-    it.instance("replaceAll preserves LF for multi-line blocks", function* () {
-      const blockOld = "alpha\nbeta"
-      const blockNew = "alpha\nbeta-updated"
-      const content = normalize(blockOld + "\n" + blockOld + "\n", "\n")
-      const output = yield* apply({
-        content,
-        oldString: normalize(blockOld, "\n"),
-        newString: normalize(blockNew, "\n"),
-        replaceAll: true,
-      })
-      expect(output).toBe(normalize(blockNew + "\n" + blockNew + "\n", "\n"))
-    })
-
-    it.instance("replaceAll preserves CRLF for multi-line blocks", function* () {
-      const blockOld = "alpha\nbeta"
-      const blockNew = "alpha\nbeta-updated"
-      const content = normalize(blockOld + "\n" + blockOld + "\n", "\r\n")
-      const output = yield* apply({
-        content,
-        oldString: normalize(blockOld, "\r\n"),
-        newString: normalize(blockNew, "\r\n"),
-        replaceAll: true,
-      })
-      expect(output).toBe(normalize(blockNew + "\n" + blockNew + "\n", "\r\n"))
-    })
+    }
   })
 
   it.instance("hard links share the same write lane even under different paths", function* () {
@@ -889,55 +835,24 @@ describe("tool.edit", () => {
 // 差异（智能引号/全角字符/特殊空格/Unicode 破折号），精确匹配失败后应归一化降级命中。
 // 与 Pi 的 contentForReplacement 不同：只替换匹配区，匹配区外的字符保持原样。
 describe("unicode fuzzy matching", () => {
-  it.instance("matches smart double quotes against ASCII quotes", function* () {
-    const test = yield* TestInstance
-    const filepath = path.join(test.directory, "quotes.txt")
-    yield* put(filepath, 'const s = "it\'s fine";')
+  for (const [title, filename, original, oldString, newString, expected] of [
+    ["matches smart double quotes against ASCII quotes", "quotes.txt", 'const s = "it\'s fine";', "\u201Cit\u2019s fine\u201D", "\u201Cit\u2019s ok\u201D", "const s = \u201Cit\u2019s ok\u201D;"],
+    ["matches smart single quotes against ASCII quotes", "quotes.txt", "const s = 'it's fine';", "\u2018it\u2019s fine\u2019", "ok", "const s = ok;"],
+    ["matches full-width chars (Chinese scene) against half-width", "cn.txt", "console.log\uFF08\u4E2D\u6587\uFF09", "(\u4E2D\u6587)", "(CN)", "console.log(CN)"],
+    ["matches NBSP against regular space", "nbsp.txt", "const a = 1\u00A0+ 2;", "1 + 2", "3", "const a = 3;"],
+    ["matches unicode dash against ASCII hyphen", "dash.txt", "const b = a\u2014b;", "a-b", "ab", "const b = ab;"],
+    ["only replaces the matched region, leaves other chars untouched", "preserve.txt", "'keep' \"target\" 'keep'", "\u201Ctarget\u201D", "TARGET", "'keep' TARGET 'keep'"],
+  ] as const) {
+    it.instance(title, function* () {
+      const test = yield* TestInstance
+      const filepath = path.join(test.directory, filename)
+      yield* put(filepath, original)
 
-    yield* run({ filePath: filepath, oldString: "\u201Cit\u2019s fine\u201D", newString: "\u201Cit\u2019s ok\u201D" })
+      yield* run({ filePath: filepath, oldString: oldString, newString: newString })
 
-    expect(yield* load(filepath)).toBe("const s = \u201Cit\u2019s ok\u201D;")
-  })
-
-  it.instance("matches smart single quotes against ASCII quotes", function* () {
-    const test = yield* TestInstance
-    const filepath = path.join(test.directory, "quotes.txt")
-    yield* put(filepath, "const s = 'it's fine';")
-
-    yield* run({ filePath: filepath, oldString: "\u2018it\u2019s fine\u2019", newString: "ok" })
-
-    expect(yield* load(filepath)).toBe("const s = ok;")
-  })
-
-  it.instance("matches full-width chars (Chinese scene) against half-width", function* () {
-    const test = yield* TestInstance
-    const filepath = path.join(test.directory, "cn.txt")
-    yield* put(filepath, "console.log\uFF08\u4E2D\u6587\uFF09")
-
-    yield* run({ filePath: filepath, oldString: "(\u4E2D\u6587)", newString: "(CN)" })
-
-    expect(yield* load(filepath)).toBe("console.log(CN)")
-  })
-
-  it.instance("matches NBSP against regular space", function* () {
-    const test = yield* TestInstance
-    const filepath = path.join(test.directory, "nbsp.txt")
-    yield* put(filepath, "const a = 1\u00A0+ 2;")
-
-    yield* run({ filePath: filepath, oldString: "1 + 2", newString: "3" })
-
-    expect(yield* load(filepath)).toBe("const a = 3;")
-  })
-
-  it.instance("matches unicode dash against ASCII hyphen", function* () {
-    const test = yield* TestInstance
-    const filepath = path.join(test.directory, "dash.txt")
-    yield* put(filepath, "const b = a\u2014b;")
-
-    yield* run({ filePath: filepath, oldString: "a-b", newString: "ab" })
-
-    expect(yield* load(filepath)).toBe("const b = ab;")
-  })
+      expect(yield* load(filepath)).toBe(expected)
+    })
+  }
 
   it.instance("replaceAll replaces every unicode-equivalent occurrence", function* () {
     const test = yield* TestInstance
@@ -947,16 +862,6 @@ describe("unicode fuzzy matching", () => {
     yield* run({ filePath: filepath, oldString: "\u201Ca\u201D", newString: "Q", replaceAll: true })
 
     expect(yield* load(filepath)).toBe("const x = Q + Q;")
-  })
-
-  it.instance("only replaces the matched region, leaves other chars untouched", function* () {
-    const test = yield* TestInstance
-    const filepath = path.join(test.directory, "preserve.txt")
-    yield* put(filepath, "'keep' \"target\" 'keep'")
-
-    yield* run({ filePath: filepath, oldString: "\u201Ctarget\u201D", newString: "TARGET" })
-
-    expect(yield* load(filepath)).toBe("'keep' TARGET 'keep'")
   })
 })
 

@@ -69,6 +69,15 @@ async function writeProject(storageDir: string, project: Record<string, unknown>
   await Bun.write(path.join(storageDir, "project", `${project.id}.json`), JSON.stringify(project))
 }
 
+function writeDefaultProject(storageDir: string) {
+  return writeProject(storageDir, {
+    id: "proj_test123abc",
+    worktree: "/",
+    time: { created: Date.now(), updated: Date.now() },
+    sandboxes: [],
+  })
+}
+
 async function writeSession(storageDir: string, projectID: string, session: Record<string, unknown>) {
   await Bun.write(path.join(storageDir, "session", projectID, `${session.id}.json`), JSON.stringify(session))
 }
@@ -229,12 +238,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("migrates messages and parts", async () => {
-    await writeProject(storageDir, {
-      id: "proj_test123abc",
-      worktree: "/",
-      time: { created: Date.now(), updated: Date.now() },
-      sandboxes: [],
-    })
+    await writeDefaultProject(storageDir)
     await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
     await Bun.write(
       path.join(storageDir, "message", "ses_test456def", "msg_test789ghi.json"),
@@ -260,12 +264,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("migrates legacy parts without ids in body", async () => {
-    await writeProject(storageDir, {
-      id: "proj_test123abc",
-      worktree: "/",
-      time: { created: Date.now(), updated: Date.now() },
-      sandboxes: [],
-    })
+    await writeDefaultProject(storageDir)
     await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
     await Bun.write(
       path.join(storageDir, "message", "ses_test456def", "msg_test789ghi.json"),
@@ -307,12 +306,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("uses filename for message id when JSON has different value", async () => {
-    await writeProject(storageDir, {
-      id: "proj_test123abc",
-      worktree: "/",
-      time: { created: Date.now(), updated: Date.now() },
-      sandboxes: [],
-    })
+    await writeDefaultProject(storageDir)
     await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
     await Bun.write(
       path.join(storageDir, "message", "ses_test456def", "msg_from_filename.json"),
@@ -336,12 +330,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("uses paths for part id and messageID when JSON has different values", async () => {
-    await writeProject(storageDir, {
-      id: "proj_test123abc",
-      worktree: "/",
-      time: { created: Date.now(), updated: Date.now() },
-      sandboxes: [],
-    })
+    await writeDefaultProject(storageDir)
     await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
     await Bun.write(
       path.join(storageDir, "message", "ses_test456def", "msg_realmsgid.json"),
@@ -456,12 +445,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("is idempotent (running twice doesn't duplicate)", async () => {
-    await writeProject(storageDir, {
-      id: "proj_test123abc",
-      worktree: "/",
-      time: { created: Date.now(), updated: Date.now() },
-      sandboxes: [],
-    })
+    await writeDefaultProject(storageDir)
 
     await JsonMigration.run(db)
     await JsonMigration.run(db)
@@ -471,12 +455,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("migrates todos", async () => {
-    await writeProject(storageDir, {
-      id: "proj_test123abc",
-      worktree: "/",
-      time: { created: Date.now(), updated: Date.now() },
-      sandboxes: [],
-    })
+    await writeDefaultProject(storageDir)
     await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
 
     // Create todo file (named by sessionID, contains array of todos)
@@ -513,12 +492,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("todos are ordered by position", async () => {
-    await writeProject(storageDir, {
-      id: "proj_test123abc",
-      worktree: "/",
-      time: { created: Date.now(), updated: Date.now() },
-      sandboxes: [],
-    })
+    await writeDefaultProject(storageDir)
     await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
 
     await Bun.write(
@@ -544,12 +518,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("migrates permissions", async () => {
-    await writeProject(storageDir, {
-      id: "proj_test123abc",
-      worktree: "/",
-      time: { created: Date.now(), updated: Date.now() },
-      sandboxes: [],
-    })
+    await writeDefaultProject(storageDir)
 
     // Create permission file (named by projectID, contains array of rules)
     const permissionData = [
@@ -570,12 +539,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("migrates session shares", async () => {
-    await writeProject(storageDir, {
-      id: "proj_test123abc",
-      worktree: "/",
-      time: { created: Date.now(), updated: Date.now() },
-      sandboxes: [],
-    })
+    await writeDefaultProject(storageDir)
     await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
 
     // Create session share file (named by sessionID)
@@ -616,12 +580,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("continues when a JSON file is unreadable and records an error", async () => {
-    await writeProject(storageDir, {
-      id: "proj_test123abc",
-      worktree: "/",
-      time: { created: Date.now(), updated: Date.now() },
-      sandboxes: [],
-    })
+    await writeDefaultProject(storageDir)
     await Bun.write(path.join(storageDir, "project", "broken.json"), "{ invalid json")
 
     const stats = await JsonMigration.run(db)
@@ -635,12 +594,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("skips invalid todo entries while preserving source positions", async () => {
-    await writeProject(storageDir, {
-      id: "proj_test123abc",
-      worktree: "/",
-      time: { created: Date.now(), updated: Date.now() },
-      sandboxes: [],
-    })
+    await writeDefaultProject(storageDir)
     await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
 
     await Bun.write(
@@ -664,12 +618,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("skips orphaned todos, permissions, and shares", async () => {
-    await writeProject(storageDir, {
-      id: "proj_test123abc",
-      worktree: "/",
-      time: { created: Date.now(), updated: Date.now() },
-      sandboxes: [],
-    })
+    await writeDefaultProject(storageDir)
     await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
 
     await Bun.write(

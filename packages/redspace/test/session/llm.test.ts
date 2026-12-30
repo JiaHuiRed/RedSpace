@@ -26,6 +26,44 @@ import { Session as SessionNs } from "@/session/session"
 
 type ConfigModel = NonNullable<NonNullable<Config.Info["provider"]>[string]["models"]>[string]
 
+function emptyPerformance() {
+  return {
+    responseTimeMs: 0,
+    effectiveOutputTokensPerSecond: 0,
+    outputTokensPerSecond: 0,
+    inputTokensPerSecond: 0,
+    effectiveTotalTokensPerSecond: 0,
+    stepTimeMs: 0,
+    toolExecutionMs: {},
+    timeToFirstOutputMs: 0,
+  }
+}
+
+function primaryAgent(): Agent.Info {
+  return {
+    name: "test",
+    mode: "primary",
+    options: {},
+    permission: [{ permission: "*", pattern: "*", action: "allow" }],
+  }
+}
+
+function completedResponse() {
+  return {
+    type: "response.completed",
+    response: {
+      incomplete_details: null,
+      usage: {
+        input_tokens: 1,
+        input_tokens_details: null,
+        output_tokens: 1,
+        output_tokens_details: null,
+      },
+      service_tier: null,
+    },
+  }
+}
+
 const openAIConfig = (model: ModelsDev.Provider["models"][string], baseURL: string): Partial<Config.Info> => {
   const { experimental: _experimental, ...configModel } = model
   return {
@@ -241,16 +279,7 @@ describe("session.llm.ai-sdk adapter", () => {
   const deepSeekFinishStep = (usage: Record<string, unknown>, providerMetadata?: Record<string, unknown>) =>
     uncheckedAdapterEvent({
       type: "finish-step",
-      performance: {
-        responseTimeMs: 0,
-        effectiveOutputTokensPerSecond: 0,
-        outputTokensPerSecond: 0,
-        inputTokensPerSecond: 0,
-        effectiveTotalTokensPerSecond: 0,
-        stepTimeMs: 0,
-        toolExecutionMs: {},
-        timeToFirstOutputMs: 0,
-      },
+      performance: emptyPerformance(),
       response: { id: "deepseek-finish", timestamp: new Date(0), modelId: "deepseek-chat" },
       finishReason: "stop",
       rawFinishReason: "stop",
@@ -322,16 +351,7 @@ describe("session.llm.ai-sdk adapter", () => {
       },
       {
         type: "finish-step",
-        performance: {
-          responseTimeMs: 0,
-          effectiveOutputTokensPerSecond: 0,
-          outputTokensPerSecond: 0,
-          inputTokensPerSecond: 0,
-          effectiveTotalTokensPerSecond: 0,
-          stepTimeMs: 0,
-          toolExecutionMs: {},
-          timeToFirstOutputMs: 0,
-        },
+        performance: emptyPerformance(),
         response: { id: "response-1", timestamp: new Date(0), modelId: "gpt-test" },
         finishReason: "other",
         rawFinishReason: "other",
@@ -472,11 +492,7 @@ describe("session.llm.ai-sdk adapter", () => {
       { type: "start-step", request: {}, warnings: [] },
       {
         type: "finish-step",
-        performance: {
-          responseTimeMs: 0, effectiveOutputTokensPerSecond: 0, outputTokensPerSecond: 0,
-          inputTokensPerSecond: 0, effectiveTotalTokensPerSecond: 0, stepTimeMs: 0,
-          toolExecutionMs: {}, timeToFirstOutputMs: 0,
-        },
+        performance: emptyPerformance(),
         response: { id: "resp-inc", timestamp: new Date(0), modelId: "gpt-test" },
         finishReason: "length",
         rawFinishReason: "max_output_tokens",
@@ -510,11 +526,7 @@ describe("session.llm.ai-sdk adapter", () => {
       { type: "start-step", request: {}, warnings: [] },
       {
         type: "finish-step",
-        performance: {
-          responseTimeMs: 0, effectiveOutputTokensPerSecond: 0, outputTokensPerSecond: 0,
-          inputTokensPerSecond: 0, effectiveTotalTokensPerSecond: 0, stepTimeMs: 0,
-          toolExecutionMs: {}, timeToFirstOutputMs: 0,
-        },
+        performance: emptyPerformance(),
         response: { id: "resp-int", timestamp: new Date(0), modelId: "gpt-test" },
         finishReason: "other",
         rawFinishReason: "interrupted",
@@ -600,16 +612,7 @@ describe("session.llm.ai-sdk adapter", () => {
     const events = await adapt([
       {
         type: "finish-step",
-        performance: {
-          responseTimeMs: 0,
-          effectiveOutputTokensPerSecond: 0,
-          outputTokensPerSecond: 0,
-          inputTokensPerSecond: 0,
-          effectiveTotalTokensPerSecond: 0,
-          stepTimeMs: 0,
-          toolExecutionMs: {},
-          timeToFirstOutputMs: 0,
-        },
+        performance: emptyPerformance(),
         response: { id: "response-1", timestamp: new Date(0), modelId: "gpt-test" },
         finishReason: "stop",
         rawFinishReason: "stop",
@@ -650,16 +653,7 @@ describe("session.llm.ai-sdk adapter", () => {
       uncheckedAdapterEvent({ type: "reasoning-end" }),
       {
         type: "finish-step",
-        performance: {
-          responseTimeMs: 0,
-          effectiveOutputTokensPerSecond: 0,
-          outputTokensPerSecond: 0,
-          inputTokensPerSecond: 0,
-          effectiveTotalTokensPerSecond: 0,
-          stepTimeMs: 0,
-          toolExecutionMs: {},
-          timeToFirstOutputMs: 0,
-        },
+        performance: emptyPerformance(),
         response: { id: "r1", timestamp: new Date(0), modelId: "gpt-test" },
         finishReason: "stop",
         rawFinishReason: "stop",
@@ -710,16 +704,7 @@ describe("session.llm.ai-sdk adapter", () => {
     const events = await adapt([
       {
         type: "finish-step",
-        performance: {
-          responseTimeMs: 0,
-          effectiveOutputTokensPerSecond: 0,
-          outputTokensPerSecond: 0,
-          inputTokensPerSecond: 0,
-          effectiveTotalTokensPerSecond: 0,
-          stepTimeMs: 0,
-          toolExecutionMs: {},
-          timeToFirstOutputMs: 0,
-        },
+        performance: emptyPerformance(),
         response: { id: "msg_test", timestamp: new Date(0), modelId: "claude-3-5-sonnet" },
         finishReason: "stop",
         rawFinishReason: "stop",
@@ -1117,253 +1102,308 @@ describe("session.llm.stream", () => {
   const vivgridFixture = { providerID: "vivgrid", modelID: "gemini-3.1-pro-preview" }
   const transportKey = "fixture-provider-key-vivgrid"
   const otherKey = "fixture-provider-key-other"
-  it.instance(
-    "sends temperature, tokens, and reasoning options for openai-compatible models",
-    () =>
-      Effect.gen(function* () {
-        const fixture = loadFixture(vivgridFixture.providerID, vivgridFixture.modelID)
-        const request = waitRequest(
-          "/chat/completions",
-          new Response(createChatStream("Hello"), {
-            status: 200,
-            headers: { "Content-Type": "text/event-stream" },
-          }),
-        )
+  it.instance("sends temperature, tokens, and reasoning options for openai-compatible models", function* () {
+    const fixture = loadFixture(vivgridFixture.providerID, vivgridFixture.modelID)
+    const request = waitRequest(
+      "/chat/completions",
+      new Response(createChatStream("Hello"), {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      }),
+    )
 
-        const resolved = yield* Provider.use.getModel(
-          ProviderID.make(vivgridFixture.providerID),
-          ModelID.make(fixture.model.id),
-        )
-        const sessionID = SessionID.make("session-test-1")
-        const agent = {
-          name: "test",
-          mode: "primary",
-          options: {},
-          permission: [{ permission: "*", pattern: "*", action: "allow" }],
-          temperature: 0.4,
-          topP: 0.8,
-        } satisfies Agent.Info
+    const resolved = yield* Provider.use.getModel(
+      ProviderID.make(vivgridFixture.providerID),
+      ModelID.make(fixture.model.id),
+    )
+    const sessionID = SessionID.make("session-test-1")
+    const agent = {
+      name: "test",
+      mode: "primary",
+      options: {},
+      permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      temperature: 0.4,
+      topP: 0.8,
+    } satisfies Agent.Info
 
-        const user = {
-          id: MessageID.make("msg_user-1"),
-          sessionID,
-          role: "user",
-          time: { created: Date.now() },
-          agent: agent.name,
-          model: { providerID: ProviderID.make(vivgridFixture.providerID), modelID: resolved.id, variant: "high" },
-        } satisfies MessageV2.User
+    const user = {
+      id: MessageID.make("msg_user-1"),
+      sessionID,
+      role: "user",
+      time: { created: Date.now() },
+      agent: agent.name,
+      model: { providerID: ProviderID.make(vivgridFixture.providerID), modelID: resolved.id, variant: "high" },
+    } satisfies MessageV2.User
 
-        yield* drain({
-          user,
-          sessionID,
-          model: resolved,
-          agent,
-          system: [`System note: ${otherKey}`],
-          messages: [
-            {
-              role: "assistant",
-              content: [
-                { type: "tool-call", toolCallId: "call_fixture", toolName: "read", input: { filePath: "notes" } },
-              ],
-            },
-            {
-              role: "tool",
-              content: [
-                {
-                  type: "tool-result",
-                  toolCallId: "call_fixture",
-                  toolName: "read",
-                  output: { type: "json", value: { contents: `Tool output: ${transportKey}` } },
-                },
-              ],
-            },
-            { role: "user", content: "Hello" },
+    yield* drain({
+      user,
+      sessionID,
+      model: resolved,
+      agent,
+      system: [`System note: ${otherKey}`],
+      messages: [
+        {
+          role: "assistant",
+          content: [
+            { type: "tool-call", toolCallId: "call_fixture", toolName: "read", input: { filePath: "notes" } },
           ],
-          tools: {},
-        })
-
-        const capture = yield* Effect.promise(() => request)
-        const body = capture.body
-        const headers = capture.headers
-        const url = capture.url
-
-        expect(url.pathname.startsWith("/v1/")).toBe(true)
-        expect(url.pathname.endsWith("/chat/completions")).toBe(true)
-        expect(headers.get("Authorization")).toBe(`Bearer ${transportKey}`)
-        const payload = JSON.stringify(body)
-        expect(payload.includes(transportKey)).toBe(false)
-        expect(payload.includes(otherKey)).toBe(false)
-        expect(payload).toContain("System note: [REDACTED]")
-        expect(payload).toContain("Tool output: [REDACTED]")
-        expect(payload).toContain("Hello")
-
-        expect(body.model).toBe(resolved.api.id)
-        expect(body.temperature).toBe(0.4)
-        expect(body.top_p).toBe(0.8)
-        expect(body.stream).toBe(true)
-
-        const maxTokens = (body.max_tokens as number | undefined) ?? (body.max_output_tokens as number | undefined)
-        const expectedMaxTokens = ProviderTransform.maxOutputTokens(resolved)
-        expect(maxTokens).toBe(expectedMaxTokens)
-
-        const reasoning = (body.reasoningEffort as string | undefined) ?? (body.reasoning_effort as string | undefined)
-        expect(reasoning).toBe("high")
-      }),
-    {
-      config: () => ({
-        enabled_providers: [vivgridFixture.providerID],
-        provider: {
-          [vivgridFixture.providerID]: {
-            options: { apiKey: transportKey, baseURL: `${state.server!.url.origin}/v1` },
-          },
-          "other-fixture-provider": { options: { apiKey: otherKey } },
         },
-      }),
-    },
-  )
+        {
+          role: "tool",
+          content: [
+            {
+              type: "tool-result",
+              toolCallId: "call_fixture",
+              toolName: "read",
+              output: { type: "json", value: { contents: `Tool output: ${transportKey}` } },
+            },
+          ],
+        },
+        { role: "user", content: "Hello" },
+      ],
+      tools: {},
+    })
+
+    const capture = yield* Effect.promise(() => request)
+    const body = capture.body
+    const headers = capture.headers
+    const url = capture.url
+
+    expect(url.pathname.startsWith("/v1/")).toBe(true)
+    expect(url.pathname.endsWith("/chat/completions")).toBe(true)
+    expect(headers.get("Authorization")).toBe(`Bearer ${transportKey}`)
+    const payload = JSON.stringify(body)
+    expect(payload.includes(transportKey)).toBe(false)
+    expect(payload.includes(otherKey)).toBe(false)
+    expect(payload).toContain("System note: [REDACTED]")
+    expect(payload).toContain("Tool output: [REDACTED]")
+    expect(payload).toContain("Hello")
+
+    expect(body.model).toBe(resolved.api.id)
+    expect(body.temperature).toBe(0.4)
+    expect(body.top_p).toBe(0.8)
+    expect(body.stream).toBe(true)
+
+    const maxTokens = (body.max_tokens as number | undefined) ?? (body.max_output_tokens as number | undefined)
+    const expectedMaxTokens = ProviderTransform.maxOutputTokens(resolved)
+    expect(maxTokens).toBe(expectedMaxTokens)
+
+    const reasoning = (body.reasoningEffort as string | undefined) ?? (body.reasoning_effort as string | undefined)
+    expect(reasoning).toBe("high")
+  }, {
+    config: () => ({
+      enabled_providers: [vivgridFixture.providerID],
+      provider: {
+        [vivgridFixture.providerID]: {
+          options: { apiKey: transportKey, baseURL: `${state.server!.url.origin}/v1` },
+        },
+        "other-fixture-provider": { options: { apiKey: otherKey } },
+      },
+    }),
+  })
 
   const alibabaQwenFixture = { providerID: "alibaba", modelID: "qwen-plus" }
-  it.instance(
-    "service stream cancellation cancels provider response body promptly",
-    () =>
-      Effect.gen(function* () {
-        const fixture = loadFixture(alibabaQwenFixture.providerID, alibabaQwenFixture.modelID)
-        const pending = waitStreamingRequest("/chat/completions")
+  it.instance("service stream cancellation cancels provider response body promptly", function* () {
+    const fixture = loadFixture(alibabaQwenFixture.providerID, alibabaQwenFixture.modelID)
+    const pending = waitStreamingRequest("/chat/completions")
 
-        const resolved = yield* Provider.use.getModel(
-          ProviderID.make(alibabaQwenFixture.providerID),
-          ModelID.make(fixture.model.id),
-        )
-        const sessionID = SessionID.make("session-test-service-abort")
-        const agent = {
-          name: "test",
-          mode: "primary",
-          options: {},
-          permission: [{ permission: "*", pattern: "*", action: "allow" }],
-        } satisfies Agent.Info
-        const user = {
-          id: MessageID.make("msg_user-service-abort"),
-          sessionID,
-          role: "user",
-          time: { created: Date.now() },
-          agent: agent.name,
-          model: { providerID: ProviderID.make(alibabaQwenFixture.providerID), modelID: resolved.id },
-        } satisfies MessageV2.User
+    const resolved = yield* Provider.use.getModel(
+      ProviderID.make(alibabaQwenFixture.providerID),
+      ModelID.make(fixture.model.id),
+    )
+    const sessionID = SessionID.make("session-test-service-abort")
+    const agent = primaryAgent()
+    const user = {
+      id: MessageID.make("msg_user-service-abort"),
+      sessionID,
+      role: "user",
+      time: { created: Date.now() },
+      agent: agent.name,
+      model: { providerID: ProviderID.make(alibabaQwenFixture.providerID), modelID: resolved.id },
+    } satisfies MessageV2.User
 
-        const fiber = yield* drain({
-          user,
-          sessionID,
-          model: resolved,
-          agent,
-          system: ["You are a helpful assistant."],
-          messages: [{ role: "user", content: "Hello" }],
-          tools: {},
-        }).pipe(Effect.exit, Effect.forkScoped)
+    const fiber = yield* drain({
+      user,
+      sessionID,
+      model: resolved,
+      agent,
+      system: ["You are a helpful assistant."],
+      messages: [{ role: "user", content: "Hello" }],
+      tools: {},
+    }).pipe(Effect.exit, Effect.forkScoped)
 
-        yield* Effect.promise(() => pending.request)
-        yield* Fiber.interrupt(fiber)
+    yield* Effect.promise(() => pending.request)
+    yield* Fiber.interrupt(fiber)
 
-        yield* Effect.promise(() => Promise.race([pending.responseCanceled, timeout(500)]))
-        const exit = yield* Fiber.await(fiber)
-        // Fiber.await returns an Exit<Exit<...>>. Unwrap once.
-        const inner = Exit.isSuccess(exit) ? exit.value : exit
-        expect(Exit.isFailure(inner)).toBe(true)
-        if (Exit.isFailure(inner)) {
-          expect(Cause.hasInterrupts(inner.cause)).toBe(true)
-        }
-        yield* Effect.promise(() => Promise.race([pending.requestAborted, timeout(500)]).catch(() => undefined))
-      }),
-    {
-      config: () => ({
-        enabled_providers: [alibabaQwenFixture.providerID],
-        provider: {
-          [alibabaQwenFixture.providerID]: {
-            options: { apiKey: "test-key", baseURL: `${state.server!.url.origin}/v1` },
-          },
+    yield* Effect.promise(() => Promise.race([pending.responseCanceled, timeout(500)]))
+    const exit = yield* Fiber.await(fiber)
+    // Fiber.await returns an Exit<Exit<...>>. Unwrap once.
+    const inner = Exit.isSuccess(exit) ? exit.value : exit
+    expect(Exit.isFailure(inner)).toBe(true)
+    if (Exit.isFailure(inner)) {
+      expect(Cause.hasInterrupts(inner.cause)).toBe(true)
+    }
+    yield* Effect.promise(() => Promise.race([pending.requestAborted, timeout(500)]).catch(() => undefined))
+  }, {
+    config: () => ({
+      enabled_providers: [alibabaQwenFixture.providerID],
+      provider: {
+        [alibabaQwenFixture.providerID]: {
+          options: { apiKey: "test-key", baseURL: `${state.server!.url.origin}/v1` },
         },
+      },
+    }),
+  })
+
+  it.instance("keeps tools enabled by prompt permissions", function* () {
+    const fixture = loadFixture(alibabaQwenFixture.providerID, alibabaQwenFixture.modelID)
+    const request = waitRequest(
+      "/chat/completions",
+      new Response(createChatStream("Hello"), {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
       }),
-    },
-  )
+    )
 
-  it.instance(
-    "keeps tools enabled by prompt permissions",
-    () =>
-      Effect.gen(function* () {
-        const fixture = loadFixture(alibabaQwenFixture.providerID, alibabaQwenFixture.modelID)
-        const request = waitRequest(
-          "/chat/completions",
-          new Response(createChatStream("Hello"), {
-            status: 200,
-            headers: { "Content-Type": "text/event-stream" },
-          }),
-        )
+    const resolved = yield* Provider.use.getModel(
+      ProviderID.make(alibabaQwenFixture.providerID),
+      ModelID.make(fixture.model.id),
+    )
+    const sessionID = SessionID.make("session-test-tools")
+    const agent = {
+      name: "test",
+      mode: "primary",
+      options: {},
+      permission: [{ permission: "question", pattern: "*", action: "deny" }],
+    } satisfies Agent.Info
 
-        const resolved = yield* Provider.use.getModel(
-          ProviderID.make(alibabaQwenFixture.providerID),
-          ModelID.make(fixture.model.id),
-        )
-        const sessionID = SessionID.make("session-test-tools")
-        const agent = {
-          name: "test",
-          mode: "primary",
-          options: {},
-          permission: [{ permission: "question", pattern: "*", action: "deny" }],
-        } satisfies Agent.Info
+    const user = {
+      id: MessageID.make("msg_user-tools"),
+      sessionID,
+      role: "user",
+      time: { created: Date.now() },
+      agent: agent.name,
+      model: { providerID: ProviderID.make(alibabaQwenFixture.providerID), modelID: resolved.id },
+      tools: { question: true },
+    } satisfies MessageV2.User
 
-        const user = {
-          id: MessageID.make("msg_user-tools"),
-          sessionID,
-          role: "user",
-          time: { created: Date.now() },
-          agent: agent.name,
-          model: { providerID: ProviderID.make(alibabaQwenFixture.providerID), modelID: resolved.id },
-          tools: { question: true },
-        } satisfies MessageV2.User
+    yield* drain({
+      user,
+      sessionID,
+      model: resolved,
+      agent,
+      permission: [{ permission: "question", pattern: "*", action: "allow" }],
+      system: ["You are a helpful assistant."],
+      messages: [{ role: "user", content: "Hello" }],
+      tools: {
+        question: tool({
+          description: "Ask a question",
+          inputSchema: z.object({}),
+          execute: async () => ({ output: "" }),
+        }),
+      },
+    })
 
-        yield* drain({
-          user,
-          sessionID,
-          model: resolved,
-          agent,
-          permission: [{ permission: "question", pattern: "*", action: "allow" }],
-          system: ["You are a helpful assistant."],
-          messages: [{ role: "user", content: "Hello" }],
-          tools: {
-            question: tool({
-              description: "Ask a question",
-              inputSchema: z.object({}),
-              execute: async () => ({ output: "" }),
-            }),
-          },
-        })
-
-        const capture = yield* Effect.promise(() => request)
-        const tools = capture.body.tools as Array<{ function?: { name?: string } }> | undefined
-        expect(tools?.some((item) => item.function?.name === "question")).toBe(true)
-      }),
-    {
-      config: () => ({
-        enabled_providers: [alibabaQwenFixture.providerID],
-        provider: {
-          [alibabaQwenFixture.providerID]: {
-            options: { apiKey: "test-key", baseURL: `${state.server!.url.origin}/v1` },
-          },
+    const capture = yield* Effect.promise(() => request)
+    const tools = capture.body.tools as Array<{ function?: { name?: string } }> | undefined
+    expect(tools?.some((item) => item.function?.name === "question")).toBe(true)
+  }, {
+    config: () => ({
+      enabled_providers: [alibabaQwenFixture.providerID],
+      provider: {
+        [alibabaQwenFixture.providerID]: {
+          options: { apiKey: "test-key", baseURL: `${state.server!.url.origin}/v1` },
         },
-      }),
-    },
-  )
+      },
+    }),
+  })
 
-  it.instance(
-    "sends responses API payload for OpenAI models",
-    () =>
-      Effect.gen(function* () {
-        const model = loadFixture("openai", "gpt-5.2").model
+  it.instance("sends responses API payload for OpenAI models", function* () {
+    const model = loadFixture("openai", "gpt-5.2").model
 
-        const responseChunks = [
+    const responseChunks = [
+      {
+        type: "response.created",
+        response: {
+          id: "resp-1",
+          created_at: Math.floor(Date.now() / 1000),
+          model: model.id,
+          service_tier: null,
+        },
+      },
+      {
+        type: "response.output_item.added",
+        output_index: 0,
+        item: { type: "message", id: "item-1", status: "in_progress", role: "assistant", content: [] },
+      },
+      {
+        type: "response.content_part.added",
+        item_id: "item-1",
+        output_index: 0,
+        content_index: 0,
+        part: { type: "output_text", text: "", annotations: [] },
+      },
+      {
+        type: "response.output_text.delta",
+        item_id: "item-1",
+        delta: "Hello",
+        logprobs: null,
+      },
+      completedResponse(),
+    ]
+    const request = waitRequest("/responses", createEventResponse(responseChunks, true))
+
+    const resolved = yield* Provider.use.getModel(ProviderID.openai, ModelID.make(model.id))
+    const sessionID = SessionID.make("session-test-2")
+    const agent = {
+      name: "test",
+      mode: "primary",
+      options: {},
+      permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      temperature: 0.2,
+    } satisfies Agent.Info
+
+    const user = {
+      id: MessageID.make("msg_user-2"),
+      sessionID,
+      role: "user",
+      time: { created: Date.now() },
+      agent: agent.name,
+      model: { providerID: ProviderID.make("openai"), modelID: resolved.id, variant: "high" },
+    } satisfies MessageV2.User
+
+    yield* drain({
+      user,
+      sessionID,
+      model: resolved,
+      agent,
+      system: ["You are a helpful assistant."],
+      messages: [{ role: "user", content: "Hello" }],
+      tools: {},
+    })
+
+    const capture = yield* Effect.promise(() => request)
+    const body = capture.body
+
+    expect(capture.url.pathname.endsWith("/responses")).toBe(true)
+    expect(body.model).toBe(resolved.api.id)
+    expect(body.stream).toBe(true)
+    expect((body.reasoning as { effort?: string } | undefined)?.effort).toBe("high")
+
+    const maxTokens = body.max_output_tokens as number | undefined
+    expect(maxTokens).toBe(undefined) // match codex cli behavior
+  }, { config: () => openAIConfig(loadFixture("openai", "gpt-5.2").model, `${state.server!.url.origin}/v1`) })
+
+  it.instance("keeps supported OpenAI models on AI SDK path when native flag is off", function* () {
+    const model = loadFixture("openai", "gpt-5.2").model
+    const request = waitRequest(
+      "/responses",
+      createEventResponse(
+        [
           {
             type: "response.created",
             response: {
-              id: "resp-1",
+              id: "resp-flag-off",
               created_at: Math.floor(Date.now() / 1000),
               model: model.id,
               service_tier: null,
@@ -1372,460 +1412,321 @@ describe("session.llm.stream", () => {
           {
             type: "response.output_item.added",
             output_index: 0,
-            item: { type: "message", id: "item-1", status: "in_progress", role: "assistant", content: [] },
+            item: { type: "message", id: "item-flag-off", status: "in_progress", role: "assistant", content: [] },
           },
           {
             type: "response.content_part.added",
-            item_id: "item-1",
+            item_id: "item-flag-off",
             output_index: 0,
             content_index: 0,
             part: { type: "output_text", text: "", annotations: [] },
           },
           {
             type: "response.output_text.delta",
-            item_id: "item-1",
-            delta: "Hello",
+            item_id: "item-flag-off",
+            delta: "Flag off",
             logprobs: null,
           },
-          {
-            type: "response.completed",
-            response: {
-              incomplete_details: null,
-              usage: {
-                input_tokens: 1,
-                input_tokens_details: null,
-                output_tokens: 1,
-                output_tokens_details: null,
-              },
-              service_tier: null,
-            },
-          },
-        ]
-        const request = waitRequest("/responses", createEventResponse(responseChunks, true))
+          completedResponse(),
+        ],
+        true,
+      ),
+    )
+    const failingNativeClient = Layer.succeed(
+      LLMClient.Service,
+      LLMClient.Service.of({
+        prepare: () => Effect.die(new Error("native LLM client should not be used when the flag is off")),
+        stream: () => Stream.die(new Error("native LLM client should not be used when the flag is off")),
+        generate: () => Effect.die(new Error("native LLM client should not be used when the flag is off")),
+      }),
+    )
 
-        const resolved = yield* Provider.use.getModel(ProviderID.openai, ModelID.make(model.id))
-        const sessionID = SessionID.make("session-test-2")
-        const agent = {
-          name: "test",
-          mode: "primary",
-          options: {},
-          permission: [{ permission: "*", pattern: "*", action: "allow" }],
-          temperature: 0.2,
-        } satisfies Agent.Info
+    const resolved = yield* Provider.use.getModel(ProviderID.openai, ModelID.make(model.id))
+    const sessionID = SessionID.make("session-test-native-flag-off")
+    const agent = primaryAgent()
 
-        const user = {
-          id: MessageID.make("msg_user-2"),
+    yield* drainWith(
+      LLM.layer.pipe(
+        Layer.provide(Auth.defaultLayer),
+        Layer.provide(Config.defaultLayer),
+        Layer.provide(Provider.defaultLayer),
+        Layer.provide(Plugin.defaultLayer),
+        Layer.provide(failingNativeClient),
+        Layer.provide(RuntimeFlags.layer({ experimentalNativeLlm: false })),
+      ),
+      {
+        user: {
+          id: MessageID.make("msg_user-native-flag-off"),
           sessionID,
           role: "user",
           time: { created: Date.now() },
           agent: agent.name,
           model: { providerID: ProviderID.make("openai"), modelID: resolved.id, variant: "high" },
-        } satisfies MessageV2.User
-
-        yield* drain({
-          user,
-          sessionID,
-          model: resolved,
-          agent,
-          system: ["You are a helpful assistant."],
-          messages: [{ role: "user", content: "Hello" }],
-          tools: {},
-        })
-
-        const capture = yield* Effect.promise(() => request)
-        const body = capture.body
-
-        expect(capture.url.pathname.endsWith("/responses")).toBe(true)
-        expect(body.model).toBe(resolved.api.id)
-        expect(body.stream).toBe(true)
-        expect((body.reasoning as { effort?: string } | undefined)?.effort).toBe("high")
-
-        const maxTokens = body.max_output_tokens as number | undefined
-        expect(maxTokens).toBe(undefined) // match codex cli behavior
-      }),
-    { config: () => openAIConfig(loadFixture("openai", "gpt-5.2").model, `${state.server!.url.origin}/v1`) },
-  )
-
-  it.instance(
-    "keeps supported OpenAI models on AI SDK path when native flag is off",
-    () =>
-      Effect.gen(function* () {
-        const model = loadFixture("openai", "gpt-5.2").model
-        const request = waitRequest(
-          "/responses",
-          createEventResponse(
-            [
-              {
-                type: "response.created",
-                response: {
-                  id: "resp-flag-off",
-                  created_at: Math.floor(Date.now() / 1000),
-                  model: model.id,
-                  service_tier: null,
-                },
-              },
-              {
-                type: "response.output_item.added",
-                output_index: 0,
-                item: { type: "message", id: "item-flag-off", status: "in_progress", role: "assistant", content: [] },
-              },
-              {
-                type: "response.content_part.added",
-                item_id: "item-flag-off",
-                output_index: 0,
-                content_index: 0,
-                part: { type: "output_text", text: "", annotations: [] },
-              },
-              {
-                type: "response.output_text.delta",
-                item_id: "item-flag-off",
-                delta: "Flag off",
-                logprobs: null,
-              },
-              {
-                type: "response.completed",
-                response: {
-                  incomplete_details: null,
-                  usage: {
-                    input_tokens: 1,
-                    input_tokens_details: null,
-                    output_tokens: 1,
-                    output_tokens_details: null,
-                  },
-                  service_tier: null,
-                },
-              },
-            ],
-            true,
-          ),
-        )
-        const failingNativeClient = Layer.succeed(
-          LLMClient.Service,
-          LLMClient.Service.of({
-            prepare: () => Effect.die(new Error("native LLM client should not be used when the flag is off")),
-            stream: () => Stream.die(new Error("native LLM client should not be used when the flag is off")),
-            generate: () => Effect.die(new Error("native LLM client should not be used when the flag is off")),
-          }),
-        )
-
-        const resolved = yield* Provider.use.getModel(ProviderID.openai, ModelID.make(model.id))
-        const sessionID = SessionID.make("session-test-native-flag-off")
-        const agent = {
-          name: "test",
-          mode: "primary",
-          options: {},
-          permission: [{ permission: "*", pattern: "*", action: "allow" }],
-        } satisfies Agent.Info
-
-        yield* drainWith(
-          LLM.layer.pipe(
-            Layer.provide(Auth.defaultLayer),
-            Layer.provide(Config.defaultLayer),
-            Layer.provide(Provider.defaultLayer),
-            Layer.provide(Plugin.defaultLayer),
-            Layer.provide(failingNativeClient),
-            Layer.provide(RuntimeFlags.layer({ experimentalNativeLlm: false })),
-          ),
-          {
-            user: {
-              id: MessageID.make("msg_user-native-flag-off"),
-              sessionID,
-              role: "user",
-              time: { created: Date.now() },
-              agent: agent.name,
-              model: { providerID: ProviderID.make("openai"), modelID: resolved.id, variant: "high" },
-            } satisfies MessageV2.User,
-            sessionID,
-            model: resolved,
-            agent,
-            system: ["You are a helpful assistant."],
-            messages: [{ role: "user", content: "Hello" }],
-            tools: {},
-          },
-        )
-
-        const capture = yield* Effect.promise(() => request)
-        expect(capture.url.pathname.endsWith("/responses")).toBe(true)
-        expect(capture.body.model).toBe(resolved.api.id)
-      }),
-    { config: () => openAIConfig(loadFixture("openai", "gpt-5.2").model, `${state.server!.url.origin}/v1`) },
-  )
-
-  it.instance(
-    "streams OpenAI through native runtime when opted in",
-    () =>
-      Effect.gen(function* () {
-        const model = loadFixture("openai", "gpt-5.2").model
-        const chunks = [
-          { type: "response.created", response: { id: "resp-native" } },
-          {
-            type: "response.output_item.added",
-            item: { type: "message", id: "item-native", status: "in_progress" },
-          },
-          { type: "response.output_text.delta", item_id: "item-native", delta: "Hello native" },
-          {
-            type: "response.completed",
-            response: {
-              incomplete_details: null,
-              usage: {
-                input_tokens: 1,
-                input_tokens_details: null,
-                output_tokens: 1,
-                output_tokens_details: null,
-              },
-            },
-          },
-        ]
-        const request = waitRequest("/responses", createEventResponse(chunks, true))
-
-        const resolved = yield* Provider.use.getModel(ProviderID.openai, ModelID.make(model.id))
-        const sessionID = SessionID.make("session-test-native")
-        const agent = {
-          name: "test",
-          mode: "primary",
-          options: {},
-          permission: [{ permission: "*", pattern: "*", action: "allow" }],
-          temperature: 0.2,
-        } satisfies Agent.Info
-
-        yield* drainWith(llmLayerWithExecutor(RequestExecutor.defaultLayer, { experimentalNativeLlm: true }), {
-          user: {
-            id: MessageID.make("msg_user-native"),
-            sessionID,
-            role: "user",
-            time: { created: Date.now() },
-            agent: agent.name,
-            model: { providerID: ProviderID.make("openai"), modelID: resolved.id, variant: "high" },
-          } satisfies MessageV2.User,
-          sessionID,
-          model: resolved,
-          agent,
-          system: ["You are a helpful assistant."],
-          messages: [{ role: "user", content: "Hello test-openai-key" }],
-          tools: {},
-        })
-
-        const capture = yield* Effect.promise(() => request)
-        expect(capture.url.pathname.endsWith("/responses")).toBe(true)
-        expect(capture.headers.get("Authorization")).toBe("Bearer test-openai-key")
-        expect(JSON.stringify(capture.body).includes("test-openai-key")).toBe(false)
-        expect(capture.body.model).toBe(model.id)
-        expect(capture.body.stream).toBe(true)
-        expect((capture.body.reasoning as { effort?: string } | undefined)?.effort).toBe("high")
-        expect(JSON.stringify(capture.body.input)).toContain("You are a helpful assistant.")
-        expect(capture.body.input).toContainEqual({
-          role: "user",
-          content: [{ type: "input_text", text: "Hello [REDACTED]" }],
-        })
-      }),
-    { config: () => openAIConfig(loadFixture("openai", "gpt-5.2").model, `${state.server!.url.origin}/v1`) },
-  )
-
-  it.instance(
-    "uses injected native request executor for tool calls",
-    () =>
-      Effect.gen(function* () {
-        const model = loadFixture("openai", "gpt-5.2").model
-        const chunks = [
-          {
-            type: "response.output_item.added",
-            item: { type: "function_call", id: "item-injected-tool", call_id: "call-injected-tool", name: "lookup" },
-          },
-          {
-            type: "response.function_call_arguments.delta",
-            item_id: "item-injected-tool",
-            delta: '{"query":"weather"}',
-          },
-          {
-            type: "response.output_item.done",
-            item: {
-              type: "function_call",
-              id: "item-injected-tool",
-              call_id: "call-injected-tool",
-              name: "lookup",
-              arguments: '{"query":"weather"}',
-            },
-          },
-          {
-            type: "response.completed",
-            response: { incomplete_details: null, usage: { input_tokens: 1, output_tokens: 1 } },
-          },
-        ]
-        let captured: Record<string, unknown> | undefined
-        let executed: unknown
-        const executor = Layer.succeed(
-          RequestExecutor.Service,
-          RequestExecutor.Service.of({
-            execute: (request) =>
-              Effect.gen(function* () {
-                const web = yield* HttpClientRequest.toWeb(request).pipe(Effect.orDie)
-                captured = (yield* Effect.promise(() => web.json())) as Record<string, unknown>
-                return HttpClientResponse.fromWeb(request, createEventResponse(chunks, true))
-              }),
-          }),
-        )
-
-        const resolved = yield* Provider.use.getModel(ProviderID.openai, ModelID.make(model.id))
-        const sessionID = SessionID.make("session-test-native-injected-tool")
-        const agent = {
-          name: "test",
-          mode: "primary",
-          options: {},
-          permission: [{ permission: "*", pattern: "*", action: "allow" }],
-        } satisfies Agent.Info
-
-        yield* drainWith(llmLayerWithExecutor(executor, { experimentalNativeLlm: true }), {
-          user: {
-            id: MessageID.make("msg_user-native-injected-tool"),
-            sessionID,
-            role: "user",
-            time: { created: Date.now() },
-            agent: agent.name,
-            model: { providerID: ProviderID.make("openai"), modelID: resolved.id },
-          } satisfies MessageV2.User,
-          sessionID,
-          model: resolved,
-          agent,
-          system: [],
-          messages: [{ role: "user", content: "Use lookup" }],
-          tools: {
-            lookup: tool({
-              description: "Lookup data",
-              inputSchema: z.object({ query: z.string() }),
-              execute: async (args, options) => {
-                executed = { args, toolCallId: options.toolCallId }
-                return { output: "looked up" }
-              },
-            }),
-          },
-        })
-
-        expect(captured?.model).toBe(model.id)
-        expect(captured?.tools).toEqual([
-          {
-            type: "function",
-            name: "lookup",
-            description: "Lookup data",
-            parameters: {
-              type: "object",
-              properties: { query: { type: "string" } },
-              required: ["query"],
-              additionalProperties: false,
-              $schema: "http://json-schema.org/draft-07/schema#",
-            },
-            strict: false,
-          },
-        ])
-        expect(executed).toEqual({ args: { query: "weather" }, toolCallId: "call-injected-tool" })
-      }),
-    { config: () => openAIConfig(loadFixture("openai", "gpt-5.2").model, "https://injected-openai.test/v1") },
-  )
-
-  it.instance(
-    "executes OpenAI tool calls through native runtime",
-    () =>
-      Effect.gen(function* () {
-        const model = loadFixture("openai", "gpt-5.2").model
-        const chunks = [
-          {
-            type: "response.output_item.added",
-            item: { type: "function_call", id: "item-native-tool", call_id: "call-native-tool", name: "lookup" },
-          },
-          {
-            type: "response.function_call_arguments.delta",
-            item_id: "item-native-tool",
-            delta: '{"query":"weather"}',
-          },
-          {
-            type: "response.output_item.done",
-            item: {
-              type: "function_call",
-              id: "item-native-tool",
-              call_id: "call-native-tool",
-              name: "lookup",
-              arguments: '{"query":"weather"}',
-            },
-          },
-          {
-            type: "response.completed",
-            response: { incomplete_details: null, usage: { input_tokens: 1, output_tokens: 1 } },
-          },
-        ]
-        const request = waitRequest("/responses", createEventResponse(chunks, true))
-        let executed: unknown
-
-        const resolved = yield* Provider.use.getModel(ProviderID.openai, ModelID.make(model.id))
-        const sessionID = SessionID.make("session-test-native-tool")
-        const agent = {
-          name: "test",
-          mode: "primary",
-          options: {},
-          permission: [{ permission: "*", pattern: "*", action: "allow" }],
-        } satisfies Agent.Info
-
-        yield* drainWith(llmLayerWithExecutor(RequestExecutor.defaultLayer, { experimentalNativeLlm: true }), {
-          user: {
-            id: MessageID.make("msg_user-native-tool"),
-            sessionID,
-            role: "user",
-            time: { created: Date.now() },
-            agent: agent.name,
-            model: { providerID: ProviderID.make("openai"), modelID: resolved.id },
-          } satisfies MessageV2.User,
-          sessionID,
-          model: resolved,
-          agent,
-          system: [],
-          messages: [{ role: "user", content: "Use lookup" }],
-          tools: {
-            lookup: tool({
-              description: "Lookup data",
-              inputSchema: z.object({ query: z.string() }),
-              execute: async (args, options) => {
-                executed = { args, toolCallId: options.toolCallId }
-                return { output: "looked up" }
-              },
-            }),
-          },
-        })
-
-        const capture = yield* Effect.promise(() => request)
-        expect(capture.body.tools).toEqual([
-          {
-            type: "function",
-            name: "lookup",
-            description: "Lookup data",
-            parameters: {
-              type: "object",
-              properties: { query: { type: "string" } },
-              required: ["query"],
-              additionalProperties: false,
-              $schema: "http://json-schema.org/draft-07/schema#",
-            },
-            strict: false,
-          },
-        ])
-        expect(executed).toEqual({ args: { query: "weather" }, toolCallId: "call-native-tool" })
-      }),
-    {
-      config: () => {
-        const model = loadFixture("openai", "gpt-5.2").model
-        return {
-          enabled_providers: ["openai"],
-          provider: {
-            openai: {
-              name: "OpenAI",
-              env: ["OPENAI_API_KEY"],
-              npm: "@ai-sdk/openai",
-              api: "https://api.openai.com/v1",
-              models: { [model.id]: JSON.parse(JSON.stringify(model)) as ConfigModel },
-              options: { apiKey: "test-openai-key", baseURL: `${state.server!.url.origin}/v1` },
-            },
-          },
-        }
+        } satisfies MessageV2.User,
+        sessionID,
+        model: resolved,
+        agent,
+        system: ["You are a helpful assistant."],
+        messages: [{ role: "user", content: "Hello" }],
+        tools: {},
       },
+    )
+
+    const capture = yield* Effect.promise(() => request)
+    expect(capture.url.pathname.endsWith("/responses")).toBe(true)
+    expect(capture.body.model).toBe(resolved.api.id)
+  }, { config: () => openAIConfig(loadFixture("openai", "gpt-5.2").model, `${state.server!.url.origin}/v1`) })
+
+  it.instance("streams OpenAI through native runtime when opted in", function* () {
+    const model = loadFixture("openai", "gpt-5.2").model
+    const chunks = [
+      { type: "response.created", response: { id: "resp-native" } },
+      {
+        type: "response.output_item.added",
+        item: { type: "message", id: "item-native", status: "in_progress" },
+      },
+      { type: "response.output_text.delta", item_id: "item-native", delta: "Hello native" },
+      {
+        type: "response.completed",
+        response: {
+          incomplete_details: null,
+          usage: {
+            input_tokens: 1,
+            input_tokens_details: null,
+            output_tokens: 1,
+            output_tokens_details: null,
+          },
+        },
+      },
+    ]
+    const request = waitRequest("/responses", createEventResponse(chunks, true))
+
+    const resolved = yield* Provider.use.getModel(ProviderID.openai, ModelID.make(model.id))
+    const sessionID = SessionID.make("session-test-native")
+    const agent = {
+      name: "test",
+      mode: "primary",
+      options: {},
+      permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      temperature: 0.2,
+    } satisfies Agent.Info
+
+    yield* drainWith(llmLayerWithExecutor(RequestExecutor.defaultLayer, { experimentalNativeLlm: true }), {
+      user: {
+        id: MessageID.make("msg_user-native"),
+        sessionID,
+        role: "user",
+        time: { created: Date.now() },
+        agent: agent.name,
+        model: { providerID: ProviderID.make("openai"), modelID: resolved.id, variant: "high" },
+      } satisfies MessageV2.User,
+      sessionID,
+      model: resolved,
+      agent,
+      system: ["You are a helpful assistant."],
+      messages: [{ role: "user", content: "Hello test-openai-key" }],
+      tools: {},
+    })
+
+    const capture = yield* Effect.promise(() => request)
+    expect(capture.url.pathname.endsWith("/responses")).toBe(true)
+    expect(capture.headers.get("Authorization")).toBe("Bearer test-openai-key")
+    expect(JSON.stringify(capture.body).includes("test-openai-key")).toBe(false)
+    expect(capture.body.model).toBe(model.id)
+    expect(capture.body.stream).toBe(true)
+    expect((capture.body.reasoning as { effort?: string } | undefined)?.effort).toBe("high")
+    expect(JSON.stringify(capture.body.input)).toContain("You are a helpful assistant.")
+    expect(capture.body.input).toContainEqual({
+      role: "user",
+      content: [{ type: "input_text", text: "Hello [REDACTED]" }],
+    })
+  }, { config: () => openAIConfig(loadFixture("openai", "gpt-5.2").model, `${state.server!.url.origin}/v1`) })
+
+  it.instance("uses injected native request executor for tool calls", function* () {
+    const model = loadFixture("openai", "gpt-5.2").model
+    const chunks = [
+      {
+        type: "response.output_item.added",
+        item: { type: "function_call", id: "item-injected-tool", call_id: "call-injected-tool", name: "lookup" },
+      },
+      {
+        type: "response.function_call_arguments.delta",
+        item_id: "item-injected-tool",
+        delta: '{"query":"weather"}',
+      },
+      {
+        type: "response.output_item.done",
+        item: {
+          type: "function_call",
+          id: "item-injected-tool",
+          call_id: "call-injected-tool",
+          name: "lookup",
+          arguments: '{"query":"weather"}',
+        },
+      },
+      {
+        type: "response.completed",
+        response: { incomplete_details: null, usage: { input_tokens: 1, output_tokens: 1 } },
+      },
+    ]
+    let captured: Record<string, unknown> | undefined
+    let executed: unknown
+    const executor = Layer.succeed(
+      RequestExecutor.Service,
+      RequestExecutor.Service.of({
+        execute: (request) =>
+          Effect.gen(function* () {
+            const web = yield* HttpClientRequest.toWeb(request).pipe(Effect.orDie)
+            captured = (yield* Effect.promise(() => web.json())) as Record<string, unknown>
+            return HttpClientResponse.fromWeb(request, createEventResponse(chunks, true))
+          }),
+      }),
+    )
+
+    const resolved = yield* Provider.use.getModel(ProviderID.openai, ModelID.make(model.id))
+    const sessionID = SessionID.make("session-test-native-injected-tool")
+    const agent = primaryAgent()
+
+    yield* drainWith(llmLayerWithExecutor(executor, { experimentalNativeLlm: true }), {
+      user: {
+        id: MessageID.make("msg_user-native-injected-tool"),
+        sessionID,
+        role: "user",
+        time: { created: Date.now() },
+        agent: agent.name,
+        model: { providerID: ProviderID.make("openai"), modelID: resolved.id },
+      } satisfies MessageV2.User,
+      sessionID,
+      model: resolved,
+      agent,
+      system: [],
+      messages: [{ role: "user", content: "Use lookup" }],
+      tools: {
+        lookup: tool({
+          description: "Lookup data",
+          inputSchema: z.object({ query: z.string() }),
+          execute: async (args, options) => {
+            executed = { args, toolCallId: options.toolCallId }
+            return { output: "looked up" }
+          },
+        }),
+      },
+    })
+
+    expect(captured?.model).toBe(model.id)
+    expect(captured?.tools).toEqual([
+      {
+        type: "function",
+        name: "lookup",
+        description: "Lookup data",
+        parameters: {
+          type: "object",
+          properties: { query: { type: "string" } },
+          required: ["query"],
+          additionalProperties: false,
+          $schema: "http://json-schema.org/draft-07/schema#",
+        },
+        strict: false,
+      },
+    ])
+    expect(executed).toEqual({ args: { query: "weather" }, toolCallId: "call-injected-tool" })
+  }, { config: () => openAIConfig(loadFixture("openai", "gpt-5.2").model, "https://injected-openai.test/v1") })
+
+  it.instance("executes OpenAI tool calls through native runtime", function* () {
+    const model = loadFixture("openai", "gpt-5.2").model
+    const chunks = [
+      {
+        type: "response.output_item.added",
+        item: { type: "function_call", id: "item-native-tool", call_id: "call-native-tool", name: "lookup" },
+      },
+      {
+        type: "response.function_call_arguments.delta",
+        item_id: "item-native-tool",
+        delta: '{"query":"weather"}',
+      },
+      {
+        type: "response.output_item.done",
+        item: {
+          type: "function_call",
+          id: "item-native-tool",
+          call_id: "call-native-tool",
+          name: "lookup",
+          arguments: '{"query":"weather"}',
+        },
+      },
+      {
+        type: "response.completed",
+        response: { incomplete_details: null, usage: { input_tokens: 1, output_tokens: 1 } },
+      },
+    ]
+    const request = waitRequest("/responses", createEventResponse(chunks, true))
+    let executed: unknown
+
+    const resolved = yield* Provider.use.getModel(ProviderID.openai, ModelID.make(model.id))
+    const sessionID = SessionID.make("session-test-native-tool")
+    const agent = primaryAgent()
+
+    yield* drainWith(llmLayerWithExecutor(RequestExecutor.defaultLayer, { experimentalNativeLlm: true }), {
+      user: {
+        id: MessageID.make("msg_user-native-tool"),
+        sessionID,
+        role: "user",
+        time: { created: Date.now() },
+        agent: agent.name,
+        model: { providerID: ProviderID.make("openai"), modelID: resolved.id },
+      } satisfies MessageV2.User,
+      sessionID,
+      model: resolved,
+      agent,
+      system: [],
+      messages: [{ role: "user", content: "Use lookup" }],
+      tools: {
+        lookup: tool({
+          description: "Lookup data",
+          inputSchema: z.object({ query: z.string() }),
+          execute: async (args, options) => {
+            executed = { args, toolCallId: options.toolCallId }
+            return { output: "looked up" }
+          },
+        }),
+      },
+    })
+
+    const capture = yield* Effect.promise(() => request)
+    expect(capture.body.tools).toEqual([
+      {
+        type: "function",
+        name: "lookup",
+        description: "Lookup data",
+        parameters: {
+          type: "object",
+          properties: { query: { type: "string" } },
+          required: ["query"],
+          additionalProperties: false,
+          $schema: "http://json-schema.org/draft-07/schema#",
+        },
+        strict: false,
+      },
+    ])
+    expect(executed).toEqual({ args: { query: "weather" }, toolCallId: "call-native-tool" })
+  }, {
+    config: () => {
+      const model = loadFixture("openai", "gpt-5.2").model
+      return {
+        enabled_providers: ["openai"],
+        provider: {
+          openai: {
+            name: "OpenAI",
+            env: ["OPENAI_API_KEY"],
+            npm: "@ai-sdk/openai",
+            api: "https://api.openai.com/v1",
+            models: { [model.id]: JSON.parse(JSON.stringify(model)) as ConfigModel },
+            options: { apiKey: "test-openai-key", baseURL: `${state.server!.url.origin}/v1` },
+          },
+        },
+      }
     },
-  )
+  })
 
   test("Astra audio limits favor the latest clips and leave other models untouched", () => {
     const file = (size: number) => ({ type: "input_file", file_data: "data:audio/wav;base64," + "A".repeat(size) })
@@ -1841,533 +1742,486 @@ describe("session.llm.stream", () => {
     expect(types()).toEqual(["input_text", "input_audio", "input_audio", "input_text"])
   })
 
-  it.instance(
-    "sends an Astra WAV as input_audio alongside images through the configured Responses transport",
-    () =>
-      Effect.gen(function* () {
-        const model = yield* Provider.use.getModel(ProviderID.openai, ModelID.make("gpt-6.3-astra"))
-        const sessionID = SessionID.make("session-audio")
-        const audio = "data:audio/wav;base64,UklGRg=="
-        const image = "data:image/jpeg;base64,/9j/2Q=="
-        const request = waitRequest("/responses", createEventResponse([
-          { type: "response.created", response: { id: "resp-audio", created_at: 1, model: model.id, service_tier: null } },
-          { type: "response.completed", response: {
-            incomplete_details: null, service_tier: null,
-            usage: { input_tokens: 1, output_tokens: 1, input_tokens_details: null, output_tokens_details: null },
-          } },
-        ], true))
-        yield* drainWith(llmLayerWithExecutor(RequestExecutor.defaultLayer, { experimentalNativeLlm: true }), {
-          user: {
-            id: MessageID.make("msg_audio"), role: "user", sessionID, agent: "test", time: { created: 1 },
-            model: { providerID: model.providerID, modelID: model.id },
-          },
-          sessionID, model, tools: {}, system: [],
-          agent: { name: "test", mode: "primary", options: {}, permission: [] },
-          messages: [{ role: "user", content: [
-            { type: "file", mediaType: "audio/wav", data: { type: "url", url: new URL(audio) } },
-            { type: "file", mediaType: "image/jpeg", data: { type: "url", url: new URL(image) } },
-          ] }],
-        })
-        const body = (yield* Effect.promise(() => request)).body
-        expect(body.input).toContainEqual({ role: "user", content: [
-          { type: "input_audio", audio_url: audio },
-          { type: "input_image", image_url: image },
-        ] })
-        expect(JSON.stringify(body)).not.toContain("input_file")
-      }),
-    { config: () => openAIConfig({
-      ...loadFixture("openai", "gpt-5.2").model,
-      id: "gpt-6.3-astra",
-      modalities: { input: ["text", "audio", "image"], output: ["text"] },
-    }, `${state.server!.url.origin}/v1`) },
-  )
+  it.instance("sends an Astra WAV as input_audio alongside images through the configured Responses transport", function* () {
+    const model = yield* Provider.use.getModel(ProviderID.openai, ModelID.make("gpt-6.3-astra"))
+    const sessionID = SessionID.make("session-audio")
+    const audio = "data:audio/wav;base64,UklGRg=="
+    const image = "data:image/jpeg;base64,/9j/2Q=="
+    const request = waitRequest("/responses", createEventResponse([
+      { type: "response.created", response: { id: "resp-audio", created_at: 1, model: model.id, service_tier: null } },
+      { type: "response.completed", response: {
+        incomplete_details: null, service_tier: null,
+        usage: { input_tokens: 1, output_tokens: 1, input_tokens_details: null, output_tokens_details: null },
+      } },
+    ], true))
+    yield* drainWith(llmLayerWithExecutor(RequestExecutor.defaultLayer, { experimentalNativeLlm: true }), {
+      user: {
+        id: MessageID.make("msg_audio"), role: "user", sessionID, agent: "test", time: { created: 1 },
+        model: { providerID: model.providerID, modelID: model.id },
+      },
+      sessionID, model, tools: {}, system: [],
+      agent: { name: "test", mode: "primary", options: {}, permission: [] },
+      messages: [{ role: "user", content: [
+        { type: "file", mediaType: "audio/wav", data: { type: "url", url: new URL(audio) } },
+        { type: "file", mediaType: "image/jpeg", data: { type: "url", url: new URL(image) } },
+      ] }],
+    })
+    const body = (yield* Effect.promise(() => request)).body
+    expect(body.input).toContainEqual({ role: "user", content: [
+      { type: "input_audio", audio_url: audio },
+      { type: "input_image", image_url: image },
+    ] })
+    expect(JSON.stringify(body)).not.toContain("input_file")
+  }, { config: () => openAIConfig({
+    ...loadFixture("openai", "gpt-5.2").model,
+    id: "gpt-6.3-astra",
+    modalities: { input: ["text", "audio", "image"], output: ["text"] },
+  }, `${state.server!.url.origin}/v1`) })
 
-  it.instance(
-    "accepts user image attachments as data URLs for OpenAI models",
-    () =>
-      Effect.gen(function* () {
-        const model = loadFixture("openai", "gpt-5.2").model
-        const chunks = [
-          {
-            type: "response.created",
-            response: {
-              id: "resp-data-url",
-              created_at: Math.floor(Date.now() / 1000),
-              model: model.id,
-              service_tier: null,
-            },
-          },
-          {
-            type: "response.output_item.added",
-            output_index: 0,
-            item: { type: "message", id: "item-data-url", status: "in_progress", role: "assistant", content: [] },
-          },
-          {
-            type: "response.content_part.added",
-            item_id: "item-data-url",
-            output_index: 0,
-            content_index: 0,
-            part: { type: "output_text", text: "", annotations: [] },
-          },
-          {
-            type: "response.output_text.delta",
-            item_id: "item-data-url",
-            delta: "Looks good",
-            logprobs: null,
-          },
-          {
-            type: "response.completed",
-            response: {
-              incomplete_details: null,
-              usage: {
-                input_tokens: 1,
-                input_tokens_details: null,
-                output_tokens: 1,
-                output_tokens_details: null,
-              },
-              service_tier: null,
-            },
-          },
-        ]
-        const request = waitRequest("/responses", createEventResponse(chunks, true))
-        const image = `data:image/png;base64,${Buffer.from(
-          yield* Effect.promise(() =>
-            Bun.file(path.join(import.meta.dir, "../tool/fixtures/large-image.png")).arrayBuffer(),
-          ),
-        ).toString("base64")}`
+  it.instance("accepts user image attachments as data URLs for OpenAI models", function* () {
+    const model = loadFixture("openai", "gpt-5.2").model
+    const chunks = [
+      {
+        type: "response.created",
+        response: {
+          id: "resp-data-url",
+          created_at: Math.floor(Date.now() / 1000),
+          model: model.id,
+          service_tier: null,
+        },
+      },
+      {
+        type: "response.output_item.added",
+        output_index: 0,
+        item: { type: "message", id: "item-data-url", status: "in_progress", role: "assistant", content: [] },
+      },
+      {
+        type: "response.content_part.added",
+        item_id: "item-data-url",
+        output_index: 0,
+        content_index: 0,
+        part: { type: "output_text", text: "", annotations: [] },
+      },
+      {
+        type: "response.output_text.delta",
+        item_id: "item-data-url",
+        delta: "Looks good",
+        logprobs: null,
+      },
+      completedResponse(),
+    ]
+    const request = waitRequest("/responses", createEventResponse(chunks, true))
+    const image = `data:image/png;base64,${Buffer.from(
+      yield* Effect.promise(() =>
+        Bun.file(path.join(import.meta.dir, "../tool/fixtures/large-image.png")).arrayBuffer(),
+      ),
+    ).toString("base64")}`
 
-        const resolved = yield* Provider.use.getModel(ProviderID.openai, ModelID.make(model.id))
-        const sessionID = SessionID.make("session-test-data-url")
-        const agent = {
-          name: "test",
-          mode: "primary",
-          options: {},
-          permission: [{ permission: "*", pattern: "*", action: "allow" }],
-        } satisfies Agent.Info
+    const resolved = yield* Provider.use.getModel(ProviderID.openai, ModelID.make(model.id))
+    const sessionID = SessionID.make("session-test-data-url")
+    const agent = primaryAgent()
 
-        const user = {
-          id: MessageID.make("msg_user-data-url"),
-          sessionID,
+    const user = {
+      id: MessageID.make("msg_user-data-url"),
+      sessionID,
+      role: "user",
+      time: { created: Date.now() },
+      agent: agent.name,
+      model: { providerID: ProviderID.make("openai"), modelID: resolved.id },
+    } satisfies MessageV2.User
+
+    yield* drain({
+      user,
+      sessionID,
+      model: resolved,
+      agent,
+      system: ["You are a helpful assistant."],
+      messages: [
+        {
           role: "user",
-          time: { created: Date.now() },
-          agent: agent.name,
-          model: { providerID: ProviderID.make("openai"), modelID: resolved.id },
-        } satisfies MessageV2.User
+          content: [
+            { type: "text", text: "Describe this image" },
+            { type: "file", mediaType: "image/png", filename: "large-image.png", data: image },
+          ],
+        },
+      ] as ModelMessage[],
+      tools: {},
+    })
 
-        yield* drain({
-          user,
-          sessionID,
-          model: resolved,
-          agent,
-          system: ["You are a helpful assistant."],
-          messages: [
-            {
-              role: "user",
-              content: [
-                { type: "text", text: "Describe this image" },
-                { type: "file", mediaType: "image/png", filename: "large-image.png", data: image },
-              ],
-            },
-          ] as ModelMessage[],
-          tools: {},
-        })
-
-        const capture = yield* Effect.promise(() => request)
-        expect(capture.url.pathname.endsWith("/responses")).toBe(true)
-      }),
-    { config: () => openAIConfig(loadFixture("openai", "gpt-5.2").model, `${state.server!.url.origin}/v1`) },
-  )
+    const capture = yield* Effect.promise(() => request)
+    expect(capture.url.pathname.endsWith("/responses")).toBe(true)
+  }, { config: () => openAIConfig(loadFixture("openai", "gpt-5.2").model, `${state.server!.url.origin}/v1`) })
 
   const minimaxFixture = { providerID: "minimax", modelID: "MiniMax-M2.5" }
-  it.instance(
-    "sends messages API payload for Anthropic Compatible models",
-    () =>
-      Effect.gen(function* () {
-        const model = loadFixture(minimaxFixture.providerID, minimaxFixture.modelID).model
+  it.instance("sends messages API payload for Anthropic Compatible models", function* () {
+    const model = loadFixture(minimaxFixture.providerID, minimaxFixture.modelID).model
 
-        const chunks = [
-          {
-            type: "message_start",
-            message: {
-              id: "msg-1",
-              model: model.id,
-              usage: {
-                input_tokens: 3,
-                cache_creation_input_tokens: null,
-                cache_read_input_tokens: null,
-              },
-            },
+    const chunks = [
+      {
+        type: "message_start",
+        message: {
+          id: "msg-1",
+          model: model.id,
+          usage: {
+            input_tokens: 3,
+            cache_creation_input_tokens: null,
+            cache_read_input_tokens: null,
           },
-          {
-            type: "content_block_start",
-            index: 0,
-            content_block: { type: "text", text: "" },
-          },
-          {
-            type: "content_block_delta",
-            index: 0,
-            delta: { type: "text_delta", text: "Hello" },
-          },
-          { type: "content_block_stop", index: 0 },
-          {
-            type: "message_delta",
-            delta: { stop_reason: "end_turn", stop_sequence: null, container: null },
-            usage: {
-              input_tokens: 3,
-              output_tokens: 2,
-              cache_creation_input_tokens: null,
-              cache_read_input_tokens: null,
-            },
-          },
-          { type: "message_stop" },
-        ]
-        const request = waitRequest("/messages", createEventResponse(chunks))
+        },
+      },
+      {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text", text: "" },
+      },
+      {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: "Hello" },
+      },
+      { type: "content_block_stop", index: 0 },
+      {
+        type: "message_delta",
+        delta: { stop_reason: "end_turn", stop_sequence: null, container: null },
+        usage: {
+          input_tokens: 3,
+          output_tokens: 2,
+          cache_creation_input_tokens: null,
+          cache_read_input_tokens: null,
+        },
+      },
+      { type: "message_stop" },
+    ]
+    const request = waitRequest("/messages", createEventResponse(chunks))
 
-        const resolved = yield* Provider.use.getModel(
-          ProviderID.make(minimaxFixture.providerID),
-          ModelID.make(model.id),
-        )
-        const sessionID = SessionID.make("session-test-3")
-        const agent = {
-          name: "test",
-          mode: "primary",
-          options: {},
-          permission: [{ permission: "*", pattern: "*", action: "allow" }],
-          temperature: 0.4,
-          topP: 0.9,
-        } satisfies Agent.Info
+    const resolved = yield* Provider.use.getModel(
+      ProviderID.make(minimaxFixture.providerID),
+      ModelID.make(model.id),
+    )
+    const sessionID = SessionID.make("session-test-3")
+    const agent = {
+      name: "test",
+      mode: "primary",
+      options: {},
+      permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      temperature: 0.4,
+      topP: 0.9,
+    } satisfies Agent.Info
 
-        const user = {
-          id: MessageID.make("msg_user-3"),
+    const user = {
+      id: MessageID.make("msg_user-3"),
+      sessionID,
+      role: "user",
+      time: { created: Date.now() },
+      agent: agent.name,
+      model: { providerID: ProviderID.make("minimax"), modelID: ModelID.make("MiniMax-M2.5") },
+    } satisfies MessageV2.User
+
+    yield* drain({
+      user,
+      sessionID,
+      model: resolved,
+      agent,
+      system: ["You are a helpful assistant."],
+      messages: [{ role: "user", content: "Hello" }],
+      tools: {},
+    })
+
+    const capture = yield* Effect.promise(() => request)
+    const body = capture.body
+
+    expect(capture.url.pathname.endsWith("/messages")).toBe(true)
+    expect(body.model).toBe(resolved.api.id)
+    expect(body.max_tokens).toBe(ProviderTransform.maxOutputTokens(resolved))
+    expect(body.temperature).toBe(0.4)
+    expect(body.top_p).toBe(0.9)
+  }, {
+    config: () => ({
+      enabled_providers: [minimaxFixture.providerID],
+      provider: {
+        [minimaxFixture.providerID]: {
+          options: { apiKey: "test-anthropic-key", baseURL: `${state.server!.url.origin}/v1` },
+        },
+      },
+    }),
+  })
+
+  it.instance("sends anthropic tool_use blocks with tool_result immediately after them", function* () {
+    const model = loadFixture("anthropic", "claude-opus-4-6").model
+    const chunks = [
+      {
+        type: "message_start",
+        message: {
+          id: "msg-tool-order",
+          model: model.id,
+          usage: {
+            input_tokens: 3,
+            cache_creation_input_tokens: null,
+            cache_read_input_tokens: null,
+          },
+        },
+      },
+      {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text", text: "" },
+      },
+      {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: "ok" },
+      },
+      { type: "content_block_stop", index: 0 },
+      {
+        type: "message_delta",
+        delta: { stop_reason: "end_turn", stop_sequence: null, container: null },
+        usage: {
+          input_tokens: 3,
+          output_tokens: 2,
+          cache_creation_input_tokens: null,
+          cache_read_input_tokens: null,
+        },
+      },
+      { type: "message_stop" },
+    ]
+    const request = waitRequest("/messages", createEventResponse(chunks))
+
+    const resolved = yield* Provider.use.getModel(ProviderID.make("anthropic"), ModelID.make(model.id))
+    const sessionID = SessionID.make("session-test-anthropic-tools")
+    const agent = primaryAgent()
+    const user = {
+      id: MessageID.make("msg_user-anthropic-tools"),
+      sessionID,
+      role: "user",
+      time: { created: Date.now() },
+      agent: agent.name,
+      model: { providerID: ProviderID.make("anthropic"), modelID: resolved.id, variant: "max" },
+    } satisfies MessageV2.User
+
+    const input = [
+      {
+        info: {
+          id: "msg_user",
           sessionID,
           role: "user",
-          time: { created: Date.now() },
-          agent: agent.name,
-          model: { providerID: ProviderID.make("minimax"), modelID: ModelID.make("MiniMax-M2.5") },
-        } satisfies MessageV2.User
-
-        yield* drain({
-          user,
+          time: { created: 1 },
+          agent: "gentleman",
+          model: { providerID: "anthropic", modelID: "claude-opus-4-6", variant: "max" },
+        },
+        parts: [
+          {
+            id: "p_user",
+            sessionID,
+            messageID: "msg_user",
+            type: "text",
+            text: "Can you check whether there are any PDF files in my home directory?",
+          },
+        ],
+      },
+      {
+        info: {
+          id: "msg_call",
           sessionID,
-          model: resolved,
-          agent,
-          system: ["You are a helpful assistant."],
-          messages: [{ role: "user", content: "Hello" }],
-          tools: {},
-        })
+          parentID: "msg_user",
+          role: "assistant",
+          mode: "gentleman",
+          agent: "gentleman",
+          variant: "max",
+          path: { cwd: "/root", root: "/" },
+          cost: 0,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          modelID: "claude-opus-4-6",
+          providerID: "anthropic",
+          time: { created: 2, completed: 3 },
+          finish: "tool-calls",
+        },
+        parts: [
+          {
+            id: "p_step",
+            sessionID,
+            messageID: "msg_call",
+            type: "step-start",
+          },
+          {
+            id: "p_read",
+            sessionID,
+            messageID: "msg_call",
+            type: "tool",
+            tool: "read",
+            callID: "toolu_01N8mDEzG8DSTs7UPHFtmgCT",
+            state: {
+              status: "completed",
+              input: { filePath: "/root" },
+              output: "<path>/root</path>",
+              metadata: {},
+              title: "root",
+              time: { start: 10, end: 11 },
+            },
+          },
+          {
+            id: "p_glob",
+            sessionID,
+            messageID: "msg_call",
+            type: "tool",
+            tool: "glob",
+            callID: "toolu_01APxrADs7VozN8uWzw9WwHr",
+            state: {
+              status: "completed",
+              input: { pattern: "**/*.pdf", path: "/root" },
+              output: "No files found",
+              metadata: {},
+              title: "root",
+              time: { start: 12, end: 13 },
+            },
+          },
+          {
+            id: "p_text",
+            sessionID,
+            messageID: "msg_call",
+            type: "text",
+            text: "I checked your home directory and looked for PDF files.",
+            time: { start: 14, end: 15 },
+          },
+        ],
+      },
+    ] as any[]
 
-        const capture = yield* Effect.promise(() => request)
-        const body = capture.body
+    const modelMessages = yield* Effect.promise(() => MessageV2.toModelMessages(input as any, resolved))
+    yield* drain({
+      user,
+      sessionID,
+      model: resolved,
+      agent,
+      system: [],
+      messages: modelMessages,
+      tools: {
+        read: tool({
+          description: "Stub read tool",
+          inputSchema: z.object({ filePath: z.string() }),
+          execute: async () => ({ output: "stub" }),
+        }),
+        glob: tool({
+          description: "Stub glob tool",
+          inputSchema: z.object({ pattern: z.string(), path: z.string().optional() }),
+          execute: async () => ({ output: "stub" }),
+        }),
+      },
+    })
 
-        expect(capture.url.pathname.endsWith("/messages")).toBe(true)
-        expect(body.model).toBe(resolved.api.id)
-        expect(body.max_tokens).toBe(ProviderTransform.maxOutputTokens(resolved))
-        expect(body.temperature).toBe(0.4)
-        expect(body.top_p).toBe(0.9)
-      }),
-    {
-      config: () => ({
-        enabled_providers: [minimaxFixture.providerID],
+    const capture = yield* Effect.promise(() => request)
+    const body = capture.body
+
+    expect(capture.url.pathname.endsWith("/messages")).toBe(true)
+    const messages = body.messages as Array<{ role: string; content: Array<Record<string, unknown>> }>
+    expect(messages[0]?.role).toBe("user")
+    expect(messages[0]?.content[0]).toMatchObject({
+      type: "text",
+      text: "Can you check whether there are any PDF files in my home directory?",
+    })
+    expect(messages.some((message) => message.content.some((part) => "cache_control" in part))).toBe(true)
+    const toolUseIndex = messages.findIndex((message) => message.content.some((part) => part.type === "tool_use"))
+    expect(toolUseIndex).toBeGreaterThan(0)
+    expect(messages[toolUseIndex].role).toBe("assistant")
+    expect(messages[toolUseIndex].content.filter((part) => part.type === "tool_use")).toMatchObject([
+      {
+        type: "tool_use",
+        id: "toolu_01N8mDEzG8DSTs7UPHFtmgCT",
+        name: "read",
+        input: { filePath: "/root" },
+      },
+      {
+        type: "tool_use",
+        id: "toolu_01APxrADs7VozN8uWzw9WwHr",
+        name: "glob",
+        input: { pattern: "**/*.pdf", path: "/root" },
+      },
+    ])
+    expect(messages[toolUseIndex + 1]).toMatchObject({
+      role: "user",
+      content: [
+        { type: "tool_result", tool_use_id: "toolu_01N8mDEzG8DSTs7UPHFtmgCT", content: "<path>/root</path>" },
+        { type: "tool_result", tool_use_id: "toolu_01APxrADs7VozN8uWzw9WwHr", content: "No files found" },
+      ],
+    })
+  }, {
+    config: () => {
+      const model = loadFixture("anthropic", "claude-opus-4-6").model
+      return {
+        enabled_providers: ["anthropic"],
         provider: {
-          [minimaxFixture.providerID]: {
+          anthropic: {
+            name: "Anthropic",
+            env: ["ANTHROPIC_API_KEY"],
+            npm: "@ai-sdk/anthropic",
+            api: "https://api.anthropic.com/v1",
+            models: { [model.id]: configModel(model) as ConfigModel },
             options: { apiKey: "test-anthropic-key", baseURL: `${state.server!.url.origin}/v1` },
           },
         },
-      }),
+      }
     },
-  )
-
-  it.instance(
-    "sends anthropic tool_use blocks with tool_result immediately after them",
-    () =>
-      Effect.gen(function* () {
-        const model = loadFixture("anthropic", "claude-opus-4-6").model
-        const chunks = [
-          {
-            type: "message_start",
-            message: {
-              id: "msg-tool-order",
-              model: model.id,
-              usage: {
-                input_tokens: 3,
-                cache_creation_input_tokens: null,
-                cache_read_input_tokens: null,
-              },
-            },
-          },
-          {
-            type: "content_block_start",
-            index: 0,
-            content_block: { type: "text", text: "" },
-          },
-          {
-            type: "content_block_delta",
-            index: 0,
-            delta: { type: "text_delta", text: "ok" },
-          },
-          { type: "content_block_stop", index: 0 },
-          {
-            type: "message_delta",
-            delta: { stop_reason: "end_turn", stop_sequence: null, container: null },
-            usage: {
-              input_tokens: 3,
-              output_tokens: 2,
-              cache_creation_input_tokens: null,
-              cache_read_input_tokens: null,
-            },
-          },
-          { type: "message_stop" },
-        ]
-        const request = waitRequest("/messages", createEventResponse(chunks))
-
-        const resolved = yield* Provider.use.getModel(ProviderID.make("anthropic"), ModelID.make(model.id))
-        const sessionID = SessionID.make("session-test-anthropic-tools")
-        const agent = {
-          name: "test",
-          mode: "primary",
-          options: {},
-          permission: [{ permission: "*", pattern: "*", action: "allow" }],
-        } satisfies Agent.Info
-        const user = {
-          id: MessageID.make("msg_user-anthropic-tools"),
-          sessionID,
-          role: "user",
-          time: { created: Date.now() },
-          agent: agent.name,
-          model: { providerID: ProviderID.make("anthropic"), modelID: resolved.id, variant: "max" },
-        } satisfies MessageV2.User
-
-        const input = [
-          {
-            info: {
-              id: "msg_user",
-              sessionID,
-              role: "user",
-              time: { created: 1 },
-              agent: "gentleman",
-              model: { providerID: "anthropic", modelID: "claude-opus-4-6", variant: "max" },
-            },
-            parts: [
-              {
-                id: "p_user",
-                sessionID,
-                messageID: "msg_user",
-                type: "text",
-                text: "Can you check whether there are any PDF files in my home directory?",
-              },
-            ],
-          },
-          {
-            info: {
-              id: "msg_call",
-              sessionID,
-              parentID: "msg_user",
-              role: "assistant",
-              mode: "gentleman",
-              agent: "gentleman",
-              variant: "max",
-              path: { cwd: "/root", root: "/" },
-              cost: 0,
-              tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-              modelID: "claude-opus-4-6",
-              providerID: "anthropic",
-              time: { created: 2, completed: 3 },
-              finish: "tool-calls",
-            },
-            parts: [
-              {
-                id: "p_step",
-                sessionID,
-                messageID: "msg_call",
-                type: "step-start",
-              },
-              {
-                id: "p_read",
-                sessionID,
-                messageID: "msg_call",
-                type: "tool",
-                tool: "read",
-                callID: "toolu_01N8mDEzG8DSTs7UPHFtmgCT",
-                state: {
-                  status: "completed",
-                  input: { filePath: "/root" },
-                  output: "<path>/root</path>",
-                  metadata: {},
-                  title: "root",
-                  time: { start: 10, end: 11 },
-                },
-              },
-              {
-                id: "p_glob",
-                sessionID,
-                messageID: "msg_call",
-                type: "tool",
-                tool: "glob",
-                callID: "toolu_01APxrADs7VozN8uWzw9WwHr",
-                state: {
-                  status: "completed",
-                  input: { pattern: "**/*.pdf", path: "/root" },
-                  output: "No files found",
-                  metadata: {},
-                  title: "root",
-                  time: { start: 12, end: 13 },
-                },
-              },
-              {
-                id: "p_text",
-                sessionID,
-                messageID: "msg_call",
-                type: "text",
-                text: "I checked your home directory and looked for PDF files.",
-                time: { start: 14, end: 15 },
-              },
-            ],
-          },
-        ] as any[]
-
-        const modelMessages = yield* Effect.promise(() => MessageV2.toModelMessages(input as any, resolved))
-        yield* drain({
-          user,
-          sessionID,
-          model: resolved,
-          agent,
-          system: [],
-          messages: modelMessages,
-          tools: {
-            read: tool({
-              description: "Stub read tool",
-              inputSchema: z.object({ filePath: z.string() }),
-              execute: async () => ({ output: "stub" }),
-            }),
-            glob: tool({
-              description: "Stub glob tool",
-              inputSchema: z.object({ pattern: z.string(), path: z.string().optional() }),
-              execute: async () => ({ output: "stub" }),
-            }),
-          },
-        })
-
-        const capture = yield* Effect.promise(() => request)
-        const body = capture.body
-
-        expect(capture.url.pathname.endsWith("/messages")).toBe(true)
-        const messages = body.messages as Array<{ role: string; content: Array<Record<string, unknown>> }>
-        expect(messages[0]?.role).toBe("user")
-        expect(messages[0]?.content[0]).toMatchObject({
-          type: "text",
-          text: "Can you check whether there are any PDF files in my home directory?",
-        })
-        expect(messages.some((message) => message.content.some((part) => "cache_control" in part))).toBe(true)
-        const toolUseIndex = messages.findIndex((message) => message.content.some((part) => part.type === "tool_use"))
-        expect(toolUseIndex).toBeGreaterThan(0)
-        expect(messages[toolUseIndex].role).toBe("assistant")
-        expect(messages[toolUseIndex].content.filter((part) => part.type === "tool_use")).toMatchObject([
-          {
-            type: "tool_use",
-            id: "toolu_01N8mDEzG8DSTs7UPHFtmgCT",
-            name: "read",
-            input: { filePath: "/root" },
-          },
-          {
-            type: "tool_use",
-            id: "toolu_01APxrADs7VozN8uWzw9WwHr",
-            name: "glob",
-            input: { pattern: "**/*.pdf", path: "/root" },
-          },
-        ])
-        expect(messages[toolUseIndex + 1]).toMatchObject({
-          role: "user",
-          content: [
-            { type: "tool_result", tool_use_id: "toolu_01N8mDEzG8DSTs7UPHFtmgCT", content: "<path>/root</path>" },
-            { type: "tool_result", tool_use_id: "toolu_01APxrADs7VozN8uWzw9WwHr", content: "No files found" },
-          ],
-        })
-      }),
-    {
-      config: () => {
-        const model = loadFixture("anthropic", "claude-opus-4-6").model
-        return {
-          enabled_providers: ["anthropic"],
-          provider: {
-            anthropic: {
-              name: "Anthropic",
-              env: ["ANTHROPIC_API_KEY"],
-              npm: "@ai-sdk/anthropic",
-              api: "https://api.anthropic.com/v1",
-              models: { [model.id]: configModel(model) as ConfigModel },
-              options: { apiKey: "test-anthropic-key", baseURL: `${state.server!.url.origin}/v1` },
-            },
-          },
-        }
-      },
-    },
-  )
+  })
 
   const geminiFixture = { providerID: "google", modelID: "gemini-2.5-flash" }
-  it.instance(
-    "sends Google API payload for Gemini models",
-    () =>
-      Effect.gen(function* () {
-        const model = loadFixture(geminiFixture.providerID, geminiFixture.modelID).model
-        const pathSuffix = `/v1beta/models/${model.id}:streamGenerateContent`
+  it.instance("sends Google API payload for Gemini models", function* () {
+    const model = loadFixture(geminiFixture.providerID, geminiFixture.modelID).model
+    const pathSuffix = `/v1beta/models/${model.id}:streamGenerateContent`
 
-        const chunks = [
-          {
-            candidates: [{ content: { parts: [{ text: "Hello" }] }, finishReason: "STOP" }],
-            usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 },
-          },
-        ]
-        const request = waitRequest(pathSuffix, createEventResponse(chunks))
+    const chunks = [
+      {
+        candidates: [{ content: { parts: [{ text: "Hello" }] }, finishReason: "STOP" }],
+        usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 },
+      },
+    ]
+    const request = waitRequest(pathSuffix, createEventResponse(chunks))
 
-        const resolved = yield* Provider.use.getModel(ProviderID.make(geminiFixture.providerID), ModelID.make(model.id))
-        const sessionID = SessionID.make("session-test-4")
-        const agent = {
-          name: "test",
-          mode: "primary",
-          options: {},
-          permission: [{ permission: "*", pattern: "*", action: "allow" }],
-          temperature: 0.3,
-          topP: 0.8,
-        } satisfies Agent.Info
+    const resolved = yield* Provider.use.getModel(ProviderID.make(geminiFixture.providerID), ModelID.make(model.id))
+    const sessionID = SessionID.make("session-test-4")
+    const agent = {
+      name: "test",
+      mode: "primary",
+      options: {},
+      permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      temperature: 0.3,
+      topP: 0.8,
+    } satisfies Agent.Info
 
-        const user = {
-          id: MessageID.make("msg_user-4"),
-          sessionID,
-          role: "user",
-          time: { created: Date.now() },
-          agent: agent.name,
-          model: { providerID: ProviderID.make(geminiFixture.providerID), modelID: resolved.id },
-        } satisfies MessageV2.User
+    const user = {
+      id: MessageID.make("msg_user-4"),
+      sessionID,
+      role: "user",
+      time: { created: Date.now() },
+      agent: agent.name,
+      model: { providerID: ProviderID.make(geminiFixture.providerID), modelID: resolved.id },
+    } satisfies MessageV2.User
 
-        yield* drain({
-          user,
-          sessionID,
-          model: resolved,
-          agent,
-          system: ["You are a helpful assistant."],
-          messages: [{ role: "user", content: "Hello" }],
-          tools: {},
-        })
+    yield* drain({
+      user,
+      sessionID,
+      model: resolved,
+      agent,
+      system: ["You are a helpful assistant."],
+      messages: [{ role: "user", content: "Hello" }],
+      tools: {},
+    })
 
-        const capture = yield* Effect.promise(() => request)
-        const body = capture.body
-        const config = body.generationConfig as
-          { temperature?: number; topP?: number; maxOutputTokens?: number } | undefined
+    const capture = yield* Effect.promise(() => request)
+    const body = capture.body
+    const config = body.generationConfig as
+      { temperature?: number; topP?: number; maxOutputTokens?: number } | undefined
 
-        expect(capture.url.pathname).toBe(pathSuffix)
-        expect(config?.temperature).toBe(0.3)
-        expect(config?.topP).toBe(0.8)
-        expect(config?.maxOutputTokens).toBe(ProviderTransform.maxOutputTokens(resolved))
-      }),
-    {
-      config: () => ({
-        enabled_providers: [geminiFixture.providerID],
-        provider: {
-          [geminiFixture.providerID]: {
-            options: { apiKey: "test-google-key", baseURL: `${state.server!.url.origin}/v1beta` },
-          },
+    expect(capture.url.pathname).toBe(pathSuffix)
+    expect(config?.temperature).toBe(0.3)
+    expect(config?.topP).toBe(0.8)
+    expect(config?.maxOutputTokens).toBe(ProviderTransform.maxOutputTokens(resolved))
+  }, {
+    config: () => ({
+      enabled_providers: [geminiFixture.providerID],
+      provider: {
+        [geminiFixture.providerID]: {
+          options: { apiKey: "test-google-key", baseURL: `${state.server!.url.origin}/v1beta` },
         },
-      }),
-    },
-  )
+      },
+    }),
+  })
 })

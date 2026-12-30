@@ -6,6 +6,16 @@ import { LSPClient } from "@/lsp/client"
 import * as LSPServer from "@/lsp/server"
 import * as Log from "@redcode-ai/core/util/log"
 
+function fakeClient(handle: LSPServer.Handle, directory: string, instance: Parameters<typeof LSPClient.create>[0]["instance"]) {
+  return LSPClient.create({
+    serverID: "fake",
+    server: handle,
+    root: directory,
+    directory,
+    instance,
+  })
+}
+
 function spawnFakeServer() {
   const { spawn } = require("child_process")
   const serverPath = path.join(__dirname, "../fixture/lsp/fake-lsp-server.js")
@@ -117,13 +127,7 @@ describe("LSPClient interop", () => {
     await withTestInstance({
       directory: tmp.path,
       fn: async (ctx) => {
-        const client = await LSPClient.create({
-          serverID: "fake",
-          server: handle as unknown as LSPServer.Handle,
-          root: tmp.path,
-          directory: tmp.path,
-          instance: ctx,
-        })
+        const client = await fakeClient(handle, tmp.path, ctx)
 
         await client.notify.open({ path: file })
         await Bun.write(file, "second\nthird\n")
@@ -161,13 +165,7 @@ describe("LSPClient interop", () => {
     await withTestInstance({
       directory: tmp.path,
       fn: async (ctx) => {
-        const client = await LSPClient.create({
-          serverID: "fake",
-          server: handle as unknown as LSPServer.Handle,
-          root: tmp.path,
-          directory: tmp.path,
-          instance: ctx,
-        })
+        const client = await fakeClient(handle, tmp.path, ctx)
 
         const version = await client.notify.open({ path: file })
         const wait = client.waitForDiagnostics({ path: file, version, mode: "document" })
@@ -208,13 +206,7 @@ describe("LSPClient interop", () => {
     await withTestInstance({
       directory: tmp.path,
       fn: async (ctx) => {
-        const client = await LSPClient.create({
-          serverID: "fake",
-          server: handle as unknown as LSPServer.Handle,
-          root: tmp.path,
-          directory: tmp.path,
-          instance: ctx,
-        })
+        const client = await fakeClient(handle, tmp.path, ctx)
 
         const version = await client.notify.open({ path: file })
         await client.connection.sendNotification("test/publish-diagnostics", {
@@ -256,13 +248,7 @@ describe("LSPClient interop", () => {
     await withTestInstance({
       directory: tmp.path,
       fn: async (ctx) => {
-        const client = await LSPClient.create({
-          serverID: "fake",
-          server: handle as unknown as LSPServer.Handle,
-          root: tmp.path,
-          directory: tmp.path,
-          instance: ctx,
-        })
+        const client = await fakeClient(handle, tmp.path, ctx)
 
         await client.connection.sendRequest("test/configure-pull-diagnostics", {
           registerOn: "didOpen",
@@ -305,13 +291,7 @@ describe("LSPClient interop", () => {
     await withTestInstance({
       directory: tmp.path,
       fn: async (ctx) => {
-        const client = await LSPClient.create({
-          serverID: "fake",
-          server: handle as unknown as LSPServer.Handle,
-          root: tmp.path,
-          directory: tmp.path,
-          instance: ctx,
-        })
+        const client = await fakeClient(handle, tmp.path, ctx)
 
         await client.connection.sendRequest("test/configure-pull-diagnostics", {
           registrations: [{ identifier: "fast" }, { identifier: "slow" }],
@@ -359,13 +339,7 @@ describe("LSPClient interop", () => {
     await withTestInstance({
       directory: tmp.path,
       fn: async (ctx) => {
-        const client = await LSPClient.create({
-          serverID: "fake",
-          server: handle as unknown as LSPServer.Handle,
-          root: tmp.path,
-          directory: tmp.path,
-          instance: ctx,
-        })
+        const client = await fakeClient(handle, tmp.path, ctx)
 
         await client.connection.sendRequest("test/configure-pull-diagnostics", {
           registerOn: "didOpen",
@@ -424,13 +398,7 @@ describe("LSPClient interop", () => {
     await withTestInstance({
       directory: tmp.path,
       fn: async (ctx) => {
-        const client = await LSPClient.create({
-          serverID: "fake",
-          server: handle as unknown as LSPServer.Handle,
-          root: tmp.path,
-          directory: tmp.path,
-          instance: ctx,
-        })
+        const client = await fakeClient(handle, tmp.path, ctx)
 
         await client.connection.sendRequest("test/configure-pull-diagnostics", {
           registerOn: "didOpen",

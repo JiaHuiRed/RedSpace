@@ -131,17 +131,15 @@ describe("Truncate", () => {
 
     const config = TestConfig.layer({ get: () => Effect.succeed({ tool_output: { max_lines: 10, max_bytes: 1024 } }) })
     const configured = testEffect(Layer.merge(services, config))
-    configured.live("enforces each tool_output limit unless overridden per call", () =>
-      Effect.gen(function* () {
-        const svc = yield* Truncate.Service
-        const longLine = "a".repeat(1025)
-        expect(yield* svc.limits()).toEqual({ maxLines: 10, maxBytes: 1024 })
-        expect((yield* svc.output(lines)).content).toContain("...90 lines truncated...")
-        expect((yield* svc.output(longLine)).content).toContain("bytes truncated...")
-        expect((yield* svc.output(lines, { maxLines: 100 })).truncated).toBe(false)
-        expect((yield* svc.output(longLine, { maxBytes: 1025 })).truncated).toBe(false)
-      }),
-    )
+    configured.live("enforces each tool_output limit unless overridden per call", function* () {
+      const svc = yield* Truncate.Service
+      const longLine = "a".repeat(1025)
+      expect(yield* svc.limits()).toEqual({ maxLines: 10, maxBytes: 1024 })
+      expect((yield* svc.output(lines)).content).toContain("...90 lines truncated...")
+      expect((yield* svc.output(longLine)).content).toContain("bytes truncated...")
+      expect((yield* svc.output(lines, { maxLines: 100 })).truncated).toBe(false)
+      expect((yield* svc.output(longLine, { maxBytes: 1025 })).truncated).toBe(false)
+    })
 
     for (const action of ["allow", "deny"] as const) {
       it.live(`tailors the recovery hint to task permission: ${action}`, function* () {
@@ -260,23 +258,21 @@ describe("Truncate", () => {
       expect(yield* fsys.readDirectory(result.metadata.mediaPath!)).toHaveLength(1)
     })
 
-    spillFailIt.live("keeps the preview bounded and reports that the spill failed", () =>
-      Effect.gen(function* () {
-        const svc = yield* Truncate.Service
-        const text = "z".repeat(80_000)
-        const result = yield* svc.result({ output: text }, { model: { providerID: "deepseek" } })
+    spillFailIt.live("keeps the preview bounded and reports that the spill failed", function* () {
+      const svc = yield* Truncate.Service
+      const text = "z".repeat(80_000)
+      const result = yield* svc.result({ output: text }, { model: { providerID: "deepseek" } })
 
-        expect(result.metadata.truncated).toBe(true)
-        expect(result.metadata.outputPath).toBeUndefined()
-        expect("audit" in result.metadata).toBe(false)
-        expect(result.output).toContain("could not be saved")
-        expect(result.output).toContain("model-visible token budget")
-        expect(result.output).not.toContain(text)
-        expect(ImageTokens.estimateToolResult({ text: result.output }, { providerID: "deepseek" })).toBeLessThanOrEqual(
-          ImageTokens.TOOL_RESULT_TOKEN_BUDGET,
-        )
-      }),
-    )
+      expect(result.metadata.truncated).toBe(true)
+      expect(result.metadata.outputPath).toBeUndefined()
+      expect("audit" in result.metadata).toBe(false)
+      expect(result.output).toContain("could not be saved")
+      expect(result.output).toContain("model-visible token budget")
+      expect(result.output).not.toContain(text)
+      expect(ImageTokens.estimateToolResult({ text: result.output }, { providerID: "deepseek" })).toBeLessThanOrEqual(
+        ImageTokens.TOOL_RESULT_TOKEN_BUDGET,
+      )
+    })
 
     it.live("reuses an existing full-output file without overwriting it with the preview", function* () {
       const svc = yield* Truncate.Service

@@ -8,6 +8,19 @@ import { createTuiResolvedConfig } from "../../fixture/tui-runtime"
 import { TuiConfig } from "../../../src/cli/cmd/tui/config/tui"
 import { Npm } from "@redcode-ai/core/npm"
 
+function localPluginConfig(directory: string, spec: string) {
+  return createTuiResolvedConfig({
+    plugin: [spec],
+    plugin_origins: [
+      {
+        spec,
+        scope: "local",
+        source: path.join(directory, "tui.json"),
+      },
+    ],
+  })
+}
+
 const { TuiPluginRuntime } = await import("../../../src/cli/cmd/tui/plugin/runtime")
 
 test("loads npm tui plugin from package ./tui export", async () => {
@@ -106,16 +119,7 @@ test("does not use npm package exports dot for tui entry", async () => {
   })
 
   process.env.REDCODE_PLUGIN_META_FILE = path.join(tmp.path, "plugin-meta.json")
-  const config = createTuiResolvedConfig({
-    plugin: [tmp.extra.spec],
-    plugin_origins: [
-      {
-        spec: tmp.extra.spec,
-        scope: "local",
-        source: path.join(tmp.path, "tui.json"),
-      },
-    ],
-  })
+  const config = localPluginConfig(tmp.path, tmp.extra.spec)
   const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
   const cwd = spyOn(process, "cwd").mockImplementation(() => tmp.path)
   const install = spyOn(Npm, "add").mockResolvedValue({ directory: tmp.extra.mod, entrypoint: undefined })
@@ -168,16 +172,7 @@ test("rejects npm tui export that resolves outside plugin directory", async () =
   })
 
   process.env.REDCODE_PLUGIN_META_FILE = path.join(tmp.path, "plugin-meta.json")
-  const config = createTuiResolvedConfig({
-    plugin: [tmp.extra.spec],
-    plugin_origins: [
-      {
-        spec: tmp.extra.spec,
-        scope: "local",
-        source: path.join(tmp.path, "tui.json"),
-      },
-    ],
-  })
+  const config = localPluginConfig(tmp.path, tmp.extra.spec)
   const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
   const cwd = spyOn(process, "cwd").mockImplementation(() => tmp.path)
   const install = spyOn(Npm, "add").mockResolvedValue({ directory: tmp.extra.mod, entrypoint: undefined })
@@ -230,16 +225,7 @@ test("rejects npm tui plugin that exports server and tui together", async () => 
   })
 
   process.env.REDCODE_PLUGIN_META_FILE = path.join(tmp.path, "plugin-meta.json")
-  const config = createTuiResolvedConfig({
-    plugin: [tmp.extra.spec],
-    plugin_origins: [
-      {
-        spec: tmp.extra.spec,
-        scope: "local",
-        source: path.join(tmp.path, "tui.json"),
-      },
-    ],
-  })
+  const config = localPluginConfig(tmp.path, tmp.extra.spec)
   const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
   const cwd = spyOn(process, "cwd").mockImplementation(() => tmp.path)
   const install = spyOn(Npm, "add").mockResolvedValue({ directory: tmp.extra.mod, entrypoint: undefined })
@@ -288,16 +274,7 @@ test("does not use npm package main for tui entry", async () => {
   })
 
   process.env.REDCODE_PLUGIN_META_FILE = path.join(tmp.path, "plugin-meta.json")
-  const config = createTuiResolvedConfig({
-    plugin: [tmp.extra.spec],
-    plugin_origins: [
-      {
-        spec: tmp.extra.spec,
-        scope: "local",
-        source: path.join(tmp.path, "tui.json"),
-      },
-    ],
-  })
+  const config = localPluginConfig(tmp.path, tmp.extra.spec)
   const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
   const cwd = spyOn(process, "cwd").mockImplementation(() => tmp.path)
   const install = spyOn(Npm, "add").mockResolvedValue({ directory: tmp.extra.mod, entrypoint: undefined })
@@ -353,16 +330,7 @@ test("does not use directory package main for tui entry", async () => {
   })
 
   process.env.REDCODE_PLUGIN_META_FILE = path.join(tmp.path, "plugin-meta.json")
-  const config = createTuiResolvedConfig({
-    plugin: [tmp.extra.spec],
-    plugin_origins: [
-      {
-        spec: tmp.extra.spec,
-        scope: "local",
-        source: path.join(tmp.path, "tui.json"),
-      },
-    ],
-  })
+  const config = localPluginConfig(tmp.path, tmp.extra.spec)
   const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
   const cwd = spyOn(process, "cwd").mockImplementation(() => tmp.path)
 
@@ -400,16 +368,7 @@ test("uses directory index fallback for tui when package.json is missing", async
   })
 
   process.env.REDCODE_PLUGIN_META_FILE = path.join(tmp.path, "plugin-meta.json")
-  const config = createTuiResolvedConfig({
-    plugin: [tmp.extra.spec],
-    plugin_origins: [
-      {
-        spec: tmp.extra.spec,
-        scope: "local",
-        source: path.join(tmp.path, "tui.json"),
-      },
-    ],
-  })
+  const config = localPluginConfig(tmp.path, tmp.extra.spec)
   const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
   const cwd = spyOn(process, "cwd").mockImplementation(() => tmp.path)
 

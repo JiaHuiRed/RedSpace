@@ -128,28 +128,23 @@ describe("sync HttpApi", () => {
     }
   }, { git: true, config: { formatter: false, lsp: false } })
 
-  it.instance.skip(
-    "returns structured validation errors",
-    () =>
-      Effect.gen(function* () {
-        const tmp = yield* TestInstance
-        const response = yield* Effect.promise(() =>
-          HttpApiApp.webHandler().handler(
-            new Request(`http://localhost${SyncPaths.history}`, {
-              method: "POST",
-              headers: { "x-redcode-directory": tmp.directory, "content-type": "application/json" },
-              body: JSON.stringify({ aggregate: -1 }),
-            }),
-            context,
-          ),
-        )
+  it.instance.skip("returns structured validation errors", function* () {
+    const tmp = yield* TestInstance
+    const response = yield* Effect.promise(() =>
+      HttpApiApp.webHandler().handler(
+        new Request(`http://localhost${SyncPaths.history}`, {
+          method: "POST",
+          headers: { "x-redcode-directory": tmp.directory, "content-type": "application/json" },
+          body: JSON.stringify({ aggregate: -1 }),
+        }),
+        context,
+      ),
+    )
 
-        expect(response.status).toBe(400)
-        expect(response.headers.get("content-type") ?? "").toContain("application/json")
-        const body = (yield* Effect.promise(() => response.json())) as Record<string, unknown>
-        expect(body.success).toBe(false)
-        expect(Array.isArray(body.error) || Array.isArray(body.errors)).toBe(true)
-      }),
-    { git: true, config: { formatter: false, lsp: false } },
-  )
+    expect(response.status).toBe(400)
+    expect(response.headers.get("content-type") ?? "").toContain("application/json")
+    const body = (yield* Effect.promise(() => response.json())) as Record<string, unknown>
+    expect(body.success).toBe(false)
+    expect(Array.isArray(body.error) || Array.isArray(body.errors)).toBe(true)
+  }, { git: true, config: { formatter: false, lsp: false } })
 })

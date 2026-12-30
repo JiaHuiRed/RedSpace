@@ -7,7 +7,7 @@ import type { Permission } from "../../src/permission"
 import type { Tool } from "@/tool/tool"
 import { SkillTool } from "../../src/tool/skill"
 import { ToolRegistry } from "@/tool/registry"
-import { disposeAllInstances, provideTmpdirInstance } from "../fixture/fixture"
+import { disposeAllInstances, inDirectory } from "../fixture/fixture"
 import { SessionID, MessageID } from "../../src/session/schema"
 import { testEffect } from "../lib/effect"
 
@@ -30,14 +30,12 @@ const node = CrossSpawnSpawner.defaultLayer
 const it = testEffect(Layer.mergeAll(ToolRegistry.defaultLayer, node))
 
 describe("tool.skill", () => {
-  it.live("execute returns skill content block with files", () =>
-    provideTmpdirInstance((dir) =>
-      Effect.gen(function* () {
-        const skill = path.join(dir, ".redcode", "skill", "tool-skill")
-        yield* Effect.promise(() =>
-          Bun.write(
-            path.join(skill, "SKILL.md"),
-            `---
+  it.live("execute returns skill content block with files", inDirectory(function* (dir) {
+    const skill = path.join(dir, ".redcode", "skill", "tool-skill")
+    yield* Effect.promise(() =>
+      Bun.write(
+        path.join(skill, "SKILL.md"),
+        `---
 name: tool-skill
 description: Skill for tool tests.
 ---
@@ -46,50 +44,48 @@ description: Skill for tool tests.
 
 Use this skill.
 `,
-          ),
-        )
-        yield* Effect.promise(() => Bun.write(path.join(skill, "scripts", "demo.txt"), "demo"))
+      ),
+    )
+    yield* Effect.promise(() => Bun.write(path.join(skill, "scripts", "demo.txt"), "demo"))
 
-        const home = process.env.REDCODE_TEST_HOME
-        process.env.REDCODE_TEST_HOME = dir
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            process.env.REDCODE_TEST_HOME = home
-          }),
-        )
-
-        const registry = yield* ToolRegistry.Service
-        const agent = { name: "build", mode: "primary" as const, permission: [], options: {} }
-        const tool = (yield* registry.tools({
-          providerID: "redcode" as any,
-          modelID: "gpt-5" as any,
-          agent,
-        })).find((tool) => tool.id === SkillTool.id)
-        if (!tool) throw new Error("Skill tool not found")
-
-        const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-        const ctx: Tool.Context = {
-          ...baseCtx,
-          ask: (req) =>
-            Effect.sync(() => {
-              requests.push(req)
-            }),
-        }
-
-        const result = yield* tool.execute({ name: "tool-skill" }, ctx)
-        const file = path.resolve(skill, "scripts", "demo.txt")
-
-        expect(requests.length).toBe(1)
-        expect(requests[0].permission).toBe("skill")
-        expect(requests[0].patterns).toContain("tool-skill")
-        expect(requests[0].always).toContain("tool-skill")
-        expect(result.metadata.dir).toBe(skill)
-        expect(result.output).toContain(`<skill_content name="tool-skill">`)
-        // 260728 Karina 12994ea（260624）有意撤掉了上游的 pathToFileURL：file:// URL 在
-        // Windows 上模型容易搞混，改成直接给文件系统路径。测试一直没跟着改。
-        expect(result.output).toContain(`Base directory for this skill: ${skill}`)
-        expect(result.output).toContain(`<file>${file}</file>`)
+    const home = process.env.REDCODE_TEST_HOME
+    process.env.REDCODE_TEST_HOME = dir
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        process.env.REDCODE_TEST_HOME = home
       }),
-    ),
-  )
+    )
+
+    const registry = yield* ToolRegistry.Service
+    const agent = { name: "build", mode: "primary" as const, permission: [], options: {} }
+    const tool = (yield* registry.tools({
+      providerID: "redcode" as any,
+      modelID: "gpt-5" as any,
+      agent,
+    })).find((tool) => tool.id === SkillTool.id)
+    if (!tool) throw new Error("Skill tool not found")
+
+    const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
+    const ctx: Tool.Context = {
+      ...baseCtx,
+      ask: (req) =>
+        Effect.sync(() => {
+          requests.push(req)
+        }),
+    }
+
+    const result = yield* tool.execute({ name: "tool-skill" }, ctx)
+    const file = path.resolve(skill, "scripts", "demo.txt")
+
+    expect(requests.length).toBe(1)
+    expect(requests[0].permission).toBe("skill")
+    expect(requests[0].patterns).toContain("tool-skill")
+    expect(requests[0].always).toContain("tool-skill")
+    expect(result.metadata.dir).toBe(skill)
+    expect(result.output).toContain(`<skill_content name="tool-skill">`)
+    // 260728 Karina 12994ea（260624）有意撤掉了上游的 pathToFileURL：file:// URL 在
+    // Windows 上模型容易搞混，改成直接给文件系统路径。测试一直没跟着改。
+    expect(result.output).toContain(`Base directory for this skill: ${skill}`)
+    expect(result.output).toContain(`<file>${file}</file>`)
+  }))
 })

@@ -146,28 +146,22 @@ const config = (name: string) => ({
   },
 })
 
-mcpTest.instance(
-  "first connect to OAuth server shows needs_auth instead of failed",
-  () =>
-    MCP.Service.use((mcp) =>
-      Effect.gen(function* () {
-        const result = yield* mcp.add("test-oauth", {
-          type: "remote",
-          url: "https://example.com/mcp",
-        })
+mcpTest.instance("first connect to OAuth server shows needs_auth instead of failed", function* () {
+  const mcp = yield* MCP.Service
+  const result = yield* mcp.add("test-oauth", {
+    type: "remote",
+    url: "https://example.com/mcp",
+  })
 
-        const serverStatus = result.status as Record<string, { status: string; error?: string }>
+  const serverStatus = result.status as Record<string, { status: string; error?: string }>
 
-        // The server should be detected as needing auth, NOT as failed.
-        // Before the fix, provider.state() would throw a plain Error
-        // ("No OAuth state saved for MCP server: test-oauth") which was
-        // not caught as UnauthorizedError, causing status to be "failed".
-        expect(serverStatus["test-oauth"]).toBeDefined()
-        expect(serverStatus["test-oauth"].status).toBe("needs_auth")
-      }),
-    ),
-  { config: config("test-oauth") },
-)
+  // The server should be detected as needing auth, NOT as failed.
+  // Before the fix, provider.state() would throw a plain Error
+  // ("No OAuth state saved for MCP server: test-oauth") which was
+  // not caught as UnauthorizedError, causing status to be "failed".
+  expect(serverStatus["test-oauth"]).toBeDefined()
+  expect(serverStatus["test-oauth"].status).toBe("needs_auth")
+}, { config: config("test-oauth") })
 
 mcpTest.instance("state() generates a new state when none is saved", function* () {
   const auth = yield* McpAuth.Service
@@ -211,30 +205,24 @@ mcpTest.instance("state() returns existing state when one is saved", function* (
   expect(state).toBe(existingState)
 })
 
-mcpTest.instance(
-  "authenticate() stores a connected client when auth completes without redirect",
-  () =>
-    MCP.Service.use((mcp) =>
-      Effect.gen(function* () {
-        const added = yield* mcp.add("test-oauth-connect", {
-          type: "remote",
-          url: "https://example.com/mcp",
-        })
-        const before = added.status as Record<string, { status: string; error?: string }>
-        expect(before["test-oauth-connect"]?.status).toBe("needs_auth")
+mcpTest.instance("authenticate() stores a connected client when auth completes without redirect", function* () {
+  const mcp = yield* MCP.Service
+  const added = yield* mcp.add("test-oauth-connect", {
+    type: "remote",
+    url: "https://example.com/mcp",
+  })
+  const before = added.status as Record<string, { status: string; error?: string }>
+  expect(before["test-oauth-connect"]?.status).toBe("needs_auth")
 
-        simulateAuthFlow = false
-        connectSucceedsImmediately = true
+  simulateAuthFlow = false
+  connectSucceedsImmediately = true
 
-        const result = yield* mcp.authenticate("test-oauth-connect")
-        expect(result.status).toBe("connected")
+  const result = yield* mcp.authenticate("test-oauth-connect")
+  expect(result.status).toBe("connected")
 
-        const after = yield* mcp.status()
-        expect(after["test-oauth-connect"]?.status).toBe("connected")
-      }),
-    ),
-  { config: config("test-oauth-connect") },
-)
+  const after = yield* mcp.status()
+  expect(after["test-oauth-connect"]?.status).toBe("connected")
+}, { config: config("test-oauth-connect") })
 
 mcpTest.instance("changing the target never relabels old credentials, late completions lose ownership", function* () {
   const auth = yield* McpAuth.Service

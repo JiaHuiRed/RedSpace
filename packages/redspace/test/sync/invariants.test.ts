@@ -12,7 +12,7 @@ import { EventSequenceTable, EventTable } from "../../src/sync/event.sql"
 import { initProjectors, NON_PROJECTING_EVENT_TYPES } from "../../src/server/projectors"
 import sessionProjectors, { toPartialRow } from "../../src/session/projectors"
 import { RuntimeFlags } from "@/effect/runtime-flags"
-import { provideTmpdirInstance } from "../fixture/fixture"
+import { inDirectory } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
 const bind = (experimentalWorkspaces: boolean) =>
@@ -65,65 +65,50 @@ describe("SyncEvent invariants", () => {
       return { Created }
     }
 
-    offIt.live(
-      "advances seq per aggregate with workspaces disabled",
-      provideTmpdirInstance(() =>
-        Effect.gen(function* () {
-          const { Created } = setup()
-          yield* SyncEvent.use.run(Created, { id: "agg_1", name: "first" }, { publish: false })
-          yield* SyncEvent.use.run(Created, { id: "agg_1", name: "second" }, { publish: false })
-          yield* SyncEvent.use.run(Created, { id: "agg_1", name: "third" }, { publish: false })
+    offIt.live("advances seq per aggregate with workspaces disabled", inDirectory(function* () {
+      const { Created } = setup()
+      yield* SyncEvent.use.run(Created, { id: "agg_1", name: "first" }, { publish: false })
+      yield* SyncEvent.use.run(Created, { id: "agg_1", name: "second" }, { publish: false })
+      yield* SyncEvent.use.run(Created, { id: "agg_1", name: "third" }, { publish: false })
 
-          const row = Database.use((db) =>
-            db
-              .select({ seq: EventSequenceTable.seq })
-              .from(EventSequenceTable)
-              .where(eq(EventSequenceTable.aggregate_id, "agg_1"))
-              .get(),
-          )
-          expect(row?.seq).toBe(2)
-        }),
-      ),
-    )
+      const row = Database.use((db) =>
+        db
+          .select({ seq: EventSequenceTable.seq })
+          .from(EventSequenceTable)
+          .where(eq(EventSequenceTable.aggregate_id, "agg_1"))
+          .get(),
+      )
+      expect(row?.seq).toBe(2)
+    }))
 
-    offIt.live(
-      "keeps the full event log behind the workspaces flag",
-      provideTmpdirInstance(() =>
-        Effect.gen(function* () {
-          const { Created } = setup()
-          yield* SyncEvent.use.run(Created, { id: "agg_2", name: "first" }, { publish: false })
+    offIt.live("keeps the full event log behind the workspaces flag", inDirectory(function* () {
+      const { Created } = setup()
+      yield* SyncEvent.use.run(Created, { id: "agg_2", name: "first" }, { publish: false })
 
-          // 计数器行始终写（它是 seq 的唯一真相），事件全文只在 flag 开时写。
-          const sequences = Database.use((db) => db.select().from(EventSequenceTable).all())
-          const events = Database.use((db) => db.select().from(EventTable).all())
-          expect(sequences).toHaveLength(1)
-          expect(events).toHaveLength(0)
-        }),
-      ),
-    )
+      // 计数器行始终写（它是 seq 的唯一真相），事件全文只在 flag 开时写。
+      const sequences = Database.use((db) => db.select().from(EventSequenceTable).all())
+      const events = Database.use((db) => db.select().from(EventTable).all())
+      expect(sequences).toHaveLength(1)
+      expect(events).toHaveLength(0)
+    }))
 
-    offIt.live(
-      "keeps per-aggregate counters independent",
-      provideTmpdirInstance(() =>
-        Effect.gen(function* () {
-          const { Created } = setup()
-          yield* SyncEvent.use.run(Created, { id: "agg_a", name: "a1" }, { publish: false })
-          yield* SyncEvent.use.run(Created, { id: "agg_b", name: "b1" }, { publish: false })
-          yield* SyncEvent.use.run(Created, { id: "agg_a", name: "a2" }, { publish: false })
+    offIt.live("keeps per-aggregate counters independent", inDirectory(function* () {
+      const { Created } = setup()
+      yield* SyncEvent.use.run(Created, { id: "agg_a", name: "a1" }, { publish: false })
+      yield* SyncEvent.use.run(Created, { id: "agg_b", name: "b1" }, { publish: false })
+      yield* SyncEvent.use.run(Created, { id: "agg_a", name: "a2" }, { publish: false })
 
-          const rows = Database.use((db) =>
-            db
-              .select({ id: EventSequenceTable.aggregate_id, seq: EventSequenceTable.seq })
-              .from(EventSequenceTable)
-              .all(),
-          )
-          expect(rows.sort((l, r) => l.id.localeCompare(r.id))).toEqual([
-            { id: "agg_a", seq: 1 },
-            { id: "agg_b", seq: 0 },
-          ])
-        }),
-      ),
-    )
+      const rows = Database.use((db) =>
+        db
+          .select({ id: EventSequenceTable.aggregate_id, seq: EventSequenceTable.seq })
+          .from(EventSequenceTable)
+          .all(),
+      )
+      expect(rows.sort((l, r) => l.id.localeCompare(r.id))).toEqual([
+        { id: "agg_a", seq: 1 },
+        { id: "agg_b", seq: 0 },
+      ])
+    }))
   })
 
   // ── 2. 每个注册类型要么有 projector，要么在显式豁免名单里 ──────────────────
@@ -154,69 +139,54 @@ describe("SyncEvent invariants", () => {
       }),
     )
 
-    offIt.live(
-      "throws when a projector is missing and the type is not exempt",
-      provideTmpdirInstance(() =>
-        Effect.gen(function* () {
-          SyncEvent.reset()
-          const Orphan = SyncEvent.define({
-            type: "orphan.created",
-            version: 1,
-            aggregate: "id",
-            schema: Schema.Struct({ id: Schema.String }),
-          })
-          SyncEvent.init({ projectors: [] })
+    offIt.live("throws when a projector is missing and the type is not exempt", inDirectory(function* () {
+      SyncEvent.reset()
+      const Orphan = SyncEvent.define({
+        type: "orphan.created",
+        version: 1,
+        aggregate: "id",
+        schema: Schema.Struct({ id: Schema.String }),
+      })
+      SyncEvent.init({ projectors: [] })
 
-          yield* expectDefect(
-            SyncEvent.use.run(Orphan, { id: "orphan_1" }, { publish: false }),
-            /Projector not found for event: orphan\.created/,
-          )
-        }),
-      ),
-    )
+      yield* expectDefect(
+        SyncEvent.use.run(Orphan, { id: "orphan_1" }, { publish: false }),
+        /Projector not found for event: orphan\.created/,
+      )
+    }))
 
     // 回归：旧判据是 `def.type.includes("next")`，所以任何名字里带 next 的事件
     // 都会静默跳过投影、持久化与发布。现在它必须和别的孤儿事件一样抛错。
-    offIt.live(
-      "a type whose name merely contains 'next' gets no free pass",
-      provideTmpdirInstance(() =>
-        Effect.gen(function* () {
-          SyncEvent.reset()
-          const Nextish = SyncEvent.define({
-            type: "plugin.nextcloud.synced",
-            version: 1,
-            aggregate: "id",
-            schema: Schema.Struct({ id: Schema.String }),
-          })
-          SyncEvent.init({ projectors: [] })
+    offIt.live("a type whose name merely contains 'next' gets no free pass", inDirectory(function* () {
+      SyncEvent.reset()
+      const Nextish = SyncEvent.define({
+        type: "plugin.nextcloud.synced",
+        version: 1,
+        aggregate: "id",
+        schema: Schema.Struct({ id: Schema.String }),
+      })
+      SyncEvent.init({ projectors: [] })
 
-          yield* expectDefect(
-            SyncEvent.use.run(Nextish, { id: "next_1" }, { publish: false }),
-            /Projector not found for event: plugin\.nextcloud\.synced/,
-          )
-        }),
-      ),
-    )
+      yield* expectDefect(
+        SyncEvent.use.run(Nextish, { id: "next_1" }, { publish: false }),
+        /Projector not found for event: plugin\.nextcloud\.synced/,
+      )
+    }))
 
-    offIt.live(
-      "an exempt type is skipped without touching persistence",
-      provideTmpdirInstance(() =>
-        Effect.gen(function* () {
-          SyncEvent.reset()
-          const Delta = SyncEvent.define({
-            type: "gate.delta",
-            version: 1,
-            aggregate: "id",
-            schema: Schema.Struct({ id: Schema.String }),
-          })
-          SyncEvent.init({ projectors: [], nonProjecting: ["gate.delta"] })
+    offIt.live("an exempt type is skipped without touching persistence", inDirectory(function* () {
+      SyncEvent.reset()
+      const Delta = SyncEvent.define({
+        type: "gate.delta",
+        version: 1,
+        aggregate: "id",
+        schema: Schema.Struct({ id: Schema.String }),
+      })
+      SyncEvent.init({ projectors: [], nonProjecting: ["gate.delta"] })
 
-          yield* SyncEvent.use.run(Delta, { id: "delta_1" }, { publish: false })
-          const sequences = Database.use((db) => db.select().from(EventSequenceTable).all())
-          expect(sequences).toHaveLength(0)
-        }),
-      ),
-    )
+      yield* SyncEvent.use.run(Delta, { id: "delta_1" }, { publish: false })
+      const sequences = Database.use((db) => db.select().from(EventSequenceTable).all())
+      expect(sequences).toHaveLength(0)
+    }))
   })
 
   // ── 1. run 与 replay 必须看到同一份 data ──────────────────────────────────
@@ -244,38 +214,33 @@ describe("SyncEvent invariants", () => {
       return { Def, seen }
     }
 
-    onIt.live(
-      "the projector sees the same data through run and through replay",
-      provideTmpdirInstance(() =>
-        Effect.gen(function* () {
-          const { Def, seen } = Recorded()
+    onIt.live("the projector sees the same data through run and through replay", inDirectory(function* () {
+      const { Def, seen } = Recorded()
 
-          const payload = { id: "parity_1", title: "kept", count: 3 }
-          yield* SyncEvent.use.run(Def, payload, { publish: false })
+      const payload = { id: "parity_1", title: "kept", count: 3 }
+      yield* SyncEvent.use.run(Def, payload, { publish: false })
 
-          const row = Database.use((db) => db.select().from(EventTable).get())
-          expect(row).toBeDefined()
+      const row = Database.use((db) => db.select().from(EventTable).get())
+      expect(row).toBeDefined()
 
-          yield* SyncEvent.use.replay(
-            {
-              id: "evt_parity_replay",
-              type: SyncEvent.versionedType(Def.type, Def.version),
-              seq: 0,
-              aggregateID: "parity_replay",
-              // 走一次真实的 JSON 往返，模拟 HTTP body / EventTable 读回。
-              data: JSON.parse(JSON.stringify({ ...payload, id: "parity_replay" })),
-            },
-            { publish: false },
-          )
+      yield* SyncEvent.use.replay(
+        {
+          id: "evt_parity_replay",
+          type: SyncEvent.versionedType(Def.type, Def.version),
+          seq: 0,
+          aggregateID: "parity_replay",
+          // 走一次真实的 JSON 往返，模拟 HTTP body / EventTable 读回。
+          data: JSON.parse(JSON.stringify({ ...payload, id: "parity_replay" })),
+        },
+        { publish: false },
+      )
 
-          expect(seen).toHaveLength(2)
-          expect({ ...(seen[0] as Record<string, unknown>), id: "x" }).toEqual({
-            ...(seen[1] as Record<string, unknown>),
-            id: "x",
-          })
-        }),
-      ),
-    )
+      expect(seen).toHaveLength(2)
+      expect({ ...(seen[0] as Record<string, unknown>), id: "x" }).toEqual({
+        ...(seen[1] as Record<string, unknown>),
+        id: "x",
+      })
+    }))
 
     // 这条是真正的护栏。显式 undefined 的成员在 run 路径上原样到达 projector，
     // 在 replay 路径上被 JSON.stringify 静默丢掉；projector 靠 `key in obj` 区分
@@ -287,30 +252,25 @@ describe("SyncEvent invariants", () => {
     //
     // 注：在 run() 入口统一拒掉显式 undefined 试过了，不成立 —— 本仓构造事件时把可选
     // 字段留成 undefined 是普遍写法，加那条 throw 会打挂 146 个既有测试。
-    onIt.live(
-      "an explicitly undefined member is visible to run and invisible to replay",
-      provideTmpdirInstance(() =>
-        Effect.gen(function* () {
-          const { Def, seen } = Recorded()
+    onIt.live("an explicitly undefined member is visible to run and invisible to replay", inDirectory(function* () {
+      const { Def, seen } = Recorded()
 
-          yield* SyncEvent.use.run(Def, { id: "parity_2", title: undefined, count: 1 }, { publish: false })
-          yield* SyncEvent.use.replay(
-            {
-              id: "evt_parity_undef",
-              type: SyncEvent.versionedType(Def.type, Def.version),
-              seq: 0,
-              aggregateID: "parity_undef",
-              data: JSON.parse(JSON.stringify({ id: "parity_undef", title: undefined, count: 1 })),
-            },
-            { publish: false },
-          )
+      yield* SyncEvent.use.run(Def, { id: "parity_2", title: undefined, count: 1 }, { publish: false })
+      yield* SyncEvent.use.replay(
+        {
+          id: "evt_parity_undef",
+          type: SyncEvent.versionedType(Def.type, Def.version),
+          seq: 0,
+          aggregateID: "parity_undef",
+          data: JSON.parse(JSON.stringify({ id: "parity_undef", title: undefined, count: 1 })),
+        },
+        { publish: false },
+      )
 
-          expect(seen).toHaveLength(2)
-          expect(Object.keys(seen[0] as object)).toContain("title")
-          expect(Object.keys(seen[1] as object)).not.toContain("title")
-        }),
-      ),
-    )
+      expect(seen).toHaveLength(2)
+      expect(Object.keys(seen[0] as object)).toContain("title")
+      expect(Object.keys(seen[1] as object)).not.toContain("title")
+    }))
 
     // 上面那条分叉之所以没有咬到人，全靠这一个护栏：唯一一个用 `key in obj` 区分
     // 「清空」和「不动」的 projector（session/projectors.ts 的 grab）对显式 undefined

@@ -421,6 +421,14 @@ const unixNoLLMServer = process.platform !== "win32" ? noLLMServer.instance : no
 // so provider model lookup succeeds inside the loop.
 const cfg = providerCfg()
 
+function buildPrompt(
+  sessionID: SessionID,
+  text: string,
+  options: Omit<SessionPrompt.PromptInput, "sessionID" | "agent" | "parts"> = {},
+): SessionPrompt.PromptInput {
+  return { sessionID, agent: "build", parts: [{ type: "text", text }], ...options }
+}
+
 function instrumentPromptFile(input: {
   path: string
   failFirstStat?: boolean
@@ -1534,12 +1542,7 @@ it.instance("generates an automatic session title without the bound Soul name", 
   expect(chat.soul).toBeUndefined()
   yield* llm.text("world")
 
-  yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    noReply: true,
-    parts: [{ type: "text", text: "hello" }],
-  })
+  yield* prompt.prompt(buildPrompt(chat.id, "hello", { noReply: true }))
   yield* prompt.loop({ sessionID: chat.id })
 
   const title = yield* pollWithTimeout(
@@ -1557,12 +1560,7 @@ it.instance("reports automatic title responses without text", function* () {
   yield* llm.title("")
   yield* llm.text("world")
 
-  yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    noReply: true,
-    parts: [{ type: "text", text: "hello" }],
-  })
+  yield* prompt.prompt(buildPrompt(chat.id, "hello", { noReply: true }))
   yield* prompt.loop({ sessionID: chat.id })
 
   yield* pollWithTimeout(
@@ -1584,12 +1582,7 @@ it.instance("reports automatic title stream failures", function* () {
   yield* llm.titleError("title boom")
   yield* llm.text("world")
 
-  yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    noReply: true,
-    parts: [{ type: "text", text: "hello" }],
-  })
+  yield* prompt.prompt(buildPrompt(chat.id, "hello", { noReply: true }))
   yield* prompt.loop({ sessionID: chat.id })
 
   yield* pollWithTimeout(
@@ -1627,12 +1620,7 @@ it.instance("static loop consumes queued replies across turns", function* () {
     permission: [{ permission: "*", pattern: "*", action: "allow" }],
   })
 
-  yield* prompt.prompt({
-    sessionID: session.id,
-    agent: "build",
-    noReply: true,
-    parts: [{ type: "text", text: "hello one" }],
-  })
+  yield* prompt.prompt(buildPrompt(session.id, "hello one", { noReply: true }))
 
   yield* llm.text("world one")
 
@@ -1640,12 +1628,7 @@ it.instance("static loop consumes queued replies across turns", function* () {
   expect(first.info.role).toBe("assistant")
   expect(first.parts.some((part) => part.type === "text" && part.text === "world one")).toBe(true)
 
-  yield* prompt.prompt({
-    sessionID: session.id,
-    agent: "build",
-    noReply: true,
-    parts: [{ type: "text", text: "hello two" }],
-  })
+  yield* prompt.prompt(buildPrompt(session.id, "hello two", { noReply: true }))
 
   yield* llm.text("world two")
 
@@ -1662,26 +1645,9 @@ it.instance("claims explicit queued messages one turn at a time in FIFO order", 
   const prompt = yield* SessionPrompt.Service
   const sessions = yield* Session.Service
   const chat = yield* sessions.create({ title: "Queue turns" })
-  const first = yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    noReply: true,
-    parts: [{ type: "text", text: "first" }],
-  })
-  const second = yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    noReply: true,
-    delivery: "queue",
-    parts: [{ type: "text", text: "second" }],
-  })
-  const third = yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    noReply: true,
-    delivery: "queue",
-    parts: [{ type: "text", text: "third" }],
-  })
+  const first = yield* prompt.prompt(buildPrompt(chat.id, "first", { noReply: true }))
+  const second = yield* prompt.prompt(buildPrompt(chat.id, "second", { noReply: true, delivery: "queue" }))
+  const third = yield* prompt.prompt(buildPrompt(chat.id, "third", { noReply: true, delivery: "queue" }))
   expect(second.info.role === "user" && second.info.delivery).toBe("queued")
   yield* sessions.editQueuedMessage({ sessionID: chat.id, messageID: second.info.id, text: "second edited" })
   yield* llm.text("reply one")
@@ -1773,12 +1739,7 @@ itColdResume.instance("only the active request can consume a once-only memory tr
   recallSeen.clear()
   recallBlock = "[RECALL:2]"
   yield* llm.text("done three")
-  yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    parts: [{ type: "text", text: "下一次启动的新任务" }],
-  })
+  yield* prompt.prompt(buildPrompt(chat.id, "下一次启动的新任务", { model: ref }))
   const cold = JSON.stringify((yield* llm.inputs).at(-1))
   expect(cold.includes(first + "[recall-once]")).toBe(true)
   expect(cold.includes(next + "[recall-once]")).toBe(true)
@@ -1836,21 +1797,11 @@ itColdResume.instance("cold resume restores pinned message bytes instead of repl
     const sessions = yield* Session.Service
     const chat = yield* sessions.create({ title: "F07 cold resume" })
 
-    yield* prompt.prompt({
-      sessionID: chat.id,
-      agent: "build",
-      noReply: true,
-      parts: [{ type: "text", text: "first question" }],
-    })
+    yield* prompt.prompt(buildPrompt(chat.id, "first question", { noReply: true }))
     yield* llm.text("reply one")
     yield* prompt.loop({ sessionID: chat.id })
 
-    yield* prompt.prompt({
-      sessionID: chat.id,
-      agent: "build",
-      noReply: true,
-      parts: [{ type: "text", text: "second question" }],
-    })
+    yield* prompt.prompt(buildPrompt(chat.id, "second question", { noReply: true }))
     yield* llm.text("reply two")
     yield* prompt.loop({ sessionID: chat.id })
     yield* Effect.promise(() => PromptPin.flush())
@@ -1865,12 +1816,7 @@ itColdResume.instance("cold resume restores pinned message bytes instead of repl
     recallSeen.clear()
     recallBlock = "[RECALL:2]"
 
-    yield* prompt.prompt({
-      sessionID: chat.id,
-      agent: "build",
-      noReply: true,
-      parts: [{ type: "text", text: "third question" }],
-    })
+    yield* prompt.prompt(buildPrompt(chat.id, "third question", { noReply: true }))
     yield* llm.text("reply three")
     yield* prompt.loop({ sessionID: chat.id })
 
@@ -2031,9 +1977,7 @@ it.instance("image eviction keeps every read pair and replays the same images af
     yield* Effect.promise(() => fs.writeFile(filePath, Buffer.from(tinyPng, "base64")))
     yield* llm.push(parallelTools(ref.modelID, "read", [{ filePath }], `img${i}`))
     yield* llm.text(`done ${i}`)
-    yield* prompt.prompt({
-      sessionID: chat.id, model: ref, agent: "build", parts: [{ type: "text", text: `Read image ${i}` }],
-    })
+    yield* prompt.prompt(buildPrompt(chat.id, `Read image ${i}`, { model: ref }))
     const hits = yield* llm.hits
     const before = wireBody(hits.at(-2)!).messages
     expect(before.slice(0, previous.length)).toEqual(previous)
@@ -2163,13 +2107,7 @@ it.instance("a turn continuing past midnight receives the current date after its
   const chat = yield* (yield* Session.Service).create({ title: "Overnight task" })
   yield* Effect.addFinalizer(() => Effect.sync(() => setSystemTime()))
   setSystemTime(new Date(2026, 10, 13, 23))
-  yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    noReply: true,
-    parts: [{ type: "text", text: "Overnight work" }],
-  })
+  yield* prompt.prompt(buildPrompt(chat.id, "Overnight work", { model: ref, noReply: true }))
   setSystemTime(new Date(2026, 10, 14, 1))
   yield* llm.text("Done")
   yield* prompt.loop({ sessionID: chat.id })
@@ -2519,93 +2457,91 @@ it.instance("goal changes append once, survive cold replay and stop after comple
 
 for (const enableGoalTools of [false, true]) {
   const suite = testEffect(makeHttp({ enableGoalTools }))
-  suite.instance(`goal and image guidance follow the wire tools (goal tools: ${enableGoalTools})`, () =>
-    Effect.gen(function* () {
-      const { llm } = yield* useServerConfig((url) => {
-        const config = providerCfg(url)
-        const provider = config.provider.test
-        const vision = { ...provider.models["test-model"], id: "vision", attachment: true }
-        return {
-          ...config,
-          provider: {
-            test: {
-              ...provider,
-              models: {
-                ...provider.models,
-                vision: { ...vision, modalities: { input: ["text", "image"], output: ["text"] } },
-              },
+  suite.instance(`goal and image guidance follow the wire tools (goal tools: ${enableGoalTools})`, function* () {
+    const { llm } = yield* useServerConfig((url) => {
+      const config = providerCfg(url)
+      const provider = config.provider.test
+      const vision = { ...provider.models["test-model"], id: "vision", attachment: true }
+      return {
+        ...config,
+        provider: {
+          test: {
+            ...provider,
+            models: {
+              ...provider.models,
+              vision: { ...vision, modalities: { input: ["text", "image"], output: ["text"] } },
             },
           },
-        }
-      })
-      const sessions = yield* Session.Service
-      const prompt = yield* SessionPrompt.Service
-      const goal = yield* Goal.Service
-      const send = Effect.fnUntraced(function* (row: Session.Info, tools?: Record<string, boolean>, image = false) {
-        yield* goal.set({ sessionID: row.id, text: "Inspect the logo" })
-        yield* llm.text("Received.")
-        yield* prompt.prompt({
-          sessionID: row.id,
-          model: image ? { ...ref, modelID: ModelID.make("vision") } : ref,
-          agent: "build",
-          tools,
-          parts: [
-            { type: "text", text: "Describe the shape." },
-            {
-              type: "file",
-              mime: "image/png",
-              filename: "logo.png",
-              url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAFElEQVR4AQEJAPb/AAwZKP8MGSgAB84BmnnKnxUAAAAASUVORK5CYII=",
-            },
-          ],
-        })
-        const body = wireBody((yield* llm.hits).at(-1)!)
-        const system = String(body.messages[0].content)
-        const user = JSON.stringify(body.messages.findLast((m) => JSON.stringify(m).includes("Describe the shape.")))
-        const names = body.tools?.map((tool) => tool.function?.name) ?? []
-        const notice = String(body.messages.findLast((m) => String(m.content).includes("ACTIVE GOAL"))?.content)
-        expect(notice).toContain("<goal>Inspect the logo</goal>")
-        expect(system).not.toContain("<goal>")
-        expect(system).toContain(`image input support = ${image}`)
-        expect(user.includes("redcode-vision-")).toBe(!image)
-        expect(user).not.toContain("Dispatch a multimodal subagent")
-        return {
-          task: names.includes("task"),
-          goal: names.includes("goal_done"),
-          delegate: system.includes("multimodal subagent"),
-          finish: notice.includes("call goal_done"),
-        }
-      })
-      const main = yield* sessions.create({ title: "Goal and vision" })
-      const child = yield* sessions.create({ title: "Child", parentID: main.id })
-      const allowed = { task: true, goal: enableGoalTools, delegate: true, finish: enableGoalTools }
-      const hidden = { task: false, goal: false, delegate: false, finish: false }
-      const disabled = { task: false, goal_done: false }
-      expect(yield* send(main)).toEqual(allowed)
-      expect(yield* send(main, disabled)).toEqual(hidden)
-      expect(yield* send(main, undefined, true)).toEqual({ ...allowed, delegate: false })
-      expect(yield* send(child, disabled)).toEqual(hidden)
-      expect(yield* send(child)).toEqual({ ...allowed, delegate: false }) // Default nesting limit.
-      const denied = yield* sessions.create({
-        title: "Denied",
-        permission: [
-          { permission: "task", pattern: "*", action: "deny" },
-          { permission: "goal_done", pattern: "*", action: "deny" },
+        },
+      }
+    })
+    const sessions = yield* Session.Service
+    const prompt = yield* SessionPrompt.Service
+    const goal = yield* Goal.Service
+    const send = Effect.fnUntraced(function* (row: Session.Info, tools?: Record<string, boolean>, image = false) {
+      yield* goal.set({ sessionID: row.id, text: "Inspect the logo" })
+      yield* llm.text("Received.")
+      yield* prompt.prompt({
+        sessionID: row.id,
+        model: image ? { ...ref, modelID: ModelID.make("vision") } : ref,
+        agent: "build",
+        tools,
+        parts: [
+          { type: "text", text: "Describe the shape." },
+          {
+            type: "file",
+            mime: "image/png",
+            filename: "logo.png",
+            url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAFElEQVR4AQEJAPb/AAwZKP8MGSgAB84BmnnKnxUAAAAASUVORK5CYII=",
+          },
         ],
       })
-      expect(yield* send(denied, { task: true, goal_done: true })).toEqual(hidden)
-      for (const action of ["deny", "ask"] as const) {
-        const scoped = yield* sessions.create({
-          title: action,
-          permission: [
-            { permission: "task", pattern: "explore", action },
-            { permission: "goal", pattern: "*", action },
-          ],
-        })
-        expect(yield* send(scoped)).toEqual(action === "ask" ? allowed : { ...allowed, delegate: false, finish: false })
+      const body = wireBody((yield* llm.hits).at(-1)!)
+      const system = String(body.messages[0].content)
+      const user = JSON.stringify(body.messages.findLast((m) => JSON.stringify(m).includes("Describe the shape.")))
+      const names = body.tools?.map((tool) => tool.function?.name) ?? []
+      const notice = String(body.messages.findLast((m) => String(m.content).includes("ACTIVE GOAL"))?.content)
+      expect(notice).toContain("<goal>Inspect the logo</goal>")
+      expect(system).not.toContain("<goal>")
+      expect(system).toContain(`image input support = ${image}`)
+      expect(user.includes("redcode-vision-")).toBe(!image)
+      expect(user).not.toContain("Dispatch a multimodal subagent")
+      return {
+        task: names.includes("task"),
+        goal: names.includes("goal_done"),
+        delegate: system.includes("multimodal subagent"),
+        finish: notice.includes("call goal_done"),
       }
-    }),
-  )
+    })
+    const main = yield* sessions.create({ title: "Goal and vision" })
+    const child = yield* sessions.create({ title: "Child", parentID: main.id })
+    const allowed = { task: true, goal: enableGoalTools, delegate: true, finish: enableGoalTools }
+    const hidden = { task: false, goal: false, delegate: false, finish: false }
+    const disabled = { task: false, goal_done: false }
+    expect(yield* send(main)).toEqual(allowed)
+    expect(yield* send(main, disabled)).toEqual(hidden)
+    expect(yield* send(main, undefined, true)).toEqual({ ...allowed, delegate: false })
+    expect(yield* send(child, disabled)).toEqual(hidden)
+    expect(yield* send(child)).toEqual({ ...allowed, delegate: false }) // Default nesting limit.
+    const denied = yield* sessions.create({
+      title: "Denied",
+      permission: [
+        { permission: "task", pattern: "*", action: "deny" },
+        { permission: "goal_done", pattern: "*", action: "deny" },
+      ],
+    })
+    expect(yield* send(denied, { task: true, goal_done: true })).toEqual(hidden)
+    for (const action of ["deny", "ask"] as const) {
+      const scoped = yield* sessions.create({
+        title: action,
+        permission: [
+          { permission: "task", pattern: "explore", action },
+          { permission: "goal", pattern: "*", action },
+        ],
+      })
+      expect(yield* send(scoped)).toEqual(action === "ask" ? allowed : { ...allowed, delegate: false, finish: false })
+    }
+  })
 }
 
 it.instance("an absent explore role cannot be used for an image even when task is present", function* () {
@@ -2794,13 +2730,11 @@ for (const installed of [false, true])
       [allowed.id, "step-5-preview", undefined, installed, false],
     ] as const) {
       yield* llm.text("Completed.")
-      yield* prompt.prompt({
+      yield* prompt.prompt(buildPrompt(
         sessionID,
-        model: { ...ref, modelID: ModelID.make(modelID) },
-        agent: "build",
-        tools,
-        parts: [{ type: "text", text: "Check compression guidance." }],
-      })
+        "Check compression guidance.",
+        { model: { ...ref, modelID: ModelID.make(modelID) }, tools },
+      ))
       const body = wireBody((yield* llm.hits).at(-1)!)
       expect(toolDescription(body, "compress") === "Compress closed ranges").toBe(expectedTool)
       expect(JSON.stringify(body.messages).includes("▸ CONTEXT COMPRESSION (MUST follow")).toBe(expectedPrompt)
@@ -2823,12 +2757,7 @@ itColdResume.instance("cold resume keeps the pinned instruction and tool prefix 
     const sessions = yield* Session.Service
     const chat = yield* sessions.create({ title: "prefix contract" })
 
-    yield* prompt.prompt({
-      sessionID: chat.id,
-      agent: "build",
-      noReply: true,
-      parts: [{ type: "text", text: "first question" }],
-    })
+    yield* prompt.prompt(buildPrompt(chat.id, "first question", { noReply: true }))
     yield* llm.text("reply one")
     yield* prompt.loop({ sessionID: chat.id })
     yield* Effect.promise(() => PromptPin.flush())
@@ -2855,12 +2784,7 @@ itColdResume.instance("cold resume keeps the pinned instruction and tool prefix 
     })
     yield* Effect.promise(() => PromptPin.flush())
 
-    yield* prompt.prompt({
-      sessionID: chat.id,
-      agent: "build",
-      noReply: true,
-      parts: [{ type: "text", text: "second question" }],
-    })
+    yield* prompt.prompt(buildPrompt(chat.id, "second question", { noReply: true }))
     yield* llm.text("reply two")
     yield* prompt.loop({ sessionID: chat.id })
 
@@ -2993,12 +2917,7 @@ it.instance("promotes a message arriving during finish into one subsequent model
   const prompt = yield* SessionPrompt.Service
   const sessions = yield* Session.Service
   const chat = yield* sessions.create({ title: "Queue promoted at finish" })
-  yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    noReply: true,
-    parts: [{ type: "text", text: "original turn" }],
-  })
+  yield* prompt.prompt(buildPrompt(chat.id, "original turn", { noReply: true }))
   const response = Promise.withResolvers<void>()
   yield* llm.hold("original reply", response.promise)
   yield* llm.text("promoted reply")
@@ -3044,19 +2963,8 @@ it.instance("promotes an older queued message without mistaking the active reply
   const prompt = yield* SessionPrompt.Service
   const sessions = yield* Session.Service
   const chat = yield* sessions.create({ title: "Older queued promotion" })
-  yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    noReply: true,
-    parts: [{ type: "text", text: "active original turn" }],
-  })
-  const queued = yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    noReply: true,
-    delivery: "queue",
-    parts: [{ type: "text", text: "older queued promotion" }],
-  })
+  yield* prompt.prompt(buildPrompt(chat.id, "active original turn", { noReply: true }))
+  const queued = yield* prompt.prompt(buildPrompt(chat.id, "older queued promotion", { noReply: true, delivery: "queue" }))
   const response = Promise.withResolvers<void>()
   yield* llm.hold("original response", response.promise)
   yield* llm.text("promoted response")
@@ -3214,12 +3122,7 @@ it.instance("does not retry failed native compaction on each new user message", 
   })
   for (const text of ["continue after failure", "continue without retrying compaction"]) {
     yield* llm.text(`Response to ${text}`, { usage: { input: 10, output: 5 } })
-    const result = yield* prompt.prompt({
-      sessionID: chat.id,
-      agent: "build",
-      model: ref,
-      parts: [{ type: "text", text }],
-    })
+    const result = yield* prompt.prompt(buildPrompt(chat.id, text, { model: ref }))
     expect(result.parts.some((part) => part.type === "text" && part.text === `Response to ${text}`)).toBe(true)
   }
   expect(yield* llm.calls).toBe(2)
@@ -3262,12 +3165,7 @@ for (const name of ["UnknownError", "MessageAbortedError"] as const) {
     })
     for (const text of ["continue after interruption", "continue after switching models"]) {
       yield* llm.text(`Response to ${text}`, { usage: { input: 10, output: 5 } })
-      const result = yield* prompt.prompt({
-        sessionID: chat.id,
-        agent: "build",
-        model: ref,
-        parts: [{ type: "text", text }],
-      })
+      const result = yield* prompt.prompt(buildPrompt(chat.id, text, { model: ref }))
       expect(result.info.role === "assistant" && result.info.summary).not.toBe(true)
       expect(result.parts.some((part) => part.type === "text" && part.text === `Response to ${text}`)).toBe(true)
     }
@@ -3316,12 +3214,7 @@ for (const cancelled of [false, true]) {
     expect(MessageV2.latest(before).tasks).toEqual([])
     expect((yield* sessions.get(chat.id)).time.compacting).toBeUndefined()
     yield* llm.text("Normal response after interrupted compaction")
-    const result = yield* prompt.prompt({
-      sessionID: chat.id,
-      agent: "build",
-      model: ref,
-      parts: [{ type: "text", text: "continue actual work" }],
-    })
+    const result = yield* prompt.prompt(buildPrompt(chat.id, "continue actual work", { model: ref }))
     expect(result.info.role === "assistant" && result.info.summary).not.toBe(true)
     expect(
       result.parts.some(
@@ -3367,9 +3260,7 @@ for (const manual of [false, true]) {
     }
     yield* llm.text("Second window summarized.")
     yield* llm.text("Finished after two compactions.", { usage: { input: 5000, output: 10 } })
-    const run = yield* prompt.prompt({
-      sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "KEEP_CURRENT_REQUIREMENT" }],
-    }).pipe(Effect.forkChild)
+    const run = yield* prompt.prompt(buildPrompt(chat.id, "KEEP_CURRENT_REQUIREMENT", { model: ref })).pipe(Effect.forkChild)
     if (manual) {
       yield* awaitWithTimeout(llm.wait(6), "last tool step did not start", "10 seconds")
       yield* prompt.summarize({ sessionID: chat.id, model: ref, auto: false, background: true })
@@ -3414,9 +3305,7 @@ const windowProbe = Effect.fn("test.windowProbe")(function* () {
   const { sessions, prompt, chat } = yield* boot({ title: "Native turn boundary" })
   yield* Effect.addFinalizer(() => Effect.sync(() => dropSession(chat.id)))
   yield* windowHistory(chat.id)
-  const send = (text: string) => prompt.prompt({
-    sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }],
-  })
+  const send = (text: string) => prompt.prompt(buildPrompt(chat.id, text, { model: ref }))
   const markers = sessions.messages({ sessionID: chat.id }).pipe(Effect.map((messages) =>
     messages.flatMap((m) => m.parts.filter((p) => p.type === "compaction"))))
   return { dir, llm, send, markers, id: chat.id }
@@ -3635,10 +3524,7 @@ it.instance("native preflight does not immediately compact its own continuation 
   })
   yield* llm.text("First checkpoint.")
   yield* llm.text("Answered the original request.", { usage: { input: 5000, output: 5 } })
-  const result = yield* prompt.prompt({
-    sessionID: chat.id, agent: "build", model: ref,
-    parts: [{ type: "text", text: "NEW_PROTECTED_INPUT ".repeat(5000) }],
-  })
+  const result = yield* prompt.prompt(buildPrompt(chat.id, "NEW_PROTECTED_INPUT ".repeat(5000), { model: ref }))
   expect(result.parts.some((part) => part.type === "text" && part.text === "Answered the original request.")).toBe(true)
   expect(yield* llm.calls).toBe(2)
   expect(ContextCompaction.list(chat.id)).toHaveLength(1)
@@ -3666,24 +3552,14 @@ it.instance("native preflight does not replace the last sent request with unsent
   // 同一句话在 240 字符处就命中），本用例测的是 native preflight 的请求快照。
   const earlier = Array.from({ length: 500 }, (_, index) => `Earlier completed implementation ${index}.`).join(" ")
   yield* llm.text(earlier, { usage: { input: 100, output: 5 } })
-  yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    parts: [{ type: "text", text: "FIRST_SENT_REQUEST" }],
-  })
+  yield* prompt.prompt(buildPrompt(chat.id, "FIRST_SENT_REQUEST", { model: ref }))
   const sent = PromptCaches.request.get(chat.id)
   expect(sent).toBeDefined()
   // 261104 回归：快照只存前缀字段，绝不携带消息正文（深拷贝活对象曾让每个请求失败）。
   expect("messages" in (sent ?? {})).toBe(false)
   yield* llm.push(reply().text("Partial summary").hang())
   const running = yield* prompt
-    .prompt({
-      sessionID: chat.id,
-      agent: "build",
-      model: ref,
-      parts: [{ type: "text", text: "UNSENT_PREFLIGHT_INPUT ".repeat(3000) }],
-    })
+    .prompt(buildPrompt(chat.id, "UNSENT_PREFLIGHT_INPUT ".repeat(3000), { model: ref }))
     .pipe(Effect.forkChild)
   yield* awaitWithTimeout(llm.wait(2), "preflight summary did not start", "10 seconds")
   expect(PromptCaches.request.get(chat.id)).toBe(sent)
@@ -3727,12 +3603,7 @@ for (const sameModel of [true, false]) {
         })
         yield* sessions.updatePart(textPart(chat.id, history.assistant.id, "Historical unprotected result. ".repeat(4000)))
         yield* llm.text("Response using measured usage", { usage: { input: 100, output: 5 } })
-        const result = yield* prompt.prompt({
-          sessionID: chat.id,
-          agent: "build",
-          model: ref,
-          parts: [{ type: "text", text: "new request" }],
-        })
+        const result = yield* prompt.prompt(buildPrompt(chat.id, "new request", { model: ref }))
         const requests = (yield* llm.inputs).map((input) => JSON.stringify(input))
         expect(requests.some((input) => input.includes("Summarize the supplied"))).toBe(!sameModel)
         if (sameModel) {
@@ -3791,12 +3662,7 @@ it.instance("native preflight estimates messages after the last reported usage b
   yield* llm.text("Compressed context summary", { usage: { input: 50, output: 10 } })
   yield* llm.text("Normal response after preflight", { usage: { input: 50, output: 10 } })
 
-  const result = yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    parts: [{ type: "text", text: "continue with the current task" }],
-  })
+  const result = yield* prompt.prompt(buildPrompt(chat.id, "continue with the current task", { model: ref }))
 
   const requests = (yield* llm.inputs).map((input) => JSON.stringify(input))
   expect(requests.some((input) => input.includes("Summarize the supplied"))).toBe(true)
@@ -3837,12 +3703,7 @@ it.instance("native preflight does not reuse usage measured before a committed b
   )
   expect(blocks[0]!.committedAt).toBeGreaterThan(history.assistant.time.created)
   yield* llm.text("Response after committed compaction", { usage: { input: 100, output: 5 } })
-  const result = yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    parts: [{ type: "text", text: "continue current work" }],
-  })
+  const result = yield* prompt.prompt(buildPrompt(chat.id, "continue current work", { model: ref }))
   expect(
     result.parts.some((part) => part.type === "text" && part.text === "Response after committed compaction"),
   ).toBe(true)
@@ -3909,26 +3770,9 @@ it.instance("starts queued turns with a fresh step budget in FIFO order", functi
   const sessions = yield* Session.Service
   const chat = yield* sessions.create({ title: "Queue step budget" })
 
-  const first = yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    noReply: true,
-    parts: [{ type: "text", text: "QUEUE_BUDGET_FIRST" }],
-  })
-  const second = yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    noReply: true,
-    delivery: "queue",
-    parts: [{ type: "text", text: "QUEUE_BUDGET_SECOND" }],
-  })
-  const third = yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    noReply: true,
-    delivery: "queue",
-    parts: [{ type: "text", text: "QUEUE_BUDGET_THIRD" }],
-  })
+  const first = yield* prompt.prompt(buildPrompt(chat.id, "QUEUE_BUDGET_FIRST", { noReply: true }))
+  const second = yield* prompt.prompt(buildPrompt(chat.id, "QUEUE_BUDGET_SECOND", { noReply: true, delivery: "queue" }))
+  const third = yield* prompt.prompt(buildPrompt(chat.id, "QUEUE_BUDGET_THIRD", { noReply: true, delivery: "queue" }))
 
   yield* llm.text("reply first")
   yield* llm.text("reply second")
@@ -3963,19 +3807,12 @@ it.instance("hands off a capped tool turn to the next queued message with a fres
   const file = path.join(directory, "queue-capped-tool.txt")
   yield* writeText(file, "tool step consumes its budget")
   const chat = yield* sessions.create({ title: "Capped queue handoff" })
-  yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    noReply: true,
-    parts: [{ type: "text", text: "original tool turn" }],
-  })
-  const queued = yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    noReply: true,
-    delivery: "queue",
-    parts: [{ type: "text", text: "queued after capped tool turn" }],
-  })
+  yield* prompt.prompt(buildPrompt(chat.id, "original tool turn", { noReply: true }))
+  const queued = yield* prompt.prompt(buildPrompt(
+    chat.id,
+    "queued after capped tool turn",
+    { noReply: true, delivery: "queue" },
+  ))
   yield* llm.tool("read", { filePath: file })
   yield* llm.text("queued reply has a fresh budget")
 
@@ -4090,24 +3927,14 @@ it.instance("busy steer lands as pending_steer and reaches the model only after 
   yield* llm.text("final answer after steer")
 
   const run = yield* prompt
-    .prompt({
-      sessionID: chat.id,
-      agent: "build",
-      parts: [{ type: "text", text: "start reading" }],
-    })
+    .prompt(buildPrompt(chat.id, "start reading"))
     .pipe(Effect.forkChild)
   yield* llm.wait(1)
 
   // runner busy：引导落 pending_steer（可编辑的待消费形态）
   const steerID = MessageID.ascending()
   const steer = yield* prompt
-    .prompt({
-      sessionID: chat.id,
-      messageID: steerID,
-      agent: "build",
-      delivery: "steer",
-      parts: [{ type: "text", text: "steer mid-turn" }],
-    })
+    .prompt(buildPrompt(chat.id, "steer mid-turn", { messageID: steerID, delivery: "steer" }))
     .pipe(Effect.forkChild)
   yield* pollWithTimeout(
     Effect.gen(function* () {
@@ -4158,23 +3985,13 @@ it.instance("steer pending at turn end is consumed by submitter retry exactly on
   yield* llm.text("answer after retry")
 
   const run = yield* prompt
-    .prompt({
-      sessionID: chat.id,
-      agent: "build",
-      parts: [{ type: "text", text: "start" }],
-    })
+    .prompt(buildPrompt(chat.id, "start"))
     .pipe(Effect.forkChild)
   yield* llm.wait(1)
 
   const steerID = MessageID.ascending()
   const steerFiber = yield* prompt
-    .prompt({
-      sessionID: chat.id,
-      messageID: steerID,
-      agent: "build",
-      delivery: "steer",
-      parts: [{ type: "text", text: "steer at the very end" }],
-    })
+    .prompt(buildPrompt(chat.id, "steer at the very end", { messageID: steerID, delivery: "steer" }))
     .pipe(Effect.forkChild)
   yield* pollWithTimeout(
     Effect.gen(function* () {
@@ -4213,23 +4030,13 @@ it.instance("steer accepted during native compaction reaches the next request on
   yield* llm.text("Answer after compaction", { usage: { input: 50, output: 10 } })
 
   const running = yield* prompt
-    .prompt({
-      sessionID: chat.id,
-      agent: "build",
-      parts: [{ type: "text", text: "continue the historical work" }],
-    })
+    .prompt(buildPrompt(chat.id, "continue the historical work"))
     .pipe(Effect.forkChild)
   yield* awaitWithTimeout(llm.wait(1), "native compaction summary did not start", "10 seconds")
 
   const steerID = MessageID.ascending()
   const steerFiber = yield* prompt
-    .prompt({
-      sessionID: chat.id,
-      messageID: steerID,
-      agent: "build",
-      delivery: "steer",
-      parts: [{ type: "text", text: "include the late steer" }],
-    })
+    .prompt(buildPrompt(chat.id, "include the late steer", { messageID: steerID, delivery: "steer" }))
     .pipe(Effect.forkChild)
   yield* pollWithTimeout(
     Effect.gen(function* () {
@@ -4279,24 +4086,14 @@ finalFlushIt.instance("steer accepted after transcript flush is retried exactly 
   yield* llm.text("Answer after final-flush steer")
 
   const running = yield* prompt
-    .prompt({
-      sessionID: chat.id,
-      agent: "build",
-      parts: [{ type: "text", text: "finish the first task" }],
-    })
+    .prompt(buildPrompt(chat.id, "finish the first task"))
     .pipe(Effect.forkChild)
   yield* awaitWithTimeout(Deferred.await(entered), "run did not reach final transcript barrier", "5 seconds")
   expect(yield* runState.isBusy(chat.id)).toBe(true)
 
   const steerID = MessageID.ascending()
   const steerFiber = yield* prompt
-    .prompt({
-      sessionID: chat.id,
-      messageID: steerID,
-      agent: "build",
-      delivery: "steer",
-      parts: [{ type: "text", text: "arrived after transcript flush" }],
-    })
+    .prompt(buildPrompt(chat.id, "arrived after transcript flush", { messageID: steerID, delivery: "steer" }))
     .pipe(Effect.forkChild)
   yield* pollWithTimeout(
     Effect.gen(function* () {
@@ -4331,11 +4128,7 @@ it.instance("interruptPrompt cancels the running turn and executes the new messa
   yield* llm.text("fresh answer")
 
   yield* prompt
-    .prompt({
-      sessionID: chat.id,
-      agent: "build",
-      parts: [{ type: "text", text: "old task" }],
-    })
+    .prompt(buildPrompt(chat.id, "old task"))
     .pipe(Effect.forkChild)
   yield* llm.wait(1)
 
@@ -4377,23 +4170,13 @@ it.instance("pending steer survives cancel without replaying stale wire input in
   yield* llm.text("answer after tool continuation")
 
   const run = yield* prompt
-    .prompt({
-      sessionID: chat.id,
-      agent: "build",
-      parts: [{ type: "text", text: initialText }],
-    })
+    .prompt(buildPrompt(chat.id, initialText))
     .pipe(Effect.forkChild)
   yield* llm.wait(1)
 
   const steerID = MessageID.ascending()
   const steerFiber = yield* prompt
-    .prompt({
-      sessionID: chat.id,
-      messageID: steerID,
-      agent: "build",
-      delivery: "steer",
-      parts: [{ type: "text", text: steerText }],
-    })
+    .prompt(buildPrompt(chat.id, steerText, { messageID: steerID, delivery: "steer" }))
     .pipe(Effect.forkChild)
   yield* pollWithTimeout(
     Effect.gen(function* () {
@@ -4415,11 +4198,7 @@ it.instance("pending steer survives cancel without replaying stale wire input in
   expect(yield* llm.calls).toBe(1)
 
   const fresh = yield* prompt
-    .prompt({
-      sessionID: chat.id,
-      agent: "build",
-      parts: [{ type: "text", text: freshText }],
-    })
+    .prompt(buildPrompt(chat.id, freshText))
     .pipe(Effect.forkChild)
   yield* awaitWithTimeout(llm.wait(2), "fresh turn never reached the provider", "10 seconds")
   const first = (yield* llm.hits)[1]
@@ -4468,13 +4247,7 @@ it.instance("marks explicitly steered messages delivered after the provider resp
   const chat = yield* sessions.create({ title: "Steer delivery" })
   const messageID = MessageID.ascending()
   yield* llm.text("steer response")
-  yield* prompt.prompt({
-    sessionID: chat.id,
-    messageID,
-    agent: "build",
-    delivery: "steer",
-    parts: [{ type: "text", text: "steer now" }],
-  })
+  yield* prompt.prompt(buildPrompt(chat.id, "steer now", { messageID, delivery: "steer" }))
 
   expect((yield* MessageV2.get({ sessionID: chat.id, messageID })).info).toMatchObject({
     delivery: "delivered",
@@ -4510,12 +4283,7 @@ for (const native of [false, true]) {
     yield* llm.text("Earlier work summarized; continue the current implementation.")
     yield* llm.text("Current implementation continues.")
     const run = yield* prompt
-      .prompt({
-        sessionID: chat.id,
-        agent: "build",
-        model: ref,
-        parts: [{ type: "text", text: "Read the evidence and finish the implementation." }],
-      })
+      .prompt(buildPrompt(chat.id, "Read the evidence and finish the implementation.", { model: ref }))
       .pipe(Effect.forkChild)
     yield* llm.wait(1)
     yield* prompt.summarize({ sessionID: chat.id, model: ref, auto: false, background: true })
@@ -4562,13 +4330,7 @@ for (const isolated of [false, true]) {
             metadata: { parentSessionId: parent.id },
             run: runSteerableTask(
               { sessionID: child.id, parentSessionID: parent.id, ops, sessions },
-              ops.prompt({
-                sessionID: child.id,
-                agent: "build",
-                model: ref,
-                variant: "high",
-                parts: [{ type: "text", text: "initial task" }],
-              }),
+              ops.prompt(buildPrompt(child.id, "initial task", { model: ref, variant: "high" })),
             ).pipe(
               Effect.map((result) => result.parts.findLast((part) => part.type === "text")?.text ?? ""),
               Effect.provideService(InstanceRef, { ...instance, directory, worktree: directory }),
@@ -4647,12 +4409,7 @@ it.instance("user steering records the parent trace before the child model turn 
     metadata: { parentSessionId: parent.id },
     run: runSteerableTask(
       { sessionID: child.id, parentSessionID: parent.id, ops, sessions },
-      ops.prompt({
-        sessionID: child.id,
-        agent: "build",
-        model: ref,
-        parts: [{ type: "text", text: "initial task" }],
-      }),
+      ops.prompt(buildPrompt(child.id, "initial task", { model: ref })),
     ).pipe(Effect.as("completed")),
   })
   yield* llm.wait(1)
@@ -4737,12 +4494,7 @@ it.instance("user steering records the parent trace before the child model turn 
 
   // 261116 Red 父记录必须自然进入模型视野，而不是只留在数据库里。
   yield* llm.text("parent acknowledged the steering trace")
-  yield* prompt.prompt({
-    sessionID: parent.id,
-    agent: "build",
-    model: ref,
-    parts: [{ type: "text", text: "continue the main task" }],
-  })
+  yield* prompt.prompt(buildPrompt(parent.id, "continue the main task", { model: ref }))
   const parentHit = (yield* llm.hits).at(-1)
   expect(JSON.stringify(parentHit?.body)).toContain("User steering sent to background task")
 
@@ -4778,12 +4530,7 @@ for (const busyEnter of ["steer", "queue"] as const) {
     )
     yield* llm.push(reply().tool("todoread", {}).wait(parentGate.promise))
     const runningParent = yield* prompt
-      .prompt({
-        sessionID: parent.id,
-        agent: "build",
-        model: ref,
-        parts: [{ type: "text", text: "keep working on the main task" }],
-      })
+      .prompt(buildPrompt(parent.id, "keep working on the main task", { model: ref }))
       .pipe(Effect.forkChild)
     yield* llm.wait(1)
     const original = MessageV2.latest(yield* sessions.messages({ sessionID: parent.id })).user!
@@ -4860,12 +4607,7 @@ it.instance("user permission rejection does not restart the queued turn", functi
   yield* llm.tool("read", { filePath: file })
   yield* llm.text("must not be sent after user rejection")
 
-  const result = yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    delivery: "queue",
-    parts: [{ type: "text", text: "read the protected file" }],
-  })
+  const result = yield* prompt.prompt(buildPrompt(chat.id, "read the protected file", { delivery: "queue" }))
 
   expect(result.info.role).toBe("assistant")
   expect(rejections).toBe(1)
@@ -4877,66 +4619,57 @@ for (const { configuredLimit, interleave } of [undefined, 1, 3].flatMap((configu
   [false, true].map((interleave) => ({ configuredLimit, interleave })),
 )) {
   const limit = configuredLimit ?? 5
-  it.instance(
-    `repeated tool failures cap model requests (limit=${configuredLimit ?? "default"}, bookkeeping=${interleave})`,
-    () =>
+  it.instance(`repeated tool failures cap model requests (limit=${configuredLimit ?? "default"}, bookkeeping=${interleave})`, function* () {
+    const { llm } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      agent: { redmind: { permission: { doom_loop: "allow" } } },
+      ...(configuredLimit === undefined ? {} : { experimental: { repeated_tool_failure_limit: configuredLimit } }),
+    }))
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const registry = yield* ToolRegistry.Service
+    const jobs = yield* BackgroundJob.Service
+    const { directory } = yield* TestInstance
+    const chat = yield* sessions.create({
+      title: "Repeated failure budget",
+      permission: [{ permission: "*", pattern: "*", action: "allow" }],
+    })
+    const child = yield* sessions.create({ parentID: chat.id, title: "Independent background task" })
+    yield* jobs.start({
+      id: child.id,
+      type: "task",
+      metadata: { parentSessionId: chat.id },
+      run: Effect.never,
+    })
+    yield* Effect.addFinalizer(() => jobs.cancel(child.id))
+    const { read } = yield* registry.named()
+    const original = read.execute
+    let executions = 0
+    read.execute = (args, context) =>
       Effect.gen(function* () {
-        const { llm } = yield* useServerConfig((url) => ({
-          ...providerCfg(url),
-          agent: { redmind: { permission: { doom_loop: "allow" } } },
-          ...(configuredLimit === undefined ? {} : { experimental: { repeated_tool_failure_limit: configuredLimit } }),
-        }))
-        const prompt = yield* SessionPrompt.Service
-        const sessions = yield* Session.Service
-        const registry = yield* ToolRegistry.Service
-        const jobs = yield* BackgroundJob.Service
-        const { directory } = yield* TestInstance
-        const chat = yield* sessions.create({
-          title: "Repeated failure budget",
-          permission: [{ permission: "*", pattern: "*", action: "allow" }],
-        })
-        const child = yield* sessions.create({ parentID: chat.id, title: "Independent background task" })
-        yield* jobs.start({
-          id: child.id,
-          type: "task",
-          metadata: { parentSessionId: chat.id },
-          run: Effect.never,
-        })
-        yield* Effect.addFinalizer(() => jobs.cancel(child.id))
-        const { read } = yield* registry.named()
-        const original = read.execute
-        let executions = 0
-        read.execute = (args, context) =>
-          Effect.gen(function* () {
-            executions++
-            return yield* original(args, context)
-          })
-        yield* Effect.addFinalizer(() => Effect.sync(() => void (read.execute = original)))
-        for (let i = 0; i <= limit; i++) {
-          yield* llm.tool("read", { filePath: path.join(directory, "missing.txt") })
-          if (interleave && i < limit) yield* llm.tool("todoread", {})
-        }
-        yield* llm.text("must not consume another model request")
-        const result = yield* prompt.prompt({
-          sessionID: chat.id,
-          agent: "build",
-          model: ref,
-          parts: [{ type: "text", text: "read the file" }],
-        })
-        expect(yield* llm.calls).toBe(interleave ? 2 * limit + 1 : limit + 1)
-        expect(yield* llm.pending).toBe(1)
-        expect(executions).toBe(limit)
-        expect((yield* jobs.get(child.id))?.status).toBe("running")
-        // 261108 Red 文案已从「重复失败」改为「连续失败或中断」；停止行为主要由
-        // llm.calls / executions / ToolFailureStoppedError 断言，这里只验可见终态说明。
-        expect(result.parts.some((part) => part.type === "text" && part.text.includes("已停止本轮自动续跑"))).toBe(true)
-        // 261104 Red 停止原因必须落成消息 error：只写正文时 finish 停在 "tool-calls"，
-        // task_status/子代理回执会报 completed（exp 子代理实测）。
-        expect(result.info.role === "assistant" ? result.info.error?.name : undefined).toBe("ToolFailureStoppedError")
-        const inputs = yield* llm.inputs
-        expect(JSON.stringify(inputs[interleave ? 2 * limit - 1 : limit])).toContain("Repeated tool failure")
-      }),
-  )
+        executions++
+        return yield* original(args, context)
+      })
+    yield* Effect.addFinalizer(() => Effect.sync(() => void (read.execute = original)))
+    for (let i = 0; i <= limit; i++) {
+      yield* llm.tool("read", { filePath: path.join(directory, "missing.txt") })
+      if (interleave && i < limit) yield* llm.tool("todoread", {})
+    }
+    yield* llm.text("must not consume another model request")
+    const result = yield* prompt.prompt(buildPrompt(chat.id, "read the file", { model: ref }))
+    expect(yield* llm.calls).toBe(interleave ? 2 * limit + 1 : limit + 1)
+    expect(yield* llm.pending).toBe(1)
+    expect(executions).toBe(limit)
+    expect((yield* jobs.get(child.id))?.status).toBe("running")
+    // 261108 Red 文案已从「重复失败」改为「连续失败或中断」；停止行为主要由
+    // llm.calls / executions / ToolFailureStoppedError 断言，这里只验可见终态说明。
+    expect(result.parts.some((part) => part.type === "text" && part.text.includes("已停止本轮自动续跑"))).toBe(true)
+    // 261104 Red 停止原因必须落成消息 error：只写正文时 finish 停在 "tool-calls"，
+    // task_status/子代理回执会报 completed（exp 子代理实测）。
+    expect(result.info.role === "assistant" ? result.info.error?.name : undefined).toBe("ToolFailureStoppedError")
+    const inputs = yield* llm.inputs
+    expect(JSON.stringify(inputs[interleave ? 2 * limit - 1 : limit])).toContain("Repeated tool failure")
+  })
 }
 
 // 261113 Red 现场形态：ngram.repeat 在 37,187 字符命中，但流继续到 79,903 才停。命中后
@@ -5137,12 +4870,7 @@ it.instance("bounded reads refill a free slot, preserve model order and keep tim
   const chat = yield* sessions.create({ title: "Bounded reads" })
   yield* llm.push(parallelReads("test-model", paths))
   yield* llm.text("done")
-  yield* (yield* SessionPrompt.Service).prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    parts: [{ type: "text", text: "Read five files." }],
-  })
+  yield* (yield* SessionPrompt.Service).prompt(buildPrompt(chat.id, "Read five files.", { model: ref }))
   expect(entered).toEqual(paths)
   expect(done[0]).toBe(paths[2])
   const requests = yield* llm.inputs
@@ -5178,12 +4906,7 @@ it.instance("read, edit, read in one bounded step observe both file versions in 
     ),
   )
   yield* llm.text("done")
-  yield* (yield* SessionPrompt.Service).prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    parts: [{ type: "text", text: "Update the file." }],
-  })
+  yield* (yield* SessionPrompt.Service).prompt(buildPrompt(chat.id, "Update the file.", { model: ref }))
   const results = wireToolResults((yield* llm.inputs)[1])
   expect(results.map((m) => m.tool_call_id)).toEqual(["parallel_0", "parallel_1", "parallel_2"])
   expect(results[0].content).toContain("before_barrier")
@@ -5213,12 +4936,7 @@ it.instance("stopping during permission approval clears the pending request and 
   )
   const pending = Effect.map(permissions.list(), (requests) => requests.filter((r) => r.sessionID === chat.id))
   const running = yield* prompt
-    .prompt({
-      sessionID: chat.id,
-      agent: "build",
-      model: ref,
-      parts: [{ type: "text", text: "Write both files." }],
-    })
+    .prompt(buildPrompt(chat.id, "Write both files.", { model: ref }))
     .pipe(Effect.forkChild)
   yield* pollWithTimeout(
     Effect.map(pending, (list) => (list.length === 1 ? true : undefined)),
@@ -5265,12 +4983,7 @@ it.instance("cancelling five scheduled reads leaves the fifth visibly unstarted"
     })
   yield* llm.push(parallelReads("test-model", paths))
   const running = yield* prompt
-    .prompt({
-      sessionID: chat.id,
-      agent: "build",
-      model: ref,
-      parts: [{ type: "text", text: "Read files." }],
-    })
+    .prompt(buildPrompt(chat.id, "Read files.", { model: ref }))
     .pipe(Effect.forkChild)
   yield* awaitWithTimeout(Deferred.await(full), "no active reads", "5 seconds")
   yield* pollWithTimeout(
@@ -5309,12 +5022,7 @@ nestedToolIt.instance("run_code owns an independent child lane under a serial li
   })
   yield* llm.text("done")
   yield* (yield* SessionPrompt.Service)
-    .prompt({
-      sessionID: chat.id,
-      agent: "build",
-      model: ref,
-      parts: [{ type: "text", text: "Read a file." }],
-    })
+    .prompt(buildPrompt(chat.id, "Read a file.", { model: ref }))
     .pipe(Effect.timeout("8 seconds"))
   expect(wireToolResults((yield* llm.inputs)[1])[0].content).toContain("nested_sentinel")
   const parts = (yield* (yield* Session.Service).messages({ sessionID: chat.id })).flatMap((message) => message.parts)
@@ -5348,12 +5056,7 @@ it.instance("one parallel failure batch costs one step and repeated batches stil
   yield* Effect.addFinalizer(() => Effect.sync(() => void (read.execute = execute)))
   for (let i = 0; i < 3; i++) yield* llm.push(parallelReads("test-model", [missing, missing, missing]))
   yield* llm.text("must not consume a fourth request")
-  const result = yield* (yield* SessionPrompt.Service).prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    parts: [{ type: "text", text: "read the file" }],
-  })
+  const result = yield* (yield* SessionPrompt.Service).prompt(buildPrompt(chat.id, "read the file", { model: ref }))
   expect(yield* llm.calls).toBe(3)
   expect(yield* llm.pending).toBe(1)
   expect(executions).toBe(6)
@@ -5390,12 +5093,7 @@ for (const correction of ["same file", "other file", "mixed batch"] as const) {
     }
     yield* llm.tool("read", bad)
     yield* llm.text("finished")
-    const result = yield* (yield* SessionPrompt.Service).prompt({
-      sessionID: chat.id,
-      agent: "build",
-      model: ref,
-      parts: [{ type: "text", text: "inspect both files" }],
-    })
+    const result = yield* (yield* SessionPrompt.Service).prompt(buildPrompt(chat.id, "inspect both files", { model: ref }))
     const errors = (yield* sessions.messages({ sessionID: chat.id })).flatMap((message) =>
       message.parts.flatMap((part) => part.type === "tool" && part.state.status === "error" ? [part.state] : []),
     )
@@ -5416,12 +5114,7 @@ it.instance("changing irrelevant arguments cannot bypass a repeated tool failure
   const filePath = path.join(dir, "missing.txt")
   for (const limit of [10, 20, 30]) yield* llm.tool("read", { filePath, limit })
   yield* llm.text("must not consume another request")
-  const result = yield* (yield* SessionPrompt.Service).prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    parts: [{ type: "text", text: "inspect a file" }],
-  })
+  const result = yield* (yield* SessionPrompt.Service).prompt(buildPrompt(chat.id, "inspect a file", { model: ref }))
   expect(yield* llm.calls).toBe(3)
   expect(yield* llm.pending).toBe(1)
   expect(result.info.role === "assistant" && result.info.error?.name).toBe("ToolFailureStoppedError")
@@ -5437,12 +5130,7 @@ it.instance("parallel targets do not masquerade as a serial doom loop", function
   const paths = ["a.txt", "b.txt"].map((file) => path.join(dir, file))
   for (let step = 0; step < 4; step++) yield* llm.push(parallelReads("test-model", paths))
   yield* llm.text("done")
-  yield* (yield* SessionPrompt.Service).prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    parts: [{ type: "text", text: "check both paths" }],
-  })
+  yield* (yield* SessionPrompt.Service).prompt(buildPrompt(chat.id, "check both paths", { model: ref }))
   const errors = (yield* sessions.messages({ sessionID: chat.id })).flatMap((message) =>
     message.parts.flatMap((part) => part.type === "tool" && part.state.status === "error" ? [part.state] : []),
   )
@@ -5469,12 +5157,7 @@ for (const stale of [false, true]) {
     yield* llm.tool("edit", { filePath, oldString: "蓝色", newString: "wrong" })
     yield* llm.tool("edit", { input: `${header}\nreplace 4001..4001:\n+ label = 白色` })
     yield* llm.text("Done.")
-    yield* (yield* SessionPrompt.Service).prompt({
-      sessionID: chat.id,
-      agent: "build",
-      model: ref,
-      parts: [{ type: "text", text: "Update the label." }],
-    })
+    yield* (yield* SessionPrompt.Service).prompt(buildPrompt(chat.id, "Update the label.", { model: ref }))
     const requests = yield* llm.inputs
     expect(requests).toHaveLength(3)
     const failure = wireToolResults(requests[1]).at(-1)?.content
@@ -5508,12 +5191,7 @@ it.instance("edit recovery requires an unambiguous bounded text target and never
     replaceAll: name === "all.txt",
   }))))
   yield* llm.text("No change.")
-  yield* (yield* SessionPrompt.Service).prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    parts: [{ type: "text", text: "Update the labels." }],
-  })
+  yield* (yield* SessionPrompt.Service).prompt(buildPrompt(chat.id, "Update the labels.", { model: ref }))
   const failures = wireToolResults((yield* llm.inputs)[1])
   expect(failures).toHaveLength(cases.length)
   for (const [i, [name, text]] of cases.entries()) {
@@ -5537,12 +5215,7 @@ it.instance("edit recovery never exposes a denied read or grants a write receipt
   yield* writeText(filePath, "hidden label = blue")
   yield* llm.tool("edit", { filePath, oldString: "blue", newString: "red" })
   yield* llm.text("No change.")
-  yield* (yield* SessionPrompt.Service).prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    parts: [{ type: "text", text: "Update the label." }],
-  })
+  yield* (yield* SessionPrompt.Service).prompt(buildPrompt(chat.id, "Update the label.", { model: ref }))
   const failure = wireToolResults((yield* llm.inputs)[1]).at(-1)?.content
   expect(failure).toContain("You must read file")
   expect(failure).not.toContain("hidden label")
@@ -5566,12 +5239,7 @@ it.instance("four identical edit failures in one assistant message allow a read 
   yield* llm.tool("read", { filePath })
   yield* llm.tool("edit", edit)
   yield* llm.text("Finished editing.")
-  const result = yield* (yield* SessionPrompt.Service).prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    parts: [{ type: "text", text: "Update the target file." }],
-  })
+  const result = yield* (yield* SessionPrompt.Service).prompt(buildPrompt(chat.id, "Update the target file.", { model: ref }))
   const requests = yield* llm.inputs
   expect(requests).toHaveLength(4)
   const failures = wireToolResults(requests[1])
@@ -5606,22 +5274,12 @@ it.instance("repeated tool failure budget permits corrected arguments and a new 
   yield* llm.tool("read", missing)
   yield* llm.tool("read", { filePath: file })
   yield* llm.text("corrected")
-  const first = yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    parts: [{ type: "text", text: "read a file" }],
-  })
+  const first = yield* prompt.prompt(buildPrompt(chat.id, "read a file", { model: ref }))
   expect(yield* llm.calls).toBe(4)
   expect(first.parts.some((part) => part.type === "text" && part.text === "corrected")).toBe(true)
   yield* llm.tool("read", missing)
   yield* llm.text("new turn has its own budget")
-  const second = yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    parts: [{ type: "text", text: "retry the missing file once" }],
-  })
+  const second = yield* prompt.prompt(buildPrompt(chat.id, "retry the missing file once", { model: ref }))
   expect(yield* llm.calls).toBe(6)
   expect(second.parts.some((part) => part.type === "text" && part.text === "new turn has its own budget")).toBe(true)
 })
@@ -5673,12 +5331,7 @@ for (const scenario of [
       yield* llm.tool("edit", edit)
     }
     yield* llm.text("Finished editing.")
-    const result = yield* prompt.prompt({
-      sessionID: chat.id,
-      agent: "build",
-      model: ref,
-      parts: [{ type: "text", text: "Update the target file." }],
-    })
+    const result = yield* prompt.prompt(buildPrompt(chat.id, "Update the target file.", { model: ref }))
     const expectedToResume = scenario === "same file" || scenario === "changed file"
     const tools = (yield* sessions.messages({ sessionID: chat.id })).flatMap((msg) =>
       msg.parts.filter((part) => part.type === "tool"),
@@ -5728,12 +5381,7 @@ it.instance("refreshes session permissions at the start of each step", function*
   yield* llm.tool("read", { filePath: file })
   yield* llm.text("done")
 
-  const result = yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    parts: [{ type: "text", text: "read the file twice" }],
-  })
+  const result = yield* prompt.prompt(buildPrompt(chat.id, "read the file twice", { model: ref }))
 
   expect(result.info.role).toBe("assistant")
   expect(executions).toBe(1)
@@ -5750,14 +5398,7 @@ it.instance("tool switches cannot widen an inherited deny", function* () {
     permission: [{ permission: "edit", pattern: "*", action: "deny" }],
   })
 
-  yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    tools: { edit: true },
-    noReply: true,
-    parts: [{ type: "text", text: "enable edit" }],
-  })
+  yield* prompt.prompt(buildPrompt(chat.id, "enable edit", { model: ref, tools: { edit: true }, noReply: true }))
 
   const after = yield* sessions.get(chat.id)
   expect(Permission.evaluate("edit", "*", after.permission ?? []).action).toBe("deny")
@@ -5778,14 +5419,7 @@ it.instance("tool switches can narrow an inherited allow without becoming a one-
     permission: [{ permission: "edit", pattern: "*", action: "allow" }],
   })
 
-  yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    tools: { edit: false },
-    noReply: true,
-    parts: [{ type: "text", text: "disable edit" }],
-  })
+  yield* prompt.prompt(buildPrompt(chat.id, "disable edit", { model: ref, tools: { edit: false }, noReply: true }))
 
   const after = yield* sessions.get(chat.id)
   // 继承规则不被改写：禁用只对那次请求生效，会话本身仍是 allow。
@@ -5807,12 +5441,7 @@ it.instance("loop continues when finish is tool-calls", function* () {
     title: "Pinned",
     permission: [{ permission: "*", pattern: "*", action: "allow" }],
   })
-  yield* prompt.prompt({
-    sessionID: session.id,
-    agent: "build",
-    noReply: true,
-    parts: [{ type: "text", text: "hello" }],
-  })
+  yield* prompt.prompt(buildPrompt(session.id, "hello", { noReply: true }))
   yield* llm.tool("first", { value: "first" })
   yield* llm.text("second")
 
@@ -5836,12 +5465,7 @@ it.instance("glob tool keeps instance context during prompt runs", function* () 
   const file = path.join(dir, "probe.txt")
   yield* writeText(file, "probe")
 
-  yield* prompt.prompt({
-    sessionID: session.id,
-    agent: "build",
-    noReply: true,
-    parts: [{ type: "text", text: "find text files" }],
-  })
+  yield* prompt.prompt(buildPrompt(session.id, "find text files", { noReply: true }))
   yield* llm.tool("glob", { pattern: "**/*.txt" })
   yield* llm.text("done")
 
@@ -5870,12 +5494,7 @@ it.instance("loop continues when finish is stop but assistant has tool parts", f
     title: "Pinned",
     permission: [{ permission: "*", pattern: "*", action: "allow" }],
   })
-  yield* prompt.prompt({
-    sessionID: session.id,
-    agent: "build",
-    noReply: true,
-    parts: [{ type: "text", text: "hello" }],
-  })
+  yield* prompt.prompt(buildPrompt(session.id, "hello", { noReply: true }))
   yield* llm.push(reply().tool("first", { value: "first" }).stop())
   yield* llm.text("second")
 
@@ -6203,74 +5822,72 @@ it.instance("returns a non-zero shell exit code to the model as a completed tool
   )
 })
 
-it.instance("returns background shell exits in active DeepSeek requests without waking a session or rewriting launch history", () =>
-  Effect.gen(function* () {
-    const id = "deepseek-v4.1-flash"
-    const { dir, llm } = yield* useServerConfig((url) => {
-      const provider = providerCfg(url).provider.test
-      return { provider: { test: { ...provider, models: { [id]: { ...provider.models["test-model"], id } } } } }
-    })
-    const sessions = yield* Session.Service
-    const chat = yield* sessions.create({ title: "Check", permission: [{ permission: "bash", pattern: "*", action: "allow" }] })
-    const prompt = yield* SessionPrompt.Service
-    const send = (text: string) => prompt.prompt({
-      sessionID: chat.id,
-      model: { ...ref, modelID: ModelID.make(id) },
-      parts: [{ type: "text", text }],
-    })
-    const gate = Promise.withResolvers<void>()
-    yield* Effect.addFinalizer(() => Effect.sync(() => gate.resolve()))
-    yield* writeText(path.join(dir, "note.txt"), "Independent review.")
-    yield* writeText(path.join(dir, "check.mjs"), `
+it.instance("returns background shell exits in active DeepSeek requests without waking a session or rewriting launch history", function* () {
+  const id = "deepseek-v4.1-flash"
+  const { dir, llm } = yield* useServerConfig((url) => {
+    const provider = providerCfg(url).provider.test
+    return { provider: { test: { ...provider, models: { [id]: { ...provider.models["test-model"], id } } } } }
+  })
+  const sessions = yield* Session.Service
+  const chat = yield* sessions.create({ title: "Check", permission: [{ permission: "bash", pattern: "*", action: "allow" }] })
+  const prompt = yield* SessionPrompt.Service
+  const send = (text: string) => prompt.prompt({
+    sessionID: chat.id,
+    model: { ...ref, modelID: ModelID.make(id) },
+    parts: [{ type: "text", text }],
+  })
+  const gate = Promise.withResolvers<void>()
+  yield* Effect.addFinalizer(() => Effect.sync(() => gate.resolve()))
+  yield* writeText(path.join(dir, "note.txt"), "Independent review.")
+  yield* writeText(path.join(dir, "check.mjs"), `
       console.log("private-log-sentinel")
       const deadline = Date.now() + 15000
       while (!await Bun.file("release").exists() && Date.now() < deadline) await Bun.sleep(25)
       process.exit(await Bun.file("release").exists() ? 7 : 1)
     `)
-    yield* llm.tool("bash", {
-      command: "bun check.mjs",
-      shell: "bash",
-      description: "Start long verification",
-      background: true,
-      keep_alive_on_exit: false,
-    })
-    yield* llm.push(reply().wait(gate.promise).tool("read", { filePath: path.join(dir, "note.txt") }).item())
-    yield* llm.tool("todoread", {})
-    yield* llm.text("The check failed with exit 7.")
-    const running = yield* send("Run the check and review note.txt independently.").pipe(Effect.forkChild)
-    yield* awaitWithTimeout(llm.wait(2), "second request was blocked on the process", "10 seconds")
-    const launch = completedTool((yield* sessions.messages({ sessionID: chat.id })).flatMap((m) => m.parts))
-    if (!launch) return yield* Effect.die("no shell launch")
-    expect(launch.state.metadata.exit).toBeNull()
-    const job = path.basename(launch.state.metadata.backgroundJob.dir)
-    yield* writeText(path.join(dir, "release"), "")
-    yield* pollWithTimeout(
-      sessions.getPart({ partID: launch.id, messageID: launch.messageID, sessionID: chat.id }).pipe(
-        Effect.map((part) => part?.type === "tool" && part.state.status === "completed" &&
-          part.state.metadata.backgroundExit === "exit 7" ? true : undefined),
-      ),
-      "exit did not reach the launch row",
-      "10 seconds",
-    )
-    gate.resolve()
-    yield* Fiber.join(running)
-    yield* llm.text("New turn.")
-    yield* send("Start another turn.")
-    const requests = (yield* llm.hits).map(wireBody)
-    expect(requests).toHaveLength(5)
-    expect(toolDescription(requests[0], "bash")).toContain("background: true when independent work remains")
-    const marker = "[RedSpace shell receipts v1]"
-    for (const [i, request] of requests.entries()) {
-      const messages = JSON.stringify(request.messages)
-      expect(messages).not.toContain("private-log-sentinel")
-      expect(messages.split(marker)).toHaveLength(i === 2 || i === 3 ? 2 : 1)
-      if (i === 2 || i === 3) expect(messages).toContain(`${job}: exit 7`)
-    }
-    const history = yield* sessions.messages({ sessionID: chat.id })
-    expect(completedTool(history.flatMap((m) => m.parts))?.state.output).toBe(launch.state.output)
-    expect(JSON.stringify(history)).not.toContain(marker)
-  }),
-)
+  yield* llm.tool("bash", {
+    command: "bun check.mjs",
+    shell: "bash",
+    description: "Start long verification",
+    background: true,
+    keep_alive_on_exit: false,
+  })
+  yield* llm.push(reply().wait(gate.promise).tool("read", { filePath: path.join(dir, "note.txt") }).item())
+  yield* llm.tool("todoread", {})
+  yield* llm.text("The check failed with exit 7.")
+  const running = yield* send("Run the check and review note.txt independently.").pipe(Effect.forkChild)
+  yield* awaitWithTimeout(llm.wait(2), "second request was blocked on the process", "10 seconds")
+  const launch = completedTool((yield* sessions.messages({ sessionID: chat.id })).flatMap((m) => m.parts))
+  if (!launch) return yield* Effect.die("no shell launch")
+  expect(launch.state.metadata.exit).toBeNull()
+  const job = path.basename(launch.state.metadata.backgroundJob.dir)
+  yield* writeText(path.join(dir, "release"), "")
+  yield* pollWithTimeout(
+    sessions.getPart({ partID: launch.id, messageID: launch.messageID, sessionID: chat.id }).pipe(
+      Effect.map((part) => part?.type === "tool" && part.state.status === "completed" &&
+        part.state.metadata.backgroundExit === "exit 7" ? true : undefined),
+    ),
+    "exit did not reach the launch row",
+    "10 seconds",
+  )
+  gate.resolve()
+  yield* Fiber.join(running)
+  yield* llm.text("New turn.")
+  yield* send("Start another turn.")
+  const requests = (yield* llm.hits).map(wireBody)
+  expect(requests).toHaveLength(5)
+  expect(toolDescription(requests[0], "bash")).toContain("background: true when independent work remains")
+  const marker = "[RedSpace shell receipts v1]"
+  for (const [i, request] of requests.entries()) {
+    const messages = JSON.stringify(request.messages)
+    expect(messages).not.toContain("private-log-sentinel")
+    expect(messages.split(marker)).toHaveLength(i === 2 || i === 3 ? 2 : 1)
+    if (i === 2 || i === 3) expect(messages).toContain(`${job}: exit 7`)
+  }
+  const history = yield* sessions.messages({ sessionID: chat.id })
+  expect(completedTool(history.flatMap((m) => m.parts))?.state.output).toBe(launch.state.output)
+  expect(JSON.stringify(history)).not.toContain(marker)
+})
 
 for (const stop of [false, true]) it.instance(
   stop ? "labels a confirmed background shell stop on the launch row" : "keeps a late background shell exit on the original launch row", () =>
@@ -6503,12 +6120,7 @@ raceNoLLMServer.instance("finalizes assistant when cancelled before processor cr
   const sessions = yield* Session.Service
   const chat = yield* sessions.create({ title: "Processor creation race" })
 
-  yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    noReply: true,
-    parts: [{ type: "text", text: "first" }],
-  })
+  yield* prompt.prompt(buildPrompt(chat.id, "first", { noReply: true }))
 
   const firstCreate = Promise.withResolvers<void>()
   processorCreateStarted.push(firstCreate.resolve)
@@ -6529,12 +6141,7 @@ raceNoLLMServer.instance("finalizes assistant when cancelled before processor cr
     expect(firstInterrupted.info.error?.name).toBe("MessageAbortedError")
   }
 
-  yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    noReply: true,
-    parts: [{ type: "text", text: "second" }],
-  })
+  yield* prompt.prompt(buildPrompt(chat.id, "second", { noReply: true }))
 
   const secondCreate = Promise.withResolvers<void>()
   processorCreateStarted.push(secondCreate.resolve)
@@ -6710,25 +6317,14 @@ it.instance("prompt submitted during an active run is included in the next LLM i
   yield* llm.text("second")
 
   const a = yield* prompt
-    .prompt({
-      sessionID: chat.id,
-      agent: "build",
-      model: ref,
-      parts: [{ type: "text", text: "first" }],
-    })
+    .prompt(buildPrompt(chat.id, "first", { model: ref }))
     .pipe(Effect.forkChild)
 
   yield* llm.wait(1)
 
   const id = MessageID.ascending()
   const b = yield* prompt
-    .prompt({
-      sessionID: chat.id,
-      messageID: id,
-      agent: "build",
-      model: ref,
-      parts: [{ type: "text", text: "second" }],
-    })
+    .prompt(buildPrompt(chat.id, "second", { messageID: id, model: ref }))
     .pipe(Effect.forkChild)
 
   yield* pollWithTimeout(
@@ -6819,29 +6415,24 @@ it.instance("shell rejects with BusyError when loop running", function* () {
   yield* Fiber.await(fiber)
 }, 3_000)
 
-unixNoLLMServer(
-  "shell captures stdout and stderr in completed tool output",
-  () =>
-    Effect.gen(function* () {
-      const { prompt, run, chat } = yield* boot()
-      const result = yield* prompt.shell({
-        sessionID: chat.id,
-        agent: "build",
-        command: "printf out && printf err >&2",
-      })
+unixNoLLMServer("shell captures stdout and stderr in completed tool output", function* () {
+  const { prompt, run, chat } = yield* boot()
+  const result = yield* prompt.shell({
+    sessionID: chat.id,
+    agent: "build",
+    command: "printf out && printf err >&2",
+  })
 
-      expect(result.info.role).toBe("assistant")
-      const tool = completedTool(result.parts)
-      if (!tool) return
+  expect(result.info.role).toBe("assistant")
+  const tool = completedTool(result.parts)
+  if (!tool) return
 
-      expect(tool.state.output).toContain("out")
-      expect(tool.state.output).toContain("err")
-      expect(tool.state.metadata.output).toContain("out")
-      expect(tool.state.metadata.output).toContain("err")
-      yield* run.assertNotBusy(chat.id)
-    }),
-  { config: cfg },
-)
+  expect(tool.state.output).toContain("out")
+  expect(tool.state.output).toContain("err")
+  expect(tool.state.metadata.output).toContain("out")
+  expect(tool.state.metadata.output).toContain("err")
+  yield* run.assertNotBusy(chat.id)
+}, { config: cfg })
 
 unixNoLLMServer(
   "shell releases the session after foreground exit while a background process holds stdout",
@@ -6899,29 +6490,24 @@ unixNoLLMServer(
   { config: cfg },
 )
 
-unixNoLLMServer(
-  "shell completes a fast command on the preferred shell",
-  () =>
-    Effect.gen(function* () {
-      const { directory: dir } = yield* TestInstance
-      const { prompt, run, chat } = yield* boot()
-      const result = yield* prompt.shell({
-        sessionID: chat.id,
-        agent: "build",
-        command: "pwd",
-      })
+unixNoLLMServer("shell completes a fast command on the preferred shell", function* () {
+  const { directory: dir } = yield* TestInstance
+  const { prompt, run, chat } = yield* boot()
+  const result = yield* prompt.shell({
+    sessionID: chat.id,
+    agent: "build",
+    command: "pwd",
+  })
 
-      expect(result.info.role).toBe("assistant")
-      const tool = completedTool(result.parts)
-      if (!tool) return
+  expect(result.info.role).toBe("assistant")
+  const tool = completedTool(result.parts)
+  if (!tool) return
 
-      expect(tool.state.input.command).toBe("pwd")
-      expect(tool.state.output).toContain(dir)
-      expect(tool.state.metadata.output).toContain(dir)
-      yield* run.assertNotBusy(chat.id)
-    }),
-  { config: cfg },
-)
+  expect(tool.state.input.command).toBe("pwd")
+  expect(tool.state.output).toContain(dir)
+  expect(tool.state.metadata.output).toContain(dir)
+  yield* run.assertNotBusy(chat.id)
+}, { config: cfg })
 
 unixNoLLMServer(
   "shell uses configured shell over env shell",
@@ -6946,27 +6532,22 @@ unixNoLLMServer(
   30_000,
 )
 
-unixNoLLMServer(
-  "shell captures stderr from a failing command",
-  () =>
-    Effect.gen(function* () {
-      const { prompt, run, chat } = yield* boot()
-      const result = yield* prompt.shell({
-        sessionID: chat.id,
-        agent: "build",
-        command: "command -v __nonexistent_cmd_e2e__ || echo 'not found' >&2; exit 1",
-      })
+unixNoLLMServer("shell captures stderr from a failing command", function* () {
+  const { prompt, run, chat } = yield* boot()
+  const result = yield* prompt.shell({
+    sessionID: chat.id,
+    agent: "build",
+    command: "command -v __nonexistent_cmd_e2e__ || echo 'not found' >&2; exit 1",
+  })
 
-      expect(result.info.role).toBe("assistant")
-      const tool = completedTool(result.parts)
-      if (!tool) return
+  expect(result.info.role).toBe("assistant")
+  const tool = completedTool(result.parts)
+  if (!tool) return
 
-      expect(tool.state.output).toContain("not found")
-      expect(tool.state.metadata.output).toContain("not found")
-      yield* run.assertNotBusy(chat.id)
-    }),
-  { config: cfg },
-)
+  expect(tool.state.output).toContain("not found")
+  expect(tool.state.metadata.output).toContain("not found")
+  yield* run.assertNotBusy(chat.id)
+}, { config: cfg })
 
 unixNoLLMServer(
   "shell keeps a bounded preview and one recoverable copy of large manual output",
@@ -7259,87 +6840,70 @@ unixNoLLMServer(
   30_000,
 )
 
-unix(
-  "cancel finalizes interrupted bash tool output through normal truncation",
-  () =>
-    Effect.gen(function* () {
-      const { dir, llm } = yield* useServerConfig(providerCfg)
-      const prompt = yield* SessionPrompt.Service
-      const sessions = yield* Session.Service
-      const chat = yield* sessions.create({
-        title: "Interrupted bash truncation",
-        permission: [{ permission: "*", pattern: "*", action: "allow" }],
-      })
+unix("cancel finalizes interrupted bash tool output through normal truncation", function* () {
+  const { dir, llm } = yield* useServerConfig(providerCfg)
+  const prompt = yield* SessionPrompt.Service
+  const sessions = yield* Session.Service
+  const chat = yield* sessions.create({
+    title: "Interrupted bash truncation",
+    permission: [{ permission: "*", pattern: "*", action: "allow" }],
+  })
 
-      yield* prompt.prompt({
-        sessionID: chat.id,
-        agent: "build",
-        noReply: true,
-        parts: [{ type: "text", text: "run bash" }],
-      })
+  yield* prompt.prompt(buildPrompt(chat.id, "run bash", { noReply: true }))
 
-      yield* llm.tool("bash", {
-        command:
-          'i=0; while [ "$i" -lt 4000 ]; do printf "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx %05d\\n" "$i"; i=$((i + 1)); done; touch .output-ready; sleep 30',
-        description: "Print many lines",
-        timeout: 30_000,
-        workdir: path.resolve(dir),
-      })
+  yield* llm.tool("bash", {
+    command:
+      'i=0; while [ "$i" -lt 4000 ]; do printf "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx %05d\\n" "$i"; i=$((i + 1)); done; touch .output-ready; sleep 30',
+    description: "Print many lines",
+    timeout: 30_000,
+    workdir: path.resolve(dir),
+  })
 
-      const run = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
-      yield* llm.wait(1)
-      // Request acceptance can precede process startup by hundreds of ms.
-      const files = yield* AppFileSystem.Service
-      yield* pollWithTimeout(
-        files.existsSafe(path.join(dir, ".output-ready")).pipe(Effect.map((ok) => ok ? true : undefined)),
-        "bash never finished the output fixture",
-        "10 seconds",
-      )
-      yield* prompt.cancel(chat.id)
+  const run = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
+  yield* llm.wait(1)
+  // Request acceptance can precede process startup by hundreds of ms.
+  const files = yield* AppFileSystem.Service
+  yield* pollWithTimeout(
+    files.existsSafe(path.join(dir, ".output-ready")).pipe(Effect.map((ok) => ok ? true : undefined)),
+    "bash never finished the output fixture",
+    "10 seconds",
+  )
+  yield* prompt.cancel(chat.id)
 
-      const exit = yield* Fiber.await(run)
-      expect(Exit.isSuccess(exit)).toBe(true)
-      if (Exit.isFailure(exit)) return
+  const exit = yield* Fiber.await(run)
+  expect(Exit.isSuccess(exit)).toBe(true)
+  if (Exit.isFailure(exit)) return
 
-      const tool = completedTool(exit.value.parts)
-      if (!tool) return
+  const tool = completedTool(exit.value.parts)
+  if (!tool) return
 
-      expect(tool.state.metadata.truncated).toBe(true)
-      expect(typeof tool.state.metadata.outputPath).toBe("string")
-      expect(tool.state.output).toMatch(/\.\.\.output truncated\.\.\./)
-      expect(tool.state.output).toMatch(/Full output saved to:\s+\S+/)
-      expect(tool.state.output).not.toContain("Tool execution aborted")
-    }),
-  { git: true },
-  30_000,
-)
+  expect(tool.state.metadata.truncated).toBe(true)
+  expect(typeof tool.state.metadata.outputPath).toBe("string")
+  expect(tool.state.output).toMatch(/\.\.\.output truncated\.\.\./)
+  expect(tool.state.output).toMatch(/Full output saved to:\s+\S+/)
+  expect(tool.state.output).not.toContain("Tool execution aborted")
+}, { git: true }, 30_000)
 
-unixNoLLMServer(
-  "cancel interrupts loop queued behind shell",
-  () =>
-    Effect.gen(function* () {
-      const { prompt, chat } = yield* boot()
+unixNoLLMServer("cancel interrupts loop queued behind shell", function* () {
+  const { prompt, chat } = yield* boot()
 
-      const sh = yield* prompt.shell({ sessionID: chat.id, agent: "build", command: "sleep 30" }).pipe(Effect.forkChild)
-      yield* waitForBusy(chat.id)
+  const sh = yield* prompt.shell({ sessionID: chat.id, agent: "build", command: "sleep 30" }).pipe(Effect.forkChild)
+  yield* waitForBusy(chat.id)
 
-      const loop = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
-      yield* Effect.sleep(50)
+  const loop = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
+  yield* Effect.sleep(50)
 
-      yield* prompt.cancel(chat.id)
+  yield* prompt.cancel(chat.id)
 
-      const exit = yield* Fiber.await(loop)
-      expect(Exit.isSuccess(exit)).toBe(true)
-      if (Exit.isSuccess(exit)) {
-        const tool = completedTool(exit.value.parts)
-        expect(tool?.state.output).toContain("User aborted the command")
-      }
+  const exit = yield* Fiber.await(loop)
+  expect(Exit.isSuccess(exit)).toBe(true)
+  if (Exit.isSuccess(exit)) {
+    const tool = completedTool(exit.value.parts)
+    expect(tool?.state.output).toContain("User aborted the command")
+  }
 
-      yield* Fiber.await(sh)
-    }),
-  { git: true, config: cfg },
-  30_000,
-)
+  yield* Fiber.await(sh)
+}, { git: true, config: cfg }, 30_000)
 
 unixNoLLMServer(
   "shell rejects when another shell is already running",
@@ -7632,32 +7196,27 @@ noLLMServer.instance("keeps ten-page and unknown-count PDFs inline but never exp
   expect(text).not.toContain("pdf:prt")
 }, { config: cfg })
 
-noLLMServer.instance(
-  "keeps local recordings as references without eagerly reading media or following remote URLs",
-  () =>
-    Effect.gen(function* () {
-      const { directory } = yield* TestInstance
-      const url = pathToFileURL(path.join(directory, "demo #1.mp4")).href
-      const session = yield* (yield* Session.Service).create({})
-      const part = { type: "file" as const, mime: MEDIA_REFERENCE_MIME, filename: "demo #1.mp4", url }
-      const message = yield* (yield* SessionPrompt.Service).prompt({
-        sessionID: session.id, noReply: true, agent: "build",
-        parts: [
-          part,
-          { ...part, url: "https://example.invalid/demo.mp4" },
-          { ...part, url: "data:video/mp4;base64,AAAA" },
-          { ...part, mime: CODEX_VIDEO_REFERENCE_MIME },
-        ],
-      })
-      const stored = yield* MessageV2.get({ sessionID: session.id, messageID: message.info.id })
-      expect(stored.parts.filter((p) => p.type === "file").map((p) => p.url)).toEqual([url])
-      expect(stored.parts.some((p) => p.type === "text" && p.text.includes("Codex video unavailable"))).toBe(true)
-      expect(JSON.stringify(stored.parts)).not.toContain("base64")
-      expect(JSON.stringify(stored.parts)).not.toContain("example.invalid")
-      yield* (yield* Session.Service).remove(session.id)
-    }),
-  { config: cfg, files: { "demo #1.mp4": "not a recording, must not decode on attachment" } },
-)
+noLLMServer.instance("keeps local recordings as references without eagerly reading media or following remote URLs", function* () {
+  const { directory } = yield* TestInstance
+  const url = pathToFileURL(path.join(directory, "demo #1.mp4")).href
+  const session = yield* (yield* Session.Service).create({})
+  const part = { type: "file" as const, mime: MEDIA_REFERENCE_MIME, filename: "demo #1.mp4", url }
+  const message = yield* (yield* SessionPrompt.Service).prompt({
+    sessionID: session.id, noReply: true, agent: "build",
+    parts: [
+      part,
+      { ...part, url: "https://example.invalid/demo.mp4" },
+      { ...part, url: "data:video/mp4;base64,AAAA" },
+      { ...part, mime: CODEX_VIDEO_REFERENCE_MIME },
+    ],
+  })
+  const stored = yield* MessageV2.get({ sessionID: session.id, messageID: message.info.id })
+  expect(stored.parts.filter((p) => p.type === "file").map((p) => p.url)).toEqual([url])
+  expect(stored.parts.some((p) => p.type === "text" && p.text.includes("Codex video unavailable"))).toBe(true)
+  expect(JSON.stringify(stored.parts)).not.toContain("base64")
+  expect(JSON.stringify(stored.parts)).not.toContain("example.invalid")
+  yield* (yield* Session.Service).remove(session.id)
+}, { config: cfg, files: { "demo #1.mp4": "not a recording, must not decode on attachment" } })
 
 noLLMServer.instance("keeps XLSX and Markdown as document references and rejects non-local references", function* () {
   const { directory } = yield* TestInstance
@@ -7875,60 +7434,55 @@ noLLMServer.instance("keeps stored part order stable when file resolution is asy
   yield* sessions.remove(session.id)
 }, { config: cfg })
 
-noLLMServer.instance(
-  "resolves configured reference mentions before workspace paths and agents",
-  () =>
-    Effect.gen(function* () {
-      const { directory: dir } = yield* TestInstance
-      const docs = path.join(dir, "external-docs")
-      yield* ensureDir(path.join(docs, "guide"))
-      yield* ensureDir(path.join(dir, "docs"))
-      yield* writeText(path.join(docs, "README.md"), "reference readme")
-      yield* writeText(path.join(docs, "guide", "intro.md"), "reference intro")
-      yield* writeText(path.join(dir, "docs", "README.md"), "workspace readme")
+noLLMServer.instance("resolves configured reference mentions before workspace paths and agents", function* () {
+  const { directory: dir } = yield* TestInstance
+  const docs = path.join(dir, "external-docs")
+  yield* ensureDir(path.join(docs, "guide"))
+  yield* ensureDir(path.join(dir, "docs"))
+  yield* writeText(path.join(docs, "README.md"), "reference readme")
+  yield* writeText(path.join(docs, "guide", "intro.md"), "reference intro")
+  yield* writeText(path.join(dir, "docs", "README.md"), "workspace readme")
 
-      const prompt = yield* SessionPrompt.Service
-      const parts = yield* prompt.resolvePromptParts(
-        "Use @docs and @docs/README.md and @docs/guide and @docs/missing.md and @docs/README.md and @build",
-      )
-      const references = parts.filter(
-        (part): part is MessageV2.TextPartInput =>
-          part.type === "text" && part.synthetic === true && part.text.startsWith("Referenced configured reference "),
-      )
-      const files = parts.filter((part): part is MessageV2.FilePartInput => part.type === "file")
-      const agents = parts.filter((part): part is MessageV2.AgentPartInput => part.type === "agent")
-      const bare = references.find((part) => part.text.includes("@docs."))
-      const missing = references.find((part) => part.text.includes("@docs/missing.md"))
-      const guide = files.find((part) => part.filename === "docs/guide")
+  const prompt = yield* SessionPrompt.Service
+  const parts = yield* prompt.resolvePromptParts(
+    "Use @docs and @docs/README.md and @docs/guide and @docs/missing.md and @docs/README.md and @build",
+  )
+  const references = parts.filter(
+    (part): part is MessageV2.TextPartInput =>
+      part.type === "text" && part.synthetic === true && part.text.startsWith("Referenced configured reference "),
+  )
+  const files = parts.filter((part): part is MessageV2.FilePartInput => part.type === "file")
+  const agents = parts.filter((part): part is MessageV2.AgentPartInput => part.type === "agent")
+  const bare = references.find((part) => part.text.includes("@docs."))
+  const missing = references.find((part) => part.text.includes("@docs/missing.md"))
+  const guide = files.find((part) => part.filename === "docs/guide")
 
-      expect(references.length).toBe(2)
-      expect(bare?.metadata?.reference).toMatchObject({
-        name: "docs",
-        kind: "local",
-        path: docs,
-      })
-      expect(missing?.text).toContain("Path does not exist inside configured reference @docs")
-      expect(missing?.metadata?.reference).toMatchObject({
-        target: "missing.md",
-        targetPath: path.join(docs, "missing.md"),
-      })
+  expect(references.length).toBe(2)
+  expect(bare?.metadata?.reference).toMatchObject({
+    name: "docs",
+    kind: "local",
+    path: docs,
+  })
+  expect(missing?.text).toContain("Path does not exist inside configured reference @docs")
+  expect(missing?.metadata?.reference).toMatchObject({
+    target: "missing.md",
+    targetPath: path.join(docs, "missing.md"),
+  })
 
-      expect(files.length).toBe(2)
-      expect(files.map((file) => fileURLToPath(file.url)).sort()).toEqual(
-        [path.join(docs, "README.md"), path.join(docs, "guide")].sort(),
-      )
-      expect(guide?.mime).toBe("application/x-directory")
-      expect(agents.map((agent) => agent.name)).toEqual(["redmind"])
-    }),
-  {
-    config: {
-      ...cfg,
-      reference: {
-        docs: "./external-docs",
-      },
+  expect(files.length).toBe(2)
+  expect(files.map((file) => fileURLToPath(file.url)).sort()).toEqual(
+    [path.join(docs, "README.md"), path.join(docs, "guide")].sort(),
+  )
+  expect(guide?.mime).toBe("application/x-directory")
+  expect(agents.map((agent) => agent.name)).toEqual(["redmind"])
+}, {
+  config: {
+    ...cfg,
+    reference: {
+      docs: "./external-docs",
     },
   },
-)
+})
 
 noLLMServer.instance("reports missing local path mentions", function* () {
   const prompt = yield* SessionPrompt.Service
@@ -7942,109 +7496,99 @@ noLLMServer.instance("reports missing local path mentions", function* () {
   expect(problem.text).toContain("Path does not exist")
 }, { config: cfg })
 
-noLLMServer.instance(
-  "injects metadata for bare configured reference mentions",
-  () =>
-    Effect.gen(function* () {
-      const { directory: dir } = yield* TestInstance
-      const docs = path.join(dir, "external-docs")
-      yield* ensureDir(docs)
+noLLMServer.instance("injects metadata for bare configured reference mentions", function* () {
+  const { directory: dir } = yield* TestInstance
+  const docs = path.join(dir, "external-docs")
+  yield* ensureDir(docs)
 
-      const prompt = yield* SessionPrompt.Service
-      const sessions = yield* Session.Service
-      const session = yield* sessions.create({})
-      const message = yield* prompt.prompt({
-        sessionID: session.id,
-        noReply: true,
-        parts: yield* prompt.resolvePromptParts("Use @docs for context"),
-      })
+  const prompt = yield* SessionPrompt.Service
+  const sessions = yield* Session.Service
+  const session = yield* sessions.create({})
+  const message = yield* prompt.prompt({
+    sessionID: session.id,
+    noReply: true,
+    parts: yield* prompt.resolvePromptParts("Use @docs for context"),
+  })
 
-      const stored = yield* MessageV2.get({ sessionID: session.id, messageID: message.info.id })
-      const synthetic = stored.parts.filter(
-        (part): part is MessageV2.TextPart => part.type === "text" && part.synthetic === true,
-      )
-      const reference = synthetic.find((part) => part.text.startsWith("Referenced configured reference @docs."))
+  const stored = yield* MessageV2.get({ sessionID: session.id, messageID: message.info.id })
+  const synthetic = stored.parts.filter(
+    (part): part is MessageV2.TextPart => part.type === "text" && part.synthetic === true,
+  )
+  const reference = synthetic.find((part) => part.text.startsWith("Referenced configured reference @docs."))
 
-      expect(reference?.metadata?.reference).toMatchObject({ name: "docs", kind: "local", path: docs })
-      expect(synthetic.some((part) => part.text.includes(`Reference root: ${docs}`))).toBe(true)
-      expect(synthetic.some((part) => part.text.includes("subagent explore"))).toBe(true)
+  expect(reference?.metadata?.reference).toMatchObject({ name: "docs", kind: "local", path: docs })
+  expect(synthetic.some((part) => part.text.includes(`Reference root: ${docs}`))).toBe(true)
+  expect(synthetic.some((part) => part.text.includes("subagent explore"))).toBe(true)
 
-      yield* sessions.remove(session.id)
-    }),
-  {
-    config: {
-      ...cfg,
-      reference: {
-        docs: "./external-docs",
-      },
+  yield* sessions.remove(session.id)
+}, {
+  config: {
+    ...cfg,
+    reference: {
+      docs: "./external-docs",
     },
   },
-)
+})
 
-noLLMServer.instance(
-  "injects metadata for configured reference file attachments",
-  () =>
-    Effect.gen(function* () {
-      const { directory: dir } = yield* TestInstance
-      const docs = path.join(dir, "external-docs")
-      const readme = path.join(docs, "README.md")
-      yield* ensureDir(docs)
-      yield* writeText(readme, "reference readme")
+noLLMServer.instance("injects metadata for configured reference file attachments", function* () {
+  const { directory: dir } = yield* TestInstance
+  const docs = path.join(dir, "external-docs")
+  const readme = path.join(docs, "README.md")
+  yield* ensureDir(docs)
+  yield* writeText(readme, "reference readme")
 
-      const prompt = yield* SessionPrompt.Service
-      const sessions = yield* Session.Service
-      const session = yield* sessions.create({})
-      const message = yield* prompt.prompt({
-        sessionID: session.id,
-        agent: "build",
-        noReply: true,
-        parts: [
-          { type: "text", text: "Read @docs/README.md" },
-          {
-            type: "file",
-            mime: "text/plain",
-            filename: "docs/README.md",
-            url: pathToFileURL(readme).href,
-            source: {
-              type: "file",
-              path: "docs/README.md",
-              text: { value: "@docs/README.md", start: 5, end: 20 },
-            },
-          },
-        ],
-      })
-
-      const stored = yield* MessageV2.get({ sessionID: session.id, messageID: message.info.id })
-      const synthetic = stored.parts.filter(
-        (part): part is MessageV2.TextPart => part.type === "text" && part.synthetic === true,
-      )
-      const reference = synthetic.find((part) =>
-        part.text.startsWith("Referenced configured reference @docs/README.md."),
-      )
-
-      expect(reference?.metadata?.reference).toMatchObject({
-        name: "docs",
-        kind: "local",
-        path: docs,
-        target: "README.md",
-        targetPath: readme,
-        source: { value: "@docs/README.md", start: 5, end: 20 },
-      })
-      expect(synthetic.findIndex((part) => part === reference)).toBeLessThan(
-        synthetic.findIndex((part) => part.text.startsWith("Called the Read tool with the following input:")),
-      )
-
-      yield* sessions.remove(session.id)
-    }),
-  {
-    config: {
-      ...cfg,
-      reference: {
-        docs: "./external-docs",
+  const prompt = yield* SessionPrompt.Service
+  const sessions = yield* Session.Service
+  const session = yield* sessions.create({})
+  const message = yield* prompt.prompt({
+    sessionID: session.id,
+    agent: "build",
+    noReply: true,
+    parts: [
+      { type: "text", text: "Read @docs/README.md" },
+      {
+        type: "file",
+        mime: "text/plain",
+        filename: "docs/README.md",
+        url: pathToFileURL(readme).href,
+        source: {
+          type: "file",
+          path: "docs/README.md",
+          text: { value: "@docs/README.md", start: 5, end: 20 },
+        },
       },
+    ],
+  })
+
+  const stored = yield* MessageV2.get({ sessionID: session.id, messageID: message.info.id })
+  const synthetic = stored.parts.filter(
+    (part): part is MessageV2.TextPart => part.type === "text" && part.synthetic === true,
+  )
+  const reference = synthetic.find((part) =>
+    part.text.startsWith("Referenced configured reference @docs/README.md."),
+  )
+
+  expect(reference?.metadata?.reference).toMatchObject({
+    name: "docs",
+    kind: "local",
+    path: docs,
+    target: "README.md",
+    targetPath: readme,
+    source: { value: "@docs/README.md", start: 5, end: 20 },
+  })
+  expect(synthetic.findIndex((part) => part === reference)).toBeLessThan(
+    synthetic.findIndex((part) => part.text.startsWith("Called the Read tool with the following input:")),
+  )
+
+  yield* sessions.remove(session.id)
+}, {
+  config: {
+    ...cfg,
+    reference: {
+      docs: "./external-docs",
     },
   },
-)
+})
 
 // Special characters in filenames
 
@@ -8094,12 +7638,7 @@ it.instance("empty responses get a fresh retry budget after a tool call in the s
     reply().text("finished").stop(),
   )
 
-  const result = yield* (yield* SessionPrompt.Service).prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    parts: [{ type: "text", text: "Read probe.txt" }],
-  })
+  const result = yield* (yield* SessionPrompt.Service).prompt(buildPrompt(chat.id, "Read probe.txt", { model: ref }))
   const messages = yield* sessions.messages({ sessionID: chat.id })
   const tools = messages.flatMap((message) => message.parts.filter((part) => part.type === "tool"))
   expect(tools.map((part) => part.state.status)).toEqual(["completed"])
@@ -8174,11 +7713,7 @@ it.instance("does not loop empty assistant turns for a simple reply", function* 
 
   yield* llm.text("packages/redcode/src/session/processor.ts")
 
-  const result = yield* prompt.prompt({
-    sessionID: session.id,
-    agent: "build",
-    parts: [{ type: "text", text: "Where is SessionProcessor?" }],
-  })
+  const result = yield* prompt.prompt(buildPrompt(session.id, "Where is SessionProcessor?"))
 
   expect(result.info.role).toBe("assistant")
   expect(result.parts.some((part) => part.type === "text" && part.text.includes("processor.ts"))).toBe(true)
@@ -8197,11 +7732,7 @@ it.instance("records aborted errors when prompt is cancelled mid-stream", functi
   yield* llm.hang
 
   const fiber = yield* prompt
-    .prompt({
-      sessionID: session.id,
-      agent: "build",
-      parts: [{ type: "text", text: "Cancel me" }],
-    })
+    .prompt(buildPrompt(session.id, "Cancel me"))
     .pipe(Effect.forkChild)
 
   yield* llm.wait(1)
@@ -8226,74 +7757,58 @@ it.instance("records aborted errors when prompt is cancelled mid-stream", functi
 
 // Agent variant
 
-noLLMServer.instance(
-  "applies agent variant only when using agent model",
-  () =>
-    Effect.gen(function* () {
-      const prompt = yield* SessionPrompt.Service
-      const sessions = yield* Session.Service
-      const session = yield* sessions.create({})
+noLLMServer.instance("applies agent variant only when using agent model", function* () {
+  const prompt = yield* SessionPrompt.Service
+  const sessions = yield* Session.Service
+  const session = yield* sessions.create({})
 
-      const other = yield* prompt.prompt({
-        sessionID: session.id,
-        agent: "build",
-        model: { providerID: ProviderID.make("redcode"), modelID: ModelID.make("kimi-k2.5-free") },
-        noReply: true,
-        parts: [{ type: "text", text: "hello" }],
-      })
-      if (other.info.role !== "user") throw new Error("expected user message")
-      expect(other.info.model.variant).toBeUndefined()
+  const other = yield* prompt.prompt({
+    sessionID: session.id,
+    agent: "build",
+    model: { providerID: ProviderID.make("redcode"), modelID: ModelID.make("kimi-k2.5-free") },
+    noReply: true,
+    parts: [{ type: "text", text: "hello" }],
+  })
+  if (other.info.role !== "user") throw new Error("expected user message")
+  expect(other.info.model.variant).toBeUndefined()
 
-      const match = yield* prompt.prompt({
-        sessionID: session.id,
-        agent: "build",
-        noReply: true,
-        parts: [{ type: "text", text: "hello again" }],
-      })
-      if (match.info.role !== "user") throw new Error("expected user message")
-      expect(match.info.model).toEqual({
-        providerID: ProviderID.make("test"),
-        modelID: ModelID.make("test-model"),
-        variant: "xhigh",
-      })
-      expect(match.info.model.variant).toBe("xhigh")
+  const match = yield* prompt.prompt(buildPrompt(session.id, "hello again", { noReply: true }))
+  if (match.info.role !== "user") throw new Error("expected user message")
+  expect(match.info.model).toEqual({
+    providerID: ProviderID.make("test"),
+    modelID: ModelID.make("test-model"),
+    variant: "xhigh",
+  })
+  expect(match.info.model.variant).toBe("xhigh")
 
-      const override = yield* prompt.prompt({
-        sessionID: session.id,
-        agent: "build",
-        noReply: true,
-        variant: "high",
-        parts: [{ type: "text", text: "hello third" }],
-      })
-      if (override.info.role !== "user") throw new Error("expected user message")
-      expect(override.info.model.variant).toBe("high")
+  const override = yield* prompt.prompt(buildPrompt(session.id, "hello third", { noReply: true, variant: "high" }))
+  if (override.info.role !== "user") throw new Error("expected user message")
+  expect(override.info.model.variant).toBe("high")
 
-      yield* sessions.remove(session.id)
-    }),
-  {
-    config: {
-      ...cfg,
-      provider: {
-        ...cfg.provider,
-        test: {
-          ...cfg.provider.test,
-          models: {
-            "test-model": {
-              ...cfg.provider.test.models["test-model"],
-              variants: { xhigh: {}, high: {} },
-            },
+  yield* sessions.remove(session.id)
+}, {
+  config: {
+    ...cfg,
+    provider: {
+      ...cfg.provider,
+      test: {
+        ...cfg.provider.test,
+        models: {
+          "test-model": {
+            ...cfg.provider.test.models["test-model"],
+            variants: { xhigh: {}, high: {} },
           },
         },
       },
-      agent: {
-        build: {
-          model: "test/test-model",
-          variant: "xhigh",
-        },
+    },
+    agent: {
+      build: {
+        model: "test/test-model",
+        variant: "xhigh",
       },
     },
   },
-)
+})
 
 // Agent / command resolution errors
 
@@ -8381,119 +7896,109 @@ it.instance("a failed notebook binding stays explicit after the file recovers, u
   expect(yield* ask(fresh)).toContain(diary)
 }, { git: true })
 
-it.instance(
-  "workspace partner starts blank, keeps legacy data in place and carries edits into the next Code session",
-  () =>
-    Effect.gen(function* () {
-      const dir = (yield* TestInstance).directory
-      const dbPath = path.join(dir, "recall.db")
-      const { llm } = yield* useServerConfig((url) => ({
-        ...providerCfg(url),
-        memory_recall: { db_path: dbPath },
-        instructions: [".redcode/*.md", ".redcode/souls/*.md", ".redcode/docs/diary/*.md"],
-      }))
-      const db = new SqliteDatabase(dbPath)
-      db.exec("CREATE TABLE memories (id INTEGER PRIMARY KEY, project TEXT, content TEXT)")
-      db.exec("CREATE VIRTUAL TABLE memories_fts USING fts5(content, content='memories', content_rowid='id', tokenize='trigram')")
-      db.query("INSERT INTO memories VALUES (1, 'global', '河湾村麦穗风向 global-sentinel'), (2, ?, '河湾村麦穗风向 retired-db-sentinel')").run(
-        MemoryRecall.workspaceScope(dir)?.key ?? "",
-      )
-      db.exec("INSERT INTO memories_fts(memories_fts) VALUES('rebuild')")
-      db.close(true)
-      const sessions = yield* Session.Service
-      const prompt = yield* SessionPrompt.Service
-      const seeds = path.join(dir, "registry")
-      const seed = "---\nid: sky\nname: Sky\ncommit_prefix: SkyOwner\n---\n\nSky original."
-      yield* writeText(path.join(seeds, "first.md"), seed)
-      yield* writeText(path.join(seeds, "other.md"), "---\nid: lake\nname: Lake\n---\n\nLake original.")
-      yield* writeText(path.join(dir, "AGENTS.md"), "project-rule-sentinel")
-      yield* writeText(path.join(dir, ".redcode/.gitignore"), projectScaffold[".gitignore"])
-      yield* writeText(path.join(dir, ".redcode/MEMORY.md"), "retired-index-sentinel")
-      const draft = path.join(dir, WorkspacePartner.brief)
-      const local = path.join(dir, ".redcode/souls/sky.md")
-      const create = (soul: string) => sessions.create({ soul, title: "Project" }).pipe(Effect.provideService(Soul.directory, seeds))
-      const ask = Effect.fnUntraced(function* (session: Session.Info) {
-        yield* llm.text("done")
-        yield* prompt.prompt({ sessionID: session.id, model: ref, parts: [{ type: "text", text: "河湾村麦穗怎么调风向" }] })
-        const requests = yield* llm.inputs
-        return (requests[requests.length - 1].messages as { content: string }[])[0].content
-      })
-      yield* writeText(local, seed)
-      const diary = path.join(dir, ".redcode/docs/diary/2026-12.md")
-      yield* writeText(diary, "河湾村麦穗风向 diary-sentinel")
-      const first = yield* create("sky")
-      const initial = yield* Effect.promise(() => fs.readFile(draft, "utf8"))
-      expect(initial).toBe(projectScaffold["RedSpace.md"])
-      const revision = "你叫我小麦。\n\n## 技术交接\n### 河湾村麦穗风向\n[风向复盘](../docs/wind.md)"
-      yield* llm.tool("read", { filePath: draft })
-      yield* llm.tool("write", { filePath: draft, content: revision })
-      const prefix = yield* ask(first)
-      expect(prefix).toContain("project-rule-sentinel")
-      expect(prefix).toContain("Commit attribution: Red.")
-      expect(prefix).toContain("maintain the whole .redcode/RedSpace.md")
-      expect(prefix).toContain("proactively merge reusable changes")
-      expect(prefix).toContain("updating existing docs in place")
-      expect(prefix).toContain(".redcode/docs/diary/YYYY-MM.md")
-      const requests = yield* llm.inputs
-      expect(requests).toHaveLength(3)
-      for (const request of requests) expect((request.messages as { content: string }[])[0].content).toBe(prefix)
-      expect(JSON.stringify(requests[0])).not.toMatch(/Sky original|global-sentinel|retired-(index|db)-sentinel|diary-sentinel/)
-      expect(yield* Effect.promise(() => fs.readFile(draft, "utf8"))).toBe(revision)
-      expect(yield* Effect.promise(() => fs.readFile(local, "utf8"))).toBe(seed)
-      expect(yield* Effect.promise(() => fs.readFile(path.join(dir, WorkspacePartner.legacyIndex), "utf8"))).toBe("retired-index-sentinel")
-      const fresh = yield* create("lake")
-      const next = yield* ask(fresh)
-      expect(next).toContain("你叫我小麦")
-      expect(next).toContain("Commit attribution: Use your own name from the workspace RedSpace.md opening")
-      expect(next).not.toContain("风向复盘")
-      expect(JSON.stringify((yield* llm.inputs).at(-1)?.messages)).toContain("docs/wind.md")
-      expect(JSON.stringify((yield* llm.inputs).at(-1)?.messages)).not.toContain("diary-sentinel")
-      yield* llm.tool("read", { filePath: diary })
-      expect(yield* ask(fresh)).toBe(next)
-      expect(JSON.stringify((yield* llm.inputs).at(-1)?.messages)).toContain("diary-sentinel")
-      const child = yield* ask(yield* sessions.create({ parentID: first.id }))
-      expect(child).not.toContain("你叫我小麦")
-      expect(child).not.toContain("docs/diary/YYYY-MM.md")
-      expect(yield* ask(yield* sessions.fork({ sessionID: first.id }))).not.toContain("你叫我小麦")
-    }),
-  { git: true },
-)
+it.instance("workspace partner starts blank, keeps legacy data in place and carries edits into the next Code session", function* () {
+  const dir = (yield* TestInstance).directory
+  const dbPath = path.join(dir, "recall.db")
+  const { llm } = yield* useServerConfig((url) => ({
+    ...providerCfg(url),
+    memory_recall: { db_path: dbPath },
+    instructions: [".redcode/*.md", ".redcode/souls/*.md", ".redcode/docs/diary/*.md"],
+  }))
+  const db = new SqliteDatabase(dbPath)
+  db.exec("CREATE TABLE memories (id INTEGER PRIMARY KEY, project TEXT, content TEXT)")
+  db.exec("CREATE VIRTUAL TABLE memories_fts USING fts5(content, content='memories', content_rowid='id', tokenize='trigram')")
+  db.query("INSERT INTO memories VALUES (1, 'global', '河湾村麦穗风向 global-sentinel'), (2, ?, '河湾村麦穗风向 retired-db-sentinel')").run(
+    MemoryRecall.workspaceScope(dir)?.key ?? "",
+  )
+  db.exec("INSERT INTO memories_fts(memories_fts) VALUES('rebuild')")
+  db.close(true)
+  const sessions = yield* Session.Service
+  const prompt = yield* SessionPrompt.Service
+  const seeds = path.join(dir, "registry")
+  const seed = "---\nid: sky\nname: Sky\ncommit_prefix: SkyOwner\n---\n\nSky original."
+  yield* writeText(path.join(seeds, "first.md"), seed)
+  yield* writeText(path.join(seeds, "other.md"), "---\nid: lake\nname: Lake\n---\n\nLake original.")
+  yield* writeText(path.join(dir, "AGENTS.md"), "project-rule-sentinel")
+  yield* writeText(path.join(dir, ".redcode/.gitignore"), projectScaffold[".gitignore"])
+  yield* writeText(path.join(dir, ".redcode/MEMORY.md"), "retired-index-sentinel")
+  const draft = path.join(dir, WorkspacePartner.brief)
+  const local = path.join(dir, ".redcode/souls/sky.md")
+  const create = (soul: string) => sessions.create({ soul, title: "Project" }).pipe(Effect.provideService(Soul.directory, seeds))
+  const ask = Effect.fnUntraced(function* (session: Session.Info) {
+    yield* llm.text("done")
+    yield* prompt.prompt({ sessionID: session.id, model: ref, parts: [{ type: "text", text: "河湾村麦穗怎么调风向" }] })
+    const requests = yield* llm.inputs
+    return (requests[requests.length - 1].messages as { content: string }[])[0].content
+  })
+  yield* writeText(local, seed)
+  const diary = path.join(dir, ".redcode/docs/diary/2026-12.md")
+  yield* writeText(diary, "河湾村麦穗风向 diary-sentinel")
+  const first = yield* create("sky")
+  const initial = yield* Effect.promise(() => fs.readFile(draft, "utf8"))
+  expect(initial).toBe(projectScaffold["RedSpace.md"])
+  const revision = "你叫我小麦。\n\n## 技术交接\n### 河湾村麦穗风向\n[风向复盘](../docs/wind.md)"
+  yield* llm.tool("read", { filePath: draft })
+  yield* llm.tool("write", { filePath: draft, content: revision })
+  const prefix = yield* ask(first)
+  expect(prefix).toContain("project-rule-sentinel")
+  expect(prefix).toContain("Commit attribution: Red.")
+  expect(prefix).toContain("maintain the whole .redcode/RedSpace.md")
+  expect(prefix).toContain("proactively merge reusable changes")
+  expect(prefix).toContain("updating existing docs in place")
+  expect(prefix).toContain(".redcode/docs/diary/YYYY-MM.md")
+  const requests = yield* llm.inputs
+  expect(requests).toHaveLength(3)
+  for (const request of requests) expect((request.messages as { content: string }[])[0].content).toBe(prefix)
+  expect(JSON.stringify(requests[0])).not.toMatch(/Sky original|global-sentinel|retired-(index|db)-sentinel|diary-sentinel/)
+  expect(yield* Effect.promise(() => fs.readFile(draft, "utf8"))).toBe(revision)
+  expect(yield* Effect.promise(() => fs.readFile(local, "utf8"))).toBe(seed)
+  expect(yield* Effect.promise(() => fs.readFile(path.join(dir, WorkspacePartner.legacyIndex), "utf8"))).toBe("retired-index-sentinel")
+  const fresh = yield* create("lake")
+  const next = yield* ask(fresh)
+  expect(next).toContain("你叫我小麦")
+  expect(next).toContain("Commit attribution: Use your own name from the workspace RedSpace.md opening")
+  expect(next).not.toContain("风向复盘")
+  expect(JSON.stringify((yield* llm.inputs).at(-1)?.messages)).toContain("docs/wind.md")
+  expect(JSON.stringify((yield* llm.inputs).at(-1)?.messages)).not.toContain("diary-sentinel")
+  yield* llm.tool("read", { filePath: diary })
+  expect(yield* ask(fresh)).toBe(next)
+  expect(JSON.stringify((yield* llm.inputs).at(-1)?.messages)).toContain("diary-sentinel")
+  const child = yield* ask(yield* sessions.create({ parentID: first.id }))
+  expect(child).not.toContain("你叫我小麦")
+  expect(child).not.toContain("docs/diary/YYYY-MM.md")
+  expect(yield* ask(yield* sessions.fork({ sessionID: first.id }))).not.toContain("你叫我小麦")
+}, { git: true })
 
-it.instance(
-  "workspace partner recalls only relevant frozen technical topics once, even after restart without a database",
-  () =>
-    Effect.gen(function* () {
-      const { dir, llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), instructions: [".redcode/*.md"] }))
-      const sessions = yield* Session.Service
-      const prompt = yield* SessionPrompt.Service
-      const draft = path.join(dir, WorkspacePartner.brief)
-      yield* WorkspacePartner.enable(dir)
-      expect(yield* Effect.promise(() => fs.readFile(draft, "utf8"))).toBe("# RedSpace\n\n## 技术交接\n")
-      const head = "开窗寄语\n\n## 技术交接\n"
-      yield* writeText(draft, head + "### 中断\nFROZEN_MARKER\n### 打包流程\nUNRELATED_MARKER\n")
-      const session = yield* sessions.create({ title: "Split handoff" })
-      const ask = Effect.fnUntraced(function* (text: string) {
-        yield* llm.text("OK")
-        yield* prompt.prompt({ sessionID: session.id, model: ref, parts: [{ type: "text", text }] })
-        const messages = (yield* llm.inputs).at(-1)!.messages as { content: string }[]
-        expect(messages[0].content).toContain("开窗寄语")
-        expect(messages[0].content).not.toContain("FROZEN_MARKER")
-        const wire = JSON.stringify(messages)
-        expect(wire).not.toContain("UNRELATED_MARKER")
-        expect(wire).not.toContain("LATER_MARKER")
-        return wire
-      })
-      expect(yield* ask("把侧栏收窄一点")).not.toContain("FROZEN_MARKER")
-      yield* writeText(draft, head + "### 中断\nLATER_MARKER\n")
-      yield* Effect.promise(() => PromptPin.flush())
-      dropSession(session.id)
-      PromptPin.drop(session.id)
-      yield* Effect.promise(() => PromptPin.flush())
-      expect((yield* ask("接着查昨天那个中断")).split("FROZEN_MARKER")).toHaveLength(2)
-      expect((yield* ask("继续排查中断")).split("FROZEN_MARKER")).toHaveLength(2)
-    }),
-  { git: true },
-)
+it.instance("workspace partner recalls only relevant frozen technical topics once, even after restart without a database", function* () {
+  const { dir, llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), instructions: [".redcode/*.md"] }))
+  const sessions = yield* Session.Service
+  const prompt = yield* SessionPrompt.Service
+  const draft = path.join(dir, WorkspacePartner.brief)
+  yield* WorkspacePartner.enable(dir)
+  expect(yield* Effect.promise(() => fs.readFile(draft, "utf8"))).toBe("# RedSpace\n\n## 技术交接\n")
+  const head = "开窗寄语\n\n## 技术交接\n"
+  yield* writeText(draft, head + "### 中断\nFROZEN_MARKER\n### 打包流程\nUNRELATED_MARKER\n")
+  const session = yield* sessions.create({ title: "Split handoff" })
+  const ask = Effect.fnUntraced(function* (text: string) {
+    yield* llm.text("OK")
+    yield* prompt.prompt({ sessionID: session.id, model: ref, parts: [{ type: "text", text }] })
+    const messages = (yield* llm.inputs).at(-1)!.messages as { content: string }[]
+    expect(messages[0].content).toContain("开窗寄语")
+    expect(messages[0].content).not.toContain("FROZEN_MARKER")
+    const wire = JSON.stringify(messages)
+    expect(wire).not.toContain("UNRELATED_MARKER")
+    expect(wire).not.toContain("LATER_MARKER")
+    return wire
+  })
+  expect(yield* ask("把侧栏收窄一点")).not.toContain("FROZEN_MARKER")
+  yield* writeText(draft, head + "### 中断\nLATER_MARKER\n")
+  yield* Effect.promise(() => PromptPin.flush())
+  dropSession(session.id)
+  PromptPin.drop(session.id)
+  yield* Effect.promise(() => PromptPin.flush())
+  expect((yield* ask("接着查昨天那个中断")).split("FROZEN_MARKER")).toHaveLength(2)
+  expect((yield* ask("继续排查中断")).split("FROZEN_MARKER")).toHaveLength(2)
+}, { git: true })
 
 it.instance("workspace partner keeps a disabled recall plugin from restoring the old project DB", function* () {
   const dir = (yield* TestInstance).directory
@@ -8793,14 +8298,7 @@ it.instance("a queued follow-up cannot lift the editing turn's shell restriction
   yield* llm.tool("write", { filePath: path.join(dir, "a.ts"), content: "export {}" })
   yield* llm.text("wrote a")
   yield* llm.text("summary")
-  yield* prompt.prompt({
-    sessionID: chat.id,
-    agent: "build",
-    model: ref,
-    tools: { bash: false },
-    noReply: true,
-    parts: [{ type: "text", text: "write without shell" }],
-  })
+  yield* prompt.prompt(buildPrompt(chat.id, "write without shell", { model: ref, tools: { bash: false }, noReply: true }))
   const next = yield* user(chat.id, "Summarize")
   yield* sessions.updateMessage({ ...next, delivery: "queued" })
   yield* prompt.loop({ sessionID: chat.id })

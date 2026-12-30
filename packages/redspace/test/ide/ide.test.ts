@@ -11,72 +11,32 @@ describe("ide", () => {
     Object.assign(process.env, original)
   })
 
-  test("should detect Visual Studio Code", () => {
-    process.env["TERM_PROGRAM"] = "vscode"
-    process.env["GIT_ASKPASS"] = "/path/to/Visual Studio Code.app/Contents/Resources/app/extensions/git/dist/askpass.sh"
+  for (const [title, program, askpass, expected] of [
+    ["should detect Visual Studio Code", "vscode", "/path/to/Visual Studio Code.app/Contents/Resources/app/extensions/git/dist/askpass.sh", "Visual Studio Code"],
+    ["should detect Visual Studio Code Insiders", "vscode", "/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/extensions/git/dist/askpass.sh", "Visual Studio Code - Insiders"],
+    ["should detect Cursor", "vscode", "/path/to/Cursor.app/Contents/Resources/app/extensions/git/dist/askpass.sh", "Cursor"],
+    ["should detect VSCodium", "vscode", "/path/to/VSCodium.app/Contents/Resources/app/extensions/git/dist/askpass.sh", "VSCodium"],
+    ["should detect Windsurf", "vscode", "/path/to/Windsurf.app/Contents/Resources/app/extensions/git/dist/askpass.sh", "Windsurf"],
+    ["should return unknown when TERM_PROGRAM is not vscode", "iTerm2", "/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/extensions/git/dist/askpass.sh", "unknown"],
+    ["should return unknown when GIT_ASKPASS does not contain IDE name", "vscode", "/path/to/unknown/askpass.sh", "unknown"],
+  ] as const) {
+    test(title, () => {
+      process.env["TERM_PROGRAM"] = program
+      process.env["GIT_ASKPASS"] = askpass
 
-    expect(Ide.ide()).toBe("Visual Studio Code")
-  })
+      expect(Ide.ide()).toBe(expected)
+    })
+  }
 
-  test("should detect Visual Studio Code Insiders", () => {
-    process.env["TERM_PROGRAM"] = "vscode"
-    process.env["GIT_ASKPASS"] =
-      "/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/extensions/git/dist/askpass.sh"
+  for (const [title, caller, installed] of [
+    ["should recognize vscode-insiders REDCODE_CALLER", "vscode-insiders", true],
+    ["should recognize vscode REDCODE_CALLER", "vscode", true],
+    ["should return false for unknown REDCODE_CALLER", "unknown", false],
+  ] as const) {
+    test(title, () => {
+      process.env["REDCODE_CALLER"] = caller
 
-    expect(Ide.ide()).toBe("Visual Studio Code - Insiders")
-  })
-
-  test("should detect Cursor", () => {
-    process.env["TERM_PROGRAM"] = "vscode"
-    process.env["GIT_ASKPASS"] = "/path/to/Cursor.app/Contents/Resources/app/extensions/git/dist/askpass.sh"
-
-    expect(Ide.ide()).toBe("Cursor")
-  })
-
-  test("should detect VSCodium", () => {
-    process.env["TERM_PROGRAM"] = "vscode"
-    process.env["GIT_ASKPASS"] = "/path/to/VSCodium.app/Contents/Resources/app/extensions/git/dist/askpass.sh"
-
-    expect(Ide.ide()).toBe("VSCodium")
-  })
-
-  test("should detect Windsurf", () => {
-    process.env["TERM_PROGRAM"] = "vscode"
-    process.env["GIT_ASKPASS"] = "/path/to/Windsurf.app/Contents/Resources/app/extensions/git/dist/askpass.sh"
-
-    expect(Ide.ide()).toBe("Windsurf")
-  })
-
-  test("should return unknown when TERM_PROGRAM is not vscode", () => {
-    process.env["TERM_PROGRAM"] = "iTerm2"
-    process.env["GIT_ASKPASS"] =
-      "/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/extensions/git/dist/askpass.sh"
-
-    expect(Ide.ide()).toBe("unknown")
-  })
-
-  test("should return unknown when GIT_ASKPASS does not contain IDE name", () => {
-    process.env["TERM_PROGRAM"] = "vscode"
-    process.env["GIT_ASKPASS"] = "/path/to/unknown/askpass.sh"
-
-    expect(Ide.ide()).toBe("unknown")
-  })
-
-  test("should recognize vscode-insiders REDCODE_CALLER", () => {
-    process.env["REDCODE_CALLER"] = "vscode-insiders"
-
-    expect(Ide.alreadyInstalled()).toBe(true)
-  })
-
-  test("should recognize vscode REDCODE_CALLER", () => {
-    process.env["REDCODE_CALLER"] = "vscode"
-
-    expect(Ide.alreadyInstalled()).toBe(true)
-  })
-
-  test("should return false for unknown REDCODE_CALLER", () => {
-    process.env["REDCODE_CALLER"] = "unknown"
-
-    expect(Ide.alreadyInstalled()).toBe(false)
-  })
+      expect(Ide.alreadyInstalled()).toBe(installed)
+    })
+  }
 })

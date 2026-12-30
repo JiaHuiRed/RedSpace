@@ -257,157 +257,139 @@ Slow agent prompt
 }
 
 describe("tool.task", () => {
-  noBackground.instance(
-    "description sorts subagents by name and is stable across calls",
-    () =>
-      Effect.gen(function* () {
-        const agent = yield* Agent.Service
-        const build = yield* agent.get("redmind")
-        if (!build) throw new Error("redmind not found")
-        const registry = yield* ToolRegistry.Service
-        const get = Effect.fnUntraced(function* () {
-          const tools = yield* registry.tools({ ...ref, agent: build })
-          return tools.find((tool) => tool.id === TaskTool.id)?.description ?? ""
-        })
-        const first = yield* get()
-        const second = yield* get()
+  noBackground.instance("description sorts subagents by name and is stable across calls", function* () {
+    const agent = yield* Agent.Service
+    const build = yield* agent.get("redmind")
+    if (!build) throw new Error("redmind not found")
+    const registry = yield* ToolRegistry.Service
+    const get = Effect.fnUntraced(function* () {
+      const tools = yield* registry.tools({ ...ref, agent: build })
+      return tools.find((tool) => tool.id === TaskTool.id)?.description ?? ""
+    })
+    const first = yield* get()
+    const second = yield* get()
 
-        expect(first).toBe(second)
+    expect(first).toBe(second)
 
-        // 260828 cc 工种只剩 explore / execute；按名字排序后是 alpha < execute < explore < zebra
-        const alpha = first.indexOf("- alpha: Alpha agent")
-        const execute = first.indexOf("- execute:")
-        const explore = first.indexOf("- explore:")
-        const zebra = first.indexOf("- zebra: Zebra agent")
+    // 260828 cc 工种只剩 explore / execute；按名字排序后是 alpha < execute < explore < zebra
+    const alpha = first.indexOf("- alpha: Alpha agent")
+    const execute = first.indexOf("- execute:")
+    const explore = first.indexOf("- explore:")
+    const zebra = first.indexOf("- zebra: Zebra agent")
 
-        expect(alpha).toBeGreaterThan(-1)
-        expect(execute).toBeGreaterThan(alpha)
-        expect(explore).toBeGreaterThan(execute)
-        expect(zebra).toBeGreaterThan(explore)
-        // 阴性对照：合并掉的老名字不进 describeTask 清单
-        for (const gone of ["- general:", "- advise:", "- architect:", "- reviewer:"]) {
-          expect(first.indexOf(gone)).toBe(-1)
-        }
-      }),
-    {
-      files: SUBAGENT_FILES,
-    },
-  )
+    expect(alpha).toBeGreaterThan(-1)
+    expect(execute).toBeGreaterThan(alpha)
+    expect(explore).toBeGreaterThan(execute)
+    expect(zebra).toBeGreaterThan(explore)
+    // 阴性对照：合并掉的老名字不进 describeTask 清单
+    for (const gone of ["- general:", "- advise:", "- architect:", "- reviewer:"]) {
+      expect(first.indexOf(gone)).toBe(-1)
+    }
+  }, {
+    files: SUBAGENT_FILES,
+  })
 
-  noBackground.instance(
-    "description hides denied subagents for the caller",
-    () =>
-      Effect.gen(function* () {
-        const agent = yield* Agent.Service
-        const build = yield* agent.get("redmind")
-        if (!build) throw new Error("redmind not found")
-        const registry = yield* ToolRegistry.Service
-        const description =
-          (yield* registry.tools({ ...ref, agent: build })).find((tool) => tool.id === TaskTool.id)?.description ?? ""
+  noBackground.instance("description hides denied subagents for the caller", function* () {
+    const agent = yield* Agent.Service
+    const build = yield* agent.get("redmind")
+    if (!build) throw new Error("redmind not found")
+    const registry = yield* ToolRegistry.Service
+    const description =
+      (yield* registry.tools({ ...ref, agent: build })).find((tool) => tool.id === TaskTool.id)?.description ?? ""
 
-        expect(description).toContain("- alpha: Alpha agent")
-        expect(description).not.toContain("- zebra: Zebra agent")
-      }),
-    {
-      config: {
-        permission: {
-          task: {
-            "*": "allow",
-            zebra: "deny",
-          },
+    expect(description).toContain("- alpha: Alpha agent")
+    expect(description).not.toContain("- zebra: Zebra agent")
+  }, {
+    config: {
+      permission: {
+        task: {
+          "*": "allow",
+          zebra: "deny",
         },
       },
-      files: SUBAGENT_FILES,
     },
-  )
+    files: SUBAGENT_FILES,
+  })
 
-  noBackground.instance(
-    "only advertises configured tiers for allowed roles and accepts model_tier without background mode",
-    () =>
-      Effect.gen(function* () {
-        const agent = yield* Agent.Service
-        const caller = (yield* agent.get("redmind"))!
-        const registry = yield* ToolRegistry.Service
-        const task = (yield* registry.tools({ ...ref, agent: caller })).find((tool) => tool.id === TaskTool.id)!
-        expect(task.description).toContain("light=fast/luna (default), strong=deep/terra")
-        expect(task.description).toMatch(/Prefer light .*even across modules\. Consider strong .*hard problem/)
-        expect(task.description).not.toContain("architecture analysis")
-        expect(task.description).not.toContain("private/hidden")
-        expect(JSON.stringify(task.jsonSchema ?? ToolJsonSchema.fromSchema(task.parameters))).toContain("model_tier")
-      }),
-    {
-      config: {
-        subagent_models: {
-          execute: { light: "fast/luna", strong: "deep/terra" },
-          explore: { light: "private/hidden", strong: "private/other" },
-        },
-        permission: { task: { "*": "allow", explore: "deny" } },
+  noBackground.instance("only advertises configured tiers for allowed roles and accepts model_tier without background mode", function* () {
+    const agent = yield* Agent.Service
+    const caller = (yield* agent.get("redmind"))!
+    const registry = yield* ToolRegistry.Service
+    const task = (yield* registry.tools({ ...ref, agent: caller })).find((tool) => tool.id === TaskTool.id)!
+    expect(task.description).toContain("light=fast/luna (default), strong=deep/terra")
+    expect(task.description).toMatch(/Prefer light .*even across modules\. Consider strong .*hard problem/)
+    expect(task.description).not.toContain("architecture analysis")
+    expect(task.description).not.toContain("private/hidden")
+    expect(JSON.stringify(task.jsonSchema ?? ToolJsonSchema.fromSchema(task.parameters))).toContain("model_tier")
+  }, {
+    config: {
+      subagent_models: {
+        execute: { light: "fast/luna", strong: "deep/terra" },
+        explore: { light: "private/hidden", strong: "private/other" },
       },
+      permission: { task: { "*": "allow", explore: "deny" } },
     },
-  )
+  })
 
   for (const scenario of ["light", "strong", "quota", "after-output", "ordinary-429", "shared-provider"] as const) {
-    it.instance(`chooses subagent models safely: ${scenario}`, () =>
-      Effect.gen(function* () {
-        const { chat, assistant } = yield* seed()
-        const def = yield* (yield* TaskTool).init()
-        const calls: Array<[string, string | undefined]> = []
-        const ops = stubOps()
-        ops.prompt = (input) => Effect.gen(function* () {
-          const dispatch = yield* TaskOrigin.Active
-          expect(dispatch).toMatchObject({ rootSessionID: chat.id, child: input.sessionID, rootTurnID: assistant.parentID })
-          calls.push([`${input.model?.providerID}/${input.model?.modelID}`, input.variant])
-          const response = reply(input, "done")
-          if (calls.length > 1 || scenario === "light" || scenario === "strong") return response
-          if (response.info.role !== "assistant") throw new Error("expected assistant")
-          return {
-            info: {
-              ...response.info,
-              error: new MessageV2.APIError({
-                message: "request failed",
-                statusCode: 429,
-                isRetryable: scenario === "ordinary-429",
-                responseBody: JSON.stringify({ error: { code: scenario === "ordinary-429" ? "rate_limit_exceeded" : "insufficient_quota" } }),
-              }).toObject(),
-            },
-            parts: scenario === "after-output" ? response.parts : scenario === "quota" ? [{
-              id: PartID.ascending(), sessionID: input.sessionID, messageID: response.info.id, type: "step-start",
-            }] : [],
-          }
-        })
-        const exit = yield* Effect.exit(def.execute(
-          {
-            description: "dispatch tier test",
-            prompt: "check how this model is selected",
-            subagent_type: "execute",
-            ...(scenario === "strong" ? { model_tier: "strong" as const } : {}),
+    it.instance(`chooses subagent models safely: ${scenario}`, function* () {
+      const { chat, assistant } = yield* seed()
+      const def = yield* (yield* TaskTool).init()
+      const calls: Array<[string, string | undefined]> = []
+      const ops = stubOps()
+      ops.prompt = (input) => Effect.gen(function* () {
+        const dispatch = yield* TaskOrigin.Active
+        expect(dispatch).toMatchObject({ rootSessionID: chat.id, child: input.sessionID, rootTurnID: assistant.parentID })
+        calls.push([`${input.model?.providerID}/${input.model?.modelID}`, input.variant])
+        const response = reply(input, "done")
+        if (calls.length > 1 || scenario === "light" || scenario === "strong") return response
+        if (response.info.role !== "assistant") throw new Error("expected assistant")
+        return {
+          info: {
+            ...response.info,
+            error: new MessageV2.APIError({
+              message: "request failed",
+              statusCode: 429,
+              isRetryable: scenario === "ordinary-429",
+              responseBody: JSON.stringify({ error: { code: scenario === "ordinary-429" ? "rate_limit_exceeded" : "insufficient_quota" } }),
+            }).toObject(),
           },
-          toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps: ops } }),
-        ))
-        expect(calls).toEqual(
-          scenario === "strong" ? [["deep/terra", "default"]] :
-          scenario === "quota" ? [["fast/luna", "low"], ["deep/terra", "default"]] :
-          [["fast/luna", scenario === "light" ? undefined : "low"]],
-        )
-        if (scenario === "quota" && Exit.isSuccess(exit)) {
-          expect(exit.value.output).toContain("initial model quota exhausted")
-          expect(exit.value.metadata.model.modelID).toBe(ModelID.make("terra"))
-          expect(exit.value.metadata.dispatch).toMatchObject({ rootSessionID: chat.id, rootTurnID: assistant.parentID })
+          parts: scenario === "after-output" ? response.parts : scenario === "quota" ? [{
+            id: PartID.ascending(), sessionID: input.sessionID, messageID: response.info.id, type: "step-start",
+          }] : [],
         }
-        expect(Exit.isSuccess(exit)).toBe(scenario === "light" || scenario === "strong" || scenario === "quota")
-      }),
-      {
-        config: {
-          subagent_models: {
-            execute: {
-              light: "fast/luna",
-              strong: scenario === "shared-provider" ? "fast/terra" : "deep/terra",
-              ...(scenario === "light" ? {} : { light_variant: "low", strong_variant: "default" }),
-            },
+      })
+      const exit = yield* Effect.exit(def.execute(
+        {
+          description: "dispatch tier test",
+          prompt: "check how this model is selected",
+          subagent_type: "execute",
+          ...(scenario === "strong" ? { model_tier: "strong" as const } : {}),
+        },
+        toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps: ops } }),
+      ))
+      expect(calls).toEqual(
+        scenario === "strong" ? [["deep/terra", "default"]] :
+        scenario === "quota" ? [["fast/luna", "low"], ["deep/terra", "default"]] :
+        [["fast/luna", scenario === "light" ? undefined : "low"]],
+      )
+      if (scenario === "quota" && Exit.isSuccess(exit)) {
+        expect(exit.value.output).toContain("initial model quota exhausted")
+        expect(exit.value.metadata.model.modelID).toBe(ModelID.make("terra"))
+        expect(exit.value.metadata.dispatch).toMatchObject({ rootSessionID: chat.id, rootTurnID: assistant.parentID })
+      }
+      expect(Exit.isSuccess(exit)).toBe(scenario === "light" || scenario === "strong" || scenario === "quota")
+    }, {
+      config: {
+        subagent_models: {
+          execute: {
+            light: "fast/luna",
+            strong: scenario === "shared-provider" ? "fast/terra" : "deep/terra",
+            ...(scenario === "light" ? {} : { light_variant: "low", strong_variant: "default" }),
           },
         },
       },
-    )
+    })
   }
 
   it.live("sends tier variants to the provider and persists them for task continuation", () =>
@@ -479,97 +461,94 @@ describe("tool.task", () => {
     ).pipe(Effect.provide(TestLLMServer.layer)),
   )
 
-  it.instance("execute resumes an existing task session from task_id", () =>
-    Effect.gen(function* () {
-      const sessions = yield* Session.Service
-      const { chat, assistant } = yield* seed()
-      const tool = yield* TaskTool
-      const def = yield* tool.init()
-      let seen: SessionPrompt.PromptInput | undefined
-      const promptOps = stubOps({ text: "resumed", onPrompt: (input) => (seen = input) })
-      const context = toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps } })
-      const initial = yield* def.execute(
-        { description: "inspect bug", prompt: "start the investigation", subagent_type: "general" },
-        context,
-      )
-      const child = yield* sessions.get(SessionID.make(initial.metadata.sessionId))
-      expect(child.agent).toBe("execute")
-      const assignment = yield* sessions.updateMessage({
-        id: MessageID.ascending(),
-        role: "user",
-        sessionID: child.id,
-        agent: "general",
-        model: { ...ref, variant: "low" },
-        time: { created: Date.now() },
+  it.instance("execute resumes an existing task session from task_id", function* () {
+    const sessions = yield* Session.Service
+    const { chat, assistant } = yield* seed()
+    const tool = yield* TaskTool
+    const def = yield* tool.init()
+    let seen: SessionPrompt.PromptInput | undefined
+    const promptOps = stubOps({ text: "resumed", onPrompt: (input) => (seen = input) })
+    const context = toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps } })
+    const initial = yield* def.execute(
+      { description: "inspect bug", prompt: "start the investigation", subagent_type: "general" },
+      context,
+    )
+    const child = yield* sessions.get(SessionID.make(initial.metadata.sessionId))
+    expect(child.agent).toBe("execute")
+    const assignment = yield* sessions.updateMessage({
+      id: MessageID.ascending(),
+      role: "user",
+      sessionID: child.id,
+      agent: "general",
+      model: { ...ref, variant: "low" },
+      time: { created: Date.now() },
+    })
+    // Older child sessions can have a model in history only, with no tier configuration left.
+    const used = { providerID: ProviderID.make("backup"), modelID: ModelID.make("previous") }
+    yield* sessions.updateMessage({
+      ...assistant,
+      ...used,
+      id: MessageID.ascending(),
+      sessionID: child.id,
+      parentID: assignment.id,
+    })
+
+    const result = yield* def.execute(
+      {
+        description: "inspect bug",
+        prompt: "look into the cache key path",
+        subagent_type: "execute",
+        task_id: child.id,
+      },
+      context,
+    )
+
+    const kids = yield* sessions.children(chat.id)
+    expect(kids).toHaveLength(1)
+    expect(kids[0]?.id).toBe(child.id)
+    expect(result.metadata.sessionId).toBe(child.id)
+    expect(result.output).toContain(`task_id: ${child.id}`)
+    expect(seen?.sessionID).toBe(child.id)
+    expect(seen?.model).toEqual(used)
+    expect(seen?.variant).toBeUndefined()
+
+    yield* sessions.updateMessage({
+      ...assistant,
+      ...used,
+      id: MessageID.ascending(),
+      sessionID: child.id,
+      parentID: assignment.id,
+      variant: "high",
+    })
+    yield* def.execute(
+      { description: "continue", prompt: "use the previous model", subagent_type: "execute", task_id: child.id },
+      context,
+    )
+    expect(seen?.model).toEqual(used)
+    expect(seen?.variant).toBe("high")
+
+    for (const variant of ["high", "default", undefined]) {
+      const saved = yield* sessions.create({
+        parentID: chat.id,
+        agent: "execute",
+        permission: child.permission,
+        model: { id: used.modelID, providerID: used.providerID, variant: variant ?? "default" },
       })
-      // Older child sessions can have a model in history only, with no tier configuration left.
-      const used = { providerID: ProviderID.make("backup"), modelID: ModelID.make("previous") }
       yield* sessions.updateMessage({
-        ...assistant,
-        ...used,
+        ...assignment,
         id: MessageID.ascending(),
-        sessionID: child.id,
-        parentID: assignment.id,
-      })
-
-      const result = yield* def.execute(
-        {
-          description: "inspect bug",
-          prompt: "look into the cache key path",
-          subagent_type: "execute",
-          task_id: child.id,
-        },
-        context,
-      )
-
-      const kids = yield* sessions.children(chat.id)
-      expect(kids).toHaveLength(1)
-      expect(kids[0]?.id).toBe(child.id)
-      expect(result.metadata.sessionId).toBe(child.id)
-      expect(result.output).toContain(`task_id: ${child.id}`)
-      expect(seen?.sessionID).toBe(child.id)
-      expect(seen?.model).toEqual(used)
-      expect(seen?.variant).toBeUndefined()
-
-      yield* sessions.updateMessage({
-        ...assistant,
-        ...used,
-        id: MessageID.ascending(),
-        sessionID: child.id,
-        parentID: assignment.id,
-        variant: "high",
+        sessionID: saved.id,
+        model: { ...used, variant },
       })
       yield* def.execute(
-        { description: "continue", prompt: "use the previous model", subagent_type: "execute", task_id: child.id },
+        { description: "continue", prompt: "use the saved model", subagent_type: "execute", task_id: saved.id },
         context,
       )
+      expect(seen?.sessionID).toBe(saved.id)
       expect(seen?.model).toEqual(used)
-      expect(seen?.variant).toBe("high")
-
-      for (const variant of ["high", "default", undefined]) {
-        const saved = yield* sessions.create({
-          parentID: chat.id,
-          agent: "execute",
-          permission: child.permission,
-          model: { id: used.modelID, providerID: used.providerID, variant: variant ?? "default" },
-        })
-        yield* sessions.updateMessage({
-          ...assignment,
-          id: MessageID.ascending(),
-          sessionID: saved.id,
-          model: { ...used, variant },
-        })
-        yield* def.execute(
-          { description: "continue", prompt: "use the saved model", subagent_type: "execute", task_id: saved.id },
-          context,
-        )
-        expect(seen?.sessionID).toBe(saved.id)
-        expect(seen?.model).toEqual(used)
-        expect(seen?.variant).toBe(variant)
-      }
-    }),
-    { config: { subagent_models: { execute: { light: "fast/luna", strong: "deep/terra", light_variant: "low" } } } },
-  )
+      expect(seen?.variant).toBe(variant)
+    }
+  }, { config: { subagent_models: { execute: { light: "fast/luna", strong: "deep/terra", light_variant: "low" } } } })
 
   explore.instance("keeps the whole Explore result and projects the start and verdict through a legacy alias", function* () {
     const sessions = yield* Session.Service
@@ -912,68 +891,63 @@ describe("tool.task", () => {
     expect(cancelCount).toBe(0)
   }, { files: RETIRED_TIMEOUT_AGENT_FILES })
 
-  it.instance(
-    "execute shapes child permissions for task, todowrite, and primary tools",
-    () =>
-      Effect.gen(function* () {
-        const sessions = yield* Session.Service
-        const { chat, assistant } = yield* seed()
-        const tool = yield* TaskTool
-        const def = yield* tool.init()
-        let seen: SessionPrompt.PromptInput | undefined
-        const promptOps = stubOps({ onPrompt: (input) => (seen = input) })
+  it.instance("execute shapes child permissions for task, todowrite, and primary tools", function* () {
+    const sessions = yield* Session.Service
+    const { chat, assistant } = yield* seed()
+    const tool = yield* TaskTool
+    const def = yield* tool.init()
+    let seen: SessionPrompt.PromptInput | undefined
+    const promptOps = stubOps({ onPrompt: (input) => (seen = input) })
 
-        const result = yield* def.execute(
-          {
-            description: "inspect bug",
-            prompt: "look into the cache key path",
-            subagent_type: "permission-worker",
-          },
-          toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps } }),
-        )
+    const result = yield* def.execute(
+      {
+        description: "inspect bug",
+        prompt: "look into the cache key path",
+        subagent_type: "permission-worker",
+      },
+      toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps } }),
+    )
 
-        const child = yield* sessions.get(result.metadata.sessionId)
-        expect(child.parentID).toBe(chat.id)
-        expect(child.permission).toEqual([
-          {
-            permission: "todowrite",
-            pattern: "*",
-            action: "deny",
+    const child = yield* sessions.get(result.metadata.sessionId)
+    expect(child.parentID).toBe(chat.id)
+    expect(child.permission).toEqual([
+      {
+        permission: "todowrite",
+        pattern: "*",
+        action: "deny",
+      },
+      {
+        permission: "bash",
+        pattern: "*",
+        action: "allow",
+      },
+      {
+        permission: "read",
+        pattern: "*",
+        action: "allow",
+      },
+    ])
+    expect(seen?.tools).toEqual({
+      todowrite: false,
+      bash: false,
+      read: false,
+    })
+  }, {
+    files: { ".redcode/agent/permission-worker.md": subagentMd("Permission Worker") },
+    config: {
+      agent: {
+        "permission-worker": {
+          mode: "subagent",
+          permission: {
+            task: "allow",
           },
-          {
-            permission: "bash",
-            pattern: "*",
-            action: "allow",
-          },
-          {
-            permission: "read",
-            pattern: "*",
-            action: "allow",
-          },
-        ])
-        expect(seen?.tools).toEqual({
-          todowrite: false,
-          bash: false,
-          read: false,
-        })
-      }),
-    {
-      files: { ".redcode/agent/permission-worker.md": subagentMd("Permission Worker") },
-      config: {
-        agent: {
-          "permission-worker": {
-            mode: "subagent",
-            permission: {
-              task: "allow",
-            },
-          },
-        },
-        experimental: {
-          primary_tools: ["bash", "read"],
         },
       },
+      experimental: {
+        primary_tools: ["bash", "read"],
+      },
     },
-  )
+  })
 
   noBackground.instance("rejects background execution when the experiment is disabled", function* () {
     const { chat, assistant } = yield* seed()
@@ -1065,60 +1039,55 @@ describe("tool.task", () => {
     expect(job?.status).toBe("running")
   })
 
-  background.instance(
-    "a quota fallback updates the running background job to the actual model",
-    () =>
-      Effect.gen(function* () {
-        const jobs = yield* BackgroundJob.Service
-        const { chat, assistant } = yield* seed()
-        const def = yield* (yield* TaskTool).init()
-         const entered = yield* Deferred.make<void>()
-         const proceed = yield* Deferred.make<void>()
-         const variants: Array<string | undefined> = []
-        const ops = stubOps()
-        ops.prompt = (input) => Effect.gen(function* () {
-           const response = reply(input, "done")
-           if (input.noReply) return response
-           variants.push(input.variant)
-          if (input.model?.providerID === "fast") {
-            if (response.info.role !== "assistant") throw new Error("expected assistant")
-            return {
-              info: {
-                ...response.info,
-                error: new MessageV2.APIError({
-                  message: "exhausted",
-                  statusCode: 429,
-                  isRetryable: false,
-                  responseBody: '{"error":{"type":"usage_limit_reached"}}',
-                }).toObject(),
-              },
-              parts: [],
-            }
-          }
-          yield* Deferred.succeed(entered, undefined)
-          yield* Deferred.await(proceed)
-          return response
-        })
-        const dispatch = yield* def.execute(
-          { subagent_type: "execute", description: "verify fallback", prompt: "brief check", background: true },
-          toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps: ops } }),
-        )
-         yield* Deferred.await(entered)
-         expect(variants).toEqual(["low", "high"])
-        const job = yield* jobs.get(dispatch.metadata.sessionId)
-        expect(job?.status).toBe("running")
-        expect(job?.metadata?.model).toEqual({ providerID: "deep", modelID: "terra" })
-        expect(job?.metadata?.modelFallback).toBe("quota_exhausted")
-        yield* Deferred.succeed(proceed, undefined)
-        const done = yield* jobs.wait({ id: dispatch.metadata.sessionId, timeout: 1000 })
-        expect(done.info?.output).toContain("initial model quota exhausted")
-      }),
-    {
-      config: {
-        subagent_models: { execute: { light: "fast/luna", strong: "deep/terra", light_variant: "low", strong_variant: "high" } },
-      },
+  background.instance("a quota fallback updates the running background job to the actual model", function* () {
+    const jobs = yield* BackgroundJob.Service
+    const { chat, assistant } = yield* seed()
+    const def = yield* (yield* TaskTool).init()
+     const entered = yield* Deferred.make<void>()
+     const proceed = yield* Deferred.make<void>()
+     const variants: Array<string | undefined> = []
+    const ops = stubOps()
+    ops.prompt = (input) => Effect.gen(function* () {
+       const response = reply(input, "done")
+       if (input.noReply) return response
+       variants.push(input.variant)
+      if (input.model?.providerID === "fast") {
+        if (response.info.role !== "assistant") throw new Error("expected assistant")
+        return {
+          info: {
+            ...response.info,
+            error: new MessageV2.APIError({
+              message: "exhausted",
+              statusCode: 429,
+              isRetryable: false,
+              responseBody: '{"error":{"type":"usage_limit_reached"}}',
+            }).toObject(),
+          },
+          parts: [],
+        }
+      }
+      yield* Deferred.succeed(entered, undefined)
+      yield* Deferred.await(proceed)
+      return response
+    })
+    const dispatch = yield* def.execute(
+      { subagent_type: "execute", description: "verify fallback", prompt: "brief check", background: true },
+      toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps: ops } }),
+    )
+     yield* Deferred.await(entered)
+     expect(variants).toEqual(["low", "high"])
+    const job = yield* jobs.get(dispatch.metadata.sessionId)
+    expect(job?.status).toBe("running")
+    expect(job?.metadata?.model).toEqual({ providerID: "deep", modelID: "terra" })
+    expect(job?.metadata?.modelFallback).toBe("quota_exhausted")
+    yield* Deferred.succeed(proceed, undefined)
+    const done = yield* jobs.wait({ id: dispatch.metadata.sessionId, timeout: 1000 })
+    expect(done.info?.output).toContain("initial model quota exhausted")
+  }, {
+    config: {
+      subagent_models: { execute: { light: "fast/luna", strong: "deep/terra", light_variant: "low", strong_variant: "high" } },
     },
-  )
+  })
 
   background.effect("background wake-ups bound each batch and require an independently confirmed poll result", function* () {
     const task = new TaskDependencies(SessionID.make("ses_receipt_budget"))

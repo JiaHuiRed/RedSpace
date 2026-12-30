@@ -8,7 +8,7 @@ import { Session } from "@/session/session"
 import * as Attachment from "@/storage/attachment"
 import * as Capacity from "@/storage/capacity"
 import { Database } from "@/storage/db"
-import { provideTmpdirInstance } from "../fixture/fixture"
+import { inDirectory } from "../fixture/fixture"
 import { attachmentUsage } from "../../script/attachment-usage"
 import { testEffect } from "../lib/effect"
 
@@ -56,98 +56,90 @@ function finish(action: "scan" | "apply", token?: string) {
   return result
 }
 
-it.live("shares only bytes, restores file and tool URLs, and releases only the last reference", () =>
-  provideTmpdirInstance(() =>
-    Effect.gen(function* () {
-      const { session, owner, file } = yield* fixture()
-      const before = Capacity.stats()
-      const first = file(1)
-      const second = { ...file(1), filename: "other.png", metadata: { trust: "untrusted" } }
-      const third = file(2)
-      const tool: MessageV2.ToolPart = {
-        ...owner,
-        id: PartID.ascending(),
-        type: "tool",
-        tool: "read",
-        callID: "1",
-        state: {
-          status: "completed",
-          title: "read",
-          metadata: {},
-          input: {},
-          output: "",
-          time: { start: 1, end: 2 },
-          attachments: [file(1), file(1), file(2)],
-        },
-      }
-      for (const part of [first, second, third, tool]) yield* session.updatePart(part)
-      expect(Capacity.stats()).toMatchObject({
-        uniqueFiles: before.uniqueFiles + 2,
-        references: before.references + 6,
-        storedBytes: before.storedBytes + 8192,
-        sourceBytes: before.sourceBytes + 6 * 4096,
-      })
-      expect(body(first.id)).toContain(Attachment.marker)
-      expect(body(tool.id)).not.toContain("base64")
-      expect(MessageV2.parts(owner.messageID)).toEqual([first, second, third, tool])
-      expect(MessageV2.getPart({ ...owner, partID: second.id })).toEqual(second)
-      expect(MessageV2.readPromptSource(owner.sessionID, owner.messageID)?.parts).toEqual([first, second, third, tool])
-      const fork = yield* session.fork({ sessionID: owner.sessionID })
-      expect(Capacity.stats().uniqueFiles).toBe(before.uniqueFiles + 2)
-      yield* session.updatePart({ ...tool, state: { ...tool.state, attachments: [file(2)] } })
-      expect(Capacity.stats().references).toBe(before.references + 10)
-      yield* session.remove(owner.sessionID)
-      expect(Capacity.stats().references).toBe(before.references + 6)
-      const copy = yield* session.messages({ sessionID: fork.id })
-      expect(copy[0]?.parts[1]).toMatchObject({ filename: second.filename, url: second.url, metadata: second.metadata })
-      yield* session.remove(fork.id)
-      expect(Capacity.stats()).toMatchObject({ uniqueFiles: before.uniqueFiles, references: before.references })
-    }),
-  ),
-)
+it.live("shares only bytes, restores file and tool URLs, and releases only the last reference", inDirectory(function* () {
+  const { session, owner, file } = yield* fixture()
+  const before = Capacity.stats()
+  const first = file(1)
+  const second = { ...file(1), filename: "other.png", metadata: { trust: "untrusted" } }
+  const third = file(2)
+  const tool: MessageV2.ToolPart = {
+    ...owner,
+    id: PartID.ascending(),
+    type: "tool",
+    tool: "read",
+    callID: "1",
+    state: {
+      status: "completed",
+      title: "read",
+      metadata: {},
+      input: {},
+      output: "",
+      time: { start: 1, end: 2 },
+      attachments: [file(1), file(1), file(2)],
+    },
+  }
+  for (const part of [first, second, third, tool]) yield* session.updatePart(part)
+  expect(Capacity.stats()).toMatchObject({
+    uniqueFiles: before.uniqueFiles + 2,
+    references: before.references + 6,
+    storedBytes: before.storedBytes + 8192,
+    sourceBytes: before.sourceBytes + 6 * 4096,
+  })
+  expect(body(first.id)).toContain(Attachment.marker)
+  expect(body(tool.id)).not.toContain("base64")
+  expect(MessageV2.parts(owner.messageID)).toEqual([first, second, third, tool])
+  expect(MessageV2.getPart({ ...owner, partID: second.id })).toEqual(second)
+  expect(MessageV2.readPromptSource(owner.sessionID, owner.messageID)?.parts).toEqual([first, second, third, tool])
+  const fork = yield* session.fork({ sessionID: owner.sessionID })
+  expect(Capacity.stats().uniqueFiles).toBe(before.uniqueFiles + 2)
+  yield* session.updatePart({ ...tool, state: { ...tool.state, attachments: [file(2)] } })
+  expect(Capacity.stats().references).toBe(before.references + 10)
+  yield* session.remove(owner.sessionID)
+  expect(Capacity.stats().references).toBe(before.references + 6)
+  const copy = yield* session.messages({ sessionID: fork.id })
+  expect(copy[0]?.parts[1]).toMatchObject({ filename: second.filename, url: second.url, metadata: second.metadata })
+  yield* session.remove(fork.id)
+  expect(Capacity.stats()).toMatchObject({ uniqueFiles: before.uniqueFiles, references: before.references })
+}))
 
-it.live("a scan is read-only, token-bound and rechecks edits before replacing duplicate inline URLs", () =>
-  provideTmpdirInstance(() =>
-    Effect.gen(function* () {
-      const { session, owner, file } = yield* fixture()
-      const before = Capacity.stats()
-      const images = attachmentUsage(Database.Client().$client).images
-      const parts = [file(9), file(9), file(9), file(10)]
-      for (const part of parts) {
-        yield* session.updatePart(part)
-        legacy(part)
-      }
-      const raw = parts.map((p) => body(p.id))
-      const preview = finish("scan")
-      expect(preview).toMatchObject({
-        phase: "ready",
-        duplicates: 2,
-        duplicateBytes: 8192,
-        inlineFiles: 4,
-        changedParts: 0,
-      })
-      expect(JSON.stringify(preview)).not.toContain("same.png")
-      expect(finish("apply", "wrong").phase).toBe("expired")
-      expect(parts.map((p) => body(p.id))).toEqual(raw)
-      Capacity.attachments({ action: "cancel", token: preview.token })
-      expect(finish("apply", preview.token).phase).toBe("expired")
-      const next = finish("scan")
-      const changed = { ...parts[2]!, filename: "changed.png" }
-      legacy(changed)
-      expect(finish("apply", next.token)).toMatchObject({ phase: "done", changedParts: 2, skippedParts: 1 })
-      expect(Capacity.stats().uniqueFiles).toBe(before.uniqueFiles + 1)
-      expect(attachmentUsage(Database.Client().$client).images).toBe(images + 4)
-      expect(body(parts[3]!.id)).toBe(raw[3]!)
-      expect(MessageV2.parts(owner.messageID)).toEqual([parts[0]!, parts[1]!, changed, parts[3]!])
-      const last = finish("scan")
-      expect(last.duplicates).toBe(1)
-      expect(finish("apply", last.token).changedParts).toBe(1)
-      expect(finish("scan").duplicates).toBe(0)
-      yield* session.remove(owner.sessionID)
-      expect(Capacity.stats().uniqueFiles).toBe(before.uniqueFiles)
-    }),
-  ),
-)
+it.live("a scan is read-only, token-bound and rechecks edits before replacing duplicate inline URLs", inDirectory(function* () {
+  const { session, owner, file } = yield* fixture()
+  const before = Capacity.stats()
+  const images = attachmentUsage(Database.Client().$client).images
+  const parts = [file(9), file(9), file(9), file(10)]
+  for (const part of parts) {
+    yield* session.updatePart(part)
+    legacy(part)
+  }
+  const raw = parts.map((p) => body(p.id))
+  const preview = finish("scan")
+  expect(preview).toMatchObject({
+    phase: "ready",
+    duplicates: 2,
+    duplicateBytes: 8192,
+    inlineFiles: 4,
+    changedParts: 0,
+  })
+  expect(JSON.stringify(preview)).not.toContain("same.png")
+  expect(finish("apply", "wrong").phase).toBe("expired")
+  expect(parts.map((p) => body(p.id))).toEqual(raw)
+  Capacity.attachments({ action: "cancel", token: preview.token })
+  expect(finish("apply", preview.token).phase).toBe("expired")
+  const next = finish("scan")
+  const changed = { ...parts[2]!, filename: "changed.png" }
+  legacy(changed)
+  expect(finish("apply", next.token)).toMatchObject({ phase: "done", changedParts: 2, skippedParts: 1 })
+  expect(Capacity.stats().uniqueFiles).toBe(before.uniqueFiles + 1)
+  expect(attachmentUsage(Database.Client().$client).images).toBe(images + 4)
+  expect(body(parts[3]!.id)).toBe(raw[3]!)
+  expect(MessageV2.parts(owner.messageID)).toEqual([parts[0]!, parts[1]!, changed, parts[3]!])
+  const last = finish("scan")
+  expect(last.duplicates).toBe(1)
+  expect(finish("apply", last.token).changedParts).toBe(1)
+  expect(finish("scan").duplicates).toBe(0)
+  yield* session.remove(owner.sessionID)
+  expect(Capacity.stats().uniqueFiles).toBe(before.uniqueFiles)
+}))
 
 test("external, noncanonical and tiny URLs stay inline and a wire URL cannot resolve a stored digest", () => {
   const file: MessageV2.FilePart = {
@@ -164,55 +156,47 @@ test("external, noncanonical and tiny URLs stay inline and a wire URL cannot res
   expect(() => Attachment.prepare(Attachment.prepare(file).stored)).toThrow("cannot be submitted")
 })
 
-it.live("a failed binary verification rolls back a historical rewrite and leaves its original URL readable", () =>
-  provideTmpdirInstance(() =>
-    Effect.gen(function* () {
-      const { session, owner, file } = yield* fixture()
-      const first = file(6)
-      const second = file(6)
-      yield* session.updatePart(first)
-      yield* session.updatePart(second)
-      legacy(second)
-      const original = body(second.id)
-      const preview = finish("scan")
-      const db = Database.Client().$client
-      const { digest, data } = Attachment.decode(first)!
-      db.run("UPDATE attachment_blob SET data = ? WHERE digest = ?", [Buffer.from("broken"), digest])
-      try {
-        expect(() => finish("apply", preview.token)).toThrow("Conflicting attachment payload")
-        expect(body(second.id)).toBe(original)
-        expect(MessageV2.getPart({ ...owner, partID: second.id })).toEqual(second)
-        expect(() => MessageV2.getPart({ ...owner, partID: first.id })).toThrow("failed verification")
-      } finally {
-        db.run("UPDATE attachment_blob SET data = ? WHERE digest = ?", [data, digest])
-        yield* session.remove(owner.sessionID)
-      }
-    }),
-  ),
-)
+it.live("a failed binary verification rolls back a historical rewrite and leaves its original URL readable", inDirectory(function* () {
+  const { session, owner, file } = yield* fixture()
+  const first = file(6)
+  const second = file(6)
+  yield* session.updatePart(first)
+  yield* session.updatePart(second)
+  legacy(second)
+  const original = body(second.id)
+  const preview = finish("scan")
+  const db = Database.Client().$client
+  const { digest, data } = Attachment.decode(first)!
+  db.run("UPDATE attachment_blob SET data = ? WHERE digest = ?", [Buffer.from("broken"), digest])
+  try {
+    expect(() => finish("apply", preview.token)).toThrow("Conflicting attachment payload")
+    expect(body(second.id)).toBe(original)
+    expect(MessageV2.getPart({ ...owner, partID: second.id })).toEqual(second)
+    expect(() => MessageV2.getPart({ ...owner, partID: first.id })).toThrow("failed verification")
+  } finally {
+    db.run("UPDATE attachment_blob SET data = ? WHERE digest = ?", [data, digest])
+    yield* session.remove(owner.sessionID)
+  }
+}))
 
-it.live("a page fetches shared originals together but still requires a separate link for every part", () =>
-  provideTmpdirInstance(() =>
-    Effect.gen(function* () {
-      const { session, owner, file } = yield* fixture()
-      const db = Database.Client().$client
-      const parts = [file(19), file(19), file(20)]
-      for (const part of parts) yield* session.updatePart(part)
-      const prepare = spyOn(db, "prepare")
-      const query = spyOn(db, "query")
-      try {
-        const page = yield* MessageV2.page({ sessionID: owner.sessionID, limit: 50 })
-        expect(page.items[0].parts).toEqual(parts)
-        const reads = [...prepare.mock.calls, ...query.mock.calls].filter(([sql]) => sql.includes("attachment_blob"))
-        expect(reads).toHaveLength(1)
-      } finally {
-        prepare.mockRestore()
-        query.mockRestore()
-      }
-      // A broken link must not borrow a neighbouring part's matching payload.
-      db.run("DELETE FROM part_attachment WHERE part_id = ?", [parts[1].id])
-      expect(() => MessageV2.parts(owner.messageID)).toThrow("Missing attachment payload")
-      yield* session.remove(owner.sessionID)
-    }),
-  ),
-)
+it.live("a page fetches shared originals together but still requires a separate link for every part", inDirectory(function* () {
+  const { session, owner, file } = yield* fixture()
+  const db = Database.Client().$client
+  const parts = [file(19), file(19), file(20)]
+  for (const part of parts) yield* session.updatePart(part)
+  const prepare = spyOn(db, "prepare")
+  const query = spyOn(db, "query")
+  try {
+    const page = yield* MessageV2.page({ sessionID: owner.sessionID, limit: 50 })
+    expect(page.items[0].parts).toEqual(parts)
+    const reads = [...prepare.mock.calls, ...query.mock.calls].filter(([sql]) => sql.includes("attachment_blob"))
+    expect(reads).toHaveLength(1)
+  } finally {
+    prepare.mockRestore()
+    query.mockRestore()
+  }
+  // A broken link must not borrow a neighbouring part's matching payload.
+  db.run("DELETE FROM part_attachment WHERE part_id = ?", [parts[1].id])
+  expect(() => MessageV2.parts(owner.messageID)).toThrow("Missing attachment payload")
+  yield* session.remove(owner.sessionID)
+}))

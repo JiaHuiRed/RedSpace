@@ -148,35 +148,30 @@ test("malformed or very long input stays bounded", async () => {
   expect(await symbols("a.cpp", source)).toEqual([])
 })
 
-it.instance(
-  "each language honors read refusal, scope, duplicate files and live edits without a language server",
-  () =>
-    Effect.gen(function* () {
-      const { directory } = yield* TestInstance
-      const tool = yield* (yield* CodeSymbolTool).init()
-      for (const [ext, source, name, count] of cases) {
-        const file = ext + "/first/source." + ext
-        const args = { name, scope: ext }
-        const listing = yield* tool.execute(args, ctx)
-        expect(listing.metadata).toMatchObject({ matches: 2 * count })
-        const before = yield* tool.execute({ ...args, file, semantic: true }, ctx)
-        expect(before.output).toContain("No verified LSP")
-        expect(before.metadata).toMatchObject({ matches: count })
-        const denied = yield* tool
-          .execute({ ...args, file }, { ...ctx, ask: () => Effect.die(new Error("refused")) })
-          .pipe(Effect.exit)
-        expect(Exit.isFailure(denied)).toBe(true)
-        yield* Effect.promise(() => fs.writeFile(path.join(directory, file), source.replaceAll(name, "Changed")))
-        const after = yield* tool.execute({ ...args, file }, ctx)
-        expect(after.metadata).toMatchObject({ matches: 0 })
-        expect((yield* tool.execute({ ...args, file, name: "Changed" }, ctx)).metadata).toMatchObject({ matches: count })
-      }
-    }),
-  {
-    files: Object.fromEntries(
-      cases.flatMap(([ext, text]) =>
-        ["first", "second"].map((folder) => [ext + "/" + folder + "/source." + ext, text]),
-      ),
+it.instance("each language honors read refusal, scope, duplicate files and live edits without a language server", function* () {
+  const { directory } = yield* TestInstance
+  const tool = yield* (yield* CodeSymbolTool).init()
+  for (const [ext, source, name, count] of cases) {
+    const file = ext + "/first/source." + ext
+    const args = { name, scope: ext }
+    const listing = yield* tool.execute(args, ctx)
+    expect(listing.metadata).toMatchObject({ matches: 2 * count })
+    const before = yield* tool.execute({ ...args, file, semantic: true }, ctx)
+    expect(before.output).toContain("No verified LSP")
+    expect(before.metadata).toMatchObject({ matches: count })
+    const denied = yield* tool
+      .execute({ ...args, file }, { ...ctx, ask: () => Effect.die(new Error("refused")) })
+      .pipe(Effect.exit)
+    expect(Exit.isFailure(denied)).toBe(true)
+    yield* Effect.promise(() => fs.writeFile(path.join(directory, file), source.replaceAll(name, "Changed")))
+    const after = yield* tool.execute({ ...args, file }, ctx)
+    expect(after.metadata).toMatchObject({ matches: 0 })
+    expect((yield* tool.execute({ ...args, file, name: "Changed" }, ctx)).metadata).toMatchObject({ matches: count })
+  }
+}, {
+  files: Object.fromEntries(
+    cases.flatMap(([ext, text]) =>
+      ["first", "second"].map((folder) => [ext + "/" + folder + "/source." + ext, text]),
     ),
-  },
-)
+  ),
+})

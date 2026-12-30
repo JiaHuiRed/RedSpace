@@ -8,6 +8,20 @@ import { resetDatabase } from "../fixture/db"
 import { TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
+function disabledServerConfig() {
+  return {
+    config: {
+      mcp: {
+        demo: {
+          type: "local" as const,
+          command: ["echo", "demo"],
+          enabled: false,
+        },
+      },
+    },
+  }
+}
+
 void Log.init({ print: false })
 
 const context = Context.empty() as Context.Context<unknown>
@@ -64,209 +78,149 @@ const readResponse = Effect.fnUntraced(function* (input: { app: TestApp; path: s
 })
 
 describe("mcp HttpApi", () => {
-  it.instance(
-    "serves status endpoint",
-    () =>
-      Effect.gen(function* () {
-        const tmp = yield* TestInstance
-        const handler = yield* handlerScoped
-        const response = yield* request(handler, McpPaths.status, tmp.directory)
+  it.instance("serves status endpoint", function* () {
+    const tmp = yield* TestInstance
+    const handler = yield* handlerScoped
+    const response = yield* request(handler, McpPaths.status, tmp.directory)
 
-        expect(response.status).toBe(200)
-        expect(yield* json(response)).toEqual({ demo: { status: "disabled" } })
-      }),
-    {
-      config: {
-        mcp: {
-          demo: {
-            type: "local",
-            command: ["echo", "demo"],
-            enabled: false,
-          },
+    expect(response.status).toBe(200)
+    expect(yield* json(response)).toEqual({ demo: { status: "disabled" } })
+  }, disabledServerConfig())
+
+  it.instance("serves add, connect, and disconnect endpoints", function* () {
+    const tmp = yield* TestInstance
+    const handler = yield* handlerScoped
+    const added = yield* request(handler, McpPaths.status, tmp.directory, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "added",
+        config: {
+          type: "local",
+          command: ["echo", "added"],
+          enabled: false,
         },
-      },
-    },
-  )
+      }),
+    })
+    expect(added.status).toBe(200)
+    expect(yield* json(added)).toMatchObject({ added: { status: "disabled" } })
 
-  it.instance(
-    "serves add, connect, and disconnect endpoints",
-    () =>
+    const connected = yield* request(handler, "/mcp/demo/connect", tmp.directory, { method: "POST" })
+    expect(connected.status).toBe(200)
+    expect(yield* json(connected)).toBe(true)
+
+    const disconnected = yield* request(handler, "/mcp/demo/disconnect", tmp.directory, { method: "POST" })
+    expect(disconnected.status).toBe(200)
+    expect(yield* json(disconnected)).toBe(true)
+  }, disabledServerConfig())
+
+  it.instance("serves deterministic OAuth endpoints", function* () {
+    const tmp = yield* TestInstance
+    const handler = yield* handlerScoped
+    const start = yield* request(handler, "/mcp/demo/auth", tmp.directory, { method: "POST" })
+    expect(start.status).toBe(400)
+
+    const authenticate = yield* request(handler, "/mcp/demo/auth/authenticate", tmp.directory, { method: "POST" })
+    expect(authenticate.status).toBe(400)
+
+    const removed = yield* request(handler, "/mcp/demo/auth", tmp.directory, { method: "DELETE" })
+    expect(removed.status).toBe(200)
+    expect(yield* json(removed)).toEqual({ success: true })
+  }, disabledServerConfig())
+
+  it.instance("returns unsupported OAuth error responses", function* () {
+    const tmp = yield* TestInstance
+    const dir = tmp.directory
+    const headers = { "x-redcode-directory": dir }
+
+    yield* Effect.forEach(["/mcp/demo/auth", "/mcp/demo/auth/authenticate"], (path) =>
       Effect.gen(function* () {
-        const tmp = yield* TestInstance
-        const handler = yield* handlerScoped
-        const added = yield* request(handler, McpPaths.status, tmp.directory, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            name: "added",
-            config: {
-              type: "local",
-              command: ["echo", "added"],
-              enabled: false,
-            },
-          }),
+        const response = yield* readResponse({ app: app(), path, headers })
+
+        expect(response).toEqual({
+          status: 400,
+          body: JSON.stringify({ error: "MCP server demo does not support OAuth" }),
         })
-        expect(added.status).toBe(200)
-        expect(yield* json(added)).toMatchObject({ added: { status: "disabled" } })
-
-        const connected = yield* request(handler, "/mcp/demo/connect", tmp.directory, { method: "POST" })
-        expect(connected.status).toBe(200)
-        expect(yield* json(connected)).toBe(true)
-
-        const disconnected = yield* request(handler, "/mcp/demo/disconnect", tmp.directory, { method: "POST" })
-        expect(disconnected.status).toBe(200)
-        expect(yield* json(disconnected)).toBe(true)
       }),
-    {
-      config: {
-        mcp: {
-          demo: {
-            type: "local",
-            command: ["echo", "demo"],
-            enabled: false,
-          },
+    )
+  }, {
+    config: {
+      formatter: false,
+      lsp: false,
+      mcp: {
+        demo: {
+          type: "local",
+          command: ["echo", "demo"],
+          enabled: false,
         },
       },
     },
-  )
+  })
 
-  it.instance(
-    "serves deterministic OAuth endpoints",
-    () =>
-      Effect.gen(function* () {
-        const tmp = yield* TestInstance
-        const handler = yield* handlerScoped
-        const start = yield* request(handler, "/mcp/demo/auth", tmp.directory, { method: "POST" })
-        expect(start.status).toBe(400)
+  it.instance("reports a missing command with a startup hint instead of a bare error", function* () {
+    const tmp = yield* TestInstance
+    const handler = yield* handlerScoped
 
-        const authenticate = yield* request(handler, "/mcp/demo/auth/authenticate", tmp.directory, { method: "POST" })
-        expect(authenticate.status).toBe(400)
+    const connected = yield* request(handler, "/mcp/missing/connect", tmp.directory, { method: "POST" })
+    expect(connected.status).toBe(200)
 
-        const removed = yield* request(handler, "/mcp/demo/auth", tmp.directory, { method: "DELETE" })
-        expect(removed.status).toBe(200)
-        expect(yield* json(removed)).toEqual({ success: true })
-      }),
-    {
-      config: {
-        mcp: {
-          demo: {
-            type: "local",
-            command: ["echo", "demo"],
-            enabled: false,
-          },
+    const statuses = yield* json<Record<string, { status: string; error?: string }>>(
+      yield* request(handler, McpPaths.status, tmp.directory),
+    )
+    const failed = statuses["missing"]
+    expect(failed?.status).toBe("failed")
+    // 261105 Red 证据链：命令不存在时给出排查建议；stderr 为空则不拼证据段。
+    // POSIX 上 spawn 错误以 ENOENT 冒出、走「could not be started」分支；Windows 上
+    // transport 吞掉 spawn 错误只报 Connection closed、走「exited during startup」分支。
+    const expected = process.platform === "win32" ? "exited during startup" : "could not be started"
+    expect(failed?.error).toContain(expected)
+    expect(failed?.error).not.toContain("stdio stderr")
+  }, {
+    config: {
+      mcp: {
+        missing: {
+          type: "local",
+          command: ["definitely-not-a-real-command-redcode-mcp-test"],
+          enabled: false,
         },
       },
     },
-  )
+  })
 
-  it.instance(
-    "returns unsupported OAuth error responses",
-    () =>
-      Effect.gen(function* () {
-        const tmp = yield* TestInstance
-        const dir = tmp.directory
-        const headers = { "x-redcode-directory": dir }
+  it.instance("attaches sanitized stderr evidence when the server exits during startup", function* () {
+    const tmp = yield* TestInstance
+    const handler = yield* handlerScoped
 
-        yield* Effect.forEach(["/mcp/demo/auth", "/mcp/demo/auth/authenticate"], (path) =>
-          Effect.gen(function* () {
-            const response = yield* readResponse({ app: app(), path, headers })
+    const connected = yield* request(handler, "/mcp/crashy/connect", tmp.directory, { method: "POST" })
+    expect(connected.status).toBe(200)
 
-            expect(response).toEqual({
-              status: 400,
-              body: JSON.stringify({ error: "MCP server demo does not support OAuth" }),
-            })
-          }),
-        )
-      }),
-    {
-      config: {
-        formatter: false,
-        lsp: false,
-        mcp: {
-          demo: {
-            type: "local",
-            command: ["echo", "demo"],
-            enabled: false,
-          },
+    const statuses = yield* json<Record<string, { status: string; error?: string }>>(
+      yield* request(handler, McpPaths.status, tmp.directory),
+    )
+    const failed = statuses["crashy"]
+    expect(failed?.status).toBe("failed")
+    expect(failed?.error).toContain("exited during startup")
+    expect(failed?.error).toContain("stdio stderr")
+    // 261105 Red 证据脱敏：KEY=VALUE / Authorization / JSON 键值三种形态都要遮，
+    // 明文不得出现在错误里（审计 RC-015-02）。
+    expect(failed?.error).toContain("[redacted]")
+    expect(failed?.error).not.toContain("supersecret123")
+    expect(failed?.error).not.toContain("supersecret456")
+    expect(failed?.error).not.toContain("supersecret789")
+    expect(failed!.error!.length).toBeLessThan(1200)
+  }, {
+    config: {
+      mcp: {
+        crashy: {
+          type: "local",
+          command: [
+            process.execPath,
+            "-e",
+            "console.error('API_TOKEN=supersecret123'); console.error('Authorization: Bearer supersecret456'); console.error(JSON.stringify({ apiKey: 'supersecret789' })); process.exit(1)",
+          ],
+          enabled: false,
         },
       },
     },
-  )
-
-  it.instance(
-    "reports a missing command with a startup hint instead of a bare error",
-    () =>
-      Effect.gen(function* () {
-        const tmp = yield* TestInstance
-        const handler = yield* handlerScoped
-
-        const connected = yield* request(handler, "/mcp/missing/connect", tmp.directory, { method: "POST" })
-        expect(connected.status).toBe(200)
-
-        const statuses = yield* json<Record<string, { status: string; error?: string }>>(
-          yield* request(handler, McpPaths.status, tmp.directory),
-        )
-        const failed = statuses["missing"]
-        expect(failed?.status).toBe("failed")
-        // 261105 Red 证据链：命令不存在时给出排查建议；stderr 为空则不拼证据段。
-        // POSIX 上 spawn 错误以 ENOENT 冒出、走「could not be started」分支；Windows 上
-        // transport 吞掉 spawn 错误只报 Connection closed、走「exited during startup」分支。
-        const expected = process.platform === "win32" ? "exited during startup" : "could not be started"
-        expect(failed?.error).toContain(expected)
-        expect(failed?.error).not.toContain("stdio stderr")
-      }),
-    {
-      config: {
-        mcp: {
-          missing: {
-            type: "local",
-            command: ["definitely-not-a-real-command-redcode-mcp-test"],
-            enabled: false,
-          },
-        },
-      },
-    },
-  )
-
-  it.instance(
-    "attaches sanitized stderr evidence when the server exits during startup",
-    () =>
-      Effect.gen(function* () {
-        const tmp = yield* TestInstance
-        const handler = yield* handlerScoped
-
-        const connected = yield* request(handler, "/mcp/crashy/connect", tmp.directory, { method: "POST" })
-        expect(connected.status).toBe(200)
-
-        const statuses = yield* json<Record<string, { status: string; error?: string }>>(
-          yield* request(handler, McpPaths.status, tmp.directory),
-        )
-        const failed = statuses["crashy"]
-        expect(failed?.status).toBe("failed")
-        expect(failed?.error).toContain("exited during startup")
-        expect(failed?.error).toContain("stdio stderr")
-        // 261105 Red 证据脱敏：KEY=VALUE / Authorization / JSON 键值三种形态都要遮，
-        // 明文不得出现在错误里（审计 RC-015-02）。
-        expect(failed?.error).toContain("[redacted]")
-        expect(failed?.error).not.toContain("supersecret123")
-        expect(failed?.error).not.toContain("supersecret456")
-        expect(failed?.error).not.toContain("supersecret789")
-        expect(failed!.error!.length).toBeLessThan(1200)
-      }),
-    {
-      config: {
-        mcp: {
-          crashy: {
-            type: "local",
-            command: [
-              process.execPath,
-              "-e",
-              "console.error('API_TOKEN=supersecret123'); console.error('Authorization: Bearer supersecret456'); console.error(JSON.stringify({ apiKey: 'supersecret789' })); process.exit(1)",
-            ],
-            enabled: false,
-          },
-        },
-      },
-    },
-  )
+  })
 })

@@ -5,85 +5,79 @@ import path from "path"
 import { Cause, Effect, Exit, Layer } from "effect"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { Worktree } from "../../src/worktree"
-import { provideTmpdirInstance } from "../fixture/fixture"
+import { provideTmpdirInstance, inDirectory } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(Layer.mergeAll(Worktree.defaultLayer, CrossSpawnSpawner.defaultLayer))
 const wintest = process.platform === "win32" ? it.live : it.live.skip
 
 describe("Worktree.remove", () => {
-  it.live("continues when git remove exits non-zero after detaching", () =>
-    provideTmpdirInstance(
-      (root) =>
-        Effect.gen(function* () {
-          const svc = yield* Worktree.Service
-          const name = `remove-regression-${Date.now().toString(36)}`
-          const info = yield* svc.makeWorktreeInfo({ name })
-          const branch = info.branch
-          const dir = info.directory
-          if (!branch) return yield* Effect.die(new Error("expected a branch-backed worktree"))
+  it.live("continues when git remove exits non-zero after detaching", inDirectory(function* (root) {
+    const svc = yield* Worktree.Service
+    const name = `remove-regression-${Date.now().toString(36)}`
+    const info = yield* svc.makeWorktreeInfo({ name })
+    const branch = info.branch
+    const dir = info.directory
+    if (!branch) return yield* Effect.die(new Error("expected a branch-backed worktree"))
 
-          yield* Effect.promise(() => $`git worktree add --no-checkout -b ${branch} ${dir}`.cwd(root).quiet())
-          yield* Effect.promise(() => $`git reset --hard`.cwd(dir).quiet())
-          const real = (yield* Effect.promise(() => $`which git`.quiet().text())).trim()
-          expect(real).toBeTruthy()
+    yield* Effect.promise(() => $`git worktree add --no-checkout -b ${branch} ${dir}`.cwd(root).quiet())
+    yield* Effect.promise(() => $`git reset --hard`.cwd(dir).quiet())
+    const real = (yield* Effect.promise(() => $`which git`.quiet().text())).trim()
+    expect(real).toBeTruthy()
 
-          const bin = path.join(root, "bin")
-          const shim = path.join(bin, "git")
-          yield* Effect.promise(() => fs.mkdir(bin, { recursive: true }))
-          yield* Effect.promise(() =>
-            Bun.write(
-              shim,
-              [
-                "#!/bin/bash",
-                `REAL_GIT=${JSON.stringify(real)}`,
-                'if [ "$1" = "worktree" ] && [ "$2" = "remove" ]; then',
-                '  "$REAL_GIT" "$@" >/dev/null 2>&1',
-                '  echo "fatal: failed to remove worktree: Directory not empty" >&2',
-                "  exit 1",
-                "fi",
-                'exec "$REAL_GIT" "$@"',
-              ].join("\n"),
-            ),
-          )
-          yield* Effect.promise(() => fs.chmod(shim, 0o755))
+    const bin = path.join(root, "bin")
+    const shim = path.join(bin, "git")
+    yield* Effect.promise(() => fs.mkdir(bin, { recursive: true }))
+    yield* Effect.promise(() =>
+      Bun.write(
+        shim,
+        [
+          "#!/bin/bash",
+          `REAL_GIT=${JSON.stringify(real)}`,
+          'if [ "$1" = "worktree" ] && [ "$2" = "remove" ]; then',
+          '  "$REAL_GIT" "$@" >/dev/null 2>&1',
+          '  echo "fatal: failed to remove worktree: Directory not empty" >&2',
+          "  exit 1",
+          "fi",
+          'exec "$REAL_GIT" "$@"',
+        ].join("\n"),
+      ),
+    )
+    yield* Effect.promise(() => fs.chmod(shim, 0o755))
 
-          const prev = yield* Effect.acquireRelease(
-            Effect.sync(() => {
-              const prev = process.env.PATH ?? ""
-              process.env.PATH = `${bin}${path.delimiter}${prev}`
-              return prev
-            }),
-            (prev) =>
-              Effect.sync(() => {
-                process.env.PATH = prev
-              }),
-          )
-          void prev
-
-          const ok = yield* svc.remove({ directory: dir })
-
-          expect(ok).toBe(true)
-          expect(
-            yield* Effect.promise(() =>
-              fs
-                .stat(dir)
-                .then(() => true)
-                .catch(() => false),
-            ),
-          ).toBe(false)
-
-          const list = yield* Effect.promise(() => $`git worktree list --porcelain`.cwd(root).quiet().text())
-          expect(list).not.toContain(`worktree ${dir}`)
-
-          const ref = yield* Effect.promise(() =>
-            $`git show-ref --verify --quiet refs/heads/${branch}`.cwd(root).quiet().nothrow(),
-          )
-          expect(ref.exitCode).not.toBe(0)
+    const prev = yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const prev = process.env.PATH ?? ""
+        process.env.PATH = `${bin}${path.delimiter}${prev}`
+        return prev
+      }),
+      (prev) =>
+        Effect.sync(() => {
+          process.env.PATH = prev
         }),
-      { git: true },
-    ),
-  )
+    )
+    void prev
+
+    const ok = yield* svc.remove({ directory: dir })
+
+    expect(ok).toBe(true)
+    expect(
+      yield* Effect.promise(() =>
+        fs
+          .stat(dir)
+          .then(() => true)
+          .catch(() => false),
+      ),
+    ).toBe(false)
+
+    const list = yield* Effect.promise(() => $`git worktree list --porcelain`.cwd(root).quiet().text())
+    expect(list).not.toContain(`worktree ${dir}`)
+
+    const ref = yield* Effect.promise(() =>
+      $`git show-ref --verify --quiet refs/heads/${branch}`.cwd(root).quiet().nothrow(),
+    )
+    expect(ref.exitCode).not.toBe(0)
+  }, { git: true }))
 
   wintest("stops fsmonitor before removing a worktree", () =>
     provideTmpdirInstance(
@@ -127,26 +121,20 @@ describe("Worktree.remove", () => {
     ),
   )
 
-  it.live("rejects an existing directory outside the managed root", () =>
-    provideTmpdirInstance(
-      (root) =>
-        Effect.gen(function* () {
-          const svc = yield* Worktree.Service
-          const outside = path.join(root, "outside-worktree")
-          const marker = path.join(outside, "keep.txt")
-          yield* Effect.promise(() => fs.mkdir(outside, { recursive: true }))
-          yield* Effect.promise(() => fs.writeFile(marker, "keep\n"))
+  it.live("rejects an existing directory outside the managed root", inDirectory(function* (root) {
+    const svc = yield* Worktree.Service
+    const outside = path.join(root, "outside-worktree")
+    const marker = path.join(outside, "keep.txt")
+    yield* Effect.promise(() => fs.mkdir(outside, { recursive: true }))
+    yield* Effect.promise(() => fs.writeFile(marker, "keep\n"))
 
-          const exit = yield* Effect.exit(svc.remove({ directory: outside }))
+    const exit = yield* Effect.exit(svc.remove({ directory: outside }))
 
-          expect(Exit.isFailure(exit)).toBe(true)
-          if (Exit.isFailure(exit)) {
-            const error = Cause.squash(exit.cause)
-            expect(error).toBeInstanceOf(Worktree.RemoveFailedError)
-          }
-          expect(yield* Effect.promise(() => fs.readFile(marker, "utf8"))).toBe("keep\n")
-        }),
-      { git: true },
-    ),
-  )
+    expect(Exit.isFailure(exit)).toBe(true)
+    if (Exit.isFailure(exit)) {
+      const error = Cause.squash(exit.cause)
+      expect(error).toBeInstanceOf(Worktree.RemoveFailedError)
+    }
+    expect(yield* Effect.promise(() => fs.readFile(marker, "utf8"))).toBe("keep\n")
+  }, { git: true }))
 })
