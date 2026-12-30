@@ -113,6 +113,7 @@ import { companionContinuity, companionWorkspace, MAX_PERSONAL_CONTEXT_BYTES } f
 import { companionAgent, isCompanionChat } from "./companion"
 import { makeShell } from "./prompt/shell"
 import { SessionReminders } from "./reminders"
+import { projectNotice } from "./webqa-preview"
 import * as Recovery from "./recovery"
 import { SessionTools } from "./tools"
 import { ToolBatch } from "./tool-batch"
@@ -2923,11 +2924,18 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           if (exits) log.info("shell.receipts", {
             sessionID, step, version: 1, source: "hostExit", bytes: Buffer.byteLength(exits.text), position: "requestTail",
           })
+          const page = mainCode && MCP.isProjectPageTool(availableTools.webqa_webqa_interact)
+            ? projectNotice({ directory: stepSettings.session.directory, sessionID })
+            : undefined
+          if (page) log.info("webqa.access", {
+            sessionID, step, version: 1, source: "desktop", bytes: Buffer.byteLength(page), position: "requestTail",
+          })
           const requestTail: ModelMessage[] = [
             ...(overnight ? [{ role: "user" as const, content: `[System notice] Today's date: ${today}.` }] : []),
             ...(exits ? [{ role: "user" as const, content: exits.text }] : []),
             ...(personalContext ? [{ role: "user" as const, content: personalContext }] : []),
             ...(focus ? [{ role: "user" as const, content: focus }] : []),
+            ...(page ? [{ role: "user" as const, content: page }] : []),
             ...(userReminderText ? [{ role: "user" as const, content: userReminderText }] : []),
             ...(ownership.recovery?.summary ? [{ role: "user" as const, content: ownership.recovery.summary }] : []),
             // 260710 Red loop recovery prompt 注入（跨 step 重复检测触发）

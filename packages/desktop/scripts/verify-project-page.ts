@@ -5,8 +5,8 @@ import { createServer } from "node:http"
 import { unlink } from "node:fs/promises"
 import { setTimeout as sleep } from "node:timers/promises"
 import { app, BrowserWindow, Menu } from "electron"
-import type { BrowserCommand, BrowserUpdate, PageRequest } from "@redcode-ai/core/project-browser"
-import { projectHost, projectAddress, reserveServerPort } from "../src/main/project-browser"
+import { pageKey, type BrowserCommand, type BrowserUpdate, type PageAccessUpdate, type PageRequest } from "@redcode-ai/core/project-browser"
+import { projectHost, projectAddress, reserveServerPort, watchProjectAccess } from "../src/main/project-browser"
 import { driveProject } from "../src/main/project-driver"
 import { describeElement } from "../src/main/project-inspect"
 
@@ -33,6 +33,10 @@ async function main() {
   const win = new BrowserWindow({ width: 1200, height: 900, frame: false })
   await win.loadURL("data:text/html,<title>Workbench fixture</title>")
   const host = projectHost(win)
+  const lifetime = new AbortController()
+  const access: PageAccessUpdate[] = []
+  const latest = () => access.at(-1)?.pages
+  watchProjectAccess(lifetime.signal, (event) => access.push(event))
   const command = (action: BrowserCommand) => host.command("test", action)
   const mount = () => command({ action: "bounds", bounds: { x: 18, y: 44, width: 901, height: 620 } })
   const share = (enabled = true) => command({ action: "share", enabled })
@@ -57,6 +61,16 @@ async function main() {
   assert(updates.some((update) => update.reveal))
   await mount()
   await auto
+  assert.deepEqual(latest(), [[pageKey(scope), "shared"]])
+  const sent = access.length
+  await mount()
+  await share()
+  assert.equal(access.length, sent)
+  const other = new BrowserWindow({ show: false })
+  await projectHost(other).command("other", { action: "bind", scope })
+  assert.deepEqual(latest(), [[pageKey(scope), "multiple"]])
+  other.destroy()
+  assert.deepEqual(latest(), [[pageKey(scope), "shared"]])
   const tab = host.target(request)!
   const js = (code: string) => tab.page.executeJavaScript(code)
   assert.deepEqual(await js("[typeof window.api,typeof require,window.open('/new')===null]"), [
@@ -66,6 +80,7 @@ async function main() {
   ])
   assert.equal(tab.state.url, url.split("?")[0])
   await share(false)
+  assert.deepEqual(latest(), [[pageKey(scope), "manual"]])
   const mark = await js("amount.value='1107';mark")
   // Exercise a user-initiated route. Chromium can skip history entries created without activation.
   await tab.page.executeJavaScript("history.pushState(null,'','#cost')", true)
@@ -109,6 +124,7 @@ async function main() {
   await assert.rejects(perform([click]), /manual control/)
   await share(false)
   await running
+  assert.deepEqual(latest(), [[pageKey(scope), "manual"]])
   await share()
   await perform([byRef], true)
   await sleep(330)
@@ -153,18 +169,26 @@ async function main() {
   const release = reserveServerPort(address.port)
   assert.equal(projectAddress(url), false)
   release()
+  await share()
+  await command({ action: "hide" })
+  assert.deepEqual(latest(), [[pageKey(scope), "hidden"]])
   await command({ action: "bind", scope: { ...scope, sessionID: "ses_other" } })
+  assert.deepEqual(latest(), [])
   await assert.rejects(perform([click]), /hidden or closed/)
   await command({ action: "bind", scope })
   await mount()
+  assert.deepEqual(latest(), [[pageKey(scope), "manual"]])
   assert.deepEqual(await js("[mark,amount.value,n]"), [mark, "1107", 2])
   assert.equal(visits, 1)
   await command({ action: "destroy" })
+  assert.deepEqual(latest(), [])
+  lifetime.abort()
   await sleep(80)
   assert(tab.page.isDestroyed())
   await assert.rejects(perform([{ action: "goto", url }]), /hidden or closed/)
   assert.equal(await driveProject({ ...request, steps: [{ action: "newpage" }] }), undefined)
   await command({ action: "navigate", url: new URL("/redirect", url).href }).catch(() => {})
+  assert.deepEqual(latest(), [])
   assert(!host.target(request)!.page.getURL().includes("example.invalid"))
   host.dispose()
   win.destroy()

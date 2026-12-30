@@ -330,10 +330,16 @@ const sanitize = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_")
 // Underscores and sanitization make the wire key ambiguous. Keep ownership
 // on the exact registered object, out of the AI SDK's serialized tool schema.
 const toolOwners = new WeakMap<Tool, string>()
+const projectPageTools = new WeakSet<Tool>()
 
-export function registerTool(tools: Record<string, Tool>, server: string, name: string, tool: Tool) {
+export function registerTool(tools: Record<string, Tool>, server: string, name: string, tool: Tool, local = false) {
   tools[sanitize(server) + "_" + sanitize(name)] = tool
   toolOwners.set(tool, server)
+  if (local && server === "webqa" && name === "webqa_interact") projectPageTools.add(tool)
+}
+
+export function isProjectPageTool(tool?: Tool) {
+  return !!tool && projectPageTools.has(tool)
 }
 
 export function toolServerName(tool: Tool) {
@@ -561,6 +567,7 @@ export function definitionOf(tool: Tool) {
 export function inheritToolBinding(source: Tool, target: Tool) {
   const owner = toolOwners.get(source)
   if (owner !== undefined) toolOwners.set(target, owner)
+  if (projectPageTools.has(source)) projectPageTools.add(target)
   const definition = definitions.get(source)
   if (definition) definitions.set(target, definition)
   return target
@@ -1658,7 +1665,7 @@ export const layer = Layer.effect(
 
       yield* Effect.forEach(
         connectedClients,
-        ([clientName]) =>
+        ([clientName, client]) =>
           Effect.gen(function* () {
             const mcpConfig = config[clientName]
             const entry = mcpConfig && isMcpConfigured(mcpConfig) ? mcpConfig : undefined
@@ -1689,7 +1696,7 @@ export const layer = Layer.effect(
                 timeout,
                 entry?.retry,
               )
-              registerTool(result, clientName, mcpTool.name, tool)
+              registerTool(result, clientName, mcpTool.name, tool, !!client.transport && localPreviewTransports.has(client.transport))
             }
           }),
         // 260623 Red sequential to stabilize tool insertion order for DeepSeek prefix cache
@@ -1739,7 +1746,7 @@ export const layer = Layer.effect(
             cachedTimeout,
             entry.retry,
           )
-          registerTool(result, serverName, mcpTool.name, tool)
+          registerTool(result, serverName, mcpTool.name, tool, entry.type === "local")
         }
       }
 

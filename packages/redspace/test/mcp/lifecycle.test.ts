@@ -261,6 +261,10 @@ it.instance(
     }))
     yield* mcp.add("webqa", { type: "local", command: ["echo", "webqa"] })
     const tools = yield* mcp.tools()
+    const tool = tools.webqa_webqa_interact
+    expect(MCP.isProjectPageTool(tool)).toBe(true)
+    expect(MCP.isProjectPageTool(MCP.inheritToolBinding(tool, { ...tool }))).toBe(true)
+    expect(MCP.isProjectPageTool(tools.webqa_webqa_screenshot)).toBe(false)
     const interact = tools.webqa_webqa_interact.execute!
     const screenshot = tools.webqa_webqa_screenshot.execute!
     const abortSignal = new AbortController().signal
@@ -751,18 +755,41 @@ it.instance(
 // Test: cached stub waits for a connecting server instead of failing (261008)
 // ========================================================================
 
-function seedToolsCache(serverName: string, directory: string) {
+function seedToolsCache(serverName: string, directory: string, name = "test_tool") {
   const { file } = localCatalog(serverName, { type: "local", command: ["echo", "test"] }, directory)
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(
     file,
     JSON.stringify({
-      tools: [{ name: "test_tool", description: "A test tool", inputSchema: { type: "object", properties: {} } }],
+      tools: [{ name, description: "A test tool", inputSchema: { type: "object", properties: {} } }],
       cachedAt: Date.now(),
     }),
     "utf-8",
   )
 }
+
+it.instance("a remote WebQA with the same wire name cannot advertise the desktop page", () =>
+  Effect.gen(function* () {
+    const mcp = yield* MCP.Service
+    lastCreatedClientName = "webqa"
+    getOrCreateClientState("webqa").tools = [{ name: "webqa_interact", inputSchema: { type: "object", properties: {} } }]
+    yield* mcp.add("webqa", { type: "remote", url: "http://localhost:9999/mcp", oauth: false })
+    const tool = (yield* mcp.tools()).webqa_webqa_interact
+    expect(tool).toBeDefined()
+    expect(MCP.isProjectPageTool(tool)).toBe(false)
+  }),
+)
+
+it.instance(
+  "a deferred local WebQA can advertise the page without starting the server",
+  () => Effect.gen(function* () {
+    seedToolsCache("webqa", yield* InstanceState.directory, "webqa_interact")
+    const tools = yield* (yield* MCP.Service).tools()
+    expect(MCP.isProjectPageTool(tools.webqa_webqa_interact)).toBe(true)
+    expect(clientCreateCount).toBe(0)
+  }),
+  { config: { mcp: { webqa: { type: "local", command: ["echo", "test"], startup: "lazy" } } } },
+)
 
 it.instance(
   "cached stub waits for a slow-connecting server and executes live",

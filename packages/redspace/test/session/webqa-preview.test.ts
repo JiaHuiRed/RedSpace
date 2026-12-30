@@ -1,9 +1,27 @@
 import { expect, test } from "bun:test"
 import { fitToolResult } from "../../src/session/image-tokens"
-import { accept, beginObservation, current, delivered, PREFIX, read, withPreview } from "../../src/session/webqa-preview"
+import { accept, beginObservation, current, delivered, installProjectPage, PREFIX, projectNotice, read, withPreview } from "../../src/session/webqa-preview"
 
 const owner = { directory: "/project", sessionID: "a", run: "r", call: "c" }
 const reply = (text: string) => ({ content: [{ type: "text", text }] })
+
+test("desktop hints are bounded, current, and cannot dispatch actions or reveal the owner", () => {
+  let state: "manual" | "shared" | "hidden" | "multiple" | undefined
+  const remove = installProjectPage(async () => { throw Error("unexpected page action") }, () => state)
+  try {
+    expect(projectNotice(owner)).toBeUndefined()
+    for (const [value, text] of [["shared", "observe"], ["manual", "允许 WebQA"], ["hidden", "已隐藏"], ["multiple", "多个窗口"]] as const) {
+      state = value
+      const notice = projectNotice(owner)!
+      expect(notice).toContain(text)
+      expect(notice).not.toContain(owner.directory)
+      expect(Buffer.byteLength(notice)).toBeLessThanOrEqual(256)
+    }
+  } finally {
+    remove()
+  }
+  expect(projectNotice(owner)).toBeUndefined()
+})
 
 test("WebQA scopes are anonymous, session-bound and renewed after output fitting drops text", () => {
   const first = beginObservation(owner)

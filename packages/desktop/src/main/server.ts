@@ -1,6 +1,6 @@
 import { startupFailure, trackStartup, type StageEvent } from "./sidecar-startup"
 import { bindComputerUse } from "./computer-use"
-import { reserveServerPort } from "./project-browser"
+import { reserveServerPort, watchProjectAccess } from "./project-browser"
 import { bundledResources } from "@redcode-ai/core/profile"
 import type { ChildEvent } from "@redcode-ai/core/sidecar-child"
 import { stopSidecarRoot } from "./sidecar-process"
@@ -259,6 +259,13 @@ export async function spawnLocalServer(
     }
   }
 
+  watchProjectAccess(lifetime.signal, (update) => {
+    try {
+      child.postMessage(update)
+    } catch {
+      // Process exit detaches the subscription. A replacement gets the full current snapshot.
+    }
+  })
   const detachComputer = exited ? undefined : bindComputerUse(child)
   const url = `http://${hostname}:${port}`
   const waitUntilHealthy = async (settings: { timeoutMs?: number } = {}) => {

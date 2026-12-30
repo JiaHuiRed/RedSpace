@@ -1,8 +1,22 @@
 import { expect, test } from "bun:test"
-import type { PageCall, PageReply, PageRequest } from "@redcode-ai/core/project-browser"
+import { pageKey, type PageCall, type PageReply, type PageRequest } from "@redcode-ai/core/project-browser"
 import { projectChannel, projectReceiver } from "./project-channel"
 
 const request: PageRequest = { directory: "/demo", sessionID: "ses_demo", run: "run", steps: [{ action: "observe" }] }
+test("access updates replace the snapshot and never dispatch a tool or cross workspaces", () => {
+  const sent: PageCall[] = []
+  const channel = projectChannel((event) => sent.push(event))
+  const scope = { ...request, directory: "D:\\Demo" }
+  expect(channel.access(scope)).toBeUndefined()
+  channel.receive({ type: "project-access", pages: [[pageKey(scope), "shared"]] })
+  expect(channel.access({ ...scope, directory: "d:/demo/" })).toBe("shared")
+  expect(channel.access({ ...scope, sessionID: "ses_other" })).toBeUndefined()
+  expect(channel.access(request)).toBeUndefined()
+  channel.receive({ type: "project-access", pages: [] })
+  expect(channel.access(scope)).toBeUndefined()
+  expect(sent).toEqual([])
+})
+
 test("a timeout cancels the matching batch only and discards its late answer", async () => {
   const sent: PageCall[] = []
   const channel = projectChannel((m) => sent.push(m), 35)

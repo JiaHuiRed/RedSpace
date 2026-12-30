@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { randomUUID } from "node:crypto"
-import type { PageDriver } from "@redcode-ai/core/project-browser"
+import type { BrowserScope, PageAccess, PageDriver, PageLookup } from "@redcode-ai/core/project-browser"
 
 export const PREFIX = "redspace:webqa:"
 const TTL = 90_000
@@ -20,14 +20,28 @@ type Observation = { token: string; complete: boolean }
 const observations = new Map<string, Observation>()
 const pending = new WeakMap<object, { observation: Observation; text: string }>()
 
-let desktop: PageDriver | undefined
+let desktop: { driver: PageDriver; access?: PageLookup } | undefined
 
 // Only installed by the desktop utility process. No HTTP endpoint or renderer-supplied owner.
-export function installProjectPage(driver: PageDriver) {
-  desktop = driver
+export function installProjectPage(driver: PageDriver, access?: PageLookup) {
+  const installed = { driver, access }
+  desktop = installed
   return () => {
-    if (desktop === driver) desktop = undefined
+    if (desktop === installed) desktop = undefined
   }
+}
+
+// Fixed text only. Never copy guest content or infer authorization from the reminder.
+const pageNotices: Record<PageAccess, string> = {
+  shared: "[WebQA] 本会话已共享当前网页。需检查此页时，先用 webqa_webqa_interact 的 observe 获取当前元素，保留现场，勿为定位而刷新、跳转或另开页面。",
+  manual: "[WebQA] 当前网页由用户控制。需要读取或操作此页时，请用户点击「允许 WebQA」。不要另开页面绕过接管或重放之前的操作。",
+  hidden: "[WebQA] 当前网页已隐藏，操作已暂停。需要查看此页时，请用户展开预览并点击「允许 WebQA」，勿另开页面。",
+  multiple: "[WebQA] 多个窗口打开了本会话。需要操作当前网页时，请用户只保留目标窗口并确认共享，不要猜测目标。",
+}
+
+export function projectNotice(scope: BrowserScope) {
+  const access = desktop?.access?.(scope)
+  if (access) return pageNotices[access]
 }
 
 export async function projectPage(owner: Owner, args: unknown, signal?: AbortSignal) {
@@ -36,7 +50,7 @@ export async function projectPage(owner: Owner, args: unknown, signal?: AbortSig
   if (!args || typeof args !== "object" || !("steps" in args) || !Array.isArray(args.steps) || !args.steps.length)
     throw Error("WebQA needs a non-empty list of steps")
   const { directory, sessionID, run, vision } = owner
-  const result = await desktop({ directory, sessionID, run, vision, steps: args.steps }, signal)
+  const result = await desktop.driver({ directory, sessionID, run, vision, steps: args.steps }, signal)
   if (result) {
     observations.delete(key(owner))
     entries.delete(key(owner))

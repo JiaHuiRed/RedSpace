@@ -1,8 +1,18 @@
-import type { PageCall, PageDriver, PageReply, PageResult } from "@redcode-ai/core/project-browser"
+import {
+  pageKey,
+  type BrowserScope,
+  type PageAccess,
+  type PageAccessUpdate,
+  type PageCall,
+  type PageDriver,
+  type PageReply,
+  type PageResult,
+} from "@redcode-ai/core/project-browser"
 
 // A missing result is a deliberate decline before dispatch. All uncertain outcomes reject.
 export function projectChannel(post: (call: PageCall) => void, timeout = 90_000) {
   let sequence = 0
+  let pages = new Map<string, PageAccess>()
   const pending = new Map<number, (reply: PageReply) => void>()
   const driver: PageDriver = async (request, signal) => {
     signal?.throwIfAborted()
@@ -39,7 +49,14 @@ export function projectChannel(post: (call: PageCall) => void, timeout = 90_000)
   }
   return {
     driver,
-    receive(reply: PageReply) {
+    access(scope: BrowserScope) {
+      return pages.size ? pages.get(pageKey(scope)) : undefined
+    },
+    receive(reply: PageReply | PageAccessUpdate) {
+      if (reply.type === "project-access") {
+        pages = new Map(reply.pages)
+        return
+      }
       pending.get(reply.id)?.(reply)
     },
   }

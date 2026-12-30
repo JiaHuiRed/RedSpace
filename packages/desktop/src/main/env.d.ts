@@ -28,7 +28,10 @@ declare module "virtual:redcode-server" {
   }
   export const startDesktopDreams: typeof import("../../../redspace/dist/types/src/node").startDesktopDreams
   export const installComputerUse: typeof import("../../../redspace/dist/types/src/node").installComputerUse
-  export function installProjectPage(driver: import("@redcode-ai/core/project-browser").PageDriver): () => void
+  export function installProjectPage(
+    driver: import("@redcode-ai/core/project-browser").PageDriver,
+    access?: import("@redcode-ai/core/project-browser").PageLookup,
+  ): () => void
   export const installDesktopProxy: typeof import("../../../redspace/dist/types/src/node").installDesktopProxy
   export const bootstrap: typeof import("../../../redspace/dist/types/src/node").bootstrap
 }

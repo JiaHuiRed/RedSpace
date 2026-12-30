@@ -227,12 +227,12 @@ export class ProjectTab {
     const rect = this.popup
       ? { ...this.popup.getContentBounds(), x: 0, y: 0 }
       : this.bounds && fitBrowser(this.bounds, this.win.webContents.getZoomFactor(), this.win.getContentBounds())
+    const visible = this.visible
     if (!rect) {
-      if (this.visible && this.shared) {
-        this.release()
-        this.notify()
-      }
+      if (!visible) return
+      if (this.shared) this.release()
       this.view.setVisible(false)
+      this.notify()
       return
     }
     const { width, height } = rect
@@ -252,6 +252,7 @@ export class ProjectTab {
         scale: this.scale,
       })
     }
+    if (!visible) this.notify()
   }
 
   popout() {

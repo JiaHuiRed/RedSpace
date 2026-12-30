@@ -1,5 +1,5 @@
 import { startupFailure, type Stage, type StageEvent } from "./sidecar-startup"
-import type { PageCall, PageReply } from "@redcode-ai/core/project-browser"
+import type { PageAccessUpdate, PageCall, PageReply } from "@redcode-ai/core/project-browser"
 import { projectChannel } from "./project-channel"
 import { useEnvProxy, useSystemCertificates } from "./network-env"
 import { computerSupported, installComputerChannel, type ComputerEvent, type ComputerRequest } from "./computer-channel"
@@ -175,7 +175,8 @@ function resolveModelSystemProxy(origin: string): Promise<string | undefined> {
 
 parentPort.on("message", (event) => {
   const result = event.data as { type?: string; id?: number; proxy?: string; failed?: boolean } | null
-  if (result?.type === "project-result") return project.receive(event.data as PageReply)
+  if (result?.type === "project-result" || result?.type === "project-access")
+    return project.receive(event.data as PageReply | PageAccessUpdate)
   if (result?.type === "model-system-proxy-result" && typeof result.id === "number") {
     proxyPending.get(result.id)?.(result.proxy, result.failed)
     return
@@ -215,7 +216,7 @@ async function start(command: StartCommand) {
     enableCompileCache(command.userDataPath)
     enter("core")
     const { Database, JsonMigration, Log, Server, installDesktopProxy, startDesktopDreams, installComputerUse, installProjectPage } = await import("virtual:redcode-server")
-    installProjectPage(project.driver)
+    installProjectPage(project.driver, project.access)
     if (process.platform === "win32" && !["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"]
       .some((key) => /^https?:\/\//.test(process.env[key]?.trim() ?? ""))) installDesktopProxy(resolveModelSystemProxy)
     if (computerSupported) computer = installComputerChannel(installComputerUse, (event) => parentPort.postMessage(event))

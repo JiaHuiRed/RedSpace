@@ -34,6 +34,9 @@ export type ProjectBrowser = {
 }
 
 // Sidecar-only. The renderer cannot send tool steps or choose the tool's owner.
+export type PageAccess = "manual" | "shared" | "hidden" | "multiple"
+export type PageAccessUpdate = { type: "project-access"; pages: [key: string, access: PageAccess][] }
+export type PageLookup = (scope: BrowserScope) => PageAccess | undefined
 export type PageRequest = BrowserScope & {
   run: string
   vision?: boolean

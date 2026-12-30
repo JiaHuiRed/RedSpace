@@ -4,11 +4,30 @@ import {
   pageKey,
   type BrowserCommand,
   type BrowserUpdate,
+  type PageAccess,
+  type PageAccessUpdate,
   type PageRequest,
 } from "@redcode-ai/core/project-browser"
 import { ProjectTab } from "./project-tab"
 
 const windows = new Map<number, ProjectBrowserHost>()
+const accessListeners = new Set<() => void>()
+
+// Only transitions cross the process boundary. Never ask a guest for its URL, title or DOM.
+export function watchProjectAccess(signal: AbortSignal, send: (message: PageAccessUpdate) => void) {
+  if (signal.aborted) return
+  let previous = new Map<string, PageAccess>()
+  const refresh = () => {
+    const pages = ProjectBrowserHost.access()
+    if (pages.size === previous.size && [...pages].every(([key, value]) => previous.get(key) === value)) return
+    send({ type: "project-access", pages: [...pages] })
+    previous = pages
+  }
+  accessListeners.add(refresh)
+  signal.addEventListener("abort", () => accessListeners.delete(refresh), { once: true })
+  refresh()
+}
+
 const serverPorts = new Set<number>()
 export function reserveServerPort(port: number) {
   serverPorts.add(port)
@@ -62,7 +81,22 @@ export class ProjectBrowserHost {
   private bounds?: Extract<BrowserCommand, { action: "bounds" }>["bounds"]
   constructor(readonly win: BrowserWindow) {}
 
+  static access() {
+    const pages = new Map<string, PageAccess>()
+    const active = new Set<string>()
+    for (const host of windows.values()) {
+      const { key, current } = host
+      if (!key) continue
+      // The driver rejects duplicate bindings even if only one window has a page.
+      if (active.has(key) && (current || pages.has(key))) pages.set(key, "multiple")
+      else if (current) pages.set(key, !current.visible ? "hidden" : current.shared ? "shared" : "manual")
+      active.add(key)
+    }
+    return pages
+  }
+
   private publish(extra: Partial<BrowserUpdate> = {}) {
+    for (const refresh of accessListeners) refresh()
     if (!this.binding || this.win.isDestroyed() || this.win.webContents.isDestroyed()) return
     this.win.webContents.send("project-browser:state", { binding: this.binding, state: this.current?.state, ...extra })
   }
@@ -96,6 +130,7 @@ export class ProjectBrowserHost {
     this.key = this.binding = ""
     this.bounds = undefined
     tab?.hide()
+    for (const refresh of accessListeners) refresh()
   }
 
   async command(binding: string, command: BrowserCommand) {
