@@ -71,7 +71,7 @@ export const WorkspaceVisitTool = Tool.define(
     })
     return {
       parameters,
-      description: "Visit Code from home. List recent activity by directory or cursor. Pass sessionID for recent messages, tool status and the RedSpace.md path. Read notes separately.",
+      description: "Visit Code from home. List recent activity by directory or cursor. Pass sessionID for recent messages, tool status and the RedSpace.md path when bound. Read notes separately if permitted.",
       execute: (args: typeof parameters.Type, ctx: Tool.Context) => Effect.gen(function* () {
         const home = yield* sessions.get(ctx.sessionID)
         if (home.mode !== "chat" || !home.companionID || home.parentID) throw new Error("Open the home conversation")

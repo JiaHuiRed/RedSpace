@@ -615,6 +615,17 @@ describe("tool.registry", () => {
       expect(code?.description.indexOf("\n  bash(input:")).toBeLessThan(
         code?.description.indexOf("\n  read(input:") ?? -1,
       )
+
+      const limited = yield* registry.tools({
+        providerID: ProviderID.redcode,
+        modelID: ModelID.make("test"),
+        agent: build,
+        catalog: new McpCatalog((id) => id !== "read"),
+      })
+      expect(limited.some((tool) => tool.id === "read")).toBe(false)
+      const program = limited.find((tool) => tool.id === "run_code")?.description
+      expect(program).toContain("\n  bash(input:")
+      expect(program).not.toContain("\n  read(input:")
     }),
   )
 

@@ -220,14 +220,16 @@ const unavailableReasons = {
   disabled: "workspace notes disabled here",
 }
 
-export function reminder(partner: Snapshot, openingVisible = true) {
+export function reminder(partner: Snapshot, options?: { openingVisible: boolean; canUpdate: boolean }) {
   if (partner.version !== 2) return "▸ MEMORY: This session uses its original workspace snapshot."
   if (!partner.file) {
     const why = partner.unavailable ? ` (${unavailableReasons[partner.unavailable]})` : ""
     return `▸ MEMORY: No workspace notebook bound${why}. Skip local notes and diary. Never guess paths or substitute the public guide, legacy index or global memory. Continue the task. If needed, leave the handoff in the reply.`
   }
   const diary = `${path.posix.dirname(partner.file)}/docs/diary/YYYY-MM.md`
-  const missing = !openingVisible && opening(partner) ? " Opening omitted by budget." : ""
+  const missing = options?.openingVisible === false && opening(partner) ? " Opening omitted by budget." : ""
+  if (options?.canUpdate === false)
+    return `▸ MEMORY: Bound notebook: ${partner.file}.${missing} Skip notebook and diary updates this turn. Leave any necessary handoff in the reply.`
   return `▸ MEMORY: You and the user maintain the whole ${partner.file} together.${missing} On completion, corrections or key decisions, proactively merge reusable changes after rereading. Skip read-only work, opt-outs and unchanged facts. Keep voice, names and habits in the opening. Personal stories go in ${diary} (local month, read on demand). Follow project rules for shared decisions, updating existing docs in place. Under ## 技术交接 keep ### topics with conditions, rationale, verification gaps and relative links.`
 }
 

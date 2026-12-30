@@ -151,7 +151,6 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   repairPath?: string
   skillNames?: string
   pinned?: ReadonlySet<string>
-  onDemand?: Set<string>
   recovery?: Recovery.Run
   agent: Agent.Info
   model: Provider.Model
@@ -743,7 +742,6 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   if (tools.search_tools) {
     if (discovery) tools.search_tools.description += catalog.hint()
     else tools.search_tools.description = "Find available tools by name, description or parameter."
-    if (input.onDemand) for (const id of catalog.deferred) input.onDemand.add(id)
   }
   for (const [key, transformed] of candidates) {
     const item = mcpTools[key]

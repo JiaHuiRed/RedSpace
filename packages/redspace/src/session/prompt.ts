@@ -114,6 +114,7 @@ import { companionAgent, isCompanionChat } from "./companion"
 import { makeShell } from "./prompt/shell"
 import { SessionReminders } from "./reminders"
 import { projectNotice } from "./webqa-preview"
+import { ToolDiscovery } from "./tool-discovery"
 import * as Recovery from "./recovery"
 import { SessionTools } from "./tools"
 import { ToolBatch } from "./tool-batch"
@@ -200,11 +201,6 @@ const STRUCTURED_OUTPUT_SYSTEM_PROMPT = `IMPORTANT: The user has requested struc
 // stale count; if the plugin's compression wasn't enough, the next real check catches it.
 const EXTERNAL_COMPRESS_TOOLS = new Set(["compress-range", "compress-message"])
 const DCP_TOOLS = ["compress", ...EXTERNAL_COMPRESS_TOOLS, "dcp_read", "dcp_search"]
-const GUIDANCE_TOOLS = [
-  "task", "goal_done", "skill", "companion_memory", "session_query", "code_context", "code_symbol", "code_refs", "read", "edit",
-  ...DCP_TOOLS, ...computerNames,
-]
-
 const log = Log.create({ service: "session.prompt" })
 // 261120 Red 伙伴 AGENTS 的用户覆盖文件：存在且非空时替代内置那份（仍是唯一一份）。
 const COMPANION_AGENTS_MAX_BYTES = 16 * 1024
@@ -2266,10 +2262,8 @@ export const layer = Layer.effect(
             : undefined
           const cachedTools = _caches.tools.get(sessionID)
           const pinned = new Set(cachedTools?.defs.keys() ?? Object.keys(coldPin?.tools ?? {}))
-          const onDemand = new Set<string>()
           const tools = yield* SessionTools.resolve({
             pinned,
-            onDemand,
             video: cloud ? {
               readers: (yield* InstanceState.get(videos)).readers(sessionID, stepSettings.user.id, msgs, videoLogin),
               question,
@@ -2510,13 +2504,19 @@ export const layer = Layer.effect(
             // 驱逐集合按会话共享，所以同一会话的所有模型都需要重新序列化。
             _caches.modelMsgs.delete(sessionID)
           }
-          // 仅预判提示中会用到的工具，避免按插件工具总数再次扫描权限。
-          const visible = LLMRequestPrep.resolveTools(Struct.pick(sortedTools, GUIDANCE_TOOLS), rules, switches)
+          // Keep the pinned definitions intact. Restrict only the two exceptional requests.
+          const offered = !attempt
+            ? sortedTools
+            : attempt.phase === "fix"
+              ? Struct.pick(sortedTools, VerificationRepair.tools)
+              : {}
+          const availableTools = LLMRequestPrep.resolveTools(offered, rules, switches)
+          const discoverable = availableTools.search_tools && ToolDiscovery.directoryFor(availableTools.call_tool)?.targets
           const activeGoal = yield* goal.get(sessionID)
           const prior = pinnedMessages.goalNotices ?? []
           const notices = prior.filter((item) => modelHistory.some((m) => m.info.id === item.anchor))
           const previous = notices.at(-1)
-          const finish = visible.goal_done && Permission.evaluate("goal", "*", rules).action !== "deny"
+          const finish = availableTools.goal_done && Permission.evaluate("goal", "*", rules).action !== "deny"
           const current = activeGoal?.status === "active"
             ? goalNotice(activeGoal.text, !!finish)
             : previous && "[System notice] No active goal. Previous goal instructions no longer apply."
@@ -2687,7 +2687,7 @@ export const layer = Layer.effect(
           if (!mainCode) sessionPrompts()
           if (companion) appendSection("companion", companion)
           if (mcpGuide) appendSection("mcp", mcpGuide)
-          if (visible.skill && catalog.skills) appendSection("skill", catalog.skills)
+          if (availableTools.skill && catalog.skills) appendSection("skill", catalog.skills)
           if (mainCode) sessionPrompts()
           // system 仍在全部历史之前。日期基准随可见历史确定，跨天变化由 MessageV2 在新轮前报告。
           const firstTurn = modelHistory.find((m) => m.info.role === "user" && m.parts.length > 0)
@@ -2709,15 +2709,16 @@ export const layer = Layer.effect(
           // 261128 Red 主 Code 也不再注入：default.md 已覆盖继续完成/尊重取消/处理阻塞，
           // 尾段是同义重复；子任务走独立提示路线，保留这条护栏。
           if (!personalChat && stepSettings.session.parentID) system.push(WORK_RULES)
-          if (!chatMode && (visible.code_context || visible.code_symbol || visible.code_refs)) {
+          if (!chatMode && (availableTools.code_context || availableTools.code_symbol || availableTools.code_refs)) {
             system.push(
               [
                 "Workspace search: RCI before shell, even GDScript.",
-                visible.code_symbol && "Def: code_symbol(name[,file]); no lines = body.",
-                visible.code_context && "Entry: code_context with source terms.",
-                visible.code_refs && "Usage: code_refs(name); answer from its LSP if enough; verify text hits.",
-                "Known paths: read. Read ranges/gaps. Literals: fff/grep if present. UI: IndexGraph if present. Partial ≠ exhaustive.",
-                visible.read && visible.edit && "Before edit: read target lines; search doesn't count.",
+                availableTools.code_symbol && "Def: code_symbol(name[,file]); no lines = body.",
+                availableTools.code_context && "Entry: code_context with source terms.",
+                availableTools.code_refs && "Usage: code_refs(name); answer from its LSP if enough; verify text hits.",
+                availableTools.read && "Known paths: read. Read ranges/gaps.",
+                "Literals: fff/grep if present. UI: IndexGraph if present. Partial ≠ exhaustive.",
+                availableTools.read && availableTools.edit && "Before edit: read target lines; search doesn't count.",
               ].filter(Boolean).join(" "),
             )
           }
@@ -2727,7 +2728,7 @@ export const layer = Layer.effect(
           if (
             (model.providerID === "stepfun" || model.id.toLowerCase().includes("step")) &&
             !model.id.toLowerCase().includes("step-5") &&
-            visible.compress
+            availableTools.compress
           ) {
             system.push(
               `▸ CONTEXT COMPRESSION (MUST follow when receiving  warnings):
@@ -2762,17 +2763,22 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             )
           }
           if (partner) {
-            const memory = mainCode ? WorkspacePartner.reminder(partner, sectionLabels.includes("handoff")) : "Return lessons to the parent session."
+            const memory = mainCode
+              ? WorkspacePartner.reminder(partner, {
+                  openingVisible: sectionLabels.includes("handoff"),
+                  canUpdate: !!availableTools.read && !!(availableTools.apply_patch || availableTools.edit || availableTools.write),
+                })
+              : "Return lessons to the parent session."
             if (memory) system.push(memory)
-          } else if (!chatMode)
+          } else if (!chatMode && availableTools.read)
             system.push(
-              `▸ MEMORY: Persistent project (\`.redcode/MEMORY.md\`) and global (\`~/.redcode/MEMORY.md\`) memory is available. Follow the injected memory policy when a durable lesson or decision needs recording.`,
+              `▸ MEMORY: Persistent project (\`.redcode/MEMORY.md\`) and global (\`~/.redcode/MEMORY.md\`) memory may be present. Follow the injected memory policy using only available tools.`,
             )
           // 模型的读图能力和本轮可派发的任务是两件事。附件占位只记落盘路径，派发提示只在这里给。
           const supportsImage = model.capabilities.input.image
           const explore =
             !supportsImage &&
-            (visible.task || onDemand.has("task")) &&
+            (availableTools.task || discoverable?.has("task")) &&
             Permission.evaluate("task", "explore", rules).action !== "deny" &&
             (yield* canStartSubagent(sessions, stepSettings.session, nativeConfig.subagent_depth).pipe(
               Effect.catch(() => Effect.succeed(false)),
@@ -2783,7 +2789,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             ? "Read attached images directly."
             : explore && explore.mode !== "primary"
               ? "If needed and available, dispatch a multimodal subagent (task tool, `explore` agent) with the image's absolute path." +
-                (onDemand.has("task") ? " Discover task first if needed." : "")
+                (discoverable?.has("task") ? " Discover task first if needed." : "")
               : "If image details are needed, ask for a description or suggest a model with image input."
           system.push(
             `▸ VISION CAPABILITY (authoritative): current model image input support = ${supportsImage}. ${guidance} There is no vision MCP tool.`,
@@ -2796,7 +2802,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               observeAllowed:
                 switches.computer_observe !== false &&
                 Permission.evaluate("computer_observe", "*", rules).action !== "deny",
-              visible,
+              visible: availableTools,
             })
             system.push(
               `CUA (built-in Computer Use, authoritative this request): ${cua} Answer CUA status directly without probing files or processes. Never self-grant or bypass.`,
@@ -2819,7 +2825,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           // 压缩提醒永远不会出现，说明就是每轮 ~87tok 的死文本。判据用工具表里的 DCP
           // 外置压缩/检索工具（与 native-context.ts 的退役名单同口径），不读配置——
           // 工具表才是插件是否实际生效的真信号，配置声明可能加载失败或被遮蔽。
-          if (DCP_TOOLS.some((name) => visible[name])) {
+          if (DCP_TOOLS.some((name) => availableTools[name])) {
             system.push(
               `DCP metadata tags (` +
                 `<dcp-message-id>…</dcp-message-id>, ` +
@@ -2830,13 +2836,6 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           }
           const format = stepSettings.user.format ?? { type: "text" as const }
           if (format.type === "json_schema") system.push(STRUCTURED_OUTPUT_SYSTEM_PROMPT)
-          // Keep the pinned definitions intact. Restrict only the two exceptional requests.
-          const offered = !attempt
-            ? sortedTools
-            : attempt.phase === "fix"
-              ? Struct.pick(sortedTools, VerificationRepair.tools)
-              : {}
-          const availableTools = LLMRequestPrep.resolveTools(offered, rules, switches)
           const prefixRoute = nativeSpec.enabled ? yield* llm.prefixRoute(model) : undefined
           const prefix = PrefixShape.capture(system, nativeTools(availableTools, prefixRoute?.search))
           const codexReplay = CodexCompaction.inHistory(stabilizedMsgs, ContextCompaction.replay(nativeBlocks, prefixRoute?.codex))
@@ -2883,8 +2882,8 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             const recalled = yield* companionContinuity({
               companions, sessions, session: stepSettings.session, history: msgs, user: lastUser,
               rules,
-              diary: !!visible.companion_memory,
-              historyTool: !!visible.session_query,
+              diary: !!availableTools.companion_memory,
+              historyTool: !!availableTools.session_query,
             }).pipe(Effect.timeout("400 millis"), Effect.catch(() => Effect.succeed(undefined)))
             const workspace = companionWorkspace(msgs.findLast((message) => message.info.id === lastUser.id))
             personalRecall = { userID: lastUser.id, text: recalled, workspace }

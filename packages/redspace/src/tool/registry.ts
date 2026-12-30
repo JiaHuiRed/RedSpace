@@ -688,7 +688,8 @@ export const layer = Layer.effect(
 
       const catalog = input.catalog
       const eligible = candidates.filter((tool) => {
-        if (deniedTools.has(tool.id)) return false
+        // Apply session switches before generating program bindings as well as the discovery list.
+        if (deniedTools.has(tool.id) || (catalog && !catalog.allowed(tool.id))) return false
         if (tool.id === ImageTool.id && deniedTools.has(EditTool.id)) return false
 
         // 261018 Red run_code 与 edit 的权限不等价：程序里能直接调 Bun.write / fs 落盘，
@@ -722,7 +723,7 @@ export const layer = Layer.effect(
       const enabled = activation?.state.tools
       if (catalog) {
         catalog.modelTools = modelTools
-        const ids = new Set(eligible.filter((t) => catalog.allowed(t.id)).map((t) => t.id))
+        const ids = new Set(eligible.map((t) => t.id))
         catalog.builtins = ids
         for (const id of enabled ?? []) catalog.activated.add(id)
         if (ids.has("search_tools") && catalog.allowed("call_tool") && modelTools?.call_tool !== false && !ids.has("call_tool")) {

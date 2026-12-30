@@ -602,7 +602,12 @@ export function applySwitches(ruleset: Ruleset, switches: Record<string, boolean
 }
 
 export function disabled(tools: string[], ruleset: Ruleset): Set<string> {
-  return PermissionV2.disabled(tools, ruleset)
+  const hidden = PermissionV2.disabled(tools, ruleset)
+  // workspace_visit checks session_query for the selected workspace at execution time.
+  // A visit-only deny leaves history available. Leave scoped exceptions to ctx.ask.
+  if (tools.includes("workspace_visit") && PermissionV2.disabled(["session_query"], ruleset).size)
+    hidden.add("workspace_visit")
+  return hidden
 }
 
 export const defaultLayer = layer.pipe(Layer.provide(Bus.layer))

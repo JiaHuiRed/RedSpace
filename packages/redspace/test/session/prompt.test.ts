@@ -1135,6 +1135,36 @@ it.live("companion continuity keeps the half of a turn that a memory call did no
         const withoutHistory = (yield* llm.inputs).at(-1)!
         expect(JSON.stringify((withoutHistory.messages as unknown[])[0])).toContain(preference)
         expect(JSON.stringify(withoutHistory.messages)).not.toContain(tale)
+        expect(JSON.stringify(withoutHistory)).not.toContain("session_query")
+        expect(JSON.stringify(withoutHistory)).not.toContain("workspace_visit")
+
+        const focus = { workspace: "left-pane-test", sessionID: "ses_focus" }
+        const probe = Effect.fnUntraced(function* (id: SessionID, tools?: Record<string, boolean>) {
+          yield* llm.text("done")
+          yield* prompt.prompt({
+            sessionID: id,
+            model: ref,
+            tools,
+            parts: [{ type: "text", text: "左边在做什么", metadata: { workspace_focus: focus } }],
+          })
+          return wireBody((yield* llm.hits).at(-1)!)
+        })
+        const off = yield* probe(quiet.id, { workspace_visit: false, session_query: false })
+        expect(JSON.stringify(off)).not.toMatch(/workspace_visit|session_query|left-pane-test/)
+        const noVisit = yield* probe(quiet.id, { workspace_visit: false })
+        expect(JSON.stringify(noVisit)).not.toMatch(/workspace_visit|left-pane-test/)
+        expect(toolDescription(noVisit, "session_query")).toContain("Search stored history")
+        const on = yield* probe(quiet.id)
+        expect(toolDescription(on, "workspace_visit")).toContain("Visit Code")
+        expect(toolDescription(on, "session_query")).toContain("Search stored history")
+        expect(JSON.stringify(on.messages)).toContain("left-pane-test")
+        expect(on.messages[0]).toEqual(off.messages[0])
+        const denied = yield* sessions.create({
+          mode: "chat", companionID: profile.id, title: "Private",
+          permission: [{ permission: "session_query", pattern: "*", action: "deny" }],
+        })
+        yield* Effect.addFinalizer(() => sessions.remove(denied.id).pipe(Effect.orDie))
+        expect(JSON.stringify(yield* probe(denied.id))).not.toMatch(/workspace_visit|session_query|left-pane-test/)
       }).pipe(provideInstance(profile.directory))
     }).pipe(
       Effect.provideService(Companion.directory, path.join(directory, "companions")),
@@ -2802,7 +2832,7 @@ it.instance("RCI guidance follows each fresh Code request's visible search tools
         sessionID: limited.id,
         agent: "build",
         model: ref,
-        tools: { code_context: enabled, code_symbol: false, edit: false },
+        tools: { code_context: enabled, code_symbol: false, edit: false, read: false },
         parts: [{ type: "text", text: "Locate the entry point." }],
       })
       const body = wireBody((yield* llm.hits).at(-1)!)
@@ -2810,6 +2840,8 @@ it.instance("RCI guidance follows each fresh Code request's visible search tools
       expect(!!guide).toBe(enabled)
       if (enabled) expect(guide).toContain("code_context")
       expect(guide ?? "").not.toContain("Before edit")
+      expect(guide ?? "").not.toContain("Known paths: read")
+      expect(String(body.messages[0].content)).not.toContain("proactively merge reusable changes")
       for (const id of ["code_symbol", "code_refs"]) {
         expect(toolDescription(body, id)).toBeFalsy()
         expect(guide ?? "").not.toContain(id)
@@ -8848,9 +8880,9 @@ it.instance("a failed notebook binding stays explicit after the file recovers, u
     const sessions = yield* Session.Service
     const prompt = yield* SessionPrompt.Service
     const book = path.join(dir, WorkspacePartner.brief)
-    const ask = Effect.fnUntraced(function* (session: Session.Info) {
+    const ask = Effect.fnUntraced(function* (session: Session.Info, tools?: Record<string, boolean>) {
       yield* llm.text("done")
-      yield* prompt.prompt({ sessionID: session.id, model: ref, parts: [{ type: "text", text: "Finish this task" }] })
+      yield* prompt.prompt({ sessionID: session.id, model: ref, tools, parts: [{ type: "text", text: "Finish this task" }] })
       return JSON.stringify((yield* llm.inputs).at(-1))
     })
     yield* writeText(path.join(dir, ".redcode/.gitignore"), projectScaffold[".gitignore"])
@@ -8860,9 +8892,14 @@ it.instance("a failed notebook binding stays explicit after the file recovers, u
     const missing = yield* ask(session)
     expect(missing).toContain("No workspace notebook bound (notebook exceeds 48 KiB)")
     expect(missing).not.toMatch(/oversize-secret|repaired-opening|maintain the whole|docs\/diary\/YYYY/)
-    const next = yield* ask(yield* sessions.create({ title: "Fresh notebook" }))
+    const fresh = yield* sessions.create({ title: "Fresh notebook" })
+    const next = yield* ask(fresh)
     expect(next).toContain("repaired-opening")
     expect(next).not.toContain("No workspace notebook bound")
+    const readOnly = yield* ask(fresh, { edit: false, write: false, apply_patch: false })
+    expect(readOnly).toContain("Skip notebook and diary updates this turn")
+    expect(readOnly).not.toContain("proactively merge reusable changes")
+    expect(yield* ask(fresh)).toContain("proactively merge reusable changes")
   }),
   { git: true },
 )

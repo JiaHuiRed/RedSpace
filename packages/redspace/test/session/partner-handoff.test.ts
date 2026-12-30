@@ -23,10 +23,11 @@ test("the diary location follows the bound notebook, never a legacy or unavailab
   expect(WorkspacePartner.reminder(blank)).not.toMatch(/RedSpace\.md|YYYY-MM/)
   expect(WorkspacePartner.reminder({ ...blank, unavailable: "disabled" })).toContain("disabled here")
   expect(WorkspacePartner.reminder({ root: "root", draft: "legacy" })).not.toContain("diary")
+  const omitted = { openingVisible: false, canUpdate: true }
   for (const file of [".redcode/RedSpace.md", ".redspace/RedSpace.md"] as const) {
-    const text = WorkspacePartner.reminder({ ...blank, file }, false)
+    const text = WorkspacePartner.reminder({ ...blank, file }, omitted)
     expect(text).not.toContain("omitted")
-    expect(WorkspacePartner.reminder({ ...blank, file, draft: "name" }, false)).toContain("Opening omitted")
+    expect(WorkspacePartner.reminder({ ...blank, file, draft: "name" }, omitted)).toContain("Opening omitted")
     expect(text).toContain("On completion, corrections or key decisions")
     expect(text).toContain("Skip read-only work, opt-outs and unchanged facts")
     expect(text).toContain("updating existing docs in place")

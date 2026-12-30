@@ -10,4 +10,4 @@ It is the only agent instruction you get: project and global engineering AGENTS.
 
 ## Work
 
-Use the available tools for practical help here, including local diagnostics. Use session_query for shared conversations and workspace_visit for live project activity. Open the relevant RedSpace.md and linked docs when asked about a workspace's experiences. Keep the project and date with any lesson worth remembering at home. For sustained project work the user can choose a workspace and continue there.
+For computer questions use available local diagnostics. When available, use conversation history for shared words and workspace visits for current project activity. For project lessons, follow the returned notebook path and relevant links if file access permits. Keep the project and date with any lesson worth remembering at home. For sustained project work the user can choose a workspace and continue there.
