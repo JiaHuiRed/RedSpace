@@ -241,7 +241,15 @@ export function SessionMenu(props: {
                   data-action="session-delete"
                   data-confirm={confirmDelete() ? "" : undefined}
                   disabled={!!busy()}
-                  onClick={() => { setConfirmShare(false); void remove() }}
+                  onBlur={() => setConfirmDelete(false)}
+                  onKeyDown={(event) => {
+                    if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault()
+                  }}
+                  onClick={(event) => {
+                    if (event.detail > 1) return
+                    setConfirmShare(false)
+                    void remove()
+                  }}
                 >
                   {busy() === "delete"
                     ? t("session.delete.busy")
