@@ -258,6 +258,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       }),
       ...(name === "run_code"
         ? {
+            runCodeReceipts: () => input.processor.nested?.hint(name, options.toolCallId) ?? "",
             runCodeDispatch: (child: string, childArgs: Record<string, unknown>, signal: AbortSignal) =>
               dispatchRunCode(child, childArgs, options, signal),
           }
@@ -297,7 +298,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         if (input.repairPath) {
           const files = req.metadata.files
           if (req.permission !== "edit" || req.patterns.length !== 1 || req.patterns[0].replaceAll("\\", "/") !== input.repairPath ||
-              (name === "apply_patch" && (!Array.isArray(files) || files.length !== 1 || files[0]?.type !== "update")))
+              (name === "apply_patch" && (!Array.isArray(files) || files.length !== 1 || files[0]?.type !== "update" || files[0]?.overwrite)))
             return Effect.die(new Error("Verification repair is limited to one in-place update of the diagnosed file"))
         }
         const approval = permission

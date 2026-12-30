@@ -150,6 +150,7 @@ export async function runProgram(input: {
   abort: AbortSignal
   timeoutMs: number
   dispatch?: Dispatch
+  receipts?: () => string
 }): Promise<Outcome> {
   if (input.abort.aborted) return { output: "", calls: 0, truncated: false, timedOut: false }
   const binary = runtime()
@@ -422,7 +423,16 @@ export async function runProgram(input: {
       child.exitCode !== 0 && child.exitCode !== null && printed.length === 0 && returned === undefined && stderr.trim()
         ? `Error: ${stderr.trim()}`
         : undefined
+    const failed =
+      unfinished ||
+      input.abort.aborted ||
+      timedOut ||
+      !terminal ||
+      failure !== undefined ||
+      protocolError !== undefined ||
+      child.exitCode !== 0
     const parts = [
+      failed ? input.receipts?.() : undefined,
       protocolError,
       unfinished && !input.abort.aborted
         ? "Program ended with pending tool calls. Verify their effects before retrying."
@@ -441,14 +451,6 @@ export async function runProgram(input: {
     const output = wasTruncated
       ? `${bounded(text, OUTPUT_LIMIT - Buffer.byteLength(marker, "utf8")).text}${marker}`
       : clipped.text
-    const failed =
-      unfinished ||
-      input.abort.aborted ||
-      timedOut ||
-      !terminal ||
-      failure !== undefined ||
-      protocolError !== undefined ||
-      child.exitCode !== 0
     return { output, calls, truncated: wasTruncated, timedOut, ...(failed && { isError: true as const }) }
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {
@@ -470,6 +472,7 @@ export const RunCodeTool = Tool.define(
         Effect.gen(function* () {
           const instance = yield* InstanceState.context
           const dispatch = ctx.extra?.["runCodeDispatch"]
+          const receipts = ctx.extra?.["runCodeReceipts"]
           if (typeof dispatch === "function" && !ctx.abort.aborted) {
             // The program itself is not sandboxed; nested tool approvals alone
             // cannot authorize direct operations performed by the program.
@@ -486,6 +489,7 @@ export const RunCodeTool = Tool.define(
               directory: instance.directory,
               abort: ctx.abort,
               timeoutMs: 120_000,
+              receipts: typeof receipts === "function" ? () => String(receipts()) : undefined,
               dispatch: typeof dispatch === "function" ? (dispatch as Dispatch) : undefined,
             }),
           )

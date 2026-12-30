@@ -188,7 +188,7 @@ describe("tool.apply_patch freeform", () => {
     const modifyPath = path.join(test.directory, "modify.txt")
     const deletePath = path.join(test.directory, "delete.txt")
     yield* writeText(modifyPath, "line1\nline2\n")
-    yield* writeText(deletePath, "obsolete\n")
+    yield* writeText(deletePath, "    obsolete\n      indented\n")
 
     const patchText =
       "*** Begin Patch\n*** Add File: nested/new.txt\n+created\n*** Delete File: delete.txt\n*** Update File: modify.txt\n@@\n-line2\n+changed\n*** End Patch"
@@ -223,6 +223,7 @@ describe("tool.apply_patch freeform", () => {
     const updateFile = permissionCall.metadata.files.find((f) => f.type === "update")
     expect(updateFile?.patch).toContain("-line2")
     expect(updateFile?.patch).toContain("+changed")
+    expect(result.metadata.diff).toContain("-    obsolete\n-      indented")
 
     expect(yield* readText(path.join(test.directory, "nested", "new.txt"))).toBe("created\n")
     expect(yield* readText(modifyPath)).toBe("line1\nchanged\n")
@@ -409,15 +410,34 @@ describe("tool.apply_patch freeform", () => {
 
   it.instance("adds file overwriting existing file", function* () {
     const test = yield* TestInstance
-    const { ctx } = makeCtx()
+    const { ctx, calls } = makeCtx()
     const target = path.join(test.directory, "duplicate.txt")
-    yield* writeText(target, "old content\n")
+    yield* writeText(target, "")
 
     const patchText = "*** Begin Patch\n*** Add File: duplicate.txt\n+new content\n*** End Patch"
 
-    yield* execute({ input: patchText }, ctx)
+    const result = yield* execute({ input: patchText }, ctx)
+    expect(calls[0].metadata.files[0].type).toBe("update")
+    expect(result.output).toContain("M duplicate.txt")
     expect(yield* readText(target)).toBe("new content\n")
   })
+
+  it.instance("reports only confirmed changes when a later write fails", function* () {
+    const fs = yield* AppFileSystem.Service
+    const { directory } = yield* TestInstance
+    const input = "*** Begin Patch\n*** Add File: a\n+1\n*** Add File: b\n+2\n*** Add File: c\n+3\n*** End Patch"
+    const exit = yield* execute({ input }, makeCtx().ctx).pipe(
+      Effect.provideService(AppFileSystem.Service, {
+        ...fs,
+        writeWithDirs: (file, data) => path.basename(file) === "b" ? Effect.die(new Error("disk full")) : fs.writeWithDirs(file, data),
+      }),
+      Effect.exit,
+    )
+    if (Exit.isSuccess(exit)) throw new Error("Expected failure")
+    expect(Cause.pretty(exit.cause)).toContain('Written: "a"\nWrite unconfirmed: "b"\nNot started: "c"\ndisk full')
+    expect(yield* readText(path.join(directory, "a"))).toBe("1\n")
+    yield* expectReadFailure(path.join(directory, "c"))
+  }, { git: true })
 
   it.instance("rejects update when target file is missing", function* () {
     const { ctx } = makeCtx()
