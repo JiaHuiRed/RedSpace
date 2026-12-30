@@ -90,6 +90,20 @@ test("one active tab keeps its actions in the heading and gives the transcript t
   }
   await page.goto(`/v2.html${to(long)}`)
   await checkHeading()
+  // Chromium reports skipped resize notifications as window errors, without a JS exception.
+  const resizeErrors = await page.evaluateHandle(() => {
+    const errors: string[] = []
+    window.addEventListener("error", (event) => {
+      if (event.message?.startsWith("ResizeObserver loop")) errors.push(event.message)
+    })
+    return errors
+  })
+  const warnings: string[] = []
+  page.on("console", (message) => {
+    if (message.type() === "warning" && message.text().includes("computations created outside")) {
+      warnings.push(message.text())
+    }
+  })
   await draft.fill("Keep this draft")
   await entry.press("Enter")
   const selected = stage.locator('[data-action="capsule-tab"][aria-selected="true"]')
@@ -106,10 +120,25 @@ test("one active tab keeps its actions in the heading and gives the transcript t
     await checkHeading()
   }
   await entry.click()
-  await page.locator('[data-action="rail-flight"]').click()
-  await checkHeading()
-  await expect(draft).toHaveValue("Keep this draft")
-  await page.locator('[data-action="close-side-pane"]').click()
+  await expect(panel).toBeInViewport()
+  const viewport = stage.locator(".session-reader-viewport")
+  await viewport.evaluate((el) => { el.scrollTop -= 840 })
+  await expect(page.locator('main [data-slot="latest"]')).toBeVisible()
+  const top = await viewport.evaluate((el) => el.scrollTop)
+  // Repeated round trips to the same width must not accumulate scroll rounding.
+  for (let i = 0; i < 3; i++) {
+    await page.locator('[data-action="rail-flight"]').click()
+    await checkHeading()
+    await expect(draft).toHaveValue("Keep this draft")
+    await page.locator('[data-action="close-side-pane"]').click()
+    await expect(panel).toBeInViewport()
+  }
+  await expect.poll(() => viewport.evaluate((el, start) => Math.abs(el.scrollTop - start), top)).toBeLessThanOrEqual(1)
+  await expect.poll(() => stage.evaluate((el) => {
+    const transcript = el.querySelector(".session-reader-stream")!.getBoundingClientRect()
+    const composer = el.parentElement!.querySelector(".session-reader-composer")!.getBoundingClientRect()
+    return Math.max(Math.abs(transcript.left - composer.left), Math.abs(transcript.right - composer.right))
+  })).toBeLessThan(1)
   await page.evaluate((hash) => { location.hash = hash }, to(c))
   await expect(stage.locator("[data-fan-tab]")).toHaveAttribute("data-fan-tab", c.id)
   await expect(close).toHaveCount(0)
@@ -122,6 +151,7 @@ test("one active tab keeps its actions in the heading and gives the transcript t
   await expect(draft).toHaveValue("Keep this draft")
   await close.click()
   await expect.poll(() => page.evaluate(() => location.hash)).toBe(`#code/${redspace.id}`)
+  expect([...(await resizeErrors.jsonValue()), ...warnings]).toEqual([])
 })
 
 test("the session capsule switches across workspaces, keeps drafts, and fits narrow windows", async ({ page }, info) => {
