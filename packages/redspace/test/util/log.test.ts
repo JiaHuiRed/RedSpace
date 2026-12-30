@@ -1,5 +1,6 @@
 import { expect } from "bun:test"
 import { Effect } from "effect"
+import { existsSync } from "node:fs"
 import fs from "fs/promises"
 import path from "path"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
@@ -46,7 +47,7 @@ it.live("init cleanup keeps the newest timestamped logs", function* () {
   expect(next).toContain(list.at(-1)!)
 })
 
-it.live("local dev log is not truncated twice for the same run", function* () {
+it.live("init opens the dev log before returning and does not truncate it twice in one run", function* () {
   const log = Global.Path.log
   const runID = process.env.REDCODE_RUN_ID
   const initialized = process.env.REDCODE_LOG_INITIALIZED_RUN_ID
@@ -66,6 +67,7 @@ it.live("local dev log is not truncated twice for the same run", function* () {
   delete process.env.REDCODE_LOG_INITIALIZED_RUN_ID
 
   yield* Effect.promise(() => Log.init({ print: false, dev: true }))
+  expect(existsSync(Log.file())).toBe(true)
   yield* Effect.promise(() => fs.writeFile(path.join(dir, "dev.log"), "main startup\n"))
   yield* Effect.promise(() => Log.init({ print: false, dev: true }))
 

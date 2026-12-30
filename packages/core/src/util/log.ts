@@ -3,6 +3,7 @@ export * as Log from "./log"
 import path from "path"
 import fs from "fs/promises"
 import { createWriteStream } from "fs"
+import { once } from "node:events"
 import * as Global from "../global"
 import { Schema } from "effect"
 import { Glob } from "./glob"
@@ -76,6 +77,8 @@ export async function init(options: Options) {
   if (shouldTruncate) await fs.truncate(logpath).catch(() => {})
   if (options.dev && runID) process.env[initializedRunID] = runID
   const stream = createWriteStream(logpath, { flags: "a" })
+  // createWriteStream 异步打开文件。init 提前返回时，短任务可能已经开始清理日志目录。
+  await once(stream, "open")
   write = async (msg: any) => {
     return new Promise((resolve, reject) => {
       stream.write(msg, (err) => {
