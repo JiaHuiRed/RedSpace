@@ -1067,16 +1067,26 @@ it.instance("Google Vertex: supports OpenAI compatible models", function* () {
   },
 })
 
-for (const [title, region, providerID, expected] of [
-  ["Google Vertex: uses REP endpoint for Claude continental multi-regions", "eu", "google-vertex", "https://aiplatform.eu.rep.googleapis.com/v1/projects/test-project/locations/eu/publishers/anthropic/models"],
-  ["Google Vertex Anthropic: uses REP endpoint for continental multi-regions", "us", "google-vertex-anthropic", "https://aiplatform.us.rep.googleapis.com/v1/projects/test-project/locations/us/publishers/anthropic/models"],
-  ["Google Vertex: keeps regional Claude endpoints unchanged", "europe-west1", "google-vertex", "https://europe-west1-aiplatform.googleapis.com/v1/projects/test-project/locations/europe-west1/publishers/anthropic/models"],
+for (const [title, region, providerID, host] of [
+  [
+    "Google Vertex: uses REP endpoint for Claude continental multi-regions",
+    "eu", "google-vertex", "aiplatform.eu.rep.googleapis.com",
+  ],
+  [
+    "Google Vertex Anthropic: uses REP endpoint for continental multi-regions",
+    "us", "google-vertex-anthropic", "aiplatform.us.rep.googleapis.com",
+  ],
+  [
+    "Google Vertex: keeps regional Claude endpoints unchanged",
+    "europe-west1", "google-vertex", "europe-west1-aiplatform.googleapis.com",
+  ],
 ] as const) {
   it.instance(title, function* () {
     yield* set("GOOGLE_CLOUD_PROJECT", "test-project")
     yield* set("VERTEX_LOCATION", region)
     const provider = yield* Provider.Service
     const model = yield* provider.getModel(ProviderID.make(providerID), ModelID.make("claude-sonnet-4-6@default"))
+    const expected = `https://${host}/v1/projects/test-project/locations/${region}/publishers/anthropic/models`
     expect(languageBaseURL(yield* provider.getLanguage(model))).toBe(expected)
   })
 }

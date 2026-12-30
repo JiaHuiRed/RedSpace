@@ -207,6 +207,7 @@ function authLayer(scenario: RecordedScenario) {
   const replayAuth = shouldRecord ? scenario.recordAuth?.() : scenario.replayAuth
   if (!replayAuth) return Auth.defaultLayer
   return Layer.mock(Auth.Service)({
+    sync: () => Effect.void,
     get: (providerID) => Effect.succeed(providerID === scenario.providerID ? replayAuth : undefined),
     all: () => Effect.succeed({ [scenario.providerID]: replayAuth }),
   })

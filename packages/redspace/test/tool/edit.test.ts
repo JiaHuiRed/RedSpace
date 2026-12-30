@@ -770,12 +770,25 @@ describe("tool.edit", () => {
 // 与 Pi 的 contentForReplacement 不同：只替换匹配区，匹配区外的字符保持原样。
 describe("unicode fuzzy matching", () => {
   for (const [title, filename, original, oldString, newString, expected] of [
-    ["matches smart double quotes against ASCII quotes", "quotes.txt", 'const s = "it\'s fine";', "\u201Cit\u2019s fine\u201D", "\u201Cit\u2019s ok\u201D", "const s = \u201Cit\u2019s ok\u201D;"],
-    ["matches smart single quotes against ASCII quotes", "quotes.txt", "const s = 'it's fine';", "\u2018it\u2019s fine\u2019", "ok", "const s = ok;"],
-    ["matches full-width chars (Chinese scene) against half-width", "cn.txt", "console.log\uFF08\u4E2D\u6587\uFF09", "(\u4E2D\u6587)", "(CN)", "console.log(CN)"],
+    [
+      "matches smart double quotes against ASCII quotes",
+      "quotes.txt", 'const s = "it\'s fine";', "\u201Cit\u2019s fine\u201D", "\u201Cit\u2019s ok\u201D",
+      "const s = \u201Cit\u2019s ok\u201D;",
+    ],
+    [
+      "matches smart single quotes against ASCII quotes",
+      "quotes.txt", "const s = 'it's fine';", "\u2018it\u2019s fine\u2019", "ok", "const s = ok;",
+    ],
+    [
+      "matches full-width chars (Chinese scene) against half-width",
+      "cn.txt", "console.log\uFF08\u4E2D\u6587\uFF09", "(\u4E2D\u6587)", "(CN)", "console.log(CN)",
+    ],
     ["matches NBSP against regular space", "nbsp.txt", "const a = 1\u00A0+ 2;", "1 + 2", "3", "const a = 3;"],
     ["matches unicode dash against ASCII hyphen", "dash.txt", "const b = a\u2014b;", "a-b", "ab", "const b = ab;"],
-    ["only replaces the matched region, leaves other chars untouched", "preserve.txt", "'keep' \"target\" 'keep'", "\u201Ctarget\u201D", "TARGET", "'keep' TARGET 'keep'"],
+    [
+      "only replaces the matched region, leaves other chars untouched",
+      "preserve.txt", "'keep' \"target\" 'keep'", "\u201Ctarget\u201D", "TARGET", "'keep' TARGET 'keep'",
+    ],
   ] as const) {
     it.instance(title, function* () {
       const filepath = path.join((yield* TestInstance).directory, filename)

@@ -242,73 +242,38 @@ test("evaluate - matches expanded $HOME pattern", () => {
   expect(result.action).toBe("allow")
 })
 
+function rule(permission: string, pattern: string, action: Permission.Action): Permission.Rule {
+  return { permission, pattern, action }
+}
+
 // merge tests
 
-test("merge - simple concatenation", () => {
-  const result = Permission.merge(
-    [{ permission: "bash", pattern: "*", action: "allow" }],
-    [{ permission: "bash", pattern: "*", action: "deny" }],
-  )
-  expect(result).toEqual([
-    { permission: "bash", pattern: "*", action: "allow" },
-    { permission: "bash", pattern: "*", action: "deny" },
-  ])
-})
-
-test("merge - adds new permission", () => {
-  const result = Permission.merge(
-    [{ permission: "bash", pattern: "*", action: "allow" }],
-    [{ permission: "edit", pattern: "*", action: "deny" }],
-  )
-  expect(result).toEqual([
-    { permission: "bash", pattern: "*", action: "allow" },
-    { permission: "edit", pattern: "*", action: "deny" },
-  ])
-})
-
-test("merge - concatenates rules for same permission", () => {
-  const result = Permission.merge(
-    [{ permission: "bash", pattern: "foo", action: "ask" }],
-    [{ permission: "bash", pattern: "*", action: "deny" }],
-  )
-  expect(result).toEqual([
-    { permission: "bash", pattern: "foo", action: "ask" },
-    { permission: "bash", pattern: "*", action: "deny" },
-  ])
-})
-
-test("merge - multiple rulesets", () => {
-  const result = Permission.merge(
-    [{ permission: "bash", pattern: "*", action: "allow" }],
-    [{ permission: "bash", pattern: "rm", action: "ask" }],
-    [{ permission: "edit", pattern: "*", action: "allow" }],
-  )
-  expect(result).toEqual([
-    { permission: "bash", pattern: "*", action: "allow" },
-    { permission: "bash", pattern: "rm", action: "ask" },
-    { permission: "edit", pattern: "*", action: "allow" },
-  ])
-})
-
-test("merge - empty ruleset does nothing", () => {
-  const result = Permission.merge([{ permission: "bash", pattern: "*", action: "allow" }], [])
-  expect(result).toEqual([{ permission: "bash", pattern: "*", action: "allow" }])
-})
-
-test("merge - preserves rule order", () => {
-  const result = Permission.merge(
+for (const [title, sets] of [
+  ["merge - simple concatenation", [[rule("bash", "*", "allow")], [rule("bash", "*", "deny")]]],
+  ["merge - adds new permission", [[rule("bash", "*", "allow")], [rule("edit", "*", "deny")]]],
+  ["merge - concatenates rules for same permission", [[rule("bash", "foo", "ask")], [rule("bash", "*", "deny")]]],
+  [
+    "merge - multiple rulesets",
     [
-      { permission: "edit", pattern: "src/*", action: "allow" },
-      { permission: "edit", pattern: "src/secret/*", action: "deny" },
+      [rule("bash", "*", "allow")],
+      [rule("bash", "rm", "ask")],
+      [rule("edit", "*", "allow")],
     ],
-    [{ permission: "edit", pattern: "src/secret/ok.ts", action: "allow" }],
-  )
-  expect(result).toEqual([
-    { permission: "edit", pattern: "src/*", action: "allow" },
-    { permission: "edit", pattern: "src/secret/*", action: "deny" },
-    { permission: "edit", pattern: "src/secret/ok.ts", action: "allow" },
-  ])
-})
+  ],
+  ["merge - empty ruleset does nothing", [[rule("bash", "*", "allow")], []]],
+  [
+    "merge - preserves rule order",
+    [
+      [rule("edit", "src/*", "allow"), rule("edit", "src/secret/*", "deny")],
+      [rule("edit", "src/secret/ok.ts", "allow")],
+    ],
+  ],
+] satisfies [string, Permission.Ruleset[]][]) {
+  test(title, () => {
+    const expected = sets.flat().map((entry) => ({ ...entry }))
+    expect(Permission.merge(...sets)).toEqual(expected)
+  })
+}
 
 test("merge - config permission overrides default ask", () => {
   const defaults: Permission.Ruleset = [{ permission: "*", pattern: "*", action: "ask" }]
@@ -329,146 +294,76 @@ test("merge - config ask overrides default allow", () => {
 
 // evaluate tests
 
-test("evaluate - exact pattern match", () => {
-  const result = Permission.evaluate("bash", "rm", [{ permission: "bash", pattern: "rm", action: "deny" }])
-  expect(result.action).toBe("deny")
-})
-
-test("evaluate - wildcard pattern match", () => {
-  const result = Permission.evaluate("bash", "rm", [{ permission: "bash", pattern: "*", action: "allow" }])
-  expect(result.action).toBe("allow")
-})
-
-test("evaluate - glob pattern match", () => {
-  const result = Permission.evaluate("edit", "src/foo.ts", [{ permission: "edit", pattern: "src/*", action: "allow" }])
-  expect(result.action).toBe("allow")
-})
-
-test("evaluate - last matching glob wins", () => {
-  const result = Permission.evaluate("edit", "src/components/Button.tsx", [
-    { permission: "edit", pattern: "src/*", action: "deny" },
-    { permission: "edit", pattern: "src/components/*", action: "allow" },
-  ])
-  expect(result.action).toBe("allow")
-})
-
-test("evaluate - order matters for specificity", () => {
-  const result = Permission.evaluate("edit", "src/components/Button.tsx", [
-    { permission: "edit", pattern: "src/components/*", action: "allow" },
-    { permission: "edit", pattern: "src/*", action: "deny" },
-  ])
-  expect(result.action).toBe("deny")
-})
-
-test("evaluate - unknown permission returns ask", () => {
-  const result = Permission.evaluate("unknown_tool", "anything", [
-    { permission: "bash", pattern: "*", action: "allow" },
-  ])
-  expect(result.action).toBe("ask")
-})
-
-test("evaluate - empty ruleset returns ask", () => {
-  expect(Permission.evaluate("bash", "rm", []).action).toBe("ask")
-})
-
-test("evaluate - no matching pattern returns ask", () => {
-  const result = Permission.evaluate("edit", "etc/passwd", [{ permission: "edit", pattern: "src/*", action: "allow" }])
-  expect(result.action).toBe("ask")
-})
-
-test("evaluate - multiple matching patterns, last wins", () => {
-  const result = Permission.evaluate("edit", "src/secret.ts", [
-    { permission: "edit", pattern: "*", action: "ask" },
-    { permission: "edit", pattern: "src/*", action: "allow" },
-    { permission: "edit", pattern: "src/secret.ts", action: "deny" },
-  ])
-  expect(result.action).toBe("deny")
-})
-
-test("evaluate - non-matching patterns are skipped", () => {
-  const result = Permission.evaluate("edit", "src/foo.ts", [
-    { permission: "edit", pattern: "*", action: "ask" },
-    { permission: "edit", pattern: "test/*", action: "deny" },
-    { permission: "edit", pattern: "src/*", action: "allow" },
-  ])
-  expect(result.action).toBe("allow")
-})
-
-test("evaluate - exact match at end wins over earlier wildcard", () => {
-  const result = Permission.evaluate("bash", "/bin/rm", [
-    { permission: "bash", pattern: "*", action: "allow" },
-    { permission: "bash", pattern: "/bin/rm", action: "deny" },
-  ])
-  expect(result.action).toBe("deny")
-})
-
-test("evaluate - wildcard at end overrides earlier exact match", () => {
-  const result = Permission.evaluate("bash", "/bin/rm", [
-    { permission: "bash", pattern: "/bin/rm", action: "deny" },
-    { permission: "bash", pattern: "*", action: "allow" },
-  ])
-  expect(result.action).toBe("allow")
-})
-
-// wildcard permission tests
-
-test("evaluate - wildcard permission matches any permission", () => {
-  const result = Permission.evaluate("bash", "rm", [{ permission: "*", pattern: "*", action: "deny" }])
-  expect(result.action).toBe("deny")
-})
-
-test("evaluate - wildcard permission with specific pattern", () => {
-  const result = Permission.evaluate("bash", "rm", [{ permission: "*", pattern: "rm", action: "deny" }])
-  expect(result.action).toBe("deny")
-})
-
-test("evaluate - glob permission pattern", () => {
-  const result = Permission.evaluate("mcp_server_tool", "anything", [
-    { permission: "mcp_*", pattern: "*", action: "allow" },
-  ])
-  expect(result.action).toBe("allow")
-})
-
-test("evaluate - specific permission and wildcard permission combined", () => {
-  const result = Permission.evaluate("bash", "rm", [
-    { permission: "*", pattern: "*", action: "deny" },
-    { permission: "bash", pattern: "*", action: "allow" },
-  ])
-  expect(result.action).toBe("allow")
-})
-
-test("evaluate - wildcard permission does not match when specific exists", () => {
-  const result = Permission.evaluate("edit", "src/foo.ts", [
-    { permission: "*", pattern: "*", action: "deny" },
-    { permission: "edit", pattern: "src/*", action: "allow" },
-  ])
-  expect(result.action).toBe("allow")
-})
-
-test("evaluate - multiple matching permission patterns combine rules", () => {
-  const result = Permission.evaluate("mcp_dangerous", "anything", [
-    { permission: "*", pattern: "*", action: "ask" },
-    { permission: "mcp_*", pattern: "*", action: "allow" },
-    { permission: "mcp_dangerous", pattern: "*", action: "deny" },
-  ])
-  expect(result.action).toBe("deny")
-})
-
-test("evaluate - wildcard permission fallback for unknown tool", () => {
-  const result = Permission.evaluate("unknown_tool", "anything", [
-    { permission: "*", pattern: "*", action: "deny" },
-    { permission: "bash", pattern: "*", action: "allow" },
-  ])
-  expect(result.action).toBe("deny")
-})
-
-test("evaluate - later wildcard permission can override earlier specific permission", () => {
-  const result = Permission.evaluate("bash", "rm", [
-    { permission: "bash", pattern: "*", action: "allow" },
-    { permission: "*", pattern: "*", action: "deny" },
-  ])
-  expect(result.action).toBe("deny")
-})
+for (const [title, tool, subject, rules, expected] of [
+  ["evaluate - exact pattern match", "bash", "rm", [rule("bash", "rm", "deny")], "deny"],
+  ["evaluate - wildcard pattern match", "bash", "rm", [rule("bash", "*", "allow")], "allow"],
+  ["evaluate - glob pattern match", "edit", "src/foo.ts", [rule("edit", "src/*", "allow")], "allow"],
+  [
+    "evaluate - last matching glob wins",
+    "edit", "src/components/Button.tsx",
+    [rule("edit", "src/*", "deny"), rule("edit", "src/components/*", "allow")],
+    "allow",
+  ],
+  [
+    "evaluate - order matters for specificity",
+    "edit", "src/components/Button.tsx",
+    [rule("edit", "src/components/*", "allow"), rule("edit", "src/*", "deny")],
+    "deny",
+  ],
+  ["evaluate - unknown permission returns ask", "unknown_tool", "anything", [rule("bash", "*", "allow")], "ask"],
+  ["evaluate - empty ruleset returns ask", "bash", "rm", [], "ask"],
+  ["evaluate - no matching pattern returns ask", "edit", "etc/passwd", [rule("edit", "src/*", "allow")], "ask"],
+  [
+    "evaluate - multiple matching patterns, last wins",
+    "edit", "src/secret.ts",
+    [rule("edit", "*", "ask"), rule("edit", "src/*", "allow"), rule("edit", "src/secret.ts", "deny")],
+    "deny",
+  ],
+  [
+    "evaluate - non-matching patterns are skipped",
+    "edit", "src/foo.ts",
+    [rule("edit", "*", "ask"), rule("edit", "test/*", "deny"), rule("edit", "src/*", "allow")],
+    "allow",
+  ],
+  [
+    "evaluate - exact match at end wins over earlier wildcard",
+    "bash", "/bin/rm", [rule("bash", "*", "allow"), rule("bash", "/bin/rm", "deny")], "deny",
+  ],
+  [
+    "evaluate - wildcard at end overrides earlier exact match",
+    "bash", "/bin/rm", [rule("bash", "/bin/rm", "deny"), rule("bash", "*", "allow")], "allow",
+  ],
+  // Wildcards on the permission name follow the same ordering as path patterns.
+  ["evaluate - wildcard permission matches any permission", "bash", "rm", [rule("*", "*", "deny")], "deny"],
+  ["evaluate - wildcard permission with specific pattern", "bash", "rm", [rule("*", "rm", "deny")], "deny"],
+  ["evaluate - glob permission pattern", "mcp_server_tool", "anything", [rule("mcp_*", "*", "allow")], "allow"],
+  [
+    "evaluate - specific permission and wildcard permission combined",
+    "bash", "rm", [rule("*", "*", "deny"), rule("bash", "*", "allow")], "allow",
+  ],
+  [
+    "evaluate - wildcard permission does not match when specific exists",
+    "edit", "src/foo.ts", [rule("*", "*", "deny"), rule("edit", "src/*", "allow")], "allow",
+  ],
+  [
+    "evaluate - multiple matching permission patterns combine rules",
+    "mcp_dangerous", "anything",
+    [rule("*", "*", "ask"), rule("mcp_*", "*", "allow"), rule("mcp_dangerous", "*", "deny")],
+    "deny",
+  ],
+  [
+    "evaluate - wildcard permission fallback for unknown tool",
+    "unknown_tool", "anything", [rule("*", "*", "deny"), rule("bash", "*", "allow")], "deny",
+  ],
+  [
+    "evaluate - later wildcard permission can override earlier specific permission",
+    "bash", "rm", [rule("bash", "*", "allow"), rule("*", "*", "deny")], "deny",
+  ],
+] satisfies [string, string, string, Permission.Ruleset, Permission.Action][]) {
+  test(title, () => {
+    expect(Permission.evaluate(tool, subject, rules).action).toBe(expected)
+  })
+}
 
 test("evaluate - merges multiple rulesets", () => {
   const config: Permission.Ruleset = [{ permission: "bash", pattern: "*", action: "allow" }]
@@ -492,7 +387,7 @@ for (const [title, fallback, action, bashDisabled, editDisabled] of [
       ["bash", "edit", "read"],
       [
         { permission: "*", pattern: "*", action: fallback },
-        { permission: "bash", pattern: "*", action: action },
+        { permission: "bash", pattern: "*", action },
       ],
     )
     expect(result.has("bash")).toBe(bashDisabled)

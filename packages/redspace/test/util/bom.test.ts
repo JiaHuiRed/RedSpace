@@ -41,14 +41,14 @@ describe("detectGarbled (写入乱码护栏)", () => {
 // LF→CRLF 转换，写出 `\r\r\n`，编辑一次物理行数就翻一倍（6905 行 → 27707 行）。
 // 根因已修，这层护栏兜住同类回归 —— 这种损坏对 read/fileTag 完全隐形，只能在写入口拦。
 describe("detectCrBloat (行尾回车膨胀护栏)", () => {
-  for (const [title, before, after] of [
+  for (const [title, next, previous] of [
     ["正常 CRLF 放行", "a\r\nb\r\n", "a\r\nb\r\n"],
     ["正常 LF 放行", "a\nb\n", "a\nb\n"],
     ["原文已损坏、新内容没变多 —— 放行，否则连用 edit 修都修不了", "a\r\r\nB\r\r\n", "a\r\r\nb\r\r\n"],
     ["原文已损坏、新内容在修复它 —— 放行", "a\r\nb\r\n", "a\r\r\nb\r\r\n"],
   ] as const) {
     test(title, () => {
-      expect(detectCrBloat(before, after)).toBeUndefined()
+      expect(detectCrBloat(next, previous)).toBeUndefined()
     })
   }
 

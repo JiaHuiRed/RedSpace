@@ -11,14 +11,19 @@ describe("ide", () => {
     Object.assign(process.env, original)
   })
 
+  const gitPrompt = (app: string) => app + ".app/Contents/Resources/app/extensions/git/dist/askpass.sh"
+  const insiders = gitPrompt("/Applications/Visual Studio Code - Insiders")
   for (const [title, program, askpass, expected] of [
-    ["should detect Visual Studio Code", "vscode", "/path/to/Visual Studio Code.app/Contents/Resources/app/extensions/git/dist/askpass.sh", "Visual Studio Code"],
-    ["should detect Visual Studio Code Insiders", "vscode", "/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/extensions/git/dist/askpass.sh", "Visual Studio Code - Insiders"],
-    ["should detect Cursor", "vscode", "/path/to/Cursor.app/Contents/Resources/app/extensions/git/dist/askpass.sh", "Cursor"],
-    ["should detect VSCodium", "vscode", "/path/to/VSCodium.app/Contents/Resources/app/extensions/git/dist/askpass.sh", "VSCodium"],
-    ["should detect Windsurf", "vscode", "/path/to/Windsurf.app/Contents/Resources/app/extensions/git/dist/askpass.sh", "Windsurf"],
-    ["should return unknown when TERM_PROGRAM is not vscode", "iTerm2", "/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/extensions/git/dist/askpass.sh", "unknown"],
-    ["should return unknown when GIT_ASKPASS does not contain IDE name", "vscode", "/path/to/unknown/askpass.sh", "unknown"],
+    ["should detect Visual Studio Code", "vscode", gitPrompt("/path/to/Visual Studio Code"), "Visual Studio Code"],
+    ["should detect Visual Studio Code Insiders", "vscode", insiders, "Visual Studio Code - Insiders"],
+    ["should detect Cursor", "vscode", gitPrompt("/path/to/Cursor"), "Cursor"],
+    ["should detect VSCodium", "vscode", gitPrompt("/path/to/VSCodium"), "VSCodium"],
+    ["should detect Windsurf", "vscode", gitPrompt("/path/to/Windsurf"), "Windsurf"],
+    ["should return unknown when TERM_PROGRAM is not vscode", "iTerm2", insiders, "unknown"],
+    [
+      "should return unknown when GIT_ASKPASS does not contain IDE name",
+      "vscode", "/path/to/unknown/askpass.sh", "unknown",
+    ],
   ] as const) {
     test(title, () => {
       process.env["TERM_PROGRAM"] = program
