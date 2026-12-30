@@ -24,6 +24,8 @@ import { createV2Tooltip } from "./v2-tooltip"
 import { SettingsCode } from "./workspace-settings-code"
 import { SettingsComposer } from "./workspace-settings-composer"
 import { settingsCodeT } from "./workspace-settings-code.strings"
+import { SettingsStorage } from "./workspace-settings-storage"
+import { storageT } from "./workspace-settings-storage.strings"
 import { SettingsService } from "./workspace-settings-service"
 import { settingsServiceT } from "./workspace-settings-service.strings"
 import { SettingsKeys } from "./workspace-settings-keys"
@@ -59,6 +61,7 @@ export type WorkspaceSettingsSection =
   | "servers"
   | "mobileGateway"
   | "service"
+  | "storage"
 
 const SETTINGS_GROUPS = [
   {
@@ -86,6 +89,7 @@ const SETTINGS_GROUPS = [
     items: [
       { value: "code", label: "settings.code.title", icon: "terminal" },
       { value: "service", label: "settings.service.title", icon: "server" },
+      { value: "storage", label: "settings.storage.title", icon: "archive" },
       { value: "servers", label: "settings.servers.tab", icon: "dot-grid" },
       { value: "mobileGateway", label: "settings.mobileGateway.title", icon: "dot-grid" },
       { value: "keys", label: "settings.keys.tab", icon: "bullet-list" },
@@ -112,6 +116,7 @@ function sectionFromDetail(detail: SettingsDetail | undefined): WorkspaceSetting
     value === "servers" ||
     value === "mobileGateway" ||
     value === "service" ||
+    value === "storage" ||
     value === "reminders"
   )
     return value
@@ -488,6 +493,8 @@ function SettingsDialog(
     for (const key of ["edit", "bash", "webfetch"] as const) row("code", t(`settings.code.permissions.${key}`))
     row("code", t("settings.code.mcp"), "MCP")
     row("mobileGateway", t("settings.mobileGateway.qrTitle"), "局域网 手机 安卓 Wi-Fi LAN Android QR")
+    row("storage", storageT("database"), "占用 容量 数据库 磁盘 disk usage WAL SQLite")
+    row("storage", storageT("history"), "附件 去重 历史 清理 重复 文件 deduplicate attachments cleanup")
     row("service", settingsServiceT("status.version"), "版本 version")
     row("service", settingsServiceT("upgrade.label"), "升级 update upgrade")
     row("service", settingsServiceT("restart.label"), "重启 restart")
@@ -507,7 +514,7 @@ function SettingsDialog(
         .some((key) => entry.section === "code" && entry.title === settingsCodeT(`inventory.${key}`))
       const scope = local ? t("compose.scopeLocal") : inventory ? t("compose.scopeDirectory") : entry.title === t("settings.code.mcp")
         ? t("compose.scopeDirectory") + " / " + t("compose.scopeServer")
-        : ["keys", "code", "service", "general"].includes(entry.section) ? t("compose.scopeServer") : undefined
+        : ["keys", "code", "service", "storage", "general"].includes(entry.section) ? t("compose.scopeServer") : undefined
       if (scope) entry.pane += " · " + scope
     }
     return panes
@@ -717,6 +724,11 @@ function SettingsDialog(
               <Match when={props.section === "code"}>
                 <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
                   {(client) => <SettingsCode client={client} serverKey={props.serverKey} directory={props.directory} />}
+                </Show>
+              </Match>
+              <Match when={props.section === "storage"}>
+                <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
+                  {(client) => <SettingsStorage client={client} />}
                 </Show>
               </Match>
               <Match when={props.section === "service"}>

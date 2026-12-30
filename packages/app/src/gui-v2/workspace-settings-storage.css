@@ -1,0 +1,78 @@
+[data-slot="settings-storage"] {
+  font-variant-numeric: tabular-nums;
+}
+.storage-overview {
+  display: grid;
+  gap: 9px;
+  padding: 14px 15px;
+  background: var(--v2-surface-panel);
+}
+.storage-summary,
+.storage-legend,
+.storage-legend > span {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.storage-summary {
+  justify-content: space-between;
+  padding-bottom: 12px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--v2-border-border-muted);
+}
+.storage-summary strong {
+  font-size: calc(22px * var(--gui-v2-font-scale, 1));
+  font-weight: 600;
+}
+.storage-bar {
+  display: flex;
+  height: 10px;
+  border-radius: var(--v2-radius-control);
+  overflow: hidden;
+}
+.storage-legend {
+  gap: 6px 20px;
+  font-size: var(--v2-type-secondary);
+  color: var(--v2-text-text-muted);
+}
+.storage-legend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+}
+.storage-legend b {
+  color: var(--v2-text-text-base);
+  font-weight: 500;
+}
+.storage-overview [data-segment="bodies"] {
+  background: #9681dd;
+}
+.storage-overview [data-segment="other"] {
+  background: #429f97;
+}
+.storage-overview [data-segment="free"] {
+  background: color-mix(in srgb, var(--v2-text-text-base) 22%, transparent);
+}
+[data-slot="settings-storage"] .gui-v2-settings-row-value {
+  white-space: normal;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+[data-slot="settings-storage"] .gui-v2-settings-row-control {
+  flex-shrink: 0;
+  max-width: 40%;
+}
+@media (max-width: 560px) {
+  [data-slot="settings-storage"] .gui-v2-settings-row-control {
+    max-width: 100%;
+  }
+}
+.storage-note {
+  margin: 0;
+  padding: 10px 15px;
+  font-size: var(--v2-type-secondary);
+}
+[data-slot="settings-storage"] .gui-v2-settings-button {
+  flex-shrink: 0;
+}
