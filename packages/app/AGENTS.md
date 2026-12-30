@@ -9,7 +9,7 @@
 - Backend (from `packages/redspace`): `bun run --conditions=browser ./src/index.ts serve --port 4097`
 - Open `http://localhost:5173` to verify UI changes (it targets the backend at `http://localhost:4097`).
 - `redcode web` starts a local server and opens the local web UI — it proxies nothing hosted.
-- 单测：全量 `bun run test:unit`；**跑单个文件用 `bun run test:one <file>`**——`test:unit` 写死 `./src`，追加路径参数会被 bun test 当并集（全量照跑，261011 实证），`test:one` 不带目录、路径完全由参数给。
+- 全量单测用 `bun run test:unit`。定向用 `bun run test:one ./src/gui-v2/session-search.test.tsx ./src/gui-v2/session-content.test.tsx`，可一次传多个完整路径。`test:unit` 已指定 `./src`，追加路径会取并集，仍跑全量。
 
 ## Testing
 

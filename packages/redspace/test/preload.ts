@@ -104,7 +104,8 @@ process.env["REDCODE_DB"] = ":memory:"
 const { Log } = await import("@redcode-ai/core/util/log")
 const { initProjectors } = await import("../src/server/projectors")
 
-void Log.init({
+// 极短的定向测试可能在日志初始化前就开始回收临时目录。
+await Log.init({
   print: false,
   dev: true,
   level: "DEBUG",

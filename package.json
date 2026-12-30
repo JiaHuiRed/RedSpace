@@ -12,6 +12,7 @@
     "dev:storybook": "bun --cwd packages/storybook storybook",
     "lint": "oxlint",
     "typecheck": "bun turbo typecheck && bun run typecheck:scripts",
+    "verify:focus": "bun run script/verify-focus.ts",
     "typecheck:scripts": "bun run script/typecheck.ts -p script/tsconfig.json",
     "check:subprocess-timeout": "bun run script/check-subprocess-timeout.ts",
     "check:entry-graphs": "bun run script/check-entry-graphs.ts",

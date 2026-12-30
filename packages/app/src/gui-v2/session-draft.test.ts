@@ -9,6 +9,8 @@ import {
   newDraftSessionKey,
   newDraftSoulKey,
   newDraftTextKey,
+  readerDraftKey,
+  readerUnconfirmedKey,
   readDraftFiles,
   readDraftIdentity,
   readDraftSession,
@@ -22,7 +24,6 @@ import {
   writeDraftText,
   writeStoredSend,
 } from "./session-draft"
-import { readerDraftKey, readerUnconfirmedKey } from "./session-reader"
 
 const server = "desktop:local"
 const directory = "D:/gui-v2-draft-unit"

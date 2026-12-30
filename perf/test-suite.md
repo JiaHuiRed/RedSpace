@@ -2,11 +2,42 @@
 
 ## Goal
 
-Speed up the `packages/opencode` test suite without reducing coverage or hiding failures.
+Speed up the `packages/redspace` test suite without reducing coverage or hiding failures.
+
+## Focused checks
+
+Run from the repository root. The runner starts each check in its package.
+
+```sh
+bun run verify:focus --plan packages/redspace/src/question/index.ts packages/app/src/gui-v2/session-draft.ts
+bun run verify:focus --types --parallel packages/redspace/test/permission/next.test.ts packages/app/src/gui-v2/session-draft.test.ts
+```
+
+- Select `.test.ts` or `.test.tsx` files in `redspace`, `app`, `desktop`, `ui`, `core` or `llm`. A source path selects same-name tests alongside the file or under the matching `test/` path, including `src/question/index.ts` → `test/question/question.test.ts`. Missing matches stop the run. Add tests for callers and related behavior explicitly.
+- `--plan` shows the commands without running them. Files are deduplicated per package. Direct signs of process state, such as environment access, module mocks and fake timers, trigger separate processes. Use `--isolate` for effects in imported helpers or to investigate order dependence.
+- `--types` adds one typecheck per selected package for this invocation. Use it when needed and not already scheduled. `--parallel` with `--types` overlaps one compiler with one test command. Omit it on memory-constrained machines. A failure in either group fails the command.
+
+### Local comparison on 2026-12-30
+
+Linux x64, Bun 1.4.5. Baseline `0bf83920` ran one typecheck and one batch per package in sequence. The new command below overlaps the two kinds of work and runs the draft file separately because it replaces global storage. Both versions passed the same 642 named cases with 1,797 assertions per run.
+
+| TypeScript cache | Baseline | Focused command |
+| --- | ---: | ---: |
+| Empty, one run per version | 59.87 s | 43.86 s |
+| Warm, median of four runs per version | 20.42 s | 10.29 s |
+
+```sh
+bun run verify:focus --types --parallel \
+  packages/redspace/test/provider/transform.test.ts packages/redspace/test/permission/next.test.ts \
+  packages/redspace/test/session/message-v2.test.ts packages/redspace/test/session/messages-pagination.test.ts \
+  packages/redspace/test/tool/edit.test.ts packages/app/src/gui-v2/release-highlights.test.tsx \
+  packages/app/src/gui-v2/session-draft.test.ts packages/app/src/gui-v2/session-search.test.tsx \
+  packages/app/src/gui-v2/workbench-session-island.test.tsx packages/app/src/gui-v2/session-content.test.tsx
+```
 
 ## Benchmark Command
 
-Run from `packages/opencode`:
+Run from `packages/redspace`:
 
 ```sh
 bun run bench:test
@@ -33,7 +64,7 @@ TEST_PROFILE_LIMIT=20 bun run profile:test
 
 ## Performance budget gate
 
-Run the narrow production-path gate from `packages/opencode`:
+Run the narrow production-path gate from `packages/redspace`:
 
 ```sh
 bun run bench:budget
@@ -47,7 +78,7 @@ a 2,612-message session, both with a recent compaction boundary, and reports:
 - large-to-small scaling ratio;
 - combined JS-heap and external/native memory growth while the result is materialized.
 
-The budget constants live in `packages/opencode/script/bench-performance-budget.ts`:
+The budget constants live in `packages/redspace/script/bench-performance-budget.ts`:
 50 ms for the large session, a scaling ratio of 6, and 16 MiB of memory growth.
 The command exits non-zero when any budget is exceeded. It does not read the
 user database, network, or ambient project files.
@@ -64,7 +95,7 @@ For profiling: `slowest_test_file_seconds` and the slowest file list.
 
 ## Files In Scope
 
-`packages/opencode/test/**`, test fixtures, package test scripts, and implementation setup paths only when a benchmarked bottleneck points there.
+`packages/redspace/test/**`, test fixtures, package test scripts, and implementation setup paths only when a benchmarked bottleneck points there.
 
 ## Signals To Watch
 

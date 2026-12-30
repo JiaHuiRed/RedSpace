@@ -255,7 +255,8 @@ const table = sqliteTable("session", {
 
 | 用途 | 命令 | 说明 |
 | --- | --- | --- |
-| 全量单测 | `bun run test` | 单进程顺序运行；排查全局状态污染前，用 `bun run script/lane-inventory.ts` 列出依赖进程状态的测试文件 |
+| 定向单测 | `bun run test ./test/permission/next.test.ts ./test/question/question.test.ts` | 多文件可从仓库根用 [verify:focus](../../perf/test-suite.md#focused-checks) 自动分组 |
+| 全量单测 | `bun run test` | 单进程顺序运行。`bun run script/lane-inventory.ts` 列出可能依赖进程状态的文件 |
 | HTTP API | `bun run test:httpapi` | 真服务器 coverage / auth / Effect；非 CI 且内存不足 32 GiB 时跳过全量 Effect，单场景用 `bun run script/httpapi-exercise.ts --mode effect --include <场景名>` |
 | 套件计时 | `bun run bench:test` | 全套件耗时，见[测试套件性能记录](../../perf/test-suite.md) |
 | 慢测定位 | `bun run profile:test` | 按文件计时，用 `TEST_PROFILE_GLOB` 限定范围 |

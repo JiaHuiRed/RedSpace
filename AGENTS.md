@@ -35,7 +35,8 @@
 仅改测试样例或断言无需额外 typecheck；`packages/app/e2e/` 与 `packages/desktop/src/**/*.test.ts` 不在各自默认 typecheck 范围内。全量套件仅在用户要求或改动涉及全仓时运行。
 
 - **类型检查**：在受影响的 package 目录运行 `bun run typecheck`。核心包默认用 TypeScript 5.x 增量检查；仅在 `REDCODE_TYPECHECK_TSGO=1` 且满足内存门槛时尝试 tsgo。tsgo 启动失败或崩溃时回退，类型错误直接报出。
-- **单测**：从 package 目录运行，使用完整文件路径过滤并隔离 live 配置。核心包 `bun test` 加 `--timeout 30000`；各包命令见包级指南。
+- **定向单测**可在仓库根运行 `bun run verify:focus <文件…>`。传完整测试路径或有同名测试的源码路径。跨模块、不同名的回归要显式补传测试文件。`--plan` 只预览。直接跑单测要进入包目录、用完整路径并隔离 live 配置，核心包 `bun test` 加 `--timeout 30000`。
+- 默认同包合跑，直接操作环境变量、全局对象或模块 mock 等的文件会分进程。间接修改全局状态或排查串扰用 `--isolate`。需要类型检查且本轮还未安排时加 `--types`，内存充足可加 `--parallel` 让一个类型检查与一组测试并行。[命令和范围](perf/test-suite.md#focused-checks)
 - **子进程**：新增 `appProcess.run` 调用显式传 `timeout`；确实无需超时，在上一行注明 `// subprocess-timeout: none — <理由>`。pre-push 门禁：`bun run check:subprocess-timeout`。
 - **HTTP API**：新增端点同步补 `httpapi-exercise` 场景；pre-push coverage 核对路由与场景。
 - **OpenAPI 与 SDK**：修改进入 OpenAPI 的 schema 出口，commit 前运行 `bun run check:openapi-drift`；有差异时在根目录依次运行：
